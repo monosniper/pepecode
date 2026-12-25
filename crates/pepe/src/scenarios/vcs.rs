@@ -477,6 +477,16 @@ pub fn head(h: &Harness) -> String {
 /// Проект `files`, открытый как запрос на слияние: его изменения - файлы `changed` из второго
 /// коммита.
 pub fn review_window(files: &[(&str, &str)], changed: &[(&str, &str)], reversed: bool) -> Harness {
+    review_window_without(files, changed, &[], reversed)
+}
+
+/// То же, но запрос ещё и удаляет файлы `deleted`.
+pub fn review_window_without(
+    files: &[(&str, &str)],
+    changed: &[(&str, &str)],
+    deleted: &[&str],
+    reversed: bool,
+) -> Harness {
     let mut h = Harness::not_started(files, reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
@@ -484,6 +494,9 @@ pub fn review_window(files: &[(&str, &str)], changed: &[(&str, &str)], reversed:
     let base = head(&h);
     for (name, text) in changed {
         std::fs::write(h.path(name), text).unwrap();
+    }
+    for name in deleted {
+        std::fs::remove_file(h.path(name)).unwrap();
     }
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "--allow-empty", "-m", "ветка"]);

@@ -5,7 +5,9 @@ use std::path::Path;
 
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
-    vcs::{remote::RemoteRefusal, repository::is_protected, status::StatusEntry},
+    vcs::{
+        git::has_no_ancestor, remote::RemoteRefusal, repository::is_protected, status::StatusEntry,
+    },
 };
 use pepe_ui::{
     draw::Icon,
@@ -43,7 +45,7 @@ use crate::{
 
 const BRANCH_MENU: RequestSlot = RequestSlot::new("branch-menu");
 const BRANCH_QUESTION: RequestSlot = RequestSlot::new("branch-question");
-const COMPARED: RequestSlot = RequestSlot::new("compared branch");
+pub(super) const COMPARED: RequestSlot = RequestSlot::new("compared branch");
 const DELETE_CHECK: RequestSlot = RequestSlot::new("branch-delete-check");
 
 /// Варианты окошка о правках.
@@ -76,7 +78,8 @@ fn stashed_edits(system: &dyn System, root: &Path, branch: &str) -> Option<Strin
 
 /// Чем кончилось переключение для правок ветки, на которую вернулись.
 const EDITS_BACK: &str = "back";
-const EDITS_WAIT: &str = "wait";
+/// Начало итога, за которым стоит имя записи `git stash`.
+const EDITS_WAIT: &str = "wait ";
 
 /// Переключает проект на ветку `name`. С `leaves_edits` правки остаются на прежней ветке `from`, а
 /// оставленные раньше на новой возвращаются.
@@ -112,12 +115,12 @@ fn switch(
     };
     let returned = run(&["stash", "pop", "-q", "--index", &stash])?;
     let outcome = match returned {
-        UserResult::Done { .. } => EDITS_BACK,
-        UserResult::Refused { .. } | UserResult::Stopped => EDITS_WAIT,
+        UserResult::Done { .. } => EDITS_BACK.to_owned(),
+        UserResult::Refused { .. } | UserResult::Stopped => format!("{EDITS_WAIT}{stash}"),
     };
 
     Ok(UserResult::Done {
-        output: outcome.into(),
+        output: outcome,
         log: String::new(),
     })
 }
@@ -249,13 +252,13 @@ impl Vcs {
         let Some(outcome) = self.branch_changed(UiText::SwitchFailed, result, cx) else {
             return;
         };
-        match &*outcome {
-            EDITS_BACK => {
+        match (&*outcome, outcome.strip_prefix(EDITS_WAIT)) {
+            (EDITS_BACK, _) => {
                 cx.send(StatusMsg::Done(Phrase::BranchWithEdits(&name).to_string()));
             }
-            EDITS_WAIT => {
+            (_, Some(stash)) => {
                 let toast = ToastState {
-                    note: ToastNote::Key(UiText::EditsInStash),
+                    note: ToastNote::Text(Phrase::EditsInStash(&stash).to_string()),
                     ..ToastState::failed(ToastTopic::Branch, UiText::EditsNotReturned)
                 };
                 self.show_toast(toast, cx);
@@ -497,8 +500,13 @@ impl Vcs {
             let new = new.trim().to_owned();
             // У веток без общего предка он пуст: тогда новым считается всё.
             let ancestor = system.git(&root, &["merge-base", "HEAD", &new], LOCAL_TIMEOUT);
+            let ancestor = match ancestor {
+                Ok(ancestor) => Some(ancestor.trim().to_owned()),
+                Err(error) if has_no_ancestor(&error) => None,
+                Err(error) => return Err(error),
+            };
 
-            Ok((ancestor.ok().map(|it| it.trim().to_owned()), new))
+            Ok((ancestor, new))
         });
         cx.query(query.in_slot(COMPARED), VcsMsg::BranchCompared);
     }

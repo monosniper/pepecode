@@ -241,6 +241,26 @@ fn edits_left_on_a_branch_come_back_with_it() {
 }
 
 /// Правки мешают переключению: git отказывает, правки и ветка на месте.
+/// Правки не вернулись: подсказка называет их запись, а не верхнюю.
+#[test]
+fn waiting_edits_are_named_by_their_stash() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        click(h, &MODAL, t(UiText::LeaveOnBranch));
+        commit(h, "a.txt", "другое\n", "другое");
+        git(h, &["branch", "-f", "trunk", "dev"]);
+        std::fs::write(h.path("b.txt"), "чужое\n").unwrap();
+        git(h, &["stash", "push", "-q", "-m", "своя запись"]);
+        refresh(h);
+        choose(h, "trunk");
+        let texts = words(h, &TOASTS).join(" ");
+        assert!(texts.contains("stash@{1}"), "{texts}");
+    });
+}
+
 #[test]
 fn refused_switch_keeps_everything() {
     both_repo(FILES, |h| {
@@ -351,6 +371,52 @@ fn branch_is_merged_into_the_current_one() {
         press(h, "Enter");
         assert_eq!(h.on_disk("a.txt"), "с dev\n");
         assert_eq!(h.notice(), Some((t(UiText::MergeDone), Tone::Done)));
+    });
+}
+
+/// Git не ответил об общем предке: сравнение не выдаёт всю ветку за новую, а говорит об отказе.
+#[test]
+fn unknown_ancestor_is_not_a_missing_one() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "--orphan", "чужая"]);
+        commit(h, "a.txt", "с нуля\n", "начало чужой");
+        git(h, &["checkout", "-q", "trunk"]);
+        refresh(h);
+        let tabs = h.tabs();
+        h.git(|git| git.failing = "merge-base");
+        choose_in_menu(h, "чужая", t(UiText::CompareItem));
+        assert_eq!(h.notice().map(|(_, tone)| tone), Some(Tone::Error));
+        assert_eq!(h.tabs(), tabs);
+        h.git(|git| git.failing = "");
+        choose_in_menu(h, "чужая", t(UiText::CompareItem));
+        assert_ne!(h.tabs(), tabs, "общего предка нет: сравнение показано");
+    });
+}
+
+/// Проект сменили, пока сравнивалась ветка прежнего: в новом ничего не открывается, а в окошке нет
+/// веток прежнего и до ответа git.
+#[test]
+fn branches_of_the_former_project_are_forgotten() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "прежняя"]);
+        refresh(h);
+        let other_root = h.path("другой");
+        std::fs::create_dir_all(&other_root).unwrap();
+        git(h, &["-C", "другой", "init", "-q"]);
+        press(h, "Ctrl+Shift+B");
+        h.type_in("прежняя");
+        press(h, "Right");
+        h.click_label(&MENU, t(UiText::CompareItem));
+        let compared = h.run_works();
+        h.key("Esc");
+        h.exec.set_project(other_root);
+        h.key("Ctrl+Shift+B");
+        assert!(!words(h, &BRANCHES).contains(&"прежняя".into()));
+        h.key("Esc");
+        let tabs = h.tabs();
+        h.finish(compared);
+        h.settle();
+        assert_eq!(h.tabs(), tabs);
     });
 }
 

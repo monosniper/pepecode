@@ -1,6 +1,6 @@
 //! Сценарии режима MR: окошко "Открыть MR", вкладки панели, возврат в проект.
 
-use pepe_lib::vcs::merge_requests::{PreparedRequest, RequestInfo};
+use pepe_lib::vcs::merge_requests::{PreparedRequest, RECENT_FILE, RequestInfo};
 use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
@@ -179,6 +179,55 @@ fn recent_requests_are_found_by_number() {
         press(h, "Esc");
         assert!(!h.visible(&POPUP));
     });
+}
+
+/// Запрос, который тем временем открыли в другом окне, остаётся среди недавних.
+#[test]
+fn requests_of_another_window_stay_recent() {
+    both_requests(|h| {
+        let file = h.state_file(RECENT_FILE);
+        let foreign = "https://git.x/a/b/-/merge_requests/7\t7\tЧужой\tи\tтрунк\tb\t/w\n";
+        let own = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("{foreign}{own}")).unwrap();
+        press(h, "Ctrl+Shift+M");
+        h.type_in("48");
+        h.settle();
+        press(h, "Enter");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(REQUEST_LINK), "{text}");
+        assert!(text.contains("merge_requests/7"), "{text}");
+    });
+}
+
+/// F7 привёл к удалённому файлу, который показывает "Сравнение": файл, открытый потом, остаётся на
+/// своём месте.
+#[test]
+fn file_opened_after_a_deleted_one_is_not_moved() {
+    let old = long_text();
+    let new = old
+        .replace("строка 20\n", "линия 20\n")
+        .replace("строка 40\n", "линия 40\n");
+    for reversed in [false, true] {
+        pepe_core::local_revisions(1);
+        let files = &[("a.txt", &*old), ("b.txt", "б\n"), ("c.txt", "в\n")];
+        let changed = &[("a.txt", &*new), ("c.txt", "г\n")];
+        let mut h = super::vcs::review_window_without(files, changed, &["b.txt"], reversed);
+        let h = &mut h;
+        h.resize(1200.0, 800.0);
+        h.settle();
+        h.exec.send(TextsMsg::MoveCaret {
+            path: h.path("a.txt"),
+            at: (20, 1).into(),
+            cause: JumpCause::Jump,
+        });
+        h.open("c.txt", false);
+        h.settle();
+        press(h, "Shift+F7");
+        assert_ne!(shown(h).as_deref(), Some("c.txt"), "удалённый");
+        h.open("a.txt", false);
+        h.settle();
+        assert_eq!(caret_line(h, "a.txt"), 20);
+    }
 }
 
 /// Открытый запрос открывают снова из недавних: пока git перечитывает его, в панели прежние файлы.

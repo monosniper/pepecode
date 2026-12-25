@@ -20,6 +20,7 @@ use super::{
     Vcs,
     msg::{GitWrite, PushPlan, RemoteQuestion, VcsMsg, WriteResult},
     toasts::{ToastAction, ToastNote, ToastState, ToastTitle, ToastTopic},
+    view::abort_label,
     writes::Purpose,
 };
 use crate::{
@@ -40,7 +41,7 @@ use crate::{
 };
 
 const PUSH_PLAN: RequestSlot = RequestSlot::new("push-plan");
-const SERVER_COMMITS: RequestSlot = RequestSlot::new("server-commits");
+pub(super) const SERVER_COMMITS: RequestSlot = RequestSlot::new("server-commits");
 const DIALOG: RequestSlot = RequestSlot::new("remote-dialog");
 
 /// Сколько коммитов перечисляет окошко; об остальных говорит последняя строка.
@@ -139,7 +140,12 @@ impl Vcs {
 
     /// Имя открытой ветки; если открыт отдельный коммит, говорит об этом.
     fn current_branch(&self, cx: &mut Cx<Self>) -> Option<String> {
-        if !self.local_branches.has_repo() || self.review().is_some() {
+        if !self.local_branches.has_repo() {
+            cx.refuse(UiText::NoRepository);
+
+            return None;
+        }
+        if self.review().is_some() {
             return None;
         }
         let branch = self.local_branches.current_branch.clone();
@@ -484,7 +490,9 @@ impl Vcs {
     /// Слияние кончилось: удалось, остановилось на конфликте или не началось.
     pub(super) fn merged(&mut self, operation: Operation, result: WriteResult, cx: &mut Cx<Self>) {
         let (done, failed) = match operation {
-            Operation::Merge | Operation::Rebase => (UiText::MergeDone, UiText::MergeFailed),
+            Operation::Merge | Operation::Rebase | Operation::Am => {
+                (UiText::MergeDone, UiText::MergeFailed)
+            }
             Operation::CherryPick => (UiText::PickDone, UiText::PickFailed),
             Operation::Revert => (UiText::RevertDone, UiText::RevertFailed),
         };
@@ -505,7 +513,7 @@ impl Vcs {
                         ToastAction::Abort(operation),
                     ],
                     title: match operation {
-                        Operation::Merge | Operation::Rebase => {
+                        Operation::Merge | Operation::Rebase | Operation::Am => {
                             ToastTitle::MergeStopped(conflicts.len())
                         }
                         Operation::CherryPick => ToastTitle::PickStopped(conflicts.len()),
@@ -573,17 +581,17 @@ impl Vcs {
         self.ask_remote(RemoteQuestion::ServerCommits, question, cx);
     }
 
-    /// Спрашивает, прервать ли начатое слияние: решённые конфликты пропадут.
+    /// Спрашивает, прервать ли начатое слияние или другое действие: решённые конфликты пропадут.
     pub(super) fn ask_abort(&mut self, cx: &mut Cx<Self>) {
-        if self.local_branches.operation.is_none() {
+        let Some(operation) = self.local_branches.operation else {
             return;
-        }
+        };
         let question = PopupQuestion {
             title: t(UiText::AbortTitle).into(),
             text: t(UiText::AbortNote).into(),
             options: vec![
                 QuestionOption::new(t(UiText::Dismiss)),
-                QuestionOption::danger(t(UiText::AbortMerge)),
+                QuestionOption::danger(t(abort_label(operation))),
             ],
             primary: CANCEL,
             cancel: Some(CANCEL),
@@ -614,7 +622,7 @@ impl Vcs {
     pub(super) fn aborted(&mut self, result: WriteResult, cx: &mut Cx<Self>) {
         let log = match result {
             Ok(UserResult::Done { .. } | UserResult::Stopped) => {
-                return cx.send(StatusMsg::Done(t(UiText::MergeAborted).into()));
+                return cx.send(StatusMsg::Done(t(UiText::OperationAborted).into()));
             }
             Ok(UserResult::Refused { log, .. }) => log,
             Err(error) => error,
@@ -635,14 +643,23 @@ pub(super) fn merge(system: &dyn System, root: &Path, source: &str) -> WriteResu
 
 /// Подставляет в отказ `result` имена файлов с конфликтами.
 pub(super) fn with_conflicts(system: &dyn System, root: &Path, result: UserResult) -> UserResult {
-    let UserResult::Refused { log, .. } = result else {
+    let UserResult::Refused { log, output } = result else {
         return result;
     };
     let arguments = ["diff", "--name-only", "--diff-filter=U", "-z"];
+    let names = system.git(root, &arguments, LOCAL_TIMEOUT);
 
     UserResult::Refused {
-        output: (system.git(root, &arguments, LOCAL_TIMEOUT)).unwrap_or_default(),
-        log,
+        output: names.unwrap_or_else(|error| {
+            pepe_lib::log!("файлы с конфликтами неизвестны: {error}");
+
+            String::new()
+        }),
+        // О конфликте git пишет в обычный вывод.
+        log: match log.trim().is_empty() {
+            true => output,
+            false => log,
+        },
     }
 }
 
