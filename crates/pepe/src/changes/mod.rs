@@ -39,7 +39,7 @@ use crate::{
         msg::{PanelView, VcsMsg},
         view::OpenedRequest,
     },
-    widget::{list::List, text_box::TextBox},
+    widget::{list::List, scroll::RowScroll, text_box::TextBox},
 };
 use card::{CARD, ShownChange};
 use inline::Header;
@@ -323,6 +323,7 @@ impl Changes {
                 None => Part::Message,
             },
             message: message.unwrap_or_else(|| TextBox::new(self.prefix.clone())),
+            message_scroll: RowScroll::default(),
         };
         self.tab.insert((), tab, cx);
     }

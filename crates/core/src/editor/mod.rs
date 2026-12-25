@@ -593,7 +593,10 @@ impl Editor {
                 editor.edit(editor.selected(), editor.indentation.unit(), false)
             }),
             Command::Unindent => self.unindent(),
-            Command::Duplicate => self.for_each_caret(|editor, _| editor.duplicate()),
+            Command::Duplicate => {
+                self.keep_one_caret_per_block();
+                self.for_each_caret(|editor, _| editor.duplicate())
+            }
             Command::MoveLines { down } => self.move_lines(down),
             Command::ToggleComment(marks) => self.toggle_comment(marks),
             Command::CutLine => {

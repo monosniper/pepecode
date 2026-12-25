@@ -241,6 +241,7 @@ impl Component for Texts {
                     && let Some(open_text) = self.open_texts.get_mut(&path, cx)
                 {
                     open_text.apply_disk_state(Command::Saved(state), stamp, cx.now);
+                    cx.emit(TextsEvent::Saved { path });
                 }
             }
             TextsMsg::MoveCaret {

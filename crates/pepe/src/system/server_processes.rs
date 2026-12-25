@@ -97,6 +97,9 @@ impl ServerConnection {
             DocumentNotice::Close(_) => {
                 self.documents.remove(path).map(|document| document.version)
             }
+            DocumentNotice::Save { .. } => {
+                self.documents.get(path).map(|document| document.version)
+            }
             DocumentNotice::WatchedFiles(_) => Some(0),
         }
     }

@@ -118,6 +118,8 @@ pub struct FakeUpdates {
 pub(super) struct FakeState {
     /// Токены GitLab по узлам и ответ проверки GitHub.
     pub tokens: std::collections::BTreeMap<String, String>,
+    /// `GITLAB_TOKEN` из окружения.
+    pub environment_token: Option<String>,
     /// Отказ связки ключей при записи токена.
     pub keyring_error: Option<String>,
     pub github: Option<crate::system::GithubStatus>,
@@ -619,6 +621,8 @@ impl System for FakeSystem {
             DocumentNotice::Open { .. } => "open",
             DocumentNotice::Change { .. } => "change",
             DocumentNotice::Close(_) => "close",
+            DocumentNotice::Save { text: None, .. } => "save",
+            DocumentNotice::Save { text: Some(_), .. } => "save+text",
             DocumentNotice::WatchedFiles(files) => {
                 for (path, kind) in files {
                     let file_name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -658,6 +662,9 @@ impl System for FakeSystem {
                     server.documents.remove(&path).is_some(),
                     "didClose закрытого"
                 );
+            }
+            DocumentNotice::Save { .. } => {
+                assert!(server.documents.contains_key(&path), "didSave закрытого");
             }
             DocumentNotice::WatchedFiles(_) => {}
         }
@@ -975,15 +982,16 @@ impl System for FakeSystem {
         })
     }
 
-    fn gitlab_status(&self, host: &str) -> crate::system::GitlabStatus {
-        let tokens = &self.state().tokens;
+    fn gitlab_status(&self, host: &str, is_configured: bool) -> crate::system::GitlabStatus {
+        let state = self.state();
+        let from_environment = (state.environment_token.as_ref()).filter(|_| is_configured);
 
         crate::system::GitlabStatus {
             ssh: match host {
                 "git.нет" => Err("Permission denied (publickey).".into()),
                 _ => Ok("d.belov".into()),
             },
-            token: match tokens.get(host) {
+            token: match state.tokens.get(host).or(from_environment) {
                 Some(token) => crate::system::TokenStatus::Valid {
                     mask: format!("glpat-••••••••{}", &token[token.len() - 4..]),
                     expiry_date: Some("2027-03-14".into()),
@@ -1028,7 +1036,8 @@ impl System for FakeSystem {
         let transcript = home.join(format!("{}.md", state.last_session));
         fs::create_dir_all(home).unwrap();
         if !transcript.exists() {
-            fs::write(&transcript, title).unwrap();
+            let session = pepe_lib::chat::session_line(&state.last_session.to_string());
+            fs::write(&transcript, format!("{title}\n{session}")).unwrap();
         }
 
         Ok(transcript)

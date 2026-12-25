@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{FileEncoding, SearchFlags, TextPosition};
+use pepe_core::{SearchFlags, TextPosition};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use pepe_lib::{
@@ -21,10 +21,10 @@ use pepe_lib::{
 use pepe_ui::text::{UiText, t};
 
 use super::{
-    Search,
+    Search, edited_revision,
     line::{SearchLine, SearchMode},
     msg::SearchMsg,
-    paint,
+    open_texts, paint,
     view::TYPING_DELAY,
 };
 use crate::{
@@ -235,8 +235,7 @@ impl Search {
         cx.cancel(GREP);
     }
 
-    /// Набор затих: ищет по файлам на диске. Файлы открытых текстов не в UTF-8 читаются в
-    /// кодировках их вкладок.
+    /// Набор затих: ищет в открытых текстах, а остальные файлы читает с диска.
     pub(super) fn run_project_search(&mut self, cx: &mut Cx<Self>) {
         let search_deadline = self.grep().and_then(|(_, grep)| grep.search_deadline);
         if search_deadline.is_none_or(|search_deadline| search_deadline > cx.now) {
@@ -252,18 +251,19 @@ impl Search {
             return;
         };
         let text = line.query_field.text().to_owned();
-        let encodings = cx.ids::<Text>().filter_map(|path| {
-            let encoding = cx.read::<Text>(path)?.snapshot.encoding();
-
-            (encoding != FileEncoding::UTF8).then(|| (path.clone(), encoding))
-        });
         let cache_key = format!("{} {:?} {text}", root.display(), line.flags);
         let project_query = system::ProjectQuery {
             root: root.clone(),
             query,
             text,
-            encodings: encodings.collect(),
+            open_texts: open_texts(cx),
         };
+        let edited_texts = cx.ids::<Text>().filter_map(|path| {
+            let revision = edited_revision(path, cx)?;
+
+            Some((path.clone(), revision))
+        });
+        self.searched_edits = edited_texts.collect();
         let query = Query::cancellable(WorkQueue::Search, move |system, token| {
             system.search_project(&project_query, &|| token.is_needed())
         });
@@ -331,7 +331,7 @@ impl Search {
             let (request, slot) = (
                 FileColorsRequest {
                     path: path.clone(),
-                    from_tabs: false,
+                    from_tabs: true,
                     text: None,
                 },
                 RequestSlot::for_file(COLOR_REQUEST, path),
@@ -598,6 +598,20 @@ impl Search {
     /// поиске того же искомого он составляется заново.
     pub(super) fn mark_outdated(&mut self, cx: &mut Cx<Self>) {
         cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::All);
+        self.mark_lines_outdated(cx);
+    }
+
+    /// Текст `path` сменился: если искали не в таких его правках, найденное устарело.
+    pub(super) fn searched_text_changed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let is_known = self.searched_edits.get(path).copied() == edited_revision(path, cx);
+        let is_outdated =
+            (self.grep()).map_or(self.saved_search.grep.is_outdated, |(_, grep)| grep.is_outdated);
+        if !is_known && !is_outdated {
+            self.mark_lines_outdated(cx);
+        }
+    }
+
+    fn mark_lines_outdated(&mut self, cx: &mut Cx<Self>) {
         self.saved_search.grep.is_outdated = true;
         if let Some(grep) = self.grep_mut(cx) {
             grep.is_outdated = true;

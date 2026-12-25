@@ -41,6 +41,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::NothingFound => "Nothing found",
         UiText::SearchIncomplete => "some files were skipped because of an internal error",
         UiText::NothingToFix => "No quick fixes available",
+        UiText::FixChangesOtherFiles => "Not applied: the fix changes other files too",
         UiText::Name => "Name",
         UiText::Size => "Size",
         UiText::Fit => "Fit",

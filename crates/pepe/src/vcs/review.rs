@@ -137,7 +137,7 @@ impl Vcs {
     }
 
     /// Скачивает запрос: сначала название и ветки от GitLab, потом сам запрос. Токен отправляется
-    /// только узлу из настроек.
+    /// только узлу, для которого записан.
     pub(super) fn download_request(&self, request: MergeRequest, cx: &mut Cx<Self>) {
         let link = plain_link(&request);
         let (_, gitlab) = self.request_place(cx);
@@ -210,8 +210,11 @@ impl Vcs {
             .map_or(&self.root, |review| &review.home)
             .clone();
         let root = request.worktree.clone();
-        if self.root == root {
-            self.review.insert((), Review::new(request, home), cx);
+        // Запрос уже открыт: прежние файлы и коммиты видны, пока не прочитаны новые.
+        if self.root == root
+            && let Some(review) = self.review.get_mut(&(), cx)
+        {
+            review.request = request;
             return self.review_changed(cx);
         }
         self.pending_review = Some(Review::new(request, home));

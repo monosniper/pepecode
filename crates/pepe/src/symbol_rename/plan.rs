@@ -5,7 +5,10 @@ use std::{collections::HashMap, path::Path, path::PathBuf};
 
 use pepe_core::{Buffer, Command, Editor, Snapshot, TextPosition};
 use pepe_lib::{diag::fixes::edits_from_end, lsp::rename::FileEdits};
-use pepe_ui::{syntax::FileHighlight, text::Phrase};
+use pepe_ui::{
+    syntax::FileHighlight,
+    text::{Phrase, UiText, t},
+};
 
 use super::msg::{
     ClosedFile, PlaceChange, PlaceKind, PlannedFile, PlannedPlace, PreparedRename, RecordedFile,
@@ -34,6 +37,12 @@ impl RenamePlan {
 
                         Phrase::NotRead { path, error }.to_string()
                     })?;
+                    // Текст такого файла пуст: правка записала бы пустой файл поверх него.
+                    if !buffer.is_supported() {
+                        let (path, error) = (&path.display(), &t(UiText::BinaryFile));
+
+                        return Err(Phrase::NotRead { path, error }.to_string());
+                    }
 
                     (buffer.snapshot(), Some(stamp))
                 }

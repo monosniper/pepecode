@@ -77,11 +77,15 @@ impl Installation {
     /// Версия, на которую ведёт команда `pepe`; `None` - команды нет, или она ведёт не в каталог
     /// версий.
     pub fn linked_version(&self) -> Option<Version> {
-        let program = fs::read_link(&self.link).ok()?;
+        let program = self.link.parent()?.join(fs::read_link(&self.link).ok()?);
         let directory = program.parent()?;
         let version = Version::parse(directory.file_name()?.to_str()?).ok()?;
+        // Путь установщика может идти через ссылку (`/home` на `/var/home`), а путь запущенной
+        // программы система уже раскрыла.
+        let versions = directory.parent()?.canonicalize().ok()?;
+        let is_own = versions == self.versions.canonicalize().ok()?;
 
-        (program.file_name()? == PROGRAM && directory.parent()? == self.versions).then_some(version)
+        (program.file_name()? == PROGRAM && is_own).then_some(version)
     }
 
     fn directory_of(&self, version: &Version) -> PathBuf {

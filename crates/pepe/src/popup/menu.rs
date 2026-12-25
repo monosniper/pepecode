@@ -236,14 +236,28 @@ impl Menu {
         self.list = List::default();
     }
 
-    /// Заменяет строки меню. Выбранной остаётся строка с тем же местом в файле, а если её больше
+    /// Заменяет строки меню. Если это те же строки, а сменился только их вид, список стоит на
+    /// месте. Иначе выбранной остаётся строка с тем же местом в файле, а если её больше
     /// нет - строка с тем же номером.
     pub(super) fn replace_items(&mut self, items: Vec<Item>, page: usize, now: Instant) {
-        let selected = self.list.selected();
+        let is_same_place = |(old, new): (&Item, &Item)| old.location == new.location;
+        let are_same_rows =
+            self.items.len() == items.len() && self.items.iter().zip(&items).all(is_same_place);
+        let (list, old_rows) = (
+            std::mem::take(&mut self.list),
+            Arc::clone(&self.visible_items),
+        );
+        let selected = list.selected();
         let location = (self.visible_items.get(selected))
             .and_then(|row| self.items[row.item].location.clone());
         self.items = items.into();
         self.refilter();
+        let item_indices =
+            |rows: &[VisibleItem]| rows.iter().map(|row| row.item).collect::<Vec<_>>();
+        if are_same_rows && item_indices(&old_rows) == item_indices(&self.visible_items) {
+            self.list = list;
+            return;
+        }
         let is_same_location =
             |visible_item: &VisibleItem| self.items[visible_item.item].location == location;
         let same_row = location
@@ -432,5 +446,50 @@ impl Menu {
             counter,
             hidden_kinds: header.hidden_kinds,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{exec::view::Point, layout::view::WINDOW_BACKGROUND};
+
+    fn items(count: usize, detail: &str) -> Vec<Item> {
+        let item = |line| Item {
+            detail: detail.into(),
+            location: Some(("/p/a".into(), line)),
+            ..Item::default()
+        };
+
+        (0..count).map(item).collect()
+    }
+
+    /// У строк меню сменился только вид: прокрученный список стоит на месте. Пропала строка -
+    /// выбранная остаётся видна.
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "часы тестов")]
+    fn rows_that_look_different_do_not_move_the_list() {
+        let (now, page) = (Instant::now(), 5);
+        let request = MenuRequest {
+            cause: None,
+            anchor: Anchor::Point(Point { x: 0.0, y: 0.0 }),
+            items: items(40, "а"),
+            two_line_rows: false,
+            locations_header: None,
+        };
+        let purpose = MenuPurpose::Actions {
+            actions: Vec::new(),
+            area: WINDOW_BACKGROUND,
+        };
+        let mut menu = Menu::new(request, purpose);
+        let rows = menu.rows(page);
+        let notch = MouseScrollDelta::LineDelta(0.0, -5.0);
+        menu.list.wheel((notch, TouchPhase::Moved), 20.0, rows, now);
+        let top = menu.list.top();
+        assert!(top > 0.0);
+        menu.replace_items(items(40, "б"), page, now);
+        assert_eq!((menu.list.top(), menu.list.selected()), (top, 0));
+        menu.replace_items(items(39, "б"), page, now);
+        assert_eq!(menu.list.top(), 0.0);
     }
 }

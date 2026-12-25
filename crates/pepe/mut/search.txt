@@ -19,7 +19,7 @@
 
 # search.14.04 файл, сменившийся между чтением и записью замены, затёрт
 @ system/project.rs
- /// этом сообщит сама запись.
+ /// менять в нём нечего.
 +fn ready_again(path: &Path, replacement: &Replacement) -> Result<usize, ReplaceError> {
 +    prepare_replacement(path, replacement.query_and_replacement())?
 +        .map_or(Ok(0), |prepared| prepared.write(None))
@@ -185,8 +185,8 @@
 
 # search.14.34 открытый текст заменён на диске, а не правкой
 @ search/replace.rs
--        let open_texts: HashMap<PathBuf, Snapshot> = open_texts.collect();
-+        let open_texts: HashMap<PathBuf, Snapshot> = open_texts.take(0).collect();
+-        let open_texts = open_texts(cx);
++        let open_texts: HashMap<PathBuf, Snapshot> = open_texts(cx).into_iter().take(0).collect();
 
 # search.14.35 правка текста, который сменился, сходит за сделанную
 @ search/replace.rs
@@ -276,9 +276,9 @@
 
 # search.14.52 нечего заменять, а файл записан
 @ system/project.rs
--    !matches!(
+-    matches!(
 -        replaced_text(path, replacement.query_and_replacement()),
--        Ok(None)
+-        Ok(Some(_)) | Err(ReplaceError::Unencodable(_))
 -    )
 +    replaced_text(path, replacement.query_and_replacement()).is_ok()
 

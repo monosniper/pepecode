@@ -167,7 +167,6 @@ pub fn sha256(file: &Path, timeout: Duration) -> Result<String, String> {
     Ok(sum.trim_start_matches('\\').to_owned())
 }
 
-#[cfg(feature = "tests")]
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
@@ -190,7 +189,6 @@ pub fn permissions_are_enforced() -> bool {
     })
 }
 
-#[cfg(feature = "tests")]
 pub fn mode(path: &Path) -> io::Result<u32> {
     Ok(fs::metadata(path)?.permissions().mode())
 }

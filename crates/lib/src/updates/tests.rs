@@ -394,6 +394,18 @@ fn interrupted_download_can_be_repeated() {
     assert_eq!(home.command_output(), format!("pepe {NEW} (0123abc)\n"));
 }
 
+/// Каталог пользователя - ссылка: команда записана через неё, а программа запущена по настоящему
+/// пути.
+#[test]
+fn command_through_a_linked_home_leads_to_the_version() {
+    let home = Home::new("update-linked-home");
+    let linked_home = home.dir.join("linked");
+    std::os::unix::fs::symlink(home.versions(), &linked_home).unwrap();
+    let program = linked_home.join(OLD).join("pepe");
+    home.installation.point_link_at(&program).unwrap();
+    assert_eq!(home.installation.linked_version(), Some(version(OLD)));
+}
+
 /// Команда, которая ведёт не на программу версии из каталога версий, версии не называет.
 #[test]
 fn command_of_another_program_has_no_version() {

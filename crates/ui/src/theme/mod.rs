@@ -286,6 +286,29 @@ impl Theme {
         })
     }
 
+    /// Заменяет цвет темы `name`; `false` - такого нет. Цвет вида подсветки получают и виды внутри
+    /// него: `keyword` красит и `keyword.control`.
+    pub fn set_color(&mut self, name: &str, color: u32) -> bool {
+        let Some(target) = self.color(name) else {
+            return false;
+        };
+        *target = color;
+        let is_scope = SCOPES.iter().any(|(scope, _)| *scope == name);
+        let nested = SCOPES
+            .iter()
+            .zip(&mut self.syntax)
+            .filter(|((scope, _), _)| {
+                let rest = scope.strip_prefix(name);
+
+                is_scope && rest.is_some_and(|rest| rest.starts_with('.'))
+            });
+        for (_, nested_color) in nested {
+            *nested_color = color;
+        }
+
+        true
+    }
+
     /// Цвет темы по имени поля: через него настройки заменяют отдельный цвет.
     pub fn color(&mut self, name: &str) -> Option<&mut u32> {
         Some(match name {

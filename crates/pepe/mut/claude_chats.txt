@@ -82,7 +82,12 @@
 
 # claude_chats.22.14 запрос разрешения не виден в строке статуса
 @ status/bar.rs
--            left = self.write(out, Face::Caption, permission_text, left, theme.muted) + gap;
+-            left = self.write_within(
+-                out,
+-                (Face::Caption, permission_text),
+-                (left, limit),
+-                theme.muted,
+-            ) + gap;
 +            left += permission_text.len() as f32 * 0.0 + gap;
 
 # claude_chats.22.15 открытая из списка стенограмма отнимает фокус у списка

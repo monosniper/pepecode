@@ -13,14 +13,18 @@ mod replace;
 mod symbols;
 pub mod view;
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    time::Instant,
+};
 
 use files::{FileSearch, RANK_FILES, SCAN_PROJECT};
 use find::{TextMatches, TextSearch};
 use grep::{Backdrop, PreviewedFile, ProjectSearch};
 use line::{SearchLine, SearchMode};
 use msg::{AfterSearch, SearchMsg};
-use pepe_core::SearchFlags;
+use pepe_core::{SearchFlags, Snapshot};
 use pepe_lib::keymap::Gesture;
 use pepe_ui::{
     draw::{
@@ -50,7 +54,7 @@ use crate::{
     system::ClipboardRead,
     texts::{
         msg::{JumpCause, TextsEvent},
-        view::Decorations,
+        view::{Decorations, Text, TextView},
     },
     widget::{
         field::{Field, FieldOutcome},
@@ -89,6 +93,27 @@ pub struct Search {
     root: Option<PathBuf>,
     /// Сколько строк поиска открыто за всё время: по этому числу они получают номера.
     opened_count: u64,
+    /// Несохранённые тексты и их ревизии, в которых искали по проекту последний раз.
+    searched_edits: BTreeMap<PathBuf, u64>,
+}
+
+/// Снимки открытых текстов: поиск и замена по проекту смотрят в них вместо диска.
+fn open_texts(cx: &Cx<Search>) -> HashMap<PathBuf, Snapshot> {
+    let open_texts = cx.ids::<Text>().filter_map(|path| {
+        let text = cx.read::<Text>(path)?;
+
+        text.is_supported
+            .then(|| (path.clone(), text.snapshot.clone()))
+    });
+
+    open_texts.collect()
+}
+
+/// Ревизия текста `path`, если в нём есть несохранённые правки.
+fn edited_revision(path: &PathBuf, cx: &Cx<Search>) -> Option<u64> {
+    let text = cx.read::<Text>(path).filter(|text| text.is_dirty);
+
+    text.map(TextView::revision)
 }
 
 views_from_state! { Search {
@@ -504,7 +529,10 @@ impl Component for Search {
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
-            ViewId::Text(path) => self.text_changed(path, cx),
+            ViewId::Text(path) => {
+                self.text_changed(path, cx);
+                self.searched_text_changed(path, cx);
+            }
             ViewId::ShownFiles(()) => self.shown_files_changed(cx),
             ViewId::ServerActivity(_) | ViewId::LanguageServer(_) => {
                 self.symbol_servers_changed(cx)

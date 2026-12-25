@@ -458,6 +458,7 @@ mod tests {
     use super::super::Command;
     use super::super::tests::{place, text};
     use super::*;
+    use crate::CaretRange;
     use crate::buffer::Buffer;
     use crate::buffer::tests::buffer;
     use crate::{IndentStyle, IndentationLayer};
@@ -656,6 +657,31 @@ mod tests {
         place(&mut editor, 3, 1, true);
         editor.apply(Command::NewLine);
         assert_eq!(text(&editor), "  \r\n    ес\r\n    конец");
+    }
+
+    #[test]
+    fn block_with_several_carets_is_duplicated_once() {
+        let caret = |line, column| CaretRange {
+            anchor: TextPosition { line, column },
+            position: TextPosition { line, column },
+        };
+        let mut editor = Editor::new(buffer("dup-carets", "раз\nдва\nтри"));
+        editor.apply(Command::SetCarets(vec![
+            caret(0, 1),
+            caret(0, 3),
+            caret(2, 0),
+        ]));
+        editor.apply(Command::Duplicate);
+        assert_eq!(text(&editor), "раз\nраз\nдва\nтри\nтри");
+        // Выделение обратное: курсор на его первой строке, а второй курсор - на последней.
+        let mut editor = Editor::new(buffer("dup-carets", "раз\nдва\nтри"));
+        let selection = CaretRange {
+            anchor: TextPosition { line: 1, column: 2 },
+            position: TextPosition { line: 0, column: 1 },
+        };
+        editor.apply(Command::SetCarets(vec![caret(1, 3), selection]));
+        editor.apply(Command::Duplicate);
+        assert_eq!(text(&editor), "раз\nдва\nраз\nдва\nтри");
     }
 
     #[test]

@@ -145,7 +145,6 @@ pub fn sha256(_: &Path, _: Duration) -> Result<String, String> {
     Err(t(UiText::Unsupported).into())
 }
 
-#[cfg(feature = "tests")]
 pub fn mode(_: &Path) -> io::Result<u32> {
     Err(unsupported())
 }
@@ -155,7 +154,6 @@ pub fn permissions_are_enforced() -> bool {
     false
 }
 
-#[cfg(feature = "tests")]
 pub fn set_mode(_: &Path, _: u32) -> io::Result<()> {
     Err(unsupported())
 }

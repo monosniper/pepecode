@@ -482,7 +482,8 @@ impl SymbolRename {
             return self.show_error(t(UiText::FilesChangedMeanwhile).into(), cx);
         }
         let open_texts = files.iter().filter_map(|file| {
-            let text = cx.read::<Text>(&file.path)?;
+            // Вкладка не с текстом не правится: о таком файле скажет план.
+            let text = cx.read::<Text>(&file.path).filter(|text| text.is_supported)?;
 
             Some((file.path.clone(), text.snapshot.clone()))
         });

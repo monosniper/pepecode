@@ -6,13 +6,14 @@ use lsp_types::{
     ClientCapabilities, CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
     CodeActionKind, CodeActionKindLiteralSupport, CodeActionLiteralSupport,
     CompletionClientCapabilities, CompletionItemCapability,
-    DidChangeWatchedFilesClientCapabilities, DocumentFormattingClientCapabilities,
-    DocumentRangeFormattingClientCapabilities, DocumentSymbolClientCapabilities, GotoCapability,
-    InitializeParams, InlayHintClientCapabilities, PrepareSupportDefaultBehavior,
-    RenameClientCapabilities, SemanticTokenType, SemanticTokensClientCapabilities,
-    SemanticTokensClientCapabilitiesRequests, SemanticTokensFullOptions,
-    TextDocumentClientCapabilities, TokenFormat, TypeHierarchyClientCapabilities,
-    WindowClientCapabilities, WorkspaceClientCapabilities, WorkspaceFolder,
+    DidChangeWatchedFilesClientCapabilities, DocumentFormattingClientCapabilities, DocumentRangeFormattingClientCapabilities, DocumentSymbolClientCapabilities, GotoCapability,
+    HoverClientCapabilities, InitializeParams, InlayHintClientCapabilities, MarkupKind,
+    ParameterInformationSettings, PrepareSupportDefaultBehavior, RenameClientCapabilities,
+    SemanticTokenType, SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
+    SemanticTokensFullOptions, SignatureHelpClientCapabilities, SignatureInformationSettings,
+    TextDocumentClientCapabilities, TextDocumentSyncClientCapabilities, TokenFormat,
+    TypeHierarchyClientCapabilities, WindowClientCapabilities, WorkspaceClientCapabilities,
+    WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -50,6 +51,10 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
         ..Default::default()
     });
     let text_document = TextDocumentClientCapabilities {
+        synchronization: Some(TextDocumentSyncClientCapabilities {
+            did_save: Some(true),
+            ..Default::default()
+        }),
         completion: Some(CompletionClientCapabilities {
             completion_item: Some(CompletionItemCapability {
                 snippet_support: Some(true),
@@ -75,6 +80,21 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
             data_support: Some(true),
             resolve_support: Some(CodeActionCapabilityResolveSupport {
                 properties: vec!["edit".into()],
+            }),
+            ..Default::default()
+        }),
+        // Без разметки сервер шлёт простой текст, а он читается как Markdown.
+        hover: Some(HoverClientCapabilities {
+            content_format: Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]),
+            ..Default::default()
+        }),
+        signature_help: Some(SignatureHelpClientCapabilities {
+            signature_information: Some(SignatureInformationSettings {
+                documentation_format: Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]),
+                parameter_information: Some(ParameterInformationSettings {
+                    label_offset_support: Some(true),
+                }),
+                ..Default::default()
             }),
             ..Default::default()
         }),
@@ -142,6 +162,8 @@ mod tests {
         let params = serde_json::to_value(params(Path::new("/p"), None)).unwrap();
         let field = "/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport";
         assert_eq!(params.pointer(field), Some(&Value::Bool(true)));
+        let hover = params.pointer("/capabilities/textDocument/hover/contentFormat");
+        assert_eq!(hover.map(|it| &it[0]), Some(&Value::from("markdown")));
         assert_eq!(params["rootUri"], "file:///p");
     }
 

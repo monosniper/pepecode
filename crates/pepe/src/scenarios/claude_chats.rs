@@ -64,11 +64,13 @@ fn text_of(h: &Harness, path: &Path) -> String {
     text.map_or(String::new(), |it| it.snapshot.text())
 }
 
-fn first_line(h: &Harness) -> String {
+/// Начало стенограммы первого чата: каталог и номер сессии.
+fn first_lines(h: &Harness) -> String {
     format!(
-        "{}{}\n",
+        "{}{}\n{}",
         chat::TITLE,
-        h.path("").display().to_string().trim_end_matches('/')
+        h.path("").display().to_string().trim_end_matches('/'),
+        chat::session_line("1")
     )
 }
 
@@ -84,7 +86,7 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         assert!(!h.is_visible(&MESSAGE_LINE), "Enter закрыл строку");
         h.settle();
         let transcript = transcript_path(1);
-        assert_eq!(text_of(h, &transcript), first_line(h));
+        assert_eq!(text_of(h, &transcript), first_lines(h));
         assert_eq!(h.tabs(), "!a.txt *1.md|");
         let start = h.started_chats().pop().expect("чат запущен");
         assert_eq!(
@@ -101,7 +103,7 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         h.claude(&transcript, appended("\n> сделай\n\nГотово."));
         assert_eq!(
             text_of(h, &transcript),
-            format!("{}\n> сделай\n\nГотово.", first_line(h))
+            format!("{}\n> сделай\n\nГотово.", first_lines(h))
         );
         assert!(
             !h.is_dirty("1.md")
@@ -118,7 +120,7 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         assert_eq!(h.notice(), Some((t(UiText::ChatEnded), Tone::Plain)));
         assert_eq!(
             text_of(h, &transcript),
-            format!("{}\n> сделай\n\nГотово.", first_line(h))
+            format!("{}\n> сделай\n\nГотово.", first_lines(h))
         );
     });
 }
@@ -206,7 +208,10 @@ fn appended_script_is_not_a_foreign_change() {
         h.watched(&[transcript.to_str().unwrap()]);
         h.settle();
         h.claude_said(&transcript, appended("Готово."));
-        assert_eq!(text_of(h, &transcript), format!("{}Готово.", first_line(h)));
+        assert_eq!(
+            text_of(h, &transcript),
+            format!("{}Готово.", first_lines(h))
+        );
         assert_eq!(h.questions(), 0);
     });
 }
@@ -234,8 +239,16 @@ fn renamed_script_keeps_its_chat() {
         h.watched(&[names[1]]);
         h.settle();
         h.claude_said(&transcript, appended("Готово."));
-        assert_eq!(text_of(h, &renamed), format!("{}Готово.", first_line(h)));
+        assert_eq!(text_of(h, &renamed), format!("{}Готово.", first_lines(h)));
         assert_eq!(h.tabs(), "!a.txt *переименован.md|");
+        h.claude(&transcript, update(ChatUpdate::Ended));
+        send_message(h, "снова");
+        let restarted = h.started_chats().pop().unwrap();
+        assert_eq!(
+            (restarted.session.as_str(), restarted.transcript),
+            ("1", renamed),
+            "та же сессия"
+        );
         h.key("Ctrl+W");
         h.settle();
         assert!(h.chats().is_empty());

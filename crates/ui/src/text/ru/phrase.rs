@@ -850,6 +850,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::CheckedAt(hour, minute) => write!(f, "проверено в {hour}:{minute:02}"),
         Phrase::TokenNotSaved(value) => write!(f, "Токен не записан: {value}"),
+        Phrase::TokenNotForgotten(value) => write!(f, "Токен не удалён: {value}"),
     }
 }
 

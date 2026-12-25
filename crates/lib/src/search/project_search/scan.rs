@@ -1,6 +1,6 @@
 //! Ищет строки по всему проекту в фоне. Файлы берутся из `git ls-files`, а без git - обходом
-//! каталогов; файлы не в UTF-8 читаются в кодировке вкладки или угаданной по байтам. Здесь же
-//! подсказка с похожим именем, если в искомом опечатка.
+//! каталогов; в открытых файлах ищется текст вкладки, остальные читаются с диска в кодировке,
+//! угаданной по байтам. Здесь же подсказка с похожим именем, если в искомом опечатка.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,14 +15,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{FileEncoding, Query};
+use pepe_core::{Query, Snapshot};
 
 use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE};
 use crate::search::files::{ProjectFiles, project_files};
 use crate::vcs::git;
 
-/// Кодировки открытых файлов не в UTF-8: такой файл читается в кодировке своей вкладки.
-pub type Encodings = HashMap<PathBuf, FileEncoding>;
+/// Тексты открытых файлов: в них бывают несохранённые правки.
+pub type OpenTexts = HashMap<PathBuf, Snapshot>;
 
 /// Найденное в проекте.
 #[derive(Debug, Default, PartialEq)]
@@ -40,7 +40,7 @@ pub struct FoundLines {
 pub fn search(
     root: &Path,
     query: &Query,
-    encodings: &Encodings,
+    open_texts: &OpenTexts,
     is_stale: &(dyn Fn() -> bool + Sync),
 ) -> FoundLines {
     let files = project_files(root, is_stale).unwrap_or_else(|error| {
@@ -52,7 +52,7 @@ pub fn search(
         }
     });
 
-    search_in(root, &files, query, encodings, is_stale)
+    search_in(root, &files, query, open_texts, is_stale)
 }
 
 /// Строки файлов `files` проекта `root`, где есть искомое, не больше `MAX_LINES`.
@@ -60,17 +60,11 @@ fn search_in(
     root: &Path,
     files: &ProjectFiles,
     query: &Query,
-    encodings: &Encodings,
+    open_texts: &OpenTexts,
     is_stale: &(dyn Fn() -> bool + Sync),
 ) -> FoundLines {
-    let search = |file: &Path, encoding| search_file(root, file, query, encoding);
-    let (mut lines, is_incomplete) = search_files(
-        root,
-        &files.paths,
-        encodings,
-        (MAX_LINES + 1, is_stale),
-        search,
-    );
+    let search = |file: &Path| search_file(root, file, query, open_texts);
+    let (mut lines, is_incomplete) = search_files(&files.paths, (MAX_LINES + 1, is_stale), search);
     let is_truncated = lines.len() > MAX_LINES;
     lines.truncate(MAX_LINES);
 
@@ -81,16 +75,14 @@ fn search_in(
     }
 }
 
-/// Строки файлов `files` проекта `root`, которые нашёл в них `search`, в порядке файлов, и признак,
+/// Строки файлов `files`, которые нашёл в них `search`, в порядке файлов, и признак,
 /// что один из потоков запаниковал и его файлы просмотрены не все. Файлы делятся на куски
 /// между потоками по числу ядер. Поток перестаёт читать, когда в его куске и всех предыдущих уже
 /// нашлось `max_lines` строк: первые `max_lines` по порядку файлов к этому времени найдены.
 pub(super) fn search_files(
-    root: &Path,
     files: &[PathBuf],
-    encodings: &Encodings,
     (max_lines, is_stale): (usize, &(dyn Fn() -> bool + Sync)),
-    search: impl Fn(&Path, Option<FileEncoding>) -> Vec<FoundLine> + Sync,
+    search: impl Fn(&Path) -> Vec<FoundLine> + Sync,
 ) -> (Vec<FoundLine>, bool) {
     let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
     let chunk_size = files.len().div_ceil(thread_count).max(1);
@@ -112,8 +104,7 @@ pub(super) fn search_files(
                         .iter()
                         .take_while(|_| !is_stale() && lines_so_far() < max_lines)
                         .flat_map(|file| {
-                            let encoding = encodings.get(&root.join(file)).copied();
-                            let lines = search(file, encoding);
+                            let lines = search(file);
                             line_counts[chunk_index].fetch_add(lines.len(), Ordering::Relaxed);
 
                             lines
@@ -298,23 +289,27 @@ pub fn found_line(
     }
 }
 
-/// Строки файла `file` проекта `root`, где есть искомое. Текст читается в кодировке `encoding`,
-/// если его байты к ней подходят (`pepe_core::decode`). Файл, который не читается, велик или не
-/// похож на текст, пропускается.
+/// Текст файла `path` на диске; `None` - он не читается, велик или не похож на текст.
+fn text_on_disk(path: &Path) -> Option<String> {
+    let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+
+    pepe_core::decode(&bytes, None).map(|(text, _)| text)
+}
+
+/// Строки файла `file` проекта `root`, где есть искомое. Если файл открыт, ищется в его тексте из
+/// `open_texts`, иначе - на диске.
 pub fn search_file(
     root: &Path,
     file: &Path,
     query: &Query,
-    encoding: Option<FileEncoding>,
+    open_texts: &OpenTexts,
 ) -> Vec<FoundLine> {
     let path = root.join(file);
-    let Ok(bytes) = crate::infra::util::read_regular(&path, MAX_SEARCHED_FILE_SIZE) else {
-        return Vec::new();
-    };
-    if bytes.contains(&0) {
-        return Vec::new();
-    }
-    let Some((text, _)) = pepe_core::decode(&bytes, encoding) else {
+    let text = (open_texts.get(&path)).map_or_else(|| text_on_disk(&path), |it| Some(it.text()));
+    let Some(text) = text else {
         return Vec::new();
     };
     if !query.may_be_in(&text) {
@@ -470,7 +465,7 @@ mod tests {
         let query = literal_query("needle");
         let found_lines: Vec<_> = files
             .iter()
-            .flat_map(|file| search_file(&root, file, &query, None))
+            .flat_map(|file| search_file(&root, file, &query, &OpenTexts::new()))
             .collect();
 
         let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
@@ -510,7 +505,7 @@ mod tests {
                 &root,
                 &files,
                 &literal_query("needle"),
-                &Encodings::new(),
+                &OpenTexts::new(),
                 &|| false,
             )
         };
@@ -527,14 +522,14 @@ mod tests {
     #[test]
     fn file_not_in_utf8_is_searched_in_its_encoding() {
         let root = crate::infra::util::TempDir::new("cp1251");
-        let cp1251 = FileEncoding::named("windows-1251").unwrap();
+        let cp1251 = pepe_core::FileEncoding::named("windows-1251").unwrap();
         let sample = crate::files::disk::encodings::tests::SAMPLE;
         let bytes = crate::files::disk::encodings::tests::encoded(sample, cp1251);
         fs::write(root.join("a.txt"), bytes).unwrap();
         let search_result = search(
             &root,
             &literal_query("мягких"),
-            &Encodings::new(),
+            &OpenTexts::new(),
             &|| false,
         );
 
@@ -555,11 +550,10 @@ mod tests {
         for file in &files {
             fs::write(root.join(file), "needle\n").unwrap();
         }
-        let encodings = Encodings::new();
+        let open_texts = OpenTexts::new();
         let query = literal_query("needle");
-        let search = |file: &Path, encoding| search_file(&root, file, &query, encoding);
-        let (found_lines, is_incomplete) =
-            search_files(&root, &files, &encodings, (5, &|| false), search);
+        let search = |file: &Path| search_file(&root, file, &query, &open_texts);
+        let (found_lines, is_incomplete) = search_files(&files, (5, &|| false), search);
         assert!(!is_incomplete);
         let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
@@ -582,14 +576,12 @@ mod tests {
     #[test]
     fn panic_of_a_thread_makes_the_result_incomplete() {
         let files = [PathBuf::from("a"), PathBuf::from("b")];
-        let search = |file: &Path, _| {
+        let search = |file: &Path| {
             assert!(file != Path::new("b"), "поиск упал");
 
             vec![found_line(file.to_owned(), "a".into(), 0, "x", 0, 1)]
         };
-        let encodings = Encodings::new();
-        let (lines, is_incomplete) =
-            search_files(Path::new("/p"), &files, &encodings, (5, &|| false), search);
+        let (lines, is_incomplete) = search_files(&files, (5, &|| false), search);
         assert!(is_incomplete);
         // Оба файла достаются одному потоку только на одном ядре: тогда потеряны обе строки.
         let is_alone = thread::available_parallelism().map_or(1, |count| count.get()) == 1;

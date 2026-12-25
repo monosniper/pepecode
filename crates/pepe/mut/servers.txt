@@ -309,12 +309,13 @@
 
 # servers.9.57 поставленное до проверки не найдено
 @ requirements/mod.rs
--                    requirements::mark_installed(&mut updated, missing_requirement.missing);
+-            requirements::mark_installed(&mut updated, missing);
 
 # servers.9.58 после установки окружение не проверяется
 @ requirements/mod.rs
--                self.check(cx);
-                 if let Installable::Grammar(_) = missing_requirement.missing {
+             *requirements = updated.into();
+         }
+-        self.check(cx);
 
 # servers.9.59 поставленная грамматика разбору не сказана
 @ requirements/mod.rs

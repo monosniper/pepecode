@@ -44,6 +44,22 @@ pub struct ChatCommand {
 /// Начало первой строки стенограммы; после него стоит каталог, в котором работает чат.
 pub const TITLE: &str = "# Claude: ";
 
+/// Вокруг номера сессии во второй строке стенограммы. По нему чат продолжается и тогда, когда файл
+/// переименован.
+const SESSION_MARKS: (&str, &str) = ("<!-- session ", " -->");
+
+/// Вторая строка стенограммы: номер сессии `session`.
+pub fn session_line(session: &str) -> String {
+    format!("{}{session}{}\n", SESSION_MARKS.0, SESSION_MARKS.1)
+}
+
+/// Номер сессии из строки стенограммы `line`.
+pub fn session_of(line: &str) -> Option<&str> {
+    let (before, after) = SESSION_MARKS;
+
+    line.trim_end().strip_prefix(before)?.strip_suffix(after)
+}
+
 /// Наибольшая длина пояснения к вызову инструмента, в символах.
 const MAX_TOOL_SUMMARY: usize = 160;
 
@@ -434,6 +450,7 @@ pub fn read(is_answer_open: &mut bool, event: &Value) -> (String, Option<ChatUpd
                 input_summary(&request["input"])
             );
             lines += &format!("{}\n", Phrase::ChatPermission(&question));
+            lines += &whole_input(&request["input"]);
             update = Some(ChatUpdate::PermissionAsked(
                 text(&event["request_id"]),
                 question,
@@ -478,6 +495,35 @@ fn input_summary(value: &Value) -> String {
         }
         .to_string(),
     }
+}
+
+/// Входные данные вызова целиком: каждое поле под своим именем, со всеми строками. Пусто, если
+/// всё уже показал `input_summary`.
+fn whole_input(input: &Value) -> String {
+    let Some(fields) = input.as_object() else {
+        return String::new();
+    };
+    let is_shown = |value: &Value| {
+        value.as_str().is_some_and(|text| {
+            text.lines().count() <= 1 && text.chars().count() <= MAX_TOOL_SUMMARY
+        })
+    };
+    if fields.len() <= 1 && fields.values().all(is_shown) {
+        return String::new();
+    }
+    let field_lines = fields.iter().map(|(name, value)| {
+        let text = value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned);
+        let lines: Vec<&str> = text.lines().collect();
+        match lines[..] {
+            [] => format!("    {name}:\n"),
+            [line] => format!("    {name}: {line}\n"),
+            _ => format!("    {name}:\n        {}\n", lines.join("\n        ")),
+        }
+    });
+
+    field_lines.collect()
 }
 
 /// Короткое пояснение в одну строку: начало `main_text`.
@@ -534,7 +580,8 @@ mod tests {
                 {"type": "tool_use", "name": "Edit", "input": {"file_path": "/p/a.rs", "old_string": "a"}},
             ]}}),
             json!({"type": "control_request", "request_id": "r1", "request": {
-                "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls\n-la"},
+                "subtype": "can_use_tool", "tool_name": "Bash",
+                "input": {"command": "ls\n-la", "timeout": 5},
             }}),
             json!({"type": "system", "subtype": "hook_response", "hook_name": "PostToolUse:Edit",
                 "stderr": "LINT: плохо", "exit_code": 2}),
@@ -559,7 +606,8 @@ mod tests {
 
         assert_eq!(
             transcript,
-            "\n> сделай\n> это\n\nПравлю файл.\n[Edit] /p/a.rs\n[нужно разрешение] Bash: ls… (ещё 1 строка)\n\
+            "\n> сделай\n> это\n\nПравлю файл.\n[Edit] /p/a.rs\n[нужно разрешение] Bash: ls… (ещё 1 строка)\n    \
+             command:\n        ls\n        -la\n    timeout: 5\n\
              [хук PostToolUse:Edit, код 2] LINT: плохо\n[отказ] нельзя\n[ошибка] error_max_turns\n\n"
         );
         assert!(
@@ -581,6 +629,29 @@ mod tests {
         let long = "я".repeat(MAX_TOOL_SUMMARY + 5);
         assert!(command(&format!("{long}\nrm")).ends_with("я… (ещё 1 строка)"));
         assert!(command(&long).ends_with("я…"));
+    }
+
+    #[test]
+    fn permission_shows_the_whole_call() {
+        assert_eq!(whole_input(&json!({"command": "ls"})), "");
+        assert_eq!(
+            whole_input(&json!({"command": "ls\nrm"})).lines().count(),
+            3
+        );
+        let long = "я".repeat(MAX_TOOL_SUMMARY + 5);
+        assert!(whole_input(&json!({"command": long})).contains(&long));
+        let edit = json!({"file_path": "/p/a", "new_string": "", "old_string": "а"});
+        assert_eq!(
+            whole_input(&edit),
+            "    file_path: /p/a\n    new_string:\n    old_string: а\n"
+        );
+        assert_eq!(whole_input(&json!({"list": [1, 2]})), "    list: [1,2]\n");
+    }
+
+    #[test]
+    fn session_is_read_back_from_its_line() {
+        assert_eq!(session_of(&session_line("1-2")), Some("1-2"));
+        assert_eq!(session_of("> привет\n"), None);
     }
 
     #[test]

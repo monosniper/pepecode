@@ -46,21 +46,24 @@ impl HoverCard {
         let padding = PADDING.1 * ui;
         let icon_column = 24.0 * ui;
         let max_width = (area_width as f32 - 2.0 * MARGIN * ui).max(1.0);
-        let mut content_width =
-            problem.map_or(0.0, |(text, _)| text_width(Face::Body, text) + icon_column);
+        let max_prose_width = MAX_DOC_WIDTH * ui;
+        let mut content_width = problem.map_or(0.0, |(text, _)| {
+            (text_width(Face::Body, text) + icon_column).min(max_prose_width)
+        });
         for row in rows {
             let row_width = match row.code {
                 true => text_width(Face::Mono, row.text),
-                false => setter.doc_width(row.text, MAX_DOC_WIDTH * ui, ui),
+                false => setter.doc_width(row.text, max_prose_width, ui),
             };
             content_width = content_width.max(row_width);
         }
         let width =
             (content_width + 2.0 * padding).clamp((MIN_WIDTH * ui).min(max_width), max_width);
         let inner_width = width - 2.0 * padding;
+        let prose_width = inner_width.min(max_prose_width);
         let mut parts: Vec<CardPart> = Vec::new();
         if let Some((text, _)) = problem {
-            let lines = setter.wrap_measured(Face::Body, text, inner_width - icon_column, ui);
+            let lines = setter.wrap_measured(Face::Body, text, prose_width - icon_column, ui);
             parts.push(CardPart::Diag(lines));
         }
         let mut doc = String::new();
@@ -68,7 +71,7 @@ impl HoverCard {
             if !doc.trim().is_empty() {
                 parts.push(CardPart::Doc(setter.lay_doc(
                     doc,
-                    inner_width + ROUNDING,
+                    prose_width + ROUNDING,
                     ui,
                 )));
             }
@@ -404,6 +407,46 @@ mod tests {
             (width - text_width - 2.0 * PADDING.1).abs() < 1.0,
             "{width}"
         );
+    }
+
+    /// Длинное замечание и описание переносятся по ширине прозы, даже если код шире неё.
+    #[test]
+    fn prose_is_not_wider_than_its_limit() {
+        let fonts = Fonts::new();
+        let words = "слово ".repeat(100);
+        let lay = |rows: &[InfoRow]| {
+            HoverCard::lay(rows, Some((&words, true)), 2000, (Scale::DEFAULT, &fonts)).unwrap()
+        };
+        let card = lay(&[]);
+        assert!(
+            card.width <= MAX_DOC_WIDTH + 2.0 * PADDING.1,
+            "{}",
+            card.width
+        );
+        let code = InfoRow {
+            text: &"x".repeat(120),
+            colors: &[],
+            code: true,
+        };
+        let doc = InfoRow {
+            text: &words,
+            colors: &[],
+            code: false,
+        };
+        let card = lay(&[code, doc]);
+        assert!(card.width > MAX_DOC_WIDTH + 2.0 * PADDING.1);
+        for part in &card.parts {
+            let width = match part {
+                CardPart::Diag(lines) => (lines.iter())
+                    .map(|line| fonts.width(Face::Body, line, Scale::DEFAULT))
+                    .fold(0.0, f32::max),
+                CardPart::Doc(lines) => (lines.iter().flatten())
+                    .map(|run| run.x + fonts.width(run.face, run.text.trim_end(), Scale::DEFAULT))
+                    .fold(0.0, f32::max),
+                CardPart::Code(_) => continue,
+            };
+            assert!(width <= MAX_DOC_WIDTH + 1.0, "{width}");
+        }
     }
 
     /// Строки, которые помещаются в карточку по ширине, показаны целиком и в очень узкой панели.

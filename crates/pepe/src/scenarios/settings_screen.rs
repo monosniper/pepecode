@@ -898,6 +898,26 @@ fn gitlab_host_comes_from_the_origin() {
     });
 }
 
+/// Узел из origin проекта токена из `GITLAB_TOKEN` не получает: адрес мог написать кто угодно.
+/// Узлу, который назван в настройках, он достаётся.
+#[test]
+fn token_from_the_environment_goes_only_to_the_configured_host() {
+    super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.set_environment_token("glpat-секрет-3f9a");
+        let origin = "git@git.amocrm.ru:core/core_backend.git";
+        super::vcs::git(h, &["remote", "add", "origin", origin]);
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::WithoutToken).into()), "{texts:?}");
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
+    });
+}
+
 /// Без узла и без origin в карточке только поле адреса.
 #[test]
 fn without_a_host_only_the_address_is_asked() {
@@ -1183,6 +1203,27 @@ fn disconnect_forgets_the_token_and_the_stored_host() {
             texts.contains(&t(UiText::WithoutToken).into()),
             "токен забыт: {texts:?}"
         );
+    });
+}
+
+/// Связка ключей не отдала токен: об этом сказано под полем, а узел остаётся в настройках.
+#[test]
+fn refused_disconnect_keeps_the_host() {
+    in_both_orders(&[], |h| {
+        type_token(h);
+        h.refuse_keyring(Some("связка ключей заперта"));
+        h.click_label(&SCREEN, t(UiText::Disconnect));
+        h.settle();
+        let texts = connection_texts(h);
+        let reason = Phrase::TokenNotForgotten(&"связка ключей заперта").to_string();
+        assert!(texts.contains(&reason), "{texts:?}");
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
+        assert!(texts.contains(&"GitLab · git.example.ru".into()));
+        h.refuse_keyring(None);
+        h.click_label(&SCREEN, t(UiText::Disconnect));
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::NotSet).into()), "{texts:?}");
     });
 }
 

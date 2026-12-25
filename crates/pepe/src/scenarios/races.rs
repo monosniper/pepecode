@@ -356,6 +356,22 @@ fn three_signs_go_to_the_server_at_once_after_the_pause() {
     });
 }
 
+/// О записи сервер узнаёт сразу и после последней правки, даже если пауза набора ещё идёт.
+#[test]
+fn server_is_told_about_the_saved_file() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.take_notices();
+        h.key("x");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.take_notices(), ["change a.rs", "save a.rs"]);
+        h.key("Ctrl+S");
+        h.settle();
+        assert!(h.take_notices().is_empty(), "записывать нечего");
+    });
+}
+
 #[test]
 fn hover_inside_the_pause_sends_the_text_first_and_the_pause_is_over() {
     in_both_orders(FILES, |h| {

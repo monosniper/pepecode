@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use pepe_core::TextPosition;
-use pepe_lib::search::project_search::CONTEXT_CHARS;
+use pepe_lib::search::project_search::{CONTEXT_CHARS, MAX_SEARCHED_FILE_SIZE};
 use pepe_ui::{
     draw::{
         Item,
@@ -1173,6 +1173,20 @@ fn project_replace_without_the_list_of_files_changes_nothing() {
     });
 }
 
+/// Большой файл поиск пропускает, поэтому и замена о нём не говорит.
+#[test]
+fn file_too_large_to_search_is_not_a_failed_replacement() {
+    in_both_orders(REPLACE_FILES, |h| {
+        let large_text = "id7\n".repeat(MAX_SEARCHED_FILE_SIZE as usize / 4 + 1);
+        std::fs::write(h.path("large.txt"), &large_text).unwrap();
+        prepare_replace(h);
+        replace_all(h);
+        h.settle();
+        assert_eq!(h.notice(), Some((&*replaced_message(5, 3), Tone::Done)));
+        assert_eq!(h.on_disk("large.txt"), large_text);
+    });
+}
+
 #[test]
 fn project_replace_edits_open_texts_and_writes_closed_files() {
     in_both_orders(REPLACE_FILES, |h| {
@@ -1214,11 +1228,10 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         assert_eq!(h.on_disk("closed.txt"), "x n3\r\nn4\n");
         assert_eq!(h.on_disk("skipped.txt"), "id5\n");
         assert_eq!(h.notice(), Some((&*replaced_message(4, 2), Tone::Done)));
-        // После замены ищется заново: на диске запрос остался в открытом файле и в том, у которого
-        // снят флажок.
+        // После замены ищется заново: запрос остался только в файле, у которого снят флажок.
         h.advance_and_wake(TYPING_DELAY);
         h.work();
-        assert_eq!(row_count_and_selected(h).0, 2);
+        assert_eq!(row_count_and_selected(h).0, 1);
         let message = h.notice().map(|it| it.0.to_owned());
         assert_eq!(
             message,
@@ -1352,7 +1365,8 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
         );
         assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");
         h.no_writes(false);
-        // Один файл записать не удалось, остальные заменены.
+        // Один файл записать не удалось, остальные заменены. Первый в списке открыт в предпросмотре.
+        h.rewrite("a-first.txt", "id0\n");
         h.rewrite("closed.txt", "id3 §\n");
         h.advance_and_wake(TYPING_DELAY);
         h.work();
@@ -1364,7 +1378,7 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
             "{message}"
         );
         assert!(
-            message.starts_with(&replaced_message(1, 1)),
+            message.starts_with(&replaced_message(2, 2)),
             "итог после упавшей записи: {message}"
         );
         assert_eq!(h.on_disk("closed.txt"), "id3 §\n");

@@ -470,10 +470,7 @@ impl System for RealSystem {
         request: &MergeRequest,
         gitlab: &str,
     ) -> Result<Option<RequestInfo>, String> {
-        // Чужому узлу токен не отправляется.
-        let token = (request.host == gitlab)
-            .then(|| tokens::token(gitlab))
-            .flatten();
+        let token = tokens::token(&request.host, request.host == gitlab);
 
         merge_requests::ask_info(request, token.as_deref())
     }
@@ -530,8 +527,8 @@ impl System for RealSystem {
         connections::github_status()
     }
 
-    fn gitlab_status(&self, host: &str) -> GitlabStatus {
-        connections::gitlab_status(host)
+    fn gitlab_status(&self, host: &str, is_configured: bool) -> GitlabStatus {
+        connections::gitlab_status(host, is_configured)
     }
 
     fn save_token(&self, host: &str, token: &str) -> Result<(), String> {

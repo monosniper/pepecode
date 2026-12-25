@@ -13,12 +13,12 @@ pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use connections::{GitlabState, KeyringInstall};
+use connections::{GitlabState, KeyringInstall, TokenError};
 use msg::{GithubCheck, GitlabCheck, SettingsScreenMsg};
 use pepe_lib::{
     config::settings::Settings,
     editor::list::nearest_selectable,
-    infra::process::LOCAL_TIMEOUT,
+    infra::{panics::internal_error, process::LOCAL_TIMEOUT},
     keymap::keys_page::KeysPage,
     platform::requirements::{self as installation, InstallResult},
     vcs::tokens,
@@ -276,7 +276,7 @@ pub struct SettingsScreen {
     origin: Option<(Option<PathBuf>, Option<String>)>,
     /// Набранный токен, пока он не записан, и почему не записался.
     unsaved_token: Option<String>,
-    token_error: Option<String>,
+    token_error: Option<TokenError>,
     keyring_install: Option<KeyringInstall>,
     is_window_focused: bool,
 }
@@ -437,7 +437,6 @@ impl SettingsScreen {
         self.sync_field(cx);
     }
 
-    /// Запоминает токен узла, а пустой - забывает.
     fn save_token(&self, token: String, cx: &mut Cx<Self>) {
         let Some(host) = self.gitlab_host(cx) else {
             return;
@@ -453,13 +452,37 @@ impl SettingsScreen {
     fn token_saved(&mut self, answer: Answer<Result<(), String>>, cx: &mut Cx<Self>) {
         match answer {
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                self.token_error = Some(error);
+                self.token_error = Some(TokenError::NotSaved(error));
             }
             Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {
                 (self.unsaved_token, self.token_error) = (None, None);
                 self.check_gitlab(cx);
             }
             Answer::Failed => {}
+        }
+    }
+
+    /// Токен узла `host` забыт: узел уходит и из настроек. Если связка ключей отказала, узел
+    /// остаётся в них вместе с токеном.
+    fn token_forgotten(
+        &mut self,
+        host: &str,
+        answer: Answer<Result<(), String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        match answer {
+            Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {
+                if self.is_configured(host, cx) {
+                    cx.send(ConfigMsg::Store(vec![("gitlab".into(), None)]));
+                }
+                self.check_gitlab(cx);
+            }
+            Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                self.token_error = Some(TokenError::NotForgotten(error));
+            }
+            Answer::Failed => {
+                self.token_error = Some(TokenError::NotForgotten(internal_error().into()));
+            }
         }
     }
 
@@ -517,6 +540,11 @@ impl SettingsScreen {
         let host = stored_host.or_else(|| self.origin_host(cx.read::<Project>(&())));
 
         host.map(str::to_owned)
+    }
+
+    /// Назван ли узел `host` в настройках.
+    fn is_configured(&self, host: &str, cx: &Cx<Self>) -> bool {
+        (cx.read::<CurrentSettings>(&())).is_some_and(|settings| settings.settings.gitlab == host)
     }
 
     /// Читает origin проекта, если он ещё не прочитан.
@@ -582,10 +610,11 @@ impl SettingsScreen {
             return;
         };
         let asked_host = host.clone();
+        let is_configured = self.is_configured(&host, cx);
         self.asked_gitlab = Some(host.clone());
         self.gitlab_status = None;
         let query = Query::new(WorkQueue::Programs, move |system| GitlabCheck {
-            status: system.gitlab_status(&host),
+            status: system.gitlab_status(&host, is_configured),
             time: system.local_time().map(|time| (time.hour, time.minute)),
         });
         let query = query.in_slot(GITLAB).indicator(WorkIndicator::Connecting);
@@ -617,12 +646,17 @@ impl SettingsScreen {
     /// Забывает токен узла, а узел, записанный в настройках, убирает из них.
     fn disconnect(&mut self, cx: &mut Cx<Self>) {
         (self.unsaved_token, self.token_error) = (None, None);
-        self.save_token(String::new(), cx);
-        let is_stored = (cx.read::<CurrentSettings>(&()))
-            .is_some_and(|settings| !settings.settings.gitlab.is_empty());
-        if is_stored {
-            cx.send(ConfigMsg::Store(vec![("gitlab".into(), None)]));
-        }
+        let Some(host) = self.gitlab_host(cx) else {
+            return;
+        };
+        let forgotten = host.clone();
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.save_token(&host, "")
+        });
+        let query = query.indicator(WorkIndicator::SavingSettings);
+        cx.query(query, move |answer| {
+            SettingsScreenMsg::TokenForgotten(forgotten.clone(), answer)
+        });
     }
 }
 
@@ -665,6 +699,9 @@ impl Component for SettingsScreen {
                 }
             }
             SettingsScreenMsg::TokenSaved(answer) => self.token_saved(answer, cx),
+            SettingsScreenMsg::TokenForgotten(host, answer) => {
+                self.token_forgotten(&host, answer, cx);
+            }
             SettingsScreenMsg::KeyringInstalled(answer) => self.keyring_installed(answer, cx),
             SettingsScreenMsg::Pasted(field, clipboard) => {
                 self.paste_clipboard(field, clipboard, cx)

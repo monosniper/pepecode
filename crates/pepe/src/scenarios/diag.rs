@@ -477,6 +477,27 @@ fn fix_without_its_edit_is_finished_by_the_server() {
     });
 }
 
+/// Исправление меняет и закрытый файл: открытый не тронут, а у курсора сказано почему.
+#[test]
+fn fix_of_several_files_is_not_applied_by_half() {
+    in_both_orders(FILES, |h| {
+        place_caret_at_fixable_problem(h);
+        let mut fix = fix_json(h, "Вынести", "fn b() {}\n", true);
+        let other_file = lsp::uri(&h.path("a.txt"));
+        let changes = fix["edit"]["changes"].as_object_mut().unwrap();
+        let edits = changes.values().next().unwrap().clone();
+        changes.insert(other_file.as_str().into(), edits);
+        h.answers(ACTION, Ok(json!([fix])));
+        let text = h.text("a.rs");
+        h.key("Alt+Enter");
+        h.settle();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), text);
+        assert_eq!(caret_tip_lines(h), [t(UiText::FixChangesOtherFiles)]);
+    });
+}
+
 #[test]
 fn fix_of_the_former_text_is_dropped() {
     in_both_orders(FILES, |h| {

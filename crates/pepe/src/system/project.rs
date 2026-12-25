@@ -11,7 +11,7 @@ use pepe_lib::{
     search::project_search::{
         FoundLine,
         replace::{ReplaceError, prepare_replacement, replaced_text},
-        scan::{self, FoundLines},
+        scan::{self, FoundLines, OpenTexts},
     },
 };
 use pepe_ui::text::{Phrase, UiText, t};
@@ -22,8 +22,7 @@ pub struct ProjectQuery {
     pub query: Arc<Query>,
     /// Искомое в том виде, в каком его набрали.
     pub text: String,
-    /// Кодировки открытых файлов не в UTF-8.
-    pub encodings: scan::Encodings,
+    pub open_texts: OpenTexts,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,14 +46,14 @@ pub fn search_project(
         root,
         query,
         text,
-        encodings,
+        open_texts,
     } = project_query;
     let is_cancelled = || !is_needed();
     let FoundLines {
         lines,
         is_truncated,
         is_incomplete,
-    } = scan::search(root, query, encodings, &is_cancelled);
+    } = scan::search(root, query, open_texts, &is_cancelled);
     let needs_suggestion = lines.is_empty() && is_needed() && !query.flags().regex;
 
     ProjectMatches {
@@ -86,11 +85,12 @@ impl Replacement {
 }
 
 /// Есть ли в файле что менять. Если замену нельзя записать в кодировке файла, ответ тоже "да": об
-/// этом сообщит сама запись.
+/// этом сообщит сама запись. Файл, который велик или не читается, поиск пропускает, поэтому и
+/// менять в нём нечего.
 pub fn has_matches(path: &Path, replacement: &Replacement) -> bool {
-    !matches!(
+    matches!(
         replaced_text(path, replacement.query_and_replacement()),
-        Ok(None)
+        Ok(Some(_)) | Err(ReplaceError::Unencodable(_))
     )
 }
 

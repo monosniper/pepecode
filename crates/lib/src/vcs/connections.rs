@@ -93,8 +93,8 @@ fn ask_ssh(host: &str) -> String {
     output.unwrap_or_else(|error| error)
 }
 
-fn token_status(host: &str) -> TokenStatus {
-    let Some(token) = token(host) else {
+fn token_status(host: &str, is_configured: bool) -> TokenStatus {
+    let Some(token) = token(host, is_configured) else {
         return TokenStatus::Missing;
     };
     let mask = masked(&token);
@@ -117,14 +117,14 @@ fn token_status(host: &str) -> TokenStatus {
 }
 
 /// Проверяет подключение к узлу GitLab `host`. Спрашивает сервер, поэтому вызывается из фонового
-/// потока; токен отправляется только на этот узел.
-pub fn gitlab_status(host: &str) -> GitlabStatus {
+/// потока; токен отправляется только на этот узел. `is_configured` - узел назван в настройках.
+pub fn gitlab_status(host: &str, is_configured: bool) -> GitlabStatus {
     let (ssh, token) = thread::scope(|scope| {
         let ssh = scope.spawn(|| ssh_user(host, greeted_user));
 
         (
             ssh.join().unwrap_or_else(|_| Err(String::new())),
-            token_status(host),
+            token_status(host, is_configured),
         )
     });
 

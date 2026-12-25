@@ -41,12 +41,19 @@ pub(super) enum KeyringInstall {
     InTerminal,
 }
 
+/// Чего не сделала связка ключей и почему.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum TokenError {
+    NotSaved(String),
+    NotForgotten(String),
+}
+
 /// Строка под полем токена: идущая установка, её отказ или нехватка программы связки ключей
-/// (`lacks_keyring`) с кнопкой, а без них - почему токен не записан (`error`).
+/// (`lacks_keyring`) с кнопкой, а без них - отказ связки ключей (`error`).
 pub(super) fn token_notice(
     install: Option<&KeyringInstall>,
     lacks_keyring: bool,
-    error: Option<&str>,
+    error: Option<&TokenError>,
 ) -> Option<TokenNotice> {
     let package = environment::package(tokens::PROGRAM).unwrap_or_default();
     let notice = |tone, text: String, button: Option<UiText>| TokenNotice {
@@ -83,7 +90,10 @@ pub(super) fn token_notice(
         ),
         (_, false) => notice(
             ConnectionTone::Fails,
-            Phrase::TokenNotSaved(&error?).to_string(),
+            match error? {
+                TokenError::NotSaved(error) => Phrase::TokenNotSaved(error).to_string(),
+                TokenError::NotForgotten(error) => Phrase::TokenNotForgotten(error).to_string(),
+            },
             None,
         ),
     })
