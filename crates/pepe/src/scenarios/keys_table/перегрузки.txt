@@ -25,6 +25,8 @@ Alt+J | курсоры: 1:7-1:4; подсказка:
 Ctrl+Alt+Shift+J | курсоры: 1:7-1:4; подсказка:
 Ctrl+K | статус: в проекте нет репозитория git
 Ctrl+Alt+K | статус: в проекте нет репозитория git
+Ctrl+Alt+L | работа: Formatting; форматирование:
+Ctrl+Alt+Shift+L | работа: Formatting; форматирование:
 Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false

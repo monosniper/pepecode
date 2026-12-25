@@ -544,11 +544,11 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Completion, ComponentCall::HitTest) => {
             (completion::open_list, completion::hover_list)
         }
-        (ComponentId::Formatting, ComponentCall::Handle | ComponentCall::ComputeView) => {
-            (open_text, formatting::format_shown)
-        }
+        (ComponentId::Formatting, ComponentCall::Handle) => (open_text, formatting::format_shown),
         (ComponentId::Formatting, ComponentCall::Changed) => (do_nothing, open_file),
-        (ComponentId::Formatting, ComponentCall::Paint) => (open_text, formatting::show_toast),
+        (ComponentId::Formatting, ComponentCall::ComputeView | ComponentCall::Paint) => {
+            (open_text, formatting::show_toast)
+        }
         (ComponentId::Formatting, ComponentCall::HitTest) => {
             (formatting::show_toast, formatting::hover_toast)
         }

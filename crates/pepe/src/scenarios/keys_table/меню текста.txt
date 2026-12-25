@@ -35,6 +35,8 @@ Ctrl+K | меню:
 Ctrl+Alt+K | меню:
 Ctrl+Shift+K | меню:
 Ctrl+Alt+Shift+K | меню:
+Ctrl+Alt+L | меню:
+Ctrl+Alt+Shift+L | меню:
 Ctrl+Shift+M | меню:
 Ctrl+Alt+Shift+M | меню:
 Ctrl+Shift+N | меню:
@@ -242,22 +244,22 @@ Shift+Insert | меню:
 Ctrl+Shift+Insert | меню:
 Alt+Shift+Insert | меню:
 Ctrl+Alt+Shift+Insert | меню:
-End | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Ctrl+End | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Alt+End | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Ctrl+Alt+End | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Shift+End | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Ctrl+Shift+End | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Alt+Shift+End | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Ctrl+Alt+Shift+End | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-PageDown | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Ctrl+PageDown | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Alt+PageDown | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Ctrl+Alt+PageDown | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Shift+PageDown | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Ctrl+Shift+PageDown | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Alt+Shift+PageDown | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
-Ctrl+Alt+Shift+PageDown | меню: "Git Blame" из 7 строк, выбрана 6, фильтр ""
+End | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Ctrl+End | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Alt+End | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Ctrl+Alt+End | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Shift+End | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Ctrl+Shift+End | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Alt+Shift+End | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Ctrl+Alt+Shift+End | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+PageDown | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Ctrl+PageDown | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Alt+PageDown | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Ctrl+Alt+PageDown | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Shift+PageDown | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Ctrl+Shift+PageDown | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Alt+Shift+PageDown | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
+Ctrl+Alt+Shift+PageDown | меню: "Git Blame" из 8 строк, выбрана 7, фильтр ""
 Left | меню:
 Ctrl+Left | меню:
 Alt+Left | меню:
@@ -274,20 +276,20 @@ Shift+Right | меню:
 Ctrl+Shift+Right | меню:
 Alt+Shift+Right | меню:
 Ctrl+Alt+Shift+Right | меню:
-Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Ctrl+Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Alt+Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Ctrl+Alt+Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Shift+Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Ctrl+Shift+Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Alt+Shift+Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Ctrl+Alt+Shift+Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Super+Down | меню: "Git Blame" из 7 строк, выбрана 1, фильтр ""
-Space | меню: "Git Blame" из 6 строк, выбрана 0, фильтр " "
+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Ctrl+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Alt+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Ctrl+Alt+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Shift+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Ctrl+Shift+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Alt+Shift+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Ctrl+Alt+Shift+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Super+Down | меню: "Git Blame" из 8 строк, выбрана 1, фильтр ""
+Space | меню: "Git Blame" из 7 строк, выбрана 0, фильтр " "
 Ctrl+Space | меню:
 Alt+Space | меню:
 Ctrl+Alt+Space | меню:
-Shift+Space | меню: "Git Blame" из 6 строк, выбрана 0, фильтр " "
+Shift+Space | меню: "Git Blame" из 7 строк, выбрана 0, фильтр " "
 Ctrl+Shift+Space | меню:
 Alt+Shift+Space | меню:
 Ctrl+Alt+Shift+Space | меню:

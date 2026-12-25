@@ -56,6 +56,10 @@
 текст "Git Blame" Onest 400	00ece9e5
 текст "Ctrl+V" JetBrains Mono 400	00908d89
 текст "Paste" Onest 400	00ece9e5
+значок List	00908d89
+текст "Ctrl+Alt+L" JetBrains Mono 400	00908d89
+текст "Format File" Onest 400	00ece9e5
+текст "no formatter" Onest 400	00908d89
 текст "Alt+↑" JetBrains Mono 400	00908d89
 текст "Move Line Up" Onest 400	00ece9e5
 текст "Alt+↓" JetBrains Mono 400	00908d89
