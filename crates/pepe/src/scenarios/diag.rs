@@ -86,7 +86,7 @@ fn problem(line: usize, (from, to): (usize, usize), message: &str) -> Problem {
         end: position(line, to),
         is_error: true,
         message: message.into(),
-        diagnostic: None,
+        diagnostic: super::harness::sent_diagnostic(message),
     }
 }
 

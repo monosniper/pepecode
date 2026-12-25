@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 
-use lsp_types::Diagnostic;
 use pepe_core::TextPosition;
 use pepe_lib::{
     config::settings::{Check, Settings},
@@ -206,10 +205,7 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
             end: position(0, end),
             is_error: true,
             message: message.into(),
-            diagnostic: Some(Arc::new(Diagnostic {
-                message: message.into(),
-                ..Default::default()
-            })),
+            diagnostic: harness::sent_diagnostic(message),
         };
         let path = h.path("a.rs");
         let revision = h.see::<Text>(&path).map(|text| text.revision());

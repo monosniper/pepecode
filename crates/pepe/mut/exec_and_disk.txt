@@ -610,6 +610,9 @@
 
 # exec_and_disk.3.20 паника правки в аварийную копию не пишет
 @ exec/mod.rs
+         if panic_count >= MAX_PANICS || !is_reset {
+-            self.rescue();
+@ exec/mod.rs
          let publish_steps = self.step_stack.split_off(height_before_publish);
 -        self.rescue();
 
@@ -617,8 +620,6 @@
 @ exec/mod.rs
          let publish_steps = self.step_stack.split_off(height_before_publish);
 -        self.rescue();
-         if panic_count >= MAX_PANICS || !is_reset {
-+            self.rescue();
 
 # exec_and_disk.3.22 аварийная копия пишется до публикации
 @ exec/mod.rs

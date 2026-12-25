@@ -827,12 +827,14 @@ impl Exec {
             self.publish(std::mem::take(&mut effects.touched_views), Vec::new());
             is_reset = !self.crashed;
         }
+        if panic_count >= MAX_PANICS || !is_reset {
+            self.rescue();
+
+            return self.give_up();
+        }
         // О видах, сменившихся при публикации, наблюдатели узнают раньше всего остального.
         let publish_steps = self.step_stack.split_off(height_before_publish);
         self.rescue();
-        if panic_count >= MAX_PANICS || !is_reset {
-            return self.give_up();
-        }
         self.push(Step::Event(Event::Exec(ExecEvent::ComponentPanicked(
             component,
         ))));

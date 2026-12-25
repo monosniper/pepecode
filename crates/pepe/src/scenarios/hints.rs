@@ -669,7 +669,7 @@ fn send_problems(h: &mut Harness) {
         },
         is_error: true,
         message: message.into(),
-        diagnostic: None,
+        diagnostic: super::harness::sent_diagnostic(message),
     };
     let problems = vec![problem(0, 5, "нет alpha"), problem(1, 5, "нет gamma")];
     h.signal(|| ServerEvent::Problems {

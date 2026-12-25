@@ -14,7 +14,7 @@ while True:
     message = json.loads(sys.stdin.buffer.read(length))
     method, params = message.get('method'), message.get('params', {})
     if method == 'initialize':
-        send({'id': message['id'], 'result': {'capabilities': {'documentSymbolProvider': True}}})
+        send({'id': message['id'], 'result': {'capabilities': {'documentSymbolProvider': True, 'hoverProvider': True}}})
         send({'id': 1, 'method': 'workspace/configuration', 'params': {'items': [{}]}})
     elif method in ('textDocument/didOpen', 'textDocument/didChange'):
         doc = params['textDocument']
