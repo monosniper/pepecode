@@ -165,8 +165,8 @@
 
 # status_bar.7.32 изменение снаружи на диске: отказ записи без причины
 @ disk/mod.rs
--            Answer::Fresh(WriteResult::Refused) => Some(SaveFailure::ChangedOutside),
-+            Answer::Fresh(WriteResult::Refused) => Some(SaveFailure::Io(String::new())),
+-            Answer::Fresh(WriteResult::Refused(_)) => Some(SaveFailure::ChangedOutside),
++            Answer::Fresh(WriteResult::Refused(_)) => Some(SaveFailure::Io(String::new())),
 
 # status_bar.7.35 выделенное видно и при строке ввода
 @ status/bar.rs

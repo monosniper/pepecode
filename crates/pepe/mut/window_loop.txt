@@ -135,8 +135,8 @@
 
 # window_loop.3c.35 сервер переживает редактор
 @ system/server_processes.rs
--        processes.for_each(process::end);
-+        processes.for_each(drop);
+-    processes.into_iter().for_each(process::end);
++    processes.into_iter().for_each(drop);
 
 # window_loop.3c.38 замечания не будят цикл
 @ system/server_processes.rs

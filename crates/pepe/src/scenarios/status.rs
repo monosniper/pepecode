@@ -115,7 +115,11 @@ fn sign_goes_out_at_every_end_of_the_work() {
         h.panic_at(ComponentId::Texts, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_panicked();
-        assert_eq!(work_indicators(h), [WorkIndicator::Opening], "читается снова");
+        assert_eq!(
+            work_indicators(h),
+            [WorkIndicator::Opening],
+            "читается снова"
+        );
         h.settle();
         assert_eq!(work_indicators(h), [], "хозяин сброшен");
         assert_eq!(h.text("b.txt"), "два\n");

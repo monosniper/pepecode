@@ -21,7 +21,9 @@
 # claude_chats.22.04 сброс ClaudeChats не снимает стенограммы у Disk
 @ disk/mod.rs
              Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {
--                self.active_transcripts.clear()
+-                for path in std::mem::take(&mut self.active_transcripts) {
+-                    self.check(&path, cx);
+-                }
              }
 
 # claude_chats.22.05 переименованная стенограмма сверяется с диском, пока чат идёт

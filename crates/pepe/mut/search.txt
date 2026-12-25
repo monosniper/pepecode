@@ -223,8 +223,8 @@
 
 # search.14.41 после замены окошко показывает прежнее
 @ search/replace.rs
--        if self.grep().is_some() {
-+        if self.grep().is_none() {
+-            grep.is_replacing = false;
++            grep.is_replacing = false; return;
 
 # search.14.42 выбор файла не стоит на месте при новом обходе
 @ search/files.rs

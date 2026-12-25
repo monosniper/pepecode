@@ -78,6 +78,7 @@
 
 # input_routing.7.1 сообщение о сбое снимает команда, которая его вызвала
 @ status/mod.rs
+                 self.show_notice(internal_error().into(), Tone::Error, cx);
 -                self.shows_internal_error = true;
 
 # input_routing.7.3 просьба записать чистый текст сообщения не снимает

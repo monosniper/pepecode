@@ -61,8 +61,8 @@
 
 # diffs.13 решённый файл не отмечается в индексе удалённым
 @ diffs/merge.rs
--        let is_deleted = has_missing_side && text.snapshot.text().is_empty();
-+        let is_deleted = has_missing_side && false;
+-        let is_deleted = takes_deletion && text.snapshot.text().is_empty();
++        let is_deleted = takes_deletion && false;
 
 # diffs.14 колонки не выравниваются
 @ diffs/merge.rs

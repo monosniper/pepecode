@@ -552,10 +552,6 @@ impl Component for Session {
     /// пришло `SessionMsg::SaveQueued`, запись не ушла: записанным не считается ничего, и она
     /// назначается снова.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
-        let mut edited_texts = std::mem::take(&mut self.edited_texts);
-        for edited_text in edited_texts.values_mut() {
-            edited_text.is_copied = false;
-        }
         *self = Session {
             root: self.root.take(),
             is_read: self.is_read,
@@ -574,11 +570,14 @@ impl Component for Session {
             restoring_copies: std::mem::take(&mut self.restoring_copies),
             unavailable_tabs: std::mem::take(&mut self.unavailable_tabs),
             is_copy_failure_reported: self.is_copy_failure_reported,
-            copy_at: (!edited_texts.is_empty()).then_some(cx.now),
-            edited_texts,
+            edited_texts: std::mem::take(&mut self.edited_texts),
             review_root: self.review_root.take(),
             ..Session::default()
         };
+        for edited_text in self.edited_texts.values_mut() {
+            edited_text.is_copied = false;
+        }
+        self.copy_at = (!self.edited_texts.is_empty()).then_some(cx.now);
         if let Some(root) = self.project().filter(|_| !self.is_read).cloned() {
             self.read_session(root, cx);
         }
