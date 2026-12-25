@@ -2,7 +2,7 @@
 //! текстов и запись закрытых файлов, отмена во всех файлах, отказы сервера и чужие изменения.
 
 use pepe_ui::{
-    draw::parts::Tone,
+    draw::parts::{Tone, VISIBLE_ROWS},
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };
@@ -911,28 +911,29 @@ fn menu_of_a_text_with_a_server_offers_the_rename() {
     });
 }
 
-/// Длинный список файлов листают колесо и клавиши.
-#[test]
-fn long_list_of_files_scrolls() {
-    const NAMES: [&str; 30] = [
-        "a.rs", "f01.rs", "f02.rs", "f03.rs", "f04.rs", "f05.rs", "f06.rs", "f07.rs", "f08.rs",
-        "f09.rs", "f10.rs", "f11.rs", "f12.rs", "f13.rs", "f14.rs", "f15.rs", "f16.rs", "f17.rs",
-        "f18.rs", "f19.rs", "f20.rs", "f21.rs", "f22.rs", "f23.rs", "f24.rs", "f25.rs", "f26.rs",
-        "f27.rs", "f28.rs", "f29.rs",
-    ];
-    static TEXTS: [(&str, &str); 30] = {
-        let mut texts = [("", "fn alpha() {}\n"); 30];
-        let mut index = 0;
-        while index < NAMES.len() {
-            texts[index].0 = NAMES[index];
-            index += 1;
-        }
+const LONG_LIST_NAMES: [&str; 30] = [
+    "a.rs", "f01.rs", "f02.rs", "f03.rs", "f04.rs", "f05.rs", "f06.rs", "f07.rs", "f08.rs",
+    "f09.rs", "f10.rs", "f11.rs", "f12.rs", "f13.rs", "f14.rs", "f15.rs", "f16.rs", "f17.rs",
+    "f18.rs", "f19.rs", "f20.rs", "f21.rs", "f22.rs", "f23.rs", "f24.rs", "f25.rs", "f26.rs",
+    "f27.rs", "f28.rs", "f29.rs",
+];
+static LONG_LIST: [(&str, &str); 30] = {
+    let mut texts = [("", "fn alpha() {}\n"); 30];
+    let mut index = 0;
+    while index < LONG_LIST_NAMES.len() {
+        texts[index].0 = LONG_LIST_NAMES[index];
+        index += 1;
+    }
 
-        texts
-    };
-    in_both_orders(&TEXTS, |h| {
+    texts
+};
+
+/// Длинный список файлов в предпросмотре листают колесо и клавиши.
+#[test]
+fn long_preview_scrolls() {
+    in_both_orders(&LONG_LIST, |h| {
         h.resize(900.0, 500.0);
-        prepare_server_with(h, json!({"prepareProvider": true}), &TEXTS);
+        prepare_server_with(h, json!({"prepareProvider": true}), &LONG_LIST);
         open_field(h);
         submit(h, "beta");
         let is_shown = |h: &Harness, name: &str| preview_texts(h).iter().any(|it| it == name);
@@ -951,6 +952,46 @@ fn long_list_of_files_scrolls() {
         h.key("PageDown");
         h.settle();
         assert!(!is_shown(h, "f01.rs"));
+        h.key("Esc");
+    });
+}
+
+/// Длинный список изменённых файлов в вопросе листают колесо и клавиши, а окошко остаётся в окне.
+#[test]
+fn long_question_about_changed_files_scrolls() {
+    in_both_orders(&LONG_LIST, |h| {
+        h.resize(900.0, 700.0);
+        prepare_server_with(h, json!({"prepareProvider": true}), &LONG_LIST);
+        open_field(h);
+        submit(h, "beta");
+        for name in &LONG_LIST_NAMES[1..] {
+            std::fs::write(h.path(name), "чужое\n").unwrap();
+        }
+        h.key("Enter");
+        h.settle();
+        let first_row = |h: &Harness| dialog(h).unwrap().first_row;
+        let last = LONG_LIST.len() - 1 - VISIBLE_ROWS;
+        assert_eq!(first_row(h), 0);
+        let modal = AreaKey {
+            component: ComponentId::Popup,
+            area: AreaId::Modal,
+        };
+        let place = place_of(&h.exec, &modal).unwrap();
+        assert!(place.y + place.height < 700.0, "{place:?}");
+        let on_list = h.label(&modal, "f05.rs");
+        h.wheel(on_list, 1.0);
+        assert_eq!(first_row(h), 1);
+        h.key("PageDown");
+        assert_eq!(first_row(h), 1 + VISIBLE_ROWS);
+        h.key("End");
+        assert_eq!(first_row(h), last);
+        h.key("Down");
+        assert_eq!(first_row(h), last);
+        assert!(h.rows(&modal).iter().any(|(_, text)| text == "f29.rs"));
+        h.key("Up");
+        assert_eq!(first_row(h), last - 1);
+        h.key("Home");
+        assert_eq!(first_row(h), 0);
         h.key("Esc");
     });
 }

@@ -102,42 +102,42 @@
 -            Answer::Fresh(Err(error)) => return self.show_error(error, cx),
 +            Answer::Fresh(Err(_)) => RenamePlan::default(),
 
-# symbol_rename.18 отмена в одном файле не трогает остальные
+# symbol_rename.22 отмена в одном файле не трогает остальные
 @ texts/edit.rs
 -            return cx.send(SymbolRenameMsg::Restore(RestoreRequest {
 +            return cx.send(SymbolRenameMsg::RestoreEdited(RestoreRequest {
 
-# symbol_rename.19 изменённый с тех пор файл возвращается без вопроса
+# symbol_rename.23 изменённый с тех пор файл возвращается без вопроса
 @ symbol_rename/undo.rs
 -                        writes.changed.push(file);
 +                        ready.push(file);
 
-# symbol_rename.20 возврат имени стирает чужие изменения
+# symbol_rename.24 возврат имени стирает чужие изменения
 @ symbol_rename/undo.rs
 -        RestoredFile::Changed(write(super::plan::edited(&current, edits)), missed)
 +        RestoredFile::Changed(write(target.clone()), missed + 0 * edits.len())
 
-# symbol_rename.21 места в строках и комментариях отмечены сразу
+# symbol_rename.25 места в строках и комментариях отмечены сразу
 @ symbol_rename/plan.rs
 -                (place.kind, place.is_checked) = (PlaceKind::Text, false);
 +                (place.kind, place.is_checked) = (PlaceKind::Text, true);
 
-# symbol_rename.22 подстановка в строку считается строкой
+# symbol_rename.26 подстановка в строку считается строкой
 @ symbol_rename/plan.rs
 -    let is_substituted = before.ends_with(['{', '$']);
 +    let is_substituted = before.is_empty() && before.ends_with(['{', '$']);
 
-# symbol_rename.23 "Только здесь" меняет все отмеченные места
+# symbol_rename.27 "Только здесь" меняет все отмеченные места
 @ symbol_rename/preview.rs
 -                        place.is_checked = file.path == preview.path && place.start == preview.at;
 +                        place.is_checked |= file.path == preview.path && place.start == preview.at;
 
-# symbol_rename.24 предпросмотр открывается и без других мест
+# symbol_rename.28 предпросмотр открывается и без других мест
 @ symbol_rename/mod.rs
 -        if !is_elsewhere {
 +        if !is_elsewhere && self.serial == 0 {
 
-# symbol_rename.25 имя в тексте, который правили после переименования, не возвращается
+# symbol_rename.29 имя в тексте, который правили после переименования, не возвращается
 @ symbol_rename/undo.rs
 -        if !edits.is_empty() {
 +        if edits.is_empty() {
