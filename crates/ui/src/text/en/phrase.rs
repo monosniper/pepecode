@@ -168,6 +168,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ForServer(title) => write!(f, "{title} code insight"),
         Phrase::ForHighlight(title) => write!(f, "{title} highlighting"),
         Phrase::NotInstalledBecause(error) => write!(f, "Not installed: {error}"),
+        Phrase::NeedProgram { program, package } => {
+            write!(f, "The {program} program is required ({package} package)")
+        }
+        Phrase::PackageNotInstalled { package, error } => match error.to_string().is_empty() {
+            true => write!(f, "Could not install {package}"),
+            false => write!(f, "Could not install {package}: {error}"),
+        },
         Phrase::ServerFor(language) => write!(f, "{language} language server"),
         Phrase::HighlightFor(language) => write!(f, "{language} highlighting"),
         Phrase::CopiedText(text) => write!(f, "Copied: {text}"),
@@ -704,7 +711,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             )
         }
         Phrase::CheckedAt(hour, minute) => write!(f, "checked at {hour}:{minute:02}"),
-        Phrase::TokenNotSaved(value) => write!(f, "the token was not saved: {value}"),
+        Phrase::TokenNotSaved(value) => write!(f, "The token was not saved: {value}"),
     }
 }
 

@@ -196,11 +196,12 @@ pub(super) fn under(
         .and_then(|index| row_spot(index + 1, None))
 }
 
-/// Рисует раздел в месте размером `size`, прокрученный на `scroll`; `selected` - выбранная строка.
+/// Рисует раздел в месте размером `size`, прокрученный на `scroll`; `focused` - выбранная строка с
+/// видимым кольцом фокуса.
 pub(super) fn paint(
     painter: &mut Painter,
     frame: SettingsColumns,
-    (view, scroll, selected): (&AboutView, f32, usize),
+    (view, scroll, focused): (&AboutView, f32, Option<usize>),
     (width, height): (usize, usize),
     hovered: Option<SettingsSpot>,
 ) {
@@ -219,11 +220,17 @@ pub(super) fn paint(
             Some(SettingsSpot::Spot(SettingsPart::Row(row, part))) => Some((row, part)),
             _ => None,
         };
-        paint_status(painter, view, &layout, shift, (selected == 0, hovered_row));
+        paint_status(
+            painter,
+            view,
+            &layout,
+            shift,
+            (focused == Some(0), hovered_row),
+        );
         for (index, row) in view.rows.iter().enumerate() {
             let rect = shifted(layout.row(index), shift);
             let is_hovered = hovered_row == Some((index + 1, None));
-            paint_row(painter, row, rect, (selected == index + 1, is_hovered));
+            paint_row(painter, row, rect, (focused == Some(index + 1), is_hovered));
         }
     });
 }

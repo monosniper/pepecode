@@ -113,8 +113,15 @@ impl MissingRequirement {
     }
 }
 
+/// Системный пакет с программой `program`, если он есть в таблице проверки окружения.
+pub fn package_of(program: &'static str) -> Option<Installable> {
+    let package = environment::package(program)?;
+
+    Some(Installable::Package { program, package })
+}
+
 /// Не найдена ли программа `name` при проверке `requirements`.
-fn lacks(requirements: &[Requirement], name: &str) -> bool {
+pub fn lacks(requirements: &[Requirement], name: &str) -> bool {
     (requirements.iter()).any(|requirement| requirement.name == name && requirement.found.is_none())
 }
 
@@ -144,10 +151,7 @@ pub fn lacking(
             .then_some(MissingRequirement { missing, purpose });
     }
     programs.iter().find_map(|&program| {
-        let missing = match environment::package(program) {
-            Some(package) => Installable::Package { program, package },
-            None => Installable::Rust(program),
-        };
+        let missing = package_of(program).unwrap_or(Installable::Rust(program));
 
         lacks(requirements, program).then_some(MissingRequirement { missing, purpose })
     })

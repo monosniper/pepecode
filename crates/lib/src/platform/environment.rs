@@ -55,7 +55,7 @@ impl fmt::Display for RequirementPurpose {
 }
 
 /// Программы, которые ищутся в PATH: имя, функция, системный пакет.
-const PROGRAMS: [(&str, UiText, &str); 10] = [
+const PROGRAMS: [(&str, UiText, &str); 11] = [
     ("git", UiText::UseGit, "git"),
     ("ffmpeg", UiText::UseVideo, "ffmpeg"),
     ("ffprobe", UiText::UseVideo, "ffmpeg"),
@@ -66,6 +66,11 @@ const PROGRAMS: [(&str, UiText, &str); 10] = [
     ("7z", UiText::UseSevenZ, "p7zip-full"),
     ("unrar", UiText::UseRar, "unrar"),
     ("curl", UiText::UseCurl, "curl"),
+    (
+        crate::vcs::tokens::PROGRAM,
+        UiText::UseKeyring,
+        "libsecret-tools",
+    ),
 ];
 const CLAUDE: &str = "npm install -g @anthropic-ai/claude-code";
 /// node и npm ставятся одним системным пакетом.
@@ -296,6 +301,7 @@ mod tests {
             "7z",
             "unrar",
             "curl",
+            "secret-tool",
             "claude",
             "node",
             "npm",

@@ -13,11 +13,15 @@ pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use connections::GitlabState;
+use connections::{GitlabState, KeyringInstall};
 use msg::{GithubCheck, GitlabCheck, SettingsScreenMsg};
 use pepe_lib::{
-    config::settings::Settings, editor::list::nearest_selectable, infra::process::LOCAL_TIMEOUT,
+    config::settings::Settings,
+    editor::list::nearest_selectable,
+    infra::process::LOCAL_TIMEOUT,
     keymap::keys_page::KeysPage,
+    platform::requirements::{self as installation, InstallResult},
+    vcs::tokens,
 };
 use pepe_ui::{
     draw::{
@@ -28,6 +32,7 @@ use pepe_ui::{
         },
     },
     keys::KeyAction,
+    text::{UiText, t},
     theme::Theme,
 };
 use rows::{
@@ -70,6 +75,7 @@ const SCROLL_DEADLINE: &str = "движение колонки настроек"
 const ORIGIN: RequestSlot = RequestSlot::new("gitlab origin");
 const GITLAB: RequestSlot = RequestSlot::new("gitlab status");
 const GITHUB: RequestSlot = RequestSlot::new("github status");
+const KEYRING_INSTALL: RequestSlot = RequestSlot::new("keyring install");
 
 const FIELD_AREA: AreaKey = AreaKey {
     component: ComponentId::SettingsScreen,
@@ -133,6 +139,8 @@ struct OpenScreen {
     section: usize,
     /// Выбранная строка раздела.
     row: usize,
+    /// Выбор двигали клавишами, а не указателем: у выбранной строки видно кольцо фокуса.
+    focus_visible: bool,
     list_scroll: ListScroll,
     keys: KeysPage<Field>,
     /// Поле узла GitLab или его токена, пока его правят.
@@ -264,6 +272,10 @@ pub struct SettingsScreen {
     github_status: Option<GithubCheck>,
     /// Проект, origin которого прочитан или читается, и узел GitLab в нём.
     origin: Option<(Option<PathBuf>, Option<String>)>,
+    /// Набранный токен, пока он не записан, и почему не записался.
+    unsaved_token: Option<String>,
+    token_error: Option<String>,
+    keyring_install: Option<KeyringInstall>,
     is_window_focused: bool,
 }
 
@@ -347,6 +359,7 @@ impl SettingsScreen {
                 let screen = OpenScreen {
                     section,
                     row: first_row,
+                    focus_visible: false,
                     list_scroll: ListScroll::default(),
                     keys: KeysPage::default(),
                     gitlab: None,
@@ -361,6 +374,8 @@ impl SettingsScreen {
             }
         }
         if section == CONNECTIONS {
+            // Есть ли программа связки ключей, говорит свежая проверка окружения.
+            cx.send(RequirementsMsg::Recheck);
             self.read_origin(cx);
             if !self.asked_github {
                 self.check_github(cx);
@@ -407,8 +422,11 @@ impl SettingsScreen {
         let typed = field.text().trim().to_owned();
         let edits_token = std::mem::take(&mut screen.edits_token);
         match edits_token {
-            true if typed.is_empty() => {}
-            true => self.save_token(typed, cx),
+            true if typed.is_empty() => (self.unsaved_token, self.token_error) = (None, None),
+            true => {
+                self.unsaved_token = Some(typed.clone());
+                self.save_token(typed, cx);
+            }
             false if self.gitlab_host(cx).unwrap_or_default() == typed => {}
             false => cx.send(ConfigMsg::Store(vec![("gitlab".into(), Some(typed))])),
         }
@@ -423,16 +441,60 @@ impl SettingsScreen {
         let query = Query::new(WorkQueue::Programs, move |system| {
             system.save_token(&host, &token)
         });
+        let query = query.indicator(WorkIndicator::SavingSettings);
         cx.query(query, SettingsScreenMsg::TokenSaved);
     }
 
+    /// Записанный токен уходит из поля, а незаписанный остаётся в нём с причиной под полем.
     fn token_saved(&mut self, answer: Answer<Result<(), String>>, cx: &mut Cx<Self>) {
-        if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
-            return cx.send(StatusMsg::Fail(
-                pepe_ui::text::Phrase::TokenNotSaved(&error).to_string(),
-            ));
+        match answer {
+            Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                self.token_error = Some(error);
+            }
+            Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {
+                (self.unsaved_token, self.token_error) = (None, None);
+                self.check_gitlab(cx);
+            }
+            Answer::Failed => {}
         }
-        self.check_gitlab(cx);
+    }
+
+    /// Ставит программу связки ключей той же установкой, что и `Requirements`.
+    fn install_keyring(&mut self, cx: &mut Cx<Self>) {
+        let Some(missing) = installation::package_of(tokens::PROGRAM) else {
+            return;
+        };
+        self.keyring_install = Some(KeyringInstall::Running);
+        let query = Query::new(WorkQueue::Programs, move |system| system.install(missing));
+        let query = query
+            .in_slot(KEYRING_INSTALL)
+            .indicator(WorkIndicator::Installing);
+        cx.query(query, SettingsScreenMsg::KeyringInstalled);
+    }
+
+    /// После установки записывает токен, набранный в поле.
+    fn keyring_installed(&mut self, answer: Answer<InstallResult>, cx: &mut Cx<Self>) {
+        let result = match answer {
+            Answer::Cached(result) | Answer::Fresh(result) => result,
+            Answer::Failed => InstallResult::Failed(t(UiText::InstallerFailed).into()),
+        };
+        self.keyring_install = match result {
+            InstallResult::Done => {
+                if let Some(missing) = installation::package_of(tokens::PROGRAM) {
+                    cx.send(RequirementsMsg::MarkInstalled(missing));
+                }
+                self.token_error = None;
+                if let Some(token) = self.unsaved_token.clone() {
+                    self.save_token(token, cx);
+                }
+                None
+            }
+            InstallResult::Failed(error) => Some(KeyringInstall::Failed(error)),
+            InstallResult::Terminal(command) => {
+                cx.copy(command);
+                Some(KeyringInstall::InTerminal)
+            }
+        };
     }
 
     /// Узел GitLab из origin проекта `project`, если он уже прочитан.
@@ -548,6 +610,7 @@ impl SettingsScreen {
 
     /// Забывает токен узла, а узел, записанный в настройках, убирает из них.
     fn disconnect(&mut self, cx: &mut Cx<Self>) {
+        (self.unsaved_token, self.token_error) = (None, None);
         self.save_token(String::new(), cx);
         let is_stored = (cx.read::<CurrentSettings>(&()))
             .is_some_and(|settings| !settings.settings.gitlab.is_empty());
@@ -592,6 +655,7 @@ impl Component for SettingsScreen {
                 }
             }
             SettingsScreenMsg::TokenSaved(answer) => self.token_saved(answer, cx),
+            SettingsScreenMsg::KeyringInstalled(answer) => self.keyring_installed(answer, cx),
             SettingsScreenMsg::Pasted(field, pasted) => self.paste_clipboard(field, pasted, cx),
             SettingsScreenMsg::ResetAnswered(reply) => self.reset_answered(reply, cx),
         }
@@ -683,6 +747,16 @@ impl Component for SettingsScreen {
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let is_field = *area == AreaId::SettingsField;
+        let focus_visible = match input {
+            Input::Action(..) => Some(true),
+            Input::Pointer { .. } => Some(false),
+            _ => None,
+        };
+        if let Some(focus_visible) = focus_visible
+            && let Some(screen) = self.screen.get_mut(&(), cx)
+        {
+            screen.focus_visible = focus_visible;
+        }
         match input {
             Input::Action(action, _) if is_field => self.field_action(action, cx),
             Input::Action(action, _) => self.screen_action(action, cx),
