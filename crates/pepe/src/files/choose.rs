@@ -5,6 +5,7 @@ use super::tree::{TreeState, page, tree_edit};
 use super::view::TREE;
 use super::{Files, has_project};
 use crate::{
+    changes::msg::ChangesMsg,
     claude_chats::msg::ClaudeChatsMsg,
     exec::{
         ComponentId, Cx, ViewReader,
@@ -241,6 +242,7 @@ impl Files {
         match self.panel.get(&()).and_then(|it| it.lists.last()) {
             Some(ComponentId::Vcs) => cx.send(VcsMsg::Wheel(wheel)),
             Some(ComponentId::ClaudeChats) => cx.send(ClaudeChatsMsg::Wheel(wheel)),
+            Some(ComponentId::Changes) => cx.send(ChangesMsg::Wheel(wheel)),
             _ => {}
         }
     }

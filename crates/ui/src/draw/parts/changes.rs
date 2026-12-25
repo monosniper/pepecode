@@ -520,12 +520,13 @@ impl ChangesLayout {
             painter.icon_button((icon, theme.muted), ghost);
             right = rect.left;
         }
+        let name_left = left + painter.scaled(NAME_LEFT);
         if !file.badge.is_empty() {
-            right = self.paint_badge(painter, file.badge, (right, top, height), row_colors.fill);
+            let place = ((name_left, right), (top, height));
+            right = self.paint_badge(painter, file.badge, place, row_colors.fill);
         }
         let (icon, icon_color) = painter.file_icon(file.name, row_colors.faint);
         painter.icon(icon, Size::S16, (left, top, height), icon_color);
-        let name_left = left + painter.scaled(NAME_LEFT);
         let room = right - painter.scaled(DIR_GAP) - name_left;
         let name = painter.fonts.fit(Face::Body, file.name, room, scale);
         let name_top = scale.centered(Face::Body, top, height);
@@ -548,18 +549,22 @@ impl ChangesLayout {
         }
     }
 
-    /// Рисует метку у правого края `right`; возвращает её левый край.
+    /// Рисует метку у правого края `right`; возвращает её левый край. Метка, которая не помещается
+    /// правее `min_left`, не рисуется.
     fn paint_badge(
         &self,
         painter: &mut Painter,
         label: &str,
-        (right, top, height): (f32, i32, usize),
+        ((min_left, right), (top, height)): ((f32, f32), (i32, usize)),
         surface: u32,
     ) -> f32 {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let badge_height = scale.size(BADGE);
         let width = painter.width(Face::Label, label) + painter.scaled(2.0 * BADGE_PAD);
         let left = right - width - painter.scaled(DIR_GAP);
+        if left < min_left {
+            return right;
+        }
         let badge_top = top + (height - badge_height) as i32 / 2;
         let fill = crate::draw::canvas::blend(surface, theme.text, crate::draw::FILL_ACTIVE);
         let radius = painter.scaled(4.0);
@@ -723,7 +728,7 @@ mod tests {
     #[test]
     fn long_names_leave_room_for_the_totals() {
         let fonts = Fonts::new();
-        for width in [120, 200, 340] {
+        for width in [90, 120, 200, 340] {
             let mut out = DrawList::default();
             let painter = &mut Painter {
                 out: &mut out,
@@ -746,6 +751,12 @@ mod tests {
             let totals = texts.iter().find(|it| it.text == "+14").unwrap();
             let name = texts.iter().find(|it| it.text.starts_with('О'));
             assert!(name.is_none_or(|name| name.left + name.width <= totals.left));
+            let badge = texts.iter().find(|it| it.text == "частично");
+            assert!(
+                badge.is_none_or(|badge| badge.left >= SPACE + NAME_LEFT),
+                "{width}"
+            );
+            assert_eq!(badge.is_some(), width > 120);
         }
     }
 }

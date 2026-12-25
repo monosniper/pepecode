@@ -561,6 +561,33 @@ fn message_field_edits_many_rows() {
     });
 }
 
+/// Пробел на краю вставленного остаётся, а перевод строки в конце скопированной строки - нет.
+#[test]
+fn pasted_words_keep_their_spaces() {
+    both_repo(FILES, |h| {
+        press(h, "Ctrl+K");
+        h.type_in("вторая");
+        h.key("Home");
+        h.copy_from_outside("первая \n");
+        press(h, "Ctrl+V");
+        assert!(message(h).contains("первая вторая"), "{}", message(h));
+    });
+}
+
+/// Правый щелчок по кнопке, которая появилась под указателем, открывает меню файла.
+#[test]
+fn menu_opens_over_the_button_of_a_row() {
+    both_repo(FILES, |h| {
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        open_list(h);
+        let at = hover_button(h, "a.txt");
+        h.click_at(at, Button::Right);
+        h.settle();
+        assert!(h.popup(AreaId::Menu));
+    });
+}
+
 /// Тачпад шлёт движение долями ряда: они накапливаются, и сообщение прокручивается.
 #[test]
 fn message_field_is_scrolled_by_the_touchpad() {
@@ -584,9 +611,16 @@ fn message_field_is_scrolled_by_the_touchpad() {
 #[test]
 fn folder_without_a_repository_has_no_tab() {
     super::harness::in_both_orders(FILES, |h| {
-        press(h, "Ctrl+K");
-        assert!(!h.visible(&TAB));
-        assert_eq!(h.notice(), Some((t(UiText::NoRepository), Tone::Plain)));
+        for keys in ["Ctrl+K", "Ctrl+Shift+K"] {
+            press(h, keys);
+            assert!(!h.visible(&TAB));
+            assert_eq!(
+                h.notice(),
+                Some((t(UiText::NoRepository), Tone::Plain)),
+                "{keys}"
+            );
+            h.key("Right");
+        }
     });
 }
 
@@ -605,5 +639,33 @@ fn covered_tab_is_shown_again() {
         h.key("Ctrl+K");
         h.settle();
         assert!(h.visible(&TAB));
+    });
+}
+
+/// Колесо над шапкой панели прокручивает и вкладку изменений.
+#[test]
+fn the_wheel_over_the_panel_head_scrolls_the_changes() {
+    let names: Vec<String> = (0..60).map(|number| format!("f{number:02}.txt")).collect();
+    both_repo(&[("a.txt", "а\n")], |h| {
+        for name in &names {
+            h.rewrite(name, "новый\n");
+        }
+        refresh(h);
+        press(h, "Ctrl+K");
+        let first_row = |h: &Harness| {
+            let texts = words(h, &TAB).into_iter();
+
+            texts.filter(|text| names.contains(text)).min()
+        };
+        let initial_row = first_row(h);
+        assert!(initial_row.is_some(), "{:?}", words(h, &TAB));
+        let panel = place_of(&h.exec, &crate::files::view::PANEL).unwrap();
+        let head = Point {
+            x: panel.x + 100.0,
+            y: panel.y + 5.0,
+        };
+        h.wheel(head, 5.0);
+        h.wait(1000);
+        assert_ne!(first_row(h), initial_row);
     });
 }

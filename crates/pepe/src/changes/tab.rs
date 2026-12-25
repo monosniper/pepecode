@@ -468,7 +468,7 @@ impl Changes {
         });
     }
 
-    fn wheel(
+    pub(super) fn wheel(
         &mut self,
         at: Option<Point>,
         wheel: (MouseScrollDelta, TouchPhase),
@@ -518,7 +518,7 @@ impl Changes {
             Input::Pointer {
                 at,
                 button: Button::Right,
-                spot: HitSpot::Changes(ChangesSpot::Row(row)),
+                spot: HitSpot::Changes(ChangesSpot::Row(row) | ChangesSpot::RowButton(row)),
                 ..
             } => self.open_row_menu(row, at, cx),
             Input::Drag {
@@ -634,7 +634,7 @@ impl Changes {
             placeholder: t(UiText::CommitMessage),
             has_focus: has_focus && tab.part == Part::Message,
             label: &label,
-            can_commit: self.commit_refusal().is_none(),
+            can_commit: !self.is_committing && self.commit_refusal().is_none(),
         };
         let source = self.source_label();
         let footer = ChangesFooter {

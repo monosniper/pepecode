@@ -24,7 +24,7 @@ use pepe_ui::{
 
 use super::{
     Changes,
-    msg::{ChangesMsg, OldText},
+    msg::ChangesMsg,
     view::{InlineHeader, header_height},
 };
 use crate::{
@@ -156,9 +156,8 @@ impl Changes {
             }
             return;
         };
-        let old = match &known.old {
-            Some(OldText::Known(old)) => old.clone(),
-            _ => pepe_core::Buffer::empty(path).snapshot(),
+        let Some(old) = known.compared_old.clone() else {
+            return;
         };
         let line_count = text.snapshot.line_count();
         let changes = Arc::clone(&known.changes);

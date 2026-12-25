@@ -7,7 +7,7 @@ use std::{
 };
 
 use pepe_core::{
-    Buffer, FileEncoding, Gap, TextPosition,
+    Buffer, FileEncoding, Gap, Snapshot, TextPosition,
     diff::{self, LineChange},
 };
 use pepe_lib::vcs::objects::Object;
@@ -50,6 +50,8 @@ pub(super) struct TextChanges {
     revision: u64,
     loaded: u64,
     pub(super) changes: Arc<Vec<LineChange>>,
+    /// Прежний текст, с которым они найдены: `old` мог уже смениться.
+    pub(super) compared_old: Option<Snapshot>,
     /// Изменения ещё ни разу не приходили.
     pub(super) is_first: bool,
     /// Перед какой строкой раздвинут текст под окошко изменения и сколько в окошке прежних строк.
@@ -164,6 +166,7 @@ impl Changes {
                 revision,
                 loaded,
                 changes: Arc::default(),
+                compared_old: None,
                 is_first: true,
                 card: None,
                 inline: None,
@@ -279,6 +282,7 @@ impl Changes {
             _ => return self.nothing_to_compare(path, cx),
         };
         let (new, revision) = (text.snapshot.clone(), text.revision());
+        let compared_old = old.clone();
         let query = Query::new(WorkQueue::Highlight, move |_| {
             diff::line_changes(&old, &new)
         });
@@ -287,6 +291,7 @@ impl Changes {
         cx.query(query.in_slot(slot), move |answer| ChangesMsg::Compared {
             path: path.clone(),
             revision,
+            old: compared_old.clone(),
             answer,
         });
     }
@@ -296,6 +301,7 @@ impl Changes {
         cx.send(ChangesMsg::Compared {
             path: path.clone(),
             revision,
+            old: Buffer::empty(path).snapshot(),
             answer: Answer::Fresh(Vec::new()),
         });
     }
@@ -304,7 +310,7 @@ impl Changes {
     pub(super) fn compared(
         &mut self,
         path: PathBuf,
-        revision: u64,
+        (revision, old): (u64, Snapshot),
         answer: Answer<Vec<LineChange>>,
         cx: &mut Cx<Self>,
     ) {
@@ -320,12 +326,16 @@ impl Changes {
             return self.compare(&path, cx);
         };
         let found = diff::shift_changes(&found, &edits);
-        let (is_first, is_same) = (known.is_first, *known.changes == found);
-        if is_first || !is_same {
-            let found = Arc::new(found);
-            if let Some(changes) = self.texts.get_mut(&path, cx) {
-                (changes.changes, changes.is_first) = (found, false);
-            }
+        let is_first = known.is_first;
+        let is_same_old = known
+            .compared_old
+            .as_ref()
+            .is_some_and(|it| it.revision() == old.revision());
+        if (is_first || !is_same_old || *known.changes != found)
+            && let Some(changes) = self.texts.get_mut(&path, cx)
+        {
+            (changes.changes, changes.is_first) = (Arc::new(found), false);
+            changes.compared_old = Some(old);
         }
         self.sync_inline(&path, cx);
         self.sync_card(&path, cx);
