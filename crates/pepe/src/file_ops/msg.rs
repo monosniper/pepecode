@@ -13,8 +13,8 @@ pub type NameFieldNumber = u64;
 
 #[derive(Debug)]
 pub enum FileOpsMsg {
-    /// Открыть поле имени нового файла или директории (`folder`) в каталоге `base`.
-    Create { base: PathBuf, folder: bool },
+    /// Открыть поле имени новой директории в каталоге `base`.
+    CreateFolder { base: PathBuf },
     /// Открыть поле нового имени в строке пути `path`; `dir` - это директория.
     Rename { path: PathBuf, dir: bool },
     /// Убрать в корзину, спросив об этом; если под путём есть несохранённые правки - отказать.

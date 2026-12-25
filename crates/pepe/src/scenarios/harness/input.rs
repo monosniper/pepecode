@@ -9,6 +9,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::parts::row_height,
     keys::{KeyAction, KeyName, Mods, Shortcut},
+    text::{UiText, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -22,7 +23,7 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, OpenCause, Point, Rect, Window, WindowView},
     },
-    files::view::{FileTree, TREE},
+    files::view::{FileTree, PANEL, TREE},
     panes::view::{Tabs, tab_bar_area, text_area},
     popup::msg::{Anchor, PopupMsg},
     search::view::INPUT_LINE,
@@ -435,6 +436,27 @@ impl Harness {
             actions: vec![KeyAction::EditUndo, KeyAction::FindInFile],
             enabled: Vec::new(),
         });
+        self.settle();
+    }
+
+    /// Точка на кнопке "+" в шапке панели файлов.
+    pub fn files_add_button(&self) -> Point {
+        let panel = place_of(&self.exec, &PANEL).unwrap();
+
+        Point {
+            x: panel.x + panel.width - 48.0,
+            y: panel.y + 18.0,
+        }
+    }
+
+    /// Выбирает пункт `item` меню кнопки "+" панели файлов.
+    pub fn add_from_files_panel(&mut self, item: UiText) {
+        self.click_at(self.files_add_button(), Button::Left);
+        let menu = AreaKey {
+            component: ComponentId::Popup,
+            area: AreaId::Menu,
+        };
+        self.click_label(&menu, t(item));
         self.settle();
     }
 

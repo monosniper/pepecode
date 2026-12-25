@@ -95,8 +95,9 @@ pub enum TextsMsg {
         at: Option<JumpTarget>,
         params: OpenParams,
     },
-    /// Открыть вкладку без файла.
-    New,
+    /// Открыть вкладку без файла; `folder` - директория окна сохранения, без неё - директория
+    /// проекта.
+    New { folder: Option<PathBuf> },
     Loaded {
         path: PathBuf,
         answer: Answer<Loaded>,

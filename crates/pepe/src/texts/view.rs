@@ -51,6 +51,8 @@ pub struct TextView {
     pub indentation: Indentation,
     /// Перенос строк, если его переключали у этого текста; иначе - по настройке.
     pub wraps: Option<bool>,
+    /// Директория окна сохранения безымянного текста; `None` - директория проекта.
+    pub save_folder: Option<PathBuf>,
 }
 
 impl TextView {
@@ -89,7 +91,9 @@ impl PartialEq for TextView {
             )
         };
 
-        content(self) == content(other) && other_fields(self) == other_fields(other)
+        content(self) == content(other)
+            && other_fields(self) == other_fields(other)
+            && self.save_folder == other.save_folder
     }
 }
 

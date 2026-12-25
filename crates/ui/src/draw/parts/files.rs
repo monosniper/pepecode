@@ -176,7 +176,7 @@ pub fn tree_node(edit: Option<TreeEdit>, line: usize) -> Option<usize> {
     let Some(edit) = edit else {
         return Some(line);
     };
-    let is_renamed = edit.new.is_none() && edit.at == line;
+    let is_renamed = !edit.creates_folder && edit.at == line;
     match edit.row_content(line) {
         RowContent::Node(index) if !is_renamed => Some(index),
         _ => None,
@@ -415,11 +415,8 @@ impl Painter<'_> {
             let Some((index, node)) = node else {
                 match (row_content, edit) {
                     (RowContent::New, Some(edit)) => {
-                        let (icon, color) = match edit.new == Some(true) {
-                            true => (Icon::Folder, theme.dim),
-                            false => self.file_icon(edit.input.text, theme.dim),
-                        };
-                        self.icon(icon, Size::S16, icon_place(left + indent), color);
+                        let place = icon_place(left + indent);
+                        self.icon(Icon::Folder, Size::S16, place, theme.dim);
                         self.tree_field((width, depth, top), edit, hovered);
                     }
                     (_, Some(edit)) => self.tree_error(width, icon_place(left + indent), edit),
@@ -427,7 +424,7 @@ impl Painter<'_> {
                 }
                 continue;
             };
-            let renaming = edit.filter(|edit| edit.new.is_none() && edit.at == index);
+            let renaming = edit.filter(|edit| !edit.creates_folder && edit.at == index);
             if renaming.is_none() {
                 let is_revealed = marks.revealed_path == Some(&*node.path);
                 let row_state = match () {

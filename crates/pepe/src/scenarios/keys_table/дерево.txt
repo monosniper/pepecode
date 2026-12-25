@@ -74,14 +74,14 @@ Shift+Esc | дерево: клавиши false, строк 3, выбрана Non
 Ctrl+Shift+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
 Alt+Shift+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
 Ctrl+Alt+Shift+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
-Insert | строка: Имя "" [false, false, false] замена в фокусе false
-Ctrl+Insert | строка: Имя "" [false, false, false] замена в фокусе false
-Alt+Insert | строка: Имя "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Insert | строка: Имя "" [false, false, false] замена в фокусе false
-Shift+Insert | строка: Имя "" [false, false, false] замена в фокусе false
-Ctrl+Shift+Insert | строка: Имя "" [false, false, false] замена в фокусе false
-Alt+Shift+Insert | строка: Имя "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+Insert | строка: Имя "" [false, false, false] замена в фокусе false
+Insert | вкладки: a.txt 1*; дерево: клавиши false, строк 3, выбрана None, отмечено 0; курсоры: 0:0; текст: ""
+Ctrl+Insert | вкладки: a.txt 1*; дерево: клавиши false, строк 3, выбрана None, отмечено 0; курсоры: 0:0; текст: ""
+Alt+Insert | вкладки: a.txt 1*; дерево: клавиши false, строк 3, выбрана None, отмечено 0; курсоры: 0:0; текст: ""
+Ctrl+Alt+Insert | вкладки: a.txt 1*; дерево: клавиши false, строк 3, выбрана None, отмечено 0; курсоры: 0:0; текст: ""
+Shift+Insert | вкладки: a.txt 1*; дерево: клавиши false, строк 3, выбрана None, отмечено 0; курсоры: 0:0; текст: ""
+Ctrl+Shift+Insert | вкладки: a.txt 1*; дерево: клавиши false, строк 3, выбрана None, отмечено 0; курсоры: 0:0; текст: ""
+Alt+Shift+Insert | вкладки: a.txt 1*; дерево: клавиши false, строк 3, выбрана None, отмечено 0; курсоры: 0:0; текст: ""
+Ctrl+Alt+Shift+Insert | вкладки: a.txt 1*; дерево: клавиши false, строк 3, выбрана None, отмечено 0; курсоры: 0:0; текст: ""
 Home | дерево: клавиши true, строк 3, выбрана Some(0), отмечено 1
 Ctrl+Home | дерево: клавиши true, строк 3, выбрана Some(0), отмечено 1
 Alt+Home | дерево: клавиши true, строк 3, выбрана Some(0), отмечено 1

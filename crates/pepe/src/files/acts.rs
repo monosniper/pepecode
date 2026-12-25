@@ -1,4 +1,4 @@
-//! Меню и действия панели файлов: создание, буфер файлов, корзина, копирование путей, закрытие
+//! Меню и действия панели файлов: новый файл и директория, буфер файлов, корзина, копирование путей, закрытие
 //! списка на месте дерева.
 
 use std::path::PathBuf;
@@ -23,6 +23,7 @@ use crate::{
     layout::msg::LayoutMsg,
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
+    texts::msg::TextsMsg,
 };
 
 impl Files {
@@ -137,9 +138,9 @@ impl Files {
         })
     }
 
-    /// Открывает поле имени нового файла или директории. Оно стоит под строкой каталога, поэтому каталог
+    /// Открывает поле имени новой директории. Оно стоит под строкой каталога, поэтому каталог
     /// раскрывается, а дерево прокручивается так, чтобы были видны поле и ошибка под ним.
-    fn start_creating(&mut self, is_folder: bool, cx: &mut Cx<Self>) {
+    fn start_creating_folder(&mut self, cx: &mut Cx<Self>) {
         let Some(parent) = self.target_folder() else {
             return;
         };
@@ -166,10 +167,7 @@ impl Files {
                 }
             }
         }
-        cx.send(FileOpsMsg::Create {
-            base: parent,
-            folder: is_folder,
-        });
+        cx.send(FileOpsMsg::CreateFolder { base: parent });
     }
 
     pub(super) fn run_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
@@ -192,9 +190,10 @@ impl Files {
                     tree_state.tree.mark_all();
                 }
             }
-            KeyAction::TreeNewFile | KeyAction::TreeNewFolder => {
-                self.start_creating(action == KeyAction::TreeNewFolder, cx)
-            }
+            KeyAction::TreeNewFile => cx.send(TextsMsg::New {
+                folder: self.target_folder(),
+            }),
+            KeyAction::TreeNewFolder => self.start_creating_folder(cx),
             KeyAction::TreeRename | KeyAction::TreeDelete => {
                 if let Some(node) = tree_state.selected_node() {
                     let (path, is_dir) = (node.path.clone(), node.dir);

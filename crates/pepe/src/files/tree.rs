@@ -115,15 +115,15 @@ pub(super) fn tree_edit<'a>(
 ) -> Option<TreeEdit<'a>> {
     let name_field = name_field?;
     let row = (tree.nodes().iter()).position(|node| node.path == name_field.target);
-    let (row_index, depth) = match (name_field.new_is_folder, row) {
-        (None, row) => (row?, tree.nodes()[row?].depth),
-        (Some(_), Some(row)) => (row + 1, tree.nodes()[row].depth + 1),
-        (Some(_), None) => (0, 0),
+    let (row_index, depth) = match (name_field.creates_folder, row) {
+        (false, row) => (row?, tree.nodes()[row?].depth),
+        (true, Some(row)) => (row + 1, tree.nodes()[row].depth + 1),
+        (true, None) => (0, 0),
     };
 
     Some(TreeEdit {
         at: row_index,
-        new: name_field.new_is_folder,
+        creates_folder: name_field.creates_folder,
         depth,
         input: InputView {
             text: &name_field.text,

@@ -61,8 +61,9 @@ impl Disk {
             };
             let dialog = match is_untitled(path) {
                 true => SaveDialog {
-                    folder: (cx.read::<Project>(&()).cloned())
-                        .filter(|root| !root.as_os_str().is_empty()),
+                    folder: (text.save_folder.clone())
+                        .or_else(|| cx.read::<Project>(&()).cloned())
+                        .filter(|folder| !folder.as_os_str().is_empty()),
                     name: suggested_name(path, &text.snapshot.line(0)),
                 },
                 false => SaveDialog::for_file(path),

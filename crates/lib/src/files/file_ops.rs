@@ -2,8 +2,7 @@
 //! перенос; проверка введённого имени и тексты ошибок.
 
 use std::{
-    fs::{self, OpenOptions},
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -88,27 +87,24 @@ pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> String {
     }
 }
 
-/// Создаёт файл или директорию (`is_dir`) `path` вместе с недостающими каталогами. Если место
-/// занято, возвращает ошибку.
-pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
+/// Создаёт директорию `path` вместе с недостающими каталогами. Если место занято, возвращает
+/// ошибку.
+pub fn create_folder(path: PathBuf) -> Result<FileOpResult, String> {
     let top_created = (path.ancestors())
         .take_while(|path| path.symlink_metadata().is_err())
         .last()
         .unwrap_or(&path)
         .to_owned();
-    let creation_result = match is_dir {
+    let creation_result = match path.symlink_metadata() {
         // Существующая директория тоже занимает место.
-        true if path.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
-        true => fs::create_dir_all(&path),
-        false => (path.parent().map_or(Ok(()), fs::create_dir_all))
-            .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&path))
-            .map(|_| ()),
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(_) => fs::create_dir_all(&path),
     };
     let creation_result = creation_result.map(|()| {
         let mark = fingerprint(&top_created);
         FileOpResult::Created(
             path.clone(),
-            is_dir,
+            true,
             vec![UndoStep::Trash {
                 path: top_created.clone(),
                 mark,
@@ -117,7 +113,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
     });
 
     creation_result.map_err(|error| {
-        // Каталоги, созданные ради несостоявшегося файла, не остаются.
+        // Каталоги, созданные ради несостоявшейся директории, не остаются.
         let _ = (path.ancestors().skip(1))
             .take_while(|dir| dir.starts_with(&top_created))
             .try_for_each(fs::remove_dir);
@@ -190,15 +186,13 @@ mod tests {
     fn failed_creation_leaves_no_folders_of_its_own() {
         let dir = TempDir::new("create-failed");
         let long_name = "x".repeat(300);
-        for is_dir in [false, true] {
-            assert!(create(dir.join("a/b/").join(&long_name), is_dir).is_err());
-            assert!(!dir.join("a").exists());
-        }
+        assert!(create_folder(dir.join("a/b/").join(&long_name)).is_err());
+        assert!(!dir.join("a").exists());
         // Каталог, который уже был, остаётся, хотя и пуст.
         fs::create_dir(dir.join("a")).unwrap();
-        assert!(create(dir.join("a/b").join(&long_name), false).is_err());
+        assert!(create_folder(dir.join("a/b").join(&long_name)).is_err());
         assert_eq!(fs::read_dir(dir.join("a")).unwrap().count(), 0);
-        assert!(create(dir.join("a"), false).is_err());
+        assert!(create_folder(dir.join("a")).is_err());
         assert!(dir.join("a").exists());
     }
 

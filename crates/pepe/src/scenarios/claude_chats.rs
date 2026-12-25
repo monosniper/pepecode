@@ -467,8 +467,7 @@ fn saved_chats_are_not_listed_under_a_line_with_its_own_list() {
         assert!(h.prompt().is_some(), "строка стоит");
         h.key("Esc");
         h.key("Alt+1");
-        h.key("Insert");
-        h.settle();
+        h.add_from_files_panel(UiText::NewFolder);
         assert_eq!(h.focus(), crate::file_ops::view::NAME);
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();

@@ -16,26 +16,23 @@ impl FileOps {
             return;
         };
         let (number, text) = (Some(name_field.number), name_field.field.text());
-        let Some(file_name) = valid_name(text, name_field.new_is_folder.is_some()) else {
+        let Some(file_name) = valid_name(text, name_field.creates_folder) else {
             let error = match text.is_empty() {
                 true => t(UiText::NeedName).to_owned(),
                 false => Phrase::BadName(&text).to_string(),
             };
             return self.show_refusal(number, error, cx);
         };
-        match name_field.new_is_folder {
-            Some(is_folder) => {
-                let (path, is_dir) = (
-                    name_field.target.join(file_name),
-                    is_folder || text.ends_with('/'),
-                );
-                let job = disk_job("create", move |_| create(path, is_dir));
+        match name_field.creates_folder {
+            true => {
+                let path = name_field.target.join(file_name);
+                let job = disk_job("create", move |_| create_folder(path));
                 cx.query(job, move |answer| FileOpsMsg::Done {
                     name: number,
                     answer,
                 });
             }
-            None => {
+            false => {
                 // Знаки, которых нет в UTF-8, поле показывает заменами: записанные в имя, они
                 // испортили бы его.
                 let old_name = name_field.target.file_name().unwrap_or_default();

@@ -62,6 +62,10 @@ fn enter_name(h: &mut Harness, text: &str) {
     press_key(h, "Enter");
 }
 
+fn start_new_folder(h: &mut Harness) {
+    h.add_from_files_panel(UiText::NewFolder);
+}
+
 fn name_error(h: &Harness) -> Option<&str> {
     h.see::<NameField>(&())?.error.as_deref()
 }
@@ -547,14 +551,10 @@ fn paths_of_the_marked_rows_are_copied() {
 }
 
 #[test]
-fn plus_button_makes_a_file_in_the_root() {
+fn plus_button_makes_a_folder_in_the_root() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        let panel = place_of(&h.exec, &PANEL).unwrap();
-        let add_button = Point {
-            x: panel.x + panel.width - 48.0,
-            y: panel.y + 18.0,
-        };
+        let add_button = h.files_add_button();
         h.exec.move_pointer(add_button);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.click_at(add_button, Button::Left);
@@ -562,23 +562,21 @@ fn plus_button_makes_a_file_in_the_root() {
         h.click_at(add_button, Button::Left);
         assert!(h.see::<OpenMenu>(&()).is_none(), "та же кнопка закрывает");
         h.click_at(add_button, Button::Left);
+        press_key(h, "Down");
         press_key(h, "Enter");
         assert_eq!(h.focus(), NAME);
-        enter_name(h, "new.txt");
-        assert_eq!(shown_file_name(h).as_deref(), Some("new.txt"));
-        assert_eq!(h.focus(), h.text_area("new.txt"));
-        assert_eq!(h.tree(), ["src>", "a.txt", "b.txt", "new.txt*"]);
+        enter_name(h, "new");
+        assert!(h.path("new").is_dir());
+        assert_eq!(h.tree(), ["new>*", "src>", "a.txt", "b.txt"]);
     });
 }
 
-/// Новый файл создаётся в выбранном каталоге вместе с недостающими каталогами. Отказ виден под
-/// полем, и правка имени его убирает.
 /// Длинная ошибка имени в узкой панели обрезана, а целиком её показывает подсказка.
 #[test]
 fn name_error_is_read_in_full_in_a_tooltip() {
     in_both_orders(FILES, |h| {
         select_row(h, "src");
-        press_key(h, "Insert");
+        start_new_folder(h);
         enter_name(h, &format!("../{}", "x".repeat(80)));
         let error = name_error(h).unwrap().to_owned();
         let error_row = h
@@ -596,16 +594,18 @@ fn name_error_is_read_in_full_in_a_tooltip() {
     });
 }
 
+/// Новая директория создаётся в выбранном каталоге вместе с недостающими каталогами. Отказ виден
+/// под полем, и правка имени его убирает.
 #[test]
-fn name_field_makes_files_and_folders_and_shows_refusals() {
+fn name_field_makes_folders_and_shows_refusals() {
     in_both_orders(FILES, |h| {
         select_row(h, "src");
-        press_key(h, "Insert");
+        start_new_folder(h);
         assert_eq!(h.focus(), NAME);
         let name_field = h.see::<NameField>(&()).unwrap();
         assert_eq!(
-            (name_field.new_is_folder, &name_field.target),
-            (Some(false), &h.path("src"))
+            (name_field.creates_folder, &name_field.target),
+            (true, &h.path("src"))
         );
         assert_eq!(h.tree()[0], "src<*", "каталог раскрыт");
         press_key(h, "Enter");
@@ -620,11 +620,11 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
         press_key(h, "Left");
         assert!(name_error(h).is_some(), "курсор отказа не снимает");
         press_key(h, "Ctrl+A");
-        enter_name(h, "x/y.txt");
+        enter_name(h, "x/y");
         assert!(h.see::<NameField>(&()).is_none());
-        assert_eq!(h.text("src/x/y.txt"), "");
+        assert!(h.path("src/x/y").is_dir());
         select_row(h, "a.txt");
-        press_key(h, "Insert");
+        start_new_folder(h);
         enter_name(h, "директория/");
         assert!(h.path("директория").is_dir());
         assert_eq!(h.focus(), TREE, "директория клавиш не уводит");
@@ -633,7 +633,7 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
             "{:?}",
             h.tree()
         );
-        press_key(h, "Insert");
+        start_new_folder(h);
         press_key(h, "Esc");
         assert!(h.see::<NameField>(&()).is_none());
         assert_eq!(h.focus(), TREE);
@@ -1680,7 +1680,7 @@ fn ctrl_marks_and_a_second_ctrl_takes_the_mark_off() {
     });
 }
 
-/// Поле имени нового файла в пустой директории внизу длинного дерева видно и после чтения директории, а
+/// Поле имени новой директории в пустой директории внизу длинного дерева видно и после чтения директории, а
 /// ошибка переименования последней строки - сразу под полем.
 #[test]
 fn name_field_and_its_error_at_the_bottom_are_in_sight() {
@@ -1712,7 +1712,7 @@ fn name_field_and_its_error_at_the_bottom_are_in_sight() {
             press_key(h, "Right");
             press_key(h, "Down");
         }
-        press_key(h, "Insert");
+        start_new_folder(h);
         let field = place_of(&h.exec, &NAME).unwrap();
         assert!(is_in_sight(h, field.y + field.height), "{field:?}");
     });

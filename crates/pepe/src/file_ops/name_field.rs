@@ -37,17 +37,18 @@ pub(super) struct NameFieldState {
     pub(super) number: u64,
     /// Каталог, в котором создают новое, либо переименовываемый путь.
     pub(super) target: PathBuf,
-    pub(super) new_is_folder: Option<bool>,
+    /// Создаётся директория; иначе путь переименовывают.
+    pub(super) creates_folder: bool,
     pub(super) field: Field,
     pub(super) error: Option<String>,
 }
 
 impl NameFieldState {
-    pub(super) fn create(number: u64, parent: PathBuf, is_folder: bool) -> Self {
+    pub(super) fn create_folder(number: u64, parent: PathBuf) -> Self {
         NameFieldState {
             number,
             target: parent,
-            new_is_folder: Some(is_folder),
+            creates_folder: true,
             field: Field::new(""),
             error: None,
         }
@@ -63,7 +64,7 @@ impl NameFieldState {
         NameFieldState {
             number,
             field,
-            new_is_folder: None,
+            creates_folder: false,
             error: None,
             target: path,
         }
@@ -76,7 +77,7 @@ impl ComputeView<NameField> for NameFieldState {
 
         NameFieldView {
             target: self.target.clone(),
-            new_is_folder: self.new_is_folder,
+            creates_folder: self.creates_folder,
             text: input.text.to_owned(),
             caret: input.caret,
             selection: input.selection,

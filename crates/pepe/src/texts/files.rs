@@ -109,8 +109,9 @@ impl Texts {
         cx.send(DiskMsg::SaveAs(path));
     }
 
-    /// Открывает вкладку без файла с наименьшим свободным номером.
-    pub(super) fn open_untitled(&mut self, cx: &mut Cx<Self>) {
+    /// Открывает вкладку без файла с наименьшим свободным номером; окно сохранения откроется в
+    /// директории `folder`.
+    pub(super) fn open_untitled(&mut self, folder: Option<PathBuf>, cx: &mut Cx<Self>) {
         let path = free_untitled_path(|path| {
             self.open_texts.get(path).is_some() || self.pending_openings.contains_key(path)
         });
@@ -118,7 +119,10 @@ impl Texts {
             show: true,
             ..OpenParams::default()
         };
-        self.read(path, None, params, cx);
+        self.read(path.clone(), None, params, cx);
+        if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
+            open_text.save_folder = folder;
+        }
     }
 
     /// Текст `source` записан в файл `target`: вкладка с её курсором и историей правок становится

@@ -181,7 +181,7 @@ impl Component for Texts {
                 at: target,
                 params,
             } => self.read(path, target, params, cx),
-            TextsMsg::New => self.open_untitled(cx),
+            TextsMsg::New { folder } => self.open_untitled(folder, cx),
             TextsMsg::Loaded { path, answer } => self.handle_load(path, answer, cx),
             TextsMsg::EditorconfigRead(answer) => self.editorconfig_read(answer, cx),
             TextsMsg::Close { paths } => self.close(paths, cx),

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use pepe_ui::draw::parts::Tone;
+use pepe_ui::{draw::parts::Tone, text::UiText};
 
 use super::harness::{Harness, in_both_orders, window};
 use crate::{
@@ -68,6 +68,34 @@ fn new_tab_has_a_number_and_no_file() {
         h.key("Ctrl+N");
         assert_eq!(h.tabs(), "!a.rs 2 *1|", "номер закрытой свободен");
         assert_eq!(h.reads(), 1, "с диска прочитан только файл");
+    });
+}
+
+/// "Новый файл" из меню "+" панели файлов открывает безымянную вкладку, как Ctrl+N, а окно
+/// сохранения открывается в директории, выбранной в дереве. У Ctrl+N это директория проекта.
+#[test]
+fn new_file_from_the_tree_is_saved_from_the_chosen_folder() {
+    let files = &[("a.rs", "alpha\n"), ("src/b.rs", "beta\n")];
+    in_both_orders(files, |h| {
+        h.choose("src");
+        h.add_from_files_panel(UiText::NewFile);
+        assert_eq!(h.tabs(), "!*1|");
+        assert_eq!(h.focus(), h.text_area(FIRST));
+        h.type_in("первый");
+        h.answer_save_dialog(Ok(None));
+        h.key("Ctrl+S");
+        h.settle();
+        type_untitled(h, "второй");
+        h.answer_save_dialog(Ok(None));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(
+            h.save_dialogs(),
+            [
+                (Some(h.path("src")), "первый.txt".into()),
+                (Some(h.path("")), "второй.txt".into())
+            ]
+        );
     });
 }
 

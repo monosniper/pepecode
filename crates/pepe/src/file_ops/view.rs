@@ -16,8 +16,8 @@ pub const NAME: AreaKey = AreaKey {
 pub struct NameFieldView {
     /// Каталог, в котором создают новое, либо переименовываемый путь.
     pub target: PathBuf,
-    /// Создают директорию (`true`) или файл (`false`); `None` - переименовывают.
-    pub new_is_folder: Option<bool>,
+    /// Создают директорию; иначе `target` переименовывают.
+    pub creates_folder: bool,
     pub text: String,
     /// Курсор и выделение, в символах.
     pub caret: Option<usize>,

@@ -281,18 +281,18 @@ fn redo_brings_the_undone_copy_back() {
     });
 }
 
-/// Отмена создания файла убирает и созданные для него директории, а повтор создаёт их снова.
+/// Отмена создания директории убирает и созданные для неё директории, а повтор создаёт их снова.
 #[test]
 fn undone_creation_removes_the_new_folders_too() {
     in_both_orders(FILES, |h| {
         select_row(h, "a.txt");
-        press_key(h, "Insert");
-        enter_name(h, "new/b.txt");
-        assert!(exists(h, "new/b.txt"));
+        h.add_from_files_panel(UiText::NewFolder);
+        enter_name(h, "new/b");
+        assert!(exists(h, "new/b"));
         select_row(h, "a.txt");
         press_key(h, "Ctrl+Z");
         assert!(!exists(h, "new"), "{:?}", notice_text(h));
         press_key(h, "Ctrl+Shift+Z");
-        assert!(exists(h, "new/b.txt"), "{:?}", notice_text(h));
+        assert!(exists(h, "new/b"), "{:?}", notice_text(h));
     });
 }

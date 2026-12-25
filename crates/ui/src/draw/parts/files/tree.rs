@@ -72,9 +72,9 @@ pub struct TreeEdit<'a> {
     /// Строка поля среди показанных. При переименовании это строка дерева, а у нового - следующая
     /// за его каталогом (в корне - первая).
     pub at: usize,
-    /// Создаётся ли директория (`Some(true)`) или файл; `None` - это переименование.
-    pub new: Option<bool>,
-    /// Уровень вложенности нового файла или директории.
+    /// Создаётся директория; иначе это переименование.
+    pub creates_folder: bool,
+    /// Уровень вложенности новой директории.
     pub depth: usize,
     pub input: InputView<'a>,
     /// Ошибка под полем.
@@ -86,7 +86,7 @@ pub struct TreeEdit<'a> {
 pub(crate) enum RowContent {
     /// Строка дерева с этим номером.
     Node(usize),
-    /// Поле имени нового файла или директории.
+    /// Поле имени новой директории.
     New,
     /// Ошибка под полем.
     Error,
@@ -95,14 +95,14 @@ pub(crate) enum RowContent {
 impl TreeEdit<'_> {
     /// Сколько строк поле добавляет к дереву: строку нового и строку ошибки.
     pub(crate) fn extra(&self) -> usize {
-        usize::from(self.new.is_some()) + usize::from(self.error.is_some())
+        usize::from(self.creates_folder) + usize::from(self.error.is_some())
     }
 
     /// Что стоит в показанной строке `line`.
     pub(crate) fn row_content(&self, line: usize) -> RowContent {
         match line {
             _ if line < self.at => RowContent::Node(line),
-            _ if line == self.at && self.new.is_some() => RowContent::New,
+            _ if line == self.at && self.creates_folder => RowContent::New,
             _ if line == self.at => RowContent::Node(line),
             _ if line == self.at + 1 && self.error.is_some() => RowContent::Error,
             _ => RowContent::Node(line - self.extra()),

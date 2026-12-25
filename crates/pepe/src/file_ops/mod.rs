@@ -16,7 +16,9 @@ use std::{
 use pepe_lib::{
     files::{
         file_moves::{CollisionPolicy, Transfer, check, plan},
-        file_ops::{act, create, rename_path, transfer_paths, transferred_what, trash, valid_name},
+        file_ops::{
+            act, create_folder, rename_path, transfer_paths, transferred_what, trash, valid_name,
+        },
         file_undo::{FileOpResult, FileUndoHistory, UndoOutcome, UndoRecord, UndoStep, run},
     },
     infra::{panics::internal_error, util::name},
@@ -506,8 +508,8 @@ impl Component for FileOps {
 
     fn handle(&mut self, msg: FileOpsMsg, cx: &mut Cx<Self>) {
         match msg {
-            FileOpsMsg::Create { base, folder } => {
-                let field = NameFieldState::create(self.next_number(), base, folder);
+            FileOpsMsg::CreateFolder { base } => {
+                let field = NameFieldState::create_folder(self.next_number(), base);
                 self.name_field.insert((), field, cx);
             }
             FileOpsMsg::Rename { path, dir } => {

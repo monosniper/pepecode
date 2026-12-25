@@ -391,7 +391,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
     let copy_path = |form| PanesMsg::CopyPath(form).into();
 
     Some(match key_action {
-        KeyAction::FileNew => TextsMsg::New.into(),
+        KeyAction::FileNew => TextsMsg::New { folder: None }.into(),
         KeyAction::FileSave => PanesMsg::SaveShown.into(),
         KeyAction::FileSaveAs => PanesMsg::SaveShownAs.into(),
         KeyAction::CodeRename => SymbolRenameMsg::Start.into(),

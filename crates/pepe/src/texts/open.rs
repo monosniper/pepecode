@@ -67,6 +67,8 @@ pub(super) struct OpenText {
     pub(super) preedit: Option<Preedit>,
     /// Свёртки, о которых просили другие компоненты.
     asked_folds: Vec<(usize, usize)>,
+    /// Директория окна сохранения безымянного текста; `None` - директория проекта.
+    pub(super) save_folder: Option<PathBuf>,
 }
 
 /// Сколько текста помещается на экране: ячеек по ширине, целых рядов по высоте и ширина переноса.
@@ -131,6 +133,7 @@ impl OpenText {
             preview_focused: false,
             preedit: None,
             asked_folds: Vec::new(),
+            save_folder: None,
         }
     }
 
@@ -768,6 +771,7 @@ impl ComputeView<Text> for OpenText {
             line_break: self.editor.buffer().line_break(),
             indentation: self.editor.indentation(),
             wraps: self.wraps,
+            save_folder: self.save_folder.clone(),
             snapshot,
         }
     }
