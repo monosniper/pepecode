@@ -201,7 +201,6 @@ pub enum UiText {
     OpenFile,
     WithServer,
     WithServerNote,
-    HighlightOnly,
     ServerInstalled,
     NotSet,
     GitlabAddress,

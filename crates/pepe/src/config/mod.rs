@@ -285,7 +285,7 @@ impl Config {
             *check_settings = CheckSettingsState::from(&settings);
         }
         if let Some(enabled_languages) = self.enabled_languages.get_mut(&(), cx) {
-            enabled_languages.languages = LanguagesView::of_settings(&settings.languages);
+            enabled_languages.languages = LanguagesView::of_settings(&settings);
         }
         if let Some(applied_settings) = self.applied_settings.get_mut(&(), cx) {
             *applied_settings =

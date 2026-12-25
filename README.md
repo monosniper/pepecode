@@ -32,6 +32,12 @@
 
 Языковые серверы: PHP - `phpantom_lsp`, JavaScript и TypeScript - `typescript-language-server`, Rust - `rust-analyzer`. Грамматики подсветки лежат рядом с программой, а для сборки из исходников их ставит `tools/grammars.py`.
 
+## Языки
+
+С языковым сервером - подсветка, переход к определению и реализации, использования, ошибки: PHP, JavaScript, TypeScript и TSX, Rust. Свой сервер любому языку задаёт файл настроек.
+
+Только подсветка: C, C++, CSS, Diff, gettext (PO), Go, GraphQL, HTML, INI, Java, JSON, Lua, Makefile, Markdown, Python, Ruby, Shell, SQL, TOML, Twig, XML, YAML.
+
 ## Сборка и установка
 
 Последний выпуск для Linux x86_64 (glibc 2.35 и новее, это Ubuntu 22.04 и новее), нужны `curl` и `tar`:

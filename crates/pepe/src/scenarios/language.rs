@@ -1258,25 +1258,28 @@ fn open_language_settings(h: &mut Harness) {
 }
 
 /// Подпись языка говорит, что он выключен, что сервер запустится с первым файлом, готовится или уже
-/// запущен. У языка без сервера подписи нет.
+/// запущен. Строк у языков без сервера нет.
 #[test]
 fn language_row_tells_what_its_server_is_doing() {
     let files = &[("a.py", "x = 1\n")];
     in_both_orders(files, |h| {
-        let markdown = Language::Markdown.module();
-        let php = Language::Php.module();
         let change_settings = |settings: &mut Settings| {
-            settings.languages[markdown] = true;
-            settings.languages[php] = true;
+            settings.languages[Language::Php.module()] = false;
             settings.languages[Language::Go.module()] = false;
             settings.languages[Language::Python.module()] = true;
             settings.servers[Language::Python.module()].command = "pylsp".into();
         };
         h.configure(change_settings);
         open_language_settings(h);
-        assert_eq!(language_row(h, "go"), t(UiText::LanguageOff));
+        assert_eq!(language_row(h, "php"), t(UiText::LanguageOff));
         assert_eq!(language_row(h, "python"), t(UiText::ServerWithFirstFile));
-        assert_eq!(language_row(h, "markdown"), "");
+        let rows = h.rows(&SCREEN);
+        for name in ["go", "markdown", "html"] {
+            assert!(
+                rows.iter().all(|(_, text)| text != name),
+                "{name}: {rows:?}"
+            );
+        }
         h.key("Esc");
         // Команду сервера ещё ищут: работа поиска взята, но не выполнена.
         h.ask_open("a.py", false);

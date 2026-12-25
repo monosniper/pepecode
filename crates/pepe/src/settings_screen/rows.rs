@@ -247,14 +247,9 @@ fn view(
     ]
 }
 
-fn language_state(
-    is_enabled: bool,
-    is_served: bool,
-    server: Option<LanguageServerView>,
-) -> &'static str {
+fn language_state(is_enabled: bool, server: Option<LanguageServerView>) -> &'static str {
     match (is_enabled, server.map(|server| server.state)) {
         (false, _) => t(UiText::LanguageOff),
-        _ if !is_served => "",
         (_, Some(ServerState::Preparing)) => t(UiText::PreparingServer),
         (_, Some(ServerState::Absent)) => t(UiText::HighlightOnlyState),
         (_, Some(ServerState::Running)) => t(UiText::ServerRunning),
@@ -262,6 +257,7 @@ fn language_state(
     }
 }
 
+/// Строки языков с сервером: у языка без сервера настроек нет.
 fn languages(
     settings: &Settings,
     language_server: &dyn Fn(usize) -> Option<LanguageServerView>,
@@ -269,23 +265,19 @@ fn languages(
 ) -> Vec<SettingRow<RowAction>> {
     let language_row = |module: usize| {
         let is_enabled = settings.languages[module];
-        let is_served = has_server(module, &settings.servers);
-        let state = language_state(is_enabled, is_served, language_server(module));
-        let name = Language::MODULES[module];
+        let state = language_state(is_enabled, language_server(module));
 
         row(
-            name,
+            Language::MODULES[module],
             state,
             Control::Tile(is_enabled),
             RowAction::Language(module),
         )
     };
-    let (served_modules, other_modules): (Vec<usize>, Vec<usize>) =
-        (0..Language::MODULES.len()).partition(|&module| has_server(module, &settings.servers));
+    let served_modules =
+        (0..Language::MODULES.len()).filter(|&module| has_server(module, &settings.servers));
     let mut rows = vec![group(t(UiText::WithServer), t(UiText::WithServerNote))];
-    rows.extend(served_modules.into_iter().map(language_row));
-    rows.push(group(t(UiText::HighlightOnly), ""));
-    rows.extend(other_modules.into_iter().map(language_row));
+    rows.extend(served_modules.map(language_row));
     let description = Phrase::ServerGives {
         definition: &key_label(KeyAction::CodeDefinition),
         implementation: &key_label(KeyAction::CodeImplementation),

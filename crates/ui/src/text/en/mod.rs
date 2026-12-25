@@ -200,7 +200,6 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::OpenFile => "Open File",
         UiText::WithServer => "With a language server",
         UiText::WithServerNote => "navigation, usages, errors",
-        UiText::HighlightOnly => "Highlighting only",
         UiText::ServerInstalled => "Missing servers are installed automatically.",
         UiText::NotSet => "not set",
         UiText::GitlabAddress => "Address",
@@ -326,15 +325,12 @@ check_updates = on
 # property, tag, namespace, punctuation, operator, variable.parameter...
 # color.cursor = #fcaccb
 
-# Language modules: syntax highlighting. A language that is off isn't parsed at all.
+# Languages with a language server: on or off. A language that is off isn't parsed at all: no
+# highlighting, no server. Languages without a server are always highlighted.
 language.php = on
 language.javascript = on
 language.typescript = on
 language.rust = on
-language.html = on
-language.json = on
-language.css = on
-language.sql = on
 
 # An enabled language gets highlighting and a language server (go to definition and
 # implementation, find usages). The server is found or installed automatically and starts with

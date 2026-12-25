@@ -7,7 +7,7 @@ use pepe_core::IndentationLayer;
 use pepe_lib::{
     config::settings::{Check, Settings},
     keymap::Bindings,
-    lsp::registry::ServerOverride,
+    lsp::registry::{ServerOverride, has_server},
 };
 use pepe_ui::{draw::UiStyle, text::LanguageChoice};
 
@@ -23,13 +23,17 @@ impl LanguagesView {
         LanguagesView(enabled.into_iter().map(Language::module).collect())
     }
 
-    /// По списку, где номеру модуля соответствует, включён ли он.
-    pub(super) fn of_settings(enabled: &[bool]) -> Self {
-        let modules = enabled.iter().enumerate();
+    /// Включённые модули настроек `settings`. Выключается только язык с сервером: модуль без
+    /// сервера включён, что бы ни стояло у него в настройках.
+    pub(super) fn of_settings(settings: &Settings) -> Self {
+        let modules = settings.languages.iter().enumerate();
 
         LanguagesView(
             modules
-                .filter_map(|(module, &is_enabled)| is_enabled.then_some(module))
+                .filter(|&(module, &is_enabled)| {
+                    is_enabled || !has_server(module, &settings.servers)
+                })
+                .map(|(module, _)| module)
                 .collect(),
         )
     }

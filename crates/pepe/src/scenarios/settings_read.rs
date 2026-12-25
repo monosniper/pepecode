@@ -18,7 +18,7 @@ use super::{
     harness::{Harness, in_both_orders, window},
 };
 use crate::{
-    config::view::CurrentSettings,
+    config::view::{CurrentSettings, Language},
     disk::msg::DiskMsg,
     exec::{
         ComponentId,
@@ -215,6 +215,22 @@ fn unknown_settings_key_is_not_reported() {
         change_settings_file(h, "speed.of.light = 1\ntheme = neon\n");
         let (notice, _) = h.notice().expect("о неизвестной теме");
         assert!(notice.contains("neon"), "{notice}");
+    });
+}
+
+/// Файл настроек, где выключен язык без сервера, читается без сообщения, а язык остаётся
+/// включённым; язык с сервером выключается.
+#[test]
+fn switching_off_a_language_without_a_server_is_ignored() {
+    in_both_orders(&[("a.go", "package a\n"), ("b.rs", "b\n")], |h| {
+        open_settings_tab(h);
+        change_settings_file(h, "language.go = off\nlanguage.rust = off\n");
+        assert_eq!(h.notice(), None);
+        h.open("a.go", false);
+        h.open("b.rs", false);
+        let language = |h: &Harness, name| h.see::<Text>(&h.path(name)).unwrap().language;
+        assert_eq!(language(h, "a.go"), Some(Language::Go));
+        assert_eq!(language(h, "b.rs"), None);
     });
 }
 

@@ -200,7 +200,6 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::OpenFile => "Открыть файл",
         UiText::WithServer => "С языковым сервером",
         UiText::WithServerNote => "переходы, использования, ошибки",
-        UiText::HighlightOnly => "Только подсветка",
         UiText::ServerInstalled => "Сервера нет - редактор ставит его сам.",
         UiText::NotSet => "не задан",
         UiText::GitlabAddress => "Адрес",
@@ -332,15 +331,12 @@ check_updates = on
 # property, tag, namespace, punctuation, operator, variable.parameter...
 # color.cursor = #fcaccb
 
-# Модули языков: подсветка синтаксиса. Выключенный язык не разбирается вовсе.
+# Языки с языковым сервером: on или off. Выключенный язык не разбирается вовсе: ни подсветки,
+# ни сервера. Языки без сервера подсвечиваются всегда.
 language.php = on
 language.javascript = on
 language.typescript = on
 language.rust = on
-language.html = on
-language.json = on
-language.css = on
-language.sql = on
 
 # Включённый язык - это подсветка и языковой сервер (переход к определению и реализации,
 # использования). Сервер редактор находит или ставит сам и запускает, когда
