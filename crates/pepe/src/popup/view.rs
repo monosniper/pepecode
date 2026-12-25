@@ -33,6 +33,8 @@ pub struct DialogView {
     pub text: String,
     /// Строки с флажками: имя, директория, стоит ли флажок.
     pub checks: Vec<(String, String, bool)>,
+    /// Сведения у правого края этих строк и приглушено ли имя, по их порядку.
+    pub check_asides: Vec<(String, bool)>,
     /// Файлы и прочие строки, которые только показывают.
     pub files: Vec<QuestionRow>,
     /// Верхняя видимая строка с флажком или файл.
@@ -63,12 +65,20 @@ impl DialogView {
     }
 
     pub(super) fn with<R>(&self, callback: impl FnOnce(&ModalDialog) -> R) -> R {
-        let check = |(name, dir, on)| Check { name, dir, on };
-        let checks = self
-            .checks
+        let asides = self
+            .check_asides
             .iter()
-            .map(|(name, dir, on)| (&name[..], &dir[..], *on));
-        let checks: Vec<Check> = checks.map(check).collect();
+            .map(|(text, muted)| (&text[..], *muted));
+        let asides = asides.chain(std::iter::repeat(("", false)));
+        let checks = self.checks.iter().zip(asides);
+        let checks = checks.map(|((name, dir, on), (aside, muted))| Check {
+            name,
+            dir,
+            on: *on,
+            aside,
+            muted,
+        });
+        let checks: Vec<Check> = checks.collect();
         let files = self.files.iter().map(|row| ModalFile {
             icon: row.icon,
             name: &row.name,

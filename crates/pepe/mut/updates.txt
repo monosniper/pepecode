@@ -50,8 +50,8 @@
 
 # updates.11 страница со списком изменений попадает в сеанс
 @ session/storage.rs
--    !is_own_page(path)
-+    true
+-    !is_own_page(path) && !is_dropped()
++    !is_dropped()
 
 # updates.12 версия из другого окна прерывает установку следующей
 @ updates/mod.rs

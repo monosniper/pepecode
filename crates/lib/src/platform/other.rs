@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use super::FileChange;
+use super::{FileChange, SaveDialog};
 use crate::infra::proxy::Proxy;
 use crate::text::{UiText, t};
 
@@ -21,6 +21,19 @@ fn unsupported() -> io::Error {
 /// Имя системы, по которому выбирается готовая сборка языкового сервера; для этой системы сборок
 /// нет.
 pub const SYSTEM: Option<&str> = None;
+
+/// Показывает системное окно сохранения и ждёт ответа, поэтому вызывать её из UI-потока нельзя.
+/// `None` - пользователь отказался.
+pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
+    let mut window = rfd::FileDialog::new()
+        .set_title(t(UiText::SaveDialogTitle))
+        .set_file_name(&dialog.name);
+    if let Some(folder) = &dialog.folder {
+        window = window.set_directory(folder);
+    }
+
+    Ok(window.save_file())
+}
 
 /// Слежка за каталогами.
 #[derive(Debug)]

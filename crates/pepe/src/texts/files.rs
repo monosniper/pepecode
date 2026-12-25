@@ -3,14 +3,18 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, Command, IndentationLayer};
-use pepe_lib::{infra::util::path_after_move, session::file_view_states::FileViewState};
-use pepe_ui::text::Phrase;
+use pepe_lib::{
+    files::untitled::{free_untitled_path, is_untitled},
+    infra::util::{path_after_move, relative},
+    session::file_view_states::FileViewState,
+};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     Opening, Texts, is_unsaved, msg,
     msg::{
-        FileIndentation, JumpCause, JumpTarget, Loaded, LoadedFile, OpenParams, TextsEvent,
-        TextsMsg,
+        FileIndentation, JumpCause, JumpTarget, Loaded, LoadedFile, OpenParams, RescuedText,
+        TextsEvent, TextsMsg,
     },
     open::{OpenText, PendingSave},
     opening_slot,
@@ -23,15 +27,18 @@ use crate::{
     },
     exec::{
         Cx,
-        view::{EDITOR, Place, PlaceId, WorkIndicator},
+        view::{EDITOR, Place, PlaceId, Project, WorkIndicator},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    files::msg::FilesMsg,
+    layout::view::FilesPanelWidth,
     panes::{
         msg::{PanesMsg, TabOrder},
         view::{PaneTabs, text_area},
     },
     session::view::ClosedFileState,
     status::msg::StatusMsg,
+    system::FileStamp,
     unsaved_changes::msg::UnsavedChangesMsg,
 };
 
@@ -77,6 +84,9 @@ impl Texts {
         if emits_saving {
             cx.emit(TextsEvent::Saving);
         }
+        if is_untitled(path) {
+            return cx.send(DiskMsg::SaveAs(path.clone()));
+        }
         open_text.pending_save = writing_version.map(|writing_version| PendingSave {
             overwrite: (open_text.pending_save)
                 .map_or(overwrite, |pending| pending.overwrite.or(overwrite)),
@@ -84,6 +94,73 @@ impl Texts {
         });
         if writing_version.is_none() && open_text.editor().is_dirty() {
             open_text.write(overwrite, cx);
+        }
+    }
+
+    /// Просит записать текст под новым именем. Картинки и страницы текстом не пишутся.
+    pub(super) fn save_as(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
+        let Some(open_text) = self.open_texts.get(&path) else {
+            return;
+        };
+        if !open_text.editor().buffer().is_supported() {
+            return cx.send(StatusMsg::Show(t(UiText::NothingToSaveAs).into()));
+        }
+        cx.emit(TextsEvent::Saving);
+        cx.send(DiskMsg::SaveAs(path));
+    }
+
+    /// Открывает вкладку без файла с наименьшим свободным номером.
+    pub(super) fn open_untitled(&mut self, cx: &mut Cx<Self>) {
+        let path = free_untitled_path(|path| {
+            self.open_texts.get(path).is_some() || self.opening.contains_key(path)
+        });
+        let params = OpenParams {
+            show: true,
+            ..OpenParams::default()
+        };
+        self.read(path, None, params, cx);
+    }
+
+    /// Текст `source` записан в файл `target`: вкладка с её курсором и историей правок становится
+    /// этим файлом, а прежняя вкладка этого файла закрывается.
+    pub(super) fn saved_as(
+        &mut self,
+        (source, target): (PathBuf, PathBuf),
+        (revision, state): (u64, u64),
+        stamp: FileStamp,
+        cx: &mut Cx<Self>,
+    ) {
+        let is_in_history = |open_text: &OpenText| open_text.is_in_history(revision);
+        if !self.open_texts.get(&source).is_some_and(is_in_history) {
+            return;
+        }
+        if source != target {
+            self.close_discarding(std::slice::from_ref(&target), cx);
+            self.remove_places(&source, cx);
+            self.add_places(&target, cx);
+            if let Some(open_text) = self.open_texts.rename(&source, target.clone(), cx) {
+                open_text.apply(Command::SetPath(target.clone()));
+            }
+        }
+        let (views, now) = (cx.views(), cx.now);
+        if let Some(open_text) = self.open_texts.get_mut(&target, cx) {
+            open_text.apply_disk_state(Command::Saved(state), Some(stamp), now);
+            open_text.update_indentation(&target, &views, now);
+        }
+        self.read_editorconfig(cx);
+        let root = cx.read::<Project>(&());
+        let shown_path = root.map_or(&*target, |root| relative(&target, root));
+        let message = Phrase::SavedTo(&shown_path.display()).to_string();
+        cx.send(StatusMsg::Done(message));
+        let is_panel_shown = |width: &f32| *width != 0.0;
+        if cx.read::<FilesPanelWidth>(&()).is_some_and(is_panel_shown) {
+            cx.send(FilesMsg::Reveal(target.clone()));
+        }
+        if source != target {
+            cx.emit(TextsEvent::SavedAs {
+                old: source,
+                new: target,
+            });
         }
     }
 
@@ -160,6 +237,9 @@ impl Texts {
                 rescued_text,
             },
         );
+        if is_untitled(&path) {
+            return self.load_untitled(path, cx);
+        }
         self.update_opening_layer(cx);
         // Кодировка прошлого сеанса годится один раз: потом её могли сменить.
         let (file_path, encoding, template) =
@@ -190,6 +270,16 @@ impl Texts {
 
             TextsMsg::Loaded { path, answer }
         });
+    }
+
+    /// Заводит пустой безымянный текст `path`, который уже числится открываемым.
+    fn load_untitled(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
+        let file = LoadedFile {
+            buffer: Buffer::empty(&path),
+            stamp: None,
+            indentation: FileIndentation::default(),
+        };
+        self.loaded(path, Answer::Fresh(Ok(file)), cx);
     }
 
     /// Заводит текст из прочитанного файла. Если файла больше не ждут, прочитанное отбрасывается.
@@ -226,7 +316,7 @@ impl Texts {
         open_text.update_indentation(&path, &cx.views(), cx.now);
         open_text.wraps = self.wraps.remove(&path);
         if let Some(text) = &opening.rescued_text {
-            report_rescued(&path, open_text.replace(text), cx);
+            report_rescued(&path, open_text.restore(text), cx);
         }
         // Сначала восстанавливается место, где файл закрыли; если просили другое, `show` перейдёт к
         // нему.
@@ -311,17 +401,51 @@ impl Texts {
         let other_tabs = all_tabs
             .into_iter()
             .filter(|path| !shown_tabs.contains(path));
-        for path in shown_tabs.clone().into_iter().chain(other_tabs) {
+        // Безымянные открываются сразу, поэтому последними: порядок сеанса нужен, пока открыты не все.
+        let (untitled_tabs, file_tabs): (Vec<_>, Vec<_>) =
+            (shown_tabs.clone().into_iter().chain(other_tabs)).partition(|path| is_untitled(path));
+        for path in file_tabs {
             self.read(path, None, params, cx);
+        }
+        // Под этим номером успели открыть новую вкладку: её текст остаётся.
+        let untitled_tabs: Vec<PathBuf> = (untitled_tabs.into_iter())
+            .filter(|path| self.open_texts.get(path).is_none())
+            .collect();
+        for path in &untitled_tabs {
+            let opening = Opening {
+                target: None,
+                params,
+                rescued_text: None,
+            };
+            self.opening.insert(path.clone(), opening);
+        }
+        for path in untitled_tabs {
+            self.load_untitled(path, cx);
         }
     }
 
     /// Ставит спасённый после сбоя текст: в открытом файле он заменяет текст, а остальной файл
     /// открывается сразу с ним и не попадает в историю переходов.
-    pub(super) fn rescued(&mut self, path: PathBuf, text: String, cx: &mut Cx<Self>) {
+    ///
+    /// Вкладку безымянного открывает сразу, поэтому текст встаёт в неё и тогда, а курсор - на место
+    /// из сеанса.
+    pub(super) fn rescued(&mut self, path: PathBuf, text: RescuedText, cx: &mut Cx<Self>) {
+        let is_open = self.open_texts.get(&path).is_some();
+        if is_untitled(&path) && !is_open {
+            let params = OpenParams {
+                cause: JumpCause::NoHistory,
+                ..OpenParams::default()
+            };
+            self.read(path.clone(), None, params, cx);
+        }
         if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
             open_text.stop_animations(cx.now);
-            report_rescued(&path, open_text.replace(&text), cx);
+            report_rescued(&path, open_text.restore(&text), cx);
+            if is_untitled(&path)
+                && let Some(view_state) = cx.read::<ClosedFileState>(&path)
+            {
+                open_text.apply_view_state(view_state);
+            }
             return self.update_layout(&path, false, cx);
         }
         let params = OpenParams {

@@ -1,0 +1,65 @@
+## безымянные вкладки и "Сохранить как"
+
+# untitled.1 окна сохранения открываются все сразу
+@ disk/save_as.rs
+-        if self.texts_to_place.len() == 1 {
++        if !self.texts_to_place.is_empty() {
+             self.ask_place(cx);
+
+# untitled.2 отказ в окне сохранения не отменяет выход
+@ unsaved_changes/mod.rs
+-                | DiskEvent::SaveAsCancelled,
+
+# untitled.3 файл с правками в другой вкладке затирается
+@ disk/save_as.rs
+-        if target != source && is_edited {
++        if false && target != source && is_edited {
+
+# untitled.4 после записи следующий безымянный не спрашивается
+@ disk/save_as.rs
+             failure: None,
+         });
+         self.texts_to_place.pop_front();
+-        self.ask_place(cx);
+
+# untitled.5 текст, который не сохранили перед выходом, остаётся в сеансе
+@ session/storage.rs
+-        is_last && text.is_some_and(|text| text.dirty)
++        is_last && text.is_some_and(|_| false)
+
+# untitled.6 спасённый безымянный встаёт раньше вкладок сеанса
+@ session/storage.rs
+-        if !self.is_layout_settled {
+-            return;
+-        }
+
+# untitled.7 спасённый безымянный затирает другой текст
+@ session/storage.rs
+-            let path = match is_taken(&rescued.path) {
++            let path = match false && is_taken(&rescued.path) {
+
+# untitled.8 курсор безымянного после сбоя - в начале
+@ texts/files.rs
+                 && let Some(view_state) = cx.read::<ClosedFileState>(&path)
+             {
+-                open_text.apply_view_state(view_state);
++                let _ = view_state;
+
+# untitled.9 история правок в копию не попадает
+@ session/storage.rs
+-            let history = text.history.clone();
++            let history = None;
+
+# untitled.10 вопрос об одном безымянном: ответ "Сохранить как" бросает текст
+@ unsaved_changes/mod.rs
+-        if checks.is_empty() {
++        if false {
+
+# untitled.11 новый файл в дерево не попадает
+@ disk/save_as.rs
+-                moved: vec![target.clone()],
++                moved: Vec::new(),
+
+# untitled.12 о закрытом безымянном помнит история переходов
+@ history/mod.rs
+-                self.back.retain(|(location_path, _)| location_path != path);

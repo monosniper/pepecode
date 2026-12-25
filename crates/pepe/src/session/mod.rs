@@ -19,6 +19,7 @@ use msg::{SavedSession, SessionMsg};
 use pepe_core::FileEncoding;
 use pepe_lib::{
     editor::list::next_selected,
+    files::untitled::is_untitled,
     infra::{dirs::shorten_home, util::path_after_move},
     platform::os_str,
     session::{
@@ -79,7 +80,7 @@ use crate::{
     system::{RescuedFile, RescuedFiles, store::WINDOW},
     texts::{
         self,
-        msg::{TextsEvent, TextsMsg},
+        msg::{RescuedText, TextsEvent, TextsMsg},
         view::{Text, TextViewState},
     },
     unsaved_changes::{UnsavedChanges, msg::CanSwitchProject},
@@ -141,6 +142,10 @@ pub struct Session {
     age_counter: i64,
     /// Файлы аварийной копии, о которых сейчас спрашивает окошко.
     pending_rescued: Vec<RescuedFile>,
+    /// Копии безымянных текстов: они вернутся на свои места, когда встанут вкладки сеанса.
+    untitled_copies: Vec<RescuedFile>,
+    /// Вкладок прошлого сеанса ждать не нужно: они уже стоят, или их не будет.
+    is_layout_settled: bool,
     /// Копии, восстановленные в этом окне, по исходным файлам: они удаляются, когда файл записан
     /// или закрыт или у окна появилась своя копия его текста.
     restored_copies: BTreeMap<PathBuf, PathBuf>,
@@ -199,6 +204,8 @@ impl Default for Session {
             file_states: TrackedMap::default(),
             age_counter: 0,
             pending_rescued: Vec::new(),
+            untitled_copies: Vec::new(),
+            is_layout_settled: false,
             restored_copies: BTreeMap::new(),
             restoring_copies: BTreeMap::new(),
             unavailable_tabs: Vec::new(),
@@ -298,6 +305,7 @@ impl Component for Session {
             SessionMsg::Restored(root) => {
                 if self.is_restoring && self.project() == Some(&root) {
                     (self.is_read, self.is_restoring) = (true, false);
+                    self.settle_layout(cx);
                 }
             }
             SessionMsg::Recent(answer) => {
@@ -369,8 +377,13 @@ impl Component for Session {
                 self.forget_copies(cx, |edited_path| edited_path == path);
                 self.forget_restored(path, cx);
                 if self.root.as_ref() == Some(root) {
-                    self.remember_file_state(path, view_state.clone(), cx);
+                    let view_state = view_state.clone().filter(|_| !is_untitled(path));
+                    self.remember_file_state(path, view_state, cx);
                 }
+            }
+            Event::Texts(TextsEvent::SavedAs { old, .. }) => {
+                self.forget_copies(cx, |path| path == old);
+                self.forget_restored(old, cx);
             }
             Event::Texts(TextsEvent::Rescued { path }) => {
                 if let Some(copy) = self.restoring_copies.remove(path) {
@@ -561,6 +574,8 @@ impl Component for Session {
             age_counter: self.age_counter,
             restored_copies: std::mem::take(&mut self.restored_copies),
             restoring_copies: std::mem::take(&mut self.restoring_copies),
+            untitled_copies: std::mem::take(&mut self.untitled_copies),
+            is_layout_settled: self.is_layout_settled,
             unavailable_tabs: std::mem::take(&mut self.unavailable_tabs),
             is_copy_failure_reported: self.is_copy_failure_reported,
             copy_at: (!self.edited_texts.is_empty()).then_some(cx.now),

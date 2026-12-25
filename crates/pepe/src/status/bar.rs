@@ -2,6 +2,7 @@
 
 use pepe_core::{IndentStyle, Indentation};
 use pepe_lib::{
+    files::untitled::{is_untitled, untitled_title},
     infra::{panics::internal_error, util::relative},
     viewers::markdown_page::is_own_page,
 };
@@ -77,6 +78,7 @@ fn work_label(indicator: WorkIndicator) -> &'static str {
         WorkIndicator::Listing => UiText::WorkListing,
         WorkIndicator::Saving => UiText::WorkSaving,
         WorkIndicator::ChoosingFolder => UiText::WorkChoosing,
+        WorkIndicator::ChoosingFile => UiText::WorkChoosingFile,
         WorkIndicator::Searching | WorkIndicator::ReadingChats => UiText::WorkSearching,
         WorkIndicator::Replacing => UiText::WorkReplacing,
         WorkIndicator::SavingSettings => UiText::WorkSavingSettings,
@@ -137,9 +139,10 @@ impl TextSummary {
         let path_parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         let summary = TextSummary {
             // Где лежит страница, пользователю неважно: её пишет сам редактор.
-            path: match is_own_page(file) {
-                true => String::new(),
-                false => path_parts.join(" / "),
+            path: match untitled_title(file) {
+                _ if is_own_page(file) => String::new(),
+                Some(title) => title,
+                None => path_parts.join(" / "),
             },
             problems: decorations(file, views).problem_counts,
             ..TextSummary::default()
@@ -189,7 +192,8 @@ impl TextSummary {
         let server = server.and_then(|it| views.read::<LanguageServer>(&it)?.name.as_ref());
         let language = text
             .language
-            .map(|language| language_label(language, server));
+            .map(|language| language_label(language, server))
+            .or_else(|| is_untitled(text.snapshot.path()).then(|| t(UiText::PlainText).to_owned()));
         let mut items: Vec<String> = selection_text(caret, views)
             .into_iter()
             .chain(language)

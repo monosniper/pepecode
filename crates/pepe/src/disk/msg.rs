@@ -44,6 +44,23 @@ pub enum DiskMsg {
         state: u64,
         answer: Answer<WriteResult>,
     },
+    /// Спросить в окне системы, под каким именем записать текст `path`.
+    SaveAs(PathBuf),
+    /// Файл выбран; `None` - пользователь передумал, ошибка - окно не открылось.
+    PlaceChosen(Answer<Result<Option<PathBuf>, String>>),
+    /// Записать снимок текста `source` в файл, путь которого стоит в снимке.
+    WriteAs {
+        source: PathBuf,
+        snapshot: Snapshot,
+        state: u64,
+    },
+    WrittenAs {
+        source: PathBuf,
+        target: PathBuf,
+        revision: u64,
+        state: u64,
+        answer: Answer<SavedAs>,
+    },
     /// Заменить в файлах, которые не открыты; `done` - что уже заменено в открытых текстах.
     ReplaceInFiles {
         files: Vec<PathBuf>,
@@ -219,6 +236,14 @@ pub enum WriteResult {
     Failed(String),
 }
 
+/// Чем кончилась запись под новым именем.
+#[derive(Debug)]
+pub struct SavedAs {
+    pub result: WriteResult,
+    /// Файла до записи не было.
+    pub is_new: bool,
+}
+
 /// Итог замены по проекту.
 #[derive(Debug, Default)]
 pub struct ReplaceSummary {
@@ -302,6 +327,8 @@ pub enum DiskEvent {
         path: PathBuf,
         failure: Option<SaveFailure>,
     },
+    /// Текст остался без нового имени: в окне системы передумали, или оно не открылось.
+    SaveAsCancelled,
     /// Замена по проекту кончилась.
     ReplaceFinished,
 }

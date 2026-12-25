@@ -892,7 +892,8 @@ impl Exec {
             return;
         };
         for text in crate::registry::edited(&self.views()) {
-            self.system.rescue(root, text);
+            let history = text.history.as_ref();
+            self.system.rescue(root, &text.snapshot, history);
         }
     }
 

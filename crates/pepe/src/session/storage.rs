@@ -2,6 +2,7 @@
 
 use pepe_lib::{
     editor::split_tree::{PaneId, Side, SplitTree},
+    files::untitled::{free_untitled_path, is_untitled},
     viewers::markdown_page::is_own_page,
 };
 
@@ -42,14 +43,22 @@ fn pane_kind(index: usize) -> String {
     }
 }
 
-/// Помнит ли сеанс файл `path`: страницу редактор пишет заново, когда её просят.
-fn is_remembered(path: &Path) -> bool {
-    !is_own_page(path)
+/// Помнит ли сеанс файл `path`: страницу редактор пишет заново, когда её просят. Безымянный текст,
+/// который не сохранили перед выходом (`is_last`), пропадает вместе с вкладкой.
+fn is_remembered(path: &PathBuf, is_last: bool, views: &ViewReader) -> bool {
+    let is_dropped = || {
+        let text = views.read::<Text>(path).filter(|_| is_untitled(path));
+
+        is_last && text.is_some_and(|text| text.dirty)
+    };
+
+    !is_own_page(path) && !is_dropped()
 }
 
 /// Строки сеанса о виде окна: раскрытые каталоги, вкладки панелей, показанные файлы, дерево
 /// разрезов (если панелей несколько) и свёрнута ли панель файлов.
-fn layout_lines(views: &ViewReader) -> Vec<u8> {
+fn layout_lines(views: &ViewReader, is_last: bool) -> Vec<u8> {
+    let is_remembered = |path: &PathBuf| is_remembered(path, is_last, views);
     let mut text = Vec::new();
     for dir in views.read::<ExpandedFolders>(&()).into_iter().flatten() {
         text.extend(entry("dir", dir));
@@ -80,10 +89,10 @@ fn layout_lines(views: &ViewReader) -> Vec<u8> {
 
 /// Строки сеанса об открытых текстах: кодировка, если это не UTF-8, перенос строк, если его
 /// переключали, и место.
-fn text_lines(views: &ViewReader) -> Vec<u8> {
+fn text_lines(views: &ViewReader, is_last: bool) -> Vec<u8> {
     let mut text = Vec::new();
     let texts: Vec<_> = (views.ids::<Text>())
-        .filter(|path| is_remembered(path))
+        .filter(|path| is_remembered(path, is_last, views))
         .filter_map(|path| Some((path, views.read::<Text>(path)?)))
         .collect();
     for (path, view) in &texts {
@@ -128,9 +137,9 @@ impl Session {
     }
 
     /// Содержимое файла сеанса: порядок частей постоянный, места закрытых файлов стоят до мест
-    /// открытых.
-    fn session_text(&self, views: &ViewReader) -> Vec<u8> {
-        let mut text = layout_lines(views);
+    /// открытых. `is_last` - проект закрывается.
+    fn session_text(&self, views: &ViewReader, is_last: bool) -> Vec<u8> {
+        let mut text = layout_lines(views, is_last);
         let pane_count = views.read::<Tabs>(&()).map_or(0, |tabs| tabs.panes.len());
         for (index, path) in &self.unavailable_tabs {
             let index = if *index < pane_count { *index } else { 0 };
@@ -140,7 +149,7 @@ impl Session {
         let mut closed: Vec<_> = self
             .file_states
             .iter()
-            .filter(|(path, _)| !is_open(path) && is_remembered(path))
+            .filter(|(path, _)| !is_open(path) && is_remembered(path, is_last, views))
             .collect();
         closed.sort_by_key(|(_, state)| state.age);
         text.extend(
@@ -148,7 +157,7 @@ impl Session {
                 .into_iter()
                 .flat_map(|(path, state)| file_view_state_entry(path, &state.view_state)),
         );
-        text.extend(text_lines(views));
+        text.extend(text_lines(views, is_last));
 
         text
     }
@@ -160,7 +169,8 @@ impl Session {
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         files.extend(window.map(|window| (PathBuf::from(WINDOW), window)));
         if let Some(root) = self.project().filter(|_| self.is_read) {
-            files.push((session_file(root), self.session_text(&cx.views())));
+            let is_last = !matches!(after, AfterSave::Nothing);
+            files.push((session_file(root), self.session_text(&cx.views(), is_last)));
         }
         if files != self.saved_files {
             self.saved_files.clone_from(&files);
@@ -202,6 +212,8 @@ impl Session {
         self.restored_copies.clear();
         self.restoring_copies.clear();
         self.unavailable_tabs.clear();
+        self.untitled_copies.clear();
+        self.is_layout_settled = false;
         self.forget_file_states(cx);
         cx.cancel(RESCUE);
         cx.cancel(RESCUE_QUESTION);
@@ -219,7 +231,7 @@ impl Session {
             answer,
         });
         if root.as_os_str().is_empty() || self.review_root.as_ref() == Some(&root) {
-            return;
+            return self.settle_layout(cx);
         }
         let promoted_root = root.clone();
         let job = move |system: &dyn crate::system::System| {
@@ -269,7 +281,9 @@ impl Session {
         let session = match answer {
             Answer::Fresh(Ok(session)) | Answer::Cached(Ok(session)) => *session,
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error));
+
+                return self.settle_layout(cx);
             }
             Answer::Failed => SavedSession::default(),
         };
@@ -368,6 +382,36 @@ impl Session {
         }
     }
 
+    /// Вкладки сеанса стоят, или их не будет: возвращает безымянные тексты.
+    pub(super) fn settle_layout(&mut self, cx: &mut Cx<Self>) {
+        self.is_layout_settled = true;
+        self.restore_untitled(cx);
+    }
+
+    /// Возвращает безымянные тексты из копий без вопроса: на диске их нет, и сравнивать их не с чем.
+    /// Текст встаёт в свою вкладку, а если её номер занят другим текстом - в новую.
+    fn restore_untitled(&mut self, cx: &mut Cx<Self>) {
+        if !self.is_layout_settled {
+            return;
+        }
+        for rescued in std::mem::take(&mut self.untitled_copies) {
+            let is_taken = |path: &PathBuf| {
+                self.restoring_copies.contains_key(path)
+                    || cx.read::<Text>(path).is_some_and(|text| text.dirty)
+            };
+            let path = match is_taken(&rescued.path) {
+                true => free_untitled_path(is_taken),
+                false => rescued.path,
+            };
+            self.restoring_copies.insert(path.clone(), rescued.copy);
+            let text = RescuedText {
+                text: rescued.text,
+                history: rescued.history,
+            };
+            cx.send(TextsMsg::Rescued { path, text });
+        }
+    }
+
     /// Найдены копии, оставшиеся после сбоя, для проекта `root` (пустой путь - окно без проекта):
     /// спрашивает, восстановить ли их.
     pub(super) fn rescued_files_found(
@@ -389,6 +433,10 @@ impl Session {
             let message = Phrase::RescueUnreadable(&paths.join(", ")).to_string();
             cx.send(StatusMsg::Fail(message));
         }
+        let (untitled, files): (Vec<_>, Vec<_>) =
+            (files.into_iter()).partition(|rescued| is_untitled(&rescued.path));
+        self.untitled_copies = untitled;
+        self.restore_untitled(cx);
         if files.is_empty() {
             return;
         }
@@ -416,11 +464,13 @@ impl Session {
         match option {
             RESTORE => {
                 let mut newest = BTreeMap::new();
-                for RescuedFile { path, text, copy } in rescued_files {
-                    newest.insert(path, (text, copy));
+                for rescued in rescued_files {
+                    newest.insert(rescued.path, (rescued.text, rescued.copy));
                 }
                 for (path, (text, copy)) in newest {
                     self.restoring_copies.insert(path.clone(), copy);
+                    let history = None;
+                    let text = RescuedText { text, history };
                     cx.send(TextsMsg::Rescued { path, text });
                 }
             }
@@ -486,9 +536,10 @@ impl Session {
             };
             edited_text.is_copied = true;
             let (root, snapshot) = (root.clone(), text.snapshot.clone());
+            let history = text.history.clone();
             let restored_copy = self.restored_copies.get(path).cloned();
             let job = move |system: &dyn crate::system::System| {
-                let is_written = system.rescue(&root, &snapshot);
+                let is_written = system.rescue(&root, &snapshot, history.as_ref());
                 if is_written {
                     system.forget_rescued(restored_copy.as_slice());
                 }
@@ -592,6 +643,7 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
     let mut existing_files = |index: usize, kind: &str| -> Vec<PathBuf> {
         let mut paths = paths_of(kind);
         paths.retain(|path| match system.stamp(path) {
+            _ if is_untitled(path) => true,
             Ok(None) => false,
             Ok(Some(_)) => !system.is_dir(path),
             Err(_) => {

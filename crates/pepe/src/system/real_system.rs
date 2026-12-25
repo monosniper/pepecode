@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, DiskEntry, FileEncoding, IndentationLayer, Snapshot};
+use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     diag::checks,
     files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
@@ -53,8 +53,9 @@ use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
     FileStamp, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InstallResult,
     Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches,
-    ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, SavedPoint, ServerEvent,
-    ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
+    ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, SaveDialog, SavedPoint,
+    ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent,
+    WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -214,8 +215,8 @@ impl System for RealSystem {
         save::write_settings(file, values, self.backups_dir().as_deref())
     }
 
-    fn rescue(&self, root: &Path, text: &Snapshot) -> bool {
-        store::rescue(self.state.as_deref(), &self.copies, root, text)
+    fn rescue(&self, root: &Path, text: &Snapshot, history: Option<&EditHistory>) -> bool {
+        store::rescue(self.state.as_deref(), &self.copies, root, (text, history))
     }
 
     fn forget_own_rescued(&self, path: &Path, revision: u64) {
@@ -252,6 +253,10 @@ impl System for RealSystem {
 
     fn choose_folder(&self) -> Option<PathBuf> {
         platform::choose_folder()
+    }
+
+    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
+        platform::choose_save_path(dialog)
     }
 
     fn highlight(

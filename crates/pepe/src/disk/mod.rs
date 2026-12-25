@@ -4,10 +4,11 @@
 mod check;
 mod encoding;
 pub mod msg;
+mod save_as;
 pub mod view;
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     path::PathBuf,
     sync::Arc,
     time::Instant,
@@ -103,6 +104,9 @@ pub struct Disk {
     anchor: Option<Point>,
     /// Стенограммы идущих чатов: с диском они не сверяются.
     active_transcripts: BTreeSet<PathBuf>,
+    /// Номера открытия текстов, которые ждут файла от окна системы; о первом оно спрашивает сейчас
+    /// или он уже пишется.
+    texts_to_place: VecDeque<u64>,
 }
 
 views_from_state! { Disk {
@@ -493,6 +497,20 @@ impl Component for Disk {
                 state,
                 answer,
             } => self.write_finished(path, revision, state, answer, cx),
+            DiskMsg::SaveAs(path) => self.save_as(&path, cx),
+            DiskMsg::PlaceChosen(answer) => self.place_chosen(answer, cx),
+            DiskMsg::WriteAs {
+                source,
+                snapshot,
+                state,
+            } => self.write_as(source, snapshot, state, cx),
+            DiskMsg::WrittenAs {
+                source,
+                target,
+                revision,
+                state,
+                answer,
+            } => self.written_as((source, target), (revision, state), answer, cx),
             DiskMsg::ReplaceInFiles {
                 files,
                 swap: replacement,
@@ -560,6 +578,7 @@ impl Component for Disk {
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Texts)) => {
                 self.full_check_at = Some(cx.now);
                 self.forget_reloads(cx);
+                self.texts_to_place.clear();
             }
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {
                 self.active_transcripts.clear()

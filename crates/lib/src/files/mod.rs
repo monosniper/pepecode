@@ -9,6 +9,7 @@ pub mod disk;
 pub mod file_moves;
 pub mod file_ops;
 pub mod file_undo;
+pub mod untitled;
 
 pub trait Trash {
     /// Убирает `path` в корзину. Возвращает метку для `restore`, если корзина её даёт.

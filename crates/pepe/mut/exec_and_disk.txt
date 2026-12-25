@@ -637,8 +637,8 @@
 
 # exec_and_disk.3.23 в аварийную копию пишутся и тексты без правок
 @ registry.rs
--    texts.filter(|text| text.dirty).map(|text| &text.snapshot)
-+    texts.map(|text| &text.snapshot)
+-    texts.filter(|text| text.dirty)
++    texts
 
 # exec_and_disk.3.24 сменившееся при сбросе наблюдатели получают последними
 = порядок шагов после сброса на итог не влияет: `changed` сравнивает с опубликованным, а оно уже всё новое
@@ -1075,8 +1075,8 @@
 
 # exec_and_disk.5.18 аварийная копия бросает правки, если корень сменился в той же обработке события
 @ exec/mod.rs
--            self.system.rescue(root, text);
-+            if text.path().starts_with(root) { self.system.rescue(root, text); }
+-            self.system.rescue(root, &text.snapshot, history);
++            if text.snapshot.path().starts_with(root) { self.system.rescue(root, &text.snapshot, history); }
 
 # exec_and_disk.5.19 ответ "Не сохранять" закрывает окно, не дожидаясь начатой записи
 @ exec/mod.rs

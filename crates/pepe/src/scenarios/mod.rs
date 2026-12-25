@@ -80,6 +80,7 @@ mod symbol_rename;
 mod tabs;
 mod texts;
 mod typing;
+mod untitled;
 mod updates;
 mod vcs;
 mod viewers;

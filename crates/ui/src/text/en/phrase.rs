@@ -58,6 +58,32 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OfTotalHidden { at, total, hidden } => {
             write!(f, "{at} of {total} · {hidden} hidden")
         }
+        Phrase::Untitled(number) => write!(f, "Untitled {number}"),
+        Phrase::SaveUntitledQuestion(name) => write!(f, "Save \"{name}\"?"),
+        Phrase::UntitledWillBeLost { lines } => write!(
+            f,
+            "The tab has {} and no file on disk: without saving, the text will be lost",
+            Phrase::LineCount(lines)
+        ),
+        Phrase::EditCount(count) => {
+            write!(f, "{count} {}", if count == 1 { "edit" } else { "edits" })
+        }
+        Phrase::LineCount(count) => {
+            write!(f, "{count} {}", if count == 1 { "line" } else { "lines" })
+        }
+        Phrase::SavedTo(path) => write!(f, "Saved · {path}"),
+        Phrase::NoSaveDialog(error) => write!(
+            f,
+            "The system save dialog did not open, xdg-desktop-portal is required: {error}"
+        ),
+        Phrase::TargetIsEdited(path) => write!(
+            f,
+            "{path} is open with unsaved changes: save or close it first"
+        ),
+        Phrase::SaveFilesAnd { count, exit } => {
+            let verb = if exit { "Quit" } else { "Close" };
+            write!(f, "Save {count} and {verb}")
+        }
         Phrase::SaveAnd { count, exit } => {
             let verb = if exit { "Quit" } else { "Close" };
             match count {

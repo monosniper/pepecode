@@ -1,7 +1,10 @@
 //! Общие помощники: пути для показа, путь после переименования директории, безопасное чтение чужих
 //! файлов, размер файла, временный каталог тестов.
 
-use crate::text::{Phrase, UiText, t};
+use crate::{
+    files::untitled::untitled_title,
+    text::{Phrase, UiText, t},
+};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, Read};
@@ -30,8 +33,12 @@ pub fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
 }
 
-/// Имя файла `path` для показа. У пути без имени (корень) - весь путь.
+/// Имя файла `path` для показа, а у безымянного текста - его название. У пути без имени (корень) -
+/// весь путь.
 pub fn name(path: &Path) -> String {
+    if let Some(title) = untitled_title(path) {
+        return title;
+    }
     path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -46,8 +53,11 @@ pub fn folder(path: &Path, root: &Path) -> String {
 }
 
 /// Путь файла `path` для подсказки: внутри проекта - от его корня `root`, вне его - полный, с `~`
-/// вместо домашнего каталога `home`.
+/// вместо домашнего каталога `home`. У безымянного текста вместо пути его название.
 pub fn display_path(path: &Path, root: &Path, home: &Path) -> String {
+    if let Some(title) = untitled_title(path) {
+        return title;
+    }
     match path.strip_prefix(root) {
         Ok(rest) => rest.display().to_string(),
         Err(_) => crate::infra::dirs::shorten_home(path, home),

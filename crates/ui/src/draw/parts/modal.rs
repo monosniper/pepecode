@@ -331,11 +331,17 @@ impl ModalLayout {
             painter.check_box(check_place, (check.on, is_hovered), row_colors.fill);
             let text_left = check_place.0 + check_side as f32 + painter.scaled(ICON_GAP);
             let at = (text_left, scale.centered(Face::Body, rect.top, rect.height));
+            let name_color = if check.muted { theme.muted } else { theme.text };
             let text_left = text_left
-                + painter.write(Face::Body, check.name, at, theme.text)
+                + painter.write(Face::Body, check.name, at, name_color)
                 + painter.scaled(DIR_GAP);
-            let has_dir_room =
-                text_left + painter.width(Face::Caption, check.dir) <= list_rect.right() - padding;
+            let mut text_right = list_rect.right() - padding;
+            if !check.aside.is_empty() {
+                let place = (text_right, rect.top, rect.height);
+                text_right = painter.row_aside((Face::Small, check.aside), place, theme.dim)
+                    - painter.scaled(ICON_GAP);
+            }
+            let has_dir_room = text_left + painter.width(Face::Caption, check.dir) <= text_right;
             if !check.dir.is_empty() && has_dir_room {
                 let at = (
                     text_left,
@@ -597,6 +603,10 @@ pub struct Check<'a> {
     pub name: &'a str,
     pub dir: &'a str,
     pub on: bool,
+    /// Сведения у правого края; пусто - их нет.
+    pub aside: &'a str,
+    /// Имя приглушено: файла на диске нет.
+    pub muted: bool,
 }
 
 /// Сколько строк списка видно сразу самое большее.
@@ -739,6 +749,8 @@ mod tests {
             name: "a.php",
             dir: "",
             on,
+            aside: "",
+            muted: false,
         });
         let buttons = [("Нет", ButtonKind::Danger), ("Да", ButtonKind::Primary)];
         let dialog = ModalDialog {

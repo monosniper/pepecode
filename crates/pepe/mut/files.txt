@@ -53,8 +53,8 @@
 
 # files.8.11 каталог открытого файла не слушается
 @ disk/check.rs
--        let parents = cx.ids::<Text>().filter_map(|path| path.parent());
-+        let parents = cx.ids::<Text>().filter_map(|path| path.parent()).take(0);
+-        let parents = files.filter_map(|path| path.parent());
++        let parents = files.filter_map(|path| path.parent()).take(0);
 
 # files.8.12 слежка за закрытым остаётся
 @ disk/check.rs

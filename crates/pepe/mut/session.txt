@@ -30,9 +30,8 @@
 
 # session.23.07 сеанс открывает файлы по порядку, а не показанный первым (П5)
 @ texts/files.rs
--        for path in shown_tabs.clone().into_iter().chain(other_tabs) {
-+        let _ = shown_tabs;
-+        for path in other_tabs.chain(order.shown.clone()).chain(order.other.clone()) {
+-            (shown_tabs.clone().into_iter().chain(other_tabs)).partition(|path| is_untitled(path));
++            (other_tabs.chain(shown_tabs.clone())).partition(|path| is_untitled(path));
 
 # session.23.08 тексты прежнего проекта остаются открытыми
 @ texts/mod.rs
@@ -93,6 +92,7 @@
 
 # session.23.18 место закрытого файла не встаёт
 @ texts/files.rs
+         if let Some(view_state) = cx.read::<ClosedFileState>(&path) {
 -            open_text.apply_view_state(view_state);
 +            let _ = view_state;
 
@@ -299,8 +299,8 @@
 
 # session.24.12 восстанавливается старейшая копия
 @ session/storage.rs
--                    newest.insert(path, (text, copy));
-+                    newest.entry(path).or_insert((text, copy));
+-                    newest.insert(rescued.path, (rescued.text, rescued.copy));
++                    newest.entry(rescued.path).or_insert((rescued.text, rescued.copy));
 
 # session.24.13 о нечитаемой копии сказано только журналу
 @ session/storage.rs

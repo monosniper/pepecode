@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use pepe_core::Snapshot;
 use pepe_lib::{
     editor::{
         split_tree::{PaneId, Side},
@@ -33,7 +32,10 @@ use crate::{
     session::msg::SessionMsg,
     settings_screen::msg::SettingsScreenMsg,
     symbol_rename::msg::SymbolRenameMsg,
-    texts::{msg::TextsMsg, view::Text},
+    texts::{
+        msg::TextsMsg,
+        view::{Text, TextView},
+    },
     unsaved_changes::msg::UnsavedChangesMsg,
     vcs::msg::PanelView,
     vcs::msg::VcsMsg,
@@ -282,6 +284,7 @@ pub enum WorkIndicator {
     Listing,
     Saving,
     ChoosingFolder,
+    ChoosingFile,
     Searching,
     ReadingChats,
     Replacing,
@@ -311,13 +314,13 @@ pub enum WorkIndicator {
 pub(crate) const UNUSED_INDICATORS: &[(u8, &[WorkIndicator])] = &[];
 
 /// Тексты с несохранёнными правками.
-pub(crate) fn edited<'a>(views: &ViewReader<'a>) -> impl Iterator<Item = &'a Snapshot> {
+pub(crate) fn edited<'a>(views: &ViewReader<'a>) -> impl Iterator<Item = &'a TextView> {
     let views = *views;
     let texts = views
         .ids::<Text>()
         .filter_map(move |path| views.read::<Text>(path));
 
-    texts.filter(|text| text.dirty).map(|text| &text.snapshot)
+    texts.filter(|text| text.dirty)
 }
 
 /// Сообщение о переходе: от значка реализаций у строки - к его целям, иначе - по действию.
@@ -388,7 +391,9 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
     let copy_path = |form| PanesMsg::CopyPath(form).into();
 
     Some(match key_action {
+        KeyAction::FileNew => TextsMsg::New.into(),
         KeyAction::FileSave => PanesMsg::SaveShown.into(),
+        KeyAction::FileSaveAs => PanesMsg::SaveShownAs.into(),
         KeyAction::CodeRename => SymbolRenameMsg::Start.into(),
         KeyAction::CodeSignature => HintsMsg::Signature(SignatureTrigger::Manual).into(),
         KeyAction::DocsRaw => HintsMsg::Docs { raw: true }.into(),

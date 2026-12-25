@@ -4,6 +4,7 @@ use std::path::Path;
 
 use pepe_lib::{
     editor::scroll::WheelInput,
+    files::untitled::is_untitled,
     infra::util::{folder, name},
     popup::{ModalAction, key, save_label},
 };
@@ -13,7 +14,7 @@ use pepe_ui::{
         parts::{ButtonKind, Focus, ModalLayout},
     },
     keys::KeyAction,
-    text::Phrase,
+    text::{Phrase, UiText, t},
 };
 
 use super::{
@@ -188,7 +189,10 @@ pub(super) fn question_view(
     let to_row = |(label, is_checked): &(String, bool)| match question.paths {
         true => (
             name(Path::new(label)),
-            folder(Path::new(label), root),
+            match is_untitled(Path::new(label)) {
+                true => t(UiText::NoFileYet).to_owned(),
+                false => folder(Path::new(label), root),
+            },
             *is_checked,
         ),
         false => (label.clone(), String::new(), *is_checked),
@@ -229,6 +233,9 @@ pub(super) fn question_view(
         name: question.name.clone(),
         text: question.text.clone(),
         checks: question.checks.iter().map(to_row).collect(),
+        check_asides: (question.checks.iter().zip(&question.check_asides))
+            .map(|((label, _), aside)| (aside.clone(), is_untitled(Path::new(label))))
+            .collect(),
         files: (question.files.iter())
             .map(|(path, count)| QuestionRow {
                 icon: None,
@@ -263,6 +270,7 @@ pub(super) fn file_question_view(question: &FileQuestionView, state: &DialogStat
         name: question.name.clone(),
         text: question.text.clone(),
         checks: Vec::new(),
+        check_asides: Vec::new(),
         files: Vec::new(),
         first_row: 0,
         note: String::new(),

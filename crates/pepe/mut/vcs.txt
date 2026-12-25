@@ -63,7 +63,7 @@
 
 # vcs.18.14 цвет имени во вкладке не по состоянию git
 @ panes/tab_bar.rs
--                .filter(|_| !is_own_page(path))
+-                .filter(|_| !is_own_page(path) && !is_untitled(path))
 +                .filter(|_| false)
 
 # vcs.18.15 цвет имени в дереве не по состоянию git

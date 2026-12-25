@@ -724,6 +724,7 @@ fn is_used(indicator: WorkIndicator) -> bool {
         | WorkIndicator::Merging
         | WorkIndicator::Committing
         | WorkIndicator::ChoosingFolder
+        | WorkIndicator::ChoosingFile
         | WorkIndicator::Connecting
         | WorkIndicator::Chatting => true,
     }

@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, DiskEntry, FileEncoding, Snapshot};
+use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, Snapshot};
 use pepe_lib::{
     infra::util::size,
     lsp::registry::ServerEntry,
@@ -41,8 +41,8 @@ use crate::{
         ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, MergeRequest,
         ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestInfo,
-        Requirement, RescuedFiles, ServerEvent, ServerStart, System, Trash, UnpackedArchive,
-        WatchEvent, WriteError,
+        Requirement, RescuedFiles, SaveDialog, ServerEvent, ServerStart, System, Trash,
+        UnpackedArchive, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -249,7 +249,7 @@ impl System for PanickingSystem {
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
         panic_always()
     }
-    fn rescue(&self, _: &Path, _: &Snapshot) -> bool {
+    fn rescue(&self, _: &Path, _: &Snapshot, _: Option<&EditHistory>) -> bool {
         panic_always()
     }
     fn forget_own_rescued(&self, _: &Path, _: u64) {
@@ -277,6 +277,9 @@ impl System for PanickingSystem {
         panic_always()
     }
     fn choose_folder(&self) -> Option<PathBuf> {
+        panic_always()
+    }
+    fn choose_save_path(&self, _: &SaveDialog) -> Result<Option<PathBuf>, String> {
         panic_always()
     }
     fn highlight(&self, _: &HighlightRequest, _: u64, _: bool) -> Result<ParseResult, String> {

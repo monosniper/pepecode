@@ -18,6 +18,8 @@ pub struct Tab<'a> {
     pub dirty: bool,
     /// Файл не из проекта.
     pub outside: bool,
+    /// У вкладки нет файла: имя приглушено.
+    pub untitled: bool,
     /// Путь файла и по чему выбирать цвет имени. Без них особым цветом выделен только файл не из
     /// проекта.
     pub tint: Option<(&'a Path, NameColors<'a>)>,
@@ -242,6 +244,7 @@ impl Painter<'_> {
         let left = left + scale.icon(Size::S16) + self.scaled(GAP);
         let color = match tab.tint {
             Some((path, names)) => name_color(theme, names, (path, false), color),
+            None if tab.untitled => theme.muted,
             None if tab.outside => blend(color, theme.foreign, 170),
             None => color,
         };

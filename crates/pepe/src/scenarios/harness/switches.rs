@@ -188,6 +188,23 @@ impl Harness {
         self.system.state().chosen_folder = chosen;
     }
 
+    /// Чем кончится следующее из ещё не отвеченных системных окон сохранения: выбранный файл, `None` -
+    /// отказ, ошибка - окно не открылось.
+    pub fn answer_save_dialog(&self, answer: Result<Option<PathBuf>, &str>) {
+        let answer = answer.map_err(str::to_owned);
+        self.system.state().save_dialog_answers.push_back(answer);
+    }
+
+    /// Директория (от проекта) и имя, с которыми открывались системные окна сохранения.
+    pub fn save_dialogs(&self) -> Vec<(Option<PathBuf>, String)> {
+        let state = self.system.state();
+        let dialogs = state.save_dialogs.iter();
+
+        dialogs
+            .map(|dialog| (dialog.folder.clone(), dialog.name.clone()))
+            .collect()
+    }
+
     /// Что ответит проверка GitHub.
     pub fn answer_github(&self, status: crate::system::GithubStatus) {
         self.system.state().github = Some(status);

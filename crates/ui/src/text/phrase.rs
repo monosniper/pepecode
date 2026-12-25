@@ -26,7 +26,25 @@ pub enum Phrase<'a> {
         total: usize,
         hidden: usize,
     },
+    /// Название вкладки без файла.
+    Untitled(usize),
+    SaveUntitledQuestion(&'a dyn Display),
+    UntitledWillBeLost {
+        lines: usize,
+    },
+    EditCount(usize),
+    LineCount(usize),
+    SavedTo(&'a dyn Display),
+    /// Системное окно сохранения не открылось.
+    NoSaveDialog(&'a dyn Display),
+    /// Файл, поверх которого сохраняют, открыт в другой вкладке с правками.
+    TargetIsEdited(&'a dyn Display),
     SaveAnd {
+        count: usize,
+        exit: bool,
+    },
+    /// Записать часть файлов, а безымянные тексты бросить.
+    SaveFilesAnd {
         count: usize,
         exit: bool,
     },

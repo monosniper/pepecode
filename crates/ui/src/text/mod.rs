@@ -91,6 +91,17 @@ pub enum UiText {
     SaveBeforeQuit,
     SaveBeforeClose,
     UnsavedWillBeLost,
+    /// Место у безымянного текста в вопросе о несохранённом.
+    NoFileYet,
+    SaveDialogTitle,
+    SaveAsDots,
+    SaveAsAndQuit,
+    /// Отказ от закрытия в вопросе о несохранённом.
+    KeepOpen,
+    PlainText,
+    NothingToSaveAs,
+    TabHasNoFile,
+    WorkChoosingFile,
     DontSave,
     Cancel,
     TrashQuestion,

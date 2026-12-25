@@ -7,7 +7,8 @@ use std::{
 
 use pepe_core::{Buffer, Command, Editor, Gap, IndentationLayer, TextPosition};
 use pepe_lib::{
-    editor::scroll::WheelInput, keymap::Gesture, session::file_view_states::FileViewState,
+    editor::scroll::WheelInput, files::untitled::is_untitled, keymap::Gesture,
+    session::file_view_states::FileViewState,
 };
 use pepe_ui::draw::code::{caret_column, position_column, seek_line};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -16,7 +17,7 @@ use super::{
     Texts,
     grid::RowLayout,
     journal::EditJournal,
-    msg::{FileIndentation, LoadedFile},
+    msg::{FileIndentation, LoadedFile, RescuedText},
     view::{
         Caret, CaretView, Journal, JournalView, Row, Text, TextView, TextViewState, Viewport,
         ViewportView,
@@ -302,6 +303,16 @@ impl OpenText {
         });
     }
 
+    /// Отправляет текст `source` на запись в файл `target`.
+    pub(super) fn write_as(&mut self, source: PathBuf, target: PathBuf, cx: &mut Cx<Texts>) {
+        let (state, snapshot) = (self.editor.state(), self.editor.take_snapshot());
+        cx.send(DiskMsg::WriteAs {
+            source,
+            snapshot: snapshot.with_path(target),
+            state,
+        });
+    }
+
     /// Выполняет команду, после которой содержимое совпадает с файлом, и запоминает отметку файла
     /// `disk`.
     pub(super) fn apply_disk_state(
@@ -377,6 +388,22 @@ impl OpenText {
         });
 
         true
+    }
+
+    /// Как `replace`, но у безымянного текста возвращается и история правок.
+    #[must_use]
+    pub(super) fn restore(&mut self, rescued: &RescuedText) -> bool {
+        match rescued.history.clone() {
+            Some(history) => {
+                self.apply(Command::Restore {
+                    text: rescued.text.clone(),
+                    history,
+                });
+
+                true
+            }
+            None => self.replace(&rescued.text),
+        }
     }
 
     /// Выполняет команду и записывает правки в журнал.
@@ -727,6 +754,8 @@ impl ComputeView<Text> for OpenText {
             state: self.editor.state(),
             temporary: self.temporary,
             dirty: self.is_unsaved(views.read::<PendingWrite>(path).copied()),
+            unsaved_edits: self.editor.unsaved_step_count(),
+            history: is_untitled(path).then(|| self.editor.history()),
             disk: self.disk,
             language: views
                 .read::<Languages>(&())

@@ -3,9 +3,13 @@
 pub mod msg;
 pub mod view;
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
-use pepe_ui::text::{UiText, t};
+use pepe_lib::{files::untitled::is_untitled, infra::util::name};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use crate::session::msg::SessionMsg;
 use crate::{
@@ -71,8 +75,39 @@ const DISCARD_BUTTON: usize = 0;
 const CANCEL_BUTTON: usize = 1;
 const SAVE_BUTTON: usize = 2;
 
-/// Вопрос о правках в `files` перед закрытием окна (`is_exit`) или вкладок.
-fn unsaved_request(is_exit: bool, files: &FileRevisions) -> PopupRequest {
+/// Файлы по порядку строк вопроса: безымянные - последними.
+fn rows_of(files: &FileRevisions) -> Vec<(&PathBuf, u64)> {
+    let mut rows: Vec<_> = files
+        .iter()
+        .map(|(path, revision)| (path, *revision))
+        .collect();
+    rows.sort_by_key(|(path, _)| is_untitled(path));
+
+    rows
+}
+
+/// Вопрос о безымянном тексте `path`, вкладку которого закрывают одну.
+fn untitled_request(path: &Path, line_count: usize) -> PopupRequest {
+    let title = Phrase::SaveUntitledQuestion(&name(path)).to_string();
+    let text = Phrase::UntitledWillBeLost { lines: line_count }.to_string();
+
+    PopupRequest::Question(PopupQuestion {
+        title,
+        text,
+        options: vec![
+            QuestionOption::danger(t(UiText::DontSave)),
+            QuestionOption::new(t(UiText::KeepOpen)),
+            QuestionOption::new(t(UiText::SaveAsDots)),
+        ],
+        primary: SAVE_BUTTON,
+        cancel: Some(CANCEL_BUTTON),
+        ..PopupQuestion::default()
+    })
+}
+
+/// Вопрос о правках в `files` перед закрытием окна (`is_exit`) или вкладок; `asides` - сколько
+/// правок в каждом.
+fn unsaved_request(is_exit: bool, files: &FileRevisions, asides: Vec<String>) -> PopupRequest {
     let title = match is_exit {
         true => UiText::SaveBeforeQuit,
         false => UiText::SaveBeforeClose,
@@ -82,11 +117,14 @@ fn unsaved_request(is_exit: bool, files: &FileRevisions) -> PopupRequest {
     PopupRequest::Question(PopupQuestion {
         title: t(title).into(),
         text: t(UiText::UnsavedWillBeLost).into(),
-        checks: files.keys().map(checkbox).collect(),
+        checks: (rows_of(files).into_iter())
+            .map(|(path, _)| checkbox(path))
+            .collect(),
+        check_asides: asides,
         paths: true,
         options: vec![
             QuestionOption::danger(t(UiText::DontSave)),
-            QuestionOption::new(t(UiText::Cancel)),
+            QuestionOption::new(t(UiText::KeepOpen)),
             QuestionOption::new(""),
         ],
         primary: SAVE_BUTTON,
@@ -98,9 +136,10 @@ fn unsaved_request(is_exit: bool, files: &FileRevisions) -> PopupRequest {
 
 /// Вопрос о файлах `paths` для сценариев: вид окошка сверяется с настоящим.
 #[cfg(test)]
-pub(crate) fn question_about(is_exit: bool, paths: Vec<PathBuf>) -> PopupQuestion {
+pub(crate) fn question_about(is_exit: bool, rows: Vec<(PathBuf, String)>) -> PopupQuestion {
+    let (paths, asides): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
     let files = paths.into_iter().zip(0..).collect();
-    let PopupRequest::Question(question) = unsaved_request(is_exit, &files) else {
+    let PopupRequest::Question(question) = unsaved_request(is_exit, &files, asides) else {
         unreachable!("о правках спрашивает окошко");
     };
 
@@ -116,8 +155,12 @@ struct UnsavedQuestion {
 }
 
 impl UnsavedQuestion {
-    /// Делит файлы на отмеченные и остальные.
+    /// Делит файлы на отмеченные и остальные. В вопросе об одном безымянном тексте флажков нет, и
+    /// отмечен он сам.
     fn split_by_checks(self, checks: &[bool]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        if checks.is_empty() {
+            return (self.files.into_keys().collect(), Vec::new());
+        }
         let is_checked = |revision: &u64| {
             self.rows
                 .iter()
@@ -134,6 +177,26 @@ impl UnsavedQuestion {
             unchecked.into_keys().collect(),
         )
     }
+}
+
+/// Сколько правок в тексте `path`, а у безымянного - сколько строк.
+fn aside(path: &PathBuf, cx: &Cx<UnsavedChanges>) -> String {
+    let Some(text) = cx.read::<Text>(path) else {
+        return String::new();
+    };
+    if is_untitled(path) {
+        return Phrase::LineCount(text.snapshot.line_count()).to_string();
+    }
+    let edits = text.unsaved_edits.filter(|count| *count > 0);
+
+    edits.map_or(String::new(), |count| Phrase::EditCount(count).to_string())
+}
+
+/// Сведения о каждом файле вопроса по порядку его строк.
+fn asides(files: &FileRevisions, cx: &Cx<UnsavedChanges>) -> Vec<String> {
+    let rows = rows_of(files).into_iter();
+
+    rows.map(|(path, _)| aside(path, cx)).collect()
 }
 
 fn is_dirty(path: &PathBuf, cx: &Cx<UnsavedChanges>) -> bool {
@@ -209,8 +272,18 @@ impl UnsavedChanges {
         cx: &Cx<Self>,
     ) -> PopupRequest {
         let files = Self::file_revisions(paths, cx);
-        let request = unsaved_request(is_exit, &files);
-        let rows = files.values().copied().collect();
+        let only_path = files.keys().next().filter(|_| files.len() == 1 && !is_exit);
+        let only_untitled = only_path.filter(|path| is_untitled(path));
+        let request = match only_untitled.and_then(|path| Some((path, cx.read::<Text>(path)?))) {
+            Some((path, text)) => untitled_request(path, text.snapshot.line_count()),
+            None => {
+                let asides = asides(&files, cx);
+
+                unsaved_request(is_exit, &files, asides)
+            }
+        };
+        let rows = rows_of(&files).into_iter().map(|(_, revision)| revision);
+        let rows = rows.collect();
         self.unsaved_question = Some(UnsavedQuestion { files, rows });
 
         request
@@ -233,8 +306,10 @@ impl UnsavedChanges {
             return cx.answer(responder, Reply::Answered(true));
         }
         let files = Self::file_revisions(unsaved_paths, cx);
-        let request = unsaved_request(false, &files);
-        let rows = files.values().copied().collect();
+        let asides = asides(&files, cx);
+        let request = unsaved_request(false, &files, asides);
+        let rows = rows_of(&files).into_iter().map(|(_, revision)| revision);
+        let rows = rows.collect();
         self.switch_question = Some(UnsavedQuestion { files, rows });
         self.project_switch = Some(ProjectSwitch {
             responder,
@@ -424,8 +499,8 @@ impl Component for UnsavedChanges {
         }
     }
 
-    /// Любое действие пользователя отменяет отложенное закрытие окна и смену проекта. Неудачная
-    /// запись и паника в `Disk` или `Texts` отменяют и отложенное закрытие вкладок.
+    /// Любое действие пользователя отменяет отложенное закрытие окна и смену проекта. Отказ в окне
+    /// сохранения, неудачная запись и паника в `Disk` или `Texts` отменяют и отложенное закрытие вкладок.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::UserInput(_)) => {
@@ -433,9 +508,12 @@ impl Component for UnsavedChanges {
                 self.cancel_waiting_switch(cx);
             }
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Disk | ComponentId::Texts))
-            | Event::Disk(DiskEvent::Written {
-                failure: Some(_), ..
-            }) => {
+            | Event::Disk(
+                DiskEvent::Written {
+                    failure: Some(_), ..
+                }
+                | DiskEvent::SaveAsCancelled,
+            ) => {
                 self.exit_wait.remove(&(), cx);
                 self.files_to_close.clear();
                 self.cancel_waiting_switch(cx);

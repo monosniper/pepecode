@@ -6,6 +6,9 @@
 //! Что зависит от системы:
 //! - директорию выбирают в системном диалоге крейта `rfd`: на Linux это xdg-desktop-portal, на Windows и
 //!   macOS - родной диалог (`choose_folder`, `desktop.rs`);
+//! - место для файла выбирают в системном окне сохранения: на Linux его открывает
+//!   xdg-desktop-portal через крейт `ashpd`, который отличает отказ пользователя от отсутствия
+//!   портала (`choose_save_path`);
 //! - файл или ссылку программой по умолчанию открывает крейт `open` (`open`);
 //! - в корзину убирает и из неё возвращает крейт `trash`: на Linux это корзина freedesktop, на
 //!   Windows - системная, а на macOS возврата нет (`trash`, `restore`);
@@ -54,21 +57,40 @@ mod other;
 #[cfg(not(target_os = "linux"))]
 use other as system;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub use desktop::{choose_folder, open, restore, system_fonts, trash};
 pub use locale::ui_language;
 pub use system::{
-    SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
-    ensure_private_dir, file_number, free_space, has_other_names, home, is_executable,
-    is_process_alive, is_read_only, is_same_file, kill_group, low_priority, non_blocking,
-    open_in_place, os_str, os_string, own_group, owner_only, rename_new, replace_process,
-    running_programs, sha256, state, symlink, sync_volume, terminate_group, uuid,
+    SYSTEM, Watcher, bytes, cache, choose_save_path, config, copy_attributes, create_private_dir,
+    data, data_home, ensure_private_dir, file_number, free_space, has_other_names, home,
+    is_executable, is_process_alive, is_read_only, is_same_file, kill_group, low_priority,
+    non_blocking, open_in_place, os_str, os_string, own_group, owner_only, rename_new,
+    replace_process, running_programs, sha256, state, symlink, sync_volume, terminate_group, uuid,
 };
 #[cfg(feature = "tests")]
 pub use system::{
     attribute_value, fifo, mode, permissions_are_enforced, set_attribute, set_mode, socket,
 };
+
+/// Что показать в системном окне сохранения.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SaveDialog {
+    /// Директория, с которой окно откроется; `None` - выбирает система.
+    pub folder: Option<PathBuf>,
+    /// Имя файла в поле окна.
+    pub name: String,
+}
+
+impl SaveDialog {
+    /// Окно для копии файла `path`: его директория и имя.
+    pub fn for_file(path: &Path) -> SaveDialog {
+        SaveDialog {
+            folder: path.parent().map(Path::to_owned),
+            name: crate::infra::util::name(path),
+        }
+    }
+}
 
 /// Изменение на диске.
 #[derive(Clone, Debug, PartialEq)]

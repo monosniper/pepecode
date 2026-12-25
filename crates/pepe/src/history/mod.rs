@@ -6,7 +6,7 @@ pub mod msg;
 use std::path::{Path, PathBuf};
 
 use pepe_core::TextPosition;
-use pepe_lib::infra::util::path_after_move;
+use pepe_lib::{files::untitled::is_untitled, infra::util::path_after_move};
 
 use crate::{
     exec::{
@@ -132,6 +132,15 @@ impl Component for History {
                 self.record_leave(from, cause, &cx.views());
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => self.move_locations(old, new),
+            Event::Texts(TextsEvent::SavedAs { old, new }) if is_untitled(old) => {
+                self.move_locations(old, new)
+            }
+            // Закрытый безымянный текст заново не открыть.
+            Event::Texts(TextsEvent::Closed { path, .. }) if is_untitled(path) => {
+                self.back.retain(|(location_path, _)| location_path != path);
+                self.forward
+                    .retain(|(location_path, _)| location_path != path);
+            }
             _ => {}
         }
     }

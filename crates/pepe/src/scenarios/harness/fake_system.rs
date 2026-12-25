@@ -1,7 +1,7 @@
 //! Поддельная система: часы, диск, корзина, git и прочее, чем сценарий управляет сам.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
@@ -10,7 +10,7 @@ use std::{
 };
 
 use lsp_types::request::{HoverRequest, Request as _};
-use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
+use pepe_core::{Buffer, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     files::{RestoreError, Trash, disk::save, file_ops},
     lsp::registry::ServerEntry,
@@ -44,7 +44,7 @@ use crate::{
         self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
         Object, Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement,
-        RescuedFiles, SavedPoint, ServerEvent, ServerStart, System, SystemClipboard,
+        RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart, System, SystemClipboard,
         UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
     },
 };
@@ -212,6 +212,10 @@ pub(super) struct FakeState {
     pub(super) partial_parse_count: usize,
     /// Каталог, который пользователь выберет в окошке системы.
     pub(super) chosen_folder: Option<PathBuf>,
+    /// Ответы системного окна сохранения по порядку; без них пользователь отказывается.
+    pub(super) save_dialog_answers: VecDeque<Result<Option<PathBuf>, String>>,
+    /// С чем открывали системное окно сохранения.
+    pub(super) save_dialogs: Vec<SaveDialog>,
     /// Чтение и запись каталога состояния паникуют.
     pub(super) read_state_panics: bool,
     pub(super) write_state_panics: bool,
@@ -369,7 +373,7 @@ impl System for FakeSystem {
         save::write_settings(file, values, self.backups_dir().as_deref())
     }
 
-    fn rescue(&self, root: &Path, text: &Snapshot) -> bool {
+    fn rescue(&self, root: &Path, text: &Snapshot, history: Option<&EditHistory>) -> bool {
         let mut state = self.state();
         state.copied_files.push(text.path().to_owned());
         if state.rescue_fails {
@@ -377,7 +381,7 @@ impl System for FakeSystem {
         }
         drop(state);
 
-        store::rescue(Some(&self.state_dir), &self.copies, root, text)
+        store::rescue(Some(&self.state_dir), &self.copies, root, (text, history))
     }
 
     fn forget_own_rescued(&self, path: &Path, revision: u64) {
@@ -422,6 +426,13 @@ impl System for FakeSystem {
 
     fn choose_folder(&self) -> Option<PathBuf> {
         self.state().chosen_folder.clone()
+    }
+
+    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
+        let mut state = self.state();
+        state.save_dialogs.push(dialog.clone());
+
+        state.save_dialog_answers.pop_front().unwrap_or(Ok(None))
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {

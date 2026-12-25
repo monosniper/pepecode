@@ -97,6 +97,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         // Новое окно просмотра открывает система: для итогов это не работа.
         (WorkQueue::Programs, Some("launch")) => None,
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
+        (WorkQueue::Programs, Some("save dialog")) => Some("окно сохранения"),
         (WorkQueue::Programs, Some(name)) if session_work(name).is_some() => session_work(name),
         (WorkQueue::Programs, Some("gitlab origin" | "gitlab status" | "github status")) => {
             Some("подключения")

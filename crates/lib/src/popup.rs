@@ -9,7 +9,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use crate::editor::list::next_selected;
+use crate::{editor::list::next_selected, files::untitled::is_untitled};
 
 /// Что сделать по клавише в окошке.
 #[derive(Debug, PartialEq)]
@@ -71,8 +71,26 @@ pub fn key(
 }
 
 /// Надпись основной кнопки в окошке несохранённых правок: зависит от того, у каких файлов из `rows`
-/// стоит флажок.
+/// стоит флажок. Безымянному тексту место выбирают в окне системы, а неотмеченный пропадёт, и среди
+/// файлов он не считается.
 pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
+    let (untitled, files): (Vec<_>, Vec<_>) =
+        (rows.iter().cloned()).partition(|(path, _)| is_untitled(Path::new(path)));
+    if untitled.iter().any(|(_, is_checked)| *is_checked) {
+        return t(if exit {
+            UiText::SaveAsAndQuit
+        } else {
+            UiText::SaveAsDots
+        })
+        .into();
+    }
+    let checked_count = files.iter().filter(|(_, is_checked)| *is_checked).count();
+    if !untitled.is_empty() && checked_count > 0 && checked_count == files.len() {
+        let count = checked_count;
+
+        return Phrase::SaveFilesAnd { count, exit }.to_string();
+    }
+    let rows = &files;
     let total = rows.len();
     let checked_count = rows.iter().filter(|(_, is_checked)| *is_checked).count();
     match (checked_count, total - checked_count) {
@@ -179,6 +197,21 @@ mod tests {
             "Выйти без сохранения"
         );
         assert_eq!(save_label(false, &rows(&[false])), "Закрыть без сохранения");
+    }
+
+    #[test]
+    fn save_label_asks_for_a_place_while_an_untitled_text_is_checked() {
+        let label = |exit: bool, file: bool, untitled: bool| {
+            let untitled_path = crate::files::untitled::untitled_path(1);
+            let untitled_row = (untitled_path.display().to_string(), untitled);
+
+            save_label(exit, &[("/p/a.rs".into(), file), untitled_row])
+        };
+        assert_eq!(label(true, true, true), "Сохранить как… и выйти");
+        assert_eq!(label(true, false, true), "Сохранить как… и выйти");
+        assert_eq!(label(false, true, true), "Сохранить как…");
+        assert_eq!(label(true, true, false), "Сохранить 1 и выйти");
+        assert_eq!(label(true, false, false), "Выйти без сохранения");
     }
 
     #[test]

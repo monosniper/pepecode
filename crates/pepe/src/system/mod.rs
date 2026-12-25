@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, DiskEntry, FileEncoding, IndentationLayer, Snapshot};
+use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 pub use pepe_lib::chat::ChatUpdate;
 pub use pepe_lib::diag::{
     CheckResults,
@@ -36,7 +36,7 @@ pub use pepe_lib::diag::{
 };
 use pepe_lib::lsp::registry::ServerEntry;
 pub use pepe_lib::platform::{
-    FileChange,
+    FileChange, SaveDialog,
     environment::Requirement,
     requirements::{InstallResult, Installable},
 };
@@ -195,9 +195,9 @@ pub trait System: Trash + Send + Sync {
         file: &Path,
         values: &[(String, Option<String>)],
     ) -> Result<String, String>;
-    /// Пишет аварийную копию правленого текста в каталог восстановления проекта `root` взамен
-    /// прежней копии этого окна; `false` - не записана, о чём сказано в журнале.
-    fn rescue(&self, root: &Path, text: &Snapshot) -> bool;
+    /// Пишет аварийную копию правленого текста и истории его правок в каталог восстановления проекта
+    /// `root` взамен прежней копии этого окна; `false` - не записана, о чём сказано в журнале.
+    fn rescue(&self, root: &Path, text: &Snapshot, history: Option<&EditHistory>) -> bool;
     /// Удаляет аварийную копию файла `path`, сделанную этим окном, если она не новее текста
     /// `revision`.
     fn forget_own_rescued(&self, path: &Path, revision: u64);
@@ -219,6 +219,9 @@ pub trait System: Trash + Send + Sync {
     fn home(&self) -> Option<PathBuf>;
     /// Каталог, который пользователь выбрал в окошке системы; `None` - передумал.
     fn choose_folder(&self) -> Option<PathBuf>;
+    /// Файл, который пользователь выбрал в системном окне сохранения; `None` - передумал. Ошибка -
+    /// окно не открылось. О замене существующего файла спрашивает само окно.
+    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String>;
     /// Разбирает текст. Если `install_number` - номер установки грамматик - больше прежнего,
     /// грамматики готовятся заново. Если грамматику языка не подготовить, первый разбор вернёт
     /// ошибку, а следующие - текст без цветов. Ошибка разбора `is_background`, о котором

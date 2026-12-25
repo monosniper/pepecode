@@ -9,6 +9,7 @@ use std::{
 use pepe_core::is_outside_project;
 use pepe_lib::{
     editor::{split_tree::PaneId, tabs::TabsToClose},
+    files::untitled::is_untitled,
     viewers::markdown_page::is_own_page,
 };
 use pepe_ui::draw::parts::{Tab, worst_problem_under};
@@ -168,8 +169,9 @@ impl Panes {
             rect,
             dirty: (views.read::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
             outside: is_outside_project(path, root) && !is_own_page(path),
+            untitled: is_untitled(path),
             tint: names(views)
-                .filter(|_| !is_own_page(path))
+                .filter(|_| !is_own_page(path) && !is_untitled(path))
                 .map(|names| (path, names)),
             problem_is_error: worst_problem_under(files_with_problems(views), path, false),
             shown: false,

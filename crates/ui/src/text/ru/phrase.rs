@@ -56,6 +56,40 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OfTotalHidden { at, total, hidden } => {
             write!(f, "{at} из {total} · скрыто {hidden}")
         }
+        Phrase::Untitled(number) => write!(f, "Без имени {number}"),
+        Phrase::SaveUntitledQuestion(name) => write!(f, "Сохранить \"{name}\"?"),
+        Phrase::UntitledWillBeLost { lines } => write!(
+            f,
+            "В вкладке {}, файла на диске нет: без записи текст пропадёт",
+            Phrase::LineCount(lines)
+        ),
+        Phrase::EditCount(count) => {
+            write!(
+                f,
+                "{count} {}",
+                plural(count, ["правка", "правки", "правок"])
+            )
+        }
+        Phrase::LineCount(count) => {
+            write!(
+                f,
+                "{count} {}",
+                plural(count, ["строка", "строки", "строк"])
+            )
+        }
+        Phrase::SavedTo(path) => write!(f, "Сохранено · {path}"),
+        Phrase::NoSaveDialog(error) => write!(
+            f,
+            "системное окно сохранения не открылось, нужен xdg-desktop-portal: {error}"
+        ),
+        Phrase::TargetIsEdited(path) => write!(
+            f,
+            "{path} открыт с несохранёнными правками: сначала сохраните или закройте его"
+        ),
+        Phrase::SaveFilesAnd { count, exit } => {
+            let verb = if exit { "выйти" } else { "закрыть" };
+            write!(f, "Сохранить {count} и {verb}")
+        }
         Phrase::SaveAnd { count, exit } => {
             let verb = if exit { "выйти" } else { "закрыть" };
             match count {

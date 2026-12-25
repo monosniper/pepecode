@@ -494,6 +494,11 @@ impl Component for Panes {
                     });
                 }
             }
+            PanesMsg::SaveShownAs => {
+                if let Some(path) = self.shown() {
+                    cx.send(TextsMsg::SaveAs(path));
+                }
+            }
             PanesMsg::FocusNeighbour(side) => {
                 let state = self.state.get(&());
                 let neighbour = state.and_then(|it| it.splits.neighbour(it.active, side));

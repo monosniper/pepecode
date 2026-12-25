@@ -20,7 +20,11 @@ use crate::{
     },
 };
 use pepe_core::IndentationLayer;
-use pepe_lib::{diag::COPY_PREFIX, files::disk::save::is_temporary, infra::panics::internal_error};
+use pepe_lib::{
+    diag::COPY_PREFIX,
+    files::{disk::save::is_temporary, untitled::is_untitled},
+    infra::panics::internal_error,
+};
 use pepe_ui::text::Phrase;
 use std::{
     collections::BTreeSet,
@@ -93,7 +97,12 @@ impl Disk {
 
     /// Сверяет открытый файл с диском. Файл, который сейчас пишется, сверится после записи. Если с
     /// этой отметкой файл уже не удалось прочесть, он не читается снова.
+    ///
+    /// У безымянного текста файла нет.
     pub(super) fn check(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        if is_untitled(path) {
+            return;
+        }
         let Some(text) = cx.read::<Text>(path) else {
             return;
         };
@@ -171,7 +180,8 @@ impl Disk {
     pub(super) fn update_watches(&mut self, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&());
         let folders = cx.read::<ExpandedFolders>(&()).into_iter().flatten();
-        let parents = cx.ids::<Text>().filter_map(|path| path.parent());
+        let files = cx.ids::<Text>().filter(|path| !is_untitled(path));
+        let parents = files.filter_map(|path| path.parent());
         let dirs = root.into_iter().chain(folders).map(PathBuf::as_path);
         let dirs = dirs
             .chain(parents)

@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{CaretRange, Gap, Indentation, Snapshot, TextChange, TextPosition};
+use pepe_core::{CaretRange, EditHistory, Gap, Indentation, Snapshot, TextChange, TextPosition};
 use pepe_lib::session::file_view_states::FileViewState;
 use pepe_ui::draw::{Line, TextDecorations};
 
@@ -38,6 +38,10 @@ pub struct TextView {
     pub temporary: bool,
     /// Есть несохранённые правки.
     pub dirty: bool,
+    /// Сколько правок отделяют текст от записанного; `None` - не сосчитать.
+    pub unsaved_edits: Option<usize>,
+    /// История правок безымянного текста: она уходит в его копию.
+    pub history: Option<EditHistory>,
     /// Отметка файла, при которой содержимое и диск совпадали; `None` - файла не было.
     pub disk: Option<FileStamp>,
     pub language: Option<Language>,

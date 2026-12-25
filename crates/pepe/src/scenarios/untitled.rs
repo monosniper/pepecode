@@ -1,0 +1,460 @@
+//! Безымянные вкладки и "Сохранить как": запись в файл из системного окна, вопросы о несохранённом,
+//! возврат после сбоя.
+
+use std::path::PathBuf;
+
+use pepe_ui::draw::parts::Tone;
+
+use super::harness::{Harness, in_both_orders, window};
+use crate::{
+    config::view::Language,
+    exec::{ComponentId, view::AreaId, view::Project},
+    popup::view::Dialog,
+    session::view::SAVE_INTERVAL,
+    status::view::STATUS_AREA,
+    texts::view::{Caret, Text},
+};
+
+const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
+const FIRST: &str = "/.pepe-untitled/1";
+const SECOND: &str = "/.pepe-untitled/2";
+
+/// Окно с безымянной вкладкой, в которой набран `text`.
+fn type_untitled(h: &mut Harness, text: &str) {
+    h.key("Ctrl+N");
+    h.type_in(text);
+}
+
+fn dialog_words(h: &Harness) -> (String, String, Vec<String>) {
+    let dialog = h.see::<Dialog>(&AreaId::Modal).expect("вопрос открыт");
+    let labels = dialog.buttons.iter().map(|(label, _)| label.clone());
+
+    (dialog.title.clone(), dialog.text.clone(), labels.collect())
+}
+
+fn status_words(h: &Harness) -> Vec<String> {
+    let rows = h.rows(&STATUS_AREA);
+
+    rows.into_iter().map(|(_, text)| text).collect()
+}
+
+/// Окно того же проекта после внезапного конца прежнего.
+fn restart(h: &mut Harness, reversed: bool) -> Harness {
+    let root = h.see::<Project>(&()).unwrap().clone();
+    h.end_suddenly();
+    let mut next = Harness::with_project(root, window(800.0, 400.0), reversed);
+    next.begin();
+
+    next
+}
+
+#[test]
+fn new_tab_has_a_number_and_no_file() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("Ctrl+N");
+        h.key("Ctrl+N");
+        assert_eq!(h.tabs(), "!a.rs 1 *2|");
+        assert!(!h.dirty(SECOND), "пустая");
+        h.type_in("текст");
+        assert!(h.dirty(SECOND));
+        let words = status_words(h);
+        assert!(words.contains(&"Без имени 2".into()), "{words:?}");
+        assert!(words.iter().any(|it| it.contains("Текст")), "{words:?}");
+        h.key("Ctrl+Z");
+        assert!(!h.dirty(SECOND), "снова пустая");
+        h.close(FIRST);
+        h.settle();
+        h.key("Ctrl+N");
+        assert_eq!(h.tabs(), "!a.rs 2 *1|", "номер закрытой свободен");
+        assert_eq!(h.reads(), 1, "с диска прочитан только файл");
+    });
+}
+
+/// Ctrl+S спрашивает место у системы: директория проекта, имя - из первой строки. Вкладка становится
+/// файлом, а курсор и история правок остаются.
+#[test]
+fn untitled_becomes_the_chosen_file() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "# Отзыв сессий");
+        h.key("Enter");
+        h.type_in("fn");
+        h.answer_save_dialog(Ok(Some(h.path("notes.rs"))));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(
+            h.save_dialogs(),
+            [(Some(h.path("")), "Отзыв сессий.txt".into())]
+        );
+        assert_eq!(h.on_disk("notes.rs"), "# Отзыв сессий\nfn");
+        assert_eq!(h.tabs(), "!*notes.rs|");
+        assert!(!h.dirty("notes.rs"));
+        assert_eq!(h.notice(), Some(("Сохранено · notes.rs", Tone::Done)));
+        let path = h.path("notes.rs");
+        assert_eq!(h.see::<Text>(&path).unwrap().language, Some(Language::Rust));
+        assert!(h.servers().contains(&Language::Rust), "сервер языка");
+        assert_eq!(h.see::<Caret>(&path).unwrap().position.line, 1);
+        assert!(h.tree().iter().any(|row| row.contains("notes.rs")));
+        h.key("Ctrl+Z");
+        assert_eq!(h.text("notes.rs"), "# Отзыв сессий\n");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("notes.rs"), "# Отзыв сессий\n");
+        assert_eq!(h.save_dialogs().len(), 1, "у файла место уже есть");
+    });
+}
+
+#[test]
+fn refused_dialog_changes_nothing() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "текст");
+        h.answer_save_dialog(Ok(None));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!((h.text(FIRST), h.dirty(FIRST)), ("текст".into(), true));
+        assert_eq!(h.notice(), None);
+    });
+}
+
+#[test]
+fn missing_portal_is_named_and_the_text_stays() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "текст");
+        h.answer_save_dialog(Err("нет службы"));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!((h.text(FIRST), h.dirty(FIRST)), ("текст".into(), true));
+        let (message, tone) = h.notice().expect("сообщение");
+        assert!(message.contains("xdg-desktop-portal"), "{message}");
+        assert!(message.contains("нет службы"), "{message}");
+        assert_eq!(tone, Tone::Error);
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("c.txt"), "текст", "второй раз удалось");
+    });
+}
+
+/// Копия под новым именем: прежний файл остаётся каким был на диске, вкладка переходит на новый.
+#[test]
+fn file_saved_as_another_leaves_the_former_on_disk() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.type_in("x");
+        h.answer_save_dialog(Ok(Some(h.path("копия.rs"))));
+        h.key("Ctrl+Shift+S");
+        h.settle();
+        assert_eq!(h.save_dialogs(), [(Some(h.path("")), "a.rs".into())]);
+        assert_eq!(h.on_disk("a.rs"), "alpha\n");
+        assert_eq!(h.on_disk("копия.rs"), "xalpha\n");
+        assert_eq!(h.tabs(), "!*копия.rs|");
+        assert!(!h.dirty("копия.rs"));
+        h.type_in("y");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("копия.rs"), "xyalpha\n");
+        assert_eq!(h.on_disk("a.rs"), "alpha\n");
+    });
+}
+
+/// Выбрали файл, открытый в другой вкладке: без правок она уступает место, а с правками запись
+/// отказывает.
+#[test]
+fn open_file_is_replaced_only_without_edits() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        type_untitled(h, "новый");
+        h.answer_save_dialog(Ok(Some(h.path("a.rs"))));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.tabs(), "!*a.rs|");
+        assert_eq!(
+            (h.text("a.rs"), h.on_disk("a.rs")),
+            ("новый".into(), "новый".into())
+        );
+        assert_eq!(h.questions(), 0);
+        h.type_in("!");
+        type_untitled(h, "другой");
+        h.answer_save_dialog(Ok(Some(h.path("a.rs"))));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "новый");
+        assert_eq!(
+            (h.text("a.rs"), h.text(FIRST)),
+            ("новый!".into(), "другой".into())
+        );
+        let (message, _) = h.notice().expect("сообщение");
+        assert!(message.contains("несохранёнными правками"), "{message}");
+    });
+}
+
+/// Файл не записался: текст остаётся безымянным.
+#[test]
+fn failed_write_keeps_the_text_untitled() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "текст");
+        h.no_writes(true);
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!((h.text(FIRST), h.dirty(FIRST)), ("текст".into(), true));
+        assert!(h.notice().is_some_and(|(_, tone)| tone == Tone::Error));
+        h.no_writes(false);
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("c.txt"), "текст");
+    });
+}
+
+/// Набранное, пока файл пишется, остаётся несохранённой правкой нового файла.
+#[test]
+fn typing_during_the_write_stays_unsaved() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "раз");
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.key("Ctrl+S");
+        let chosen = h.run_works();
+        h.finish(chosen);
+        let written = h.run_works();
+        h.type_in("два");
+        h.finish(written);
+        h.settle();
+        assert_eq!(h.on_disk("c.txt"), "раз");
+        assert_eq!((h.text("c.txt"), h.dirty("c.txt")), ("раздва".into(), true));
+        h.key("Ctrl+Z");
+        assert!(!h.dirty("c.txt"));
+    });
+}
+
+#[test]
+fn empty_tab_closes_without_a_question() {
+    in_both_orders(FILES, |h| {
+        h.key("Ctrl+N");
+        h.key("Ctrl+W");
+        h.settle();
+        assert!(!h.popup(AreaId::Modal));
+        assert_eq!(h.text(FIRST), "<закрыт>");
+    });
+}
+
+#[test]
+fn closing_an_untitled_text_asks_where_to_save_it() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "раз");
+        h.key("Enter");
+        h.type_in("два");
+        h.key("Ctrl+W");
+        let (title, text, labels) = dialog_words(h);
+        assert_eq!(title, "Сохранить \"Без имени 1\"?");
+        assert_eq!(
+            text,
+            "В вкладке 2 строки, файла на диске нет: без записи текст пропадёт"
+        );
+        assert_eq!(labels, ["Не сохранять", "Отмена", "Сохранить как…"]);
+        h.key("Esc");
+        assert_eq!(h.text(FIRST), "раз\nдва");
+        // Отказ в окне системы оставляет вкладку.
+        h.key("Ctrl+W");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text(FIRST), "раз\nдва");
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.key("Ctrl+W");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.on_disk("c.txt"), "раз\nдва");
+        assert_eq!(
+            (h.text(FIRST), h.text("c.txt")),
+            ("<закрыт>".into(), "<закрыт>".into())
+        );
+    });
+}
+
+#[test]
+fn unsaved_untitled_text_is_dropped_on_request() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "раз");
+        h.key("Ctrl+W");
+        h.key("Left");
+        h.key("Left");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text(FIRST), "<закрыт>");
+        assert_eq!((h.save_dialogs(), h.rescue_copy_count()), (vec![], 0));
+    });
+}
+
+/// Выход: файлы пишутся сразу, безымянные по очереди спрашивают место, выход - после последнего.
+#[test]
+fn exit_saves_files_and_asks_a_place_for_each_untitled() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.type_in("x");
+        type_untitled(h, "первый");
+        type_untitled(h, "второй");
+        h.quit();
+        let dialog = h.see::<Dialog>(&AreaId::Modal).unwrap();
+        assert_eq!(dialog.title, "Сохранить изменения перед выходом?");
+        let asides: Vec<&str> = dialog.check_asides.iter().map(|it| &*it.0).collect();
+        assert_eq!(asides, ["1 правка", "1 строка", "1 строка"]);
+        assert_eq!(dialog.checks[1].1, "нет файла · место спросит окно системы");
+        assert_eq!(dialog.buttons[2].0, "Сохранить как… и выйти");
+        h.answer_save_dialog(Ok(Some(h.path("1.txt"))));
+        h.answer_save_dialog(Ok(Some(h.path("2.txt"))));
+        h.key("Enter");
+        h.settle();
+        assert!(h.exec.should_close());
+        assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+        assert_eq!(
+            (h.on_disk("1.txt"), h.on_disk("2.txt")),
+            ("первый".into(), "второй".into())
+        );
+    });
+}
+
+#[test]
+fn refused_dialog_cancels_the_exit() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "первый");
+        type_untitled(h, "второй");
+        h.quit();
+        h.answer_save_dialog(Ok(Some(h.path("1.txt"))));
+        h.answer_save_dialog(Ok(None));
+        h.key("Enter");
+        h.settle();
+        assert!(!h.exec.should_close());
+        assert_eq!(h.on_disk("1.txt"), "первый");
+        assert_eq!(h.text(SECOND), "второй");
+        // Без галочки у безымянного место не спрашивают.
+        h.open("a.rs", false);
+        h.type_in("x");
+        h.quit();
+        h.key("Tab");
+        h.key("Down");
+        h.key("Space");
+        let label = h.see::<Dialog>(&AreaId::Modal).unwrap().buttons[2]
+            .0
+            .clone();
+        assert_eq!(label, "Сохранить 1 и выйти");
+        h.key("Shift+Tab");
+        h.key("Enter");
+        h.settle();
+        assert!(h.exec.should_close());
+        assert_eq!(
+            (h.on_disk("a.rs"), h.save_dialogs().len()),
+            ("xalpha\n".into(), 2)
+        );
+    });
+}
+
+/// После внезапного конца вкладка стоит на прежнем месте, с тем же текстом, курсором и историей.
+#[test]
+fn untitled_text_survives_a_crash() {
+    for reversed in [false, true] {
+        let mut h = Harness::new(FILES, reversed);
+        h.open("a.rs", false);
+        type_untitled(&mut h, "раз");
+        h.key("Enter");
+        h.type_in("два");
+        h.key("Up");
+        h.open("b.rs", true);
+        h.key("Ctrl+1");
+        h.advance_and_wake(SAVE_INTERVAL);
+        h.settle();
+        let tabs = h.tabs();
+        let mut h = restart(&mut h, reversed);
+        assert!(!h.popup(AreaId::Modal), "без вопроса");
+        assert_eq!(h.tabs(), tabs);
+        assert_eq!((h.text(FIRST), h.dirty(FIRST)), ("раз\nдва".into(), true));
+        let caret = h.see::<Caret>(&PathBuf::from(FIRST)).unwrap().position;
+        assert_eq!((caret.line, caret.column), (0, 3));
+        h.key("Ctrl+Z");
+        h.key("Ctrl+Z");
+        h.key("Ctrl+Z");
+        assert_eq!(h.text(FIRST), "");
+        h.key("Ctrl+Shift+Z");
+        assert_eq!(h.text(FIRST), "раз");
+        h.advance_and_wake(SAVE_INTERVAL);
+        h.settle();
+        assert_eq!(h.rescue_copy_count(), 1, "прежняя копия заменена своей");
+        h.check();
+    }
+}
+
+/// Пустая вкладка возвращается пустой, а текст, который не стали сохранять, пропадает с вкладкой.
+#[test]
+fn exit_remembers_only_empty_untitled_tabs() {
+    for reversed in [false, true] {
+        let mut h = Harness::new(FILES, reversed);
+        h.key("Ctrl+N");
+        type_untitled(&mut h, "черновик");
+        h.quit();
+        h.key("Left");
+        h.key("Left");
+        h.key("Enter");
+        h.settle();
+        assert!(h.exec.should_close());
+        let h = restart(&mut h, reversed);
+        assert_eq!(
+            (h.text(FIRST), h.text(SECOND)),
+            ("".into(), "<закрыт>".into())
+        );
+    }
+}
+
+/// Номер занят другим текстом: спасённый встаёт в новую вкладку.
+#[test]
+fn rescued_text_does_not_replace_another_one() {
+    for reversed in [false, true] {
+        let mut h = Harness::new(FILES, reversed);
+        type_untitled(&mut h, "прежний");
+        h.advance_and_wake(SAVE_INTERVAL);
+        h.settle();
+        let root = h.see::<Project>(&()).unwrap().clone();
+        h.end_suddenly();
+        let mut next = Harness::with_project(root, window(800.0, 400.0), reversed);
+        next.exec.start();
+        next.key("Ctrl+N");
+        next.type_in("новый");
+        next.begin();
+        next.settle();
+        let mut texts = [next.text(FIRST), next.text(SECOND)];
+        texts.sort();
+        assert_eq!(texts, ["новый", "прежний"]);
+        next.check();
+    }
+}
+
+#[test]
+fn closed_untitled_tab_is_not_a_place_to_go_back_to() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("Ctrl+N");
+        h.open("b.rs", false);
+        h.close(FIRST);
+        h.settle();
+        h.key("Alt+Left");
+        h.settle();
+        assert_eq!(h.tabs(), "!*a.rs b.rs|");
+    });
+}
+
+/// Паника `Disk`, пока открыто окно системы: место можно спросить снова.
+#[test]
+fn place_is_asked_again_after_a_panic() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "текст");
+        h.answer_save_dialog(Ok(None));
+        h.key("Ctrl+S");
+        h.exec.panic_component(ComponentId::Disk);
+        h.settle();
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.key("Ctrl+S");
+        h.settle();
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("c.txt"), "текст");
+    });
+}

@@ -24,7 +24,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_lib::{config::settings::Settings, lsp::registry};
+use pepe_lib::{config::settings::Settings, files::untitled::is_untitled, lsp::registry};
 use pepe_ui::text::{self, UiLanguage};
 
 use crate::{
@@ -285,7 +285,11 @@ impl Harness {
         let expected_dirs = root.chain(views.read::<ExpandedFolders>(&()).unwrap());
         let expected_dirs = expected_dirs.map(PathBuf::as_path);
         let expected_dirs: BTreeSet<&Path> = expected_dirs
-            .chain(texts.iter().filter_map(|it| it.parent()))
+            .chain(
+                (texts.iter())
+                    .filter(|path| !is_untitled(path))
+                    .filter_map(|path| path.parent()),
+            )
             .filter(|dir| Some(*dir) != git_dir.as_deref())
             .collect();
         assert!(

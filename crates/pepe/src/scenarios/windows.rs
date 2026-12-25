@@ -72,9 +72,16 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
     };
     match name {
         "закрыть-файлы" => {
-            unsaved_changes::question_about(false, paths(&["a.txt", "директория/b.php"]))
+            let paths = paths(&["a.txt", "директория/b.php"]);
+            let asides = ["1 правка", "3 правки"].map(str::to_owned);
+
+            unsaved_changes::question_about(false, paths.into_iter().zip(asides).collect())
         }
-        "закрыть-окно" => unsaved_changes::question_about(true, paths(&["a.txt"])),
+        "закрыть-окно" => {
+            let rows = vec![(text_path, "5 правок".into())];
+
+            unsaved_changes::question_about(true, rows)
+        }
         "файл-в-корзину" => file_ops::questions::trash(&text_path, false),
         "директорию-в-корзину" => {
             file_ops::questions::trash(&root.join("директория"), true)

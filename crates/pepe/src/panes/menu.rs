@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_lib::{
     editor::tabs::{PathForm, TabAction, TabsToClose},
+    files::untitled::is_untitled,
     viewers::markdown_page::is_own_page,
 };
 use pepe_ui::text::{Phrase, UiText, t};
@@ -62,6 +63,9 @@ impl Panes {
 
     /// Копирует путь вкладки `path` в виде `form`.
     pub(super) fn copy_path(path: &Path, form: PathForm, cx: &mut Cx<Self>) {
+        if is_untitled(path) {
+            return cx.send(StatusMsg::Fail(t(UiText::TabHasNoFile).into()));
+        }
         let root = cx.read::<Project>(&()).map_or(Path::new(""), |root| root);
         let text = form.format(path, root);
         cx.send(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
@@ -88,7 +92,13 @@ impl Panes {
         let has_history = !is_own_page(path)
             && repository.is_some_and(|repository| path.starts_with(&repository.toplevel));
         let actions = TabAction::all().filter(|action| {
-            state.is_in_menu(path, *action) && (has_history || *action != TabAction::History)
+            let has_subject = match action {
+                TabAction::History => has_history,
+                TabAction::Path(_) => !is_untitled(path),
+                _ => true,
+            };
+
+            has_subject && state.is_in_menu(path, *action)
         });
         let actions: Vec<TabAction> = actions.collect();
         let item = |action: &TabAction| {

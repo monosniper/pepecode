@@ -7,7 +7,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use pepe_core::{Buffer, FileEncoding, Snapshot};
+use pepe_core::{Buffer, EditHistory, FileEncoding, Snapshot};
 use pepe_lib::{
     files::disk::save,
     infra::util::{MAX_STATE_FILE_SIZE, read_regular},
@@ -47,10 +47,10 @@ pub(crate) fn rescue(
     state: Option<&Path>,
     copies: &Mutex<WindowCopies>,
     root: &Path,
-    text: &Snapshot,
+    (text, history): (&Snapshot, Option<&EditHistory>),
 ) -> bool {
     let result = match state {
-        Some(state) => lock(copies).write(&recovery_dir(state, root), text),
+        Some(state) => lock(copies).write(&recovery_dir(state, root), text, history),
         None => Err(io::ErrorKind::NotFound.into()),
     };
     match &result {

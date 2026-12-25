@@ -57,7 +57,7 @@ use crate::{
 };
 use clip::PasteTarget;
 use edit::{CaretTarget, caret_target, command_for, comment_marks, is_covered, shows_caret};
-use msg::{JumpTarget, OpenParams, TextPointer, TextsEvent, TextsMsg};
+use msg::{JumpTarget, OpenParams, RescuedText, TextPointer, TextsEvent, TextsMsg};
 use open::{OpenText, ScrollMode, VisibleSize};
 use paint::TextPainter;
 use places::{DiffPlace, HoveredCharState, OPENING, OpeningLayer, PreviewPlace, ViewerPlace};
@@ -118,7 +118,7 @@ struct Opening {
     target: Option<JumpTarget>,
     params: OpenParams,
     /// Спасённый после сбоя текст: он заменит прочитанный.
-    rescued_text: Option<String>,
+    rescued_text: Option<RescuedText>,
 }
 
 views_from_state! { Texts {
@@ -181,6 +181,7 @@ impl Component for Texts {
                 at: target,
                 params,
             } => self.read(path, target, params, cx),
+            TextsMsg::New => self.open_untitled(cx),
             TextsMsg::Loaded { path, answer } => self.loaded(path, answer, cx),
             TextsMsg::EditorconfigRead(answer) => self.editorconfig_read(answer, cx),
             TextsMsg::Close { paths } => self.close(paths, cx),
@@ -211,6 +212,19 @@ impl Component for Texts {
                     .iter()
                     .for_each(|path| self.save(path, (overwrite, true), cx));
             }
+            TextsMsg::SaveAs(path) => self.save_as(path, cx),
+            TextsMsg::WriteAs { source, target } => {
+                if let Some(open_text) = self.open_texts.get_mut(&source, cx) {
+                    open_text.write_as(source, target, cx);
+                }
+            }
+            TextsMsg::SavedAs {
+                source,
+                target,
+                revision,
+                state,
+                stamp,
+            } => self.saved_as((source, target), (revision, state), stamp, cx),
             TextsMsg::SaveAnswered(paths) => {
                 paths
                     .iter()

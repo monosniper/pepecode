@@ -1,6 +1,7 @@
 //! Копии текстов в каталоге состояния: несохранённые правки вкладок (аварийная копия) и прежнее
 //! содержимое файлов, которые пишутся на месте (резервная копия). Первая строка файла копии -
-//! исходный путь, вторая - время записи (наносекунды UTC), дальше идёт текст. Файл заперт, пока жив
+//! исходный путь, вторая - время записи (наносекунды UTC), дальше идёт текст. У безымянного текста во
+//! второй строке стоит ещё длина истории правок, а сама история лежит перед текстом. Файл заперт, пока жив
 //! записавший его редактор: незапертую копию оставил сбой.
 
 use std::{
@@ -13,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pepe_core::{FileEncoding, Snapshot};
+use pepe_core::{EditHistory, FileEncoding, Snapshot};
 
 use crate::files::disk::save;
 
@@ -22,6 +23,8 @@ use crate::files::disk::save;
 pub struct RescuedFile {
     pub path: PathBuf,
     pub text: String,
+    /// История правок безымянного текста.
+    pub history: Option<EditHistory>,
     /// Файл самой копии.
     pub copy: PathBuf,
 }
@@ -34,6 +37,9 @@ pub struct RescuedFiles {
     /// Файлы копий, которые не прочитались.
     pub unreadable: Vec<PathBuf>,
 }
+
+/// Слово второй строки копии, за которым стоит длина истории правок.
+const HISTORY: &str = "history";
 
 fn nanoseconds() -> u128 {
     let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -81,13 +87,21 @@ impl HeldCopy {
         encoding: Option<FileEncoding>,
         fill: impl Fn(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Self> {
-        Self::write(directory, (source, encoding), &unique_suffix(), fill)
+        let encoding = encoding.map(|encoding| encoding.name());
+
+        Self::write(
+            directory,
+            (source, encoding.as_deref()),
+            &unique_suffix(),
+            fill,
+        )
     }
 
-    /// Как `create`, но с заданным концом имени: копия с тем же концом заменяется.
+    /// Как `create`, но с заданным концом имени: копия с тем же концом заменяется. `mark` стоит после
+    /// времени записи.
     fn write(
         directory: &Path,
-        (source, encoding): (&Path, Option<FileEncoding>),
+        (source, mark): (&Path, Option<&str>),
         suffix: &str,
         fill: impl Fn(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Self> {
@@ -100,8 +114,8 @@ impl HeldCopy {
             save::replace_private(&path, |writer| {
                 writer.write_all(&swap_bytes(source, b'\n', 0))?;
                 write!(writer, "\n{}", nanoseconds())?;
-                if let Some(encoding) = encoding {
-                    write!(writer, " {}", encoding.name())?;
+                if let Some(mark) = mark {
+                    write!(writer, " {mark}")?;
                 }
                 writeln!(writer)?;
 
@@ -145,10 +159,20 @@ impl Default for WindowCopies {
 }
 
 impl WindowCopies {
-    /// Пишет в каталог `directory` копию текста взамен прежней копии того же файла.
-    pub fn write(&mut self, directory: &Path, text: &Snapshot) -> io::Result<()> {
+    /// Пишет в каталог `directory` копию текста и его истории правок взамен прежней копии того же
+    /// файла.
+    pub fn write(
+        &mut self,
+        directory: &Path,
+        text: &Snapshot,
+        history: Option<&EditHistory>,
+    ) -> io::Result<()> {
         let source = text.path();
-        let copy = HeldCopy::write(directory, (source, None), &self.suffix, |writer| {
+        let history = history.map(EditHistory::to_text);
+        let mark = (history.as_ref()).map(|history| format!("{HISTORY} {}", history.len()));
+        let source_and_mark = (source, mark.as_deref());
+        let copy = HeldCopy::write(directory, source_and_mark, &self.suffix, |writer| {
+            writer.write_all(history.as_deref().unwrap_or_default().as_bytes())?;
             text.byte_chunks(0..text.len_bytes())
                 .try_for_each(|chunk| writer.write_all(chunk.as_bytes()))
         })?;
@@ -254,23 +278,37 @@ fn read_copy(copy: &Path, decode: DecodeFn) -> io::Result<(RescuedFile, u128)> {
         let mut parts = content.splitn(3, |&byte| byte == b'\n');
         let (path, time, text) = (parts.next()?, parts.next()?, parts.next()?);
         let time = std::str::from_utf8(time).ok()?;
-        let (time, encoding) = match time.split_once(' ') {
-            Some((time, name)) => (time, Some(FileEncoding::named(name)?)),
+        let (time, mark) = match time.split_once(' ') {
+            Some((time, mark)) => (time, Some(mark)),
             None => (time, None),
         };
+        let history_len = (mark.and_then(|mark| mark.strip_prefix(HISTORY)))
+            .map(|len| len.trim().parse::<usize>().ok());
+        let encoding = match mark.filter(|_| history_len.is_none()) {
+            Some(name) => Some(FileEncoding::named(name)?),
+            None => None,
+        };
+        let (record, text) = text.split_at_checked(history_len.unwrap_or(Some(0))?)?;
+        let text = decode(text, encoding)?;
+        // Без истории текст всё равно цел.
+        let history = (history_len.and(std::str::from_utf8(record).ok()))
+            .and_then(|record| EditHistory::parse(record, &text));
         let path = swap_bytes(path, 0, b'\n');
         let path: &OsStr = crate::platform::os_str(&path);
 
-        Some((
-            PathBuf::from(path),
-            decode(text, encoding)?,
-            time.parse().ok()?,
-        ))
+        Some((PathBuf::from(path), (text, history), time.parse().ok()?))
     };
-    let (path, text, time) = parse().ok_or(io::ErrorKind::InvalidData)?;
+    let (path, (text, history), time) = parse().ok_or(io::ErrorKind::InvalidData)?;
     let copy = copy.to_owned();
 
-    Ok((RescuedFile { path, text, copy }, time))
+    let rescued = RescuedFile {
+        path,
+        text,
+        history,
+        copy,
+    };
+
+    Ok((rescued, time))
 }
 
 /// Текст аварийной копии: она всегда в UTF-8.
@@ -285,7 +323,7 @@ pub fn decode_file(bytes: &[u8], encoding: Option<FileEncoding>) -> Option<Strin
 
 #[cfg(test)]
 mod tests {
-    use pepe_core::Buffer;
+    use pepe_core::{Buffer, Command, Editor};
 
     use super::*;
     use crate::{
@@ -363,7 +401,7 @@ mod tests {
         let text = snapshot(&directory, "раз\nдва");
         let copies_directory = directory.join("recovery");
         let mut window = WindowCopies::default();
-        window.write(&copies_directory, &text).unwrap();
+        window.write(&copies_directory, &text, None).unwrap();
         assert_eq!(
             read(&copies_directory, decode_utf8),
             RescuedFiles::default()
@@ -377,13 +415,39 @@ mod tests {
         assert!(!copies_directory.exists());
     }
 
+    /// Испорченная история не мешает вернуть сам текст.
+    #[test]
+    fn history_is_read_with_the_text() {
+        let directory = TempDir::new("rescue-history");
+        let copies_directory = directory.join("recovery");
+        let path = Path::new("/untitled/1");
+        let mut editor = Editor::new(Buffer::empty(path));
+        editor.apply(Command::Insert("раз\nдва".into()));
+        let text = editor.buffer().snapshot();
+        let mut window = WindowCopies::default();
+        (window.write(&copies_directory, &text, Some(&editor.history()))).unwrap();
+        let rescued = read_all(&copies_directory, decode_utf8).files.remove(0);
+        assert_eq!(rescued.text, "раз\nдва");
+        let mut restored = Editor::new(Buffer::empty(path));
+        restored.apply(Command::Restore {
+            text: rescued.text,
+            history: rescued.history.unwrap(),
+        });
+        assert!(restored.apply(Command::Undo));
+        assert_eq!(restored.buffer().snapshot().text(), "");
+        let copy = fs::read_to_string(&rescued.copy).unwrap();
+        fs::write(&rescued.copy, copy.replacen("u 0", "u 5", 1)).unwrap();
+        let rescued = read_all(&copies_directory, decode_utf8).files.remove(0);
+        assert_eq!((&*rescued.text, rescued.history), ("раз\nдва", None));
+    }
+
     #[test]
     fn copy_newer_than_the_written_text_is_not_forgotten() {
         let directory = TempDir::new("rescue-forget");
         let text = snapshot(&directory, "раз");
         let copies_directory = directory.join("recovery");
         let mut window = WindowCopies::default();
-        window.write(&copies_directory, &text).unwrap();
+        window.write(&copies_directory, &text, None).unwrap();
         window.forget(text.path(), text.revision() - 1);
         assert_eq!(read_all(&copies_directory, decode_utf8).files.len(), 1);
         window.forget(text.path(), text.revision());
@@ -399,7 +463,7 @@ mod tests {
         set_mode(&copies_directory, 0o755).unwrap();
         set_mode(text.path(), 0o644).unwrap();
         let mut window = WindowCopies::default();
-        window.write(&copies_directory, &text).unwrap();
+        window.write(&copies_directory, &text, None).unwrap();
         let copy = read_all(&copies_directory, decode_utf8)
             .files
             .remove(0)
@@ -407,7 +471,7 @@ mod tests {
         assert_eq!(mode(&copies_directory).unwrap() & 0o777, 0o700);
         assert_eq!(mode(&copy).unwrap() & 0o777, 0o600);
         set_mode(&copy, 0o644).unwrap();
-        window.write(&copies_directory, &text).unwrap();
+        window.write(&copies_directory, &text, None).unwrap();
         assert_eq!(mode(&copy).unwrap() & 0o777, 0o600);
     }
 

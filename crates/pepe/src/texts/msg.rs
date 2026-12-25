@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Command, FileEncoding, IndentationLayer, TextPosition};
+use pepe_core::{Buffer, Command, EditHistory, FileEncoding, IndentationLayer, TextPosition};
 use pepe_lib::session::file_view_states::FileViewState;
 use pepe_ui::draw::DocBlock;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -95,6 +95,8 @@ pub enum TextsMsg {
         at: Option<JumpTarget>,
         params: OpenParams,
     },
+    /// Открыть вкладку без файла.
+    New,
     Loaded {
         path: PathBuf,
         answer: Answer<Loaded>,
@@ -118,6 +120,18 @@ pub enum TextsMsg {
     Save {
         paths: Vec<PathBuf>,
         overwrite: Overwrite,
+    },
+    /// Записать текст под именем, которое выберут в окне системы.
+    SaveAs(PathBuf),
+    /// Файл выбран: отправить текст `source` на запись в `target`.
+    WriteAs { source: PathBuf, target: PathBuf },
+    /// Состояние `state` текста `source` записано в файл `target`: теперь вкладка - этот файл.
+    SavedAs {
+        source: PathBuf,
+        target: PathBuf,
+        revision: u64,
+        state: u64,
+        stamp: FileStamp,
     },
     /// Записать по ответу на вопрос о правках. Сообщение в строке статуса при этом остаётся.
     SaveAnswered(Vec<PathBuf>),
@@ -166,7 +180,7 @@ pub enum TextsMsg {
     },
     /// Вернуть спасённый после сбоя текст: в открытом файле он заменит текст, а закрытый откроется
     /// с ним.
-    Rescued { path: PathBuf, text: String },
+    Rescued { path: PathBuf, text: RescuedText },
     /// Открыть вкладки прошлого сеанса.
     RestoreTabs(SavedTabs),
     /// Дописать в конец файла чата. Курсоры, выделения и история правок не меняются.
@@ -180,6 +194,13 @@ pub enum TextsMsg {
     },
     /// Вернуть клавиши от предпросмотра тексту.
     Focus(PathBuf),
+}
+
+/// Спасённый текст; история правок есть у безымянного.
+#[derive(Clone, Debug)]
+pub struct RescuedText {
+    pub text: String,
+    pub history: Option<EditHistory>,
 }
 
 /// Что сделать с докблоками.
@@ -263,6 +284,9 @@ pub enum TextsEvent {
         view_state: Option<FileViewState>,
         root: PathBuf,
     },
+    /// Текст `old` записан под именем `new` и дальше живёт под ним. Прежний файл, если он был,
+    /// остался.
+    SavedAs { old: PathBuf, new: PathBuf },
     /// Спасённый после сбоя текст стоит во вкладке `path`.
     Rescued { path: PathBuf },
 }

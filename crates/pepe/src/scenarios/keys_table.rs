@@ -413,6 +413,7 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Programs, Some("gitlab origin" | "gitlab status" | "github status")) => {
                 Some("подключения")
             }
+            (WorkQueue::Programs, Some("save dialog")) => Some("окно сохранения"),
             (WorkQueue::Programs, Some("survey")) => Some("проверка окружения"),
             (WorkQueue::Clipboard, _) => Some("чтение буфера"),
             (WorkQueue::FileOps, Some("unpack")) => Some("распаковка"),
