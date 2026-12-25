@@ -805,7 +805,7 @@ mod tests {
             path: file,
             text: Some(editor.take_snapshot()),
         };
-        let checks = [php_check("grep -Hn /")];
+        let checks = [php_check("grep -aHn /")];
         let results = inspect(&root, &checks, vec![target], (true, 1), &|| true);
         let lines: Vec<usize> = (results.problems_by_file[0].1.iter())
             .map(|file_problems| file_problems.problem.start.line)
