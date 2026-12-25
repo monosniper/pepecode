@@ -61,14 +61,12 @@ pub use locale::ui_language;
 pub use system::{
     SYSTEM, Watcher, bytes, cache, config, copy_attributes, create_private_dir, data, data_home,
     ensure_private_dir, file_number, free_space, has_other_names, home, is_executable,
-    is_process_alive, is_read_only, is_same_file, kill_group, low_priority, non_blocking,
+    is_process_alive, is_read_only, is_same_file, kill_group, low_priority, mode, non_blocking,
     open_in_place, os_str, os_string, own_group, owner_only, rename_new, replace_process,
-    running_programs, sha256, state, symlink, sync_volume, terminate_group, uuid,
+    running_programs, set_mode, sha256, state, symlink, sync_volume, terminate_group, uuid,
 };
 #[cfg(feature = "tests")]
-pub use system::{
-    attribute_value, fifo, mode, permissions_are_enforced, set_attribute, set_mode, socket,
-};
+pub use system::{attribute_value, fifo, permissions_are_enforced, set_attribute, socket};
 
 /// Изменение на диске.
 #[derive(Clone, Debug, PartialEq)]

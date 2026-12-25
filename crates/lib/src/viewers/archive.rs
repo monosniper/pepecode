@@ -6,7 +6,7 @@
 use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
 };
@@ -538,13 +538,22 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
         Format::Tar | Format::TarGz | Format::TarOther => {
             check_tar_limits(path, format)?;
             let target = target.canonicalize().map_err(error_text)?;
+            let mut closed_directories = Vec::new();
             walk_tar(path, format, false, |mut entry| {
                 counts.add(entry.size())?;
                 let is_unpacked = entry.unpack_in(&target).map_err(error_text)?;
                 skipped_count += usize::from(!is_unpacked);
+                if is_unpacked && entry.header().entry_type().is_dir() {
+                    let name = entry.path().map_err(error_text)?.into_owned();
+                    closed_directories.extend(open_directory(&target, &name).map_err(error_text)?);
+                }
 
                 Ok(())
             })?;
+            // Вложенный каталог в архиве идёт после внешнего, а закрыть его надо раньше.
+            for (directory, mode) in closed_directories.iter().rev() {
+                crate::platform::set_mode(directory, *mode).map_err(error_text)?;
+            }
         }
         Format::Gz => gunzip(path, target, &mut counts)?,
         Format::SevenZ => {
@@ -576,6 +585,25 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
     }
 
     Ok(skipped_count)
+}
+
+/// Разрешает владельцу писать в распакованный каталог `name` директории `target`, иначе вложенные
+/// в него записи не создать. Возвращает путь каталога и его права из архива; `None` - писать в него
+/// можно и так.
+fn open_directory(target: &Path, name: &Path) -> std::io::Result<Option<(PathBuf, u32)>> {
+    const OWNER: u32 = 0o700;
+    let inside = (name.components()).filter(|part| matches!(part, Component::Normal(_)));
+    let directory = target.join(inside.collect::<PathBuf>());
+    if !fs::symlink_metadata(&directory)?.is_dir() {
+        return Ok(None);
+    }
+    let mode = crate::platform::mode(&directory)? & 0o7777;
+    if mode & OWNER == OWNER {
+        return Ok(None);
+    }
+    crate::platform::set_mode(&directory, mode | OWNER)?;
+
+    Ok(Some((directory, mode)))
 }
 
 /// Разжимает `.gz` в файл `target` и останавливается, если вышло больше предела `counts`.
@@ -943,6 +971,41 @@ mod tests {
         let contents = list(&archive, Format::Tar).unwrap();
         let names: Vec<_> = contents.entries.iter().map(|entry| &*entry.0).collect();
         assert_eq!(names, [&*gnu_name, "last", &pax_name]);
+    }
+
+    /// Каталог, закрытый для записи, стоит в архиве раньше своих файлов: он закрывается после них.
+    #[test]
+    fn closed_folder_gets_its_files() {
+        if !crate::platform::permissions_are_enforced() {
+            return;
+        }
+        let directory = crate::infra::util::TempDir::new("tar-closed");
+        let archive = directory.join("a.tar");
+        let mut bytes = Vec::new();
+        for (name, kind, mode) in [
+            ("d", tar::EntryType::Directory, 0o555),
+            ("d/e", tar::EntryType::Directory, 0o500),
+            ("d/e/a", tar::EntryType::Regular, 0o444),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_path(name).unwrap();
+            header.set_entry_type(kind);
+            header.set_size(0);
+            header.set_mode(mode);
+            header.set_cksum();
+            bytes.extend_from_slice(header.as_bytes());
+        }
+        fs::write(&archive, bytes).unwrap();
+        let target = directory.join("out");
+        let result = extract(&archive, Format::Tar, &target);
+        let modes = ["d", "d/e"].map(|name| crate::platform::mode(&target.join(name)));
+        for name in ["d", "d/e"] {
+            // Закрытый каталог не удалить вместе с временным.
+            let _ = crate::platform::set_mode(&target.join(name), 0o700);
+        }
+        assert_eq!(result, Ok(0));
+        assert!(target.join("d/e/a").exists());
+        assert_eq!(modes.map(|mode| mode.unwrap() & 0o777), [0o555, 0o500]);
     }
 
     #[test]
