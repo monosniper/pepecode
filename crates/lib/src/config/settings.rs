@@ -66,7 +66,7 @@ pub struct Settings {
     pub wrap: bool,
     /// Отступ файлов всех языков и поверх него - модулей языков, по номерам из `Language::MODULES`.
     pub indentation: IndentationLayer,
-    pub language_indentation: [IndentationLayer; Language::MODULES.len()],
+    pub language_indentation: [LanguageIndentation; Language::MODULES.len()],
     /// Показывать в коде подсказки языкового сервера: имена параметров у аргументов.
     pub inlays: bool,
     /// Отмечать в тексте невидимые символы: места нулевой ширины и управляющие направлением.
@@ -140,7 +140,7 @@ impl Default for Settings {
             whole_project: false,
             wrap: false,
             indentation: IndentationLayer::default(),
-            language_indentation: [IndentationLayer::default(); Language::MODULES.len()],
+            language_indentation: [LanguageIndentation::default(); Language::MODULES.len()],
             inlays: true,
             invisibles: true,
             changed_folders: true,
@@ -206,7 +206,12 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                 language_module(name).and_then(|module| {
                     let layer = &mut settings.language_indentation[module];
 
-                    Ok(indent(layer, key, value)?)
+                    indent(&mut layer.layer, key, value)?;
+                    if key == "indent" {
+                        layer.is_auto = value == "auto";
+                    }
+
+                    Ok(())
                 })
             }
             Some(("key", id)) => keys(&mut settings, id, value),
@@ -334,6 +339,29 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
     }
 
     Ok(())
+}
+
+/// Отступ одного языка из файла настроек.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LanguageIndentation {
+    pub layer: IndentationLayer,
+    /// `indent.<язык> = auto`: отступ определяется по файлу, хотя у остальных языков он задан.
+    pub is_auto: bool,
+}
+
+impl LanguageIndentation {
+    /// Отступ языка поверх общего `common`.
+    pub fn over(self, common: IndentationLayer) -> IndentationLayer {
+        let common = match self.is_auto {
+            true => IndentationLayer {
+                tab_width: common.tab_width,
+                ..IndentationLayer::default()
+            },
+            false => common,
+        };
+
+        self.layer.or(common)
+    }
 }
 
 /// Применяет ключ отступа: `indent` - `auto`, `tab` или число пробелов, `tab_width` - ширина таба.
@@ -719,9 +747,12 @@ mod tests {
         let spaces = Some(IndentStyle::Spaces);
         assert_eq!(settings.indentation, layer(spaces, Some(2), Some(8)));
         let of_language = |language: Language| settings.language_indentation[language.module()];
+        let of_file = |language| of_language(language).over(settings.indentation);
         let go = layer(Some(IndentStyle::Tabs), None, Some(3));
-        assert_eq!(of_language(Language::Go), go);
-        assert_eq!(of_language(Language::Rust), IndentationLayer::default());
+        assert_eq!(of_language(Language::Go).layer, go);
+        // `auto` перекрывает общий отступ, но не ширину таба.
+        assert_eq!(of_file(Language::Rust), layer(None, None, Some(8)));
+        assert_eq!(of_file(Language::Php), settings.indentation);
         assert_eq!(
             problems,
             [
