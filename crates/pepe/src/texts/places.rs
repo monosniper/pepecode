@@ -40,6 +40,15 @@ impl ComputeView<Place> for ViewerPlace {
     }
 }
 
+/// То же место для вкладки git.
+pub(super) struct DiffPlace;
+
+impl ComputeView<Place> for DiffPlace {
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
+        ComputeView::<Place>::compute_view(&ViewerPlace, path, views)
+    }
+}
+
 /// Место для предпросмотра справа от текста.
 pub(super) struct PreviewPlace;
 
@@ -70,7 +79,9 @@ impl Texts {
     /// Публикует место для показа файла, который открыт не как текст, или место предпросмотра, если
     /// он у файла есть.
     pub(super) fn add_places(&mut self, path: &Path, cx: &mut Cx<Self>) {
-        if !ContentKind::of(path).edits_text() {
+        if ContentKind::of(path) == ContentKind::GitPage {
+            self.diff_places.insert(path.to_owned(), DiffPlace, cx);
+        } else if !ContentKind::of(path).edits_text() {
             self.viewer_places.insert(path.to_owned(), ViewerPlace, cx);
         } else if preview::has(path) {
             self.preview_places
@@ -81,6 +92,7 @@ impl Texts {
     /// Убирает места показа и предпросмотра: текст `path` закрыт или переехал.
     pub(super) fn remove_places(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         self.viewer_places.remove(path, cx);
+        self.diff_places.remove(path, cx);
         self.preview_places.remove(path, cx);
     }
 

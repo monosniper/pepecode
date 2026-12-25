@@ -1,14 +1,18 @@
 //! Оформление текста: всё, что другие части редактора показывают поверх кода.
 
-use std::sync::Arc;
+use super::inline_diff::InlineDiff;
+use std::{ops::Range, sync::Arc};
+
+use pepe_core::diff::LineChange;
 
 use crate::{
     draw::{DocBlock, MethodIcon},
     syntax::FileHighlight,
+    theme::Theme,
 };
 
 /// Оформление текста файла в одном его состоянии: цвета подсветки, вхождения поиска, значки свёртки
-/// и интерфейсов, ссылка, замечания, подпись строки и изменённые строки.
+/// и интерфейсов, ссылка, замечания, подпись строки и изменения.
 #[derive(Clone, Debug, Default)]
 pub struct TextDecorations {
     pub syntax_colors: Option<Arc<FileHighlight>>,
@@ -32,11 +36,15 @@ pub struct TextDecorations {
     pub problem_lines: Arc<Vec<ProblemLine>>,
     /// Подпись после конца строки с этим номером.
     pub line_end_note: Option<(usize, String)>,
-    /// Изменённые строки, по порядку: их фон подкрашен.
-    pub changed_lines: Arc<Vec<usize>>,
+    /// Изменения от записанной в git версии, по порядку: отмечены полосой слева от текста.
+    pub line_changes: Arc<Vec<LineChange>>,
+    /// Подкрашенные строки, по порядку.
+    pub line_fills: Arc<Vec<(Range<usize>, LineFill)>>,
     /// Докблоки, которые можно показать оформленными, по порядку. У первой строки каждого стоит
     /// значок переключения вида; свёрнутый высокой строкой рисуется оформленным.
     pub docs: Arc<Vec<DocBlock>>,
+    /// Сравнение с другой версией прямо в тексте.
+    pub inline_diff: Option<Arc<InlineDiff>>,
 }
 
 impl TextDecorations {
@@ -64,8 +72,10 @@ impl TextDecorations {
             },
             problem_lines: non_empty(self.problem_lines, &other.problem_lines),
             line_end_note: self.line_end_note.or_else(|| other.line_end_note.clone()),
-            changed_lines: non_empty(self.changed_lines, &other.changed_lines),
+            line_changes: non_empty(self.line_changes, &other.line_changes),
+            line_fills: non_empty(self.line_fills, &other.line_fills),
             docs: non_empty(self.docs, &other.docs),
+            inline_diff: self.inline_diff.or_else(|| other.inline_diff.clone()),
         }
     }
 }
@@ -88,10 +98,36 @@ impl PartialEq for TextDecorations {
             && Arc::ptr_eq(&self.method_icons, &other.method_icons)
             && Arc::ptr_eq(&self.problems, &other.problems)
             && Arc::ptr_eq(&self.problem_lines, &other.problem_lines)
-            && Arc::ptr_eq(&self.changed_lines, &other.changed_lines)
+            && Arc::ptr_eq(&self.line_changes, &other.line_changes)
+            && Arc::ptr_eq(&self.line_fills, &other.line_fills)
             && Arc::ptr_eq(&self.docs, &other.docs)
+            && self.inline_diff == other.inline_diff
             && (self.link, &self.line_end_note) == (other.link, &other.line_end_note)
             && self.problem_counts == other.problem_counts
+    }
+}
+
+/// Чем подкрашена строка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineFill {
+    /// Добавлена; в слиянии - пришла с их стороны.
+    Added,
+    /// Взята своя сторона.
+    Ours,
+    /// Конфликт не решён.
+    Conflict,
+    /// Набрана руками на месте конфликта.
+    Edited,
+}
+
+impl LineFill {
+    pub fn color(self, theme: &Theme) -> u32 {
+        match self {
+            LineFill::Added => theme.changed,
+            LineFill::Ours => theme.tints().0,
+            LineFill::Conflict => theme.tints().1,
+            LineFill::Edited => theme.changed_words().0,
+        }
     }
 }
 
@@ -115,13 +151,16 @@ mod tests {
             ..Default::default()
         };
         let changes = TextDecorations {
-            changed_lines: Arc::new(vec![4]),
+            line_changes: Arc::new(vec![LineChange {
+                old: 4..5,
+                new: 4..5,
+            }]),
             link: Some((9, 9, 9)),
             ..Default::default()
         };
         let merged = search.clone().merged_with(&changes);
         assert_eq!(
-            (merged.search_matches.len(), merged.changed_lines.len()),
+            (merged.search_matches.len(), merged.line_changes.len()),
             (1, 1)
         );
         assert_eq!(merged.link, search.link);

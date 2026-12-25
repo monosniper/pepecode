@@ -15,9 +15,7 @@ use pepe_ui::{
     markdown::Block,
 };
 
-use super::{
-    TabContent, Viewers, WheelEvent, msg::ViewersMsg, paint::full_rect, view::viewer_area,
-};
+use super::{TabContent, Viewers, WheelEvent, msg::ViewersMsg, view::viewer_area};
 use crate::{
     exec::{
         Cx, ViewReader,
@@ -25,6 +23,7 @@ use crate::{
         view::{Point, Rect},
         work::{Answer, Query, WorkQueue},
     },
+    panes,
     status::msg::StatusMsg,
     widget::{
         list::{ListScroll, Rows},
@@ -42,12 +41,12 @@ pub(super) struct MarkdownPageTab {
 }
 
 /// Место страницы `path` на экране: вся страница панели. `None` - её не видно.
-fn page_rect(path: &Path, views: &ViewReader) -> Option<Rect> {
+fn page_place(path: &Path, views: &ViewReader) -> Option<Rect> {
     let place = views.place(&viewer_area(path.to_owned()))?.1.rect;
 
     Some(place)
         .filter(|rect| !rect.is_empty())
-        .map(|rect| full_rect(rect, views).into())
+        .map(|rect| panes::view::page_rect(rect, views).into())
 }
 
 /// Колонка текста посередине места `rect`.
@@ -82,7 +81,7 @@ impl MarkdownPageTab {
         (at, now): (Point, Instant),
         views: &ViewReader,
     ) -> DocumentSpot {
-        let Some(rect) = page_rect(path, views) else {
+        let Some(rect) = page_place(path, views) else {
             return DocumentSpot::Nothing;
         };
         let area = column(rect, views.style().scale.ui);
@@ -120,7 +119,7 @@ impl MarkdownPageTab {
         (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
-        let Some(rect) = page_rect(path, views) else {
+        let Some(rect) = page_place(path, views) else {
             return;
         };
         let fonts = views.fonts();
@@ -167,7 +166,7 @@ impl Viewers {
         else {
             return false;
         };
-        let Some(rect) = page_rect(path, &views) else {
+        let Some(rect) = page_place(path, &views) else {
             return true;
         };
         let area = column(rect, views.style().scale.ui);

@@ -1,0 +1,221 @@
+//! Очередь команд git, которые меняют репозиторий. Идёт одна команда, остальные ждут; ход идущей
+//! виден в строке статуса, и нажатие на него её останавливает.
+
+use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Instant};
+
+use pepe_lib::vcs::repository::Operation;
+
+use super::{
+    Vcs,
+    msg::{GitWrite, PushPlan, VcsMsg, WriteResult},
+};
+use crate::{
+    exec::{
+        ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackingReader,
+        view::{Activity, ActivityView, WorkIndicator},
+        work::{Answer, Query, WorkQueue},
+    },
+    system::Observer,
+};
+
+/// Зачем нужна запись: кому и что сказать, когда она кончится.
+pub(super) enum Purpose {
+    /// Попросил другой компонент: ответ - ему.
+    Asked(Responder<Vcs>),
+    /// Переход на ветку с этим именем.
+    Switch(String),
+    /// Загрузка ветки с сервера и перемотка на неё.
+    Update {
+        branch: String,
+    },
+    /// Слияние с парой на сервере; с планом - чтобы потом отправить.
+    MergeServer {
+        then_push: bool,
+    },
+    /// Перенос или отмена коммита.
+    Apply(Operation),
+    Push(PushPlan),
+    /// Прерывает начатое слияние.
+    Abort,
+    /// Загрузка веток с сервера.
+    Fetch,
+    /// Новая ветка с этим именем.
+    Create(String),
+    /// Новое имя ветки.
+    Rename(String),
+    Delete {
+        name: String,
+        hash: String,
+    },
+}
+
+pub(super) struct QueuedWrite {
+    write: GitWrite,
+    purpose: Purpose,
+}
+
+/// Идущая запись.
+pub(super) struct RunningWrite {
+    number: u64,
+    root: PathBuf,
+    purpose: Purpose,
+    changes_files: bool,
+    indicator: Option<WorkIndicator>,
+    since: Instant,
+    percent: Option<usize>,
+    can_stop: bool,
+    /// Живо, пока команду не попросили остановиться.
+    keep_going: Option<Arc<()>>,
+}
+
+impl ComputeView<Activity> for RunningWrite {
+    fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> Option<ActivityView> {
+        Some(ActivityView {
+            indicator: self.indicator?,
+            since: self.since,
+            percent: self.percent.map(|percent| percent as u64),
+            can_stop: self.can_stop && self.keep_going.is_some(),
+        })
+    }
+}
+
+impl Service for Vcs {
+    type Question = GitWrite;
+    type Reply = WriteResult;
+
+    fn question_msg(write: GitWrite, responder: Responder<Self>) -> VcsMsg {
+        VcsMsg::Write(write, responder)
+    }
+
+    fn withdrawn_msg(id: QuestionId) -> VcsMsg {
+        VcsMsg::WriteWithdrawn(id)
+    }
+}
+
+impl Vcs {
+    /// Ставит запись в очередь; если очередь пуста, запись начинается сразу.
+    pub(super) fn enqueue(&mut self, write: GitWrite, purpose: Purpose, cx: &mut Cx<Self>) {
+        self.waiting_writes
+            .push_back(QueuedWrite { write, purpose });
+        self.start_next_write(cx);
+    }
+
+    /// Спросивший передумал: запись, которая ещё не началась, не нужна.
+    pub(super) fn write_withdrawn(&mut self, id: QuestionId) {
+        self.waiting_writes.retain(
+            |queued| !matches!(&queued.purpose, Purpose::Asked(responder) if responder.id() == id),
+        );
+    }
+
+    fn start_next_write(&mut self, cx: &mut Cx<Self>) {
+        if self.running_write.get(&ComponentId::Vcs).is_some() {
+            return;
+        }
+        let Some(QueuedWrite { write, purpose }) = self.waiting_writes.pop_front() else {
+            return;
+        };
+        self.write_count += 1;
+        let number = self.write_count;
+        let keep_going = Arc::new(());
+        let is_needed = Arc::downgrade(&keep_going);
+        let running = RunningWrite {
+            number,
+            root: self.root.clone(),
+            purpose,
+            changes_files: write.changes_files,
+            indicator: write.indicator,
+            since: cx.now,
+            percent: None,
+            can_stop: write.can_stop,
+            keep_going: Some(keep_going),
+        };
+        let root = self.root.clone();
+        self.running_write.insert(ComponentId::Vcs, running, cx);
+        let query = Query::with_progress(WorkQueue::GitWrites, move |system, report, _| {
+            let observer = Observer {
+                on_percent: report,
+                is_needed: &|| is_needed.strong_count() > 0,
+            };
+
+            write.run(system, &root, &observer)
+        });
+        cx.query_with_progress(
+            query.must_finish(),
+            move |percent| VcsMsg::WriteProgress(number, percent),
+            move |answer| VcsMsg::WriteFinished(number, answer),
+        );
+    }
+
+    pub(super) fn write_progress(&mut self, number: u64, percent: usize, cx: &mut Cx<Self>) {
+        if let Some(running) = self.running_write.get_mut(&ComponentId::Vcs, cx)
+            && running.number == number
+        {
+            running.percent = Some(percent);
+        }
+    }
+
+    /// Нажали на ход записи: останавливает её, если это не опасно.
+    pub(super) fn stop_write(&mut self, cx: &mut Cx<Self>) {
+        if let Some(running) = self.running_write.get_mut(&ComponentId::Vcs, cx)
+            && running.can_stop
+        {
+            running.keep_going = None;
+        }
+    }
+
+    /// Запись кончилась: репозиторий сменился, и очередь идёт дальше.
+    pub(super) fn write_finished(
+        &mut self,
+        number: u64,
+        answer: Answer<WriteResult>,
+        cx: &mut Cx<Self>,
+    ) {
+        let is_current = |running: &RunningWrite| running.number == number;
+        if !(self.running_write.get(&ComponentId::Vcs)).is_some_and(is_current) {
+            return;
+        }
+        let Some(running) = self.running_write.remove(&ComponentId::Vcs, cx) else {
+            return;
+        };
+        let result = match answer {
+            Answer::Cached(result) | Answer::Fresh(result) => result,
+            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
+        };
+        // Пока шла запись, открыли другой проект: его она не касается.
+        let is_same_project = running.root == self.root;
+        if is_same_project {
+            match running.changes_files {
+                true => self.recheck_everything(cx),
+                false => self.outdate(&[], true, cx),
+            }
+            self.ask_statuses(cx);
+            self.ask_local_branches(cx);
+        }
+        match running.purpose {
+            Purpose::Asked(responder) => cx.answer(responder, Reply::Answered(result)),
+            _ if !is_same_project => {}
+            Purpose::Switch(name) => self.switched(&name, result, cx),
+            Purpose::Update { branch } => self.updated(branch, result, cx),
+            Purpose::MergeServer { then_push } => self.server_merged(then_push, result, cx),
+            Purpose::Apply(operation) => self.merged(operation, result, cx),
+            Purpose::Push(plan) => self.pushed(plan, result, cx),
+            Purpose::Abort => self.aborted(result, cx),
+            Purpose::Fetch => self.fetched(result, cx),
+            Purpose::Create(name) => self.created(&name, result, cx),
+            Purpose::Rename(name) => self.renamed(&name, result, cx),
+            Purpose::Delete { name, hash } => self.deleted(&name, &hash, result, cx),
+        }
+        self.start_next_write(cx);
+    }
+
+    /// Открыт другой проект: ждущие записи относились к прежнему. Спросившим отвечает отзыв.
+    pub(super) fn forget_waiting_writes(&mut self, cx: &mut Cx<Self>) {
+        for queued in std::mem::take(&mut self.waiting_writes) {
+            if let Purpose::Asked(responder) = queued.purpose {
+                cx.answer(responder, Reply::Withdrawn);
+            }
+        }
+    }
+}
+
+pub(super) type WaitingWrites = VecDeque<QueuedWrite>;

@@ -8,12 +8,12 @@ use crate::{
 
 impl Painter<'_> {
     /// Рисует колонку в `rect` с рядами высотой `row_height`. У каждого ряда - верх, строка файла и первый
-    /// ли это ряд строки. Подписаны первые ряды строк и самый верхний видимый.
+    /// ли это ряд строки. Автор строки `hovered_line` под указателем. Подписаны первые ряды строк и самый верхний видимый.
     pub fn authors(
         &mut self,
         rect: PixelRect,
         row_height: usize,
-        blames: &Blames,
+        (blames, hovered_line): (&Blames, Option<usize>),
         rows: impl Iterator<Item = (i32, usize, bool)>,
     ) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
@@ -45,7 +45,14 @@ impl Painter<'_> {
                 .fonts
                 .fit(Face::Caption, &blame.label, max_width, scale);
             let at = (padding, scale.centered(Face::Caption, row_top, row_height));
-            self.out.text(&label, at, theme.dim);
+            let is_hovered = hovered_line == Some(line);
+            self.out
+                .text(&label, at, if is_hovered { theme.text } else { theme.dim });
+            if is_hovered {
+                let end = at.0 + self.width(Face::Caption, label.text());
+                let top = row_top + (row_height - scale.size(3.0)) as i32;
+                self.out.fill((at.0, end), top, scale.size(1.0), theme.text);
+            }
         }
     }
 }

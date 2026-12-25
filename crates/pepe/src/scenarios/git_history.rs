@@ -1,0 +1,311 @@
+//! Сценарии вкладки "История": коммиты файла и строк, поиск, изменения коммита, действия с ним.
+
+use pepe_ui::{
+    draw::parts::{DiffHeaderSpot, DiffTabSpot, HistorySpot},
+    keys::KeyAction,
+    text::{UiText, t},
+};
+
+use super::{
+    harness::Harness,
+    vcs::{both_repo, git, words},
+};
+use crate::{
+    diffs::{
+        msg::{DiffsMsg, HistoryOf, HistoryRequest},
+        view::diff_area,
+    },
+    exec::{
+        ComponentId,
+        input::{Button, HitSpot},
+        place_of,
+        view::{AreaId, AreaKey, Point, PointerTarget},
+    },
+    panes::view::{ShownFiles, text_area},
+    vcs::{msg::VcsMsg, view::STATUS_DELAY},
+};
+
+const MENU: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Menu,
+};
+const MODAL: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Modal,
+};
+
+fn refresh(h: &mut Harness) {
+    h.return_to_window();
+    h.advance_and_wake(STATUS_DELAY);
+    h.settle();
+}
+
+fn press(h: &mut Harness, name: &str) {
+    h.key(name);
+    h.settle();
+}
+
+fn write(h: &Harness, name: &str, text: &str) {
+    std::fs::write(h.path(name), text).unwrap();
+}
+
+fn read(h: &Harness, name: &str) -> String {
+    std::fs::read_to_string(h.path(name)).unwrap()
+}
+
+fn commit(h: &Harness, subject: &str) {
+    git(h, &["add", "-A"]);
+    git(h, &["commit", "-q", "-m", subject]);
+}
+
+fn log(h: &Harness) -> Vec<String> {
+    let output = std::process::Command::new("git")
+        .args(["log", "--format=%s"])
+        .current_dir(h.path(""))
+        .output()
+        .unwrap();
+    let output = String::from_utf8(output.stdout).unwrap();
+
+    output.lines().map(str::to_owned).collect()
+}
+
+fn page(h: &Harness) -> AreaKey {
+    let path = h.see::<ShownFiles>(&()).unwrap().active().cloned();
+
+    diff_area(path.expect("вкладка показана"))
+}
+
+fn page_words(h: &Harness) -> Vec<String> {
+    words(h, &page(h))
+}
+
+fn has(h: &Harness, text: &str) -> bool {
+    page_words(h).iter().any(|word| word == text)
+}
+
+fn point_of(h: &mut Harness, spot: DiffTabSpot) -> Point {
+    let place = place_of(&h.exec, &page(h)).unwrap();
+    for down in (4..place.height as i32).step_by(8) {
+        for left in (0..place.width as i32).step_by(8) {
+            let at = Point {
+                x: place.x + f64::from(left),
+                y: place.y + f64::from(down),
+            };
+            h.exec.move_pointer(at);
+            let hovered = h.see::<PointerTarget>(&()).unwrap().hovered.as_ref();
+            if hovered.is_some_and(|(_, it)| *it == HitSpot::Diff(spot)) {
+                return at;
+            }
+        }
+    }
+    panic!("места {spot:?} нет: {:?}", page_words(h));
+}
+
+fn click(h: &mut Harness, spot: DiffTabSpot) {
+    let at = point_of(h, spot);
+    h.click_at(at, Button::Left);
+    h.settle();
+}
+
+/// Репозиторий, где a.txt четырежды меняли и раз переименовали, а сейчас он открыт с
+/// незакоммиченной строкой в начале.
+fn both_with_history(scenario: impl Fn(&mut Harness)) {
+    both_repo(&[("старый.txt", "а\nб\nв\nг\nд\n")], |h| {
+        h.resize(1200.0, 800.0);
+        write(h, "старый.txt", "а\nБ\nв\nг\nд\n");
+        commit(h, "вторая строка");
+        git(h, &["mv", "старый.txt", "a.txt"]);
+        commit(h, "новое имя");
+        write(h, "a.txt", "а\nБ\nв\nг\nД\n");
+        write(h, "b.txt", "рядом\n");
+        commit(h, "пятая строка");
+        write(h, "a.txt", "правка\nа\nБ\nв\nг\nД\n");
+        refresh(h);
+        h.open("a.txt", false);
+        h.settle();
+        scenario(h);
+    });
+}
+
+fn show(h: &mut Harness, of: HistoryOf) {
+    h.exec
+        .send(DiffsMsg::ShowHistory(HistoryRequest { path: None, of }));
+    h.settle();
+}
+
+#[test]
+fn file_history_goes_through_the_rename() {
+    both_with_history(|h| {
+        let area = text_area(h.path("a.txt"));
+        let place = place_of(&h.exec, &area).unwrap();
+        let at = Point {
+            x: place.x + 200.0,
+            y: place.y + 10.0,
+        };
+        h.click_at(at, Button::Right);
+        h.settle();
+        h.click_label(&MENU, KeyAction::GitFileHistory.name());
+        h.settle();
+        for text in ["пятая строка", "новое имя", "вторая строка"] {
+            assert!(has(h, text), "{text}: {:?}", page_words(h));
+        }
+        assert!(has(h, t(UiText::FileHistory)) && has(h, "4 коммита"));
+        // Показано, что поменял первый из них.
+        assert!(has(h, "Д") && has(h, "д"));
+        press(h, "Down");
+        press(h, "Down");
+        assert!(has(h, "б") && has(h, "Б") && !has(h, "Д"));
+        click(h, DiffTabSpot::History(HistorySpot::Commit(0)));
+        assert!(has(h, "Д"));
+    });
+}
+
+/// Строка выбрана в тексте с правкой выше неё: история - той же строки коммита.
+#[test]
+fn selected_lines_have_their_own_history() {
+    both_with_history(|h| {
+        show(h, HistoryOf::Line(2));
+        assert!(has(h, "История строки 3"), "{:?}", page_words(h));
+        assert!(has(h, "вторая строка") && !has(h, "пятая строка"));
+        assert!(has(h, "2 коммита"));
+        assert!(has(h, "г") && !has(h, "д"), "видны только строки рядом");
+        click(h, DiffTabSpot::History(HistorySpot::File));
+        assert!(has(h, "пятая строка") && has(h, "4 коммита"));
+        click(h, DiffTabSpot::History(HistorySpot::Lines));
+        assert!(!has(h, "пятая строка"));
+    });
+}
+
+#[test]
+fn uncommitted_lines_have_no_history() {
+    both_with_history(|h| {
+        show(h, HistoryOf::Line(0));
+        assert!(has(h, t(UiText::LinesNotCommitted)), "{:?}", page_words(h));
+    });
+}
+
+#[test]
+fn typed_text_finds_commits() {
+    both_with_history(|h| {
+        show(h, HistoryOf::File);
+        h.type_in("ВТОРАЯ");
+        h.settle();
+        assert!(has(h, "вторая строка") && !has(h, "пятая строка"));
+        assert!(has(h, "Б") && !has(h, "Д"), "показан найденный");
+        press(h, "Ctrl+A");
+        h.type_in("нет такого");
+        h.settle();
+        assert!(has(h, t(UiText::NoCommitsFound)));
+        for _ in 0..3 {
+            press(h, "Ctrl+Z");
+        }
+        assert!(has(h, "пятая строка"), "{:?}", page_words(h));
+    });
+}
+
+/// "Открыть коммит" показывает все его файлы: F7 идёт к следующему.
+#[test]
+fn whole_commit_opens_in_the_comparison() {
+    both_with_history(|h| {
+        show(h, HistoryOf::File);
+        click(h, DiffTabSpot::Header(DiffHeaderSpot::OpenCommit));
+        assert!(has(h, "a.txt") && has(h, "Д"), "{:?}", page_words(h));
+        press(h, "F7");
+        assert!(has(h, "b.txt") && has(h, "рядом"), "{:?}", page_words(h));
+    });
+}
+
+fn choose(h: &mut Harness, row: usize, item: UiText) {
+    let at = point_of(h, DiffTabSpot::History(HistorySpot::Commit(row)));
+    h.click_at(at, Button::Right);
+    h.settle();
+    h.click_label(&MENU, t(item));
+    h.settle();
+}
+
+#[test]
+fn commit_is_reverted_and_the_last_one_undone() {
+    both_with_history(|h| {
+        git(h, &["checkout", "-q", "a.txt"]);
+        refresh(h);
+        show(h, HistoryOf::File);
+        choose(h, 2, UiText::RevertCommit);
+        assert_eq!(read(h, "a.txt"), "а\nб\nв\nг\nД\n");
+        assert_eq!(log(h).len(), 5);
+        assert!(
+            has(h, "5 коммитов"),
+            "история обновилась: {:?}",
+            page_words(h)
+        );
+        choose(h, 0, UiText::UndoCommitItem);
+        assert_eq!(log(h)[0], "пятая строка");
+        assert_eq!(read(h, "a.txt"), "а\nб\nв\nг\nД\n", "правки остались");
+    });
+}
+
+/// Того, что в ветке уже есть, перенос не повторяет и репозиторий не оставляет на полпути.
+#[test]
+fn known_commit_is_not_picked_again() {
+    both_with_history(|h| {
+        git(h, &["checkout", "-q", "a.txt"]);
+        refresh(h);
+        show(h, HistoryOf::File);
+        choose(h, 0, UiText::PickCommit);
+        assert_eq!(log(h).len(), 4);
+        assert!(!h.path(".git/CHERRY_PICK_HEAD").exists());
+    });
+}
+
+/// Перенос с конфликтом останавливается, как слияние, и его можно прервать.
+#[test]
+fn picked_commit_with_a_conflict_is_aborted() {
+    both_with_history(|h| {
+        git(h, &["checkout", "-q", "a.txt"]);
+        git(h, &["checkout", "-q", "-b", "другая", "HEAD~1"]);
+        write(h, "a.txt", "а\nБ\nв\nг\nсвоя\n");
+        commit(h, "своя пятая");
+        refresh(h);
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "trunk"])
+            .current_dir(h.path(""))
+            .output();
+        let hash = String::from_utf8(output.unwrap().stdout).unwrap();
+        h.exec.send(VcsMsg::PickCommit(hash.trim().to_owned()));
+        h.settle();
+        assert!(h.path(".git/CHERRY_PICK_HEAD").exists());
+        let toasts = AreaKey {
+            component: ComponentId::Vcs,
+            area: AreaId::Toasts,
+        };
+        h.click_label(&toasts, t(UiText::AbortPick));
+        h.settle();
+        h.click_label(&MODAL, t(UiText::AbortMerge));
+        h.settle();
+        assert!(!h.path(".git/CHERRY_PICK_HEAD").exists());
+        assert_eq!(read(h, "a.txt"), "а\nБ\nв\nг\nсвоя\n");
+    });
+}
+
+/// Щелчок по автору открывает историю его строки.
+#[test]
+fn author_opens_the_history_of_the_line() {
+    both_with_history(|h| {
+        git(h, &["checkout", "-q", "a.txt"]);
+        refresh(h);
+        press(h, "Ctrl+Alt+A");
+        let column = AreaKey {
+            component: ComponentId::Vcs,
+            area: AreaId::Blame(h.path("a.txt")),
+        };
+        let place = place_of(&h.exec, &column).expect("колонка авторов");
+        let line = pepe_ui::draw::DEFAULT_STYLE.line() as f64;
+        let at = Point {
+            x: place.x + 20.0,
+            y: place.y + line * 1.5,
+        };
+        h.click_at(at, Button::Left);
+        h.settle();
+        assert!(has(h, "История строки 2"), "{:?}", page_words(h));
+        assert!(has(h, "вторая строка"));
+    });
+}

@@ -76,21 +76,30 @@ const fn letter(letter: u8) -> KeyName {
 const GLOBAL: &[Context] = &[Global];
 const EDITOR: &[Context] = &[Editor];
 const EDITOR_AND_TREE: &[Context] = &[Editor, Tree];
+/// Контексты, где отменяют правки.
+const UNDOABLE: &[Context] = &[Editor, Tree, Comparison];
 /// Контексты, в которых работает Esc.
 const EVERYWHERE: &[Context] = &[
-    Drag, Completion, Modal, Menu, Question, Peek, Prompt, PromptList, Global, Settings, Welcome,
-    Opening, Tree, Viewer, Editor, Signature,
+    Drag, Completion, Modal, Menu, Question, Peek, Prompt, Message, PromptList, Global, Settings,
+    Welcome, Opening, Tree, Changes, Comparison, History, Viewer, Editor, Signature,
 ];
 /// Списки, по строкам которых ходят стрелки.
 const LISTS: &[Context] = &[
-    Completion, Modal, Menu, Prompt, PromptList, Settings, Welcome, Tree, Viewer,
+    Completion, Modal, Menu, Prompt, Message, PromptList, Settings, Welcome, Tree, Changes,
+    Comparison, History, Viewer,
 ];
 /// Списки, в которых Home и End ведут к первой и последней строке.
-const PICKS: &[Context] = &[Modal, Menu, Settings, Welcome, Tree, Viewer];
+const PICKS: &[Context] = &[
+    Modal, Menu, Settings, Welcome, Tree, Changes, Comparison, Viewer,
+];
+/// Контексты, где листают изменения.
+const CHANGED_TEXTS: &[Context] = &[Editor, Comparison, History];
 const BUTTONS: &[Context] = &[Modal, Question];
 /// Контексты, части которых обходят Tab и Shift+Tab.
-const FOCUS: &[Context] = &[Modal, Question, Settings, Prompt];
+const FOCUS: &[Context] = &[Modal, Question, Settings, Prompt, Message, Changes];
 const PROMPT: &[Context] = &[Prompt];
+/// Поля ввода: в одну строку и в несколько.
+const FIELDS: &[Context] = &[Prompt, Message, History];
 
 pub const DEFAULTS: &[Binding] = &[
     binding(SettingsOpen, GLOBAL, &[ctrl(Comma)]),
@@ -127,17 +136,36 @@ pub const DEFAULTS: &[Binding] = &[
     binding(PathCopy, GLOBAL, &[]),
     binding(PathCopyFromRoot, GLOBAL, &[]),
     binding(PathCopyName, GLOBAL, &[]),
-    binding(GitBranches, GLOBAL, &[ctrl_shift(letter(b'B'))]),
-    binding(GitCheckout, GLOBAL, &[ctrl_shift(letter(b'G'))]),
+    binding(
+        GitBranches,
+        GLOBAL,
+        &[ctrl_shift(letter(b'B')), ctrl_shift(letter(b'G'))],
+    ),
     binding(GitReview, GLOBAL, &[ctrl_shift(letter(b'M'))]),
+    binding(GitCloseRequest, GLOBAL, &[]),
+    binding(GitRequestCommits, GLOBAL, &[]),
     binding(GitBlame, GLOBAL, &[ctrl_alt(letter(b'A'))]),
+    binding(GitPush, GLOBAL, &[ctrl_shift(letter(b'K'))]),
+    binding(GitUpdate, GLOBAL, &[ctrl_alt(letter(b'U'))]),
+    binding(GitChanges, GLOBAL, &[ctrl(letter(b'K'))]),
+    binding(GitCommit, &[Message, Changes], &[ctrl(Enter)]),
+    binding(GitStage, &[Changes], &[plain(Space)]),
+    binding(GitRevertFile, &[Changes], &[]),
+    binding(GitOpenFile, &[Changes, Comparison, History], &[plain(F(4))]),
+    binding(GitFileHistory, GLOBAL, &[]),
+    binding(GitLinesHistory, GLOBAL, &[]),
+    binding(GitCommitAndPush, GLOBAL, &[]),
+    binding(GitAmend, GLOBAL, &[]),
+    binding(GitUndoCommit, GLOBAL, &[]),
+    binding(GitMessagePrev, &[Message], &[alt(Up)]),
+    binding(GitMessageNext, &[Message], &[alt(Down)]),
     binding(EditCopy, &[Editor, Tree, Viewer], &[ctrl(letter(b'C'))]),
     binding(EditCut, EDITOR_AND_TREE, &[ctrl(letter(b'X'))]),
     binding(EditPaste, EDITOR_AND_TREE, &[ctrl(letter(b'V'))]),
-    binding(EditUndo, EDITOR_AND_TREE, &[ctrl(letter(b'Z'))]),
+    binding(EditUndo, UNDOABLE, &[ctrl(letter(b'Z'))]),
     binding(
         EditRedo,
-        EDITOR_AND_TREE,
+        UNDOABLE,
         &[ctrl_shift(letter(b'Z')), ctrl(letter(b'Y'))],
     ),
     binding(EditSelectAll, EDITOR_AND_TREE, &[ctrl(letter(b'A'))]),
@@ -191,44 +219,44 @@ pub const DEFAULTS: &[Binding] = &[
     binding(CodeRename, EDITOR, &[shift(F(6))]),
     binding(CodeSignature, EDITOR, &[ctrl(letter(b'P'))]),
     binding(CodeFixes, EDITOR, &[alt(Enter)]),
-    binding(CodeNextChange, EDITOR, &[plain(F(7))]),
-    binding(CodePrevChange, EDITOR, &[shift(F(7))]),
+    binding(CodeNextChange, CHANGED_TEXTS, &[plain(F(7))]),
+    binding(CodePrevChange, CHANGED_TEXTS, &[shift(F(7))]),
     binding(DocsRaw, EDITOR, &[]),
     binding(DocsRendered, EDITOR, &[]),
     binding(ViewWrap, EDITOR, &[alt(letter(b'Z'))]),
     binding(SignaturePrev, &[Signature], &[plain(Up)]),
     binding(SignatureNext, &[Signature], &[plain(Down)]),
     // Правка поля строки ввода стоит раньше её переключателей, поэтому Ctrl+Alt+C копирует.
-    fixed(CaretLeft, PROMPT, &[plain(Left)]),
-    fixed(CaretRight, PROMPT, &[plain(Right)]),
-    fixed(CaretWordLeft, PROMPT, &[ctrl(Left)]),
-    fixed(CaretWordRight, PROMPT, &[ctrl(Right)]),
-    fixed(CaretLineStart, PROMPT, &[plain(Home)]),
-    fixed(CaretLineEnd, PROMPT, &[plain(End)]),
-    fixed(CaretLeftSelect, PROMPT, &[shift(Left)]),
-    fixed(CaretRightSelect, PROMPT, &[shift(Right)]),
-    fixed(CaretWordLeftSelect, PROMPT, &[ctrl_shift(Left)]),
-    fixed(CaretWordRightSelect, PROMPT, &[ctrl_shift(Right)]),
-    fixed(CaretLineStartSelect, PROMPT, &[shift(Home)]),
-    fixed(CaretLineEndSelect, PROMPT, &[shift(End)]),
+    fixed(CaretLeft, FIELDS, &[plain(Left)]),
+    fixed(CaretRight, FIELDS, &[plain(Right)]),
+    fixed(CaretWordLeft, FIELDS, &[ctrl(Left)]),
+    fixed(CaretWordRight, FIELDS, &[ctrl(Right)]),
+    fixed(CaretLineStart, FIELDS, &[plain(Home)]),
+    fixed(CaretLineEnd, FIELDS, &[plain(End)]),
+    fixed(CaretLeftSelect, FIELDS, &[shift(Left)]),
+    fixed(CaretRightSelect, FIELDS, &[shift(Right)]),
+    fixed(CaretWordLeftSelect, FIELDS, &[ctrl_shift(Left)]),
+    fixed(CaretWordRightSelect, FIELDS, &[ctrl_shift(Right)]),
+    fixed(CaretLineStartSelect, FIELDS, &[shift(Home)]),
+    fixed(CaretLineEndSelect, FIELDS, &[shift(End)]),
     fixed(
         EditBackspace,
-        &[Prompt, Completion, Menu],
+        &[Prompt, Message, History, Completion, Menu],
         &[plain(Backspace)],
     ),
-    fixed(EditDelete, PROMPT, &[plain(Delete)]),
-    fixed(EditDeleteWordLeft, PROMPT, &[ctrl(Backspace)]),
-    fixed(EditDeleteWordRight, PROMPT, &[ctrl(Delete)]),
-    fixed(EditCopy, PROMPT, &[ctrl(letter(b'C'))]),
-    fixed(EditCut, PROMPT, &[ctrl(letter(b'X'))]),
-    fixed(EditPaste, PROMPT, &[ctrl(letter(b'V'))]),
-    fixed(EditUndo, PROMPT, &[ctrl(letter(b'Z'))]),
+    fixed(EditDelete, FIELDS, &[plain(Delete)]),
+    fixed(EditDeleteWordLeft, FIELDS, &[ctrl(Backspace)]),
+    fixed(EditDeleteWordRight, FIELDS, &[ctrl(Delete)]),
+    fixed(EditCopy, FIELDS, &[ctrl(letter(b'C'))]),
+    fixed(EditCut, FIELDS, &[ctrl(letter(b'X'))]),
+    fixed(EditPaste, FIELDS, &[ctrl(letter(b'V'))]),
+    fixed(EditUndo, FIELDS, &[ctrl(letter(b'Z'))]),
     fixed(
         EditRedo,
-        PROMPT,
+        FIELDS,
         &[ctrl_shift(letter(b'Z')), ctrl(letter(b'Y'))],
     ),
-    fixed(EditSelectAll, PROMPT, &[ctrl(letter(b'A'))]),
+    fixed(EditSelectAll, FIELDS, &[ctrl(letter(b'A'))]),
     binding(FindInFile, GLOBAL, &[ctrl(letter(b'F'))]),
     binding(ReplaceInFile, GLOBAL, &[ctrl(letter(b'R'))]),
     binding(FindNext, &[Editor, Prompt], &[plain(F(3))]),
@@ -239,7 +267,7 @@ pub const DEFAULTS: &[Binding] = &[
     binding(FindSelectFound, PROMPT, &[alt(Enter)]),
     binding(
         ListOpenAside,
-        &[Prompt, PromptList, Tree, Menu],
+        &[Prompt, PromptList, Tree, Changes, Menu],
         &[shift(Enter)],
     ),
     binding(TreeNewFile, &[Tree], &[plain(Insert)]),
@@ -260,7 +288,9 @@ pub const DEFAULTS: &[Binding] = &[
     fixed(ListLast, PICKS, &[plain(End)]),
     fixed(
         ListAccept,
-        &[Menu, Modal, Question, Prompt, PromptList, Welcome, Tree],
+        &[
+            Menu, Modal, Question, Prompt, Message, PromptList, Welcome, Tree, Changes, History,
+        ],
         &[plain(Enter)],
     ),
     fixed(CompletionInsert, &[Completion], &[plain(Tab)]),
@@ -336,6 +366,10 @@ pub fn parent(context: Context, shortcut: Shortcut) -> Option<Context> {
         Context::Question if shortcut.mods.has(Mods::CTRL) => Some(Context::Editor),
         Context::PromptList | Context::Peek => Some(Context::Prompt),
         Context::Prompt
+        | Context::Message
+        | Context::Changes
+        | Context::Comparison
+        | Context::History
         | Context::Settings
         | Context::Welcome
         | Context::Opening
@@ -357,6 +391,8 @@ fn types_in(context: Context) -> bool {
             | Context::Signature
             | Context::Completion
             | Context::Prompt
+            | Context::Message
+            | Context::History
             | Context::PromptList
             | Context::Menu
     )

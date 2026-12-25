@@ -30,6 +30,9 @@
 текст "4" JetBrains Mono 400	00fcaccb
 прямоугольник	00fcaccb
 прямоугольник	000e0c09
+прямоугольник	00312f2c
+текст "Файлы" Onest 560	00ece9e5
+текст "Изменения" Onest 560	00b8b5b1
 значок Plus	00b8b5b1
 значок ChevronLeft	00b8b5b1
 прямоугольник	000e0c09
@@ -61,6 +64,8 @@
 значок Branch	00b8b5b1
 текст "main" Onest 400	00b8b5b1
 значок ChevronDown	00b8b5b1
+значок Merge	00b8b5b1
+текст "Открыть MR" Onest 400	00b8b5b1
 прямоугольник	00191714
 значок WinMin	00b8b5b1
 прямоугольник	00191714
@@ -73,6 +78,10 @@
 прямоугольник	00493a3d
 текст "Ctrl+Alt+A" JetBrains Mono 400	00b8b5b1
 текст "Git Blame" Onest 400	00ece9e5
+значок History	00908d89
+текст "История файла" Onest 400	00ece9e5
+значок History	00908d89
+текст "История выделенного" Onest 400	00ece9e5
 текст "Ctrl+V" JetBrains Mono 400	00908d89
 текст "Вставить" Onest 400	00ece9e5
 текст "Alt+↑" JetBrains Mono 400	00908d89

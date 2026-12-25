@@ -176,10 +176,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "проверка \"{check}\" не выполнена, прежние замечания оставлены: {reason}"
         ),
         Phrase::ExitCode(code) => write!(f, "код выхода {code}"),
-        Phrase::ReviewsKept(paths) => write!(
-            f,
-            "старый просмотр не удалён, в нём есть незакоммиченные правки: {paths}"
-        ),
         Phrase::Seconds(spent) => write!(f, "{spent} с"),
         Phrase::ClaudeAsks(about) => write!(f, "Claude просит разрешения на {about}"),
         Phrase::PageOf { page, pages } => write!(f, "стр. {page} из {pages}"),
@@ -337,10 +333,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 "pepe: незнакомый ключ {flag}, список ключей: pepe --help"
             )
         }
-        Phrase::NotRevision(base) => write!(
-            f,
-            "pepe: второй аргумент \"{base}\" - не ревизия git: нужен хеш коммита"
-        ),
         Phrase::TrashFailed { path, reason } => write!(f, "корзина: {path}: {reason}"),
         Phrase::NotStarted { program, error } => {
             write!(f, "не удалось запустить \"{program}\": {error}")
@@ -477,11 +469,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{count} {}",
             plural(count, ["символ", "символа", "символов"])
         ),
-        Phrase::GitUser(name) => write!(f, "пользователь {name}"),
         Phrase::BranchIs(name) => write!(f, "ветка: {name}"),
         Phrase::Locals(count) => write!(f, "Локальные · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" не годится как имя ветки"),
-        Phrase::NotSwitched(error) => write!(f, "ветка не переключена: {error}"),
         Phrase::ChatRefusal(said) => write!(f, "[отказ] {said}"),
         Phrase::ChatHook { hook, code, said } => write!(f, "[хук {hook}, код {code}] {said}"),
         Phrase::ChatPermission(about) => write!(f, "[нужно разрешение] {about}"),
@@ -577,7 +567,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::SplitTo(width) => write!(f, "· двойной щелчок - {width}"),
         Phrase::ShownFirst(count) => write!(f, "показаны первые {count}"),
-        Phrase::Branches(count) => write!(f, "веток: {count}"),
         Phrase::Clipboard(error) => write!(f, "буфер обмена: {error}"),
         Phrase::ReadFailed(path) => {
             write!(f, "{path}: файл не прочитан, чтение остановилось с ошибкой")
@@ -597,6 +586,166 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::RereadIn(encoding) => write!(f, "Перечитать в {encoding}?"),
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} не читается в {encoding}"),
+        Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
+        Phrase::PushNew(value) => write!(f, "{value} - новая ветка на сервере"),
+        Phrase::Pushed { branch, count } => write!(
+            f,
+            "{branch}: отправлено {count} {}",
+            plural(count, forms(CountNoun::Commits))
+        ),
+        Phrase::Updated { branch, count } => write!(
+            f,
+            "{branch}: забрано {count} {}",
+            plural(count, forms(CountNoun::Commits))
+        ),
+        Phrase::Diverged { ahead, behind } => write!(
+            f,
+            "Не отправлено {ahead} {}, на сервере новых - {behind}",
+            plural(ahead, forms(CountNoun::Commits))
+        ),
+        Phrase::MergeStopped(value) => write!(
+            f,
+            "Слияние остановлено: конфликт в {value} {}",
+            plural(value, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::MoreCommits(value) => write!(
+            f,
+            "ещё {value} {}",
+            plural(value, forms(CountNoun::Commits))
+        ),
+        Phrase::CommitFiles(value) => write!(
+            f,
+            "Закоммитить {value} {}",
+            plural(value, forms(CountNoun::Files))
+        ),
+        Phrase::Committed(value) => write!(f, "коммит создан: {value}"),
+        Phrase::Lasted(value) => write!(f, "{value:.1} с"),
+        Phrase::IndexRefused(value) => write!(f, "индекс не изменён: {value}"),
+        Phrase::NotReverted(value) => write!(f, "файл не откачен: {value}"),
+        Phrase::MergeInto(value) => write!(f, "Слить {value} в текущую"),
+        Phrase::NewBranchFrom(value) => write!(f, "Новая ветка от {value}…"),
+        Phrase::SwitchTitle(value) => write!(f, "Переключиться на {value}?"),
+        Phrase::UncommittedFiles(value) => write!(
+            f,
+            "{value} {}",
+            plural(
+                value,
+                [
+                    "незакоммиченный файл",
+                    "незакоммиченных файла",
+                    "незакоммиченных файлов"
+                ]
+            )
+        ),
+        Phrase::EditsStay(value) => write!(
+            f,
+            "{value} {} в рабочей копии",
+            plural(
+                value,
+                [
+                    "незакоммиченный файл останется",
+                    "незакоммиченных файла останутся",
+                    "незакоммиченных файлов останутся"
+                ]
+            )
+        ),
+        Phrase::ShownBranches { shown, total } => write!(f, "{shown} из {total}"),
+        Phrase::MoreBranches(value) => write!(f, "ещё {value} - фильтр по имени"),
+        Phrase::BranchWithEdits(value) => write!(f, "ветка: {value}, её правки вернулись"),
+        Phrase::BranchDeleted { name, hash } => {
+            write!(f, "ветка {name} удалена, её последний коммит - {hash}")
+        }
+        Phrase::OnlyHere { name, count } => write!(
+            f,
+            "{count} {} только на ней и пропадут: {name}",
+            plural(count, ["коммит есть", "коммита есть", "коммитов есть"])
+        ),
+        Phrase::ChangeNumber { number, count } => write!(f, "Изменение {number} из {count}"),
+        Phrase::ChangeExtent {
+            first,
+            last,
+            old,
+            new,
+        } => change_extent(f, (first, last), (old, new)),
+        Phrase::UnchangedLines { value } => write!(
+            f,
+            "{value} {} без изменений",
+            plural(value, ["строка", "строки", "строк"])
+        ),
+        Phrase::SolvedOf { solved, total } => write!(f, "{solved} из {total} решено"),
+        Phrase::ConflictOf { number, count } => write!(f, "Конфликт {number} / {count}"),
+        Phrase::ConflictsLeft { conflicts, files } => write!(
+            f,
+            "{conflicts} {} в {files} {}",
+            plural(conflicts, ["конфликт", "конфликта", "конфликтов"]),
+            plural(files, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::ConflictsInFile { value } => write!(
+            f,
+            "{} {value} {} в этом файле",
+            if value == 1 {
+                "остался"
+            } else {
+                "осталось"
+            },
+            plural(value, ["конфликт", "конфликта", "конфликтов"])
+        ),
+        Phrase::PointFailed(value) => write!(f, "точка не поставлена: {value}"),
+        Phrase::SincePoint(value) => write!(f, "С точки {value}"),
+        Phrase::BeforeFileRevert(value) => write!(f, "перед откатом файла {value}"),
+        Phrase::RevertAllNote { files, time } => write!(
+            f,
+            "{files} {} снова будут такими, как {time}, а новые с тех пор уйдут в корзину. Перед откатом ставится точка: к ней можно вернуться.",
+            plural(files, forms(CountNoun::Files))
+        ),
+        Phrase::LineHistory(value) => write!(f, "История строки {value}"),
+        Phrase::LinesHistory { first, last } => write!(f, "История строк {first}-{last}"),
+        Phrase::HistoryOf(value) => write!(f, "{value} · с учётом переименований"),
+        Phrase::PickStopped(value) => write!(
+            f,
+            "Перенос остановлен: конфликт в {value} {}",
+            plural(value, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::RevertStopped(value) => write!(
+            f,
+            "Отмена остановлена: конфликт в {value} {}",
+            plural(value, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::CommitCount(value) => {
+            write!(f, "{value} {}", plural(value, forms(CountNoun::Commits)))
+        }
+        Phrase::NoRecentRequest(value) => {
+            write!(f, "!{value} нет среди недавних: вставьте ссылку на MR")
+        }
+        Phrase::FilesIn(value) => write!(f, "{value} {}", plural(value, forms(CountNoun::Files))),
+        Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
+        Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · файл не менялся в MR"),
+        Phrase::SshWorks(value) => write!(f, "Ключ SSH работает · вход как {value}"),
+        Phrase::TokenUntil(value) => write!(f, "Токен действует до {value}"),
+        Phrase::TokenNotSaved(value) => write!(f, "токен не записан: {value}"),
+    }
+}
+
+/// Какие строки изменены, от `first` до `last`, и сколько их было и стало. У удалённого `last` -
+/// строка перед ним.
+fn change_extent(
+    f: &mut fmt::Formatter,
+    (first, last): (usize, usize),
+    (old, new): (usize, usize),
+) -> fmt::Result {
+    match (first, last) {
+        (_, 0) => write!(f, "· в начале файла")?,
+        (first, last) if last < first => write!(f, "· после строки {last}")?,
+        (first, last) if last == first => write!(f, "· строка {first}")?,
+        _ => write!(f, "· строки {first}-{last}")?,
+    }
+    let noun = |count| plural(count, ["строка", "строки", "строк"]);
+    match (old, new) {
+        (0, 1) => write!(f, " · добавлена 1 строка"),
+        (0, new) => write!(f, " · добавлено {new} {}", noun(new)),
+        (1, 0) => write!(f, " · удалена 1 строка"),
+        (old, 0) => write!(f, " · удалено {old} {}", noun(old)),
+        (old, new) => write!(f, " · было {old} {}, стало {new}", noun(old)),
     }
 }
 
@@ -615,5 +764,6 @@ const fn forms(noun: CountNoun) -> [&'static str; 3] {
         CountNoun::Variables => ["переменная", "переменные", "переменных"],
         CountNoun::Words => ["слово", "слова", "слов"],
         CountNoun::Carets => ["курсор", "курсора", "курсоров"],
+        CountNoun::Commits => ["коммит", "коммита", "коммитов"],
     }
 }

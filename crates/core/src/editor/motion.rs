@@ -159,6 +159,7 @@ impl Editor {
                     false => self.row_at(self.caret_position),
                 };
                 let row = start_row.saturating_add_signed(lines).min(self.rows() - 1);
+                let row = self.text_row(row, lines > 0);
                 let line = self.line_at(row);
 
                 (

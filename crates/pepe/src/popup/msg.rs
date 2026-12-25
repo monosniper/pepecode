@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_ui::{keys::KeyAction, syntax::Span, text::UiText};
+use pepe_ui::{draw::Icon, keys::KeyAction, syntax::Span, text::UiText};
 
 use crate::exec::{
     ComponentId, QuestionId, Responder,
@@ -20,6 +20,8 @@ pub struct PopupQuestion {
     pub paths: bool,
     /// Файлы и число правок в каждом: их только показывают.
     pub files: Vec<(PathBuf, usize)>,
+    /// Прочие строки, которые только показывают; стоят после файлов.
+    pub rows: Vec<QuestionRow>,
     pub options: Vec<QuestionOption>,
     /// Вариант, выбранный при открытии.
     pub primary: usize,
@@ -31,6 +33,25 @@ pub struct PopupQuestion {
     /// Вариант "сохранить": его надпись зависит от отмеченных строк. `true` - после сохранения
     /// редактор закроется.
     pub save: Option<(usize, bool)>,
+}
+
+/// Строка списка окошка.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuestionRow {
+    /// `None` - строка о файле, и значок выбирается по его имени.
+    pub icon: Option<Icon>,
+    pub name: String,
+    pub detail: String,
+    pub aside: QuestionAside,
+}
+
+/// Сведения у правого края строки списка.
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuestionAside {
+    Text(String),
+    Count(usize),
+    /// Сколько строк добавлено и удалено.
+    Lines(usize, usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +157,8 @@ pub enum ItemIcon {
     Check,
     Fix,
     Search,
+    /// Значок действия.
+    Action(Icon),
 }
 
 /// Что просят у `Popup`.

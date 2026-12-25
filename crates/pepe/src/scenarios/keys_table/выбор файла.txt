@@ -1,15 +1,17 @@
 A | ранжирование:; строка: Файл "a" [false, false, false] замена в фокусе false
 Shift+A | ранжирование:; строка: Файл "A" [false, false, false] замена в фокусе false
-Ctrl+Shift+B | ветки:; работа: Branching; список:; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; список:; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
 Ctrl+Shift+G | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+K | статус: в проекте нет репозитория git
+Ctrl+Alt+K | статус: в проекте нет репозитория git
+Ctrl+Shift+M | недавние запросы:; список:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | недавние запросы:; список:; строка: Открыть MR ""
 Ctrl+Shift+N | строка:
 Ctrl+Alt+Shift+N | строка:
 Ctrl+O | работа: Choosing; фоновая работа:

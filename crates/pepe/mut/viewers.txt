@@ -81,7 +81,7 @@
 +                    })),
 
 # viewers.19.12 полоса над видом встаёт на место текста, а не на отступ страницы панели
-@ viewers/paint.rs
+@ panes/view.rs
 -    let top = page.map_or(area.top, |page| page.top);
 +    let top = page.map_or(area.top, |_| area.top);
 

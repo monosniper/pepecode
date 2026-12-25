@@ -35,7 +35,8 @@
 
 # mixed_bugs.07 закрытие просят и у уже убранного списка
 @ files/acts.rs
--            .filter(|component| views.read::<PanelList>(component).is_some())
+-                (views.read::<PanelList>(component)).is_some_and(|list| !list.is_tab)
++                (views.read::<PanelList>(component)).is_none_or(|list| !list.is_tab)
 +            .filter(|_| true)
 
 # mixed_bugs.08 найденное по проекту не переезжает с папкой

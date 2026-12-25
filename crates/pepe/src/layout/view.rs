@@ -1,6 +1,9 @@
+use crate::vcs::view::{BranchLabel, BranchLabelView, OpenedRequest};
 use std::sync::Arc;
 
 use pepe_ui::{draw::PixelRect, picture::Picture};
+
+use pepe_ui::draw::title::{Heading, RequestHeading};
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewReader, ViewType,
@@ -19,12 +22,61 @@ pub const WINDOW_BACKGROUND: AreaKey = AreaKey {
 
 /// Имя проекта в заголовке: имя его каталога, а у корня диска - сам путь.
 pub fn project_name(views: &ViewReader) -> String {
-    let Some(root) = views.read::<Project>(&()) else {
+    // У запроса на слияние имя того проекта, из которого он открыт.
+    let request = views
+        .read::<OpenedRequest>(&())
+        .map(|request| &request.home);
+    let Some(root) = request.or_else(|| views.read::<Project>(&())) else {
         return String::new();
     };
     let name = root.file_name().unwrap_or(root.as_os_str());
 
     name.to_string_lossy().into_owned()
+}
+
+/// Надписи заголовка: проект, ветка и открытый запрос на слияние.
+pub struct HeadingTexts {
+    project: String,
+    branch: BranchLabelView,
+    /// Номер, название и ветки запроса.
+    request: Option<[String; 3]>,
+}
+
+impl HeadingTexts {
+    pub fn new(views: &ViewReader) -> Self {
+        let project = project_name(views);
+        let branch = views
+            .read::<BranchLabel>(&())
+            .filter(|_| !project.is_empty());
+        let request = views.read::<OpenedRequest>(&()).map(|request| {
+            let info = &request.info;
+            let branches = match &*info.source {
+                "" => format!("→ {}", info.target),
+                source => format!("{source} → {}", info.target),
+            };
+
+            [format!("!{}", request.number), info.title.clone(), branches]
+        });
+
+        HeadingTexts {
+            project,
+            branch: branch.cloned().unwrap_or_default(),
+            request,
+        }
+    }
+
+    pub fn heading(&self) -> Heading<'_> {
+        Heading {
+            project: &self.project,
+            branch: &self.branch.branch,
+            marks: &self.branch.marks,
+            request: (self.request.as_ref()).map(|[number, title, branches]| RequestHeading {
+                number,
+                title,
+                branches,
+            }),
+        }
+    }
 }
 
 /// Значок приложения. Сравнивается по адресу, а не по точкам.

@@ -877,7 +877,7 @@ fn refusal_of_the_clipboard_is_named() {
 #[test]
 fn failed_connections_report_is_told_about() {
     in_both_orders(&[], |h| {
-        h.configure(|settings| settings.gitlab = "упадёт".into());
+        h.break_connections_report();
         h.exec.key(&super::harness::pressed("Ctrl+Shift+Comma"));
         h.work();
         let shown = h.rows(&SCREEN);
@@ -898,5 +898,53 @@ fn file_opened_after_the_last_tab_was_closed_closes_the_screen() {
         assert!(selected_row(h).is_some());
         h.open("b.txt", false);
         assert_eq!(selected_row(h), None);
+    });
+}
+
+/// Карточка GitLab: без токена об этом сказано спокойно, а набранный токен уходит в связку ключей, а
+/// не в настройки.
+#[test]
+fn gitlab_card_checks_the_key_and_keeps_the_token() {
+    in_both_orders(&[], |h| {
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = |h: &Harness| super::vcs::words(h, &SCREEN);
+        let works = Phrase::SshWorks(&"d.belov").to_string();
+        assert!(texts(h).contains(&works), "{:?}", texts(h));
+        assert!(texts(h).contains(&t(UiText::WithoutToken).into()));
+        h.click_label(&SCREEN, t(UiText::NotSet));
+        h.settle();
+        h.type_in("glpat-секрет-3f9a");
+        h.key("Enter");
+        h.settle();
+        assert!(
+            texts(h).contains(&"glpat-••••••••3f9a".into()),
+            "{:?}",
+            texts(h)
+        );
+        let until = Phrase::TokenUntil(&"2027-03-14").to_string();
+        assert!(texts(h).contains(&until));
+        assert!(!settings_text(h).contains("секрет"));
+        h.click_label(&SCREEN, t(UiText::ForgetToken));
+        h.settle();
+        assert!(texts(h).contains(&t(UiText::WithoutToken).into()));
+    });
+}
+
+/// Другой узел проверяется сразу, а отказ по ключу виден вместе с ответом сервера.
+#[test]
+fn another_gitlab_host_is_checked_at_once() {
+    in_both_orders(&[], |h| {
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        h.configure(|settings| settings.gitlab = "git.нет".into());
+        h.settle();
+        let texts = super::vcs::words(h, &SCREEN);
+        assert!(texts.contains(&t(UiText::SshRefused).into()), "{texts:?}");
+        assert!(
+            texts.iter().any(|it| it.contains("Permission denied")),
+            "{texts:?}"
+        );
     });
 }

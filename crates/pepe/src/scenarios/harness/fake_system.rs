@@ -43,9 +43,9 @@ use crate::{
     system::{
         self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
-        ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-        ServerEvent, ServerStart, System, SystemClipboard, UnpackedArchive, UpdateSetup,
-        WatchEvent, WriteError, store,
+        Object, Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement,
+        RescuedFiles, SavedPoint, ServerEvent, ServerStart, System, SystemClipboard,
+        UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
     },
 };
 
@@ -105,6 +105,9 @@ pub struct FakeUpdates {
 
 #[derive(Default)]
 pub(super) struct FakeState {
+    /// Токены GitLab по узлам и упадёт ли отчёт о подключениях.
+    pub tokens: std::collections::BTreeMap<String, String>,
+    pub breaks_report: bool,
     pub(super) updates: FakeUpdates,
     pub(super) watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
     pub(super) chats: BTreeMap<SubscriptionId, Chat>,
@@ -807,29 +810,56 @@ impl System for FakeSystem {
         state.git.run(is_missing, dir, arguments, timeout)
     }
 
+    fn git_for_user(
+        &self,
+        dir: &Path,
+        arguments: &[&str],
+        input: Option<&str>,
+        observer: &Observer,
+    ) -> Result<UserResult, String> {
+        let state = &mut self.state();
+
+        state.git.run_for_user(dir, arguments, input, observer)
+    }
+
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+        self.state().git.object(dir, name)
+    }
+
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+        pepe_lib::vcs::points::write_working_tree(toplevel, git_dir)
+    }
+
+    fn make_point(
+        &self,
+        toplevel: &Path,
+        git_dir: &Path,
+        reason: &str,
+    ) -> Result<SavedPoint, String> {
+        pepe_lib::vcs::points::make(toplevel, git_dir, reason)
+    }
+
+    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {
+        pepe_lib::vcs::status::line_counts(root, paths)
+    }
+
     fn checkout(&self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
         self.state().git.checkout(root, name, is_remote)
     }
 
-    fn prepare_review(
+    fn prepare_request(
         &self,
         _: Option<&Path>,
-        target: &crate::system::ReviewTarget,
-        report_step: &dyn Fn(usize),
-    ) -> crate::system::PreparedReview {
-        let prepared = self.state().git.prepare(target);
-        report_step(1);
-
-        prepared
+        request: &crate::system::MergeRequest,
+        _: &str,
+    ) -> Result<crate::system::PreparedRequest, String> {
+        self.state().git.prepare(request)
     }
 
-    fn open_window(
-        &self,
-        root: &Path,
-        base: Option<&str>,
-        label: Option<&str>,
-    ) -> Result<(), String> {
-        self.state().git.launch(root, base, label)
+    fn open_window(&self, root: &Path) -> Result<(), String> {
+        self.state().git.launches.push(root.to_owned());
+
+        Ok(())
     }
 
     fn run_checks(&self, mut job: CheckJob) -> CheckResults {
@@ -876,10 +906,38 @@ impl System for FakeSystem {
         })
     }
 
-    fn connections_report(&self, _: Option<&Path>, gitlab: &str) -> String {
-        assert!(gitlab != "упадёт", "отчёт о подключениях упал");
+    fn connections_report(&self, _: Option<&Path>) -> String {
+        assert!(!self.state().breaks_report, "отчёт о подключениях упал");
 
-        format!("git: есть\nGitLab {gitlab}: {}", t(UiText::NotResponding))
+        format!("git: есть\nGitHub: {}", t(UiText::NotResponding))
+    }
+
+    fn gitlab_status(&self, host: &str) -> crate::system::GitlabStatus {
+        let tokens = &self.state().tokens;
+
+        crate::system::GitlabStatus {
+            ssh: match host {
+                "git.нет" => Err("Permission denied (publickey).".into()),
+                _ => Ok("d.belov".into()),
+            },
+            token: match tokens.get(host) {
+                Some(token) => crate::system::TokenStatus::Valid {
+                    mask: format!("glpat-••••••••{}", &token[token.len() - 4..]),
+                    until: Some("2027-03-14".into()),
+                },
+                None => crate::system::TokenStatus::Missing,
+            },
+        }
+    }
+
+    fn save_token(&self, host: &str, token: &str) -> Result<(), String> {
+        let mut state = self.state();
+        match token {
+            "" => state.tokens.remove(host),
+            token => state.tokens.insert(host.to_owned(), token.to_owned()),
+        };
+
+        Ok(())
     }
 
     fn cancel_request(&self, _: SubscriptionId, request: RequestId) {

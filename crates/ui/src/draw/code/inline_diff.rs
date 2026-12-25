@@ -1,0 +1,244 @@
+//! Сравнение прямо в тексте редактора: удалённые строки стоят в пустых рядах между строками,
+//! добавленные подкрашены, а неизменённые свёрнуты под подпись.
+
+use std::sync::Arc;
+
+use pepe_core::{
+    Snapshot, bidi,
+    diff::{LineChange, Lines, old_line, word_changes},
+};
+
+use super::gutter::numbers_width;
+use crate::{
+    draw::{
+        DrawList, Face, Fonts, Icon, LineColors, PixelRect, Size, UiStyle,
+        code::{FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD},
+    },
+    syntax::FileHighlight,
+    text::Phrase,
+};
+
+/// Длиннее удалённая строка не показывается.
+const MAX_LINE_LEN: usize = 10_000;
+const WORD_RADIUS: f32 = 2.0;
+const FOLD_LEFT: f32 = 20.0;
+const FOLD_GAP: f32 = 6.0;
+
+/// С чем сравнивается текст и что в нём свёрнуто.
+#[derive(Clone, Debug)]
+pub struct InlineDiff {
+    pub old: Snapshot,
+    pub old_colors: Option<Arc<FileHighlight>>,
+    pub changes: Arc<Vec<LineChange>>,
+    /// Свёрнутые строки без изменений: видимая строка перед ними и последняя из них.
+    pub folds: Vec<(usize, usize)>,
+}
+
+impl PartialEq for InlineDiff {
+    fn eq(&self, other: &Self) -> bool {
+        let colors = (self.old_colors.as_ref()).zip(other.old_colors.as_ref());
+        let has_same_colors = match colors {
+            Some((colors, other)) => Arc::ptr_eq(colors, other),
+            None => self.old_colors.is_none() && other.old_colors.is_none(),
+        };
+
+        has_same_colors
+            && Arc::ptr_eq(&self.changes, &other.changes)
+            && self.old.revision() == other.old.revision()
+            && self.folds == other.folds
+    }
+}
+
+impl InlineDiff {
+    /// Изменение, в котором стоит новая строка `line`.
+    pub fn change_of(&self, line: usize) -> Option<&LineChange> {
+        let index = self
+            .changes
+            .partition_point(|change| change.new.end <= line);
+
+        (self.changes.get(index)).filter(|change| change.new.contains(&line))
+    }
+
+    /// Изменение, прежние строки которого стоят перед строкой `before`.
+    pub fn removed_before(&self, before: usize) -> Option<&LineChange> {
+        let index = (self.changes).partition_point(|change| change.new.start < before);
+        let mut changes = self.changes[index..].iter();
+
+        changes.find(|change| change.new.start == before && !change.old.is_empty())
+    }
+
+    /// Свёртка, подпись которой стоит перед строкой `before`.
+    pub fn fold_before(&self, before: usize) -> Option<(usize, usize)> {
+        self.folds
+            .iter()
+            .find(|(_, last)| last + 1 == before)
+            .copied()
+    }
+
+    pub fn is_folded_after(&self, head: usize) -> bool {
+        self.folds.iter().any(|fold| fold.0 == head)
+    }
+
+    /// Номер строки `line` в прежнем тексте; `None` - она новая.
+    pub fn old_number(&self, line: usize) -> Option<usize> {
+        old_line(&self.changes, line)
+    }
+}
+
+/// Где рисуется текст: ширина области, начало текста и сдвиг вбок, ширина таба.
+#[derive(Clone, Copy)]
+pub struct InlinePlace {
+    pub width: f32,
+    pub gutter: f32,
+    pub shift: f32,
+    pub tab_width: usize,
+}
+
+pub struct InlinePainter<'a> {
+    pub diff: &'a InlineDiff,
+    pub new: Snapshot,
+    pub place: InlinePlace,
+    pub style: &'a UiStyle,
+    pub fonts: &'a Fonts,
+}
+
+impl InlinePainter<'_> {
+    /// Правые края колонок номеров: прежних и новых.
+    fn number_edges(&self) -> (f32, f32) {
+        let ui = self.style.scale.ui;
+        let new_right = self.place.gutter - (MARK + GIT + FOLD + TEXT_PAD + NUMBER_PAD) * ui;
+        let digits = self.new.line_count().ilog10() as usize + 1;
+        let cell = self.fonts.cell(self.style.scale);
+
+        (new_right - numbers_width(digits, ui, cell), new_right)
+    }
+
+    fn paint_number(&self, number: usize, (right, top): (f32, i32), out: &mut DrawList) {
+        let label = (number + 1).to_string();
+        let label = self.fonts.lay(Face::Code, &label, self.style.scale);
+        out.text(&label, (right - label.width(), top), self.style.theme.dim);
+    }
+
+    fn paint_sign(&self, sign: &str, color: u32, top: i32, out: &mut DrawList) {
+        let ui = self.style.scale.ui;
+        let label = self.fonts.lay(Face::Code, sign, self.style.scale);
+        let column = self.place.gutter - (GIT + FOLD + TEXT_PAD) * ui;
+        let left = column + ((GIT + FOLD) * ui - label.width()) / 2.0;
+        out.text(&label, (left, top), color);
+    }
+
+    /// Рисует у строки `line` прежний номер, а у новой - знак.
+    pub fn paint_gutter(&self, line: usize, top: i32, out: &mut DrawList) {
+        match self.diff.old_number(line) {
+            Some(old) => self.paint_number(old, (self.number_edges().0, top), out),
+            None => self.paint_sign("+", self.style.theme.added, top, out),
+        }
+    }
+
+    /// Изменённые слова новой строки `line`: столбцы начала и конца.
+    pub fn changed_words(&self, line: usize) -> Vec<std::ops::Range<usize>> {
+        let Some(change) = self.diff.change_of(line) else {
+            return Vec::new();
+        };
+        // По словам сравниваются строки, которых поровну: иначе неясно, какая с какой.
+        if change.old.len() != change.new.len() {
+            return Vec::new();
+        }
+        let old = change.old.start + (line - change.new.start);
+        let (new_text, old_text) = (Lines::get(&self.new, line), Lines::get(&self.diff.old, old));
+
+        word_changes(&new_text, &old_text).0
+    }
+
+    /// Рисует прежние строки изменения `change`, начиная с точки `top`, в области высотой `height`.
+    pub fn paint_removed(
+        &self,
+        change: &LineChange,
+        (top, height): (i32, usize),
+        out: &mut DrawList,
+    ) {
+        let line_height = self.style.line();
+        let hidden = usize::try_from(-top / line_height as i32).unwrap_or(0);
+        let lines = change.old.clone().enumerate().skip(hidden);
+        for (offset, line) in lines {
+            let line_top = top + (offset * line_height) as i32;
+            if line_top >= height as i32 {
+                break;
+            }
+            let pair = (change.old.len() == change.new.len()).then(|| change.new.start + offset);
+            self.paint_removed_line((line, pair), line_top, out);
+        }
+    }
+
+    fn paint_removed_line(
+        &self,
+        (line, pair): (usize, Option<usize>),
+        top: i32,
+        out: &mut DrawList,
+    ) {
+        let (theme, line_height) = (&self.style.theme, self.style.line());
+        let InlinePlace {
+            width,
+            gutter,
+            shift,
+            tab_width,
+        } = self.place;
+        out.fill((0.0, width), top, line_height, theme.removed);
+        self.paint_number(line, (self.number_edges().0, top), out);
+        self.paint_sign("−", theme.deleted, top, out);
+        let text: String = Lines::get(&self.diff.old, line)
+            .chars()
+            .take(MAX_LINE_LEN)
+            .collect();
+        let direction = bidi::has_right_to_left(&text).then(|| bidi::direction(text.chars()));
+        let laid = (self.fonts).lay_code(&text, (tab_width, 0, direction), self.style.scale);
+        let words = pair.map(|pair| word_changes(&text, &Lines::get(&self.new, pair)).0);
+        let colors = (self.diff.old_colors.as_ref()).and_then(|colors| colors.get(line));
+        let colors = colors.map(|spans| LineColors {
+            spans: Arc::clone(spans),
+            base: 0,
+        });
+        let clip = PixelRect {
+            left: gutter.round() as usize,
+            top: top.max(0) as usize,
+            width: (width - gutter).max(0.0) as usize,
+            height: (line_height as i32 + top.min(0)).max(0) as usize,
+        };
+        let radius = WORD_RADIUS * self.style.scale.ui;
+        let (_, word_fill) = theme.changed_words();
+        out.part(clip, |out| {
+            let line_top = top.min(0);
+            for word in words.into_iter().flatten() {
+                for (from, to) in laid.char_ranges(word.start, word.end) {
+                    let edges = (from - shift, to - shift);
+                    out.round(edges, (line_top, line_height), radius, word_fill);
+                }
+            }
+            out.code(&laid, (-shift, line_top), theme.text, colors);
+        });
+    }
+
+    /// Рисует подпись свёрнутых строк `fold` в ряду с верхом `top`.
+    pub fn paint_fold(
+        &self,
+        (head, last): (usize, usize),
+        (top, is_hovered): (i32, bool),
+        out: &mut DrawList,
+    ) {
+        let (theme, scale) = (&self.style.theme, self.style.scale);
+        let height = self.style.line();
+        out.fill((0.0, self.place.width), top, height, theme.current);
+        let color = if is_hovered { theme.text } else { theme.dim };
+        let left = FOLD_LEFT * scale.ui;
+        let icon_top = scale.icon_top(Size::S12, top, height);
+        out.icon(Icon::ChevronDown, Size::S12, (left, icon_top), color);
+        let label = Phrase::UnchangedLines { value: last - head }.to_string();
+        let label = self.fonts.lay(Face::Caption, &label, scale);
+        let left = left + scale.icon(Size::S12) + FOLD_GAP * scale.ui;
+        out.text(
+            &label,
+            (left, scale.centered(Face::Caption, top, height)),
+            color,
+        );
+    }
+}

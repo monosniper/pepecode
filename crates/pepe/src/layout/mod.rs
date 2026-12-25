@@ -15,15 +15,15 @@ use pepe_ui::{
     draw::{
         self, DrawList, Item, UiStyle,
         code::FILL_SELECTED,
-        title::{Heading, TitleBarLayout, TitleButton},
+        title::{TitleBarLayout, TitleButton},
     },
     picture::{Picture, shrink},
 };
 use title::TitleBar;
 use view::{
-    DEFAULT_PANEL_WIDTH, Favicon, FaviconView, FilesPanelWidth, MIN_PANEL_WIDTH, PANE_CORNERS,
-    RESIZE_BORDER, TOOLTIP, TitleIcon, TitleIconView, WINDOW_BACKGROUND, WindowLayout,
-    WindowLayoutView, project_name,
+    DEFAULT_PANEL_WIDTH, Favicon, FaviconView, FilesPanelWidth, HeadingTexts, MIN_PANEL_WIDTH,
+    PANE_CORNERS, RESIZE_BORDER, TOOLTIP, TitleIcon, TitleIconView, WINDOW_BACKGROUND,
+    WindowLayout, WindowLayoutView,
 };
 
 use crate::exec::{
@@ -47,7 +47,6 @@ use crate::{
         view::{DropPreview, PaneRects, SplitLayout},
     },
     status::view::STATUS_AREA,
-    vcs::view::BranchLabel,
 };
 use geometry::{
     areas_around_panes, dividers, pages, project_menu_point, resize_direction_at, title_bar,
@@ -316,8 +315,8 @@ impl Component for Layout {
                 }
             }
             AreaId::WindowBackground => {
-                let name = project_name(views);
-                if let Some(title) = title_bar(&name, views) {
+                let texts = HeadingTexts::new(views);
+                if let Some(title) = title_bar(&texts, views) {
                     let icon = views.read::<TitleIcon>(&());
                     let hovered = views.hovered_spot(&WINDOW_BACKGROUND);
                     title.paint(icon, hovered, out);
@@ -407,16 +406,24 @@ impl Layout {
                 })
             }
             AreaId::WindowBackground => {
-                let name = project_name(views);
-                let title = title_bar(&name, views)?;
+                let texts = HeadingTexts::new(views);
+                let title = title_bar(&texts, views)?;
                 let button = title.button_at((at.x as f32, at.y as f32));
 
                 Some(match button {
                     Some(TitleButton::Project) => {
                         button_hit(Some(Action::MainMenu), HitSpot::MenuButton)
                     }
-                    Some(TitleButton::Branch) if title.heading.checkout => {
-                        button_hit(Some(Action::Key(KeyAction::GitCheckout)), HitSpot::Branch)
+                    Some(TitleButton::OpenRequest) => button_hit(
+                        Some(Action::Key(KeyAction::GitReview)),
+                        HitSpot::OpenRequest,
+                    ),
+                    Some(TitleButton::CloseRequest) => button_hit(
+                        Some(Action::Key(KeyAction::GitCloseRequest)),
+                        HitSpot::CloseRequest,
+                    ),
+                    Some(TitleButton::Branch) if title.heading.request.is_none() => {
+                        button_hit(Some(Action::Key(KeyAction::GitBranches)), HitSpot::Branch)
                     }
                     Some(TitleButton::Close) => {
                         button_hit(Some(Action::Quit), HitSpot::CloseButton)

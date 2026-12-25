@@ -51,7 +51,7 @@ impl Viewers {
             }),
             ContentKind::Pdf => TabContent::Pdf(None),
             ContentKind::MarkdownPage => TabContent::MarkdownPage(None),
-            ContentKind::Text => return,
+            ContentKind::Text | ContentKind::GitPage => return,
         };
         let keeps_content = matches!(
             kind,
@@ -131,7 +131,7 @@ impl Viewers {
                     }
                 });
             }
-            ContentKind::Text => {}
+            ContentKind::Text | ContentKind::GitPage => {}
         }
     }
 

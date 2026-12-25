@@ -332,6 +332,7 @@ impl Search {
                 FileColorsRequest {
                     path: path.clone(),
                     from_tabs: false,
+                    text: None,
                 },
                 RequestSlot::for_file(COLOR_REQUEST, path),
             );

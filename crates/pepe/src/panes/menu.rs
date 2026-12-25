@@ -2,11 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_lib::editor::tabs::{PathForm, TabAction, TabsToClose};
+use pepe_lib::{
+    editor::tabs::{PathForm, TabAction, TabsToClose},
+    viewers::markdown_page::is_own_page,
+};
 use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{Panes, msg::PanesMsg, state::PanesState};
 use crate::{
+    diffs::msg::{DiffsMsg, HistoryOf, HistoryRequest},
     exec::{
         Cx,
         input::{Action, HitSpot},
@@ -19,6 +23,7 @@ use crate::{
     },
     status::msg::StatusMsg,
     texts::msg::TextsMsg,
+    vcs::view::ComparedCommit,
 };
 
 /// Слот вопроса, который задаёт меню вкладки.
@@ -79,7 +84,12 @@ impl Panes {
         ) else {
             return;
         };
-        let actions = TabAction::all().filter(|action| state.is_in_menu(path, *action));
+        let repository = cx.read::<ComparedCommit>(&());
+        let has_history = !is_own_page(path)
+            && repository.is_some_and(|repository| path.starts_with(&repository.toplevel));
+        let actions = TabAction::all().filter(|action| {
+            state.is_in_menu(path, *action) && (has_history || *action != TabAction::History)
+        });
         let actions: Vec<TabAction> = actions.collect();
         let item = |action: &TabAction| {
             let (text, key) = action.label();
@@ -124,6 +134,10 @@ impl Panes {
                 self.move_tab(cx, |state| state.try_move(&path, side));
             }
             TabAction::Merge => self.merge(cx),
+            TabAction::History => cx.send(DiffsMsg::ShowHistory(HistoryRequest {
+                path: Some(path),
+                of: HistoryOf::File,
+            })),
             TabAction::Path(form) => Self::copy_path(&path, form, cx),
             TabAction::Close(action) => self.close(&path, action, cx),
         }

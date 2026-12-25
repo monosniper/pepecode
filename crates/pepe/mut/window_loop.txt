@@ -152,11 +152,6 @@
 -        if path.is_dir() {
 +        if true {
 
-# window_loop.3c.41 ревизия - любое слово
-@ system/launch.rs
--    matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
-+    !base.is_empty()
-
 # window_loop.42 каждое движение указателя - отдельный шаг исполнителя
 @ system/window_loop.rs
                  true,

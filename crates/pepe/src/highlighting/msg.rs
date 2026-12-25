@@ -1,5 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
+use pepe_core::Snapshot;
 use pepe_ui::syntax::FileHighlight;
 
 use crate::{
@@ -14,6 +15,8 @@ pub struct FileColorsRequest {
     pub path: PathBuf,
     /// Куски взяты из открытого текста, а не с диска.
     pub from_tabs: bool,
+    /// Другой текст этого файла, например прежний: цвета нужны ему, а не файлу.
+    pub text: Option<Snapshot>,
 }
 
 /// Цвета по строкам. `None` - цветов нет: язык неизвестен, файл не читается или слишком велик.

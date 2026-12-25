@@ -298,7 +298,7 @@ impl Editor {
     pub fn top_position(&self) -> (TextPosition, f64) {
         let row = self.top.floor() as usize;
         let line = self.line_at(row);
-        let row_index = row - self.row_of(line);
+        let row_index = row.saturating_sub(self.row_of(line));
         let column = match row_index.checked_sub(1) {
             Some(row_index) => self.breaks(line).get(row_index).copied().unwrap_or(0),
             None => 0,
@@ -427,13 +427,14 @@ impl Editor {
     }
 
     /// Меняет разрывы строк и ставит верх области просмотра на прежнее место текста.
-    fn keep_top(&mut self, change: impl FnOnce(&mut Self)) {
+    pub(super) fn keep_top(&mut self, change: impl FnOnce(&mut Self)) {
         let (top_position, row_part) = self.top_position();
-        // Ряды высокой строки с местами текста не связаны: в ней верх остаётся в том же ряду.
-        let tall_row = match self.is_tall(top_position.line) {
-            true => self.top.floor() as usize - self.row_of(top_position.line),
-            false => 0,
-        };
+        // Ряды высокой строки и пустые под строкой с местами текста не связаны: верх остаётся на том
+        // же расстоянии от строки.
+        let line = top_position.line;
+        let row_in_line = (self.top.floor() as usize).saturating_sub(self.row_of(line));
+        let has_text = !self.is_tall(line) && row_in_line <= self.breaks(line).len();
+        let tall_row = if has_text { 0 } else { row_in_line };
         change(self);
         let top = (self.row_at(top_position) + tall_row) as f64 + row_part;
         self.top = top.min((self.rows() - 1) as f64);

@@ -11,7 +11,10 @@ use std::sync::Arc;
 pub use pepe_lib::editor::input_field::{Preedit, TextInput};
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
-use pepe_ui::draw::parts::{FinderSpot, PreviewSpot, SettingsSpot, UpdateCardSpot, ViewerSpot};
+use pepe_ui::draw::parts::{
+    BranchFormSpot, BranchesSpot, ChangeCardSpot, ChangesSpot, DiffTabSpot, FinderSpot, MergeSpot,
+    OutputSpot, PreviewSpot, RequestsSpot, SettingsSpot, ToastSpot, UpdateCardSpot, ViewerSpot,
+};
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon, ResizeDirection};
@@ -53,8 +56,12 @@ pub enum HitSpot {
     Fold(usize),
     /// Подпись вместо свёрнутых строк, у первой из них.
     FoldedLines(usize),
+    /// Подпись свёрнутых строк без изменений под строкой с этим номером.
+    UnchangedLines(usize),
     /// Значок реализаций у строки.
     ImplementationIcon(usize),
+    /// Отметка изменения слева от текста; число - его номер.
+    LineChange(usize),
     /// Отметка замечаний у полосы прокрутки с номером строки.
     ProblemMark(usize),
     /// Значок докблока и сам оформленный блок; число - его первая строка.
@@ -68,6 +75,11 @@ pub enum HitSpot {
     MenuButton,
     /// Кнопка ветки в заголовке.
     Branch,
+    /// Кнопки "Открыть MR" и "Закрыть MR".
+    OpenRequest,
+    CloseRequest,
+    /// Место окошка "Открыть MR".
+    Requests(RequestsSpot),
     CloseButton,
     Minimize,
     Maximize,
@@ -77,6 +89,8 @@ pub enum HitSpot {
     PanelDivider,
     /// Правая граница колонки авторов строк.
     BlameDivider,
+    /// Автор строки с этим номером в колонке авторов.
+    BlamedLine(usize),
     /// Граница перед панелью редактора с этим номером.
     PaneDivider(PaneId),
     /// Вкладка панели; `cross` - её значок закрытия.
@@ -103,8 +117,26 @@ pub enum HitSpot {
     Notice,
     /// Кодировка в строке статуса.
     Encoding,
+    /// Ход работы в строке статуса, который останавливает нажатие.
+    WorkIndicator,
     /// Метка об обновлении в строке статуса.
     UpdateMark,
+    /// Уведомление git по его номеру в стопке и место в нём.
+    Toast(usize, ToastSpot),
+    /// Строка окошка веток или стрелка в ней.
+    Branches(BranchesSpot),
+    /// Место окошка с именем ветки.
+    BranchForm(BranchFormSpot),
+    /// Место окна "Слияние".
+    Merge(MergeSpot),
+    /// Место вкладки "Сравнение".
+    Diff(DiffTabSpot),
+    /// Кнопка окошка изменения.
+    ChangeCard(ChangeCardSpot),
+    /// Место вкладки "Изменения".
+    Changes(ChangesSpot),
+    /// Место окошка с выводом git.
+    GitOutput(OutputSpot),
     /// Кнопка или ссылка плашки обновления.
     UpdateCard(UpdateCardSpot),
     /// Кнопка окошка по её номеру.

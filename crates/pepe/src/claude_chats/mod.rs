@@ -130,6 +130,7 @@ impl ComputeView<Activity> for RunningChats {
             indicator: WorkIndicator::Chatting,
             since: self.busy_since?,
             percent: None,
+            can_stop: false,
         })
     }
 }

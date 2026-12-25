@@ -34,6 +34,7 @@ use crate::{
     claude_chats::view::is_transcript,
     config::view::InvisiblesSetting,
     diag::msg::DiagMsg,
+    diffs::view::diff_area,
     disk::{
         msg::{DiskEvent, Overwrite},
         view::PendingWrite,
@@ -59,7 +60,7 @@ use edit::{CaretTarget, caret_target, command_for, comment_marks, is_covered, sh
 use msg::{JumpTarget, OpenParams, TextPointer, TextsEvent, TextsMsg};
 use open::{OpenText, ScrollMode, VisibleSize};
 use paint::TextPainter;
-use places::{HoveredCharState, OPENING, OpeningLayer, PreviewPlace, ViewerPlace};
+use places::{DiffPlace, HoveredCharState, OPENING, OpeningLayer, PreviewPlace, ViewerPlace};
 use view::{Caret, HoveredChar, Journal, Text, TextViewState, Viewport, decorations};
 
 use crate::widget::zoom::Zoom;
@@ -84,6 +85,7 @@ pub struct Texts {
     /// Тексты, вместо которых вкладка показывает картинку, PDF, архив или видео. Место текста
     /// отдано этому показу.
     viewer_places: TrackedMap<ViewerPlace>,
+    diff_places: TrackedMap<DiffPlace>,
     /// Тексты с предпросмотром справа: здесь публикуется место предпросмотра.
     preview_places: TrackedMap<PreviewPlace>,
     /// Файлы, которые сейчас читаются.
@@ -132,6 +134,10 @@ views_from_state! { Texts {
         Place(PlaceId { area: AreaKey { component: ComponentId::Viewers, area: AreaId::Viewer(path) }, .. })
             = PlaceId { area: viewer_area(path.clone()), parent: text_area(path) },
     }
+    diff_places: DiffPlace[path: PathBuf] => {
+        Place(PlaceId { area: AreaKey { component: ComponentId::Diffs, area: AreaId::Viewer(path) }, .. })
+            = PlaceId { area: diff_area(path.clone()), parent: text_area(path) },
+    }
     preview_places: PreviewPlace[path: PathBuf] => {
         Place(PlaceId { area: AreaKey { component: ComponentId::Preview, area: AreaId::Preview(path) }, .. })
             = PlaceId { area: preview_area(path.clone()), parent: text_area(path) },
@@ -163,6 +169,7 @@ impl Component for Texts {
         ViewTypeId::Window,
         ViewTypeId::Stack,
         ViewTypeId::InlayHints,
+        ViewTypeId::LineGaps,
     ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
@@ -366,6 +373,7 @@ impl Component for Texts {
             }
             ViewId::PendingWrite(path) => self.save_again(path, cx),
             ViewId::InlayHints(path) => self.update_inlays(path, cx),
+            ViewId::LineGaps((_, path)) => self.update_gaps(path, cx),
             ViewId::Project(()) => {
                 let root = cx.read::<Project>(&());
                 let is_foreign =
@@ -598,6 +606,7 @@ impl Component for Texts {
         *self = Texts {
             open_texts: std::mem::take(&mut self.open_texts),
             viewer_places: std::mem::take(&mut self.viewer_places),
+            diff_places: std::mem::take(&mut self.diff_places),
             preview_places: std::mem::take(&mut self.preview_places),
             wraps: std::mem::take(&mut self.wraps),
             root: self.root.take(),

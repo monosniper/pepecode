@@ -1,21 +1,15 @@
 //! Переходы и указатель в двух панелях: переход, который ещё читает файл, переход по изменённым
 //! строкам в истории, первое нажатие и колесо над панелью без фокуса.
 
-use std::process::Command;
-
 use pepe_core::TextPosition;
 
-use super::{
-    harness::{Harness, ROW_HEIGHT, in_both_orders},
-    vcs::git,
-};
+use super::harness::{Harness, ROW_HEIGHT, in_both_orders};
 use crate::{
     exec::{input::Button, view::Point},
     texts::{
         msg::{JumpCause, OpenParams, TextsMsg},
         view::{Caret, Viewport},
     },
-    vcs::msg::VcsMsg,
 };
 
 fn position(line: usize, column: usize) -> TextPosition {
@@ -70,26 +64,11 @@ fn any_opening_forgets_the_unfinished_jump() {
     });
 }
 
-/// Открывает просмотр ветки, в которой в `hop.txt` изменены строки 1 и 3.
+/// Открывает запрос на слияние, в котором в `hop.txt` изменены строки 1 и 3.
 fn review_window(reversed: bool) -> Harness {
-    let mut h = Harness::not_started(&[("hop.txt", "a\nb\nc\nd\ne\n")], reversed);
-    git(&h, &["init", "-q", "-b", "trunk"]);
-    git(&h, &["add", "-A"]);
-    git(&h, &["commit", "-q", "-m", "начало"]);
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(h.path(""))
-        .output()
-        .expect("git");
-    let base = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    std::fs::write(h.path("hop.txt"), "a\nB\nc\nD\ne\n").unwrap();
-    git(&h, &["commit", "-q", "-am", "ветка"]);
-    h.begin();
-    let label = Some("ветка".into());
-    h.exec.send(VcsMsg::ReviewWindow { base, label });
-    h.settle();
+    let files = &[("hop.txt", "a\nb\nc\nd\ne\n")];
 
-    h
+    super::vcs::review_window(files, &[("hop.txt", "a\nB\nc\nD\ne\n")], reversed)
 }
 
 /// Переход F7 к изменённой строке пишется в историю: Alt+Left возвращает назад, Alt+Right - снова к

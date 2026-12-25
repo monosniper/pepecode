@@ -14,7 +14,10 @@ use pepe_core::{Buffer, DiskEntry, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     diag::checks,
     files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
-    infra::{clipboard::ClipboardHandle, process},
+    infra::{
+        clipboard::ClipboardHandle,
+        process::{self, LOCAL_TIMEOUT},
+    },
     lang::grammars,
     lsp::registry::{self, ServerEntry},
     platform::{self, environment, requirements},
@@ -25,8 +28,11 @@ use pepe_lib::{
         app_version::AppVersion, changelog, local_time::LocalTime,
     },
     vcs::{
-        branch_review::{self, GIT_NETWORK_TIMEOUT},
-        git,
+        connections, git,
+        merge_requests::{self, GIT_NETWORK_TIMEOUT},
+        objects::Objects,
+        status, tokens,
+        user_command::{self, USER_TIMEOUT},
     },
     viewers::{
         self,
@@ -45,10 +51,10 @@ use serde_json::Value;
 
 use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
-    FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, ParseResult,
-    PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-    ReviewTarget, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, WakeFn,
-    WatchEvent, WriteError,
+    FileStamp, GitlabStatus, GrammarPool, HighlightRequest, InstallResult, Installable,
+    MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
+    Replacement, Requirement, RescuedFiles, SavedPoint, ServerEvent, ServerStart, System,
+    UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -75,6 +81,8 @@ pub struct RealSystem {
     system_clipboard: Mutex<SystemClipboard>,
     /// Аварийные копии этого окна.
     copies: Mutex<WindowCopies>,
+    /// Процессы, которые читают содержимое файлов из git.
+    git_objects: Objects,
     /// На сколько замер перевёл часы вперёд.
     #[cfg(feature = "measure")]
     clock_shift: Mutex<std::time::Duration>,
@@ -89,6 +97,7 @@ impl RealSystem {
             chats: ChatProcesses::new(wake),
             system_clipboard: Mutex::default(),
             copies: Mutex::default(),
+            git_objects: Objects::default(),
             #[cfg(feature = "measure")]
             clock_shift: Mutex::default(),
         }
@@ -394,8 +403,39 @@ impl System for RealSystem {
         git::run(dir, arguments, limit)
     }
 
+    fn git_for_user(
+        &self,
+        dir: &Path,
+        arguments: &[&str],
+        input: Option<&str>,
+        observer: &Observer,
+    ) -> Result<UserResult, String> {
+        user_command::run_for_user(dir, arguments, input, USER_TIMEOUT, observer)
+    }
+
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+        self.git_objects.read(dir, name, LOCAL_TIMEOUT)
+    }
+
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+        pepe_lib::vcs::points::write_working_tree(toplevel, git_dir)
+    }
+
+    fn make_point(
+        &self,
+        toplevel: &Path,
+        git_dir: &Path,
+        reason: &str,
+    ) -> Result<SavedPoint, String> {
+        pepe_lib::vcs::points::make(toplevel, git_dir, reason)
+    }
+
+    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {
+        status::line_counts(root, paths)
+    }
+
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
-        let run = |arguments: &[&str], limit| git::run_for_user(root, arguments, limit);
+        let run = |arguments: &[&str], limit| user_command::call_for_user(root, arguments, limit);
         let remote_branch = format!("origin/{name}");
         let result = match remote {
             true => {
@@ -416,31 +456,25 @@ impl System for RealSystem {
         result.map(drop)
     }
 
-    fn prepare_review(
+    fn prepare_request(
         &self,
         root: Option<&Path>,
-        target: &ReviewTarget,
-        report_step: &dyn Fn(usize),
-    ) -> PreparedReview {
-        branch_review::prepare(root, target, report_step)
+        request: &MergeRequest,
+        gitlab: &str,
+    ) -> Result<PreparedRequest, String> {
+        // Чужому узлу токен не отправляется.
+        let token = (request.host == gitlab)
+            .then(|| tokens::token(gitlab))
+            .flatten();
+
+        merge_requests::prepare(root, request, token.as_deref())
     }
 
-    fn open_window(
-        &self,
-        root: &Path,
-        base: Option<&str>,
-        label: Option<&str>,
-    ) -> Result<(), String> {
+    fn open_window(&self, root: &Path) -> Result<(), String> {
         // Берём команду, которой запущено это окно: путь к собственному файлу после пересборки уже
         // не действует.
         let command = env::args_os().next().unwrap_or_default();
-        // Подпись - третий аргумент. Без ревизии она заняла бы её место.
-        let label = label.filter(|_| base.is_some());
-        let window = Command::new(command)
-            .arg(root)
-            .args(base)
-            .args(label)
-            .spawn();
+        let window = Command::new(command).arg(root).spawn();
 
         match window.and_then(|mut window| window.wait()) {
             Ok(status) if status.success() => Ok(()),
@@ -471,8 +505,16 @@ impl System for RealSystem {
         document.page(page, width)
     }
 
-    fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String {
-        pepe_lib::vcs::connections::connectors(root, gitlab)
+    fn connections_report(&self, root: Option<&Path>) -> String {
+        connections::connectors(root)
+    }
+
+    fn gitlab_status(&self, host: &str) -> GitlabStatus {
+        connections::gitlab_status(host)
+    }
+
+    fn save_token(&self, host: &str, token: &str) -> Result<(), String> {
+        tokens::save_token(host, token)
     }
 
     fn changelog(&self) -> &'static str {
@@ -576,7 +618,8 @@ mod tests {
         let git = |root: &Path, arguments: &[&str]| {
             let identity = ["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"];
             let arguments = [&identity, arguments].concat();
-            let output = git::run_for_user(root, &arguments, GIT_NETWORK_TIMEOUT).unwrap();
+            let output =
+                user_command::call_for_user(root, &arguments, GIT_NETWORK_TIMEOUT).unwrap();
 
             output.trim().to_owned()
         };
@@ -610,7 +653,7 @@ mod tests {
     fn checkout_of_a_missing_branch_spares_the_file_of_its_name() {
         let project = TempDir::new("checkout-file");
         let run = |arguments: &[&str]| {
-            git::run_for_user(&project, arguments, GIT_NETWORK_TIMEOUT).unwrap()
+            user_command::call_for_user(&project, arguments, GIT_NETWORK_TIMEOUT).unwrap()
         };
         run(&["init", "-q", "-b", "main"]);
         fs::write(project.join("docs"), "записано\n").unwrap();
@@ -670,18 +713,16 @@ mod tests {
             fs::write(&command, script).unwrap();
             platform::set_mode(&command, 0o755).unwrap();
         };
-        let open = |base, label| {
-            let result = system().open_window(Path::new("/проект"), base, label);
+        let open = || {
+            let result = system().open_window(Path::new("/проект"));
 
             (result, fs::read_to_string(&called).unwrap_or_default())
         };
-        assert!(open(None, None).0.is_err(), "команды нет");
+        assert!(open().0.is_err(), "команды нет");
         write_command(0);
-        let review = open(Some("main"), Some("моя ветка"));
-        assert_eq!(review, (Ok(()), "/проект|main|моя ветка|".into()));
-        assert_eq!(open(None, Some("подпись")), (Ok(()), "/проект|".into()));
+        assert_eq!(open(), (Ok(()), "/проект|".into()));
         write_command(3);
-        let error = open(None, None).0.unwrap_err();
+        let error = open().0.unwrap_err();
         assert!(error.contains('3'), "{error}");
     }
 }

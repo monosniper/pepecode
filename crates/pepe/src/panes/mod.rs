@@ -24,7 +24,7 @@ use pepe_lib::{
         scroll::wheel_of,
         split_tree::{PaneDivider, PaneId, Side},
     },
-    infra::util::{display_path, name},
+    infra::util::display_path,
     platform,
 };
 use pepe_ui::{
@@ -734,7 +734,10 @@ impl Component for Panes {
                 let shown = state.pane(*pane).and_then(|pane| pane.shown.as_ref());
                 let hovered_spot = views.hovered_spot(&tab_bar_area(*pane));
                 let tabs = self.visible_tabs(*pane, &tab_bar, now);
-                let names: Vec<String> = tabs.iter().map(|(_, path, _)| name(path)).collect();
+                let names: Vec<String> = tabs
+                    .iter()
+                    .map(|(_, path, _)| tab_bar_layout::tab_name(path))
+                    .collect();
                 let tabs = tabs
                     .iter()
                     .zip(&names)
@@ -789,7 +792,7 @@ impl Component for Panes {
                         width: rect.width as f32,
                         height: rect.height as usize,
                     };
-                    let name = name(&dragged_tab.path);
+                    let name = tab_bar_layout::tab_name(&dragged_tab.path);
                     painter.tab_ghost(Tab {
                         shown: true,
                         ..Self::tab_to_draw(&dragged_tab.path, &name, rect, views)

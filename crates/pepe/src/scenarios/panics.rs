@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
+    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
     exec::{
         ComponentCall, ComponentId, PANIC_WINDOW,
         input::Button,
@@ -251,6 +252,59 @@ fn init_repository(h: &mut Harness) {
 }
 
 /// Возвращается в окно: редактор находит репозиторий.
+/// Правит файл репозитория и открывает вкладку "Изменения".
+fn open_changes(h: &mut Harness) {
+    std::fs::write(h.path("a.rs"), "// правка\n").unwrap();
+    h.return_to_window();
+    h.advance_and_wake(STATUS_DELAY);
+    h.settle();
+    h.key("Ctrl+K");
+    h.settle();
+}
+
+/// Открывает вкладку "Сравнение".
+fn open_comparison(h: &mut Harness) {
+    open_changes(h);
+    h.key("Ctrl+K");
+    h.exec.send(DiffsMsg::Compare(CompareRequest {
+        source: ComparedSource::WorkingCopy,
+        file: None,
+        start_at: StartAt::First,
+        keeps_focus: false,
+    }));
+    h.settle();
+}
+
+/// Начинает слияние с конфликтом и открывает окно "Слияние".
+fn open_merge(h: &mut Harness) {
+    let commit = |h: &Harness, text: &str| {
+        std::fs::write(h.path("a.rs"), text).unwrap();
+        super::vcs::git(h, &["commit", "-qam", "к"]);
+    };
+    super::vcs::git(h, &["checkout", "-q", "-b", "их"]);
+    commit(h, "// их\n");
+    super::vcs::git(h, &["checkout", "-q", "trunk"]);
+    commit(h, "// своё\n");
+    let mut merge = std::process::Command::new("git");
+    merge.args(["-c", "user.name=Мария Котова", "-c", "user.email=m@k"]);
+    merge.args(["merge", "-q", "их"]).current_dir(h.path(""));
+    assert!(!merge.output().unwrap().status.success());
+    h.return_to_window();
+    h.advance_and_wake(STATUS_DELAY);
+    h.settle();
+    h.exec.send(DiffsMsg::Merge(None));
+    h.settle();
+}
+
+/// Открывает окошко изменения.
+fn open_change_card(h: &mut Harness) {
+    open_changes(h);
+    h.key("Ctrl+K");
+    h.open("a.rs", false);
+    h.key("F7");
+    h.settle();
+}
+
 fn focus_window(h: &mut Harness) {
     h.return_to_window();
     h.settle();
@@ -535,6 +589,49 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Vcs, ComponentCall::Input | ComponentCall::HitTest) => {
             return Err("колонка авторов ввода не берёт");
         }
+        (ComponentId::Changes, ComponentCall::Handle | ComponentCall::ComputeView) => {
+            (open_repository, open_changes)
+        }
+        (ComponentId::Changes, ComponentCall::Paint) => (open_repository, open_change_card),
+        (ComponentId::Changes, ComponentCall::Changed) => (init_repository, focus_window),
+        (ComponentId::Changes, ComponentCall::Input) => (
+            |h| {
+                open_repository(h);
+                open_changes(h);
+            },
+            |h| h.type_in("правка"),
+        ),
+        (ComponentId::Changes, ComponentCall::HitTest) => (
+            |h| {
+                open_repository(h);
+                open_changes(h);
+            },
+            |h| {
+                let tab = crate::files::view::panel_list_area(ComponentId::Changes);
+                let point = h.label(&tab, "a.rs");
+                h.exec.move_pointer(point);
+                h.settle();
+            },
+        ),
+        (ComponentId::Diffs, ComponentCall::Handle | ComponentCall::Paint) => {
+            (open_repository, open_comparison)
+        }
+        (ComponentId::Diffs, ComponentCall::ComputeView) => (open_repository, open_merge),
+        (ComponentId::Diffs, ComponentCall::Changed) => (open_repository, open_changes),
+        (ComponentId::Diffs, ComponentCall::Input) => (
+            |h| {
+                open_repository(h);
+                open_comparison(h);
+            },
+            |h| h.key("F7"),
+        ),
+        (ComponentId::Diffs, ComponentCall::HitTest) => (
+            |h| {
+                open_repository(h);
+                open_comparison(h);
+            },
+            |h| h.exec.move_pointer(Point { x: 500.0, y: 200.0 }),
+        ),
         (ComponentId::Diag, ComponentCall::Handle) => (open_text, ask_fixes),
         (ComponentId::Nav, ComponentCall::Handle) => (open_text, find_no_definition),
         (ComponentId::Nav, ComponentCall::Changed) => (do_nothing, open_file),

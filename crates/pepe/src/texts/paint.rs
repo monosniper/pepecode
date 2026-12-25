@@ -1,22 +1,25 @@
 //! Рисование текста: ряды с фонами, подсветкой и подсказками, курсоры, колонки слева, докблоки и
 //! подпись строки.
 
-use std::{path::Path, sync::Arc};
+use std::{ops::RangeInclusive, path::Path, sync::Arc};
 
 use pepe_core::{
     Editor, Inlay, TextPosition,
     cells::{graphemes, has_invisible},
+    diff::ChangeKind,
 };
 use pepe_lib::{
     infra::util::{name, size},
     viewers::kind::format_of,
 };
+use pepe_ui::draw::code::inline_diff::{InlinePainter, InlinePlace};
 use pepe_ui::{
     draw::{
-        DrawList, Face, Icon, Item, LineColors, PixelRect, Size, TextDecorations, UiStyle,
+        DrawList, Face, Icon, Item, LineColors, PixelRect, Size, TextDecorations, UiStyle, blend,
         code::{
-            CARET_WIDTH, FILL_ACTIVE, FILL_SELECTED, FOLD, FOLD_BADGE_PAD, GIT, INLAY_MARGIN,
-            INLAY_PAD, MARK, NUMBER_PAD, TEXT_PAD, folded_lines_label, folded_span, inlays_between,
+            CARET_WIDTH, CHANGE_MARK_ALPHA, FILL_ACTIVE, FILL_SELECTED, FOLD, FOLD_BADGE_PAD, GIT,
+            INLAY_MARGIN, INLAY_PAD, MARK, NUMBER_PAD, TEXT_PAD, folded_lines_label, folded_span,
+            inlays_between,
         },
         docblock,
         parts::{Notice, Painter},
@@ -36,6 +39,9 @@ use crate::{
         scrollbar::{self, ScrollbarAxis, ScrollbarMark},
     },
 };
+
+/// Отступ отметки изменения от края колонки.
+const CHANGE_MARK_LEFT: f32 = 2.0;
 
 /// Рисует вместо файла `path`, который открыт не как текст, надпись "двоичный файл" с форматом и
 /// размером.
@@ -65,6 +71,18 @@ pub(super) fn binary(
             .fill((0.0, rect.width as f32), 0, rect.height, background);
         painter.notice((rect.width, rect.height), &notice);
     });
+}
+
+/// Подпись свёрнутых под рядом строк. У свёрнутых без изменений она своя и стоит под строкой.
+pub(super) fn folded_label(
+    editor: &Editor,
+    decorations: &TextDecorations,
+    row: &Row,
+) -> Option<String> {
+    let diff = decorations.inline_diff.as_ref();
+    let is_unchanged = diff.is_some_and(|diff| diff.is_folded_after(row.line));
+
+    folded_lines_label(editor, row.line).filter(|_| row.last && !is_unchanged)
 }
 
 /// Всё, из чего рисуется область текста.
@@ -117,11 +135,18 @@ impl TextPainter<'_> {
                     from.line <= *visible_lines.end() && to.line >= *visible_lines.start()
                 });
             let selections: Vec<(TextPosition, TextPosition)> = selections.collect();
+            let inline = self.inline_painter(width);
             for row in rows {
                 if self.rendered_docblock(row.line).is_none() {
-                    self.paint_row(row, &selections, width, out);
+                    self.paint_row(row, &selections, (width, inline.as_ref()), out);
                 }
-                self.paint_gutter(row, out);
+                self.paint_gutter(row, inline.as_ref(), out);
+            }
+            if let Some(painter) = &inline {
+                self.paint_inline_diff(painter, (visible_lines.clone(), rect.height), out);
+            }
+            for row in rows {
+                self.paint_change_mark(row, out);
             }
             for row in rows.iter().filter(|row| row.row_in_line == 0) {
                 self.paint_docblock(row, rect, out);
@@ -184,13 +209,16 @@ impl TextPainter<'_> {
         &self,
         row: &Row,
         selections: &[(TextPosition, TextPosition)],
-        width: f32,
+        (width, inline): (f32, Option<&InlinePainter>),
         out: &mut DrawList,
     ) {
         let (style, grid) = (self.layout.style, self.layout.grid);
         let theme = &style.theme;
-        let folded_label = folded_lines_label(self.editor(), row.line).filter(|_| row.last);
+        let folded_label = folded_label(self.editor(), self.decorations, row);
         self.paint_backgrounds(row, folded_label.as_deref(), width, out);
+        if let Some(inline) = inline {
+            self.paint_changed_words(row, inline, out);
+        }
         self.paint_selections(row, selections, out);
         let left = grid.gutter + row.continuation_indent - grid.shift + row.first_char_x;
         out.code(
@@ -308,7 +336,7 @@ impl TextPainter<'_> {
         self.layout.is_line_end(row)
     }
 
-    /// Рисует фоны под текстом: строки курсора, изменённой строки, подписи свёрнутых строк,
+    /// Рисует фоны под текстом: строки курсора, подписи свёрнутых строк,
     /// найденного и слова-ссылки.
     fn paint_backgrounds(
         &self,
@@ -323,13 +351,13 @@ impl TextPainter<'_> {
         if row.line == self.editor().caret_position().line {
             out.fill((0.0, width), top, height, theme.current);
         }
-        if self
-            .decorations
-            .changed_lines
-            .binary_search(&row.line)
-            .is_ok()
+        let fills = &self.decorations.line_fills;
+        let index = fills.partition_point(|(lines, _)| lines.end <= row.line);
+        if let Some((_, fill)) = fills
+            .get(index)
+            .filter(|(lines, _)| lines.contains(&row.line))
         {
-            out.fill((grid.gutter, width), top, height, theme.changed);
+            out.fill((grid.gutter, width), top, height, fill.color(theme));
         }
         if let Some(folded_label) = folded_label {
             let edges = self.layout.folded_label_edges(row, folded_label);
@@ -488,10 +516,64 @@ impl TextPainter<'_> {
         out.text(&line, (text_left, top), style.theme.dim);
     }
 
+    /// Что рисует сравнение прямо в тексте, если оно показано.
+    fn inline_painter(&self, width: f32) -> Option<InlinePainter<'_>> {
+        let (editor, grid) = (self.editor(), self.layout.grid);
+
+        Some(InlinePainter {
+            diff: self.decorations.inline_diff.as_ref()?,
+            new: editor.buffer().snapshot(),
+            place: InlinePlace {
+                width,
+                gutter: grid.gutter,
+                shift: grid.shift,
+                tab_width: editor.indentation().tab_width,
+            },
+            style: self.layout.style,
+            fonts: self.layout.fonts,
+        })
+    }
+
+    fn paint_changed_words(&self, row: &Row, inline: &InlinePainter, out: &mut DrawList) {
+        let (added, _) = self.layout.style.theme.changed_words();
+        for word in inline.changed_words(row.line) {
+            for edges in self.layout.char_ranges(row, word.start, word.end) {
+                out.fill(edges, row.top, self.layout.grid.line, added);
+            }
+        }
+    }
+
+    /// Рисует в пустых рядах удалённые строки и подписи свёрнутых.
+    fn paint_inline_diff(
+        &self,
+        painter: &InlinePainter,
+        (lines, height): (RangeInclusive<usize>, usize),
+        out: &mut DrawList,
+    ) {
+        let (editor, line) = (self.editor(), self.layout.grid.line);
+        // Свёрнутое под последней видимой строкой кончается дальше неё.
+        let last = folded_span(editor, *lines.end()).map_or(*lines.end(), |(_, last)| last);
+        for gap in editor.gaps_between(*lines.start(), last) {
+            let top = self.layout.row_top(editor.gap_row(gap.before));
+            if top >= height as i32 {
+                break;
+            }
+            if top + (gap.rows * line) as i32 <= 0 {
+                continue;
+            }
+            if let Some(change) = painter.diff.removed_before(gap.before) {
+                painter.paint_removed(change, (top, height), out);
+            } else if let Some(fold) = painter.diff.fold_before(gap.before) {
+                let is_hovered = self.hovered == Some(HitSpot::UnchangedLines(fold.0));
+                painter.paint_fold(fold, (top, is_hovered), out);
+            }
+        }
+    }
+
     /// Рисует колонки номеров и значков поверх текста, уехавшего под них при прокрутке вбок: номер
     /// строки, значок реализаций и значок свёртки. Номер строки курсора - цвета `accent`, и слева
     /// от него черта. В рядах продолжения строки колонки пусты.
-    fn paint_gutter(&self, row: &Row, out: &mut DrawList) {
+    fn paint_gutter(&self, row: &Row, inline: Option<&InlinePainter>, out: &mut DrawList) {
         let (style, grid, line) = (self.layout.style, self.layout.grid, row.line);
         let (theme, scale, ui) = (&style.theme, style.scale, style.scale.ui);
         let is_current = line == self.editor().caret_position().line;
@@ -499,6 +581,8 @@ impl TextPainter<'_> {
             true => (theme.current, theme.accent),
             false => (theme.background, theme.dim),
         };
+        let is_new = inline.is_some_and(|inline| inline.diff.change_of(line).is_some());
+        let fill = if is_new { theme.changed } else { fill };
         out.fill((0.0, grid.gutter), row.top, grid.line, fill);
         if is_current {
             let thickness = scale.size(2.0) as f32;
@@ -511,6 +595,9 @@ impl TextPainter<'_> {
         let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
         let left = icons_left - NUMBER_PAD * ui - number.width();
         out.text(&number, (left, row.top), color);
+        if let Some(inline) = inline {
+            inline.paint_gutter(line, row.top, out);
+        }
         // Под значком, на который наведён указатель, рисуется подложка, а сам он - цвета текста.
         let mut paint_icon = |(icon, spot), size: Size, left: f32, column_width: f32, mut color| {
             if self.hovered == Some(spot) {
@@ -549,7 +636,10 @@ impl TextPainter<'_> {
             (None, Err(_)) => {}
         }
         let foldable = &self.decorations.foldable;
+        let is_unchanged = inline.is_some_and(|inline| inline.diff.is_folded_after(line));
         let icon = match folded_span(self.editor(), line) {
+            // У свёрнутого без изменений своя подпись под строкой.
+            _ if is_unchanged => return,
             Some(_) => Icon::ChevronRight,
             None if foldable.binary_search_by_key(&line, |fold| fold.0).is_ok() => {
                 Icon::ChevronDown
@@ -564,6 +654,52 @@ impl TextPainter<'_> {
             FOLD,
             theme.dim,
         );
+    }
+
+    /// Рисует отметку изменения у ряда: полосу, а под последним рядом перед удалённым - уголок. Под
+    /// указателем отметка ярче и шире.
+    fn paint_change_mark(&self, row: &Row, out: &mut DrawList) {
+        let Some((index, change)) = self.decorations.line_change(row.line, row.last) else {
+            return;
+        };
+        let (theme, scale) = (&self.layout.style.theme, self.layout.style.scale);
+        let line_height = self.layout.grid.line;
+        // У изменённого места строк бывает больше, чем было: лишние отмечены добавленными.
+        let is_extra = row.line - change.new.start.min(row.line) >= change.old.len();
+        let color = match change.kind() {
+            ChangeKind::Deleted => theme.deleted,
+            ChangeKind::Modified if !is_extra => theme.modified,
+            ChangeKind::Modified | ChangeKind::Added => theme.added,
+        };
+        let is_hovered = self.hovered == Some(HitSpot::LineChange(index));
+        let color = match is_hovered {
+            true => color,
+            false => blend(theme.background, color, CHANGE_MARK_ALPHA),
+        };
+        let left = self.icons_left() + (MARK + CHANGE_MARK_LEFT) * scale.ui;
+        if change.kind() == ChangeKind::Deleted {
+            let (width, height) = (6.0 * scale.ui, scale.size(8.0));
+            // Удалено начало файла: строки до отметки нет, и она стоит у верхнего края.
+            let edge = match change.new.start {
+                0 => row.top - ((row.row_in_line * line_height) as i32),
+                _ => row.top + line_height as i32,
+            };
+            let half = height as f32 / 2.0;
+            for step in 0..height {
+                let distance = (step as f32 + 0.5 - half).abs() / half;
+                let right = left + width * (1.0 - distance);
+                let top = edge + step as i32 - height as i32 / 2;
+                out.fill((left, right), top, 1, color);
+            }
+            return;
+        }
+        let width = if is_hovered { 5.0 } else { 3.0 };
+        let is_first = row.line == change.new.start && row.row_in_line == 0;
+        let is_last = row.line + 1 == change.new.end && row.last;
+        let inset = scale.size(2.0);
+        let top = row.top + if is_first { inset as i32 } else { 0 };
+        let height = line_height - inset * (usize::from(is_first) + usize::from(is_last));
+        out.fill((left, left + width * scale.ui), top, height, color);
     }
 
     /// Левый край колонок значков.

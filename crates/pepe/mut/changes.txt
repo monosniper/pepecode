@@ -1,0 +1,94 @@
+## Вкладка "Изменения": индекс, коммит, откат файла
+
+# changes.01 файл с несохранёнными правками уходит в индекс прежним
+@ changes/index.rs
+-        if is_staging && self.refuse_unsaved(&files, cx) {
++        if false && self.refuse_unsaved(&files, cx) {
+
+# changes.02 из индекса убирается только новое имя переименованного
+@ changes/index.rs
+-            let original = file.original.as_deref().filter(|_| !is_staging);
++            let original = file.original.as_deref().filter(|_| is_staging);
+
+# changes.03 новый файл при откате удаляется мимо корзины
+@ changes/index.rs
+-                system.trash(&root.join(&file.path))?;
+
+# changes.04 отправленный коммит дополняется без предупреждения
+@ changes/commit.rs
+-            LastCommitPurpose::Amend if commit.is_pushed => {
++            LastCommitPurpose::Amend if commit.is_pushed && false => {
+
+# changes.05 отправленный коммит отменяется
+@ changes/commit.rs
+-            LastCommitPurpose::Undo if commit.is_pushed => {
++            LastCommitPurpose::Undo if commit.is_pushed && false => {
+
+# changes.06 повтор коммита всегда идёт без хуков
+@ changes/commit.rs
+             message,
+-            without_hooks,
++            without_hooks: true || without_hooks,
+             ..request
+
+# changes.07 сообщение пропадает вместе с закрытой вкладкой
+@ changes/mod.rs
+-            self.message = Some(tab.message);
++            self.message = Some(tab.message).filter(|_| false);
+
+# changes.08 смена ветки стирает набранное сообщение
+@ changes/commit.rs
+-        if !has_message {
++        if true || !has_message {
+
+# changes.09 частично добавленный файл посчитан дважды
+@ changes/mod.rs
+-    let is_counted = |file: &rows::ChangedFile| !(file.is_partial && file.group == Group::Modified);
++    let is_counted = |_: &rows::ChangedFile| true;
+
+# changes.10 отметки ждут сравнения и не едут за набором
+@ changes/lines.rs
+-            Some(edits) => Some(diff::shift_changes(&known.changes, edits)),
++            Some(_) => None,
+
+# changes.11 после правки текст заново не сравнивается
+@ changes/lines.rs
+-            true => self.compare(path, cx),
++            true => {}
+
+# changes.12 новый файл не из индекса весь отмечен добавленным
+@ changes/lines.rs
+-            Some(OldText::Missing) if changes.is_tracked => Buffer::empty(path).snapshot(),
++            Some(OldText::Missing) => Buffer::empty(path).snapshot(),
+
+# changes.13 переименованный файл сравнивается с новым именем
+@ changes/lines.rs
+-        let old_name = (entry.and_then(|entry| entry.original.as_deref())).unwrap_or(name);
++        let old_name = (entry.and_then(|entry| entry.original.as_deref()).filter(|_| false)).unwrap_or(name);
+
+# changes.14 окошко остаётся, когда его изменения больше нет
+@ changes/card.rs
+-            return self.close_card(cx);
++            return;
+         };
+         let state = (number, changes.len(), &changes[number]);
+
+# changes.15 окошко остаётся над другим текстом
+@ changes/card.rs
+-        if (self.card.get(&())).is_some_and(|card| !is_shown(&card.path)) {
++        if (self.card.get(&())).is_some_and(|card| !is_shown(&card.path) && false) {
+
+# changes.16 F7 при открытом окошке считает от курсора
+@ changes/lines.rs
+-            Some(card) if count > 0 => {
++            Some(card) if count > 0 && card.number > count => {
+
+# changes.17 под окошком строки не раздвигаются
+@ changes/card.rs
+-            changes.card = gap;
++            changes.card = gap.filter(|_| false);
+
+# changes.18 новое окошко у нижнего края не прокручивает текст
+@ texts/edit.rs
+-        let is_new = revealed.is_some_and(|gap| !open_text.editor().gaps().contains(&gap));
++        let is_new = revealed.is_some_and(|gap| open_text.editor().gaps().contains(&gap));

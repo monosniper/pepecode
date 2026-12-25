@@ -418,46 +418,39 @@ encoding windows-1251 <проект>/a.rs
 wrap on <проект>/c.rs
 ";
 
-/// Окно просмотра ветки не читает и не пишет сеанс проекта, но размер окна записывает.
+/// У запроса на слияние сеанса нет: он не читается, не пишется и среди недавних не бывает. Проект,
+/// из которого запрос открыли, возвращается со своими вкладками.
 #[test]
-fn review_window_neither_reads_nor_writes_the_session() {
+fn opened_request_has_no_session() {
     for reversed in [false, true] {
         let mut h = Harness::not_started(PROJECT_FILES, reversed);
         let root = h.see::<Project>(&()).unwrap().clone();
-        let session_text = SAVED_SESSION.replace("<проект>", root.to_str().unwrap());
-        let session_file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
-        fs::write(&session_file, &session_text).unwrap();
-        h.begin_review();
+        h.begin();
         h.settle();
-        assert_eq!(h.tabs(), "!|", "сеанс не прочитан");
         h.open("a.rs", false);
-        h.key("Right");
-        pass_save_deadline(&mut h);
-        assert_eq!(
-            fs::read_to_string(&session_file).unwrap(),
-            session_text,
-            "сеанс не записан"
-        );
-        assert_eq!(read_state(&h, "window").as_deref(), Some("800 400"));
-        // Другой проект, открытый в окне просмотра, свой сеанс тоже не читает, даже после сброса
-        // `Session`.
+        h.open("c.rs", false);
+        let review = create_other_project(&h);
+        fs::write(review.join("x.rs"), "x\n").unwrap();
+        let line = format!("tab {}\n", review.join("x.rs").display());
+        let session_file = h.state_file("sessions").join(session_name(&review));
+        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        fs::write(&session_file, &line).unwrap();
+        let recent = read_state(&h, "recent");
+        let open_review = crate::session::msg::SessionMsg::OpenReview(review.clone());
+        h.exec.send(open_review);
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&review));
+        assert_eq!(h.tabs(), "!|", "сеанс не прочитан");
         h.exec.panic_component(ComponentId::Session);
         h.settle();
-        let other_root = create_other_project(&h);
-        fs::write(other_root.join("x.rs"), "x\n").unwrap();
-        let other_session = format!(
-            "tab {}\nshown {}\n",
-            other_root.join("x.rs").display(),
-            other_root.join("x.rs").display()
-        );
-        let other_session_file = h.state_file("sessions").join(session_name(&other_root));
-        fs::write(&other_session_file, &other_session).unwrap();
+        h.key("Right");
+        pass_save_deadline(&mut h);
+        assert_eq!(fs::read_to_string(&session_file).unwrap(), line);
+        assert_eq!(read_state(&h, "recent"), recent);
         h.exec
-            .send(crate::session::msg::SessionMsg::Open(other_root.clone()));
+            .send(crate::session::msg::SessionMsg::Open(root.clone()));
         h.settle();
-        assert_eq!(h.see::<Project>(&()), Some(&other_root));
-        assert_eq!(h.tabs(), "!|", "сеанс другого проекта не прочитан");
+        assert_eq!(h.tabs(), "!a.rs *c.rs|");
         h.check();
     }
 }

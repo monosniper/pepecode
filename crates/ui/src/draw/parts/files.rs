@@ -28,7 +28,7 @@ use crate::text::t;
 pub struct FilesHeaderLayout {
     segments: Vec<Rect>,
     add: Option<Rect>,
-    hide: Rect,
+    hide: Option<Rect>,
 }
 
 impl FilesHeaderLayout {
@@ -58,16 +58,15 @@ impl FilesHeaderLayout {
         let segments: Vec<Rect> = segments.collect();
         let has_switch = segments.len() > 1;
         let right = width as f32;
+        let add_left = right - (SPACE + 2.0 * BUTTON + GAP) * ui;
+        let hide_left = right - (SPACE + BUTTON) * ui;
 
         FilesHeaderLayout {
             segments: if has_switch { segments } else { Vec::new() },
-            add: (header.add).then(|| {
-                button(
-                    right - (SPACE + 2.0 * BUTTON + GAP) * ui,
-                    button_side as f32,
-                )
-            }),
-            hide: button(right - (SPACE + BUTTON) * ui, button_side as f32),
+            // В узкой панели кнопки уступают место переключателю.
+            add: (header.add && (!has_switch || left <= add_left))
+                .then(|| button(add_left, button_side as f32)),
+            hide: (!has_switch || left <= hide_left).then(|| button(hide_left, button_side as f32)),
         }
     }
 
@@ -76,9 +75,9 @@ impl FilesHeaderLayout {
         let segments = segments.map(|(index, rect)| (FilesHeaderSpot::Segment(index), *rect));
         let add = self.add.map(|rect| (FilesHeaderSpot::Add, rect));
 
-        segments
-            .chain(add)
-            .chain([(FilesHeaderSpot::Hide, self.hide)])
+        let hide = self.hide.map(|rect| (FilesHeaderSpot::Hide, rect));
+
+        segments.chain(add).chain(hide)
     }
 
     /// Что под точкой.
@@ -265,8 +264,12 @@ impl Painter<'_> {
                 ghost_button(rect, 4.0, FilesHeaderSpot::Add),
             );
         }
-        let hide = ghost_button(layout.hide, 4.0, FilesHeaderSpot::Hide);
-        self.icon_button((Icon::ChevronLeft, theme.muted), hide);
+        let hide = layout
+            .hide
+            .map(|rect| ghost_button(rect, 4.0, FilesHeaderSpot::Hide));
+        if let Some(hide) = hide {
+            self.icon_button((Icon::ChevronLeft, theme.muted), hide);
+        }
     }
 
     /// Рисует подвал панели `rect`: волосяную черту и кнопку настроек.

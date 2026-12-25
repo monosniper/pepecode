@@ -10,11 +10,6 @@
 -                action: (spot == HitSpot::Encoding).then_some(Action::Menu),
 +                action: None,
 
-# overlays.06 строка ссылки отдаёт фокус нажатием мимо
-@ vcs/link.rs
--                keeps_focus: true,
-+                keeps_focus: false,
-
 # overlays.07 строка сообщения отдаёт фокус нажатием мимо
 @ claude_chats/line.rs
                  closes_on_outside_click: false,
@@ -27,11 +22,6 @@
 -            .filter(|target| !hit.keeps_focus && !self.input_keeps_focus(target))
 -        {
 +        if let Some(area) = (self.focus_target(&area)).filter(|_| !hit.keeps_focus) {
-
-# overlays.09 окошко другого вида веток - с прежним местом открытия
-@ vcs/branches.rs
--                    action: Action::Key(action),
-+                    action: popup.cause.action,
 
 # overlays.10 список файлов заново при любой перемене на диске
 @ search/mod.rs

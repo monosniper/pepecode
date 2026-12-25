@@ -2,7 +2,6 @@
 
 use pepe_ui::{
     draw::parts::Focus,
-    keys::KeyAction,
     text::{UiText, t},
 };
 
@@ -11,7 +10,6 @@ use crate::{
     completion::view::CompletionList,
     exec::{
         ComponentId,
-        input::Action,
         view::{Area, AreaId, AreaKey, FileQuestion, Stack},
     },
     file_ops::view::NameField,
@@ -31,11 +29,8 @@ impl Harness {
         if let Some(words) = self.branch_popup_words() {
             return [("строка", words), ("список", String::new())];
         }
-        if let Some(input_line) = crate::status::view::open_input_line(&self.exec.views()) {
-            let (label, text) = (&input_line.label, &input_line.text);
-            let words = format!("{label} {text:?} [false, false, false] замена в фокусе false");
-
-            return [("строка", words), ("список", previous_list.into())];
+        if let Some(words) = self.requests_popup_words() {
+            return [("строка", words), ("список", String::new())];
         }
         let Some(prompt) = self.prompt() else {
             // Поле имени в дереве для итогов - такая же строка ввода.
@@ -94,11 +89,7 @@ impl Harness {
             component: ComponentId::Vcs,
             area: AreaId::InputLine,
         };
-        let cause = self.see::<Area>(&popup_area)?.cause.as_ref()?;
-        let label = match cause.action {
-            Action::Key(KeyAction::GitBranches) => UiText::AskBranch,
-            _ => UiText::AskCheckout,
-        };
+        self.see::<Area>(&popup_area)?;
         // Поле ввода - первая надпись окошка; пустое показывает подсказку вместо текста.
         let typed = self
             .rows(&popup_area)
@@ -106,12 +97,30 @@ impl Harness {
             .next()
             .map(|(_, text)| text);
         let typed = typed
-            .filter(|it| it != t(UiText::Branch))
+            .filter(|it| it != t(UiText::BranchOrAction))
             .unwrap_or_default();
 
         Some(format!(
             "{} {typed:?} [false, false, false] замена в фокусе false",
-            t(label)
+            t(UiText::AskCheckout)
+        ))
+    }
+
+    /// Окошко "Открыть MR", описанное как строка ввода.
+    fn requests_popup_words(&self) -> Option<String> {
+        let popup_area = AreaKey {
+            component: ComponentId::Vcs,
+            area: AreaId::Requests,
+        };
+        self.see::<Area>(&popup_area)?;
+        let typed = self.rows(&popup_area).into_iter().next();
+        let typed = typed.map(|(_, text)| text);
+        let typed = typed.filter(|it| it != t(UiText::AskRequest));
+
+        Some(format!(
+            "{} {:?}",
+            t(UiText::OpenRequest),
+            typed.unwrap_or_default()
         ))
     }
 

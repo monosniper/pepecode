@@ -136,20 +136,6 @@ pub fn command(
     Ok((command, limit))
 }
 
-/// Запускает команду git, о которой попросил пользователь, например переключение ветки. Хуки,
-/// фильтры и программы доступа репозитория работают в ней, как в терминале, выключен только
-/// `core.fsmonitor`.
-pub fn run_for_user(
-    directory: &Path,
-    arguments: &[&str],
-    limit: Duration,
-) -> Result<String, String> {
-    let monitor_off = ["-c", "core.fsmonitor=false"];
-    let arguments: Vec<&str> = monitor_off.iter().chain(arguments).copied().collect();
-
-    process::call("git", &arguments, Some(directory), None, limit)
-}
-
 /// Разбирает вывод `git blame --porcelain`.
 pub fn blame(porcelain: &str) -> Blames {
     // Поля коммита git печатает один раз, перед первой его строкой. Готовая запись общая для всех
@@ -289,6 +275,8 @@ pub fn is_branch(name: &str) -> bool {
         && !name.ends_with(['/', '.'])
         && !name.contains("..")
         && !name.contains("//")
+        && !name.contains("@{")
+        && !(name.split('/')).any(|part| part.starts_with('.') || part.ends_with(".lock"))
         && !name.contains(is_banned)
 }
 
@@ -333,15 +321,6 @@ pub fn statuses(output: &str) -> Vec<(&str, &str)> {
     files
 }
 
-/// Номера строк, добавленных или изменённых в новой версии файла, из вывода `git diff -U0`: с нуля,
-/// по порядку.
-pub fn changed(diff: &str) -> Vec<usize> {
-    let hunks =
-        hunks(diff).map(|(start, count)| start.saturating_sub(1)..start.saturating_sub(1) + count);
-
-    hunks.flatten().collect()
-}
-
 /// Номера строк нового текста, которых коснулась правка, из вывода `git diff -U0`; `count` - число
 /// строк текста. Кроме изменённых и добавленных это соседи удалённого: строки до и после него,
 /// а при удалении в начале файла - первая. Нужны проверкам, которые смотрят только изменённое.
@@ -371,53 +350,13 @@ fn hunks(diff: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     })
 }
 
-/// Первая строка следующего (`step > 0`) или предыдущего изменённого участка от строки `line`, по
-/// кругу. Участок - идущие подряд строки из отсортированного списка `changed_lines`.
-pub fn next_change(changed_lines: &[usize], line: usize, step: isize) -> Option<usize> {
-    let run_starts = changed_lines
-        .iter()
-        .enumerate()
-        .filter(|&(index, &start)| index == 0 || changed_lines[index - 1] + 1 != start)
-        .map(|(_, &start)| start);
-    let mut run_starts = run_starts.peekable();
-    let first_start = *run_starts.peek()?;
-    match step > 0 {
-        true => Some(
-            run_starts
-                .find(|&start| start > line)
-                .unwrap_or(first_start),
-        ),
-        false => {
-            let (mut previous, mut last_start) = (None, first_start);
-            for start in run_starts {
-                if start < line {
-                    previous = Some(start);
-                }
-                last_start = start;
-            }
-
-            Some(previous.unwrap_or(last_start))
-        }
-    }
-}
-
-/// Сдвигает вслед за правками `edits` номера изменённых строк `changes` и авторов строк `blame`;
-/// `lines` - число строк текста после правок.
-pub fn shift(
-    changes: &mut Arc<Vec<usize>>,
-    blame: &mut Option<Arc<Blames>>,
-    edits: &[pepe_core::TextChange],
-    lines: usize,
-) {
+/// Сдвигает вслед за правками `edits` авторов строк `blame`; `lines` - число строк текста после
+/// правок.
+pub fn shift(blame: &mut Option<Arc<Blames>>, edits: &[pepe_core::TextChange], lines: usize) {
     if edits.is_empty() {
         return;
     }
     let new_line = |line| crate::lang::syntax::edit_tracking::moved_line(line, edits);
-    let mut shifted_changes: Vec<usize> = (changes.iter())
-        .filter_map(|&index| new_line(index))
-        .collect();
-    shifted_changes.dedup();
-    *changes = Arc::new(shifted_changes);
     if let Some(blame) = blame.as_mut().filter(|blame| !blame.is_empty()) {
         let mut shifted_blame = vec![None; lines];
         for (index, author) in blame.iter().enumerate() {
@@ -434,18 +373,7 @@ pub fn shift(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn next_change_jumps_between_starts_of_changed_runs_in_a_circle() {
-        let changed_lines = [2, 3, 4, 10, 11, 20];
-        assert_eq!(next_change(&changed_lines, 0, 1), Some(2));
-        // Курсор внутри места: следующее - начало следующего места.
-        assert_eq!(next_change(&changed_lines, 3, 1), Some(10));
-        assert_eq!(next_change(&changed_lines, 20, 1), Some(2));
-        assert_eq!(next_change(&changed_lines, 11, -1), Some(10));
-        assert_eq!(next_change(&changed_lines, 2, -1), Some(20));
-        assert_eq!(next_change(&[], 5, 1), None);
-    }
+    use crate::vcs::user_command::call_for_user;
 
     /// Каталог с двумя репозиториями, `server` и `project`. В каждом один коммит с файлом `a` под
     /// фильтром `f` и драйвером сравнения `d`, на диске файл правлен. Рядом лежит программа
@@ -654,7 +582,7 @@ mod tests {
     fn branch_switch_keeps_hooks_and_filters_but_not_the_monitor() {
         let hostile = Hostile::new("hostile-switch");
         let project = hostile.directory.join("project");
-        let switch = |limit| run_for_user(&project, &["checkout", "-q", "--detach"], limit);
+        let switch = |limit| call_for_user(&project, &["checkout", "-q", "--detach"], limit);
         let program = hostile.program();
         hostile.set("project", "core.fsmonitor", &program);
         switch(process::LOCAL_TIMEOUT).unwrap();
@@ -668,7 +596,7 @@ mod tests {
         hostile.run_unguarded("project", &["commit", "-q", "-a", "-m", "b"]);
         hostile.set("project", "filter.f.smudge", &format!("{program} cat"));
         let checkout = ["checkout", "-q", "--detach", "HEAD~1"];
-        run_for_user(&project, &checkout, process::LOCAL_TIMEOUT).unwrap();
+        call_for_user(&project, &checkout, process::LOCAL_TIMEOUT).unwrap();
         assert!(hostile.has_program_run());
         assert_eq!(std::fs::read_to_string(project.join("a")).unwrap(), "раз\n");
     }
@@ -788,16 +716,6 @@ mod tests {
     }
 
     #[test]
-    fn changed_lines_come_from_the_hunk_headers() {
-        let diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3 +3,2 @@ fn f() {\n-a\n+b\n+c\n@@ -10,2 +11,0 @@\n-d\n-e\n@@ -20,0 +20 @@\n+f\n";
-
-        assert_eq!(changed(diff), [2, 3, 19]);
-        assert!(changed("").is_empty());
-        let diff = "@@ -3,0 +4,2 @@\n+a\n+b\n@@ -10 +12 @@\n-x\n+y\n@@ -20,3 +23,0 @@\n";
-        assert_eq!(changed(diff), [3, 4, 11]);
-    }
-
-    #[test]
     fn pure_deletions_touch_their_neighbour_lines() {
         // Удалена строка после третьей: изменёнными считаются третья и четвёртая (2 и 3).
         assert_eq!(changed_lines("@@ -4 +3,0 @@\n-x\n", 10), [2, 3]);
@@ -807,7 +725,6 @@ mod tests {
         assert_eq!(changed_lines("@@ -6 +5,0 @@\n-x\n", 5), [4]);
         assert_eq!(changed_lines("@@ -3 +3,2 @@\n-a\n+b\n+c\n", 10), [2, 3]);
         // Полосы изменённых строк удаление не красит.
-        assert!(changed("@@ -4 +3,0 @@\n-x\n").is_empty());
     }
 
     #[test]
@@ -828,6 +745,9 @@ mod tests {
             "a//b",
             "a^",
             "a~1",
+            "a/.b",
+            "a.lock/b",
+            "a@{1}",
         ] {
             assert!(!is_branch(name), "{name}");
         }

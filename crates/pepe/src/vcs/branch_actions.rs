@@ -1,0 +1,623 @@
+//! Действия с ветками: меню ветки, переключение вместе с правками или без них, создание,
+//! переименование, удаление, слияние в текущую.
+
+use std::path::Path;
+
+use pepe_lib::{
+    infra::process::LOCAL_TIMEOUT,
+    vcs::{remote::RemoteRefusal, repository::is_protected, status::StatusEntry},
+};
+use pepe_ui::{
+    draw::Icon,
+    git_status::GitStatus,
+    keys::KeyAction,
+    text::{Phrase, UiText, t},
+};
+
+use super::{
+    Vcs,
+    msg::{
+        BranchBase, BranchMenuItem, BranchQuestion, GitWrite, ListedBranch, VcsMsg, WriteResult,
+    },
+    remote::merge,
+    toasts::{ToastNote, ToastState, ToastTopic},
+    writes::Purpose,
+};
+use crate::{
+    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
+    exec::{
+        Cx, Reply,
+        view::{Point, WorkIndicator},
+        work::{Answer, Query, RequestSlot, WorkQueue},
+    },
+    popup::{
+        Popup,
+        msg::{
+            Anchor, Item, ItemIcon, MenuRequest, PopupAnswer, PopupQuestion, PopupRequest,
+            QuestionAside, QuestionOption, QuestionRow,
+        },
+    },
+    status::msg::StatusMsg,
+    system::{Observer, System, UserResult},
+};
+
+const BRANCH_MENU: RequestSlot = RequestSlot::new("branch-menu");
+const BRANCH_QUESTION: RequestSlot = RequestSlot::new("branch-question");
+const COMPARED: RequestSlot = RequestSlot::new("compared branch");
+const DELETE_CHECK: RequestSlot = RequestSlot::new("branch-delete-check");
+
+/// Варианты окошка о правках.
+const CARRY: usize = 2;
+const LEAVE: usize = 1;
+
+fn done() -> UserResult {
+    UserResult::Done {
+        output: String::new(),
+        log: String::new(),
+    }
+}
+
+/// Подпись, под которой правки ветки ждут в `git stash`.
+fn stash_message(branch: &str) -> String {
+    format!("pepe: {branch}")
+}
+
+/// Имя записи `git stash` с правками ветки `branch`, самой новой.
+fn stashed_edits(system: &dyn System, root: &Path, branch: &str) -> Option<String> {
+    let list = ["stash", "list", "--format=%gd%x00%gs"];
+    let output = system.git(root, &list, LOCAL_TIMEOUT).ok()?;
+    let expected = format!("On {branch}: {}", stash_message(branch));
+
+    (output.lines())
+        .filter_map(|line| line.split_once('\0'))
+        .find(|(_, message)| *message == expected)
+        .map(|(name, _)| name.to_owned())
+}
+
+/// Чем кончилось переключение для правок ветки, на которую вернулись.
+const EDITS_BACK: &str = "back";
+const EDITS_WAIT: &str = "wait";
+
+/// Переключает проект на ветку `name`. С `leaves_edits` правки остаются на прежней ветке `from`, а
+/// оставленные раньше на новой возвращаются.
+fn switch(
+    system: &dyn System,
+    root: &Path,
+    observer: &Observer,
+    (from, name, is_remote): (&str, &str, bool),
+    leaves_edits: bool,
+) -> WriteResult {
+    let run = |arguments: &[&str]| system.git_for_user(root, arguments, None, observer);
+    if leaves_edits {
+        let message = stash_message(from);
+        let stash = ["stash", "push", "-q", "--include-untracked", "-m", &message];
+        let stashed = run(&stash)?;
+        if !matches!(stashed, UserResult::Done { .. }) {
+            return Ok(stashed);
+        }
+    }
+    if let Err(error) = system.checkout(root, name, is_remote) {
+        // Ветка прежняя: её правки возвращаются на место.
+        if leaves_edits {
+            run(&["stash", "pop", "-q", "--index"])?;
+        }
+
+        return Ok(UserResult::Refused {
+            output: String::new(),
+            log: error,
+        });
+    }
+    let Some(stash) = stashed_edits(system, root, name) else {
+        return Ok(done());
+    };
+    let returned = run(&["stash", "pop", "-q", "--index", &stash])?;
+    let outcome = match returned {
+        UserResult::Done { .. } => EDITS_BACK,
+        UserResult::Refused { .. } | UserResult::Stopped => EDITS_WAIT,
+    };
+
+    Ok(UserResult::Done {
+        output: outcome.into(),
+        log: String::new(),
+    })
+}
+
+impl Vcs {
+    /// Изменённые и новые файлы рабочей копии.
+    fn changed_files(&self) -> impl Iterator<Item = &StatusEntry> {
+        let entries = self.repository.get(&()).map(|it| &it.entries);
+        let entries = entries.into_iter().flat_map(|entries| entries.iter());
+
+        entries.filter(|entry| entry.status() != GitStatus::Ignored)
+    }
+
+    pub(super) fn changed_file_count(&self) -> usize {
+        self.changed_files().count()
+    }
+
+    /// Переключает на ветку `name`. Если в рабочей копии есть правки, сначала спрашивает, что с
+    /// ними делать.
+    pub(super) fn request_switch(&mut self, name: String, is_remote: bool, cx: &mut Cx<Self>) {
+        let current = &self.local_branches.current_branch;
+        if name == *current || !self.is_ready_for_files_change(cx) {
+            return;
+        }
+        let count = self.changed_file_count();
+        if count == 0 {
+            return self.switch(name, is_remote, false, cx);
+        }
+        let row = |entry: &StatusEntry| {
+            let (dir, name) = entry.path.rsplit_once('/').unwrap_or(("", &entry.path));
+
+            QuestionRow {
+                icon: None,
+                name: name.into(),
+                detail: dir.into(),
+                aside: QuestionAside::Text(
+                    pepe_ui::draw::parts::status_letter(entry.status()).into(),
+                ),
+            }
+        };
+        let mut options = vec![
+            QuestionOption::new(t(UiText::Dismiss)),
+            QuestionOption::new(t(UiText::LeaveOnBranch)),
+            QuestionOption::new(t(UiText::CarryEdits)),
+        ];
+        // У отдельного коммита нет имени, под которым правки ждали бы возвращения.
+        let has_name = !current.is_empty();
+        if !has_name {
+            options.remove(LEAVE);
+        }
+        let question = PopupQuestion {
+            title: Phrase::SwitchTitle(&name).to_string(),
+            name: current.clone(),
+            text: Phrase::UncommittedFiles(count).to_string(),
+            rows: self.changed_files().map(row).collect(),
+            primary: options.len() - 1,
+            options,
+            cancel: Some(0),
+            warning: true,
+            ..PopupQuestion::default()
+        };
+        let subject = BranchQuestion::Switch {
+            name,
+            is_remote,
+            has_leave: has_name,
+        };
+        self.ask_about_branch(subject, question, cx);
+    }
+
+    fn ask_about_branch(
+        &self,
+        subject: BranchQuestion,
+        question: PopupQuestion,
+        cx: &mut Cx<Self>,
+    ) {
+        cx.ask::<Popup>(
+            PopupRequest::Question(question),
+            BRANCH_QUESTION,
+            move |reply| VcsMsg::BranchAnswered(subject.clone(), reply),
+        );
+    }
+
+    pub(super) fn branch_answered(
+        &mut self,
+        subject: BranchQuestion,
+        reply: Reply<PopupAnswer>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Reply::Answered(PopupAnswer::Button { option, .. }) = reply else {
+            return;
+        };
+        match subject {
+            BranchQuestion::Switch {
+                name,
+                is_remote,
+                has_leave,
+            } => match option {
+                0 => {}
+                LEAVE if has_leave => self.switch(name, is_remote, true, cx),
+                CARRY | LEAVE => self.switch(name, is_remote, false, cx),
+                _ => {}
+            },
+            BranchQuestion::Delete { name, hash } if option == 1 => {
+                self.delete_branch(name, hash, cx);
+            }
+            BranchQuestion::Delete { .. } => {}
+        }
+    }
+
+    fn switch(&mut self, name: String, is_remote: bool, leaves_edits: bool, cx: &mut Cx<Self>) {
+        if !pepe_lib::vcs::git::is_branch(&name) {
+            return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
+        }
+        self.close_toasts(ToastTopic::Branch, cx);
+        let (from, to) = (self.local_branches.current_branch.clone(), name.clone());
+        let write = GitWrite::new(move |system, root, observer| {
+            let branches = (&*from, &*to, is_remote);
+
+            switch(system, root, observer, branches, leaves_edits)
+        });
+        let write = write
+            .shown_as(WorkIndicator::SwitchingBranch)
+            .changing_files();
+        self.enqueue(write, Purpose::Switch(name), cx);
+    }
+
+    /// Переход на ветку кончился, успешно или нет.
+    pub(super) fn switched(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
+        let Some(outcome) = self.branch_changed(UiText::SwitchFailed, result, cx) else {
+            return;
+        };
+        match &*outcome {
+            EDITS_BACK => {
+                cx.send(StatusMsg::Done(Phrase::BranchWithEdits(&name).to_string()));
+            }
+            EDITS_WAIT => {
+                let toast = ToastState {
+                    note: ToastNote::Key(UiText::EditsInStash),
+                    ..ToastState::failed(ToastTopic::Branch, UiText::EditsNotReturned)
+                };
+                self.show_toast(toast, cx);
+            }
+            _ => cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
+        }
+    }
+
+    /// Вывод удавшегося действия с веткой; об отказе говорит уведомление с заголовком `failure`.
+    fn branch_changed(
+        &mut self,
+        failure: UiText,
+        result: WriteResult,
+        cx: &mut Cx<Self>,
+    ) -> Option<String> {
+        let log = match result {
+            Ok(UserResult::Done { output, .. }) => return Some(output),
+            Ok(UserResult::Stopped) => {
+                cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+
+                return None;
+            }
+            Ok(UserResult::Refused { log, .. }) => log,
+            Err(error) => error,
+        };
+        self.show_refusal(ToastTopic::Branch, (failure, RemoteRefusal::Other), log, cx);
+
+        None
+    }
+
+    /// Заводит ветку `name` от `base` и, если `switches`, переключает на неё. Правки рабочей копии
+    /// остаются.
+    pub(super) fn create_branch(
+        &mut self,
+        name: String,
+        base: BranchBase,
+        switches: bool,
+        cx: &mut Cx<Self>,
+    ) {
+        let changes_files = switches && base != BranchBase::Current;
+        if changes_files && !self.is_ready_for_files_change(cx) {
+            return;
+        }
+        self.close_toasts(ToastTopic::Branch, cx);
+        let new_name = name.clone();
+        let write = GitWrite::new(move |system, root, observer| {
+            let start = match &base {
+                BranchBase::Current => "HEAD".to_owned(),
+                BranchBase::Other(branch, false) => format!("refs/heads/{branch}"),
+                BranchBase::Main(branch) | BranchBase::Other(branch, true) => {
+                    let branch = branch.trim_start_matches("origin/");
+                    let reference = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+                    let fetch = ["fetch", "--progress", "origin", &reference];
+                    let fetched = system.git_for_user(root, &fetch, None, observer)?;
+                    if !matches!(fetched, UserResult::Done { .. }) {
+                        return Ok(fetched);
+                    }
+
+                    format!("refs/remotes/origin/{branch}")
+                }
+            };
+            let command: &[&str] = match switches {
+                true => &["checkout", "-q", "--no-track", "-b", &new_name, &start],
+                false => &["branch", "--no-track", &new_name, &start],
+            };
+
+            system.git_for_user(root, command, None, observer)
+        });
+        let mut write = write.shown_as(WorkIndicator::SwitchingBranch).stoppable();
+        if changes_files {
+            write = write.changing_files();
+        }
+        self.enqueue(write, Purpose::Create(name), cx);
+    }
+
+    pub(super) fn created(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
+        if (self.branch_changed(UiText::BranchFailed, result, cx)).is_some() {
+            cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string()));
+        }
+    }
+
+    pub(super) fn rename_branch(&mut self, old_name: String, name: String, cx: &mut Cx<Self>) {
+        self.close_toasts(ToastTopic::Branch, cx);
+        let new_name = name.clone();
+        let write = GitWrite::new(move |system, root, observer| {
+            let command = ["branch", "-m", &old_name, &new_name];
+
+            system.git_for_user(root, &command, None, observer)
+        });
+        self.enqueue(write, Purpose::Rename(name), cx);
+    }
+
+    pub(super) fn renamed(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
+        if (self.branch_changed(UiText::RenameFailed, result, cx)).is_some() {
+            cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string()));
+        }
+    }
+
+    /// Узнаёт, что потеряется вместе с веткой `name`: коммиты, которых нет ни в одной другой.
+    fn check_deletion(&mut self, name: String, cx: &mut Cx<Self>) {
+        let root = self.root.clone();
+        let checked = name.clone();
+        let query = Query::new(WorkQueue::Git, move |system| {
+            let reference = format!("refs/heads/{checked}");
+            let exclusion = format!("--exclude={checked}");
+            let count = [
+                "rev-list",
+                "--count",
+                &reference,
+                "--not",
+                &exclusion,
+                "--branches",
+                "--remotes",
+            ];
+            let count = system.git(&root, &count, LOCAL_TIMEOUT)?;
+            let hash = system.git(&root, &["rev-parse", "--short", &reference], LOCAL_TIMEOUT)?;
+
+            Ok((count.trim().parse().unwrap_or(0), hash.trim().to_owned()))
+        });
+        cx.query(query.in_slot(DELETE_CHECK), move |answer| {
+            VcsMsg::DeletionChecked(name.clone(), answer)
+        });
+    }
+
+    pub(super) fn deletion_checked(
+        &mut self,
+        name: String,
+        answer: Answer<Result<(usize, String), String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (count, hash) = match answer {
+            Answer::Cached(Ok(found)) | Answer::Fresh(Ok(found)) => found,
+            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
+                return cx.send(StatusMsg::Fail(error));
+            }
+            Answer::Failed => return,
+        };
+        if count == 0 {
+            return self.delete_branch(name, hash, cx);
+        }
+        let question = PopupQuestion {
+            title: t(UiText::DeleteBranchTitle).into(),
+            text: Phrase::OnlyHere { name: &name, count }.to_string(),
+            options: vec![
+                QuestionOption::new(t(UiText::Dismiss)),
+                QuestionOption::danger(t(UiText::Delete)),
+            ],
+            primary: 0,
+            cancel: Some(0),
+            warning: true,
+            ..PopupQuestion::default()
+        };
+        self.ask_about_branch(BranchQuestion::Delete { name, hash }, question, cx);
+    }
+
+    fn delete_branch(&mut self, name: String, hash: String, cx: &mut Cx<Self>) {
+        self.close_toasts(ToastTopic::Branch, cx);
+        let (branch, expected) = (name.clone(), hash.clone());
+        let write = GitWrite::new(move |system, root, observer| {
+            // Пока окошко было открыто, на ветке могли появиться новые коммиты.
+            let reference = format!("refs/heads/{branch}");
+            let now = system.git(root, &["rev-parse", "--short", &reference], LOCAL_TIMEOUT)?;
+            if now.trim() != expected {
+                return Err(t(UiText::BranchMoved).into());
+            }
+
+            // Без `-D` git сверялся бы с парой ветки, а она к этому времени проверена.
+            system.git_for_user(root, &["branch", "-q", "-D", &branch], None, observer)
+        });
+        self.enqueue(write, Purpose::Delete { name, hash }, cx);
+    }
+
+    pub(super) fn deleted(
+        &mut self,
+        name: &str,
+        hash: &str,
+        result: WriteResult,
+        cx: &mut Cx<Self>,
+    ) {
+        if (self.branch_changed(UiText::DeleteFailed, result, cx)).is_some() {
+            let message = Phrase::BranchDeleted {
+                name: &name,
+                hash: &hash,
+            };
+            cx.send(StatusMsg::Done(message.to_string()));
+        }
+    }
+
+    /// "Получить из origin": обновляет ветки сервера, не трогая рабочую копию.
+    pub(super) fn fetch(&mut self, cx: &mut Cx<Self>) {
+        self.close_toasts(ToastTopic::Update, cx);
+        let write = GitWrite::command(["fetch", "--progress", "--prune", "origin"])
+            .shown_as(WorkIndicator::Fetching)
+            .stoppable();
+        self.enqueue(write, Purpose::Fetch, cx);
+    }
+
+    pub(super) fn fetched(&mut self, result: WriteResult, cx: &mut Cx<Self>) {
+        let log = match result {
+            Ok(UserResult::Done { .. }) => {
+                return cx.send(StatusMsg::Done(t(UiText::Fetched).into()));
+            }
+            Ok(UserResult::Stopped) => {
+                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+            }
+            Ok(UserResult::Refused { log, .. }) => log,
+            Err(error) => error,
+        };
+        let refusal = pepe_lib::vcs::remote::refusal(&log);
+        self.show_refusal(ToastTopic::Update, (UiText::FetchFailed, refusal), log, cx);
+    }
+
+    /// Сливает ветку в текущую.
+    pub(super) fn merge_branch(&mut self, branch: &ListedBranch, cx: &mut Cx<Self>) {
+        if !self.is_ready_for_files_change(cx) {
+            return;
+        }
+        self.close_toasts(ToastTopic::Merge, cx);
+        let source = match branch.is_remote {
+            true => format!("origin/{}", branch.name),
+            false => branch.name.clone(),
+        };
+        let write = GitWrite::new(move |system, root, _| merge(system, root, &source));
+        let write = write.shown_as(WorkIndicator::Merging).changing_files();
+        self.enqueue(write, Purpose::MergeServer { then_push: false }, cx);
+    }
+
+    /// Сравнивает ветку с текущей: показывает, что появилось в ней после общего предка.
+    fn compare_branch(&self, branch: &ListedBranch, cx: &mut Cx<Self>) {
+        let reference = match branch.is_remote {
+            true => format!("refs/remotes/origin/{}", branch.name),
+            false => format!("refs/heads/{}", branch.name),
+        };
+        let root = self.root.clone();
+        let query = Query::new(WorkQueue::Git, move |system| {
+            let verify = ["rev-parse", "-q", "--verify", &reference];
+            let new = (system.git(&root, &verify, LOCAL_TIMEOUT))
+                .map_err(|_| t(UiText::BranchNotFetched).to_owned())?;
+            let new = new.trim().to_owned();
+            // У веток без общего предка он пуст: тогда новым считается всё.
+            let ancestor = system.git(&root, &["merge-base", "HEAD", &new], LOCAL_TIMEOUT);
+
+            Ok((ancestor.ok().map(|it| it.trim().to_owned()), new))
+        });
+        cx.query(query.in_slot(COMPARED), VcsMsg::BranchCompared);
+    }
+
+    pub(super) fn branch_compared(
+        &mut self,
+        answer: Answer<Result<(Option<String>, String), String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (old, new) = match answer {
+            Answer::Cached(Ok(commits)) | Answer::Fresh(Ok(commits)) => commits,
+            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
+                return cx.send(StatusMsg::Fail(error));
+            }
+            Answer::Failed => return,
+        };
+        cx.send(DiffsMsg::Compare(CompareRequest {
+            source: ComparedSource::Commits { old, new },
+            file: None,
+            start_at: StartAt::First,
+            keeps_focus: false,
+        }));
+    }
+
+    pub(super) fn ask_branch_menu(&self, branch: ListedBranch, at: Point, cx: &mut Cx<Self>) {
+        let is_free = !branch.is_current && !branch.is_in_worktree;
+        let is_own = !branch.is_remote;
+        let is_protected = is_protected(&branch.name);
+        let entries = [
+            (
+                BranchMenuItem::Switch,
+                Icon::Check,
+                t(UiText::SwitchItem).to_owned(),
+                is_free,
+            ),
+            (
+                BranchMenuItem::NewFrom,
+                Icon::Plus,
+                Phrase::NewBranchFrom(&branch.name).to_string(),
+                true,
+            ),
+            (
+                BranchMenuItem::Merge,
+                Icon::Merge,
+                Phrase::MergeInto(&branch.name).to_string(),
+                !branch.is_current,
+            ),
+            (
+                BranchMenuItem::Compare,
+                Icon::Split,
+                t(UiText::CompareItem).to_owned(),
+                !branch.is_current,
+            ),
+            (
+                BranchMenuItem::Rename,
+                Icon::Pencil,
+                t(UiText::RenameItem).to_owned(),
+                is_own && !is_protected,
+            ),
+            (
+                BranchMenuItem::Delete,
+                Icon::Trash,
+                t(UiText::Delete).to_owned(),
+                is_own && is_free && !is_protected,
+            ),
+        ];
+        let (kinds, items): (Vec<BranchMenuItem>, Vec<Item>) = (entries.into_iter())
+            .filter(|(_, _, _, is_shown)| *is_shown)
+            .map(|(kind, icon, text, _)| {
+                let item = Item {
+                    text,
+                    icon: Some(ItemIcon::Action(icon)),
+                    key: (kind == BranchMenuItem::Switch).then_some(KeyAction::ListAccept),
+                    ..Item::default()
+                };
+
+                (kind, item)
+            })
+            .unzip();
+        let request = MenuRequest {
+            cause: None,
+            anchor: Anchor::Point(at),
+            items,
+            two_line_rows: false,
+            locations_header: None,
+        };
+        cx.ask::<Popup>(PopupRequest::Menu(request), BRANCH_MENU, move |reply| {
+            let chosen = match reply {
+                Reply::Answered(PopupAnswer::Item { item, .. }) => kinds.get(item).copied(),
+                _ => None,
+            };
+
+            VcsMsg::BranchMenuChosen(branch.clone(), chosen)
+        });
+    }
+
+    pub(super) fn branch_menu_chosen(
+        &mut self,
+        branch: ListedBranch,
+        chosen: Option<BranchMenuItem>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Some(chosen) = chosen else {
+            return;
+        };
+        self.branches.remove(&(), cx);
+        match chosen {
+            BranchMenuItem::Switch => self.request_switch(branch.name, branch.is_remote, cx),
+            BranchMenuItem::NewFrom if branch.is_current => {
+                self.open_new_branch(BranchBase::Current, cx);
+            }
+            BranchMenuItem::NewFrom => {
+                let base = BranchBase::Other(branch.name, branch.is_remote);
+                self.open_new_branch(base, cx);
+            }
+            BranchMenuItem::Merge => self.merge_branch(&branch, cx),
+            BranchMenuItem::Compare => self.compare_branch(&branch, cx),
+            BranchMenuItem::Rename => self.open_rename(branch.name, cx),
+            BranchMenuItem::Delete => self.check_deletion(branch.name, cx),
+        }
+    }
+}

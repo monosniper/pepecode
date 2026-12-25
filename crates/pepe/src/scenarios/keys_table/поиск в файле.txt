@@ -1,7 +1,7 @@
 A | поиск в файле:; работа: Searching; строка: Найти "fooa" [false, false, false] замена в фокусе false
 Shift+A | поиск в файле:; работа: Searching; строка: Найти "fooA" [false, false, false] замена в фокусе false
-Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Alt+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
 Alt+Shift+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
 Ctrl+F | строка:
@@ -10,8 +10,10 @@ Ctrl+Shift+F | строка: Найти в проекте "foo" [false, false, f
 Ctrl+Alt+Shift+F | строка: Найти в проекте "foo" [false, false, false] замена в фокусе false
 Ctrl+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+K | статус: в проекте нет репозитория git
+Ctrl+Alt+K | статус: в проекте нет репозитория git
+Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:

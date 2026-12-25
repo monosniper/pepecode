@@ -13,6 +13,7 @@ use crate::{
 
 mod carets;
 mod folds;
+mod gaps;
 mod history;
 mod inlays;
 mod lines;
@@ -22,6 +23,7 @@ mod wrap;
 
 use carets::Caret;
 pub use carets::CaretRange;
+pub use gaps::Gap;
 use history::Edit;
 pub use inlays::{INLAY_SIZE, Inlay};
 pub use lines::CommentMarks;
@@ -84,6 +86,10 @@ pub enum Command {
     SetIndentation(Indentation),
     /// Заменяет подсказки в тексте.
     Inlays(Vec<Inlay>),
+    /// Заменяет пустые ряды между строками.
+    Gaps(Vec<Gap>),
+    /// Показывать слева и номера прежнего текста из стольких строк; `None` - не показывать.
+    OldNumbers(Option<usize>),
     /// Двигает каждый курсор. При `select` выделение тянется за ним, иначе снимается. В строке
     /// справа налево движения влево и вправо меняются местами: курсор идёт туда, куда стрелка.
     Move {
@@ -253,6 +259,9 @@ pub struct Editor {
     is_typing: bool,
     /// Свёртки по порядку, без пересечений.
     folds: Vec<Fold>,
+    gaps: gaps::Gaps,
+    /// Сколько строк в прежнем тексте, чьи номера стоят слева.
+    old_line_count: Option<usize>,
     wraps: wrap::LineWraps,
     indentation: Indentation,
     /// Подсказки в тексте по порядку мест.
@@ -297,6 +306,8 @@ impl Editor {
             dirty_cache: Cell::new(None),
             is_typing: false,
             folds: Vec::new(),
+            gaps: gaps::Gaps::default(),
+            old_line_count: None,
             wraps: wrap::LineWraps::default(),
             indentation: Indentation::default(),
             inlays: Vec::new(),
@@ -463,12 +474,17 @@ impl Editor {
             }
             Command::Reload(buffer) => {
                 self.reload(buffer);
+                self.shift_gaps(old_revision);
                 self.rewrap();
                 self.refresh_goal_columns();
 
                 return true;
             }
             Command::Inlays(inlays) => return self.set_inlays(inlays),
+            Command::Gaps(gaps) => return self.set_gaps(gaps),
+            Command::OldNumbers(lines) => {
+                return std::mem::replace(&mut self.old_line_count, lines) != lines;
+            }
             Command::SetPath(path) => {
                 self.buffer.path = path;
 
@@ -482,12 +498,14 @@ impl Editor {
                 // Пустая правка даёт тексту новый номер, и те, кто держит его копии, видят, что
                 // изменений нет.
                 self.buffer.replace(0..0, "");
+                self.shift_gaps(old_revision);
                 self.rewrap();
 
                 return true;
             }
             Command::Append(text) => {
                 let changed = self.append(&text);
+                self.shift_gaps(old_revision);
                 self.rewrap();
 
                 return changed;
@@ -605,6 +623,7 @@ impl Editor {
                 .iter()
                 .any(|&line| fold.head < line && line <= fold.last)
         });
+        self.shift_gaps(old_revision);
         self.rewrap();
         if !keeps_goal_column {
             self.refresh_goal_columns();

@@ -563,6 +563,7 @@ fn ask_colors(h: &mut Harness, name: &str, from_tabs: bool) {
         .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
             path,
             from_tabs,
+            text: None,
         }));
 }
 

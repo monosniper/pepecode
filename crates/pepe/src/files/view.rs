@@ -61,6 +61,9 @@ pub struct PanelListView {
     pub label: UiText,
     /// Сколько в списке строк.
     pub count: usize,
+    /// Это вкладка панели, а не список на время: она занимает и место подвала и не закрывается,
+    /// когда открывают строку со своим списком.
+    pub is_tab: bool,
 }
 
 pub struct PanelList;
@@ -71,8 +74,8 @@ impl ViewType for PanelList {
     type Value = PanelListView;
 }
 
-/// Сегмент шапки, который откроет список компонента `ComponentId` действием `act`. Пока
-/// какой-нибудь список показан, таких сегментов нет.
+/// Сегмент шапки, который откроет список компонента `ComponentId` действием `act`. Пока показан
+/// список другого компонента, таких сегментов нет.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelTabView {
     pub label: UiText,
@@ -86,7 +89,7 @@ pub struct PanelTab;
 impl ViewType for PanelTab {
     type Publisher = AnyPublisher;
     type Id = ComponentId;
-    type Value = PanelTabView;
+    type Value = Vec<PanelTabView>;
 }
 
 /// Раскрытые в дереве каталоги.

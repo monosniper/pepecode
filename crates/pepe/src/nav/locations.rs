@@ -465,6 +465,7 @@ impl Nav {
             let question = FileColorsRequest {
                 path: path.clone(),
                 from_tabs: true,
+                text: None,
             };
             cx.ask::<Highlighting>(
                 question,

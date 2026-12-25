@@ -569,7 +569,7 @@ impl Snapshot {
     }
 }
 
-fn without_line_break(line: RopeSlice<'_>) -> RopeSlice<'_> {
+pub(crate) fn without_line_break(line: RopeSlice<'_>) -> RopeSlice<'_> {
     let mut len = line.len_chars();
     while len > 0 && matches!(line.char(len - 1), '\n' | '\r') {
         len -= 1;

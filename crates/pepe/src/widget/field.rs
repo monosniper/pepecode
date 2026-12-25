@@ -77,6 +77,21 @@ impl Field {
         self.0.set(text.into());
     }
 
+    /// Вставляет текст вместе с переводами строк.
+    pub fn insert_lines(&mut self, text: &str) {
+        self.0.insert(text);
+    }
+
+    /// Ставит курсор перед символом `index`; с `extends_selection` выделяет от прежнего места.
+    pub fn place(&mut self, index: usize, extends_selection: bool) {
+        self.0.place(index, extends_selection);
+    }
+
+    /// То же, что `press`, но место уже известно.
+    pub fn press_char(&mut self, index: usize, clicks: usize, extends_selection: bool) {
+        self.0.press(index, clicks, extends_selection);
+    }
+
     /// Выделяет символы от `start` до `end`, курсор ставит в `end`.
     pub fn select(&mut self, start: usize, end: usize) {
         self.0.place(start, false);

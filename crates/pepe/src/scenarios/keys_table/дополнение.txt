@@ -7,8 +7,8 @@ Ctrl+Alt+Shift+A | меню:
 Super+A | меню:
 Ctrl+B | меню:; работа: Defining
 Ctrl+Alt+B | меню:; работа: Defining
-Ctrl+Shift+B | ветки:; меню:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; меню:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; меню:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; меню:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+C | курсоры: 1:11-1:0; меню:
 Alt+C | меню:
 Ctrl+Alt+C | курсоры: 1:11-1:0; меню:
@@ -31,8 +31,12 @@ Alt+J | курсоры: 1:3-1:0; меню:
 Ctrl+Alt+J | меню:
 Alt+Shift+J | меню:
 Ctrl+Alt+Shift+J | курсоры: 1:11-1:8 2:11-2:8 1:3-1:0; меню:
-Ctrl+Shift+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | меню:; строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+K | меню:; статус: в проекте нет репозитория git
+Ctrl+Alt+K | меню:; статус: в проекте нет репозитория git
+Ctrl+Shift+K | меню:
+Ctrl+Alt+Shift+K | меню:
+Ctrl+Shift+M | меню:; недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | меню:; недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; меню:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | меню:; работа: Choosing; фоновая работа:
@@ -57,6 +61,8 @@ Ctrl+T | меню:; статус: языковой сервер не умеет 
 Ctrl+Alt+T | меню:; статус: языковой сервер не умеет искать символы по проекту
 Ctrl+Shift+T | меню:; статус: языковой сервер не умеет искать символы по проекту
 Ctrl+Alt+Shift+T | меню:; статус: языковой сервер не умеет искать символы по проекту
+Ctrl+Alt+U | меню:
+Ctrl+Alt+Shift+U | меню:
 Ctrl+V | меню:; чтение буфера:
 Ctrl+Alt+V | меню:; чтение буфера:
 Ctrl+Shift+V | меню:
@@ -161,6 +167,14 @@ Shift+F3 | меню:
 Ctrl+Shift+F3 | меню:
 Alt+Shift+F3 | меню:
 Ctrl+Alt+Shift+F3 | меню:
+F4 | меню:
+Ctrl+F4 | меню:
+Alt+F4 | меню:
+Ctrl+Alt+F4 | меню:
+Shift+F4 | меню:
+Ctrl+Shift+F4 | меню:
+Alt+Shift+F4 | меню:
+Ctrl+Alt+Shift+F4 | меню:
 Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
 Ctrl+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы
 Alt+Shift+F6 | меню:; статус: символ не переименован: языковой сервер не умеет переименовывать символы

@@ -1,0 +1,139 @@
+use std::{collections::BTreeMap, path::PathBuf};
+
+use pepe_core::{Snapshot, diff::LineChange};
+use pepe_lib::vcs::points::SavedPoint;
+
+use crate::{
+    diffs::msg::ComparedFile,
+    exec::{Reply, work::Answer},
+    highlighting::msg::FileLineColors,
+    popup::msg::PopupAnswer,
+    system::ClipboardRead,
+    vcs::msg::WriteResult,
+};
+
+#[derive(Debug)]
+pub enum ChangesMsg {
+    /// Открыть вкладку "Изменения" и поставить курсор в сообщение; если он уже там - вернуть
+    /// дерево файлов.
+    Toggle,
+    /// Поставить курсор в сообщение, открыв вкладку, если она закрыта.
+    ShowMessage,
+    /// Закоммитить с набранным сообщением и отправить.
+    CommitAndPush,
+    /// Узнать о последнем коммите, чтобы дополнить его или отменить.
+    AskLastCommit(LastCommitPurpose),
+    /// Пришло, сколько строк изменено; число - номер состояния репозитория, о котором спросили.
+    Totals(u64, Answer<Option<ChangeTotals>>),
+    /// Файлы добавлены в индекс или убраны из него.
+    IndexChanged(Reply<WriteResult>),
+    /// Коммит кончился.
+    Committed(CommitRequest, Reply<WriteResult>),
+    /// Отказ хука: повторить коммит с хуками или без них.
+    RepeatCommit {
+        without_hooks: bool,
+    },
+    /// Пришло, каков последний коммит.
+    LastCommit(LastCommitPurpose, Answer<Result<LastCommit, String>>),
+    AmendAnswered(LastCommit, Reply<PopupAnswer>),
+    Undone(String, Reply<WriteResult>),
+    /// Пришли сообщения последних коммитов, новые первыми.
+    PastMessages(Answer<Vec<String>>),
+    /// Пришло сообщение, которое git заготовил для начатого слияния.
+    MergeMessage(Answer<Option<String>>),
+    RevertAnswered(String, Reply<PopupAnswer>),
+    Reverted(Reply<WriteResult>),
+    /// F7, Shift+F7: к следующему (1) или прошлому (-1) изменению показанного текста.
+    Jump(isize),
+    /// Нажали отметку изменения с этим номером в тексте.
+    ShowChange(PathBuf, usize),
+    /// Пришёл прежний текст файла, который git знает как `source`.
+    OldText {
+        path: PathBuf,
+        source: String,
+        answer: Answer<Result<OldText, String>>,
+    },
+    /// Текст `revision` сравнен с прежним.
+    Compared {
+        path: PathBuf,
+        revision: u64,
+        answer: Answer<Vec<LineChange>>,
+    },
+    /// Пришли цвета прежнего текста для окошка изменения.
+    OldColors(Reply<FileLineColors>),
+    /// В тексте запроса на слияние развернули строки без изменений под этой строкой.
+    Unfolded(PathBuf, usize),
+    /// Пришли цвета прежнего текста файла запроса.
+    RequestColors(PathBuf, Reply<FileLineColors>),
+    /// Пришли точки, новые первыми.
+    Points(Answer<Vec<SavedPoint>>),
+    PointMade(PointPurpose, Reply<WriteResult>),
+    /// Выбрано, с чем сравнивать рабочую копию: с коммитом или с одной из точек.
+    SourceChosen(Vec<SavedPoint>, Reply<PopupAnswer>),
+    /// Пришло, что изменилось с точки, чей коммит назван.
+    SinceFiles(String, Answer<Result<Vec<FileSincePoint>, String>>),
+    RevertAllAnswered(String, Reply<PopupAnswer>),
+    RevertedAll(Reply<WriteResult>),
+    /// Прочитанное из буфера обмена - сообщению.
+    Pasted(ClipboardRead),
+}
+
+/// Файл, каким он записан в коммите.
+#[derive(Clone, Debug)]
+pub enum OldText {
+    Known(Snapshot),
+    /// Файла тогда не было.
+    Missing,
+    /// Файл двоичный или слишком большой.
+    Unreadable,
+}
+
+/// Сколько строк добавлено и удалено в файлах: в индексе, в рабочей копии и в новых. Пути - от
+/// корня репозитория.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChangeTotals {
+    pub staged: BTreeMap<String, (usize, usize)>,
+    pub unstaged: BTreeMap<String, (usize, usize)>,
+    /// Все новые файлы: `git status` называет новую папку целиком.
+    pub untracked: BTreeMap<String, usize>,
+}
+
+/// Файл, который изменился с точки, и сколько в нём добавлено и удалено строк.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileSincePoint {
+    pub file: ComparedFile,
+    pub lines: (usize, usize),
+}
+
+/// Зачем ставится точка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointPurpose {
+    /// По кнопке.
+    Manual,
+    /// Изменения приняты: дальше считать от неё.
+    Accept,
+}
+
+/// Какой коммит просили.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommitRequest {
+    pub message: String,
+    pub amends: bool,
+    pub without_hooks: bool,
+    pub then_push: bool,
+}
+
+/// Зачем спросили о последнем коммите.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastCommitPurpose {
+    Amend,
+    Undo,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LastCommit {
+    pub message: String,
+    pub is_pushed: bool,
+    /// Есть ли коммит до него.
+    pub has_parent: bool,
+}

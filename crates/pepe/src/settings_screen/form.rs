@@ -38,7 +38,18 @@ impl SettingsScreen {
         }
         let cards = self.cards.as_ref();
 
-        rows::rows(section, &inputs.settings, (cards, &self.report), row_inputs)
+        // Число строк карточки GitLab зависит от того, что известно о подключении.
+        let row_inputs = RowInputs {
+            gitlab: self.gitlab_status.as_ref(),
+            ..*row_inputs
+        };
+
+        rows::rows(
+            section,
+            &inputs.settings,
+            (cards, &self.report),
+            &row_inputs,
+        )
     }
 
     /// Строки открытого раздела с подписями клавиш, состоянием серверов и набранным текстом.
@@ -49,11 +60,16 @@ impl SettingsScreen {
     ) -> Vec<SettingRow<RowAction>> {
         let key_label = |action: KeyAction| inputs.style.keys.get(action).to_owned();
         let language_server = |module: usize| inputs.views.read::<LanguageServer>(&module).cloned();
-        let typed_gitlab = screen.gitlab.as_ref().map(Field::text);
+        let typed_gitlab = screen
+            .gitlab
+            .as_ref()
+            .filter(|_| !screen.edits_token)
+            .map(Field::text);
         let row_inputs = RowInputs {
             key_label: &key_label,
             language_server: &language_server,
             typed_gitlab,
+            gitlab: self.gitlab_status.as_ref(),
         };
 
         self.rows(screen.section, inputs, &row_inputs)

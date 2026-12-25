@@ -4,8 +4,8 @@ Shift+A | вкладки: a.txt*+; курсоры: 1:5 2:5; текст: "alpha b
 Ctrl+Shift+A | курсоры: 3:0-0:0
 Ctrl+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
 Ctrl+Alt+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
-Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+D | вкладки: a.txt*+; курсоры: 2:4 4:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n    baz(foo, 2);\n"
 Ctrl+Alt+D | вкладки: a.txt*+; курсоры: 2:4 4:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n    baz(foo, 2);\n"
 Ctrl+Shift+D | вкладки: a.txt*+; курсоры: 2:4 4:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n    baz(foo, 2);\n"
@@ -20,8 +20,10 @@ Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Пере�
 Alt+J | курсоры: 1:4 2:7-2:4
 Alt+Shift+J | курсоры: 1:4
 Ctrl+Alt+Shift+J | курсоры: 2:7-2:4
-Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+K | статус: в проекте нет репозитория git
+Ctrl+Alt+K | статус: в проекте нет репозитория git
+Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:

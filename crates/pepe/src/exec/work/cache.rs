@@ -125,6 +125,7 @@ impl AnswerCaches {
             WorkQueue::Git => self.git.invalidate(invalidation),
             WorkQueue::Reads
             | WorkQueue::Writes
+            | WorkQueue::GitWrites
             | WorkQueue::Rescue
             | WorkQueue::FileOps
             | WorkQueue::Programs

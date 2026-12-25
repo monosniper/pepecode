@@ -31,6 +31,10 @@ Alt+J | меню:
 Ctrl+Alt+J | меню:
 Alt+Shift+J | меню:
 Ctrl+Alt+Shift+J | меню:
+Ctrl+K | меню:
+Ctrl+Alt+K | меню:
+Ctrl+Shift+K | меню:
+Ctrl+Alt+Shift+K | меню:
 Ctrl+Shift+M | меню:
 Ctrl+Alt+Shift+M | меню:
 Ctrl+Shift+N | меню:
@@ -57,6 +61,8 @@ Ctrl+T | меню:
 Ctrl+Alt+T | меню:
 Ctrl+Shift+T | меню:
 Ctrl+Alt+Shift+T | меню:
+Ctrl+Alt+U | меню:
+Ctrl+Alt+Shift+U | меню:
 Ctrl+V | меню:
 Ctrl+Alt+V | меню:
 Ctrl+Shift+V | меню:
@@ -161,6 +167,14 @@ Shift+F3 | меню:
 Ctrl+Shift+F3 | меню:
 Alt+Shift+F3 | меню:
 Ctrl+Alt+Shift+F3 | меню:
+F4 | меню:
+Ctrl+F4 | меню:
+Alt+F4 | меню:
+Ctrl+Alt+F4 | меню:
+Shift+F4 | меню:
+Ctrl+Shift+F4 | меню:
+Alt+Shift+F4 | меню:
+Ctrl+Alt+Shift+F4 | меню:
 Shift+F6 | меню:
 Ctrl+Shift+F6 | меню:
 Alt+Shift+F6 | меню:

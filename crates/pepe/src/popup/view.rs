@@ -6,7 +6,7 @@ use pepe_ui::{
         self, PixelRect, UiStyle,
         parts::{
             ButtonKind, Check, Focus, ModalDialog, ModalFile, POPUP_ROWS, PopupKind, PopupLayout,
-            PopupRow, PopupView, RowIcon, popup_page,
+            PopupRow, PopupView, RowAside, RowIcon, popup_page,
         },
     },
     text::t,
@@ -14,7 +14,7 @@ use pepe_ui::{
 
 use super::{
     menu::USAGE_KINDS,
-    msg::{Anchor, Item, ItemIcon},
+    msg::{Anchor, Item, ItemIcon, QuestionAside, QuestionRow},
 };
 use crate::{
     exec::{
@@ -33,8 +33,8 @@ pub struct DialogView {
     pub text: String,
     /// Строки с флажками: имя, папка, стоит ли флажок.
     pub checks: Vec<(String, String, bool)>,
-    /// Файлы: имя, папка, число правок.
-    pub files: Vec<(String, String, usize)>,
+    /// Файлы и прочие строки, которые только показывают.
+    pub files: Vec<QuestionRow>,
     /// Верхняя видимая строка с флажком или файл.
     pub first_row: usize,
     /// Подсказка под строками с флажками.
@@ -69,10 +69,15 @@ impl DialogView {
             .iter()
             .map(|(name, dir, on)| (&name[..], &dir[..], *on));
         let checks: Vec<Check> = checks.map(check).collect();
-        let files = self.files.iter().map(|(name, dir, count)| ModalFile {
-            name,
-            dir,
-            count: *count,
+        let files = self.files.iter().map(|row| ModalFile {
+            icon: row.icon,
+            name: &row.name,
+            dir: &row.detail,
+            aside: match &row.aside {
+                QuestionAside::Text(text) => RowAside::Text(text),
+                QuestionAside::Count(count) => RowAside::Count(*count),
+                QuestionAside::Lines(added, deleted) => RowAside::Lines(*added, *deleted),
+            },
         });
         let files: Vec<ModalFile> = files.collect();
         let buttons = self.buttons.iter().map(|(label, kind)| (&label[..], *kind));
@@ -239,6 +244,7 @@ fn row_icon(item: &Item) -> RowIcon<'_> {
         (None, Some(ItemIcon::FolderOpen)) => RowIcon::Icon(Icon::FolderOpen),
         (None, Some(ItemIcon::Check)) => RowIcon::Icon(Icon::Check),
         (None, Some(ItemIcon::Search)) => RowIcon::Icon(Icon::Search),
+        (None, Some(ItemIcon::Action(icon))) => RowIcon::Icon(icon),
         (None, Some(ItemIcon::Fix)) => RowIcon::Warning(Icon::Bulb),
     }
 }

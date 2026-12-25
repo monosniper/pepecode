@@ -188,14 +188,14 @@ impl Harness {
         self.system.state().chosen_folder = chosen;
     }
 
+    /// Отчёт о подключениях падает.
+    pub fn break_connections_report(&self) {
+        self.system.state().breaks_report = true;
+    }
+
     /// Проекты, открытые в новых окнах с прошлого вызова.
     pub fn launched(&self) -> Vec<PathBuf> {
-        let launches = std::mem::take(&mut self.system.state().git.launches);
-        let root = |(root, base, label): (PathBuf, Option<String>, Option<String>)| {
-            assert_eq!((base, label), (None, None), "окно без просмотра ветки");
-            root
-        };
-        launches.into_iter().map(root).collect()
+        std::mem::take(&mut self.system.state().git.launches)
     }
 
     /// Чтение (`read_panics`) или запись (`write_panics`) каталога состояния паникуют.

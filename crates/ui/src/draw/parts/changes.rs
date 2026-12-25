@@ -1,0 +1,751 @@
+//! Вкладка "Изменения" панели файлов: группы изменённых файлов и под ними сообщение коммита с
+//! кнопкой.
+
+use super::{
+    FieldState, FilledButton, FilledButtonKind, GhostButton, InputView, Painter, RowBackground,
+    RowState, Surface, TextBoxLayout,
+};
+use crate::{
+    draw::{Face, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size, UiStyle, layout::SPACE},
+    git_status::GitStatus,
+    keys::KeyAction,
+    theme::Theme,
+};
+
+/// Размеры при масштабе 1: шапка группы и поля её строки, строка файла, кнопки строк, буква
+/// состояния и промежутки.
+const GROUP: f32 = 36.0;
+const GROUP_TOP: f32 = 8.0;
+const GROUP_PAD: f32 = 16.0;
+const FILE: f32 = 24.0;
+const BUTTON: f32 = 24.0;
+const LETTER: f32 = 12.0;
+const GAP: f32 = 8.0;
+const DIR_GAP: f32 = 4.0;
+const NAME_LEFT: f32 = 24.0;
+/// Метка "частично".
+const BADGE: f32 = 18.0;
+const BADGE_PAD: f32 = 6.0;
+/// Ряд под списком: с чем сравнивают рабочую копию и кнопка точки.
+const BAR: f32 = 32.0;
+/// Поле коммита: поля вокруг, высота поля сообщения и ряда кнопок.
+const COMMIT_PAD: f32 = 12.0;
+const MESSAGE: f32 = 64.0;
+const COMMIT_BUTTON: f32 = 28.0;
+const COMMIT_GAP: f32 = 6.0;
+
+/// Строка списка.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChangeRow<'a> {
+    Group {
+        label: &'a str,
+        count: usize,
+        /// Кнопка, которая переносит всю группу.
+        button: Option<Icon>,
+    },
+    File(ChangedFileRow<'a>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChangedFileRow<'a> {
+    pub name: &'a str,
+    /// Папка от корня репозитория.
+    pub dir: &'a str,
+    pub status: GitStatus,
+    /// Сколько строк добавлено и удалено.
+    pub lines: (usize, usize),
+    /// Подпись файла, который добавлен в индекс не целиком; пустая - её нет.
+    pub badge: &'a str,
+    /// Кнопка строки; видна под указателем и у выбранной.
+    pub button: Option<Icon>,
+}
+
+/// Нижняя часть вкладки.
+pub struct ChangesFooter<'a> {
+    /// С чем сравнивают рабочую копию: с коммитом или с точкой.
+    pub source: &'a str,
+    pub content: FooterContent<'a>,
+}
+
+pub enum FooterContent<'a> {
+    Commit(CommitView<'a>),
+    /// Файлы показаны с точки: что с ними сделать.
+    Point {
+        accept: &'a str,
+        revert: &'a str,
+        /// С точки ничего не изменилось.
+        is_empty: bool,
+    },
+}
+
+/// Сообщение и кнопка коммита.
+pub struct CommitView<'a> {
+    pub input: InputView<'a>,
+    /// Первый видимый ряд сообщения.
+    pub first_row: usize,
+    pub placeholder: &'a str,
+    pub has_focus: bool,
+    pub label: &'a str,
+    pub can_commit: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangesSpot {
+    Row(usize),
+    /// Кнопка строки или шапки группы с этим номером.
+    RowButton(usize),
+    Message,
+    Commit,
+    /// Стрелка у кнопки коммита.
+    CommitMenu,
+    /// Кнопка, у которой выбирают, с чем сравнивать.
+    Source,
+    /// Кнопка, которая ставит точку.
+    MakePoint,
+    AcceptAll,
+    RevertAll,
+}
+
+/// Буква состояния, как в `git status`.
+pub fn status_letter(status: GitStatus) -> &'static str {
+    match status {
+        GitStatus::Modified => "M",
+        GitStatus::Added => "A",
+        GitStatus::Untracked => "U",
+        GitStatus::Deleted => "D",
+        GitStatus::Renamed => "R",
+        GitStatus::Conflict => "!",
+        GitStatus::Ignored => "",
+    }
+}
+
+pub(super) fn status_color(theme: &Theme, status: GitStatus) -> u32 {
+    match status {
+        GitStatus::Modified | GitStatus::Renamed => theme.modified,
+        GitStatus::Added => theme.added,
+        GitStatus::Untracked => theme.untracked,
+        GitStatus::Deleted => theme.deleted,
+        GitStatus::Conflict => theme.conflict,
+        GitStatus::Ignored => theme.dim,
+    }
+}
+
+/// Верх и низ каждой строки списка от его начала, в пикселях.
+pub fn change_row_edges(style: &UiStyle, is_group: impl Iterator<Item = bool>) -> Vec<(f64, f64)> {
+    let mut top = 0;
+    let row_edges = is_group.map(|is_group| {
+        let start = top;
+        top += style.scale.size(if is_group { GROUP } else { FILE });
+
+        (start as f64, top as f64)
+    });
+
+    row_edges.collect()
+}
+
+/// Раскладка вкладки в области `size`; места отсчитываются от её угла.
+pub struct ChangesLayout {
+    /// Высота списка над нижней частью.
+    pub list_height: usize,
+    height: usize,
+    width: f32,
+    source: Rect,
+    point: Rect,
+    /// Показаны изменения с точки: вместо сообщения и коммита - две кнопки.
+    is_since_point: bool,
+    pub message: TextBoxLayout,
+    commit: Rect,
+    menu: Rect,
+}
+
+impl ChangesLayout {
+    pub fn new(
+        painter: &Painter,
+        area: PixelRect,
+        (message, source, is_since_point): (&str, &str, bool),
+    ) -> Self {
+        let scale = painter.style.scale;
+        let px = |size: f32| scale.size(size);
+        let width = area.width as f32;
+        let message_height = if is_since_point {
+            0
+        } else {
+            px(MESSAGE) + px(GAP)
+        };
+        let commit_height = px(COMMIT_PAD) * 2 + message_height + px(COMMIT_BUTTON);
+        let list_height = area.height.saturating_sub(commit_height + px(BAR));
+        let bar_top = list_height as i32 + (px(BAR) - px(BUTTON)) as i32 / 2 + px(1.0) as i32;
+        let (left, right) = (
+            painter.scaled(COMMIT_PAD),
+            width - painter.scaled(COMMIT_PAD),
+        );
+        let message_rect = Rect {
+            left,
+            top: (list_height + px(BAR)) as i32
+                + if is_since_point {
+                    px(COMMIT_PAD) as i32
+                } else {
+                    0
+                },
+            width: (right - left).max(1.0),
+            height: if is_since_point { 0 } else { px(MESSAGE) },
+        };
+        let buttons_top = message_rect.top + message_height as i32;
+        let point = Rect {
+            left: right - painter.scaled(BUTTON),
+            top: bar_top,
+            width: painter.scaled(BUTTON),
+            height: px(BUTTON),
+        };
+        let source_width = painter.width(Face::Caption, source)
+            + painter.style.scale.icon(Size::S12)
+            + painter.scaled(3.0 * COMMIT_GAP);
+        let source = Rect {
+            left: left - painter.scaled(COMMIT_GAP),
+            top: bar_top,
+            width: source_width.min(point.left - left).max(0.0),
+            height: px(BUTTON),
+        };
+        if is_since_point {
+            let half = ((right - left - painter.scaled(COMMIT_GAP)) / 2.0).max(0.0);
+            let button = |left| Rect {
+                left,
+                top: buttons_top,
+                width: half,
+                height: px(COMMIT_BUTTON),
+            };
+
+            return ChangesLayout {
+                list_height,
+                height: area.height,
+                width,
+                source,
+                point,
+                is_since_point,
+                message: TextBoxLayout::new(painter, message_rect, message),
+                commit: button(left),
+                menu: button(right - half),
+            };
+        }
+        let menu = Rect {
+            left: right - painter.scaled(COMMIT_BUTTON),
+            top: buttons_top,
+            width: painter.scaled(COMMIT_BUTTON),
+            height: px(COMMIT_BUTTON),
+        };
+
+        ChangesLayout {
+            list_height,
+            height: area.height,
+            width,
+            source,
+            point,
+            is_since_point,
+            message: TextBoxLayout::new(painter, message_rect, message),
+            commit: Rect {
+                left,
+                top: buttons_top,
+                width: (menu.left - painter.scaled(COMMIT_GAP) - left).max(0.0),
+                height: px(COMMIT_BUTTON),
+            },
+            menu,
+        }
+    }
+
+    /// Место кнопки строки, верх которой в точке `top` списка.
+    fn row_button(&self, painter: &Painter, row: &ChangeRow, top: i32) -> Option<Rect> {
+        let side = painter.style.scale.size(BUTTON);
+        let button = |right: f32, top: i32| Rect {
+            left: right - painter.scaled(BUTTON),
+            top,
+            width: painter.scaled(BUTTON),
+            height: side,
+        };
+        match row {
+            ChangeRow::Group { button: None, .. } => None,
+            ChangeRow::Group { .. } => {
+                let right = self.width - painter.scaled(GAP);
+
+                Some(button(
+                    right,
+                    top + painter.style.scale.size(GROUP_TOP) as i32,
+                ))
+            }
+            ChangeRow::File(file) => {
+                file.button?;
+
+                Some(button(self.aside_left(painter, file), top))
+            }
+        }
+    }
+
+    /// Левый край сведений у правого края строки файла: счётчиков строк и буквы.
+    fn aside_left(&self, painter: &Painter, file: &ChangedFileRow) -> f32 {
+        let letter_left = self.width - painter.scaled(SPACE + GAP + LETTER);
+        let measured = |sign: char, count: usize| match count {
+            0 => 0.0,
+            _ => painter.width(Face::Small, &format!("{sign}{count}")),
+        };
+        let (added, deleted) = file.lines;
+        let gap = if added > 0 && deleted > 0 {
+            painter.scaled(GAP)
+        } else {
+            0.0
+        };
+        let totals = measured('+', added) + measured('-', deleted) + gap;
+
+        letter_left - painter.scaled(GAP) - totals - painter.scaled(DIR_GAP)
+    }
+
+    /// Что под точкой `at`; `row` - строка списка под ней и верх строки.
+    pub fn under(
+        &self,
+        painter: &Painter,
+        at: (f64, f64),
+        row: Option<(usize, &ChangeRow, i32)>,
+    ) -> Option<ChangesSpot> {
+        let [first, second] = match self.is_since_point {
+            true => [ChangesSpot::AcceptAll, ChangesSpot::RevertAll],
+            false => [ChangesSpot::Commit, ChangesSpot::CommitMenu],
+        };
+        let places = [
+            (self.source, ChangesSpot::Source),
+            (self.point, ChangesSpot::MakePoint),
+            (self.message.rect, ChangesSpot::Message),
+            (self.commit, first),
+            (self.menu, second),
+        ];
+        if let Some((_, spot)) = places.into_iter().find(|(rect, _)| rect.contains(at)) {
+            return Some(spot);
+        }
+        let (index, row, top) = row.filter(|_| at.1 < self.list_height as f64)?;
+        let is_on_button =
+            (self.row_button(painter, row, top)).is_some_and(|rect| rect.contains(at));
+
+        match (row, is_on_button) {
+            (_, true) => Some(ChangesSpot::RowButton(index)),
+            (ChangeRow::File(_), false) => Some(ChangesSpot::Row(index)),
+            (ChangeRow::Group { .. }, false) => None,
+        }
+    }
+
+    /// Место кнопки `spot`: у неё стоят подсказка и меню.
+    pub fn button_rect(
+        &self,
+        painter: &Painter,
+        spot: ChangesSpot,
+        row: Option<(&ChangeRow, i32)>,
+    ) -> Option<Rect> {
+        match spot {
+            ChangesSpot::Commit | ChangesSpot::AcceptAll => Some(self.commit),
+            ChangesSpot::CommitMenu | ChangesSpot::RevertAll => Some(self.menu),
+            ChangesSpot::Source => Some(self.source),
+            ChangesSpot::MakePoint => Some(self.point),
+            ChangesSpot::Message => Some(self.message.rect),
+            ChangesSpot::Row(_) | ChangesSpot::RowButton(_) => {
+                let (row, top) = row?;
+
+                self.row_button(painter, row, top)
+            }
+        }
+    }
+
+    /// Рисует видимые строки `rows` (номер, строка, верх) и поле коммита. У выбранной строки сказано,
+    /// у списка ли клавиши.
+    pub fn paint<'a>(
+        &self,
+        painter: &mut Painter,
+        rows: impl Iterator<Item = (usize, ChangeRow<'a>, i32)>,
+        (selected, hovered): (Option<(usize, bool)>, Option<ChangesSpot>),
+        footer: &ChangesFooter,
+    ) {
+        let theme = painter.style.theme;
+        let edges = (0.0, self.width);
+        let commit_top = self.list_height as i32;
+        let list = PixelRect {
+            left: 0,
+            top: 0,
+            width: self.width as usize,
+            height: self.list_height,
+        };
+        (painter.out).fill(edges, 0, self.height, theme.chrome);
+        painter.part(list, |painter| {
+            for (index, row, top) in rows {
+                let hovered = match hovered {
+                    Some(ChangesSpot::Row(row)) if row == index => Some(false),
+                    Some(ChangesSpot::RowButton(row)) if row == index => Some(true),
+                    _ => None,
+                };
+                let button = self.row_button(painter, &row, top);
+                match &row {
+                    ChangeRow::Group {
+                        label,
+                        count,
+                        button: icon,
+                    } => self.paint_group(painter, (label, *count), top, (*icon, button, hovered)),
+                    ChangeRow::File(file) => {
+                        let mark = match selected {
+                            Some((selected, has_focus)) if selected == index => match has_focus {
+                                true => RowState::Selected,
+                                false => RowState::Shown,
+                            },
+                            _ => RowState::Plain,
+                        };
+                        self.paint_file(painter, file, top, (mark, button, hovered));
+                    }
+                }
+            }
+        });
+        let hair = painter.style.on_chrome(HAIRLINE_ALPHA);
+        let border = painter.style.scale.size(1.0);
+        painter.out.fill(edges, commit_top, border, hair);
+        self.paint_bar(painter, footer.source, hovered);
+        match &footer.content {
+            FooterContent::Commit(commit) => self.paint_commit(painter, commit, hovered),
+            FooterContent::Point {
+                accept,
+                revert,
+                is_empty,
+            } => {
+                let button = |rect, kind, label, spot| FilledButton {
+                    rect,
+                    kind,
+                    surface: theme.chrome,
+                    hovered: hovered == Some(spot),
+                    disabled: *is_empty,
+                    focus: false,
+                    icon: None,
+                    label,
+                    key: None,
+                };
+                let primary = FilledButtonKind::Primary;
+                let accept = button(self.commit, primary, *accept, ChangesSpot::AcceptAll);
+                painter.centered_solid(accept, None);
+                let secondary = FilledButtonKind::Secondary;
+                painter.solid(button(self.menu, secondary, "", ChangesSpot::RevertAll));
+                let color = if *is_empty {
+                    theme.disabled
+                } else {
+                    theme.text
+                };
+                let left =
+                    self.menu.left + (self.menu.width - painter.width(Face::Strong, revert)) / 2.0;
+                let scale = painter.style.scale;
+                let top = scale.centered(Face::Strong, self.menu.top, self.menu.height);
+                painter.write(Face::Strong, revert, (left, top), color);
+            }
+        }
+    }
+
+    fn paint_bar(&self, painter: &mut Painter, source: &str, hovered: Option<ChangesSpot>) {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let is_hovered = |spot| hovered == Some(spot);
+        let button = ghost(self.source, theme.chrome, is_hovered(ChangesSpot::Source));
+        let color = painter.ghost(button, theme.muted);
+        let rect = self.source;
+        let icon_left = rect.right() - painter.scaled(COMMIT_GAP) - scale.icon(Size::S12);
+        let left = rect.left + painter.scaled(COMMIT_GAP);
+        let room = icon_left - painter.scaled(COMMIT_GAP) - left;
+        let label = (painter.fonts).fit(Face::Caption, source, room, scale);
+        let top = scale.centered(Face::Caption, rect.top, rect.height);
+        painter.out.text(&label, (left, top), color);
+        let row = (icon_left, rect.top, rect.height);
+        painter.icon(Icon::ChevronDown, Size::S12, row, color);
+        let button = ghost(self.point, theme.chrome, is_hovered(ChangesSpot::MakePoint));
+        painter.icon_button((Icon::Commit, theme.muted), button);
+    }
+
+    fn paint_group(
+        &self,
+        painter: &mut Painter,
+        (label, count): (&str, usize),
+        top: i32,
+        (icon, button, hovered): (Option<Icon>, Option<Rect>, Option<bool>),
+    ) {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let top = top + scale.size(GROUP_TOP) as i32;
+        let height = scale.size(BUTTON);
+        let left = painter.scaled(SPACE + GROUP_PAD);
+        let at = (left, scale.centered(Face::Label, top, height));
+        let width = painter.write(Face::Label, label, at, theme.muted);
+        let at = (
+            left + width + painter.scaled(DIR_GAP),
+            scale.centered(Face::Small, top, height),
+        );
+        painter.write(Face::Small, &count.to_string(), at, theme.dim);
+        if let Some((icon, rect)) = icon.zip(button) {
+            painter.icon_button(
+                (icon, theme.muted),
+                ghost(rect, theme.chrome, hovered == Some(true)),
+            );
+        }
+    }
+
+    fn paint_file(
+        &self,
+        painter: &mut Painter,
+        file: &ChangedFileRow,
+        top: i32,
+        (mark, button, hovered): (RowState, Option<Rect>, Option<bool>),
+    ) {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let height = scale.size(FILE);
+        let left = painter.scaled(SPACE);
+        let row_colors = painter.row(RowBackground {
+            rect: Rect {
+                left,
+                top,
+                width: self.width - 2.0 * left,
+                height,
+            },
+            mark,
+            hovered: hovered.is_some(),
+            surface: Surface::Chrome,
+        });
+        let color = status_color(&theme, file.status);
+        let letter_left = self.width - painter.scaled(SPACE + GAP + LETTER);
+        let letter = status_letter(file.status);
+        let letter_at = (
+            letter_left + (painter.scaled(LETTER) - painter.width(Face::Small, letter)) / 2.0,
+            scale.centered(Face::Small, top, height),
+        );
+        painter.write(Face::Small, letter, letter_at, color);
+        let totals_right = letter_left - painter.scaled(GAP);
+        painter.line_totals(file.lines, (totals_right, top, height));
+        let mut right = self.aside_left(painter, file);
+        if let Some((icon, rect)) = file.button.zip(button)
+            && (mark != RowState::Plain || hovered.is_some())
+        {
+            let ghost = ghost(rect, row_colors.fill, hovered == Some(true));
+            painter.icon_button((icon, theme.muted), ghost);
+            right = rect.left;
+        }
+        if !file.badge.is_empty() {
+            right = self.paint_badge(painter, file.badge, (right, top, height), row_colors.fill);
+        }
+        let (icon, icon_color) = painter.file_icon(file.name, row_colors.faint);
+        painter.icon(icon, Size::S16, (left, top, height), icon_color);
+        let name_left = left + painter.scaled(NAME_LEFT);
+        let room = right - painter.scaled(DIR_GAP) - name_left;
+        let name = painter.fonts.fit(Face::Body, file.name, room, scale);
+        let name_top = scale.centered(Face::Body, top, height);
+        painter.out.text(&name, (name_left, name_top), color);
+        let dir_left = name_left + name.width() + painter.scaled(DIR_GAP);
+        let dir_room = right - painter.scaled(DIR_GAP) - dir_left;
+        let mut end = name_left + name.width();
+        if !file.dir.is_empty() && dir_room > painter.scaled(LETTER) {
+            let dir = painter.fonts.fit(Face::Caption, file.dir, dir_room, scale);
+            let dir_top = scale.centered(Face::Caption, top, height);
+            painter
+                .out
+                .text(&dir, (dir_left, dir_top), row_colors.faint);
+            end = dir_left + dir.width();
+        }
+        if file.status == GitStatus::Deleted {
+            let thickness = scale.size(1.0);
+            let middle = top + height as i32 / 2;
+            painter.out.fill((name_left, end), middle, thickness, color);
+        }
+    }
+
+    /// Рисует метку у правого края `right`; возвращает её левый край.
+    fn paint_badge(
+        &self,
+        painter: &mut Painter,
+        label: &str,
+        (right, top, height): (f32, i32, usize),
+        surface: u32,
+    ) -> f32 {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let badge_height = scale.size(BADGE);
+        let width = painter.width(Face::Label, label) + painter.scaled(2.0 * BADGE_PAD);
+        let left = right - width - painter.scaled(DIR_GAP);
+        let badge_top = top + (height - badge_height) as i32 / 2;
+        let fill = crate::draw::canvas::blend(surface, theme.text, crate::draw::FILL_ACTIVE);
+        let radius = painter.scaled(4.0);
+        (painter.out).round(
+            (left, left + width),
+            (badge_top, badge_height),
+            radius,
+            fill,
+        );
+        let at = (
+            left + painter.scaled(BADGE_PAD),
+            scale.centered(Face::Label, badge_top, badge_height),
+        );
+        painter.write(Face::Label, label, at, theme.muted);
+
+        left
+    }
+
+    fn paint_commit(
+        &self,
+        painter: &mut Painter,
+        commit: &CommitView,
+        hovered: Option<ChangesSpot>,
+    ) {
+        let theme = painter.style.theme;
+        let state = FieldState {
+            focus: commit.has_focus,
+            hovered: hovered == Some(ChangesSpot::Message),
+            is_error: false,
+        };
+        let shown = (commit.first_row, commit.placeholder);
+        self.message.paint(painter, commit.input, shown, state);
+        let button = FilledButton {
+            rect: self.commit,
+            kind: FilledButtonKind::Primary,
+            surface: theme.chrome,
+            hovered: hovered == Some(ChangesSpot::Commit),
+            disabled: !commit.can_commit,
+            focus: false,
+            icon: None,
+            label: commit.label,
+            key: None,
+        };
+        painter.centered_solid(button, Some(KeyAction::GitCommit));
+        let menu_button = FilledButton {
+            rect: self.menu,
+            kind: FilledButtonKind::Secondary,
+            hovered: hovered == Some(ChangesSpot::CommitMenu),
+            disabled: false,
+            label: "",
+            ..button
+        };
+        painter.solid(menu_button);
+        let icon_left =
+            self.menu.left + (self.menu.width - painter.style.scale.icon(Size::S16)) / 2.0;
+        let place = (icon_left, self.menu.top, self.menu.height);
+        painter.icon(Icon::ChevronDown, Size::S16, place, theme.muted);
+    }
+}
+
+fn ghost(rect: Rect, surface: u32, hovered: bool) -> GhostButton {
+    GhostButton {
+        rect,
+        radius: 4.0,
+        surface,
+        hovered,
+        is_on: false,
+        disabled: false,
+    }
+}
+
+impl Painter<'_> {
+    /// Рисует кнопку шире её содержимого: надпись и клавиша `key` стоят посередине. Клавиша
+    /// пропадает, если не помещается.
+    pub(crate) fn centered_solid(&mut self, button: FilledButton, key: Option<KeyAction>) {
+        let height = button.rect.height as f32 / self.style.scale.ui;
+        let mut key = key;
+        let mut width = self.solid_width(height, (button.icon, button.label, key));
+        if width > button.rect.width {
+            key = None;
+            width = self.solid_width(height, (button.icon, button.label, key));
+        }
+        self.solid(FilledButton {
+            icon: None,
+            label: "",
+            key: None,
+            ..button
+        });
+        let content = Rect {
+            left: button.rect.left + ((button.rect.width - width) / 2.0).max(0.0).round(),
+            width: width.min(button.rect.width),
+            ..button.rect
+        };
+        self.solid(FilledButton {
+            rect: content,
+            key,
+            focus: false,
+            ..button
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts};
+
+    fn file<'a>(name: &'a str, dir: &'a str) -> ChangedFileRow<'a> {
+        ChangedFileRow {
+            name,
+            dir,
+            status: GitStatus::Modified,
+            lines: (14, 2),
+            badge: "",
+            button: Some(Icon::Plus),
+        }
+    }
+
+    #[test]
+    fn parts_are_found_where_they_are_drawn() {
+        let fonts = Fonts::new();
+        let painter = Painter {
+            out: &mut DrawList::default(),
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let area = PixelRect {
+            left: 0,
+            top: 0,
+            width: 340,
+            height: 800,
+        };
+        let layout = ChangesLayout::new(&painter, area, ("", "", false));
+        assert_eq!(layout.list_height, 800 - 156);
+        let row = ChangeRow::File(file("a.rs", "src"));
+        let at = |x: f32, y: i32, row| layout.under(&painter, (x.into(), y.into()), row);
+        let rect = layout.row_button(&painter, &row, 48).unwrap();
+        let shown = Some((3, &row, 48));
+        assert_eq!(
+            at(rect.left + 2.0, 50, shown),
+            Some(ChangesSpot::RowButton(3))
+        );
+        assert_eq!(at(20.0, 50, shown), Some(ChangesSpot::Row(3)));
+        assert_eq!(at(20.0, 690, None), Some(ChangesSpot::Message));
+        let commit = (layout.commit.left + 1.0, layout.commit.top + 1);
+        assert_eq!(at(commit.0, commit.1, None), Some(ChangesSpot::Commit));
+        let menu = (layout.menu.left + 1.0, layout.menu.top + 1);
+        assert_eq!(at(menu.0, menu.1, None), Some(ChangesSpot::CommitMenu));
+        let group = ChangeRow::Group {
+            label: "В индексе",
+            count: 3,
+            button: Some(Icon::Minus),
+        };
+        assert_eq!(at(20.0, 10, Some((0, &group, 0))), None, "шапка группы");
+        let button = layout.row_button(&painter, &group, 0).unwrap();
+        let spot = at(button.left + 1.0, button.top + 1, Some((0, &group, 0)));
+        assert_eq!(spot, Some(ChangesSpot::RowButton(0)));
+    }
+
+    /// Имя, папка и сведения справа не налезают друг на друга даже в узкой панели.
+    #[test]
+    fn long_names_leave_room_for_the_totals() {
+        let fonts = Fonts::new();
+        for width in [120, 200, 340] {
+            let mut out = DrawList::default();
+            let painter = &mut Painter {
+                out: &mut out,
+                style: &DEFAULT_STYLE,
+                fonts: &fonts,
+            };
+            let area = PixelRect {
+                left: 0,
+                top: 0,
+                width,
+                height: 400,
+            };
+            let layout = ChangesLayout::new(painter, area, ("", "", false));
+            let file = ChangedFileRow {
+                badge: "частично",
+                ..file("ОченьДлинноеИмяФайла.php", "app/Services/Security")
+            };
+            layout.paint_file(painter, &file, 0, (RowState::Selected, None, None));
+            let texts = out.texts();
+            let totals = texts.iter().find(|it| it.text == "+14").unwrap();
+            let name = texts.iter().find(|it| it.text.starts_with('О'));
+            assert!(name.is_none_or(|name| name.left + name.width <= totals.left));
+        }
+    }
+}

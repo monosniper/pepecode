@@ -108,7 +108,7 @@
 @ session/mod.rs
 -                    Some(_) => {
 -                        let query = Query::new(WorkQueue::Programs, move |system| {
--                            system.open_window(&root, None, None)
+-                            system.open_window(&root)
 -                        });
 -                        cx.query(query.in_slot(OPEN_WINDOW), SessionMsg::LaunchFinished);
 -                    }

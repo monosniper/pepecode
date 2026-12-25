@@ -50,6 +50,7 @@ use crate::{
     system::{System, UpdateSetup, WatchEvent},
     texts::msg::{OpenParams, TextsMsg},
     unsaved_changes::msg::UnsavedChangesMsg,
+    vcs::view::OpenedRequest,
 };
 
 const PREPARE: RequestSlot = RequestSlot::new("prepare updates");
@@ -95,8 +96,6 @@ enum LastCheck {
 struct UpdateState {
     /// Откуда запущен редактор; `None` - ещё не известно.
     setup: Option<UpdateSetup>,
-    /// Окно просмотра ветки.
-    is_review: bool,
     /// Описание последнего выпуска, если он новее запущенной версии.
     latest: Option<Description>,
     stage: Stage,
@@ -108,8 +107,8 @@ struct UpdateState {
 
 pub struct Updates {
     state: TrackedMap<UpdateState>,
-    /// С чем пришло `UpdatesMsg::Start`; `None` - ещё не приходило.
-    is_review: Option<bool>,
+    /// Пришло `UpdatesMsg::Start`.
+    is_started: bool,
     versions_watch: Option<Subscription>,
     /// Версия, которую просили больше не показывать.
     postponed: Option<Version>,
@@ -194,9 +193,10 @@ impl UpdateState {
             }
             (Stage::Ready(version), _) => {
                 let chat = views.read::<Activity>(&ComponentId::ClaudeChats);
-                // Вкладки помнит сеанс проекта, а у просмотра ветки и у окна без проекта его нет.
+                // Вкладки помнит сеанс проекта, а у запроса на слияние и у окна без проекта его нет.
                 views.read::<Project>(&());
-                let keeps_tabs = !self.is_review && views.views().project().is_some();
+                let is_review = views.read::<OpenedRequest>(&()).is_some();
+                let keeps_tabs = !is_review && views.views().project().is_some();
                 let warning = match (chat, keeps_tabs) {
                     (Some(Some(_)), _) => RestartWarning::Chat,
                     (_, false) => RestartWarning::Tabs,
@@ -283,7 +283,7 @@ impl Default for Updates {
     fn default() -> Self {
         Updates {
             state: TrackedMap::with_initial([((), UpdateState::default())]),
-            is_review: None,
+            is_started: false,
             versions_watch: None,
             postponed: None,
             is_checking: false,
@@ -337,11 +337,10 @@ impl Updates {
     }
 
     fn prepared(&mut self, setup: UpdateSetup, postponed: Option<Version>, cx: &mut Cx<Self>) {
-        let is_review = self.is_review.unwrap_or(false);
         let versions = setup.versions.clone();
         self.postponed = postponed;
         if let Some(state) = self.state.get_mut(&(), cx) {
-            (state.setup, state.is_review) = (Some(setup), is_review);
+            state.setup = Some(setup);
         }
         if !self.can_update() {
             return;
@@ -559,8 +558,8 @@ impl Component for Updates {
 
     fn handle(&mut self, msg: UpdatesMsg, cx: &mut Cx<Self>) {
         match msg {
-            UpdatesMsg::Start { is_review } => {
-                self.is_review = Some(is_review);
+            UpdatesMsg::Start => {
+                self.is_started = true;
                 self.prepare(cx);
             }
             UpdatesMsg::Prepared(
@@ -743,11 +742,11 @@ impl Component for Updates {
     /// дойдёт до конца: её итог придёт сообщением.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Updates {
-            is_review: self.is_review,
+            is_started: self.is_started,
             is_focused: self.is_focused,
             ..Updates::default()
         };
-        if self.is_review.is_some() {
+        if self.is_started {
             self.prepare(cx);
         }
     }

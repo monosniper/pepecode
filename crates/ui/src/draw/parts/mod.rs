@@ -3,32 +3,54 @@
 //! владелец области.
 
 pub(crate) mod blame;
+pub(crate) mod branch_form;
 pub(crate) mod branches;
 pub(crate) mod breadcrumbs;
 pub(crate) mod button;
+pub(crate) mod change_card;
+pub(crate) mod changes;
+pub(crate) mod diff;
+pub(crate) mod diff_header;
 pub(crate) mod empty;
 pub(crate) mod field;
 pub(crate) mod files;
 pub(crate) mod find;
 pub(crate) mod finder;
+mod history;
 pub(crate) mod key_chip;
 pub(crate) mod list;
 pub(crate) mod markdown;
+pub(crate) mod merge;
 pub(crate) mod modal;
+pub(crate) mod output_window;
 pub(crate) mod popup;
+mod request_panel;
+mod requests;
 pub(crate) mod settings;
 pub(crate) mod status;
 pub(crate) mod surface;
 pub(crate) mod table;
 pub(crate) mod tabs;
+pub(crate) mod text_box;
+pub(crate) mod toast;
 pub(crate) mod update;
 pub(crate) mod viewer;
 pub(crate) mod welcome;
 
 pub use crate::draw::overlays::anchor_by;
-pub use branches::{BranchLine, BranchesLayout, BranchesSpot, BranchesView};
+pub use branch_form::{BranchForm, BranchFormFocus, BranchFormLayout, BranchFormSpot};
+pub use branches::{
+    BranchLine, BranchRow, BranchesLayout, BranchesSpot, BranchesView, branch_row_edges,
+};
 pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_rects};
 pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
+pub use change_card::{ChangeCard, ChangeCardLayout, ChangeCardSpot, OldLine};
+pub use changes::{
+    ChangeRow, ChangedFileRow, ChangesFooter, ChangesLayout, ChangesSpot, CommitView,
+    FooterContent, change_row_edges, status_letter,
+};
+pub use diff::{DiffRow, DiffSide, DiffSpot, DiffView, diff_row_edges, diff_rows};
+pub use diff_header::{DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffTabSpot};
 pub use empty::NoFilesLayout;
 pub use field::{
     FIELD_PAD, FieldBorder, FieldLayout, FieldState, INLINE_FIELD_HEIGHT, InputView, char_at_x,
@@ -48,6 +70,7 @@ pub use finder::{
     FinderSpot, FoundFileRow, FoundSymbolRow, GrepLayout, ListArea, NameFinderLayout,
     NameFinderView, NameRow, files_rows,
 };
+pub use history::{CommitRow, HistoryLayout, HistorySpot, HistoryView, commit_row_height};
 pub use key_chip::{ChipState, KEY_CHIP_HEIGHT, KeyChip};
 pub use list::{
     EMPTY_LIST_TEXT, LIST_FOOTER_HEIGHT, ROW_BUTTON_ROOM, RowBackground, RowColors, RowState,
@@ -55,13 +78,17 @@ pub use list::{
 };
 pub use markdown::select::MarkdownPosition;
 pub use markdown::{Document, DocumentSpot, PreviewSpot, WideBlock};
+pub use merge::{MergeLayout, MergeLine, MergeMark, MergeSpot, MergeTab, MergeView};
 pub use modal::{
-    ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, VISIBLE_ROWS,
-    clamp_shifted,
+    ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, RowAside,
+    VISIBLE_ROWS, clamp_shifted,
 };
+pub use output_window::{OutputLayout, OutputSpot, OutputWindow};
 pub use popup::PopupLayout;
 pub use popup::popup_page;
 pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
+pub use request_panel::{RequestPanelRow, request_filter, request_row_heights};
+pub use requests::{RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_height};
 pub use settings::about::{
     AboutControl, AboutRow, AboutStatus, AboutView, about_extent, about_span,
 };
@@ -82,6 +109,8 @@ pub use tabs::{
     TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,
     tab_width,
 };
+pub use text_box::TextBoxLayout;
+pub use toast::{Toast, ToastSpot, ToastTone, ToastsLayout};
 pub use update::{
     UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone, VISIBLE_CHANGES,
 };

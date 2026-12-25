@@ -2,6 +2,7 @@
 
 # hover_and_menus.1.01 полоса хлебных крошек место текста не поднимает
 @ panes/places.rs
+                 let height = style.scale.size(BREADCRUMBS_HEIGHT).min(parts.text.height);
 -                parts.text.height -= height;
 +                let _ = height;
 
@@ -94,23 +95,6 @@
 @ files/view.rs
 -    let is_file_search = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
 +    let is_file_search = prompt.is_some();
-
-# hover_and_menus.6.01 окно просмотра о себе не помнит: прежний вопрос о сеансе отменён, следующий - нет
-@ session/mod.rs
--                self.is_review = true;
-                 cx.cancel(READ_SESSION);
-
-# hover_and_menus.6.02 окно просмотра читает сеанс нового проекта
-@ session/storage.rs
--        if self.is_review {
--            return;
--        }
-         let session = (session_file(&root), root.clone());
-
-# hover_and_menus.6.03 окно просмотра читает сеанс, о котором спросили до него
-@ session/mod.rs
-                 self.is_review = true;
--                cx.cancel(READ_SESSION);
 
 # hover_and_menus.6.05 меню проекта без точки - у кнопки проекта
 @ session/choose.rs

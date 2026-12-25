@@ -438,6 +438,7 @@ fn memory_of_a_queue_is_outdated_without_a_process() {
                 .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
                     path,
                     from_tabs,
+                    text: None,
                 }));
             let count = observer_log(h).tints.len();
             h.settle();

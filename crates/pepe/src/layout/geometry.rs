@@ -34,9 +34,9 @@ pub(super) fn resize_direction_at(at: Point, views: &ViewReader) -> Option<Resiz
 
 /// Точка окна под кнопкой проекта в заголовке: там открывается меню проекта.
 pub(super) fn project_menu_point(views: &ViewReader) -> Option<Point> {
-    let name = project_name(views);
-    let title = title_bar(&name, views)?;
-    let [(left, _), _] = title.project_button_edges();
+    let texts = HeadingTexts::new(views);
+    let title = title_bar(&texts, views)?;
+    let [(left, _), ..] = title.project_button_edges();
     let (_, place) = views.place(&WINDOW_BACKGROUND)?;
 
     Some(Point {
@@ -45,19 +45,15 @@ pub(super) fn project_menu_point(views: &ViewReader) -> Option<Point> {
     })
 }
 
-/// Заголовок с именем проекта `project`; `None`, пока нет окна.
-pub(super) fn title_bar<'a>(project: &'a str, views: &ViewReader<'a>) -> Option<TitleBar<'a>> {
+/// Заголовок с надписями `texts`; `None`, пока нет окна.
+pub(super) fn title_bar<'a>(
+    texts: &'a HeadingTexts,
+    views: &ViewReader<'a>,
+) -> Option<TitleBar<'a>> {
     let (_, place) = views.place(&WINDOW_BACKGROUND)?;
-    let branch = views
-        .read::<BranchLabel>(&())
-        .filter(|_| !project.is_empty());
 
     Some(TitleBar {
-        heading: Heading {
-            project,
-            branch: branch.map_or("", |label| label.branch.as_str()),
-            checkout: branch.is_none_or(|label| !label.review),
-        },
+        heading: texts.heading(),
         maximized: views.read::<Window>(&())?.maximized,
         area: place.rect.area(),
         style: views.style(),

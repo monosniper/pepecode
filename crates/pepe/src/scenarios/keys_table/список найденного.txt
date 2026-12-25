@@ -2,8 +2,8 @@ Ctrl+A | статус: правка не сделана: клавиши у па�
 Ctrl+Shift+A | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
 Ctrl+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
 Ctrl+Alt+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
-Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+C | курсоры: 1:11-1:0
 Ctrl+Alt+C | курсоры: 1:11-1:0
 Ctrl+Shift+C | курсоры: 1:11-1:0
@@ -19,8 +19,10 @@ Ctrl+Shift+F | строка: Найти в проекте "" [false, false, fals
 Ctrl+Alt+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
 Ctrl+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+K | статус: в проекте нет репозитория git
+Ctrl+Alt+K | статус: в проекте нет репозитория git
+Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:

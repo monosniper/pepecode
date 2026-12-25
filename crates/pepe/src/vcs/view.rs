@@ -1,9 +1,13 @@
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use pepe_ui::draw::NameColors;
+use pepe_lib::vcs::{
+    history::FileCommit, merge_requests::RequestInfo, repository::Operation, status::StatusEntry,
+};
+use pepe_ui::draw::{NameColors, title::HeadingMark};
 
 use crate::{
     config::view::ChangedFoldersSetting,
+    diffs::msg::ComparedFile,
     exec::{SinglePublisher, ViewReader, ViewType},
     files::view::{FileDecorations, FileDecorationsView},
 };
@@ -19,15 +23,12 @@ pub(super) const AUTHORS_MAX: f32 = 600.0;
 /// зазора между панелями. Поэтому область колонки заходит на столько же на текст.
 pub(crate) const DIVIDER_GRAB_WIDTH: f32 = 3.0;
 
-/// Сколько показывается один кадр вращающегося значка работы.
-pub(crate) const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
-
-/// Подпись кнопки ветки в заголовке: текущая ветка, а в окне просмотра - его название.
+/// Подпись кнопки ветки в заголовке; пустая - открыт запрос на слияние или веток нет.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BranchLabelView {
     pub branch: String,
-    /// Это окно просмотра: ветку в нём не сменить.
-    pub review: bool,
+    /// Метки после имени.
+    pub marks: Vec<HeadingMark>,
 }
 
 pub struct BranchLabel;
@@ -77,12 +78,78 @@ pub fn blame_column_width(column: BlameColumnView, ui: f32, pane_width: usize) -
     ((column.width * ui) as usize).min(pane_width / 2)
 }
 
-/// Номер идущего шага подготовки окна просмотра (`branch_review::STEPS`); вида нет - подготовка не
-/// идёт.
-pub struct ReviewStep;
+/// Файл, который меняет запрос на слияние, и сколько в нём добавлено и удалено строк.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewedFile {
+    pub file: ComparedFile,
+    pub lines: (usize, usize),
+}
 
-impl ViewType for ReviewStep {
+/// Коммит запроса на слияние.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewedCommit {
+    pub commit: FileCommit,
+    pub lines: (usize, usize),
+}
+
+/// Запрос на слияние, открытый вместо рабочей копии; вида нет, если открыта она сама.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenedRequestView {
+    pub number: u64,
+    pub info: RequestInfo,
+    /// Проект, который вернётся, когда запрос закроют.
+    pub home: PathBuf,
+    pub worktree: PathBuf,
+    pub files: Arc<Vec<ReviewedFile>>,
+}
+
+pub struct OpenedRequest;
+
+impl ViewType for OpenedRequest {
     type Publisher = SinglePublisher<super::Vcs>;
     type Id = ();
-    type Value = usize;
+    type Value = OpenedRequestView;
+}
+
+/// С чем сравнивают открытые файлы: последний коммит, а у запроса на слияние - ревизия, от
+/// которой считают его изменения. Вида нет, если сравнивать не с чем.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparedCommitView {
+    /// Корень рабочей копии.
+    pub toplevel: PathBuf,
+    pub commit: String,
+    pub is_review: bool,
+}
+
+pub struct ComparedCommit;
+
+impl ViewType for ComparedCommit {
+    type Publisher = SinglePublisher<super::Vcs>;
+    type Id = ();
+    type Value = ComparedCommitView;
+}
+
+/// Репозиторий проекта, каким его видит git; вида нет, если репозитория нет или открыт запрос на
+/// слияние.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepositoryView {
+    /// Корень рабочей копии.
+    pub toplevel: PathBuf,
+    /// Каталог, где git хранит индекс и начатое слияние.
+    pub git_dir: PathBuf,
+    /// Открытая ветка; пустая строка - открыт отдельный коммит.
+    pub branch: String,
+    pub operation: Option<Operation>,
+    /// Изменённые, новые и игнорируемые пути.
+    pub entries: Arc<Vec<StatusEntry>>,
+    /// Номер ответа git о состояниях: файл мог смениться, а его состояние остаться прежним.
+    pub serial: u64,
+}
+
+pub struct Repository;
+
+impl ViewType for Repository {
+    type Publisher = SinglePublisher<super::Vcs>;
+    type Id = ();
+    type Value = RepositoryView;
 }

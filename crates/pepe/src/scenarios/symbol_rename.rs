@@ -19,7 +19,10 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, Point, Rect},
     },
-    popup::view::{Dialog, DialogView, OpenMenu},
+    popup::{
+        msg::QuestionAside,
+        view::{Dialog, DialogView, OpenMenu},
+    },
     texts::{
         msg::{JumpCause, TextsMsg},
         view::Caret,
@@ -189,7 +192,12 @@ fn open_texts_are_edited_and_closed_files_are_written() {
         };
         assert_eq!(view.text, expected_text.to_string());
         let files: Vec<_> = (view.files.iter())
-            .map(|(name, dir, count)| (&**name, dir.trim_end_matches('/'), *count))
+            .map(|row| match row.aside {
+                QuestionAside::Count(count) => {
+                    (&*row.name, row.detail.trim_end_matches('/'), count)
+                }
+                _ => unreachable!("у файла - число правок"),
+            })
             .collect();
         assert_eq!(
             files,

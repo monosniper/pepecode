@@ -65,6 +65,7 @@ use crate::{
 const SCROLL_DEADLINE: &str = "движение колонки настроек";
 
 const CONNECT: RequestSlot = RequestSlot::new("connections");
+const GITLAB: RequestSlot = RequestSlot::new("gitlab status");
 
 const FIELD_AREA: AreaKey = AreaKey {
     component: ComponentId::SettingsScreen,
@@ -130,8 +131,9 @@ struct OpenScreen {
     row: usize,
     list_scroll: ListScroll,
     keys: KeysPage<Field>,
-    /// Поле узла GitLab, пока его правят.
+    /// Поле узла GitLab или его токена, пока его правят.
     gitlab: Option<Field>,
+    edits_token: bool,
     /// Поле, в котором зажат указатель.
     pressed_field: Option<FieldLayout>,
     /// Текст, показанный при открытии экрана: показ другого текста закрывает экран.
@@ -250,6 +252,9 @@ pub struct SettingsScreen {
     window: TrackedMap<FloatingWindow>,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     cards: Option<(String, Vec<Card>)>,
+    /// Узел GitLab, который проверяли, и что о нём известно.
+    asked_gitlab: Option<String>,
+    gitlab_status: Option<crate::system::GitlabStatus>,
     /// Строки последнего отчёта о подключениях.
     report: Vec<String>,
     /// Отчёт о подключениях собирается.
@@ -340,6 +345,7 @@ impl SettingsScreen {
                     list_scroll: ListScroll::default(),
                     keys: KeysPage::default(),
                     gitlab: None,
+                    edits_token: false,
                     pressed_field: None,
                     text_below,
                     project,
@@ -349,6 +355,7 @@ impl SettingsScreen {
                 cx.focus(crate::exec::view::EDITOR);
             }
         }
+        self.sync_gitlab(cx);
         if section == CONNECTIONS && self.report.is_empty() {
             self.check_connections(cx);
         }
@@ -380,20 +387,98 @@ impl SettingsScreen {
         }
     }
 
-    /// Записывает набранное в поле узла GitLab в настройки, закрывает поле и забывает отчёт о
-    /// подключениях.
+    /// Закрывает поле GitLab: набранный узел записывает в настройки, а токен - в связку ключей.
+    /// Пустое поле токена его не меняет.
     fn submit_gitlab(&mut self, cx: &mut Cx<Self>) {
-        let Some(field) = self
-            .screen
-            .get_mut(&(), cx)
-            .and_then(|screen| screen.gitlab.take())
-        else {
+        let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        let gitlab = field.text().trim().to_owned();
-        cx.send(ConfigMsg::Store(vec![("gitlab".into(), Some(gitlab))]));
-        self.report.clear();
+        let Some(field) = screen.gitlab.take() else {
+            return;
+        };
+        let typed = field.text().trim().to_owned();
+        match std::mem::take(&mut screen.edits_token) {
+            true if typed.is_empty() => {}
+            true => self.save_token(typed, cx),
+            false => {
+                cx.send(ConfigMsg::Store(vec![("gitlab".into(), Some(typed))]));
+                self.report.clear();
+            }
+        }
         self.sync_field(cx);
+    }
+
+    /// Запоминает токен узла, а пустой - забывает.
+    fn save_token(&self, token: String, cx: &mut Cx<Self>) {
+        let Some(host) = Self::gitlab_host(cx) else {
+            return;
+        };
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.save_token(&host, &token)
+        });
+        cx.query(query, SettingsScreenMsg::TokenSaved);
+    }
+
+    fn token_saved(&mut self, answer: Answer<Result<(), String>>, cx: &mut Cx<Self>) {
+        if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
+            return cx.send(StatusMsg::Fail(
+                pepe_ui::text::Phrase::TokenNotSaved(&error).to_string(),
+            ));
+        }
+        self.check_gitlab(cx);
+    }
+
+    fn gitlab_host(cx: &Cx<Self>) -> Option<String> {
+        let settings = cx.read::<CurrentSettings>(&())?;
+
+        Some(settings.settings.gitlab.clone()).filter(|host| !host.is_empty())
+    }
+
+    /// Узел GitLab в настройках другой: прежнее о нём забывается, а в открытом разделе он
+    /// проверяется сразу.
+    fn sync_gitlab(&mut self, cx: &mut Cx<Self>) {
+        let host = Self::gitlab_host(cx);
+        if self.asked_gitlab == host {
+            return;
+        }
+        self.gitlab_status = None;
+        if self
+            .screen
+            .get(&())
+            .is_some_and(|screen| screen.section == CONNECTIONS)
+        {
+            self.asked_gitlab.clone_from(&host);
+            self.check_gitlab(cx);
+        }
+    }
+
+    /// Проверяет ключ SSH и токен узла GitLab из настроек.
+    fn check_gitlab(&mut self, cx: &mut Cx<Self>) {
+        let Some(host) = Self::gitlab_host(cx) else {
+            return;
+        };
+        let asked = host.clone();
+        self.asked_gitlab = Some(host.clone());
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.gitlab_status(&host)
+        });
+        let query = query.in_slot(GITLAB).indicator(WorkIndicator::Connecting);
+        cx.query(query, move |answer| {
+            SettingsScreenMsg::GitlabChecked(asked.clone(), answer)
+        });
+    }
+
+    fn gitlab_checked(
+        &mut self,
+        host: String,
+        answer: Answer<crate::system::GitlabStatus>,
+        cx: &Cx<Self>,
+    ) {
+        if let Answer::Fresh(status) | Answer::Cached(status) = answer
+            && Self::gitlab_host(cx) == Some(host)
+        {
+            self.gitlab_status = Some(status);
+        }
     }
 
     /// Запрашивает отчёт о подключениях, если он ещё не собирается.
@@ -401,16 +486,10 @@ impl SettingsScreen {
         if self.is_connecting {
             return;
         }
-        let Some(gitlab) = cx
-            .read::<CurrentSettings>(&())
-            .map(|current_settings| current_settings.settings.gitlab.clone())
-        else {
-            return;
-        };
         self.is_connecting = true;
         let root = cx.read::<Project>(&()).cloned();
         let query = Query::new(WorkQueue::Programs, move |system| {
-            let report = system.connections_report(root.as_deref(), &gitlab);
+            let report = system.connections_report(root.as_deref());
 
             report.lines().map(str::to_owned).collect::<Vec<_>>()
         });
@@ -456,6 +535,8 @@ impl Component for SettingsScreen {
                 }
             }
             SettingsScreenMsg::Reported(answer) => self.report_received(answer),
+            SettingsScreenMsg::GitlabChecked(host, answer) => self.gitlab_checked(host, answer, cx),
+            SettingsScreenMsg::TokenSaved(answer) => self.token_saved(answer, cx),
             SettingsScreenMsg::Pasted(field, pasted) => self.paste_clipboard(field, pasted, cx),
             SettingsScreenMsg::ResetAnswered(reply) => self.reset_answered(reply, cx),
         }
@@ -491,6 +572,7 @@ impl Component for SettingsScreen {
                 {
                     self.update_cards(&settings);
                 }
+                self.sync_gitlab(cx);
             }
             // Показ другой вкладки закрывает экран. Если же закрыли вкладку под ним, экран остаётся
             // над соседней.

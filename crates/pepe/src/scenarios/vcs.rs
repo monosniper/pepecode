@@ -7,7 +7,11 @@ use std::{
     time::Duration,
 };
 
-use pepe_lib::chat;
+use pepe_lib::vcs::merge_requests::RequestInfo;
+use pepe_lib::{
+    chat,
+    vcs::{objects::Objects, user_command::run_for_user},
+};
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item, parts::Tone},
     text::{UiText, t},
@@ -28,16 +32,16 @@ use crate::{
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     status::view::Notice,
-    system::{PreparedReview, ReviewTarget},
+    system::{MergeRequest, Object, Observer, PreparedRequest, UserResult},
     texts::{
         msg::{OpenParams, TextsMsg},
         view::{Caret, Decorations},
     },
-    vcs::{
-        msg::VcsMsg,
-        view::{AUTHORS_MIN, AUTHORS_WIDTH, DIVIDER_GRAB_WIDTH, STATUS_DELAY},
-    },
+    vcs::view::{AUTHORS_MIN, AUTHORS_WIDTH, DIVIDER_GRAB_WIDTH, STATUS_DELAY},
 };
+
+/// Срок команд git в сценариях.
+const GIT_LIMIT: Duration = Duration::from_secs(20);
 
 /// Git поддельной системы. Команды исполняет настоящая программа в каталоге сценария, а просмотр
 /// веток и запуск окон только записываются.
@@ -47,9 +51,10 @@ pub struct Git {
     pub calls: Vec<String>,
     /// Команда git, которая отказывает, как при вышедшем сроке; пусто - не отказывает ни одна.
     pub failing: &'static str,
-    pub prepared: Option<PreparedReview>,
-    /// Запущенные окна: проект, ревизия, от которой смотрят изменения, и подпись.
-    pub launches: Vec<(PathBuf, Option<String>, Option<String>)>,
+    pub prepared: Option<Result<PreparedRequest, String>>,
+    /// Проекты запущенных окон.
+    pub launches: Vec<PathBuf>,
+    objects: Objects,
 }
 
 impl Git {
@@ -71,30 +76,44 @@ impl Git {
         pepe_lib::vcs::git::run(dir, arguments, limit)
     }
 
+    /// Команда пользователя: настоящая, с автором сценария вместо настроек машины.
+    pub fn run_for_user(
+        &mut self,
+        dir: &Path,
+        arguments: &[&str],
+        input: Option<&str>,
+        observer: &Observer,
+    ) -> Result<UserResult, String> {
+        self.calls.push(arguments.join(" "));
+        if arguments.contains(&self.failing) {
+            return Err("нет ответа".into());
+        }
+        let author = ["-c", "user.name=Мария Котова", "-c", "user.email=m@k"];
+        let arguments = [&author[..], arguments].concat();
+
+        run_for_user(dir, &arguments, input, GIT_LIMIT, observer)
+    }
+
+    pub fn object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+        if self.failing == "cat-file" {
+            return Err("git не ответил".into());
+        }
+
+        self.objects.read(dir, name, GIT_LIMIT)
+    }
+
     pub fn checkout(&mut self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
         self.calls.push(format!("checkout {name} {is_remote}"));
         let arguments = ["checkout", name, "--"];
-        let result = pepe_lib::vcs::git::run_for_user(root, &arguments, Duration::from_secs(20));
+        let result = pepe_lib::vcs::user_command::call_for_user(root, &arguments, GIT_LIMIT);
 
         result.map(drop)
     }
 
-    pub fn prepare(&mut self, target: &ReviewTarget) -> PreparedReview {
-        self.calls.push(format!("prepare {target:?}"));
+    pub fn prepare(&mut self, request: &MergeRequest) -> Result<PreparedRequest, String> {
+        self.calls.push(format!("prepare {}", request.number));
 
         self.prepared.clone().unwrap_or(Err("просмотра нет".into()))
-    }
-
-    pub fn launch(
-        &mut self,
-        root: &Path,
-        base: Option<&str>,
-        label: Option<&str>,
-    ) -> Result<(), String> {
-        let launch = (root.to_owned(), base.map(Into::into), label.map(Into::into));
-        self.launches.push(launch);
-
-        Ok(())
     }
 }
 
@@ -139,7 +158,7 @@ pub(super) fn both_repo(files: &[(&str, &str)], scenario: impl Fn(&mut Harness))
 }
 
 /// Цвет первого текста `text`, нарисованного в области `area`.
-fn text_color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
+pub fn text_color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
     let draw_list = h.exec.drawn(area).next()?;
     let texts = draw_list.texts();
 
@@ -360,32 +379,82 @@ fn folders_with_changes_inside_are_painted_in_the_tree() {
     });
 }
 
-/// Окно просмотра проекта `files`: изменения - файлы `changed` из второго коммита, показанные
-/// относительно первого.
-fn review_window(files: &[(&str, &str)], changed: &[(&str, &str)], reversed: bool) -> Harness {
-    let mut h = Harness::not_started(files, reversed);
-    git(&h, &["init", "-q", "-b", "trunk"]);
-    git(&h, &["add", "-A"]);
-    git(&h, &["commit", "-q", "-m", "начало"]);
-    let base_output = Command::new("git")
+/// Ссылка запроса на слияние, который открывают сценарии.
+pub const REQUEST_LINK: &str = "https://git.example.ru/core/app/-/merge_requests/4812";
+
+/// Открывает в окошке "Открыть MR" запрос, чей каталог - проект сценария, а изменения считаются от
+/// ревизии `base`. До этого открыт другой проект, к нему и вернётся закрытый запрос.
+pub fn open_review(h: &mut Harness, base: &str) {
+    let home = h.state_file("дом");
+    std::fs::create_dir_all(&home).unwrap();
+    for arguments in [
+        &["init", "-q", "-b", "trunk"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "дом",
+        ],
+    ] {
+        let output = Command::new("git")
+            .args(arguments)
+            .current_dir(&home)
+            .output();
+        assert!(output.unwrap().status.success());
+    }
+    let prepared = PreparedRequest {
+        link: REQUEST_LINK.into(),
+        number: 4812,
+        info: RequestInfo {
+            title: "Отзыв токенов".into(),
+            source: "ветка".into(),
+            target: "trunk".into(),
+        },
+        worktree: h.path(""),
+        base: base.to_owned(),
+    };
+    h.git(|git| git.prepared = Some(Ok(prepared)));
+    h.exec.set_project(home);
+    h.settle();
+    h.key("Ctrl+Shift+M");
+    h.settle();
+    h.type_in(REQUEST_LINK);
+    h.key("Enter");
+    h.settle();
+    assert_eq!(h.exec.views().project(), Some(&h.path("")), "запрос открыт");
+}
+
+/// Последний коммит проекта.
+pub fn head(h: &Harness) -> String {
+    let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(h.path(""))
         .output()
         .expect("git");
-    let base_output = String::from_utf8_lossy(&base_output.stdout)
-        .trim()
-        .to_owned();
+
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// Проект `files`, открытый как запрос на слияние: его изменения - файлы `changed` из второго
+/// коммита.
+pub fn review_window(files: &[(&str, &str)], changed: &[(&str, &str)], reversed: bool) -> Harness {
+    let mut h = Harness::not_started(files, reversed);
+    git(&h, &["init", "-q", "-b", "trunk"]);
+    git(&h, &["add", "-A"]);
+    git(&h, &["commit", "-q", "-m", "начало"]);
+    let base = head(&h);
     for (name, text) in changed {
         std::fs::write(h.path(name), text).unwrap();
     }
-    git(&h, &["commit", "-q", "--allow-empty", "-am", "ветка"]);
+    git(&h, &["add", "-A"]);
+    git(&h, &["commit", "-q", "--allow-empty", "-m", "ветка"]);
     h.begin();
-    let label = Some("ветка".into());
-    h.exec.send(VcsMsg::ReviewWindow {
-        base: base_output,
-        label,
-    });
-    h.settle();
+    open_review(&mut h, &base);
 
     h
 }
@@ -395,6 +464,10 @@ fn both_reviews(changed: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
         let mut h = review_window(files, changed, reversed);
+        // Первый файл запрос показывает сам.
+        if let Some((name, _)) = changed.first() {
+            h.close(name);
+        }
         scenario(&mut h);
         h.check();
     }
@@ -406,35 +479,15 @@ fn caret_line(h: &Harness, name: &str) -> usize {
 }
 
 #[test]
-fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
+fn opened_request_paints_changed_files() {
     both_reviews(&[("b.txt", "в\n")], |h| {
-        assert!(
-            words(h, &WINDOW_BACKGROUND).contains(&"ветка".into()),
-            "{:?}",
-            words(h, &WINDOW_BACKGROUND)
-        );
         h.open("a.txt", false);
         h.open("b.txt", false);
         h.work();
         let tab_bar = h.tab_bar(0);
-        assert_eq!(
-            text_color(h, &tab_bar, "b.txt"),
-            Some(DEFAULT_STYLE.theme.modified)
-        );
-        assert_ne!(
-            text_color(h, &tab_bar, "a.txt"),
-            Some(DEFAULT_STYLE.theme.modified)
-        );
-        h.click_label(&WINDOW_BACKGROUND, "ветка");
-        h.work();
-        let input_line = AreaKey {
-            component: ComponentId::Vcs,
-            area: AreaId::InputLine,
-        };
-        assert!(
-            words(h, &input_line).is_empty(),
-            "ветку окна просмотра не сменить"
-        );
+        let modified = Some(DEFAULT_STYLE.theme.modified);
+        assert_eq!(text_color(h, &tab_bar, "b.txt"), modified);
+        assert_ne!(text_color(h, &tab_bar, "a.txt"), modified);
     });
 }
 
@@ -443,14 +496,13 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
 #[test]
 fn changes_are_asked_again_when_the_file_was_reread_meanwhile() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
-        let diff_work = open_and_hold(h, "diff");
+        let diff_work = open_and_hold(h, "comparison");
         h.change_on_disk("a.txt", "1\n2\nтри\n4\n5\n6\n7\n");
         let finished_diff = diff_work.run(&*h.system);
         h.exec.work_finished(finished_diff);
         h.settle();
         assert_eq!(h.text("a.txt"), "1\n2\nтри\n4\n5\n6\n7\n");
-        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-        assert_eq!(decorations.unwrap().changed_lines[..], [2, 6]);
+        assert_eq!(h.changed_lines("a.txt"), [2, 6]);
     });
 }
 
@@ -616,13 +668,17 @@ fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
         let h = &mut review_window(&files, &changed, reversed);
-        h.key("Ctrl+Shift+M");
+        h.key("Ctrl+K");
         h.work();
         let changes_list = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::PanelList,
         };
-        let first_row = |h: &Harness| words(h, &changes_list).first().cloned();
+        let first_row = |h: &Harness| {
+            let texts = words(h, &changes_list).into_iter();
+
+            texts.filter(|text| text.starts_with('f')).min()
+        };
         let initial_row = first_row(h);
         assert!(initial_row.is_some());
         let panel_place = place_of(&h.exec, &crate::files::view::PANEL).unwrap();
@@ -645,86 +701,6 @@ fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
     }
 }
 
-#[test]
-fn the_review_window_lists_its_changed_files_in_the_panel() {
-    both_reviews(&[("b.txt", "в\n")], |h| {
-        h.key("Ctrl+Shift+M");
-        h.work();
-        let changes_list = AreaKey {
-            component: ComponentId::Vcs,
-            area: AreaId::PanelList,
-        };
-        assert_eq!(words(h, &changes_list), ["M  b.txt"]);
-        // Показанный сегмент шапки ярче другого.
-        let is_segment_on = |h: &Harness, label| {
-            let theme = h.exec.views().style().theme;
-            let draw_list = h.exec.drawn(&PANEL).next().unwrap();
-            let texts = draw_list.texts();
-            let label = texts.iter().find(|it| it.text == t(label)).unwrap();
-            assert!([theme.text, theme.muted].contains(&label.color));
-
-            label.color == theme.text
-        };
-        let segments = [UiText::Files, UiText::Changes];
-        assert_eq!(segments.map(|label| is_segment_on(h, label)), [false, true]);
-        h.key("Esc");
-        assert!(words(h, &changes_list).is_empty(), "Esc убирает список");
-        assert_eq!(segments.map(|label| is_segment_on(h, label)), [true, false]);
-        let active_file = |h: &Harness| {
-            let shown_files = h.see::<crate::panes::view::ShownFiles>(&());
-
-            shown_files.and_then(|it| it.active().cloned())
-        };
-        h.key("Ctrl+Shift+M");
-        h.work();
-        h.key("Enter");
-        h.work();
-        assert_eq!(active_file(h), Some(h.path("b.txt")));
-        h.close("b.txt");
-        h.click_label(&changes_list, "M  b.txt");
-        h.work();
-        assert_eq!(active_file(h), Some(h.path("b.txt")), "нажатие открывает");
-    });
-}
-
-#[test]
-fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
-    both_reviews(&[("b.txt", "в\n")], |h| {
-        let panel_texts = |h: &Harness| words(h, &crate::files::view::PANEL);
-        // Число изменений нарисовано приглушённым цветом, поэтому `words` его не возвращает.
-        let draw_list = h.exec.drawn(&crate::files::view::PANEL).next().unwrap();
-        let texts: Vec<String> = draw_list
-            .texts()
-            .iter()
-            .map(|it| it.text.to_owned())
-            .collect();
-        let label_index = texts.iter().position(|it| it == t(UiText::Changes));
-        let count = label_index.and_then(|label_index| texts.get(label_index + 1));
-        assert_eq!(count.map(String::as_str), Some("1"), "{texts:?}");
-        let changes_list = AreaKey {
-            component: ComponentId::Vcs,
-            area: AreaId::PanelList,
-        };
-        assert!(words(h, &changes_list).is_empty(), "список - по просьбе");
-        h.click_label(&crate::files::view::PANEL, t(UiText::Changes));
-        h.work();
-        assert_eq!(
-            words(h, &changes_list),
-            ["M  b.txt"],
-            "сегмент открывает список"
-        );
-        h.click_label(&crate::files::view::PANEL, t(UiText::Files));
-        assert!(
-            words(h, &changes_list).is_empty(),
-            "сегмент \"Файлы\" - снова дерево"
-        );
-        assert!(
-            panel_texts(h).contains(&t(UiText::Changes).to_owned()),
-            "сегмент остался"
-        );
-    });
-}
-
 /// Список изменений открывается и поверх списка чатов, а сегмент "Файлы" закрывает оба.
 #[test]
 fn files_segment_closes_the_lists_opened_over_each_other() {
@@ -737,7 +713,7 @@ fn files_segment_closes_the_lists_opened_over_each_other() {
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
         assert!(h.visible(&chats));
-        h.key("Ctrl+Shift+M");
+        h.key("Ctrl+K");
         h.work();
         assert!(h.visible(&changes) && !h.visible(&chats));
         h.click_label(&PANEL, t(UiText::Files));
@@ -747,40 +723,16 @@ fn files_segment_closes_the_lists_opened_over_each_other() {
 }
 
 #[test]
-fn a_project_window_has_no_changes_segment() {
-    both_repo(FILES, |h| {
-        let panel_texts = words(h, &crate::files::view::PANEL);
-        assert!(
-            !panel_texts.contains(&t(UiText::Changes).to_owned()),
-            "{panel_texts:?}"
-        );
-    });
-}
-
-#[test]
-fn a_review_without_changes_says_so() {
-    both_reviews(&[], |h| {
-        h.key("Ctrl+Shift+M");
-        h.work();
-        assert_eq!(
-            h.notice().map(|it| it.0),
-            Some(t(UiText::NoChangesFromBase))
-        );
-    });
-}
-
-#[test]
 fn the_list_of_changes_goes_with_its_project() {
     both_reviews(&[("b.txt", "в\n")], |h| {
-        h.key("Ctrl+Shift+M");
+        h.key("Ctrl+K");
         h.work();
         let changes_list = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::PanelList,
         };
         assert!(!words(h, &changes_list).is_empty());
-        std::fs::create_dir(h.path("другой")).unwrap();
-        h.exec.set_project(h.path("другой"));
+        h.exec.set_project(h.state_file("дом"));
         h.settle();
         assert!(words(h, &changes_list).is_empty());
         assert!(
@@ -792,14 +744,15 @@ fn the_list_of_changes_goes_with_its_project() {
 
 #[test]
 fn a_moved_cursor_stays_when_the_changes_come() {
-    both_reviews(&[("a.txt", "1\nдва\n3\n4\n5\n6\n")], |h| {
-        h.ask_open("a.txt", false);
+    let changed = &[("a.txt", "1\nдва\n3\n4\n5\n6\n"), ("b.txt", "б\nв\nг\nд\n")];
+    both_reviews(changed, |h| {
+        h.ask_open("b.txt", false);
         let finished_reads = h.run_works();
         h.finish(finished_reads);
         h.key("Down");
         h.key("Down");
         h.work();
-        assert_eq!(caret_line(h, "a.txt"), 2, "курсор уже двигали");
+        assert_eq!(caret_line(h, "b.txt"), 2, "курсор уже двигали");
     });
 }
 
@@ -828,7 +781,7 @@ fn a_found_repository_paints_states_at_once() {
 #[test]
 fn changes_not_received_are_told_about_and_asked_again() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
-        h.git(|git| git.failing = "diff");
+        h.git(|git| git.failing = "cat-file");
         h.open("a.txt", false);
         let (notice, tone) = h.notice().expect("отказ git");
         assert!(notice.contains("a.txt"), "{notice}");
@@ -837,8 +790,7 @@ fn changes_not_received_are_told_about_and_asked_again() {
         h.key("Ctrl+End");
         h.key("x");
         h.settle();
-        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-        assert_eq!(decorations.unwrap().changed_lines[..], [2]);
+        assert_eq!(h.changed_lines("a.txt"), [2, 6]);
     });
 }
 
@@ -847,10 +799,9 @@ fn changes_not_received_are_told_about_and_asked_again() {
 fn list_of_changes_not_received_is_told_about() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
         h.git(|git| git.failing = "diff");
-        h.exec.send(VcsMsg::OpenReview);
+        h.exec.panic_component(ComponentId::Vcs);
         h.settle();
         assert_eq!(h.notice().unwrap().0, t(UiText::ChangedFilesUnknown));
-        assert!(!h.visible(&panel_list_area(ComponentId::Vcs)));
     });
 }
 
@@ -880,8 +831,7 @@ fn changes_of_a_review_follow_the_saved_file() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
         std::fs::write(h.path("a.txt"), "ноль\n1\n2\nтри\n4\n5\n6\n").unwrap();
         h.open("a.txt", false);
-        let decorations = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-        assert_eq!(decorations.unwrap().changed_lines[..], [0, 3]);
+        assert_eq!(h.changed_lines("a.txt"), [0, 3]);
     });
 }
 

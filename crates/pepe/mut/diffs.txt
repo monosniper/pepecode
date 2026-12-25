@@ -1,0 +1,101 @@
+## Вкладка "Сравнение": строки, переходы, откат
+
+# diffs.01 F7 на последнем изменении остаётся в том же файле
+@ diffs/comparison.rs
+-            Some(index) => (index as isize + step).rem_euclid(file_count),
++            Some(index) => index as isize,
+
+# diffs.02 Shift+F7 открывает прошлый файл на первом изменении
+@ diffs/comparison.rs
+-            StartAt::Last
++            StartAt::First
+
+# diffs.03 откат закрытого файла теряется
+@ diffs/mod.rs
+-                self.finish_revert(path, cx);
+
+# diffs.04 сравнение не следит за набором
+@ diffs/mod.rs
+-                if self.compared_path(&cx.views()).as_ref() == Some(path) {
++                if false && self.compared_path(&cx.views()).as_ref() == Some(path) {
+
+# diffs.05 сравнение не следит за диском
+@ diffs/mod.rs
+-            (*all || paths.contains(&path)) && cx.read::<Text>(&path).is_none()
++            *all && paths.contains(&path) && cx.read::<Text>(&path).is_none()
+
+# diffs.06 у чужой ветки есть кнопка отката
+@ diffs/page.rs
+-            revert_label: is_editable.then(|| t(UiText::RevertChange)),
++            revert_label: (is_editable || true).then(|| t(UiText::RevertChange)),
+
+# diffs.07 ветка сравнивается с текущей, а не с общим предком
+@ vcs/branch_actions.rs
+-            let ancestor = system.git(&root, &["merge-base", "HEAD", &new], LOCAL_TIMEOUT);
++            let ancestor = system.git(&root, &["rev-parse", "HEAD"], LOCAL_TIMEOUT);
+
+# diffs.08 развёрнутое не разворачивается
+@ diffs/comparison.rs
+-            comparison.expanded.insert(line);
++            let _ = line;
+
+# diffs.09 вид следующего файла прежний, а вкладка открывается заново одной колонкой
+@ diffs/comparison.rs
+-        self.is_split = is_split;
++        self.is_split = false;
+
+# diffs.10 удалённый на одной стороне файл решён без выбора
+@ diffs/merge.rs
+-            is_chosen: false,
++            is_chosen: true,
+
+# diffs.11 "Готово" действует при нерешённых конфликтах
+@ diffs/merge.rs
+-            && merge.is_some_and(|merge| merge.open_conflicts().is_empty())
++            && merge.is_some()
+
+# diffs.12 отказ от одной стороны решает конфликт
+@ diffs/merge.rs
+-            && !(is_refused(MergeSide::Ours) && is_refused(MergeSide::Theirs))
++            && !(is_refused(MergeSide::Ours) || is_refused(MergeSide::Theirs))
+
+# diffs.13 решённый файл не отмечается в индексе удалённым
+@ diffs/merge.rs
+-        let is_deleted = has_missing_side && text.snapshot.text().is_empty();
++        let is_deleted = has_missing_side && false;
+
+# diffs.14 колонки не выравниваются
+@ diffs/merge.rs
+-            gaps,
++            gaps: Vec::new(),
+
+# diffs.15 прерванное слияние окно не закрывает
+@ diffs/merge.rs
+-            if is_over {
++            if is_over && false {
+
+# diffs.16 история строк спрашивается по номерам текста с правками
+@ diffs/history.rs
+-    match old_lines(&changes, lines) {
++    match old_lines(&[], lines) {
+
+# diffs.17 коммит показан целиком, а не только спрошенные строки
+@ diffs/history.rs
+-            comparison.only = lines;
++            drop(lines);
+
+# diffs.18 после поиска показан прежний коммит
+@ diffs/history.rs
+-        if history.selected().map(|it| &it.commit.hash) != old_commit.as_ref() {
++        if false && old_commit.is_some() {
+
+# diffs.19 новый коммит в открытой истории не появляется
+@ diffs/mod.rs
+             ViewId::ComparedCommit(()) => {
+                 self.refresh(cx);
+-                self.refresh_history(cx);
+
+# diffs.20 пустой перенос оставляет репозиторий на полпути
+@ vcs/remote.rs
+-            if is_empty {
++            if is_empty && false {

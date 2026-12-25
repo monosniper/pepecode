@@ -863,13 +863,13 @@ fn command_not_found_waits_for_the_request() {
     });
 }
 
-/// Настройки сервера, при которых чужой код не собирается, действуют только в окне просмотра.
+/// Настройки сервера, при которых чужой код не собирается, действуют только у запроса на слияние.
 #[test]
 fn foreign_code_is_served_without_building_it() {
     for is_review in [false, true] {
         in_both_orders(FILES, |h| {
             if is_review {
-                h.exec.send(ServersMsg::Review);
+                h.exec.send(ServersMsg::Review(true));
             }
             open_rust_file(h);
             let options = h.starts()[0].options.clone();

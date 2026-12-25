@@ -3,12 +3,13 @@
 
 use std::time::Duration;
 
+use pepe_core::diff::LineChange;
 use pepe_lib::editor::{
     blink::BLINK_INTERVAL,
     scroll::{BAR_FADE, BAR_VISIBLE_TIME},
 };
 use pepe_ui::{
-    draw::{Item, TextDecorations},
+    draw::{Item, TextDecorations, blend, code::CHANGE_MARK_ALPHA},
     picture::Picture,
     theme::Theme,
 };
@@ -211,14 +212,19 @@ fn published_decor_is_drawn() {
         let path = h.path("a.txt");
         let plain_frame = render_frame(h);
         let decorations = TextDecorations {
-            changed_lines: vec![1].into(),
+            line_changes: vec![LineChange {
+                old: 1..2,
+                new: 1..2,
+            }]
+            .into(),
             ..TextDecorations::default()
         };
         h.exec
             .send(ObserverProbeMsg::Decorate(path.clone(), decorations.into()));
         let changed_mark_count = |h: &Harness| {
             let draw_list = h.exec.drawn(&h.text_area("a.txt")).next().unwrap();
-            let changed_color = Theme::DARK.changed;
+            let theme = Theme::DARK;
+            let changed_color = blend(theme.background, theme.modified, CHANGE_MARK_ALPHA);
             let is_changed_mark =
                 |it: &&Item| matches!(it, Item::Fill { color, .. } if *color == changed_color);
 

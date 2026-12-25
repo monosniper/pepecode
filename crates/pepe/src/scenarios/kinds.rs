@@ -39,9 +39,9 @@ use crate::{
     preview::view::{PreviewPane, preview_area},
     system::{
         ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, ParseResult,
-        PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFiles,
-        ReviewTarget, ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent,
+        DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, MergeRequest,
+        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, Requirement,
+        RescuedFiles, ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent,
         WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
@@ -369,18 +369,39 @@ impl System for PanickingSystem {
     fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, String> {
         panic_always()
     }
+    fn git_for_user(
+        &self,
+        _: &Path,
+        _: &[&str],
+        _: Option<&str>,
+        _: &crate::system::Observer,
+    ) -> Result<crate::system::UserResult, String> {
+        panic_always()
+    }
+    fn git_object(&self, _: &Path, _: &str) -> Result<crate::system::Object, String> {
+        panic_always()
+    }
+    fn working_tree(&self, _: &Path, _: &Path) -> Result<String, String> {
+        panic_always()
+    }
+    fn make_point(&self, _: &Path, _: &Path, _: &str) -> Result<crate::system::SavedPoint, String> {
+        panic_always()
+    }
+    fn line_counts(&self, _: &Path, _: &[PathBuf]) -> Vec<usize> {
+        panic_always()
+    }
     fn checkout(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
         panic_always()
     }
-    fn prepare_review(
+    fn prepare_request(
         &self,
         _: Option<&Path>,
-        _: &ReviewTarget,
-        _: &dyn Fn(usize),
-    ) -> PreparedReview {
+        _: &MergeRequest,
+        _: &str,
+    ) -> Result<PreparedRequest, String> {
         panic_always()
     }
-    fn open_window(&self, _: &Path, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
+    fn open_window(&self, _: &Path) -> Result<(), String> {
         panic_always()
     }
     fn preview(&self, _: &Path, _: &str, _: Images) -> (PreviewContent, Images) {
@@ -395,7 +416,13 @@ impl System for PanickingSystem {
     fn page(&self, _: &Document, _: usize, _: usize) -> Option<Picture> {
         panic_always()
     }
-    fn connections_report(&self, _: Option<&Path>, _: &str) -> String {
+    fn connections_report(&self, _: Option<&Path>) -> String {
+        panic_always()
+    }
+    fn gitlab_status(&self, _: &str) -> crate::system::GitlabStatus {
+        panic_always()
+    }
+    fn save_token(&self, _: &str, _: &str) -> Result<(), String> {
         panic_always()
     }
     fn stop_subscription(&self, _: SubscriptionId) {

@@ -211,3 +211,22 @@ impl ViewType for DropPreview {
     type Id = ();
     type Value = Option<Rect>;
 }
+
+/// Место текста `rect` вместе с полем над ним: от верха страницы панели.
+pub fn page_rect(rect: Rect, views: &ViewReader) -> PixelRect {
+    let area = rect.area();
+    let panes = views.read::<PaneRects>(&());
+    let page = panes.and_then(|panes| {
+        panes.pages().find(|page| {
+            let is_same_column = page.left <= area.left && area.left < page.left + page.width;
+            is_same_column && page.top <= area.top && area.top <= page.top + page.height
+        })
+    });
+    let top = page.map_or(area.top, |page| page.top);
+
+    PixelRect {
+        top,
+        height: area.top + area.height - top,
+        ..area
+    }
+}

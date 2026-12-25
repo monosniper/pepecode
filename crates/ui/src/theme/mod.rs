@@ -257,6 +257,20 @@ impl Theme {
         self
     }
 
+    /// Фон слов, которые добавлены и удалены внутри изменённых строк.
+    pub fn changed_words(&self) -> (u32, u32) {
+        let over = |color| mix(self.background, color, 0x47);
+
+        (over(self.added), over(self.deleted))
+    }
+
+    /// Подкраска сведений и предупреждения на фоне текста.
+    pub fn tints(&self) -> (u32, u32) {
+        let over = |color| mix(self.background, color, 0x21);
+
+        (over(self.info), over(self.warning))
+    }
+
     /// Встроенная тема по имени из `NAMES`.
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {

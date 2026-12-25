@@ -17,7 +17,7 @@ use crate::{
     search::view::{Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
-    texts::view::Text,
+    texts::view::{Decorations, Text},
 };
 
 /// Надписи списка рисования без номеров строк: прямоугольник и текст.
@@ -112,6 +112,19 @@ impl Harness {
     pub fn text(&self, name: &str) -> String {
         self.see::<Text>(&self.path(name))
             .map_or("<закрыт>".into(), |it| it.snapshot.text())
+    }
+
+    /// Строки текста `name`, отмеченные добавленными или изменёнными.
+    pub fn changed_lines(&self, name: &str) -> Vec<usize> {
+        let decorations = self.see::<Decorations>(&(ComponentId::Changes, self.path(name)));
+        let changes = decorations
+            .into_iter()
+            .flat_map(|it| match &it.inline_diff {
+                Some(diff) => diff.changes.iter(),
+                None => it.line_changes.iter(),
+            });
+
+        changes.flat_map(|change| change.new.clone()).collect()
     }
 
     pub fn dirty(&self, name: &str) -> bool {

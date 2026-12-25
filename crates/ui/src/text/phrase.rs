@@ -145,8 +145,6 @@ pub enum Phrase<'a> {
         reason: &'a dyn Display,
     },
     ExitCode(i32),
-    /// Рабочие каталоги просмотра с правками, которые пора было удалить.
-    ReviewsKept(&'a dyn Display),
     Seconds(&'a dyn Display),
     ClaudeAsks(&'a dyn Display),
     PageOf {
@@ -228,7 +226,6 @@ pub enum Phrase<'a> {
         path: &'a dyn Display,
         error: &'a dyn Display,
     },
-    NotRevision(&'a dyn Display),
     /// Текст с большой буквы.
     Capitalized(&'a str),
     VersionIsOut(&'a dyn Display),
@@ -348,11 +345,9 @@ pub enum Phrase<'a> {
         files: usize,
     },
     Symbols(usize),
-    GitUser(&'a dyn Display),
     BranchIs(&'a dyn Display),
     Locals(usize),
     BadBranchName(&'a dyn Display),
-    NotSwitched(&'a dyn Display),
     ChatRefusal(&'a dyn Display),
     ChatHook {
         hook: &'a dyn Display,
@@ -421,7 +416,6 @@ pub enum Phrase<'a> {
     PreviewTooBig(usize),
     SplitTo(f32),
     ShownFirst(usize),
-    Branches(usize),
     Clipboard(&'a dyn Display),
     ReadFailed(&'a dyn Display),
     SecondWindowFailed(&'a dyn Display),
@@ -475,6 +469,100 @@ pub enum Phrase<'a> {
     },
     /// Сколько действий изменено.
     ChangedCount(usize),
+    PushTo {
+        branch: &'a dyn Display,
+        upstream: &'a dyn Display,
+    },
+    PushNew(&'a dyn Display),
+    Pushed {
+        branch: &'a dyn Display,
+        count: usize,
+    },
+    Updated {
+        branch: &'a dyn Display,
+        count: usize,
+    },
+    Diverged {
+        ahead: usize,
+        behind: usize,
+    },
+    MergeStopped(usize),
+    MoreCommits(usize),
+    CommitFiles(usize),
+    Committed(&'a dyn Display),
+    Lasted(f64),
+    IndexRefused(&'a dyn Display),
+    NotReverted(&'a dyn Display),
+    MergeInto(&'a dyn Display),
+    NewBranchFrom(&'a dyn Display),
+    SwitchTitle(&'a dyn Display),
+    UncommittedFiles(usize),
+    EditsStay(usize),
+    ShownBranches {
+        shown: usize,
+        total: usize,
+    },
+    MoreBranches(usize),
+    BranchWithEdits(&'a dyn Display),
+    BranchDeleted {
+        name: &'a dyn Display,
+        hash: &'a dyn Display,
+    },
+    OnlyHere {
+        name: &'a dyn Display,
+        count: usize,
+    },
+    ChangeNumber {
+        number: usize,
+        count: usize,
+    },
+    ChangeExtent {
+        first: usize,
+        last: usize,
+        old: usize,
+        new: usize,
+    },
+    UnchangedLines {
+        value: usize,
+    },
+    SolvedOf {
+        solved: usize,
+        total: usize,
+    },
+    ConflictOf {
+        number: usize,
+        count: usize,
+    },
+    ConflictsLeft {
+        conflicts: usize,
+        files: usize,
+    },
+    ConflictsInFile {
+        value: usize,
+    },
+    PointFailed(&'a dyn Display),
+    SincePoint(&'a dyn Display),
+    BeforeFileRevert(&'a dyn Display),
+    RevertAllNote {
+        files: usize,
+        time: &'a dyn Display,
+    },
+    LineHistory(usize),
+    LinesHistory {
+        first: usize,
+        last: usize,
+    },
+    HistoryOf(&'a dyn Display),
+    PickStopped(usize),
+    RevertStopped(usize),
+    CommitCount(usize),
+    NoRecentRequest(&'a dyn Display),
+    FilesIn(usize),
+    RequestInStatus(u64),
+    UntouchedInRequest(u64),
+    SshWorks(&'a dyn Display),
+    TokenUntil(&'a dyn Display),
+    TokenNotSaved(&'a dyn Display),
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.
@@ -492,6 +580,7 @@ pub enum CountNoun {
     Variables,
     Words,
     Carets,
+    Commits,
 }
 
 impl fmt::Display for Phrase<'_> {

@@ -46,7 +46,14 @@ use pepe_lib::updates::{
     Description, SignedDescription, UpdateError, Version, app_version::AppVersion,
     local_time::LocalTime,
 };
-pub use pepe_lib::vcs::branch_review::{Review, ReviewTarget};
+pub use pepe_lib::vcs::{
+    connections::{GitlabStatus, TokenStatus},
+    git::MergeRequest,
+    merge_requests::PreparedRequest,
+    objects::Object,
+    points::SavedPoint,
+    user_command::{Observer, UserResult},
+};
 use pepe_lib::viewers::{
     archive::{ArchiveContents, Format},
     pdf::Document,
@@ -94,9 +101,6 @@ pub struct UnpackedArchive {
     pub target: PathBuf,
     pub skipped: usize,
 }
-
-/// Подготовленный просмотр; иначе - текст отказа.
-pub type PreparedReview = Result<Review, String>;
 
 /// Можно ли отдать адрес программе по умолчанию: сайт или почта. Адреса приходят из чужих текстов, а
 /// файл или другая схема запустили бы программу, о которой пользователь не просил.
@@ -303,25 +307,43 @@ pub trait System: Trash + Send + Sync {
     /// Выполняет служебную команду git в каталоге `dir` не дольше `limit`. Программы, которые
     /// задаёт репозиторий, не запускаются. Возвращает вывод или текст отказа.
     fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String>;
+    /// Выполняет команду git, о которой попросил пользователь: хуки и фильтры репозитория работают,
+    /// как в терминале. `input` передаётся ей в stdin, а ход и остановка идут через `observer`.
+    /// `Err` - git не запустился.
+    fn git_for_user(
+        &self,
+        dir: &Path,
+        arguments: &[&str],
+        input: Option<&str>,
+        observer: &Observer,
+    ) -> Result<UserResult, String>;
+    /// Содержимое файла из истории или индекса репозитория `dir`: `name` - `HEAD:путь` или
+    /// `:0:путь`, где путь - от корня репозитория.
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String>;
+    /// Дерево git всей рабочей копии `toplevel` вместе с новыми файлами; индекс не меняется.
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String>;
+    /// Ставит точку - снимок рабочей копии перед тем, что названо в `reason`.
+    fn make_point(
+        &self,
+        toplevel: &Path,
+        git_dir: &Path,
+        reason: &str,
+    ) -> Result<SavedPoint, String>;
+    /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
+    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
     /// Переключает проект `root` на ветку `name`. Если `remote`, сначала забирает её с origin и
     /// заводит локальную. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String>;
-    /// Готовит рабочий каталог для просмотра `target`; о номере каждого начатого шага сообщает
-    /// `report_step`.
-    fn prepare_review(
+    /// Скачивает запрос на слияние и раскладывает его в каталоге кэша. Название и ветки спрашивает у
+    /// GitLab, если узел запроса - `gitlab` и его токен известен.
+    fn prepare_request(
         &self,
         root: Option<&Path>,
-        target: &ReviewTarget,
-        report_step: &dyn Fn(usize),
-    ) -> PreparedReview;
-    /// Открывает ещё одно окно редактора с проектом `root` и ждёт, пока его закроют. С `base` окно
-    /// показывает изменения от этой ревизии и подпись `label`.
-    fn open_window(
-        &self,
-        root: &Path,
-        base: Option<&str>,
-        label: Option<&str>,
-    ) -> Result<(), String>;
+        request: &MergeRequest,
+        gitlab: &str,
+    ) -> Result<PreparedRequest, String>;
+    /// Открывает ещё одно окно редактора с проектом `root` и ждёт, пока его закроют.
+    fn open_window(&self, root: &Path) -> Result<(), String>;
     /// Разбирает текст `text` файла `path` для предпросмотра. Картинки Markdown читает с диска
     /// через кэш `images` и возвращает его для следующего разбора.
     fn preview(&self, path: &Path, text: &str, images: Images) -> (PreviewContent, Images);
@@ -332,7 +354,11 @@ pub trait System: Trash + Send + Sync {
     /// Рисует страницу `page` шириной `width` пикселей; `None` - не удалось.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
     /// Проверяет подключения проекта `root`: git, GitHub, GitLab на узле `gitlab`, ключи SSH.
-    fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String;
+    fn connections_report(&self, root: Option<&Path>) -> String;
+    /// Проверяет ключ SSH и токен узла GitLab.
+    fn gitlab_status(&self, host: &str) -> GitlabStatus;
+    /// Запоминает токен узла в связке ключей системы, а пустой - забывает.
+    fn save_token(&self, host: &str, token: &str) -> Result<(), String>;
 
     /// Список изменений запущенной версии и всех прежних, как в `CHANGELOG.md`.
     fn changelog(&self) -> &'static str;

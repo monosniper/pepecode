@@ -182,10 +182,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Check \"{check}\" didn't run, keeping its previous issues: {reason}"
         ),
         Phrase::ExitCode(code) => write!(f, "exit code {code}"),
-        Phrase::ReviewsKept(paths) => write!(
-            f,
-            "Old review kept because it has uncommitted changes: {paths}"
-        ),
         Phrase::Seconds(spent) => write!(f, "{spent}s"),
         Phrase::ClaudeAsks(about) => write!(f, "Claude asks for permission: {about}"),
         Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
@@ -343,10 +339,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 "pepe: unknown option {flag}, see pepe --help for the list"
             )
         }
-        Phrase::NotRevision(base) => write!(
-            f,
-            "pepe: the second argument \"{base}\" isn't a git revision: a commit hash is required"
-        ),
         Phrase::TrashFailed { path, reason } => write!(f, "trash: {path}: {reason}"),
         Phrase::NotStarted { program, error } => {
             write!(f, "couldn't start \"{program}\": {error}")
@@ -477,11 +469,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::OfFiles { found, files } => write!(f, "{found} of {files} {}", files_word(files)),
         Phrase::Symbols(count) => write!(f, "{count} {}", plural(count, "symbol", "symbols")),
-        Phrase::GitUser(name) => write!(f, "user {name}"),
         Phrase::BranchIs(name) => write!(f, "Branch: {name}"),
         Phrase::Locals(count) => write!(f, "Local · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" isn't a valid branch name"),
-        Phrase::NotSwitched(error) => write!(f, "Branch not switched: {error}"),
         Phrase::ChatRefusal(said) => write!(f, "[denied] {said}"),
         Phrase::ChatHook { hook, code, said } => write!(f, "[hook {hook}, code {code}] {said}"),
         Phrase::ChatPermission(about) => write!(f, "[permission required] {about}"),
@@ -577,9 +567,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::SplitTo(width) => write!(f, "· double-click for {width}"),
         Phrase::ShownFirst(count) => write!(f, "showing the first {count}"),
-        Phrase::Branches(count) => {
-            write!(f, "{count} {}", plural(count, "branch", "branches"))
-        }
         Phrase::Clipboard(error) => write!(f, "Clipboard: {error}"),
         Phrase::ReadFailed(path) => {
             write!(f, "{path}: can't be read, reading stopped with an error")
@@ -597,6 +584,119 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::RereadIn(encoding) => write!(f, "Reopen with {encoding}?"),
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} can't be read as {encoding}"),
+        Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
+        Phrase::PushNew(value) => write!(f, "{value} is new on the server"),
+        Phrase::Pushed { branch, count } => write!(
+            f,
+            "{branch}: {count} {} pushed",
+            count_noun(CountNoun::Commits, count)
+        ),
+        Phrase::Updated { branch, count } => write!(
+            f,
+            "{branch}: {count} {} pulled",
+            count_noun(CountNoun::Commits, count)
+        ),
+        Phrase::Diverged { ahead, behind } => write!(
+            f,
+            "{ahead} {} not pushed, {behind} new on the server",
+            count_noun(CountNoun::Commits, ahead)
+        ),
+        Phrase::MergeStopped(value) => write!(
+            f,
+            "Merge stopped: conflicts in {value} {}",
+            files_word(value)
+        ),
+        Phrase::MoreCommits(value) => {
+            write!(f, "{value} more {}", count_noun(CountNoun::Commits, value))
+        }
+        Phrase::CommitFiles(value) => write!(f, "Commit {value} {}", files_word(value)),
+        Phrase::Committed(value) => write!(f, "committed: {value}"),
+        Phrase::Lasted(value) => write!(f, "{value:.1} s"),
+        Phrase::IndexRefused(value) => write!(f, "the index was not changed: {value}"),
+        Phrase::NotReverted(value) => write!(f, "the file was not reverted: {value}"),
+        Phrase::MergeInto(value) => write!(f, "Merge {value} into Current"),
+        Phrase::NewBranchFrom(value) => write!(f, "New Branch from {value}…"),
+        Phrase::SwitchTitle(value) => write!(f, "Switch to {value}?"),
+        Phrase::UncommittedFiles(value) => write!(f, "{value} uncommitted {}", files_word(value)),
+        Phrase::EditsStay(value) => write!(
+            f,
+            "{value} uncommitted {} will stay in the working copy",
+            files_word(value)
+        ),
+        Phrase::ShownBranches { shown, total } => write!(f, "{shown} of {total}"),
+        Phrase::MoreBranches(value) => write!(f, "{value} more - filter by name"),
+        Phrase::BranchWithEdits(value) => write!(f, "branch: {value}, its edits are back"),
+        Phrase::BranchDeleted { name, hash } => {
+            write!(f, "branch {name} deleted, its last commit is {hash}")
+        }
+        Phrase::OnlyHere { name, count } => write!(
+            f,
+            "{count} {} only on it and will be lost: {name}",
+            count_noun(CountNoun::Commits, count)
+        ),
+        Phrase::ChangeNumber { number, count } => write!(f, "Change {number} of {count}"),
+        Phrase::ChangeExtent {
+            first,
+            last,
+            old,
+            new,
+        } => change_extent(f, (first, last), (old, new)),
+        Phrase::UnchangedLines { value } => write!(
+            f,
+            "{value} unchanged {}",
+            if value == 1 { "line" } else { "lines" }
+        ),
+        Phrase::SolvedOf { solved, total } => write!(f, "{solved} of {total} resolved"),
+        Phrase::ConflictOf { number, count } => write!(f, "Conflict {number} / {count}"),
+        Phrase::ConflictsLeft { conflicts, files } => write!(
+            f,
+            "{conflicts} {} in {files} {}",
+            if conflicts == 1 {
+                "conflict"
+            } else {
+                "conflicts"
+            },
+            files_word(files)
+        ),
+        Phrase::ConflictsInFile { value } => write!(
+            f,
+            "{value} {} left in this file",
+            if value == 1 { "conflict" } else { "conflicts" }
+        ),
+        Phrase::PointFailed(value) => write!(f, "the point was not made: {value}"),
+        Phrase::SincePoint(value) => write!(f, "Since Point {value}"),
+        Phrase::BeforeFileRevert(value) => write!(f, "before {value} was reverted"),
+        Phrase::RevertAllNote { files, time } => write!(
+            f,
+            "{files} {} will be as of {time}, and the files created since go to the trash. A point is made first, so you can come back.",
+            files_word(files)
+        ),
+        Phrase::LineHistory(value) => write!(f, "History of Line {value}"),
+        Phrase::LinesHistory { first, last } => write!(f, "History of Lines {first}-{last}"),
+        Phrase::HistoryOf(value) => write!(f, "{value} · renames included"),
+        Phrase::PickStopped(value) => write!(
+            f,
+            "Cherry-pick stopped: conflicts in {value} {}",
+            files_word(value)
+        ),
+        Phrase::RevertStopped(value) => write!(
+            f,
+            "Revert stopped: conflicts in {value} {}",
+            files_word(value)
+        ),
+        Phrase::CommitCount(value) => {
+            write!(f, "{value} {}", count_noun(CountNoun::Commits, value))
+        }
+        Phrase::NoRecentRequest(value) => write!(
+            f,
+            "!{value} is not among the recent ones: paste a link to the MR"
+        ),
+        Phrase::FilesIn(value) => write!(f, "{value} {}", files_word(value)),
+        Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
+        Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · file not changed in the MR"),
+        Phrase::SshWorks(value) => write!(f, "SSH key works · signed in as {value}"),
+        Phrase::TokenUntil(value) => write!(f, "The token works until {value}"),
+        Phrase::TokenNotSaved(value) => write!(f, "the token was not saved: {value}"),
     }
 }
 
@@ -615,5 +715,27 @@ const fn count_noun(noun: CountNoun, count: usize) -> &'static str {
         CountNoun::Variables => plural(count, "variable", "variables"),
         CountNoun::Words => plural(count, "word", "words"),
         CountNoun::Carets => plural(count, "cursor", "cursors"),
+        CountNoun::Commits => plural(count, "commit", "commits"),
+    }
+}
+
+/// Какие строки изменены, от `first` до `last`, и сколько их было и стало. У удалённого `last` -
+/// строка перед ним.
+fn change_extent(
+    f: &mut fmt::Formatter,
+    (first, last): (usize, usize),
+    (old, new): (usize, usize),
+) -> fmt::Result {
+    match (first, last) {
+        (_, 0) => write!(f, "· at the start of the file")?,
+        (first, last) if last < first => write!(f, "· after line {last}")?,
+        (first, last) if last == first => write!(f, "· line {first}")?,
+        _ => write!(f, "· lines {first}-{last}")?,
+    }
+    let noun = |count| if count == 1 { "line" } else { "lines" };
+    match (old, new) {
+        (0, new) => write!(f, " · {new} {} added", noun(new)),
+        (old, 0) => write!(f, " · {old} {} deleted", noun(old)),
+        (old, new) => write!(f, " · was {old} {}, now {new}", noun(old)),
     }
 }

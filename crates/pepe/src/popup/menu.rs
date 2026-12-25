@@ -89,6 +89,18 @@ fn matched_letters(text: &str, typed: &str) -> Option<Vec<usize>> {
     find(typed, text).map(|found| found.letters())
 }
 
+/// Значок пункта меню; он есть только у действий git.
+fn action_icon(action: KeyAction) -> Option<Icon> {
+    Some(match action {
+        KeyAction::GitCommitAndPush => Icon::Send,
+        KeyAction::GitAmend => Icon::Pencil,
+        KeyAction::GitUndoCommit | KeyAction::GitRevertFile => Icon::Undo,
+        KeyAction::GitOpenFile => Icon::File,
+        KeyAction::GitFileHistory | KeyAction::GitLinesHistory => Icon::History,
+        _ => return None,
+    })
+}
+
 impl Menu {
     pub(super) fn with_actions(
         (actions, enabled): (Vec<KeyAction>, &[KeyAction]),
@@ -101,6 +113,7 @@ impl Menu {
             Item {
                 text: text.into(),
                 key: Some(key),
+                icon: action_icon(action).map(ItemIcon::Action),
                 ..Item::default()
             }
         };

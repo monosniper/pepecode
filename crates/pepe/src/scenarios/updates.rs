@@ -74,7 +74,7 @@ impl Harness {
     }
 
     pub(super) fn start_updates(&mut self) {
-        self.exec.send(UpdatesMsg::Start { is_review: false });
+        self.exec.send(UpdatesMsg::Start);
         self.settle();
     }
 
@@ -713,39 +713,31 @@ fn restart_waits_for_the_write() {
     }
 }
 
-/// Перезапущенный редактор открывает то же: проект, просмотр ветки с его ревизией и подписью, а без
-/// проекта - показанный файл. Если в окне просмотра открыли другой проект, ревизия к нему не
-/// относится.
+/// Перезапущенный редактор открывает то же: проект, а без проекта - показанный файл. Вместо запроса
+/// на слияние открывается проект, из которого его открыли.
 #[test]
 fn restart_opens_the_same_window() {
-    let mut h = Harness::new(&[("a.txt", "x\n")], false);
-    let root = h.exec.views().project().unwrap().clone();
-    let words = |h: &Harness, review: (&PathBuf, Option<&str>)| -> Vec<String> {
-        let (review_root, base) = review;
-        let label = base.map(|_| "ветка".to_owned());
-        let review = (review_root.clone(), base.map(Into::into), label);
-        let arguments = restart_arguments(&h.exec.views(), &review);
+    let words = |h: &Harness| -> Vec<String> {
+        let arguments = restart_arguments(&h.exec.views());
 
         arguments
             .iter()
             .map(|it| it.display().to_string())
             .collect()
     };
-    let root_word = root.display().to_string();
-    assert_eq!(words(&h, (&root, None)), [&*root_word]);
-    assert_eq!(
-        words(&h, (&root, Some("0123"))),
-        [&root_word, "0123", "ветка"]
-    );
-    let other = PathBuf::from("/другой");
-    assert_eq!(words(&h, (&other, Some("0123"))), [root_word]);
+    let shown = |path: PathBuf| path.display().to_string();
+    let mut h = Harness::new(&[("a.txt", "x\n")], false);
+    let root = h.exec.views().project().unwrap().clone();
+    assert_eq!(words(&h), [shown(root)]);
     h.open("a.txt", false);
     h.exec.set_project(PathBuf::new());
     h.settle();
-    assert_eq!(words(&h, (&other, Some("0123"))), Vec::<String>::new());
+    assert_eq!(words(&h), Vec::<String>::new());
     h.open("a.txt", false);
-    let file = h.path("a.txt").display().to_string();
-    assert_eq!(words(&h, (&other, None)), [file]);
+    assert_eq!(words(&h), [shown(h.path("a.txt"))]);
+    let files = &[("a.txt", "x\n")];
+    let h = super::vcs::review_window(files, &[("a.txt", "y\n")], false);
+    assert_eq!(words(&h), [shown(h.state_file("дом"))]);
 }
 
 /// После нескольких паник подряд редактор закрывается насовсем.
@@ -1003,13 +995,14 @@ fn restart_during_an_answer_of_claude_is_warned_about() {
     assert_eq!(h.update_status(), ready(NEW, RestartWarning::Chat));
 }
 
-/// Окно, которое вкладок не хранит, об этом говорит.
+/// Вкладок запроса на слияние сеанс не хранит, и об этом сказано.
 #[test]
-fn window_of_a_review_warns_about_its_tabs() {
-    let mut h = Harness::new(&[], false);
+fn opened_request_warns_about_its_tabs() {
+    let files = &[("a.txt", "x\n")];
+    let mut h = super::vcs::review_window(files, &[("a.txt", "y\n")], false);
     h.install_running(&description(NEW, &["Одно"]));
     h.updates(|updates| updates.linked = Version::parse(NEW).ok());
-    h.exec.send(UpdatesMsg::Start { is_review: true });
+    h.exec.send(UpdatesMsg::Start);
     h.settle();
     assert_eq!(h.update_status(), ready(NEW, RestartWarning::Tabs));
 }

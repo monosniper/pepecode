@@ -81,9 +81,11 @@ impl Files {
             }
             FilesHeaderSpot::Hide => cx.send(LayoutMsg::TogglePanel),
             FilesHeaderSpot::Segment(0) => self.close_lists(cx),
-            FilesHeaderSpot::Segment(_) => {
+            FilesHeaderSpot::Segment(segment) => {
                 let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
-                let action = panel::panel_tab(lists, &cx.views()).map(|it| it.act);
+                let action = panel::panel_tabs(lists, &cx.views())
+                    .get(segment - 1)
+                    .map(|it| it.act);
                 if let Some(action) = action {
                     cx.act(Action::Key(action), HitSpot::FilesPanelHeader(spot), PANEL);
                 }
@@ -111,10 +113,9 @@ impl Files {
         }
         let views = cx.views();
         let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
-        for &component in lists
-            .iter()
-            .filter(|component| views.read::<PanelList>(component).is_some())
-        {
+        for &component in lists.iter().filter(|component| {
+            (views.read::<PanelList>(component)).is_some_and(|list| !list.is_tab)
+        }) {
             cx.act(
                 Action::Key(KeyAction::CommonCancel),
                 HitSpot::Unnamed,

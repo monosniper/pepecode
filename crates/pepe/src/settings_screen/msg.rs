@@ -1,7 +1,7 @@
 use crate::{
     exec::{Reply, work::Answer},
     popup::msg::PopupAnswer,
-    system::ClipboardRead,
+    system::{ClipboardRead, GitlabStatus},
 };
 
 #[derive(Debug)]
@@ -13,6 +13,10 @@ pub enum SettingsScreenMsg {
     LinkOpened(Answer<Result<(), String>>),
     /// Строки отчёта о подключениях.
     Reported(Answer<Vec<String>>),
+    /// Подключение к этому узлу GitLab проверено.
+    GitlabChecked(String, Answer<GitlabStatus>),
+    /// Токен записан в связку ключей или не записался.
+    TokenSaved(Answer<Result<(), String>>),
     /// Содержимое буфера обмена для вставки в поле.
     Pasted(PasteField, ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".

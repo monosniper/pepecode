@@ -15,7 +15,9 @@ use pepe_lib::{
 
 pub(crate) use crate::config::view::{Keymap, Style, UiLanguageSetting};
 use crate::{
+    changes::msg::{ChangesMsg, LastCommitPurpose},
     config::msg::ConfigMsg,
+    diffs::msg::{DiffsMsg, HistoryOf, HistoryRequest},
     exec::{
         AfterExit, Msg, ViewReader,
         input::{Action, HitSpot, KeyAction},
@@ -33,6 +35,7 @@ use crate::{
     symbol_rename::msg::SymbolRenameMsg,
     texts::{msg::TextsMsg, view::Text},
     unsaved_changes::msg::UnsavedChangesMsg,
+    vcs::msg::PanelView,
     vcs::msg::VcsMsg,
 };
 
@@ -65,6 +68,8 @@ macro_rules! components {
             UnsavedChanges: unsaved_changes = crate::unsaved_changes::UnsavedChanges;
             Viewers: viewers = crate::viewers::Viewers;
             Vcs: vcs = crate::vcs::Vcs;
+            Changes: changes = crate::changes::Changes;
+            Diffs: diffs = crate::diffs::Diffs;
             Session: session = crate::session::Session;
             ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
             Updates: updates = crate::updates::Updates;
@@ -85,6 +90,7 @@ macro_rules! services {
             Requirements = crate::requirements::Requirements;
             Disk = crate::disk::Disk;
             UnsavedChanges = crate::unsaved_changes::UnsavedChanges;
+            Vcs = crate::vcs::Vcs;
         }
     };
 }
@@ -165,6 +171,7 @@ macro_rules! view_types {
             FileClipboard: file_clipboard = crate::file_ops::view::FileClipboard;
             Hover: hover = crate::hints::view::Hover;
             CompletionList: completion_list = crate::completion::view::CompletionList;
+            LineGaps: line_gaps = crate::texts::view::LineGaps;
             InlayHints: inlay_hints = crate::hints::view::InlayHints;
             SignatureHint: signature_hint = crate::hints::view::SignatureHint;
             Breadcrumbs: breadcrumbs = crate::hints::view::Breadcrumbs;
@@ -179,10 +186,14 @@ macro_rules! view_types {
             Environment: environment = crate::requirements::view::Environment;
             Notice: notice = crate::status::view::Notice;
             ViewerContent: viewer_content = crate::viewers::view::ViewerContent;
-            StatusInput: status_input = crate::status::view::StatusInput;
             BranchLabel: branch_label = crate::vcs::view::BranchLabel;
             BlameColumn: blame_column = crate::vcs::view::BlameColumn;
-            ReviewStep: review_step = crate::vcs::view::ReviewStep;
+            OpenedRequest: opened_request = crate::vcs::view::OpenedRequest;
+            Repository: repository = crate::vcs::view::Repository;
+            ChangedFiles: changed_files = crate::changes::view::ChangedFiles;
+            FilesSincePoint: files_since_point = crate::changes::view::FilesSincePoint;
+            InlineHeader: inline_header = crate::changes::view::InlineHeader;
+            ComparedCommit: compared_commit = crate::vcs::view::ComparedCommit;
             PreviewPane: preview_pane = crate::preview::view::PreviewPane;
             PreviewState: preview_state = crate::preview::view::PreviewState;
             PreviewSelection: preview_selection = crate::preview::view::PreviewSelection;
@@ -226,10 +237,18 @@ pub enum AreaId {
     Completion,
     FileQuestion(FileQuestionId),
     InfoPopup,
+    /// Окошко "Открыть MR".
+    Requests,
+    /// Шапка сравнения над текстом файла запроса на слияние.
+    DiffHeader(PathBuf),
     Signature,
     Tooltip,
     /// Плашка обновления редактора.
     UpdateCard,
+    /// Уведомления git в углу окна.
+    Toasts,
+    /// Окошко с выводом git.
+    GitOutput,
     /// Экран вместо текста, пока файл открывается: клавиши правки не действуют.
     Opening,
     Status,
@@ -243,6 +262,10 @@ pub enum AreaId {
     NameField,
     /// Просмотр вкладки не с текстом.
     Viewer(PathBuf),
+    /// Окно "Слияние".
+    Merge,
+    /// Окошко изменения у полосы git.
+    ChangeCard,
     /// Колонка авторов строк слева от текста.
     Blame(PathBuf),
     Preview(PathBuf),
@@ -267,6 +290,10 @@ pub enum WorkIndicator {
     LoadingBranches,
     PreparingReview,
     SwitchingBranch,
+    Pushing,
+    Fetching,
+    Merging,
+    Committing,
     Connecting,
     QueryingServer,
     InstallingServer,
@@ -411,18 +438,28 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::ViewWrap => TextsMsg::Wrap.into(),
         KeyAction::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         KeyAction::GitBlame => VcsMsg::Blame.into(),
-        KeyAction::GitReview => VcsMsg::OpenReview.into(),
-        KeyAction::GitBranches | KeyAction::GitCheckout => {
-            let checkout = key_action == KeyAction::GitCheckout;
-
-            VcsMsg::OpenBranches {
-                origin: cause,
-                checkout,
-            }
-            .into()
-        }
-        KeyAction::CodeNextChange => VcsMsg::Jump(1).into(),
-        KeyAction::CodePrevChange => VcsMsg::Jump(-1).into(),
+        KeyAction::GitFileHistory => DiffsMsg::ShowHistory(HistoryRequest {
+            path: None,
+            of: HistoryOf::File,
+        })
+        .into(),
+        KeyAction::GitLinesHistory => DiffsMsg::ShowHistory(HistoryRequest {
+            path: None,
+            of: HistoryOf::Selection,
+        })
+        .into(),
+        KeyAction::GitPush => VcsMsg::Push.into(),
+        KeyAction::GitUpdate => VcsMsg::Update.into(),
+        KeyAction::GitChanges => ChangesMsg::Toggle.into(),
+        KeyAction::GitCommitAndPush => ChangesMsg::CommitAndPush.into(),
+        KeyAction::GitAmend => ChangesMsg::AskLastCommit(LastCommitPurpose::Amend).into(),
+        KeyAction::GitUndoCommit => ChangesMsg::AskLastCommit(LastCommitPurpose::Undo).into(),
+        KeyAction::GitReview => VcsMsg::OpenRequests.into(),
+        KeyAction::GitCloseRequest => VcsMsg::CloseRequest.into(),
+        KeyAction::GitRequestCommits => VcsMsg::ShowRequest(PanelView::Commits).into(),
+        KeyAction::GitBranches => VcsMsg::OpenBranches(cause).into(),
+        KeyAction::CodeNextChange => ChangesMsg::Jump(1).into(),
+        KeyAction::CodePrevChange => ChangesMsg::Jump(-1).into(),
         KeyAction::ViewPreview => PreviewMsg::Toggle.into(),
         KeyAction::SettingsOpen | KeyAction::SettingsConnections => {
             let connections = key_action == KeyAction::SettingsConnections;

@@ -98,7 +98,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Programs, Some("launch")) => None,
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
         (WorkQueue::Programs, Some(name)) if session_work(name).is_some() => session_work(name),
-        (WorkQueue::Programs, Some("connections")) => Some("подключения"),
+        (WorkQueue::Programs, Some("connections" | "gitlab status")) => Some("подключения"),
         (WorkQueue::Programs, Some(name)) if name.contains("update") => Some("обновление"),
         (WorkQueue::Programs, Some("linked version")) => Some("обновление"),
         (WorkQueue::Programs, Some(_)) => Some("проверка окружения"),
@@ -108,6 +108,8 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Writes, _) => Some("запись файлов"),
         (WorkQueue::Rescue, Some("copy")) => Some("аварийная копия"),
         (WorkQueue::Rescue, _) => Some("восстановление"),
+        (WorkQueue::GitWrites, _) => Some("запись в git"),
+        (WorkQueue::Highlight, Some("comparison")) => None,
         (WorkQueue::Highlight, Some("preview")) => Some("предпросмотр"),
         (WorkQueue::Highlight, _) => Some("подсветка"),
         (WorkQueue::Clipboard, _) => Some("чтение буфера"),
@@ -130,17 +132,22 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
             "blame" => "авторы строк",
             "status" => "состояния файлов",
             "heads" => "текущая ветка",
-            "reviewed" => "файлы просмотра",
-            "diff" => "изменённые строки",
+            "reviewed" => "изменения запроса",
             "known" => "ветки",
             // Спросить ветки у сервера и прочитать известные локально - для итогов одна работа.
             "served" => return None,
+            // Прежний текст для полосы изменений читается сам: для итогов это не работа.
+            "old text" => return None,
+            // И список точек тоже.
+            "points" => return None,
             "switch" => "переход на ветку",
-            "view" => "просмотр ветки",
+            "prepared request" => "загрузка запроса",
             other => panic!("работы git `{other}` нет"),
         }),
         // Свою ли запись заметила слежка: для итогов это не работа.
         (WorkQueue::Reads, Some("recent write")) => None,
+        // Недавние запросы на слияние читаются вместе с открытием их окошка.
+        (WorkQueue::Reads, Some("recent requests")) => None,
         (WorkQueue::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let entry = JOBS.iter().find(|(slot, _)| *slot == name);
@@ -341,7 +348,7 @@ impl Player {
                     harness.updates(|updates| updates.setup.is_configured = true);
                 }
             }
-            harness.exec.send(UpdatesMsg::Start { is_review: false });
+            harness.exec.send(UpdatesMsg::Start);
         }
         // Значок редактора рисуют стартовый экран и раздел "О программе".
         if recording.release.is_some() {

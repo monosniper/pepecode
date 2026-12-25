@@ -1,7 +1,7 @@
 Ctrl+A | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+A | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
-Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+D | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
@@ -11,8 +11,10 @@ Ctrl+Shift+F | строка: Найти в проекте "" [false, false, fals
 Ctrl+Alt+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
 Ctrl+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
-Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+K | статус: в проекте нет репозитория git
+Ctrl+Alt+K | статус: в проекте нет репозитория git
+Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
+Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:

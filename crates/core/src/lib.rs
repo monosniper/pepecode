@@ -1,12 +1,14 @@
 //! Ядро редактора без окна и графики: буфер текста и его кодировка, состояние редактора и его
-//! команды, поиск, дерево файлов проекта.
+//! команды, поиск, сравнение текстов, дерево файлов проекта.
 
 pub mod bidi;
 mod buffer;
 pub mod cells;
+pub mod diff;
 mod editor;
 mod encoding;
 mod indentation;
+pub mod merge_result;
 mod search;
 mod tree;
 mod word;
@@ -17,7 +19,7 @@ pub use buffer::{
     Buffer, ByteChange, EditPoint, MAX_FILE_SIZE, Snapshot, TextChange, TextPosition, merge_changes,
 };
 pub use cells::TAB_WIDTH;
-pub use editor::{CaretRange, Command, CommentMarks, Editor, Fold, INLAY_SIZE, Inlay, Motion};
+pub use editor::{CaretRange, Command, CommentMarks, Editor, Fold, Gap, INLAY_SIZE, Inlay, Motion};
 pub use encoding::{FileEncoding, decode};
 pub use indentation::{INDENT_SIZES, IndentStyle, Indentation, IndentationLayer};
 pub use search::{PatternError, PatternErrorKind, Query, SearchFlags};

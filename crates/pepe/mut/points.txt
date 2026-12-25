@@ -1,0 +1,33 @@
+## Точки: снимок рабочей копии, изменения с точки, откат к ней
+
+# points.01 перед "Откатить всё" точка не ставится
+@ changes/points.rs
+-            system.make_point(&root, &git_dir, t(UiText::BeforeRevertAll))?;
+
+# points.02 перед откатом файла точка не ставится
+@ changes/index.rs
+-            system.make_point(&root, &git_dir, &reason)?;
+
+# points.03 перед прерыванием слияния точка не ставится
+@ vcs/remote.rs
+-            system.make_point(&toplevel, &git_dir, t(UiText::BeforeAbort))?;
+
+# points.04 новые с точки файлы при откате остаются
+@ changes/points.rs
+-        system.trash(&root.join(&new.file.path))?;
++        let _ = (root, new);
+
+# points.05 откат к точке меняет индекс
+@ changes/points.rs
+-        "--worktree",
++        "--worktree", "--staged",
+
+# points.06 после "Принять всё" изменения считаются от прежней точки
+@ changes/points.rs
+-                self.awaited_point = Some(commit);
++                drop(commit);
+
+# points.07 изменения с точки не обновляются
+@ changes/mod.rs
+-        self.ask_since_point(cx);
+         self.sync_texts(cx);

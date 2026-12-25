@@ -1,145 +1,191 @@
 //! Строки окошка веток для набранного текста и место окошка под кнопкой ветки.
 
-use pepe_lib::search::fuzzy;
+use std::collections::BTreeSet;
+
+use pepe_lib::{search::fuzzy, vcs::repository::LocalBranch};
 use pepe_ui::{
     draw::{
-        PixelRect,
-        parts::{BranchesLayout, Painter},
-        title::{Heading, TitleBarLayout},
+        Icon, UiStyle,
+        parts::{BranchLine, BranchRow, BranchesLayout, Painter, branch_row_edges},
     },
+    keys::KeyAction,
     text::{Phrase, UiText, t},
 };
 
-use super::{Branches, Row};
+use super::{Branches, Purpose, Row};
 use crate::{
-    exec::{
-        ViewReader,
-        view::{Project, Window},
-    },
-    layout::view::{WINDOW_BACKGROUND, project_name},
+    exec::ViewReader,
     vcs::{
         Vcs,
-        view::{BranchLabel, BranchLabelView},
+        msg::ListedBranch,
+        title_anchor::{TitleAnchor, title_anchor},
     },
 };
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
 const RECENT: usize = 3;
-/// Сколько веток origin показывает список выбора ветки для просмотра.
+/// Сколько веток сервера видно, пока ничего не набрано, и сколько - когда набрано.
+const REMOTE_PREVIEW: usize = 3;
 const MAX_REMOTE_BRANCHES: usize = 200;
 
-/// Где стоит окошко: область окна под заголовком и левый край кнопки ветки.
-#[derive(Clone, Copy)]
-pub(super) struct BranchesAnchor {
-    pub(super) top: usize,
-    pub(super) area: PixelRect,
-    pub(super) left: f32,
+/// Действие окошка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BranchAction {
+    New,
+    Fetch,
+    Update,
+    Push,
+    Merge,
 }
 
-pub(super) fn branches_anchor(views: &ViewReader) -> Option<BranchesAnchor> {
-    let window = views.read::<Window>(&())?;
-    let (_, background) = views.place(&WINDOW_BACKGROUND)?;
-    let top = background.rect.height as usize;
-    views.read::<Project>(&())?;
-    let project = project_name(views);
-    let branch = views
-        .read::<BranchLabel>(&())
-        .map_or("", |it: &BranchLabelView| it.branch.as_str());
-    let (style, fonts) = (views.style(), views.fonts());
-    let heading = Heading {
-        project: &project,
-        branch,
-        checkout: true,
-    };
-    let title_size = (background.rect.width as usize, style.scale.ui);
-    let measure = &mut |face, text: &str| fonts.width(face, text, style.scale);
-    let left = TitleBarLayout::button_edges(measure, title_size, heading)[1].0;
-    let area = PixelRect {
-        left: 0,
-        top: 0,
-        width: window.width as usize,
-        height: (window.height as usize).saturating_sub(top),
-    };
+impl BranchAction {
+    const ALL: [BranchAction; 5] = [
+        BranchAction::New,
+        BranchAction::Update,
+        BranchAction::Push,
+        BranchAction::Fetch,
+        BranchAction::Merge,
+    ];
 
-    Some(BranchesAnchor { top, area, left })
+    fn view(self) -> (Icon, UiText, Option<KeyAction>) {
+        match self {
+            BranchAction::New => (Icon::Plus, UiText::NewBranchItem, None),
+            BranchAction::Update => (
+                Icon::ArrowDown,
+                UiText::UpdateItem,
+                Some(KeyAction::GitUpdate),
+            ),
+            BranchAction::Push => (Icon::Send, UiText::PushItem, Some(KeyAction::GitPush)),
+            BranchAction::Fetch => (Icon::Download, UiText::FetchItem, None),
+            BranchAction::Merge => (Icon::Merge, UiText::MergeItem, None),
+        }
+    }
+}
+
+pub(super) fn branches_anchor(views: &ViewReader) -> Option<TitleAnchor> {
+    title_anchor(views, 1)
+}
+
+impl Row {
+    pub(super) fn view(&self) -> BranchLine<'_> {
+        match self {
+            Row::Action(action) => {
+                let (icon, label, key) = action.view();
+
+                BranchLine::Action {
+                    icon,
+                    label: t(label),
+                    key,
+                    note: "",
+                }
+            }
+            Row::Separator => BranchLine::Separator,
+            Row::Title(title) => BranchLine::Group(title),
+            Row::More(text) => BranchLine::More(text),
+            Row::Branch(branch) => BranchLine::Branch(BranchRow {
+                name: &branch.name,
+                marks: &branch.matched_letters,
+                is_current: branch.is_current,
+                is_in_worktree: branch.is_in_worktree,
+                ahead: branch.ahead,
+                behind: branch.behind,
+            }),
+        }
+    }
 }
 
 impl Branches {
-    pub(super) fn layout(&self, painter: &Painter, anchor: BranchesAnchor) -> BranchesLayout {
-        BranchesLayout::new(painter, anchor.area, (anchor.left, self.rows.len()))
+    pub(super) fn edges(&self, style: &UiStyle) -> Vec<(f64, f64)> {
+        branch_row_edges(style, self.rows.iter().map(|row| *row == Row::Separator))
     }
 
-    pub(super) fn is_title(&self, row: usize) -> bool {
-        matches!(self.rows.get(row), Some(Row::Title(_)))
+    pub(super) fn layout(&self, painter: &Painter, anchor: TitleAnchor) -> BranchesLayout {
+        let height = (self.edges(painter.style).last()).map_or(0.0, |edges| edges.1);
+
+        BranchesLayout::new(painter, anchor.area, (anchor.left, height))
     }
 
-    pub(super) fn selected_branch(&self) -> Option<(&str, bool)> {
+    pub(super) fn is_choice(&self, row: usize) -> bool {
+        self.rows.get(row).is_some_and(|row| row.view().is_choice())
+    }
+
+    pub(super) fn selected_branch(&self) -> Option<&ListedBranch> {
         match self.rows.get(self.list.selected())? {
-            Row::Branch { name, remote, .. } => Some((name, *remote)),
-            Row::Title(_) => None,
+            Row::Branch(branch) => Some(branch),
+            _ => None,
         }
     }
 }
 
-pub(super) fn rows(vcs: &Vcs, checkout: bool, typed: &str) -> Vec<Row> {
-    let labels = match checkout {
-        true => groups(&vcs.local_branches.locals, &vcs.remote_branches, typed),
-        false => {
-            let labels = fuzzy::rank(
-                &vcs.remote_branches,
-                typed,
-                false,
-                MAX_REMOTE_BRANCHES,
-                &|| false,
-            );
-
-            (labels.into_iter())
-                .map(|name| (name.clone(), Some(false)))
-                .collect()
-        }
-    };
+/// Строки окошка для набранного `typed`, сколько в них разных веток и сколько веток всего.
+pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed: &str) -> (Vec<Row>, usize, usize) {
     let query = fuzzy::FuzzyQuery::new(typed);
-
-    (labels.into_iter())
-        .map(|(label, remote)| match remote {
-            None => Row::Title(label),
-            Some(remote) => Row::Branch {
-                matched_letters: (query.find(&label))
-                    .map_or(Vec::new(), |fuzzy_match| fuzzy_match.letters()),
-                name: label,
-                remote,
-            },
+    let letters = |text: &str| query.find(text).map(|found| found.letters());
+    let current = &vcs.local_branches.current_branch;
+    let toplevel = &vcs.local_branches.toplevel;
+    let local = |branch: &LocalBranch| {
+        Some(ListedBranch {
+            matched_letters: letters(&branch.name)?,
+            name: branch.name.clone(),
+            is_remote: false,
+            is_current: branch.name == *current,
+            is_in_worktree: (branch.worktree.as_ref()).is_some_and(|path| path != toplevel),
+            ahead: branch.ahead,
+            behind: branch.behind,
         })
-        .collect()
-}
-
-/// Строки окошка перехода, подходящие под `typed`: недавние (последние по коммиту локальные), все
-/// локальные по алфавиту и ветки origin, которых нет локально. У шапки группы второе значение
-/// `None`, у ветки - `true`, если локально её нет.
-fn groups(locals: &[String], remotes: &[String], typed: &str) -> Vec<(String, Option<bool>)> {
-    let matches_typed = |name: &&String| fuzzy::find(typed, name).is_some();
-    let recent: Vec<&String> = locals.iter().take(RECENT).filter(matches_typed).collect();
-    let mut local: Vec<&String> = locals.iter().filter(matches_typed).collect();
-    local.sort();
-    let remote_only = remotes.iter().filter(|name| !locals.contains(name));
-    let remote: Vec<&String> = remote_only.filter(matches_typed).collect();
-    let counts = (local.len(), remote.len());
-    let mut rows = Vec::new();
-    for (title, names, is_remote) in [
-        (t(UiText::Recent).to_owned(), recent, false),
-        (Phrase::Locals(counts.0).to_string(), local, false),
-        (format!("origin · {}", counts.1), remote, true),
-    ] {
-        if names.is_empty() {
-            continue;
+    };
+    // Сливать ветку в неё же незачем.
+    let is_offered = |branch: &&LocalBranch| purpose != Purpose::Merge || branch.name != *current;
+    let locals = || (vcs.local_branches.locals.iter()).filter(is_offered);
+    let recent: Vec<ListedBranch> = locals().take(RECENT).filter_map(local).collect();
+    let mut all_local: Vec<ListedBranch> = locals().filter_map(local).collect();
+    all_local.sort_by(|one, other| one.name.cmp(&other.name));
+    let is_known = |name: &str| (vcs.local_branches.locals.iter()).any(|it| it.name == name);
+    let remote_only = vcs.remote_branches.iter().filter(|name| !is_known(name));
+    let total = locals().count() + remote_only.clone().count();
+    let mut remote: Vec<ListedBranch> = remote_only
+        .filter_map(|name| {
+            Some(ListedBranch {
+                matched_letters: letters(name)?,
+                name: name.clone(),
+                is_remote: true,
+                is_current: false,
+                is_in_worktree: false,
+                ahead: 0,
+                behind: 0,
+            })
+        })
+        .collect();
+    let remote_count = remote.len();
+    remote.truncate(match typed {
+        "" => REMOTE_PREVIEW,
+        _ => MAX_REMOTE_BRANCHES,
+    });
+    let hidden_count = remote_count - remote.len();
+    // Вне репозитория действовать не с чем.
+    let has_actions = purpose == Purpose::Switch && vcs.local_branches.has_repo();
+    let actions = BranchAction::ALL
+        .iter()
+        .filter(|action| has_actions && letters(t(action.view().1)).is_some());
+    let mut rows: Vec<Row> = actions.map(|action| Row::Action(*action)).collect();
+    let groups = [
+        (t(UiText::Recent).to_owned(), recent),
+        (Phrase::Locals(all_local.len()).to_string(), all_local),
+        (format!("origin · {remote_count}"), remote),
+    ];
+    let groups = groups.into_iter().filter(|(_, group)| !group.is_empty());
+    let mut names = BTreeSet::new();
+    for (index, (title, group)) in groups.enumerate() {
+        if index == 0 && !rows.is_empty() {
+            rows.push(Row::Separator);
         }
-        rows.push((title, None));
-        rows.extend(
-            names
-                .into_iter()
-                .map(|name| (name.clone(), Some(is_remote))),
-        );
+        rows.push(Row::Title(title));
+        names.extend(group.iter().map(|branch| branch.name.clone()));
+        rows.extend(group.into_iter().map(Row::Branch));
+    }
+    if hidden_count > 0 {
+        rows.push(Row::More(Phrase::MoreBranches(hidden_count).to_string()));
     }
 
-    rows
+    (rows, names.len(), total)
 }

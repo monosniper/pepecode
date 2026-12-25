@@ -6,9 +6,7 @@ use std::sync::Arc;
 use pepe_core::{Editor, Inlay, TextPosition};
 use pepe_ui::draw::{
     DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
-    code::{
-        NOTE_MIN, digits, folded_lines_label, gutter_width, inlays_between, note_left, seek_line,
-    },
+    code::{NOTE_MIN, folded_lines_label, gutter_width, inlays_between, note_left, seek_line},
     work_counts::{CountedLayout, count_layout},
 };
 
@@ -29,7 +27,7 @@ impl Grid {
 
         Grid {
             cell,
-            gutter: gutter_width(digits(editor), style.scale.ui, cell),
+            gutter: gutter_width(editor, style.scale.ui, cell),
             shift: (left as f32 * cell).round(),
             line: style.line(),
         }
@@ -185,7 +183,8 @@ impl<'a> RowLayout<'a> {
     /// Строка ряда `row` и номер ряда в ней.
     fn locate_row(&self, row: usize) -> (usize, usize) {
         let line = self.editor.line_at(row);
-        let row_in_line = row - self.editor.row_of(line);
+        // Пустые ряды над первой строкой относятся к ней.
+        let row_in_line = row.saturating_sub(self.editor.row_of(line));
 
         (line, row_in_line.min(self.editor.breaks(line).len()))
     }
@@ -281,6 +280,29 @@ impl<'a> RowLayout<'a> {
         let (line, row_in_line) = (row < self.editor.rows()).then(|| self.locate_row(row))?;
 
         Some(self.row(line, row_in_line, (first, hidden_height)))
+    }
+
+    /// Верх ряда экрана `row` от верха области.
+    pub(super) fn row_top(&self, row: usize) -> i32 {
+        let (first, hidden_height) = self.origin();
+
+        ((row as i64 - first as i64) * self.grid.line as i64 - hidden_height as i64) as i32
+    }
+
+    /// Свёртка строк без изменений, чья подпись стоит на высоте `y` области.
+    pub(super) fn unchanged_fold(
+        &self,
+        decorations: &TextDecorations,
+        y: f64,
+    ) -> Option<(usize, usize)> {
+        let diff = decorations.inline_diff.as_ref()?;
+        let folds = diff.folds.iter().copied();
+
+        folds.into_iter().find(|(_, last)| {
+            let top = f64::from(self.row_top(self.editor.gap_row(last + 1)));
+
+            (top..top + self.grid.line as f64).contains(&y)
+        })
     }
 
     /// Символ, перед которым стоит подсказка в коде, если на ней место `x` ряда `row`.
