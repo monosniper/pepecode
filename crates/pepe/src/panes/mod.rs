@@ -651,7 +651,7 @@ impl Component for Panes {
                 let is_dragged = self
                     .pressed_tab
                     .as_ref()
-                    .is_some_and(|pressed_tab| pressed_tab.pressed_at != at);
+                    .is_some_and(|it| it.is_moved || it.pressed_at != at);
                 let tooltip = (!is_cross && !is_dragged).then(|| {
                     let root = views
                         .read::<Project>(&())
