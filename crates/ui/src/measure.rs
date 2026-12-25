@@ -94,6 +94,92 @@ pub fn highlighted_files() -> [(&'static str, String); 2] {
     ]
 }
 
+/// Код на Rust не меньше чем в `lines` строк: типы с документацией, методы, сопоставления и тесты,
+/// имена не повторяются. Кончается целым объявлением.
+pub fn rust_source(lines: usize) -> String {
+    let mut text = String::from(
+        "//! Учёт заказов: приём, проверка и расчёт.\n\n\
+         use std::{collections::HashMap, fmt, sync::Arc};\n",
+    );
+    let block_lines = RUST_BLOCK.lines().count();
+    for index in 0..(lines / block_lines + 1) {
+        text.push_str(&RUST_BLOCK.replace("NN", &index.to_string()));
+    }
+
+    text
+}
+
+/// Повторяемая часть `rust_source`; вместо `NN` стоит номер.
+const RUST_BLOCK: &str = r#"
+/// Заказ вида NN: что куплено и в каком он состоянии.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OrderNN<'a> {
+    pub id: u64,
+    pub customer: &'a str,
+    items: Vec<(String, f64)>,
+    state: StateNN,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateNN {
+    Draft,
+    Paid { at: u64 },
+    Cancelled(&'static str),
+}
+
+impl<'a> OrderNN<'a> {
+    const LIMIT: usize = 1_000 + NN;
+
+    pub fn new(id: u64, customer: &'a str) -> Self {
+        Self {
+            id,
+            customer,
+            items: Vec::with_capacity(Self::LIMIT.min(16)),
+            state: StateNN::Draft,
+        }
+    }
+
+    /// Добавляет товар; цена не бывает отрицательной.
+    pub fn add(&mut self, name: impl Into<String>, price: f64) -> Result<usize, String> {
+        if price < 0.0 || self.items.len() >= Self::LIMIT {
+            return Err(format!("заказ {}: товар не принят, цена {price:.2}", self.id));
+        }
+        self.items.push((name.into(), price)); // порядок важен для чека
+
+        Ok(self.items.len())
+    }
+
+    pub fn total(&self, rates: &HashMap<String, f64>) -> f64 {
+        let discounted = |(name, price): &(String, f64)| {
+            let rate = rates.get(name).copied().unwrap_or(1.0);
+            price * rate
+        };
+
+        match self.state {
+            StateNN::Cancelled(_) => 0.0,
+            StateNN::Draft | StateNN::Paid { .. } => self.items.iter().map(discounted).sum(),
+        }
+    }
+}
+
+impl fmt::Display for OrderNN<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, (name, price)) in self.items.iter().enumerate() {
+            writeln!(f, "{index:>3}. {name}\t{price}")?;
+        }
+        write!(f, "{} <{}>", self.id, self.customer)
+    }
+}
+
+#[test]
+fn order_NN_counts_its_total() {
+    let mut order = OrderNN::new(NN, "Анна");
+    assert_eq!(order.add("книга", 10.5), Ok(1));
+    let shared = Arc::new(order);
+    assert!(shared.total(&HashMap::new()) > 10.0, "{shared}");
+}
+"#;
+
 /// Файл замера переноса: 300 тыс. строк, каждая десятая длинная.
 pub fn wrap_text() -> String {
     let mut text = String::new();
@@ -355,9 +441,9 @@ pub fn completion() -> Sample {
 /// Клавиши перед каждым набором в замере дополнения: они открывают новую строку за нынешней.
 pub const NEW_LINE: [&str; 3] = ["Esc", "End", "Enter"];
 
-/// Замер прокрутки и набора: файл Rust в 21 тыс. строк, ещё не слишком большой для подсветки.
+/// Замер прокрутки и набора: файл Rust в 21 тыс. строк.
 pub fn long_file() -> Sample {
-    Sample::new("scroll", "long.rs", &RUST.repeat(25), BUDGET)
+    Sample::new("scroll", "long.rs", &rust_source(21_000), BUDGET)
 }
 
 #[cfg(test)]
