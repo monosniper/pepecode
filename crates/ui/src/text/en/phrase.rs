@@ -638,8 +638,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::OnlyHere { name, count } => write!(
             f,
-            "{count} {} only on it and will be lost: {name}",
-            count_noun(CountNoun::Commits, count)
+            "{count} {} {} only on it and will be lost: {name}",
+            count_noun(CountNoun::Commits, count),
+            plural(count, "exists", "exist")
         ),
         Phrase::ChangeNumber { number, count } => write!(f, "Change {number} of {count}"),
         Phrase::ChangeExtent {

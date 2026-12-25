@@ -597,17 +597,20 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::PushNew(value) => write!(f, "{value} - новая ветка на сервере"),
         Phrase::Pushed { branch, count } => write!(
             f,
-            "{branch}: отправлено {count} {}",
+            "{branch}: {} {count} {}",
+            plural(count, ["отправлен", "отправлено", "отправлено"]),
             plural(count, forms(CountNoun::Commits))
         ),
         Phrase::Updated { branch, count } => write!(
             f,
-            "{branch}: забрано {count} {}",
+            "{branch}: {} {count} {}",
+            plural(count, ["забран", "забрано", "забрано"]),
             plural(count, forms(CountNoun::Commits))
         ),
         Phrase::Diverged { ahead, behind } => write!(
             f,
-            "Не отправлено {ahead} {}, на сервере новых - {behind}",
+            "{} {ahead} {}, на сервере новых - {behind}",
+            plural(ahead, ["Не отправлен", "Не отправлено", "Не отправлено"]),
             plural(ahead, forms(CountNoun::Commits))
         ),
         Phrase::MergeStopped(value) => write!(
@@ -664,8 +667,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::OnlyHere { name, count } => write!(
             f,
-            "{count} {} только на ней и пропадут: {name}",
-            plural(count, ["коммит есть", "коммита есть", "коммитов есть"])
+            "{count} {}: {name}",
+            plural(
+                count,
+                [
+                    "коммит есть только на ней и пропадёт",
+                    "коммита есть только на ней и пропадут",
+                    "коммитов есть только на ней и пропадут"
+                ]
+            )
         ),
         Phrase::ChangeNumber { number, count } => write!(f, "Изменение {number} из {count}"),
         Phrase::ChangeExtent {
@@ -690,11 +700,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ConflictsInFile { value } => write!(
             f,
             "{} {value} {} в этом файле",
-            if value == 1 {
-                "остался"
-            } else {
-                "осталось"
-            },
+            plural(value, ["остался", "осталось", "осталось"]),
             plural(value, ["конфликт", "конфликта", "конфликтов"])
         ),
         Phrase::PointFailed(value) => write!(f, "точка не поставлена: {value}"),
@@ -702,8 +708,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BeforeFileRevert(value) => write!(f, "перед откатом файла {value}"),
         Phrase::RevertAllNote { files, time } => write!(
             f,
-            "{files} {} снова будут такими, как {time}, а новые с тех пор уйдут в корзину. Перед откатом ставится точка: к ней можно вернуться.",
-            plural(files, forms(CountNoun::Files))
+            "{files} {}, как {time}, а новые с тех пор уйдут в корзину. Перед откатом ставится точка: к ней можно вернуться.",
+            plural(
+                files,
+                [
+                    "файл снова будет таким",
+                    "файла снова будут такими",
+                    "файлов снова будут такими"
+                ]
+            )
         ),
         Phrase::LineHistory(value) => write!(f, "История строки {value}"),
         Phrase::LinesHistory { first, last } => write!(f, "История строк {first}-{last}"),
@@ -753,11 +766,21 @@ fn change_extent(
     }
     let noun = |count| plural(count, ["строка", "строки", "строк"]);
     match (old, new) {
-        (0, 1) => write!(f, " · добавлена 1 строка"),
-        (0, new) => write!(f, " · добавлено {new} {}", noun(new)),
-        (1, 0) => write!(f, " · удалена 1 строка"),
-        (old, 0) => write!(f, " · удалено {old} {}", noun(old)),
-        (old, new) => write!(f, " · было {old} {}, стало {new}", noun(old)),
+        (0, new) => {
+            let verb = plural(new, ["добавлена", "добавлено", "добавлено"]);
+
+            write!(f, " · {verb} {new} {}", noun(new))
+        }
+        (old, 0) => {
+            let verb = plural(old, ["удалена", "удалено", "удалено"]);
+
+            write!(f, " · {verb} {old} {}", noun(old))
+        }
+        (old, new) => {
+            let verb = plural(old, ["была", "было", "было"]);
+
+            write!(f, " · {verb} {old} {}, стало {new}", noun(old))
+        }
     }
 }
 
@@ -777,5 +800,70 @@ const fn forms(noun: CountNoun) -> [&'static str; 3] {
         CountNoun::Words => ["слово", "слова", "слов"],
         CountNoun::Carets => ["курсор", "курсора", "курсоров"],
         CountNoun::Commits => ["коммит", "коммита", "коммитов"],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_agree_with_their_numbers() {
+        let pushed = |count| {
+            let branch = &"main";
+
+            Phrase::Pushed { branch, count }.to_string()
+        };
+        assert_eq!(pushed(1), "main: отправлен 1 коммит");
+        assert_eq!(pushed(3), "main: отправлено 3 коммита");
+        assert_eq!(pushed(21), "main: отправлен 21 коммит");
+        let (branch, count) = (&"main", 21);
+        let updated = Phrase::Updated { branch, count }.to_string();
+        assert_eq!(updated, "main: забран 21 коммит");
+        let diverged = Phrase::Diverged {
+            ahead: 1,
+            behind: 2,
+        };
+        assert_eq!(
+            diverged.to_string(),
+            "Не отправлен 1 коммит, на сервере новых - 2"
+        );
+        let only_here = |count| Phrase::OnlyHere { name: &"x", count }.to_string();
+        assert_eq!(only_here(1), "1 коммит есть только на ней и пропадёт: x");
+        assert_eq!(only_here(5), "5 коммитов есть только на ней и пропадут: x");
+        let left = |value| Phrase::ConflictsInFile { value }.to_string();
+        assert_eq!(left(21), "остался 21 конфликт в этом файле");
+        assert_eq!(left(2), "осталось 2 конфликта в этом файле");
+        let reverted = |files| {
+            let time = &"вчера";
+
+            Phrase::RevertAllNote { files, time }.to_string()
+        };
+        assert!(reverted(1).starts_with("1 файл снова будет таким, как вчера"));
+        assert!(reverted(2).starts_with("2 файла снова будут такими, как вчера"));
+    }
+
+    #[test]
+    fn extent_of_a_change_agrees_with_its_numbers() {
+        let extent = |old, new| {
+            Phrase::ChangeExtent {
+                first: 1,
+                last: 30,
+                old,
+                new,
+            }
+            .to_string()
+        };
+        for (old, new, expected) in [
+            (0, 1, "добавлена 1 строка"),
+            (0, 21, "добавлена 21 строка"),
+            (0, 3, "добавлено 3 строки"),
+            (21, 0, "удалена 21 строка"),
+            (5, 0, "удалено 5 строк"),
+            (1, 3, "была 1 строка, стало 3"),
+            (2, 3, "было 2 строки, стало 3"),
+        ] {
+            assert_eq!(extent(old, new), format!("· строки 1-30 · {expected}"));
+        }
     }
 }
