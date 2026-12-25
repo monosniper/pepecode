@@ -12,12 +12,14 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{self, Receiver, Sender},
     },
+    thread,
+    time::{Duration, Instant},
 };
 
 use lsp_types::{
     CancelParams, InitializedParams, NumberOrString,
-    notification::{Cancel, Initialized},
-    request::{Initialize, Request},
+    notification::{Cancel, Exit, Initialized, Notification},
+    request::{Initialize, Request, Shutdown},
 };
 use pepe_lib::{
     infra::{panics, panics::internal_error, process},
@@ -69,6 +71,15 @@ impl ServerConnection {
     fn send(&self, message: Value) {
         // Ошибка значит, что процесс кончился; об этом сообщит поток, который его читает.
         let _ = self.outgoing.send(message);
+    }
+
+    /// Шлёт серверу `shutdown` и `exit` и отдаёт его процесс; `None` - он ещё не запущен.
+    fn shut_down(mut self) -> Option<Child> {
+        let id = self.last_request_id + 1;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": Shutdown::METHOD}));
+        self.send(json!({"jsonrpc": "2.0", "method": Exit::METHOD}));
+
+        self.process.take()
     }
 
     /// Учитывает уведомление о тексте и возвращает номер версии, с которым его отправить; `None` -
@@ -200,12 +211,14 @@ impl ServerProcesses {
         });
     }
 
+    /// Просит сервер завершиться: он успевает сохранить индекс. Окно этого не ждёт.
     pub(super) fn stop(&self, id: SubscriptionId) {
         let connection = lock(&self.connections).remove(&id);
-        connection
-            .and_then(|connection| connection.process)
-            .into_iter()
-            .for_each(process::end);
+        if let Some(process) = connection.and_then(ServerConnection::shut_down) {
+            panics::spawn("остановка сервера", move || {
+                end_after_grace(vec![process])
+            });
+        }
     }
 
     /// Останавливает все серверы: редактор закрывается.
@@ -213,9 +226,25 @@ impl ServerProcesses {
         let connections = std::mem::take(&mut *lock(&self.connections));
         let processes = connections
             .into_values()
-            .filter_map(|connection| connection.process);
-        processes.for_each(process::end);
+            .filter_map(ServerConnection::shut_down);
+        end_after_grace(processes.collect());
     }
+}
+
+/// Сколько ждать сервера, которого попросили завершиться.
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
+
+/// Ждёт процессы не дольше `SHUTDOWN_GRACE` на всех, а оставшиеся завершает.
+fn end_after_grace(mut processes: Vec<Child>) {
+    let started = Instant::now();
+    while started.elapsed() < SHUTDOWN_GRACE {
+        processes.retain_mut(|process| !matches!(process.try_wait(), Ok(Some(_))));
+        if processes.is_empty() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    processes.into_iter().for_each(process::end);
 }
 
 fn not_started(start: &ServerStart, error: &dyn Display) -> String {
@@ -307,7 +336,9 @@ fn run_server(
     // не задерживают остальные серверы.
     while let Some(mut message) = lsp::read(&mut output) {
         if !lock(connections).contains_key(&server) {
-            return Ok(());
+            // Сервер останавливают: ответы больше не нужны, но без читателя он оборвался бы на
+            // полуслове.
+            continue;
         }
         match (message.get("id"), message.get("method")) {
             (Some(id), Some(_)) => {
@@ -419,5 +450,27 @@ mod tests {
         assert_eq!(revision("/p/a.rs", Some(2)), Some(Some(7)));
         assert_eq!(revision("/p/a.rs", None), Some(Some(7)));
         assert_eq!(revision("/p/b.rs", Some(1)), Some(None), "читан с диска");
+    }
+
+    /// Останавливаемый сервер сначала просят завершиться, а того, кто не слушает, завершают.
+    #[test]
+    fn stopped_server_is_asked_to_end_and_then_ended() {
+        let (outgoing, sent) = mpsc::channel();
+        let connection = ServerConnection {
+            outgoing,
+            documents: HashMap::new(),
+            pending_requests: HashMap::new(),
+            last_request_id: 7,
+            process: Some(Command::new("sleep").arg("30").spawn().unwrap()),
+        };
+        let stubborn = connection.shut_down().unwrap();
+        let methods: Vec<Value> = sent.iter().map(|it| it["method"].clone()).collect();
+        assert_eq!(methods, ["shutdown", "exit"]);
+        let obedient = Command::new("true").spawn().unwrap();
+        let started = Instant::now();
+        end_after_grace(vec![obedient]);
+        assert!(started.elapsed() < SHUTDOWN_GRACE);
+        end_after_grace(vec![stubborn]);
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 }
