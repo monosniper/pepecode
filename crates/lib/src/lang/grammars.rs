@@ -125,11 +125,20 @@ pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
         }
         .to_string());
     }
+    let rules = match crate::infra::util::read_text(&directory.join(format!("{name}.scm"))) {
+        Ok(rules) => rules,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(Phrase::GrammarFailed {
+                name: &shown_path,
+                error: &error,
+            }
+            .to_string());
+        }
+    };
     // Язык ссылается на данные библиотеки. Отвергнутая библиотека выгружается, и новая по тому же
     // пути загрузится без перезапуска.
     std::mem::forget(library);
-    let rules = crate::infra::util::read_text(&directory.join(format!("{name}.scm")));
-    let rules = rules.unwrap_or_default();
 
     Ok((language, rules))
 }
@@ -217,5 +226,17 @@ mod tests {
             let error = installed(&directory, "x").err().unwrap();
             assert!(error.contains(&format!(" {abi}")), "{abi}: {error}");
         }
+    }
+
+    #[test]
+    fn unreadable_rules_are_not_taken_for_missing_ones() {
+        let directory = crate::infra::util::TempDir::new("grammar-rules");
+        build(&directory, tree_sitter::LANGUAGE_VERSION as u32);
+        fs::create_dir(directory.join("x.scm")).unwrap();
+        let error = installed(&directory, "x").err().unwrap();
+        let reason = crate::text::t(crate::text::UiText::NotRegularFile);
+        assert!(error.contains(reason), "{error}");
+        fs::remove_dir(directory.join("x.scm")).unwrap();
+        assert_eq!(installed(&directory, "x").unwrap().1, "");
     }
 }

@@ -182,7 +182,7 @@ fn nearby_text(text: &Snapshot, line: usize) -> [String; 2] {
 
     [
         text.text_of_lines(lines_above, NEARBY_LEN, true),
-        text.text_of_lines(line + 1..line + NEARBY_LINES, NEARBY_LEN, false),
+        text.text_of_lines(line + 1..line + 1 + NEARBY_LINES, NEARBY_LEN, false),
     ]
 }
 
@@ -295,6 +295,16 @@ pub fn words(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearby_text_takes_as_many_lines_below_as_above() {
+        let directory = crate::infra::util::TempDir::new("nearby");
+        let path = directory.join("a.txt");
+        std::fs::write(&path, "x\n".repeat(NEARBY_LINES * 2 + 3)).unwrap();
+        let text = pepe_core::Buffer::open(&path).unwrap().snapshot();
+        let line_counts = nearby_text(&text, NEARBY_LINES + 1).map(|text| text.lines().count());
+        assert_eq!(line_counts, [NEARBY_LINES; 2]);
+    }
 
     #[test]
     fn phrases_of_other_tabs_are_counted_once_per_text() {

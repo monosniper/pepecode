@@ -540,6 +540,7 @@ fn tool_summary(value: &Value) -> String {
 fn main_text(value: &Value) -> String {
     let keys = [
         "file_path",
+        "notebook_path",
         "command",
         "pattern",
         "description",
@@ -554,7 +555,8 @@ fn main_text(value: &Value) -> String {
         (None, Value::Array(blocks)) => blocks
             .iter()
             .filter_map(|block| block["text"].as_str())
-            .collect(),
+            .collect::<Vec<_>>()
+            .join("\n"),
         (None, Value::Null) => String::new(),
         (None, other) => other.to_string(),
     }
@@ -674,6 +676,10 @@ mod tests {
     #[test]
     fn brief_is_one_short_line() {
         assert_eq!(tool_summary(&json!({"other": 1})), "{\"other\":1}");
+        let notebook = json!({"new_source": "x", "notebook_path": "/a.ipynb"});
+        assert_eq!(tool_summary(&notebook), "/a.ipynb");
+        let blocks = json!([{"text": "раз"}, {"text": "два"}]);
+        assert_eq!(tool_summary(&blocks), "раз");
         assert_eq!(tool_summary(&Value::Null), "");
         assert_eq!(
             tool_summary(&json!("я".repeat(MAX_TOOL_SUMMARY + 5)))

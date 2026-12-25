@@ -53,7 +53,7 @@ pub use pepe_lib::vcs::{
     merge_requests::{PreparedRequest, RequestInfo},
     objects::Object,
     points::SavedPoint,
-    user_command::{Observer, UserResult},
+    user_command::{Observer, UserResult, refusal_text},
 };
 use pepe_lib::viewers::{
     archive::{ArchiveContents, Format},

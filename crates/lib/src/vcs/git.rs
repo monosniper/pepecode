@@ -208,7 +208,7 @@ pub fn blame(porcelain: &str) -> Blames {
 
 /// Сколько секунд в часовом поясе, записанном как `+0300`.
 fn utc_offset(zone: &str) -> Option<i64> {
-    let digits: i64 = zone.get(1..)?.parse().ok()?;
+    let digits = i64::from(zone.get(1..)?.parse::<u16>().ok()?);
     let seconds = (digits / 100 * 60 + digits % 100) * 60;
 
     Some(if zone.starts_with('-') {
@@ -688,6 +688,7 @@ mod tests {
             std::fs::write(hostile.path("project/sub/a"), "три\n").unwrap();
             let program = hostile.program();
             hostile.set("project/sub", key, &value.replace('@', &program));
+            // Подготовка сама запускает программу: эта метка не в счёт.
             hostile.has_program_run();
             hostile.call_everything();
             assert!(!hostile.has_program_run(), "{key}");
@@ -788,6 +789,7 @@ mod tests {
         assert_eq!(line.utc_offset, 3 * 3600);
         assert_eq!(utc_offset("-0330"), Some(-(3 * 60 + 30) * 60));
         assert_eq!(utc_offset(""), None);
+        assert_eq!(utc_offset("+999999999999999999"), None);
         assert_eq!(lines[2], None);
         assert_eq!(blame(""), []);
         // Репозиторий на SHA-256.
@@ -855,7 +857,6 @@ mod tests {
         // Удаление в конце файла не выходит за его строки; изменённые остаются как были.
         assert_eq!(changed_lines("@@ -6 +5,0 @@\n-x\n", 5), [4]);
         assert_eq!(changed_lines("@@ -3 +3,2 @@\n-a\n+b\n+c\n", 10), [2, 3]);
-        // Полосы изменённых строк удаление не красит.
     }
 
     #[test]

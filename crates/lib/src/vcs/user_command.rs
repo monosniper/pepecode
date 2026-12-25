@@ -116,12 +116,16 @@ pub fn call_for_user(
 ) -> Result<String, String> {
     match run_for_user(directory, arguments, None, limit, &Observer::NONE)? {
         UserResult::Done { output, .. } => Ok(output),
-        UserResult::Refused { output, log } => {
-            let message = if log.trim().is_empty() { output } else { log };
-
-            Err(message.trim().to_owned())
-        }
+        UserResult::Refused { output, log } => Err(refusal_text(&output, &log).to_owned()),
         UserResult::Stopped => Err(String::new()),
+    }
+}
+
+/// Текст отказа команды: её сообщения, а если их нет - вывод.
+pub fn refusal_text<'a>(output: &'a str, log: &'a str) -> &'a str {
+    match log.trim() {
+        "" => output.trim(),
+        log => log,
     }
 }
 
@@ -162,7 +166,12 @@ fn ssh_command(directory: &Path) -> Option<OsString> {
 
 /// Добавляет команде `ssh` ключ `BatchMode`: с ним ssh отказывает там, где спросил бы.
 fn silent_ssh(mut ssh_command: OsString) -> Option<OsString> {
-    let program = (ssh_command.as_encoded_bytes().split(|&byte| byte == b' ')).next()?;
+    let command = ssh_command.as_encoded_bytes();
+    let (word, end) = match command.first()? {
+        quote @ (b'"' | b'\'') => (&command[1..], *quote),
+        _ => (command, b' '),
+    };
+    let program = word.split(|&byte| byte == end).next()?;
     let is_ssh = program == b"ssh" || program.ends_with(b"/ssh");
     if is_ssh {
         ssh_command.push(" -o BatchMode=yes");
@@ -391,12 +400,23 @@ mod tests {
     }
 
     #[test]
+    fn refusal_without_messages_is_told_by_the_output() {
+        assert_eq!(refusal_text("вывод\n", " \n"), "вывод");
+        assert_eq!(refusal_text("вывод", "причина\n"), "причина");
+    }
+
+    #[test]
     fn own_ssh_options_stay_and_other_programs_are_not_touched() {
         let silent = |command: &str| silent_ssh(command.into());
         assert_eq!(silent("ssh"), Some("ssh -o BatchMode=yes".into()));
         let with_key = "/usr/bin/ssh -i key";
         let expected = "/usr/bin/ssh -i key -o BatchMode=yes";
         assert_eq!(silent(with_key), Some(expected.into()));
+        for command in ["'/opt/my ssh/ssh' -i key", "\"ssh\""] {
+            let expected = format!("{command} -o BatchMode=yes");
+            assert_eq!(silent(command), Some(expected.into()));
+        }
         assert_eq!(silent("plink -batch"), None);
+        assert_eq!(silent("'/opt/ssh/plink' -batch"), None);
     }
 }

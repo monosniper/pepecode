@@ -25,7 +25,7 @@ use crate::{
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     status::msg::StatusMsg,
-    system::{System, UserResult},
+    system::{System, UserResult, refusal_text},
     texts::{
         msg::{JumpCause, OpenParams, TextsMsg},
         view::Text,
@@ -249,7 +249,9 @@ impl Changes {
 
     pub(super) fn index_changed(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
         let error = match reply {
-            Reply::Answered(Ok(UserResult::Refused { log, .. })) => log,
+            Reply::Answered(Ok(UserResult::Refused { output, log })) => {
+                refusal_text(&output, &log).to_owned()
+            }
             Reply::Answered(Err(error)) => error,
             _ => return,
         };
