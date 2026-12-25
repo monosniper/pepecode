@@ -27,6 +27,7 @@ impl ComputeView<Place> for Branches {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         views.read::<Window>(&());
         views.read::<Project>(&());
+        views.read::<OpenedRequest>(&());
         views.read::<BranchLabel>(&());
         views.place(&WINDOW_BACKGROUND);
         let style = views.style();

@@ -22,7 +22,7 @@ use super::{
     Vcs,
     msg::{BranchBase, ListedBranch, VcsMsg},
     output_or_none,
-    view::BranchLabel,
+    view::{BranchLabel, OpenedRequest},
 };
 use crate::{
     exec::{

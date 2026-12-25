@@ -305,6 +305,11 @@ fn checks_by_itself(cx: &Cx<Updates>) -> bool {
         .is_some_and(|current| current.settings.check_updates)
 }
 
+/// Отказ из-за ошибки в самом редакторе.
+fn internal_failure() -> UpdateError {
+    UpdateError::Other(internal_error().into())
+}
+
 impl Updates {
     fn stage(&self) -> &Stage {
         self.state.get(&()).map_or(&Stage::Nothing, |it| &it.stage)
@@ -598,7 +603,7 @@ impl Component for Updates {
             }
             UpdatesMsg::Prepared(Answer::Failed) => {
                 log!("обновления: не узнать, откуда запущен редактор");
-                let error = UpdateError::Other(internal_error().into());
+                let error = internal_failure();
                 self.set_last_check(LastCheck::Failed(error), cx);
             }
             UpdatesMsg::Check => self.check(true, cx),
@@ -606,7 +611,7 @@ impl Component for Updates {
                 self.handle_check_result(result, cx);
             }
             UpdatesMsg::Checked(Answer::Failed) => {
-                self.handle_check_result(Err(UpdateError::Other(internal_error().into())), cx);
+                self.handle_check_result(Err(internal_failure()), cx);
             }
             UpdatesMsg::Update => self.update(cx),
             UpdatesMsg::Progress(size) => {
@@ -623,13 +628,13 @@ impl Component for Updates {
                 self.handle_download_result(result, cx);
             }
             UpdatesMsg::Downloaded(Answer::Failed) => {
-                self.handle_download_result(Err(UpdateError::Other(internal_error().into())), cx);
+                self.handle_download_result(Err(internal_failure()), cx);
             }
             UpdatesMsg::Installed(Answer::Fresh(result) | Answer::Cached(result)) => {
                 self.installed(result, cx);
             }
             UpdatesMsg::Installed(Answer::Failed) => {
-                self.installed(Err(UpdateError::Other(internal_error().into())), cx);
+                self.installed(Err(internal_failure()), cx);
             }
             UpdatesMsg::Cancel => {
                 if let Stage::Downloading { description, .. } = self.stage() {

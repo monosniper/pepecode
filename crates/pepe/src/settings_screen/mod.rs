@@ -198,8 +198,9 @@ impl ComputeView<SettingsState> for OpenScreen {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> SettingsStateView {
         SettingsStateView {
             selected: (self.section, self.row),
-            gitlab: self.gitlab.as_ref().map(|field| field.text().to_owned()),
-            keys_search: self.keys.field().text().to_owned(),
+            gitlab: (self.gitlab.as_ref())
+                .filter(|_| !self.edits_token)
+                .map(|field| field.text().to_owned()),
         }
     }
 }

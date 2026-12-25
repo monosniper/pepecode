@@ -725,9 +725,9 @@ impl TextPainter<'_> {
     fn paint_docblock(&self, row: &Row, rect: PixelRect, out: &mut DrawList) {
         let (style, grid) = (self.layout.style, self.layout.grid);
         let docs = &self.decorations.docs;
-        let Ok(index) = docs.binary_search_by_key(&row.line, |block| block.head) else {
+        if (docs.binary_search_by_key(&row.line, |block| block.head)).is_err() {
             return;
-        };
+        }
         let rendered_block = self.rendered_docblock(row.line);
         // Значок и оформленный блок под указателем лежат на подложке, а значок ещё и цвета текста.
         let is_hovered = self.hovered == Some(HitSpot::Docblock(row.line));
@@ -741,7 +741,6 @@ impl TextPainter<'_> {
                 is_hovered,
             );
         }
-        debug_assert_eq!(docs[index].head, row.line);
         let (theme, ui) = (&style.theme, style.scale.ui);
         let icons_left = self.icons_left();
         let color = match is_hovered {

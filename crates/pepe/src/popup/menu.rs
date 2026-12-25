@@ -461,8 +461,24 @@ impl Menu {
 
 #[cfg(test)]
 mod tests {
+    use pepe_lib::nav::locations::usage_kinds;
+
     use super::*;
     use crate::{exec::view::Point, layout::view::WINDOW_BACKGROUND};
+
+    /// Каждому биту `usage_kinds` отвечает своя кнопка отбора.
+    #[test]
+    fn every_kind_of_usage_has_its_button() {
+        let kinds = [
+            usage_kinds("$this->", " = 1;"),
+            usage_kinds("self::", ";"),
+            usage_kinds("static::", ";"),
+            usage_kinds("parent::", ";"),
+            usage_kinds("use ", ";"),
+        ];
+        let all_kinds = kinds.iter().fold(0, |all, kinds| all | kinds);
+        assert_eq!(u32::from(all_kinds), (1 << USAGE_KINDS.len()) - 1);
+    }
 
     fn items(count: usize, detail: &str) -> Vec<Item> {
         let item = |line| Item {

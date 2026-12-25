@@ -1,6 +1,6 @@
 //! Строки окошка веток для набранного текста и место окошка под кнопкой ветки.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use pepe_lib::{search::fuzzy, vcs::repository::LocalBranch};
 use pepe_ui::{
@@ -140,8 +140,11 @@ pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed_text: &str) -> (Vec<Row>, 
     let recent: Vec<ListedBranch> = locals().take(RECENT).filter_map(local).collect();
     let mut all_local: Vec<ListedBranch> = locals().filter_map(local).collect();
     all_local.sort_by(|one, other| one.name.cmp(&other.name));
-    let is_known = |name: &str| (vcs.local_branches.locals.iter()).any(|it| it.name == name);
-    let remote_only = vcs.remote_branches.iter().filter(|name| !is_known(name));
+    let local_names: HashSet<&str> = (vcs.local_branches.locals.iter())
+        .map(|branch| branch.name.as_str())
+        .collect();
+    let remote_only =
+        (vcs.remote_branches.iter()).filter(|name| !local_names.contains(name.as_str()));
     let total = locals().count() + remote_only.clone().count();
     let mut remote: Vec<ListedBranch> = remote_only
         .filter_map(|name| {

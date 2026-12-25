@@ -205,7 +205,7 @@ pub struct ScrollbarGeometry {
 impl ScrollbarGeometry {
     /// Верх и длина ползунка, когда нарисован верх `top`; `None` - прокручивать нечего.
     pub fn thumb(&self, top: f64) -> Option<(f64, f64)> {
-        pepe_ui::draw::scrollbar::thumb_at(self.height, self.scale, self.line, (top, self.rows))
+        pepe_ui::draw::scrollbar::thumb_at((top, self.rows), (self.height, self.line), self.scale)
     }
 }
 
@@ -531,6 +531,33 @@ mod tests {
 
     fn assert_near(one: f64, other: f64) {
         assert!((one - other).abs() < 1e-6, "{one} {other}");
+    }
+
+    #[test]
+    fn wheel_is_split_by_the_axes() {
+        let split = |delta, phase, is_sideways| {
+            let inputs = wheel_by_axis((delta, phase), is_sideways, (10.0, 20.0));
+
+            [inputs.0, inputs.1].map(|input| match input {
+                Some(WheelInput::Notch(lines)) => Some(("щелчок", lines)),
+                Some(WheelInput::Fingers(lines)) => Some(("пальцы", lines)),
+                Some(WheelInput::FingersLifted) => Some(("отпущены", 0.0)),
+                None => None,
+            })
+        };
+        let moved = TouchPhase::Moved;
+        let notch = |x, y| MouseScrollDelta::LineDelta(x, y);
+        let down = Some(("щелчок", WHEEL_LINES));
+        assert_eq!(split(notch(0.0, -1.0), moved, false), [None, down]);
+        assert_eq!(split(notch(0.0, -1.0), moved, true), [down, None]);
+        assert_eq!(split(notch(-1.0, 0.0), moved, false), [down, None]);
+        let fingers = |x: f64, y: f64| MouseScrollDelta::PixelDelta((x, y).into());
+        let one = Some(("пальцы", TOUCHPAD_SPEED));
+        assert_eq!(split(fingers(-10.0, -5.0), moved, false), [one, None]);
+        assert_eq!(split(fingers(-5.0, -20.0), moved, false), [None, one]);
+        let lifted = Some(("отпущены", 0.0));
+        let ended = split(fingers(0.0, 0.0), TouchPhase::Ended, false);
+        assert_eq!(ended, [lifted; 2]);
     }
 
     /// Список строк разной высоты: место и предел в пикселях.

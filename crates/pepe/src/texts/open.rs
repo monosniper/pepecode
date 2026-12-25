@@ -568,6 +568,7 @@ impl OpenText {
     }
 
     /// Показывает выделенное в строке курсора вместе с курсором; из не помещающегося видно начало.
+    /// Если другой край выделения в другой строке, показывает только курсор.
     fn reveal_selection(&mut self, columns: f64, now: Instant) -> f64 {
         let (editor, caret) = (&self.editor, self.editor.caret_position());
         let (start, end) = editor.selection().unwrap_or((caret, caret));

@@ -521,8 +521,8 @@ impl Component for Viewers {
         }
     }
 
-    /// Ближайший срок: кадр анимации картинки в активной панели или шаг плавной прокрутки архива и
-    /// PDF на экране.
+    /// Ближайший срок: кадр анимации картинки в активной панели или шаг плавной прокрутки архива,
+    /// PDF и страницы Markdown на экране.
     fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
         let visible_tabs = self
             .tabs

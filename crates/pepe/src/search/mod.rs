@@ -602,8 +602,8 @@ impl Component for Search {
         }
     }
 
-    /// Когда начать поиск по проекту или спросить о символах после паузы в наборе или нарисовать следующий кадр плавной
-    /// прокрутки списка.
+    /// Когда начать поиск по проекту или спросить о символах после паузы в наборе или нарисовать
+    /// следующий кадр плавной прокрутки списка.
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let (list, search_deadline) = match &self.line.get(&())?.mode {
             SearchMode::Find(_) => return None,

@@ -35,6 +35,9 @@ use crate::{
 
 /// Промежуток между меткой об обновлении и сведениями о тексте при масштабе 1.
 const MARK_GAP: f32 = 14.0;
+/// Точка у языка с сервером: сторона и отступ от названия.
+const SERVER_DOT: f32 = 6.0;
+const SERVER_DOT_GAP: f32 = 6.0;
 
 /// Нажимаемый участок строки: что это, левый и правый край, верх и высота.
 type ClickableItem = (HitSpot, (f32, f32), (i32, usize));
@@ -509,8 +512,8 @@ impl<'a> Bar<'a> {
             }
             self.write(out, Face::Caption, item, right, color);
             if index == 0 && summary.has_server {
-                let dot_size = scale.size(6.0);
-                let dot_left = right - 6.0 * scale.ui - dot_size as f32;
+                let dot_size = scale.size(SERVER_DOT);
+                let dot_left = right - SERVER_DOT_GAP * scale.ui - dot_size as f32;
                 let top = (height as i32 - dot_size as i32) / 2;
                 let edges = (dot_left, dot_left + dot_size as f32);
                 out.round(edges, (top, dot_size), dot_size as f32, theme.success);
@@ -518,7 +521,7 @@ impl<'a> Bar<'a> {
         }
 
         let dot_width = match summary.has_server {
-            true => scale.size(6.0) as f32 + 6.0 * scale.ui,
+            true => scale.size(SERVER_DOT) as f32 + SERVER_DOT_GAP * scale.ui,
             false => 0.0,
         };
 

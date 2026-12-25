@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use pepe_lib::editor::split_tree::PaneId;
+use pepe_lib::editor::{blink::BLINK_INTERVAL, split_tree::PaneId};
 use pepe_ui::{
     draw::{DrawList, parts::settings_area},
     keys::KeyAction,
@@ -18,15 +18,13 @@ use crate::{
         view::{Point, WindowView},
     },
     panes::view::tab_bar_area,
+    status::view::SPINNER_INTERVAL,
 };
 
 /// Событий в замере.
 const EVENTS: usize = 200;
 /// Промежуток между кадрами плавной прокрутки.
 const FRAME_INTERVAL: Duration = Duration::from_millis(8);
-/// Смена фазы курсора и значка работы.
-const BLINK_INTERVAL: Duration = Duration::from_millis(530);
-const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 /// Строка, которую ищут по проекту: она есть только в неоткрытых файлах.
 const NEEDLE: &str = "needle";
 

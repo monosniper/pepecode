@@ -573,15 +573,15 @@ impl Component for Texts {
             if !open_text.editor().buffer().is_supported() {
                 return paint::binary((path, open_text.bytes()), rect.area(), (style, views), out);
             }
+            let area_key = text_area(path.clone());
             let is_preview_here = |place: &PlaceView| place.on_top && place.at(now) == rect;
             let painted_target = CaretTarget {
                 path,
-                in_preview: (views.place(&text_area(path.clone())))
+                in_preview: (views.place(&area_key))
                     .is_some_and(|(_, place)| is_preview_here(place)),
             };
             let is_caret_target =
                 caret_target(views).is_some_and(|target| target == painted_target);
-            let area_key = text_area(path.clone());
             let painter = TextPainter {
                 layout: open_text.row_layout(rect, now, views),
                 rows: open_text.published_rows(path, rect, now, views),

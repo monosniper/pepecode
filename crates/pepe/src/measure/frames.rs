@@ -48,6 +48,7 @@ fn open_sample_file(
 pub(super) fn frames() -> Vec<Measure> {
     let mut out = Vec::new();
     for (index, (kind, content)) in measure::frame_files().into_iter().enumerate() {
+        let line_len = (content.lines().map(|line| line.chars().count()).max()).unwrap_or(0);
         let name = format!("frames-{index}");
         let Some((mut window, path)) = open_sample_file(&name, "frames.rs", &content, SIZE) else {
             continue;
@@ -78,7 +79,7 @@ pub(super) fn frames() -> Vec<Measure> {
             add_measure(name, times);
         }
         // Прокрутка вбок туда и обратно в пределах длины строки.
-        let max_left = (measure::SAMPLE_LINE.chars().count() * line_repeats(index)) as f64 - 60.0;
+        let max_left = line_len as f64 - 60.0;
         let mut step = 3.3;
         let times = (0..FRAMES)
             .map(|_| {
@@ -131,11 +132,6 @@ pub(super) fn frames() -> Vec<Measure> {
     }
 
     out
-}
-
-/// Во сколько раз строка файла номер `index` длиннее строки `measure::SAMPLE_LINE`.
-fn line_repeats(index: usize) -> usize {
-    [1, 30, 3_000][index]
 }
 
 /// Окошко поиска по проекту в окне 1440x900: тень, для которой строится маска, тень из кэша и

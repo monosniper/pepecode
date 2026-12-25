@@ -37,17 +37,11 @@
 @ files/acts.rs
 -                (views.read::<PanelList>(component)).is_some_and(|list| !list.is_tab)
 +                (views.read::<PanelList>(component)).is_none_or(|list| !list.is_tab)
-+            .filter(|_| true)
 
 # mixed_bugs.08 найденное по проекту не переезжает с директорией
 @ search/grep.rs
 -                if let Some(path) = path_after_move(&line.path, old, new) {
 +                if let Some(path) = path_after_move(&line.path, old, new).filter(|_| false) {
-
-# mixed_bugs.09 набранное в поиске вкладки "Клавиши" не опубликовано
-@ settings_screen/mod.rs
--            keys_search: self.keys.field().text().to_owned(),
-+            keys_search: String::new(),
 
 # mixed_bugs.10 ссылка оформленного докблока не своё место
 @ texts/pointer.rs
@@ -85,4 +79,3 @@
 @ layout/mod.rs
 -            (AreaId::PaneCorners, HitSpot::EditorMargin) => cx.send(PanesMsg::FocusAt(at)),
 +            (AreaId::PaneCorners, HitSpot::EditorMargin) => _ = at,
-## Переходы, реализации, значки методов.

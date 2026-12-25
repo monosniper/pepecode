@@ -16,12 +16,11 @@ pub const SCREEN: AreaKey = AreaKey {
 };
 
 /// Состояние экрана настроек: `selected` - раздел и строка, `gitlab` - набранное в поле узла, пока
-/// его правят, `keys_search` - поиск вкладки "Клавиши".
+/// его правят.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsStateView {
     pub selected: (usize, usize),
     pub gitlab: Option<String>,
-    pub keys_search: String,
 }
 
 /// Место и размер экрана настроек; пока его не трогали, вида нет.

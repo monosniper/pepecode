@@ -7,7 +7,7 @@ use pepe_ui::draw::title::{Heading, RequestHeading};
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewReader, ViewType,
-    view::{AreaId, AreaKey, Project},
+    view::{AreaId, AreaKey, Point, Project},
 };
 
 /// Ширина панели файлов до масштабирования: начальная (она же после двойного щелчка по границе) и
@@ -155,7 +155,8 @@ pub const PANE_CORNERS: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::PaneCorners,
 };
+
 /// Точка окна под кнопкой проекта в заголовке: там открывается меню проекта.
-pub fn project_menu_point(views: &crate::exec::ViewReader) -> Option<crate::exec::view::Point> {
+pub fn project_menu_point(views: &ViewReader) -> Option<Point> {
     super::project_menu_point(views)
 }
