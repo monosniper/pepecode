@@ -1,13 +1,15 @@
 //! Порядок показа разложенной строки с письмом справа налево: места символов на экране.
 
+use std::sync::Arc;
+
 use cosmic_text::LayoutGlyph;
-use pepe_core::bidi::{Direction, end_cell, place};
+use pepe_core::bidi::{Direction, LineOrder, PlacedGrapheme, end_cell, place};
 
 /// Места символов строки, которые стоят не в порядке символов.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VisualOrder {
     /// Левый и правый край каждого символа.
-    pub(crate) boxes: Vec<(f32, f32)>,
+    pub(crate) boxes: Arc<Vec<(f32, f32)>>,
     pub(crate) direction: Direction,
 }
 
@@ -18,31 +20,71 @@ pub(crate) fn reorder_grid(
     glyphs: &mut [LayoutGlyph],
     (cell, tab_width): (f32, usize),
     direction: Direction,
-) -> (VisualOrder, Vec<f32>) {
+) -> (VisualOrder, Arc<Vec<f32>>) {
     let placed = place(text, tab_width, direction);
-    let bytes: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+    move_glyphs(glyphs, &placed, cell);
+
+    char_places(&placed, direction, cell)
+}
+
+/// Переставляет глифы, разложенные в порядке символов, на места графем `placed`.
+pub(crate) fn move_glyphs(glyphs: &mut [LayoutGlyph], placed: &[PlacedGrapheme], cell: f32) {
     for glyph in glyphs {
+        let first = placed.partition_point(|grapheme| grapheme.byte as usize <= glyph.start);
+        let first = first.saturating_sub(1);
         // Лигатура занимает места всех своих букв.
-        let column = |byte: usize| bytes.partition_point(|&start| start < byte);
-        let (start, end) = (column(glyph.start), column(glyph.end));
-        let first = placed.partition_point(|grapheme| grapheme.next <= start);
-        let covered = (placed[first..].iter()).take_while(|it| it.column < end.max(start + 1));
+        let end = glyph.end.max(glyph.start + 1);
+        let covered = (placed[first..].iter()).take_while(|it| (it.byte as usize) < end);
         let left = covered.map(|grapheme| grapheme.left).min();
         if let (Some(left), Some(grapheme)) = (left, placed.get(first)) {
             glyph.x += (left as f32 - grapheme.cell as f32) * cell;
         }
     }
-    let (mut boxes, mut caret_edges) = (Vec::new(), Vec::new());
-    for grapheme in &placed {
-        let edge = |cells: usize| cells as f32 * cell;
-        let count = grapheme.next - grapheme.column;
-        let char_box = (edge(grapheme.left), edge(grapheme.left + grapheme.width));
-        boxes.extend(std::iter::repeat_n(char_box, count));
-        caret_edges.extend(std::iter::repeat_n(edge(grapheme.caret()), count));
-    }
-    caret_edges.push(end_cell(&placed, direction) as f32 * cell);
+}
 
-    (VisualOrder { boxes, direction }, caret_edges)
+/// Места символов строки и места курсора перед каждым и в конце.
+pub(crate) fn char_places(
+    placed: &[PlacedGrapheme],
+    direction: Direction,
+    cell: f32,
+) -> (VisualOrder, Arc<Vec<f32>>) {
+    let count = placed.last().map_or(0, |last| last.next as usize);
+    let (mut boxes, mut caret_edges) = (Vec::with_capacity(count), Vec::with_capacity(count + 1));
+    let edge = |cells: u32| cells as f32 * cell;
+    for grapheme in placed {
+        let char_box = (edge(grapheme.left), edge(grapheme.left + grapheme.width));
+        let caret = edge(grapheme.caret());
+        for _ in grapheme.column..grapheme.next {
+            boxes.push(char_box);
+            caret_edges.push(caret);
+        }
+    }
+    caret_edges.push(end_cell(placed, direction) as f32 * cell);
+    let boxes = Arc::new(boxes);
+
+    (VisualOrder { boxes, direction }, Arc::new(caret_edges))
+}
+
+/// Места всех символов строки `order` в ячейках шириной `cell`. У частей строки, разложенных для
+/// разных её мест, они общие.
+pub(crate) struct OrderedPlaces {
+    pub(crate) order: Arc<LineOrder>,
+    pub(crate) cell: f32,
+    pub(crate) visual_order: VisualOrder,
+    pub(crate) caret_edges: Arc<Vec<f32>>,
+}
+
+impl OrderedPlaces {
+    pub(crate) fn new(order: &Arc<LineOrder>, cell: f32) -> Self {
+        let (visual_order, caret_edges) = char_places(&order.placed, order.direction, cell);
+
+        OrderedPlaces {
+            order: Arc::clone(order),
+            cell,
+            visual_order,
+            caret_edges,
+        }
+    }
 }
 
 /// То же для строки, глифы которой шейпинг уже поставил по местам.
@@ -51,7 +93,7 @@ pub(crate) fn order_of_glyphs(
     glyphs: &[LayoutGlyph],
     width: f32,
     direction: Direction,
-) -> (VisualOrder, Vec<f32>) {
+) -> (VisualOrder, Arc<Vec<f32>>) {
     let end = match direction {
         Direction::LeftToRight => width,
         Direction::RightToLeft => 0.0,
@@ -75,8 +117,9 @@ pub(crate) fn order_of_glyphs(
         caret_edges.push(caret);
     }
     caret_edges.push(end);
+    let boxes = Arc::new(boxes);
 
-    (VisualOrder { boxes, direction }, caret_edges)
+    (VisualOrder { boxes, direction }, Arc::new(caret_edges))
 }
 
 #[cfg(test)]
@@ -102,12 +145,12 @@ mod tests {
         };
         let (edges, boxes, carets, width) = order("אבג", 1, Direction::RightToLeft);
         assert_eq!(boxes[1], (edges[0].0, edges[0].0));
-        assert_eq!(carets, [edges[0].1, edges[0].0, edges[2].1, 0.0]);
+        assert_eq!(*carets, [edges[0].1, edges[0].0, edges[2].1, 0.0]);
         let (_, boxes, ..) = order("אבג", 0, Direction::RightToLeft);
         assert_eq!(boxes[0], (width, width));
         let (edges, boxes, carets, width) = order("abc", 1, Direction::LeftToRight);
         assert_eq!(boxes[1], (edges[0].1, edges[0].1));
-        assert_eq!(carets, [edges[0].0, edges[0].1, edges[2].0, width]);
+        assert_eq!(*carets, [edges[0].0, edges[0].1, edges[2].0, width]);
         let (_, boxes, ..) = order("abc", 0, Direction::LeftToRight);
         assert_eq!(boxes[0], (0.0, 0.0));
     }

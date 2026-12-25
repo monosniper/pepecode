@@ -94,6 +94,15 @@ pub fn highlighted_files() -> [(&'static str, String); 2] {
     ]
 }
 
+/// Файл замера письма справа налево: строка в `length` символов из арабского, иврита, латиницы и
+/// цифр между короткими.
+pub fn right_to_left_text(length: usize) -> String {
+    let words = "שלום עולם hello world 12345 مرحبا بالعالم (test) = value; ";
+    let line: String = words.chars().cycle().take(length).collect();
+
+    format!("начало\n{line}\nконец\n")
+}
+
 /// Файл замера переноса: 300 тыс. строк, каждая десятая длинная.
 pub fn wrap_text() -> String {
     let mut text = String::new();

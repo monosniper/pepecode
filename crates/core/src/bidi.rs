@@ -1,15 +1,14 @@
 //! Порядок показа строк с письмом справа налево по алгоритму bidi: в каких ячейках стоит каждая
 //! графема и где у неё курсор.
 
-use std::ops::Range;
+mod runs;
 
-use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
-use crate::cells::{graphemes, is_simple_script};
+use unicode_bidi::{BidiClass, bidi_class};
 
-/// Строка длиннее стольких символов показывается в порядке символов: порядок показа зависит от всей
-/// строки, а раскладывать её целиком на каждый кадр долго.
-pub const MAX_LEN: usize = 4096;
+use crate::cells::{graphemes, is_simple_script, segmented_end, single_letter_size};
+use runs::visual_runs;
 
 /// Направление строки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -19,7 +18,8 @@ pub enum Direction {
 }
 
 /// Есть ли в тексте то, что меняет порядок показа: буквы справа налево или знаки, которые его
-/// задают. Строку спрашивают на каждый её показ, поэтому сверяются отрезки Unicode, а не таблица.
+/// задают. Строку спрашивают на каждый её показ, поэтому сверяются отрезки Unicode, а не таблица, и
+/// только там, где такие символы возможны по первому байту.
 pub fn has_right_to_left(text: &str) -> bool {
     let is_right_to_left = |ch| {
         matches!(ch,
@@ -28,7 +28,14 @@ pub fn has_right_to_left(text: &str) -> bool {
             | '\u{1e800}'..='\u{1efff}')
     };
 
-    !is_simple_script(text) && text.chars().any(is_right_to_left)
+    let is_possible = |byte: u8| matches!(byte, 0xd6..=0xe0 | 0xe2 | 0xef | 0xf0);
+    if is_simple_script(text) {
+        return false;
+    }
+    // Символы проверяются от первого возможного байта: он начинает символ.
+    let first = text.as_bytes().iter().position(|&byte| is_possible(byte));
+
+    first.is_some_and(|first| text[first..].chars().any(is_right_to_left))
 }
 
 /// Направление строки с текстом `text` - по первой сильной букве. То, что стоит внутри изоляции
@@ -48,23 +55,53 @@ pub fn direction(text: impl Iterator<Item = char>) -> Direction {
     Direction::LeftToRight
 }
 
-/// Место графемы на экране.
+const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
+
+/// Строка без разделителей абзацев: показывается она одним абзацем, а шейпинг на нескольких разного
+/// направления паникует. Разделитель заменяется пробелом той же длины в байтах, чтобы байты глифов
+/// оставались байтами исходной строки: по ним ищутся участки цвета.
+pub fn without_paragraph_breaks(text: &str) -> Cow<'_, str> {
+    // Разделители начинаются с управляющих байтов и с байтов U+0085 и U+2029. Блок проверяется без
+    // ветвлений: строка бывает длинной.
+    let may_contain = text.as_bytes().chunks(128).any(|block| {
+        (block.iter()).fold(false, |found, &byte| {
+            found | (byte < b' ') | (byte == 0xc2) | (byte == 0xe2)
+        })
+    });
+    if !may_contain || !text.contains(PARAGRAPH_BREAKS) {
+        return text.into();
+    }
+
+    (text.chars())
+        .map(|ch| match ch {
+            '\u{85}' => '\u{a0}',
+            '\u{2029}' => '\u{2007}',
+            ch if PARAGRAPH_BREAKS.contains(&ch) => ' ',
+            ch => ch,
+        })
+        .collect::<String>()
+        .into()
+}
+
+/// Место графемы на экране. Числа - `u32`: их по шесть на каждый знак строки любой длины.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlacedGrapheme {
     /// Номер первого символа и символа за графемой.
-    pub column: usize,
-    pub next: usize,
+    pub column: u32,
+    pub next: u32,
+    /// Номер первого байта.
+    pub byte: u32,
     /// Ячейка, с которой графема начиналась бы, если бы знаки шли в порядке символов.
-    pub cell: usize,
+    pub cell: u32,
     /// Ячейка левого края на экране и ширина.
-    pub left: usize,
-    pub width: usize,
+    pub left: u32,
+    pub width: u32,
     pub is_right_to_left: bool,
 }
 
 impl PlacedGrapheme {
     /// Ячейка курсора, который стоит перед графемой: он у того её края, с которого её читают.
-    pub fn caret(&self) -> usize {
+    pub fn caret(&self) -> u32 {
         match self.is_right_to_left {
             true => self.left + self.width,
             false => self.left,
@@ -72,49 +109,154 @@ impl PlacedGrapheme {
     }
 }
 
-/// Места графем текста `text` в порядке символов, если его направление - `direction`.
-pub fn place(text: &str, tab_width: usize, direction: Direction) -> Vec<PlacedGrapheme> {
-    let level = match direction {
-        Direction::LeftToRight => Level::ltr(),
-        Direction::RightToLeft => Level::rtl(),
-    };
-    let logical: Vec<_> = graphemes(text, 0, tab_width).collect();
-    let mut placed: Vec<PlacedGrapheme> = (logical.iter())
-        .map(|grapheme| PlacedGrapheme {
-            column: grapheme.column,
-            next: grapheme.next(),
-            cell: grapheme.cell,
-            left: grapheme.cell,
-            width: grapheme.end - grapheme.cell,
+/// Графемы текста `text`, которые стоят слева направо в порядке символов. Длинная строка
+/// раскладывается на каждую букву, поэтому буквы проходятся без разбора на графемы.
+fn logical_places(text: &str, tab_width: usize) -> Vec<PlacedGrapheme> {
+    let mut placed: Vec<PlacedGrapheme> = Vec::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let (mut byte, mut column, mut cell) = (0, 0, 0);
+    let mut push = |byte: usize, count: u32, width: u32| {
+        placed.push(PlacedGrapheme {
+            column,
+            next: column + count,
+            byte: byte as u32,
+            cell,
+            left: cell,
+            width,
             is_right_to_left: false,
-        })
-        .collect();
-    let info = BidiInfo::new(text, Some(level));
-    // Графемы по байтам участка.
-    let in_bytes = |bytes: &Range<usize>| -> Range<usize> {
-        let index = |byte| logical.partition_point(|grapheme| grapheme.byte < byte);
-
-        index(bytes.start)..index(bytes.end)
+        });
+        column += count;
+        cell += width;
     };
-    let mut left = 0;
-    // Внутри строки бывают разделители абзацев, кроме перевода строки: участки идут друг за другом.
-    for paragraph in &info.paragraphs {
-        let (levels, runs) = info.visual_runs(paragraph, paragraph.range.clone());
-        for run in runs {
-            let is_right_to_left = levels[run.start].is_rtl();
-            let mut place = |grapheme: &mut PlacedGrapheme| {
-                (grapheme.left, grapheme.is_right_to_left) = (left, is_right_to_left);
-                left += grapheme.width;
-            };
-            let run_graphemes = placed[in_bytes(&run)].iter_mut();
-            match is_right_to_left {
-                true => run_graphemes.rev().for_each(&mut place),
-                false => run_graphemes.for_each(&mut place),
-            }
+    let mut segmented_cell = 0;
+    while byte < bytes.len() {
+        while let Some(size) = single_letter_size(&bytes[byte..]) {
+            push(byte, 1, 1);
+            segmented_cell += 1;
+            byte += size;
         }
+        let end = segmented_end(text, byte);
+        for grapheme in graphemes(&text[byte..end], segmented_cell, tab_width) {
+            let width = grapheme.end - grapheme.cell;
+            let count = grapheme.next() - grapheme.column;
+            push(byte + grapheme.byte, count as u32, width as u32);
+            segmented_cell = grapheme.end;
+        }
+        byte = end;
     }
 
     placed
+}
+
+/// Участок, который читают в одну сторону: номера графем и ячейки на экране.
+type PlacedRun = (Range<usize>, Range<u32>);
+
+/// Места графем текста `text` в порядке символов, если его направление - `direction`.
+pub fn place(text: &str, tab_width: usize, direction: Direction) -> Vec<PlacedGrapheme> {
+    place_runs(text, tab_width, direction).0
+}
+
+/// Места графем и участки, то и другое - в порядке символов.
+fn place_runs(
+    text: &str,
+    tab_width: usize,
+    direction: Direction,
+) -> (Vec<PlacedGrapheme>, Vec<PlacedRun>) {
+    let mut placed = logical_places(text, tab_width);
+    let runs = visual_runs(text, direction);
+    let mut in_text: Vec<usize> = (0..runs.len()).collect();
+    in_text.sort_unstable_by_key(|&index| runs[index].0.start);
+    // Участок идёт до начала следующего. Сначала известна только его ширина.
+    let mut places = vec![(0..0, 0..0); runs.len()];
+    let mut start = 0;
+    for &index in &in_text {
+        let end_column = runs[index].0.end as u32;
+        let count = placed[start..]
+            .iter()
+            .take_while(|it| it.column < end_column);
+        let graphemes = start..start + count.count();
+        start = graphemes.end;
+        let cells = match &placed[graphemes.clone()] {
+            [first, .., last] => first.cell..last.cell + last.width,
+            [only] => only.cell..only.cell + only.width,
+            [] => 0..0,
+        };
+        places[index] = (graphemes, cells);
+    }
+    let mut run_left = 0;
+    for ((_, is_right_to_left), (graphemes, cells)) in runs.iter().zip(&mut places) {
+        for grapheme in &mut placed[graphemes.clone()] {
+            grapheme.is_right_to_left = *is_right_to_left;
+            grapheme.left = run_left
+                + match is_right_to_left {
+                    true => cells.end - (grapheme.cell + grapheme.width),
+                    false => grapheme.cell - cells.start,
+                };
+        }
+        *cells = run_left..run_left + (cells.end - cells.start);
+        run_left = cells.end;
+    }
+    let places = in_text.iter().map(|&index| places[index].clone());
+
+    (placed, places.collect())
+}
+
+/// Строка, в которой есть письмо справа налево, и места её графем на экране.
+#[derive(Debug, PartialEq)]
+pub struct LineOrder {
+    pub text: Arc<str>,
+    pub tab_width: usize,
+    pub direction: Direction,
+    /// Места графем в порядке символов.
+    pub placed: Vec<PlacedGrapheme>,
+    /// Участки в порядке символов.
+    runs: Vec<PlacedRun>,
+}
+
+impl LineOrder {
+    pub fn new(text: Arc<str>, tab_width: usize, direction: Direction) -> Self {
+        let (placed, runs) = place_runs(&without_paragraph_breaks(&text), tab_width, direction);
+
+        LineOrder {
+            placed,
+            runs,
+            text,
+            tab_width,
+            direction,
+        }
+    }
+
+    /// Ячейка курсора перед символом `column`; за концом текста - у края, где строка кончается.
+    pub fn caret_cell(&self, column: usize) -> usize {
+        let index = self
+            .placed
+            .partition_point(|grapheme| grapheme.next as usize <= column);
+
+        match self.placed.get(index) {
+            Some(grapheme) => grapheme.caret() as usize,
+            None => end_cell(&self.placed, self.direction),
+        }
+    }
+
+    /// Графемы, которые видны в ячейках `cells`, отрезками подряд идущих.
+    pub fn visible_parts(&self, cells: &Range<usize>) -> Vec<Range<usize>> {
+        let mut parts: Vec<Range<usize>> = Vec::new();
+        let cells = cells.start as u32..cells.end as u32;
+        let is_seen = |left: u32, right: u32| left < cells.end && right >= cells.start;
+        let seen_runs = (self.runs.iter()).filter(|(_, run)| is_seen(run.start, run.end));
+        for index in seen_runs.flat_map(|(graphemes, _)| graphemes.clone()) {
+            let grapheme = &self.placed[index];
+            if !is_seen(grapheme.left, grapheme.left + grapheme.width) {
+                continue;
+            }
+            match parts.last_mut() {
+                Some(part) if part.end == index => part.end += 1,
+                _ => parts.push(index..index + 1),
+            }
+        }
+
+        parts
+    }
 }
 
 /// Парные знаки, у которых справа налево другой рисунок: открывающий и закрывающий меняются местами.
@@ -137,20 +279,12 @@ pub fn mirrored(ch: char) -> char {
     pair.map_or(ch, |&(open, close)| if ch == open { close } else { open })
 }
 
-/// Ячейка курсора перед символом `column` текста `text`; за концом текста - у края, где строка
-/// кончается.
-pub fn caret_cell(text: &str, column: usize, tab_width: usize, direction: Direction) -> usize {
-    let placed = place(text, tab_width, direction);
-    match placed.iter().find(|grapheme| column < grapheme.next) {
-        Some(grapheme) => grapheme.caret(),
-        None => end_cell(&placed, direction),
-    }
-}
-
 /// Ячейка конца строки: правый край, а у строки справа налево - левый.
 pub fn end_cell(placed: &[PlacedGrapheme], direction: Direction) -> usize {
     match direction {
-        Direction::LeftToRight => placed.iter().map(|grapheme| grapheme.width).sum(),
+        Direction::LeftToRight => placed
+            .last()
+            .map_or(0, |last| (last.cell + last.width) as usize),
         Direction::RightToLeft => 0,
     }
 }
@@ -167,7 +301,7 @@ mod tests {
         placed.sort_by_key(|grapheme| grapheme.left);
 
         (placed.iter())
-            .flat_map(|grapheme| chars[grapheme.column..grapheme.next].iter())
+            .flat_map(|it| chars[it.column as usize..it.next as usize].iter())
             .collect()
     }
 
@@ -236,7 +370,9 @@ mod tests {
 
     #[test]
     fn caret_stands_at_the_reading_edge_of_its_letter() {
-        let caret = |text, column, direction| caret_cell(text, column, TAB_WIDTH, direction);
+        let caret = |text: &str, column, direction| {
+            LineOrder::new(text.into(), TAB_WIDTH, direction).caret_cell(column)
+        };
         let left = Direction::LeftToRight;
         // "ab" в ячейках 0-1, буквы справа налево - в 4, 3, 2.
         let cells: Vec<usize> = (0..=5).map(|column| caret("abאבג", column, left)).collect();
@@ -252,7 +388,7 @@ mod tests {
     #[test]
     fn wide_signs_and_tabs_keep_their_width() {
         let placed = place("א漢\tב", TAB_WIDTH, Direction::RightToLeft);
-        let places: Vec<(usize, usize)> = placed.iter().map(|it| (it.left, it.width)).collect();
+        let places: Vec<(u32, u32)> = placed.iter().map(|it| (it.left, it.width)).collect();
         assert_eq!(places, [(4, 1), (2, 2), (1, 1), (0, 1)]);
     }
 
@@ -261,12 +397,22 @@ mod tests {
         let text = "אב\u{2029}גד\u{85}x";
         let placed = place(text, TAB_WIDTH, Direction::LeftToRight);
         assert_eq!(placed.len(), 7);
-        let mut lefts: Vec<usize> = (placed.iter().filter(|it| it.width > 0))
+        let mut lefts: Vec<u32> = (placed.iter().filter(|it| it.width > 0))
             .map(|it| it.left)
             .collect();
         lefts.sort_unstable();
         lefts.dedup();
         assert_eq!(lefts.len(), placed.iter().filter(|it| it.width > 0).count());
         assert_eq!(place("", TAB_WIDTH, Direction::RightToLeft), []);
+    }
+
+    #[test]
+    fn paragraph_breaks_become_spaces_of_the_same_byte_length() {
+        let text = "a\u{85}b\u{2029}c\rd";
+        let cleaned = without_paragraph_breaks(text);
+        assert_eq!(cleaned.len(), text.len());
+        assert!(!cleaned.contains(PARAGRAPH_BREAKS));
+        assert_eq!(cleaned.find('c'), text.find('c'));
+        assert!(matches!(without_paragraph_breaks("abc"), Cow::Borrowed(_)));
     }
 }

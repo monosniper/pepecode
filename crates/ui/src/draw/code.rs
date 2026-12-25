@@ -17,7 +17,7 @@ pub use crate::draw::{
     },
 };
 
-use pepe_core::{Editor, TextPosition, bidi::caret_cell};
+use pepe_core::{Editor, TextPosition};
 
 pub const CARET_WIDTH: f32 = 2.0;
 
@@ -33,13 +33,8 @@ pub fn caret_column(editor: &Editor) -> f64 {
 
 /// Ячейка строки, в которой стоял бы курсор перед местом `position`, вместе с подсказками перед ним.
 pub fn position_column(editor: &Editor, position: TextPosition) -> f64 {
-    let cell = match editor.line_direction(position.line) {
-        Some(direction) => {
-            let line = editor.buffer().line(position.line, 0..usize::MAX);
-            let tab_width = editor.indentation().tab_width;
-
-            caret_cell(&line, position.column, tab_width, direction)
-        }
+    let cell = match editor.line_order(position.line) {
+        Some(order) => order.caret_cell(position.column),
         None => editor.cell_column(position),
     };
 

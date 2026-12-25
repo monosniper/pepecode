@@ -321,8 +321,12 @@ impl TextPainter<'_> {
         let tab_width = self.editor().indentation().tab_width;
         let columns = graphemes(text, 0, tab_width)
             .flat_map(|grapheme| grapheme.invisible_columns().collect::<Vec<_>>());
+        let shown = 0.0..self.layout.width as f32;
         for column in columns {
             let left = self.char_edge(row, row.from + column).round();
+            if !shown.contains(&left) {
+                continue;
+            }
             let edges = (left, left + thickness as f32);
             out.fill(edges, row.top, grid.line, color);
             for top in [row.top, row.top + (grid.line - thickness) as i32] {

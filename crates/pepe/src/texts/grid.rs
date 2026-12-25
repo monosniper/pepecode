@@ -1,9 +1,9 @@
 //! Раскладка видимых рядов: колонки слева от текста, видимая часть строки и связь точек с
 //! символами.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
-use pepe_core::{Editor, Inlay, TextPosition};
+use pepe_core::{Editor, Inlay, TextPosition, bidi::Direction};
 use pepe_ui::draw::{
     DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
     code::{NOTE_MIN, folded_lines_label, gutter_width, inlays_between, note_left, seek_line},
@@ -20,6 +20,9 @@ use crate::{
 /// Поэтому табы считаются так же, как от начала строки, а при небольшой прокрутке вбок строка не
 /// раскладывается заново.
 const WINDOW_STEP: usize = 64;
+/// Строка с письмом справа налево длиннее стольких символов раскладывается только в видимых
+/// ячейках.
+const MAX_WHOLE_LINE_LEN: usize = 4096;
 
 impl Grid {
     fn new(editor: &Editor, left: f64, style: &UiStyle, fonts: &Fonts) -> Self {
@@ -162,11 +165,18 @@ impl<'a> RowLayout<'a> {
         let last = first + (height + hidden_height).div_ceil(self.grid.line);
         let last = last.min(self.editor.rows());
         let mut rows: Vec<Row> = Vec::with_capacity(last.saturating_sub(first));
+        // Направление ищется по всей строке, а рядов в перенесённой бывает много.
+        let mut last_direction = None;
         for row in first..last {
             let (line, row_in_line) = self.locate_row(row);
             let is_same_row = |it: &Row| (it.line, it.row_in_line) == (line, row_in_line);
             if !rows.last().is_some_and(is_same_row) {
-                rows.push(self.row(line, row_in_line, (first, hidden_height)));
+                let direction = match last_direction {
+                    Some((last_line, direction)) if last_line == line => direction,
+                    _ => self.editor.line_direction(line),
+                };
+                last_direction = Some((line, direction));
+                rows.push(self.row((line, row_in_line), direction, (first, hidden_height)));
             }
         }
 
@@ -189,22 +199,26 @@ impl<'a> RowLayout<'a> {
         (line, row_in_line.min(self.editor.breaks(line).len()))
     }
 
-    fn row(&self, line: usize, row_in_line: usize, (first, hidden_height): (usize, usize)) -> Row {
+    /// Ряд номер `row_in_line` строки `line`, направление которой - `direction`.
+    fn row(
+        &self,
+        (line, row_in_line): (usize, usize),
+        direction: Option<Direction>,
+        (first, hidden_height): (usize, usize),
+    ) -> Row {
         let (editor, grid) = (self.editor, self.grid);
         let buffer = editor.buffer();
         let breaks = editor.breaks(line);
         let start = row_in_line.checked_sub(1).map_or(0, |index| breaks[index]);
         let end = breaks.get(row_in_line).copied();
         let end = end.unwrap_or_else(|| buffer.line_len(line));
-        let direction = editor.line_direction(line);
-        // Порядок показа зависит от всей строки, поэтому с письмом справа налево она раскладывается
-        // целиком.
+        // Порядок показа зависит от всей строки, поэтому с письмом справа налево места есть у всех её
+        // символов.
         let (from, from_cell, to) = match (editor.wrap_width() > 0, direction) {
             (true, _) => (start, 0, end),
             (false, Some(_)) => (0, 0, end),
             (false, None) => self.visible_part(line),
         };
-        let text = buffer.line(line, from..to);
         let tab_width = editor.indentation().tab_width;
         // Подсказки раздвигают готовую строку, и на места табов не влияют.
         let inlay_cells = |inlays: &[Inlay]| inlays.iter().map(Inlay::cells).sum::<usize>();
@@ -212,8 +226,22 @@ impl<'a> RowLayout<'a> {
             0 => 0,
             _ => from_cell - inlay_cells(inlays_between(editor, line, 0, from)),
         };
-        let layout = (tab_width, start_cell, direction);
-        let laid = (self.fonts).lay_code(&text, layout, self.style.scale);
+        let order = (direction.is_some() && to - from > MAX_WHOLE_LINE_LEN)
+            .then(|| editor.line_order(line).filter(|_| editor.wrap_width() == 0))
+            .flatten();
+        let laid = match order {
+            Some(order) => {
+                let cells = self.visible_cells(line);
+
+                (self.fonts).lay_visible(&order, cells, self.style.scale)
+            }
+            None => {
+                let layout = (tab_width, start_cell, direction);
+                let text = buffer.line(line, from..to);
+
+                (self.fonts).lay_code(&text, layout, self.style.scale)
+            }
+        };
         let mut gaps: Vec<(usize, f32)> = (inlays_between(editor, line, from, to).iter())
             .map(|inlay| (inlay.at.column - from, inlay.cells() as f32 * grid.cell))
             .collect();
@@ -259,13 +287,28 @@ impl<'a> RowLayout<'a> {
         (from, cells_before, from + length)
     }
 
+    /// Ячейки строки `line` с письмом справа налево, которые могут быть видны. Подсказки и
+    /// неподтверждённый текст IME раздвигают уже разложенное, поэтому слева взят запас на них, а с
+    /// обеих сторон - ещё на слово: форма арабской буквы зависит от соседних.
+    fn visible_cells(&self, line: usize) -> Range<usize> {
+        let Grid { cell, shift, .. } = self.grid;
+        let inlay_cells: usize = self.editor.inlays(line).iter().map(Inlay::cells).sum();
+        let preedit_width = self.preedit.as_ref().map_or(0.0, |line| line.width());
+        let gap_cells = inlay_cells + (preedit_width / cell).ceil() as usize;
+        let start = ((shift / cell) as usize).saturating_sub(gap_cells + WINDOW_STEP);
+        let end = ((shift + self.width as f32) / cell).ceil() as usize + WINDOW_STEP;
+
+        start / WINDOW_STEP * WINDOW_STEP..end.next_multiple_of(WINDOW_STEP)
+    }
+
     /// Ряд под точкой `at` области `rect` и место точки от начала его разложенной части.
     fn row_at_point(&self, at: Point, rect: Rect) -> (Row, f32) {
         let (first, hidden_height) = self.origin();
         let height = (at.y - rect.y).max(0.0) as usize + hidden_height;
         let row = (first + height / self.grid.line).min(self.editor.rows() - 1);
         let (line, row_in_line) = self.locate_row(row);
-        let row = self.row(line, row_in_line, (first, hidden_height));
+        let direction = self.editor.line_direction(line);
+        let row = self.row((line, row_in_line), direction, (first, hidden_height));
         let Grid { gutter, shift, .. } = self.grid;
         let x = ((at.x - rect.x) as f32).max(gutter) - gutter - row.continuation_indent + shift
             - row.first_char_x;
@@ -279,7 +322,9 @@ impl<'a> RowLayout<'a> {
         let row = first + (y.max(0.0) as usize + hidden_height) / self.grid.line;
         let (line, row_in_line) = (row < self.editor.rows()).then(|| self.locate_row(row))?;
 
-        Some(self.row(line, row_in_line, (first, hidden_height)))
+        let direction = self.editor.line_direction(line);
+
+        Some(self.row((line, row_in_line), direction, (first, hidden_height)))
     }
 
     /// Верх ряда экрана `row` от верха области.

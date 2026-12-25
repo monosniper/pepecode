@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeIndices, UnicodeSegmentation};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Ширина таба в ячейках там, где её не задаёт файл: в подписях, подсказках и по умолчанию.
@@ -26,7 +26,12 @@ pub struct Grapheme<'a> {
 impl Grapheme<'_> {
     /// Номер символа сразу за графемой.
     pub fn next(&self) -> usize {
-        self.column + self.text.chars().count()
+        let count = match self.text.as_bytes() {
+            [_] | [0xc0..=0xff, _] => 1,
+            _ => self.text.chars().count(),
+        };
+
+        self.column + count
     }
 
     /// Номера невидимых символов графемы. После знака не из ASCII соединитель, выбор вида и метки
@@ -50,35 +55,91 @@ pub fn cell_after(grapheme: &str, cell: usize, tab_width: usize) -> usize {
     match grapheme.as_bytes() {
         b"\t" => (cell / tab_width + 1) * tab_width,
         [_] => cell + 1,
+        // Буквы двух байт, которые `is_letter_cell`.
+        [0xd0 | 0xd1, _] | [0xd7, 0x90..=0xaa] | [0xd8, 0xa0..=0xbf] | [0xd9, 0x80..=0x8a] => {
+            cell + 1
+        }
         _ => cell + grapheme.width().min(2),
     }
 }
 
 /// Графемы текста `text` по порядку; первая начинается в ячейке `cell`. Текст из ASCII проходится
-/// по байтам: в строке без перевода строки каждый его байт - отдельная графема.
+/// по байтам: в строке без перевода строки каждый его байт - отдельная графема. В прочем тексте
+/// границы ищутся только вокруг символов, которые не `is_letter_cell`.
 pub fn graphemes(text: &str, cell: usize, tab_width: usize) -> impl Iterator<Item = Grapheme<'_>> {
     let is_ascii = text.is_ascii();
-    let ascii_graphemes = (is_ascii
-        .then(|| (0..text.len()).map(move |byte| (byte, &text[byte..byte + 1]))))
-    .into_iter();
-    let unicode_graphemes = (!is_ascii).then(|| text.grapheme_indices(true)).into_iter();
-    let mut next_start = (0, cell);
-    (ascii_graphemes.flatten().chain(unicode_graphemes.flatten())).map(
-        move |(byte, grapheme_text)| {
-            let (column, cell) = next_start;
-            let end = cell_after(grapheme_text, cell, tab_width);
-            let grapheme = Grapheme {
-                text: grapheme_text,
-                byte,
-                column,
-                cell,
-                end,
-            };
-            next_start = (grapheme.next(), end);
+    let mut segments = unicode_graphemes(text);
+    let (mut byte, mut column, mut cell) = (0, 0, cell);
+    std::iter::from_fn(move || {
+        let grapheme_text = match is_ascii {
+            true => text.get(byte..byte + 1)?,
+            false => segments.next()?.1,
+        };
+        let grapheme = Grapheme {
+            text: grapheme_text,
+            byte,
+            column,
+            cell,
+            end: cell_after(grapheme_text, cell, tab_width),
+        };
+        byte += grapheme_text.len();
+        (column, cell) = (grapheme.next(), grapheme.end);
 
-            grapheme
-        },
-    )
+        Some(grapheme)
+    })
+}
+
+/// Графемы текста `text` и байты, с которых они начинаются.
+fn unicode_graphemes(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut next_byte = 0;
+    // Начало куска, границы в котором ищет `unicode_segmentation`.
+    let mut piece: Option<(usize, GraphemeIndices)> = None;
+    std::iter::from_fn(move || {
+        if let Some((start, graphemes)) = &mut piece {
+            if let Some((byte, grapheme)) = graphemes.next() {
+                return Some((*start + byte, grapheme));
+            }
+            piece = None;
+        }
+        let start = next_byte;
+        if let Some(size) = single_letter_size(&text.as_bytes()[start..]) {
+            next_byte += size;
+            return Some((start, &text[start..next_byte]));
+        }
+        next_byte = segmented_end(text, start);
+        let mut graphemes = text[start..next_byte].grapheme_indices(true);
+        let (_, first) = graphemes.next()?;
+        piece = Some((start, graphemes));
+
+        Some((start, first))
+    })
+}
+
+/// Сколько байт в первом символе, если он `is_letter_cell` и за ним такой же или конец текста: это
+/// отдельная графема.
+pub(crate) fn single_letter_size(bytes: &[u8]) -> Option<usize> {
+    let size = letter_cell_size(bytes)?;
+    let rest = &bytes[size..];
+
+    (rest.is_empty() || letter_cell_size(rest).is_some()).then_some(size)
+}
+
+/// Конец куска, который начинается с байта `start` и делится на графемы сам по себе: он кончается
+/// первой после других символов буквой, за которой стоит ещё одна.
+pub(crate) fn segmented_end(text: &str, start: usize) -> usize {
+    let mut end = start;
+    let mut chars = text[start..].chars();
+    // Первый символ в кусок входит, даже если он буква: к нему относится следующий.
+    end += chars.next().map_or(0, char::len_utf8);
+    for ch in chars {
+        let is_last = single_letter_size(&text.as_bytes()[end..]).is_some();
+        end += ch.len_utf8();
+        if is_last {
+            break;
+        }
+    }
+
+    end
 }
 
 /// Символ, которого не видно, хотя в тексте он есть: место нулевой ширины или управляющий
@@ -110,8 +171,41 @@ pub fn has_invisible(text: &str) -> bool {
     match is_simple_script(text) {
         // Здесь их два: мягкий перенос и соединитель графем.
         true => !text.is_ascii() && (text.contains('\u{ad}') || text.contains('\u{34f}')),
-        false => text.chars().any(is_invisible),
+        false => has_invisible_sign(text),
     }
+}
+
+/// Ищет `is_invisible` только в блоках, где есть первый байт такого символа. Спрашивается о каждой
+/// видимой строке на каждый кадр, поэтому блок проверяется без ветвлений.
+fn has_invisible_sign(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let is_possible = |byte: u8, next: u8| {
+        let is_lead = (byte == 0xc2) | (byte == 0xcd) | (byte == 0xef) | (byte == 0xf3);
+
+        // U+061C стоит среди арабских букв: они начинаются с того же байта.
+        is_lead | (byte.wrapping_sub(0xe1) <= 2) | ((byte == 0xd8) & (next == 0x9c))
+    };
+    let next_bytes = bytes.get(1..).unwrap_or_default();
+    (bytes
+        .chunks(BLOCK_SIZE)
+        .zip(next_bytes.chunks(BLOCK_SIZE))
+        .enumerate())
+    .any(|(index, (block, next_block))| {
+        let pairs = || block.iter().zip(next_block);
+        let has_possible = pairs().fold(false, |found, (&byte, &next)| {
+            found | is_possible(byte, next)
+        });
+        let is_invisible_at = |byte: usize| {
+            let ch = text[index * BLOCK_SIZE + byte..].chars().next();
+
+            ch.is_some_and(is_invisible)
+        };
+
+        has_possible
+            && (pairs().enumerate())
+                .filter(|&(_, (&byte, &next))| is_possible(byte, next))
+                .any(|(byte, _)| is_invisible_at(byte))
+    })
 }
 
 /// Показывается ли графема цветным рисунком: эмодзи, флаг или знак, которому это велит U+FE0F.
@@ -139,10 +233,22 @@ pub fn advance(text: &str, cell: usize, tab_width: usize) -> usize {
 }
 
 /// Число символов текста `text`, если каждый из них заведомо отдельная графема в одну ячейку:
-/// ASCII без табов или печатный ASCII вместе с буквами U+0400-U+047F.
+/// ASCII без табов или символы, которые `is_letter_cell`.
 pub(crate) fn count_single_cells(text: &str) -> Option<usize> {
     count_printable(text.as_bytes())
         .or_else(|| (text.is_ascii() && !text.contains('\t')).then_some(text.len()))
+        .or_else(|| count_letters(text.as_bytes()))
+}
+
+/// Число символов, если все они - `is_letter_cell`.
+fn count_letters(mut bytes: &[u8]) -> Option<usize> {
+    let mut count = 0;
+    while !bytes.is_empty() {
+        bytes = &bytes[letter_cell_size(bytes)?..];
+        count += 1;
+    }
+
+    Some(count)
 }
 
 /// Графема длиннее стольких байт всё-таки делится на стыке кусков: иначе строка из одних
@@ -192,9 +298,22 @@ pub fn whole_graphemes<'a>(
     })
 }
 
-/// Символ из тех, что считает `count_printable`: между двумя такими всегда граница графем.
+/// Сколько байт в символе, с которого начинается `bytes`, если он из тех, что занимают одну ячейку
+/// и между которыми всегда граница графем: печатный ASCII и буквы кириллицы (U+0400-U+047F), иврита
+/// (U+05D0-U+05EA) и арабского (U+0620-U+064A).
+fn letter_cell_size(bytes: &[u8]) -> Option<usize> {
+    match bytes {
+        [b' '..=b'~', ..] => Some(1),
+        [0xd0 | 0xd1, _, ..]
+        | [0xd7, 0x90..=0xaa, ..]
+        | [0xd8, 0xa0..=0xbf, ..]
+        | [0xd9, 0x80..=0x8a, ..] => Some(2),
+        _ => None,
+    }
+}
+
 fn is_letter_cell(ch: char) -> bool {
-    matches!(ch, ' '..='~' | '\u{400}'..='\u{47f}')
+    letter_cell_size(ch.encode_utf8(&mut [0; 4]).as_bytes()).is_some()
 }
 
 /// Байтов в блоке `count_printable`: число символов блока помещается в `u8`.
@@ -276,6 +395,59 @@ pub fn boundary(text: &str, column: usize, forward: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_and_marks_are_divided_as_by_the_segmentation() {
+        let signs = [
+            "a",
+            "ж",
+            "א",
+            "ש",
+            "ب",
+            "ـ",
+            " ",
+            "\t",
+            "\r",
+            "\n",
+            "\u{5c1}",
+            "\u{64b}",
+            "\u{301}",
+            "\u{600}",
+            "\u{200d}",
+            "\u{200f}",
+            "漢",
+            "👩",
+            "\u{1f1fa}",
+            "क",
+            "\u{94d}",
+            "각",
+        ];
+        let mut seed = 7_usize;
+        for _ in 0..3000 {
+            let mut text = String::new();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                text.push_str(signs[(seed >> 33) % signs.len()]);
+            }
+            let expected: Vec<(usize, &str)> = text.grapheme_indices(true).collect();
+            assert_eq!(
+                unicode_graphemes(&text).collect::<Vec<_>>(),
+                expected,
+                "{text:?}"
+            );
+        }
+        for ch in ('\0'..='\u{fff}').filter(|&ch| is_letter_cell(ch)) {
+            assert_eq!(ch.width(), Some(1), "{ch:?}");
+        }
+    }
+
+    #[test]
+    fn invisible_sign_is_found_in_any_text() {
+        for ch in ('\0'..=char::MAX).filter(|&ch| is_invisible(ch)) {
+            assert!(has_invisible(&format!("اб漢{ch}")), "{ch:?}");
+        }
+        assert!(!has_invisible("שלום, مرحبا «漢» é — 👩"));
+    }
 
     /// Ячейки начала графем и ячейка за текстом.
     fn cells(text: &str) -> Vec<usize> {
