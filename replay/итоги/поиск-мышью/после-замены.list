@@ -3,9 +3,19 @@
 прямоугольник	000e0c09
 прямоугольник	000e0c09
 прямоугольник	001d1b18
+прямоугольник	000e0c09
+прямоугольник	001d1b18
+прямоугольник	00b8b5b1
+значок FileText	00908d89
+текст "a.txt" Onest 400	00ece9e5
+прямоугольник	00b8b5b1
+значок FileText	00908d89
+текст "b.txt" Onest 400	00b8b5b1
+значок FileText	00908d89
+текст "shown.txt" Onest 400	00b8b5b1
+прямоугольник	00fcaccb
 прямоугольник	001d1b18
 прямоугольник	0024221f
-прямоугольник	00523e43
 текст "bar one, bar two" JetBrains Mono 400	00ece9e5
 прямоугольник	0024221f
 прямоугольник	00fcaccb
@@ -21,15 +31,6 @@
 текст "4" JetBrains Mono 400	00908d89
 прямоугольник	001d1b18
 текст "5" JetBrains Mono 400	00908d89
-прямоугольник	000e0c09
-прямоугольник	001d1b18
-прямоугольник	00b8b5b1
-значок FileText	00908d89
-текст "a.txt" Onest 400	00ece9e5
-прямоугольник	00b8b5b1
-значок FileText	00908d89
-текст "b.txt" Onest 400	00b8b5b1
-прямоугольник	00fcaccb
 прямоугольник	000e0c09
 значок Plus	00b8b5b1
 значок ChevronLeft	00b8b5b1
@@ -47,11 +48,11 @@
 значок FileText	00908d89
 текст "shown.txt" Onest 400	00ece9e5
 прямоугольник	000e0c09
-текст "a.txt" Onest 400	00908d89
+текст "shown.txt" Onest 400	00908d89
 значок Check	008dca80
 текст "заменено 6 в 2 файлах" Onest 400	00b8b5b1
 текст "Окружение" Onest 400	00b8b5b1
-текст "1:4" Onest 400	00fcaccb
+текст "1:15" Onest 400	00fcaccb
 текст "LF · 4" Onest 400	00b8b5b1
 текст "UTF-8" Onest 400	00b8b5b1
 прямоугольник	003c3a37
@@ -65,7 +66,7 @@
 прямоугольник	00181613
 текст "foo" JetBrains Mono 400	00ece9e5
 значок Search	00908d89
-текст "6 совпадений · 3 файла" JetBrains Mono 400	00908d89
+текст "1 совпадение · 1 файл" JetBrains Mono 400	00908d89
 значок MatchCase	00908d89
 значок WholeWord	00908d89
 значок Regex	00908d89
@@ -82,44 +83,18 @@
 прямоугольник	00393634
 прямоугольник	00181613
 прямоугольник	00393634
-текст "a.txt" JetBrains Mono 400	00ece9e5
+текст "shown.txt" JetBrains Mono 400	00ece9e5
 текст ":1" JetBrains Mono 400	00908d89
 текст "правки сохраняются в файл" Onest 400	00908d89
 прямоугольник	00b8b5b1
 значок Check	000e0c09
 значок FileText	00908d89
-текст "3" JetBrains Mono 400	00908d89
-текст "a.txt" Onest 560	00ece9e5
+текст "1" JetBrains Mono 400	00908d89
+текст "shown.txt" Onest 560	00ece9e5
 прямоугольник	00493a3d
 текст "1" JetBrains Mono 400	00b8b5b1
 прямоугольник	004c3d27
-текст "bar one, Foo two" JetBrains Mono 400	00ece9e5
-текст "2" JetBrains Mono 400	00908d89
-прямоугольник	004c3d27
-текст "second barbar" JetBrains Mono 400	00ece9e5
-текст "3" JetBrains Mono 400	00908d89
-прямоугольник	004c3d27
-текст "третья строка bar" JetBrains Mono 400	00ece9e5
-прямоугольник	00b8b5b1
-значок Check	000e0c09
-значок FileText	00908d89
-текст "1" JetBrains Mono 400	00908d89
-текст "shown.txt" Onest 560	00ece9e5
-текст "1" JetBrains Mono 400	00908d89
-прямоугольник	004c3d27
 текст "показанный bar" JetBrains Mono 400	00ece9e5
-прямоугольник	00b8b5b1
-значок Check	000e0c09
-значок FileText	00908d89
-текст "2" JetBrains Mono 400	00908d89
-текст "b.txt" Onest 560	00ece9e5
-текст "src" JetBrains Mono 400	00908d89
-текст "1" JetBrains Mono 400	00908d89
-прямоугольник	004c3d27
-текст "bar в каталоге" JetBrains Mono 400	00ece9e5
-текст "2" JetBrains Mono 400	00908d89
-прямоугольник	004c3d27
-текст "и ещё bar" JetBrains Mono 400	00ece9e5
 прямоугольник	00393634
 прямоугольник	00312e2c
 прямоугольник	00393634
@@ -132,21 +107,15 @@
 прямоугольник	001d1b18
 прямоугольник	0024221f
 прямоугольник	00523e43
-текст "bar one, bar two" JetBrains Mono 400	00ece9e5
+текст "показанный foo" JetBrains Mono 400	00ece9e5
 прямоугольник	0024221f
 прямоугольник	00fcaccb
 текст "1" JetBrains Mono 400	00fcaccb
-текст "second barbar" JetBrains Mono 400	00ece9e5
+текст "текст" JetBrains Mono 400	00ece9e5
 прямоугольник	001d1b18
 текст "2" JetBrains Mono 400	00908d89
-текст "третья строка bar" JetBrains Mono 400	00ece9e5
 прямоугольник	001d1b18
 текст "3" JetBrains Mono 400	00908d89
-текст "без него" JetBrains Mono 400	00ece9e5
-прямоугольник	001d1b18
-текст "4" JetBrains Mono 400	00908d89
-прямоугольник	001d1b18
-текст "5" JetBrains Mono 400	00908d89
 прямоугольник	000e0c09
 текст "scene" Onest 560	00ece9e5
 значок ChevronDown	00b8b5b1
