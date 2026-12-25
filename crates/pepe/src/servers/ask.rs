@@ -80,10 +80,13 @@ impl QuestionKind {
                 }
                 (trigger_characters, _) => trigger_characters.is_none(),
             },
-            QuestionKind::Locations(..)
-            | QuestionKind::Target(_)
-            | QuestionKind::Hover(_)
-            | QuestionKind::Complete(_) => false,
+            QuestionKind::Locations(LocationKind::Definition, _) | QuestionKind::Target(_) => {
+                !features.definition
+            }
+            QuestionKind::Locations(LocationKind::References, _) => !features.references,
+            QuestionKind::Locations(LocationKind::Implementation, _) => !features.implementation,
+            QuestionKind::Hover(_) => !features.hover,
+            QuestionKind::Complete(_) => !features.completion,
         };
 
         is_unsupported.then_some(NoAnswerReason::Unable)

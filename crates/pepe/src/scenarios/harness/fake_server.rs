@@ -88,6 +88,11 @@ pub fn default_capabilities() -> Value {
         "textDocumentSync": 2,
         "documentSymbolProvider": true,
         "inlayHintProvider": true,
+        "definitionProvider": true,
+        "referencesProvider": true,
+        "implementationProvider": true,
+        "hoverProvider": true,
+        "completionProvider": {},
     }}})
 }
 

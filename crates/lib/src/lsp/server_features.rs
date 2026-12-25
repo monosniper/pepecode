@@ -2,8 +2,9 @@
 //! токенов.
 
 use lsp_types::{
-    OneOf, SemanticTokensFullOptions, SemanticTokensServerCapabilities, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncSaveOptions,
+    HoverProviderCapability, ImplementationProviderCapability, OneOf, SemanticTokensFullOptions,
+    SemanticTokensServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncSaveOptions,
 };
 use serde_json::Value;
 
@@ -19,6 +20,13 @@ pub struct ServerFeatures {
     /// Символы, после набора которых нужно спросить о параметрах вызова; `None` - сервер их не
     /// подсказывает.
     pub signature: Option<Vec<char>>,
+    /// Сервер находит определение, использования и реализации, рассказывает о слове под указателем
+    /// и дополняет набранное.
+    pub definition: bool,
+    pub references: bool,
+    pub implementation: bool,
+    pub hover: bool,
+    pub completion: bool,
     /// Сервер отдаёт структуру файла (`documentSymbol`).
     pub symbols: bool,
     /// Сервер ищет символы по всему проекту (`workspace/symbol`).
@@ -75,6 +83,26 @@ impl ServerFeatures {
             accepts_ranges: sync::accepts_ranges(capabilities),
             save: save_notice(capabilities.text_document_sync.as_ref()),
             signature,
+            definition: matches!(
+                capabilities.definition_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
+            ),
+            references: matches!(
+                capabilities.references_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
+            ),
+            implementation: matches!(
+                capabilities.implementation_provider,
+                Some(
+                    ImplementationProviderCapability::Simple(true)
+                        | ImplementationProviderCapability::Options(_)
+                )
+            ),
+            hover: matches!(
+                capabilities.hover_provider,
+                Some(HoverProviderCapability::Simple(true) | HoverProviderCapability::Options(_))
+            ),
+            completion: capabilities.completion_provider.is_some(),
             symbols: matches!(
                 capabilities.document_symbol_provider,
                 Some(OneOf::Left(true) | OneOf::Right(_))
@@ -203,6 +231,17 @@ mod tests {
         }));
         assert!(bare.signature.is_none() && !bare.symbols && !bare.actions);
         assert!(!bare.project_symbols && !features_of(json!({})).project_symbols);
+        assert!(!bare.definition && !bare.references && !bare.implementation);
+        assert!(!bare.hover && !bare.completion);
+        let places = features_of(json!({
+            "definitionProvider": true,
+            "referencesProvider": {"workDoneProgress": true},
+            "implementationProvider": true,
+            "hoverProvider": true,
+            "completionProvider": {"triggerCharacters": ["."]},
+        }));
+        assert!(places.definition && places.references && places.implementation);
+        assert!(places.hover && places.completion);
         assert!(bare.inlays, "параметры регистрации - тоже согласие");
         let simple = features_of(json!({"codeActionProvider": true, "inlayHintProvider": true}));
         assert!(simple.actions && simple.inlays);
