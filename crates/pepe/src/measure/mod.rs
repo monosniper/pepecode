@@ -62,6 +62,13 @@ pub fn run() -> ExitCode {
     ])
 }
 
+/// Проверяет, что грамматика `name` установлена: без неё замер подсветки мерил бы пустую работу.
+fn assert_grammar(name: &str) {
+    if let Err(error) = pepe_lib::lang::grammars::load(name) {
+        panic!("грамматика {name}: {error}");
+    }
+}
+
 /// Окно без дисплея с кадром в память.
 struct MeasuredWindow {
     headless: HeadlessWindow,
