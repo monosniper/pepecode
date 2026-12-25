@@ -72,16 +72,16 @@ const TAB_MOVE_DEADLINE: &str = "движение вкладок";
 /// Вкладка файла. Её место среди других помнит `PanesState`.
 struct TabState {
     /// Номер открытия файла: по нему вкладка находит свой текст, когда файл переименуют.
-    opened: u64,
+    opening_id: u64,
     /// Вкладка уже стоит там, куда её просили поставить.
     is_placed: bool,
     shift: TabShift,
 }
 
 impl TabState {
-    fn new(opened: u64) -> Self {
+    fn new(opening_id: u64) -> Self {
         TabState {
-            opened,
+            opening_id,
             is_placed: false,
             shift: TabShift::default(),
         }
@@ -148,23 +148,27 @@ impl Panes {
         let shown_files = |panes: &Self| -> Option<Vec<(PaneId, Option<PathBuf>)>> {
             let panes = panes.state.get(&())?.panes.iter();
 
-            Some(panes.map(|pane| (pane.id, pane.shown.clone())).collect())
+            Some(
+                panes
+                    .map(|pane| (pane.id, pane.shown_path.clone()))
+                    .collect(),
+            )
         };
         let shown_before = shown_files(self);
         let texts: BTreeMap<u64, &PathBuf> = cx
             .ids::<Text>()
-            .filter_map(|path| Some((cx.read::<Text>(path)?.opened, path)))
+            .filter_map(|path| Some((cx.read::<Text>(path)?.opening_id, path)))
             .collect();
-        let mut stale: Vec<(PathBuf, Option<&PathBuf>)> = self
+        let mut stale_tabs: Vec<(PathBuf, Option<&PathBuf>)> = self
             .tabs
             .iter()
-            .map(|(path, tab)| (path.clone(), texts.get(&tab.opened).copied()))
+            .map(|(path, tab)| (path.clone(), texts.get(&tab.opening_id).copied()))
             .filter(|(path, new_path)| *new_path != Some(path))
             .collect();
         // Сначала закрываются вкладки закрытых: их имена могли занять переименованные.
-        stale.sort_by_key(|(_, new_path)| new_path.is_some());
-        let has_stale_tabs = !stale.is_empty();
-        for (path, new_path) in stale {
+        stale_tabs.sort_by_key(|(_, new_path)| new_path.is_some());
+        let has_stale_tabs = !stale_tabs.is_empty();
+        for (path, new_path) in stale_tabs {
             // Состояние панелей меняется раньше `tabs`: тогда прерванная доставка потом повторится
             // целиком.
             if let Some(state) = self.state.get_mut(&(), cx) {
@@ -184,46 +188,47 @@ impl Panes {
                 }
             }
         }
-        let mut added = Vec::new();
-        for (opened, path) in texts {
+        let mut added_paths = Vec::new();
+        for (opening_id, path) in texts {
             if self.tabs.get(path).is_some() {
                 continue;
             }
             if let Some(state) = self.state.get_mut(&(), cx) {
                 state.add(path.clone());
             }
-            let mut tab = TabState::new(opened);
+            let mut tab = TabState::new(opening_id);
             // Вкладку прошлого сеанса расставит `restore_order`.
             tab.is_placed = (self.saved_tabs.iter()).any(|order| order.contains(path));
             self.tabs.insert(path.clone(), tab, cx);
-            added.push(path.clone());
+            added_paths.push(path.clone());
         }
         // Вкладки сеанса могут встать перед показанной, и полосу нужно снова прокрутить к ней.
         let mut is_order_restored = false;
         if let Some(order) = &self.saved_tabs
-            && !added.is_empty()
+            && !added_paths.is_empty()
             && let Some(state) = self.state.get_mut(&(), cx)
         {
-            state.restore_order(order, &added);
+            state.restore_order(order, &added_paths);
             is_order_restored = true;
         }
         if shown_files(self) != shown_before || is_order_restored {
             cx.send(PanesMsg::Reveal);
-        } else if has_stale_tabs || !added.is_empty() {
+        } else if has_stale_tabs || !added_paths.is_empty() {
             cx.send(PanesMsg::ScrollTabs(0));
         }
     }
 
     /// Файл активной панели.
-    fn shown(&self) -> Option<PathBuf> {
-        self.state.get(&())?.shown().cloned()
+    fn shown_path(&self) -> Option<PathBuf> {
+        self.state.get(&())?.shown_path().cloned()
     }
 
     #[cfg(test)]
-    pub(crate) fn opened(&self) -> Vec<(PathBuf, u64)> {
+    pub(crate) fn opening_ids(&self) -> Vec<(PathBuf, u64)> {
         let tabs = self.tabs.iter();
 
-        tabs.map(|(path, tab)| (path.clone(), tab.opened)).collect()
+        tabs.map(|(path, tab)| (path.clone(), tab.opening_id))
+            .collect()
     }
 
     #[cfg(test)]
@@ -235,7 +240,7 @@ impl Panes {
 
     /// Файл активной панели и курсор в нём.
     fn current_location(&self, cx: &Cx<Self>) -> Option<(PathBuf, TextPosition)> {
-        let path = self.shown()?;
+        let path = self.shown_path()?;
         let position = cx.read::<Caret>(&path)?.position;
 
         Some((path, position))
@@ -249,12 +254,12 @@ impl Panes {
             return;
         };
         update(state);
-        let active_path = state.shown();
+        let active_path = state.shown_path();
         if let Some((path, position)) = location.filter(|(path, _)| Some(path) != active_path) {
-            let searching = is_searching(&cx.views());
+            let is_searching = is_searching(&cx.views());
             cx.emit(PanesEvent::LocationLeft {
                 from: (path, position),
-                searching,
+                is_searching,
             });
             cx.send(PanesMsg::Reveal);
         }
@@ -370,11 +375,11 @@ impl Panes {
         }
     }
 
-    /// Ставит границу перед панелью `after`: части перед ней достаётся доля, которую возвращает
-    /// `share`.
+    /// Ставит границу перед панелью `pane_after`: части перед ней достаётся доля, которую
+    /// возвращает `share`.
     fn share_out(
         &mut self,
-        after: PaneId,
+        pane_after: PaneId,
         share: impl FnOnce(&PaneDivider) -> f32,
         cx: &mut Cx<Self>,
     ) {
@@ -383,7 +388,7 @@ impl Panes {
         let divider = places.and_then(|places| {
             let mut dividers = places.dividers.iter();
 
-            dividers.find(|divider| divider.after == after)
+            dividers.find(|divider| divider.pane_after == pane_after)
         });
         let editor_place = views.place(&EDITOR).map(|(_, place)| place.rect.area());
         if let Some((divider, editor_rect)) = divider.zip(editor_place)
@@ -391,7 +396,7 @@ impl Panes {
         {
             let limits = pane_limits(views.style().scale);
             (state.splits).adopt_sizes((editor_rect.width, editor_rect.height), limits);
-            state.splits.set_share(after, share(divider));
+            state.splits.set_share(pane_after, share(divider));
             cx.send(PanesMsg::ScrollTabs(0));
         }
     }
@@ -487,7 +492,7 @@ impl Component for Panes {
             }
             PanesMsg::Close(action) => self.close_from_shown(action, cx),
             PanesMsg::SaveShown => {
-                if let Some(path) = self.shown() {
+                if let Some(path) = self.shown_path() {
                     cx.send(TextsMsg::Save {
                         paths: vec![path],
                         overwrite: Overwrite::default(),
@@ -495,7 +500,7 @@ impl Component for Panes {
                 }
             }
             PanesMsg::SaveShownAs => {
-                if let Some(path) = self.shown() {
+                if let Some(path) = self.shown_path() {
                     cx.send(TextsMsg::SaveAs(path));
                 }
             }
@@ -514,36 +519,36 @@ impl Component for Panes {
                 }
             }
             PanesMsg::MoveTab(side) => {
-                if let Some(path) = self.shown() {
+                if let Some(path) = self.shown_path() {
                     self.move_tab(cx, |state| state.try_move(&path, side));
                 }
             }
             PanesMsg::SplitPane(side) => {
-                if let Some(path) = self.shown() {
+                if let Some(path) = self.shown_path() {
                     self.split(&path, side, cx);
                 }
             }
             PanesMsg::Merge => self.merge(cx),
-            PanesMsg::DragDivider { after, at } => {
-                self.share_out(after, |divider| divider.share_at((at.x, at.y)), cx)
+            PanesMsg::DragDivider { pane_after, at } => {
+                self.share_out(pane_after, |divider| divider.share_at((at.x, at.y)), cx)
             }
-            PanesMsg::ResetDivider(after) => {
-                self.share_out(after, |divider| divider.limited_share(0.5), cx)
+            PanesMsg::ResetDivider(pane_after) => {
+                self.share_out(pane_after, |divider| divider.limited_share(0.5), cx)
             }
             PanesMsg::CopyPath(form) => {
-                if let Some(path) = self.shown() {
+                if let Some(path) = self.shown_path() {
                     Self::copy_path(&path, form, cx);
                 }
             }
             PanesMsg::MenuAnswered {
-                opened,
+                opening_id,
                 actions,
                 answer,
             } => {
                 if let Reply::Answered(PopupAnswer::Item { item, .. }) = answer
                     && let Some(&action) = actions.get(item)
                 {
-                    self.menu_answered(opened, action, cx);
+                    self.menu_answered(opening_id, action, cx);
                 }
             }
             PanesMsg::Reveal => self.scroll_rows(0, true, cx),
@@ -736,7 +741,7 @@ impl Component for Panes {
                 else {
                     return;
                 };
-                let shown = state.pane(*pane).and_then(|pane| pane.shown.as_ref());
+                let shown_path = state.pane(*pane).and_then(|pane| pane.shown_path.as_ref());
                 let hovered_spot = views.hovered_spot(&tab_bar_area(*pane));
                 let tabs = self.visible_tabs(*pane, &tab_bar, now);
                 let names: Vec<String> = tabs
@@ -755,7 +760,7 @@ impl Component for Panes {
                         };
 
                         Tab {
-                            shown: shown == Some(path),
+                            is_shown: shown_path == Some(path),
                             hovered: hovered_cross.is_some(),
                             close_hovered: hovered_cross == Some(true),
                             ..Self::tab_to_draw(path, name, rect, views)
@@ -799,7 +804,7 @@ impl Component for Panes {
                     };
                     let name = tab_bar_layout::tab_name(&dragged_tab.path);
                     painter.tab_ghost(Tab {
-                        shown: true,
+                        is_shown: true,
                         ..Self::tab_to_draw(&dragged_tab.path, &name, rect, views)
                     });
                 }

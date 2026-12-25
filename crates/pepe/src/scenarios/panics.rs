@@ -940,7 +940,7 @@ pub fn panic_at_every_point_in(
 /// кодировкой, переносом и отступом, места просмотра и предпросмотра.
 fn kept_state(h: &Harness) -> BTreeMap<String, String> {
     let views = h.exec.views();
-    let mut kept = BTreeMap::from([(
+    let mut kept_entries = BTreeMap::from([(
         "корень".to_owned(),
         format!("{:?}", views.read::<Project>(&())),
     )]);
@@ -953,19 +953,19 @@ fn kept_state(h: &Harness) -> BTreeMap<String, String> {
             text.indentation,
             text.temporary
         );
-        kept.insert(format!("текст {}", path.display()), words);
+        kept_entries.insert(format!("текст {}", path.display()), words);
     }
     for id in views.ids::<Place>() {
         let is_side_place = matches!(id.area.area, AreaId::Viewer(_) | AreaId::Preview(_));
         if let Some(place) = views.read::<Place>(id).filter(|_| is_side_place) {
-            kept.insert(
+            kept_entries.insert(
                 format!("место {:?}", id.area.area),
                 format!("{:?}", place.rect),
             );
         }
     }
 
-    kept
+    kept_entries
 }
 
 /// Корень проекта без косой черты в конце.
@@ -1004,8 +1004,8 @@ impl Expected {
     fn check(&self, h: &mut Harness, case_name: &str) {
         h.settle();
         let root = root_text(h);
-        let kept = kept_state(h).into_iter();
-        let kept: BTreeMap<String, String> = kept
+        let kept_entries = kept_state(h).into_iter();
+        let kept_entries: BTreeMap<String, String> = kept_entries
             .map(|(name, value)| {
                 (
                     name.replace(&root, &self.root),
@@ -1015,7 +1015,7 @@ impl Expected {
             .collect();
         let names = self.before.keys().chain(self.after.keys());
         for name in names {
-            let value = kept.get(name);
+            let value = kept_entries.get(name);
             assert!(
                 value == self.before.get(name) || value == self.after.get(name),
                 "{case_name}: {name}: {value:?}, было {:?}, без паники {:?}",
@@ -1103,7 +1103,10 @@ fn texts_keep_the_edit_made_before_the_panic() {
             assert_consistent(h, &current_text);
             // Правка из прерванной доставки попала в историю отмены.
             h.key("Ctrl+Z");
-            assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
+            assert_eq!(
+                (h.text("a.rs"), h.is_dirty("a.rs")),
+                ("alpha\n".into(), false)
+            );
         },
     );
     assert!(panic_count > 2, "{panic_count}");
@@ -1181,7 +1184,7 @@ fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
         h.key("f");
         h.assert_panicked();
         assert!(h.see::<Prompt>(&()).is_none(), "сброшен");
-        assert!(!h.visible(&INPUT_LINE));
+        assert!(!h.is_visible(&INPUT_LINE));
         assert_consistent(h, "xalpha\n");
     });
 }
@@ -1275,12 +1278,12 @@ fn disk_questions_outlive_the_reset_of_disk_and_of_popup() {
         h.change_on_disk("a.rs", "с диска 2");
         h.assert_panicked();
         assert_eq!(h.questions(), 3);
-        assert!(h.visible(&h.question("a.rs")));
+        assert!(h.is_visible(&h.question("a.rs")));
         h.panic_at(ComponentId::Popup, ComponentCall::Input, 0);
         h.key("Left");
         h.assert_panicked();
         assert_eq!(h.questions(), 3);
-        assert!(h.visible(&h.question("a.rs")));
+        assert!(h.is_visible(&h.question("a.rs")));
         press_enter(h);
         assert_eq!((h.questions(), h.text("a.rs")), (2, "с диска 2".into()));
     });
@@ -1326,8 +1329,8 @@ fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
 /// такой слежке не узнаёт.
 #[test]
 fn watch_ordered_and_not_retained_is_never_opened() {
-    for reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
         h.panic_at(ComponentId::Disk, ComponentCall::Subscribed, 0);
         h.exec.start();
         h.assert_panicked();
@@ -1341,10 +1344,10 @@ fn watch_ordered_and_not_retained_is_never_opened() {
 /// открывается ровно одна.
 #[test]
 fn watch_ordered_by_a_panicked_delivery_is_opened_once() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let mut checkpoint = 0;
         loop {
-            let mut h = Harness::not_started(FILES, reversed);
+            let mut h = Harness::not_started(FILES, is_order_reversed);
             h.panic_at(ComponentId::Disk, ComponentCall::Changed, checkpoint);
             h.exec.start();
             if panic_injection::pending().is_some() {
@@ -1430,7 +1433,7 @@ fn question_of_a_closed_file_does_not_return_with_it() {
             h.settle();
             for name in ["a.rs", "b.rs"] {
                 h.open(name, false);
-                assert_eq!((h.questions(), h.dirty(name)), (0, false), "{case_name}");
+                assert_eq!((h.questions(), h.is_dirty(name)), (0, false), "{case_name}");
             }
         },
     );
@@ -1511,7 +1514,7 @@ fn second_panic_in_a_row_is_survived() {
     in_both_orders(FILES, |h| {
         open_text(h);
         h.ask_open("b.rs", false);
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         panic_injection::inject(Some(InjectedPanic {
             component: ComponentId::Panes,
             method: ComponentCall::Changed,
@@ -1519,7 +1522,7 @@ fn second_panic_in_a_row_is_survived() {
             checkpoint: 0,
             times: 2,
         }));
-        h.finish(finished);
+        h.finish(finished_works);
         h.assert_panicked();
         h.settle();
         assert!(!h.exec.should_close());
@@ -1599,16 +1602,16 @@ fn texts_keep_places_encodings_and_the_root_after_a_panic() {
         }));
         for name in ["a.md", "a.png"] {
             h.open(name, false);
-            let kept = kept_state(h);
+            let kept_entries = kept_state(h);
             assert!(
-                kept.keys().any(|name| name.starts_with("место")),
-                "{kept:?}"
+                kept_entries.keys().any(|name| name.starts_with("место")),
+                "{kept_entries:?}"
             );
             h.panic_at(ComponentId::Texts, ComponentCall::OnEvent, 0);
             h.key("Shift+F11");
             h.assert_panicked();
             h.settle();
-            assert_eq!(kept_state(h), kept, "{name}");
+            assert_eq!(kept_state(h), kept_entries, "{name}");
             h.advance_and_wake(PANIC_WINDOW);
         }
         h.open("b.txt", false);

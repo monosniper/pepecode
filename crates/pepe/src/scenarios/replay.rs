@@ -339,7 +339,7 @@ impl Player {
         harness.exec.send(ConfigMsg::SettingsPath {
             file: Some(file),
             home: None,
-            shown: shown_path,
+            display_path: shown_path,
         });
         if let Some(release) = &recording.release {
             match release {
@@ -404,8 +404,8 @@ impl Player {
                 return;
             }
             for work in server_works {
-                let finished = work.run(&*self.harness.system);
-                self.harness.exec.work_finished(finished);
+                let finished_work = work.run(&*self.harness.system);
+                self.harness.exec.work_finished(finished_work);
             }
             while self.harness.exec.receive_background() {}
         }
@@ -475,28 +475,32 @@ impl Player {
 
     /// Середина надписи или значка (`kind`) в нынешнем кадре внутри одного из мест `places`.
     fn label(&mut self, kind: &str, label: &Label, places: &[Rect]) -> Point {
-        let what = match kind {
+        let description = match kind {
             "текст" => format!("текст {:?} ", label.text),
             _ => format!("{kind} {} ", label.text),
         };
-        let drawn = self.picture().list;
-        let mut found: Vec<[f32; 4]> = (drawn.iter())
-            .filter(|entry| format!("{} ", entry.what).starts_with(&what))
+        let drawn_entries = self.picture().list;
+        let mut label_places: Vec<[f32; 4]> = (drawn_entries.iter())
+            .filter(|entry| format!("{} ", entry.what).starts_with(&description))
             .filter_map(|entry| entry.place)
             .filter(|place| places.iter().any(|it| it.contains(middle(*place))))
             .collect();
-        found.sort_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).expect("числа"));
-        found.dedup();
-        let index = match (label.number, found.len()) {
+        label_places.sort_by(|a, b| (a[1], a[0]).partial_cmp(&(b[1], b[0])).expect("числа"));
+        label_places.dedup();
+        let index = match (label.number, label_places.len()) {
             (Some(number), count) if (1..=count).contains(&number) => number - 1,
             (None, 1) => 0,
             (_, count) => {
-                let shown: Vec<&str> = drawn.iter().map(|entry| &*entry.what).collect();
-                panic!("{what}№{:?}: в кадре их {count}: {shown:#?}", label.number)
+                let drawn_labels: Vec<&str> =
+                    drawn_entries.iter().map(|entry| &*entry.what).collect();
+                panic!(
+                    "{description}№{:?}: в кадре их {count}: {drawn_labels:#?}",
+                    label.number
+                )
             }
         };
 
-        middle(found[index])
+        middle(label_places[index])
     }
 
     /// Зовёт `action` с зажатыми `names`: до него они нажимаются, после - отпускаются.
@@ -706,8 +710,8 @@ impl Player {
             self.taken_works = rest;
             let is_idle = named.is_empty();
             for work in named {
-                let finished = work.run(&*self.harness.system);
-                self.harness.exec.work_finished(finished);
+                let finished_work = work.run(&*self.harness.system);
+                self.harness.exec.work_finished(finished_work);
             }
             let has_message = self.harness.exec.receive_background();
             self.take_works();
@@ -726,8 +730,8 @@ impl Player {
             let work_names: Vec<_> = works.iter().map(|it| (it.queue(), it.name())).collect();
             let is_idle = works.is_empty();
             for work in works {
-                let finished = work.run(&*self.harness.system);
-                self.harness.exec.work_finished(finished);
+                let finished_work = work.run(&*self.harness.system);
+                self.harness.exec.work_finished(finished_work);
             }
             let has_message = self.harness.exec.receive_background();
             self.take_works();
@@ -777,13 +781,13 @@ impl Player {
     pub(super) fn picture(&mut self) -> Frame {
         let (width, height) = self.size;
         let mut points = vec![0; width * height];
-        let drawn = draw_log::drawn_by(|| self.harness.exec.raster(&mut points, self.size));
+        let drawn_entries = draw_log::drawn_by(|| self.harness.exec.raster(&mut points, self.size));
 
         Frame {
             width,
             height,
             points,
-            list: drawn.into_iter().map(DrawnEntry::from).collect(),
+            list: drawn_entries.into_iter().map(DrawnEntry::from).collect(),
         }
     }
 
@@ -798,7 +802,7 @@ impl Player {
 
             path.display().to_string()
         };
-        let shown = h.see::<ShownFiles>(&()).expect("панели");
+        let shown_files = h.see::<ShownFiles>(&()).expect("панели");
         let previewed_file = search_preview_text(&h.exec.views());
         let panes = h.exec.rows();
         let tab_words = |(pane, path): (usize, &std::path::PathBuf)| {
@@ -806,11 +810,11 @@ impl Player {
             let is_shown = match previewed_file.filter(|path| h.see::<Text>(path).is_some()) {
                 // Файл предпросмотра показан, даже если вкладка не выбрана.
                 Some(previewed_file) => previewed_file == path,
-                None => shown.panes[pane].1.as_ref() == Some(path),
+                None => shown_files.panes[pane].1.as_ref() == Some(path),
             };
-            let is_active = shown.active_pane == shown.panes[pane].0;
+            let is_active = shown_files.active_pane == shown_files.panes[pane].0;
             let marks = [
-                (text.dirty, "+"),
+                (text.is_dirty, "+"),
                 (is_shown && is_active, "*"),
                 (is_shown && !is_active, "'"),
             ];
@@ -874,12 +878,12 @@ impl Player {
             .map(|it| it.selected);
         fields.push(("настройки".into(), format!("{selected_setting:?}")));
         fields.push(("масштаб".into(), self.sizes()));
-        fields.push(("перенос".into(), h.wrapped().to_string()));
+        fields.push(("перенос".into(), h.is_wrapped().to_string()));
         fields.push(("дерево".into(), h.tree_words()));
         fields.push(("панель".into(), h.panel_words()));
         fields.push(("подсказка".into(), h.signature_hint()));
         fields.push(("работа".into(), h.indicator_word()));
-        let clipboard = h.copied().unwrap_or_default();
+        let clipboard = h.copied_text().unwrap_or_default();
         fields.push(("буфер".into(), format!("{clipboard:?}")));
         // Распаковывается ли показанный архив.
         let active_file = h.see::<ShownFiles>(&()).and_then(|it| it.active()).cloned();

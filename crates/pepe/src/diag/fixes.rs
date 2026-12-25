@@ -42,7 +42,7 @@ impl Diag {
         let (Some(text), Some(caret)) = (cx.read::<Text>(path), cx.read::<Caret>(path)) else {
             return;
         };
-        if !text.supported {
+        if !text.is_supported {
             return;
         }
         if text.served_as().is_none() {
@@ -100,7 +100,7 @@ impl Diag {
         }
         let actions = match reply {
             Reply::Answered(ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)) => {
-                match &*answer.found {
+                match &*answer.answer {
                     ServerAnswer::Fixes(actions) => actions.clone(),
                     _ => Vec::new(),
                 }
@@ -189,7 +189,7 @@ impl Diag {
         else {
             return;
         };
-        if let ServerAnswer::ResolvedFix(Some(action)) = &*answer.found
+        if let ServerAnswer::ResolvedFix(Some(action)) = &*answer.answer
             && let Some(edit) = &action.edit
         {
             Self::apply_fix(request, answer.revision, edit, cx);

@@ -328,10 +328,14 @@ impl ModalLayout {
                 list_rect.left + padding,
                 rect.top + (rect.height as i32 - check_side as i32) / 2,
             );
-            painter.check_box(check_place, (check.on, is_hovered), row_colors.fill);
+            painter.check_box(check_place, (check.is_checked, is_hovered), row_colors.fill);
             let text_left = check_place.0 + check_side as f32 + painter.scaled(ICON_GAP);
             let at = (text_left, scale.centered(Face::Body, rect.top, rect.height));
-            let name_color = if check.muted { theme.muted } else { theme.text };
+            let name_color = if check.is_muted {
+                theme.muted
+            } else {
+                theme.text
+            };
             let text_left = text_left
                 + painter.write(Face::Body, check.name, at, name_color)
                 + painter.scaled(DIR_GAP);
@@ -602,11 +606,11 @@ pub enum ModalSpot {
 pub struct Check<'a> {
     pub name: &'a str,
     pub dir: &'a str,
-    pub on: bool,
+    pub is_checked: bool,
     /// Сведения у правого края; пусто - их нет.
     pub aside: &'a str,
     /// Имя приглушено: файла на диске нет.
-    pub muted: bool,
+    pub is_muted: bool,
 }
 
 /// Сколько строк списка видно сразу самое большее.
@@ -745,12 +749,12 @@ mod tests {
             style: &DEFAULT_STYLE,
             fonts: &fonts,
         };
-        let checks = [true, false].map(|on| Check {
+        let checks = [true, false].map(|is_checked| Check {
             name: "a.php",
             dir: "",
-            on,
+            is_checked,
             aside: "",
-            muted: false,
+            is_muted: false,
         });
         let buttons = [("Нет", ButtonKind::Danger), ("Да", ButtonKind::Primary)];
         let dialog = ModalDialog {

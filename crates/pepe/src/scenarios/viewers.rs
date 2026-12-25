@@ -173,8 +173,8 @@ fn failures_follow_the_language() {
 fn video_frame_comes_from_ffmpeg_with_its_info() {
     in_both_orders(FILES, |h| {
         h.ask_open("clip.mp4", false);
-        let finished = h.run_works();
-        h.finish(finished);
+        let finished_works = h.run_works();
+        h.finish(finished_works);
         let progress_note = (false, t(UiText::GettingFrame).to_owned(), String::new());
         assert_eq!(note_info(h, "clip.mp4"), Some(progress_note));
         assert_eq!(
@@ -289,8 +289,8 @@ fn view_follows_a_rename_and_is_forgotten_with_its_tab() {
         h.settle();
         assert_eq!(viewer_content(h, "b.png"), None);
         h.ask_open("bad.png", false);
-        let finished = h.run_works();
-        h.finish(finished);
+        let finished_works = h.run_works();
+        h.finish(finished_works);
         h.close("bad.png");
         h.settle();
         assert_eq!(
@@ -766,7 +766,11 @@ fn pdf_position(h: &Harness, name: &str) -> Option<(Option<usize>, usize, f64, f
 /// Нарисованные страницы (номер и ширина) и номера миниатюр PDF `name`.
 fn drawn_pages(h: &Harness, name: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
     match viewer_content(h, name) {
-        Some(ViewerContentView::Pdf { drawn, thumbs, .. }) => (drawn, thumbs),
+        Some(ViewerContentView::Pdf {
+            drawn_pages,
+            thumbs,
+            ..
+        }) => (drawn_pages, thumbs),
         other => panic!("{other:?}"),
     }
 }
@@ -819,14 +823,20 @@ fn pdf_opens_and_draws_only_what_is_seen() {
         assert_eq!(page_count, Some(30));
         assert!(current < 3, "страница посередине видимого: {current}");
         let current_label = format!("стр. {} из 30", current + 1);
-        let (drawn, thumbs) = drawn_pages(h, "a.pdf");
-        assert!(!drawn.is_empty() && drawn.len() < 10, "{drawn:?}");
-        assert!(drawn.iter().all(|(page, _)| *page < 10), "{drawn:?}");
+        let (drawn_page_list, thumbs) = drawn_pages(h, "a.pdf");
+        assert!(
+            !drawn_page_list.is_empty() && drawn_page_list.len() < 10,
+            "{drawn_page_list:?}"
+        );
+        assert!(
+            drawn_page_list.iter().all(|(page, _)| *page < 10),
+            "{drawn_page_list:?}"
+        );
         assert!(thumbs.contains(&0) && thumbs.len() < 30, "{thumbs:?}");
         let requested_pages = h.pages();
         assert_eq!(
             requested_pages.len(),
-            drawn.len() + thumbs.len(),
+            drawn_page_list.len() + thumbs.len(),
             "{requested_pages:?}"
         );
         let texts = viewer_texts(h, "a.pdf");
@@ -844,7 +854,7 @@ fn pdf_opens_and_draws_only_what_is_seen() {
             status_rows.iter().any(|(_, text)| *text == current_label),
             "{status_rows:?}"
         );
-        assert!(page_widths(h, "a.pdf").len() == drawn.len() + thumbs.len());
+        assert!(page_widths(h, "a.pdf").len() == drawn_page_list.len() + thumbs.len());
     });
 }
 
@@ -886,9 +896,15 @@ fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
             "посередине у конца: {end_page}"
         );
         assert_eq!(h.exec.sleep_until(), None, "доехали");
-        let (drawn, thumbs) = drawn_pages(h, "a.pdf");
-        assert!(drawn.iter().all(|(page, _)| *page >= 20), "{drawn:?}");
-        assert!(drawn.iter().any(|(page, _)| *page == 29), "{drawn:?}");
+        let (drawn_page_list, thumbs) = drawn_pages(h, "a.pdf");
+        assert!(
+            drawn_page_list.iter().all(|(page, _)| *page >= 20),
+            "{drawn_page_list:?}"
+        );
+        assert!(
+            drawn_page_list.iter().any(|(page, _)| *page == 29),
+            "{drawn_page_list:?}"
+        );
         assert!(thumbs.contains(&end_page), "полоса подъехала: {thumbs:?}");
         assert!(pdf_position(h, "a.pdf").unwrap().3 > 0.0);
         h.key("Home");
@@ -1098,9 +1114,12 @@ fn pages_of_the_previous_document_are_dropped() {
         assert!(!finished_pages.is_empty(), "страницы прежнего нарисованы");
         h.finish(finished_pages);
         h.settle();
-        let (drawn, thumbs) = drawn_pages(h, "a.pdf");
-        assert!(!drawn.is_empty() && !thumbs.is_empty());
-        assert!(drawn.iter().all(|(page, _)| *page < 3), "{drawn:?}");
+        let (drawn_page_list, thumbs) = drawn_pages(h, "a.pdf");
+        assert!(!drawn_page_list.is_empty() && !thumbs.is_empty());
+        assert!(
+            drawn_page_list.iter().all(|(page, _)| *page < 3),
+            "{drawn_page_list:?}"
+        );
         assert!(thumbs.iter().all(|page| *page < 3), "{thumbs:?}");
     });
 }
@@ -1123,10 +1142,12 @@ fn rename_keeps_the_page() {
             (new_position.1, new_position.2),
             (initial_position.1, initial_position.2)
         );
-        let (drawn, thumbs) = drawn_pages(h, "c.pdf");
+        let (drawn_page_list, thumbs) = drawn_pages(h, "c.pdf");
         assert!(
-            drawn.iter().any(|(page, _)| *page == new_position.1),
-            "{drawn:?}"
+            drawn_page_list
+                .iter()
+                .any(|(page, _)| *page == new_position.1),
+            "{drawn_page_list:?}"
         );
         assert!(
             thumbs.contains(&new_position.1),

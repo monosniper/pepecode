@@ -125,7 +125,7 @@ impl Hints {
     fn caret_position(cx: &Cx<Self>) -> Option<SignaturePosition> {
         let views = cx.views();
         let path = current_text(&views)?;
-        let text = views.read::<Text>(path).filter(|text| text.supported)?;
+        let text = views.read::<Text>(path).filter(|text| text.is_supported)?;
         text.served_as()?;
         let caret = views
             .read::<Caret>(path)
@@ -169,7 +169,7 @@ impl Hints {
         };
         let signature_help = match response {
             ServerResponse::Cached(answer) | ServerResponse::Fresh(answer) => {
-                match &*answer.found {
+                match &*answer.answer {
                     ServerAnswer::Signature(signature_help) => signature_help.clone(),
                     _ => return,
                 }
@@ -186,8 +186,8 @@ impl Hints {
         }
         match signature_help.and_then(SignatureList::of) {
             Some(mut signatures) => {
-                if let Some(shown) = self.signature.get(&()) {
-                    signatures.keep_choice(&shown.signatures);
+                if let Some(shown_signature) = self.signature.get(&()) {
+                    signatures.keep_choice(&shown_signature.signatures);
                 }
                 _ = self.signature.insert(
                     (),
@@ -257,10 +257,10 @@ impl Hints {
 }
 
 pub(super) fn signature_hint_view(signature: &SignatureState) -> SignatureHintView {
-    let (label, active) = signature.signatures.shown();
+    let (label, active) = signature.signatures.chosen_label();
     let count = signature.signatures.list.len();
     let hint = match count > 1 {
-        true => Phrase::Overload(signature.signatures.chosen + 1, count).to_string(),
+        true => Phrase::Overload(signature.signatures.chosen_index + 1, count).to_string(),
         false => String::new(),
     };
 

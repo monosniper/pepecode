@@ -31,7 +31,7 @@ pub enum TokenStatus {
     /// GitLab его принял: видимая часть токена и последний день, если он есть.
     Valid {
         mask: String,
-        until: Option<String>,
+        expiry_date: Option<String>,
     },
     /// GitLab его не принял или не ответил.
     Refused {
@@ -107,10 +107,11 @@ fn token_status(host: &str) -> TokenStatus {
     let is_active = (answer.as_ref())
         .and_then(|answer| answer.get("active")?.as_bool())
         .unwrap_or(false);
-    let until = answer.and_then(|answer| Some(answer.get("expires_at")?.as_str()?.to_owned()));
+    let expiry_date =
+        answer.and_then(|answer| Some(answer.get("expires_at")?.as_str()?.to_owned()));
 
     match is_active {
-        true => TokenStatus::Valid { mask, until },
+        true => TokenStatus::Valid { mask, expiry_date },
         false => TokenStatus::Refused { mask },
     }
 }

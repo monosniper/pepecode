@@ -117,7 +117,7 @@ fn center(rect: Rect) -> Point {
 
 /// Самый правый сдвиг блока под точкой `at`.
 fn scroll_to_end(h: &mut Harness, at: Point) {
-    h.sideways(at, 1000.0);
+    h.wheel_sideways(at, 1000.0);
     h.wait(5000);
 }
 
@@ -144,7 +144,7 @@ fn sideways_wheel_moves_only_the_block_under_the_pointer() {
         h.wait(5000);
         assert!((label_rect(h, CODE).x - (code_left - notch)).abs() <= 1.0);
         assert_eq!(shift(h, TABLE_BLOCK), 0.0);
-        h.sideways(code, 1.0);
+        h.wheel_sideways(code, 1.0);
         h.wait(5000);
         assert!((shift(h, CODE_BLOCK) - 2.0 * notch).abs() < 0.01);
         h.touch(table, Some((-20.0, 5.0)));
@@ -166,7 +166,7 @@ fn block_stops_at_its_ends() {
         h.open("a.md", false);
         for (text, block) in [(CODE, CODE_BLOCK), (CELL, TABLE_BLOCK)] {
             let (at, start) = (point_on(h, text), label_rect(h, text).x);
-            h.sideways(at, -5.0);
+            h.wheel_sideways(at, -5.0);
             h.wait(5000);
             assert_eq!(label_rect(h, text).x, start);
             scroll_to_end(h, at);
@@ -195,7 +195,7 @@ fn sideways_over_a_narrow_block_moves_nothing() {
         h.open("a.md", false);
         for text in ["узкий", "Имя"] {
             let at = point_on(h, text);
-            h.sideways(at, 3.0);
+            h.wheel_sideways(at, 3.0);
             h.touch(at, Some((-50.0, 5.0)));
             h.hold("Shift");
             h.wheel(at, 3.0);
@@ -212,7 +212,7 @@ fn sideways_over_a_narrow_block_moves_nothing() {
         // С Ctrl колесо меняет размер кода, куда бы его ни вели.
         let code = point_on(h, CODE);
         h.hold("Ctrl");
-        h.sideways(code, 1.0);
+        h.wheel_sideways(code, 1.0);
         h.hold("");
         assert_eq!(shift(h, CODE_BLOCK), 0.0);
     });
@@ -230,7 +230,7 @@ fn wide_block_is_cut_at_its_edges() {
             for text in [CODE, CELL] {
                 let at = point_on(h, text);
                 for _ in 0..scroll_count {
-                    h.sideways(at, 4.0);
+                    h.wheel_sideways(at, 4.0);
                     h.wait(5000);
                 }
                 h.wait(5000);
@@ -326,7 +326,7 @@ fn pointer_hits_what_the_shifted_block_shows() {
         };
         h.click_times(word_point, Button::Left, 2);
         h.key("Ctrl+C");
-        assert_eq!(h.copied().as_deref(), Some("end"));
+        assert_eq!(h.copied_text().as_deref(), Some("end"));
         // Начало строки ушло за левый край: протяжка от него берёт только видимое.
         h.wait(5000);
         let before_block = Point {
@@ -341,7 +341,7 @@ fn pointer_hits_what_the_shifted_block_shows() {
         h.exec.release(word_point, Button::Left);
         h.settle();
         h.key("Ctrl+C");
-        let visible_text = h.copied().unwrap();
+        let visible_text = h.copied_text().unwrap();
         assert!(CODE.ends_with(&visible_text) && visible_text.len() < CODE.len());
 
         let link = label_rect(h, "ссылка");
@@ -353,7 +353,7 @@ fn pointer_hits_what_the_shifted_block_shows() {
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.click_at(link_point, Button::Left);
         h.settle();
-        assert_eq!(h.browsed(), ["https://example.org"]);
+        assert_eq!(h.browsed_links(), ["https://example.org"]);
         // Ссылка наполовину за правым краем: в поле справа от таблицы её нет.
         h.wait(5000);
         let hidden_width = preview.x + preview.width - 16.0 - link_point.x;
@@ -437,7 +437,7 @@ fn shift_is_kept_until_the_block_fits() {
     in_both_orders(&[("a.md", &document()), ("b.rs", "")], |h| {
         h.open("a.md", false);
         let code = point_on(h, CODE);
-        h.sideways(code, 2.0);
+        h.wheel_sideways(code, 2.0);
         let kept_shift = shift(h, CODE_BLOCK);
         h.wait(30);
         h.open("b.rs", false);
@@ -468,7 +468,7 @@ fn shift_is_kept_until_the_block_fits() {
         });
         let scaled_shift = shift(h, CODE_BLOCK);
         assert!(scaled_shift > 0.0 && scaled_shift < 0.8 * narrow_end);
-        h.sideways(code, 5.0);
+        h.wheel_sideways(code, 5.0);
         assert_eq!(shift(h, CODE_BLOCK), scaled_shift, "сдвиг у предела");
         h.resize(WIDTH * 3.0, HEIGHT);
         h.resize(WIDTH, HEIGHT);
@@ -484,7 +484,7 @@ fn panic_stops_the_block_and_closing_forgets_it() {
     in_both_orders(&[("a.md", &document())], |h| {
         h.open("a.md", false);
         let code = point_on(h, CODE);
-        h.sideways(code, 4.0);
+        h.wheel_sideways(code, 4.0);
         h.wait(30);
         h.panic_at(ComponentId::Preview, ComponentCall::Handle, 0);
         h.key("Ctrl+Shift+V");

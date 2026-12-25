@@ -113,12 +113,12 @@ pub struct SymbolMatch {
     pub letters: Vec<usize>,
 }
 
-/// Части с именем, подходящим под `typed`, и все, в которых они лежат, по порядку файла; у внешних
-/// `letters` пуст. Второе - номер строки, которая подходит лучше всех.
-pub fn matching_symbols(symbols: &[Symbol], typed: &str) -> (Vec<SymbolMatch>, usize) {
-    let query = FuzzyQuery::new(typed);
-    let found: Vec<Option<Match>> = symbols.iter().map(|it| query.find(&it.name)).collect();
-    let mut is_shown: Vec<bool> = found.iter().map(Option::is_some).collect();
+/// Части с именем, подходящим под `typed_text`, и все, в которых они лежат, по порядку файла; у
+/// внешних `letters` пуст. Второе - номер строки, которая подходит лучше всех.
+pub fn matching_symbols(symbols: &[Symbol], typed_text: &str) -> (Vec<SymbolMatch>, usize) {
+    let query = FuzzyQuery::new(typed_text);
+    let name_matches: Vec<Option<Match>> = symbols.iter().map(|it| query.find(&it.name)).collect();
+    let mut is_shown: Vec<bool> = name_matches.iter().map(Option::is_some).collect();
     // Вложенные части идут за внешней: с конца видно, есть ли среди них показанные.
     let mut shown_depth = 0;
     for index in (0..symbols.len()).rev() {
@@ -128,15 +128,15 @@ pub fn matching_symbols(symbols: &[Symbol], typed: &str) -> (Vec<SymbolMatch>, u
             shown_depth = depth;
         }
     }
-    let best_index = (found.iter().enumerate())
+    let best_index = (name_matches.iter().enumerate())
         .filter_map(|(index, it)| Some((it.as_ref()?.score, Reverse(index))))
         .max()
         .map(|(_, Reverse(index))| index);
-    let matches: Vec<SymbolMatch> = (found.into_iter().enumerate())
+    let matches: Vec<SymbolMatch> = (name_matches.into_iter().enumerate())
         .filter(|(index, _)| is_shown[*index])
-        .map(|(index, found)| SymbolMatch {
+        .map(|(index, name_match)| SymbolMatch {
             index,
-            letters: found.map_or_else(Vec::new, |found| found.letters()),
+            letters: name_match.map_or_else(Vec::new, |name_match| name_match.letters()),
         })
         .collect();
     let best_row = matches.iter().position(|it| Some(it.index) == best_index);
@@ -186,12 +186,12 @@ mod tests {
         let tree = json!([{"name": "A", "kind": 5, "range": class, "selectionRange": class,
             "children": [{"name": "😀б", "detail": "()", "kind": 6, "range": method,
                 "selectionRange": method}]}]);
-        let flat = json!([
+        let flat_answer = json!([
             {"name": "😀б", "kind": 6, "containerName": "A",
              "location": {"uri": "file:///a.php", "range": method}},
             {"name": "A", "kind": 5, "location": {"uri": "file:///a.php", "range": class}},
         ]);
-        for answer in [tree, flat] {
+        for answer in [tree, flat_answer] {
             let symbols = read(answer, &buffer);
             let names = |position: TextPosition| -> Vec<String> {
                 (enclosing_symbols(&symbols, position).into_iter())
@@ -292,9 +292,9 @@ mod tests {
         );
         assert_eq!(symbols[2].end, TextPosition { line: 1, column: 3 });
         // Имя ищется до конца текста, даже если сервер назвал строки за ним.
-        let flat = json!([{"name": "gone", "kind": 6, "location":
+        let flat_answer = json!([{"name": "gone", "kind": 6, "location":
             {"uri": "file:///a.js", "range": range((0, 2), (5, 0))}}]);
-        assert_eq!(read(flat, &buffer)[0].name_start.column, 2);
+        assert_eq!(read(flat_answer, &buffer)[0].name_start.column, 2);
     }
 
     #[test]
@@ -323,8 +323,8 @@ mod tests {
             part("Beta", (10, 12), 0),
             part("rerun", (11, 11), 1),
         ];
-        let matching = |typed| {
-            let (matches, best) = matching_symbols(&symbols, typed);
+        let matching = |typed_text| {
+            let (matches, best) = matching_symbols(&symbols, typed_text);
             let names: Vec<_> = (matches.iter())
                 .map(|it| (&*symbols[it.index].name, it.letters.len()))
                 .collect();

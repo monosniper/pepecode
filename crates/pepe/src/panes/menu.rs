@@ -46,7 +46,7 @@ impl Panes {
     /// Закрывает вкладки, считая от показанной в активной панели. Без вкладок пункт, который
     /// закрывает не одну её, говорит об этом в строке статуса.
     pub(super) fn close_from_shown(&self, action: TabsToClose, cx: &mut Cx<Self>) {
-        match self.shown() {
+        match self.shown_path() {
             Some(path) => self.close(&path, action, cx),
             None if action == TabsToClose::This => {}
             None => cx.send(StatusMsg::Fail(t(UiText::NoTabsToClose).into())),
@@ -76,14 +76,14 @@ impl Panes {
     /// и открывается меню её текста.
     pub(super) fn margin_menu(&mut self, at: Point, cx: &mut Cx<Self>) {
         self.focus_at(at, cx);
-        if let Some(path) = self.shown() {
+        if let Some(path) = self.shown_path() {
             cx.send(TextsMsg::Menu { path, at });
         }
     }
 
     pub(super) fn menu(&self, path: &PathBuf, (at, spot): (Point, HitSpot), cx: &mut Cx<Self>) {
-        let (Some(opened), Some(state)) = (
-            self.tabs.get(path).map(|tab| tab.opened),
+        let (Some(opening_id), Some(state)) = (
+            self.tabs.get(path).map(|tab| tab.opening_id),
             self.state.get(&()),
         ) else {
             return;
@@ -124,16 +124,19 @@ impl Panes {
             let actions = actions.clone();
 
             PanesMsg::MenuAnswered {
-                opened,
+                opening_id,
                 actions,
                 answer,
             }
         });
     }
 
-    /// Выполняет пункт `action` меню вкладки `opened`, если она ещё открыта.
-    pub(super) fn menu_answered(&mut self, opened: u64, action: TabAction, cx: &mut Cx<Self>) {
-        let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
+    /// Выполняет пункт `action` меню вкладки `opening_id`, если она ещё открыта.
+    pub(super) fn menu_answered(&mut self, opening_id: u64, action: TabAction, cx: &mut Cx<Self>) {
+        let tab = self
+            .tabs
+            .iter()
+            .find(|(_, tab)| tab.opening_id == opening_id);
         let path = tab.map(|(path, _)| path.clone());
         let Some(path) = path else {
             return;

@@ -24,7 +24,7 @@ pub const CHANGE_MARK_ALPHA: u32 = 191;
 pub struct MethodIcon {
     pub line: usize,
     pub to_parent: bool,
-    pub inherited: bool,
+    pub is_inherited: bool,
     pub tooltip: std::sync::Arc<str>,
 }
 

@@ -185,10 +185,10 @@ impl Query {
 }
 
 fn is_whole_word(line: &str, start: usize, end: usize) -> bool {
-    let before = line[..start].chars().next_back();
-    let after = line[end..].chars().next();
+    let previous_char = line[..start].chars().next_back();
+    let next_char = line[end..].chars().next();
 
-    !before.is_some_and(crate::is_word) && !after.is_some_and(crate::is_word)
+    !previous_char.is_some_and(crate::is_word) && !next_char.is_some_and(crate::is_word)
 }
 
 /// Проверяет регулярное выражение `text` и называет место и вид ошибки в нём.

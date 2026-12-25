@@ -425,7 +425,7 @@ mod tests {
         let version = AppVersion {
             number: "1.0.0".into(),
             commit: Some("0123abc".into()),
-            released: None,
+            release_date: None,
         };
         let title = |root: &str, id| title_of(Path::new(root), id, &version);
         assert_eq!(title("/src/проект", "pepe"), "проект - PepeCode");

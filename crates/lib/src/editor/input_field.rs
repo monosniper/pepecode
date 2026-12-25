@@ -205,14 +205,14 @@ impl Field {
         let series = series.filter(|_| self.selection().is_none());
         let is_continuation =
             series.is_some() && self.last_series == series.map(|series| (series, self.caret));
-        let before = self.snapshot();
+        let old_snapshot = self.snapshot();
         self.composition = None;
         change(self);
-        if self.text == before.text {
+        if self.text == old_snapshot.text {
             return;
         }
         if !is_continuation {
-            self.undo.push(before);
+            self.undo.push(old_snapshot);
         }
         self.redo.clear();
         self.last_series = series.map(|series| (series, self.caret));
@@ -675,7 +675,7 @@ mod tests {
         assert_eq!((field.text.as_str(), field.caret), ("üж", 1));
     }
 
-    fn typed(field: &mut Field, text: &str) {
+    fn type_text(field: &mut Field, text: &str) {
         for char in text.chars() {
             field.key(None, Some(&char.to_string()), Mods::NONE);
         }
@@ -684,9 +684,9 @@ mod tests {
     #[test]
     fn typing_in_a_row_is_undone_at_once_and_a_step_aside_breaks_the_run() {
         let mut field = Field::new("раз".into());
-        typed(&mut field, " два");
+        type_text(&mut field, " два");
         field.move_caret(CaretMove::Left, false);
-        typed(&mut field, "!");
+        type_text(&mut field, "!");
         assert_eq!(field.text, "раз дв!а");
         assert!(field.undo_or_redo(true));
         assert_eq!((field.text.as_str(), field.caret), ("раз два", 6));
@@ -731,7 +731,7 @@ mod tests {
     #[test]
     fn paste_is_undone_and_redone_by_keys() {
         let mut field = Field::new("ab".into());
-        typed(&mut field, "c");
+        type_text(&mut field, "c");
         field.insert("де");
         assert_eq!(key(&mut field, "Ctrl+Z"), KeyOutcome::Edited);
         assert_eq!((field.text.as_str(), field.caret), ("abc", 3));
@@ -741,19 +741,19 @@ mod tests {
         assert_eq!(key(&mut field, "Ctrl+Y"), KeyOutcome::Edited);
         assert_eq!(key(&mut field, "Ctrl+Y"), KeyOutcome::Moved);
         // Набор после вставки отменяется отдельно от неё, а новая правка стирает возвраты.
-        typed(&mut field, "ж");
+        type_text(&mut field, "ж");
         field.undo_or_redo(true);
         assert_eq!(field.text, "abcде");
-        typed(&mut field, "ё");
+        type_text(&mut field, "ё");
         assert!(!field.undo_or_redo(false));
     }
 
     #[test]
     fn replaced_text_does_not_join_the_typing() {
         let mut field = Field::new(String::new());
-        typed(&mut field, "fo");
+        type_text(&mut field, "fo");
         field.set("foo".into());
-        typed(&mut field, "d");
+        type_text(&mut field, "d");
         field.undo_or_redo(true);
         assert_eq!(field.text, "foo");
         field.undo_or_redo(true);

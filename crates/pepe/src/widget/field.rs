@@ -45,11 +45,11 @@ pub enum FieldOutcome {
     /// Действие исполнено, но текст не изменился.
     Unchanged,
     Edited,
-    /// Владелец должен положить `text` в буфер обмена. Если `cut`, после этого он стирает
+    /// Владелец должен положить `text` в буфер обмена. Если `is_cut`, после этого он стирает
     /// выделенное через `delete_cut_text`.
     Copy {
         text: String,
-        cut: bool,
+        is_cut: bool,
     },
     /// Владелец должен прочитать буфер обмена и передать текст в `paste`.
     Paste,
@@ -126,9 +126,9 @@ impl Field {
         cx: &mut Cx<C>,
     ) -> FieldOutcome {
         match self.act(action) {
-            FieldOutcome::Copy { text, cut } => {
+            FieldOutcome::Copy { text, is_cut } => {
                 cx.copy(text);
-                if !cut {
+                if !is_cut {
                     return FieldOutcome::Unchanged;
                 }
                 self.delete_cut_text();
@@ -167,8 +167,8 @@ impl Field {
             KeyOutcome::NotHandled => FieldOutcome::NotHandled,
             KeyOutcome::Moved => FieldOutcome::Unchanged,
             KeyOutcome::Edited => FieldOutcome::Edited,
-            KeyOutcome::Copy(cut) => match self.0.selected_text() {
-                Some(text) => FieldOutcome::Copy { text, cut },
+            KeyOutcome::Copy(is_cut) => match self.0.selected_text() {
+                Some(text) => FieldOutcome::Copy { text, is_cut },
                 None => FieldOutcome::Unchanged,
             },
             KeyOutcome::Paste => FieldOutcome::Paste,
@@ -279,9 +279,9 @@ mod tests {
             "не выделено"
         );
         field.select(0, 3);
-        let copy = |cut| FieldOutcome::Copy {
+        let copy = |is_cut| FieldOutcome::Copy {
             text: "раз".into(),
-            cut,
+            is_cut,
         };
         assert_eq!(field.act(KeyAction::EditCopy), copy(false));
         assert_eq!(field.act(KeyAction::EditCut), copy(true));

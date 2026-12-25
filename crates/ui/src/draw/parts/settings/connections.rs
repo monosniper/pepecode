@@ -136,7 +136,7 @@ pub struct GithubView {
 /// Что показывает раздел. Без узла GitLab в его карточке только поле адреса.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectionsView {
-    pub lead: String,
+    pub intro: String,
     pub title: String,
     pub caption: String,
     pub badge: Option<(ConnectionTone, String)>,
@@ -352,7 +352,7 @@ fn result_height(has_detail: bool) -> f32 {
     2.0 * RESULT_PAD + lines
 }
 
-fn shifted(rect: Rect, shift: i32) -> Rect {
+fn shifted_rect(rect: Rect, shift: i32) -> Rect {
     Rect {
         top: rect.top + shift,
         ..rect
@@ -444,7 +444,7 @@ pub(super) fn field(
     };
     let shift = frame.body as i32 - scroll as i32;
 
-    Some(field_layout(painter, shifted(rect, shift)))
+    Some(field_layout(painter, shifted_rect(rect, shift)))
 }
 
 fn field_layout(painter: &Painter, rect: Rect) -> FieldLayout {
@@ -492,7 +492,7 @@ pub(super) fn paint(
         paint_card(painter, view, &layout, shift);
         if let Some((ssh, rect)) = view.ssh.as_ref().zip(layout.ssh) {
             let check = state(ConnectionPart::CheckAgain as usize);
-            paint_ssh(painter, ssh, shifted(rect, shift), check);
+            paint_ssh(painter, ssh, shifted_rect(rect, shift), check);
         }
         let field_input = |part: ConnectionPart| editing.filter(|_| focused == Some(part as usize));
         let address = (
@@ -522,7 +522,7 @@ pub(super) fn paint(
             .and_then(|label| Some((label, layout.disconnect(painter, label)?)))
         {
             let (focus, hovered) = state(ConnectionPart::Disconnect as usize);
-            paint_quiet_danger(painter, label, shifted(rect, shift), (focus, hovered));
+            paint_quiet_danger(painter, label, shifted_rect(rect, shift), (focus, hovered));
         }
         paint_github(painter, &view.github, &layout, shift, &state);
     });
@@ -561,7 +561,7 @@ fn paint_github(
     state: PartState,
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    let card = shifted(layout.github_card, shift);
+    let card = shifted_rect(layout.github_card, shift);
     painter.bordered_rect(
         (card.left, card.right()),
         (card.top, card.height),
@@ -576,7 +576,7 @@ fn paint_github(
     };
     paint_head(painter, head, layout.inner, card.top);
     let check = ConnectionPart::CheckGithubAgain;
-    let rect = shifted(layout.github_ssh, shift);
+    let rect = shifted_rect(layout.github_ssh, shift);
     paint_ssh(painter, &github.ssh, rect, state(check as usize));
     let line = Rect {
         top: layout.gh_top + shift,
@@ -617,9 +617,9 @@ fn paint_card(
         layout.card.left,
         scale.centered(Face::Body, lead_top, scale.size(LEAD)),
     );
-    let lead = (painter.fonts).fit(Face::Body, &view.lead, layout.card.width, scale);
-    painter.out.text(&lead, at, theme.muted);
-    let card = shifted(layout.card, shift);
+    let intro = (painter.fonts).fit(Face::Body, &view.intro, layout.card.width, scale);
+    painter.out.text(&intro, at, theme.muted);
+    let card = shifted_rect(layout.card, shift);
     painter.bordered_rect(
         (card.left, card.right()),
         (card.top, card.height),
@@ -696,15 +696,15 @@ fn paint_head(painter: &mut Painter, head: Head, (left, right): (f32, f32), head
     }
 }
 
-/// Значок и его цвет для результата `tone`; у значка в шапке (`small`) проверка идёт без значка.
-fn tone_icon(painter: &Painter, tone: ConnectionTone, small: bool) -> Option<(Icon, u32)> {
+/// Значок и его цвет для результата `tone`; у значка в шапке (`is_small`) проверка идёт без значка.
+fn tone_icon(painter: &Painter, tone: ConnectionTone, is_small: bool) -> Option<(Icon, u32)> {
     let theme = &painter.style.theme;
 
     Some(match tone {
-        ConnectionTone::Works if small => (Icon::Check, theme.success),
+        ConnectionTone::Works if is_small => (Icon::Check, theme.success),
         ConnectionTone::Works => (Icon::CheckCircle, theme.success),
         ConnectionTone::Fails => (Icon::Error, theme.error),
-        ConnectionTone::Checking if small => return None,
+        ConnectionTone::Checking if is_small => return None,
         ConnectionTone::Checking => (Icon::RotateCcw, theme.dim),
         ConnectionTone::Quiet => (Icon::Info, theme.dim),
     })
@@ -770,7 +770,7 @@ fn paint_field<'a>(
     state: PartState,
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    let rect = shifted(rect, shift);
+    let rect = shifted_rect(rect, shift);
     let label_width = (layout.field_left - painter.scaled(ITEM_GAP) - layout.label_left).max(0.0);
     let label = painter.fonts.fit(Face::Body, label, label_width, scale);
     let at = (
@@ -788,12 +788,12 @@ fn paint_field<'a>(
     match input(part) {
         Some(input) => painter.field(field, input, field_state),
         None => {
-            let shown = match value.is_placeholder {
+            let shown_text = match value.is_placeholder {
                 true => "",
                 false => &value.text,
             };
             let input = InputView {
-                text: shown,
+                text: shown_text,
                 caret: None,
                 selection: None,
                 preedit: None,
@@ -832,9 +832,9 @@ fn paint_token_notes(
     painter.out.text(&hint, at, theme.dim);
     if let Some((notice, rect)) = token.notice.as_ref().zip(layout.notice) {
         let state = state(ConnectionPart::InstallKeyring as usize);
-        paint_notice(painter, notice, shifted(rect, shift), state);
+        paint_notice(painter, notice, shifted_rect(rect, shift), state);
     }
-    let link = shifted(layout.link(painter, &token.link), shift);
+    let link = shifted_rect(layout.link(painter, &token.link), shift);
     let (focus, hovered) = state(ConnectionPart::CreateToken as usize);
     if focus {
         painter.focus_ring(link, painter.scaled(4.0), theme.background);
@@ -847,7 +847,7 @@ fn paint_token_notes(
     }
     painter.link(Face::Caption, &token.link, link, hovered);
     if let Some(rect) = layout.token_result {
-        paint_result(painter, &token.result, (shifted(rect, shift), None));
+        paint_result(painter, &token.result, (shifted_rect(rect, shift), None));
     }
 }
 
@@ -945,7 +945,7 @@ mod tests {
         };
 
         ConnectionsView {
-            lead: "Токены хранятся в связке ключей".into(),
+            intro: "Токены хранятся в связке ключей".into(),
             title: "GitLab · git.example.ru".into(),
             caption: "git по SSH".into(),
             badge: Some((ConnectionTone::Works, "подключён".into())),

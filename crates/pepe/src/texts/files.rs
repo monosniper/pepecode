@@ -60,7 +60,7 @@ impl Texts {
     /// Ставит слой открытия, пока хоть один файл читается, и убирает его потом.
     pub(super) fn update_opening_layer(&mut self, cx: &mut Cx<Self>) {
         match (
-            self.opening.is_empty(),
+            self.pending_openings.is_empty(),
             self.opening_layer.get(&()).is_some(),
         ) {
             (false, false) => _ = self.opening_layer.insert((), OpeningLayer, cx),
@@ -112,7 +112,7 @@ impl Texts {
     /// Открывает вкладку без файла с наименьшим свободным номером.
     pub(super) fn open_untitled(&mut self, cx: &mut Cx<Self>) {
         let path = free_untitled_path(|path| {
-            self.open_texts.get(path).is_some() || self.opening.contains_key(path)
+            self.open_texts.get(path).is_some() || self.pending_openings.contains_key(path)
         });
         let params = OpenParams {
             show: true,
@@ -203,7 +203,7 @@ impl Texts {
         }
         if params.for_preview
             && self
-                .opening
+                .pending_openings
                 .get(&path)
                 .is_some_and(|it| !it.params.for_preview)
         {
@@ -225,11 +225,11 @@ impl Texts {
         if params.show && !params.keep_focus && !params.for_preview {
             cx.focus(EDITOR);
         }
-        if let Some(opening) = self.opening.get_mut(&path) {
-            (opening.target, opening.params) = (target, params);
+        if let Some(pending_opening) = self.pending_openings.get_mut(&path) {
+            (pending_opening.target, pending_opening.params) = (target, params);
             return;
         }
-        self.opening.insert(
+        self.pending_openings.insert(
             path.clone(),
             Opening {
                 target,
@@ -246,11 +246,11 @@ impl Texts {
             (path.clone(), self.encodings.remove(&path), params.template);
         let query = Query::new(WorkQueue::Reads, move |system| {
             let creation = template.map_or(Ok(()), |template| system.create(&file_path, template));
-            let loaded = creation.and_then(|()| {
+            let load_result = creation.and_then(|()| {
                 let (buffer, stamp) = system.read(&file_path, encoding)?;
                 let indentation = FileIndentation {
                     editorconfig: system.editorconfig(&file_path),
-                    detected: IndentationLayer::detect(&buffer.snapshot()),
+                    detected_indentation: IndentationLayer::detect(&buffer.snapshot()),
                 };
 
                 Ok(LoadedFile {
@@ -260,7 +260,7 @@ impl Texts {
                 })
             });
 
-            loaded.map_err(|error: std::io::Error| format!("{}: {error}", file_path.display()))
+            load_result.map_err(|error: std::io::Error| format!("{}: {error}", file_path.display()))
         });
         let query = query
             .in_slot(opening_slot(&path))
@@ -279,18 +279,18 @@ impl Texts {
             stamp: None,
             indentation: FileIndentation::default(),
         };
-        self.loaded(path, Answer::Fresh(Ok(file)), cx);
+        self.handle_load(path, Answer::Fresh(Ok(file)), cx);
     }
 
     /// Заводит текст из прочитанного файла. Если файла больше не ждут, прочитанное отбрасывается.
     /// Спасённый после сбоя текст открывается, даже когда сам файл не прочитан.
-    pub(super) fn loaded(&mut self, path: PathBuf, answer: Answer<Loaded>, cx: &mut Cx<Self>) {
-        let Some(opening) = self.opening.remove(&path) else {
+    pub(super) fn handle_load(&mut self, path: PathBuf, answer: Answer<Loaded>, cx: &mut Cx<Self>) {
+        let Some(pending_opening) = self.pending_openings.remove(&path) else {
             return;
         };
         self.update_opening_layer(cx);
         let read_result = match answer {
-            Answer::Fresh(loaded) => loaded,
+            Answer::Fresh(loaded_text) => loaded_text,
             Answer::Cached(_) | Answer::Failed => {
                 Err(Phrase::ReadFailed(&path.display()).to_string())
             }
@@ -299,7 +299,7 @@ impl Texts {
             Ok(file) => file,
             Err(error) => {
                 cx.send(StatusMsg::Fail(error));
-                if opening.rescued_text.is_none() {
+                if pending_opening.rescued_text.is_none() {
                     return;
                 }
                 // Файл может быть на месте и не читаться: о нём спросит `Disk`.
@@ -312,10 +312,10 @@ impl Texts {
                 }
             }
         };
-        let mut open_text = OpenText::new(file, opening.params.for_preview);
+        let mut open_text = OpenText::new(file, pending_opening.params.for_preview);
         open_text.update_indentation(&path, &cx.views(), cx.now);
         open_text.wraps = self.wraps.remove(&path);
-        if let Some(text) = &opening.rescued_text {
+        if let Some(text) = &pending_opening.rescued_text {
             report_rescued(&path, open_text.restore(text), cx);
         }
         // Сначала восстанавливается место, где файл закрыли; если просили другое, `show` перейдёт к
@@ -326,7 +326,7 @@ impl Texts {
         self.open_texts.insert(path.clone(), open_text, cx);
         self.add_places(&path, cx);
         self.update_layout(&path, false, cx);
-        self.show(path, opening, cx);
+        self.show(path, pending_opening, cx);
     }
 
     /// Читает `.editorconfig` всех открытых файлов заново.
@@ -372,7 +372,7 @@ impl Texts {
             wraps,
         } = saved_tabs;
         let all_tabs: Vec<PathBuf> = saved_order.paths().cloned().collect();
-        let is_empty = self.open_texts.iter().next().is_none() && self.opening.is_empty();
+        let is_empty = self.open_texts.iter().next().is_none() && self.pending_openings.is_empty();
         let order = match is_empty {
             true => saved_order,
             false => TabOrder {
@@ -392,9 +392,12 @@ impl Texts {
             cause: JumpCause::NoHistory,
             ..OpenParams::default()
         };
-        let shown_in_panes = order.panes.iter().filter_map(|pane| pane.shown.as_ref());
-        let shown_in_panes = shown_in_panes.filter(|path| Some(*path) != order.shown.as_ref());
-        let shown_files = order.shown.iter().chain(shown_in_panes);
+        let shown_in_panes = order
+            .panes
+            .iter()
+            .filter_map(|pane| pane.shown_path.as_ref());
+        let shown_in_panes = shown_in_panes.filter(|path| Some(*path) != order.shown_path.as_ref());
+        let shown_files = order.shown_path.iter().chain(shown_in_panes);
         let shown_tabs: Vec<PathBuf> = (shown_files.filter(|path| all_tabs.contains(path)))
             .cloned()
             .collect();
@@ -417,7 +420,7 @@ impl Texts {
                 params,
                 rescued_text: None,
             };
-            self.opening.insert(path.clone(), opening);
+            self.pending_openings.insert(path.clone(), opening);
         }
         for path in untitled_tabs {
             self.load_untitled(path, cx);
@@ -429,7 +432,7 @@ impl Texts {
     ///
     /// Вкладку безымянного открывает сразу, поэтому текст встаёт в неё и тогда, а курсор - на место
     /// из сеанса.
-    pub(super) fn rescued(&mut self, path: PathBuf, text: RescuedText, cx: &mut Cx<Self>) {
+    pub(super) fn restore_rescued(&mut self, path: PathBuf, text: RescuedText, cx: &mut Cx<Self>) {
         let is_open = self.open_texts.get(&path).is_some();
         if is_untitled(&path) && !is_open {
             let params = OpenParams {
@@ -454,8 +457,8 @@ impl Texts {
             ..OpenParams::default()
         };
         self.read(path.clone(), None, params, cx);
-        if let Some(opening) = self.opening.get_mut(&path) {
-            opening.rescued_text = Some(text);
+        if let Some(pending_opening) = self.pending_openings.get_mut(&path) {
+            pending_opening.rescued_text = Some(text);
         }
     }
 
@@ -479,7 +482,7 @@ impl Texts {
             cause
         };
         self.jump(&path, (target, for_preview), cause, cx);
-        let restore_done = self.opening.is_empty();
+        let restore_done = self.pending_openings.is_empty();
         cx.send(PanesMsg::PlaceTab {
             path,
             in_other_pane,
@@ -493,7 +496,7 @@ impl Texts {
     /// предпросмотра этого файла больше нет.
     pub(super) fn close_preview_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let is_opening = self
-            .opening
+            .pending_openings
             .get(path)
             .is_some_and(|it| it.params.for_preview);
         if !is_opening
@@ -516,7 +519,7 @@ impl Texts {
     /// Файл или директория `old` переехали в `new`: тексты продолжаются под новым путём. Если под ним
     /// уже открыт текст с правками, он не замещается: остаются оба, и об изменении на диске каждого
     /// спросит `Disk`.
-    pub(super) fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
+    pub(super) fn rename_texts(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
         let new_path =
             |(path, _): (&PathBuf, _)| Some((path.clone(), path_after_move(path, old, new)?));
         let is_kept = |to: &PathBuf| {
@@ -555,7 +558,7 @@ impl Texts {
 
     pub(super) fn close_discarding(&mut self, paths: &[PathBuf], cx: &mut Cx<Self>) {
         for path in paths {
-            if self.opening.remove(path).is_some() {
+            if self.pending_openings.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
             }
             self.remove_places(path, cx);

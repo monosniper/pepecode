@@ -217,7 +217,7 @@ fn key_spot_at(
     if header.toggle.contains(at) {
         return Some(KeySpot::ByPress);
     }
-    if header.reset.contains(at) && view.changed {
+    if header.reset.contains(at) && view.is_changed {
         return Some(KeySpot::ResetAll);
     }
     let segment_height = painter.style.scale.size(CONTROL);
@@ -260,7 +260,7 @@ fn key_spot_at(
         if button(layout.buttons_left).contains(at) {
             return Some(KeySpot::Add(index));
         }
-        if row.changed && button(layout.buttons_left + (BUTTON + 4.0) * ui).contains(at) {
+        if row.is_changed && button(layout.buttons_left + (BUTTON + 4.0) * ui).contains(at) {
             return Some(KeySpot::Reset(index));
         }
         let mut chip_left = layout.chips_left;
@@ -471,9 +471,9 @@ fn paint_header(
         rect: header.reset,
         radius: 4.0,
         surface: theme.background,
-        hovered: hovered_spot == Some(KeySpot::ResetAll) && view.changed,
+        hovered: hovered_spot == Some(KeySpot::ResetAll) && view.is_changed,
         is_on: false,
-        disabled: !view.changed,
+        disabled: !view.is_changed,
     };
     let icon = (Icon::RotateCcw, t(UiText::ResetAll), Face::Body);
     painter.labeled_button(icon, reset, theme.muted);
@@ -556,7 +556,7 @@ fn paint_row(
     };
     let max_width = (chip_left - name_left - problem_width - 8.0 * ui).max(0.0);
     let name = painter.fonts.fit(Face::Body, &row.name, max_width, scale);
-    let color = if row.changed {
+    let color = if row.is_changed {
         theme.accent
     } else {
         theme.text
@@ -614,7 +614,7 @@ fn paint_row(
             layout.buttons_left,
             (Icon::Plus, KeySpot::Add(index)),
         );
-        if row.changed {
+        if row.is_changed {
             let reset = (Icon::RotateCcw, KeySpot::Reset(index));
             button(painter, layout.buttons_left + (BUTTON + 4.0) * ui, reset);
         }
@@ -633,7 +633,7 @@ mod tests {
         let row = KeyRow {
             name: "очень длинное имя действия ".repeat(5),
             letters: Vec::new(),
-            changed: false,
+            is_changed: false,
             problem: Some("занято".into()),
             chips: vec![KeyChipView {
                 label: "Ctrl+Alt+K".into(),

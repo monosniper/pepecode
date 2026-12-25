@@ -72,8 +72,8 @@ fn work_without_parses(h: &mut Harness) -> Vec<RunnableWork> {
         if rest.is_empty() && !h.exec.receive_background() {
             return waiting_parses;
         }
-        let finished = run_works(h, rest);
-        h.finish(finished);
+        let finished_works = run_works(h, rest);
+        h.finish(finished_works);
     }
 }
 
@@ -147,14 +147,17 @@ fn edits_are_parsed_from_the_previous_tree() {
         assert_eq!(h.partial_parse_count(), 0);
         let same_as_whole = |h: &Harness| {
             let decorations = decorations(h, "a.rs").unwrap();
-            let whole = parse(
+            let full_parse = parse(
                 &mut Default::default(),
                 Language::Rust,
                 h.text("a.rs").as_bytes(),
             );
-            let whole = whole.unwrap();
-            assert_eq!(**decorations.syntax_colors.as_ref().unwrap(), whole.colors);
-            assert_eq!(*decorations.foldable, whole.folds);
+            let full_parse = full_parse.unwrap();
+            assert_eq!(
+                **decorations.syntax_colors.as_ref().unwrap(),
+                full_parse.colors
+            );
+            assert_eq!(*decorations.foldable, full_parse.folds);
         };
         let steps: [&[&str]; 6] = [
             &["Right", "Right", "x"],
@@ -220,8 +223,8 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
         h.key("x");
         assert!(h.text("a.rs").starts_with("\nxfn a"));
         assert_eq!(spans(h, "a.rs", 1)[0], "fn");
-        let finished = run_works(h, parses);
-        h.finish(finished);
+        let finished_works = run_works(h, parses);
+        h.finish(finished_works);
         // Ответ относится к прежней ревизии и сдвигается к нынешней.
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         h.settle();
@@ -246,8 +249,8 @@ fn answer_about_an_older_text_is_shown_moved() {
             take_parses(h).0.is_empty(),
             "текст разбирается: второй ждёт"
         );
-        let finished = run_works(h, parses);
-        h.finish(finished);
+        let finished_works = run_works(h, parses);
+        h.finish(finished_works);
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         assert!(spans(h, "a.rs", 1).contains(&"fn".into()));
         h.parsed();
@@ -256,10 +259,10 @@ fn answer_about_an_older_text_is_shown_moved() {
     });
 }
 
-/// Просит открыть все файлы `names` сразу и показать `shown`.
-fn open_files(h: &mut Harness, names: &[String], shown: &str) {
+/// Просит открыть все файлы `names` сразу и показать `shown_name`.
+fn open_files(h: &mut Harness, names: &[String], shown_name: &str) {
     for name in names {
-        let show = name == shown;
+        let show = name == shown_name;
         h.exec.send(TextsMsg::Open {
             path: h.path(name),
             at: None,
@@ -280,11 +283,11 @@ fn file_names(count: usize) -> Vec<String> {
 fn parsed_by_rounds(h: &mut Harness) -> Vec<Vec<String>> {
     let mut rounds = Vec::new();
     loop {
-        let finished = h.run_works();
-        if finished.is_empty() && !h.exec.receive_background() {
+        let finished_works = h.run_works();
+        if finished_works.is_empty() && !h.exec.receive_background() {
             return rounds;
         }
-        h.finish(finished);
+        h.finish(finished_works);
         rounds.push(h.parsed());
     }
 }
@@ -313,7 +316,7 @@ fn tab_shown_later_is_coloured_next() {
         open_files(h, &names, "f00.rs");
         let parses = work_without_parses(h);
         assert_eq!(parses.len(), 4, "остальные ждут");
-        let finished = run_works(h, parses);
+        let finished_works = run_works(h, parses);
         let parsed_first = h.parsed();
         let waiting: Vec<&String> = names
             .iter()
@@ -322,7 +325,7 @@ fn tab_shown_later_is_coloured_next() {
         for name in [waiting[0], waiting[7], waiting[3]] {
             h.ask_open(name, false);
         }
-        h.finish(finished);
+        h.finish(finished_works);
         let parsed_next = parsed_by_rounds(h).concat();
         assert_eq!(
             parsed_next[..3],
@@ -335,8 +338,8 @@ fn tab_shown_later_is_coloured_next() {
 #[test]
 fn text_with_the_keys_goes_before_the_neighbour() {
     in_both_orders(&[("a.rs", CODE), ("b.rs", CODE)], |h| {
-        for (name, aside) in [("a.rs", false), ("b.rs", true)] {
-            h.open(name, aside);
+        for (name, is_aside) in [("a.rs", false), ("b.rs", true)] {
+            h.open(name, is_aside);
         }
         h.parsed();
         // После установки грамматик о цветах спрашивают оба текста.
@@ -362,10 +365,10 @@ fn language_switched_off_takes_the_colours_away() {
         h.settle();
         assert!(h.parsed().is_empty() && decorations(h, "a.rs").is_none());
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
-        let finished = h.run_works();
+        let finished_works = h.run_works();
         // Язык выключен посреди разбора: ответ уже не нужен.
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
-        h.finish(finished);
+        h.finish(finished_works);
         assert!(decorations(h, "a.rs").is_none());
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
@@ -397,9 +400,9 @@ fn installation_during_a_parse_does_not_trust_its_answer() {
         h.no_grammar(Language::Rust);
         h.ask_open("a.rs", false);
         let parses = work_without_parses(h);
-        let finished = run_works(h, parses);
+        let finished_works = run_works(h, parses);
         h.exec.send(HighlightingMsg::Restart);
-        h.finish(finished);
+        h.finish(finished_works);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
     });
@@ -436,11 +439,11 @@ fn colours_of_a_closed_text_are_dropped() {
         h.ask_open("a.rs", false);
         let new_parses = work_without_parses(h);
         assert_eq!(new_parses.len(), 1, "прежний разбор нового не держит");
-        let finished = run_works(h, parses);
-        h.finish(finished);
+        let finished_works = run_works(h, parses);
+        h.finish(finished_works);
         assert!(decorations(h, "a.rs").is_none());
-        let finished = run_works(h, new_parses);
-        h.finish(finished);
+        let finished_works = run_works(h, new_parses);
+        h.finish(finished_works);
         assert!(decorations(h, "a.rs").is_some());
         h.close("a.rs");
         assert!(decorations(h, "a.rs").is_none());
@@ -457,8 +460,8 @@ fn text_from_the_disk_keeps_the_colours_until_its_own() {
         let parses = work_without_parses(h);
         assert_eq!(h.text("a.rs").lines().count(), 4);
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
-        let finished = run_works(h, parses);
-        h.finish(finished);
+        let finished_works = run_works(h, parses);
+        h.finish(finished_works);
         assert_eq!(folds(h, "a.rs"), [(1, 2)]);
     });
 }

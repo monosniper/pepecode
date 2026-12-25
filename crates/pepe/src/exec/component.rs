@@ -365,7 +365,7 @@ crate::registry::components!(declare);
 impl Components {
     /// Файл каждой вкладки и номер открытия, к которому она относится.
     pub(super) fn tabs(&self) -> Vec<(std::path::PathBuf, u64)> {
-        self.panes.opened()
+        self.panes.opening_ids()
     }
 
     pub(super) fn rows(&self) -> Vec<Vec<std::path::PathBuf>> {

@@ -25,12 +25,12 @@ pub fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
     }
     let line = editor.buffer().line(index, 0..usize::MAX);
     let (mut end, mut inlay_cells) = ((0, 0), 0);
-    let mut remaining = inlays.iter().peekable();
+    let mut remaining_inlays = inlays.iter().peekable();
     for grapheme in pepe_core::cells::graphemes(&line, 0, tab_width) {
         if end.1 + inlay_cells >= cell {
             break;
         }
-        while let Some(inlay) = remaining.next_if(|inlay| inlay.at.column <= end.0) {
+        while let Some(inlay) = remaining_inlays.next_if(|inlay| inlay.at.column <= end.0) {
             inlay_cells += inlay.cells();
         }
         end = (grapheme.next(), grapheme.end);
@@ -42,7 +42,8 @@ pub fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
 /// Сколько ячеек занимают подсказки в строке курсора `position` до него. Подсказка перед символом
 /// курсора тоже считается: курсор стоит после неё.
 pub fn cells_before(editor: &Editor, position: TextPosition) -> usize {
-    let preceding = (editor.inlays(position.line).iter()).take_while(|inlay| inlay.at <= position);
+    let preceding_inlays =
+        (editor.inlays(position.line).iter()).take_while(|inlay| inlay.at <= position);
 
-    preceding.map(Inlay::cells).sum()
+    preceding_inlays.map(Inlay::cells).sum()
 }

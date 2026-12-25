@@ -44,7 +44,7 @@ type PendingRequest = (&'static str, PendingReply<Result<Value, String>>);
 /// Связь с процессом сервера.
 struct ServerConnection {
     /// Сообщения серверу. Поток ввода пишет их по порядку после приветствия.
-    outgoing: Sender<Value>,
+    message_sender: Sender<Value>,
     documents: HashMap<PathBuf, ServerDocument>,
     pending_requests: HashMap<u64, PendingRequest>,
     last_request_id: u64,
@@ -68,7 +68,7 @@ fn lock(
 impl ServerConnection {
     fn send(&self, message: Value) {
         // Ошибка значит, что процесс кончился; об этом сообщит поток, который его читает.
-        let _ = self.outgoing.send(message);
+        let _ = self.message_sender.send(message);
     }
 
     /// Учитывает уведомление о тексте и возвращает номер версии, с которым его отправить; `None` -
@@ -124,9 +124,9 @@ impl ServerProcesses {
     /// Запускает сервер в отдельном потоке и читает его вывод до конца. Если сервер не запустился,
     /// приходит `NotStarted`, а когда кончился - `Exited`.
     pub(super) fn start_server(&self, start: ServerStart, sender: SubscriptionSender<ServerEvent>) {
-        let (outgoing, queued_messages) = mpsc::channel();
+        let (message_sender, queued_messages) = mpsc::channel();
         let connection = ServerConnection {
-            outgoing,
+            message_sender,
             documents: HashMap::new(),
             pending_requests: HashMap::new(),
             last_request_id: 0,
@@ -216,7 +216,7 @@ impl ServerProcesses {
 }
 
 fn not_started(start: &ServerStart, error: &dyn Display) -> String {
-    let program = &lsp::shown(&start.command);
+    let program = &lsp::command_text(&start.command);
 
     Phrase::NotStarted { program, error }.to_string()
 }
@@ -238,7 +238,10 @@ fn run_server(
     (connections, queued_messages): (&ServerConnections, Receiver<Value>),
     (sender, wake): (&SubscriptionSender<ServerEvent>, &WakeFn),
 ) -> Result<(), String> {
-    log!("запуск языкового сервера: {}", lsp::shown(&start.command));
+    log!(
+        "запуск языкового сервера: {}",
+        lsp::command_text(&start.command)
+    );
     check_program(start)?;
     // У сервера пониженный приоритет, чтобы индексация не замедляла окно.
     let command = platform::low_priority(&start.command);
@@ -254,7 +257,7 @@ fn run_server(
         .map_err(|error| not_started(start, &error))?;
     let pipes = process.stdin.take().zip(process.stdout.take());
     if let Some(stderr) = process.stderr.take() {
-        let command = lsp::shown(&start.command);
+        let command = lsp::command_text(&start.command);
         // Здесь сервер объясняет, почему остановился.
         panics::spawn("ошибки сервера", move || {
             let first_bytes = Mutex::default();
@@ -367,7 +370,10 @@ mod tests {
             };
             platform::set_mode(&program, 0o644).unwrap();
             let error = check_program(&start).unwrap_err();
-            assert!(error.contains(&lsp::shown(&start.command)), "{error}");
+            assert!(
+                error.contains(&lsp::command_text(&start.command)),
+                "{error}"
+            );
             platform::set_mode(&program, 0o755).unwrap();
             assert_eq!(check_program(&start), Ok(()));
         }
@@ -378,7 +384,7 @@ mod tests {
     fn problems_of_an_old_version_are_dropped() {
         let path = Path::new("/p/a.rs");
         let connection = ServerConnection {
-            outgoing: mpsc::channel().0,
+            message_sender: mpsc::channel().0,
             documents: HashMap::from([(
                 path.to_owned(),
                 ServerDocument {

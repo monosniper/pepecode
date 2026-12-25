@@ -130,11 +130,11 @@ fn status(update: &UpdateStatusView) -> AboutStatus {
         ),
         UpdateStatusView::Downloading {
             number,
-            downloaded,
+            downloaded_size,
             size,
         } => {
             let progress = Phrase::MegabytesOf {
-                done: megabytes(*downloaded),
+                done: megabytes(*downloaded_size),
                 total: megabytes(*size),
             };
             let text = format!("{}: {progress}", Phrase::DownloadOf(number));
@@ -173,7 +173,7 @@ fn version_line(version: &AppVersion, is_from_sources: bool) -> String {
         true => format!("{} dev", version.number),
         false => version.number.clone(),
     };
-    match (version.released, &version.commit) {
+    match (version.release_date, &version.commit) {
         (Some(date), _) if !is_from_sources => Phrase::VersionOf(&number, date).to_string(),
         (_, Some(commit)) => Phrase::VersionOfCommit(&number, commit).to_string(),
         (_, None) => Phrase::Capitalized(&Phrase::Version(&number).to_string()).to_string(),
@@ -225,11 +225,11 @@ mod tests {
 
     #[test]
     fn released_version_has_its_day_and_a_built_one_its_commit() {
-        let line = |released, commit: Option<&str>, is_from_sources| {
+        let line = |release_date, commit: Option<&str>, is_from_sources| {
             let version = AppVersion {
                 number: "1.0.0".into(),
                 commit: commit.map(Into::into),
-                released,
+                release_date,
             };
 
             version_line(&version, is_from_sources)

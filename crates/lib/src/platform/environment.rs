@@ -29,7 +29,7 @@ pub struct Requirement {
     /// Модули языков, которым он нужен; пусто - нужен любому проекту.
     pub modules: Vec<usize>,
     /// Где найден; `None` - не найден.
-    pub found: Option<PathBuf>,
+    pub path: Option<PathBuf>,
     /// Команда установки.
     pub install: String,
 }
@@ -111,12 +111,12 @@ pub fn check_environment(
             .position(|candidate| *candidate == name)
     };
     let requirement =
-        |name: &str, purpose: UiText, modules: &[&str], found, install: &str| Requirement {
+        |name: &str, purpose: UiText, modules: &[&str], path, install: &str| Requirement {
             name: name.to_owned(),
             kind: Kind::Program,
             purpose: RequirementPurpose::Feature(purpose),
             modules: modules.iter().filter_map(|name| module(name)).collect(),
-            found,
+            path,
             install: install.to_owned(),
         };
     let mut requirements: Vec<Requirement> = (PROGRAMS.iter())
@@ -176,7 +176,7 @@ pub fn check_environment(
     let servers_dir = data.join("servers");
     for entry in servers {
         let dir = entry.dir(&servers_dir);
-        let found = entry
+        let path = entry
             .located(&dir, &home, &find_program, &is_executable, &file_exists)
             .ok()
             .map(|command| {
@@ -191,7 +191,7 @@ pub fn check_environment(
             kind: Kind::Server,
             purpose: RequirementPurpose::Server(entry.titles()),
             modules: entry.modules.clone(),
-            found,
+            path,
             install: entry.install_command(&servers_dir),
         });
     }
@@ -201,7 +201,7 @@ pub fn check_environment(
             kind: Kind::Grammar,
             purpose: RequirementPurpose::Highlight(languages[0].title()),
             modules: languages.iter().map(|language| language.module()).collect(),
-            found: find_grammar(name),
+            path: find_grammar(name),
             install: "tools/grammars.py".into(),
         });
     }
@@ -213,10 +213,13 @@ pub fn check_environment(
 mod tests {
     use super::*;
 
-    fn listed(present: &[&str]) -> Vec<Requirement> {
-        let present: Vec<String> = present.iter().map(|name| (*name).to_owned()).collect();
+    fn listed(program_names: &[&str]) -> Vec<Requirement> {
+        let present_programs: Vec<String> = program_names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
         let find_program = |name: &str| {
-            present
+            present_programs
                 .contains(&name.to_owned())
                 .then(|| PathBuf::from("/usr/bin").join(name))
         };
@@ -260,13 +263,10 @@ mod tests {
                 .find(|requirement| requirement.name == name)
                 .unwrap()
         };
-        assert_eq!(
-            requirement("git").found,
-            Some(PathBuf::from("/usr/bin/git"))
-        );
-        assert_eq!(requirement("ffmpeg").found, None);
+        assert_eq!(requirement("git").path, Some(PathBuf::from("/usr/bin/git")));
+        assert_eq!(requirement("ffmpeg").path, None);
         assert_eq!(requirement("ffmpeg").install, "sudo apt install ffmpeg");
-        assert_eq!(requirement("claude").found, None);
+        assert_eq!(requirement("claude").path, None);
         assert!(requirement("PHPantom").install.contains("sha256sum -c"));
         assert!(
             requirement("PHPantom")
@@ -283,10 +283,10 @@ mod tests {
         );
         assert_eq!(requirement("node").modules, [1, 2]);
         assert_eq!(
-            requirement("php").found,
+            requirement("php").path,
             Some(PathBuf::from("/d/grammars/php.so"))
         );
-        assert_eq!(requirement("rust").found, None);
+        assert_eq!(requirement("rust").path, None);
         // Грамматика HTML нужна ещё и шаблонам Twig.
         let twig = Language::MODULES.iter().position(|name| *name == "twig");
         assert!(requirement("html").modules.contains(&twig.unwrap()));
@@ -312,13 +312,13 @@ mod tests {
             .iter()
             .find(|requirement| requirement.name == "PHPantom")
             .unwrap();
-        assert_eq!(phpantom.found, Some(PathBuf::from("/usr/bin/phpantom_lsp")));
+        assert_eq!(phpantom.path, Some(PathBuf::from("/usr/bin/phpantom_lsp")));
         let mut programs = complete
             .iter()
             .filter(|requirement| requirement.kind == Kind::Program);
-        assert!(programs.all(|requirement| requirement.found.is_some()));
+        assert!(programs.all(|requirement| requirement.path.is_some()));
         // Встроенные серверы ставит rustup, но не cargo.
-        assert_eq!(requirement("rustup").found, None);
+        assert_eq!(requirement("rustup").path, None);
         assert!(!requirements.iter().any(|it| it.name == "cargo"));
     }
 

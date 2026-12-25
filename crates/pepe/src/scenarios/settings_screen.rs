@@ -228,7 +228,7 @@ fn environment_rows_come_from_requirements() {
         assert!(row > 1);
         h.key("Enter");
         h.work();
-        assert!(h.copied().is_some());
+        assert!(h.copied_text().is_some());
     });
 }
 
@@ -316,11 +316,11 @@ fn marks_of_invisible_signs_are_switched_on_the_screen() {
             h.key("Right");
             h.work();
             assert_eq!(is_on(h), expected);
-            let saved = std::fs::read_to_string(h.settings_file()).unwrap();
+            let saved_text = std::fs::read_to_string(h.settings_file()).unwrap();
             let value = if expected { "on" } else { "off" };
             assert!(
-                saved.contains(&format!("invisible_characters = {value}")),
-                "{saved}"
+                saved_text.contains(&format!("invisible_characters = {value}")),
+                "{saved_text}"
             );
         }
     });
@@ -392,9 +392,9 @@ fn keys_under_the_screen_go_as_in_main() {
     in_both_orders(&[("a.txt", "один два\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
-        let was_wrapped = h.wrapped();
+        let was_wrapped = h.is_wrapped();
         h.key("Alt+Z");
-        assert_eq!(h.wrapped(), !was_wrapped);
+        assert_eq!(h.is_wrapped(), !was_wrapped);
         h.key("Ctrl+W");
         h.key("Ctrl+F");
         assert_eq!(h.exec.rows().concat().len(), 1);
@@ -412,7 +412,7 @@ fn keys_under_the_screen_go_as_in_main() {
             .clone();
         // Ctrl+Shift+C копирует строку текста под экраном, курсор не двигается.
         assert_eq!(new_carets, initial_carets);
-        assert!(h.copied().is_some());
+        assert!(h.copied_text().is_some());
     });
 }
 
@@ -472,7 +472,7 @@ fn head_drag_draws_the_screen_under_the_pointer_at_once() {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         let title_position = |h: &Harness| {
-            let pieces = appearance::drawn(h, &SCREEN);
+            let pieces = appearance::drawn_pieces(h, &SCREEN);
             let title_piece = pieces
                 .iter()
                 .find(|it| it.text().is_some())
@@ -559,7 +559,7 @@ fn edge_point([left, top, right, bottom]: [i32; 4], direction: ResizeDirection) 
     }
 }
 
-fn shifted(point: Point, (x, y): (f64, f64)) -> Point {
+fn shifted_point(point: Point, (x, y): (f64, f64)) -> Point {
     Point {
         x: point.x + x,
         y: point.y + y,
@@ -572,10 +572,12 @@ fn pull(h: &mut Harness, start: Point, distances: &[(f64, f64)]) {
     h.exec.press(start, Button::Left);
     for &distance in distances {
         let frame_count = h.exec.frame_count();
-        h.exec.move_pointer(shifted(start, distance));
+        h.exec.move_pointer(shifted_point(start, distance));
         assert!(h.exec.frame_count() > frame_count, "кадр на движение");
     }
-    let end = distances.last().map_or(start, |&it| shifted(start, it));
+    let end = distances
+        .last()
+        .map_or(start, |&it| shifted_point(start, it));
     h.exec.release(end, Button::Left);
     h.advance_and_wake(DOUBLE_CLICK_TIME);
 }
@@ -625,7 +627,7 @@ fn every_edge_and_corner_resizes_the_screen() {
             h.key("Ctrl+Comma");
             assert_eq!(drawn_edges(h), expected, "размер помнится");
             // Отпущенный край за указателем не едет.
-            h.exec.move_pointer(shifted(start, (-40.0, -40.0)));
+            h.exec.move_pointer(shifted_point(start, (-40.0, -40.0)));
             assert_eq!(drawn_edges(h), expected);
             let head = Point {
                 x: f64::from(expected[0] + 100),
@@ -708,7 +710,7 @@ fn column_fits_the_size_of_the_screen() {
         };
         // Верх самой нижней надписи списка: он правее колонки разделов.
         let last_text = |h: &Harness| {
-            let pieces = appearance::drawn(h, &SCREEN);
+            let pieces = appearance::drawn_pieces(h, &SCREEN);
             let column_left = f64::from(home[0]) + 260.0;
 
             (pieces.iter())
@@ -759,7 +761,7 @@ fn language_is_switched_at_once() {
     in_both_orders(&files, |h| {
         h.open("битый.png", false);
         h.work();
-        let shown = |h: &Harness| -> Vec<String> {
+        let frame_texts = |h: &Harness| -> Vec<String> {
             let texts = h.exec.frame().flat_map(|list| list.texts());
 
             texts.map(|it| it.text.to_owned()).collect()
@@ -784,16 +786,16 @@ fn language_is_switched_at_once() {
                 screen_spot(SettingsPart::Row(5, choice.map(RowPart::Pick))),
             );
             assert_eq!(text::language(), language);
-            let shown_texts = shown(h);
+            let shown_texts = frame_texts(h);
             for key in visible_texts {
                 let expected = text_in(language, key);
                 assert!(shown_texts.iter().any(|it| it == expected), "{expected}");
             }
-            let saved = settings_text(h);
-            assert!(saved.contains(&format!("ui_language = {}", language_id(language))));
+            let saved_text = settings_text(h);
+            assert!(saved_text.contains(&format!("ui_language = {}", language_id(language))));
             // Файл создан первым нажатием.
             let template = text_in(UiLanguage::English, UiText::SettingsTemplate);
-            assert_eq!(saved.lines().next(), template.lines().next());
+            assert_eq!(saved_text.lines().next(), template.lines().next());
         }
     });
 }
@@ -823,10 +825,10 @@ fn late_paste_does_not_get_into_another_field() {
         }
         h.settle();
         assert!(!settings_text(h).contains("лишнее"));
-        let shown = h.rows(&SCREEN);
+        let shown_rows = h.rows(&SCREEN);
         assert!(
-            !shown.iter().any(|(_, text)| text.contains("лишнее")),
-            "{shown:?}"
+            !shown_rows.iter().any(|(_, text)| text.contains("лишнее")),
+            "{shown_rows:?}"
         );
     });
 }

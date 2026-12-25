@@ -50,7 +50,7 @@ fn comment_key_marks_the_selected_lines_and_takes_the_marks_off() {
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.rs"), commented, "снятие - один шаг отмены");
         h.key("Ctrl+Z");
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), (CODE.into(), false));
+        assert_eq!((h.text("a.rs"), h.is_dirty("a.rs")), (CODE.into(), false));
         // Удержанная клавиша не ставит и не снимает комментарий снова и снова.
         h.key("Ctrl+Slash");
         h.repeat("Ctrl+Slash");
@@ -93,7 +93,7 @@ fn comment_follows_the_language_of_the_file() {
             h.open(name, false);
             h.key("Ctrl+Slash");
             assert_eq!(h.text(name), commented);
-            assert_eq!(h.dirty(name), text != commented);
+            assert_eq!(h.is_dirty(name), text != commented);
             // Пункт меню есть только у файла, в языке которого есть комментарии.
             let point = h.at(&h.text_area(name), 0, 0);
             h.click_at(point, Button::Right);
@@ -128,7 +128,7 @@ fn arrow_with_alt_moves_the_line_and_the_caret() {
         h.open("a.txt", false);
         h.key("End");
         h.key("Alt+Up");
-        assert!(!h.dirty("a.txt"), "первой строке выше некуда");
+        assert!(!h.is_dirty("a.txt"), "первой строке выше некуда");
         h.key("Alt+Down");
         assert_eq!(h.text("a.txt"), "два\nраз\nтри");
         assert_eq!(carets_text(h, "a.txt"), "1:3");
@@ -146,7 +146,7 @@ fn arrow_with_alt_moves_the_line_and_the_caret() {
         assert_eq!(carets_text(h, "a.txt"), "1:3");
         choose_in_menu(h, "a.txt", 1, KeyAction::EditMoveLineUp);
         assert_eq!(
-            (h.text("a.txt"), h.dirty("a.txt")),
+            (h.text("a.txt"), h.is_dirty("a.txt")),
             ("раз\nдва\nтри".into(), false)
         );
         choose_in_menu(h, "a.txt", 0, KeyAction::EditMoveLineDown);

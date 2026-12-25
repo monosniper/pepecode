@@ -61,16 +61,16 @@ impl PressedRows {
     pub(super) fn expands_at(&self) -> Option<Instant> {
         self.hovered_folder
             .as_ref()
-            .map(|(_, since)| *since + EXPAND_DELAY)
+            .map(|(_, started_at)| *started_at + EXPAND_DELAY)
     }
 }
 
 /// Подпись у указателя: что перетаскивают.
 pub(super) struct DragLabel {
     at: Point,
-    /// Имя первого файла; в `more` - сколько ещё.
+    /// Имя первого файла; в `rest_label` - сколько ещё.
     name: String,
-    more: String,
+    rest_label: String,
 }
 
 impl ComputeView<Area> for DragLabel {
@@ -99,7 +99,7 @@ impl DragLabel {
         let label = TooltipLabel {
             face: Face::Body,
             text: &self.name,
-            hint: &self.more,
+            hint: &self.rest_label,
         };
         let at = (rect.x as f32, (rect.y as f32).round() as i32);
         label.paint(out, style, views.fonts(), at);
@@ -137,21 +137,22 @@ impl Files {
         // нет.
         let row = is_over_panel.then(|| self.row_at(at, cx)).flatten();
         let copy = is_copy(cx);
-        let (Some(tree_state), Some(pressed)) =
+        let (Some(tree_state), Some(pressed_rows)) =
             (self.tree.get_mut(&(), cx), &mut self.pressed_rows)
         else {
             return;
         };
         let has_list = self.panel.get(&()).is_some_and(|it| !it.lists.is_empty());
         let dir = drop_dir(&tree_state.tree, row, is_over_panel).filter(|_| !has_list);
-        let dir = dir.filter(|dir| can_drop(&pressed.paths, dir, copy));
+        let dir = dir.filter(|dir| can_drop(&pressed_rows.paths, dir, copy));
         let closed_folder = row
             .and_then(|row| tree_state.tree.nodes().get(row))
             .filter(|node| node.dir && !node.open && Some(&node.path) == dir.as_ref());
-        pressed.hovered_folder = closed_folder.map(|node| match pressed.hovered_folder.take() {
-            Some((path, since)) if path == node.path => (path, since),
-            _ => (node.path.clone(), cx.now),
-        });
+        pressed_rows.hovered_folder =
+            closed_folder.map(|node| match pressed_rows.hovered_folder.take() {
+                Some((path, started_at)) if path == node.path => (path, started_at),
+                _ => (node.path.clone(), cx.now),
+            });
         tree_state.drop_target = dir;
         if let Some(seconds) = edge_seconds {
             let page = cx
@@ -163,15 +164,23 @@ impl Files {
                 .scroll
                 .scroll_by(autoscroll_speed(at, &cx.views()) * seconds, rows, cx.now);
         }
-        let more = match pressed.paths.len() {
+        let rest_label = match pressed_rows.paths.len() {
             0 | 1 => String::new(),
             count => Phrase::AndMore(count - 1).to_string(),
         };
-        let name = pressed
+        let name = pressed_rows
             .paths
             .first()
             .map_or_else(String::new, |path| name(path));
-        self.drag_label.insert((), DragLabel { at, name, more }, cx);
+        self.drag_label.insert(
+            (),
+            DragLabel {
+                at,
+                name,
+                rest_label,
+            },
+            cx,
+        );
     }
 
     /// Кнопка отпущена. Перетащенное ложится в директорию под указателем; если строку не тащили, это
@@ -180,21 +189,21 @@ impl Files {
         if was_dragged {
             self.drag_to(at, None, cx);
         }
-        let Some(pressed) = self.pressed_rows.take() else {
+        let Some(pressed_rows) = self.pressed_rows.take() else {
             return;
         };
         let dir = self.end_drag(cx);
         if was_dragged {
             if let Some(dir) = dir {
-                let (paths, copy) = (pressed.paths, is_copy(cx));
+                let (paths, copy) = (pressed_rows.paths, is_copy(cx));
                 cx.send(FileOpsMsg::Transfer { paths, dir, copy });
             }
             return;
         }
-        if pressed.select_on_release {
-            self.select(pressed.row, cx);
+        if pressed_rows.select_on_release {
+            self.select(pressed_rows.row, cx);
         }
-        self.activate_row(pressed.row, cx);
+        self.activate_row(pressed_rows.row, cx);
     }
 
     /// Кончает перетаскивание и возвращает директорию, в которую легли бы строки.
@@ -208,10 +217,11 @@ impl Files {
 
     /// Раскрывает свёрнутую директорию, над которой указатель простоял достаточно.
     pub(super) fn expand_hovered(&mut self, cx: &mut Cx<Self>) {
-        let pressed = self.pressed_rows.as_mut();
-        let expanding =
-            pressed.filter(|pressed| pressed.expands_at().is_some_and(|at| at <= cx.now));
-        let Some((path, _)) = expanding.and_then(|pressed| pressed.hovered_folder.take()) else {
+        let pressed_rows = self.pressed_rows.as_mut();
+        let expanding = pressed_rows
+            .filter(|pressed_rows| pressed_rows.expands_at().is_some_and(|at| at <= cx.now));
+        let Some((path, _)) = expanding.and_then(|pressed_rows| pressed_rows.hovered_folder.take())
+        else {
             return;
         };
         if let Some(row) = self

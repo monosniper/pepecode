@@ -17,15 +17,17 @@ pub struct TableColumns {
     pub separator: char,
     pub widths: Vec<usize>,
     /// Строки, которые начинаются внутри ячейки в кавычках, по порядку, и колонка этой ячейки.
-    pub continued: Vec<(usize, usize)>,
+    pub continued_columns: Vec<(usize, usize)>,
 }
 
 impl TableColumns {
     /// Колонка ячейки, которую продолжает строка `line`.
     pub(crate) fn continued_column(&self, line: usize) -> Option<usize> {
-        let index = self.continued.binary_search_by_key(&line, |entry| entry.0);
+        let index = self
+            .continued_columns
+            .binary_search_by_key(&line, |entry| entry.0);
 
-        index.ok().map(|index| self.continued[index].1)
+        index.ok().map(|index| self.continued_columns[index].1)
     }
 
     pub(crate) fn width(&self, column: usize) -> usize {
@@ -111,12 +113,12 @@ impl<'a> CellReader<'a> {
     }
 }
 
-/// Ячейки строки, без кавычек вокруг них. `continued` - колонка ячейки, внутри которой строка
-/// начинается: ячейки до неё пусты.
-pub fn cells(line: &str, separator: char, continued: Option<usize>) -> Vec<String> {
-    let mut cells = vec![String::new(); continued.unwrap_or(0) + 1];
+/// Ячейки строки, без кавычек вокруг них. `continued_column` - колонка ячейки, внутри которой
+/// строка начинается: ячейки до неё пусты.
+pub fn cells(line: &str, separator: char, continued_column: Option<usize>) -> Vec<String> {
+    let mut cells = vec![String::new(); continued_column.unwrap_or(0) + 1];
     let separators = [separator];
-    let mut reader = CellReader::new(&separators, continued.is_some());
+    let mut reader = CellReader::new(&separators, continued_column.is_some());
     for (sign, kind) in reader.signs(line) {
         match kind {
             Sign::Cell => cells

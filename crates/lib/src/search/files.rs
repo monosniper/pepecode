@@ -105,12 +105,15 @@ fn files_within(
 /// Наибольшее число файлов в списке быстрого открытия.
 pub const MAX_RESULTS: usize = 200;
 
-/// Файлы из `names`, у которых конец пути совпадает с концом набранного `typed`, хотя бы одно имя:
-/// так находится путь с другой машины или из стектрейса. Чем длиннее совпавший хвост каталогов,
-/// тем файл выше; при равном выше тот, чей путь короче и раньше по алфавиту. Не больше
+/// Файлы из `names`, у которых конец пути совпадает с концом набранного `typed_text`, хотя бы одно
+/// имя: так находится путь с другой машины или из стектрейса. Чем длиннее совпавший хвост
+/// каталогов, тем файл выше; при равном выше тот, чей путь короче и раньше по алфавиту. Не больше
 /// `MAX_RESULTS`.
-pub fn by_path_suffix<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
-    let typed_parts: Vec<&str> = typed.split('/').filter(|part| !part.is_empty()).collect();
+pub fn by_path_suffix<'a>(names: &'a [String], typed_text: &str) -> Vec<&'a String> {
+    let typed_parts: Vec<&str> = typed_text
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
     let matched_parts = |file: &String| {
         let parts = file.split('/').rev().zip(typed_parts.iter().rev());
         parts
@@ -134,8 +137,8 @@ pub fn by_path_suffix<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
 /// Отделяет от набранного в поиске файла место: `путь:строка`, `путь:строка:колонка`,
 /// `путь(строка)`, `путь#Lстрока`. Набирают строку и колонку с единицы, возвращаются они с нуля.
 /// Абсолютный путь внутри проекта `root` и путь с `/` в начале становятся путями от корня проекта.
-pub fn split_position<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<TextPosition>) {
-    let typed = typed.trim();
+pub fn split_position<'a>(typed_text: &'a str, root: &Path) -> (&'a str, Option<TextPosition>) {
+    let typed_text = typed_text.trim();
     // Переводит номер с единицы в номер с нуля.
     let parse_index = |text: &str| {
         let is_number = text.bytes().all(|byte| byte.is_ascii_digit());
@@ -145,16 +148,16 @@ pub fn split_position<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<TextP
     };
     let position_after_path =
         |rest: &'a str, line: Option<usize>, column| Some((rest, line?, column));
-    let path_and_position = typed
+    let path_and_position = typed_text
         .strip_suffix(')')
         .and_then(|head| head.rsplit_once('('))
         .and_then(|(rest, line)| position_after_path(rest, parse_index(line), 0))
         .or_else(|| {
-            let (rest, line) = typed.rsplit_once("#L")?;
+            let (rest, line) = typed_text.rsplit_once("#L")?;
             position_after_path(rest, parse_index(line), 0)
         })
         .or_else(|| {
-            let (rest, last_number) = typed.rsplit_once(':')?;
+            let (rest, last_number) = typed_text.rsplit_once(':')?;
             match rest
                 .rsplit_once(':')
                 .map(|(path, line)| (path, parse_index(line)))
@@ -167,7 +170,7 @@ pub fn split_position<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<TextP
         });
     let (path, position) = match path_and_position {
         Some((path, line, column)) => (path, Some(TextPosition { line, column })),
-        None => (typed, None),
+        None => (typed_text, None),
     };
     let path_in_project = (root.to_str())
         .and_then(|root| path.strip_prefix(root.trim_end_matches('/')))
@@ -187,7 +190,7 @@ mod tests {
     fn place_tail_is_split_off_the_typed_path() {
         let root = Path::new("/home/me/proj");
         let position = |line, column| Some(TextPosition { line, column });
-        let split = |typed| split_position(typed, root);
+        let split = |typed_text| split_position(typed_text, root);
         assert_eq!(split("app/x.php:158"), ("app/x.php", position(157, 0)));
         assert_eq!(split(" x.php:3:7 "), ("x.php", position(2, 6)));
         assert_eq!(split("x.php(12)"), ("x.php", position(11, 0)));
@@ -260,7 +263,7 @@ mod tests {
             "app/libs/y.php",
         ]
         .map(String::from);
-        let find = |typed| by_path_suffix(&names, typed);
+        let find = |typed_text| by_path_suffix(&names, typed_text);
         // Однозначный хвост: файл первым.
         assert_eq!(find("var/www/project/app/libs/x.php")[0], "app/libs/x.php");
         // Одинаковый хвост у нескольких: все первыми, дальше - по длине совпадения.

@@ -147,7 +147,7 @@ fn restore(
     system.git_for_user(root, &command, Some(&paths), observer)
 }
 
-fn made(point: SavedPoint) -> UserResult {
+fn done_result(point: SavedPoint) -> UserResult {
     UserResult::Done {
         output: point.commit,
         log: String::new(),
@@ -186,8 +186,9 @@ impl Changes {
             PointPurpose::Manual => UiText::ManualPoint,
             PointPurpose::Accept => UiText::AcceptedPoint,
         });
-        let write =
-            GitWrite::new(move |system, _, _| system.make_point(&root, &git_dir, reason).map(made));
+        let write = GitWrite::new(move |system, _, _| {
+            system.make_point(&root, &git_dir, reason).map(done_result)
+        });
         cx.ask::<Vcs>(write, MAKE_POINT, move |reply| {
             ChangesMsg::PointMade(purpose, reply)
         });
@@ -256,11 +257,11 @@ impl Changes {
 
     /// Показывает изменения с точки `point`, а без неё - с последнего коммита.
     pub(super) fn select_source(&mut self, point: Option<SavedPoint>, cx: &mut Cx<Self>) {
-        self.since = point.map(|point| SincePoint {
+        self.since_point = point.map(|point| SincePoint {
             point,
             files: Vec::new(),
         });
-        if self.since.is_some() {
+        if self.since_point.is_some() {
             self.focus_part(Part::List, cx);
         }
         self.update_rows(cx);
@@ -269,17 +270,17 @@ impl Changes {
 
     /// Спрашивает, что изменилось с выбранной точки.
     pub(super) fn ask_since_point(&self, cx: &mut Cx<Self>) {
-        let (Some(since), Some(repository)) = (&self.since, &self.repository) else {
+        let (Some(since_point), Some(repository)) = (&self.since_point, &self.repository) else {
             return;
         };
         let (root, git_dir) = (repository.toplevel.clone(), repository.git_dir.clone());
-        let commit = since.point.commit.clone();
-        let asked = commit.clone();
+        let commit = since_point.point.commit.clone();
+        let asked_commit = commit.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             files_since(system, (&root, &git_dir), &commit)
         });
         cx.query(query.in_slot(SINCE_POINT), move |answer| {
-            ChangesMsg::SinceFiles(asked.clone(), answer)
+            ChangesMsg::SinceFiles(asked_commit.clone(), answer)
         });
     }
 
@@ -296,25 +297,29 @@ impl Changes {
             }
             Answer::Failed => return,
         };
-        if let Some(since) = self.since.as_mut().filter(|it| it.point.commit == commit) {
-            since.files = files.into_iter().map(ChangedFile::from).collect();
+        if let Some(since_point) = self
+            .since_point
+            .as_mut()
+            .filter(|it| it.point.commit == commit)
+        {
+            since_point.files = files.into_iter().map(ChangedFile::from).collect();
             self.update_rows(cx);
         }
     }
 
     /// "Откатить всё": спрашивает, вернуть ли рабочую копию к выбранной точке.
     pub(super) fn ask_revert_all(&self, cx: &mut Cx<Self>) {
-        let Some(since) = self.since.as_ref().filter(|it| !it.files.is_empty()) else {
+        let Some(since_point) = self.since_point.as_ref().filter(|it| !it.files.is_empty()) else {
             return;
         };
-        if self.refuse_unsaved(&since.files, cx) {
+        if self.refuse_unsaved(&since_point.files, cx) {
             return;
         }
         let question = PopupQuestion {
             title: t(UiText::RevertAllTitle).into(),
             text: Phrase::RevertAllNote {
-                files: since.files.len(),
-                time: &since.point.shown_time,
+                files: since_point.files.len(),
+                time: &since_point.point.shown_time,
             }
             .to_string(),
             options: vec![
@@ -326,7 +331,7 @@ impl Changes {
             warning: true,
             ..PopupQuestion::default()
         };
-        let commit = since.point.commit.clone();
+        let commit = since_point.point.commit.clone();
         cx.ask::<Popup>(
             PopupRequest::Question(question),
             REVERT_ALL_QUESTION,
@@ -372,13 +377,13 @@ impl Changes {
 
     /// Надпись кнопки под списком.
     pub(super) fn source_label(&self) -> String {
-        match &self.since {
-            Some(since) => Phrase::SincePoint(&since.point.shown_time).to_string(),
+        match &self.since_point {
+            Some(since_point) => Phrase::SincePoint(&since_point.point.shown_time).to_string(),
             None => t(UiText::SinceCommit).to_owned(),
         }
     }
 
     pub(super) fn is_changed_since_point(&self) -> bool {
-        (self.since.as_ref()).is_some_and(|since| !since.files.is_empty())
+        (self.since_point.as_ref()).is_some_and(|since_point| !since_point.files.is_empty())
     }
 }

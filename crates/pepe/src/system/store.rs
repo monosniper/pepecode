@@ -72,20 +72,21 @@ pub(crate) fn backups_dir(state: Option<&Path>) -> Option<PathBuf> {
 
 /// Оставшиеся после сбоя аварийные копии проекта `root` и все резервные: их файлы могут лежать и вне
 /// проектов.
-pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> RescuedFiles {
+pub(crate) fn rescued_files(state: Option<&Path>, root: &Path) -> RescuedFiles {
     let Some(state) = state else {
         return RescuedFiles::default();
     };
     let backups_dir = backups_dir(Some(state)).unwrap_or_default();
     let backups = rescue_files::read(&backups_dir, rescue_files::decode_file);
-    let mut found = rescue_files::read(&recovery_dir(state, root), rescue_files::decode_utf8);
-    found.files.splice(0..0, backups.files);
-    found
+    let mut rescued_files =
+        rescue_files::read(&recovery_dir(state, root), rescue_files::decode_utf8);
+    rescued_files.files.splice(0..0, backups.files);
+    rescued_files
         .files
         .sort_by(|left, right| left.path.cmp(&right.path));
-    found.unreadable.extend(backups.unreadable);
+    rescued_files.unreadable.extend(backups.unreadable);
 
-    found
+    rescued_files
 }
 
 /// Файл каталога состояния; `None` - нет каталога или файла. Об ошибке чтения сообщает и журналу.
@@ -166,12 +167,12 @@ pub(crate) enum SavedWindow {
 }
 
 pub(crate) fn saved_window(state: Option<&Path>) -> Option<SavedWindow> {
-    let saved = read_state(state, Path::new(WINDOW)).ok()??;
-    let saved = String::from_utf8_lossy(&saved);
-    if saved.trim() == "maximized" {
+    let window_bytes = read_state(state, Path::new(WINDOW)).ok()??;
+    let window_text = String::from_utf8_lossy(&window_bytes);
+    if window_text.trim() == "maximized" {
         return Some(SavedWindow::Maximized);
     }
-    let (width, height) = saved.trim().split_once(' ')?;
+    let (width, height) = window_text.trim().split_once(' ')?;
 
     Some(SavedWindow::Size(width.parse().ok()?, height.parse().ok()?))
 }
@@ -231,8 +232,8 @@ mod tests {
     #[test]
     fn only_a_regular_file_is_read() {
         let dir = TempDir::new("reads");
-        let missing = read(&dir.join("a"), None).unwrap_err();
-        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        let missing_error = read(&dir.join("a"), None).unwrap_err();
+        assert_eq!(missing_error.kind(), io::ErrorKind::NotFound);
         assert!(read(&dir, None).is_err());
         assert!(read(Path::new("/dev/null"), None).is_err());
     }

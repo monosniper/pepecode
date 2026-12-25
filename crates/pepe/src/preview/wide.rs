@@ -66,9 +66,9 @@ impl WideScrolls {
     }
 
     /// Левый край видимого, нарисованный в `now`.
-    pub(super) fn drawn(&self, block: usize, now: Instant) -> f64 {
+    pub(super) fn drawn_left(&self, block: usize, now: Instant) -> f64 {
         self.get(block)
-            .map_or(0.0, |it| it.scroll.drawn(it.left, now))
+            .map_or(0.0, |it| it.scroll.drawn_position(it.left, now))
     }
 
     /// Начало и длина ползунка блока в `now`; `None` - полоса слишком коротка для него.
@@ -78,7 +78,7 @@ impl WideScrolls {
         scale: f32,
         now: Instant,
     ) -> Option<(f64, f64)> {
-        bar_geometry(wide_block, scale).thumb(self.drawn(wide_block.first_block(), now))
+        bar_geometry(wide_block, scale).thumb(self.drawn_left(wide_block.first_block(), now))
     }
 
     /// Непрозрачность полосы прокрутки блока.
@@ -158,7 +158,7 @@ impl WideScrolls {
                 return false;
             };
             let max = wide_block.max_shift() as f64;
-            if it.left.max(it.scroll.drawn(it.left, now)) > max {
+            if it.left.max(it.scroll.drawn_position(it.left, now)) > max {
                 it.left = (it.left + it.scroll.stop(it.left, now)).min(max);
             }
 

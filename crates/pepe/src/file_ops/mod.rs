@@ -143,7 +143,7 @@ fn collision_question(transfer: &Transfer) -> PopupQuestion {
 
 /// Есть ли под путём `path` открытый файл с несохранёнными правками.
 fn has_unsaved_edits(path: &Path, cx: &Cx<FileOps>) -> bool {
-    let is_dirty = |file: &&PathBuf| cx.read::<Text>(file).is_some_and(|text| text.dirty);
+    let is_dirty = |file: &&PathBuf| cx.read::<Text>(file).is_some_and(|text| text.is_dirty);
 
     cx.ids::<Text>()
         .filter(|file| file.starts_with(path))
@@ -201,36 +201,39 @@ impl FileOps {
         }
     }
 
-    fn fill_clipboard(&mut self, paths: Vec<PathBuf>, cut: bool, cx: &mut Cx<Self>) {
+    fn fill_clipboard(&mut self, paths: Vec<PathBuf>, is_cut: bool, cx: &mut Cx<Self>) {
         if paths.is_empty() {
             return;
         }
         let message = Phrase::Clipped {
-            cut,
+            is_cut,
             count: paths.len(),
             paste: &cx.style().keys.get(KeyAction::EditPaste),
         };
         cx.send(StatusMsg::Show(message.to_string()));
-        self.clipboard
-            .insert((), FileClipboardState(FileClipboardView { paths, cut }), cx);
+        self.clipboard.insert(
+            (),
+            FileClipboardState(FileClipboardView { paths, is_cut }),
+            cx,
+        );
     }
 
     /// Кладёт в директорию `dir` копию скопированного; вырезанное переносит и забывает.
     fn paste(&mut self, dir: &Path, cx: &mut Cx<Self>) {
-        let Some(FileClipboardState(FileClipboardView { paths, cut })) = self.clipboard.get(&())
+        let Some(FileClipboardState(FileClipboardView { paths, is_cut })) = self.clipboard.get(&())
         else {
             let keys = &cx.style().keys;
             let message = Phrase::NothingToPaste {
                 copy: &keys.get(KeyAction::EditCopy),
-                cut: &keys.get(KeyAction::EditCut),
+                cut_shortcut: &keys.get(KeyAction::EditCut),
             };
             return cx.send(StatusMsg::Show(message.to_string()));
         };
-        let (paths, cut) = (paths.clone(), *cut);
-        if cut {
+        let (paths, is_cut) = (paths.clone(), *is_cut);
+        if is_cut {
             self.clipboard.remove(&(), cx);
         }
-        self.transfer(&paths, dir, !cut, cx);
+        self.transfer(&paths, dir, !is_cut, cx);
     }
 
     /// Продолжает перенос, когда места проверены или о занятом ответили: спрашивает о следующем
@@ -336,50 +339,66 @@ impl FileOps {
         let outcome = match answer {
             Answer::Fresh(FileOpResult::Undone(outcome)) => outcome,
             _ => {
-                let Some(UndoRecord { what, steps }) = record else {
+                let Some(UndoRecord {
+                    operation_name,
+                    steps,
+                }) = record
+                else {
                     return;
                 };
 
                 UndoOutcome {
-                    what,
+                    operation_name,
                     is_undo,
                     effects: Vec::new(),
-                    inverse: Vec::new(),
-                    remaining: steps,
-                    failed: Some(internal_error().into()),
+                    inverse_steps: Vec::new(),
+                    remaining_steps: steps,
+                    error: Some(internal_error().into()),
                 }
             }
         };
-        let what = outcome.what;
+        let operation_name = outcome.operation_name;
         let history = &mut self.history;
         let (source, opposite) = match is_undo {
             true => (&mut history.undo, &mut history.redo),
             false => (&mut history.redo, &mut history.undo),
         };
-        for (stack, steps) in [(source, outcome.remaining), (opposite, outcome.inverse)] {
+        for (stack, steps) in [
+            (source, outcome.remaining_steps),
+            (opposite, outcome.inverse_steps),
+        ] {
             if !steps.is_empty() {
-                let what = what.clone();
-                stack.push(UndoRecord { what, steps });
+                let operation_name = operation_name.clone();
+                stack.push(UndoRecord {
+                    operation_name,
+                    steps,
+                });
             }
         }
         for effect in outcome.effects {
             self.apply_result(None, effect, cx);
         }
-        let what = &what;
-        cx.send(match outcome.failed {
+        let operation_name = &operation_name;
+        cx.send(match outcome.error {
             Some(reason) => {
                 let reason = &reason;
 
                 StatusMsg::Fail(
                     Phrase::NotDone {
                         is_undo,
-                        what,
+                        operation: operation_name,
                         reason,
                     }
                     .to_string(),
                 )
             }
-            None => StatusMsg::Show(Phrase::Done { is_undo, what }.to_string()),
+            None => StatusMsg::Show(
+                Phrase::Done {
+                    is_undo,
+                    operation: operation_name,
+                }
+                .to_string(),
+            ),
         });
     }
 
@@ -409,9 +428,9 @@ impl FileOps {
                 log!("создан {}", path.display());
                 self.history.record(act(UiText::ActCreating, &path), undo);
                 self.close_name(name, cx);
-                let (changed, paths_to_select) = (vec![path.clone()], vec![path.clone()]);
+                let (changed_paths, paths_to_select) = (vec![path.clone()], vec![path.clone()]);
                 cx.send(FilesMsg::Done {
-                    changed,
+                    changed_paths,
                     paths_to_select,
                 });
                 if !is_dir {
@@ -426,11 +445,11 @@ impl FileOps {
             FileOpResult::Transferred {
                 copy,
                 pairs,
-                failed,
+                errors,
                 undo,
             } => {
                 self.history.record(transferred_what(copy, &pairs), undo);
-                let mut changed = Vec::new();
+                let mut changed_paths = Vec::new();
                 for (old, new) in &pairs {
                     let (from, to) = (old.display(), new.display());
                     if copy {
@@ -438,19 +457,19 @@ impl FileOps {
                     } else {
                         log!("перенесён {from} в {to}");
                         let (old, new) = (old.clone(), new.clone());
-                        changed.push(old.clone());
+                        changed_paths.push(old.clone());
                         cx.emit(FileOpsEvent::Moved { old, new });
                     }
-                    changed.push(new.clone());
+                    changed_paths.push(new.clone());
                 }
                 let paths_to_select = pairs.into_iter().map(|(_, new)| new).collect();
                 cx.send(FilesMsg::Done {
-                    changed,
+                    changed_paths,
                     paths_to_select,
                 });
-                match failed.is_empty() {
+                match errors.is_empty() {
                     true => self.close_name(name, cx),
-                    false => self.show_refusal(name, failed.join("; "), cx),
+                    false => self.show_refusal(name, errors.join("; "), cx),
                 }
             }
             FileOpResult::Trashed { path, undo, notice } => {
@@ -461,16 +480,16 @@ impl FileOps {
                 self.history.record(act(UiText::ActDeleting, &path), undo);
                 // Текст, в котором тем временем появились правки, не закрывается: больше их нигде
                 // нет.
-                let unedited = cx.ids::<Text>().filter(|file| {
-                    file.starts_with(&path) && cx.read::<Text>(file).is_some_and(|it| !it.dirty)
+                let unedited_files = cx.ids::<Text>().filter(|file| {
+                    file.starts_with(&path) && cx.read::<Text>(file).is_some_and(|it| !it.is_dirty)
                 });
-                let paths: Vec<PathBuf> = unedited.cloned().collect();
+                let paths: Vec<PathBuf> = unedited_files.cloned().collect();
                 if !paths.is_empty() {
                     cx.send(TextsMsg::Close { paths });
                 }
-                let (changed, paths_to_select) = (vec![path], Vec::new());
+                let (changed_paths, paths_to_select) = (vec![path], Vec::new());
                 cx.send(FilesMsg::Done {
-                    changed,
+                    changed_paths,
                     paths_to_select,
                 });
             }
@@ -508,7 +527,7 @@ impl Component for FileOps {
                 cx.query(job, move |answer| FileOpsMsg::Done { name, answer });
             }
             FileOpsMsg::Transfer { paths, dir, copy } => self.transfer(&paths, &dir, copy, cx),
-            FileOpsMsg::Clip { paths, cut } => self.fill_clipboard(paths, cut, cx),
+            FileOpsMsg::Clip { paths, is_cut } => self.fill_clipboard(paths, is_cut, cx),
             FileOpsMsg::Paste { dir } => self.paste(&dir, cx),
             FileOpsMsg::Undo => self.undo(true, cx),
             FileOpsMsg::Redo => self.undo(false, cx),
@@ -522,7 +541,7 @@ impl Component for FileOps {
             }
             FileOpsMsg::Done { name, answer } => self.finish_job(name, answer, cx),
             FileOpsMsg::Undone { redo, answer } => self.finish_undo(!redo, answer, cx),
-            FileOpsMsg::Pasted(number, pasted) => self.text_pasted(number, pasted, cx),
+            FileOpsMsg::Pasted(number, clipboard) => self.text_pasted(number, clipboard, cx),
         }
     }
 
@@ -538,7 +557,7 @@ impl Component for FileOps {
                     return;
                 };
                 let number = name_field.number;
-                let on_paste = move |pasted| FileOpsMsg::Pasted(number, pasted);
+                let on_paste = move |clipboard| FileOpsMsg::Pasted(number, clipboard);
                 if name_field.field.act_with_clipboard(action, on_paste, cx) == FieldOutcome::Edited
                 {
                     name_field.error = None;
@@ -590,8 +609,8 @@ pub(crate) mod questions {
         trash_question(path, is_dir)
     }
 
-    /// Перенос (`copy` - копия), у которого заняты места `taken`.
-    pub(crate) fn collision(taken: &[PathBuf], copy: bool) -> PopupQuestion {
+    /// Перенос (`copy` - копия), у которого заняты места `taken_paths`.
+    pub(crate) fn collision(taken_paths: &[PathBuf], copy: bool) -> PopupQuestion {
         let job = |to: &PathBuf| TransferItem {
             from: to.clone(),
             to: to.clone(),
@@ -600,7 +619,7 @@ pub(crate) mod questions {
 
         collision_question(&Transfer {
             copy,
-            jobs: taken.iter().map(job).collect(),
+            jobs: taken_paths.iter().map(job).collect(),
         })
     }
 }

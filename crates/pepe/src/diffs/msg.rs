@@ -169,6 +169,6 @@ pub struct ConflictVersions {
     pub theirs: Snapshot,
     /// На какой-то стороне файл удалён.
     pub has_missing_side: bool,
-    pub merged: Snapshot,
+    pub merged_text: Snapshot,
     pub blocks: Vec<ResultBlock>,
 }

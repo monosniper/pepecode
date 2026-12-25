@@ -79,7 +79,7 @@ pub fn place(text: &str, tab_width: usize, direction: Direction) -> Vec<PlacedGr
         Direction::RightToLeft => Level::rtl(),
     };
     let logical: Vec<_> = graphemes(text, 0, tab_width).collect();
-    let mut placed: Vec<PlacedGrapheme> = (logical.iter())
+    let mut placed_graphemes: Vec<PlacedGrapheme> = (logical.iter())
         .map(|grapheme| PlacedGrapheme {
             column: grapheme.column,
             next: grapheme.next(),
@@ -106,7 +106,7 @@ pub fn place(text: &str, tab_width: usize, direction: Direction) -> Vec<PlacedGr
                 (grapheme.left, grapheme.is_right_to_left) = (left, is_right_to_left);
                 left += grapheme.width;
             };
-            let run_graphemes = placed[in_bytes(&run)].iter_mut();
+            let run_graphemes = placed_graphemes[in_bytes(&run)].iter_mut();
             match is_right_to_left {
                 true => run_graphemes.rev().for_each(&mut place),
                 false => run_graphemes.for_each(&mut place),
@@ -114,7 +114,7 @@ pub fn place(text: &str, tab_width: usize, direction: Direction) -> Vec<PlacedGr
         }
     }
 
-    placed
+    placed_graphemes
 }
 
 /// Парные знаки, у которых справа налево другой рисунок: открывающий и закрывающий меняются местами.
@@ -140,17 +140,20 @@ pub fn mirrored(ch: char) -> char {
 /// Ячейка курсора перед символом `column` текста `text`; за концом текста - у края, где строка
 /// кончается.
 pub fn caret_cell(text: &str, column: usize, tab_width: usize, direction: Direction) -> usize {
-    let placed = place(text, tab_width, direction);
-    match placed.iter().find(|grapheme| column < grapheme.next) {
+    let placed_graphemes = place(text, tab_width, direction);
+    match placed_graphemes
+        .iter()
+        .find(|grapheme| column < grapheme.next)
+    {
         Some(grapheme) => grapheme.caret(),
-        None => end_cell(&placed, direction),
+        None => end_cell(&placed_graphemes, direction),
     }
 }
 
 /// Ячейка конца строки: правый край, а у строки справа налево - левый.
-pub fn end_cell(placed: &[PlacedGrapheme], direction: Direction) -> usize {
+pub fn end_cell(placed_graphemes: &[PlacedGrapheme], direction: Direction) -> usize {
     match direction {
-        Direction::LeftToRight => placed.iter().map(|grapheme| grapheme.width).sum(),
+        Direction::LeftToRight => placed_graphemes.iter().map(|grapheme| grapheme.width).sum(),
         Direction::RightToLeft => 0,
     }
 }
@@ -161,12 +164,12 @@ mod tests {
     use crate::TAB_WIDTH;
 
     /// Текст в том порядке, в каком он виден слева направо.
-    fn shown(text: &str, direction: Direction) -> String {
+    fn visual_text(text: &str, direction: Direction) -> String {
         let chars: Vec<char> = text.chars().collect();
-        let mut placed = place(text, TAB_WIDTH, direction);
-        placed.sort_by_key(|grapheme| grapheme.left);
+        let mut placed_graphemes = place(text, TAB_WIDTH, direction);
+        placed_graphemes.sort_by_key(|grapheme| grapheme.left);
 
-        (placed.iter())
+        (placed_graphemes.iter())
             .flat_map(|grapheme| chars[grapheme.column..grapheme.next].iter())
             .collect()
     }
@@ -217,12 +220,12 @@ mod tests {
     #[test]
     fn mixed_line_is_shown_in_the_order_of_reading() {
         let (left, right) = (Direction::LeftToRight, Direction::RightToLeft);
-        assert_eq!(shown("ab אבג cd", left), "ab גבא cd");
-        assert_eq!(shown("ab אבג cd", right), "cd גבא ab");
+        assert_eq!(visual_text("ab אבג cd", left), "ab גבא cd");
+        assert_eq!(visual_text("ab אבג cd", right), "cd גבא ab");
         // Число внутри текста справа налево читается слева направо, а скобки остаются парными.
-        assert_eq!(shown("אב 12 ג", right), "ג 12 בא");
-        assert_eq!(shown("x(אב)", left), "x(בא)");
-        assert_eq!(shown("ab", left), "ab");
+        assert_eq!(visual_text("אב 12 ג", right), "ג 12 בא");
+        assert_eq!(visual_text("x(אב)", left), "x(בא)");
+        assert_eq!(visual_text("ab", left), "ab");
     }
 
     #[test]
@@ -251,22 +254,28 @@ mod tests {
 
     #[test]
     fn wide_signs_and_tabs_keep_their_width() {
-        let placed = place("א漢\tב", TAB_WIDTH, Direction::RightToLeft);
-        let places: Vec<(usize, usize)> = placed.iter().map(|it| (it.left, it.width)).collect();
+        let placed_graphemes = place("א漢\tב", TAB_WIDTH, Direction::RightToLeft);
+        let places: Vec<(usize, usize)> = placed_graphemes
+            .iter()
+            .map(|it| (it.left, it.width))
+            .collect();
         assert_eq!(places, [(4, 1), (2, 2), (1, 1), (0, 1)]);
     }
 
     #[test]
     fn separators_inside_a_line_do_not_lose_its_text() {
         let text = "אב\u{2029}גד\u{85}x";
-        let placed = place(text, TAB_WIDTH, Direction::LeftToRight);
-        assert_eq!(placed.len(), 7);
-        let mut lefts: Vec<usize> = (placed.iter().filter(|it| it.width > 0))
+        let placed_graphemes = place(text, TAB_WIDTH, Direction::LeftToRight);
+        assert_eq!(placed_graphemes.len(), 7);
+        let mut left_cells: Vec<usize> = (placed_graphemes.iter().filter(|it| it.width > 0))
             .map(|it| it.left)
             .collect();
-        lefts.sort_unstable();
-        lefts.dedup();
-        assert_eq!(lefts.len(), placed.iter().filter(|it| it.width > 0).count());
+        left_cells.sort_unstable();
+        left_cells.dedup();
+        assert_eq!(
+            left_cells.len(),
+            placed_graphemes.iter().filter(|it| it.width > 0).count()
+        );
         assert_eq!(place("", TAB_WIDTH, Direction::RightToLeft), []);
     }
 }

@@ -110,8 +110,8 @@ fn switch(
     let Some(stash) = stashed_edits(system, root, name) else {
         return Ok(done());
     };
-    let returned = run(&["stash", "pop", "-q", "--index", &stash])?;
-    let outcome = match returned {
+    let pop_result = run(&["stash", "pop", "-q", "--index", &stash])?;
+    let outcome = match pop_result {
         UserResult::Done { .. } => EDITS_BACK,
         UserResult::Refused { .. } | UserResult::Stopped => EDITS_WAIT,
     };
@@ -245,7 +245,12 @@ impl Vcs {
     }
 
     /// Переход на ветку кончился, успешно или нет.
-    pub(super) fn switched(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
+    pub(super) fn handle_switch_result(
+        &mut self,
+        name: &str,
+        result: WriteResult,
+        cx: &mut Cx<Self>,
+    ) {
         let Some(outcome) = self.branch_changed(UiText::SwitchFailed, result, cx) else {
             return;
         };
@@ -256,7 +261,7 @@ impl Vcs {
             EDITS_WAIT => {
                 let toast = ToastState {
                     note: ToastNote::Key(UiText::EditsInStash),
-                    ..ToastState::failed(ToastTopic::Branch, UiText::EditsNotReturned)
+                    ..ToastState::failure(ToastTopic::Branch, UiText::EditsNotReturned)
                 };
                 self.show_toast(toast, cx);
             }
@@ -331,7 +336,12 @@ impl Vcs {
         self.enqueue(write, Purpose::Create(name), cx);
     }
 
-    pub(super) fn created(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
+    pub(super) fn handle_creation_result(
+        &mut self,
+        name: &str,
+        result: WriteResult,
+        cx: &mut Cx<Self>,
+    ) {
         if (self.branch_changed(UiText::BranchFailed, result, cx)).is_some() {
             cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string()));
         }
@@ -357,10 +367,10 @@ impl Vcs {
     /// Узнаёт, что потеряется вместе с веткой `name`: коммиты, которых нет ни в одной другой.
     fn check_deletion(&mut self, name: String, cx: &mut Cx<Self>) {
         let root = self.root.clone();
-        let checked = name.clone();
+        let checked_name = name.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let reference = format!("refs/heads/{checked}");
-            let exclusion = format!("--exclude={checked}");
+            let reference = format!("refs/heads/{checked_name}");
+            let exclusion = format!("--exclude={checked_name}");
             let count = [
                 "rev-list",
                 "--count",
@@ -387,7 +397,9 @@ impl Vcs {
         cx: &mut Cx<Self>,
     ) {
         let (count, hash) = match answer {
-            Answer::Cached(Ok(found)) | Answer::Fresh(Ok(found)) => found,
+            Answer::Cached(Ok(unique_commits)) | Answer::Fresh(Ok(unique_commits)) => {
+                unique_commits
+            }
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
                 return cx.send(StatusMsg::Fail(error));
             }
@@ -428,7 +440,7 @@ impl Vcs {
         self.enqueue(write, Purpose::Delete { name, hash }, cx);
     }
 
-    pub(super) fn deleted(
+    pub(super) fn handle_deletion_result(
         &mut self,
         name: &str,
         hash: &str,
@@ -586,26 +598,26 @@ impl Vcs {
             locations_header: None,
         };
         cx.ask::<Popup>(PopupRequest::Menu(request), BRANCH_MENU, move |reply| {
-            let chosen = match reply {
+            let chosen_item = match reply {
                 Reply::Answered(PopupAnswer::Item { item, .. }) => kinds.get(item).copied(),
                 _ => None,
             };
 
-            VcsMsg::BranchMenuChosen(branch.clone(), chosen)
+            VcsMsg::BranchMenuChosen(branch.clone(), chosen_item)
         });
     }
 
     pub(super) fn branch_menu_chosen(
         &mut self,
         branch: ListedBranch,
-        chosen: Option<BranchMenuItem>,
+        chosen_item: Option<BranchMenuItem>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(chosen) = chosen else {
+        let Some(chosen_item) = chosen_item else {
             return;
         };
         self.branches.remove(&(), cx);
-        match chosen {
+        match chosen_item {
             BranchMenuItem::Switch => self.request_switch(branch.name, branch.is_remote, cx),
             BranchMenuItem::NewFrom if branch.is_current => {
                 self.open_new_branch(BranchBase::Current, cx);

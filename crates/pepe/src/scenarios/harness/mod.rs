@@ -67,7 +67,7 @@ fn scenario_settings(command: &str) -> Box<Settings> {
 pub struct Harness {
     pub exec: Exec,
     pub system: Arc<FakeSystem>,
-    reversed: bool,
+    is_order_reversed: bool,
     /// Точка прошлого щелчка.
     last_press: Option<Point>,
 }
@@ -98,22 +98,22 @@ pub fn editor_components() -> impl Iterator<Item = ComponentId> {
 /// Играет сценарий дважды: получатели и итоги работ идут в прямом порядке, затем в обратном. После
 /// каждого раза проверяет `Harness::check`.
 pub fn in_both_orders(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = Harness::new(files, reversed);
+        let mut h = Harness::new(files, is_order_reversed);
         scenario(&mut h);
         h.check();
     }
 }
 
 impl Harness {
-    pub fn new(files: &[(&str, &str)], reversed: bool) -> Self {
-        Harness::with_dirs(files, &[], reversed)
+    pub fn new(files: &[(&str, &str)], is_order_reversed: bool) -> Self {
+        Harness::with_dirs(files, &[], is_order_reversed)
     }
 
     /// Кроме файлов, в проекте есть пустые каталоги `dirs`.
-    pub fn with_dirs(files: &[(&str, &str)], dirs: &[&str], reversed: bool) -> Self {
-        let mut h = Harness::not_started(files, reversed);
+    pub fn with_dirs(files: &[(&str, &str)], dirs: &[&str], is_order_reversed: bool) -> Self {
+        let mut h = Harness::not_started(files, is_order_reversed);
         for dir in dirs {
             fs::create_dir(h.path(dir)).unwrap();
         }
@@ -133,7 +133,7 @@ impl Harness {
             .send(ConfigMsg::Settings(scenario_settings("pylsp")));
         let settings_file = self.settings_file();
         self.exec.send(ConfigMsg::SettingsPath {
-            shown: settings_file.display().to_string(),
+            display_path: settings_file.display().to_string(),
             file: Some(settings_file),
             home: None,
         });
@@ -146,8 +146,12 @@ impl Harness {
     }
 
     /// Окно, которое ещё не открыли: его открывает `begin`.
-    pub fn not_started(files: &[(&str, &str)], reversed: bool) -> Self {
-        Harness::with_project(Harness::folder(files), window(WIDTH, HEIGHT), reversed)
+    pub fn not_started(files: &[(&str, &str)], is_order_reversed: bool) -> Self {
+        Harness::with_project(
+            Harness::folder(files),
+            window(WIDTH, HEIGHT),
+            is_order_reversed,
+        )
     }
 
     /// Создаёт сценарию свой каталог с файлами `files`. Каталог состояния - рядом, с расширением
@@ -168,12 +172,17 @@ impl Harness {
     }
 
     /// Окно `window` проекта `dir`. Его ещё не открыли.
-    pub fn with_project(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
-        Harness::with_root(dir.clone(), dir, window, reversed)
+    pub fn with_project(dir: PathBuf, window: WindowView, is_order_reversed: bool) -> Self {
+        Harness::with_root(dir.clone(), dir, window, is_order_reversed)
     }
 
     /// Окно `window` с корнем проекта `root`; файлы сценария лежат в `dir`.
-    pub fn with_root(dir: PathBuf, root: PathBuf, window: WindowView, reversed: bool) -> Self {
+    pub fn with_root(
+        dir: PathBuf,
+        root: PathBuf,
+        window: WindowView,
+        is_order_reversed: bool,
+    ) -> Self {
         panic_injection::inject(None);
         // У потока теста могли остаться стенограммы чатов прошлого сценария.
         pepe_lib::chat::fresh();
@@ -182,21 +191,21 @@ impl Harness {
             capabilities: Some(default_capabilities()),
             ..FakeState::default()
         };
-        let started = Instant::now();
+        let started_at = Instant::now();
         let system = Arc::new(FakeSystem {
             dir: dir.clone(),
             state_dir: dir.with_extension("state"),
-            now: Mutex::new(started),
-            started,
+            now: Mutex::new(started_at),
+            started_at,
             copies: Mutex::default(),
             state: Mutex::new(state),
         });
-        let exec = Exec::new(system.clone(), root, window, reversed);
+        let exec = Exec::new(system.clone(), root, window, is_order_reversed);
 
         Harness {
             exec,
             system,
-            reversed,
+            is_order_reversed,
             last_press: None,
         }
     }
@@ -225,10 +234,10 @@ impl Harness {
         };
         let tabs: BTreeSet<PathBuf> = views.ids::<Place>().filter_map(tab_path).collect();
         assert!(tabs.iter().eq(texts.iter().copied()), "{tabs:?} {texts:?}");
-        for (path, opened) in self.exec.tabs() {
+        for (path, opening_id) in self.exec.tabs() {
             assert_eq!(
-                views.read::<Text>(&path).unwrap().opened,
-                opened,
+                views.read::<Text>(&path).unwrap().opening_id,
+                opening_id,
                 "{path:?}"
             );
         }
@@ -336,12 +345,12 @@ impl Harness {
         for _ in 0..MAX_WORK_ROUNDS {
             let works = self.exec.take_works();
             let work_names: Vec<_> = works.iter().map(|it| (it.queue(), it.name())).collect();
-            let finished: Vec<_> = works
+            let finished_works: Vec<_> = works
                 .into_iter()
                 .map(|work| work.run(&*self.system))
                 .collect();
-            let is_idle = finished.is_empty();
-            self.finish(finished);
+            let is_idle = finished_works.is_empty();
+            self.finish(finished_works);
             if !self.exec.receive_background() && is_idle {
                 return;
             }
@@ -363,7 +372,7 @@ impl Harness {
     /// сколько было ответов.
     pub fn deliver_replies(&mut self) -> usize {
         let mut replies = std::mem::take(&mut self.system.state().delayed_replies);
-        if self.reversed {
+        if self.is_order_reversed {
             replies.reverse();
         }
         let count = replies.len();
@@ -388,11 +397,11 @@ impl Harness {
             .collect()
     }
 
-    pub fn finish(&mut self, mut finished: Vec<FinishedWork>) {
-        if self.reversed {
-            finished.reverse();
+    pub fn finish(&mut self, mut finished_works: Vec<FinishedWork>) {
+        if self.is_order_reversed {
+            finished_works.reverse();
         }
-        for work in finished {
+        for work in finished_works {
             self.exec.work_finished(work);
         }
     }

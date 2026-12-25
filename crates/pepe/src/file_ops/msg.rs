@@ -25,8 +25,8 @@ pub enum FileOpsMsg {
         dir: PathBuf,
         copy: bool,
     },
-    /// Запомнить пути до вставки; `cut` - они вырезаны, а не скопированы.
-    Clip { paths: Vec<PathBuf>, cut: bool },
+    /// Запомнить пути до вставки; `is_cut` - они вырезаны, а не скопированы.
+    Clip { paths: Vec<PathBuf>, is_cut: bool },
     /// Вставить запомненное в директорию `dir`.
     Paste { dir: PathBuf },
     /// Отменить последнее действие с файлами.

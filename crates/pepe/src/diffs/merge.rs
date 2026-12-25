@@ -13,7 +13,7 @@ use pepe_core::{
     diff::{Lines, MergeKind},
     merge_result::{
         ConflictState, MergeSide, ResultBlock, conflict_state, merged_text, placed_blocks,
-        shift_blocks, taken,
+        shift_blocks, side_edit,
     },
 };
 use pepe_lib::{
@@ -63,7 +63,7 @@ const SOLVED: RequestSlot = RequestSlot::new("solved");
 /// Открытое окно.
 pub(super) struct MergeWindow {
     pub(super) files: Vec<MergeFile>,
-    pub(super) shown: usize,
+    pub(super) shown_index: usize,
     pub(super) operation: Operation,
     pub(super) branch: String,
     /// Чьи изменения вливают; пока git не ответил, пусто.
@@ -93,10 +93,10 @@ pub(super) struct FileMerge {
     /// другой, и по тексту не видно, что выбора ещё не было.
     is_chosen: bool,
     /// Результат, где конфликты ещё не решены, и его куски.
-    merged: Snapshot,
+    merged_text: Snapshot,
     initial_blocks: Vec<ResultBlock>,
     /// Куски в нынешнем тексте; `None` - текст ещё не тот.
-    pub(super) placed: Option<PlacedBlocks>,
+    pub(super) placed_blocks: Option<PlacedBlocks>,
     /// От каких изменений отказались: номер куска и сторона.
     refused: BTreeSet<(usize, bool)>,
     pub(super) colors: [Option<Arc<FileHighlight>>; 2],
@@ -143,7 +143,7 @@ impl FileMerge {
 
     /// Что стоит на месте куска `block`; `None` - спора о нём нет или текст ещё не тот.
     pub(super) fn state(&self, block: usize) -> Option<ConflictState> {
-        let state = (*self.placed.as_ref()?.states.get(block)?)?;
+        let state = (*self.placed_blocks.as_ref()?.states.get(block)?)?;
 
         Some(
             match self.has_missing_side && !self.is_chosen && state != ConflictState::Edited {
@@ -170,7 +170,7 @@ impl FileMerge {
     }
 
     pub(super) fn open_conflicts(&self) -> Vec<usize> {
-        match self.placed {
+        match self.placed_blocks {
             Some(_) => {
                 let conflicts = self.conflicts().into_iter();
 
@@ -193,7 +193,7 @@ impl FileMerge {
         let states = blocks
             .iter()
             .map(|block| (block.is_conflict()).then(|| conflict_state(block, versions, text)));
-        self.placed = Some(PlacedBlocks {
+        self.placed_blocks = Some(PlacedBlocks {
             states: states.collect(),
             blocks,
             revision: text.revision(),
@@ -202,10 +202,10 @@ impl FileMerge {
     }
 
     fn merged_text(&self) -> Option<MergedText> {
-        let placed = self.placed.as_ref()?;
+        let placed_blocks = self.placed_blocks.as_ref()?;
         let mut fills = Vec::new();
         let mut gaps: Vec<Gap> = Vec::new();
-        for (index, block) in placed.blocks.iter().enumerate() {
+        for (index, block) in placed_blocks.blocks.iter().enumerate() {
             let fill = match (block.block.kind, self.state(index)) {
                 (MergeKind::Ours, _) => Some(LineFill::Ours),
                 (MergeKind::Theirs, _) => Some(LineFill::Added),
@@ -220,9 +220,9 @@ impl FileMerge {
             }
             let rows = self.rows(block) - block.lines.len();
             match gaps.last_mut() {
-                Some(gap) if gap.before == block.lines.end => gap.rows += rows,
+                Some(gap) if gap.next_line == block.lines.end => gap.rows += rows,
                 _ if rows > 0 => gaps.push(Gap {
-                    before: block.lines.end,
+                    next_line: block.lines.end,
                     rows,
                 }),
                 _ => {}
@@ -232,7 +232,7 @@ impl FileMerge {
         Some(MergedText {
             fills: Arc::new(fills),
             gaps,
-            revision: placed.revision,
+            revision: placed_blocks.revision,
         })
     }
 }
@@ -279,10 +279,10 @@ fn conflict_versions(
         }
     };
     let ((base, _), (ours, has_ours), (theirs, has_theirs)) = (read(1)?, read(2)?, read(3)?);
-    let (merged, blocks) = merged_text(&base, &ours, &theirs);
+    let (result_text, blocks) = merged_text(&base, &ours, &theirs);
 
     Ok(Box::new(ConflictVersions {
-        merged: Buffer::decoded(Path::new(name), merged.as_bytes(), None).snapshot(),
+        merged_text: Buffer::decoded(Path::new(name), result_text.as_bytes(), None).snapshot(),
         base,
         ours,
         theirs,
@@ -349,14 +349,14 @@ impl Diffs {
         if files.is_empty() {
             return cx.send(StatusMsg::Show(t(UiText::NoConflicts).into()));
         }
-        let shown = files
+        let shown_index = files
             .iter()
             .position(|file| Some(&file.name) == name.as_ref());
         let operation = repository.operation.unwrap_or(Operation::Merge);
         let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
         let window = MergeWindow {
             files,
-            shown: shown.unwrap_or(0),
+            shown_index: shown_index.unwrap_or(0),
             operation,
             branch: repository.branch.clone(),
             info: MergeInfo::default(),
@@ -394,7 +394,7 @@ impl Diffs {
         let Some(file) = self
             .merge
             .get(&())
-            .map(|window| &window.files[window.shown])
+            .map(|window| &window.files[window.shown_index])
         else {
             return;
         };
@@ -429,13 +429,13 @@ impl Diffs {
     pub(super) fn shown_merge(&self) -> Option<(&MergeWindow, &MergeFile)> {
         let window = self.merge.get(&())?;
 
-        Some((window, &window.files[window.shown]))
+        Some((window, &window.files[window.shown_index]))
     }
 
     fn shown_merge_mut(&mut self, cx: &mut Cx<Self>) -> Option<&mut FileMerge> {
         let window = self.merge.get_mut(&(), cx)?;
 
-        window.files[window.shown].merge.as_mut()
+        window.files[window.shown_index].merge.as_mut()
     }
 
     pub(super) fn merge_info_received(
@@ -475,13 +475,13 @@ impl Diffs {
             theirs: versions.theirs,
             has_missing_side: versions.has_missing_side,
             is_chosen: false,
-            merged: versions.merged,
+            merged_text: versions.merged_text,
             initial_blocks: versions.blocks,
-            placed: None,
+            placed_blocks: None,
             refused: BTreeSet::new(),
             colors: [None, None],
         });
-        if window.files[window.shown].name == name {
+        if window.files[window.shown_index].name == name {
             self.ask_merge_colors(cx);
             self.sync_merge(cx);
         }
@@ -533,7 +533,7 @@ impl Diffs {
         let (path, Some(merge)) = (file.path.clone(), &file.merge) else {
             return;
         };
-        let Some(text) = cx.read::<Text>(&path).filter(|text| text.supported) else {
+        let Some(text) = cx.read::<Text>(&path).filter(|text| text.is_supported) else {
             return;
         };
         let current = text.snapshot.clone();
@@ -544,17 +544,19 @@ impl Diffs {
             cx.send(TextsMsg::Edit {
                 path,
                 revision: text.revision(),
-                command: whole_text(&current, merge.merged.text()),
+                command: whole_text(&current, merge.merged_text.text()),
                 reveal: false,
             });
             return;
         }
-        let edits = (merge.placed.as_ref())
-            .and_then(|placed| cx.read::<Journal>(&path)?.changes_since(placed.revision));
-        let blocks = match (&merge.placed, edits) {
-            (Some(placed), Some(edits)) => {
-                let mut blocks = placed.blocks.clone();
-                let mut line_count = placed.line_count;
+        let edits = (merge.placed_blocks.as_ref()).and_then(|placed_blocks| {
+            cx.read::<Journal>(&path)?
+                .changes_since(placed_blocks.revision)
+        });
+        let blocks = match (&merge.placed_blocks, edits) {
+            (Some(placed_blocks), Some(edits)) => {
+                let mut blocks = placed_blocks.blocks.clone();
+                let mut line_count = placed_blocks.line_count;
                 for edit in &edits {
                     shift_blocks(&mut blocks, edit, line_count);
                     line_count = line_count + edit.new_end.line - edit.old_end.line;
@@ -563,9 +565,9 @@ impl Diffs {
                 blocks
             }
             // Файл уже решали раньше: места кусков ищутся сравнением.
-            _ => placed_blocks(&merge.initial_blocks, &merge.merged, &current),
+            _ => placed_blocks(&merge.initial_blocks, &merge.merged_text, &current),
         };
-        let is_first = merge.placed.is_none();
+        let is_first = merge.placed_blocks.is_none();
         if let Some(merge) = self.shown_merge_mut(cx) {
             merge.place(&current, blocks);
         }
@@ -609,13 +611,13 @@ impl Diffs {
         let (Some(merge), Some(text)) = (&file.merge, cx.read::<Text>(&file.path)) else {
             return;
         };
-        let Some(placed) = &merge.placed else {
+        let Some(placed_blocks) = &merge.placed_blocks else {
             return;
         };
         let edits = blocks.iter().rev().filter_map(|&index| {
-            let block = placed.blocks.get(index)?;
+            let block = placed_blocks.blocks.get(index)?;
 
-            taken(
+            side_edit(
                 block,
                 (merge.version(side), block.side(side)),
                 &text.snapshot,
@@ -658,7 +660,7 @@ impl Diffs {
 
     fn set_current(&mut self, block: usize, cx: &mut Cx<Self>) {
         if let Some(window) = self.merge.get_mut(&(), cx) {
-            let conflicts = (window.files[window.shown].merge.as_ref())
+            let conflicts = (window.files[window.shown_index].merge.as_ref())
                 .map(FileMerge::conflicts)
                 .unwrap_or_default();
             if let Some(index) = conflicts.iter().position(|it| *it == block) {
@@ -669,7 +671,7 @@ impl Diffs {
 
     pub(super) fn show_file(&mut self, index: usize, cx: &mut Cx<Self>) {
         if let Some(window) = self.merge.get_mut(&(), cx) {
-            (window.shown, window.current) = (index, 0);
+            (window.shown_index, window.current) = (index, 0);
             window.finishing = None;
         }
         self.show_merge_file(cx);
@@ -683,8 +685,8 @@ impl Diffs {
         };
         let line = file.merge.as_ref().and_then(|merge| {
             let block = *merge.conflicts().get(index)?;
-            let blocks = match &merge.placed {
-                Some(placed) => &placed.blocks,
+            let blocks = match &merge.placed_blocks {
+                Some(placed_blocks) => &placed_blocks.blocks,
                 None => &merge.initial_blocks,
             };
 
@@ -736,17 +738,18 @@ impl Diffs {
     fn neighbour_file(&self, step: isize) -> Option<usize> {
         let window = self.merge.get(&())?;
         let count = window.files.len() as isize;
-        let nearby = (1..count)
-            .map(|distance| (window.shown as isize + step * distance).rem_euclid(count) as usize);
+        let other_indexes = (1..count).map(|distance| {
+            (window.shown_index as isize + step * distance).rem_euclid(count) as usize
+        });
 
-        { nearby }.find(|index| !window.files[*index].is_solved)
+        { other_indexes }.find(|index| !window.files[*index].is_solved)
     }
 
     pub(super) fn can_finish(&self) -> bool {
         let Some((window, file)) = self.shown_merge() else {
             return false;
         };
-        let is_placed = |merge: &&FileMerge| merge.placed.is_some();
+        let is_placed = |merge: &&FileMerge| merge.placed_blocks.is_some();
         let merge = file.merge.as_ref().filter(is_placed);
 
         !file.is_solved
@@ -766,7 +769,7 @@ impl Diffs {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        let (revision, is_dirty) = (text.revision(), text.dirty);
+        let (revision, is_dirty) = (text.revision(), text.is_dirty);
         if let Some(window) = self.merge.get_mut(&(), cx) {
             window.finishing = Some(revision);
         }
@@ -794,7 +797,7 @@ impl Diffs {
             }
             return;
         }
-        if text.dirty {
+        if text.is_dirty {
             return;
         }
         let name = file.name.clone();
@@ -822,7 +825,12 @@ impl Diffs {
 
     /// Файл отмечен решённым: следом идёт ближайший нерешённый, а после последнего - сообщение
     /// слияния.
-    pub(super) fn solved(&mut self, name: String, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
+    pub(super) fn handle_solve_result(
+        &mut self,
+        name: String,
+        reply: Reply<WriteResult>,
+        cx: &mut Cx<Self>,
+    ) {
         match reply {
             Reply::Answered(Ok(UserResult::Done { .. })) => {}
             Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
@@ -885,6 +893,7 @@ impl Diffs {
 
 impl FileMerge {
     fn is_synced(&self, text: &Snapshot) -> bool {
-        (self.placed.as_ref()).is_some_and(|placed| placed.revision == text.revision())
+        (self.placed_blocks.as_ref())
+            .is_some_and(|placed_blocks| placed_blocks.revision == text.revision())
     }
 }

@@ -167,7 +167,7 @@ impl BranchFormLayout {
         let cancel = button(accept.left - painter.scaled(BUTTON_GAP), form.cancel, None);
         let height = (top + px(BUTTON) + px(PAD_BOTTOM)) as usize;
         let shift = (area.height.saturating_sub(height) / 3) as i32;
-        let moved = |rect: Rect| Rect {
+        let shifted_rect = |rect: Rect| Rect {
             top: rect.top + shift,
             ..rect
         };
@@ -179,15 +179,15 @@ impl BranchFormLayout {
                 width,
                 height,
             },
-            close: moved(close),
-            base: base.map(moved),
-            name: moved(name),
+            close: shifted_rect(close),
+            base: base.map(shifted_rect),
+            name: shifted_rect(name),
             error_lines,
-            fix: fix.map(moved),
-            check: check.map(moved),
+            fix: fix.map(shifted_rect),
+            check: check.map(shifted_rect),
             note_top: note_top + shift,
-            cancel: moved(cancel),
-            accept: moved(accept),
+            cancel: shifted_rect(cancel),
+            accept: shifted_rect(accept),
         }
     }
 
@@ -421,18 +421,19 @@ mod tests {
             width: 1000,
             height: 800,
         };
-        let plain = BranchFormLayout::new(&painter, &form("", ""), area);
+        let layout_without_error = BranchFormLayout::new(&painter, &form("", ""), area);
         let long_error = "Пробел в имени ветки недопустим - заменить его на дефис прямо сейчас?";
-        let wrong = BranchFormLayout::new(&painter, &form(long_error, "Заменить"), area);
-        assert!(wrong.rect.height > plain.rect.height);
-        assert_eq!(wrong.error_lines.len(), 2);
+        let layout_with_error =
+            BranchFormLayout::new(&painter, &form(long_error, "Заменить"), area);
+        assert!(layout_with_error.rect.height > layout_without_error.rect.height);
+        assert_eq!(layout_with_error.error_lines.len(), 2);
         let parts = [
-            wrong.close,
-            wrong.base.unwrap(),
-            wrong.name,
-            wrong.fix.unwrap(),
-            wrong.check.unwrap(),
-            wrong.accept,
+            layout_with_error.close,
+            layout_with_error.base.unwrap(),
+            layout_with_error.name,
+            layout_with_error.fix.unwrap(),
+            layout_with_error.check.unwrap(),
+            layout_with_error.accept,
         ];
         for pair in parts.windows(2) {
             assert!(pair[0].top + pair[0].height as i32 <= pair[1].top + 1);
@@ -443,17 +444,17 @@ mod tests {
             (f64::from(x), f64::from(rect.top) + 5.0)
         };
         assert_eq!(
-            wrong.under(middle(wrong.fix.unwrap())),
+            layout_with_error.under(middle(layout_with_error.fix.unwrap())),
             Some(BranchFormSpot::Fix)
         );
         assert_eq!(
-            wrong.under(middle(wrong.accept)),
+            layout_with_error.under(middle(layout_with_error.accept)),
             Some(BranchFormSpot::Accept)
         );
         assert_eq!(
-            wrong.under(middle(wrong.cancel)),
+            layout_with_error.under(middle(layout_with_error.cancel)),
             Some(BranchFormSpot::Cancel)
         );
-        assert_eq!(plain.fix, None);
+        assert_eq!(layout_without_error.fix, None);
     }
 }

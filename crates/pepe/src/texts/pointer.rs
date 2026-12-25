@@ -60,7 +60,8 @@ impl RowLayout<'_> {
     /// Края подписи свёрнутых строк `folded_label` в ряду `row`.
     pub(super) fn folded_label_edges(&self, row: &Row, folded_label: &str) -> HorizontalRange {
         let ui = self.style.scale.ui;
-        let indent = (row.laid.text().chars()).take_while(|character| character.is_whitespace());
+        let indent =
+            (row.laid_line.text().chars()).take_while(|character| character.is_whitespace());
         let content = self.char_ranges(row, row.from + indent.count(), usize::MAX);
         let left = (content.first()).map_or(self.text_left(row), |range| range.0);
 
@@ -593,7 +594,7 @@ impl Texts {
             },
             area: text_area(path.clone()),
             anchor: Anchor::Area(text_area(path.clone()), at),
-            acts: actions
+            actions: actions
                 .into_iter()
                 .filter_map(|(action, is_enabled)| is_enabled.then_some(action))
                 .collect(),

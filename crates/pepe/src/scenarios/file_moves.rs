@@ -31,7 +31,7 @@ const FILES: &[(&str, &str)] = &[
 /// Отдаёт фокус дереву и выбирает в нём строку `name`.
 fn select_row(h: &mut Harness, path: &str) {
     h.choose(path);
-    assert_eq!(h.see::<FileTree>(&()).unwrap().marked, 1);
+    assert_eq!(h.see::<FileTree>(&()).unwrap().marked_count, 1);
 }
 
 /// Нажимает клавишу и выполняет всё, что она начала.
@@ -100,7 +100,10 @@ fn changed_file_that_is_not_read_is_reported_once_or_asked_about_with_edits() {
         assert_eq!(h.questions(), 1);
         let dialog = question(h, "b.rs");
         assert_eq!(dialog.title, t(UiText::FileChangedOnDisk));
-        assert_eq!((h.text("b.rs"), h.dirty("b.rs")), ("xbeta\n".into(), true));
+        assert_eq!(
+            (h.text("b.rs"), h.is_dirty("b.rs")),
+            ("xbeta\n".into(), true)
+        );
         h.no_reads(false);
     });
 }

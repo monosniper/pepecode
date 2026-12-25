@@ -76,7 +76,7 @@ impl ServerFeatures {
 /// потому что в `lsp-types` 0.97 его нет.
 pub fn offers_hierarchy(result: &Value) -> bool {
     match result.pointer("/capabilities/typeHierarchyProvider") {
-        Some(Value::Bool(offered)) => *offered,
+        Some(Value::Bool(is_offered)) => *is_offered,
         Some(Value::Object(_)) => true,
         _ => false,
     }

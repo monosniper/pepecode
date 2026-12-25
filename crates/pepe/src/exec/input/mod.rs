@@ -319,11 +319,11 @@ pub enum Input {
         spot: HitSpot,
         autoscroll_seconds: Option<f64>,
     },
-    /// Захваченный указатель отпущен; `moved` - перед этим его тянули.
+    /// Захваченный указатель отпущен; `is_dragged` - перед этим его тянули.
     Release {
         at: Point,
         spot: HitSpot,
-        moved: bool,
+        is_dragged: bool,
     },
     Cancel(HitSpot),
     /// Колесо или тачпад в тех единицах, в которых их сообщает окно.

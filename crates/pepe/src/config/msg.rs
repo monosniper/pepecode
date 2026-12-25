@@ -22,7 +22,7 @@ pub enum ConfigMsg {
     SettingsPath {
         file: Option<PathBuf>,
         home: Option<PathBuf>,
-        shown: String,
+        display_path: String,
     },
     /// Записать значения в файл настроек; `None` удаляет строки ключа.
     Store(Vec<(String, Option<String>)>),

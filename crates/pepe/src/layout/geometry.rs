@@ -14,7 +14,7 @@ pub(super) fn dividers(views: &ViewReader) -> Vec<(HitSpot, draw::PixelRect, Axi
     let places = views.read::<SplitLayout>(&());
     let pane_dividers = places.into_iter().flat_map(|places| &places.dividers);
     let pane_dividers = pane_dividers.map(|divider| {
-        let spot = HitSpot::PaneDivider(divider.after);
+        let spot = HitSpot::PaneDivider(divider.pane_after);
 
         (spot, divider.gap, divider.axis)
     });

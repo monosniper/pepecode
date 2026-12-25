@@ -576,10 +576,13 @@ mod tests {
     /// Выполняет шаги отмены в том порядке, в каком их выполняет история.
     fn undo(mut steps: Vec<UndoStep>, trash: &FolderTrash) {
         steps.reverse();
-        let what = "перенос".into();
-        let record = crate::files::file_undo::UndoRecord { what, steps };
+        let operation_name = "перенос".into();
+        let record = crate::files::file_undo::UndoRecord {
+            operation_name,
+            steps,
+        };
         let outcome = crate::files::file_undo::run(record, true, trash);
-        assert_eq!(outcome.failed, None);
+        assert_eq!(outcome.error, None);
     }
 
     #[test]
@@ -680,7 +683,7 @@ mod tests {
     #[test]
     fn move_by_a_copy_keeps_the_time_and_the_attributes() {
         let dir = TempDir::new("moves-time");
-        let (source, moved) = (dir.join("src"), dir.join("dst"));
+        let (source, destination) = (dir.join("src"), dir.join("dst"));
         fs::create_dir_all(source.join("inner")).unwrap();
         let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
         for (name, mode) in [("a.rs", 0o644), ("inner/read-only.rs", 0o444)] {
@@ -694,13 +697,13 @@ mod tests {
         copy_all(&source, &copy, false).unwrap();
         assert_ne!(modified(copy.join("a.rs")), time);
         let has_attribute = crate::platform::set_attribute(&source.join("a.rs"), "v").is_ok();
-        copy_and_remove(&source, &moved, |from| fs::remove_dir_all(from)).unwrap();
+        copy_and_remove(&source, &destination, |from| fs::remove_dir_all(from)).unwrap();
         assert!(!source.exists());
         for name in ["a.rs", "inner/read-only.rs"] {
-            assert_eq!(modified(moved.join(name)), time, "{name}");
+            assert_eq!(modified(destination.join(name)), time, "{name}");
         }
         if has_attribute {
-            let value = crate::platform::attribute_value(&moved.join("a.rs"));
+            let value = crate::platform::attribute_value(&destination.join("a.rs"));
             assert_eq!(value.unwrap(), "v");
         }
     }

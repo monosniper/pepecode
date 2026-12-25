@@ -360,7 +360,7 @@ fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
         assert!(column > 20, "{column}");
         assert_eq!(h.focus(), area);
         h.key("Esc");
-        assert!(!h.visible(&INPUT_LINE));
+        assert!(!h.is_visible(&INPUT_LINE));
         assert_eq!((row_count(h, "a.rs"), h.focus()), (1, area.clone()));
         assert_eq!(h.exec.drawn(&area).count(), 1);
 
@@ -372,7 +372,7 @@ fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
         let active_file = h.see::<ShownFiles>(&()).unwrap().active().cloned();
         assert_eq!(active_file, Some(h.path("a.rs")));
         h.key("Esc");
-        assert!(!h.visible(&h.text_area("b.rs")));
+        assert!(!h.is_visible(&h.text_area("b.rs")));
         h.advance_and_wake(Duration::ZERO);
     });
 }

@@ -37,12 +37,12 @@
 
 # requests.08 назад F7 приходит на первое изменение
 @ changes/inline.rs
--            false => known.changes.last(),
-+            false => known.changes.first(),
+-            false => known_text.changes.last(),
++            false => known_text.changes.first(),
 
 # requests.09 развёрнутое сворачивается снова
 @ changes/inline.rs
--            inline.expanded.insert(key);
+-            inline.expanded_folds.insert(key);
 +            let _ = key;
 
 # requests.10 удалённые строки места не занимают

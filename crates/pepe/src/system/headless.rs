@@ -11,7 +11,7 @@ pub struct HeadlessWindow {
     pub system: Arc<RealSystem>,
     workers: WorkerThreads,
     /// Сколько работ начато и ещё не закончено.
-    pending: usize,
+    pending_count: usize,
 }
 
 impl HeadlessWindow {
@@ -26,41 +26,41 @@ impl HeadlessWindow {
             exec,
             workers: WorkerThreads::new(system.clone(), wake),
             system,
-            pending: 0,
+            pending_count: 0,
         }
     }
 
     /// Запускает работы, которые исполнитель взял из очередей.
     pub fn start_works(&mut self) {
         let works = self.exec.take_works();
-        self.pending += works.len();
+        self.pending_count += works.len();
         works.into_iter().for_each(|work| self.workers.start(work));
     }
 
     /// Отдаёт исполнителю готовый итог одной работы; `false` - готовых нет.
     pub fn deliver_finished(&mut self) -> bool {
-        let Some(finished) = self.workers.try_finished() else {
+        let Some(finished_work) = self.workers.try_finished() else {
             return false;
         };
-        self.pending -= 1;
-        self.exec.work_finished(finished);
+        self.pending_count -= 1;
+        self.exec.work_finished(finished_work);
 
         true
     }
 
     /// Ждёт итога одной работы не дольше `limit` и отдаёт его исполнителю; `false` - не дождался.
     pub fn wait(&mut self, limit: Duration) -> bool {
-        let Some(finished) = self.workers.wait_for(limit) else {
+        let Some(finished_work) = self.workers.wait_for(limit) else {
             return false;
         };
-        self.pending -= 1;
-        self.exec.work_finished(finished);
+        self.pending_count -= 1;
+        self.exec.work_finished(finished_work);
 
         true
     }
 
-    pub fn pending(&self) -> usize {
-        self.pending
+    pub fn pending_count(&self) -> usize {
+        self.pending_count
     }
 }
 

@@ -43,8 +43,8 @@
 
 # saving_and_closing.13.08 перечитать с правками - без вопроса
 @ disk/encoding.rs
--        if !text.dirty {
-+        if text.dirty || !text.dirty {
+-        if !text.is_dirty {
++        if text.is_dirty || !text.is_dirty {
 
 # saving_and_closing.13.09 перечитать в кодировке, в которой байты не читаются
 @ disk/encoding.rs
@@ -117,8 +117,8 @@
 
 # saving_and_closing.13.r05 на диске то же, что в правленом тексте, - вопрос
 @ disk/check.rs
--            DiskState::ForeignContent { .. } if text.dirty => {
-+            DiskState::ForeignContent { .. } | DiskState::OurContent { .. } if text.dirty => {
+-            DiskState::ForeignContent { .. } if text.is_dirty => {
++            DiskState::ForeignContent { .. } | DiskState::OurContent { .. } if text.is_dirty => {
 
 # saving_and_closing.13.r06 свои изменения - изменения снаружи
 @ disk/check.rs
@@ -185,7 +185,7 @@
 # saving_and_closing.6.05 вопрос о файле только для чтения стоит и после записи
 = запись, после которой текст чист, меняет отметку файла, и вопрос всё равно снимает проверка диска
 @ disk/mod.rs
--                        ConflictCause::ReadOnly { .. } => !text.dirty,
+-                        ConflictCause::ReadOnly { .. } => !text.is_dirty,
 +                        ConflictCause::ReadOnly { .. } => false,
 
 # saving_and_closing.6.06 проверка диска снимает вопрос о файле только для чтения

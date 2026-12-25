@@ -64,7 +64,7 @@ impl Piece {
         (self.left..=self.right()).contains(&at.x) && (self.top..=self.bottom()).contains(&at.y)
     }
 
-    pub fn meets(&self, rect: Rect) -> bool {
+    pub fn intersects(&self, rect: Rect) -> bool {
         self.left < rect.x + rect.width
             && rect.x < self.right()
             && self.top < rect.y + rect.height
@@ -167,7 +167,7 @@ fn pieces(list: &DrawList, line_height: f64) -> Vec<Piece> {
 }
 
 /// Элементы области `area` во всех местах, где она нарисована.
-pub(super) fn drawn(h: &Harness, area: &AreaKey) -> Vec<Piece> {
+pub(super) fn drawn_pieces(h: &Harness, area: &AreaKey) -> Vec<Piece> {
     let line_height = h.exec.views().style().line() as f64;
 
     h.exec
@@ -188,10 +188,10 @@ pub(super) fn frame(h: &Harness) -> Vec<Piece> {
 
 /// Цвет первой надписи `text` в области.
 pub(super) fn color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
-    let drawn = drawn(h, area);
-    let found = drawn.iter().find(|it| it.text() == Some(text));
+    let pieces = drawn_pieces(h, area);
+    let piece = pieces.iter().find(|it| it.text() == Some(text));
 
-    found.map(|it| it.color)
+    piece.map(|it| it.color)
 }
 
 /// Верх и высота ряда со строкой `line` текста `name` в координатах окна.
@@ -225,7 +225,7 @@ fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
         };
         let rect = place_of(&h.exec, &column).unwrap();
         assert!(rect.width > 0.0, "колонка показана");
-        let drawn = drawn(h, &column);
+        let pieces = drawn_pieces(h, &column);
         let middle = rect.x + rect.width / 2.0;
         let fill_color = |line: usize| {
             let (top, height) = row(h, "a.rs", line);
@@ -233,7 +233,7 @@ fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
                 x: middle,
                 y: top + height / 2.0,
             };
-            let mut fills = drawn.iter().filter(|it| it.mark == Mark::Fill);
+            let mut fills = pieces.iter().filter(|it| it.mark == Mark::Fill);
 
             fills.rfind(|it| it.covers(at)).map(|it| it.color)
         };
@@ -244,7 +244,7 @@ fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
             .enumerate()
         {
             let (top, height) = row(h, "a.rs", line);
-            let texts = drawn.iter().filter(|it| it.text().is_some());
+            let texts = pieces.iter().filter(|it| it.text().is_some());
             let labels = texts.filter(|it| (top..top + height).contains(&it.top));
             let expected = if is_committed { 2 } else { 0 };
             assert_eq!(labels.count(), expected, "строка {line}: автор и дата");
@@ -273,9 +273,9 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         "src/inner.rs",
         "clean/x.rs",
     ];
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = Harness::not_started(&files, reversed);
+        let mut h = Harness::not_started(&files, is_order_reversed);
         std::fs::write(h.path(".gitignore"), "*.log\n").unwrap();
         git(&h, &["init", "-q", "-b", "trunk"]);
         let mut arguments = vec!["add", "--"];
@@ -353,9 +353,14 @@ fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
         h.resize(1400.0, 800.0);
         assert_icons_not_glyphs(h, "пустой");
     });
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let dir = Harness::folder(&[]);
-        let mut h = Harness::with_root(dir, PathBuf::new(), window(1400.0, 800.0), reversed);
+        let mut h = Harness::with_root(
+            dir,
+            PathBuf::new(),
+            window(1400.0, 800.0),
+            is_order_reversed,
+        );
         h.begin();
         assert_icons_not_glyphs(&h, "стартовый");
         h.check();
@@ -389,14 +394,14 @@ fn crumb_parts_are_muted_but_the_last_and_a_chevron_stands_between() {
         h.settle();
         h.click(&h.text_area("a.rs"), 3, 9);
         h.settle();
-        let drawn = drawn(h, &breadcrumbs_area(h, "a.rs"));
-        let part = |name: &str| drawn.iter().find(|it| it.text() == Some(name)).cloned();
+        let pieces = drawn_pieces(h, &breadcrumbs_area(h, "a.rs"));
+        let part = |name: &str| pieces.iter().find(|it| it.text() == Some(name)).cloned();
         let (outer, inner) = (part("A").expect("A"), part("run").expect("run"));
         let theme = &DEFAULT_STYLE.theme;
         assert_eq!(inner.color, theme.text, "часть у курсора");
         assert_eq!(outer.color, theme.muted, "внешняя часть");
         assert!(outer.right() < inner.left);
-        let chevron = drawn
+        let chevron = pieces
             .iter()
             .find(|it| it.mark == Mark::Icon(Icon::ChevronRight));
         let chevron = chevron.expect("шеврон между частями");
@@ -498,13 +503,13 @@ fn answer_hierarchy(h: &mut Harness) {
 /// Значок наследования у строки `line` текста `name` и его цвет.
 fn method_icon(h: &Harness, name: &str, line: usize) -> Option<(Icon, u32)> {
     let (top, height) = row(h, name, line);
-    let drawn = drawn(h, &h.text_area(name));
+    let pieces = drawn_pieces(h, &h.text_area(name));
     let known_icons = [Icon::ImplUp, Icon::ImplDown].map(Mark::Icon);
-    let found = drawn
+    let piece = pieces
         .iter()
         .find(|it| known_icons.contains(&it.mark) && it.top >= top && it.top < top + height);
 
-    found.map(|it| match it.mark {
+    piece.map(|it| match it.mark {
         Mark::Icon(icon) => (icon, it.color),
         _ => unreachable!(),
     })
@@ -615,8 +620,8 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
             "блок оформлен"
         );
         let (top, height) = row(h, "vendor/lib.php", 3);
-        let drawn = drawn(h, &h.text_area("vendor/lib.php"));
-        let texts: Vec<&Piece> = (drawn.iter())
+        let pieces = drawn_pieces(h, &h.text_area("vendor/lib.php"));
+        let texts: Vec<&Piece> = (pieces.iter())
             // Номера строк к блоку не относятся.
             .filter(|it| {
                 it.text()
@@ -635,7 +640,7 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
             right - left
         );
         let background = DEFAULT_STYLE.theme.background;
-        let guide = drawn.iter().find(|it| {
+        let guide = pieces.iter().find(|it| {
             it.mark == Mark::Fill
                 && it.width <= 3.0
                 && it.right() <= left
@@ -647,15 +652,15 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
         assert!(
             guide.is_some_and(|it| it.color != background),
             "черта слева: {:?}",
-            drawn
+            pieces
                 .iter()
                 .filter(|it| it.mark == Mark::Fill && it.width <= 3.0)
                 .collect::<Vec<_>>()
         );
         let block = Rect::new(left, text_top, right - left, text_bottom - text_top);
         let brightness = |color: u32| (color >> 16 & 0xff) + (color >> 8 & 0xff) + (color & 0xff);
-        let darker = (drawn.iter())
-            .filter(|it| it.mark == Mark::Fill && it.meets(block))
+        let darker = (pieces.iter())
+            .filter(|it| it.mark == Mark::Fill && it.intersects(block))
             .find(|it| brightness(it.color) < brightness(background));
         assert!(darker.is_none(), "подложка темнее фона: {darker:?}");
     });
@@ -672,11 +677,11 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
         ("p/node_modules/m.js", "x\n"),
         ("far.rs", "x\n"),
     ];
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
         let dir = Harness::folder(files);
         let root = dir.join("p");
-        let mut h = Harness::with_root(dir, root, window(1600.0, 600.0), reversed);
+        let mut h = Harness::with_root(dir, root, window(1600.0, 600.0), is_order_reversed);
         h.begin();
         for name in [
             "p/shown.rs",
@@ -744,7 +749,7 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
                     "{guide:?} {divider:?}"
                 );
                 assert!(
-                    panes.iter().all(|pane| !guide.meets(*pane)),
+                    panes.iter().all(|pane| !guide.intersects(*pane)),
                     "не в редакторе: {guide:?} {panes:?}"
                 );
             }

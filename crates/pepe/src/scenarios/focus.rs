@@ -205,7 +205,7 @@ fn open_three_questions(h: &mut Harness) {
 fn disk_question_holds_the_keys_and_the_edits() {
     in_both_orders(FILES, |h| {
         open_three_questions(h);
-        assert!(h.visible(&h.question("a.rs")));
+        assert!(h.is_visible(&h.question("a.rs")));
         h.key("y");
         assert_eq!(h.text("a.rs"), "xa\n", "буквы - нет");
         h.key("Ctrl+Z");
@@ -216,13 +216,16 @@ fn disk_question_holds_the_keys_and_the_edits() {
         assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().position.column, 1);
         h.key("Esc");
         assert!(
-            h.visible(&h.question("a.rs")),
+            h.is_visible(&h.question("a.rs")),
             "щелчок и Esc вопрос не снимают"
         );
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "с диска\n");
-        assert_eq!((h.questions(), h.visible(&h.question("a.rs"))), (2, false));
+        assert_eq!(
+            (h.questions(), h.is_visible(&h.question("a.rs"))),
+            (2, false)
+        );
         h.key("y");
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.rs"), "с диска\n", "ответ дан - правится");
@@ -234,7 +237,7 @@ fn every_file_has_its_own_question_that_follows_its_tab() {
     in_both_orders(FILES, |h| {
         open_three_questions(h);
         let visible_questions =
-            |h: &Harness| ["a.rs", "b.rs", "c.rs"].map(|name| h.visible(&h.question(name)));
+            |h: &Harness| ["a.rs", "b.rs", "c.rs"].map(|name| h.is_visible(&h.question(name)));
         assert_eq!(visible_questions(h), [true, false, false]);
         h.key("Ctrl+Tab");
         assert_eq!(visible_questions(h), [false, false, true]);
@@ -406,7 +409,7 @@ fn esc_under_a_window_leaves_the_search_line() {
         assert!(h.see::<Prompt>(&()).is_some());
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Esc");
-        assert!(h.visible(&h.question("a.rs")));
+        assert!(h.is_visible(&h.question("a.rs")));
         assert!(h.see::<Prompt>(&()).is_some());
     });
 }
@@ -473,7 +476,7 @@ fn ctrl_acts_pass_the_disk_question_and_its_refusal_outlives_the_owner() {
         h.key("Ctrl+Z");
         assert_eq!((h.text("a.rs"), h.questions()), ("xa\n".into(), 3));
         h.key("Ctrl+Tab");
-        assert!(!h.visible(&h.question("a.rs")), "вкладка сменилась");
+        assert!(!h.is_visible(&h.question("a.rs")), "вкладка сменилась");
     });
 }
 

@@ -340,7 +340,7 @@ pub mod press {
 
     /// Нажатие клавиши `code`, которая даёт символ `symbol`. Shift в символе уже учтён, а с Ctrl
     /// буква даёт управляющий символ, как в xkb.
-    fn typed(symbol: char, code: KeyCode, mods: Mods) -> KeyPress {
+    fn char_press(symbol: char, code: KeyCode, mods: Mods) -> KeyPress {
         let text = match symbol.is_ascii_alphabetic() && mods.has(Mods::CTRL) {
             true => char::from(symbol.to_ascii_uppercase() as u8 & 0x1f).to_string(),
             false => symbol.to_string(),
@@ -363,7 +363,7 @@ pub mod press {
             false => char::from(letter.to_ascii_lowercase()),
         };
         match shortcut.key {
-            KeyName::Letter(letter) => typed(
+            KeyName::Letter(letter) => char_press(
                 letter_char(letter),
                 LETTERS[usize::from(letter - b'A')],
                 mods,
@@ -373,9 +373,11 @@ pub mod press {
                     true => SHIFTED_DIGITS.as_bytes()[usize::from(digit)].into(),
                     false => char::from(b'0' + digit),
                 };
-                typed(symbol, DIGITS[usize::from(digit)], mods)
+                char_press(symbol, DIGITS[usize::from(digit)], mods)
             }
-            KeyName::Num(digit) => typed(char::from(b'0' + digit), PAD[usize::from(digit)], mods),
+            KeyName::Num(digit) => {
+                char_press(char::from(b'0' + digit), PAD[usize::from(digit)], mods)
+            }
             KeyName::F(number) => KeyPress {
                 logical: Key::Named(FUNCTIONS[usize::from(number - 1)]),
                 physical: PhysicalKey::Code(F_PLACES[usize::from(number - 1)]),
@@ -399,7 +401,7 @@ pub mod press {
                     .find(|(key_name, _, _)| *key_name == key)
                     .expect("знак есть в таблице");
                 let (code, _) = SIGNS.iter().find(|(_, key_name)| *key_name == key).unwrap();
-                typed(
+                char_press(
                     if shift {
                         shifted_symbol
                     } else {
@@ -478,7 +480,7 @@ pub mod press {
             true => char.to_uppercase().next().unwrap(),
             false => char,
         };
-        let mut pressed = typed(symbol, code, mods);
+        let mut pressed = char_press(symbol, code, mods);
         // Управляющий символ xkb даёт только латиница.
         pressed.text = Some(symbol.to_string().into());
 

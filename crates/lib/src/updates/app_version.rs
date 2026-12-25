@@ -10,7 +10,7 @@ pub struct AppVersion {
     /// Коммит сборки; `None` - при сборке он не задан.
     pub commit: Option<String>,
     /// День выпуска; `None` - версия ещё не выпущена.
-    pub released: Option<Date>,
+    pub release_date: Option<Date>,
 }
 
 impl AppVersion {
@@ -31,7 +31,7 @@ impl AppVersion {
         AppVersion {
             number: number.into(),
             commit: (!commit.is_empty()).then(|| commit.into()),
-            released: release.and_then(|release| release.date),
+            release_date: release.and_then(|release| release.date),
         }
     }
 }
@@ -55,9 +55,9 @@ mod tests {
     fn day_of_release_is_taken_from_the_section_of_the_version() {
         let changelog = "## 1.1.0 - 2026-12-23\n- а\n## 1.0.0 - 2026-12-21\n- б\n## 0.9.0\n- в\n";
         let version = |number, commit| AppVersion::of(number, commit, changelog);
-        assert_eq!(version("1.0.0", "").released, Some((2026, 12, 21)));
-        assert_eq!(version("0.9.0", "").released, None);
-        assert_eq!(version("2.0.0", "").released, None);
+        assert_eq!(version("1.0.0", "").release_date, Some((2026, 12, 21)));
+        assert_eq!(version("0.9.0", "").release_date, None);
+        assert_eq!(version("2.0.0", "").release_date, None);
         assert_eq!(version("1.0.0", "").commit, None);
         assert_eq!(version("1.0.0", "0123abc").commit, Some("0123abc".into()));
     }
@@ -67,7 +67,7 @@ mod tests {
         let version = AppVersion {
             number: "1.0.0-beta.1".into(),
             commit: None,
-            released: None,
+            release_date: None,
         };
         assert_eq!(version.to_string(), "1.0.0-beta.1");
         let commit = Some("0123abc".into());
@@ -81,7 +81,7 @@ mod tests {
         let releases = changelog::parse(changelog::CHANGELOG);
         let first = releases.first().expect("список изменений пуст");
         assert_eq!(first.number, AppVersion::current().number);
-        assert_eq!(first.date, AppVersion::current().released);
+        assert_eq!(first.date, AppVersion::current().release_date);
         assert!(releases.iter().all(|release| !release.changes.is_empty()));
     }
 }

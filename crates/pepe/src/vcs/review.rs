@@ -335,26 +335,31 @@ impl Vcs {
     ) {
         let files = self.review().map(|review| Arc::clone(&review.files));
         let files = files.unwrap_or_default();
-        let ordered = super::request_panel::ordered(&files);
+        let file_order = super::request_panel::file_order(&files);
         let current = path.and_then(|path| {
             let name = path.strip_prefix(&self.root).ok()?.to_string_lossy();
 
-            ordered
+            file_order
                 .iter()
                 .position(|&index| files[index].file.path == name)
         });
-        let count = ordered.len() as isize;
+        let count = file_order.len() as isize;
         let next = match current {
             Some(current) if count > 0 => (current as isize + step).rem_euclid(count) as usize,
             _ => 0,
         };
-        if let Some(file) = ordered.get(next).map(|&index| files[index].clone()) {
+        if let Some(file) = file_order.get(next).map(|&index| files[index].clone()) {
             self.open_reviewed_file(&file, false, cx);
         }
     }
 
     /// Открывает файл запроса. Удалённого в каталоге запроса нет: его показывает "Сравнение".
-    pub(super) fn open_reviewed_file(&self, file: &ReviewedFile, aside: bool, cx: &mut Cx<Self>) {
+    pub(super) fn open_reviewed_file(
+        &self,
+        file: &ReviewedFile,
+        is_aside: bool,
+        cx: &mut Cx<Self>,
+    ) {
         if file.file.status == pepe_ui::git_status::GitStatus::Deleted {
             let Some(review) = self.review() else {
                 return;
@@ -374,7 +379,7 @@ impl Vcs {
             path: self.root.join(&file.file.path),
             at: None,
             params: OpenParams {
-                in_other_pane: aside,
+                in_other_pane: is_aside,
                 show: true,
                 cause: JumpCause::Jump,
                 ..OpenParams::default()

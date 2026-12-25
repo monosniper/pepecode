@@ -20,8 +20,8 @@
 
 # settings.21.06 вкладка файла настроек применяется уже при открытии
 @ config/mod.rs
--        if !is_just_opened && !tab.dirty && previous_tab != Some(tab) {
-+        if !tab.dirty && previous_tab != Some(tab) {
+-        if !is_just_opened && !tab.is_dirty && previous_tab != Some(tab) {
++        if !tab.is_dirty && previous_tab != Some(tab) {
 
 # settings.21.07 записанное значение не сверяет открытую вкладку файла
 @ config/mod.rs

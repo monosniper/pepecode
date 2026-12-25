@@ -190,8 +190,8 @@ impl Highlighting {
                 is_pending: true,
             };
             self.requests.insert(path.clone(), request);
-            let shown = cx.read::<ShownFiles>(&());
-            if !shown.is_some_and(|it| it.pane_of(path).is_some()) {
+            let shown_files = cx.read::<ShownFiles>(&());
+            if !shown_files.is_some_and(|it| it.pane_of(path).is_some()) {
                 self.request_parse(path, cx);
             }
             self.prioritize_visible(cx);
@@ -262,7 +262,7 @@ impl Highlighting {
         }
     }
 
-    fn parsed(
+    fn store_parse_result(
         &mut self,
         path: PathBuf,
         revision: u64,
@@ -364,7 +364,7 @@ impl Highlighting {
             });
         }
         let text = cx.read::<Text>(&path);
-        let is_same_content = text.is_some_and(|text| from_tabs || !text.dirty);
+        let is_same_content = text.is_some_and(|text| from_tabs || !text.is_dirty);
         let parsed_text = self.parsed_texts.get(&path).filter(|_| is_same_content);
         if let Some(line_colors) =
             parsed_text.and_then(|parsed_text| parsed_text.decorations.syntax_colors.clone())
@@ -416,7 +416,7 @@ impl Component for Highlighting {
                 path,
                 revision,
                 answer,
-            } => self.parsed(path, revision, answer, cx),
+            } => self.store_parse_result(path, revision, answer, cx),
             HighlightingMsg::Restart => self.restart(cx),
             HighlightingMsg::Ask(question, responder) => self.color_file(question, responder, cx),
             // Ответ уже дан или его даст очередь работ, поэтому отменять нечего.

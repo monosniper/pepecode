@@ -57,10 +57,16 @@ impl FileHighlight {
     pub fn replace(&mut self, range: Range<usize>, lines: impl IntoIterator<Item = LineSpans>) {
         let first = (self.chunks).partition_point(|chunk| chunk.end() < range.start);
         let last = (self.chunks).partition_point(|chunk| chunk.first_line < range.end.max(1));
-        let touched = &self.chunks[first..last.max(first)];
-        let first_line = touched.first().map_or(self.len(), |chunk| chunk.first_line);
-        let old_end = touched.last().map_or(first_line, Chunk::end);
-        let old_lines = || touched.iter().flat_map(|chunk| chunk.lines.iter().cloned());
+        let touched_chunks = &self.chunks[first..last.max(first)];
+        let first_line = touched_chunks
+            .first()
+            .map_or(self.len(), |chunk| chunk.first_line);
+        let old_end = touched_chunks.last().map_or(first_line, Chunk::end);
+        let old_lines = || {
+            touched_chunks
+                .iter()
+                .flat_map(|chunk| chunk.lines.iter().cloned())
+        };
         let new_lines: Vec<LineSpans> = (old_lines().take(range.start - first_line))
             .chain(lines)
             .chain(old_lines().skip(range.end - first_line))

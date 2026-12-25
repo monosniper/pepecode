@@ -168,9 +168,9 @@ fn rows(painter: &Painter, text: &str, max_width: f32) -> Vec<Range<usize>> {
         let mut index = start;
         for word in line.split_inclusive(' ') {
             let word_len = word.chars().count();
-            let joined = format!("{row_text}{word}");
-            if painter.width(FACE, joined.trim_end()) <= max_width {
-                (row_text, index) = (joined, index + word_len);
+            let joined_text = format!("{row_text}{word}");
+            if painter.width(FACE, joined_text.trim_end()) <= max_width {
+                (row_text, index) = (joined_text, index + word_len);
                 continue;
             }
             if !row_text.is_empty() {
@@ -222,16 +222,16 @@ mod tests {
 
     #[test]
     fn text_is_wrapped_by_words_and_long_words_by_characters() {
-        let shown = |text: &str, width: f32| {
+        let row_texts = |text: &str, width: f32| {
             with_layout(text, width, |_, layout| {
                 let rows = layout.rows.iter().map(|row| chars(text, row.clone()));
                 rows.collect::<Vec<_>>()
             })
         };
-        assert_eq!(shown("", 200.0), [""]);
-        assert_eq!(shown("раз\n\nдва\n", 200.0), ["раз", "", "два", ""]);
-        assert_eq!(shown("слово за словом", 90.0), ["слово за ", "словом"]);
-        let long = shown(&"ш".repeat(40), 100.0);
+        assert_eq!(row_texts("", 200.0), [""]);
+        assert_eq!(row_texts("раз\n\nдва\n", 200.0), ["раз", "", "два", ""]);
+        assert_eq!(row_texts("слово за словом", 90.0), ["слово за ", "словом"]);
+        let long = row_texts(&"ш".repeat(40), 100.0);
         assert!(
             long.len() > 2 && long.concat() == "ш".repeat(40),
             "{long:?}"

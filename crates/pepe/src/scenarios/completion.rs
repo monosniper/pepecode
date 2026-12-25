@@ -106,7 +106,7 @@ fn typed_letter_opens_the_list_of_the_server_and_tab_inserts() {
         assert_eq!(labels(h), None, "ответа ещё нет");
         h.settle();
         assert_eq!(labels(h), Some((vec!["alpha", "alpine"], 0)));
-        assert!(h.visible(&LIST));
+        assert!(h.is_visible(&LIST));
         h.key("Tab");
         assert_eq!(h.text("a.rs"), "alpha\nalpha\n");
         assert_eq!(caret(h, "a.rs"), TextPosition { line: 1, column: 5 });
@@ -332,7 +332,7 @@ fn list_rides_with_the_text_while_it_scrolls() {
             assert_eq!(distance_to_list(h, &text), distance);
         }
         assert!(top(h) > top_before, "текст ехал");
-        assert!(h.visible(&LIST));
+        assert!(h.is_visible(&LIST));
     });
 }
 
@@ -378,13 +378,13 @@ fn list_stands_over_the_find_line() {
         h.click(&h.text_area("a.rs"), 8, 2);
         h.key("p");
         h.settle();
-        assert!(h.visible(&INPUT_LINE), "строки поиска нет");
+        assert!(h.is_visible(&INPUT_LINE), "строки поиска нет");
         assert!(
             h.rows(&h.text_area("a.rs"))
                 .iter()
                 .any(|(_, it)| *it == text.replace("pp", "ppp"))
         );
-        assert!(h.visible(&LIST), "списка нет: {:?}", labels(h));
+        assert!(h.is_visible(&LIST), "списка нет: {:?}", labels(h));
         let order = &h.see::<crate::exec::view::Stack>(&()).unwrap().order;
         let order_index = |area| order.iter().position(|it| it == area).unwrap();
         assert!(order_index(&LIST) < order_index(&INPUT_LINE), "{order:?}");
@@ -426,7 +426,7 @@ fn closed_text_takes_the_list() {
         let path = h.path("a.rs");
         h.exec.send(TextsMsg::CloseDiscarding { paths: vec![path] });
         assert_eq!(labels(h), None);
-        assert!(!h.visible(&LIST));
+        assert!(!h.is_visible(&LIST));
     });
 }
 
@@ -506,10 +506,10 @@ fn wheel_over_a_short_list_rolls_the_text() {
 fn right_press_in_the_text_closes_the_list() {
     in_both_orders(FILES, |h| {
         open_long_text(h, |_| 2);
-        assert!(h.visible(&LIST));
+        assert!(h.is_visible(&LIST));
         let at = h.at(&h.text_area("a.rs"), 8, 3);
         h.click_at(at, Button::Right);
-        assert!(!h.visible(&LIST), "список закрыт");
+        assert!(!h.is_visible(&LIST), "список закрыт");
         assert!(h.popup(AreaId::Menu), "меню открыто");
     });
 }

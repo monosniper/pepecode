@@ -288,13 +288,17 @@ mod tests {
             selection: None,
             preedit: Some((2, 4)),
         };
-        let (shown, list) = fills(composing(Some(4)), true);
-        assert_eq!(shown[0], (2.0, 4.0, 1, theme.text), "черта под набираемым");
-        assert_eq!((shown[1].0, shown[1].2), (4.0, line_height));
-        assert_eq!((shown.len(), shown[1].3), (2, theme.cursor));
+        let (drawn_fills, list) = fills(composing(Some(4)), true);
+        assert_eq!(
+            drawn_fills[0],
+            (2.0, 4.0, 1, theme.text),
+            "черта под набираемым"
+        );
+        assert_eq!((drawn_fills[1].0, drawn_fills[1].2), (4.0, line_height));
+        assert_eq!((drawn_fills.len(), drawn_fills[1].3), (2, theme.cursor));
         let caret_left = list.text_caret().unwrap().0;
-        let (shown, list) = fills(composing(None), true);
-        assert_eq!(shown.len(), 1, "курсор скрыт");
+        let (drawn_fills, list) = fills(composing(None), true);
+        assert_eq!(drawn_fills.len(), 1, "курсор скрыт");
         assert!(list.text_caret().unwrap().0 < caret_left);
         let (_, list) = fills(composing(Some(4)), false);
         assert_eq!(list.text_caret(), None, "без фокуса не набирают");
@@ -327,9 +331,9 @@ mod tests {
             selection: Some((1, 5)),
             preedit: None,
         };
-        let (shown, _) = fills(input, true);
+        let (drawn_fills, _) = fills(input, true);
         let selection = DEFAULT_STYLE.theme.selection;
-        let selected = shown.iter().filter(|fill| fill.3 == selection);
+        let selected = drawn_fills.iter().filter(|fill| fill.3 == selection);
         let edges: Vec<(f32, f32)> = selected.map(|fill| (fill.0, fill.1)).collect();
         assert_eq!(edges, [(1.0, 3.0), (5.0, 7.0)]);
     }

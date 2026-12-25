@@ -15,18 +15,18 @@ pub struct Tab<'a> {
     pub name: &'a str,
     pub rect: Rect,
     /// Есть несохранённые правки.
-    pub dirty: bool,
+    pub is_dirty: bool,
     /// Файл не из проекта.
-    pub outside: bool,
+    pub is_outside_project: bool,
     /// У вкладки нет файла: имя приглушено.
-    pub untitled: bool,
+    pub is_untitled: bool,
     /// Путь файла и по чему выбирать цвет имени. Без них особым цветом выделен только файл не из
     /// проекта.
     pub tint: Option<(&'a Path, NameColors<'a>)>,
     /// Есть ли у файла замечания и есть ли среди них ошибка.
     pub problem_is_error: Option<bool>,
     /// Показана в своей панели.
-    pub shown: bool,
+    pub is_shown: bool,
     /// Под указателем.
     pub hovered: bool,
     /// Указатель на значке закрытия.
@@ -119,7 +119,7 @@ impl Painter<'_> {
                 };
                 self.out.round(edges, (top, fill_height), radius, color);
             };
-            let color = if tab.shown {
+            let color = if tab.is_shown {
                 fill_tab(if is_bottom_row { 10.0 } else { 6.0 }, theme.background);
                 shown_tab = Some((edges, top, is_bottom_row));
 
@@ -143,7 +143,7 @@ impl Painter<'_> {
                 self.out.push(Item::Fillet {
                     center: (corner_x, bottom),
                     radius,
-                    toward: (direction, 1.0),
+                    corner_direction: (direction, 1.0),
                     color: theme.background,
                 });
             }
@@ -218,7 +218,7 @@ impl Painter<'_> {
             close_left + close_width / 2.0,
             top as f32 + height as f32 / 2.0,
         );
-        if tab.dirty && !tab.hovered {
+        if tab.is_dirty && !tab.hovered {
             let dot_side = scale.size(5.0);
             let half = dot_side as f32 / 2.0;
             let top = (center_y - half).round() as i32;
@@ -228,7 +228,7 @@ impl Painter<'_> {
                 half,
                 theme.muted,
             );
-        } else if tab.shown || tab.hovered {
+        } else if tab.is_shown || tab.hovered {
             let color = if tab.close_hovered {
                 theme.text
             } else {
@@ -244,8 +244,8 @@ impl Painter<'_> {
         let left = left + scale.icon(Size::S16) + self.scaled(GAP);
         let color = match tab.tint {
             Some((path, names)) => name_color(theme, names, (path, false), color),
-            None if tab.untitled => theme.muted,
-            None if tab.outside => blend(color, theme.foreign, 170),
+            None if tab.is_untitled => theme.muted,
+            None if tab.is_outside_project => blend(color, theme.foreign, 170),
             None => color,
         };
         let at = (left, scale.centered(Face::Body, top, height));

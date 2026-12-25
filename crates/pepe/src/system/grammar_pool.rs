@@ -32,8 +32,8 @@ impl PoolState {
         is_background: bool,
     ) -> Result<T, String> {
         let failures = &mut self.unreported_failures;
-        let known = failures.iter().position(|(failed, _)| *failed == language);
-        match (&parsed, known) {
+        let failure_index = failures.iter().position(|(failed, _)| *failed == language);
+        match (&parsed, failure_index) {
             (Err(error), None) if is_background => {
                 log!("{}: {error}", language.id());
                 failures.push((language, error.clone()));

@@ -70,15 +70,16 @@ pub fn merged_text(
     (lines.join("\n"), blocks)
 }
 
-/// Места кусков `blocks` текста `merged` в нынешнем тексте `current`, который из него получился.
+/// Места кусков `blocks` текста `result_text` в нынешнем тексте `current`, который из него
+/// получился.
 pub fn placed_blocks(
     blocks: &[ResultBlock],
-    merged: &impl Lines,
+    result_text: &impl Lines,
     current: &impl Lines,
 ) -> Vec<ResultBlock> {
-    let changes = line_changes(merged, current);
+    let changes = line_changes(result_text, current);
     // Изменение у границы куска принадлежит куску, который оно задело.
-    let moved = |line: usize, is_end: bool| {
+    let shifted_line = |line: usize, is_end: bool| {
         let mut shift = 0;
         for change in &changes {
             let is_before = change.old.end < line || (change.old.end == line && is_end);
@@ -100,11 +101,11 @@ pub fn placed_blocks(
 
     (blocks.iter())
         .map(|it| {
-            let start = moved(it.lines.start, false);
+            let start = shifted_line(it.lines.start, false);
 
             ResultBlock {
                 block: it.block.clone(),
-                lines: start..moved(it.lines.end, true).max(start),
+                lines: start..shifted_line(it.lines.end, true).max(start),
             }
         })
         .collect()
@@ -116,14 +117,14 @@ pub fn placed_blocks(
 pub fn shift_blocks(blocks: &mut [ResultBlock], edit: &TextChange, line_count: usize) {
     let (start, old_end, new_end) = (&edit.start, &edit.old_end, &edit.new_end);
     let is_line_start = |point: &EditPoint| point.chars == 0;
-    let shifted = |line: usize| line + new_end.line - old_end.line;
-    let moved = |line: usize, is_after_empty: bool| match line {
+    let shifted_line = |line: usize| line + new_end.line - old_end.line;
+    let line_after_edit = |line: usize, is_after_empty: bool| match line {
         // Конец текста.
-        _ if line >= line_count => shifted(line),
+        _ if line >= line_count => shifted_line(line),
         _ if line < start.line || (line == start.line && !is_line_start(start)) => line,
         _ if line == start.line && !(is_after_empty && is_line_start(new_end)) => line,
         _ if line > old_end.line || (line == old_end.line && is_line_start(old_end)) => {
-            shifted(line)
+            shifted_line(line)
         }
         // Граница внутри заменённого: оно целиком достаётся куску перед ней.
         _ => new_end.line + usize::from(!is_line_start(new_end)),
@@ -142,7 +143,7 @@ pub fn shift_blocks(blocks: &mut [ResultBlock], edit: &TextChange, line_count: u
             let is_before_empty = borders.get(index + 1) == Some(&line);
             let border = match line >= line_count && is_before_empty && !is_after_empty {
                 true => line,
-                false => moved(line, is_after_empty),
+                false => line_after_edit(line, is_after_empty),
             };
             last = border.max(last);
 
@@ -185,7 +186,7 @@ pub fn conflict_state(
 
 /// Правка результата `current`, которая ставит на место куска строки `range` версии `side`; `None` -
 /// менять нечего.
-pub fn taken(
+pub fn side_edit(
     block: &ResultBlock,
     (side, range): (&impl Lines, Range<usize>),
     current: &impl Lines,
@@ -223,8 +224,8 @@ mod tests {
     impl Result {
         fn new(versions: [&str; 3]) -> Self {
             let versions = versions.map(text);
-            let (merged, blocks) = merged_text(&versions[0], &versions[1], &versions[2]);
-            let buffer = Buffer::decoded(Path::new("a"), merged.as_bytes(), None);
+            let (result_text, blocks) = merged_text(&versions[0], &versions[1], &versions[2]);
+            let buffer = Buffer::decoded(Path::new("a"), result_text.as_bytes(), None);
 
             Result {
                 editor: Editor::new(buffer),
@@ -267,7 +268,7 @@ mod tests {
                 MergeSide::Theirs => self.versions[2].clone(),
             };
             let range = conflict.side(side);
-            let edit = taken(&conflict, (&version, range), self.editor.buffer()).unwrap();
+            let edit = side_edit(&conflict, (&version, range), self.editor.buffer()).unwrap();
             self.run(Command::Replace(vec![edit]));
         }
 
@@ -363,10 +364,10 @@ mod tests {
     #[test]
     fn blocks_are_found_again_in_a_text_solved_before() {
         let versions = [BASE, OURS, THEIRS].map(text);
-        let (merged, blocks) = merged_text(&versions[0], &versions[1], &versions[2]);
+        let (result_text, blocks) = merged_text(&versions[0], &versions[1], &versions[2]);
         let current = text("ноль\nновая\n1\nтва\nтри\n3\n4\n6\nсвоё\n");
-        let placed = placed_blocks(&blocks, &text(&merged), &current);
-        let conflict = placed.iter().find(|it| it.is_conflict()).unwrap();
+        let current_blocks = placed_blocks(&blocks, &text(&result_text), &current);
+        let conflict = current_blocks.iter().find(|it| it.is_conflict()).unwrap();
         assert_eq!(conflict.lines, 3..5);
         let state = conflict_state(
             conflict,

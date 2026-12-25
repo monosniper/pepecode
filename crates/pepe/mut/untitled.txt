@@ -24,7 +24,7 @@
 
 # untitled.5 текст, который не сохранили перед выходом, остаётся в сеансе
 @ session/storage.rs
--        is_last && text.is_some_and(|text| text.dirty)
+-        is_last && text.is_some_and(|text| text.is_dirty)
 +        is_last && text.is_some_and(|_| false)
 
 # untitled.6 спасённый безымянный встаёт раньше вкладок сеанса
@@ -35,8 +35,8 @@
 
 # untitled.7 спасённый безымянный затирает другой текст
 @ session/storage.rs
--            let path = match is_taken(&rescued.path) {
-+            let path = match false && is_taken(&rescued.path) {
+-            let path = match is_taken(&rescued_file.path) {
++            let path = match false && is_taken(&rescued_file.path) {
 
 # untitled.8 курсор безымянного после сбоя - в начале
 @ texts/files.rs
@@ -57,8 +57,8 @@
 
 # untitled.11 новый файл в дерево не попадает
 @ disk/save_as.rs
--                moved: vec![target.clone()],
-+                moved: Vec::new(),
+-                created_or_deleted: vec![target.clone()],
++                created_or_deleted: Vec::new(),
 
 # untitled.12 о закрытом безымянном помнит история переходов
 @ history/mod.rs

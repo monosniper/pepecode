@@ -234,9 +234,9 @@ impl MergeLayout {
     }
 
     pub fn button_rect(&self, spot: MergeSpot) -> Option<Rect> {
-        let found = self.spots.iter().find(|(it, _)| *it == spot);
+        let button = self.spots.iter().find(|(it, _)| *it == spot);
 
-        found.map(|(_, rect)| *rect)
+        button.map(|(_, rect)| *rect)
     }
 
     /// Место строк крайней колонки.
@@ -542,7 +542,7 @@ impl MergeView<'_> {
                     height: (line_height as i32 + line.top.min(0)).max(0) as usize,
                 };
                 painter.part(clip, |painter| {
-                    let laid = (painter.fonts).lay_code(
+                    let laid_line = (painter.fonts).lay_code(
                         &line.text,
                         (pepe_core::TAB_WIDTH, 0, None),
                         painter.style.scale,
@@ -552,11 +552,11 @@ impl MergeView<'_> {
                         true => (theme.dim, None),
                         false => (theme.text, line.colors.clone()),
                     };
-                    (painter.out).code(&Arc::clone(&laid), (-shift, top), color, colors);
-                    if line.is_refused && laid.width() > 0.0 {
+                    (painter.out).code(&Arc::clone(&laid_line), (-shift, top), color, colors);
+                    if line.is_refused && laid_line.width() > 0.0 {
                         let middle = top + line_height as i32 / 2;
                         let thickness = scale.size(1.0);
-                        let edges = (-shift, laid.width() - shift);
+                        let edges = (-shift, laid_line.width() - shift);
                         painter.out.fill(edges, middle, thickness, theme.dim);
                     }
                 });

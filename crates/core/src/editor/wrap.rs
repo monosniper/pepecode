@@ -183,9 +183,9 @@ fn measure(text: &str, start: usize, inlays: &[Inlay], tab_width: usize) -> usiz
 /// Сколько ячеек занимают подсказки `inlays` перед графемой `grapheme`.
 fn inlay_cells(inlays: &[Inlay], grapheme: &cells::Grapheme) -> usize {
     let range = grapheme.column..grapheme.next();
-    let preceding = (inlays.iter()).filter(|inlay| range.contains(&inlay.at.column));
+    let preceding_inlays = (inlays.iter()).filter(|inlay| range.contains(&inlay.at.column));
 
-    preceding.map(Inlay::cells).sum()
+    preceding_inlays.map(Inlay::cells).sum()
 }
 
 /// `push_breaks` для строки `text` с табами, широкими символами или подсказками `inlays`: проходит

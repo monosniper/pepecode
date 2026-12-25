@@ -228,14 +228,14 @@ pub(super) fn paint(
             (focused == Some(0), hovered_row),
         );
         for (index, row) in view.rows.iter().enumerate() {
-            let rect = shifted(layout.row(index), shift);
+            let rect = shifted_rect(layout.row(index), shift);
             let is_hovered = hovered_row == Some((index + 1, None));
             paint_row(painter, row, rect, (focused == Some(index + 1), is_hovered));
         }
     });
 }
 
-fn shifted(rect: Rect, shift: i32) -> Rect {
+fn shifted_rect(rect: Rect, shift: i32) -> Rect {
     Rect {
         top: rect.top + shift,
         ..rect
@@ -279,7 +279,7 @@ fn paint_status(
     (is_selected, hovered): (bool, Option<(usize, Option<RowPart>)>),
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    let rect = shifted(layout.status, shift);
+    let rect = shifted_rect(layout.status, shift);
     painter.out.round(
         (rect.left, rect.right()),
         (rect.top, rect.height),
@@ -303,10 +303,10 @@ fn paint_status(
     painter.out.text(&text, at, theme.text);
     if let Some((label, link)) = status.link.zip(layout.link) {
         let is_hovered = hovered == Some((0, Some(RowPart::Link)));
-        painter.link(Face::Body, label, shifted(link, shift), is_hovered);
+        painter.link(Face::Body, label, shifted_rect(link, shift), is_hovered);
     }
     if let Some((button, button_rect)) = status.button.zip(layout.button) {
-        let button_rect = shifted(button_rect, shift);
+        let button_rect = shifted_rect(button_rect, shift);
         if is_selected && !button.disabled {
             painter.focus_ring(button_rect, painter.scaled(6.0), theme.hover);
         }

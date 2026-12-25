@@ -68,15 +68,15 @@ impl DialogView {
         let asides = self
             .check_asides
             .iter()
-            .map(|(text, muted)| (&text[..], *muted));
+            .map(|(text, is_muted)| (&text[..], *is_muted));
         let asides = asides.chain(std::iter::repeat(("", false)));
         let checks = self.checks.iter().zip(asides);
-        let checks = checks.map(|((name, dir, on), (aside, muted))| Check {
+        let checks = checks.map(|((name, dir, is_checked), (aside, is_muted))| Check {
             name,
             dir,
-            on: *on,
+            is_checked: *is_checked,
             aside,
-            muted,
+            is_muted,
         });
         let checks: Vec<Check> = checks.collect();
         let files = self.files.iter().map(|row| ModalFile {
@@ -132,7 +132,7 @@ pub struct OpenMenuView {
     pub top: f64,
     pub two_line_rows: bool,
     /// Набранный текст: видны строки, которые с ним совпали.
-    pub typed: String,
+    pub typed_text: String,
     pub places: Option<LocationsView>,
 }
 
@@ -142,7 +142,7 @@ pub struct LocationsView {
     pub title: String,
     pub name: String,
     pub counter: String,
-    pub hidden: Option<u8>,
+    pub hidden_kinds: Option<u8>,
 }
 
 /// Список в своём окошке: меню или дополнение. Место для него находит `place_list`, а раскладывает
@@ -186,7 +186,7 @@ impl OpenMenuView {
     /// Строит список с углом в точке `at`, прокрученный до `scrolled`, и передаёт его в `callback`.
     pub(super) fn with<R>(
         &self,
-        (at, scrolled): ((f64, f64), f64),
+        (at, scroll_offset): ((f64, f64), f64),
         style: &UiStyle,
         callback: impl FnOnce(&PopupView) -> R,
     ) -> R {
@@ -202,37 +202,40 @@ impl OpenMenuView {
                     }),
                     marks: (&visible_item.marks.0, &visible_item.marks.1),
                     icon: row_icon(item),
-                    code: item.code.as_ref().map(|code| (&code.spans[..], code.found)),
+                    code: item
+                        .code
+                        .as_ref()
+                        .map(|code| (&code.spans[..], code.match_range)),
                     forget: item.removable,
                     disabled: self.disabled.get(row).copied().unwrap_or_default(),
                 }
             })
             .collect();
-        let hidden = self.places.as_ref().and_then(|places| places.hidden);
-        let filters: Vec<_> = hidden.map_or(Vec::new(), |hidden| {
+        let hidden_kinds = self.places.as_ref().and_then(|places| places.hidden_kinds);
+        let filters: Vec<_> = hidden_kinds.map_or(Vec::new(), |hidden_kinds| {
             let usages = USAGE_KINDS.iter().enumerate();
 
             usages
-                .map(|(bit, &(icon, tip))| (icon, t(tip), hidden & 1 << bit != 0))
+                .map(|(bit, &(icon, tip))| (icon, t(tip), hidden_kinds & 1 << bit != 0))
                 .collect()
         });
         let kind = match &self.places {
             Some(places) => PopupKind::Locations {
                 title: &places.title,
                 name: &places.name,
-                typed: &self.typed,
+                typed_text: &self.typed_text,
                 counter: &places.counter,
                 filters: &filters,
-                wide: self.items.iter().any(|item| item.code.is_some()),
+                is_wide: self.items.iter().any(|item| item.code.is_some()),
             },
             None => PopupKind::Menu {
-                tall: self.two_line_rows,
+                is_tall: self.two_line_rows,
             },
         };
 
         callback(&PopupView {
             at,
-            scrolled,
+            scroll_offset,
             rows: &rows,
             selected: self.selected,
             kind,

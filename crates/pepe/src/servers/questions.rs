@@ -7,7 +7,7 @@ use super::*;
 
 /// Ответ спросившему о тексте `revision` из ответа `answer` сервера.
 fn response(revision: u64, answer: Answer<ServerReply>) -> ServerResponse {
-    let text_answer = |found| TextAnswer { revision, found };
+    let text_answer = |answer| TextAnswer { revision, answer };
     match answer {
         Answer::Cached(ServerReply(Ok(found))) => ServerResponse::Cached(text_answer(found)),
         Answer::Fresh(ServerReply(Ok(found))) => ServerResponse::Fresh(text_answer(found)),
@@ -39,8 +39,8 @@ impl Servers {
                 self.set_stage(module, ServerStage::Idle, cx);
             }
         }
-        let since = cx.now;
-        self.ask_or_wait(question, responder, since, cx);
+        let asked_at = cx.now;
+        self.ask_or_wait(question, responder, asked_at, cx);
     }
 
     /// Передаёт вопрос серверу от имени спросившего. Если сервер не готов, вопрос ждёт; если
@@ -49,7 +49,7 @@ impl Servers {
         &mut self,
         question: ServerQuestion,
         responder: Responder<Self>,
-        since: Instant,
+        asked_at: Instant,
         cx: &mut Cx<Self>,
     ) {
         let Some(text) = cx.read::<Text>(&question.path) else {
@@ -99,11 +99,11 @@ impl Servers {
             if !(waits_for_text || starts_server) || !self.is_expected(module) {
                 return refuse(responder, NoAnswerReason::NotReady, cx);
             }
-            if let Some(waiting_questions) = self.waiting.get_mut(&(), cx) {
+            if let Some(waiting_questions) = self.waiting_questions.get_mut(&(), cx) {
                 waiting_questions.0.push(WaitingQuestion {
                     question,
                     responder,
-                    since,
+                    asked_at,
                     module,
                 });
             }
@@ -122,8 +122,11 @@ impl Servers {
         let is_word_renamed = matches!(question.kind, QuestionKind::PrepareRename(_))
             && known_features.is_some_and(|it| !it.features.prepare_rename);
         if is_word_renamed {
-            let found = Arc::new(ServerAnswer::RenameTarget(RenameTarget::Word));
-            let answer = ServerResponse::Fresh(TextAnswer { revision, found });
+            let rename_target = Arc::new(ServerAnswer::RenameTarget(RenameTarget::Word));
+            let answer = ServerResponse::Fresh(TextAnswer {
+                revision,
+                answer: rename_target,
+            });
             return cx.answer(responder, Reply::Answered(answer));
         }
         if needs_current_text {
@@ -158,20 +161,20 @@ impl Servers {
         if !known_features.features.project_symbols {
             return refuse(responder, NoAnswerReason::Unable, cx);
         }
-        let query = ask::project_symbols(&process.subscription, question.typed);
+        let query = ask::project_symbols(&process.subscription, question.typed_text);
         cx.answer_with_query(responder, query, |answer| response(0, answer));
     }
 
     /// Задаёт ждущие вопросы ещё раз; те, на которые сервер не готов ответить, ждут дальше.
     pub(super) fn retry_waiting(&mut self, cx: &mut Cx<Self>) {
         if self
-            .waiting
+            .waiting_questions
             .get(&())
             .is_none_or(|waiting_questions| waiting_questions.0.is_empty())
         {
             return;
         }
-        let waiting_questions = self.waiting.get_mut(&(), cx);
+        let waiting_questions = self.waiting_questions.get_mut(&(), cx);
         for waiting_question in waiting_questions
             .map(|waiting_questions| std::mem::take(&mut waiting_questions.0))
             .unwrap_or_default()
@@ -179,7 +182,7 @@ impl Servers {
             self.ask_or_wait(
                 waiting_question.question,
                 waiting_question.responder,
-                waiting_question.since,
+                waiting_question.asked_at,
                 cx,
             );
         }
@@ -193,13 +196,13 @@ impl Servers {
         cx: &mut Cx<Self>,
     ) {
         if !self
-            .waiting
+            .waiting_questions
             .get(&())
             .is_some_and(|waiting_questions| waiting_questions.0.iter().any(&is_matching))
         {
             return;
         }
-        let Some(waiting_questions) = self.waiting.get_mut(&(), cx) else {
+        let Some(waiting_questions) = self.waiting_questions.get_mut(&(), cx) else {
             return;
         };
         for waiting_question in waiting_questions

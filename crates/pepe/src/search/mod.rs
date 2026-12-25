@@ -81,11 +81,11 @@ struct SavedSearch {
 pub struct Search {
     line: TrackedMap<SearchLine>,
     text_matches: TrackedMap<TextMatches>,
-    previewed: TrackedMap<PreviewedFile>,
+    previewed_file: TrackedMap<PreviewedFile>,
     /// Есть, пока открыто окошко поиска по проекту.
     backdrop: TrackedMap<Backdrop>,
-    saved: SavedSearch,
-    /// Проект, к которому относится `saved`.
+    saved_search: SavedSearch,
+    /// Проект, к которому относится `saved_search`.
     root: Option<PathBuf>,
     /// Сколько строк поиска открыто за всё время: по этому числу они получают номера.
     opened_count: u64,
@@ -103,7 +103,7 @@ views_from_state! { Search {
         Area(BACKDROP),
         Place(PlaceId { area: BACKDROP, parent: BACKDROP }),
     }
-    previewed: PreviewedFile[path: PathBuf] => {
+    previewed_file: PreviewedFile[path: PathBuf] => {
         Place(PlaceId { area: AreaKey { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: INPUT_LINE }),
     }
 } }
@@ -118,7 +118,10 @@ impl Search {
         cx: &mut Cx<Self>,
     ) {
         self.opened_count += 1;
-        let flags = self.line.get(&()).map_or(self.saved.flags, |it| it.flags);
+        let flags = self
+            .line
+            .get(&())
+            .map_or(self.saved_search.flags, |it| it.flags);
         let line = SearchLine::new((self.opened_count, cause), text, replacement, flags, mode);
         let keeps_matches = matches!(line.mode, SearchMode::Find(_));
         if matches!(line.mode, SearchMode::Grep(_)) {
@@ -144,7 +147,7 @@ impl Search {
 
     /// Отменяет работы закрытой строки и сохраняет то, что пригодится следующей.
     fn close_and_keep(&mut self, line: SearchLine, cx: &mut Cx<Self>) {
-        self.saved.flags = line.flags;
+        self.saved_search.flags = line.flags;
         match line.mode {
             SearchMode::Find(_) => {
                 cx.cancel(find::FIND);
@@ -154,7 +157,7 @@ impl Search {
             }
             SearchMode::File(files) => {
                 cx.cancel(RANK_FILES);
-                self.saved.files = files;
+                self.saved_search.files = files;
             }
             SearchMode::Symbol(symbols) => symbols.cancel(cx),
             SearchMode::FileSymbol(_) => {}
@@ -170,11 +173,11 @@ impl Search {
         let line = self.line.get(&());
         let files = match line.map(|line| &line.mode) {
             Some(SearchMode::File(files)) => files,
-            _ => &self.saved.files,
+            _ => &self.saved_search.files,
         };
 
         SavedSearch {
-            flags: line.map_or(self.saved.flags, |line| line.flags),
+            flags: line.map_or(self.saved_search.flags, |line| line.flags),
             files: files.without_results(),
             ..SavedSearch::default()
         }
@@ -184,8 +187,8 @@ impl Search {
     fn forget_project(&mut self, cx: &mut Cx<Self>) {
         self.close(cx);
         cx.cancel(SCAN_PROJECT);
-        self.saved = SavedSearch {
-            flags: self.saved.flags,
+        self.saved_search = SavedSearch {
+            flags: self.saved_search.flags,
             ..SavedSearch::default()
         };
     }
@@ -200,7 +203,7 @@ impl Search {
             matches!(line.mode, SearchMode::Find(_)),
             line.mode.name_list().is_some(),
         );
-        let aside = action == KeyAction::ListOpenAside
+        let is_aside = action == KeyAction::ListOpenAside
             || cx.views().are_modifiers_held(Gesture::Aside.mods());
         match action {
             KeyAction::CommonCancel
@@ -225,22 +228,22 @@ impl Search {
                 match action {
                     _ if line.replace_focused => self.replace_one(cx),
                     KeyAction::FindSelectFound => self.select_found(cx),
-                    _ => self.jump(if aside { -1 } else { 1 }, cx),
+                    _ => self.jump(if is_aside { -1 } else { 1 }, cx),
                 }
             }
             KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound
                 if is_by_name =>
             {
-                self.open_named(aside, cx);
+                self.open_named(is_aside, cx);
             }
             KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound => {
-                self.accept_selected(aside, cx)
+                self.accept_selected(is_aside, cx)
             }
             KeyAction::FindNext | KeyAction::ListDown if is_find => self.jump(1, cx),
             KeyAction::FindPrev | KeyAction::ListUp if is_find => self.jump(-1, cx),
             _ if self.handle_list_action(action, cx) => {}
             _ => self.edit_field(cx, |field, number, cx| {
-                let on_paste = move |pasted| SearchMsg::Pasted(number, pasted);
+                let on_paste = move |clipboard| SearchMsg::Pasted(number, clipboard);
 
                 field.act_with_clipboard(action, on_paste, cx)
             }),
@@ -281,11 +284,11 @@ impl Search {
     }
 
     /// Открывает выбранное в окошке поиска по имени.
-    fn open_named(&mut self, aside: bool, cx: &mut Cx<Self>) {
+    fn open_named(&mut self, is_aside: bool, cx: &mut Cx<Self>) {
         match self.line.get(&()).map(|line| &line.mode) {
-            Some(SearchMode::File(_)) => self.open_file(aside, cx),
-            Some(SearchMode::Symbol(_)) => self.open_symbol(aside, cx),
-            Some(SearchMode::FileSymbol(_)) => self.open_file_symbol(aside, cx),
+            Some(SearchMode::File(_)) => self.open_file(is_aside, cx),
+            Some(SearchMode::Symbol(_)) => self.open_symbol(is_aside, cx),
+            Some(SearchMode::FileSymbol(_)) => self.open_file_symbol(is_aside, cx),
             Some(SearchMode::Find(_) | SearchMode::Grep(_)) | None => {}
         }
     }
@@ -452,9 +455,9 @@ impl Component for Search {
             SearchMsg::Step { back } => self.jump(if back { -1 } else { 1 }, cx),
             SearchMsg::Found {
                 revision,
-                then: after,
+                after_search,
                 answer,
-            } => self.matches_found(revision, after, answer, cx),
+            } => self.matches_found(revision, after_search, answer, cx),
             SearchMsg::Replaced {
                 revision,
                 all: replaced_count,
@@ -466,7 +469,7 @@ impl Component for Search {
             SearchMsg::SymbolLocated(answer) => Self::symbol_located(answer, cx),
             SearchMsg::ColorsReceived { path, reply } => self.colors_received(&path, reply, cx),
             SearchMsg::Planned(answer) => self.plan_received(answer, cx),
-            SearchMsg::Pasted(number, pasted) => self.text_pasted(number, pasted, cx),
+            SearchMsg::Pasted(number, clipboard) => self.text_pasted(number, clipboard, cx),
         }
     }
 
@@ -478,11 +481,15 @@ impl Component for Search {
                 path,
                 cause: JumpCause::SearchResult,
                 ..
-            }) if self.grep().is_some() && self.previewed.get(path).is_some() => self.close(cx),
+            }) if self.grep().is_some() && self.previewed_file.get(path).is_some() => {
+                self.close(cx)
+            }
             // Список файлов читается заново, только если какие-то появились или пропали.
-            Event::Disk(DiskEvent::Changed { moved, .. }) => {
+            Event::Disk(DiskEvent::Changed {
+                created_or_deleted, ..
+            }) => {
                 self.mark_outdated(cx);
-                if !moved.is_empty() {
+                if !created_or_deleted.is_empty() {
                     self.files_moved(cx);
                 }
             }
@@ -598,7 +605,7 @@ impl Component for Search {
     /// Закрывает строку и забывает найденное; переключатели и файлы проекта остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Self {
-            saved: self.state_after_panic(),
+            saved_search: self.state_after_panic(),
             root: self.root.take(),
             opened_count: self.opened_count,
             ..Self::default()

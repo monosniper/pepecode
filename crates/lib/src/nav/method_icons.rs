@@ -27,7 +27,7 @@ pub struct MethodLinks {
 /// Связь метода с методами родителя или наследников: где они и что сказать о ней в подсказке.
 struct MethodRelation {
     to_parent: bool,
-    inherited: bool,
+    is_inherited: bool,
     targets: Vec<(PathBuf, TextPosition)>,
     tooltip: String,
 }
@@ -69,13 +69,13 @@ impl Hierarchy {
         steps: &mut Vec<HierarchyStep>,
     ) -> Vec<TypeKey> {
         let mut subtypes: Vec<TypeKey> = Vec::new();
-        let mut seen = BTreeSet::from([key.clone()]);
+        let mut visited_types = BTreeSet::from([key.clone()]);
         let mut current_level = vec![key.clone()];
         for _ in 0..MAX_DEPTH {
             let mut next_level = Vec::new();
             for type_key in &current_level {
                 for subtype in self.related_types(type_key, true, steps) {
-                    if seen.insert(subtype.clone()) {
+                    if visited_types.insert(subtype.clone()) {
                         subtypes.push(subtype.clone());
                         next_level.push(subtype.clone());
                     }
@@ -135,7 +135,7 @@ impl Hierarchy {
                 };
                 let relation = MethodRelation {
                     to_parent: true,
-                    inherited: !is_interface,
+                    is_inherited: !is_interface,
                     targets: vec![(file, method_position)],
                     tooltip: tooltip.to_string(),
                 };
@@ -149,7 +149,7 @@ impl Hierarchy {
             }
             let relation = MethodRelation {
                 to_parent: false,
-                inherited: true,
+                is_inherited: true,
                 tooltip: Phrase::OverriddenIn(targets.len()).to_string(),
                 targets,
             };
@@ -198,7 +198,7 @@ impl Hierarchy {
             method_icons.push(MethodIcon {
                 line,
                 to_parent: has_parent,
-                inherited: relations.iter().any(|relation| relation.inherited),
+                is_inherited: relations.iter().any(|relation| relation.is_inherited),
                 tooltip: Arc::from(tooltips.join("; ")),
             });
             links.push(MethodLinks {
@@ -222,7 +222,7 @@ pub fn shift(
 ) {
     let new_line = |line| moved_line(line, edits);
     links.retain_mut(|link| new_line(link.line).map(|line| link.line = line).is_some());
-    let shifted = method_icons.iter().filter_map(|icon| {
+    let shifted_icons = method_icons.iter().filter_map(|icon| {
         let new_line = new_line(icon.line)?;
 
         Some(MethodIcon {
@@ -230,7 +230,7 @@ pub fn shift(
             ..icon.clone()
         })
     });
-    let mut shifted: Vec<_> = shifted.collect();
-    shifted.dedup_by_key(|icon| icon.line);
-    *method_icons = Arc::new(shifted);
+    let mut shifted_icons: Vec<_> = shifted_icons.collect();
+    shifted_icons.dedup_by_key(|icon| icon.line);
+    *method_icons = Arc::new(shifted_icons);
 }

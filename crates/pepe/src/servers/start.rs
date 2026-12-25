@@ -173,7 +173,7 @@ impl Servers {
         });
         let process = RunningServer {
             subscription,
-            started: cx.now,
+            started_at: cx.now,
             known_features: None,
             indexing: ServerProgress::default(),
             busy: None,
@@ -263,7 +263,7 @@ impl Servers {
         let Some(process) = self.remove_process(command, cx) else {
             return;
         };
-        if failure.is_none() && cx.now.saturating_duration_since(process.started) >= SHORT_LIFE {
+        if failure.is_none() && cx.now.saturating_duration_since(process.started_at) >= SHORT_LIFE {
             self.prepare_all(cx);
             return cx.send(StatusMsg::Show(t(UiText::ServerRestarted).into()));
         }

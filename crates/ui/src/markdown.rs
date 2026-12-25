@@ -495,12 +495,12 @@ mod tests {
     fn pictures_are_blocks_with_their_alt_link_and_raster() {
         let text = "до ![Схема](img/a.png) после\n\n[![b](i.svg)](https://x.org)\n\n\
                     <p><img width=\"20\" src='h.png' alt=\"Логотип\"></p>\n";
-        let mut loaded = Vec::new();
+        let mut loaded_sources = Vec::new();
         let blocks = blocks_with(text, &mut |src| {
-            loaded.push(src.to_owned());
+            loaded_sources.push(src.to_owned());
             None
         });
-        assert_eq!(loaded, ["img/a.png", "i.svg", "h.png"]);
+        assert_eq!(loaded_sources, ["img/a.png", "i.svg", "h.png"]);
         let alt_text = |block: &Block| {
             block
                 .runs

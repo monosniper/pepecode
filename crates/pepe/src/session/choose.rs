@@ -274,11 +274,11 @@ pub(super) fn recent(system: &dyn crate::system::System) -> Vec<(PathBuf, String
         .unwrap_or_default()
         .unwrap_or_default();
     let home = system.home().unwrap_or_default();
-    let existing = parse(&recent_list)
+    let existing_projects = parse(&recent_list)
         .into_iter()
         .filter(|path| system.is_dir(path));
 
-    existing
+    existing_projects
         .map(|path| {
             let label = shorten_home(&path, &home);
 

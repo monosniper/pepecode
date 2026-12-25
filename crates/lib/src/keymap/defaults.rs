@@ -473,12 +473,12 @@ impl Bindings {
                 if has_no_modifiers && shortcut.key.types_text() && types_in(context) {
                     return Err(BindError::TypesText(shortcut, context));
                 }
-                let rivals = table.iter().filter(|binding| {
+                let conflicting_bindings = table.iter().filter(|binding| {
                     binding.context == context
                         && binding.shortcut == shortcut
                         && binding.act != action
                 });
-                for binding in rivals {
+                for binding in conflicting_bindings {
                     if binding.fixed {
                         return Err(BindError::TakenByFixed(shortcut, context));
                     }

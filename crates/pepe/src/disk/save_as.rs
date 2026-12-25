@@ -26,10 +26,10 @@ use crate::{
 
 const SAVE_DIALOG: RequestSlot = RequestSlot::new("save dialog");
 
-/// Путь текста, открытого под номером `opened`: его могли переименовать, пока выбирали файл.
-fn path_of(opened: u64, cx: &Cx<Disk>) -> Option<PathBuf> {
+/// Путь текста, открытого под номером `opening_id`: его могли переименовать, пока выбирали файл.
+fn path_of(opening_id: u64, cx: &Cx<Disk>) -> Option<PathBuf> {
     let is_same =
-        |path: &&PathBuf| (cx.read::<Text>(path)).is_some_and(|text| text.opened == opened);
+        |path: &&PathBuf| (cx.read::<Text>(path)).is_some_and(|text| text.opening_id == opening_id);
 
     cx.ids::<Text>().find(is_same).cloned()
 }
@@ -38,13 +38,13 @@ impl Disk {
     /// Спросит, под каким именем записать текст `path`: сразу или после тех, о ком спрашивает
     /// сейчас.
     pub(super) fn save_as(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(opened) = cx.read::<Text>(path).map(|text| text.opened) else {
+        let Some(opening_id) = cx.read::<Text>(path).map(|text| text.opening_id) else {
             return;
         };
-        if self.texts_to_place.contains(&opened) {
+        if self.texts_to_place.contains(&opening_id) {
             return;
         }
-        self.texts_to_place.push_back(opened);
+        self.texts_to_place.push_back(opening_id);
         if self.texts_to_place.len() == 1 {
             self.ask_place(cx);
         }
@@ -52,8 +52,8 @@ impl Disk {
 
     /// Открывает окно системы для первого в очереди. Закрытые тем временем пропускаются.
     fn ask_place(&mut self, cx: &mut Cx<Self>) {
-        while let Some(&opened) = self.texts_to_place.front() {
-            let path = path_of(opened, cx);
+        while let Some(&opening_id) = self.texts_to_place.front() {
+            let path = path_of(opening_id, cx);
             let text = path.as_ref().and_then(|path| cx.read::<Text>(path));
             let Some((path, text)) = path.as_ref().zip(text) else {
                 self.texts_to_place.pop_front();
@@ -90,11 +90,11 @@ impl Disk {
         answer: Answer<Result<Option<PathBuf>, String>>,
         cx: &mut Cx<Self>,
     ) {
-        let chosen = match answer {
-            Answer::Fresh(chosen) | Answer::Cached(chosen) => chosen,
+        let dialog_answer = match answer {
+            Answer::Fresh(dialog_answer) | Answer::Cached(dialog_answer) => dialog_answer,
             Answer::Failed => Err(internal_error().into()),
         };
-        let target = match chosen {
+        let target = match dialog_answer {
             Ok(Some(target)) => target,
             Ok(None) => return self.cancel_save_as(cx),
             Err(error) => {
@@ -106,13 +106,13 @@ impl Disk {
         let source = self
             .texts_to_place
             .front()
-            .and_then(|&opened| path_of(opened, cx));
+            .and_then(|&opening_id| path_of(opening_id, cx));
         let Some(source) = source else {
             self.texts_to_place.pop_front();
 
             return self.ask_place(cx);
         };
-        let is_edited = cx.read::<Text>(&target).is_some_and(|text| text.dirty);
+        let is_edited = cx.read::<Text>(&target).is_some_and(|text| text.is_dirty);
         if target != source && is_edited {
             let message = Phrase::TargetIsEdited(&target.display()).to_string();
             cx.send(StatusMsg::Fail(message));
@@ -170,12 +170,12 @@ impl Disk {
         answer: Answer<SavedAs>,
         cx: &mut Cx<Self>,
     ) {
-        let saved = match answer {
-            Answer::Fresh(saved) | Answer::Cached(saved) => Some(saved),
+        let saved_as = match answer {
+            Answer::Fresh(saved_as) | Answer::Cached(saved_as) => Some(saved_as),
             Answer::Failed => None,
         };
-        let is_new = saved.as_ref().is_some_and(|saved| saved.is_new);
-        let failure = match saved.map(|saved| saved.result) {
+        let is_new = saved_as.as_ref().is_some_and(|saved_as| saved_as.is_new);
+        let failure = match saved_as.map(|saved_as| saved_as.result) {
             Some(WriteResult::Done(stamp)) => {
                 if let Some(last_write) = self.last_writes.get_mut(&target) {
                     (last_write.at, last_write.stamp) = (cx.now, Some(stamp));
@@ -213,7 +213,7 @@ impl Disk {
         if is_new {
             cx.emit(DiskEvent::Changed {
                 paths: vec![target.clone()],
-                moved: vec![target.clone()],
+                created_or_deleted: vec![target.clone()],
                 all: false,
             });
         }

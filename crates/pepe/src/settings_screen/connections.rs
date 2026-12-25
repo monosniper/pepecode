@@ -153,11 +153,11 @@ fn token_result(token: Option<&TokenStatus>) -> ConnectionResult {
             t(UiText::CheckingToken).to_owned(),
         ),
         Some(TokenStatus::Missing) => (ConnectionTone::Quiet, t(UiText::WithoutToken).to_owned()),
-        Some(TokenStatus::Valid { until, .. }) => (
+        Some(TokenStatus::Valid { expiry_date, .. }) => (
             ConnectionTone::Works,
-            until.as_deref().and_then(day).map_or_else(
+            expiry_date.as_deref().and_then(day).map_or_else(
                 || t(UiText::TokenWorks).to_owned(),
-                |until| Phrase::TokenUntil(until).to_string(),
+                |expiry_date| Phrase::TokenUntil(expiry_date).to_string(),
             ),
         ),
         Some(TokenStatus::Refused { .. }) => {
@@ -248,7 +248,7 @@ pub(super) fn view(state: &GitlabState, github: Option<&GithubCheck>) -> Connect
         is_placeholder,
     };
     let mut view = ConnectionsView {
-        lead: t(UiText::TokensNote).to_owned(),
+        intro: t(UiText::TokensNote).to_owned(),
         title: t(UiText::GitlabGroup).to_owned(),
         caption: t(UiText::GitlabNote).to_owned(),
         badge: None,
@@ -273,7 +273,7 @@ pub(super) fn view(state: &GitlabState, github: Option<&GithubCheck>) -> Connect
     view.ssh = Some((ssh, t(UiText::CheckAgain).to_owned()));
     let token = check.map(|check| &check.status.token);
     let token_value = match (state.unsaved_token, token) {
-        (Some(typed), _) => value(typed, false),
+        (Some(typed_token), _) => value(typed_token, false),
         (None, Some(TokenStatus::Valid { mask, .. } | TokenStatus::Refused { mask })) => {
             value(mask, false)
         }

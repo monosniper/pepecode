@@ -117,13 +117,18 @@ fn applied_keys_relabel_the_interface() {
     });
     let default_label = default_shortcut_label(KeyAction::ProjectOpen);
     assert!(!default_label.is_empty());
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let dir = Harness::folder(&[]);
-        let mut h = Harness::with_root(dir, PathBuf::new(), window(1400.0, 800.0), reversed);
+        let mut h = Harness::with_root(
+            dir,
+            PathBuf::new(),
+            window(1400.0, 800.0),
+            is_order_reversed,
+        );
         h.begin();
         let welcome_area = crate::session::view::WELCOME;
         let welcome_texts = |h: &Harness| -> Vec<String> {
-            let pieces = appearance::drawn(h, &welcome_area);
+            let pieces = appearance::drawn_pieces(h, &welcome_area);
             pieces
                 .iter()
                 .filter_map(Piece::text)
@@ -265,7 +270,7 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
             "{:?}",
             menu.items
         );
-        let pieces = appearance::drawn(h, &menu_area());
+        let pieces = appearance::drawn_pieces(h, &menu_area());
         let find_piece = |text: &str| pieces.iter().find(|it| it.text() == Some(text)).cloned();
         let label_piece = find_piece(copy_label).expect("строка копии");
         let shortcut_piece = find_piece("Ctrl+Alt+K").expect("клавиша из раскладки");
@@ -312,7 +317,7 @@ fn keys_tab_spot(spot: KeySpot) -> SettingsSpot {
 
 /// Первая надпись `text` на экране настроек.
 fn screen_piece(h: &Harness, text: &str) -> Option<Piece> {
-    let pieces = appearance::drawn(h, &SCREEN);
+    let pieces = appearance::drawn_pieces(h, &SCREEN);
 
     pieces.into_iter().find(|it| it.text() == Some(text))
 }
@@ -362,7 +367,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
         search_keys(h, KeyAction::CodeDefinition.name());
         let taken_chip = screen_piece(h, "Ctrl+B").expect("плашка умолчания");
         assert_eq!(taken_chip.color, theme.dim, "приглушена");
-        let pieces = appearance::drawn(h, &SCREEN);
+        let pieces = appearance::drawn_pieces(h, &SCREEN);
         let is_near_chip = |piece: &&Piece| {
             let gap = (piece.left - taken_chip.right()).max(taken_chip.left - piece.right());
             let y = taken_chip.top + taken_chip.height / 2.0;
@@ -410,7 +415,7 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
             act: &KeyAction::TabsClose.name(),
         }
         .to_string();
-        let pieces = appearance::drawn(h, &SCREEN);
+        let pieces = appearance::drawn_pieces(h, &SCREEN);
         let texts: Vec<&str> = pieces.iter().filter_map(Piece::text).collect();
         let first_line = (texts.iter())
             .rposition(|text| !text.is_empty() && verdict.starts_with(text))

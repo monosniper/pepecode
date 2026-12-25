@@ -46,7 +46,7 @@ pub enum UpdateStatusView {
     /// Сколько байт из скольких скачано.
     Downloading {
         number: String,
-        downloaded: usize,
+        downloaded_size: usize,
         size: usize,
     },
     Installing(String),

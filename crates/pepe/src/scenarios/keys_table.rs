@@ -298,15 +298,15 @@ fn editor(h: &mut Harness) {
 /// Что видно в окне, для сравнения до и после нажатия. `previous_list` - прежние слова списка
 /// строки ввода.
 fn observed(h: &Harness, previous_list: &str) -> Fields {
-    let shown = h.see::<ShownFiles>(&()).expect("панели");
-    let active = shown.active();
+    let shown_files = h.see::<ShownFiles>(&()).expect("панели");
+    let active = shown_files.active();
     let tabs = h.exec.rows().concat().into_iter().map(|path| {
         let name = path
             .file_name()
             .expect("имя")
             .to_string_lossy()
             .into_owned();
-        let is_dirty = h.see::<Text>(&path).is_some_and(|text| text.dirty);
+        let is_dirty = h.see::<Text>(&path).is_some_and(|text| text.is_dirty);
         let marks = [(Some(&path) == active, "*"), (is_dirty, "+")];
         let marks = marks
             .into_iter()
@@ -349,7 +349,7 @@ fn observed(h: &Harness, previous_list: &str) -> Fields {
             "настройки".into(),
             format!("{:?}", h.see::<SettingsState>(&()).map(|it| it.selected)),
         ),
-        ("перенос".into(), h.wrapped().to_string()),
+        ("перенос".into(), h.is_wrapped().to_string()),
         ("дерево".into(), h.tree_words()),
         ("панель".into(), h.panel_words()),
         (
@@ -374,20 +374,21 @@ fn is_unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool
 /// Нажимает сочетание и возвращает, что изменилось: поля окна и начатые работы, по полю на работу.
 /// Разбор текста считается работой, только если `counts_highlighting`.
 fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fields {
-    let before = observed(h, "");
+    let old_fields = observed(h, "");
     h.exec.key(&of(shortcut));
     let log = h.see::<ObserverLog>(&());
-    if let Some(Reply::Answered(PopupAnswer::RemoveItem(row))) = log.and_then(|it| it.chosen.last())
+    if let Some(Reply::Answered(PopupAnswer::RemoveItem(row))) =
+        log.and_then(|it| it.popup_answers.last())
     {
         let mut items = h.see::<OpenMenu>(&()).expect("меню").items.to_vec();
         items.remove(*row);
         h.exec.send(ObserverProbeMsg::ReplaceMenuItems(items));
     }
-    let after = observed(h, &before["список"]);
-    let changed = after
+    let new_fields = observed(h, &old_fields["список"]);
+    let changed_fields = new_fields
         .into_iter()
-        .filter(|(name, value)| before[name] != *value);
-    let mut changed: Fields = changed.collect();
+        .filter(|(name, value)| old_fields[name] != *value);
+    let mut changed_fields: Fields = changed_fields.collect();
     for work in h.exec.take_works() {
         let name = match (work.queue(), work.name()) {
             (WorkQueue::Process(_), _) => continue,
@@ -433,12 +434,12 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (queue, name) => panic!("{queue:?} {name:?}: работы нет в таблице"),
         };
         if let Some(name) = name {
-            changed.insert(name.into(), String::new());
+            changed_fields.insert(name.into(), String::new());
         }
         h.exec.work_finished(work.run(&*h.system));
     }
 
-    changed
+    changed_fields
 }
 
 /// Строка таблицы: поля через `; `. У начатой работы значения нет.
@@ -476,9 +477,13 @@ fn press_in_state(name: &str, shortcut: Shortcut) -> Fields {
 fn check(name: &str) {
     let mut table = String::new();
     for shortcut in shortcuts() {
-        let changed = press_in_state(name, shortcut);
-        if !changed.is_empty() {
-            table += &format!("{} | {}\n", shortcut.file_name(), table_line(&changed));
+        let changed_fields = press_in_state(name, shortcut);
+        if !changed_fields.is_empty() {
+            table += &format!(
+                "{} | {}\n",
+                shortcut.file_name(),
+                table_line(&changed_fields)
+            );
         }
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scenarios/keys_table");
@@ -488,7 +493,7 @@ fn check(name: &str) {
         fs::write(&path, &table).expect("таблица принята");
         return;
     }
-    let accepted = fs::read_to_string(&path).unwrap_or_default();
+    let accepted_text = fs::read_to_string(&path).unwrap_or_default();
     let parse_rows = |text: &str| -> BTreeMap<String, String> {
         let lines = text.lines().filter_map(|line| line.split_once(" | "));
 
@@ -496,7 +501,7 @@ fn check(name: &str) {
             .map(|(shortcut, outcome)| (shortcut.to_owned(), outcome.to_owned()))
             .collect()
     };
-    let (new_rows, accepted_rows) = (parse_rows(&table), parse_rows(&accepted));
+    let (new_rows, accepted_rows) = (parse_rows(&table), parse_rows(&accepted_text));
     assert!(
         accepted_rows.len() > 20,
         "{name}: таблицы нет, PEPE_ACCEPT=1 - принять"
@@ -569,7 +574,7 @@ states! {
 /// дополнения от такого нажатия закрывается.
 #[test]
 fn super_only_stops_the_typing() {
-    let typed = ["A", "Shift+A", "7", "Comma"];
+    let typing_shortcuts = ["A", "Shift+A", "7", "Comma"];
     let actions = [
         "Enter",
         "Esc",
@@ -592,10 +597,12 @@ fn super_only_stops_the_typing() {
         ("меню текста", None),
         ("окошко", Some(Fields::new())),
     ] {
-        for name in typed.iter().chain(&actions) {
+        for name in typing_shortcuts.iter().chain(&actions) {
             let plain = parse(name).expect("сочетание")[0];
             let with_super = Shortcut::new(plain.mods.with(Mods::SUPER), plain.key);
-            let typed_with_super = typed_with_super.clone().filter(|_| typed.contains(name));
+            let typed_with_super = typed_with_super
+                .clone()
+                .filter(|_| typing_shortcuts.contains(name));
             let expected = typed_with_super.unwrap_or_else(|| press_in_state(state, plain));
             assert_eq!(
                 press_in_state(state, with_super),
@@ -627,7 +634,7 @@ fn every_action_has_an_owner() {
     let request = Box::new(PopupRequest::Menu(usages));
     h.exec.send(ObserverProbeMsg::AskPopup(request));
     h.key("1");
-    let answers = &h.see::<ObserverLog>(&()).expect("ответы").chosen;
+    let answers = &h.see::<ObserverLog>(&()).expect("ответы").popup_answers;
     assert!(
         matches!(answers[..], [Reply::Answered(PopupAnswer::Filter(_))]),
         "{answers:?}"

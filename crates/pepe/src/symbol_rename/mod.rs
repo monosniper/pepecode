@@ -74,13 +74,13 @@ const FIELD_AREA: AreaKey = AreaKey {
 #[derive(Default)]
 struct PendingWrites {
     /// Файлы, итога записи которых ещё нет.
-    writing: Vec<ClosedFile>,
+    files_to_write: Vec<ClosedFile>,
     /// Файлы, которые тем временем изменила другая программа.
-    changed: Vec<ClosedFile>,
+    changed_files: Vec<ClosedFile>,
     /// Сколько правок и в скольких файлах сделано.
     count: usize,
     files: usize,
-    failed: Vec<String>,
+    errors: Vec<String>,
 }
 
 #[derive(Default)]
@@ -175,14 +175,14 @@ impl SymbolRename {
         self.forget(cx);
         let Some(path) = cx
             .read::<ShownFiles>(&())
-            .and_then(|shown| shown.active().cloned())
+            .and_then(|shown_files| shown_files.active().cloned())
         else {
             return;
         };
         let (Some(text), Some(caret)) = (cx.read::<Text>(&path), cx.read::<Caret>(&path)) else {
             return;
         };
-        if text.served_as().is_none() || !text.supported {
+        if text.served_as().is_none() || !text.is_supported {
             let reason = t(UiText::NoLanguageForFile);
             return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&reason).to_string()));
         }
@@ -247,7 +247,7 @@ impl SymbolRename {
             Reply::ServiceReset => return fail(internal_error(), cx),
             Reply::Withdrawn => return,
         };
-        let ServerAnswer::RenameTarget(target) = &*answer.found else {
+        let ServerAnswer::RenameTarget(target) = &*answer.answer else {
             return;
         };
         let is_same_text = |text: &&TextView| text.revision() == request.revision;
@@ -339,7 +339,7 @@ impl SymbolRename {
             Reply::ServiceReset => return self.show_error(internal_error().into(), cx),
             Reply::Withdrawn => return,
         };
-        let ServerAnswer::Renamed(files) = &*answer.found else {
+        let ServerAnswer::Renamed(files) = &*answer.answer else {
             return;
         };
         let files = match files {
@@ -359,7 +359,7 @@ impl SymbolRename {
                 .is_some_and(|text| match revisions.get(&file.path) {
                     Some(&revision) => revision != text.revision(),
                     // Открыт уже после вопроса: сервер знает его таким, как на диске.
-                    None => text.dirty,
+                    None => text.is_dirty,
                 })
         };
         if files.iter().any(is_outdated) {
@@ -480,7 +480,7 @@ impl SymbolRename {
             });
         }
         if let Some(writes) = &mut self.writes {
-            writes.writing.extend(files);
+            writes.files_to_write.extend(files);
         }
         self.finish_writes(cx);
     }
@@ -490,10 +490,10 @@ impl SymbolRename {
             return;
         };
         let is_this = |file: &ClosedFile| file.write.snapshot.path() == path;
-        let Some(index) = writes.writing.iter().position(is_this) else {
+        let Some(index) = writes.files_to_write.iter().position(is_this) else {
             return;
         };
-        let file = writes.writing.remove(index);
+        let file = writes.files_to_write.remove(index);
         let failure = |reason: &str| format!("{}: {reason}", path.display());
         match reply {
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Done(_))) => {
@@ -501,21 +501,21 @@ impl SymbolRename {
                 writes.files += 1;
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused)) => {
-                writes.changed.push(file);
+                writes.changed_files.push(file);
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::ReadOnly { .. })) => {
                 let reason = t(UiText::FileIsReadOnly).to_lowercase();
-                writes.failed.push(failure(&reason));
+                writes.errors.push(failure(&reason));
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Unencodable(character))) => {
                 let message = Phrase::Unencodable(&path.display(), character);
-                writes.failed.push(message.to_string());
+                writes.errors.push(message.to_string());
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Failed(error))) => {
-                writes.failed.push(failure(&error));
+                writes.errors.push(failure(&error));
             }
             Reply::Answered(DiskReply::Settings(_)) | Reply::Withdrawn | Reply::ServiceReset => {
-                writes.failed.push(failure(internal_error()));
+                writes.errors.push(failure(internal_error()));
             }
         }
         self.finish_writes(cx);
@@ -526,16 +526,19 @@ impl SymbolRename {
     fn finish_writes(&mut self, cx: &mut Cx<Self>) {
         let Some(writes) = self
             .writes
-            .take_if(|writes| writes.writing.is_empty() && writes.changed.is_empty())
+            .take_if(|writes| writes.files_to_write.is_empty() && writes.changed_files.is_empty())
         else {
-            let changed = self.writes.as_ref().filter(|it| it.writing.is_empty());
-            let Some(changed) = changed.map(|writes| &writes.changed) else {
+            let changed_files = self
+                .writes
+                .as_ref()
+                .filter(|it| it.files_to_write.is_empty());
+            let Some(changed_files) = changed_files.map(|writes| &writes.changed_files) else {
                 return;
             };
             let question = PopupQuestion {
                 title: t(UiText::FileChangedOnDisk).into(),
                 text: t(UiText::WriteOverChanges).into(),
-                files: changed.iter().map(ClosedFile::entry).collect(),
+                files: changed_files.iter().map(ClosedFile::entry).collect(),
                 options: vec![
                     QuestionOption::new(t(UiText::Skip)),
                     QuestionOption::danger(t(UiText::OverwriteForeign)),
@@ -557,12 +560,18 @@ impl SymbolRename {
             files: writes.files,
         }
         .to_string();
-        cx.send(match writes.failed.is_empty() {
+        cx.send(match writes.errors.is_empty() {
             true => StatusMsg::Done(done),
             false => {
-                let (done, failed) = (&done, &writes.failed.join(", "));
+                let (done, errors) = (&done, &writes.errors.join(", "));
 
-                StatusMsg::Fail(Phrase::NotReplaced { done, failed }.to_string())
+                StatusMsg::Fail(
+                    Phrase::NotReplaced {
+                        done,
+                        failed: errors,
+                    }
+                    .to_string(),
+                )
             }
         });
     }
@@ -571,9 +580,9 @@ impl SymbolRename {
         let Some(writes) = &mut self.writes else {
             return;
         };
-        let changed = std::mem::take(&mut writes.changed);
+        let changed_files = std::mem::take(&mut writes.changed_files);
         if let Reply::Answered(PopupAnswer::Button { option: APPLY, .. }) = reply {
-            let files = changed.into_iter().map(|file| ClosedFile {
+            let files = changed_files.into_iter().map(|file| ClosedFile {
                 write: ClosedFileWrite {
                     read_stamp: None,
                     ..file.write
@@ -583,12 +592,12 @@ impl SymbolRename {
             return self.write_files(files.collect(), cx);
         }
         let reason = t(UiText::FileChangedOnDisk).to_lowercase();
-        let skipped = changed.iter().map(|file| {
+        let skipped_files = changed_files.iter().map(|file| {
             let (path, _) = file.entry();
 
             format!("{}: {reason}", path.display())
         });
-        writes.failed.extend(skipped);
+        writes.errors.extend(skipped_files);
         self.finish_writes(cx);
     }
 }
@@ -632,9 +641,11 @@ impl Component for SymbolRename {
             return;
         };
         let text = cx.read::<Text>(&request.path);
-        let shown = cx.read::<ShownFiles>(&()).and_then(|shown| shown.active());
+        let shown_path = cx
+            .read::<ShownFiles>(&())
+            .and_then(|shown_files| shown_files.active());
         let is_current = text.is_some_and(|text| text.revision() == request.revision)
-            && shown == Some(&request.path);
+            && shown_path == Some(&request.path);
         if !is_current {
             self.close_field(cx);
         }

@@ -15,7 +15,7 @@ pub enum Phrase<'a> {
     },
     MatchesInFiles {
         matches: usize,
-        more: bool,
+        has_more: bool,
         files: usize,
     },
     Page(usize),
@@ -24,7 +24,7 @@ pub enum Phrase<'a> {
     OfTotalHidden {
         at: usize,
         total: usize,
-        hidden: usize,
+        hidden_count: usize,
     },
     /// Название вкладки без файла.
     Untitled(usize),
@@ -50,7 +50,7 @@ pub enum Phrase<'a> {
     },
     SaveWithout {
         count: usize,
-        skipped: &'a dyn Display,
+        skipped_note: &'a dyn Display,
     },
     SaveOf {
         count: usize,
@@ -60,7 +60,7 @@ pub enum Phrase<'a> {
     /// Архив распакован, кроме записей, пути которых выходят за директорию.
     UnpackedPartly {
         target: &'a dyn Display,
-        skipped: usize,
+        skipped_count: usize,
     },
     /// Перенос между файловыми системами: копия готова, а источник удалён не до конца.
     SourceRemains {
@@ -135,14 +135,14 @@ pub enum Phrase<'a> {
         second: &'a dyn Display,
     },
     OnOff {
-        what: &'a dyn Display,
+        subject: &'a dyn Display,
         value: &'a dyn Display,
     },
     CheckCode(&'a dyn Display),
     Missing(usize),
     NeedFor {
         purpose: &'a dyn Display,
-        what: &'a dyn Display,
+        subject: &'a dyn Display,
     },
     GrammarOf(&'a dyn Display),
     AptPackage(&'a dyn Display),
@@ -221,7 +221,7 @@ pub enum Phrase<'a> {
     NoRights(&'a dyn Display),
     /// Файлы, взятые в дереве для вставки: вырезаны ли, сколько их и сочетание вставки.
     Clipped {
-        cut: bool,
+        is_cut: bool,
         count: usize,
         paste: &'a dyn Display,
     },
@@ -238,11 +238,11 @@ pub enum Phrase<'a> {
     },
     Done {
         is_undo: bool,
-        what: &'a dyn Display,
+        operation: &'a dyn Display,
     },
     NotDone {
         is_undo: bool,
-        what: &'a dyn Display,
+        operation: &'a dyn Display,
         reason: &'a dyn Display,
     },
     NotInPlace(&'a dyn Display),
@@ -337,14 +337,14 @@ pub enum Phrase<'a> {
     },
     NothingToPaste {
         copy: &'a dyn Display,
-        cut: &'a dyn Display,
+        cut_shortcut: &'a dyn Display,
     },
     SaveBeforeProject(&'a dyn Display),
     /// Отказ сменить ветку: сочетание сохранения; пустое, если его нет.
     SaveBeforeBranch(&'a dyn Display),
     ServerNotInstalled {
         name: &'a dyn Display,
-        why: &'a dyn Display,
+        reason: &'a dyn Display,
     },
     ServerNeeds(&'a dyn Display),
     DownloadFailed(&'a dyn Display),
@@ -369,7 +369,7 @@ pub enum Phrase<'a> {
     ServerPackageNeedsVersion(&'a dyn Display),
     WalkLimit(usize),
     OfFiles {
-        found: usize,
+        found_count: usize,
         files: usize,
     },
     Symbols(usize),
@@ -380,7 +380,7 @@ pub enum Phrase<'a> {
     ChatHook {
         hook: &'a dyn Display,
         code: i64,
-        said: &'a dyn Display,
+        output: &'a dyn Display,
     },
     NoTrashUndo(&'a dyn Display),
     InstallMayGoOn(&'a dyn Display),
@@ -527,7 +527,7 @@ pub enum Phrase<'a> {
     UncommittedFiles(usize),
     EditsStay(usize),
     ShownBranches {
-        shown: usize,
+        shown_count: usize,
         total: usize,
     },
     MoreBranches(usize),
@@ -554,7 +554,7 @@ pub enum Phrase<'a> {
         value: usize,
     },
     SolvedOf {
-        solved: usize,
+        solved_count: usize,
         total: usize,
     },
     ConflictOf {

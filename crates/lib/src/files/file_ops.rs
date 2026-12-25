@@ -46,7 +46,8 @@ pub fn valid_name(input: &str, allows_nested: bool) -> Option<&str> {
     (is_plain && (allows_nested || parts().count() == 1)).then_some(name)
 }
 
-/// Номер символа, на котором кончается имя без расширения; у директории и имени без точки - конец имени.
+/// Номер символа, на котором кончается имя без расширения; у директории и имени без точки - конец
+/// имени.
 pub fn stem(name: &str, is_dir: bool) -> usize {
     let count = name.chars().count();
     match name.rfind('.').filter(|&dot| dot > 0 && !is_dir) {
@@ -87,15 +88,15 @@ pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> String {
     }
 }
 
-/// Создаёт файл или директорию (`is_dir`) `path` вместе с недостающими каталогами. Если место занято,
-/// возвращает ошибку.
+/// Создаёт файл или директорию (`is_dir`) `path` вместе с недостающими каталогами. Если место
+/// занято, возвращает ошибку.
 pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
     let top_created = (path.ancestors())
         .take_while(|path| path.symlink_metadata().is_err())
         .last()
         .unwrap_or(&path)
         .to_owned();
-    let created = match is_dir {
+    let creation_result = match is_dir {
         // Существующая директория тоже занимает место.
         true if path.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
         true => fs::create_dir_all(&path),
@@ -103,7 +104,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
             .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&path))
             .map(|_| ()),
     };
-    let created = created.map(|()| {
+    let creation_result = creation_result.map(|()| {
         let mark = fingerprint(&top_created);
         FileOpResult::Created(
             path.clone(),
@@ -115,7 +116,7 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
         )
     });
 
-    created.map_err(|error| {
+    creation_result.map_err(|error| {
         // Каталоги, созданные ради несостоявшегося файла, не остаются.
         let _ = (path.ancestors().skip(1))
             .take_while(|dir| dir.starts_with(&top_created))
@@ -175,7 +176,7 @@ pub fn transfer_paths(transfer: Transfer, trash: &dyn Trash) -> FileOpResult {
     FileOpResult::Transferred {
         copy,
         pairs,
-        failed: errors,
+        errors,
         undo,
     }
 }

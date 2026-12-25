@@ -119,30 +119,30 @@ pub fn line_totals(changes: &[LineChange]) -> (usize, usize) {
 /// Сдвигает изменения вслед за правками `edits` нового текста. Правка внутри изменения или у его
 /// края расширяет его; нового изменения из правки не получается: его найдёт следующее сравнение.
 pub fn shift_changes(changes: &[LineChange], edits: &[TextChange]) -> Vec<LineChange> {
-    let mut shifted = changes.to_vec();
+    let mut shifted_changes = changes.to_vec();
     for edit in edits {
         let (first, last) = (edit.start.line, edit.old_end.line);
-        let moved = |line: usize| line - last + edit.new_end.line;
-        let mut merged: Vec<LineChange> = Vec::with_capacity(shifted.len());
-        for mut change in shifted {
+        let shifted_line = |line: usize| line - last + edit.new_end.line;
+        let mut merged_changes: Vec<LineChange> = Vec::with_capacity(shifted_changes.len());
+        for mut change in shifted_changes {
             if change.new.start > last {
-                change.new = moved(change.new.start)..moved(change.new.end);
+                change.new = shifted_line(change.new.start)..shifted_line(change.new.end);
             } else if change.new.end > first {
-                let end = moved(change.new.end.max(last + 1));
+                let end = shifted_line(change.new.end.max(last + 1));
                 change.new = change.new.start.min(first)..end;
             }
-            match merged.last_mut() {
+            match merged_changes.last_mut() {
                 Some(previous) if previous.new.end > change.new.start => {
                     previous.new.end = previous.new.end.max(change.new.end);
                     previous.old.end = change.old.end;
                 }
-                _ => merged.push(change),
+                _ => merged_changes.push(change),
             }
         }
-        shifted = merged;
+        shifted_changes = merged_changes;
     }
 
-    shifted
+    shifted_changes
 }
 
 /// Правка, которая возвращает строкам изменения `change` текста `new` прежний вид из `old`: место
@@ -178,12 +178,12 @@ pub fn reverted(
 /// Номер изменения, которое стоит следующим (`step > 0`) или предыдущим от строки `line`, по кругу.
 pub fn next_change(changes: &[LineChange], line: usize, step: isize) -> Option<usize> {
     let last = changes.len().checked_sub(1)?;
-    let found = match step > 0 {
+    let index = match step > 0 {
         true => changes.iter().position(|change| change.line() > line),
         false => changes.iter().rposition(|change| change.line() < line),
     };
 
-    Some(found.unwrap_or(if step > 0 { 0 } else { last }))
+    Some(index.unwrap_or(if step > 0 { 0 } else { last }))
 }
 
 /// Изменённые части двух строк: символы прежней и символы новой.
@@ -246,13 +246,13 @@ pub fn word_changes(old: &str, new: &str) -> WordChanges {
         chars.filter(|char| !char.is_whitespace()).count()
     };
     let total = visible_len(&old_words) + visible_len(&new_words);
-    let changed: usize = (changes.iter())
+    let changed_count: usize = (changes.iter())
         .map(|change| {
             visible_len(&old_words[change.old.clone()])
                 + visible_len(&new_words[change.new.clone()])
         })
         .sum();
-    if ((total - changed) as f32) < total as f32 * MIN_COMMON_SHARE {
+    if ((total - changed_count) as f32) < total as f32 * MIN_COMMON_SHARE {
         return WordChanges::default();
     }
     let mut ranges = WordChanges::default();
@@ -603,7 +603,11 @@ mod tests {
     }
 
     /// Куски слияния: вид и строки каждой версии.
-    fn merged(base: &str, ours: &str, theirs: &str) -> Vec<(MergeKind, String, String, String)> {
+    fn merge_parts(
+        base: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Vec<(MergeKind, String, String, String)> {
         let texts = [base, ours, theirs].map(text);
         let part = |text: &Snapshot, range: Range<usize>| {
             range
@@ -627,7 +631,7 @@ mod tests {
 
     #[test]
     fn changes_of_the_two_sides_are_merged_apart() {
-        let blocks = merged("1\n2\n3\n4\n5", "1\nдва\n3\n4\n5", "1\n2\n3\n4\n4а\n5");
+        let blocks = merge_parts("1\n2\n3\n4\n5", "1\nдва\n3\n4\n5", "1\n2\n3\n4\n4а\n5");
         let block = |kind, base: &str, ours: &str, theirs: &str| {
             (kind, base.into(), ours.into(), theirs.into())
         };
@@ -645,7 +649,7 @@ mod tests {
 
     #[test]
     fn conflict_keeps_only_what_the_sides_disagree_about() {
-        let blocks = merged("1\n2\n3\n4", "1\nа\nб\nв\n4", "1\nа\nг\nв\n4");
+        let blocks = merge_parts("1\n2\n3\n4", "1\nа\nб\nв\n4", "1\nа\nг\nв\n4");
         let kinds: Vec<_> = blocks.iter().map(|block| block.0).collect();
         assert_eq!(
             kinds,
@@ -662,13 +666,13 @@ mod tests {
             (base.as_str(), ours.as_str(), theirs.as_str()),
             ("2|3", "б", "г")
         );
-        let same = merged("1\n2", "1\nа", "1\nа");
+        let same = merge_parts("1\n2", "1\nа", "1\nа");
         assert_eq!(same[1].0, MergeKind::Both);
     }
 
     #[test]
     fn deletion_against_an_edit_is_a_conflict() {
-        let blocks = merged("1\n2\n3", "1\n3", "1\nдва\n3");
+        let blocks = merge_parts("1\n2\n3", "1\n3", "1\nдва\n3");
         assert_eq!(blocks[1].0, MergeKind::Conflict);
         assert_eq!((blocks[1].2.as_str(), blocks[1].3.as_str()), ("", "два"));
     }

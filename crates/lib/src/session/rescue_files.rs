@@ -57,11 +57,11 @@ fn unique_suffix() -> String {
 
 /// Переводы строки в пути заменены нулевыми байтами: в путях их не бывает.
 fn swap_bytes(path: &[u8], from: u8, to: u8) -> Vec<u8> {
-    let swapped = path
+    let swapped_path = path
         .iter()
         .map(|&byte| if byte == from { to } else { byte });
 
-    swapped.collect()
+    swapped_path.collect()
 }
 
 /// Файл копии, запертый этим редактором.
@@ -146,14 +146,14 @@ impl HeldCopy {
 pub struct WindowCopies {
     suffix: String,
     /// По пути исходного файла: номер скопированного текста и копия.
-    held: HashMap<PathBuf, (u64, HeldCopy)>,
+    held_copies: HashMap<PathBuf, (u64, HeldCopy)>,
 }
 
 impl Default for WindowCopies {
     fn default() -> Self {
         WindowCopies {
             suffix: unique_suffix(),
-            held: HashMap::new(),
+            held_copies: HashMap::new(),
         }
     }
 }
@@ -177,7 +177,7 @@ impl WindowCopies {
                 .try_for_each(|chunk| writer.write_all(chunk.as_bytes()))
         })?;
         let copy_path = copy.path.clone();
-        let previous = (self.held).insert(source.to_owned(), (text.revision(), copy));
+        let previous = (self.held_copies).insert(source.to_owned(), (text.revision(), copy));
         if let Some((_, previous)) = previous.filter(|(_, copy)| copy.path != copy_path) {
             previous.remove();
         }
@@ -187,8 +187,9 @@ impl WindowCopies {
 
     /// Удаляет копию файла `source`, если она не новее текста `revision`.
     pub fn forget(&mut self, source: &Path, revision: u64) {
-        let is_old = (self.held.get(source)).is_some_and(|(copied, _)| *copied <= revision);
-        if is_old && let Some((_, copy)) = self.held.remove(source) {
+        let is_old = (self.held_copies.get(source))
+            .is_some_and(|(copied_revision, _)| *copied_revision <= revision);
+        if is_old && let Some((_, copy)) = self.held_copies.remove(source) {
             copy.remove();
         }
     }
@@ -235,7 +236,7 @@ fn read_where(
     decode: DecodeFn,
     is_wanted: impl Fn(&File) -> bool,
 ) -> RescuedFiles {
-    let mut found: Vec<(RescuedFile, u128)> = Vec::new();
+    let mut found_files: Vec<(RescuedFile, u128)> = Vec::new();
     let mut unreadable = Vec::new();
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
         // Временный файл записи - копия, которую не дописали.
@@ -245,12 +246,12 @@ fn read_where(
         let copy = entry.path();
         let mut options = File::options();
         // Открытие канала ждало бы писателя.
-        let opened = crate::platform::non_blocking(options.read(true)).open(&copy);
-        if opened.is_ok_and(|file| !is_wanted(&file)) {
+        let open_result = crate::platform::non_blocking(options.read(true)).open(&copy);
+        if open_result.is_ok_and(|file| !is_wanted(&file)) {
             continue;
         }
         match read_copy(&copy, decode) {
-            Ok(rescued) => found.push(rescued),
+            Ok(rescued_file) => found_files.push(rescued_file),
             // Другой редактор удалил копию, пока её читали.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -259,13 +260,13 @@ fn read_where(
             }
         }
     }
-    found.sort_by(|(left, left_time), (right, right_time)| {
+    found_files.sort_by(|(left, left_time), (right, right_time)| {
         (&left.path, left_time, &left.copy).cmp(&(&right.path, right_time, &right.copy))
     });
     unreadable.sort();
 
     RescuedFiles {
-        files: found.into_iter().map(|(file, _)| file).collect(),
+        files: found_files.into_iter().map(|(file, _)| file).collect(),
         unreadable,
     }
 }
@@ -301,14 +302,14 @@ fn read_copy(copy: &Path, decode: DecodeFn) -> io::Result<(RescuedFile, u128)> {
     let (path, (text, history), time) = parse().ok_or(io::ErrorKind::InvalidData)?;
     let copy = copy.to_owned();
 
-    let rescued = RescuedFile {
+    let rescued_file = RescuedFile {
         path,
         text,
         history,
         copy,
     };
 
-    Ok((rescued, time))
+    Ok((rescued_file, time))
 }
 
 /// Текст аварийной копии: она всегда в UTF-8.
@@ -350,9 +351,12 @@ mod tests {
             writer.write_all(&bytes)
         });
         drop(copy.unwrap());
-        let rescued = read(&directory, decode_file);
-        assert_eq!((rescued.files.len(), rescued.unreadable.len()), (1, 0));
-        assert_eq!(rescued.files[0].text, "Ёж");
+        let rescued_files = read(&directory, decode_file);
+        assert_eq!(
+            (rescued_files.files.len(), rescued_files.unreadable.len()),
+            (1, 0)
+        );
+        assert_eq!(rescued_files.files[0].text, "Ёж");
     }
 
     #[test]
@@ -407,11 +411,11 @@ mod tests {
             RescuedFiles::default()
         );
         drop(window);
-        let rescued = read(&copies_directory, decode_utf8);
-        assert_eq!(rescued.files.len(), 1);
-        assert_eq!(rescued.files[0].path, text.path());
-        assert_eq!(rescued.files[0].text, "раз\nдва");
-        remove_copy(&rescued.files[0].copy);
+        let rescued_files = read(&copies_directory, decode_utf8);
+        assert_eq!(rescued_files.files.len(), 1);
+        assert_eq!(rescued_files.files[0].path, text.path());
+        assert_eq!(rescued_files.files[0].text, "раз\nдва");
+        remove_copy(&rescued_files.files[0].copy);
         assert!(!copies_directory.exists());
     }
 
@@ -426,19 +430,22 @@ mod tests {
         let text = editor.buffer().snapshot();
         let mut window = WindowCopies::default();
         (window.write(&copies_directory, &text, Some(&editor.history()))).unwrap();
-        let rescued = read_all(&copies_directory, decode_utf8).files.remove(0);
-        assert_eq!(rescued.text, "раз\nдва");
+        let rescued_file = read_all(&copies_directory, decode_utf8).files.remove(0);
+        assert_eq!(rescued_file.text, "раз\nдва");
         let mut restored = Editor::new(Buffer::empty(path));
         restored.apply(Command::Restore {
-            text: rescued.text,
-            history: rescued.history.unwrap(),
+            text: rescued_file.text,
+            history: rescued_file.history.unwrap(),
         });
         assert!(restored.apply(Command::Undo));
         assert_eq!(restored.buffer().snapshot().text(), "");
-        let copy = fs::read_to_string(&rescued.copy).unwrap();
-        fs::write(&rescued.copy, copy.replacen("u 0", "u 5", 1)).unwrap();
-        let rescued = read_all(&copies_directory, decode_utf8).files.remove(0);
-        assert_eq!((&*rescued.text, rescued.history), ("раз\nдва", None));
+        let copy = fs::read_to_string(&rescued_file.copy).unwrap();
+        fs::write(&rescued_file.copy, copy.replacen("u 0", "u 5", 1)).unwrap();
+        let rescued_file = read_all(&copies_directory, decode_utf8).files.remove(0);
+        assert_eq!(
+            (&*rescued_file.text, rescued_file.history),
+            ("раз\nдва", None)
+        );
     }
 
     #[test]
@@ -481,10 +488,10 @@ mod tests {
         fs::write(directory.join(".копия.1.2.pepe-save"), "/a\n1\nполовина").unwrap();
         fs::write(directory.join("бита"), "/a\n").unwrap();
         fs::write(directory.join("не текст"), b"/b\n1\n\xff\xfe\xff").unwrap();
-        let rescued = read(&directory, decode_utf8);
-        assert_eq!(rescued.files, []);
+        let rescued_files = read(&directory, decode_utf8);
+        assert_eq!(rescued_files.files, []);
         assert_eq!(
-            rescued.unreadable,
+            rescued_files.unreadable,
             [directory.join("бита"), directory.join("не текст")]
         );
     }
@@ -513,8 +520,8 @@ mod tests {
         fs::write(&copy, "/a\n1\n").unwrap();
         let file = File::options().append(true).open(&copy).unwrap();
         file.set_len(pepe_core::MAX_FILE_SIZE + 100).unwrap();
-        let rescued = read(&directory, |bytes, _| Some(bytes.len().to_string()));
+        let rescued_files = read(&directory, |bytes, _| Some(bytes.len().to_string()));
         let text_length = pepe_core::MAX_FILE_SIZE + 100 - "/a\n1\n".len() as u64;
-        assert_eq!(rescued.files[0].text, text_length.to_string());
+        assert_eq!(rescued_files.files[0].text, text_length.to_string());
     }
 }

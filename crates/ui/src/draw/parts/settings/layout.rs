@@ -19,7 +19,7 @@ pub(crate) struct SettingRowLayout {
     pub(crate) top: f32,
     pub(crate) height: f32,
     /// Для строки в рамке: первая ли она и последняя ли в своей рамке.
-    pub(crate) framed: Option<(bool, bool)>,
+    pub(crate) frame_edges: Option<(bool, bool)>,
 }
 
 /// Части экрана в области шириной `width`.
@@ -117,7 +117,7 @@ pub(crate) fn setting_row_layouts<A>(
                 width: tile_width,
                 top: tiles_start.1 + tile_row * (TILE + TILE_GAP.1) * scale,
                 height: TILE * scale,
-                framed: None,
+                frame_edges: None,
             };
             top = layout.top + layout.height;
             layouts.push(layout);
@@ -155,7 +155,8 @@ pub(crate) fn setting_row_layouts<A>(
             width,
             top,
             height,
-            framed: is_framed.then_some((was_framed != Some(true), is_next_framed != Some(true))),
+            frame_edges: is_framed
+                .then_some((was_framed != Some(true), is_next_framed != Some(true))),
         });
         top += height;
     }
@@ -179,9 +180,9 @@ mod tests {
             row(Control::Button("Открыть".into())),
         ];
         let (layouts, total_height) = setting_row_layouts(&rows, 760.0, 1.0);
-        assert_eq!(layouts[1].framed, Some((true, false)));
-        assert_eq!(layouts[2].framed, Some((false, true)));
-        assert_eq!(layouts[5].framed, Some((true, true)));
+        assert_eq!(layouts[1].frame_edges, Some((true, false)));
+        assert_eq!(layouts[2].frame_edges, Some((false, true)));
+        assert_eq!(layouts[5].frame_edges, Some((true, true)));
         assert_eq!(layouts[2].top, layouts[1].top + SETTING_ROW_HEIGHT);
         assert_eq!(layouts[4].top, layouts[3].top + NOTE + GROUP_GAP);
         assert_eq!(total_height, layouts[5].top + SETTING_ROW_HEIGHT + BODY_TOP);

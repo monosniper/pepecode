@@ -73,7 +73,7 @@ enum Stage {
     Available(Description),
     Downloading {
         description: Description,
-        downloaded: usize,
+        downloaded_size: usize,
     },
     Installing(Description),
     /// Установлена и ждёт перезапуска.
@@ -164,9 +164,9 @@ impl UpdateState {
                 UpdateStatusView::CheckFailed(error.to_string())
             }
             (Stage::Available(description), _) => {
-                let running = running_version(&views.views());
-                let releases: Vec<&Release> = (running.iter())
-                    .flat_map(|running| description.releases_after(running))
+                let running_version = running_version(&views.views());
+                let releases: Vec<&Release> = (running_version.iter())
+                    .flat_map(|running_version| description.releases_after(running_version))
                     .collect();
 
                 UpdateStatusView::Available {
@@ -180,12 +180,12 @@ impl UpdateState {
             (
                 Stage::Downloading {
                     description,
-                    downloaded,
+                    downloaded_size,
                 },
                 _,
             ) => UpdateStatusView::Downloading {
                 number: number(description),
-                downloaded: *downloaded,
+                downloaded_size: *downloaded_size,
                 size: description.size as usize,
             },
             (Stage::Installing(description), _) => {
@@ -260,10 +260,14 @@ impl ComputeView<UpdateNotice> for UpdateState {
 
 impl ComputeView<NewReleases> for UpdateState {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Vec<Release> {
-        let running = running_version(&views.views());
-        let releases = (self.latest.iter().zip(running)).flat_map(|(latest, running)| {
-            latest.releases_after(&running).cloned().collect::<Vec<_>>()
-        });
+        let running_version = running_version(&views.views());
+        let releases =
+            (self.latest.iter().zip(running_version)).flat_map(|(latest, running_version)| {
+                latest
+                    .releases_after(&running_version)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
 
         releases.collect()
     }
@@ -336,7 +340,7 @@ impl Updates {
         cx.query(query.in_slot(PREPARE), UpdatesMsg::Prepared);
     }
 
-    fn prepared(&mut self, setup: UpdateSetup, postponed: Option<Version>, cx: &mut Cx<Self>) {
+    fn handle_setup(&mut self, setup: UpdateSetup, postponed: Option<Version>, cx: &mut Cx<Self>) {
         let versions = setup.versions.clone();
         self.postponed = postponed;
         if let Some(state) = self.state.get_mut(&(), cx) {
@@ -376,12 +380,12 @@ impl Updates {
         self.check_at = checks_by_itself(cx).then(|| cx.now + delay);
     }
 
-    fn checked(&mut self, result: CheckResult, cx: &mut Cx<Self>) {
+    fn handle_check_result(&mut self, result: CheckResult, cx: &mut Cx<Self>) {
         self.is_checking = false;
         let is_requested =
             (self.state.get(&())).is_some_and(|state| state.last_check == LastCheck::Running);
-        let checked = match result {
-            Ok(checked) => *checked,
+        let check = match result {
+            Ok(check) => *check,
             Err(error) => {
                 log!("проверка обновлений: {error}");
                 self.schedule_check(MIN_CHECK_INTERVAL, cx);
@@ -391,17 +395,17 @@ impl Updates {
                 return;
             }
         };
-        let age = (checked.now.zip(checked.at))
-            .map_or(0, |(now, at)| now.seconds.saturating_sub(at.seconds));
+        let age =
+            (check.now.zip(check.at)).map_or(0, |(now, at)| now.seconds.saturating_sub(at.seconds));
         self.schedule_check(CHECK_INTERVAL.saturating_sub(Duration::from_secs(age)), cx);
-        self.set_check_time(checked.at, checked.now, cx);
-        let Some(running) = running_version(&cx.views()) else {
+        self.set_check_time(check.at, check.now, cx);
+        let Some(running_version) = running_version(&cx.views()) else {
             return;
         };
-        let version = checked.description.version.clone();
-        let is_new = version > running;
+        let version = check.description.version.clone();
+        let is_new = version > running_version;
         if let Some(state) = self.state.get_mut(&(), cx) {
-            state.latest = is_new.then(|| checked.description.clone());
+            state.latest = is_new.then(|| check.description.clone());
         }
         // Начатое обновление доводится до конца, а поставленная версия ждёт перезапуска.
         if matches!(
@@ -410,19 +414,20 @@ impl Updates {
         ) {
             return;
         }
-        let is_installed = (checked.linked.as_ref()).is_some_and(|linked| *linked >= version);
+        let is_installed = (check.linked_version.as_ref())
+            .is_some_and(|linked_version| *linked_version >= version);
         match (is_new && !is_installed, self.stage()) {
             // О той же версии уже сказано.
             (true, Stage::Available(known)) if known.version == version => {}
             (true, _) => {
                 let opens_card = self.postponed.as_ref() != Some(&version);
-                self.set_stage(Stage::Available(checked.description), opens_card, cx);
+                self.set_stage(Stage::Available(check.description), opens_card, cx);
             }
             (false, stage) => {
                 if matches!(stage, Stage::Available(_) | Stage::Failed(..)) {
                     self.set_stage(Stage::Nothing, false, cx);
                 }
-                self.linked(checked.linked, cx);
+                self.handle_linked_version(check.linked_version, cx);
             }
         }
     }
@@ -442,7 +447,7 @@ impl Updates {
         let description = description.clone();
         let stage = Stage::Downloading {
             description: description.clone(),
-            downloaded: 0,
+            downloaded_size: 0,
         };
         self.set_stage(stage, true, cx);
         let query =
@@ -456,7 +461,7 @@ impl Updates {
         );
     }
 
-    fn downloaded(&mut self, result: Result<PathBuf, UpdateError>, cx: &mut Cx<Self>) {
+    fn handle_download_result(&mut self, result: Result<PathBuf, UpdateError>, cx: &mut Cx<Self>) {
         let Stage::Downloading { description, .. } = self.stage() else {
             return;
         };
@@ -497,10 +502,13 @@ impl Updates {
         cx.query(query.in_slot(LINKED), UpdatesMsg::Linked);
     }
 
-    /// Команда `pepe` ведёт на версию `linked`: новее запущенной - ждёт перезапуска, а если её
-    /// вернули на прежнюю, перезапускаться незачем. Разговор о версии ещё новее идёт своим чередом.
-    fn linked(&mut self, linked: Option<Version>, cx: &mut Cx<Self>) {
-        let (Some(linked), Some(running)) = (linked, running_version(&cx.views())) else {
+    /// Команда `pepe` ведёт на версию `linked_version`: новее запущенной - ждёт перезапуска, а если
+    /// её вернули на прежнюю, перезапускаться незачем. Разговор о версии ещё новее идёт своим
+    /// чередом.
+    fn handle_linked_version(&mut self, linked_version: Option<Version>, cx: &mut Cx<Self>) {
+        let (Some(linked_version), Some(running_version)) =
+            (linked_version, running_version(&cx.views()))
+        else {
             return;
         };
         match self.stage() {
@@ -508,11 +516,11 @@ impl Updates {
             | Stage::Downloading { description, .. }
             | Stage::Installing(description)
             | Stage::Failed(description, _)
-                if description.version > linked => {}
-            Stage::Ready(version) if *version == linked => {}
-            _ if linked > running => {
+                if description.version > linked_version => {}
+            Stage::Ready(version) if *version == linked_version => {}
+            _ if linked_version > running_version => {
                 cx.cancel(DOWNLOAD);
-                self.set_stage(Stage::Ready(linked), true, cx);
+                self.set_stage(Stage::Ready(linked_version), true, cx);
             }
             Stage::Ready(_) => self.set_stage(Stage::Nothing, false, cx),
             _ => {}
@@ -565,7 +573,7 @@ impl Component for Updates {
             UpdatesMsg::Prepared(
                 Answer::Fresh((setup, postponed)) | Answer::Cached((setup, postponed)),
             ) => {
-                self.prepared(setup, postponed, cx);
+                self.handle_setup(setup, postponed, cx);
             }
             UpdatesMsg::Prepared(Answer::Failed) => {
                 log!("обновления: не узнать, откуда запущен редактор");
@@ -574,25 +582,27 @@ impl Component for Updates {
             }
             UpdatesMsg::Check => self.check(true, cx),
             UpdatesMsg::Checked(Answer::Fresh(result) | Answer::Cached(result)) => {
-                self.checked(result, cx);
+                self.handle_check_result(result, cx);
             }
             UpdatesMsg::Checked(Answer::Failed) => {
-                self.checked(Err(UpdateError::Other(internal_error().into())), cx);
+                self.handle_check_result(Err(UpdateError::Other(internal_error().into())), cx);
             }
             UpdatesMsg::Update => self.update(cx),
             UpdatesMsg::Progress(size) => {
                 if matches!(self.stage(), Stage::Downloading { .. })
                     && let Some(state) = self.state.get_mut(&(), cx)
-                    && let Stage::Downloading { downloaded, .. } = &mut state.stage
+                    && let Stage::Downloading {
+                        downloaded_size, ..
+                    } = &mut state.stage
                 {
-                    *downloaded = size;
+                    *downloaded_size = size;
                 }
             }
             UpdatesMsg::Downloaded(Answer::Fresh(result) | Answer::Cached(result)) => {
-                self.downloaded(result, cx);
+                self.handle_download_result(result, cx);
             }
             UpdatesMsg::Downloaded(Answer::Failed) => {
-                self.downloaded(Err(UpdateError::Other(internal_error().into())), cx);
+                self.handle_download_result(Err(UpdateError::Other(internal_error().into())), cx);
             }
             UpdatesMsg::Installed(Answer::Fresh(result) | Answer::Cached(result)) => {
                 self.installed(result, cx);
@@ -651,7 +661,7 @@ impl Component for Updates {
                 self.read_linked(cx)
             }
             UpdatesMsg::Linked(Answer::Fresh(linked) | Answer::Cached(linked)) => {
-                self.linked(linked, cx);
+                self.handle_linked_version(linked, cx);
             }
             UpdatesMsg::Linked(Answer::Failed) | UpdatesMsg::Stored => {}
         }

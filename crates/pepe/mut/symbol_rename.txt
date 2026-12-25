@@ -60,8 +60,8 @@
 
 # symbol_rename.13 пропущенный файл в итоге не назван
 @ symbol_rename/mod.rs
--        writes.failed.extend(skipped);
-+        drop(skipped);
+-        writes.errors.extend(skipped_files);
++        drop(skipped_files);
 
 # symbol_rename.14 поле переживает смену текста
 @ symbol_rename/mod.rs

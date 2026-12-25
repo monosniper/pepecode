@@ -428,7 +428,7 @@ impl Editor {
     pub fn apply(&mut self, command: Command) -> bool {
         // Неподдерживаемый файл не правится: его пустой текст не должен попасть на диск. Одной
         // проверки в `edit` мало: парные скобки и вырезание строки двигают курсор и без неё.
-        if command.edits_text() && !self.buffer.supported {
+        if command.edits_text() && !self.buffer.is_supported {
             return false;
         }
         let is_typed_text = matches!(command, Command::Type(_));
@@ -467,22 +467,22 @@ impl Editor {
         ) {
             self.other_carets.clear();
         }
-        let changed = match command {
+        let is_changed = match command {
             // Эти команды меняют вид и отметки, а не текст и курсор: набор они не прерывают и общий
             // конец функции им не нужен.
             Command::Scroll(row_count) => return self.scroll(row_count),
             Command::ScrollSideways(columns) => return self.scroll_sideways(columns),
             Command::Wrap(width) => {
-                let changed = self.wrap(width);
+                let is_changed = self.wrap(width);
                 self.refresh_goal_columns();
 
-                return changed;
+                return is_changed;
             }
             Command::SetIndentation(indentation) => {
-                let changed = self.set_indentation(indentation);
+                let is_changed = self.set_indentation(indentation);
                 self.refresh_goal_columns();
 
-                return changed;
+                return is_changed;
             }
             Command::Reload(buffer) => {
                 self.reload(buffer);
@@ -525,11 +525,11 @@ impl Editor {
                 return true;
             }
             Command::Append(text) => {
-                let changed = self.append(&text);
+                let is_changed = self.append(&text);
                 self.shift_gaps(old_revision);
                 self.rewrap();
 
-                return changed;
+                return is_changed;
             }
             // Файл могли закрыть и открыть заново, пока он писался: состояние прежнего редактора
             // не помечает этот ни сохранённым, ни изменённым.
@@ -558,11 +558,11 @@ impl Editor {
                 self.select(TextPosition { line: 0, column: 0 }, end)
             }
             Command::Type(text) => {
-                let changed = self.for_each_caret(|editor, _| match editor.type_paired(&text) {
-                    Some(changed) => {
+                let is_changed = self.for_each_caret(|editor, _| match editor.type_paired(&text) {
+                    Some(is_changed) => {
                         is_paired = true;
 
-                        changed
+                        is_changed
                     }
                     None => editor.edit(editor.selected(), &text, true),
                 });
@@ -570,7 +570,7 @@ impl Editor {
                     self.merge_with_previous(undo_len_before);
                 }
 
-                changed
+                is_changed
             }
             Command::Insert(text) => {
                 let parts = self.split_for_carets(&text);
@@ -622,10 +622,10 @@ impl Editor {
             Command::SingleCaret => self.keep_main_caret(),
             Command::SetCarets(ranges) => self.place_carets(ranges),
         };
-        let changed = changed || self.other_carets.len() != old_caret_count;
+        let is_changed = is_changed || self.other_carets.len() != old_caret_count;
         // Парный символ правит не в конце прошлой правки, поэтому набор после него начинается
         // заново.
-        self.is_typing = is_typed_text && changed && !is_paired;
+        self.is_typing = is_typed_text && is_changed && !is_paired;
         self.trim_history();
         if self.state() != old_state && shifts_folds {
             // Команды из `edits_anywhere` могли править где угодно, поэтому разворачивают всё.
@@ -652,12 +652,13 @@ impl Editor {
         // После удаления строк область просмотра не остаётся за концом файла.
         self.top = self.top.min((self.rows() - 1) as f64);
 
-        changed
+        is_changed
     }
 
     /// Меняет кодировку записи. Возвращает `false`, если она уже такая или файл не текст.
     fn set_encoding(&mut self, encoding: FileEncoding) -> bool {
-        self.buffer.supported && std::mem::replace(&mut self.buffer.encoding, encoding) != encoding
+        self.buffer.is_supported
+            && std::mem::replace(&mut self.buffer.encoding, encoding) != encoding
     }
 
     /// Делает целью каждого курсора ячейку ряда экрана, в которой он стоит.

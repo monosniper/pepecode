@@ -57,7 +57,7 @@ pub struct Tree {
     /// Номер строки `selected`; пересчитывается при каждой смене строк или выбора.
     row: Option<usize>,
     /// Выделенные строки: выбранная и добавленные через Ctrl и Shift. Хранятся путями.
-    marked: HashSet<PathBuf>,
+    marked_paths: HashSet<PathBuf>,
     /// Начало диапазона Shift: строка последнего выбора без Shift.
     anchor: Option<PathBuf>,
     /// Раскрытые каталоги внутри свёрнутых: раскрываются снова, когда их строка появится.
@@ -71,7 +71,7 @@ impl Tree {
             nodes: Vec::new(),
             selected: None,
             row: None,
-            marked: HashSet::new(),
+            marked_paths: HashSet::new(),
             anchor: None,
             open_inside_collapsed: HashSet::new(),
         }
@@ -116,7 +116,7 @@ impl Tree {
             Some(node) => self.choose(node.path.clone()),
             None => {
                 (self.selected, self.anchor) = (None, None);
-                self.marked.clear();
+                self.marked_paths.clear();
                 self.find_selected();
             }
         }
@@ -125,7 +125,7 @@ impl Tree {
     /// Выбирает строку с путём `path` одну; её может ещё не быть в дереве: выбор встанет на неё,
     /// когда её каталог будет прочитан.
     pub fn choose(&mut self, path: PathBuf) {
-        self.marked = HashSet::from([path.clone()]);
+        self.marked_paths = HashSet::from([path.clone()]);
         self.anchor = Some(path.clone());
         self.selected = Some(path);
         self.find_selected();
@@ -138,7 +138,7 @@ impl Tree {
             return;
         };
         self.anchor = paths.first().cloned();
-        self.marked = paths.into_iter().collect();
+        self.marked_paths = paths.into_iter().collect();
         self.selected = Some(last);
         self.find_selected();
     }
@@ -149,8 +149,8 @@ impl Tree {
         let Some(path) = self.nodes.get(index).map(|node| node.path.clone()) else {
             return;
         };
-        if !self.marked.remove(&path) {
-            self.marked.insert(path.clone());
+        if !self.marked_paths.remove(&path) {
+            self.marked_paths.insert(path.clone());
         }
         self.anchor = Some(path.clone());
         self.selected = Some(path);
@@ -168,7 +168,7 @@ impl Tree {
             anchor.and_then(|anchor| self.nodes.iter().position(|node| node.path == anchor));
         let anchor_index = anchor_index.or(self.row).unwrap_or(index);
         let range = anchor_index.min(index)..=anchor_index.max(index);
-        self.marked = self.nodes[range]
+        self.marked_paths = self.nodes[range]
             .iter()
             .map(|node| node.path.clone())
             .collect();
@@ -181,7 +181,7 @@ impl Tree {
 
     /// Ctrl+A: выделены все видимые строки.
     pub fn mark_all(&mut self) {
-        self.marked = self.nodes.iter().map(|node| node.path.clone()).collect();
+        self.marked_paths = self.nodes.iter().map(|node| node.path.clone()).collect();
         if self.row.is_none() {
             self.selected = self.nodes.first().map(|node| node.path.clone());
             self.find_selected();
@@ -189,7 +189,7 @@ impl Tree {
     }
 
     pub fn is_marked(&self, index: usize) -> bool {
-        (self.nodes.get(index)).is_some_and(|node| self.marked.contains(&node.path))
+        (self.nodes.get(index)).is_some_and(|node| self.marked_paths.contains(&node.path))
     }
 
     /// Выделенные строки по порядку дерева.
@@ -197,7 +197,7 @@ impl Tree {
         let nodes = self.nodes.iter();
 
         nodes
-            .filter(|node| self.marked.contains(&node.path))
+            .filter(|node| self.marked_paths.contains(&node.path))
             .collect()
     }
 
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(rows(&tree), [".git/+", "src/+", "A.md", "b.rs"]);
     }
 
-    fn marked(tree: &Tree) -> Vec<String> {
+    fn marked_names(tree: &Tree) -> Vec<String> {
         tree.marked_nodes()
             .iter()
             .map(|node| node.name().into())
@@ -467,36 +467,36 @@ mod tests {
         let mut tree = tree();
         tree.select(0);
         tree.toggle_mark(2);
-        assert_eq!(marked(&tree), [".git", "A.md"]);
+        assert_eq!(marked_names(&tree), [".git", "A.md"]);
         assert_eq!(tree.selected(), Some(2));
         // Ctrl по выделенной убирает её.
         tree.toggle_mark(0);
-        assert_eq!(marked(&tree), ["A.md"]);
+        assert_eq!(marked_names(&tree), ["A.md"]);
         // Shift - от последней строки Ctrl до указанной, в любую сторону.
         tree.toggle_mark(2);
         tree.toggle_mark(2);
         tree.extend(0);
-        assert_eq!(marked(&tree), [".git", "src", "A.md"]);
+        assert_eq!(marked_names(&tree), [".git", "src", "A.md"]);
         tree.extend(3);
-        assert_eq!(marked(&tree), ["A.md", "b.rs"]);
+        assert_eq!(marked_names(&tree), ["A.md", "b.rs"]);
         assert!(tree.is_marked(3) && !tree.is_marked(1));
         tree.mark_all();
-        assert_eq!(marked(&tree).len(), 4);
+        assert_eq!(marked_names(&tree).len(), 4);
         assert_eq!(tree.selected(), Some(3));
         tree.select(1);
-        assert_eq!(marked(&tree), ["src"]);
+        assert_eq!(marked_names(&tree), ["src"]);
         // Shift без начала диапазона - от выбранной строки.
         let mut new_tree = self::tree();
         new_tree.extend(2);
-        assert_eq!(marked(&new_tree), ["A.md"]);
+        assert_eq!(marked_names(&new_tree), ["A.md"]);
         new_tree.extend(1);
-        assert_eq!(marked(&new_tree), ["src", "A.md"]);
+        assert_eq!(marked_names(&new_tree), ["src", "A.md"]);
         // Выделенные внутри свёрнутого каталога не видны и в выделенные не входят.
         tree.toggle(1);
         tree.list(Path::new("/p/src"), entries(&["main.rs"]));
         tree.select(2);
         tree.extend(3);
         tree.toggle(1);
-        assert_eq!(marked(&tree), ["A.md"]);
+        assert_eq!(marked_names(&tree), ["A.md"]);
     }
 }

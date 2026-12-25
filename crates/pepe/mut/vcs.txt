@@ -97,8 +97,8 @@
 -        self.outdate(&[], true, cx);
          cx.send(DiskMsg::CheckEverything);
 @ vcs/mod.rs
--                self.outdate(paths, *all || !moved.is_empty(), cx);
-+                self.outdate(paths,  !moved.is_empty(), cx);
+-                self.outdate(paths, *all || !created_or_deleted.is_empty(), cx);
++                self.outdate(paths,  !created_or_deleted.is_empty(), cx);
 
 # vcs.18.21 вкладки запроса остаются после его закрытия
 @ vcs/review.rs

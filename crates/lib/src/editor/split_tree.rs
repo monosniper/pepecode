@@ -62,7 +62,7 @@ pub enum SplitTree {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaneDivider {
     /// Первая панель за границей. Перед ней стоит только одна граница.
-    pub after: PaneId,
+    pub pane_after: PaneId,
     pub axis: Axis,
     pub gap: PixelRect,
     /// Размеры частей перед границей и за ней.
@@ -135,22 +135,28 @@ fn part_sizes(
     let mut is_held = vec![false; parts.len()];
     loop {
         let (mut rest, mut rest_share) = (free_length, 1.0);
-        for (index, _) in is_held.iter().enumerate().filter(|(_, held)| **held) {
+        for (index, _) in is_held
+            .iter()
+            .enumerate()
+            .filter(|(_, is_part_held)| **is_part_held)
+        {
             rest -= min_sizes[index];
             rest_share -= parts[index].0;
         }
-        let last_free = is_held.iter().rposition(|held| !held);
-        let (mut passed, mut edge) = (0.0, 0);
+        let last_free = is_held.iter().rposition(|is_part_held| !is_part_held);
+        let (mut passed_share, mut edge) = (0.0, 0);
         let mut sizes = Vec::new();
         for (index, (share, _)) in parts.iter().enumerate() {
             if is_held[index] {
                 sizes.push(min_sizes[index]);
                 continue;
             }
-            passed += share;
+            passed_share += share;
             let next_edge = match Some(index) == last_free {
                 true => rest,
-                false => ((rest as f32 * passed / rest_share).round() as usize).clamp(edge, rest),
+                false => {
+                    ((rest as f32 * passed_share / rest_share).round() as usize).clamp(edge, rest)
+                }
             };
             sizes.push(next_edge - edge);
             edge = next_edge;
@@ -218,12 +224,13 @@ impl SplitTree {
         }
     }
 
-    /// Ставит новую панель `pane` со стороны `side` панели `beside`; та отдаёт ей половину места.
-    pub fn insert(&mut self, pane: PaneId, beside: PaneId, side: Side) {
+    /// Ставит новую панель `pane` со стороны `side` панели `neighbour_pane`; та отдаёт ей половину
+    /// места.
+    pub fn insert(&mut self, pane: PaneId, neighbour_pane: PaneId, side: Side) {
         let axis = side.axis();
         match self {
-            Self::Pane(it) if *it == beside => {
-                let mut parts = vec![(0.5, Self::Pane(beside)), (0.5, Self::Pane(pane))];
+            Self::Pane(it) if *it == neighbour_pane => {
+                let mut parts = vec![(0.5, Self::Pane(neighbour_pane)), (0.5, Self::Pane(pane))];
                 if side.is_first() {
                     parts.swap(0, 1);
                 }
@@ -231,12 +238,15 @@ impl SplitTree {
             }
             Self::Pane(_) => {}
             Self::Split(own_axis, parts) => {
-                let Some(index) = parts.iter().position(|(_, part)| part.contains(beside)) else {
+                let Some(index) = parts
+                    .iter()
+                    .position(|(_, part)| part.contains(neighbour_pane))
+                else {
                     return;
                 };
                 let (share, part) = &mut parts[index];
                 if *own_axis != axis || !matches!(part, Self::Pane(_)) {
-                    return part.insert(pane, beside, side);
+                    return part.insert(pane, neighbour_pane, side);
                 }
                 *share /= 2.0;
                 let new_part = (*share, Self::Pane(pane));
@@ -252,15 +262,15 @@ impl SplitTree {
             return None;
         };
         let index = parts.iter().position(|(_, part)| part.contains(pane))?;
-        let heir = match &mut parts[index].1 {
+        let successor = match &mut parts[index].1 {
             Self::Pane(_) => {
                 let (share, _) = parts.remove(index);
-                let heir = index.saturating_sub(1);
-                parts[heir].0 += share;
+                let successor_index = index.saturating_sub(1);
+                parts[successor_index].0 += share;
 
                 match index {
-                    0 => parts[heir].1.first_pane(),
-                    _ => parts[heir].1.last_pane(),
+                    0 => parts[successor_index].1.first_pane(),
+                    _ => parts[successor_index].1.last_pane(),
                 }
             }
             part => part.remove(pane)?,
@@ -281,7 +291,7 @@ impl SplitTree {
             *self = parts.remove(0).1;
         }
 
-        Some(heir)
+        Some(successor)
     }
 
     /// Панель, которая граничит с `pane` со стороны `side`. Из нескольких берётся та, с которой
@@ -289,15 +299,16 @@ impl SplitTree {
     pub fn neighbour(&self, pane: PaneId, side: Side) -> Option<PaneId> {
         let mut rects = Vec::new();
         self.unit_rects([0.0, 0.0, 1.0, 1.0], &mut rects);
-        let (_, own) = *rects.iter().find(|(it, _)| *it == pane)?;
+        let (_, own_rect) = *rects.iter().find(|(it, _)| *it == pane)?;
         let shared_length = |other: UnitRect| {
-            let (own_edge, other_edge, along) = match side {
-                Side::Left => (own[0], other[2], 1),
-                Side::Right => (own[2], other[0], 1),
-                Side::Top => (own[1], other[3], 0),
-                Side::Bottom => (own[3], other[1], 0),
+            let (own_edge, other_edge, axis_index) = match side {
+                Side::Left => (own_rect[0], other[2], 1),
+                Side::Right => (own_rect[2], other[0], 1),
+                Side::Top => (own_rect[1], other[3], 0),
+                Side::Bottom => (own_rect[3], other[1], 0),
             };
-            let length = own[along + 2].min(other[along + 2]) - own[along].max(other[along]);
+            let length = own_rect[axis_index + 2].min(other[axis_index + 2])
+                - own_rect[axis_index].max(other[axis_index]);
 
             (own_edge == other_edge && length > 0.0).then_some(length)
         };
@@ -319,17 +330,17 @@ impl SplitTree {
         match self {
             Self::Pane(pane) => out.push((*pane, rect)),
             Self::Split(axis, parts) => {
-                let along = usize::from(*axis == Axis::Down);
-                let (start, end) = (rect[along], rect[along + 2]);
-                let (mut passed, mut part_start) = (0.0, start);
+                let axis_index = usize::from(*axis == Axis::Down);
+                let (start, end) = (rect[axis_index], rect[axis_index + 2]);
+                let (mut passed_share, mut part_start) = (0.0, start);
                 for (index, (share, part)) in parts.iter().enumerate() {
-                    passed += share;
+                    passed_share += share;
                     let part_end = match index + 1 == parts.len() {
                         true => end,
-                        false => start + (end - start) * passed,
+                        false => start + (end - start) * passed_share,
                     };
                     let mut part_rect = rect;
-                    (part_rect[along], part_rect[along + 2]) = (part_start, part_end);
+                    (part_rect[axis_index], part_rect[axis_index + 2]) = (part_start, part_end);
                     part.unit_rects(part_rect, out);
                     part_start = part_end;
                 }
@@ -337,16 +348,16 @@ impl SplitTree {
         }
     }
 
-    /// Граница перед панелью `after` отдаёт части перед собой долю `share` от обеих частей.
-    pub fn set_share(&mut self, after: PaneId, share: f32) {
+    /// Граница перед панелью `pane_after` отдаёт части перед собой долю `share` от обеих частей.
+    pub fn set_share(&mut self, pane_after: PaneId, share: f32) {
         let Self::Split(_, parts) = self else {
             return;
         };
-        let Some(index) = parts.iter().position(|(_, part)| part.contains(after)) else {
+        let Some(index) = parts.iter().position(|(_, part)| part.contains(pane_after)) else {
             return;
         };
-        if parts[index].1.first_pane() != after || index == 0 {
-            return parts[index].1.set_share(after, share);
+        if parts[index].1.first_pane() != pane_after || index == 0 {
+            return parts[index].1.set_share(pane_after, share);
         }
         let total = parts[index - 1].0 + parts[index].0;
         parts[index - 1].0 = total * share;
@@ -420,7 +431,7 @@ impl SplitTree {
             if let Some(previous) = index.checked_sub(1) {
                 let (previous_size, previous_min_size) = part_sizes[previous];
                 out.dividers.push(PaneDivider {
-                    after: part.first_pane(),
+                    pane_after: part.first_pane(),
                     axis,
                     gap: slice(starts[previous] + previous_size, start),
                     sizes: (previous_size, size),
@@ -656,7 +667,14 @@ mod tests {
         let gaps: Vec<_> = places
             .dividers
             .iter()
-            .map(|divider| (divider.after.0, divider.axis, divider.gap, divider.sizes))
+            .map(|divider| {
+                (
+                    divider.pane_after.0,
+                    divider.axis,
+                    divider.gap,
+                    divider.sizes,
+                )
+            })
             .collect();
         assert_eq!(
             gaps,
@@ -731,12 +749,12 @@ mod tests {
         assert_eq!(outer.share_at((500.0, 0.0)), 0.57);
         assert_eq!(outer.limited_share(0.5), 0.5);
         assert_eq!(inner.min_sizes, (40, 40));
-        let cramped = PaneDivider {
+        let cramped_divider = PaneDivider {
             sizes: (40, 40),
             min_sizes: (40, 86),
             ..outer
         };
-        assert_eq!(cramped.limited_share(0.9), 0.5);
+        assert_eq!(cramped_divider.limited_share(0.9), 0.5);
     }
 
     #[test]
@@ -746,10 +764,10 @@ mod tests {
         row.adopt_sizes((5012, 50), LIMITS);
         assert_eq!(row.to_text(), text, "хватает места всем");
         let place = rect(0, 0, 212, 50);
-        let before = row.places(place, LIMITS, pane(0));
+        let old_places = row.places(place, LIMITS, pane(0));
         row.adopt_sizes((212, 50), LIMITS);
         assert_eq!(row.to_text(), "(right 0.2 * 0.4 * 0.4 *)");
-        assert_eq!(row.places(place, LIMITS, pane(0)), before);
+        assert_eq!(row.places(place, LIMITS, pane(0)), old_places);
     }
 
     #[test]

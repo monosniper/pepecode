@@ -92,9 +92,9 @@ pub fn operation(git_dir: &Path, exists: impl Fn(&Path) -> bool) -> Option<Opera
         ("CHERRY_PICK_HEAD", Operation::CherryPick),
         ("REVERT_HEAD", Operation::Revert),
     ];
-    let found = markers.iter().find(|(name, _)| exists(&git_dir.join(name)));
+    let marker = markers.iter().find(|(name, _)| exists(&git_dir.join(name)));
 
-    found.map(|&(_, operation)| operation)
+    marker.map(|&(_, operation)| operation)
 }
 
 /// Ветки, которые на сервере не заменяют: основные и сборочные.

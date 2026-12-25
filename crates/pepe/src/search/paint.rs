@@ -130,7 +130,7 @@ fn with_files<R>(
         (false, false) => UiText::NothingFound,
     };
     let counter = Phrase::OfFiles {
-        found: files.rows.len(),
+        found_count: files.rows.len(),
         files: files.names.len(),
     }
     .to_string();
@@ -246,8 +246,8 @@ fn with_grep<R>(
         selected: entry_of(&grep.rows, grep.list.selected()),
         status: &status_text,
         empty: empty(grep.is_searching, has_query),
-        guess: grep.suggestion.as_deref().filter(|_| grep.lines.is_empty()),
-        more: &truncation_note,
+        suggestion: grep.suggestion.as_deref().filter(|_| grep.lines.is_empty()),
+        truncation_note: &truncation_note,
         place: location,
     })
 }

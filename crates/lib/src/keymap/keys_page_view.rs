@@ -84,14 +84,16 @@ impl<F: SearchInput> KeysPage<F> {
                 KeyLineView::Act(KeyRow {
                     name: action.name().to_owned(),
                     letters: letters.clone(),
-                    changed: keymap.is_changed(*action),
+                    is_changed: keymap.is_changed(*action),
                     problem,
                     chips,
                 })
             }
         };
         let search = match self.by_press() {
-            Some(pressed) => KeySearch::Press(pressed.map(|shortcut| shortcut.to_string())),
+            Some(pressed_shortcut) => {
+                KeySearch::Press(pressed_shortcut.map(|shortcut| shortcut.to_string()))
+            }
             None => {
                 let field = self.field().input();
                 KeySearch::Text {
@@ -118,7 +120,7 @@ impl<F: SearchInput> KeysPage<F> {
             searches_by_key_press: self.by_press().is_some(),
             segment: segment.min(segments.len() - 1),
             segments,
-            changed: changed_total > 0,
+            is_changed: changed_total > 0,
             lines: lines.iter().map(line_view).collect(),
             selected,
             empty,
@@ -136,7 +138,7 @@ impl<F: SearchInput> KeysPage<F> {
             .collect();
         let verdict = self.verdict(keymap);
         if let Some(record) = popup.record {
-            let label = match record.heard {
+            let label = match record.input {
                 RecordedInput::Shortcut(shortcut) => shortcut.to_string(),
                 _ if held_mods != Mods::NONE => format!("{held_mods}…"),
                 _ => t(UiText::Recording).to_owned(),
@@ -171,9 +173,9 @@ impl<F: SearchInput> KeysPage<F> {
             Some(ShortcutCheck::Forbidden(reason)) => {
                 (CheckTone::Error, reason.clone(), String::new())
             }
-            Some(ShortcutCheck::Collision(rivals)) => (
+            Some(ShortcutCheck::Collision(conflicting_actions)) => (
                 CheckTone::Warn,
-                Phrase::ShortcutTakenBy(&super::keys_page::names(rivals)).to_string(),
+                Phrase::ShortcutTakenBy(&super::keys_page::names(conflicting_actions)).to_string(),
                 String::new(),
             ),
             Some(ShortcutCheck::Overlap(reason)) => {

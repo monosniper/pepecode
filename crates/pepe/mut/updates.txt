@@ -2,7 +2,7 @@
 
 # updates.01 вопрос о правках при перезапуске забывает о перезапуске
 @ unsaved_changes/mod.rs
--            UnsavedChangesMsg::QuitAnswered(after, reply)
+-            UnsavedChangesMsg::QuitAnswered(after_exit, reply)
 +            UnsavedChangesMsg::QuitAnswered(AfterExit::Quit, reply)
 
 # updates.02 запрос загрузки не отменяется

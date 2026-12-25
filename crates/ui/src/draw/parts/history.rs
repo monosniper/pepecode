@@ -297,16 +297,16 @@ impl Painter<'_> {
         let text_left = left + hash_width + self.scaled(ROW_PAD);
         let room = rect.right() - self.scaled(ROW_PAD) - reserved - text_left;
         let half = height / 2;
-        let lift = scale.size(ROW_PAD) as i32;
+        let title_padding = scale.size(ROW_PAD) as i32;
         let lines = [
-            (Face::Body, row.subject, top + lift, theme.text),
+            (Face::Body, row.subject, top + title_padding, theme.text),
             (Face::Caption, row.detail, top + half as i32, theme.dim),
         ];
         for (face, text, line_top, color) in lines {
             let label = self.fonts.fit(face, text, room, scale);
             let at = (
                 text_left,
-                scale.centered(face, line_top, half - lift as usize),
+                scale.centered(face, line_top, half - title_padding as usize),
             );
             self.out.text(&label, at, color);
         }

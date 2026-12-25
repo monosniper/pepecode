@@ -25,8 +25,8 @@
 
 # overlays.10 список файлов заново при любой перемене на диске
 @ search/mod.rs
--                if !moved.is_empty() {
-+                if moved.len() < usize::MAX {
+-                if !created_or_deleted.is_empty() {
++                if created_or_deleted.len() < usize::MAX {
 
 # overlays.11 закрытие вкладки под экраном закрывает экран
 @ settings_screen/mod.rs

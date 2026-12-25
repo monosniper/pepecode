@@ -20,10 +20,10 @@ pub fn token(host: &str) -> Option<String> {
         return None;
     }
     let arguments = [&["lookup"][..], &attributes(host)].concat();
-    let stored = call(PROGRAM, &arguments, None, None, TIMEOUT).ok();
+    let stored_token = call(PROGRAM, &arguments, None, None, TIMEOUT).ok();
     let from_environment = || env::var("GITLAB_TOKEN").ok();
     let is_known = |token: &String| !token.trim().is_empty();
-    let token = (stored.filter(is_known)).or_else(|| from_environment().filter(is_known));
+    let token = (stored_token.filter(is_known)).or_else(|| from_environment().filter(is_known));
 
     token.map(|token| token.trim().to_owned())
 }

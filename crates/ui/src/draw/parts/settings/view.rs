@@ -110,7 +110,7 @@ pub struct SettingsView<'a, A> {
     pub section: usize,
     pub body: Body<'a, A>,
     /// Сколько первых строк закреплено над прокручиваемой колонкой.
-    pub pinned: usize,
+    pub pinned_rows: usize,
     pub selected: usize,
     /// Видно ли кольцо фокуса выбранной строки: выбор двигали клавишами (как `:focus-visible`).
     pub focus_visible: bool,
@@ -169,15 +169,15 @@ pub(crate) const VALUE_MIN: f32 = 120.0;
 pub(crate) const STEPPER: f32 = 100.0;
 pub(crate) const CONTROL_PAD: f32 = 12.0;
 
-/// Высота прокручиваемой колонки раздела (строки после `pinned` закреплённых) и видимой её части.
-/// Ими ограничена прокрутка.
+/// Высота прокручиваемой колонки раздела (строки после `pinned_rows` закреплённых) и видимой её
+/// части. Ими ограничена прокрутка.
 pub fn form_extent<A>(
     scale: f32,
-    (rows, pinned): (&[SettingRow<A>], usize),
+    (rows, pinned_count): (&[SettingRow<A>], usize),
     rect: PixelRect,
 ) -> (f32, f32) {
     let frame = settings_columns(rect.width, scale);
-    let (pinned_rows, scrolled_rows) = rows.split_at(pinned.min(rows.len()));
+    let (pinned_rows, scrolled_rows) = rows.split_at(pinned_count.min(rows.len()));
 
     (
         setting_row_layouts(scrolled_rows, frame.column, scale).1,
@@ -189,12 +189,12 @@ pub fn form_extent<A>(
 /// целиком, с полями 8. У закреплённой строки - `None`.
 pub fn form_span<A>(
     scale: f32,
-    (rows, pinned, selected): (&[SettingRow<A>], usize, usize),
+    (rows, pinned_count, selected): (&[SettingRow<A>], usize, usize),
     rect: PixelRect,
 ) -> Option<(f32, f32)> {
     let frame = settings_columns(rect.width, scale);
-    let (layouts, _) = setting_row_layouts(rows.get(pinned..)?, frame.column, scale);
-    let layout = layouts.get(selected.checked_sub(pinned)?)?;
+    let (layouts, _) = setting_row_layouts(rows.get(pinned_count..)?, frame.column, scale);
+    let layout = layouts.get(selected.checked_sub(pinned_count)?)?;
 
     Some((
         layout.top - 8.0 * scale,

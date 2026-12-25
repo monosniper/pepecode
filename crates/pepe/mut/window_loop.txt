@@ -17,8 +17,8 @@
 
 # window_loop.3c.05 пропавшее окно не ждёт записи
 @ system/window_loop.rs
--            let Some(finished) = self.workers.wait() else {
-+            let Some(finished) = self.workers.try_finished() else {
+-            let Some(finished_work) = self.workers.wait() else {
++            let Some(finished_work) = self.workers.try_finished() else {
 
 # window_loop.3c.06 слежка теряет каталог после его пересоздания
 @ system/folder_watcher.rs

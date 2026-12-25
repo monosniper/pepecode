@@ -64,11 +64,11 @@ pub(super) fn prepare_server(h: &mut Harness) {
     h.set_initialize_result(Some(capabilities(true)));
     let root = h.path("").display().to_string();
     h.answers_with(METHOD, move |params| {
-        let typed = params["query"].as_str().unwrap().to_lowercase();
+        let typed_text = params["query"].as_str().unwrap().to_lowercase();
         let is_found = |symbol: &Value| {
             let name = symbol["name"].as_str().unwrap().to_lowercase();
 
-            name.contains(&typed)
+            name.contains(&typed_text)
         };
 
         symbols(&root).into_iter().filter(is_found).collect()
@@ -149,11 +149,13 @@ fn typed_name_is_found_and_enter_leads_to_it() {
         assert!(texts.windows(4).any(|it| it == expected), "{texts:?}");
         assert!(row("Runner") > row("run"));
         assert!(shows(h, &Phrase::Symbols(2).to_string()));
-        let drawn = h.exec.drawn(&INPUT_LINE).next().unwrap();
+        let draw_list = h.exec.drawn(&INPUT_LINE).next().unwrap();
         let has_icon = |icon| {
-            let mut items = drawn.items().iter();
+            let mut items = draw_list.items().iter();
 
-            items.any(|item| matches!(item, Item::Icon { icon: drawn, .. } if *drawn == icon))
+            items.any(
+                |item| matches!(item, Item::Icon { icon: drawn_icon, .. } if *drawn_icon == icon),
+            )
         };
         assert!(has_icon(Icon::SymbolMethod) && has_icon(Icon::Class));
         // Сервер назвал всё тело функции: курсор встаёт на её имя, хотя файл закрыт.
@@ -244,10 +246,10 @@ fn repeated_question_is_answered_at_once() {
         assert_eq!(rows(h).count, 2, "до ответа сервера");
         h.key("Down");
         let uri = format!("file://{}", h.path("a.rs").display());
-        let mut found = vec![json!({"name": "run", "kind": 12,
+        let mut symbol_answers = vec![json!({"name": "run", "kind": 12,
             "location": {"uri": uri, "range": range((0, 3), (0, 6))}})];
-        found.extend(symbols(&h.path("").display().to_string()));
-        h.answers(METHOD, Ok(json!(found.clone())));
+        symbol_answers.extend(symbols(&h.path("").display().to_string()));
+        h.answers(METHOD, Ok(json!(symbol_answers.clone())));
         h.settle();
         assert_eq!((rows(h).count, rows(h).selected), (3, 2), "свежий ответ");
         // Одноимённый символ другого файла выбор не перехватывает.
@@ -260,8 +262,8 @@ fn repeated_question_is_answered_at_once() {
 
             (rows(h).count, rows(h).selected)
         };
-        ask_again(found[1..].to_vec());
-        assert_eq!(ask_again(found), (3, 1));
+        ask_again(symbol_answers[1..].to_vec());
+        assert_eq!(ask_again(symbol_answers), (3, 1));
     });
 }
 
@@ -500,7 +502,7 @@ fn question_goes_in_time_while_the_list_still_moves() {
     in_both_orders(FILES, |h| {
         h.set_initialize_result(Some(capabilities(true)));
         let uri = format!("file://{}", h.path("src/run.rs").display());
-        let found: Vec<Value> = (0..60)
+        let symbol_answers: Vec<Value> = (0..60)
             .map(|line| {
                 let range = range((line, 0), (line, 3));
 
@@ -508,7 +510,7 @@ fn question_goes_in_time_while_the_list_still_moves() {
                     "location": {"uri": uri, "range": range}})
             })
             .collect();
-        h.answers(METHOD, Ok(json!(found)));
+        h.answers(METHOD, Ok(json!(symbol_answers)));
         h.open("a.rs", false);
         h.key("Ctrl+T");
         type_and_pause(h, "ru");

@@ -122,19 +122,19 @@ impl FrameRaster {
             })
             .collect();
         let dimmed_count = (items.iter())
-            .rposition(|placed| matches!(placed.item, Item::Scrim(None)))
+            .rposition(|placed_item| matches!(placed_item.item, Item::Scrim(None)))
             .map_or(0, |index| index + 1);
         // Затемнённое и то, что над ним, сравниваются порознь: окошко движется, а под ним всё
         // прежнее.
         let [dimmed_damage, damage] = match &last {
             Some(last) if (last.dimmed_count > 0) == (dimmed_count > 0) => {
                 let (last_dimmed, last_above) = last.stamps.split_at(last.dimmed_count);
-                let (dimmed, above) = stamps.split_at(dimmed_count);
+                let (dimmed, undimmed) = stamps.split_at(dimmed_count);
                 let dimmed_damage = changed_places(last_dimmed, dimmed);
-                let above_damage = changed_places(last_above, above);
-                let damage = joined([&dimmed_damage[..], &above_damage].concat());
+                let above_damage = changed_places(last_above, undimmed);
+                let damage = join_parts([&dimmed_damage[..], &above_damage].concat());
 
-                [joined(dimmed_damage), damage]
+                [join_parts(dimmed_damage), damage]
             }
             _ => [vec![window], vec![window]],
         };
@@ -143,7 +143,7 @@ impl FrameRaster {
         let stale = match age {
             0 => vec![window],
             _ if age > self.damage.len() => vec![window],
-            _ => joined(self.damage.range(..age).flatten().copied().collect()),
+            _ => join_parts(self.damage.range(..age).flatten().copied().collect()),
         };
 
         let covers = covers(&items, window);
@@ -205,9 +205,9 @@ impl PartPainter<'_, '_> {
             return;
         }
         // Уменьшенные картинки растр готовит целиком: у каждого потока эта работа была бы своя.
-        let has_scaled_picture = (self.items[range.clone()].iter()).any(|placed| {
+        let has_scaled_picture = (self.items[range.clone()].iter()).any(|placed_item| {
             matches!(
-                placed.item,
+                placed_item.item,
                 Item::ZoomedPicture { .. } | Item::ScaledPicture { .. }
             )
         });
@@ -265,15 +265,15 @@ impl PartPainter<'_, '_> {
             }
         }
         for index in range.clone() {
-            let placed = &self.items[index];
-            let visible = placed.bounds.intersection(band);
+            let placed_item = &self.items[index];
+            let visible = placed_item.bounds.intersection(band);
             if visible.is_empty() {
                 continue;
             }
             for clip in visible_parts(visible, covers(index + 1).map(|(_, cover)| *cover)) {
-                let canvas = Canvas::of_band(pixels, self.stride, placed.area, band);
+                let canvas = Canvas::of_band(pixels, self.stride, placed_item.area, band);
                 let (style, fonts) = self.look;
-                raster.draw_item(placed.item, &mut canvas.clipped(clip), style, fonts);
+                raster.draw_item(placed_item.item, &mut canvas.clipped(clip), style, fonts);
             }
         }
     }
@@ -284,7 +284,7 @@ fn covers(items: &[PlacedItem], window: PixelRect) -> Vec<(usize, PixelRect)> {
     let min_area = window.width * window.height / COVER_SHARE;
 
     (items.iter().enumerate())
-        .filter_map(|(index, item)| Some((index, item.opaque()?)))
+        .filter_map(|(index, item)| Some((index, item.opaque_rect()?)))
         .filter(|(_, cover)| cover.width * cover.height > min_area)
         .collect()
 }
@@ -307,33 +307,33 @@ fn visible_parts(rect: PixelRect, covers: impl Iterator<Item = PixelRect>) -> Ve
 
 /// Части прямоугольника `part` вокруг `cover`: выше, ниже, слева и справа.
 fn around(part: PixelRect, cover: PixelRect) -> [PixelRect; 4] {
-    let hidden = part.intersection(cover);
-    if hidden.is_empty() {
-        let nothing = PixelRect::default();
+    let hidden_part = part.intersection(cover);
+    if hidden_part.is_empty() {
+        let empty_rect = PixelRect::default();
 
-        return [part, nothing, nothing, nothing];
+        return [part, empty_rect, empty_rect, empty_rect];
     }
-    let above = PixelRect {
-        height: hidden.top - part.top,
+    let upper_part = PixelRect {
+        height: hidden_part.top - part.top,
         ..part
     };
-    let below = PixelRect {
-        top: hidden.bottom(),
-        height: part.bottom() - hidden.bottom(),
+    let lower_part = PixelRect {
+        top: hidden_part.bottom(),
+        height: part.bottom() - hidden_part.bottom(),
         ..part
     };
     let left = PixelRect {
         left: part.left,
-        width: hidden.left - part.left,
-        ..hidden
+        width: hidden_part.left - part.left,
+        ..hidden_part
     };
     let right = PixelRect {
-        left: hidden.right(),
-        width: part.right() - hidden.right(),
-        ..hidden
+        left: hidden_part.right(),
+        width: part.right() - hidden_part.right(),
+        ..hidden_part
     };
 
-    [above, below, left, right]
+    [upper_part, lower_part, left, right]
 }
 
 /// Места примитивов, которые появились, исчезли или сменили порядок.
@@ -345,44 +345,47 @@ fn changed_places(old: &[Stamp], new: &[Stamp]) -> Vec<PixelRect> {
         .take_while(is_same)
         .count();
     let (old, new) = (&old[..old.len() - same_tail], &new[..new.len() - same_tail]);
-    let mut unmatched: HashMap<u64, usize> = HashMap::new();
+    let mut unmatched_counts: HashMap<u64, usize> = HashMap::new();
     for stamp in old {
-        *unmatched.entry(stamp.fingerprint).or_default() += 1;
+        *unmatched_counts.entry(stamp.fingerprint).or_default() += 1;
     }
     let mut take_unmatched = |stamp: &&Stamp| {
-        let count = unmatched
+        let count = unmatched_counts
             .get_mut(&stamp.fingerprint)
             .filter(|count| **count > 0);
 
         count.map(|count| *count -= 1).is_some()
     };
-    let (kept_new, appeared): (Vec<&Stamp>, Vec<&Stamp>) =
+    let (kept_new, added_stamps): (Vec<&Stamp>, Vec<&Stamp>) =
         new.iter().partition(&mut take_unmatched);
     // В счётчиках осталось то, чего в новом кадре нет.
-    let (gone, kept_old): (Vec<&Stamp>, Vec<&Stamp>) = old.iter().partition(&mut take_unmatched);
+    let (removed_stamps, kept_old): (Vec<&Stamp>, Vec<&Stamp>) =
+        old.iter().partition(&mut take_unmatched);
     let is_order_same = (kept_old.iter().map(|stamp| stamp.fingerprint))
         .eq(kept_new.iter().map(|stamp| stamp.fingerprint));
-    let reordered = if is_order_same { Vec::new() } else { kept_new };
+    let reordered_stamps = if is_order_same { Vec::new() } else { kept_new };
 
-    ([appeared, gone, reordered].into_iter().flatten())
-        .map(|stamp| stamp.bounds)
-        .filter(|bounds| !bounds.is_empty())
-        .collect()
+    ([added_stamps, removed_stamps, reordered_stamps]
+        .into_iter()
+        .flatten())
+    .map(|stamp| stamp.bounds)
+    .filter(|bounds| !bounds.is_empty())
+    .collect()
 }
 
 /// Объединяет прямоугольники, которые соседствуют по строкам: остаются прямоугольники в разных
 /// строках, сверху вниз.
-fn joined(mut parts: Vec<PixelRect>) -> Vec<PixelRect> {
+fn join_parts(mut parts: Vec<PixelRect>) -> Vec<PixelRect> {
     parts.sort_unstable_by_key(|part| part.top);
-    let mut joined: Vec<PixelRect> = Vec::new();
+    let mut joined_parts: Vec<PixelRect> = Vec::new();
     for part in parts {
-        match joined.last_mut() {
+        match joined_parts.last_mut() {
             Some(last) if part.top <= last.bottom() + JOINED_GAP => *last = last.union(part),
-            _ => joined.push(part),
+            _ => joined_parts.push(part),
         }
     }
 
-    joined
+    joined_parts
 }
 
 #[cfg(test)]
@@ -397,29 +400,32 @@ mod tests {
     struct Numbers(u64);
 
     impl Numbers {
-        fn below(&mut self, limit: usize) -> usize {
+        fn number_below(&mut self, limit: usize) -> usize {
             self.0 = self.0.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
 
             (self.0 >> 33) as usize % limit
         }
 
         fn place(&mut self) -> (f32, i32) {
-            let quarter = self.below(4) as f32 / 4.0;
+            let quarter = self.number_below(4) as f32 / 4.0;
 
             (
-                self.below(200) as f32 - 20.0 + quarter,
-                self.below(150) as i32 - 15,
+                self.number_below(200) as f32 - 20.0 + quarter,
+                self.number_below(150) as i32 - 15,
             )
         }
 
         /// Случайный примитив каждого вида, в том числе у краёв и за ними.
         fn item(&mut self, fonts: &Fonts) -> Item {
-            let ((left, top), color) = (self.place(), self.below(0x100_0000) as u32);
-            let (width, height) = (self.below(60) as f32 + 1.5, self.below(40) + 1);
+            let ((left, top), color) = (self.place(), self.number_below(0x100_0000) as u32);
+            let (width, height) = (
+                self.number_below(60) as f32 + 1.5,
+                self.number_below(40) + 1,
+            );
             let edges = (left, left + width);
             let whole_edges = (left.max(0.0) as usize, left.max(0.0) as usize + height);
-            let shape = [FloatingShape::Popup, FloatingShape::Dialog][self.below(2)];
-            match self.below(12) {
+            let shape = [FloatingShape::Popup, FloatingShape::Dialog][self.number_below(2)];
+            match self.number_below(12) {
                 0 => Item::Fill {
                     edges,
                     top,
@@ -450,7 +456,7 @@ mod tests {
                 4 => Item::Fillet {
                     center: (left, top as f32),
                     radius: 9.5,
-                    toward: [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)][self.below(3)],
+                    corner_direction: [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)][self.number_below(3)],
                     color,
                 },
                 5 => Item::Ring {
@@ -467,14 +473,14 @@ mod tests {
                     color,
                 },
                 7 | 8 => {
-                    let text = ["qЙÅ|_", "g\u{301}\u{301}", "код {}"][self.below(3)];
-                    let face = [Face::Code, Face::Title][self.below(2)];
+                    let text = ["qЙÅ|_", "g\u{301}\u{301}", "код {}"][self.number_below(3)];
+                    let face = [Face::Code, Face::Title][self.number_below(2)];
 
                     Item::Text {
                         line: fonts.lay(face, text, Scale::DEFAULT),
                         at: (left, top),
                         color,
-                        font_style: self.below(3) as u8,
+                        font_style: self.number_below(3) as u8,
                         tint: None,
                     }
                 }
@@ -522,7 +528,11 @@ mod tests {
         }
     }
 
-    fn whole(lists: &[Arc<DrawList>], look: (&UiStyle, &Fonts), size: (usize, usize)) -> Vec<u32> {
+    fn full_frame(
+        lists: &[Arc<DrawList>],
+        look: (&UiStyle, &Fonts),
+        size: (usize, usize),
+    ) -> Vec<u32> {
         let mut pixels = vec![0; size.0 * size.1];
         let mut raster = Raster::default();
         for list in lists {
@@ -608,7 +618,7 @@ mod tests {
                 .collect();
             let lists = vec![list_of(std::slice::from_ref(&background)), list_of(&items)];
             raster.redraw(lists.clone(), look, &mut pixels, size, age.min(1));
-            assert!(pixels == whole(&lists, look, size), "кадр {age}");
+            assert!(pixels == full_frame(&lists, look, size), "кадр {age}");
         }
     }
 
@@ -621,11 +631,11 @@ mod tests {
         let mut raster = FrameRaster::default();
         let mut items: Vec<Item> = (0..12).map(|_| numbers.item(&fonts)).collect();
         let mut buffers = vec![(vec![1; SIZE.0 * SIZE.1], None); 5];
-        let mut shown = vec![2; SIZE.0 * SIZE.1];
+        let mut shown_pixels = vec![2; SIZE.0 * SIZE.1];
         for frame in 0..FRAMES {
-            for _ in 0..numbers.below(3) {
-                let index = numbers.below(items.len());
-                match numbers.below(5) {
+            for _ in 0..numbers.number_below(3) {
+                let index = numbers.number_below(items.len());
+                match numbers.number_below(5) {
                     0 => items.insert(index, numbers.item(&fonts)),
                     1 if items.len() > 4 => _ = items.remove(index),
                     2 => items.swap(index, 0),
@@ -657,22 +667,22 @@ mod tests {
                 ),
             ];
             let count = buffers.len();
-            let (pixels, shown_at) = &mut buffers[numbers.below(count)];
+            let (pixels, shown_at) = &mut buffers[numbers.number_below(count)];
             let age = shown_at.map_or(0, |shown_at| frame - shown_at);
             let damage = raster.redraw(lists.to_vec(), look, pixels, SIZE, age);
             *shown_at = Some(frame);
-            let expected = whole(&lists, look, SIZE);
+            let expected = full_frame(&lists, look, SIZE);
             assert!(*pixels == expected, "кадр {frame}, возраст {age}");
             let is_damaged = |x: usize, y: usize| {
                 (damage.iter()).any(|part| {
                     (part.left..part.right()).contains(&x) && (part.top..part.bottom()).contains(&y)
                 })
             };
-            for (index, (old, new)) in shown.iter().zip(&expected).enumerate() {
+            for (index, (old, new)) in shown_pixels.iter().zip(&expected).enumerate() {
                 let (x, y) = (index % SIZE.0, index / SIZE.0);
                 assert!(old == new || is_damaged(x, y), "кадр {frame}: {x} {y}");
             }
-            shown = expected;
+            shown_pixels = expected;
         }
     }
 
@@ -712,14 +722,14 @@ mod tests {
             let mut redraw = |pixels: &mut Vec<u32>| {
                 raster.redraw(lists.to_vec(), (style, &fonts), pixels, size, 1)
             };
-            let everything = PixelRect {
+            let full_rect = PixelRect {
                 width: size.0,
                 height: size.1,
                 ..PixelRect::default()
             };
-            assert_eq!(redraw(&mut pixels), [everything], "шаг {index}");
+            assert_eq!(redraw(&mut pixels), [full_rect], "шаг {index}");
             assert!(
-                pixels == whole(&lists, (style, &fonts), size),
+                pixels == full_frame(&lists, (style, &fonts), size),
                 "шаг {index}"
             );
             assert_eq!(redraw(&mut pixels), []);
@@ -728,7 +738,7 @@ mod tests {
         raster.forget();
         pixels.fill(1);
         raster.redraw(lists.to_vec(), (&large, &fonts), &mut pixels, SIZE, 1);
-        assert!(pixels == whole(&lists, (&large, &fonts), SIZE));
+        assert!(pixels == full_frame(&lists, (&large, &fonts), SIZE));
     }
 
     /// Окно уменьшилось, а буферу два кадра: место прежнего кадра в новом окне не помещается.
@@ -778,7 +788,7 @@ mod tests {
                         };
                         painter.float(rect, FloatingShape::Dialog);
 
-                        whole(&[Arc::new(list)], (&style, &fonts), SIZE)
+                        full_frame(&[Arc::new(list)], (&style, &fonts), SIZE)
                     };
                     let with_hole = frame(Some((rect, FloatingShape::Dialog)));
                     assert!(frame(None) == with_hole, "{scale} {left}");
@@ -792,25 +802,25 @@ mod tests {
     fn covered_parts_are_skipped() {
         let mut numbers = Numbers(3);
         let mut rect = |limit: usize| PixelRect {
-            left: numbers.below(10),
-            top: numbers.below(10),
-            width: numbers.below(limit),
-            height: numbers.below(limit),
+            left: numbers.number_below(10),
+            top: numbers.number_below(10),
+            width: numbers.number_below(limit),
+            height: numbers.number_below(limit),
         };
         let contains = |rect: &PixelRect, x: usize, y: usize| {
             (rect.left..rect.right()).contains(&x) && (rect.top..rect.bottom()).contains(&y)
         };
         for _ in 0..FRAMES {
-            let (whole, covers) = (rect(20), [rect(12), rect(12), rect(6)]);
-            let parts = visible_parts(whole, covers.into_iter());
+            let (outer_rect, covers) = (rect(20), [rect(12), rect(12), rect(6)]);
+            let parts = visible_parts(outer_rect, covers.into_iter());
             for (x, y) in (0..40).flat_map(|x| (0..40).map(move |y| (x, y))) {
                 let is_covered = covers.iter().any(|cover| contains(cover, x, y));
                 let count = (parts.iter()).filter(|part| contains(part, x, y)).count();
-                let is_visible = contains(&whole, x, y) && !is_covered;
+                let is_visible = contains(&outer_rect, x, y) && !is_covered;
                 assert_eq!(
                     count,
                     usize::from(is_visible),
-                    "{whole:?} {covers:?} {x} {y}"
+                    "{outer_rect:?} {covers:?} {x} {y}"
                 );
             }
         }

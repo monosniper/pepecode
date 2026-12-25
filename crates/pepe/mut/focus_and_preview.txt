@@ -38,8 +38,8 @@
 
 # focus_and_preview.07 текст, не тот, что пишется, в опубликованном - сохранён
 @ texts/open.rs
--            dirty: self.is_unsaved(views.read::<PendingWrite>(path).copied()),
-+            dirty: self.is_unsaved(None),
+-            is_dirty: self.is_unsaved(views.read::<PendingWrite>(path).copied()),
++            is_dirty: self.is_unsaved(None),
 
 # focus_and_preview.08 закрытие вкладки во время записи смотрит только на правки после записанного
 @ texts/files.rs

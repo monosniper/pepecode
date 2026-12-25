@@ -14,8 +14,8 @@ impl Painter<'_> {
     /// линией. Пока страница не нарисована в нужной ширине, вместо неё стоит белый лист с номером.
     pub fn pdf(&mut self, (width, height): (usize, usize), pages: PdfPages) {
         let PdfPages {
-            placed: rows,
-            drawn,
+            page_spans: rows,
+            page_pictures,
             left,
             width: page_width,
             top,
@@ -44,7 +44,7 @@ impl Painter<'_> {
                 page_height + 2 * border,
                 hair_color,
             );
-            let picture = drawn
+            let picture = page_pictures
                 .get(&page)
                 .filter(|(drawn_width, _)| *drawn_width == page_width);
             let Some((_, picture)) = picture else {
@@ -78,7 +78,7 @@ impl Painter<'_> {
         let gap = scale.size(4.0);
         let top = strip.top.round() as i64;
         let left = strip.left as f32;
-        (strip.placed.iter().enumerate())
+        (strip.page_spans.iter().enumerate())
             .filter_map(|(page, &(thumb_top, thumb_height))| {
                 let y = thumb_top as i64 - top;
                 let is_hidden =
@@ -109,7 +109,7 @@ impl Painter<'_> {
         let gap = scale.size(4.0);
         let thumb_rects = self.thumbnail_rects((width, height), &strip);
         let PdfStrip {
-            placed: rows,
+            page_spans: rows,
             thumbs,
             left,
             width: thumb_width,
@@ -169,9 +169,9 @@ impl Painter<'_> {
 /// Страницы PDF для рисования.
 pub struct PdfPages<'a> {
     /// Верх и высота каждой страницы в пикселях.
-    pub placed: &'a [(usize, usize)],
+    pub page_spans: &'a [(usize, usize)],
     /// Нарисованные страницы: в какой ширине нарисована и её картинка.
-    pub drawn: &'a HashMap<usize, (usize, Arc<Picture>)>,
+    pub page_pictures: &'a HashMap<usize, (usize, Arc<Picture>)>,
     /// Левый край и ширина страниц.
     pub left: usize,
     pub width: usize,
@@ -182,7 +182,7 @@ pub struct PdfPages<'a> {
 /// Полоса миниатюр PDF для рисования.
 pub struct PdfStrip<'a> {
     /// Верх и высота каждой миниатюры в пикселях.
-    pub placed: &'a [(usize, usize)],
+    pub page_spans: &'a [(usize, usize)],
     pub thumbs: &'a HashMap<usize, Arc<Picture>>,
     /// Левый край полосы, ширина миниатюр и отступ до них.
     pub left: usize,

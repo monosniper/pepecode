@@ -57,14 +57,14 @@ impl Harness {
     /// Вкладки панелей, например "!a *b|c": звёздочкой отмечены показанные, "!" - активная панель.
     /// После единственной панели тоже стоит "|".
     pub fn tabs(&self) -> String {
-        let (tabs, shown) = self
+        let (tabs, shown_files) = self
             .see::<Tabs>(&())
             .zip(self.see::<ShownFiles>(&()))
             .unwrap();
         let mut words: Vec<String> = (tabs.panes.iter())
             .map(|pane| {
                 let names = pane.tabs.iter().map(|path| {
-                    let shown_mark = if pane.shown.as_ref() == Some(path) {
+                    let shown_mark = if pane.shown_path.as_ref() == Some(path) {
                         "*"
                     } else {
                         ""
@@ -75,7 +75,7 @@ impl Harness {
                         path.file_name().unwrap().to_string_lossy()
                     )
                 });
-                let active_mark = if shown.active_pane == pane.id {
+                let active_mark = if shown_files.active_pane == pane.id {
                     "!"
                 } else {
                     ""
@@ -127,9 +127,9 @@ impl Harness {
         changes.flat_map(|change| change.new.clone()).collect()
     }
 
-    pub fn dirty(&self, name: &str) -> bool {
+    pub fn is_dirty(&self, name: &str) -> bool {
         self.see::<Text>(&self.path(name))
-            .is_some_and(|text| text.dirty)
+            .is_some_and(|text| text.is_dirty)
     }
 
     /// Видимые строки дерева с отступом по уровню: "src>" - каталог свёрнут, "src<" - раскрыт, "*"
@@ -143,7 +143,7 @@ impl Harness {
                 (true, false) => ">",
                 (true, true) => "<",
             };
-            let mark = if row.marked { "*" } else { "" };
+            let mark = if row.is_marked { "*" } else { "" };
 
             format!("{}{name}{arrow}{mark}", " ".repeat(row.depth))
         };
@@ -152,8 +152,10 @@ impl Harness {
     }
 
     /// Переносятся ли строки в показанном тексте.
-    pub fn wrapped(&self) -> bool {
-        let path = self.see::<ShownFiles>(&()).and_then(|shown| shown.active());
+    pub fn is_wrapped(&self) -> bool {
+        let path = self
+            .see::<ShownFiles>(&())
+            .and_then(|shown_files| shown_files.active());
         let text = path.and_then(|path| self.see::<Text>(path));
         let default_wrap = self.see::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
 
@@ -183,7 +185,9 @@ impl Harness {
     pub fn indicator(&self) -> String {
         let current = crate::status::view::current_indicator(&self.exec.views());
 
-        current.map_or(String::new(), |shown| format!("{:?}", shown.indicator))
+        current.map_or(String::new(), |activity| {
+            format!("{:?}", activity.indicator)
+        })
     }
 
     /// Сообщение строки статуса.
@@ -201,12 +205,12 @@ impl Harness {
         self.see::<Stack>(&()).unwrap().focused_area.clone()
     }
 
-    pub fn visible(&self, area: &AreaKey) -> bool {
+    pub fn is_visible(&self, area: &AreaKey) -> bool {
         self.see::<Stack>(&()).unwrap().order.contains(area)
     }
 
     pub fn popup(&self, area: AreaId) -> bool {
-        self.visible(&AreaKey::new(ComponentId::Popup, area))
+        self.is_visible(&AreaKey::new(ComponentId::Popup, area))
     }
 
     /// Область окошка с вопросом о файле `name`.

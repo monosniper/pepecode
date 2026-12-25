@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(document.text(word.0, word.1), "словом");
         let (start, end) = document.paragraph(position);
         assert_eq!(document.text(start, end), "Абзац со ссылкой и словом.");
-        let whole = (
+        let full_selection = (
             MarkdownPosition::default(),
             MarkdownPosition {
                 block: usize::MAX,
@@ -398,7 +398,7 @@ mod tests {
             },
         );
         assert_eq!(
-            document.text(whole.0, whole.1),
+            document.text(full_selection.0, full_selection.1),
             "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт"
         );
     }

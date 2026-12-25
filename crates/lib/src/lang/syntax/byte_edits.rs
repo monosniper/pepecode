@@ -30,7 +30,7 @@ impl ByteEdits {
     fn push(&mut self, change: ByteChange) {
         let edits = &mut self.0;
         let first = edits.partition_point(|edit| edit.new.end < change.start);
-        let after = edits.partition_point(|edit| edit.new.start <= change.old_end);
+        let end_index = edits.partition_point(|edit| edit.new.start <= change.old_end);
         let previous_end = |index: usize| match index {
             0 => (0, 0),
             index => (edits[index - 1].old.end, edits[index - 1].new.end),
@@ -42,24 +42,24 @@ impl ByteEdits {
             byte - new_end + old_end
         };
         let (start, old_start) = match edits.get(first) {
-            Some(edit) if first < after && edit.new.start <= change.start => {
+            Some(edit) if first < end_index && edit.new.start <= change.start => {
                 (edit.new.start, edit.old.start)
             }
             _ => (change.start, in_old_text(change.start, first)),
         };
-        let (end, old_end) = match edits[first..after].last() {
+        let (end, old_end) = match edits[first..end_index].last() {
             Some(edit) if edit.new.end >= change.old_end => (edit.new.end, edit.old.end),
-            _ => (change.old_end, in_old_text(change.old_end, after)),
+            _ => (change.old_end, in_old_text(change.old_end, end_index)),
         };
         let shift = |byte: usize| byte - change.old_end + change.new_end;
-        let merged = ByteEdit {
+        let merged_edit = ByteEdit {
             old: old_start..old_end,
             new: start..shift(end),
         };
-        for edit in &mut edits[after..] {
+        for edit in &mut edits[end_index..] {
             edit.new = shift(edit.new.start)..shift(edit.new.end);
         }
-        edits.splice(first..after, [merged]);
+        edits.splice(first..end_index, [merged_edit]);
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &ByteEdit> {
@@ -69,19 +69,19 @@ impl ByteEdits {
     /// Участок прежнего текста на своём месте в нынешнем и сохранились ли оба его края. Край внутри
     /// заменённого куска переходит на край куска.
     pub fn to_new(&self, range: Range<usize>) -> (Range<usize>, bool) {
-        let shifted = |byte: usize, next: usize| match next.checked_sub(1) {
+        let shifted_byte = |byte: usize, next: usize| match next.checked_sub(1) {
             Some(index) => byte - self.0[index].old.end + self.0[index].new.end,
             None => byte,
         };
         let next = self.0.partition_point(|edit| edit.old.end <= range.start);
         let (start, is_start_kept) = match self.0.get(next) {
             Some(edit) if edit.old.start < range.start => (edit.new.start, false),
-            _ => (shifted(range.start, next), true),
+            _ => (shifted_byte(range.start, next), true),
         };
         let next = self.0.partition_point(|edit| edit.old.end < range.end);
         let (end, is_end_kept) = match self.0.get(next) {
             Some(edit) if edit.old.start < range.end => (edit.new.end, edit.old.end == range.end),
-            _ => (shifted(range.end, next), true),
+            _ => (shifted_byte(range.end, next), true),
         };
 
         (start..end.max(start), is_start_kept && is_end_kept)
@@ -90,19 +90,19 @@ impl ByteEdits {
     /// Участок прежнего текста, на месте которого стоит участок нынешнего; задетые им куски входят
     /// целиком.
     pub fn to_old(&self, range: Range<usize>) -> Range<usize> {
-        let shifted = |byte: usize, next: usize| match next.checked_sub(1) {
+        let shifted_byte = |byte: usize, next: usize| match next.checked_sub(1) {
             Some(index) => byte - self.0[index].new.end + self.0[index].old.end,
             None => byte,
         };
         let next = self.0.partition_point(|edit| edit.new.end < range.start);
         let start = match self.0.get(next) {
             Some(edit) if edit.new.start <= range.start => edit.old.start,
-            _ => shifted(range.start, next),
+            _ => shifted_byte(range.start, next),
         };
         let next = self.0.partition_point(|edit| edit.new.start <= range.end);
         let end = match next.checked_sub(1).map(|index| &self.0[index]) {
             Some(edit) if edit.new.end >= range.end => edit.old.end,
-            _ => shifted(range.end, next),
+            _ => shifted_byte(range.end, next),
         };
 
         start..end
@@ -112,15 +112,15 @@ impl ByteEdits {
 /// Объединяет участки, которые пересекаются или соприкасаются, и ставит их по порядку.
 pub(super) fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.sort_by_key(|range| range.start);
-    let mut merged: Vec<Range<usize>> = Vec::new();
+    let mut merged_ranges: Vec<Range<usize>> = Vec::new();
     for range in ranges {
-        match merged.last_mut() {
+        match merged_ranges.last_mut() {
             Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-            _ => merged.push(range),
+            _ => merged_ranges.push(range),
         }
     }
 
-    merged
+    merged_ranges
 }
 
 /// Задевает ли участок `range` один из участков `ranges`, идущих по порядку; соприкосновения

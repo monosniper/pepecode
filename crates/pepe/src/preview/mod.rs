@@ -94,12 +94,12 @@ impl Default for PreviewData {
     }
 }
 
-/// Предпросмотр одного открытого текста: `parsed` - содержимое, разобранное из ревизии `revision`,
-/// а `requested_revision` - последняя ревизия, отданная на разбор. `last_drag_point` есть, пока
-/// тянут SVG.
+/// Предпросмотр одного открытого текста: `parsed_content` - содержимое, разобранное из ревизии
+/// `revision`, а `requested_revision` - последняя ревизия, отданная на разбор. `last_drag_point`
+/// есть, пока тянут SVG.
 #[derive(Debug, Default)]
 struct TextPreview {
-    parsed: Option<PreviewContent>,
+    parsed_content: Option<PreviewContent>,
     revision: Option<u64>,
     requested_revision: Option<u64>,
     zoom: Option<ZoomState>,
@@ -186,8 +186,8 @@ impl ComputeView<PreviewState> for TextPreview {
 impl ComputeView<Area> for TextPreview {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
         // Клавиши принимает только Markdown: в нём можно выделить текст и скопировать его.
-        let key_handling =
-            matches!(self.parsed, Some(PreviewContent::Markdown(_))).then_some(KeyHandling {
+        let key_handling = matches!(self.parsed_content, Some(PreviewContent::Markdown(_)))
+            .then_some(KeyHandling {
                 context: Context::Viewer,
                 accepts_text: false,
                 sees_unhandled: false,
@@ -245,7 +245,8 @@ impl Preview {
             .expect("предпросмотр есть");
         text_preview.requested_revision = Some(revision);
         if snapshot.len_bytes() > MAX_PREVIEW_SIZE {
-            (text_preview.parsed, text_preview.revision) = (Some(too_large()), Some(revision));
+            (text_preview.parsed_content, text_preview.revision) =
+                (Some(too_large()), Some(revision));
             return;
         }
         self.state.get_mut(cx).is_parsing = true;
@@ -264,7 +265,7 @@ impl Preview {
     /// Разобран текст файла `path` ревизии `revision`. Если с тех пор спросили о другой ревизии или
     /// предпросмотра уже нет, содержимое отбрасывается. Затем разбирается показанный текст, если он
     /// успел смениться.
-    fn parsed(
+    fn store_parse_result(
         &mut self,
         (path, revision): (PathBuf, u64),
         answer: Answer<(PreviewContent, Images)>,
@@ -286,11 +287,12 @@ impl Preview {
                 .get_mut(&path, cx)
                 .expect("предпросмотр есть");
             if let (Some(PreviewContent::Markdown(old)), PreviewContent::Markdown(new)) =
-                (&text_preview.parsed, &content)
+                (&text_preview.parsed_content, &content)
             {
                 text_preview.wide_scrolls.follow_edit(old, new);
             }
-            text_preview.parsed = Some(keep_last(text_preview.parsed.as_ref(), content));
+            text_preview.parsed_content =
+                Some(keep_last(text_preview.parsed_content.as_ref(), content));
             text_preview.revision = Some(revision);
             self.update_wide_scrolls(&path, cx);
         }
@@ -501,7 +503,7 @@ impl Component for Preview {
                 path,
                 revision,
                 answer,
-            } => self.parsed((path, revision), answer, cx),
+            } => self.store_parse_result((path, revision), answer, cx),
             PreviewMsg::Browsed { url, answer } => match answer {
                 Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {
                     cx.send(StatusMsg::Show(Phrase::Opening(&url).to_string()));

@@ -40,7 +40,7 @@ pub enum SearchMsg {
     /// Пришли вхождения в тексте ревизии `revision`.
     Found {
         revision: u64,
-        then: AfterSearch,
+        after_search: AfterSearch,
         answer: Answer<Vec<SearchMatch>>,
     },
     /// Замена отдана тексту ревизии `revision`; `all` - сколько мест, если заменялись все.
@@ -78,7 +78,7 @@ pub enum SearchMsg {
 pub struct SymbolTarget {
     pub path: PathBuf,
     pub at: Option<TextPosition>,
-    pub aside: bool,
+    pub is_aside: bool,
 }
 
 /// Что сделать, когда вхождения найдены.

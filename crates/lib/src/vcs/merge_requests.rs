@@ -70,18 +70,23 @@ pub fn recent(text: &str) -> Vec<PreparedRequest> {
     text.lines().filter_map(request).collect()
 }
 
-/// Содержимое файла недавних запросов, где `opened` стоит первым.
-pub fn with_recent(known: &[PreparedRequest], opened: &PreparedRequest) -> Vec<PreparedRequest> {
-    let others = known.iter().filter(|it| it.link != opened.link);
+/// Содержимое файла недавних запросов, где `opened_request` стоит первым.
+pub fn with_recent(
+    recent_requests: &[PreparedRequest],
+    opened_request: &PreparedRequest,
+) -> Vec<PreparedRequest> {
+    let others = recent_requests
+        .iter()
+        .filter(|it| it.link != opened_request.link);
 
-    ([opened].into_iter().chain(others))
+    ([opened_request].into_iter().chain(others))
         .take(MAX_RECENT)
         .cloned()
         .collect()
 }
 
 pub fn recent_text(requests: &[PreparedRequest]) -> String {
-    let plain = |text: &str| text.replace(['\t', '\n', '\r'], " ");
+    let single_line = |text: &str| text.replace(['\t', '\n', '\r'], " ");
     let lines = requests.iter().map(|request| {
         let RequestInfo {
             title,
@@ -89,11 +94,11 @@ pub fn recent_text(requests: &[PreparedRequest]) -> String {
             target,
         } = &request.info;
         let fields = [
-            plain(&request.link),
+            single_line(&request.link),
             request.number.to_string(),
-            plain(title),
-            plain(source),
-            plain(target),
+            single_line(title),
+            single_line(source),
+            single_line(target),
             request.base.clone(),
             request.worktree.to_string_lossy().into_owned(),
         ];
@@ -218,8 +223,11 @@ fn lay_out(
         revision.map(|revision| revision.trim().to_owned())
     };
     let head_revision = resolve(&head_reference)?;
-    for kept in prune_stale_reviews(repository, &worktree) {
-        crate::log!("каталог запроса с правками остаётся: {}", kept.display());
+    for kept_worktree in prune_stale_reviews(repository, &worktree) {
+        crate::log!(
+            "каталог запроса с правками остаётся: {}",
+            kept_worktree.display()
+        );
     }
     if is_worktree_ready {
         let checkout = ["checkout", "--detach", &head_revision];
@@ -570,7 +578,7 @@ fn safe_name(name: &str) -> String {
 mod tests {
     use super::*;
 
-    fn opened(number: u64, title: &str) -> PreparedRequest {
+    fn request(number: u64, title: &str) -> PreparedRequest {
         PreparedRequest {
             link: format!("https://git.x/a/b/-/merge_requests/{number}"),
             number,
@@ -586,15 +594,15 @@ mod tests {
 
     #[test]
     fn recent_requests_are_kept_with_the_last_one_first() {
-        let known = [opened(1, "раз"), opened(2, "два")];
-        let updated = with_recent(&known, &opened(2, "два\tновое"));
+        let recent_requests = [request(1, "раз"), request(2, "два")];
+        let updated = with_recent(&recent_requests, &request(2, "два\tновое"));
         let read = recent(&recent_text(&updated));
         let titles: Vec<&str> = read.iter().map(|it| &*it.info.title).collect();
         assert_eq!(titles, ["два новое", "раз"]);
-        assert_eq!(read[1], known[0]);
+        assert_eq!(read[1], recent_requests[0]);
         assert_eq!(recent("мусор\n"), []);
-        let many: Vec<_> = (0..30).map(|number| opened(number, "")).collect();
-        assert_eq!(with_recent(&many, &opened(99, "")).len(), MAX_RECENT);
+        let many: Vec<_> = (0..30).map(|number| request(number, "")).collect();
+        assert_eq!(with_recent(&many, &request(99, "")).len(), MAX_RECENT);
     }
 
     #[test]
@@ -649,8 +657,9 @@ mod tests {
             "2\n"
         );
         assert!(!project.join("a").exists());
-        let missing = git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
-        let error = lay_out(&cache, &project, &missing, None).unwrap_err();
+        let missing_request =
+            git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
+        let error = lay_out(&cache, &project, &missing_request, None).unwrap_err();
         assert!(error.contains("couldn't find remote ref"), "{error}");
     }
 
@@ -779,10 +788,10 @@ mod tests {
         make_old(&views);
         // Времени корня правка внутри не меняет.
         edit("fresh", "x.php");
-        let mut kept = prune_stale_reviews(&project, &views.join("current"));
-        kept.sort();
+        let mut kept_worktrees = prune_stale_reviews(&project, &views.join("current"));
+        kept_worktrees.sort();
         let kept_names = ["changed", "committed", "new", "staged"];
-        assert_eq!(kept, kept_names.map(|name| views.join(name)));
+        assert_eq!(kept_worktrees, kept_names.map(|name| views.join(name)));
         for name in names {
             assert_eq!(views.join(name).exists(), name != "clean", "{name}");
             let reference = format!("refs/pepe/{name}");

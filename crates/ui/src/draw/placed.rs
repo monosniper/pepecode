@@ -29,7 +29,7 @@ pub(super) fn placed_items<'a>(
         height: size.1,
         ..PixelRect::default()
     };
-    let (mut placed, mut outer_areas) = (Vec::new(), Vec::new());
+    let (mut placed_items, mut outer_areas) = (Vec::new(), Vec::new());
     for list in lists {
         let mut area = window;
         outer_areas.clear();
@@ -45,7 +45,7 @@ pub(super) fn placed_items<'a>(
                     });
                 }
                 Item::EndClip => area = outer_areas.pop().unwrap_or(window),
-                item => placed.push(PlacedItem {
+                item => placed_items.push(PlacedItem {
                     item,
                     area,
                     bounds: bounds(item, area, style),
@@ -54,14 +54,14 @@ pub(super) fn placed_items<'a>(
         }
     }
 
-    placed
+    placed_items
 }
 
 /// Самое дальнее место примитива от угла области: дальше точек кадра не бывает.
 const FAR: f32 = 1e6;
 
 fn bounds(item: &Item, area: PixelRect, style: &UiStyle) -> PixelRect {
-    let Some((left, top, right, bottom)) = reach(item, style) else {
+    let Some((left, top, right, bottom)) = painted_bounds(item, style) else {
         return area;
     };
     let edge =
@@ -85,7 +85,7 @@ fn bounds(item: &Item, area: PixelRect, style: &UiStyle) -> PixelRect {
 
 /// Куда рисует примитив: левый, верхний, правый и нижний край от угла области. `None` - вся
 /// область.
-fn reach(item: &Item, style: &UiStyle) -> Option<(f32, f32, f32, f32)> {
+fn painted_bounds(item: &Item, style: &UiStyle) -> Option<(f32, f32, f32, f32)> {
     let ui = style.scale.ui;
     let from_corner = |(left, top): (f32, f32), (width, height): (usize, usize)| {
         (left, top, left + width as f32, top + height as f32)
@@ -117,7 +117,7 @@ fn reach(item: &Item, style: &UiStyle) -> Option<(f32, f32, f32, f32)> {
         Item::Fillet {
             center: (x, y),
             radius,
-            toward: (toward_x, toward_y),
+            corner_direction: (toward_x, toward_y),
             ..
         } => {
             let (corner_x, corner_y) = (x + toward_x * radius, y + toward_y * radius);
@@ -159,13 +159,13 @@ fn reach(item: &Item, style: &UiStyle) -> Option<(f32, f32, f32, f32)> {
             at: (left, top),
             ..
         } => {
-            let (ink, baseline) = (line.laid.ink, top as f32 + line.baseline());
+            let (ink, baseline) = (line.layout.ink, top as f32 + line.baseline());
 
             (
                 left - ink.left,
-                baseline - ink.above,
+                baseline - ink.ascent,
                 left + line.width() + ink.right,
-                baseline + ink.below,
+                baseline + ink.descent,
             )
         }
         Item::Icon {
@@ -215,7 +215,7 @@ fn reach(item: &Item, style: &UiStyle) -> Option<(f32, f32, f32, f32)> {
 impl PlacedItem<'_> {
     /// Прямоугольник кадра, в котором примитив закрашивает каждую точку: нарисованного раньше под
     /// ним не видно.
-    pub(super) fn opaque(&self) -> Option<PixelRect> {
+    pub(super) fn opaque_rect(&self) -> Option<PixelRect> {
         match *self.item {
             Item::Fill { .. } => Some(self.bounds),
             // Без строк, которые задевают скругления, и без сглаженных краёв.
@@ -298,10 +298,16 @@ impl PlacedItem<'_> {
             Item::Fillet {
                 center,
                 radius,
-                toward,
+                corner_direction,
                 color,
             } => {
-                floats(&[center.0, center.1, radius, toward.0, toward.1]);
+                floats(&[
+                    center.0,
+                    center.1,
+                    radius,
+                    corner_direction.0,
+                    corner_direction.1,
+                ]);
                 color.hash(&mut out);
             }
             Item::Ring {

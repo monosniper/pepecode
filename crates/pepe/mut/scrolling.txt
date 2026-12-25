@@ -32,13 +32,19 @@
 # scrolling.b.05 прерванная плавная прокрутка прыгает в конец
 @ widget/scroll.rs
      pub fn stop(&mut self, position: f64, now: Instant) -> f64 {
--        let shift = self.drawn(position, now) - position;
+-        let shift = self.drawn_position(position, now) - position;
 +        let shift = 0.0;
 
 # scrolling.b.06 щелчки колеса не накапливаются
 @ widget/scroll.rs
--                self.start(drawn, remaining + distance, NOTCH_DECAY, range, now)
-+                self.start(drawn, distance + 0.0 * remaining, NOTCH_DECAY, range, now)
+-                self.start(
+-                    drawn_position,
+-                    remaining_distance + distance,
+-                    NOTCH_DECAY,
+-                    range,
+-                    now,
+-                )
++                self.start(drawn_position, distance + 0.0 * remaining_distance, NOTCH_DECAY, range, now)
 
 # scrolling.b.07 щелчок прибавляется к инерции
 @ widget/scroll.rs
@@ -60,8 +66,8 @@
 
 # scrolling.b.09 инерция гаснет как щелчок
 @ widget/scroll.rs
--                self.start(drawn, distance, INERTIA_DECAY, range, now)
-+                self.start(drawn, distance, NOTCH_DECAY, range, now)
+-                self.start(drawn_position, distance, INERTIA_DECAY, range, now)
++                self.start(drawn_position, distance, NOTCH_DECAY, range, now)
 
 # scrolling.b.10 скорость пальцев не гаснет, пока они стоят
 @ widget/scroll.rs
@@ -75,8 +81,8 @@
 
 # scrolling.b.12 пальцы двигают от конечного места, а не от нарисованного
 @ widget/scroll.rs
--        let target = clamp_to_range(drawn + distance, drawn, range.max);
-+        let target = clamp_to_range(range.position + distance, drawn, range.max);
+-        let target = clamp_to_range(drawn_position + distance, drawn_position, range.max);
++        let target = clamp_to_range(range.position + distance, drawn_position, range.max);
 
 # scrolling.b.13 отрыв пальцев бросает инерцию от конечного места
 @ widget/scroll.rs
@@ -91,7 +97,7 @@
 # scrolling.b.15 у предела плавная прокрутка замедляется: часть пути за ним забыта
 @ widget/scroll.rs
 -        self.animation = MoveAnimation::new(distance, unlimited_target - target, decay, now);
-+        self.animation = MoveAnimation::new(target - drawn, 0.0, decay, now);
++        self.animation = MoveAnimation::new(target - drawn_position, 0.0, decay, now);
 
 # scrolling.b.16 место за пределом дёргается назад
 @ widget/scroll.rs
@@ -156,7 +162,7 @@
 # scrolling.b.27 перечитывание прыгает в конец плавной прокрутки
 @ widget/scroll.rs
      pub fn pause(&mut self, position: f64, now: Instant) -> (f64, Option<PausedAnimation>) {
--        let shift = self.drawn(position, now) - position;
+-        let shift = self.drawn_position(position, now) - position;
 +        let shift = 0.0;
 
 # scrolling.b.28 перенос по новой ширине прыгает к курсору
@@ -230,19 +236,19 @@
 # scrolling.b.42 предел прокрутки вбок считает символы, а не ячейки
 @ texts/open.rs
 -        let longest = (self.editor.buffer().longest_line())
--            .max(self.longest_visible_line(page_rows, reach) + 1);
-+        let _ = (page_rows, reach);
+-            .max(self.longest_visible_line(page_rows, last_column) + 1);
++        let _ = (page_rows, last_column);
 +        let longest = self.editor.buffer().longest_line();
 
 # scrolling.b.43 у конца видимой строки нет места курсору
 @ texts/open.rs
--            .max(self.longest_visible_line(page_rows, reach) + 1);
-+            .max(self.longest_visible_line(page_rows, reach));
+-            .max(self.longest_visible_line(page_rows, last_column) + 1);
++            .max(self.longest_visible_line(page_rows, last_column));
 
 # scrolling.b.44 строки меряются только в пределах видимого
 @ texts/open.rs
--        let reach = (position + distance.abs() + columns).ceil() as usize;
-+        let reach = (position + 0.0 * distance + columns).ceil() as usize;
+-        let last_column = (position + distance.abs() + columns).ceil() as usize;
++        let last_column = (position + 0.0 * distance + columns).ceil() as usize;
 
 # scrolling.b.45 меряется только верхний ряд
 @ texts/open.rs

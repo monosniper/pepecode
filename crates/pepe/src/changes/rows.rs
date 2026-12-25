@@ -72,7 +72,7 @@ pub(super) struct ChangedFile {
 }
 
 impl ChangedFile {
-    pub(super) fn compared(&self) -> ComparedFile {
+    pub(super) fn compared_file(&self) -> ComparedFile {
         ComparedFile {
             path: self.path.clone(),
             original: self.original.clone(),
@@ -146,20 +146,20 @@ pub(super) fn files(entries: &[StatusEntry], totals: &ChangeTotals) -> Vec<Chang
                 files.push(file(Group::Conflicts, GitStatus::Conflict, unstaged_lines));
             }
             Some(GitStatus::Untracked) => {
-                let inside = |path: &str| {
+                let is_inside = |path: &str| {
                     path.strip_prefix(&entry.path)
                         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
                 };
-                let listed = (totals.untracked.iter()).filter(|(path, _)| inside(path));
-                let listed: Vec<ChangedFile> = listed
+                let untracked_files = (totals.untracked.iter()).filter(|(path, _)| is_inside(path));
+                let untracked_files: Vec<ChangedFile> = untracked_files
                     .map(|(path, count)| ChangedFile {
                         path: path.clone(),
                         ..file(Group::Untracked, GitStatus::Untracked, Some(&(*count, 0)))
                     })
                     .collect();
-                match listed.is_empty() {
+                match untracked_files.is_empty() {
                     true => files.push(file(Group::Untracked, GitStatus::Untracked, None)),
-                    false => files.extend(listed),
+                    false => files.extend(untracked_files),
                 }
             }
             Some(status) => files.push(file(Group::Modified, status, unstaged_lines)),
@@ -227,7 +227,7 @@ mod tests {
         }
     }
 
-    fn shown(rows: &[Row]) -> Vec<String> {
+    fn row_labels(rows: &[Row]) -> Vec<String> {
         let label = |row: &Row| match row {
             Row::Group(group, count) => format!("{group:?} {count}"),
             Row::File(file) => file.path.clone(),
@@ -252,7 +252,7 @@ mod tests {
         };
         let rows = rows(files(&entries, &totals));
         assert_eq!(
-            shown(&rows),
+            row_labels(&rows),
             [
                 "Conflicts 1",
                 "c",
@@ -282,11 +282,11 @@ mod tests {
         after[1].staged = after[1].unstaged.take();
         let new_rows = list(&after);
         let selected = kept_selection(&old_rows, 2, &new_rows);
-        assert_eq!(shown(&new_rows)[selected], "c");
+        assert_eq!(row_labels(&new_rows)[selected], "c");
         after[2].staged = after[2].unstaged.take();
         let last_rows = list(&after);
         let selected = kept_selection(&new_rows, selected, &last_rows);
-        assert_eq!(shown(&last_rows)[selected], "a");
+        assert_eq!(row_labels(&last_rows)[selected], "a");
         assert_eq!(kept_selection(&last_rows, selected, &[]), 0);
     }
 }

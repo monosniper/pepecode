@@ -45,12 +45,12 @@ pub fn free_untitled_path(is_taken: impl Fn(&PathBuf) -> bool) -> PathBuf {
 /// Имя файла, под которым предлагается сохранить безымянный текст `path`: его первая строка без
 /// разметки в начале, а если в ней ничего нет - название вкладки.
 pub fn suggested_name(path: &Path, first_line: &str) -> String {
-    let visible = |character: char| match character {
+    let visible_char = |character: char| match character {
         '/' | '\\' => '-',
         character if character.is_control() => ' ',
         character => character,
     };
-    let line: String = first_line.chars().map(visible).collect();
+    let line: String = first_line.chars().map(visible_char).collect();
     let name = line.trim_start_matches(|character: char| !character.is_alphanumeric());
     let name: String = name.chars().take(MAX_NAME_LEN).collect();
     let name = name.trim_end_matches(|character: char| {
@@ -80,9 +80,9 @@ mod tests {
 
     #[test]
     fn closed_number_is_given_again() {
-        let taken = [1, 2, 4].map(untitled_path);
+        let taken_paths = [1, 2, 4].map(untitled_path);
         assert_eq!(
-            free_untitled_path(|path| taken.contains(path)),
+            free_untitled_path(|path| taken_paths.contains(path)),
             untitled_path(3)
         );
     }

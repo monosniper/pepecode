@@ -494,21 +494,21 @@ fn inlay_is_drawn_and_pressed_in_its_own_place() {
         h.type_in("zz");
         let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();
         let cell = f64::from(viewport.grid.cell);
-        let after = viewport.find((0, 2)).unwrap().x;
-        let before = viewport.find((0, 1)).unwrap().x + cell;
+        let next_char_start = viewport.find((0, 2)).unwrap().x;
+        let previous_char_end = viewport.find((0, 1)).unwrap().x + cell;
         let area = h.text_area("a.rs");
         let place = crate::exec::place_of(&h.exec, &area).unwrap();
         let rows = h.rows(&area);
         let (label, _) = rows.iter().find(|(_, text)| text == "17 байт").unwrap();
         let middle = label.x - place.x + label.width / 2.0;
-        assert!((middle - (before + after) / 2.0).abs() <= 1.0);
+        assert!((middle - (previous_char_end + next_char_start) / 2.0).abs() <= 1.0);
         let y = place.y + viewport.grid.line as f64 / 2.0;
         for (x, column) in [
-            (before - 0.9 * cell, 1),
-            (before + 1.0, 2),
+            (previous_char_end - 0.9 * cell, 1),
+            (previous_char_end + 1.0, 2),
             (middle, 2),
-            (after - 1.0, 2),
-            (after + 0.9 * cell, 3),
+            (next_char_start - 1.0, 2),
+            (next_char_start + 0.9 * cell, 3),
         ] {
             let point = Point { x: place.x + x, y };
             // Щелчки подряд выделили бы слово.
@@ -530,7 +530,10 @@ fn composed_text_stands_after_the_inlay() {
         assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "17 байт".into())]);
         let place = |h: &Harness, text: &str| {
             let rows = h.rows(&h.text_area("a.rs"));
-            let (rect, _) = rows.into_iter().find(|(_, shown)| shown == text).unwrap();
+            let (rect, _) = rows
+                .into_iter()
+                .find(|(_, row_text)| row_text == text)
+                .unwrap();
 
             (rect.x, rect.x + rect.width)
         };
@@ -552,11 +555,11 @@ fn composed_text_follows_the_inlay_of_a_right_to_left_line() {
         enable_inlays(h);
         h.open("a.rs", false);
         h.settle();
-        let place = |h: &Harness, shown: &str| {
+        let place = |h: &Harness, shown_text: &str| {
             let rows = h.rows(&h.text_area("a.rs"));
             let (rect, _) = rows
                 .into_iter()
-                .find(|(_, text)| text.contains(shown))
+                .find(|(_, text)| text.contains(shown_text))
                 .unwrap();
 
             (rect.x, rect.x + rect.width)
@@ -645,7 +648,7 @@ fn link_of_the_card_opens_the_page() {
         };
         h.click_at(link, Button::Left);
         h.settle();
-        assert_eq!(h.browsed(), ["https://x.y"]);
+        assert_eq!(h.browsed_links(), ["https://x.y"]);
         assert!(h.hint().is_some(), "карточка на месте");
     });
 }
@@ -718,11 +721,11 @@ fn problem_under_the_pointer_is_a_line_of_the_hint_card() {
 /// Файл открыли в окне без проекта, а потом открыли директорию: подсказки в коде спрошены у её сервера.
 #[test]
 fn inlays_come_when_a_project_is_opened_after_the_file() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         let dir = Harness::folder(FILES);
         let window = harness::window(harness::WIDTH, harness::HEIGHT);
         let no_project = std::path::PathBuf::new();
-        let mut h = Harness::with_root(dir.clone(), no_project, window, reversed);
+        let mut h = Harness::with_root(dir.clone(), no_project, window, is_order_reversed);
         h.begin();
         enable_inlays(&mut h);
         h.open("a.rs", false);
@@ -769,9 +772,9 @@ fn hint_goes_when_the_fresh_answer_is_empty() {
             h.answers("textDocument/hover", Ok(json!(null)));
             h.point("a.rs", 0, 0);
             assert_eq!(h.hint().is_some(), !has_code, "код ещё красится");
-            let finished = h.run_works();
+            let finished_works = h.run_works();
             assert_eq!(h.deliver_replies(), 1);
-            h.finish(finished);
+            h.finish(finished_works);
             h.settle();
             assert_eq!(h.hint(), None);
             assert_eq!(card_rect(h), None);

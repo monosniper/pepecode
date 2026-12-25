@@ -4,9 +4,13 @@
 @ exec/input/pointer/capture.rs
 -        self.push(Step::Input(
 -            area.clone(),
--            Input::Release { at, spot, moved },
+-            Input::Release {
+-                at,
+-                spot,
+-                is_dragged,
+-            },
 -        ));
-+        let _ = moved;
++        let _ = is_dragged;
 
 # input.4.3 модальность раньше переключателя
 @ exec/input/pointer.rs
@@ -43,8 +47,8 @@
 
 # input.4.9 порога начала нет
 @ exec/input/pointer/capture.rs
--        captured.moved |= captured.capture != PointerCapture::DragItem || distance > threshold;
-+        captured.moved |= distance >= 0.0 * threshold;
+-        captured.is_dragged |= captured.capture != PointerCapture::DragItem || distance > threshold;
++        captured.is_dragged |= distance >= 0.0 * threshold;
 
 # input.4.10 порог не растёт с масштабом
 @ exec/input/pointer/capture.rs
@@ -95,7 +99,7 @@
 # input.4.19 после отпускания при автопрокрутке последнего шага нет
 @ exec/input/pointer/capture.rs
 -        if last_autoscroll.is_some() && self.is_on_screen(&area) {
-+        if last_autoscroll.is_some() && moved && !moved {
++        if last_autoscroll.is_some() && is_dragged && !is_dragged {
 
 # input.4.20 нажатие в рамке не закрывает открытого
 @ exec/input/pointer.rs

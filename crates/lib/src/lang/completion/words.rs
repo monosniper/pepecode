@@ -47,7 +47,7 @@ pub struct PhraseCache {
     /// Фразы текстов остальных областей по пути файла и ревизия текста, для которой они собраны.
     pub(super) tables: HashMap<PathBuf, (u64, Arc<Table>)>,
     /// Фразы строк вокруг курсора активной вкладки.
-    pub near: Option<(NearKey, Arc<Table>)>,
+    pub nearby_phrases: Option<(NearKey, Arc<Table>)>,
     /// Слова строк вокруг курсора активной вкладки, без повторов.
     pub words: Option<(NearKey, Arc<Vec<String>>)>,
 }
@@ -127,11 +127,11 @@ fn tables(
     for text in texts {
         if text.path() == active_path {
             let near_key = near_key(text, line);
-            let table = match &cache.near {
+            let table = match &cache.nearby_phrases {
                 Some((cached_key, table)) if *cached_key == near_key => Arc::clone(table),
                 _ => {
                     let table = Arc::new(phrases_of(&nearby_text(text, line)));
-                    cache.near = Some((near_key, Arc::clone(&table)));
+                    cache.nearby_phrases = Some((near_key, Arc::clone(&table)));
                     table
                 }
             };
@@ -178,10 +178,10 @@ fn local_candidate(text: String, is_phrase: bool) -> Candidate {
 
 /// Текст строк вокруг строки `line`: выше неё и ниже. Самой её в нём нет: она набирается.
 fn nearby_text(text: &Snapshot, line: usize) -> [String; 2] {
-    let above = line.saturating_sub(NEARBY_LINES)..line;
+    let lines_above = line.saturating_sub(NEARBY_LINES)..line;
 
     [
-        text.text_of_lines(above, NEARBY_LEN, true),
+        text.text_of_lines(lines_above, NEARBY_LEN, true),
         text.text_of_lines(line + 1..line + NEARBY_LINES, NEARBY_LEN, false),
     ]
 }
@@ -325,10 +325,13 @@ mod tests {
             ["public function", "private function"]
         );
         let other_table = Arc::clone(&cache.tables[&second_path].1);
-        let near_table = Arc::clone(&cache.near.as_ref().unwrap().1);
+        let near_table = Arc::clone(&cache.nearby_phrases.as_ref().unwrap().1);
         labels(&mut cache, 2);
         assert!(Arc::ptr_eq(&other_table, &cache.tables[&second_path].1));
-        assert!(Arc::ptr_eq(&near_table, &cache.near.as_ref().unwrap().1));
+        assert!(Arc::ptr_eq(
+            &near_table,
+            &cache.nearby_phrases.as_ref().unwrap().1
+        ));
         assert!(!cache.tables.contains_key(&first_path));
         // То же набранное дальше в строке - не начало строки, фраз там нет.
         let key = (first_path.clone(), 2, 0, "pf".to_owned());

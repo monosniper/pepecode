@@ -39,10 +39,10 @@ fn status_words(h: &Harness) -> Vec<String> {
 }
 
 /// Окно того же проекта после внезапного конца прежнего.
-fn restart(h: &mut Harness, reversed: bool) -> Harness {
+fn restart(h: &mut Harness, is_order_reversed: bool) -> Harness {
     let root = h.see::<Project>(&()).unwrap().clone();
     h.end_suddenly();
-    let mut next = Harness::with_project(root, window(800.0, 400.0), reversed);
+    let mut next = Harness::with_project(root, window(800.0, 400.0), is_order_reversed);
     next.begin();
 
     next
@@ -55,14 +55,14 @@ fn new_tab_has_a_number_and_no_file() {
         h.key("Ctrl+N");
         h.key("Ctrl+N");
         assert_eq!(h.tabs(), "!a.rs 1 *2|");
-        assert!(!h.dirty(SECOND), "пустая");
+        assert!(!h.is_dirty(SECOND), "пустая");
         h.type_in("текст");
-        assert!(h.dirty(SECOND));
+        assert!(h.is_dirty(SECOND));
         let words = status_words(h);
         assert!(words.contains(&"Без имени 2".into()), "{words:?}");
         assert!(words.iter().any(|it| it.contains("Текст")), "{words:?}");
         h.key("Ctrl+Z");
-        assert!(!h.dirty(SECOND), "снова пустая");
+        assert!(!h.is_dirty(SECOND), "снова пустая");
         h.close(FIRST);
         h.settle();
         h.key("Ctrl+N");
@@ -88,7 +88,7 @@ fn untitled_becomes_the_chosen_file() {
         );
         assert_eq!(h.on_disk("notes.rs"), "# Отзыв сессий\nfn");
         assert_eq!(h.tabs(), "!*notes.rs|");
-        assert!(!h.dirty("notes.rs"));
+        assert!(!h.is_dirty("notes.rs"));
         assert_eq!(h.notice(), Some(("Сохранено · notes.rs", Tone::Done)));
         let path = h.path("notes.rs");
         assert_eq!(h.see::<Text>(&path).unwrap().language, Some(Language::Rust));
@@ -111,7 +111,7 @@ fn refused_dialog_changes_nothing() {
         h.answer_save_dialog(Ok(None));
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!((h.text(FIRST), h.dirty(FIRST)), ("текст".into(), true));
+        assert_eq!((h.text(FIRST), h.is_dirty(FIRST)), ("текст".into(), true));
         assert_eq!(h.notice(), None);
     });
 }
@@ -123,7 +123,7 @@ fn missing_portal_is_named_and_the_text_stays() {
         h.answer_save_dialog(Err("нет службы"));
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!((h.text(FIRST), h.dirty(FIRST)), ("текст".into(), true));
+        assert_eq!((h.text(FIRST), h.is_dirty(FIRST)), ("текст".into(), true));
         let (message, tone) = h.notice().expect("сообщение");
         assert!(message.contains("xdg-desktop-portal"), "{message}");
         assert!(message.contains("нет службы"), "{message}");
@@ -148,7 +148,7 @@ fn file_saved_as_another_leaves_the_former_on_disk() {
         assert_eq!(h.on_disk("a.rs"), "alpha\n");
         assert_eq!(h.on_disk("копия.rs"), "xalpha\n");
         assert_eq!(h.tabs(), "!*копия.rs|");
-        assert!(!h.dirty("копия.rs"));
+        assert!(!h.is_dirty("копия.rs"));
         h.type_in("y");
         h.key("Ctrl+S");
         h.settle();
@@ -197,7 +197,7 @@ fn failed_write_keeps_the_text_untitled() {
         h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!((h.text(FIRST), h.dirty(FIRST)), ("текст".into(), true));
+        assert_eq!((h.text(FIRST), h.is_dirty(FIRST)), ("текст".into(), true));
         assert!(h.notice().is_some_and(|(_, tone)| tone == Tone::Error));
         h.no_writes(false);
         h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
@@ -214,16 +214,19 @@ fn typing_during_the_write_stays_unsaved() {
         type_untitled(h, "раз");
         h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
         h.key("Ctrl+S");
-        let chosen = h.run_works();
-        h.finish(chosen);
-        let written = h.run_works();
+        let dialog_works = h.run_works();
+        h.finish(dialog_works);
+        let write_works = h.run_works();
         h.type_in("два");
-        h.finish(written);
+        h.finish(write_works);
         h.settle();
         assert_eq!(h.on_disk("c.txt"), "раз");
-        assert_eq!((h.text("c.txt"), h.dirty("c.txt")), ("раздва".into(), true));
+        assert_eq!(
+            (h.text("c.txt"), h.is_dirty("c.txt")),
+            ("раздва".into(), true)
+        );
         h.key("Ctrl+Z");
-        assert!(!h.dirty("c.txt"));
+        assert!(!h.is_dirty("c.txt"));
     });
 }
 
@@ -351,8 +354,8 @@ fn refused_dialog_cancels_the_exit() {
 /// После внезапного конца вкладка стоит на прежнем месте, с тем же текстом, курсором и историей.
 #[test]
 fn untitled_text_survives_a_crash() {
-    for reversed in [false, true] {
-        let mut h = Harness::new(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::new(FILES, is_order_reversed);
         h.open("a.rs", false);
         type_untitled(&mut h, "раз");
         h.key("Enter");
@@ -363,10 +366,13 @@ fn untitled_text_survives_a_crash() {
         h.advance_and_wake(SAVE_INTERVAL);
         h.settle();
         let tabs = h.tabs();
-        let mut h = restart(&mut h, reversed);
+        let mut h = restart(&mut h, is_order_reversed);
         assert!(!h.popup(AreaId::Modal), "без вопроса");
         assert_eq!(h.tabs(), tabs);
-        assert_eq!((h.text(FIRST), h.dirty(FIRST)), ("раз\nдва".into(), true));
+        assert_eq!(
+            (h.text(FIRST), h.is_dirty(FIRST)),
+            ("раз\nдва".into(), true)
+        );
         let caret = h.see::<Caret>(&PathBuf::from(FIRST)).unwrap().position;
         assert_eq!((caret.line, caret.column), (0, 3));
         h.key("Ctrl+Z");
@@ -385,8 +391,8 @@ fn untitled_text_survives_a_crash() {
 /// Пустая вкладка возвращается пустой, а текст, который не стали сохранять, пропадает с вкладкой.
 #[test]
 fn exit_remembers_only_empty_untitled_tabs() {
-    for reversed in [false, true] {
-        let mut h = Harness::new(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::new(FILES, is_order_reversed);
         h.key("Ctrl+N");
         type_untitled(&mut h, "черновик");
         h.quit();
@@ -395,7 +401,7 @@ fn exit_remembers_only_empty_untitled_tabs() {
         h.key("Enter");
         h.settle();
         assert!(h.exec.should_close());
-        let h = restart(&mut h, reversed);
+        let h = restart(&mut h, is_order_reversed);
         assert_eq!(
             (h.text(FIRST), h.text(SECOND)),
             ("".into(), "<закрыт>".into())
@@ -406,14 +412,14 @@ fn exit_remembers_only_empty_untitled_tabs() {
 /// Номер занят другим текстом: спасённый встаёт в новую вкладку.
 #[test]
 fn rescued_text_does_not_replace_another_one() {
-    for reversed in [false, true] {
-        let mut h = Harness::new(FILES, reversed);
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::new(FILES, is_order_reversed);
         type_untitled(&mut h, "прежний");
         h.advance_and_wake(SAVE_INTERVAL);
         h.settle();
         let root = h.see::<Project>(&()).unwrap().clone();
         h.end_suddenly();
-        let mut next = Harness::with_project(root, window(800.0, 400.0), reversed);
+        let mut next = Harness::with_project(root, window(800.0, 400.0), is_order_reversed);
         next.exec.start();
         next.key("Ctrl+N");
         next.type_in("новый");

@@ -224,8 +224,8 @@ impl WindowLoop {
     /// Цикл разбудили: передаёт исполнителю готовые итоги работ, значения подписок и ответы
     /// процессов.
     pub(super) fn receive_background(&mut self) {
-        while let Some(finished) = self.workers.try_finished() {
-            self.exec.work_finished(finished);
+        while let Some(finished_work) = self.workers.try_finished() {
+            self.exec.work_finished(finished_work);
         }
         while self.exec.receive_background() {}
     }
@@ -294,10 +294,10 @@ impl WindowLoop {
             if self.exec.should_close() {
                 return;
             }
-            let Some(finished) = self.workers.wait() else {
+            let Some(finished_work) = self.workers.wait() else {
                 return;
             };
-            self.exec.work_finished(finished);
+            self.exec.work_finished(finished_work);
         }
     }
 }

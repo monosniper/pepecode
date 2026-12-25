@@ -80,7 +80,7 @@ pub fn inspect_job(job: CheckJob) -> CheckResults {
     }
 
     CheckResults {
-        whole: is_scope_known,
+        is_full_scope: is_scope_known,
         ..inspect(&root, &checks, targets, (lines_only, generation))
     }
 }
@@ -95,11 +95,11 @@ pub fn coalesce(jobs: impl Iterator<Item = CheckJob>) -> (Option<CheckJob>, Opti
         } else {
             &mut files_job
         };
-        let Some(queued) = slot.take() else {
+        let Some(queued_target) = slot.take() else {
             *slot = Some(job);
             continue;
         };
-        let mut merged_targets: HashMap<PathBuf, CheckTarget> = (queued.targets.into_iter())
+        let mut merged_targets: HashMap<PathBuf, CheckTarget> = (queued_target.targets.into_iter())
             .map(|target| (target.path.clone(), target))
             .collect();
         let CheckJob {
@@ -161,10 +161,10 @@ fn files_to_check(root: &Path, whole_project: bool) -> Option<Vec<PathBuf>> {
     let listing = match whole_project || !has_commits(root) {
         true => output(&["ls-files", "-co", "--exclude-standard", "-z"])?,
         false => {
-            let changed = output(&["diff", "--relative", "--name-only", "-z", "HEAD"])?;
+            let changed_names = output(&["diff", "--relative", "--name-only", "-z", "HEAD"])?;
 
             [
-                changed,
+                changed_names,
                 output(&["ls-files", "-o", "--exclude-standard", "-z"])?,
             ]
             .concat()
@@ -235,7 +235,8 @@ fn inspect(
         };
         files.push((checked_path, target.path));
     }
-    let checked: HashSet<PathBuf> = files.iter().map(|(_, original)| original.clone()).collect();
+    let checked_files: HashSet<PathBuf> =
+        files.iter().map(|(_, original)| original.clone()).collect();
     let mut problems: HashMap<PathBuf, Vec<CheckProblem>> = HashMap::new();
     let mut runs = Vec::new();
     let mut lines_by_file: HashMap<PathBuf, Option<HashSet<usize>>> = HashMap::new();
@@ -275,7 +276,7 @@ fn inspect(
             };
             for (file, line, message) in remarks {
                 let file = copies.0.get(&file).cloned().unwrap_or(file);
-                if !checked.contains(&file) {
+                if !checked_files.contains(&file) {
                     continue;
                 }
                 let (text, encoding) = texts.entry(file.clone()).or_insert_with(|| {
@@ -315,10 +316,10 @@ fn inspect(
         }
     }
     CheckResults {
-        found: problems.into_iter().collect(),
-        checked,
+        problems_by_file: problems.into_iter().collect(),
+        checked_files,
         runs,
-        whole: false,
+        is_full_scope: false,
         generation,
     }
 }
@@ -621,7 +622,7 @@ mod tests {
             let command = "for f in {files}; do echo \"$f:1: $(stat -c %a \"$f\")\"; done";
             let results = inspect(&root, &[php_check(command)], vec![target], (false, 1));
             assert_eq!(
-                results.found[0].1[0].problem.message,
+                results.problems_by_file[0].1[0].problem.message,
                 format!("тест: {mode:o}")
             );
         }
@@ -634,8 +635,8 @@ mod tests {
         let foreign_copy = root.join(format!("{COPY_PREFIX}1-0-a.php"));
         fs::write(&foreign_copy, "чужая").unwrap();
         let checks = [php_check("grep -n x")];
-        let CheckResults { checked, .. } = inspect(&root, &checks, vec![target], (false, 1));
-        assert_eq!(checked.len(), 1);
+        let CheckResults { checked_files, .. } = inspect(&root, &checks, vec![target], (false, 1));
+        assert_eq!(checked_files.len(), 1);
         assert_eq!(fs::read_to_string(&foreign_copy).unwrap(), "чужая");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
     }
@@ -654,9 +655,9 @@ mod tests {
         let state_dir = crate::infra::util::TempDir::new("check-full-log");
         crate::infra::log::start(Some(state_dir.to_owned()));
         let checks = [php_check("grep -n x")];
-        let CheckResults { checked, .. } = inspect(&root, &checks, vec![target], (false, 1));
+        let CheckResults { checked_files, .. } = inspect(&root, &checks, vec![target], (false, 1));
         crate::infra::log::flush();
-        assert!(checked.is_empty());
+        assert!(checked_files.is_empty());
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         let log = fs::read_to_string(state_dir.join("pepe.log")).unwrap();
         assert!(log.contains(COPY_PREFIX), "{log}");
@@ -714,8 +715,8 @@ mod tests {
         };
         let checks = [php_check("grep -Hn /")];
         let results = inspect(&root, &checks, vec![target], (true, 1));
-        let lines: Vec<usize> = (results.found[0].1.iter())
-            .map(|found| found.problem.start.line)
+        let lines: Vec<usize> = (results.problems_by_file[0].1.iter())
+            .map(|file_problems| file_problems.problem.start.line)
             .collect();
         assert_eq!(lines, [0]);
     }
@@ -729,11 +730,11 @@ mod tests {
         assert_eq!(changed("free"), Some(HashSet::from([1])));
         let planted_name = format!("pepe-diff-{}-planted", std::process::id());
         let planted_dir = crate::infra::util::TempDir::at(std::env::temp_dir().join(planted_name));
-        let victim = root.join("victim");
-        fs::write(&victim, "цело").unwrap();
-        crate::platform::symlink(&victim, planted_dir.join("after")).unwrap();
+        let foreign_file = root.join("victim");
+        fs::write(&foreign_file, "цело").unwrap();
+        crate::platform::symlink(&foreign_file, planted_dir.join("after")).unwrap();
         changed("planted");
-        assert_eq!(fs::read_to_string(&victim).unwrap(), "цело");
+        assert_eq!(fs::read_to_string(&foreign_file).unwrap(), "цело");
     }
 
     #[test]
@@ -762,18 +763,22 @@ mod tests {
                 text: None,
             },
         ];
-        let CheckResults { found, checked, .. } = inspect(&root, &[check], targets, (false, 1));
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].0, file);
+        let CheckResults {
+            problems_by_file,
+            checked_files,
+            ..
+        } = inspect(&root, &[check], targets, (false, 1));
+        assert_eq!(problems_by_file.len(), 1);
+        assert_eq!(problems_by_file[0].0, file);
         let problem = Problem::from_check("тест", 1, 4, "плохо");
         assert_eq!(
-            found[0].1,
+            problems_by_file[0].1,
             vec![CheckProblem {
                 check: "тест".into(),
                 problem
             }]
         );
-        assert_eq!(checked, HashSet::from([file]));
+        assert_eq!(checked_files, HashSet::from([file]));
     }
 
     fn on_disk(path: &Path) -> CheckTarget {
@@ -792,7 +797,7 @@ mod tests {
             let targets = vec![on_disk(&file)];
             let mut results = inspect(&root, &[php_check(command)], targets, (false, 1));
 
-            (results.runs.remove(0), results.found)
+            (results.runs.remove(0), results.problems_by_file)
         };
         for (command, reason) in [
             ("pepe-no-such-linter", "pepe-no-such-linter"),
@@ -801,11 +806,11 @@ mod tests {
             ("echo {files}:1: x; sh -c 'kill -SEGV $$'; exit $?; :", ""),
             ("exit 139; :", "139"),
         ] {
-            let (check_run, found) = run(command);
+            let (check_run, problems) = run(command);
             let failure = check_run.failure.unwrap_or_else(|| panic!("{command}"));
             assert!(failure.contains(reason), "{command}: {failure}");
             assert_eq!(check_run.unchecked, HashSet::from([file.clone()]));
-            assert!(found.is_empty(), "{command}");
+            assert!(problems.is_empty(), "{command}");
         }
         // Замечания дают ненулевой код, а `grep` без находок - код 1 без вывода.
         for (command, count) in [
@@ -813,8 +818,12 @@ mod tests {
             ("grep -Hn x", 0),
             ("grep -Hn php {files}; exit 2; :", 1),
         ] {
-            let (check_run, found) = run(command);
-            assert_eq!((check_run.failure, found.len()), (None, count), "{command}");
+            let (check_run, problems) = run(command);
+            assert_eq!(
+                (check_run.failure, problems.len()),
+                (None, count),
+                "{command}"
+            );
         }
     }
 
@@ -868,8 +877,8 @@ mod tests {
             vec![on_disk(&file)],
             (false, 1),
         );
-        assert_eq!(results.found.len(), 1);
-        assert_eq!(results.found[0].0, file);
+        assert_eq!(results.problems_by_file.len(), 1);
+        assert_eq!(results.problems_by_file[0].0, file);
     }
 
     /// Каталога файла больше нет, и копию текста рядом с ним не создать.
@@ -887,7 +896,7 @@ mod tests {
         };
         let checks = [php_check("grep -Hn php")];
         let results = inspect(&root, &checks, vec![target], (false, 1));
-        assert!(results.checked.is_empty());
+        assert!(results.checked_files.is_empty());
         assert_eq!(results.runs[0].unchecked, HashSet::from([path]));
         let failure = results.runs[0].failure.as_ref().unwrap();
         assert!(failure.contains("a.php"), "{failure}");
@@ -908,12 +917,15 @@ mod tests {
     #[test]
     fn scope_is_unknown_when_git_fails() {
         let root = crate::infra::util::TempDir::new("checks-scope");
-        assert!(inspect_job(scope_job(&root)).whole, "без git область пуста");
+        assert!(
+            inspect_job(scope_job(&root)).is_full_scope,
+            "без git область пуста"
+        );
         // Репозиторий, который git не читает.
         fs::create_dir(root.join(".git")).unwrap();
-        assert!(!inspect_job(scope_job(&root)).whole);
+        assert!(!inspect_job(scope_job(&root)).is_full_scope);
         fs::remove_dir(root.join(".git")).unwrap();
         git::run(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
-        assert!(inspect_job(scope_job(&root)).whole);
+        assert!(inspect_job(scope_job(&root)).is_full_scope);
     }
 }

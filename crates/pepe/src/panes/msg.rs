@@ -46,15 +46,15 @@ pub enum PanesMsg {
     SplitPane(Side),
     /// Собрать вкладки всех панелей в активной.
     Merge,
-    /// Поставить границу перед панелью `after` в точку окна.
-    DragDivider { after: PaneId, at: Point },
+    /// Поставить границу перед панелью `pane_after` в точку окна.
+    DragDivider { pane_after: PaneId, at: Point },
     /// Разделить место поровну между панелями по обе стороны границы перед этой панелью.
     ResetDivider(PaneId),
     /// Скопировать путь показанной вкладки.
     CopyPath(PathForm),
-    /// Ответ меню с пунктами `actions` о вкладке, чей текст открыт под номером `opened`.
+    /// Ответ меню с пунктами `actions` о вкладке, чей текст открыт под номером `opening_id`.
     MenuAnswered {
-        opened: u64,
+        opening_id: u64,
         actions: Vec<TabAction>,
         answer: Reply<PopupAnswer>,
     },
@@ -73,7 +73,7 @@ pub struct TabOrder {
     /// вкладки встают в первую.
     pub splits: Option<SplitTree>,
     /// Файл, показанный в активной панели.
-    pub shown: Option<PathBuf>,
+    pub shown_path: Option<PathBuf>,
 }
 
 impl TabOrder {
@@ -92,6 +92,6 @@ pub enum PanesEvent {
     LocationLeft {
         from: (PathBuf, TextPosition),
         /// Во время ухода шёл поиск. Строка поиска закроется раньше, чем дойдёт это событие.
-        searching: bool,
+        is_searching: bool,
     },
 }

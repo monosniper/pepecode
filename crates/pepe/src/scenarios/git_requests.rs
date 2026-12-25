@@ -46,16 +46,16 @@ fn press(h: &mut Harness, name: &str) {
 }
 
 fn both_requests(scenario: impl Fn(&mut Harness)) {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = review_window(FILES, CHANGED, reversed);
+        let mut h = review_window(FILES, CHANGED, is_order_reversed);
         h.resize(1200.0, 800.0);
         scenario(&mut h);
         h.check();
     }
 }
 
-fn shown(h: &Harness) -> Option<String> {
+fn shown_name(h: &Harness) -> Option<String> {
     let path = h.see::<ShownFiles>(&())?.active()?.clone();
 
     Some(path.strip_prefix(h.path("")).ok()?.to_str()?.to_owned())
@@ -80,14 +80,18 @@ fn opened_request_takes_the_place_of_the_project() {
             status.contains(&Phrase::RequestInStatus(4812).to_string()),
             "{status:?}"
         );
-        assert_eq!(shown(h).as_deref(), Some("z.txt"), "первый из изменённых");
+        assert_eq!(
+            shown_name(h).as_deref(),
+            Some("z.txt"),
+            "первый из изменённых"
+        );
         h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
         h.settle();
         let home = h.state_file("дом");
         assert_eq!(h.exec.views().project(), Some(&home));
         let title = words(h, &WINDOW_BACKGROUND);
         assert!(title.contains(&t(UiText::OpenRequest).into()), "{title:?}");
-        assert!(!h.visible(&LIST) && h.visible(&TREE));
+        assert!(!h.is_visible(&LIST) && h.is_visible(&TREE));
     });
 }
 
@@ -111,20 +115,20 @@ fn changed_files_stand_in_folders() {
         h.settle();
         h.click_label(&LIST, "новый.txt");
         h.settle();
-        assert_eq!(shown(h).as_deref(), Some("app/новый.txt"));
-        assert!(h.visible(&LIST));
+        assert_eq!(shown_name(h).as_deref(), Some("app/новый.txt"));
+        assert!(h.is_visible(&LIST));
         h.open("прочее.txt", false);
         h.settle();
         assert!(
-            !h.visible(&LIST) && h.visible(&TREE),
+            !h.is_visible(&LIST) && h.is_visible(&TREE),
             "файл запрос не менял"
         );
         let status = words(h, &STATUS_AREA);
-        let untouched = Phrase::UntouchedInRequest(4812).to_string();
-        assert!(status.contains(&untouched), "{status:?}");
+        let untouched_note = Phrase::UntouchedInRequest(4812).to_string();
+        assert!(status.contains(&untouched_note), "{status:?}");
         press(h, "Ctrl+K");
         assert!(
-            h.visible(&LIST),
+            h.is_visible(&LIST),
             "изменения запроса вместо изменений проекта"
         );
     });
@@ -140,11 +144,11 @@ fn commit_of_the_request_shows_its_changes() {
         h.click_label(&LIST, "ветка");
         h.settle();
         let path = h.see::<ShownFiles>(&()).unwrap().active().unwrap().clone();
-        let compared = words(h, &crate::diffs::view::diff_area(path));
-        assert!(compared.contains(&"1 / 2".into()), "{compared:?}");
+        let page_words = words(h, &crate::diffs::view::diff_area(path));
+        assert!(page_words.contains(&"1 / 2".into()), "{page_words:?}");
         h.click_label(&PANEL, t(UiText::Files));
         h.settle();
-        assert!(h.visible(&TREE));
+        assert!(h.is_visible(&TREE));
     });
 }
 
@@ -177,7 +181,7 @@ fn recent_requests_are_found_by_number() {
         );
         press(h, "Ctrl+Shift+M");
         press(h, "Esc");
-        assert!(!h.visible(&POPUP));
+        assert!(!h.is_visible(&POPUP));
     });
 }
 
@@ -197,7 +201,7 @@ fn refused_download_is_explained() {
         assert!(texts.iter().any(|it| it.ends_with("merge_requests/311")));
         h.click_label(&POPUP, t(UiText::SectionConnections));
         h.settle();
-        assert!(!h.visible(&POPUP));
+        assert!(!h.is_visible(&POPUP));
         assert!(
             h.see::<crate::exec::view::Area>(&AreaKey {
                 component: ComponentId::SettingsScreen,
@@ -233,10 +237,14 @@ fn both_long(scenario: impl Fn(&mut Harness)) {
     let new = old
         .replace("строка 20\n", "линия 20\n")
         .replace("строка 40\nстрока 41\n", "");
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
         let files = &[("a.txt", &*old), ("b.txt", "б\n")];
-        let mut h = review_window(files, &[("a.txt", &new), ("b.txt", "в\n")], reversed);
+        let mut h = review_window(
+            files,
+            &[("a.txt", &new), ("b.txt", "в\n")],
+            is_order_reversed,
+        );
         h.resize(1200.0, 800.0);
         h.settle();
         scenario(&mut h);
@@ -305,10 +313,10 @@ fn f7_goes_through_the_files_of_the_request() {
             words(h, &header)
         );
         press(h, "F7");
-        assert_eq!(shown(h).as_deref(), Some("b.txt"));
+        assert_eq!(shown_name(h).as_deref(), Some("b.txt"));
         press(h, "Shift+F7");
         assert_eq!(
-            (shown(h).as_deref(), caret_line(h, "a.txt")),
+            (shown_name(h).as_deref(), caret_line(h, "a.txt")),
             (Some("a.txt"), 39)
         );
         press(h, "Shift+F7");
@@ -340,12 +348,16 @@ fn untouched_file_has_no_diff() {
     both_requests(|h| {
         h.open("прочее.txt", false);
         h.settle();
-        assert!(!h.visible(&AreaKey {
+        assert!(!h.is_visible(&AreaKey {
             component: ComponentId::Changes,
             area: AreaId::DiffHeader(h.path("прочее.txt")),
         }));
         press(h, "F7");
-        assert_eq!(shown(h).as_deref(), Some("z.txt"), "F7 ведёт к изменённым");
+        assert_eq!(
+            shown_name(h).as_deref(),
+            Some("z.txt"),
+            "F7 ведёт к изменённым"
+        );
     });
 }
 
@@ -354,7 +366,7 @@ fn untouched_file_has_no_diff() {
 fn request_is_asked_for_in_any_project() {
     let mut h = Harness::new(&[("a.txt", "а\n")], false);
     press(&mut h, "Ctrl+Shift+M");
-    assert!(h.visible(&POPUP));
+    assert!(h.is_visible(&POPUP));
     h.type_in("слово");
     h.settle();
     let texts = words(&h, &POPUP);
@@ -366,7 +378,7 @@ fn request_is_asked_for_in_any_project() {
     h.exec.set_project(std::path::PathBuf::new());
     h.settle();
     press(&mut h, "Ctrl+Shift+M");
-    assert!(!h.visible(&POPUP));
+    assert!(!h.is_visible(&POPUP));
 }
 
 /// Enter с любыми модификаторами открывает выбранный запрос.
@@ -378,7 +390,7 @@ fn enter_with_all_modifiers_opens_the_request() {
         press(h, "Ctrl+Shift+M");
         press(h, "Ctrl+Alt+Shift+Super+Enter");
         assert!(h.see::<crate::vcs::view::OpenedRequest>(&()).is_some());
-        assert!(!h.visible(&POPUP));
+        assert!(!h.is_visible(&POPUP));
     });
 }
 
@@ -403,8 +415,8 @@ fn paste_new_link(h: &mut Harness, info: Result<Option<RequestInfo>, String>) {
 
 /// Один круг работ: начатое ими ждёт следующего.
 fn work_once(h: &mut Harness) {
-    let finished = h.run_works();
-    h.finish(finished);
+    let finished_works = h.run_works();
+    h.finish(finished_works);
     while h.exec.receive_background() {}
 }
 
@@ -474,10 +486,10 @@ fn request_opens_when_it_is_downloaded() {
         work_once(h);
         assert!(!is_downloaded(h));
         assert!(is_download_shown(h), "скачивание после сведений GitLab");
-        assert!(h.visible(&POPUP));
+        assert!(h.is_visible(&POPUP));
         h.settle();
         assert!(h.see::<crate::vcs::view::OpenedRequest>(&()).is_some());
-        assert!(!h.visible(&POPUP));
+        assert!(!h.is_visible(&POPUP));
         assert!(!is_download_shown(h));
     });
 }

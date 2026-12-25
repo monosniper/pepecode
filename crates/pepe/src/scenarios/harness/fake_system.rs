@@ -85,7 +85,7 @@ impl WriteFailure {
 #[derive(Default)]
 pub struct FakeUpdates {
     pub setup: UpdateSetup,
-    pub linked: Option<Version>,
+    pub linked_version: Option<Version>,
     /// Описание последнего выпуска, JSON; пусто - связи нет.
     pub latest: String,
     /// Сколько раз описание качали.
@@ -227,7 +227,7 @@ pub struct FakeSystem {
     pub(super) state_dir: PathBuf,
     pub(super) now: Mutex<Instant>,
     /// Когда открыто окно: в это время на часах 14:02 21 декабря 2026 года.
-    pub(super) started: Instant,
+    pub(super) started_at: Instant,
     pub(super) copies: Mutex<WindowCopies>,
     pub(super) state: Mutex<FakeState>,
 }
@@ -325,7 +325,7 @@ impl System for FakeSystem {
         AppVersion {
             number: "1.0.0-beta.1".into(),
             commit: Some("0123abc".into()),
-            released: Some((2026, 12, 21)),
+            release_date: Some((2026, 12, 21)),
         }
     }
 
@@ -388,8 +388,8 @@ impl System for FakeSystem {
         store::lock(&self.copies).forget(path, revision);
     }
 
-    fn rescued(&self, root: &Path) -> RescuedFiles {
-        store::rescued(Some(&self.state_dir), root)
+    fn rescued_files(&self, root: &Path) -> RescuedFiles {
+        store::rescued_files(Some(&self.state_dir), root)
     }
 
     fn forget_rescued(&self, copies: &[PathBuf]) {
@@ -782,10 +782,11 @@ impl System for FakeSystem {
     /// "битое" кадра не получают.
     fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
         let missing_programs = self.state().missing_programs.clone();
-        if let Some(name) = ["ffprobe", "ffmpeg"]
-            .iter()
-            .find(|it| missing_programs.iter().any(|missing| missing == *it))
-        {
+        if let Some(name) = ["ffprobe", "ffmpeg"].iter().find(|it| {
+            missing_programs
+                .iter()
+                .any(|missing_program| missing_program == *it)
+        }) {
             let error = format!("{name}: не найден");
             return Err(Phrase::NeedPackage {
                 error: &error,
@@ -813,7 +814,10 @@ impl System for FakeSystem {
     fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String) {
         let target = archive::target(path);
         let result = archive::extract(path, format, &target);
-        let result = result.map(|skipped| UnpackedArchive { target, skipped });
+        let result = result.map(|skipped_count| UnpackedArchive {
+            target,
+            skipped_count,
+        });
 
         (result, archive::target_name(path))
     }
@@ -954,7 +958,7 @@ impl System for FakeSystem {
             token: match tokens.get(host) {
                 Some(token) => crate::system::TokenStatus::Valid {
                     mask: format!("glpat-••••••••{}", &token[token.len() - 4..]),
-                    until: Some("2027-03-14".into()),
+                    expiry_date: Some("2027-03-14".into()),
                 },
                 None => crate::system::TokenStatus::Missing,
             },
@@ -1043,7 +1047,7 @@ impl System for FakeSystem {
         if state.updates.has_no_clock {
             return None;
         }
-        let elapsed = self.now().duration_since(self.started).as_secs();
+        let elapsed = self.now().duration_since(self.started_at).as_secs();
         let seconds = STARTED + elapsed - state.updates.clock_lag;
         let (year, month, day) = pepe_lib::infra::util::date(seconds);
 
@@ -1060,7 +1064,7 @@ impl System for FakeSystem {
     }
 
     fn linked_version(&self) -> Option<Version> {
-        self.state().updates.linked.clone()
+        self.state().updates.linked_version.clone()
     }
 
     fn fetch_description(&self) -> Result<SignedDescription, UpdateError> {
@@ -1108,7 +1112,7 @@ impl System for FakeSystem {
         if let Some(error) = updates.install_error.take() {
             return Err(error);
         }
-        updates.linked = Some(version.clone());
+        updates.linked_version = Some(version.clone());
 
         Ok(())
     }

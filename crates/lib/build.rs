@@ -78,9 +78,13 @@ impl Folder {
         folder
     }
 
-    fn check_keys(&self, table: &Table, known: &[&str]) {
+    fn check_keys(&self, table: &Table, known_keys: &[&str]) {
         for key in table.keys() {
-            assert!(known.contains(&key.as_str()), "{}: поле {key}", self.name);
+            assert!(
+                known_keys.contains(&key.as_str()),
+                "{}: поле {key}",
+                self.name
+            );
         }
     }
 
@@ -397,7 +401,7 @@ fn file_names(folders: &[Folder]) -> String {
     let mut by_name = String::new();
     let mut by_prefix = String::new();
     let mut by_extension = String::new();
-    let mut seen = BTreeMap::new();
+    let mut owners = BTreeMap::new();
     for folder in folders {
         let variant = folder.variant();
         for name in folder.texts("files") {
@@ -411,7 +415,7 @@ fn file_names(folders: &[Folder]) -> String {
             .unwrap();
         }
         for extension in folder.texts("extensions") {
-            if let Some(other) = seen.insert(extension, &folder.name) {
+            if let Some(other) = owners.insert(extension, &folder.name) {
                 panic!(
                     "{}: расширение {extension} уже у языка {other}",
                     folder.name

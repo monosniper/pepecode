@@ -240,16 +240,16 @@ fn without_a_key_or_curl_nothing_is_asked() {
         public_key: String::new(),
         ..home.source()
     };
-    let asked = AtomicUsize::new(0);
+    let ask_count = AtomicUsize::new(0);
     let find_nothing = |_: &str| {
-        asked.fetch_add(1, Ordering::Relaxed);
+        ask_count.fetch_add(1, Ordering::Relaxed);
         None
     };
     assert_eq!(
         source.latest(&find_nothing),
         Err(UpdateError::NotConfigured)
     );
-    assert_eq!(asked.load(Ordering::Relaxed), 0);
+    assert_eq!(ask_count.load(Ordering::Relaxed), 0);
     assert_eq!(
         home.source().latest(&find_nothing),
         Err(UpdateError::NoCurl)
@@ -342,15 +342,15 @@ fn cancelled_download_ends_the_program() {
     let slow_curl = write_slow_curl(&home);
     let id_file = home.dir.join("curl-id");
     let read_id = || -> Option<u32> { fs::read_to_string(&id_file).ok()?.trim().parse().ok() };
-    let started = Instant::now();
+    let started_at = Instant::now();
     let result =
         (home.installation).download(&description, &slow_curl, &|_| {}, &|| read_id().is_none());
     assert_eq!(result, Err(UpdateError::Cancelled));
-    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(started_at.elapsed() < Duration::from_secs(30));
     let id = read_id().unwrap();
     while platform::is_process_alive(id) {
         assert!(
-            started.elapsed() < Duration::from_secs(30),
+            started_at.elapsed() < Duration::from_secs(30),
             "curl не завершён"
         );
         thread::sleep(Duration::from_millis(10));
@@ -439,11 +439,11 @@ fn endless_answer_is_cut() {
     let body =
         "while [ \"$1\" != -o ]; do shift; done\nhead -c 5000000 /dev/zero > \"$2\"\nsleep 60";
     write_program(&curl, body);
-    let started = Instant::now();
+    let started_at = Instant::now();
     let find_program = |_: &str| Some(curl.clone());
     let result = (home.installation).download(&description, &find_program, &|_| {}, &|| true);
     assert_eq!(result, Err(UpdateError::BadArchive));
-    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(started_at.elapsed() < Duration::from_secs(30));
     home.assert_untouched();
 }
 

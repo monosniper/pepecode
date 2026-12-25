@@ -12,15 +12,15 @@ impl ClaudeChats {
         let Some(dir) = chat::transcripts_dir().filter(|_| !text.trim().is_empty()) else {
             return;
         };
-        let shown = cx
+        let shown_path = cx
             .read::<ShownFiles>(&())
             .and_then(|shown_files| shown_files.active());
-        let file_folder = || shown.and_then(|path| path.parent());
+        let file_folder = || shown_path.and_then(|path| path.parent());
         let root = (cx.views().project().map(PathBuf::as_path))
             .or_else(file_folder)
             .map(Path::to_owned)
             .unwrap_or_default();
-        if let Some(transcript) = shown.filter(|path| path.starts_with(&dir)).cloned() {
+        if let Some(transcript) = shown_path.filter(|path| path.starts_with(&dir)).cloned() {
             let text_view = cx.read::<Text>(&transcript);
             let first_line = text_view.map(|text| text.snapshot.line(0));
             let title_root = first_line.and_then(|first_line| {
@@ -49,7 +49,7 @@ impl ClaudeChats {
         cx: &mut Cx<Self>,
     ) {
         let transcript = match answer {
-            Answer::Cached(created) | Answer::Fresh(created) => created,
+            Answer::Cached(created_chat) | Answer::Fresh(created_chat) => created_chat,
             Answer::Failed => Err(internal_error().into()),
         };
         match transcript {

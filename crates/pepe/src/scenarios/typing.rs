@@ -69,9 +69,9 @@ fn undo_returns_the_text_and_the_journal_goes_on() {
         h.open("a.rs", false);
         let initial_revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
         h.key("x");
-        assert!(h.dirty("a.rs"));
+        assert!(h.is_dirty("a.rs"));
         h.key("Ctrl+Z");
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("ab".into(), false));
+        assert_eq!((h.text("a.rs"), h.is_dirty("a.rs")), ("ab".into(), false));
         assert_eq!(
             h.see::<Journal>(&h.path("a.rs"))
                 .unwrap()
@@ -122,7 +122,7 @@ fn saving_clears_the_mark_and_keeps_the_content_name() {
         h.key("Ctrl+S");
         h.settle();
         let text = h.see::<Text>(&h.path("a.rs")).unwrap();
-        assert_eq!((text.dirty, text.revision()), (false, revision));
+        assert_eq!((text.is_dirty, text.revision()), (false, revision));
         assert_ne!(text.disk, initial_stamp);
         assert_eq!(h.on_disk("a.rs"), "xa");
         h.watched(&["a.rs"]);

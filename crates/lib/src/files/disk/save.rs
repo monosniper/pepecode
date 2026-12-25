@@ -724,9 +724,9 @@ mod tests {
     fn hard_links_stay_together() {
         let directory = crate::infra::util::TempDir::new("save-hard-link");
         let backups = crate::infra::util::TempDir::new("save-hard-link-backups");
-        let (path, twin) = (directory.join("а.txt"), directory.join("б.txt"));
+        let (path, hard_link) = (directory.join("а.txt"), directory.join("б.txt"));
         fs::write(&path, "длинный прежний текст").unwrap();
-        fs::hard_link(&path, &twin).unwrap();
+        fs::hard_link(&path, &hard_link).unwrap();
         crate::platform::set_mode(&path, 0o400).unwrap();
         let snapshot = edited(&path);
         assert!(matches!(
@@ -734,14 +734,20 @@ mod tests {
             Err(WriteError::ReadOnly)
         ));
         assert!(write(&snapshot, true, None).is_err(), "копии негде лежать");
-        assert_eq!(fs::read_to_string(&twin).unwrap(), "длинный прежний текст");
+        assert_eq!(
+            fs::read_to_string(&hard_link).unwrap(),
+            "длинный прежний текст"
+        );
         let new_stamp = write(&snapshot, true, Some(&backups)).unwrap();
-        assert_eq!(fs::read_to_string(&twin).unwrap(), "!длинный прежний текст");
+        assert_eq!(
+            fs::read_to_string(&hard_link).unwrap(),
+            "!длинный прежний текст"
+        );
         assert_eq!(stamp(&path).unwrap(), Some(new_stamp));
-        assert_eq!(crate::platform::mode(&twin).unwrap() & 0o777, 0o400);
+        assert_eq!(crate::platform::mode(&hard_link).unwrap() & 0o777, 0o400);
         crate::platform::set_mode(&path, 0o600).unwrap();
         replace(&path, Some(&backups), |writer| writer.write_all(b"new")).unwrap();
-        assert_eq!(fs::read_to_string(&twin).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&hard_link).unwrap(), "new");
         assert_eq!(names(&directory), ["а.txt", "б.txt"]);
         assert!(!backups.exists(), "опустевший каталог копий удалён");
     }
@@ -752,12 +758,12 @@ mod tests {
     fn interrupted_write_leaves_the_old_file_and_no_temporary_one() {
         let directory = crate::infra::util::TempDir::new("save-interrupted");
         let backups = directory.join("копии");
-        let [plain, linked, twin, missing] =
+        let [plain, linked, hard_link, missing_file] =
             ["файл.txt", "ссылка.txt", "двойник.txt", "нет.txt"].map(|name| directory.join(name));
         fs::write(&plain, "прежний").unwrap();
         fs::write(&linked, "прежний").unwrap();
-        fs::hard_link(&linked, &twin).unwrap();
-        for path in [&plain, &linked, &missing] {
+        fs::hard_link(&linked, &hard_link).unwrap();
+        for path in [&plain, &linked, &missing_file] {
             for kind in [io::ErrorKind::StorageFull, io::ErrorKind::Other] {
                 // Начало текста уже ушло из буфера в файл.
                 let error = replace(path, Some(&backups), |writer| {
@@ -768,7 +774,7 @@ mod tests {
                 assert_eq!(error.map_err(|error| error.kind()), Err(kind));
             }
         }
-        for path in [&plain, &linked, &twin] {
+        for path in [&plain, &linked, &hard_link] {
             assert_eq!(fs::read_to_string(path).unwrap(), "прежний");
         }
         assert_eq!(names(&directory), ["двойник.txt", "ссылка.txt", "файл.txt"]);
@@ -835,15 +841,15 @@ mod tests {
         let Err(RewriteError::Spoiled(error)) = result else {
             panic!("{result:?}");
         };
-        let rescued = rescue_files::read(&backups, rescue_files::decode_file);
-        let [backup] = &rescued.files[..] else {
-            panic!("{rescued:?}");
+        let rescued_files = rescue_files::read(&backups, rescue_files::decode_file);
+        let [backup] = &rescued_files.files[..] else {
+            panic!("{rescued_files:?}");
         };
         assert_eq!((&backup.path, &*backup.text), (&path, "прежний"));
         assert!(temporary.exists());
-        for shown in [&backup.copy, &temporary] {
-            let shown = shown.display().to_string();
-            assert!(error.to_string().contains(&shown), "{error}");
+        for copy_path in [&backup.copy, &temporary] {
+            let path_text = copy_path.display().to_string();
+            assert!(error.to_string().contains(&path_text), "{error}");
         }
     }
 
@@ -864,19 +870,19 @@ mod tests {
         crate::platform::set_mode(&closed, 0o555).unwrap();
         let without_backups = write(&snapshot, false, None);
         let old_text = fs::read_to_string(&path).unwrap();
-        let written = write(&snapshot, false, Some(&backups));
-        let replaced = fs::read_to_string(&path).unwrap();
-        let found = (names(&closed), names(&backups));
-        let missing = replace(&closed.join("новый"), Some(&backups), |_| Ok(()));
+        let write_result = write(&snapshot, false, Some(&backups));
+        let new_text = fs::read_to_string(&path).unwrap();
+        let file_names = (names(&closed), names(&backups));
+        let missing_result = replace(&closed.join("новый"), Some(&backups), |_| Ok(()));
         crate::platform::set_mode(&closed, 0o755).unwrap();
 
         assert!(without_backups.is_err());
         assert_eq!(old_text, "длинный прежний текст");
-        assert_eq!(written.unwrap(), stamp(&path).unwrap().unwrap());
-        assert_eq!(replaced, "!длинный прежний текст");
-        assert_eq!(found, (vec!["файл.txt".to_owned()], Vec::new()));
+        assert_eq!(write_result.unwrap(), stamp(&path).unwrap().unwrap());
+        assert_eq!(new_text, "!длинный прежний текст");
+        assert_eq!(file_names, (vec!["файл.txt".to_owned()], Vec::new()));
         assert!(
-            missing.is_err(),
+            missing_result.is_err(),
             "нового файла в закрытом каталоге не создать"
         );
     }

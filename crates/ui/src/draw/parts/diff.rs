@@ -88,25 +88,25 @@ pub fn diff_rows(
     let (mut old, mut new) = (0, 0);
     let push_same = |rows: &mut Vec<DiffRow>, (old, new): (usize, usize), end: usize| {
         let count = end - old;
-        let before = if old == 0 { 0 } else { CONTEXT };
-        let after = if end == line_counts.0 { 0 } else { CONTEXT };
+        let context_before = if old == 0 { 0 } else { CONTEXT };
+        let context_after = if end == line_counts.0 { 0 } else { CONTEXT };
         let same = |range: Range<usize>| {
             range.map(move |offset| DiffRow::Same {
                 old: old + offset,
                 new: new + offset,
             })
         };
-        let hidden = count.saturating_sub(before + after);
-        if hidden < MIN_HIDDEN || is_expanded(old + before) {
+        let hidden_count = count.saturating_sub(context_before + context_after);
+        if hidden_count < MIN_HIDDEN || is_expanded(old + context_before) {
             return rows.extend(same(0..count));
         }
-        rows.extend(same(0..before));
+        rows.extend(same(0..context_before));
         rows.push(DiffRow::Fold {
-            old: old + before,
-            new: new + before,
-            count: hidden,
+            old: old + context_before,
+            new: new + context_before,
+            count: hidden_count,
         });
-        rows.extend(same(before + hidden..count));
+        rows.extend(same(context_before + hidden_count..count));
     };
     for (index, change) in changes.iter().enumerate() {
         push_same(&mut rows, (old, new), change.old.start);
@@ -330,7 +330,7 @@ impl DiffView<'_> {
     }
 
     fn paint_row(&self, painter: &mut Painter, row: DiffRow, (width, top): (f32, i32)) {
-        let whole = Column { left: 0.0, width };
+        let full_column = Column { left: 0.0, width };
         let half = |index: f32| Column {
             left: (width / 2.0).round() * index,
             width: (width / 2.0).round(),
@@ -356,15 +356,20 @@ impl DiffView<'_> {
             }
             DiffRow::Same { old, new } => {
                 let numbers = [Some(old), Some(new)];
-                self.paint_line(painter, (whole, top), (LineKind::Same, None), &numbers);
+                self.paint_line(
+                    painter,
+                    (full_column, top),
+                    (LineKind::Same, None),
+                    &numbers,
+                );
             }
             DiffRow::Old { line, pair, .. } => {
                 let numbers = [Some(line), None];
-                self.paint_line(painter, (whole, top), (LineKind::Old, pair), &numbers);
+                self.paint_line(painter, (full_column, top), (LineKind::Old, pair), &numbers);
             }
             DiffRow::New { line, pair, .. } => {
                 let numbers = [None, Some(line)];
-                self.paint_line(painter, (whole, top), (LineKind::New, pair), &numbers);
+                self.paint_line(painter, (full_column, top), (LineKind::New, pair), &numbers);
             }
             DiffRow::Pair { old, new, .. } => {
                 for (column, line, pair, kind) in [
@@ -376,8 +381,8 @@ impl DiffView<'_> {
                         None => {
                             let edges = (column.left, column.left + column.width);
                             let line_height = painter.style.line();
-                            let void = painter.style.theme.inset;
-                            painter.out.fill(edges, top, line_height, void);
+                            let filler_color = painter.style.theme.inset;
+                            painter.out.fill(edges, top, line_height, filler_color);
                         }
                     }
                 }
@@ -452,7 +457,7 @@ impl DiffView<'_> {
         };
         let shift = self.left as f32;
         let layout = (self.tab_width, 0, direction(&text));
-        let laid = (painter.fonts).lay_code(&text, layout, scale);
+        let laid_line = (painter.fonts).lay_code(&text, layout, scale);
         let colors = (side.colors.and_then(|colors| colors.get(line))).map(|spans| LineColors {
             spans: Arc::clone(spans),
             base: 0,
@@ -460,13 +465,13 @@ impl DiffView<'_> {
         painter.part(clip, |painter| {
             let line_top = top.min(0);
             for word in words.into_iter().flatten() {
-                for (from, to) in laid.char_ranges(word.start, word.end) {
+                for (from, to) in laid_line.char_ranges(word.start, word.end) {
                     let edges = (from - shift, to - shift);
                     let radius = painter.scaled(WORD_RADIUS);
                     (painter.out).round(edges, (line_top, line_height), radius, word_fill);
                 }
             }
-            (painter.out).code(&laid, (-shift, line_top), theme.text, colors);
+            (painter.out).code(&laid_line, (-shift, line_top), theme.text, colors);
         });
     }
 

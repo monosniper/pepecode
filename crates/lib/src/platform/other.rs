@@ -46,7 +46,7 @@ impl Watcher {
 
     pub fn watch(&mut self, _: &Path) {}
 
-    pub fn moved(&mut self, _: &Path, _: &Path) {}
+    pub fn rename(&mut self, _: &Path, _: &Path) {}
 
     pub fn unwatch(&mut self, _: &Path) {}
 

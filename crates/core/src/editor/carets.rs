@@ -65,7 +65,10 @@ impl Caret {
     }
 
     /// Курсор, места которого перенесла `new_position`.
-    pub(super) fn moved(&self, new_position: impl Fn(TextPosition) -> TextPosition) -> Self {
+    pub(super) fn with_positions(
+        &self,
+        new_position: impl Fn(TextPosition) -> TextPosition,
+    ) -> Self {
         Self {
             anchor: new_position(self.anchor),
             ..Self::at(new_position(self.position))
@@ -136,12 +139,12 @@ impl Editor {
     /// Ставит курсоры `carets` в порядке добавления; главный - последний. Пересекающиеся и стоящие
     /// в одном месте сливаются в добавленный позже.
     pub(super) fn set_carets(&mut self, carets: Vec<Caret>) {
-        let mut sorted: Vec<(usize, Caret)> = carets.into_iter().enumerate().collect();
-        sorted.sort_by_key(|(_, caret)| caret.start());
-        let mut merged: Vec<(usize, Caret)> = Vec::with_capacity(sorted.len());
-        for (order, caret) in sorted {
-            let Some((last_order, last)) = merged.last_mut() else {
-                merged.push((order, caret));
+        let mut sorted_carets: Vec<(usize, Caret)> = carets.into_iter().enumerate().collect();
+        sorted_carets.sort_by_key(|(_, caret)| caret.start());
+        let mut merged_carets: Vec<(usize, Caret)> = Vec::with_capacity(sorted_carets.len());
+        for (order, caret) in sorted_carets {
+            let Some((last_order, last)) = merged_carets.last_mut() else {
+                merged_carets.push((order, caret));
                 continue;
             };
             let has_empty = last.start() == last.end() || caret.start() == caret.end();
@@ -149,7 +152,7 @@ impl Editor {
                 || caret.start() == last.start()
                 || (caret.start() == last.end() && has_empty);
             if !is_touching {
-                merged.push((order, caret));
+                merged_carets.push((order, caret));
                 continue;
             }
             let (start, end) = (last.start(), last.end().max(caret.end()));
@@ -165,8 +168,8 @@ impl Editor {
             };
             *last_order = (*last_order).max(order);
         }
-        merged.sort_by_key(|(order, _)| *order);
-        let mut carets: Vec<Caret> = merged.into_iter().map(|(_, caret)| caret).collect();
+        merged_carets.sort_by_key(|(order, _)| *order);
+        let mut carets: Vec<Caret> = merged_carets.into_iter().map(|(_, caret)| caret).collect();
         if let Some(main_caret) = carets.pop() {
             self.set_main_caret(main_caret);
         }
@@ -192,7 +195,7 @@ impl Editor {
         // Буквы разных курсоров не дописываются в одну правку: набранное подряд склеивает
         // `merge_with_previous`.
         self.is_typing = false;
-        let mut changed = false;
+        let mut is_changed = false;
         // Уже пройденные курсоры: номер в `carets`, номера символов курсора и якоря без сдвига
         // `offset`, колонка. Они идут от конца текста к началу, поэтому правка левее последнего из
         // них сдвигает всех одинаково, и её сдвиг копится в `offset`. По одному они
@@ -202,21 +205,23 @@ impl Editor {
         for (step, &index) in order.iter().enumerate() {
             self.set_main_caret(carets[index]);
             let edits_before = self.undo.len();
-            changed |= apply(self, carets.len() - 1 - step);
+            is_changed |= apply(self, carets.len() - 1 - step);
             for edit in &self.undo[edits_before..] {
-                let removed = edit.removed.chars().count() as isize;
-                let inserted = edit.inserted.chars().count() as isize;
+                let removed_length = edit.removed_text.chars().count() as isize;
+                let inserted_length = edit.inserted_text.chars().count() as isize;
                 let edit_start = edit.start as isize;
                 let lowest =
                     (processed.last()).map(|&(_, caret, anchor, _)| caret.min(anchor) + offset);
-                if lowest.is_none_or(|lowest| lowest >= edit_start + removed) {
-                    offset += inserted - removed;
+                if lowest.is_none_or(|lowest| lowest >= edit_start + removed_length) {
+                    offset += inserted_length - removed_length;
                     continue;
                 }
                 let shift_index = |char_index: &mut isize| {
                     *char_index = match *char_index + offset {
-                        shifted if shifted >= edit_start + removed => shifted - removed + inserted,
-                        shifted if shifted > edit_start => edit_start + inserted,
+                        shifted if shifted >= edit_start + removed_length => {
+                            shifted - removed_length + inserted_length
+                        }
+                        shifted if shifted > edit_start => edit_start + inserted_length,
                         shifted => shifted,
                     }
                 };
@@ -247,7 +252,7 @@ impl Editor {
         self.join_edits(undo_len_before, &carets);
         self.set_carets(new_carets);
 
-        changed
+        is_changed
     }
 
     /// Делает правки с записи `first` стопки отмены одним шагом; его отмена возвращает курсоры
@@ -283,17 +288,17 @@ impl Editor {
         let mut offset = 0isize;
         let mut continues_previous = true;
         for (previous, edit) in previous_edits.iter().zip(new_edits.iter()).rev() {
-            let end = (previous.start + previous.inserted.chars().count()) as isize + offset;
-            continues_previous &= edit.removed.is_empty() && edit.start as isize == end;
-            offset += previous.inserted.chars().count() as isize
-                - previous.removed.chars().count() as isize;
+            let end = (previous.start + previous.inserted_text.chars().count()) as isize + offset;
+            continues_previous &= edit.removed_text.is_empty() && edit.start as isize == end;
+            offset += previous.inserted_text.chars().count() as isize
+                - previous.removed_text.chars().count() as isize;
         }
         if !is_one_step || !continues_previous {
             return;
         }
         for (previous, edit) in previous_edits.iter_mut().zip(new_edits.iter()) {
             let previous = Arc::make_mut(previous);
-            previous.inserted.push_str(&edit.inserted);
+            previous.inserted_text.push_str(&edit.inserted_text);
             previous.id = edit.id;
         }
         self.undo.truncate(first);
@@ -451,8 +456,8 @@ impl Editor {
         let searched_text = rope.slice(start_index..end_index).to_string();
         let char_at = |index: usize| (index < rope.len_chars()).then(|| rope.char(index));
         let is_bounded = |from: usize, to: usize| {
-            let before = from.checked_sub(1).and_then(char_at);
-            !before.is_some_and(is_word) && !char_at(to).is_some_and(is_word)
+            let previous_char = from.checked_sub(1).and_then(char_at);
+            !previous_char.is_some_and(is_word) && !char_at(to).is_some_and(is_word)
         };
         let is_whole_word =
             searched_text.chars().all(is_word) && is_bounded(start_index, end_index);
@@ -525,7 +530,7 @@ mod tests {
         positions
     }
 
-    fn typed(editor: &mut Editor, text: &str) {
+    fn type_text(editor: &mut Editor, text: &str) {
         for ch in text.chars() {
             editor.apply(Command::Type(ch.into()));
         }
@@ -538,7 +543,7 @@ mod tests {
         editor.apply(Command::ToggleCaret(position(0, 2)));
         editor.apply(Command::ToggleCaret(position(2, 0)));
         assert_eq!(editor.caret_count(), 4);
-        typed(&mut editor, "x");
+        type_text(&mut editor, "x");
         assert_eq!(text(&editor), "xaxbx\ncd\nxef");
         assert_eq!(carets(&editor), [(0, 1), (0, 3), (0, 5), (2, 1)]);
         editor.apply(Command::NewLine);
@@ -563,7 +568,7 @@ mod tests {
         place(&mut editor, 0, 3, false);
         editor.apply(Command::AddCaretLine(1));
         editor.apply(Command::AddCaretLine(1));
-        typed(&mut editor, "ок!");
+        type_text(&mut editor, "ок!");
         assert_eq!(text(&editor), "разок!\nдваок!\nтриок!");
         editor.apply(Command::SingleCaret);
         assert!(editor.apply(Command::Undo));
@@ -666,7 +671,7 @@ mod tests {
         assert_eq!(editor.caret_count(), 3);
         assert!(editor.apply(Command::DropLast));
         assert_eq!(editor.selection(), Some((position(2, 0), position(2, 3))));
-        typed(&mut editor, "z");
+        type_text(&mut editor, "z");
         assert_eq!(text(&editor), "foo bar\nfoobar z\nz");
         assert!(editor.apply(Command::SingleCaret));
         assert!(!editor.apply(Command::SingleCaret));

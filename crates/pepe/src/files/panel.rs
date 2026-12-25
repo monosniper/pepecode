@@ -108,11 +108,11 @@ fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> (Vec<(String, Optio
         .last()
         .and_then(|component| views.read::<PanelList>(component));
     let tabs = panel_tabs(lists, views);
-    let shown = list.and_then(|list| tabs.iter().position(|tab| tab.label == list.label));
+    let shown_index = list.and_then(|list| tabs.iter().position(|tab| tab.label == list.label));
     let tabs = tabs.iter().map(|tab| (tab.label, tab.count));
     // Список на время стоит вместо вкладок.
     let list = list
-        .filter(|_| shown.is_none())
+        .filter(|_| shown_index.is_none())
         .map(|it| (it.label, it.count));
     let is_temporary = list.is_some();
     let segments = tabs.filter(|_| !is_temporary).chain(list);
@@ -126,7 +126,7 @@ fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> (Vec<(String, Optio
         segments.collect(),
         match lists.is_empty() {
             true => 0,
-            false => 1 + shown.unwrap_or(0),
+            false => 1 + shown_index.unwrap_or(0),
         },
     )
 }
@@ -142,11 +142,11 @@ impl Panel {
     /// Вызывает `use_header` с шапкой панели. Кнопка нового файла в ней есть, только пока видно
     /// дерево.
     fn with_header<R>(&self, views: &ViewReader, use_header: impl FnOnce(&FilesHeader) -> R) -> R {
-        let (segments, on) = header_tabs(&self.lists, views);
+        let (segments, active_segment) = header_tabs(&self.lists, views);
 
         use_header(&FilesHeader {
             segments: &segments,
-            on,
+            active_segment,
             add: self.lists.is_empty(),
         })
     }

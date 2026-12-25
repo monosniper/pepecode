@@ -58,7 +58,7 @@ fn prepare(
             install(&entry.install, root, servers, &dir, find_program).map_err(|reason| {
                 Phrase::ServerNotInstalled {
                     name: &entry.name,
-                    why: &reason,
+                    reason: &reason,
                 }
                 .to_string()
             })?;

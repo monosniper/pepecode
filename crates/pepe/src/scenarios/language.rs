@@ -478,7 +478,7 @@ fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
         assert_eq!(requests[0]["position"], json!({"line": 6, "character": 21}));
         h.click_at(label_center(h, name, "сайт"), Button::Left);
         h.settle();
-        assert_eq!(h.browsed(), ["https://x.y"]);
+        assert_eq!(h.browsed_links(), ["https://x.y"]);
         assert!(is_block_rendered(h, name, (3, 7)));
     });
 }
@@ -850,7 +850,7 @@ fn method_icons(h: &Harness, name: &str) -> Vec<(usize, bool, bool, String)> {
                 (
                     icon.line,
                     icon.to_parent,
-                    icon.inherited,
+                    icon.is_inherited,
                     icon.tooltip.to_string(),
                 )
             })
@@ -1196,11 +1196,11 @@ fn interface_signs_below_an_inserted_line_follow_their_text() {
         let parse_works = take_parse_works(h);
         assert!(!parse_works.is_empty(), "разбор взят");
         h.key("Enter");
-        let finished: Vec<_> = parse_works
+        let finished_works: Vec<_> = parse_works
             .into_iter()
             .map(|work| work.run(&*h.system))
             .collect();
-        h.finish(finished);
+        h.finish(finished_works);
         while h.exec.receive_background() {}
         assert_eq!(marks(h), shifted_marks(1), "ответ о прежнем тексте");
         h.settle();
@@ -1219,11 +1219,11 @@ fn take_parse_works(h: &mut Harness) -> Vec<crate::exec::work::RunnableWork> {
         if other_works.is_empty() && !h.exec.receive_background() {
             return parse_works;
         }
-        let finished = other_works
+        let finished_works = other_works
             .into_iter()
             .map(|work| work.run(&*h.system))
             .collect();
-        h.finish(finished);
+        h.finish(finished_works);
     }
     panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов");
 }
@@ -1292,21 +1292,21 @@ fn language_row_tells_what_its_server_is_doing() {
             if other_works.is_empty() && !h.exec.receive_background() {
                 break;
             }
-            let finished = other_works
+            let finished_works = other_works
                 .into_iter()
                 .map(|work| work.run(&*h.system))
                 .collect();
-            h.finish(finished);
+            h.finish(finished_works);
         }
         assert!(!program_works.is_empty(), "поиск команды");
         open_language_settings(h);
         assert_eq!(language_row(h, "python"), t(UiText::PreparingServer));
         h.key("Esc");
-        let finished = program_works
+        let finished_works = program_works
             .into_iter()
             .map(|work| work.run(&*h.system))
             .collect();
-        h.finish(finished);
+        h.finish(finished_works);
         h.settle();
         open_language_settings(h);
         assert_eq!(language_row(h, "python"), t(UiText::ServerRunning));
@@ -1320,11 +1320,11 @@ fn language_row_tells_what_its_server_is_doing() {
 /// вставленной строки.
 #[test]
 fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
         let files = &[("a.txt", "1\n2\n3\n4\n5\n"), ("b.txt", "б\n")];
         let changed = &[("a.txt", "1\n2\n3\nчетыре\n5\n")];
-        let mut h = super::vcs::review_window(files, changed, reversed);
+        let mut h = super::vcs::review_window(files, changed, is_order_reversed);
         h.open("a.txt", false);
         h.key("Ctrl+Alt+A");
         h.settle();

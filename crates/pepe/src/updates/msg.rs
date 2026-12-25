@@ -49,7 +49,7 @@ pub enum UpdatesMsg {
 pub struct CheckedUpdate {
     pub description: Description,
     /// Версия, на которую ведёт команда `pepe`.
-    pub linked: Option<Version>,
+    pub linked_version: Option<Version>,
     /// Когда описание получено; `None` - часы не прочитаны.
     pub at: Option<LocalTime>,
     /// Который час был у проверки; отличается от `at`, если описание взято сохранённым.

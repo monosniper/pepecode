@@ -31,7 +31,7 @@ const MAX_LINES: usize = 4096;
 /// Разложенная строка текста.
 #[derive(Clone)]
 pub struct Line {
-    pub(super) laid: LaidOutLine,
+    pub(super) layout: LaidOutLine,
     text: Box<str>,
 }
 
@@ -41,28 +41,28 @@ impl Line {
     }
 
     pub fn width(&self) -> f32 {
-        self.laid.width
+        self.layout.width
     }
 
     /// Расстояние от верха строки до базовой линии.
     pub fn baseline(&self) -> f32 {
-        self.laid.baseline
+        self.layout.baseline
     }
 
     /// Место курсора перед каждым символом и после последнего. Слева направо это левые края
     /// символов и правый край последнего.
     pub fn stops(&self) -> &[f32] {
-        &self.laid.char_edges
+        &self.layout.char_edges
     }
 
     /// Стоят ли символы не в своём порядке: в строке есть письмо справа налево.
     pub fn is_reordered(&self) -> bool {
-        self.laid.visual_order.is_some()
+        self.layout.visual_order.is_some()
     }
 
     /// Левый и правый край символа `index`.
     pub fn char_box(&self, index: usize) -> (f32, f32) {
-        match &self.laid.visual_order {
+        match &self.layout.visual_order {
             Some(order) => order.boxes[index],
             None => (self.stops()[index], self.stops()[index + 1]),
         }
@@ -72,7 +72,7 @@ impl Line {
     /// несколько.
     pub fn char_ranges(&self, from: usize, to: usize) -> Vec<(f32, f32)> {
         let edge = |index: usize| self.stops()[index.min(self.stops().len() - 1)];
-        let Some(order) = &self.laid.visual_order else {
+        let Some(order) = &self.layout.visual_order else {
             return vec![(edge(from), edge(to))];
         };
         let to = to.min(order.boxes.len());
@@ -97,7 +97,7 @@ impl Line {
     /// Ближайшее к месту `x` место курсора.
     pub fn caret_at(&self, x: f32) -> usize {
         let stops = self.stops();
-        let Some(order) = &self.laid.visual_order else {
+        let Some(order) = &self.layout.visual_order else {
             let right = stops.partition_point(|&stop| stop < x);
             let column = match (right.checked_sub(1), stops.get(right)) {
                 (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
@@ -135,7 +135,7 @@ impl Line {
     /// Символ, на который попадает место `x`; за концом строки - её последний символ.
     pub fn char_at(&self, x: f32) -> usize {
         let stops = self.stops();
-        let Some(order) = &self.laid.visual_order else {
+        let Some(order) = &self.layout.visual_order else {
             let right = stops.partition_point(|&stop| stop <= x);
             let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
 
@@ -161,7 +161,7 @@ impl Line {
 
     /// Читают ли справа налево символ `column`, а за последним - всю строку.
     pub fn is_right_to_left_at(&self, column: usize) -> bool {
-        let Some(order) = &self.laid.visual_order else {
+        let Some(order) = &self.layout.visual_order else {
             return false;
         };
         match order.boxes.get(column) {
@@ -202,7 +202,7 @@ impl Line {
             visual_order,
             width: line_width,
             ..
-        } = &mut self.laid;
+        } = &mut self.layout;
         *line_width += width;
         let Some(order) = visual_order else {
             (char_edges.iter_mut().skip(column)).for_each(|edge| *edge += width);
@@ -240,9 +240,9 @@ impl Line {
 impl PartialEq for Line {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text
-            && self.laid.char_edges == other.laid.char_edges
-            && self.laid.visual_order == other.laid.visual_order
-            && self.laid.glyph_ids().eq(other.laid.glyph_ids())
+            && self.layout.char_edges == other.layout.char_edges
+            && self.layout.visual_order == other.layout.visual_order
+            && self.layout.glyph_ids().eq(other.layout.glyph_ids())
     }
 }
 
@@ -346,13 +346,13 @@ impl Fonts {
             .map(|&(column, width)| (column, width.to_bits()));
         let key = (Arc::as_ptr(line).addr(), key_gaps.collect());
         let spread_line = spread_lines.entry(key).or_insert_with(|| {
-            let mut spread = Line::clone(line);
+            let mut spread_line = Line::clone(line);
             for &(column, width) in gaps {
-                spread.open_gap(column, width);
+                spread_line.open_gap(column, width);
             }
 
             SpreadLine {
-                line: Arc::new(spread),
+                line: Arc::new(spread_line),
                 source: Arc::clone(line),
                 used_at: *frame,
             }
@@ -424,7 +424,7 @@ impl Fonts {
         }
         count_laid_line();
         let line = Arc::new(Line {
-            laid: shape_at(
+            layout: shape_at(
                 system,
                 text,
                 (face, tabs, direction),
@@ -562,16 +562,19 @@ mod tests {
             for start_cell in 0..9 {
                 let part = fonts.lay_code(text, (4, start_cell, None), Scale::DEFAULT);
                 let line = format!("{}{text}", " ".repeat(start_cell));
-                let whole = fonts.lay_code(&line, (4, 0, None), Scale::DEFAULT);
+                let full_line = fonts.lay_code(&line, (4, 0, None), Scale::DEFAULT);
                 let start = start_cell as f32;
-                let expected = in_cells(&fonts, &whole.stops()[start_cell..]);
+                let expected = in_cells(&fonts, &full_line.stops()[start_cell..]);
                 let expected: Vec<f32> = expected.iter().map(|cell| cell - start).collect();
                 assert_eq!(
                     in_cells(&fonts, part.stops()),
                     expected,
                     "{text:?} {start_cell}"
                 );
-                assert_eq!(part.laid.glyphs.len(), whole.laid.glyphs.len() - start_cell);
+                assert_eq!(
+                    part.layout.glyphs.len(),
+                    full_line.layout.glyphs.len() - start_cell
+                );
             }
         }
     }
@@ -612,7 +615,7 @@ mod tests {
         let latin = fonts.lay(Face::Code, "abc", Scale::DEFAULT);
         assert_eq!(latin.char_box(1), (latin.stops()[1], latin.stops()[2]));
         // Место символа не зависит от направления.
-        for (index, glyph) in line.laid.glyphs.iter().enumerate() {
+        for (index, glyph) in line.layout.glyphs.iter().enumerate() {
             let (left, right) = line.char_box(index);
             let middle = glyph.x + glyph.w / 2.0;
             assert!((left..right).contains(&middle), "{index}: {middle}");
@@ -656,8 +659,8 @@ mod tests {
         assert_eq!(mixed.char_at(-0.1 * cell), 0);
         assert_eq!(mixed.char_ranges(99, 99), [(mixed.width(), mixed.width())]);
         // Строку справа налево начинает правый край.
-        let reversed = fonts.lay(Face::Code, "אב", Scale::DEFAULT);
-        let carets = [-1.0, 0.4, 0.6, 1.6, 9.0].map(|x| reversed.caret_at(x * cell));
+        let reversed_line = fonts.lay(Face::Code, "אב", Scale::DEFAULT);
+        let carets = [-1.0, 0.4, 0.6, 1.6, 9.0].map(|x| reversed_line.caret_at(x * cell));
         assert_eq!(carets, [2, 2, 1, 0, 0]);
         // Буква со знаком - одно место.
         let marked = fonts.lay(Face::Code, "שׁל", Scale::DEFAULT);
@@ -692,7 +695,7 @@ mod tests {
         let shifts = |text: &str, column| -> (Vec<f32>, Vec<f32>) {
             let (_, _, line) = open(text, column);
             let old_line = fonts.lay(Face::Code, text, Scale::DEFAULT);
-            let glyphs = line.laid.glyphs.iter().zip(&old_line.laid.glyphs);
+            let glyphs = line.layout.glyphs.iter().zip(&old_line.layout.glyphs);
             let glyph_shifts = glyphs.map(|(glyph, old_glyph)| glyph.x - old_glyph.x);
             let box_shifts = (0..text.chars().count()).map(|index| {
                 let ((left, right), old_box) = (line.char_box(index), old_line.char_box(index));
@@ -729,11 +732,11 @@ mod tests {
     #[test]
     fn brackets_are_mirrored_inside_right_to_left_text() {
         let fonts = Fonts::new();
-        let glyph = |line: &Line, index: usize| line.laid.glyphs[index].glyph_id;
+        let glyph = |line: &Line, index: usize| line.layout.glyphs[index].glyph_id;
         let brackets = fonts.lay(Face::Code, "()", Scale::DEFAULT);
-        let reversed = fonts.lay(Face::Code, "א(ב)", Scale::DEFAULT);
-        assert_eq!(glyph(&reversed, 1), glyph(&brackets, 1));
-        assert_eq!(glyph(&reversed, 3), glyph(&brackets, 0));
+        let reversed_line = fonts.lay(Face::Code, "א(ב)", Scale::DEFAULT);
+        assert_eq!(glyph(&reversed_line, 1), glyph(&brackets, 1));
+        assert_eq!(glyph(&reversed_line, 3), glyph(&brackets, 0));
         let mixed = fonts.lay(Face::Code, "a(b) א", Scale::DEFAULT);
         assert_eq!(
             glyph(&mixed, 1),
@@ -777,17 +780,17 @@ mod tests {
         let line = fonts.lay(Face::Code, "abc", Scale::DEFAULT);
         assert!(Arc::ptr_eq(&fonts.spread(&line, &[]), &line));
         let gaps = [(1, cell), (2, 2.0 * cell)];
-        let spread = fonts.spread(&line, &gaps);
-        assert_eq!(in_cells(&fonts, spread.stops()), [0.0, 2.0, 5.0, 6.0]);
+        let spread_line = fonts.spread(&line, &gaps);
+        assert_eq!(in_cells(&fonts, spread_line.stops()), [0.0, 2.0, 5.0, 6.0]);
         for _ in 0..3 {
             fonts.next_frame();
-            assert!(Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread));
+            assert!(Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread_line));
         }
-        assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps[..1]), &spread));
+        assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps[..1]), &spread_line));
         // Не показанная в прошлом кадре забыта.
         fonts.next_frame();
         fonts.next_frame();
-        assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread));
+        assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread_line));
     }
 
     #[test]
@@ -795,19 +798,19 @@ mod tests {
         let fonts = Fonts::new();
         let fit_end =
             |max_width| fonts.fit(Face::Body, "длинная подпись", max_width, Scale::DEFAULT);
-        let full = fit_end(1000.0);
-        assert_eq!(full.text(), "длинная подпись");
-        let cut = fit_end(full.width() / 2.0);
-        assert!(cut.text().ends_with('…') && cut.width() <= full.width() / 2.0);
-        assert!(cut.text().chars().count() > 4);
+        let full_line = fit_end(1000.0);
+        assert_eq!(full_line.text(), "длинная подпись");
+        let cut_line = fit_end(full_line.width() / 2.0);
+        assert!(cut_line.text().ends_with('…') && cut_line.width() <= full_line.width() / 2.0);
+        assert!(cut_line.text().chars().count() > 4);
         let fit_start = |max_width| {
             fonts.fit_start(Face::Body, "src/длинный/путь.rs", max_width, Scale::DEFAULT)
         };
-        let full = fit_start(1000.0);
-        assert_eq!(full.text(), "src/длинный/путь.rs");
-        let cut = fit_start(full.width() / 2.0);
-        assert!(cut.text().starts_with('…') && cut.text().ends_with("путь.rs"));
-        assert!(cut.width() <= full.width() / 2.0);
+        let full_line = fit_start(1000.0);
+        assert_eq!(full_line.text(), "src/длинный/путь.rs");
+        let cut_line = fit_start(full_line.width() / 2.0);
+        assert!(cut_line.text().starts_with('…') && cut_line.text().ends_with("путь.rs"));
+        assert!(cut_line.width() <= full_line.width() / 2.0);
         let ellipsis_width = fonts.width(Face::Body, "…", Scale::DEFAULT);
         assert_eq!(fit_start(ellipsis_width).text(), "…");
         assert_eq!(fit_end(ellipsis_width).text(), "…");
@@ -819,15 +822,15 @@ mod tests {
         }
         // Знак из нескольких символов не режется.
         for width in 0..60 {
-            let cut = fonts.fit(
+            let cut_line = fonts.fit(
                 Face::Body,
                 "👍\u{1f3fd}👍\u{1f3fd}",
                 width as f32,
                 Scale::DEFAULT,
             );
             assert_eq!(
-                cut.text().matches('👍').count(),
-                cut.text().matches('\u{1f3fd}').count()
+                cut_line.text().matches('👍').count(),
+                cut_line.text().matches('\u{1f3fd}').count()
             );
         }
     }

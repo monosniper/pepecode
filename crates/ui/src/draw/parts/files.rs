@@ -239,7 +239,7 @@ impl Painter<'_> {
         };
         let segments = header.segments.iter().zip(&layout.segments).enumerate();
         for (index, ((label, count), rect)) in segments {
-            let is_on = index == header.on;
+            let is_on = index == header.active_segment;
             let button = GhostButton {
                 is_on,
                 ..ghost_button(*rect, 6.0, FilesHeaderSpot::Segment(index))
@@ -429,13 +429,13 @@ impl Painter<'_> {
             };
             let renaming = edit.filter(|edit| edit.new.is_none() && edit.at == index);
             if renaming.is_none() {
-                let is_revealed = marks.found == Some(&*node.path);
+                let is_revealed = marks.revealed_path == Some(&*node.path);
                 let row_state = match () {
                     _ if marks.drop == Some(index) => RowState::Drop,
                     _ if (marks.focused || is_revealed) && tree.is_marked(index) => {
                         RowState::Selected
                     }
-                    _ if marks.shown == Some(&*node.path) => RowState::Shown,
+                    _ if marks.shown_path == Some(&*node.path) => RowState::Shown,
                     _ => RowState::Plain,
                 };
                 self.row(RowBackground {
@@ -469,7 +469,13 @@ impl Painter<'_> {
                 continue;
             }
             let color = match names {
-                _ if marks.cut.iter().any(|path| node.path.starts_with(path)) => theme.dim,
+                _ if marks
+                    .cut_paths
+                    .iter()
+                    .any(|path| node.path.starts_with(path)) =>
+                {
+                    theme.dim
+                }
                 Some(names) => name_color(theme, names, (&node.path, node.dir), theme.text),
                 None if is_outside_project(&node.path, tree.root()) => {
                     blend(theme.text, theme.foreign, 170)
@@ -542,7 +548,7 @@ mod tests {
         let fonts = Fonts::new();
         let header = |segments| FilesHeader {
             segments,
-            on: 0,
+            active_segment: 0,
             add,
         };
         let without_switch = FilesHeaderLayout::new((style, &fonts), 272, &header(&segments[..1]));
@@ -573,7 +579,7 @@ mod tests {
         let segments = [("Файлы".to_owned(), None), ("Список".to_owned(), Some(3))];
         let header = FilesHeader {
             segments: &segments,
-            on: 0,
+            active_segment: 0,
             add: true,
         };
         let fonts = Fonts::new();

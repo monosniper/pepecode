@@ -52,12 +52,12 @@ pub fn trash(path: &Path) -> Result<Option<OsString>, String> {
     // Метка - путь файла со сведениями об убранном; у только что убранного он самый новый.
     let modified = |id: &OsString| fs::metadata(id).and_then(|file| file.modified()).ok();
 
-    Ok(trashed(path).into_iter().max_by_key(modified))
+    Ok(trash_ids(path).into_iter().max_by_key(modified))
 }
 
 /// Метки всех удалённых в корзину файлов, которые лежали по пути `path`.
 #[cfg(not(target_os = "macos"))]
-fn trashed(path: &Path) -> Vec<OsString> {
+fn trash_ids(path: &Path) -> Vec<OsString> {
     let real_path = (path.parent().and_then(|dir| fs::canonicalize(dir).ok()))
         .zip(path.file_name())
         .map(|(dir, name)| dir.join(name));
@@ -88,7 +88,7 @@ pub fn restore(id: &OsStr) -> Result<(), RestoreError> {
 
 /// Корзина macOS не показывает свой список и не возвращает файлы.
 #[cfg(target_os = "macos")]
-fn trashed(_: &Path) -> Vec<OsString> {
+fn trash_ids(_: &Path) -> Vec<OsString> {
     Vec::new()
 }
 

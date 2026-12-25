@@ -45,8 +45,8 @@ pub fn range_change(
         return None;
     }
     let change = combined_change(sent_revision, MAX_SYNC_CHANGES)?;
-    let inserted = text.between(change.start, change.new_end);
-    if inserted.len() > MAX_SYNC_INSERTED {
+    let inserted_text = text.between(change.start, change.new_end);
+    if inserted_text.len() > MAX_SYNC_INSERTED {
         return None;
     }
     let range = Range::new(position(change.start), position(change.old_end));
@@ -54,7 +54,7 @@ pub fn range_change(
     Some(TextDocumentContentChangeEvent {
         range: Some(range),
         range_length: None,
-        text: inserted,
+        text: inserted_text,
     })
 }
 
@@ -131,21 +131,39 @@ mod tests {
         std::fs::write(&path, "а\n").unwrap();
         let mut editor = Editor::new(Buffer::open(&path).unwrap());
         let sent_revision = editor.buffer().revision();
-        let before = editor.buffer().snapshot();
+        let old_snapshot = editor.buffer().snapshot();
         editor.apply(Command::Type("б".into()));
         let buffer = editor.buffer();
-        let after = buffer.snapshot();
-        assert!(range_change(true, sent_revision, &after, of(Some(buffer), &after)).is_some());
+        let new_snapshot = buffer.snapshot();
+        assert!(
+            range_change(
+                true,
+                sent_revision,
+                &new_snapshot,
+                of(Some(buffer), &new_snapshot)
+            )
+            .is_some()
+        );
         assert_eq!(
-            range_change(false, sent_revision, &after, of(Some(buffer), &after)),
+            range_change(
+                false,
+                sent_revision,
+                &new_snapshot,
+                of(Some(buffer), &new_snapshot)
+            ),
             None
         );
         assert_eq!(
-            range_change(true, sent_revision, &after, of(None, &after)),
+            range_change(true, sent_revision, &new_snapshot, of(None, &new_snapshot)),
             None
         );
         assert_eq!(
-            range_change(true, sent_revision, &before, of(Some(buffer), &before)),
+            range_change(
+                true,
+                sent_revision,
+                &old_snapshot,
+                of(Some(buffer), &old_snapshot)
+            ),
             None
         );
         // Текст, перечитанный с диска, прежних правок не помнит.

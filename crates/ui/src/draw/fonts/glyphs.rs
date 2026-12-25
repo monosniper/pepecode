@@ -63,8 +63,8 @@ impl LaidOutLine {
 pub(in crate::draw) struct InkExtent {
     pub(in crate::draw) left: f32,
     pub(in crate::draw) right: f32,
-    pub(in crate::draw) above: f32,
-    pub(in crate::draw) below: f32,
+    pub(in crate::draw) ascent: f32,
+    pub(in crate::draw) descent: f32,
 }
 
 /// Подъём и спуск самых высоких глифов в долях кегля: у встроенных шрифтов - из их таблицы `head`, у
@@ -80,7 +80,7 @@ impl InkExtent {
         let mut extent = InkExtent::default();
         let mut last_font = None;
         for glyph in glyphs {
-            let (_, (above, below)) = match last_font {
+            let (_, (ascent, descent)) = match last_font {
                 Some(known @ (font_id, _)) if font_id == glyph.font_id => known,
                 _ => {
                     let ink = match is_own_font(fonts, glyph.font_id) {
@@ -92,10 +92,10 @@ impl InkExtent {
                 }
             };
             let size = glyph.font_size;
-            let rise = glyph.y_offset * size - glyph.y;
+            let baseline_shift = glyph.y_offset * size - glyph.y;
             let side = size.max(glyph.w) + (glyph.x_offset * size).abs();
-            extent.above = extent.above.max(above * size + rise);
-            extent.below = extent.below.max(below * size - rise);
+            extent.ascent = extent.ascent.max(ascent * size + baseline_shift);
+            extent.descent = extent.descent.max(descent * size - baseline_shift);
             extent.left = extent.left.max(side - glyph.x);
             extent.right = extent.right.max(glyph.x + glyph.w + side - width);
         }
@@ -103,8 +103,8 @@ impl InkExtent {
         InkExtent {
             left: extent.left + INK_MARGIN,
             right: extent.right + INK_MARGIN,
-            above: extent.above + INK_MARGIN,
-            below: extent.below + INK_MARGIN,
+            ascent: extent.ascent + INK_MARGIN,
+            descent: extent.descent + INK_MARGIN,
         }
     }
 }
@@ -266,8 +266,8 @@ fn with_mirrored_signs(text: &str, direction: Direction) -> Cow<'_, str> {
     if !text.chars().any(|ch| mirrored(ch) != ch) {
         return text.into();
     }
-    let placed = place(text, TAB_WIDTH, direction);
-    let is_right_to_left = placed
+    let placed_graphemes = place(text, TAB_WIDTH, direction);
+    let is_right_to_left = placed_graphemes
         .iter()
         .flat_map(|grapheme| (grapheme.column..grapheme.next).map(|_| grapheme.is_right_to_left));
 
@@ -714,8 +714,8 @@ mod tests {
             let flags = CacheKeyFlags::empty();
             let (key, ..) = CacheKey::new(font_id, 5, size as f32, position, weight, flags);
             cache.insert(key, Some(image.clone()));
-            let cached = cache.swash.image_cache.values().flatten();
-            let bytes: usize = cached.map(|image| image.data.len()).sum();
+            let cached_glyphs = cache.swash.image_cache.values().flatten();
+            let bytes: usize = cached_glyphs.map(|image| image.data.len()).sum();
             assert!(bytes <= MAX_GLYPH_BYTES);
             assert!(cache.image(&shared, key).is_some(), "новый глиф на месте");
         }
@@ -724,10 +724,10 @@ mod tests {
     #[test]
     fn paragraph_breaks_become_spaces_of_the_same_byte_length() {
         let text = "a\u{85}b\u{2029}c\rd";
-        let cleaned = without_paragraph_breaks(text);
-        assert_eq!(cleaned.len(), text.len());
-        assert!(!cleaned.contains(PARAGRAPH_BREAKS));
-        assert_eq!(cleaned.find('c'), text.find('c'));
+        let cleaned_text = without_paragraph_breaks(text);
+        assert_eq!(cleaned_text.len(), text.len());
+        assert!(!cleaned_text.contains(PARAGRAPH_BREAKS));
+        assert_eq!(cleaned_text.find('c'), text.find('c'));
         assert!(matches!(without_paragraph_breaks("abc"), Cow::Borrowed(_)));
     }
 }

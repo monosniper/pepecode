@@ -46,13 +46,13 @@ fn task_key(branch: &str) -> Option<&str> {
     let dashes = branch.match_indices('-').map(|(index, _)| index);
 
     dashes.into_iter().find_map(|dash| {
-        let (before, after) = (&branch[..dash], &branch[dash + 1..]);
-        let letters = before.len()
-            - before
+        let (name_before_dash, name_after_dash) = (&branch[..dash], &branch[dash + 1..]);
+        let letters = name_before_dash.len()
+            - name_before_dash
                 .trim_end_matches(|char: char| char.is_ascii_uppercase() || char.is_ascii_digit())
                 .len();
-        let digits = after.len()
-            - after
+        let digits = name_after_dash.len()
+            - name_after_dash
                 .trim_start_matches(|char: char| char.is_ascii_digit())
                 .len();
         let start = dash - letters;
@@ -144,20 +144,20 @@ impl Changes {
         if std::mem::replace(&mut self.is_committing, true) {
             return;
         }
-        let made = request.clone();
+        let committed_request = request.clone();
         let write = GitWrite::new(move |system, _, observer| {
-            let started = system.now();
+            let started_at = system.now();
             let mut arguments = vec!["commit", "-q"];
-            arguments.extend(made.amends.then_some("--amend"));
-            arguments.extend(made.without_hooks.then_some("--no-verify"));
-            let input = match made.message.is_empty() {
+            arguments.extend(committed_request.amends.then_some("--amend"));
+            arguments.extend(committed_request.without_hooks.then_some("--no-verify"));
+            let input = match committed_request.message.is_empty() {
                 true => {
                     arguments.push("--no-edit");
                     None
                 }
                 false => {
                     arguments.extend(["-F", "-"]);
-                    Some(&*made.message)
+                    Some(&*committed_request.message)
                 }
             };
             let result = system.git_for_user(&root, &arguments, input, observer)?;
@@ -165,7 +165,7 @@ impl Changes {
             Ok(match result {
                 UserResult::Refused { output, log } if !is_refused_by_git(&output, &log) => {
                     // Место обычного вывода занимает время: хук пишет в сообщения об ошибках.
-                    let seconds = system.now().duration_since(started).as_secs_f64();
+                    let seconds = system.now().duration_since(started_at).as_secs_f64();
 
                     UserResult::Refused {
                         output: format!("{seconds}"),
@@ -185,7 +185,7 @@ impl Changes {
         });
     }
 
-    pub(super) fn committed(
+    pub(super) fn handle_commit_result(
         &mut self,
         request: CommitRequest,
         reply: Reply<WriteResult>,
@@ -368,14 +368,19 @@ impl Changes {
         });
     }
 
-    pub(super) fn undone(&mut self, message: String, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
+    pub(super) fn handle_undo_result(
+        &mut self,
+        message: String,
+        reply: Reply<WriteResult>,
+        cx: &mut Cx<Self>,
+    ) {
         match reply {
             Reply::Answered(Ok(UserResult::Done { .. })) => {
                 if self.written_message().is_none() {
                     self.set_message(message.clone(), cx);
                 }
                 if let Some(messages) = &mut self.past_messages {
-                    messages.retain(|past| *past != message);
+                    messages.retain(|past_message| *past_message != message);
                 }
                 cx.send(StatusMsg::Done(t(UiText::CommitUndone).into()));
             }
@@ -414,8 +419,8 @@ impl Changes {
             self.is_past_awaited = step > 0;
             return self.ask_past_messages(cx);
         };
-        let shown = self.shown_past.as_ref().map(|(index, _)| *index);
-        let next = match (shown, step > 0) {
+        let shown_index = self.shown_past.as_ref().map(|(index, _)| *index);
+        let next = match (shown_index, step > 0) {
             (None, true) => Some(0),
             (None, false) => return,
             (Some(index), true) => Some(index + 1),
@@ -501,7 +506,7 @@ impl Changes {
         }
     }
 
-    pub(super) fn pasted(&mut self, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
+    pub(super) fn paste_clipboard(&mut self, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
         match clipboard {
             Ok(Some(clip)) => {
                 let text = clip.text.replace("\r\n", "\n");

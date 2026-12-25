@@ -61,8 +61,8 @@ impl Colleague {
 }
 
 /// Проект на ветке `trunk`, которая есть на сервере, и копия коллеги.
-fn with_server(reversed: bool) -> (Harness, Colleague) {
-    let mut h = Harness::not_started(FILES, reversed);
+fn with_server(is_order_reversed: bool) -> (Harness, Colleague) {
+    let mut h = Harness::not_started(FILES, is_order_reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "-m", "начало"]);
@@ -77,10 +77,10 @@ fn with_server(reversed: bool) -> (Harness, Colleague) {
     (h, colleague)
 }
 
-fn both(scenario: impl Fn(&mut Harness, &Colleague)) {
-    for reversed in [false, true] {
+fn in_both_orders_with_server(scenario: impl Fn(&mut Harness, &Colleague)) {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let (mut h, colleague) = with_server(reversed);
+        let (mut h, colleague) = with_server(is_order_reversed);
         scenario(&mut h, &colleague);
         h.check();
     }
@@ -125,7 +125,7 @@ fn click(h: &mut Harness, area: &AreaKey, label: UiText) {
 
 #[test]
 fn push_shows_the_commits_and_sends_them() {
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         commit(h, "a.txt", "1\n", "первая правка");
         commit(h, "a.txt", "2\n", "вторая правка");
         press(h, "Ctrl+Shift+K");
@@ -148,7 +148,7 @@ fn push_shows_the_commits_and_sends_them() {
 
 #[test]
 fn cancelled_push_sends_nothing() {
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         press(h, "Esc");
@@ -159,7 +159,7 @@ fn cancelled_push_sends_nothing() {
 /// Ветка следит за чужой, а отправляется под своим именем.
 #[test]
 fn new_branch_goes_to_the_server_under_its_own_name() {
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         git(
             h,
             &["checkout", "-q", "-b", "feature", "--track", "origin/trunk"],
@@ -179,7 +179,7 @@ fn new_branch_goes_to_the_server_under_its_own_name() {
 
 #[test]
 fn update_moves_the_branch_and_the_open_text() {
-    both(|h, colleague| {
+    in_both_orders_with_server(|h, colleague| {
         h.open("a.txt", false);
         colleague.push("a.txt", "свежее\n");
         press(h, "Ctrl+Alt+U");
@@ -194,7 +194,7 @@ fn update_moves_the_branch_and_the_open_text() {
 
 #[test]
 fn diverged_branch_is_merged_only_after_consent() {
-    both(|h, colleague| {
+    in_both_orders_with_server(|h, colleague| {
         colleague.push("b.txt", "чужое\n");
         commit(h, "a.txt", "своё\n", "своя правка");
         press(h, "Ctrl+Alt+U");
@@ -211,7 +211,7 @@ fn diverged_branch_is_merged_only_after_consent() {
 /// предлагает слить и отправить.
 #[test]
 fn rejected_push_offers_to_merge_and_push_again() {
-    both(|h, colleague| {
+    in_both_orders_with_server(|h, colleague| {
         colleague.push("b.txt", "чужое\n");
         commit(h, "a.txt", "своё\n", "своя правка");
         press(h, "Ctrl+Shift+K");
@@ -222,9 +222,9 @@ fn rejected_push_offers_to_merge_and_push_again() {
         let view = dialog(h).expect("коммиты сервера");
         assert_eq!(view.files[0].name, "правка коллеги");
         press(h, "Esc");
-        assert!(h.visible(&TOASTS), "уведомление ждёт решения");
+        assert!(h.is_visible(&TOASTS), "уведомление ждёт решения");
         click(h, &TOASTS, UiText::MergeAndPush);
-        assert!(!h.visible(&TOASTS));
+        assert!(!h.is_visible(&TOASTS));
         // Слияние прошло: осталось согласиться на отправку.
         assert_eq!(dialog(h).unwrap().title, t(UiText::PushTitle));
         press(h, "Enter");
@@ -239,7 +239,7 @@ fn rejected_push_offers_to_merge_and_push_again() {
 /// После дополнения отправленного коммита ветку на сервере заменяют только через окошко.
 #[test]
 fn amended_commit_replaces_the_server_one_only_on_request() {
-    both(|h, colleague| {
+    in_both_orders_with_server(|h, colleague| {
         commit(h, "a.txt", "1\n", "правка");
         git(h, &["push", "-q"]);
         git(h, &["commit", "-q", "--amend", "-m", "правка лучше"]);
@@ -254,13 +254,13 @@ fn amended_commit_replaces_the_server_one_only_on_request() {
         colleague.push("b.txt", "чужое\n");
         click(h, &MODAL, UiText::ReplaceOnServer);
         assert_eq!(server_subject(h), "правка коллеги");
-        assert!(h.visible(&TOASTS));
+        assert!(h.is_visible(&TOASTS));
     });
 }
 
 #[test]
 fn protected_branch_is_never_replaced() {
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         git(h, &["checkout", "-q", "-b", "build_1"]);
         git(h, &["push", "-q", "-u", "origin", "build_1"]);
         git(h, &["commit", "-q", "--amend", "-m", "иначе"]);
@@ -277,7 +277,7 @@ fn protected_branch_is_never_replaced() {
 /// Отказ хука сервера: короткое сообщение, а целиком вывод - в окошке.
 #[test]
 fn declined_push_tells_the_reason_and_keeps_the_output() {
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         let hook = h.path(".git/server/hooks/pre-receive");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         std::fs::write(&hook, "#!/bin/sh\necho нельзя по пятницам\nexit 1\n").unwrap();
@@ -298,15 +298,15 @@ fn declined_push_tells_the_reason_and_keeps_the_output() {
         let lines = words(h, &OUTPUT).join("\n");
         assert!(lines.contains("нельзя по пятницам"), "{lines}");
         press(h, "Esc");
-        assert!(!h.visible(&OUTPUT));
-        assert!(h.visible(&TOASTS), "уведомление остаётся");
+        assert!(!h.is_visible(&OUTPUT));
+        assert!(h.is_visible(&TOASTS), "уведомление остаётся");
     });
 }
 
 /// Ответ сервера GitLab со ссылкой на новый запрос.
 #[test]
 fn link_to_a_new_request_is_offered_after_the_push() {
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         let hook = h.path(".git/server/hooks/post-receive");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         let link = "https://git.x.ru/a/b/-/merge_requests/new?merge_request%5Bsource_branch%5D=c";
@@ -316,14 +316,14 @@ fn link_to_a_new_request_is_offered_after_the_push() {
         press(h, "Ctrl+Shift+K");
         press(h, "Enter");
         click(h, &TOASTS, UiText::CreateRequest);
-        assert_eq!(h.browsed(), [link]);
-        assert!(!h.visible(&TOASTS));
+        assert_eq!(h.browsed_links(), [link]);
+        assert!(!h.is_visible(&TOASTS));
     });
 }
 
 #[test]
 fn conflict_with_the_server_can_be_aborted() {
-    both(|h, colleague| {
+    in_both_orders_with_server(|h, colleague| {
         colleague.push("a.txt", "чужое\n");
         commit(h, "a.txt", "своё\n", "своя правка");
         press(h, "Ctrl+Alt+U");
@@ -344,7 +344,7 @@ fn conflict_with_the_server_can_be_aborted() {
 
 #[test]
 fn unsaved_edits_stop_the_update() {
-    both(|h, colleague| {
+    in_both_orders_with_server(|h, colleague| {
         h.open("a.txt", false);
         h.type_in("правка");
         colleague.push("b.txt", "чужое\n");
@@ -357,7 +357,7 @@ fn unsaved_edits_stop_the_update() {
 /// Ход виден в строке статуса с начала записи, а нажатие на него её останавливает.
 #[test]
 fn press_on_the_progress_stops_the_push() {
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         h.key("Enter");
@@ -377,7 +377,7 @@ fn press_on_the_progress_stops_the_push() {
 fn running_command_outlives_a_panic() {
     use crate::exec::ComponentCall;
 
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         h.key("Enter");
@@ -396,7 +396,7 @@ fn running_command_outlives_a_panic() {
 
 #[test]
 fn long_output_is_scrolled_and_closed_by_a_press_outside() {
-    both(|h, _| {
+    in_both_orders_with_server(|h, _| {
         let hook = h.path(".git/hooks/pre-push");
         let script = "#!/bin/sh\nfor i in $(seq 1 60); do echo строка $i; done\nexit 1\n";
         std::fs::write(&hook, script).unwrap();
@@ -414,6 +414,6 @@ fn long_output_is_scrolled_and_closed_by_a_press_outside() {
                 .any(|line| line.contains("failed to push"))
         );
         h.click_at(Point { x: 700.0, y: 100.0 }, Button::Left);
-        assert!(!h.visible(&OUTPUT));
+        assert!(!h.is_visible(&OUTPUT));
     });
 }

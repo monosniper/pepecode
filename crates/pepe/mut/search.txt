@@ -31,7 +31,7 @@
 # search.14.05 временный текст остаётся после закрытия окошка
 @ search/grep.rs
 -        self.hide_preview(cx);
-         self.saved.grep = grep.into_saved();
+         self.saved_search.grep = grep.into_saved();
 
 # search.14.06 повторный Ctrl+R теряет поле замены
 @ search/find.rs
@@ -66,16 +66,16 @@
 
 # search.14.13 замена всех говорит итог раньше, чем выделение его уберёт
 @ search/find.rs
--        if let AfterSearch::ReportReplaced(count) = after {
+-        if let AfterSearch::ReportReplaced(count) = after_search {
 -            let report = Phrase::Replaced { count, files: 1 }.to_string();
 -            cx.send(StatusMsg::Done(report));
 -        }
 @ search/find.rs
-+        if let AfterSearch::ReportReplaced(count) = after {
++        if let AfterSearch::ReportReplaced(count) = after_search {
 +            let report = Phrase::Replaced { count, files: 1 }.to_string();
 +            cx.send(StatusMsg::Done(report));
 +        }
-         if after != AfterSearch::KeepSelection {
+         if after_search != AfterSearch::KeepSelection {
 
 # search.14.14 отказанная замена сходит за сделанную
 = отказ правки бывает только под вопросом о диске, а вопрос не пропускает к строке ни нажатий, ни клавиш замены: отказанной замены не бывает
@@ -90,7 +90,7 @@
 
 # search.14.16 переключатели у каждой строки свои
 @ search/mod.rs
--        self.saved.flags = line.flags;
+-        self.saved_search.flags = line.flags;
          match line.mode {
 
 # search.14.17 кнопка отнимает фокус
@@ -138,8 +138,8 @@
 
 # search.14.24 список, показанный до перемены на диске, - за свежий
 @ search/grep.rs
--        self.saved.grep.is_outdated = true;
-+        self.saved.grep.is_outdated = false;
+-        self.saved_search.grep.is_outdated = true;
++        self.saved_search.grep.is_outdated = false;
 
 # search.14.26 отменённая работа идёт до конца
 @ exec/work.rs
@@ -195,8 +195,8 @@
 
 # search.14.36 файл, открытый с правками, затёрт под ними
 @ disk/mod.rs
--            if cx.read::<Text>(&path).is_some_and(|text| text.dirty) {
-+            if cx.read::<Text>(&path).is_some_and(|text| text.dirty && text.temporary) {
+-            if cx.read::<Text>(&path).is_some_and(|text| text.is_dirty) {
++            if cx.read::<Text>(&path).is_some_and(|text| text.is_dirty && text.temporary) {
 
 # search.14.37 замена чистого открытого файла до текста не доходит
 @ disk/mod.rs
@@ -210,7 +210,7 @@
 
 # search.14.39 отказ записи не сказан
 @ disk/mod.rs
--                Answer::Fresh(Err(error)) => summary.failed.push(error),
+-                Answer::Fresh(Err(error)) => summary.errors.push(error),
 +                Answer::Fresh(Err(_)) => {},
 
 # search.14.40 запаниковавшая запись замены держит итог
@@ -289,8 +289,8 @@
 
 # search.14.61 подсказка ищется без срока
 @ ../../lib/src/search/project_search/scan.rs
--    let is_over = || is_stale() || started.elapsed() > limit;
-+    let is_over = || is_stale() || started.elapsed() > limit * 1000;
+-    let is_over = || is_stale() || started_at.elapsed() > limit;
++    let is_over = || is_stale() || started_at.elapsed() > limit * 1000;
 
 # search.14.62 прерванная подсказка показана
 @ ../../lib/src/search/project_search/scan.rs
@@ -310,7 +310,7 @@
 # search.14.65 в предпросмотре выделена только показанная часть найденного
 @ search/grep.rs
 -            let end = line.column + line.length;
-+            let end = line.column + line.found.1 - line.found.0;
++            let end = line.column + line.match_range.1 - line.match_range.0;
 
 # search.14.66 поиск по проекту открывается без проекта
 @ search/grep.rs

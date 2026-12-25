@@ -235,7 +235,7 @@ impl SettingsScreen {
                 .get_mut(&(), cx)
                 .and_then(|screen| screen.gitlab.as_mut())
             {
-                let on_paste = |pasted| SettingsScreenMsg::Pasted(PasteField::Gitlab, pasted);
+                let on_paste = |clipboard| SettingsScreenMsg::Pasted(PasteField::Gitlab, clipboard);
                 field.act_with_clipboard(action, on_paste, cx);
             }
             return;
@@ -305,7 +305,7 @@ impl SettingsScreen {
             action => {
                 match screen.keys.field_mut().act_with_clipboard(
                     action,
-                    |pasted| SettingsScreenMsg::Pasted(PasteField::KeySearch, pasted),
+                    |clipboard| SettingsScreenMsg::Pasted(PasteField::KeySearch, clipboard),
                     cx,
                 ) {
                     FieldOutcome::Edited => KeysOutcome::SearchChanged,
@@ -336,10 +336,10 @@ impl SettingsScreen {
     pub(super) fn paste_clipboard(
         &mut self,
         target: PasteField,
-        pasted: ClipboardRead,
+        clipboard: ClipboardRead,
         cx: &mut Cx<Self>,
     ) {
-        let text = match pasted {
+        let text = match clipboard {
             Ok(Some(content)) => content.text,
             Ok(None) => return,
             Err(error) => {

@@ -341,7 +341,7 @@ fn text_rolls_sideways_to_its_longest_line() {
         h.open("a.rs", false);
         let point = pointer_over(h, "a.rs");
         let max_left = 301.0 - visible_columns(h, "a.rs");
-        h.sideways(point, 4.0);
+        h.wheel_sideways(point, 4.0);
         h.wait(1000);
         assert_near(scroll_position(h, "a.rs").1, 12.0);
         assert_near(scroll_position(h, "a.rs").0, 0.0);
@@ -353,12 +353,12 @@ fn text_rolls_sideways_to_its_longest_line() {
         h.touch(point, Some((-20.0, -40.0)));
         assert_near(scroll_position(h, "a.rs").1, 12.0 + 90.0 / cell);
         assert_near(scroll_position(h, "a.rs").0, 3.0);
-        h.sideways(point, 500.0);
+        h.wheel_sideways(point, 500.0);
         h.wait(1000);
         assert_near(scroll_position(h, "a.rs").1, max_left);
         h.configure(|settings| settings.wrap = true);
         let wrapped_rows = h.rows(&h.text_area("a.rs"));
-        h.sideways(point, 2.0);
+        h.wheel_sideways(point, 2.0);
         h.wait(16);
         assert_eq!(
             h.rows(&h.text_area("a.rs")),
@@ -400,7 +400,7 @@ fn menu_at_the_text_rides_sideways() {
         );
         let menu_left = |h: &Harness| crate::exec::place_of(&h.exec, &menu_area).unwrap().x;
         let initial_left = menu_left(h);
-        h.sideways(pointer_over(h, "a.rs"), 2.0);
+        h.wheel_sideways(pointer_over(h, "a.rs"), 2.0);
         assert!((initial_left - menu_left(h)).abs() <= 1.0);
         h.wait(1000);
         let cell_width = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
@@ -429,7 +429,7 @@ fn menu_at_the_edge_waits_for_its_place_of_the_text() {
         );
         let menu_left = |h: &Harness| crate::exec::place_of(&h.exec, &menu_area).unwrap().x;
         let edge_left = menu_left(h);
-        h.sideways(h.at(&h.text_area("a.rs"), 0, 2), 8.0);
+        h.wheel_sideways(h.at(&h.text_area("a.rs"), 0, 2), 8.0);
         let mut menu_lefts = Vec::new();
         for _ in 0..40 {
             menu_lefts.push(menu_left(h));

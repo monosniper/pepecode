@@ -96,10 +96,10 @@ impl BranchesLayout {
     pub fn new(painter: &Painter, area: PixelRect, (left, content_height): (f32, f64)) -> Self {
         let scale = painter.style.scale;
         let list_top = scale.size(FIELD_MARGIN) + scale.size(FIELD) + scale.size(INSET);
-        let below = scale.size(INSET) + scale.size(LIST_FOOTER_HEIGHT);
+        let bottom_height = scale.size(INSET) + scale.size(LIST_FOOTER_HEIGHT);
         let room = area
             .height
-            .saturating_sub(list_top + below + scale.size(PAD));
+            .saturating_sub(list_top + bottom_height + scale.size(PAD));
         let row_height = scale.size(ROW);
         let max_height = ((MAX_ROWS * ROW * scale.ui) as usize)
             .min(room)
@@ -113,7 +113,7 @@ impl BranchesLayout {
                 left,
                 top: 0,
                 width,
-                height: list_top + list_height + below,
+                height: list_top + list_height + bottom_height,
             },
             list_top: list_top as i32,
             list_height,

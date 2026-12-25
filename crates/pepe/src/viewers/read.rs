@@ -4,8 +4,8 @@
 use super::msg::{AfterInstall, ViewersMsg};
 use super::pdf::{PdfTab, frame_in};
 use super::{
-    ArchiveTab, PictureTab, TabContent, ViewerTab, Viewers, content_rect, failed, read_result,
-    read_slot,
+    ArchiveTab, PictureTab, TabContent, ViewerTab, Viewers, content_rect, failure_text,
+    read_result, read_slot,
 };
 use super::{msg, pdf};
 use crate::{
@@ -35,9 +35,14 @@ use std::{
 
 /// Чтение содержимого.
 impl Viewers {
-    /// Читает файл `path` открытого текста `opened`. Старая картинка, кадр или PDF остаётся во
+    /// Читает файл `path` открытого текста `opening_id`. Старая картинка, кадр или PDF остаётся во
     /// вкладке, пока не прочитается новое содержимое, а архив читается с пустого списка.
-    fn read(&mut self, path: &Path, (opened, disk): (u64, Option<FileStamp>), cx: &mut Cx<Self>) {
+    fn read(
+        &mut self,
+        path: &Path,
+        (opening_id, disk): (u64, Option<FileStamp>),
+        cx: &mut Cx<Self>,
+    ) {
         let kind = ContentKind::of(path);
         let content = match kind {
             ContentKind::Picture => TabContent::Reading,
@@ -70,7 +75,7 @@ impl Viewers {
             None => {
                 let last_drag_point = None;
                 let tab = ViewerTab {
-                    opened,
+                    opening_id,
                     disk,
                     content,
                     last_drag_point,
@@ -144,7 +149,7 @@ impl Viewers {
         };
         let failed_tabs: Vec<_> = (self.tabs.iter())
             .filter(|(_, tab)| is_failed(tab))
-            .map(|(path, tab)| (path.clone(), (tab.opened, tab.disk)))
+            .map(|(path, tab)| (path.clone(), (tab.opening_id, tab.disk)))
             .collect();
         for (path, read_params) in failed_tabs {
             self.read(&path, read_params, cx);
@@ -163,24 +168,23 @@ impl Viewers {
             let new_path = self
                 .tabs
                 .get(path)
-                .and_then(|tab| find_renamed(tab.opened, &views));
+                .and_then(|tab| find_renamed(tab.opening_id, &views));
             if let Some(to) = new_path {
                 return self.rename(path, to, cx);
             }
             self.forget(path, cx);
             return;
         };
-        let read_params = (text.opened, text.disk);
+        let read_params = (text.opening_id, text.disk);
         if let Some(tab) = self.tabs.get(path) {
             if tab.disk != text.disk {
                 self.read(path, read_params, cx);
             }
             return;
         }
-        let from = self
-            .tabs
-            .iter()
-            .find(|(from, tab)| tab.opened == text.opened && views.read::<Text>(*from).is_none());
+        let from = self.tabs.iter().find(|(from, tab)| {
+            tab.opening_id == text.opening_id && views.read::<Text>(*from).is_none()
+        });
         match from.map(|(from, _)| from.clone()) {
             Some(from) => self.rename(&from, path.clone(), cx),
             None => self.read(path, read_params, cx),
@@ -190,7 +194,9 @@ impl Viewers {
     /// Переносит вкладку `from` под имя `to`, сохраняя масштаб и прокрутку. Если по новому имени
     /// это содержимое другого вида, оно читается заново.
     fn rename(&mut self, from: &PathBuf, to: PathBuf, cx: &mut Cx<Self>) {
-        let read_params = cx.read::<Text>(&to).map(|text| (text.opened, text.disk));
+        let read_params = cx
+            .read::<Text>(&to)
+            .map(|text| (text.opening_id, text.disk));
         if self.tabs.get(&to).is_some() || ContentKind::of(from) != ContentKind::of(&to) {
             self.forget(from, cx);
             if let Some(params) = read_params.filter(|_| self.tabs.get(&to).is_none()) {
@@ -234,7 +240,7 @@ impl Viewers {
     }
 
     /// Картинка прочитана. Если вкладку уже закрыли, она отбрасывается.
-    pub(super) fn decoded(
+    pub(super) fn store_decoded(
         &mut self,
         path: &PathBuf,
         answer: Answer<Result<Picture, String>>,
@@ -279,7 +285,7 @@ impl Viewers {
     }
 
     /// Прочитан список архива. Если для этого не хватило программы, задаётся вопрос о ней.
-    pub(super) fn listed(
+    pub(super) fn store_archive_list(
         &mut self,
         path: &PathBuf,
         answer: Answer<(Result<ArchiveContents, String>, String)>,
@@ -290,7 +296,7 @@ impl Viewers {
         };
         let (listing, target) = match answer {
             Answer::Fresh(it) | Answer::Cached(it) => it,
-            Answer::Failed => (Err(failed(path)), String::new()),
+            Answer::Failed => (Err(failure_text(path)), String::new()),
         };
         let is_failed = listing.is_err();
         archive_tab.listing = Some(listing.map(Arc::new));
@@ -419,7 +425,7 @@ impl Viewers {
                     .read::<Text>(path)
                     .filter(|_| self.tabs.get(path).is_some());
                 if let Some(text) = text {
-                    let read_params = (text.opened, text.disk);
+                    let read_params = (text.opening_id, text.disk);
                     self.read(path, read_params, cx);
                 }
             }
@@ -428,15 +434,15 @@ impl Viewers {
     }
 }
 
-/// Путь, под которым сейчас открыт текст с номером открытия `opened`.
-fn find_renamed(opened: u64, views: &ViewReader) -> Option<PathBuf> {
+/// Путь, под которым сейчас открыт текст с номером открытия `opening_id`.
+fn find_renamed(opening_id: u64, views: &ViewReader) -> Option<PathBuf> {
     let mut texts = views.ids::<Text>();
 
     texts
         .find(|path| {
             views
                 .read::<Text>(path)
-                .is_some_and(|text| text.opened == opened)
+                .is_some_and(|text| text.opening_id == opening_id)
         })
         .cloned()
 }

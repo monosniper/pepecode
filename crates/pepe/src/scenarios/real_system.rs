@@ -175,7 +175,7 @@ impl LoopFixture {
         requests
     }
 
-    fn wait_until(&mut self, what: &str, is_done: impl Fn(&Exec) -> bool) {
+    fn wait_until(&mut self, awaited_state: &str, is_done: impl Fn(&Exec) -> bool) {
         let mut start = Instant::now();
         while !is_done(&self.window_loop.exec) {
             // Пока идёт запись, отсчёт начинается заново: диск бывает занят другими.
@@ -189,18 +189,21 @@ impl LoopFixture {
             {
                 start = Instant::now();
             }
-            assert!(start.elapsed() < MAX_WAIT_TIME, "не дождались: {what}");
+            assert!(
+                start.elapsed() < MAX_WAIT_TIME,
+                "не дождались: {awaited_state}"
+            );
             self.turn(Duration::from_secs(1));
         }
     }
 
     /// То же, но окно спит до своего срока или пока его не разбудят. Если об итоге не сообщили,
     /// окно его не дождётся.
-    fn wait_until_woken(&mut self, what: &str, is_done: impl Fn(&Exec) -> bool) {
+    fn wait_until_woken(&mut self, awaited_state: &str, is_done: impl Fn(&Exec) -> bool) {
         let start = Instant::now();
         while !is_done(&self.window_loop.exec) {
             let time_left = MAX_WAIT_TIME.checked_sub(start.elapsed());
-            self.turn(time_left.unwrap_or_else(|| panic!("не разбудили: {what}")));
+            self.turn(time_left.unwrap_or_else(|| panic!("не разбудили: {awaited_state}")));
         }
     }
 
@@ -233,7 +236,7 @@ impl LoopFixture {
         self.wait_until("файл записан", |exec| {
             let is_writing = exec.read::<PendingWrite>(&path).is_some();
 
-            !is_writing && !exec.read::<Text>(&path).unwrap().dirty
+            !is_writing && !exec.read::<Text>(&path).unwrap().is_dirty
         });
     }
 
@@ -490,7 +493,7 @@ fn closed_directory_is_not_a_deleted_file() {
     let (exec, path) = (&project.window_loop.exec, project.path("a.txt"));
     let question_count = exec.views().ids::<FileQuestion>().count();
     let text = exec.read::<Text>(&path).unwrap();
-    let (is_dirty, shown_text) = (text.dirty, text.snapshot.text());
+    let (is_dirty, shown_text) = (text.is_dirty, text.snapshot.text());
     set_mode(&root, 0o700).unwrap();
     assert_eq!(
         (question_count, is_dirty, shown_text.as_str()),
@@ -521,7 +524,14 @@ fn read_only_file_is_written_only_after_the_answer() {
     project.wait_until_idle();
     assert_eq!(questions(&project.window_loop.exec), 0);
     assert_eq!(file_state(&project), ("раз".into(), 0o400));
-    assert!(project.window_loop.exec.read::<Text>(&path).unwrap().dirty);
+    assert!(
+        project
+            .window_loop
+            .exec
+            .read::<Text>(&path)
+            .unwrap()
+            .is_dirty
+    );
     project.key("Ctrl+S");
     project.wait_until("вопрос снова", |exec| questions(exec) == 1);
     project.key("Left");
@@ -540,12 +550,26 @@ fn panicked_queue_thread_fails_its_work_only() {
     project.key("Ctrl+S");
     assert!(!is_written(&project.window_loop.exec));
     project.wait_until("отказ", is_written);
-    assert!(project.window_loop.exec.read::<Text>(&path).unwrap().dirty);
+    assert!(
+        project
+            .window_loop
+            .exec
+            .read::<Text>(&path)
+            .unwrap()
+            .is_dirty
+    );
     project.key("Backspace");
     project.type_in("!");
     project.key("Ctrl+S");
     project.wait_until("запись", is_written);
-    assert!(!project.window_loop.exec.read::<Text>(&path).unwrap().dirty);
+    assert!(
+        !project
+            .window_loop
+            .exec
+            .read::<Text>(&path)
+            .unwrap()
+            .is_dirty
+    );
 }
 
 #[test]
@@ -585,9 +609,13 @@ fn shut_down(project: LoopFixture) -> LoopFixture {
 fn rescued_texts(project: &LoopFixture) -> Vec<String> {
     let name = pepe_lib::session::projects::session_name(&project.temp_dir.join("p"));
     let directory = project.temp_dir.join("state/recovery").join(name);
-    let rescued = rescue_files::read_all(&directory, rescue_files::decode_utf8);
+    let rescued_files = rescue_files::read_all(&directory, rescue_files::decode_utf8);
 
-    rescued.files.into_iter().map(|file| file.text).collect()
+    rescued_files
+        .files
+        .into_iter()
+        .map(|file| file.text)
+        .collect()
 }
 
 #[test]
@@ -607,7 +635,7 @@ fn third_panic_outside_components_closes_the_window() {
     let mut project = fake_system_project(&h, "a.txt");
     project.type_in("!");
     project.window_loop.exec.handle_internal_panic();
-    assert_eq!(h.rescued("a.txt").as_deref(), Some("!раз"));
+    assert_eq!(h.rescued_text("a.txt").as_deref(), Some("!раз"));
     project.window_loop.exec.handle_internal_panic();
     assert!(!project.turn(Duration::ZERO).exit);
     project.window_loop.exec.handle_internal_panic();
@@ -631,7 +659,7 @@ fn pointer_moves_between_frames_are_one_step_to_the_last_point() {
             cell,
         )
     };
-    let (start, near, far) = (point_of(1, 0), point_of(1, 3), point_of(2, 4));
+    let (start, near_point, far_point) = (point_of(1, 0), point_of(1, 3), point_of(2, 4));
     let button_released = WindowEvent::MouseInput {
         device_id: DeviceId::dummy(),
         state: ElementState::Released,
@@ -652,36 +680,36 @@ fn pointer_moves_between_frames_are_one_step_to_the_last_point() {
             .collect::<Vec<_>>()
     };
     take_inputs(&mut project);
-    project.event(pointer_moved(near.x, near.y));
+    project.event(pointer_moved(near_point.x, near_point.y));
     project.event(pointer_moved(start.x, start.y));
     project.event(button_pressed(MouseButton::Left));
     assert_eq!(take_inputs(&mut project), [("нажат", start)]);
 
     let move_thrice = |project: &mut LoopFixture| {
-        for point in [near, start, far] {
+        for point in [near_point, start, far_point] {
             project.event(pointer_moved(point.x, point.y));
         }
         assert_eq!(take_inputs(project), [], "до кадра и сна движений нет");
     };
     move_thrice(&mut project);
     project.window_loop.frame();
-    assert_eq!(take_inputs(&mut project), [("тянут", far)]);
+    assert_eq!(take_inputs(&mut project), [("тянут", far_point)]);
     assert!(
         !project.window_loop.prepare_sleep().redraw,
         "кадр уже с ним"
     );
     move_thrice(&mut project);
     project.window_loop.prepare_sleep();
-    assert_eq!(take_inputs(&mut project), [("тянут", far)]);
-    project.event(pointer_moved(near.x, near.y));
+    assert_eq!(take_inputs(&mut project), [("тянут", far_point)]);
+    project.event(pointer_moved(near_point.x, near_point.y));
     assert!(project.window_loop.prepare_sleep().redraw);
-    assert_eq!(take_inputs(&mut project), [("тянут", near)]);
+    assert_eq!(take_inputs(&mut project), [("тянут", near_point)]);
 
     move_thrice(&mut project);
     project.event(button_released);
     assert_eq!(
         take_inputs(&mut project),
-        [("тянут", far), ("отпущен", far)]
+        [("тянут", far_point), ("отпущен", far_point)]
     );
 
     // Нажатие в то же место - не второе подряд.
@@ -692,7 +720,10 @@ fn pointer_moves_between_frames_are_one_step_to_the_last_point() {
     move_thrice(&mut project);
     project.type_in("x");
     let typed_text = ("набор", Point::default());
-    assert_eq!(take_inputs(&mut project), [("тянут", far), typed_text]);
+    assert_eq!(
+        take_inputs(&mut project),
+        [("тянут", far_point), typed_text]
+    );
 }
 
 #[test]
@@ -877,7 +908,7 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
     assert_eq!(text(&project), "я é");
     project.window_loop.key(&press::pressed_ru("Ctrl+Я"));
     assert_ne!(text(&project), "я é", "отмена");
-    let before = text(&project);
+    let old_text = text(&project);
 
     let modifiers_changed = |mods: ModifiersState| WindowEvent::ModifiersChanged(mods.into());
     project.event(modifiers_changed(ModifiersState::SUPER));
@@ -896,12 +927,12 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
         press
     };
     project.window_loop.key(&key_press(&project, "x"));
-    assert_eq!(text(&project), before, "с Super не набирают");
+    assert_eq!(text(&project), old_text, "с Super не набирают");
     project.event(modifiers_changed(ModifiersState::empty()));
     project.window_loop.key(&key_press(&project, "\u{7}"));
-    assert_eq!(text(&project), before, "управляющий знак");
+    assert_eq!(text(&project), old_text, "управляющий знак");
     project.window_loop.key(&key_press(&project, "x"));
-    assert_ne!(text(&project), before);
+    assert_ne!(text(&project), old_text);
 }
 
 /// Настройки, в которых сервер Python - скрипт `SERVER`, записанный рядом с проектом.
@@ -917,7 +948,7 @@ fn python_settings(project: &LoopFixture) -> Box<Settings> {
 
 /// Сервер языка. На каждый присланный текст отвечает замечанием, на вопрос о слове - словом "место"
 /// и самим местом, а структуру файла отдаёт только на первый вопрос. Завершается, если в тексте
-/// есть "умри" или версия не больше прежней. Запуски записывает в файл `starts`.
+/// есть "умри" или версия не больше прежней. Запуски записывает в файл `start_log`.
 const SERVER: &str = include_str!("server.py");
 
 fn is_process_running(pid: &str) -> bool {
@@ -982,9 +1013,9 @@ fn language_server_is_notified_asked_and_put_out() {
     // Замечание к другой версии пришло раньше подсказки.
     assert!(has_problem(&project.window_loop.exec, "я😀 имя"));
 
-    let starts = project.on_disk("starts");
-    let pid = starts.trim();
-    assert!(is_process_running(pid), "{starts:?}");
+    let start_log = project.on_disk("starts");
+    let pid = start_log.trim();
+    assert!(is_process_running(pid), "{start_log:?}");
     created_system.unwrap().close();
     let start = Instant::now();
     while is_process_running(pid) {
@@ -1101,27 +1132,33 @@ fn input_method_follows_the_caret_and_types_into_the_text() {
     assert_eq!(requests(&mut project), [], "ничего не сменилось");
     // Место в неподтверждённом тексте - в байтах.
     project.event(WindowEvent::Ime(Ime::Preedit("你好".into(), Some((3, 3)))));
-    let composing = caret(&project);
-    assert!(composing.x > first.x);
-    assert_eq!(requests(&mut project), [ImeRequest::Caret(composing)]);
+    let caret_while_composing = caret(&project);
+    assert!(caret_while_composing.x > first.x);
+    assert_eq!(
+        requests(&mut project),
+        [ImeRequest::Caret(caret_while_composing)]
+    );
     project.event(WindowEvent::Ime(Ime::Preedit(String::new(), None)));
     project.event(WindowEvent::Ime(Ime::Commit("你好".into())));
     let exec = &project.window_loop.exec;
     assert_eq!(text_of(exec, &path).as_deref(), Some("你好abc\n"));
-    let confirmed = caret(&project);
-    assert_eq!(requests(&mut project), [ImeRequest::Caret(confirmed)]);
+    let caret_after_confirm = caret(&project);
+    assert_eq!(
+        requests(&mut project),
+        [ImeRequest::Caret(caret_after_confirm)]
+    );
     // Скрытый курсор метод ввода оставляет там, где он был.
     project.event(WindowEvent::Ime(Ime::Preedit("ni".into(), None)));
     assert_eq!(requests(&mut project), []);
     project.event(pointer_moved(600.0, 300.0));
     project.event(button_pressed(MouseButton::Left));
-    let moved = caret(&project);
+    let caret_after_click = caret(&project);
     assert_eq!(
         requests(&mut project),
         [
             ImeRequest::Allow(false),
             ImeRequest::Allow(true),
-            ImeRequest::Caret(moved)
+            ImeRequest::Caret(caret_after_click)
         ]
     );
     // Метод ввода выключился сам: неподтверждённого больше нет.
@@ -1129,5 +1166,5 @@ fn input_method_follows_the_caret_and_types_into_the_text() {
     let with_preedit = project.window_loop.exec.frame_count();
     project.event(WindowEvent::Ime(Ime::Disabled));
     assert!(project.window_loop.exec.frame_count() > with_preedit);
-    assert_eq!(caret(&project), moved);
+    assert_eq!(caret(&project), caret_after_click);
 }

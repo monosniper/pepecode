@@ -122,17 +122,18 @@ fn spot_under(h: &mut Harness, at: Point) -> Option<SettingsSpot> {
     }
 }
 
-/// Ищет точку, под которой стоит `wanted`, не дальше 120 точек по высоте от `near`.
-fn find_spot(h: &mut Harness, wanted: KeySpot, near: Point) -> Option<Point> {
-    let wanted = SettingsSpot::Spot(SettingsPart::Keys(wanted));
-    let rows = (near.y - 120.0).max(2.0) as usize..(near.y + 120.0).min(HEIGHT) as usize;
+/// Ищет точку, под которой стоит `wanted_spot`, не дальше 120 точек по высоте от `last_point`.
+fn find_spot(h: &mut Harness, wanted_spot: KeySpot, last_point: Point) -> Option<Point> {
+    let wanted_spot = SettingsSpot::Spot(SettingsPart::Keys(wanted_spot));
+    let rows =
+        (last_point.y - 120.0).max(2.0) as usize..(last_point.y + 120.0).min(HEIGHT) as usize;
     for y in rows.step_by(5) {
         for x in (2..WIDTH as usize).step_by(5) {
             let at = Point {
                 x: x as f64 + 0.5,
                 y: y as f64 + 0.5,
             };
-            if spot_under(h, at) == Some(wanted) {
+            if spot_under(h, at) == Some(wanted_spot) {
                 return Some(at);
             }
         }
@@ -174,8 +175,9 @@ fn click(h: &mut Harness, at: Point) {
     h.settle();
 }
 
-fn click_spot(h: &mut Harness, wanted: KeySpot, near: Point) {
-    let at = find_spot(h, wanted, near).unwrap_or_else(|| panic!("{wanted:?} не нашлось"));
+fn click_spot(h: &mut Harness, wanted_spot: KeySpot, last_point: Point) {
+    let at = find_spot(h, wanted_spot, last_point)
+        .unwrap_or_else(|| panic!("{wanted_spot:?} не нашлось"));
     click(h, at);
 }
 
@@ -231,10 +233,11 @@ fn collision_offers_replace_and_writes_both_lines() {
                 .shortcuts(KeyAction::CodeDefinition)
                 .is_empty()
         );
-        let stored: Vec<String> = (stored_keymap.shortcuts(KeyAction::CodeSignature).iter())
-            .map(ToString::to_string)
-            .collect();
-        assert_eq!(stored, ["Ctrl+P", "Ctrl+B"]);
+        let stored_shortcuts: Vec<String> =
+            (stored_keymap.shortcuts(KeyAction::CodeSignature).iter())
+                .map(ToString::to_string)
+                .collect();
+        assert_eq!(stored_shortcuts, ["Ctrl+P", "Ctrl+B"]);
     });
 }
 

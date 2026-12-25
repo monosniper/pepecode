@@ -23,8 +23,8 @@ pub fn indentation(path: &Path) -> IndentationLayer {
         let Some(name) = path.strip_prefix(folder).ok().and_then(slashed) else {
             continue;
         };
-        let (found, is_root) = parse(&String::from_utf8_lossy(&bytes), &name);
-        properties = properties.or(found);
+        let (file_properties, is_root) = parse(&String::from_utf8_lossy(&bytes), &name);
+        properties = properties.or(file_properties);
         if is_root {
             break;
         }
@@ -148,16 +148,17 @@ fn matches(mask: &str, name: &str) -> bool {
 /// Дописывает в `out` варианты маски с раскрытыми `{a,b}` и `{1..9}`. Скобки без запятой и чисел
 /// остаются как есть.
 fn expand(mask: &str, out: &mut Vec<String>) {
-    let mut pending = vec![(String::new(), mask.to_owned())];
-    while let Some((prefix, rest)) = pending.pop() {
-        if out.len() + pending.len() >= MAX_ALTERNATIVES {
+    let mut pending_masks = vec![(String::new(), mask.to_owned())];
+    while let Some((prefix, rest)) = pending_masks.pop() {
+        if out.len() + pending_masks.len() >= MAX_ALTERNATIVES {
             return;
         }
         let Some((open, close)) = first_braces(&rest) else {
             out.push(prefix + &rest);
             continue;
         };
-        let (before, inner, after) = (&rest[..open], &rest[open + 1..close], &rest[close + 1..]);
+        let (prefix_mask, inner, suffix_mask) =
+            (&rest[..open], &rest[open + 1..close], &rest[close + 1..]);
         let options = match (number_range(inner), split_options(inner)) {
             (Some(range), _) => range
                 .take(MAX_ALTERNATIVES)
@@ -165,12 +166,18 @@ fn expand(mask: &str, out: &mut Vec<String>) {
                 .collect(),
             (None, options) if options.len() > 1 => options,
             _ => {
-                pending.push((format!("{prefix}{before}{{{inner}}}"), after.to_owned()));
+                pending_masks.push((
+                    format!("{prefix}{prefix_mask}{{{inner}}}"),
+                    suffix_mask.to_owned(),
+                ));
                 continue;
             }
         };
         for option in options {
-            pending.push((format!("{prefix}{before}"), format!("{option}{after}")));
+            pending_masks.push((
+                format!("{prefix}{prefix_mask}"),
+                format!("{option}{suffix_mask}"),
+            ));
         }
     }
 }
@@ -222,14 +229,15 @@ fn split_options(inner: &str) -> Vec<String> {
 /// любые, `?` - один, кроме `/`, `[ab]`, `[a-z]` и `[!ab]` - один из названных или не из них.
 fn matches_glob(mask: &[char], name: &[char]) -> bool {
     // Какие начала `name` подходят прочитанной части маски.
-    let mut reached = vec![false; name.len() + 1];
-    reached[0] = true;
+    let mut matching_prefixes = vec![false; name.len() + 1];
+    matching_prefixes[0] = true;
     let mut index = 0;
     while index < mask.len() {
         let is_any_path = mask[index..].starts_with(&['*', '*']);
         if mask[index] == '*' {
             for end in 1..=name.len() {
-                reached[end] |= reached[end - 1] && (is_any_path || name[end - 1] != '/');
+                matching_prefixes[end] |=
+                    matching_prefixes[end - 1] && (is_any_path || name[end - 1] != '/');
             }
             index += if is_any_path { 2 } else { 1 };
             continue;
@@ -248,13 +256,13 @@ fn matches_glob(mask: &[char], name: &[char]) -> bool {
             (None, _) => ch == mask[index + length - 1],
         };
         for end in (1..=name.len()).rev() {
-            reached[end] = reached[end - 1] && is_matching(name[end - 1]);
+            matching_prefixes[end] = matching_prefixes[end - 1] && is_matching(name[end - 1]);
         }
-        reached[0] = false;
+        matching_prefixes[0] = false;
         index += length;
     }
 
-    reached[name.len()]
+    matching_prefixes[name.len()]
 }
 
 fn matches_class(class: &[char], ch: char) -> bool {

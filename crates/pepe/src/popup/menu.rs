@@ -79,14 +79,14 @@ pub(super) struct Menu {
     two_line_rows: bool,
     locations_header: Option<LocationsHeader>,
     items: Arc<[Item]>,
-    typed: String,
+    typed_text: String,
     visible_items: Arc<[VisibleItem]>,
     list: List,
 }
 
-/// Номера букв `text`, которые совпали с набранным `typed`; `None` - не совпало.
-fn matched_letters(text: &str, typed: &str) -> Option<Vec<usize>> {
-    find(typed, text).map(|found| found.letters())
+/// Номера букв `text`, которые совпали с набранным `typed_text`; `None` - не совпало.
+fn matched_letters(text: &str, typed_text: &str) -> Option<Vec<usize>> {
+    find(typed_text, text).map(|fuzzy_match| fuzzy_match.letters())
 }
 
 /// Значок пункта меню; он есть только у действий git.
@@ -143,7 +143,7 @@ impl Menu {
             two_line_rows,
             locations_header,
             items: items.into(),
-            typed: String::new(),
+            typed_text: String::new(),
             visible_items: Arc::default(),
             list: List::default(),
         };
@@ -158,13 +158,13 @@ impl Menu {
             Some(_) => PopupKind::Locations {
                 title: "",
                 name: "",
-                typed: "",
+                typed_text: "",
                 counter: "",
                 filters: &[],
-                wide: false,
+                is_wide: false,
             },
             None => PopupKind::Menu {
-                tall: self.two_line_rows,
+                is_tall: self.two_line_rows,
             },
         };
 
@@ -193,19 +193,19 @@ impl Menu {
         }
     }
 
-    fn hidden(&self) -> Option<u8> {
+    fn hidden_kinds(&self) -> Option<u8> {
         self.locations_header
             .as_ref()
-            .and_then(|header| header.hidden)
+            .and_then(|header| header.hidden_kinds)
     }
 
     /// Оставляет строки, в тексте которых нашлось набранное, а если его там нет - то в подписи. У
     /// строк кода текст одинаков, поэтому ищут только в подписи. Выбирается первая строка.
     fn refilter(&mut self) {
-        let hidden = self.hidden().unwrap_or(0);
+        let hidden_kinds = self.hidden_kinds().unwrap_or(0);
         let find_marks = |item: &Item| {
-            let in_detail = || Some((Vec::new(), matched_letters(&item.detail, &self.typed)?));
-            let in_text = || Some((matched_letters(&item.text, &self.typed)?, Vec::new()));
+            let in_detail = || Some((Vec::new(), matched_letters(&item.detail, &self.typed_text)?));
+            let in_text = || Some((matched_letters(&item.text, &self.typed_text)?, Vec::new()));
 
             match item.code {
                 Some(_) => in_detail(),
@@ -214,7 +214,7 @@ impl Menu {
         };
         let rows = self.items.iter().enumerate();
         self.visible_items = rows
-            .filter(|(_, item)| item.usage_kinds & hidden == 0)
+            .filter(|(_, item)| item.usage_kinds & hidden_kinds == 0)
             .filter_map(|(item, row)| find_marks(row).map(|marks| VisibleItem { item, marks }))
             .collect();
         self.list = List::default();
@@ -239,14 +239,14 @@ impl Menu {
 
     /// Скрывает использования вида `bit` или показывает их снова.
     pub(super) fn filter(&mut self, bit: usize) -> MenuOutcome {
-        let hidden = self
+        let hidden_kinds = self
             .locations_header
             .as_mut()
-            .and_then(|header| header.hidden.as_mut());
-        let Some(hidden) = hidden.filter(|_| bit < USAGE_KINDS.len()) else {
+            .and_then(|header| header.hidden_kinds.as_mut());
+        let Some(hidden_kinds) = hidden_kinds.filter(|_| bit < USAGE_KINDS.len()) else {
             return MenuOutcome::Nothing;
         };
-        *hidden ^= 1 << bit;
+        *hidden_kinds ^= 1 << bit;
         self.refilter();
 
         MenuOutcome::Filter(bit)
@@ -260,11 +260,11 @@ impl Menu {
             .and_then(|digit| digit.checked_sub(1));
         if let (Some(bit), Some(_)) = (
             kind_bit.filter(|&bit| bit < USAGE_KINDS.len()),
-            self.hidden(),
+            self.hidden_kinds(),
         ) {
             return self.filter(bit);
         }
-        self.typed.push_str(text);
+        self.typed_text.push_str(text);
         self.refilter();
 
         MenuOutcome::Nothing
@@ -296,8 +296,8 @@ impl Menu {
                 item,
                 in_other_pane: false,
             },
-            KeyAction::EditBackspace if !self.typed.is_empty() => {
-                self.typed.pop();
+            KeyAction::EditBackspace if !self.typed_text.is_empty() => {
+                self.typed_text.pop();
                 self.refilter();
 
                 MenuOutcome::Nothing
@@ -379,7 +379,7 @@ impl Menu {
             selected: self.list.selected(),
             top: self.list.top(),
             two_line_rows: self.two_line_rows,
-            typed: self.typed.clone(),
+            typed_text: self.typed_text.clone(),
             places: self
                 .locations_header
                 .as_ref()
@@ -390,7 +390,7 @@ impl Menu {
     /// Шапка списка мест: сколько их всего, сколько видно и сколько скрыто.
     fn locations_header(&self, header: &LocationsHeader) -> LocationsView {
         let (visible_count, total) = (self.visible_items.len(), self.items.len());
-        let hidden_kinds = header.hidden.unwrap_or(0);
+        let hidden_kinds = header.hidden_kinds.unwrap_or(0);
         let hidden_items = self
             .items
             .iter()
@@ -405,7 +405,7 @@ impl Menu {
             hidden_count => Phrase::OfTotalHidden {
                 at: visible_count,
                 total,
-                hidden: hidden_count,
+                hidden_count,
             }
             .to_string(),
         };
@@ -414,7 +414,7 @@ impl Menu {
             title: format!("{} · {total}", t(header.title)),
             name: header.name.clone(),
             counter,
-            hidden: header.hidden,
+            hidden_kinds: header.hidden_kinds,
         }
     }
 }

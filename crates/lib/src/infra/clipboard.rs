@@ -277,20 +277,20 @@ mod tests {
 
     /// Буфер, текст которого держит зависшая программа: чтение ждёт, пока не придёт `answer`.
     struct StuckClipboard {
-        stored: Sender<String>,
+        store_sender: Sender<String>,
         /// Весть о начале чтения.
-        started: Sender<()>,
+        start_sender: Sender<()>,
         answer: Mutex<mpsc::Receiver<String>>,
     }
 
     impl DisplayClipboard for StuckClipboard {
         fn store(&self, text: String) {
-            self.stored.send(text).unwrap();
+            self.store_sender.send(text).unwrap();
         }
 
         fn load(&self) -> PasteResult {
             let answer = self.answer.lock().unwrap();
-            self.started.send(()).unwrap();
+            self.start_sender.send(()).unwrap();
 
             Ok(answer.recv().ok())
         }
@@ -302,8 +302,8 @@ mod tests {
     struct Bench {
         requests: Sender<Request>,
         server: std::thread::JoinHandle<()>,
-        stored: mpsc::Receiver<String>,
-        started: mpsc::Receiver<()>,
+        stored_texts: mpsc::Receiver<String>,
+        read_starts: mpsc::Receiver<()>,
         answer: Sender<String>,
     }
 
@@ -311,12 +311,12 @@ mod tests {
         fn new(read_limit: Duration) -> Self {
             let (requests, queue) = mpsc::channel();
             let server = std::thread::spawn(move || serve(queue, read_limit));
-            let (store_sender, stored) = mpsc::channel();
-            let (start_sender, started) = mpsc::channel();
+            let (store_sender, stored_texts) = mpsc::channel();
+            let (start_sender, read_starts) = mpsc::channel();
             let (answer, answers) = mpsc::channel();
             let clipboard = StuckClipboard {
-                stored: store_sender,
-                started: start_sender,
+                store_sender,
+                start_sender,
                 answer: Mutex::new(answers),
             };
             requests.send(Request::Attach(Arc::new(clipboard))).unwrap();
@@ -324,17 +324,17 @@ mod tests {
             Self {
                 requests,
                 server,
-                stored,
-                started,
+                stored_texts,
+                read_starts,
                 answer,
             }
         }
 
         fn paste(&self) -> mpsc::Receiver<PasteResult> {
-            let (reply, pasted) = mpsc::channel();
+            let (reply, paste_results) = mpsc::channel();
             self.requests.send(Request::Paste(reply)).unwrap();
 
-            pasted
+            paste_results
         }
     }
 
@@ -342,7 +342,7 @@ mod tests {
     fn paste_during_a_stuck_read_is_refused_at_once() {
         let bench = Bench::new(Duration::ZERO);
         let first_paste = bench.paste();
-        bench.started.recv_timeout(LIMIT).unwrap();
+        bench.read_starts.recv_timeout(LIMIT).unwrap();
         let refusal = wait_for_paste(&bench.paste(), LIMIT);
         assert_eq!(refusal, Err(t(UiText::LastPasteWaits).into()));
         bench.answer.send("чужой".into()).unwrap();
@@ -362,7 +362,7 @@ mod tests {
     fn pastes_in_a_row_are_answered_in_order() {
         let bench = Bench::new(LIMIT);
         let first_paste = bench.paste();
-        bench.started.recv_timeout(LIMIT).unwrap();
+        bench.read_starts.recv_timeout(LIMIT).unwrap();
         let second_paste = bench.paste();
         for text in ["первый", "второй"] {
             bench.answer.send(text.into()).unwrap();
@@ -382,26 +382,32 @@ mod tests {
     #[test]
     fn copy_does_not_wait_for_a_stuck_read_and_the_read_has_a_limit() {
         let bench = Bench::new(LIMIT);
-        let pasted = bench.paste();
+        let paste_result = bench.paste();
         bench.requests.send(Request::Copy("мой".into())).unwrap();
-        assert_eq!(bench.stored.recv_timeout(LIMIT), Ok("мой".into()));
-        let refusal = wait_for_paste(&pasted, Duration::from_millis(20));
+        assert_eq!(bench.stored_texts.recv_timeout(LIMIT), Ok("мой".into()));
+        let refusal = wait_for_paste(&paste_result, Duration::from_millis(20));
         assert_eq!(refusal, Err("нет ответа за 0.02 с".into()));
         assert_eq!(stop(&bench.requests), StopOutcome::TimedOut);
         bench.answer.send("чужой".into()).unwrap();
-        assert_eq!(wait_for_paste(&pasted, LIMIT), Ok(Some("чужой".into())));
+        assert_eq!(
+            wait_for_paste(&paste_result, LIMIT),
+            Ok(Some("чужой".into()))
+        );
         bench.server.join().unwrap();
         assert_eq!(stop(&bench.requests), StopOutcome::Stopped);
-        assert_eq!(wait_for_paste(&pasted, LIMIT), Err(THREAD_GONE.into()));
+        assert_eq!(
+            wait_for_paste(&paste_result, LIMIT),
+            Err(THREAD_GONE.into())
+        );
     }
 
     #[test]
     fn paste_without_a_display_is_refused() {
         let (requests, queue) = mpsc::channel();
         let server = std::thread::spawn(move || serve(queue, LIMIT));
-        let (reply, pasted) = mpsc::channel();
+        let (reply, paste_results) = mpsc::channel();
         requests.send(Request::Paste(reply)).unwrap();
-        let refusal = wait_for_paste(&pasted, LIMIT);
+        let refusal = wait_for_paste(&paste_results, LIMIT);
         assert_eq!(refusal, Err(THREAD_GONE.into()));
         assert_eq!(stop(&requests), StopOutcome::Stopped);
         server.join().unwrap();

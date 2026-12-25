@@ -4,7 +4,7 @@
 = чтение закрытой отменено по слоту запроса (`forget`), отменённый запрос не доставляется: проверка - запас
 @ viewers/read.rs
 +        if self.tabs.get(path).is_none() {
-+            let tab = ViewerTab { opened: 0, disk: None, content: TabContent::Reading, last_drag_point: None };
++            let tab = ViewerTab { opening_id: 0, disk: None, content: TabContent::Reading, last_drag_point: None };
 +            self.tabs.insert(path.clone(), tab, cx);
 +        }
          let Some(tab) = self.tabs.get_mut(path, cx) else {
@@ -53,7 +53,7 @@
 
 # viewers.19.08 текст под новым именем не узнан: вид читается заново, прежний висит
 @ viewers/read.rs
--                .and_then(|tab| find_renamed(tab.opened, &views));
+-                .and_then(|tab| find_renamed(tab.opening_id, &views));
 +                .and_then(|_| None::<PathBuf>);
 
 # viewers.19.09 картинка, ставшая негодной, остаётся прежней
@@ -213,8 +213,8 @@
 
 # viewers.90.01 о пропущенных записях архива не сказано
 @ viewers/mod.rs
--                cx.send(match skipped {
-+                cx.send(match skipped * 0 {
+-                cx.send(match skipped_count {
++                cx.send(match skipped_count * 0 {
 
 # viewers.90.02 пакет назван, хотя программа есть
 @ ../../lib/src/viewers/mod.rs

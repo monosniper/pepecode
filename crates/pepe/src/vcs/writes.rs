@@ -61,7 +61,7 @@ pub(super) struct RunningWrite {
     purpose: Purpose,
     changes_files: bool,
     indicator: Option<WorkIndicator>,
-    since: Instant,
+    started_at: Instant,
     percent: Option<usize>,
     can_stop: bool,
     /// Живо, пока команду не попросили остановиться.
@@ -72,7 +72,7 @@ impl ComputeView<Activity> for RunningWrite {
     fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> Option<ActivityView> {
         Some(ActivityView {
             indicator: self.indicator?,
-            since: self.since,
+            since: self.started_at,
             percent: self.percent.map(|percent| percent as u64),
             can_stop: self.can_stop && self.keep_going.is_some(),
         })
@@ -102,9 +102,9 @@ impl Vcs {
 
     /// Спросивший передумал: запись, которая ещё не началась, не нужна.
     pub(super) fn write_withdrawn(&mut self, id: QuestionId) {
-        self.waiting_writes.retain(
-            |queued| !matches!(&queued.purpose, Purpose::Asked(responder) if responder.id() == id),
-        );
+        self.waiting_writes.retain(|queued_write| {
+            !matches!(&queued_write.purpose, Purpose::Asked(responder) if responder.id() == id)
+        });
     }
 
     fn start_next_write(&mut self, cx: &mut Cx<Self>) {
@@ -118,19 +118,20 @@ impl Vcs {
         let number = self.write_count;
         let keep_going = Arc::new(());
         let is_needed = Arc::downgrade(&keep_going);
-        let running = RunningWrite {
+        let running_write = RunningWrite {
             number,
             root: self.root.clone(),
             purpose,
             changes_files: write.changes_files,
             indicator: write.indicator,
-            since: cx.now,
+            started_at: cx.now,
             percent: None,
             can_stop: write.can_stop,
             keep_going: Some(keep_going),
         };
         let root = self.root.clone();
-        self.running_write.insert(ComponentId::Vcs, running, cx);
+        self.running_write
+            .insert(ComponentId::Vcs, running_write, cx);
         let query = Query::with_progress(WorkQueue::GitWrites, move |system, report, _| {
             let observer = Observer {
                 on_percent: report,
@@ -147,19 +148,19 @@ impl Vcs {
     }
 
     pub(super) fn write_progress(&mut self, number: u64, percent: usize, cx: &mut Cx<Self>) {
-        if let Some(running) = self.running_write.get_mut(&ComponentId::Vcs, cx)
-            && running.number == number
+        if let Some(running_write) = self.running_write.get_mut(&ComponentId::Vcs, cx)
+            && running_write.number == number
         {
-            running.percent = Some(percent);
+            running_write.percent = Some(percent);
         }
     }
 
     /// Нажали на ход записи: останавливает её, если это не опасно.
     pub(super) fn stop_write(&mut self, cx: &mut Cx<Self>) {
-        if let Some(running) = self.running_write.get_mut(&ComponentId::Vcs, cx)
-            && running.can_stop
+        if let Some(running_write) = self.running_write.get_mut(&ComponentId::Vcs, cx)
+            && running_write.can_stop
         {
-            running.keep_going = None;
+            running_write.keep_going = None;
         }
     }
 
@@ -170,11 +171,11 @@ impl Vcs {
         answer: Answer<WriteResult>,
         cx: &mut Cx<Self>,
     ) {
-        let is_current = |running: &RunningWrite| running.number == number;
+        let is_current = |running_write: &RunningWrite| running_write.number == number;
         if !(self.running_write.get(&ComponentId::Vcs)).is_some_and(is_current) {
             return;
         }
-        let Some(running) = self.running_write.remove(&ComponentId::Vcs, cx) else {
+        let Some(running_write) = self.running_write.remove(&ComponentId::Vcs, cx) else {
             return;
         };
         let result = match answer {
@@ -182,36 +183,36 @@ impl Vcs {
             Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
         };
         // Пока шла запись, открыли другой проект: его она не касается.
-        let is_same_project = running.root == self.root;
+        let is_same_project = running_write.root == self.root;
         if is_same_project {
-            match running.changes_files {
+            match running_write.changes_files {
                 true => self.recheck_everything(cx),
                 false => self.outdate(&[], true, cx),
             }
             self.ask_statuses(cx);
             self.ask_local_branches(cx);
         }
-        match running.purpose {
+        match running_write.purpose {
             Purpose::Asked(responder) => cx.answer(responder, Reply::Answered(result)),
             _ if !is_same_project => {}
-            Purpose::Switch(name) => self.switched(&name, result, cx),
-            Purpose::Update { branch } => self.updated(branch, result, cx),
+            Purpose::Switch(name) => self.handle_switch_result(&name, result, cx),
+            Purpose::Update { branch } => self.handle_update_result(branch, result, cx),
             Purpose::MergeServer { then_push } => self.server_merged(then_push, result, cx),
-            Purpose::Apply(operation) => self.merged(operation, result, cx),
+            Purpose::Apply(operation) => self.handle_merge_result(operation, result, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),
             Purpose::Abort => self.aborted(result, cx),
             Purpose::Fetch => self.fetched(result, cx),
-            Purpose::Create(name) => self.created(&name, result, cx),
+            Purpose::Create(name) => self.handle_creation_result(&name, result, cx),
             Purpose::Rename(name) => self.renamed(&name, result, cx),
-            Purpose::Delete { name, hash } => self.deleted(&name, &hash, result, cx),
+            Purpose::Delete { name, hash } => self.handle_deletion_result(&name, &hash, result, cx),
         }
         self.start_next_write(cx);
     }
 
     /// Открыт другой проект: ждущие записи относились к прежнему. Спросившим отвечает отзыв.
     pub(super) fn forget_waiting_writes(&mut self, cx: &mut Cx<Self>) {
-        for queued in std::mem::take(&mut self.waiting_writes) {
-            if let Purpose::Asked(responder) = queued.purpose {
+        for queued_write in std::mem::take(&mut self.waiting_writes) {
+            if let Purpose::Asked(responder) = queued_write.purpose {
                 cx.answer(responder, Reply::Withdrawn);
             }
         }

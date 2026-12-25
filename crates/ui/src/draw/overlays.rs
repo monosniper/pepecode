@@ -452,7 +452,7 @@ mod tests {
             width: 800,
             height: 400,
         };
-        let beside = |left| {
+        let tooltip_edges = |left| {
             let target = PixelRect {
                 left,
                 top: 100,
@@ -464,8 +464,8 @@ mod tests {
                 label.draw_beside(out, style, fonts, target, window)
             })
         };
-        assert_eq!(beside(100).0, 124.0 + TOOLTIP_GAP);
-        let (left, right, _) = beside(760);
+        assert_eq!(tooltip_edges(100).0, 124.0 + TOOLTIP_GAP);
+        let (left, right, _) = tooltip_edges(760);
         assert!(left > 0.0);
         assert_eq!(right, 760.0 - TOOLTIP_GAP);
     }

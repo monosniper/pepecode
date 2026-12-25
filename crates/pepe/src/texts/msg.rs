@@ -28,7 +28,7 @@ pub struct LoadedFile {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FileIndentation {
     pub editorconfig: IndentationLayer,
-    pub detected: IndentationLayer,
+    pub detected_indentation: IndentationLayer,
 }
 
 /// Место перехода.
@@ -78,8 +78,8 @@ pub enum JumpCause {
     /// Пользователь ушёл сам: к файлу, к месту или на другую вкладку.
     #[default]
     Jump,
-    /// Шаг по найденному; `first` - первый с начала поиска.
-    SearchStep { first: bool },
+    /// Шаг по найденному; `is_first` - первый с начала поиска.
+    SearchStep { is_first: bool },
     /// Пользователь выбрал одно из найденных мест.
     SearchResult,
     /// Переход не для истории: её собственный шаг, вкладка прошлого сеанса.
@@ -113,7 +113,7 @@ pub enum TextsMsg {
         revision: u64,
         buffer: Buffer,
         /// Отступ, угаданный по прочитанному.
-        detected: IndentationLayer,
+        detected_indentation: IndentationLayer,
         stamp: Option<FileStamp>,
     },
     /// Записать тексты на диск.

@@ -178,16 +178,16 @@ impl Search {
                 flags,
                 ..
             }) => {
-                self.saved.flags = flags;
+                self.saved_search.flags = flags;
 
                 *grep
             }
             Some(line) => {
                 self.close_and_keep(line, cx);
 
-                std::mem::take(&mut self.saved.grep)
+                std::mem::take(&mut self.saved_search.grep)
             }
-            None => std::mem::take(&mut self.saved.grep),
+            None => std::mem::take(&mut self.saved_search.grep),
         };
         let text = selected_text.unwrap_or_else(|| grep.last_query.clone());
         let grep = ProjectSearch {
@@ -323,9 +323,9 @@ impl Search {
         let Some(grep) = self.grep_mut(cx) else {
             return;
         };
-        let mut seen = BTreeSet::new();
+        let mut seen_paths = BTreeSet::new();
         let files = grep.lines.iter().map(|line| &line.path);
-        let files = files.filter(|path| seen.insert(*path)).cloned();
+        let files = files.filter(|path| seen_paths.insert(*path)).cloned();
         grep.color_requests = files.collect();
         for path in grep.color_requests.iter().rev() {
             let (request, slot) = (
@@ -384,12 +384,12 @@ impl Search {
         let Some((path, (line, column), end)) = selected else {
             return;
         };
-        if self.previewed.get(&path).is_none() {
+        if self.previewed_file.get(&path).is_none() {
             self.hide_preview(cx);
             if let Some(grep) = self.grep_mut(cx) {
                 grep.focused_preview = None;
             }
-            self.previewed.insert(path.clone(), PreviewedFile, cx);
+            self.previewed_file.insert(path.clone(), PreviewedFile, cx);
         }
         let target = Some(JumpTarget {
             end: Some(TextPosition { line, column: end }),
@@ -410,8 +410,8 @@ impl Search {
 
     /// Убирает предпросмотр. Текст, открытый ради него, закроет владелец текстов.
     pub(super) fn hide_preview(&mut self, cx: &mut Cx<Self>) {
-        for path in self.previewed.ids() {
-            self.previewed.remove(&path, cx);
+        for path in self.previewed_file.ids() {
+            self.previewed_file.remove(&path, cx);
         }
     }
 
@@ -422,7 +422,7 @@ impl Search {
             cx.cancel(RequestSlot::for_file(COLOR_REQUEST, path));
         }
         self.hide_preview(cx);
-        self.saved.grep = grep.into_saved();
+        self.saved_search.grep = grep.into_saved();
     }
 
     /// Прокручивает список под колесом мыши.
@@ -491,7 +491,7 @@ impl Search {
     pub(super) fn press_grep_row(
         &mut self,
         row: usize,
-        (clicks, aside): (usize, bool),
+        (clicks, is_aside): (usize, bool),
         cx: &mut Cx<Self>,
     ) {
         let Some((_, grep)) = self.grep() else {
@@ -505,19 +505,19 @@ impl Search {
             None => return,
         };
         match clicks > 1 {
-            true => self.open_match(index, aside, cx),
+            true => self.open_match(index, is_aside, cx),
             false => self.select_match(index, cx),
         }
     }
 
     /// Открывает выбранную строку, а в пустом списке ищет близкое имя.
-    pub(super) fn accept_selected(&mut self, aside: bool, cx: &mut Cx<Self>) {
+    pub(super) fn accept_selected(&mut self, is_aside: bool, cx: &mut Cx<Self>) {
         let Some((_, grep)) = self.grep() else {
             return;
         };
         match grep.lines.is_empty() {
             true => self.search_suggestion(cx),
-            false => self.open_match(grep.list.selected(), aside, cx),
+            false => self.open_match(grep.list.selected(), is_aside, cx),
         }
     }
 
@@ -535,7 +535,7 @@ impl Search {
     }
 
     /// Открывает найденную строку `index` во вкладке и закрывает окошко.
-    fn open_match(&mut self, index: usize, aside: bool, cx: &mut Cx<Self>) {
+    fn open_match(&mut self, index: usize, is_aside: bool, cx: &mut Cx<Self>) {
         let Some((path, position)) = self.grep().and_then(|(_, grep)| {
             let line = grep.lines.get(index)?;
 
@@ -544,7 +544,7 @@ impl Search {
             return;
         };
         let params = OpenParams {
-            in_other_pane: aside,
+            in_other_pane: is_aside,
             show: true,
             cause: JumpCause::SearchResult,
             ..OpenParams::default()
@@ -588,7 +588,7 @@ impl Search {
                 .collect();
             grep.version += 1;
         };
-        move_paths(&mut self.saved.grep);
+        move_paths(&mut self.saved_search.grep);
         if let Some(grep) = self.grep_mut(cx) {
             move_paths(grep);
         }
@@ -598,7 +598,7 @@ impl Search {
     /// поиске того же искомого он составляется заново.
     pub(super) fn mark_outdated(&mut self, cx: &mut Cx<Self>) {
         cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::All);
-        self.saved.grep.is_outdated = true;
+        self.saved_search.grep.is_outdated = true;
         if let Some(grep) = self.grep_mut(cx) {
             grep.is_outdated = true;
         }

@@ -33,13 +33,13 @@ pub struct ProjectSymbol {
     pub score: Option<i32>,
 }
 
-/// Символы из ответа `response` на набранное `typed`, лучшие первыми, не больше `MAX_SYMBOLS`.
+/// Символы из ответа `response` на набранное `typed_text`, лучшие первыми, не больше `MAX_SYMBOLS`.
 /// Символы не в файлах этой машины пропускаются.
 pub fn symbol_matches(
     response: Option<WorkspaceSymbolResponse>,
-    typed: &str,
+    typed_text: &str,
 ) -> Vec<ProjectSymbol> {
-    let query = FuzzyQuery::new(typed);
+    let query = FuzzyQuery::new(typed_text);
     let symbol = |name: String, kind, container: Option<String>, uri: &str, range| {
         let fuzzy_match = query.find(&name);
 
@@ -123,10 +123,10 @@ pub fn name_position(
         let in_symbol = |&(char_index, _): &(usize, usize)| {
             char_index >= first_char && char_index + name.chars().count() <= last_char
         };
-        let mut found = (text.match_indices(name))
+        let mut occurrences = (text.match_indices(name))
             .filter(|&(byte, _)| is_whole_word(&text, byte, name))
             .map(|(byte, _)| (text[..byte].chars().count(), byte));
-        if let Some((_, byte)) = found.find(in_symbol) {
+        if let Some((_, byte)) = occurrences.find(in_symbol) {
             return TextPosition {
                 line,
                 column: text[..byte].encode_utf16().count(),
@@ -142,10 +142,10 @@ fn is_whole_word(text: &str, byte: usize, name: &str) -> bool {
     let continues = |inside: Option<char>, outside: Option<char>| {
         inside.is_some_and(is_word) && outside.is_some_and(is_word)
     };
-    let (before, after) = (&text[..byte], &text[byte + name.len()..]);
+    let (text_before, text_after) = (&text[..byte], &text[byte + name.len()..]);
 
-    !continues(name.chars().next(), before.chars().next_back())
-        && !continues(name.chars().next_back(), after.chars().next())
+    !continues(name.chars().next(), text_before.chars().next_back())
+        && !continues(name.chars().next_back(), text_after.chars().next())
 }
 
 /// Занимает ли `range` ровно имя `name`: тогда его начало - место имени.
@@ -193,10 +193,10 @@ mod tests {
         TextPosition { line, column }
     }
 
-    fn read(answer: Value, typed: &str) -> Vec<ProjectSymbol> {
+    fn read(answer: Value, typed_text: &str) -> Vec<ProjectSymbol> {
         let parsed = lsp::parse::<lsp_types::request::WorkspaceSymbolRequest>(answer);
 
-        symbol_matches(parsed.flatten(), typed)
+        symbol_matches(parsed.flatten(), typed_text)
     }
 
     fn range() -> Value {
@@ -207,9 +207,9 @@ mod tests {
     /// может не быть диапазона, и `null`.
     #[test]
     fn symbols_are_read_in_both_answer_shapes() {
-        let flat = json!([{"name": "Run", "kind": 6, "containerName": "A",
+        let flat_answer = json!([{"name": "Run", "kind": 6, "containerName": "A",
             "location": {"uri": "file:///p/a.rs", "range": range()}}]);
-        let [symbol] = &read(flat, "run")[..] else {
+        let [symbol] = &read(flat_answer, "run")[..] else {
             panic!("символ один");
         };
         assert_eq!((&*symbol.name, &*symbol.container), ("Run", "A"));

@@ -84,8 +84,10 @@ impl Editor {
         carets: &[Caret],
         new_position: impl Fn(TextPosition) -> TextPosition,
     ) {
-        let moved = carets.iter().map(|caret| caret.moved(&new_position));
-        self.set_carets(moved.collect());
+        let moved_carets = carets
+            .iter()
+            .map(|caret| caret.with_positions(&new_position));
+        self.set_carets(moved_carets.collect());
     }
 
     /// См. `Command::ToggleComment`.
@@ -212,14 +214,14 @@ impl Editor {
             let indent = self.indent(line, usize::MAX);
             let width = cells::advance(&indent, 0, tab_width).saturating_sub(step);
             // Остаётся начало отступа, а таб, который дальше нужного, заменяют пробелы.
-            let (kept, kept_width) = cells::graphemes(&indent, 0, tab_width)
+            let (kept_end, kept_width) = cells::graphemes(&indent, 0, tab_width)
                 .take_while(|grapheme| grapheme.end <= width)
                 .last()
                 .map_or((0, 0), |grapheme| (grapheme.next(), grapheme.end));
             let spaces = " ".repeat(width - kept_width);
             let start = self.buffer.index(TextPosition { line, column: 0 });
-            if self.edit(start + kept..start + indent.len(), &spaces, false) {
-                indents.push((line, indent.len(), kept + spaces.len()));
+            if self.edit(start + kept_end..start + indent.len(), &spaces, false) {
+                indents.push((line, indent.len(), kept_end + spaces.len()));
             }
         }
         if indents.is_empty() {
@@ -269,7 +271,7 @@ impl Editor {
             let (first, _) = caret.lines();
             let offset = offsets[blocks.partition_point(|block| block.0 <= first) - 1];
 
-            caret.moved(|position| {
+            caret.with_positions(|position| {
                 let line = position.line.saturating_add_signed(offset);
                 match line > last_line {
                     // Выделение кончалось в начале строки под блоком, а блок теперь последний.
@@ -375,17 +377,17 @@ impl Editor {
 
 /// Соединяет соседние и пересекающиеся куски строк; `blocks` идут по порядку.
 fn merge_adjacent(blocks: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
-    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(blocks.len());
+    let mut merged_blocks: Vec<(usize, usize)> = Vec::with_capacity(blocks.len());
     for (first, last) in blocks {
-        match merged.last_mut() {
+        match merged_blocks.last_mut() {
             Some((_, merged_last)) if first <= *merged_last + 1 => {
                 *merged_last = last.max(*merged_last);
             }
-            _ => merged.push((first, last)),
+            _ => merged_blocks.push((first, last)),
         }
     }
 
-    merged
+    merged_blocks
 }
 
 #[cfg(test)]
@@ -716,15 +718,15 @@ mod tests {
         );
         move_lines(&mut editor, false);
         assert_eq!(text(&editor), "bb\nc\na\ne\nd\nf");
-        let moved = [caret(0, 0), caret(0, 2), caret(1, 1), caret(3, 0)];
-        assert_eq!(carets(&editor), moved);
+        let moved_carets = [caret(0, 0), caret(0, 2), caret(1, 1), caret(3, 0)];
+        assert_eq!(carets(&editor), moved_carets);
         // Верхний блок стоит у края, нижний идёт дальше, пока не упрётся в него.
         move_lines(&mut editor, false);
         assert_eq!(text(&editor), "bb\nc\ne\na\nd\nf");
         assert!(!move_lines(&mut editor, false));
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "bb\nc\na\ne\nd\nf");
-        assert_eq!(carets(&editor), moved);
+        assert_eq!(carets(&editor), moved_carets);
     }
 
     #[test]

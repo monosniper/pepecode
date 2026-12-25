@@ -232,14 +232,16 @@ fn percent(line: &str) -> Option<usize> {
 /// законченный ход пропадает.
 fn without_progress(error_output: &str) -> String {
     let lines = error_output.lines().filter_map(|line| {
-        let shown = line.trim_end_matches('\r').rsplit('\r').next()?;
-        let message = shown.strip_prefix("remote: ").unwrap_or(shown);
+        let visible_line = line.trim_end_matches('\r').rsplit('\r').next()?;
+        let message = visible_line
+            .strip_prefix("remote: ")
+            .unwrap_or(visible_line);
         let is_progress = message.contains("% (") && message.contains(": ")
             || message.starts_with("Enumerating objects:")
             || message.starts_with("Total ") && message.contains("(delta ")
             || message.starts_with("Delta compression using");
 
-        (!is_progress).then_some(shown)
+        (!is_progress).then_some(visible_line)
     });
     let mut log: String = lines.flat_map(|line| [line, "\n"]).collect();
     log.truncate(log.trim_end().len());
@@ -296,8 +298,11 @@ mod tests {
         let root = repository("user-editor");
         run(&root, &["config", "core.editor", "sleep 60 #"]);
         run(&root, &["commit", "-q", "-m", "a"]);
-        let amended = run(&root, &["commit", "-q", "--amend"]);
-        assert!(matches!(amended, UserResult::Done { .. }), "{amended:?}");
+        let amend_result = run(&root, &["commit", "-q", "--amend"]);
+        assert!(
+            matches!(amend_result, UserResult::Done { .. }),
+            "{amend_result:?}"
+        );
     }
 
     #[test]
@@ -350,9 +355,9 @@ mod tests {
         run(&root, &["init", "-q", "--bare", "server"]);
         let server = root.join("server").display().to_string();
         run(&root, &["remote", "add", "origin", &server]);
-        let seen = RefCell::new(Vec::new());
+        let percents = RefCell::new(Vec::new());
         let observer = Observer {
-            on_percent: &|percent| seen.borrow_mut().push(percent),
+            on_percent: &|percent| percents.borrow_mut().push(percent),
             is_needed: &|| true,
         };
         let push = ["push", "--progress", "origin", "main"];
@@ -360,16 +365,19 @@ mod tests {
         let UserResult::Done { log, .. } = result else {
             panic!("{result:?}");
         };
-        let seen = seen.into_inner();
-        assert_eq!(seen.last(), Some(&100));
-        assert!(seen.is_sorted_by(|one, next| one < next), "{seen:?}");
+        let percents = percents.into_inner();
+        assert_eq!(percents.last(), Some(&100));
+        assert!(
+            percents.is_sorted_by(|one, next| one < next),
+            "{percents:?}"
+        );
         assert!(!log.contains('%') && log.contains("main -> main"), "{log}");
     }
 
     #[test]
     fn progress_is_read_across_the_chunks() {
-        let seen = RefCell::new(Vec::new());
-        let report = |percent| seen.borrow_mut().push(percent);
+        let percents = RefCell::new(Vec::new());
+        let report = |percent| percents.borrow_mut().push(percent);
         let progress = Progress::new(&report);
         let chunks = [
             "remote: Counting objects: 50% (1/2)\rReceiving obj",
@@ -379,7 +387,7 @@ mod tests {
         chunks
             .iter()
             .for_each(|chunk| progress.read(chunk.as_bytes()));
-        assert_eq!(*seen.borrow(), [45, 95]);
+        assert_eq!(*percents.borrow(), [45, 95]);
     }
 
     #[test]

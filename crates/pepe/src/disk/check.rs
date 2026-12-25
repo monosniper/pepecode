@@ -57,7 +57,7 @@ pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent
             stamp,
         },
         None => DiskState::ForeignContent {
-            detected: IndentationLayer::detect(&buffer.snapshot()),
+            detected_indentation: IndentationLayer::detect(&buffer.snapshot()),
             buffer,
             stamp,
         },
@@ -72,7 +72,7 @@ fn emit_changed(foreign: &[&FileChange], cx: &mut Cx<Disk>) {
     let existence_changed = foreign.iter().filter(|it| it.existence_changed);
     cx.emit(DiskEvent::Changed {
         paths: foreign.iter().map(|it| it.path.clone()).collect(),
-        moved: existence_changed.map(|it| it.path.clone()).collect(),
+        created_or_deleted: existence_changed.map(|it| it.path.clone()).collect(),
         all: false,
     });
 }
@@ -201,7 +201,7 @@ impl Disk {
     pub(super) fn check_everything(&mut self, cx: &mut Cx<Self>) {
         cx.emit(DiskEvent::Changed {
             paths: Vec::new(),
-            moved: Vec::new(),
+            created_or_deleted: Vec::new(),
             all: true,
         });
         self.check_open_files(cx);
@@ -258,7 +258,7 @@ impl Disk {
             DiskState::Same(_) => self.check(&path, cx),
             DiskState::Unknown => {}
             DiskState::Gone => self.open_conflict(path, disk_stamp, cx),
-            DiskState::ForeignContent { .. } if text.dirty => {
+            DiskState::ForeignContent { .. } if text.is_dirty => {
                 self.open_conflict(path, disk_stamp, cx)
             }
             DiskState::OurContent { .. } | DiskState::ForeignContent { .. } => {
@@ -266,7 +266,7 @@ impl Disk {
             }
             DiskState::Unreadable { stamp, error } => {
                 self.unreadable.insert(path.clone(), stamp);
-                if text.dirty {
+                if text.is_dirty {
                     return self.open_conflict(path, disk_stamp, cx);
                 }
                 self.conflicts.remove(&path, cx);
@@ -295,7 +295,7 @@ impl Disk {
                 revision,
                 state,
                 stamp,
-            } if revision >= text.loaded => cx.send(TextsMsg::Saved {
+            } if revision >= text.history_start => cx.send(TextsMsg::Saved {
                 path,
                 revision,
                 state,
@@ -303,7 +303,7 @@ impl Disk {
             }),
             // Файл перестал быть текстовым: вкладка остаётся с прежним текстом.
             DiskState::ForeignContent { buffer, stamp, .. }
-                if text.supported && !buffer.is_supported() =>
+                if text.is_supported && !buffer.is_supported() =>
             {
                 let message = Phrase::NoLongerText(&path.display()).to_string();
                 self.unreadable.insert(path, stamp);
@@ -311,14 +311,14 @@ impl Disk {
             }
             DiskState::ForeignContent {
                 buffer,
-                detected,
+                detected_indentation,
                 stamp,
             } if text.revision() == checked_revision => {
                 cx.send(TextsMsg::Reload {
                     path,
                     revision: checked_revision,
                     buffer,
-                    detected,
+                    detected_indentation,
                     stamp: Some(stamp),
                 });
             }

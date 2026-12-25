@@ -85,9 +85,9 @@ impl SettingsScreen {
                 self.sync_field(cx);
             }
             RowEffect::EditToken => {
-                let typed = self.unsaved_token.clone().unwrap_or_default();
+                let typed_text = self.unsaved_token.clone().unwrap_or_default();
                 if let Some(screen) = self.screen.get_mut(&(), cx) {
-                    (screen.gitlab, screen.edits_token) = (Some(Field::new(typed)), true);
+                    (screen.gitlab, screen.edits_token) = (Some(Field::new(typed_text)), true);
                 }
                 self.sync_field(cx);
             }

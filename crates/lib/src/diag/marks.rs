@@ -38,9 +38,10 @@ pub fn chars(
 /// Отметки замечаний `problems`, по одной на строку: есть ли среди начатых в ней замечаний ошибка и
 /// их тексты, ошибки первыми. Замечание за последней строкой `last` относится к ней.
 pub fn starts(problems: &[Problem], last: usize) -> ProblemLines {
-    let mut sorted: Vec<&Problem> = problems.iter().collect();
-    sorted.sort_by_key(|problem| (problem.start.line.min(last), !problem.is_error));
-    let line_groups = sorted.chunk_by(|a, b| a.start.line.min(last) == b.start.line.min(last));
+    let mut sorted_problems: Vec<&Problem> = problems.iter().collect();
+    sorted_problems.sort_by_key(|problem| (problem.start.line.min(last), !problem.is_error));
+    let line_groups =
+        sorted_problems.chunk_by(|a, b| a.start.line.min(last) == b.start.line.min(last));
     let problem_lines = line_groups.map(|group| {
         let texts: Vec<&str> = group
             .iter()

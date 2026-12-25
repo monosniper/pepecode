@@ -56,7 +56,7 @@ pub enum ViewerContentView {
         top: f64,
         thumbnails_top: f64,
         /// Нарисованные страницы (номер и ширина) и номера нарисованных миниатюр.
-        drawn: Vec<(usize, usize)>,
+        drawn_pages: Vec<(usize, usize)>,
         thumbs: Vec<usize>,
     },
     /// Страница с оформленным текстом.

@@ -78,7 +78,7 @@
 -                self.set_stage(module, ServerStage::Idle, cx);
              }
          }
-         let since = cx.now;
+         let asked_at = cx.now;
 
 # servers.9.15 упавший при запуске не отложен
 @ servers/start.rs
@@ -158,7 +158,7 @@
 
 # servers.9.30 нетекст показан серверу
 @ servers/mod.rs
--    text.served_as().filter(|_| text.supported)
+-    text.served_as().filter(|_| text.is_supported)
 +    text.served_as()
 
 # servers.9.31 большой текст разбирается и уходит серверу
@@ -299,7 +299,7 @@
 
 # servers.9.55 отказ не помнится
 @ requirements/mod.rs
--                self.declined.insert(missing_requirement);
+-                self.declined_requirements.insert(missing_requirement);
 +                let _ = missing_requirement;
 
 # servers.9.56 разрешение ставить не помнится
@@ -359,8 +359,8 @@
 
 # servers.9.69 чат спрашивает о программе по умолчанию
 @ requirements/mod.rs
--            }) => lacking(requirements, programs, *purpose, &tools.claude),
-+            }) => lacking(requirements, programs, *purpose, "claude"),
+-            }) => first_missing(requirements, programs, *purpose, &tools.claude),
++            }) => first_missing(requirements, programs, *purpose, "claude"),
 
 # servers.9.70 значка проверки нет
 @ requirements/mod.rs

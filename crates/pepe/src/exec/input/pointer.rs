@@ -40,7 +40,7 @@ struct CapturedPointer {
     spot: HitSpot,
     capture: PointerCapture,
     press_point: Point,
-    moved: bool,
+    is_dragged: bool,
     /// Когда был прошлый шаг автопрокрутки; `None` - указатель не за краем.
     last_autoscroll: Option<Instant>,
 }

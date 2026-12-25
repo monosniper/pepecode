@@ -177,16 +177,16 @@ fn border_stops_at_the_smallest_pane() {
                 limits.min_width,
                 (f64::from(MIN_PANE_WIDTH) * scale) as usize
             );
-            for (x, limited) in [(0.0, 0), (1599.0, 1)] {
+            for (x, limited_pane) in [(0.0, 0), (1599.0, 1)] {
                 drag_divider(h, 0, Point { x, y: 300.0 });
-                assert_eq!(widths(h)[limited], limits.min_width, "{scale}");
+                assert_eq!(widths(h)[limited_pane], limits.min_width, "{scale}");
                 h.exec.release(Point { x, y: 300.0 }, Button::Left);
             }
             h.key("Alt+Shift+Left");
             h.key(SPLIT_DOWN);
-            for (y, limited) in [(0.0, 0), (899.0, 1)] {
+            for (y, limited_pane) in [(0.0, 0), (899.0, 1)] {
                 drag_divider(h, 0, Point { x: 900.0, y });
-                assert_eq!(heights(h)[limited], limits.min_height, "{scale}");
+                assert_eq!(heights(h)[limited_pane], limits.min_height, "{scale}");
                 h.exec.release(Point { x: 900.0, y }, Button::Left);
             }
         });
@@ -359,9 +359,9 @@ fn smaller_window_shrinks_the_panes_down_to_the_limit() {
         );
         assert!(shrunk[2].abs_diff(shrunk[0] + shrunk[1]) <= 2, "{shrunk:?}");
         h.resize(1000.0, 900.0);
-        let held = widths(h);
-        assert_eq!(held[..2], [MIN_WIDTH, MIN_WIDTH]);
-        assert!(held[2] > MIN_WIDTH, "{held:?}");
+        let held_widths = widths(h);
+        assert_eq!(held_widths[..2], [MIN_WIDTH, MIN_WIDTH]);
+        assert!(held_widths[2] > MIN_WIDTH, "{held_widths:?}");
         h.key("Ctrl+Alt+Shift+Right");
         assert_eq!(h.focus(), h.text_area("c.txt"));
         for (width, height) in [(800.0, 900.0), (700.0, 100.0), (500.0, 300.0)] {
@@ -377,7 +377,7 @@ fn smaller_window_shrinks_the_panes_down_to_the_limit() {
         }
         h.resize(800.0, 900.0);
         assert_eq!(widths(h)[2], MIN_WIDTH);
-        assert!(h.visible(&h.text_area("c.txt")));
+        assert!(h.is_visible(&h.text_area("c.txt")));
         h.key("x");
         assert_eq!(h.text("c.txt"), "xв");
         // Фокус первой панели открывает её целиком.
@@ -448,16 +448,16 @@ fn narrow_strip_is_scrolled_by_the_wheel_and_the_arrows() {
         assert!(drawn_tabs(h, 0).contains(&NAMES[10].to_owned()));
         assert_eq!(arrow_under(h, 0, true), None, "последний ряд");
         assert_eq!(arrow_under(h, 0, false), Some(false));
-        let mut seen = drawn_tabs(h, 0);
+        let mut seen_tabs = drawn_tabs(h, 0);
         while arrow_under(h, 0, false).is_some() {
             let point = arrow_point(h, 0, false);
             h.click_at(point, Button::Left);
-            seen.extend(drawn_tabs(h, 0));
-            assert!(seen.len() < 100, "полоса не прокручена: {seen:?}");
+            seen_tabs.extend(drawn_tabs(h, 0));
+            assert!(seen_tabs.len() < 100, "полоса не прокручена: {seen_tabs:?}");
         }
-        seen.sort();
-        seen.dedup();
-        assert_eq!(seen, NAMES[..11]);
+        seen_tabs.sort();
+        seen_tabs.dedup();
+        assert_eq!(seen_tabs, NAMES[..11]);
         assert_eq!(h.focus(), h.text_area(NAMES[10]), "вкладка та же");
         let point = arrow_point(h, 0, true);
         h.wheel(point, 1.0);
@@ -482,11 +482,11 @@ fn arrow_of_the_other_pane_takes_the_focus_and_scrolls() {
         open_files(h, &NAMES[..11]);
         h.open(NAMES[11], true);
         assert_eq!(h.focus(), h.text_area(NAMES[11]));
-        let before = drawn_tabs(h, 0);
+        let old_tabs = drawn_tabs(h, 0);
         let point = arrow_point(h, 0, false);
         h.click_at(point, Button::Left);
         assert_eq!(h.focus(), h.text_area(NAMES[10]));
-        assert_ne!(drawn_tabs(h, 0), before);
+        assert_ne!(drawn_tabs(h, 0), old_tabs);
     });
 }
 
@@ -499,10 +499,20 @@ fn active_tab_of_a_narrow_strip_stays_visible() {
         h.open(NAMES[11], true);
         h.key("Ctrl+1");
         let assert_shown = |h: &Harness, cause: &str| {
-            let shown = h.see::<Tabs>(&()).unwrap().panes[0].shown.clone().unwrap();
-            let name = shown.file_name().unwrap().to_string_lossy().into_owned();
-            let drawn = drawn_tabs(h, 0);
-            assert!(drawn.contains(&name), "{cause}: {name} {drawn:?}");
+            let shown_path = h.see::<Tabs>(&()).unwrap().panes[0]
+                .shown_path
+                .clone()
+                .unwrap();
+            let name = shown_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let drawn_names = drawn_tabs(h, 0);
+            assert!(
+                drawn_names.contains(&name),
+                "{cause}: {name} {drawn_names:?}"
+            );
         };
         for _ in 0..12 {
             h.key("Ctrl+Tab");
@@ -510,21 +520,25 @@ fn active_tab_of_a_narrow_strip_stays_visible() {
         }
         // Дальше показана вкладка в середине: её ряд меняют и ширина панели, и закрытие соседних.
         let middle_tab = h.path(NAMES[8]);
-        let shows_middle =
-            |h: &Harness| h.see::<Tabs>(&()).unwrap().panes[0].shown.as_ref() == Some(&middle_tab);
+        let shows_middle = |h: &Harness| {
+            h.see::<Tabs>(&()).unwrap().panes[0].shown_path.as_ref() == Some(&middle_tab)
+        };
         for _ in 0..NAMES.len() {
             if !shows_middle(h) {
                 h.key("Ctrl+Tab");
             }
         }
         assert!(shows_middle(h), "Ctrl+Tab обходит все вкладки");
-        let far = Point { x: 0.0, y: 200.0 };
-        drag_divider(h, 0, far);
+        let far_point = Point { x: 0.0, y: 200.0 };
+        drag_divider(h, 0, far_point);
         assert_shown(h, "граница влево");
-        h.exec.move_pointer(Point { x: 799.0, ..far });
+        h.exec.move_pointer(Point {
+            x: 799.0,
+            ..far_point
+        });
         assert_shown(h, "граница вправо");
-        h.exec.move_pointer(far);
-        h.exec.release(far, Button::Left);
+        h.exec.move_pointer(far_point);
+        h.exec.release(far_point, Button::Left);
         for name in &NAMES[2..6] {
             h.close(name);
             h.settle();
@@ -546,8 +560,11 @@ fn long_name_fits_the_narrow_strip() {
         h.open("c.txt", true);
         h.key("Ctrl+1");
         let tab_bar = area_place(h, &h.tab_bar(0));
-        let drawn = h.rows(&h.tab_bar(0));
-        let (rect, label) = drawn.iter().find(|(_, text)| text.ends_with('…')).unwrap();
+        let drawn_rows = h.rows(&h.tab_bar(0));
+        let (rect, label) = drawn_rows
+            .iter()
+            .find(|(_, text)| text.ends_with('…'))
+            .unwrap();
         assert!(name.starts_with(label.trim_end_matches('…')), "{label}");
         assert!(rect.x + rect.width < tab_bar.x + tab_bar.width);
         let cross = Point {

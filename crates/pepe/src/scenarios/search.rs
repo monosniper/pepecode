@@ -826,7 +826,7 @@ fn peek_is_the_text_itself() {
             (status_path(h), h.tabs()),
             ("c.txt".into(), "!*c.txt a.txt|".into())
         );
-        assert!(h.dirty("a.txt"), "правленый остаётся вкладкой");
+        assert!(h.is_dirty("a.txt"), "правленый остаётся вкладкой");
     });
 }
 
@@ -1203,7 +1203,7 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         replace_all(h);
         h.settle();
         assert_eq!(
-            (h.text("a-open.txt"), h.dirty("a-open.txt")),
+            (h.text("a-open.txt"), h.is_dirty("a-open.txt")),
             ("n1 n2\n".into(), true)
         );
         assert_eq!(
@@ -1229,7 +1229,7 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         h.open("a-open.txt", false);
         h.key("Ctrl+Z");
         assert_eq!(
-            (h.text("a-open.txt"), h.dirty("a-open.txt")),
+            (h.text("a-open.txt"), h.is_dirty("a-open.txt")),
             ("id1 id2\n".into(), false)
         );
     });
@@ -1334,7 +1334,7 @@ fn file_opened_before_its_turn_takes_the_replaced_text() {
         h.settle();
         assert_eq!(h.on_disk("closed.txt"), "x n3\r\nn4\n");
         assert_eq!(h.text("closed.txt"), "x n3\r\nn4\n");
-        assert_eq!((h.dirty("closed.txt"), h.questions()), (false, 0));
+        assert_eq!((h.is_dirty("closed.txt"), h.questions()), (false, 0));
     });
 }
 
@@ -1467,7 +1467,7 @@ fn replaced_in_the_preview_stays_open() {
         h.settle();
         h.key("Esc");
         assert_eq!(
-            (h.text("closed.txt"), h.dirty("closed.txt")),
+            (h.text("closed.txt"), h.is_dirty("closed.txt")),
             ("x z3\r\nz4\n".into(), true)
         );
         assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");

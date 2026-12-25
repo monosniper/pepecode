@@ -17,8 +17,8 @@ pub(super) struct Edit {
     pub(super) id: u64,
     /// Номер первого затронутого символа.
     pub(super) start: usize,
-    pub(super) removed: String,
-    pub(super) inserted: String,
+    pub(super) removed_text: String,
+    pub(super) inserted_text: String,
     /// Курсор и якорь до правки.
     pub(super) position: TextPosition,
     pub(super) anchor: TextPosition,
@@ -31,7 +31,7 @@ pub(super) struct Edit {
 
 impl Edit {
     fn size(&self) -> usize {
-        self.removed.len() + self.inserted.len()
+        self.removed_text.len() + self.inserted_text.len()
     }
 }
 
@@ -78,8 +78,8 @@ impl Edit {
     /// Строка `<стопка> <начало> <с прошлой ли> <удалено байт> <вставлено байт> <курсоры>`, а за ней
     /// удалённый и вставленный текст.
     fn write_to(&self, stack: char, out: &mut String) {
-        let joined = u8::from(self.undone_with_previous);
-        let (removed, inserted) = (self.removed.len(), self.inserted.len());
+        let undone_with_previous = u8::from(self.undone_with_previous);
+        let (removed_length, inserted_length) = (self.removed_text.len(), self.inserted_text.len());
         let others = self.other_carets.iter().map(|it| (it.position, it.anchor));
         let carets: Vec<String> = [(self.position, self.anchor)]
             .into_iter()
@@ -88,11 +88,11 @@ impl Edit {
             .collect();
         let carets = carets.join(",");
         out.push_str(&format!(
-            "{stack} {} {joined} {removed} {inserted} {carets}\n",
+            "{stack} {} {undone_with_previous} {removed_length} {inserted_length} {carets}\n",
             self.start
         ));
-        out.push_str(&self.removed);
-        out.push_str(&self.inserted);
+        out.push_str(&self.removed_text);
+        out.push_str(&self.inserted_text);
         out.push('\n');
     }
 
@@ -100,11 +100,19 @@ impl Edit {
     fn read_from(text: &str) -> Option<(&str, Edit, &str)> {
         let (header, rest) = text.split_once('\n')?;
         let fields: Vec<&str> = header.split(' ').collect();
-        let [stack, start, joined, removed, inserted, carets] = fields[..] else {
+        let [
+            stack,
+            start,
+            undone_with_previous,
+            removed_length,
+            inserted_length,
+            carets,
+        ] = fields[..]
+        else {
             return None;
         };
-        let (removed, rest) = rest.split_at_checked(removed.parse().ok()?)?;
-        let (inserted, rest) = rest.split_at_checked(inserted.parse().ok()?)?;
+        let (removed_text, rest) = rest.split_at_checked(removed_length.parse().ok()?)?;
+        let (inserted_text, rest) = rest.split_at_checked(inserted_length.parse().ok()?)?;
         let mut carets = carets.split(',').map(parse_caret);
         let (position, anchor) = carets.next()??;
         let other_carets = carets.map(|caret| {
@@ -119,12 +127,12 @@ impl Edit {
         let edit = Edit {
             id: EDITS.fetch_add(1, Ordering::Relaxed) + 1,
             start: start.parse().ok()?,
-            removed: removed.to_owned(),
-            inserted: inserted.to_owned(),
+            removed_text: removed_text.to_owned(),
+            inserted_text: inserted_text.to_owned(),
             position,
             anchor,
             other_carets: other_carets.collect::<Option<_>>()?,
-            undone_with_previous: joined == "1",
+            undone_with_previous: undone_with_previous == "1",
         };
 
         Some((stack, edit, rest.strip_prefix('\n')?))
@@ -182,15 +190,25 @@ impl EditHistory {
             })
         };
         let current = Rope::from_str(text);
-        let mut undone = current.clone();
+        let mut undone_text = current.clone();
         for edit in history.undo.iter().rev() {
-            swap(&mut undone, edit.start, &edit.inserted, &edit.removed)?;
-            is_inside(&undone, edit).then_some(())?;
+            swap(
+                &mut undone_text,
+                edit.start,
+                &edit.inserted_text,
+                &edit.removed_text,
+            )?;
+            is_inside(&undone_text, edit).then_some(())?;
         }
-        let mut redone = current;
+        let mut redone_text = current;
         for edit in history.redo.iter().rev() {
-            is_inside(&redone, edit).then_some(())?;
-            swap(&mut redone, edit.start, &edit.removed, &edit.inserted)?;
+            is_inside(&redone_text, edit).then_some(())?;
+            swap(
+                &mut redone_text,
+                edit.start,
+                &edit.removed_text,
+                &edit.inserted_text,
+            )?;
         }
 
         Some(history)
@@ -242,11 +260,11 @@ impl Editor {
             return Some(count_steps(&self.undo));
         }
         let place = |edits: &[Arc<Edit>]| edits.iter().rposition(|it| it.id == self.saved_state);
-        if let Some(saved) = place(&self.undo) {
-            return Some(count_steps(&self.undo[saved + 1..]));
+        if let Some(saved_index) = place(&self.undo) {
+            return Some(count_steps(&self.undo[saved_index + 1..]));
         }
 
-        place(&self.redo).map(|saved| count_steps(&self.redo[saved..]))
+        place(&self.redo).map(|saved_index| count_steps(&self.redo[saved_index..]))
     }
 
     /// См. `Command::Restore`.
@@ -262,8 +280,11 @@ impl Editor {
 
             counts.sum()
         };
-        let (added, removed) = (char_count(|it| &it.inserted), char_count(|it| &it.removed));
-        let starts_empty = self.buffer.len_chars() + removed == added;
+        let (inserted_length, removed_length) = (
+            char_count(|it| &it.inserted_text),
+            char_count(|it| &it.removed_text),
+        );
+        let starts_empty = self.buffer.len_chars() + removed_length == inserted_length;
         self.oldest_state = match starts_empty {
             true => 0,
             false => EDITS.fetch_add(1, Ordering::Relaxed) + 1,
@@ -306,8 +327,8 @@ impl Editor {
     pub(super) fn undo(&mut self) -> bool {
         let mut has_undone = false;
         while let Some(edit) = self.undo.pop() {
-            let end = edit.start + edit.inserted.chars().count();
-            self.buffer.replace(edit.start..end, &edit.removed);
+            let end = edit.start + edit.inserted_text.chars().count();
+            self.buffer.replace(edit.start..end, &edit.removed_text);
             (self.caret_position, self.anchor) = (edit.position, edit.anchor);
             self.goal_column = edit.position.column;
             self.other_carets.clone_from(&edit.other_carets);
@@ -328,9 +349,9 @@ impl Editor {
             .redo
             .pop_if(|edit| !has_redone || edit.undone_with_previous)
         {
-            let end = edit.start + edit.removed.chars().count();
-            self.buffer.replace(edit.start..end, &edit.inserted);
-            self.collapse_to(edit.start + edit.inserted.chars().count());
+            let end = edit.start + edit.removed_text.chars().count();
+            self.buffer.replace(edit.start..end, &edit.inserted_text);
+            self.collapse_to(edit.start + edit.inserted_text.chars().count());
             self.other_carets.clear();
             self.undo.push(edit);
             has_redone = true;

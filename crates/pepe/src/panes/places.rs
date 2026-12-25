@@ -30,7 +30,9 @@ impl ComputeView<ShownFiles> for PanesState {
         let panes = self.panes.iter();
 
         ShownFilesView {
-            panes: panes.map(|pane| (pane.id, pane.shown.clone())).collect(),
+            panes: panes
+                .map(|pane| (pane.id, pane.shown_path.clone()))
+                .collect(),
             active_pane: self.active,
         }
     }
@@ -69,15 +71,15 @@ impl ComputeView<PaneRects> for PanesState {
             let rows = row_count(&pane.tabs, rect.width, style, fonts)
                 .min(max_tab_rows(rect, style.scale));
             let mut parts = PaneParts::new(rect, style.scale.ui, rows);
-            let shown = pane.shown.as_ref();
+            let shown_path = pane.shown_path.as_ref();
             // Слева от текста - колонка авторов строк, если она включена.
-            if let Some(blame_column) = shown.and_then(|it| views.read::<BlameColumn>(it)) {
+            if let Some(blame_column) = shown_path.and_then(|it| views.read::<BlameColumn>(it)) {
                 let width = blame_column_width(*blame_column, style.scale.ui, rect.width);
                 parts.text.left += width;
                 parts.text.width -= width;
             }
             // У файла запроса на слияние над текстом стоит шапка сравнения.
-            if shown
+            if shown_path
                 .and_then(|it| views.read::<InlineHeader>(it))
                 .is_some()
             {
@@ -104,7 +106,10 @@ impl ComputeView<PaneRects> for PanesState {
                 preview = Some((preview_place, gap));
             }
             // Полоса хлебных крошек стоит внизу панели, под текстом и колонкой авторов.
-            if shown.and_then(|it| views.read::<Breadcrumbs>(it)).is_some() {
+            if shown_path
+                .and_then(|it| views.read::<Breadcrumbs>(it))
+                .is_some()
+            {
                 let height = style.scale.size(BREADCRUMBS_HEIGHT).min(parts.text.height);
                 parts.text.height -= height;
             }
@@ -118,7 +123,7 @@ impl ComputeView<PaneRects> for PanesState {
 impl ComputeView<Area> for PanesState {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            focused_child: self.shown().cloned().map(text_area),
+            focused_child: self.shown_path().cloned().map(text_area),
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
@@ -128,7 +133,7 @@ impl ComputeView<Place> for TabState {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
         let id = views
             .read::<ShownFiles>(&())
-            .and_then(|shown| shown.pane_of(path));
+            .and_then(|shown_files| shown_files.pane_of(path));
         let pane = id
             .zip(views.read::<PaneRects>(&()))
             .and_then(|(id, panes)| panes.pane(id));

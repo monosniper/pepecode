@@ -99,10 +99,16 @@ mod tests {
     #[test]
     fn list_keys_stop_at_the_edges_page_and_step_over_skipped_rows() {
         let none_skipped = |_| false;
-        let (up, down) = (Some(KeyAction::ListUp), Some(KeyAction::ListDown));
+        let (up_action, down_action) = (Some(KeyAction::ListUp), Some(KeyAction::ListDown));
         let (home, end) = (Some(KeyAction::ListFirst), Some(KeyAction::ListLast));
-        assert_eq!(next_selected(down, 9, (10, 4), true, none_skipped), Some(9));
-        assert_eq!(next_selected(up, 0, (10, 4), true, none_skipped), Some(0));
+        assert_eq!(
+            next_selected(down_action, 9, (10, 4), true, none_skipped),
+            Some(9)
+        );
+        assert_eq!(
+            next_selected(up_action, 0, (10, 4), true, none_skipped),
+            Some(0)
+        );
         assert_eq!(
             next_selected(
                 Some(KeyAction::ListPageDown),
@@ -132,16 +138,28 @@ mod tests {
         // У списка под строкой ввода Home и End остаются полю, а пустой список не обрабатывает ни
         // одного действия.
         assert_eq!(next_selected(home, 5, (10, 4), false, none_skipped), None);
-        assert_eq!(next_selected(down, 0, (0, 4), true, none_skipped), None);
+        assert_eq!(
+            next_selected(down_action, 0, (0, 4), true, none_skipped),
+            None
+        );
         assert_eq!(
             next_selected(Some(KeyAction::ListAccept), 0, (10, 4), true, none_skipped),
             None
         );
         // Заголовки 0 и 4 пропускаются в сторону шага, а у края - в обратную.
         let is_title = |row| row == 0 || row == 4;
-        assert_eq!(next_selected(down, 3, (10, 4), true, is_title), Some(5));
-        assert_eq!(next_selected(up, 5, (10, 4), true, is_title), Some(3));
-        assert_eq!(next_selected(up, 1, (10, 4), true, is_title), Some(1));
+        assert_eq!(
+            next_selected(down_action, 3, (10, 4), true, is_title),
+            Some(5)
+        );
+        assert_eq!(
+            next_selected(up_action, 5, (10, 4), true, is_title),
+            Some(3)
+        );
+        assert_eq!(
+            next_selected(up_action, 1, (10, 4), true, is_title),
+            Some(1)
+        );
         assert_eq!(next_selected(home, 7, (10, 4), true, is_title), Some(1));
         assert_eq!(nearest_selectable(0, 1, 9, is_title), 1);
         assert_eq!(scroll_lines(end, 1.0, 5.0), Some(TO_EDGE));

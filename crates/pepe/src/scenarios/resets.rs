@@ -35,7 +35,7 @@ fn show_chat_list(h: &mut Harness) {
     h.exec.send(ClaudeChatsMsg::List);
     h.settle();
     assert!(
-        h.visible(&panel_list_area(ComponentId::ClaudeChats)),
+        h.is_visible(&panel_list_area(ComponentId::ClaudeChats)),
         "список показан"
     );
 }
@@ -49,17 +49,17 @@ fn line_with_its_own_list_closes_the_shown_listing() {
         h.key("Ctrl+Shift+N");
         h.settle();
         assert!(
-            !h.visible(&panel_list_area(ComponentId::ClaudeChats)),
+            !h.is_visible(&panel_list_area(ComponentId::ClaudeChats)),
             "список под строкой файла"
         );
         assert_eq!(h.prompt().map(|it| it.kind), Some(SearchKind::File));
         h.key("Esc");
         h.settle();
         assert!(
-            !h.visible(&panel_list_area(ComponentId::ClaudeChats)),
+            !h.is_visible(&panel_list_area(ComponentId::ClaudeChats)),
             "список вернулся"
         );
-        assert!(h.visible(&TREE));
+        assert!(h.is_visible(&TREE));
     });
 }
 
@@ -71,8 +71,8 @@ fn reset_of_claude_chats_closes_its_listing() {
         show_chat_list(h);
         h.exec.panic_component(ComponentId::ClaudeChats);
         h.settle();
-        assert!(!h.visible(&panel_list_area(ComponentId::ClaudeChats)));
-        assert!(h.visible(&TREE));
+        assert!(!h.is_visible(&panel_list_area(ComponentId::ClaudeChats)));
+        assert!(h.is_visible(&TREE));
         h.key("Z");
         assert_eq!(h.text("a.txt"), "Zа\n");
     });
@@ -169,11 +169,11 @@ fn listing_of_the_former_project_is_dropped() {
 #[test]
 fn listing_of_the_former_inner_root_is_dropped() {
     let files = &[("a.txt", "а"), ("src/c.txt", "в")];
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
         let dir = Harness::folder(files);
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
-        let mut h = Harness::with_root(dir.clone(), dir.join("src"), window, reversed);
+        let mut h = Harness::with_root(dir.clone(), dir.join("src"), window, is_order_reversed);
         h.begin();
         assert_eq!(h.tree(), ["c.txt"]);
         fs::write(h.path("src/e.txt"), "д").unwrap();

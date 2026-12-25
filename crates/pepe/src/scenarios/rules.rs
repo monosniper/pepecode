@@ -68,7 +68,7 @@ fn caret_position(h: &Harness, name: &str) -> (usize, usize) {
 /// Проверяет, что на диске записан текст `text`, правок нет и спрашивать не о чем.
 fn assert_saved(h: &Harness, text: &str) {
     assert_eq!(
-        (h.on_disk("a.rs"), h.questions(), h.dirty("a.rs")),
+        (h.on_disk("a.rs"), h.questions(), h.is_dirty("a.rs")),
         (text.into(), 0, false)
     );
 }
@@ -205,7 +205,7 @@ fn file_moved_away_and_back_leaves_no_question() {
             fs::rename(h.path("away"), h.path("a.rs")).unwrap();
             h.watched(&["a.rs"]);
             h.settle();
-            assert_eq!((h.questions(), h.dirty("a.rs")), (0, is_dirty));
+            assert_eq!((h.questions(), h.is_dirty("a.rs")), (0, is_dirty));
         });
     }
 }
@@ -314,7 +314,7 @@ fn write_whose_end_was_lost_is_recognized_by_its_content() {
             if is_checked {
                 h.wait(0);
                 h.settle();
-                assert_eq!((h.questions(), h.dirty("a.rs")), (0, true));
+                assert_eq!((h.questions(), h.is_dirty("a.rs")), (0, true));
             }
             h.key("Ctrl+S");
             h.settle();
@@ -387,7 +387,7 @@ fn typed_during_the_second_write_is_not_written() {
         h.key("z");
         h.settle();
         assert_eq!(
-            (h.on_disk("a.rs"), h.dirty("a.rs")),
+            (h.on_disk("a.rs"), h.is_dirty("a.rs")),
             ("xyalpha\n".into(), true)
         );
     });
@@ -409,7 +409,10 @@ fn end_of_the_write_before_the_reload_says_nothing_of_the_text() {
         assert_eq!(h.questions(), 1);
         h.key("Enter");
         h.settle();
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("чужое\n".into(), false));
+        assert_eq!(
+            (h.text("a.rs"), h.is_dirty("a.rs")),
+            ("чужое\n".into(), false)
+        );
         fs::rename(h.path("away"), h.path("a.rs")).unwrap();
         h.finish(first_writes);
         h.settle();
@@ -461,7 +464,10 @@ fn same_text_written_by_another_clears_the_mark_and_keeps_the_history() {
         h.change_on_disk("a.rs", "xalpha\n");
         assert_saved(h, "xalpha\n");
         h.key("Ctrl+Z");
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), true));
+        assert_eq!(
+            (h.text("a.rs"), h.is_dirty("a.rs")),
+            ("alpha\n".into(), true)
+        );
         h.key("Ctrl+S");
         h.settle();
         assert_saved(h, "alpha\n");
@@ -491,7 +497,10 @@ fn same_text_in_another_encoding_is_read_again() {
         h.watched(&["a.rs"]);
         h.settle();
         assert_ne!(text_encoding(h), initial_encoding);
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), (RUSSIAN.into(), false));
+        assert_eq!(
+            (h.text("a.rs"), h.is_dirty("a.rs")),
+            (RUSSIAN.into(), false)
+        );
     });
 }
 
@@ -531,7 +540,7 @@ fn own_write_returned_after_a_foreign_one_is_read() {
         assert_eq!(h.text("a.rs"), "чужое\n");
         h.change_on_disk("a.rs", "xalpha\n");
         assert_eq!(
-            (h.text("a.rs"), h.dirty("a.rs")),
+            (h.text("a.rs"), h.is_dirty("a.rs")),
             ("xalpha\n".into(), false)
         );
     });
@@ -620,7 +629,10 @@ fn taken_after_the_question_is_closed_is_dropped() {
         h.finish(finished_checks);
         assert_eq!(h.questions(), 0);
         h.finish(finished_reads);
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("xalpha\n".into(), true));
+        assert_eq!(
+            (h.text("a.rs"), h.is_dirty("a.rs")),
+            ("xalpha\n".into(), true)
+        );
     });
 }
 
@@ -719,7 +731,7 @@ fn file_changed_again_while_taken_is_read_again() {
             h.finish(second_works);
             h.settle();
             assert_eq!(
-                (h.text("a.rs"), h.questions(), h.dirty("a.rs")),
+                (h.text("a.rs"), h.questions(), h.is_dirty("a.rs")),
                 ("два два\n".into(), 0, false)
             );
         });
@@ -757,7 +769,7 @@ fn own_write_returned_while_the_foreign_is_taken_is_read() {
             };
             let is_dirty = is_check_first;
             assert_eq!(
-                (h.text("a.rs"), h.questions(), h.dirty("a.rs")),
+                (h.text("a.rs"), h.questions(), h.is_dirty("a.rs")),
                 (expected_text.into(), 0, is_dirty)
             );
         });
@@ -772,7 +784,7 @@ fn undone_while_written_is_written_again() {
         h.key("Ctrl+S");
         let first_writes = h.run_works();
         h.key("Ctrl+Z");
-        assert!(h.dirty("a.rs"), "пишется не то, что в тексте");
+        assert!(h.is_dirty("a.rs"), "пишется не то, что в тексте");
         h.key("Ctrl+S");
         h.finish(first_writes);
         h.settle();
@@ -803,7 +815,7 @@ fn clean_text_is_not_written() {
         h.key("y");
         h.settle();
         assert_eq!(
-            (h.on_disk("a.rs"), h.dirty("a.rs")),
+            (h.on_disk("a.rs"), h.is_dirty("a.rs")),
             ("xчужое\n".into(), true)
         );
     });
@@ -878,7 +890,7 @@ fn question_stands_while_a_taken_text_is_under_it() {
         assert!(h.popup(AreaId::Modal));
         h.finish(finished_reads);
         h.change_on_disk("b.rs", &h.text("b.rs"));
-        assert!(!h.dirty("a.rs") && !h.dirty("b.rs"));
+        assert!(!h.is_dirty("a.rs") && !h.is_dirty("b.rs"));
         assert!(h.popup(AreaId::Modal));
         close_discarding(h, "a.rs");
         assert!(!h.popup(AreaId::Modal) && !h.exec.should_close());
@@ -968,7 +980,7 @@ fn window_of_another_asker_waits_for_its_turn() {
         assert_eq!(h.title().as_deref(), Some("другая проба"));
         h.key("Enter");
         assert_eq!(
-            observer_log(h).chosen,
+            observer_log(h).popup_answers,
             [Reply::Withdrawn, accepted_answer()]
         );
         assert_eq!(h.title().as_deref(), Some(t(UiText::SaveBeforeQuit)));
@@ -989,7 +1001,7 @@ fn window_of_the_same_asker_replaces_the_former() {
             }
             h.exec.send(ObserverProbeMsg::AskQuestion);
             h.exec.send(ObserverProbeMsg::AskOtherQuestion);
-            assert_eq!(observer_log(h).chosen, [Reply::Withdrawn]);
+            assert_eq!(observer_log(h).popup_answers, [Reply::Withdrawn]);
             if is_waiting {
                 h.key("Esc");
             }
@@ -997,7 +1009,7 @@ fn window_of_the_same_asker_replaces_the_former() {
             h.key("Enter");
             assert_eq!(h.title(), None);
             assert_eq!(
-                observer_log(h).chosen,
+                observer_log(h).popup_answers,
                 [Reply::Withdrawn, accepted_answer()]
             );
         });
@@ -1013,7 +1025,7 @@ fn waiting_window_taken_off_is_never_shown() {
         h.exec.send(ObserverProbeMsg::CancelQuestion);
         h.key("Esc");
         assert_eq!(h.title(), None);
-        assert_eq!(observer_log(h).chosen, []);
+        assert_eq!(observer_log(h).popup_answers, []);
     });
 }
 
@@ -1047,7 +1059,7 @@ fn second_line_of_input_closes_the_first_whoever_owns_it() {
         assert_eq!(h.focus(), h.text_area("a.rs"));
         h.exec.send(ObserverProbeMsg::Line);
         h.key("Ctrl+F");
-        assert!(!h.visible(&LINE_AREA));
+        assert!(!h.is_visible(&LINE_AREA));
         assert_eq!(h.focus(), INPUT_LINE);
         h.peek("b.rs");
         h.settle();
@@ -1256,7 +1268,7 @@ fn renamed_file_is_the_same_text_in_the_same_tab() {
                 (
                     text.revision(),
                     text.disk,
-                    text.dirty,
+                    text.is_dirty,
                     viewport.top,
                     viewport.vertical_animation,
                 )
@@ -1309,7 +1321,7 @@ fn renamed_folder_takes_its_files_in_both_panels() {
             ("e".into(), "xf".into())
         );
         assert_eq!((h.text("older.rs"), h.questions()), ("g".into(), 0));
-        assert!(h.dirty("new/f.rs") && !h.dirty("new/e.rs"));
+        assert!(h.is_dirty("new/f.rs") && !h.is_dirty("new/e.rs"));
     });
 }
 
@@ -1501,7 +1513,7 @@ fn text_of_the_preview_stays_when_edited_or_selected() {
             let read_count = h.reads();
             keep(h);
             h.settle();
-            assert!(!h.visible(&INPUT_LINE), "{case}");
+            assert!(!h.is_visible(&INPUT_LINE), "{case}");
             assert_eq!(h.text("b.rs"), "beta\n", "{case}");
             if case == 1 {
                 assert_eq!(h.reads(), read_count, "открытый не перечитан");
@@ -1610,12 +1622,12 @@ fn edits_are_rescued_after_every_panic() {
                 panic_on_key(h, ComponentId::Hints);
             }
             assert_eq!(h.exec.should_close(), panic_count == 3);
-            let rescued = ["a.rs", "b.rs", "c.rs"].map(|name| h.rescued(name));
+            let rescued_texts = ["a.rs", "b.rs", "c.rs"].map(|name| h.rescued_text(name));
             assert_eq!(
-                rescued,
-                ["a.rs", "b.rs", "c.rs"].map(|name| { h.dirty(name).then(|| h.text(name)) })
+                rescued_texts,
+                ["a.rs", "b.rs", "c.rs"].map(|name| { h.is_dirty(name).then(|| h.text(name)) })
             );
-            assert_eq!(rescued.iter().flatten().count(), 2);
+            assert_eq!(rescued_texts.iter().flatten().count(), 2);
         });
     }
 }
@@ -1630,7 +1642,7 @@ fn edit_of_the_panicked_delivery_is_rescued() {
         ComponentCall::Input,
         (open_edited, type_letter),
         |h, panic_name| {
-            assert_eq!(h.rescued("a.rs"), Some(h.text("a.rs")), "{panic_name}");
+            assert_eq!(h.rescued_text("a.rs"), Some(h.text("a.rs")), "{panic_name}");
         },
     );
     assert!(panic_count > 2, "{panic_count}");
@@ -1652,7 +1664,7 @@ fn view_that_always_panics_is_the_exit_with_the_rescue() {
         h.key("y");
         panic_injection::inject(None);
         assert!(h.exec.should_close());
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("xalpha\n"));
     });
 }
 
@@ -1663,7 +1675,7 @@ fn rescued_is_forgotten_after_the_write() {
         panic_on_key(h, ComponentId::Hints);
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!(h.rescued("a.rs"), None);
+        assert_eq!(h.rescued_text("a.rs"), None);
     });
 }
 
@@ -1677,7 +1689,7 @@ fn text_of_the_project_being_left_is_rescued() {
             .send(crate::session::msg::SessionMsg::Open(h.path("другой")));
         h.settle();
         panic_on_key(h, ComponentId::Hints);
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("xalpha\n"));
     });
 }
 
@@ -1691,11 +1703,11 @@ fn circle_of_messages_is_cut_and_the_third_is_the_exit() {
             h.key("y");
         }
         assert_eq!(h.text("a.rs"), "xyyalpha\n");
-        assert!(h.rescued("a.rs").is_some());
+        assert!(h.rescued_text("a.rs").is_some());
         h.check();
         h.exec.send(ObserverProbeMsg::SendForever);
         assert!(h.exec.should_close());
-        assert_eq!(h.rescued("a.rs").as_deref(), Some("xyyalpha\n"));
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("xyyalpha\n"));
     });
 }
 
@@ -1774,7 +1786,7 @@ fn unreachable_file_changes_nothing() {
         set_mode(0o000);
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!((h.questions(), h.dirty("d/e.rs")), (0, true));
+        assert_eq!((h.questions(), h.is_dirty("d/e.rs")), (0, true));
         set_mode(0o755);
         h.change_on_disk("d/e.rs", "чужое\n");
         let initial_title = question_title(h, "d/e.rs");
@@ -1842,7 +1854,7 @@ fn waiting_window_closes_the_open_menu() {
             },
             area: text_area(h.path("a.rs")),
             anchor: Anchor::Point(Point { x: 100.0, y: 60.0 }),
-            acts: vec![KeyAction::EditUndo],
+            actions: vec![KeyAction::EditUndo],
             enabled: Vec::new(),
         });
         assert!(h.popup(AreaId::Menu), "меню открыто и над окошком");

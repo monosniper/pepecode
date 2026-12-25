@@ -47,7 +47,7 @@ fn breadcrumb_symbols(
         return Vec::new();
     };
 
-    enclosing_symbols(&outline.found, caret.position)
+    enclosing_symbols(&outline.flat_symbols, caret.position)
         .into_iter()
         .cloned()
         .collect()
@@ -101,7 +101,7 @@ impl ComputeView<Place> for BreadcrumbsBar {
 
 /// Показываются ли крошки у текста `path`: сервер его языка готов и отдаёт структуру файла.
 fn has_breadcrumbs(path: &PathBuf, views: &ViewReader) -> bool {
-    let Some(text) = views.read::<Text>(path).filter(|text| text.supported) else {
+    let Some(text) = views.read::<Text>(path).filter(|text| text.is_supported) else {
         return false;
     };
     let module = text.served_as().map(|language| language.module());

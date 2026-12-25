@@ -109,7 +109,7 @@ struct PlacedCard {
 
 impl ShownChange {
     /// Строка, перед которой раздвинут текст.
-    fn before(&self) -> usize {
+    fn next_line(&self) -> usize {
         match self.change.new.len() > MAX_LINES_ABOVE {
             true => self.change.new.start,
             false => self.change.new.end,
@@ -154,26 +154,29 @@ impl ShownChange {
     }
 
     /// Где стоит окошко; `None` - промежутка под него не видно.
-    fn placed(&self, views: &mut TrackingReader) -> Option<PlacedCard> {
+    fn place_card(&self, views: &mut TrackingReader) -> Option<PlacedCard> {
         let text_rect = views.place(&text_area(self.path.clone()))?.1.rect;
         let viewport = views.read::<Viewport>(&self.path)?;
         let (gutter, line_height) = (viewport.grid.gutter, viewport.grid.line as f64);
         let text = views.read::<Text>(&self.path)?;
         let rows = ChangeCardLayout::rows(views.style(), self.lines.len()) as f64;
-        let before = self.before();
+        let next_line = self.next_line();
         // Промежуток виден между строками: место берётся у той из них, что на экране.
-        let above = before.checked_sub(1).map(|line| {
+        let previous_line_end = next_line.checked_sub(1).map(|line| {
             let column = text.snapshot.line(line).chars().count();
 
             ((line, column), 0.0)
         });
-        let below = ((before, 0), -(rows + 1.0) * line_height);
-        let (top, animation) = (above.into_iter().chain([below])).find_map(|(at, shift)| {
-            match text_position(&self.path, at, views)? {
-                PositionOnScreen::Visible(point, animation) => Some((point.y + shift, animation)),
-                PositionOnScreen::OutOfView(_) => None,
-            }
-        })?;
+        let next_line_start = ((next_line, 0), -(rows + 1.0) * line_height);
+        let (top, animation) =
+            (previous_line_end.into_iter().chain([next_line_start])).find_map(|(at, shift)| {
+                match text_position(&self.path, at, views)? {
+                    PositionOnScreen::Visible(point, animation) => {
+                        Some((point.y + shift, animation))
+                    }
+                    PositionOnScreen::OutOfView(_) => None,
+                }
+            })?;
         let (title, note) = (self.title(), self.note());
         let layout = with_measuring_pen(views.style(), views.fonts(), |pen| {
             let size = (text_rect.width as f32, gutter);
@@ -210,13 +213,13 @@ impl ComputeView<Area> for ShownChange {
 impl ComputeView<Place> for ShownChange {
     /// Видимая часть окошка.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
-        let Some(placed) = self.placed(views) else {
+        let Some(placed_card) = self.place_card(views) else {
             return PlaceView::default();
         };
-        let (text_rect, rect) = (placed.text_rect, placed.layout.rect);
+        let (text_rect, rect) = (placed_card.text_rect, placed_card.layout.rect);
         let top = f64::from(rect.top).max(0.0);
         let bottom = (f64::from(rect.top) + rect.height as f64).min(text_rect.height);
-        let visible = Rect::new(
+        let visible_rect = Rect::new(
             text_rect.x + f64::from(rect.left),
             text_rect.y + top,
             rect.width.into(),
@@ -224,8 +227,8 @@ impl ComputeView<Place> for ShownChange {
         );
 
         PlaceView {
-            animation: placed.animation,
-            ..visible.into()
+            animation: placed_card.animation,
+            ..visible_rect.into()
         }
     }
 }
@@ -294,7 +297,7 @@ impl Changes {
         let Some(card) = self.card.get(&()) else {
             return;
         };
-        let gap = Some((card.before(), card.lines.len()));
+        let gap = Some((card.next_line(), card.lines.len()));
         if self.texts.get(&card.path).is_some_and(|it| it.card != gap)
             && let Some(changes) = self.texts.get_mut(&card.path, cx)
         {
@@ -327,7 +330,8 @@ impl Changes {
     /// Окошко закрывается вместе с показом своего текста.
     pub(super) fn sync_card_with_panes(&mut self, cx: &mut Cx<Self>) {
         let is_shown = |path: &PathBuf| {
-            (cx.read::<ShownFiles>(&())).is_some_and(|shown| shown.paths().any(|it| it == path))
+            (cx.read::<ShownFiles>(&()))
+                .is_some_and(|shown_files| shown_files.paths().any(|it| it == path))
         };
         if (self.card.get(&())).is_some_and(|card| !is_shown(&card.path)) {
             self.close_card(cx);
@@ -369,8 +373,9 @@ impl Changes {
             return;
         };
         let files = self.files.get(&()).map(|files| Arc::clone(&files.0));
-        let known = files.and_then(|files| files.iter().find(|file| file.path == name).cloned());
-        let file = known.unwrap_or(ComparedFile {
+        let known_file =
+            files.and_then(|files| files.iter().find(|file| file.path == name).cloned());
+        let file = known_file.unwrap_or(ComparedFile {
             path: name.to_owned(),
             original: None,
             status: GitStatus::Modified,
@@ -385,7 +390,7 @@ impl Changes {
     }
 
     fn placed_card(&self, views: &ViewReader) -> Option<PlacedCard> {
-        self.card.get(&())?.placed(&mut views.as_tracking())
+        self.card.get(&())?.place_card(&mut views.as_tracking())
     }
 
     pub(super) fn card_input(&mut self, input: Input, cx: &mut Cx<Self>) {
@@ -408,8 +413,8 @@ impl Changes {
     }
 
     fn scroll_card(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
-        let placed = self.placed_card(&cx.views());
-        let rows = (self.card.get(&()).zip(placed)).map(|(card, it)| card.rows(&it.layout));
+        let placed_card = self.placed_card(&cx.views());
+        let rows = (self.card.get(&()).zip(placed_card)).map(|(card, it)| card.rows(&it.layout));
         let (line, now) = (cx.style().line() as f64, cx.now);
         if let Some(rows) = rows
             && let Some(card) = self.card.get_mut(&(), cx)
@@ -477,17 +482,17 @@ impl Changes {
             Some(HitSpot::ChangeCard(spot)) => Some(spot),
             _ => None,
         };
-        let Some((card, placed)) = self.card.get(&()).zip(self.placed_card(views)) else {
+        let Some((card, placed_card)) = self.card.get(&()).zip(self.placed_card(views)) else {
             return;
         };
-        let mut layout = placed.layout;
-        let shift = (placed.animation.y).map_or(0.0, |animation| animation.offset(now));
+        let mut layout = placed_card.layout;
+        let shift = (placed_card.animation.y).map_or(0.0, |animation| animation.offset(now));
         layout.rect.top += shift.round() as i32;
         let (title, note) = (card.title(), card.note());
         let top = card.scroll.drawn_top(now);
         let fonts = views.fonts();
         let mut painter = Painter { out, style, fonts };
-        painter.part(placed.text_rect.area(), |painter| {
+        painter.part(placed_card.text_rect.area(), |painter| {
             (card.card((&title, &note))).paint(painter, &layout, top, hovered);
         });
     }

@@ -107,16 +107,16 @@ const fn is_scope_prefix(name: &[u8], scope: &[u8]) -> bool {
 /// рисует только непрозрачными цветами.
 const fn blend_over(base: u32, color: u32) -> u32 {
     let alpha = color & 0xff;
-    let mut mixed = 0;
+    let mut mixed_color = 0;
     let mut shift = 0;
     while shift < 24 {
         let bottom = (base >> shift) & 0xff;
         let top = (color >> (shift + 8)) & 0xff;
-        mixed |= ((bottom * (255 - alpha) + top * alpha + 127) / 255) << shift;
+        mixed_color |= ((bottom * (255 - alpha) + top * alpha + 127) / 255) << shift;
         shift += 8;
     }
 
-    mixed
+    mixed_color
 }
 
 /// Смешивает непрозрачные цвета; `share` - доля `top` из 255.
@@ -259,9 +259,9 @@ impl Theme {
 
     /// Фон слов, которые добавлены и удалены внутри изменённых строк.
     pub fn changed_words(&self) -> (u32, u32) {
-        let over = |color| mix(self.background, color, 0x47);
+        let word_background = |color| mix(self.background, color, 0x47);
 
-        (over(self.added), over(self.deleted))
+        (word_background(self.added), word_background(self.deleted))
     }
 
     /// Подкраска сведений и предупреждения на фоне текста.

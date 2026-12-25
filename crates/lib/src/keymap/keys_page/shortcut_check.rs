@@ -59,14 +59,14 @@ pub fn verdict(
     let others: Vec<_> = (table.iter())
         .filter(|binding| binding.shortcut == shortcut && binding.act != action)
         .collect();
-    let mut rivals: Vec<KeyAction> = Vec::new();
+    let mut conflicting_actions: Vec<KeyAction> = Vec::new();
     for binding in (others.iter()).filter(|binding| row.contexts.contains(&binding.context)) {
-        if !rivals.contains(&binding.act) {
-            rivals.push(binding.act);
+        if !conflicting_actions.contains(&binding.act) {
+            conflicting_actions.push(binding.act);
         }
     }
-    if !rivals.is_empty() {
-        return ShortcutCheck::Collision(rivals);
+    if !conflicting_actions.is_empty() {
+        return ShortcutCheck::Collision(conflicting_actions);
     }
     for binding in &others {
         for &context in row.contexts {

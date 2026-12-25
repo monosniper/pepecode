@@ -18,7 +18,7 @@ pub struct Signature {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignatureList {
     pub list: Vec<Signature>,
-    pub chosen: usize,
+    pub chosen_index: usize,
     /// Перегрузку выбрал пользователь, а не сервер.
     is_chosen_by_user: bool,
     active: Option<usize>,
@@ -31,11 +31,11 @@ impl SignatureList {
         if list.is_empty() {
             return None;
         }
-        let chosen = (result.active_signature.map(|index| index as usize))
+        let chosen_index = (result.active_signature.map(|index| index as usize))
             .filter(|&index| index < list.len());
 
         Some(Self {
-            chosen: chosen.unwrap_or(0),
+            chosen_index: chosen_index.unwrap_or(0),
             is_chosen_by_user: false,
             active: result.active_parameter.map(|index| index as usize),
             list,
@@ -43,8 +43,8 @@ impl SignatureList {
     }
 
     /// Подпись выбранной сигнатуры и диапазон текущего параметра в ней.
-    pub fn shown(&self) -> (&str, Option<Range<usize>>) {
-        let signature = &self.list[self.chosen];
+    pub fn chosen_label(&self) -> (&str, Option<Range<usize>>) {
+        let signature = &self.list[self.chosen_index];
         let active = signature.active.or(self.active);
         let range = active
             .and_then(|index| signature.parameters.get(index))
@@ -64,14 +64,14 @@ impl SignatureList {
             labels.collect::<Vec<_>>()
         };
         if old.is_chosen_by_user && labels(self) == labels(old) {
-            (self.chosen, self.is_chosen_by_user) = (old.chosen, true);
+            (self.chosen_index, self.is_chosen_by_user) = (old.chosen_index, true);
         }
     }
 
     /// Переходит на `step` перегрузок вперёд или назад по кругу.
     pub fn next_overload(&mut self, step: isize) {
         let count = self.list.len() as isize;
-        self.chosen = (self.chosen as isize + step).rem_euclid(count) as usize;
+        self.chosen_index = (self.chosen_index as isize + step).rem_euclid(count) as usize;
         self.is_chosen_by_user = true;
     }
 }
@@ -147,7 +147,7 @@ mod tests {
             "activeParameter": 1,
         });
         let mut signatures = SignatureList::of(self::help(answer).unwrap()).unwrap();
-        let (label, range) = signatures.shown();
+        let (label, range) = signatures.chosen_label();
         assert_eq!(
             label.chars().collect::<Vec<_>>()[range.unwrap()]
                 .iter()
@@ -155,11 +155,11 @@ mod tests {
             "int $б"
         );
         signatures.next_overload(1);
-        assert_eq!(signatures.shown(), ("g(int $x, int $y)", Some(2..8)));
+        assert_eq!(signatures.chosen_label(), ("g(int $x, int $y)", Some(2..8)));
         signatures.next_overload(1);
-        assert_eq!(signatures.chosen, 0);
+        assert_eq!(signatures.chosen_index, 0);
         signatures.next_overload(-1);
-        assert_eq!(signatures.chosen, 1);
+        assert_eq!(signatures.chosen_index, 1);
         assert_eq!(
             SignatureList::of(self::help(json!({"signatures": []})).unwrap()),
             None
@@ -168,7 +168,7 @@ mod tests {
         let outside_answer =
             json!({"signatures": [{"label": "h()", "parameters": [{"label": [5, 9]}]}]});
         let outside = SignatureList::of(self::help(outside_answer).unwrap()).unwrap();
-        assert_eq!(outside.shown(), ("h()", None));
+        assert_eq!(outside.chosen_label(), ("h()", None));
     }
 
     #[test]
@@ -198,15 +198,15 @@ mod tests {
         old.next_overload(1);
         let mut same = signatures(&["f()", "f(a)"]);
         same.keep_choice(&old);
-        assert_eq!(same.chosen, 1);
+        assert_eq!(same.chosen_index, 1);
         let mut other = signatures(&["g()", "g(a)"]);
         other.keep_choice(&old);
-        assert_eq!(other.chosen, 0);
+        assert_eq!(other.chosen_index, 0);
         // Выбор сервера сменяется его же новым выбором.
         let mut answer = signatures(&["f()", "f(a)"]);
-        answer.chosen = 1;
+        answer.chosen_index = 1;
         let mut next_answer = signatures(&["f()", "f(a)"]);
         next_answer.keep_choice(&answer);
-        assert_eq!(next_answer.chosen, 0);
+        assert_eq!(next_answer.chosen_index, 0);
     }
 }

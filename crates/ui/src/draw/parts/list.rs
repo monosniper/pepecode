@@ -163,22 +163,22 @@ impl Painter<'_> {
     /// занятую ширину.
     pub fn code_in_row(
         &mut self,
-        (text, spans, found): (&str, &[Span], (usize, usize)),
+        (text, spans, match_range): (&str, &[Span], (usize, usize)),
         (x, top): (f32, i32),
         max_width: f32,
     ) -> f32 {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let cell = self.width(Face::Mono, "0").max(1.0);
         let max_chars = (max_width / cell).max(0.0) as usize;
-        let hidden_len = hidden_prefix_len(found, max_chars);
+        let hidden_len = hidden_prefix_len(match_range, max_chars);
         let mut shown_text: String = text.chars().skip(hidden_len).take(max_chars).collect();
         if max_chars > 0 && hidden_len + max_chars < text.chars().count() {
             shown_text.pop();
             shown_text.push('…');
         }
         let (found_start, found_end) = (
-            found.0.saturating_sub(hidden_len),
-            found.1.saturating_sub(hidden_len).min(max_chars),
+            match_range.0.saturating_sub(hidden_len),
+            match_range.1.saturating_sub(hidden_len).min(max_chars),
         );
         if found_end > found_start {
             let edges = (x + found_start as f32 * cell, x + found_end as f32 * cell);
@@ -248,11 +248,12 @@ pub fn visible_rows(
     height: usize,
     count: usize,
 ) -> impl Iterator<Item = (usize, i32)> {
-    let (first, hidden) = rows_from(top, row.max(1));
-    let visible_count = (height + hidden).div_ceil(row.max(1));
+    let (first, hidden_height) = rows_from(top, row.max(1));
+    let visible_count = (height + hidden_height).div_ceil(row.max(1));
     let end = (first + visible_count).min(count);
 
-    (first.min(end)..end).map(move |index| (index, ((index - first) * row) as i32 - hidden as i32))
+    (first.min(end)..end)
+        .map(move |index| (index, ((index - first) * row) as i32 - hidden_height as i32))
 }
 
 /// Подвал списка (`pc-list-foot`): высота, поля, промежуток между пунктами.
@@ -260,14 +261,16 @@ pub const LIST_FOOTER_HEIGHT: f32 = 28.0;
 pub(crate) const FOOT_PAD: f32 = 12.0;
 pub(crate) const FOOT_GAP: f32 = 12.0;
 
-/// Сколько символов строки скрыть слева, чтобы найденное `found` вместе с десятком символов после
-/// него поместилось в `max_chars` ячеек. Начало найденного не скрывается никогда.
-pub(crate) fn hidden_prefix_len(found: (usize, usize), max_chars: usize) -> usize {
-    if found.1 <= max_chars {
+/// Сколько символов строки скрыть слева, чтобы найденное `match_range` вместе с десятком символов
+/// после него поместилось в `max_chars` ячеек. Начало найденного не скрывается никогда.
+pub(crate) fn hidden_prefix_len(match_range: (usize, usize), max_chars: usize) -> usize {
+    if match_range.1 <= max_chars {
         return 0;
     }
 
-    (found.1 + 10).saturating_sub(max_chars).min(found.0)
+    (match_range.1 + 10)
+        .saturating_sub(max_chars)
+        .min(match_range.0)
 }
 
 #[cfg(test)]

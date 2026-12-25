@@ -29,15 +29,15 @@ pub struct TextView {
     pub snapshot: Snapshot,
     /// Номер открытия: первая ревизия текста. Она не меняется до закрытия, даже если файл
     /// переименуют.
-    pub opened: u64,
+    pub opening_id: u64,
     /// Первая ревизия истории правок. Если файл перечитан с диска, история начинается заново.
-    pub loaded: u64,
+    pub history_start: u64,
     /// Состояние текста в его истории правок.
     pub state: u64,
     /// Открыт только ради предпросмотра.
     pub temporary: bool,
     /// Есть несохранённые правки.
-    pub dirty: bool,
+    pub is_dirty: bool,
     /// Сколько правок отделяют текст от записанного; `None` - не сосчитать.
     pub unsaved_edits: Option<usize>,
     /// История правок безымянного текста: она уходит в его копию.
@@ -46,7 +46,7 @@ pub struct TextView {
     pub disk: Option<FileStamp>,
     pub language: Option<Language>,
     /// Прочитан ли файл как текст.
-    pub supported: bool,
+    pub is_supported: bool,
     pub line_break: &'static str,
     pub indentation: Indentation,
     /// Перенос строк, если его переключали у этого текста; иначе - по настройке.
@@ -78,9 +78,9 @@ impl PartialEq for TextView {
         let content = |it: &Self| (it.revision(), it.state, it.snapshot.encoding());
         let other_fields = |it: &Self| {
             (
-                it.opened,
-                it.loaded,
-                it.dirty,
+                it.opening_id,
+                it.history_start,
+                it.is_dirty,
                 it.temporary,
                 it.disk,
                 it.language,
@@ -112,13 +112,13 @@ pub struct Row {
     pub to: usize,
     /// Место символа `from` от начала ряда.
     pub first_char_x: f32,
-    pub laid: Arc<Line>,
+    pub laid_line: Arc<Line>,
 }
 
 impl Row {
     /// Граница символа `column` от начала ряда; для символа вне окна - ближайший край окна.
     pub fn char_edge(&self, column: usize) -> f32 {
-        let stops = self.laid.stops();
+        let stops = self.laid_line.stops();
         let index = column.saturating_sub(self.from).min(stops.len() - 1);
 
         self.first_char_x + stops[index]

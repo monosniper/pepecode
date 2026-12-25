@@ -166,7 +166,7 @@ impl Harness {
     }
 
     /// Последняя аварийная копия файла `name`.
-    pub fn rescued(&self, name: &str) -> Option<String> {
+    pub fn rescued_text(&self, name: &str) -> Option<String> {
         let path = self.path(name);
         let mut copies = self.rescue_copies().into_iter().rev();
 
@@ -184,8 +184,8 @@ impl Harness {
     }
 
     /// Каталог, который пользователь выберет в окошке системы.
-    pub fn choose_folder(&self, chosen: Option<PathBuf>) {
-        self.system.state().chosen_folder = chosen;
+    pub fn choose_folder(&self, folder: Option<PathBuf>) {
+        self.system.state().chosen_folder = folder;
     }
 
     /// Чем кончится следующее из ещё не отвеченных системных окон сохранения: выбранный файл, `None` -
@@ -226,7 +226,7 @@ impl Harness {
     }
 
     /// Текст в буфере обмена.
-    pub fn copied(&self) -> Option<String> {
+    pub fn copied_text(&self) -> Option<String> {
         self.system.state().clipboard.text().map(str::to_owned)
     }
 
@@ -313,7 +313,7 @@ impl Harness {
     }
 
     /// Адреса, открытые в браузере с прошлого вызова.
-    pub fn browsed(&self) -> Vec<String> {
+    pub fn browsed_links(&self) -> Vec<String> {
         std::mem::take(&mut self.system.state().opened_urls)
     }
 

@@ -124,8 +124,8 @@
 
 # preview.wide.07 нарисованный сдвиг не плавный
 @ preview/wide.rs
--            .map_or(0.0, |it| it.scroll.drawn(it.left, now))
-+            .map_or(0.0, |it| it.scroll.drawn(it.left, now + std::time::Duration::from_secs(9)))
+-            .map_or(0.0, |it| it.scroll.drawn_position(it.left, now))
++            .map_or(0.0, |it| it.scroll.drawn_position(it.left, now + std::time::Duration::from_secs(9)))
 
 # preview.wide.08 после правки сдвиги остаются у прежних номеров
 @ preview/mod.rs
@@ -203,7 +203,8 @@
 
 # preview.wide.22 сдвиг не доходит до документа
 @ preview/paint.rs
--    document.shift_wide_blocks(|block| text_preview.wide_scrolls.drawn(block, now).round() as f32);
+-    document
+-        .shift_wide_blocks(|block| text_preview.wide_scrolls.drawn_left(block, now).round() as f32);
 
 # preview.wide.23 колесо с Ctrl над широким блоком сдвигает его, а не меняет размер кода
 @ preview/pointer.rs

@@ -275,7 +275,7 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
             panic!("{replies:?}");
         };
         assert_eq!(
-            *answer.found,
+            *answer.answer,
             ServerAnswer::Locations(vec![(h.path("b.rs"), 3, 1)])
         );
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
@@ -296,7 +296,7 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
             panic!("свежий - последним");
         };
         assert_eq!(
-            *answer.found,
+            *answer.answer,
             ServerAnswer::Locations(vec![(h.path("b.rs"), 4, 1)])
         );
     });
@@ -359,7 +359,7 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
         else {
             panic!("исправления");
         };
-        let ServerAnswer::Fixes(actions) = &*answer.found else {
+        let ServerAnswer::Fixes(actions) = &*answer.answer else {
             panic!("{answer:?}");
         };
         let lsp_types::CodeActionOrCommand::CodeAction(action) = &actions[0] else {
@@ -377,7 +377,7 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
         };
         let has_edit = |action: &lsp_types::CodeAction| action.edit.is_some();
         assert!(
-            matches!(&*answer.found, ServerAnswer::ResolvedFix(Some(action)) if has_edit(action))
+            matches!(&*answer.answer, ServerAnswer::ResolvedFix(Some(action)) if has_edit(action))
         );
     });
 }
@@ -658,7 +658,7 @@ fn hierarchy_does_not_send_the_text() {
                 panic!("{method}");
             };
             assert_eq!(
-                *answer.found,
+                *answer.answer,
                 ServerAnswer::TypeHierarchy(vec![type_item.clone()])
             );
         }
@@ -741,8 +741,8 @@ fn panicked_server_is_raised_by_the_request_and_by_another_project() {
         },
     ];
     for (case, restart) in restart_actions.into_iter().enumerate() {
-        for reversed in [false, true] {
-            let mut h = Harness::new(FILES, reversed);
+        for is_order_reversed in [false, true] {
+            let mut h = Harness::new(FILES, is_order_reversed);
             open_rust_file(&mut h);
             h.servers_die();
             h.settle();

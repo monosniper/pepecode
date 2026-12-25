@@ -36,7 +36,7 @@ impl Editor {
             let indent = self.indent(line, usize::MAX);
             let text = format!("{line_break}{indent}{indent_unit}{line_break}{indent}");
             let range = self.selected();
-            let changed = self.edit(
+            let is_changed = self.edit(
                 range.clone(),
                 &self.normalize_line_breaks(&text, range),
                 false,
@@ -48,7 +48,7 @@ impl Editor {
             (self.caret_position, self.anchor, self.goal_column) =
                 (caret_position, caret_position, caret_position.column);
 
-            return changed;
+            return is_changed;
         }
         let start = self
             .selection()
@@ -171,7 +171,7 @@ impl Editor {
 
     /// См. `Command::Replace`.
     pub(super) fn replace(&mut self, edits: Vec<(TextPosition, TextPosition, String)>) -> bool {
-        let mut changed = false;
+        let mut is_changed = false;
         for (start, end, text) in edits {
             let start = self.buffer.index(self.clamp(start));
             let range = start..self.buffer.index(self.clamp(end)).max(start);
@@ -181,13 +181,13 @@ impl Editor {
                 false,
             ) {
                 if let Some(edit) = self.undo.last_mut() {
-                    Arc::make_mut(edit).undone_with_previous = changed;
+                    Arc::make_mut(edit).undone_with_previous = is_changed;
                 }
-                changed = true;
+                is_changed = true;
             }
         }
 
-        changed
+        is_changed
     }
 
     /// См. `Command::ReplaceElsewhere`.
@@ -254,12 +254,12 @@ impl Editor {
     /// с одиночным соседним переводом строки.
     pub(super) fn separate_line_breaks(&self, mut text: String, range: Range<usize>) -> String {
         let rope = &self.buffer.text;
-        let before = range.start.checked_sub(1).map(|index| rope.char(index));
-        let after = (range.end < rope.len_chars()).then(|| rope.char(range.end));
-        if text.starts_with('\n') && before == Some('\r') {
+        let previous_char = range.start.checked_sub(1).map(|index| rope.char(index));
+        let next_char = (range.end < rope.len_chars()).then(|| rope.char(range.end));
+        if text.starts_with('\n') && previous_char == Some('\r') {
             text.insert(0, '\r');
         }
-        if text.ends_with('\r') && after == Some('\n') {
+        if text.ends_with('\r') && next_char == Some('\n') {
             text.push('\n');
         }
 
@@ -269,27 +269,27 @@ impl Editor {
     /// Заменяет символы `range` на `text` и ставит курсор за вставленным. При `is_typed` набранное
     /// подряд продолжает прошлую правку.
     pub(super) fn edit(&mut self, range: Range<usize>, text: &str, is_typed: bool) -> bool {
-        if (range.is_empty() && text.is_empty()) || !self.buffer.supported {
+        if (range.is_empty() && text.is_empty()) || !self.buffer.is_supported {
             return false;
         }
-        let removed = self.buffer.text.slice(range.clone()).to_string();
+        let removed_text = self.buffer.text.slice(range.clone()).to_string();
         self.buffer.replace(range.clone(), text);
-        self.history_size += removed.len() + text.len();
+        self.history_size += removed_text.len() + text.len();
         let id = EDITS.fetch_add(1, Ordering::Relaxed) + 1;
         match self.undo.last_mut() {
             // Прошлая правка тоже была набором, и с тех пор ни одна команда не двигала курсор:
             // новый текст продолжает её.
             Some(last) if is_typed && self.is_typing => {
-                debug_assert!(removed.is_empty());
+                debug_assert!(removed_text.is_empty());
                 let last = Arc::make_mut(last);
-                last.inserted.push_str(text);
+                last.inserted_text.push_str(text);
                 last.id = id;
             }
             _ => self.undo.push(Arc::new(Edit {
                 id,
                 start: range.start,
-                removed,
-                inserted: text.to_owned(),
+                removed_text,
+                inserted_text: text.to_owned(),
                 position: self.caret_position,
                 anchor: self.anchor,
                 other_carets: Vec::new(),
@@ -377,13 +377,13 @@ impl Editor {
     /// скобок, а при `quotes` - и между двумя одинаковыми кавычками.
     fn between_pair(&self, quotes: bool) -> bool {
         let (index, rope) = (self.buffer.index(self.caret_position), &self.buffer.text);
-        let (Some(before), true) = (
+        let (Some(previous_char), true) = (
             index.checked_sub(1),
             self.selection().is_none() && index < rope.len_chars(),
         ) else {
             return false;
         };
-        let (open, close) = (rope.char(before), rope.char(index));
+        let (open, close) = (rope.char(previous_char), rope.char(index));
 
         PAIRS.contains(&(open, close)) || (quotes && QUOTES.contains(&open) && open == close)
     }

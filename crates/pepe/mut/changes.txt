@@ -48,7 +48,7 @@
 
 # changes.10 отметки ждут сравнения и не едут за набором
 @ changes/lines.rs
--            Some(edits) => Some(diff::shift_changes(&known.changes, edits)),
+-            Some(edits) => Some(diff::shift_changes(&known_text.changes, edits)),
 +            Some(_) => None,
 
 # changes.11 после правки текст заново не сравнивается

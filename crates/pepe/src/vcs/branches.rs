@@ -128,7 +128,7 @@ impl Vcs {
         let Some(popup) = self.branches.get(&()) else {
             return;
         };
-        let (rows, shown, total) = rows(self, popup.purpose, popup.field.text());
+        let (rows, shown_count, total) = rows(self, popup.purpose, popup.field.text());
         let is_same = |row: &Row, other: &Row| match (row, other) {
             (Row::Branch(branch), Row::Branch(other)) => branch.name == other.name,
             _ => row == other,
@@ -143,7 +143,7 @@ impl Vcs {
         let Some(popup) = self.branches.get_mut(&(), cx) else {
             return;
         };
-        (popup.rows, popup.counts) = (rows, (shown, total));
+        (popup.rows, popup.counts) = (rows, (shown_count, total));
         match kept_row.is_some() {
             // Список с сервера пришёл позже: прокрутка остаётся на месте.
             true => popup.list.select_without_scroll(selected),
@@ -274,7 +274,7 @@ impl Vcs {
                 self.edit_field(cx, |field, cx| {
                     field.act_with_clipboard(
                         action,
-                        move |pasted| VcsMsg::Pasted(number, pasted),
+                        move |clipboard| VcsMsg::Pasted(number, clipboard),
                         cx,
                     )
                 });
@@ -529,8 +529,8 @@ impl Vcs {
         let (Some(popup), Some(anchor)) = (self.branches.get(&()), branches_anchor(views)) else {
             return;
         };
-        let (shown, total) = popup.counts;
-        let counter = Phrase::ShownBranches { shown, total }.to_string();
+        let (shown_count, total) = popup.counts;
+        let counter = Phrase::ShownBranches { shown_count, total }.to_string();
         let is_branch = popup.selected_branch().is_some();
         let view = BranchesView {
             input: popup.field.input(),

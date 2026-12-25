@@ -121,11 +121,11 @@ fn kind_of_the_tab_comes_from_the_name_of_the_file() {
             viewer_content(h, "a.zip"),
             Some(ViewerContentView::Archive { .. })
         ));
-        let before = h.text("a.zip");
+        let old_text = h.text("a.zip");
         h.type_in("y");
         h.settle();
-        assert_eq!(h.text("a.zip"), before, "архив не правится");
-        assert!(!h.dirty("a.zip"));
+        assert_eq!(h.text("a.zip"), old_text, "архив не правится");
+        assert!(!h.is_dirty("a.zip"));
     });
 }
 
@@ -255,7 +255,7 @@ impl System for PanickingSystem {
     fn forget_own_rescued(&self, _: &Path, _: u64) {
         panic_always()
     }
-    fn rescued(&self, _: &Path) -> RescuedFiles {
+    fn rescued_files(&self, _: &Path) -> RescuedFiles {
         panic_always()
     }
     fn forget_rescued(&self, _: &[PathBuf]) {
@@ -443,7 +443,7 @@ fn work_losing_thread(h: &mut Harness, lost_work: &str) -> usize {
     loop {
         let works = h.exec.take_works();
         let is_idle = works.is_empty();
-        let finished = works
+        let finished_works = works
             .into_iter()
             .map(|work| match work.name() == Some(lost_work) {
                 true => {
@@ -452,8 +452,8 @@ fn work_losing_thread(h: &mut Harness, lost_work: &str) -> usize {
                 }
                 false => work.run(&*h.system),
             });
-        let finished: Vec<_> = finished.collect();
-        h.finish(finished);
+        let finished_works: Vec<_> = finished_works.collect();
+        h.finish(finished_works);
         if !h.exec.receive_background() && is_idle {
             return lost_count;
         }
@@ -519,8 +519,8 @@ fn count_preview_works(h: &mut Harness) -> usize {
             .iter()
             .filter(|it| it.name() == Some("preview"))
             .count();
-        let finished: Vec<_> = works.into_iter().map(|work| work.run(&*h.system)).collect();
-        h.finish(finished);
+        let finished_works: Vec<_> = works.into_iter().map(|work| work.run(&*h.system)).collect();
+        h.finish(finished_works);
         if !h.exec.receive_background() && is_idle {
             return count;
         }

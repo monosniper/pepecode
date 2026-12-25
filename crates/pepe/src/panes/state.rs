@@ -18,8 +18,8 @@ pub(super) enum DropTarget {
     Row { pane: PaneId, index: usize },
     /// В конец вкладок панели.
     Pane(PaneId),
-    /// В новую панель у стороны `side` панели `beside`.
-    NewPane { beside: PaneId, side: Side },
+    /// В новую панель у стороны `side` панели `neighbour_pane`.
+    NewPane { neighbour_pane: PaneId, side: Side },
     /// У края панели, где новой панели не хватит места: вкладка останется на своём.
     NoRoom,
 }
@@ -64,8 +64,8 @@ impl PanesState {
     }
 
     /// Файл активной панели.
-    pub(super) fn shown(&self) -> Option<&PathBuf> {
-        self.active_pane()?.shown.as_ref()
+    pub(super) fn shown_path(&self) -> Option<&PathBuf> {
+        self.active_pane()?.shown_path.as_ref()
     }
 
     /// Панель, в которой лежит вкладка, и её номер в этой панели.
@@ -138,8 +138,8 @@ impl PanesState {
         };
         if let Some(pane) = self.pane_mut(id) {
             pane.tabs.remove(index);
-            if pane.shown.as_ref() == Some(path) {
-                pane.shown = pane.tabs.get(index).or(pane.tabs.last()).cloned();
+            if pane.shown_path.as_ref() == Some(path) {
+                pane.shown_path = pane.tabs.get(index).or(pane.tabs.last()).cloned();
             }
         }
     }
@@ -155,16 +155,16 @@ impl PanesState {
             && let Some(pane) = self.pane_mut(id)
         {
             pane.tabs[index].clone_from(new);
-            if pane.shown.as_ref() == Some(old) {
-                pane.shown = Some(new.clone());
+            if pane.shown_path.as_ref() == Some(old) {
+                pane.shown_path = Some(new.clone());
             }
         }
     }
 
-    /// Заводит пустую панель со стороны `side` от `beside`.
-    fn add_pane(&mut self, beside: PaneId, side: Side) -> PaneId {
+    /// Заводит пустую панель со стороны `side` от `neighbour_pane`.
+    fn add_pane(&mut self, neighbour_pane: PaneId, side: Side) -> PaneId {
         let id = self.new_id();
-        self.splits.insert(id, beside, side);
+        self.splits.insert(id, neighbour_pane, side);
         self.panes.push(PaneTabs {
             id,
             ..PaneTabs::default()
@@ -211,16 +211,16 @@ impl PanesState {
         self.show(path);
     }
 
-    /// Переносит вкладку в новую панель со стороны `side` от панели `beside`. Возвращает `false`,
-    /// если вкладка в своей панели одна и новая панель ничего бы не изменила.
-    pub(super) fn try_split(&mut self, path: &PathBuf, beside: PaneId, side: Side) -> bool {
+    /// Переносит вкладку в новую панель со стороны `side` от панели `neighbour_pane`. Возвращает
+    /// `false`, если вкладка в своей панели одна и новая панель ничего бы не изменила.
+    pub(super) fn try_split(&mut self, path: &PathBuf, neighbour_pane: PaneId, side: Side) -> bool {
         let Some((from, _)) = self.find(path) else {
             return false;
         };
-        if from == beside && !self.can_split(from) {
+        if from == neighbour_pane && !self.can_split(from) {
             return false;
         }
-        let to = self.add_pane(beside, side);
+        let to = self.add_pane(neighbour_pane, side);
         self.move_to(path, to);
 
         true
@@ -261,7 +261,10 @@ impl PanesState {
             return false;
         };
         let (to, drop_index) = match drop_target {
-            DropTarget::NewPane { beside, side } => return self.try_split(path, beside, side),
+            DropTarget::NewPane {
+                neighbour_pane,
+                side,
+            } => return self.try_split(path, neighbour_pane, side),
             DropTarget::NoRoom => return false,
             DropTarget::Pane(to) if to == from => return false,
             DropTarget::Pane(to) => {
@@ -316,7 +319,7 @@ impl PanesState {
         if let Some((id, _)) = self.find(path)
             && let Some(pane) = self.pane_mut(id)
         {
-            pane.shown = Some(path.clone());
+            pane.shown_path = Some(path.clone());
             self.active = id;
         }
     }
@@ -330,7 +333,7 @@ impl PanesState {
     /// Вкладка активной панели на `step` дальше показанной; за последней идёт первая.
     pub(super) fn next_tab(&self, step: isize) -> Option<PathBuf> {
         let tabs = &self.active_pane()?.tabs;
-        let index = tabs.iter().position(|it| Some(it) == self.shown())? as isize + step;
+        let index = tabs.iter().position(|it| Some(it) == self.shown_path())? as isize + step;
 
         tabs.get(index.rem_euclid(tabs.len() as isize) as usize)
             .cloned()
@@ -350,7 +353,7 @@ impl PanesState {
             let tabs = pane.tabs.iter().enumerate();
             let tabs = tabs.filter(|(other, _)| action.closes(index, *other));
 
-            tabs.map(|(_, path)| (path.clone(), Some(path) == pane.shown.as_ref()))
+            tabs.map(|(_, path)| (path.clone(), Some(path) == pane.shown_path.as_ref()))
         });
         let (shown_tabs, other_tabs): (Vec<_>, Vec<_>) =
             closed_tabs.partition(|(_, is_shown)| *is_shown);
@@ -374,34 +377,34 @@ impl PanesState {
         TabOrder {
             panes: panes.map(|(pane, &id)| PaneTabs { id, ..pane }).collect(),
             splits: order.splits.map(|splits| splits.renumbered(&new_id)),
-            shown: order.shown,
+            shown_path: order.shown_path,
         }
     }
 
     /// Расставляет вкладки по порядку прошлого сеанса `order`; остальные встают за ними в своей
     /// панели. Показанный в сеансе файл показывается, только если его вкладка появилась сейчас
-    /// (`added`).
-    pub(super) fn restore_order(&mut self, order: &TabOrder, added: &[PathBuf]) {
+    /// (`added_paths`).
+    pub(super) fn restore_order(&mut self, order: &TabOrder, added_paths: &[PathBuf]) {
         let open_tabs: Vec<PathBuf> = (self.panes.iter())
             .flat_map(|pane| pane.tabs.iter().cloned())
             .collect();
         for pane in &mut self.panes {
             pane.tabs.retain(|path| !order.contains(path));
         }
-        for saved in &order.panes {
-            let mut tabs = saved.tabs.clone();
+        for saved_pane in &order.panes {
+            let mut tabs = saved_pane.tabs.clone();
             tabs.retain(|path| open_tabs.contains(path));
             // Без дерева разрезов вкладки встают в первую панель, если их прежней уже нет.
-            let id = match self.pane(saved.id).is_none() && order.splits.is_none() {
+            let id = match self.pane(saved_pane.id).is_none() && order.splits.is_none() {
                 true => self.panes[0].id,
-                false => saved.id,
+                false => saved_pane.id,
             };
             if let Some(pane) = self.pane_mut(id) {
                 tabs.append(&mut pane.tabs);
                 pane.tabs = tabs;
             } else {
                 self.panes.push(PaneTabs {
-                    id: saved.id,
+                    id: saved_pane.id,
                     tabs,
                     ..PaneTabs::default()
                 });
@@ -419,26 +422,29 @@ impl PanesState {
             self.splits = splits;
             self.sort_panes();
         }
-        let is_added = |path: &&PathBuf| added.contains(path);
+        let is_added = |path: &&PathBuf| added_paths.contains(path);
         for pane in &mut self.panes {
-            let saved = order.panes.iter().find(|saved| saved.id == pane.id);
-            let saved_shown = saved
-                .and_then(|saved| saved.shown.as_ref())
+            let saved_pane = order
+                .panes
+                .iter()
+                .find(|saved_pane| saved_pane.id == pane.id);
+            let saved_shown = saved_pane
+                .and_then(|saved_pane| saved_pane.shown_path.as_ref())
                 .filter(is_added);
-            if let Some(shown) = saved_shown.filter(|path| pane.tabs.contains(path)) {
-                pane.shown = Some(shown.clone());
+            if let Some(saved_path) = saved_shown.filter(|path| pane.tabs.contains(path)) {
+                pane.shown_path = Some(saved_path.clone());
             }
             if pane
-                .shown
+                .shown_path
                 .as_ref()
-                .is_some_and(|shown| !pane.tabs.contains(shown))
+                .is_some_and(|shown_path| !pane.tabs.contains(shown_path))
             {
-                pane.shown = None;
+                pane.shown_path = None;
             }
         }
         self.collapse_empty();
-        if let Some(shown) = order.shown.as_ref().filter(is_added) {
-            self.show(shown);
+        if let Some(shown_path) = order.shown_path.as_ref().filter(is_added) {
+            self.show(shown_path);
         }
     }
 
@@ -450,16 +456,16 @@ impl PanesState {
             .map(|pane| pane.id)
             .collect();
         for id in empty_panes {
-            if let Some(heir) = self.splits.remove(id) {
+            if let Some(successor) = self.splits.remove(id) {
                 self.panes.retain(|pane| pane.id != id);
                 if self.active == id {
-                    self.active = heir;
+                    self.active = successor;
                 }
             }
         }
         for pane in &mut self.panes {
-            if pane.shown.is_none() {
-                pane.shown = pane.tabs.last().cloned();
+            if pane.shown_path.is_none() {
+                pane.shown_path = pane.tabs.last().cloned();
             }
         }
     }
@@ -473,7 +479,7 @@ mod tests {
     fn picture(panes: &PanesState) -> String {
         let pane_words = |pane: &PaneTabs| {
             let tabs = pane.tabs.iter().map(|path| {
-                let is_shown = pane.shown.as_ref() == Some(path);
+                let is_shown = pane.shown_path.as_ref() == Some(path);
                 let name = path.display();
 
                 if is_shown {
@@ -495,7 +501,7 @@ mod tests {
         words.join("|")
     }
 
-    fn opened(names: &[(&str, bool)]) -> PanesState {
+    fn panes_with_tabs(names: &[(&str, bool)]) -> PanesState {
         let mut panes = PanesState::default();
         for (name, in_other_pane) in names {
             let path = PathBuf::from(name);
@@ -509,8 +515,8 @@ mod tests {
 
     #[test]
     fn single_tab_has_no_neighbour_pane() {
-        assert_eq!(picture(&opened(&[("a", true)])), "*[a]");
-        let mut panes = opened(&[("a", false)]);
+        assert_eq!(picture(&panes_with_tabs(&[("a", true)])), "*[a]");
+        let mut panes = panes_with_tabs(&[("a", false)]);
         assert!(!panes.try_move_aside(&"a".into()));
         for side in Side::ALL {
             assert!(!panes.try_move(&"a".into(), side));
@@ -520,7 +526,7 @@ mod tests {
 
     #[test]
     fn aside_is_the_neighbour_of_the_active_pane() {
-        let mut panes = opened(&[("a", false), ("b", false), ("c", true)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false), ("c", true)]);
         assert_eq!(picture(&panes), "a [b]|*[c]");
         assert!(panes.try_move_aside(&"c".into()));
         assert_eq!(picture(&panes), "*a b [c]");
@@ -531,7 +537,7 @@ mod tests {
         panes.place_tab(&"d".into(), true);
         assert_eq!(picture(&panes), "[b] c d|*[a]");
         // Под одной панелью - другая: соседняя и она.
-        let mut panes = opened(&[("a", false), ("b", false)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false)]);
         assert!(panes.try_move(&"b".into(), Side::Bottom));
         panes.place_tab(&"c".into(), true);
         assert_eq!(picture(&panes), "[a] c|*[b]");
@@ -539,7 +545,7 @@ mod tests {
 
     #[test]
     fn closed_tab_gives_way_to_the_next_one_and_an_empty_pane_is_closed() {
-        let mut panes = opened(&[("a", false), ("b", false), ("c", false), ("d", true)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false), ("c", false), ("d", true)]);
         panes.show(&"b".into());
         panes.close(&"b".into());
         assert_eq!(picture(&panes), "*a [c]|[d]");
@@ -547,7 +553,7 @@ mod tests {
         assert_eq!(picture(&panes), "*[a]|[d]");
         panes.close(&"a".into());
         assert_eq!(picture(&panes), "*[d]");
-        let mut panes = opened(&[("a", false), ("b", true)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", true)]);
         panes.close(&"a".into());
         assert_eq!(picture(&panes), "*[b]");
         panes.close(&"b".into());
@@ -556,7 +562,7 @@ mod tests {
 
     #[test]
     fn moved_tab_goes_to_the_neighbour_or_opens_a_pane() {
-        let mut panes = opened(&[("a", false), ("b", false), ("c", false)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false), ("c", false)]);
         assert!(panes.try_move(&"b".into(), Side::Left));
         assert_eq!(picture(&panes), "*[b]|a [c]");
         assert!(!panes.try_move(&"b".into(), Side::Left), "она там одна");
@@ -578,15 +584,15 @@ mod tests {
         );
         // Разрез вправо не занимает уже стоящую справа панель.
         assert!(panes.try_move(&"b".into(), Side::Top));
-        let beside = panes.active;
-        assert!(panes.try_split(&"b".into(), beside, Side::Right));
+        let neighbour_pane = panes.active;
+        assert!(panes.try_split(&"b".into(), neighbour_pane, Side::Right));
         assert_eq!(picture(&panes), "[a]|*[b]|[c]");
         assert_eq!(panes.splits.to_text(), "(right 0.25 * 0.25 * 0.5 *)");
     }
 
     #[test]
     fn dropped_tab_takes_the_slot_under_the_pointer() {
-        let mut panes = opened(&[("a", false), ("b", false), ("c", false)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false), ("c", false)]);
         let first = panes.active;
         let row = |pane, index| DropTarget::Row { pane, index };
         assert!(
@@ -599,7 +605,10 @@ mod tests {
         assert_eq!(picture(&panes), "*b c [a]");
         assert!(panes.try_drop_tab(&"a".into(), row(first, 0)));
         assert_eq!(picture(&panes), "*[a] b c");
-        let new_pane = |beside, side| DropTarget::NewPane { beside, side };
+        let new_pane = |neighbour_pane, side| DropTarget::NewPane {
+            neighbour_pane,
+            side,
+        };
         assert!(panes.try_drop_tab(&"a".into(), new_pane(first, Side::Right)));
         assert_eq!(picture(&panes), "[b] c|*[a]");
         let second = panes.active;
@@ -620,7 +629,7 @@ mod tests {
 
     #[test]
     fn rows_stay_scrolled_with_their_pane() {
-        let mut panes = opened(&[("a", false), ("b", false), ("c", true)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false), ("c", true)]);
         let first_rows = |panes: &PanesState| {
             let panes = panes.panes.iter();
 
@@ -637,7 +646,7 @@ mod tests {
 
     #[test]
     fn cycle_goes_round_its_own_pane() {
-        let mut panes = opened(&[("a", false), ("b", false), ("c", true), ("d", false)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false), ("c", true), ("d", false)]);
         assert_eq!(picture(&panes), "a [b]|*c [d]");
         assert_eq!(panes.next_tab(1), Some("c".into()));
         panes.show(&"a".into());
@@ -647,7 +656,7 @@ mod tests {
 
     #[test]
     fn closing_takes_the_pane_of_the_tab_and_the_shown_one_last() {
-        let mut panes = opened(&[("a", false), ("b", false), ("c", false), ("d", true)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false), ("c", false), ("d", true)]);
         panes.show(&"b".into());
         let closed_by = |action| {
             let paths = panes.tabs_to_close(&"b".into(), action).into_iter();
@@ -662,7 +671,7 @@ mod tests {
         assert_eq!(closed_by(TabsToClose::All), "acb");
         assert_eq!(closed_by(TabsToClose::Pane), "acb");
         assert_eq!(closed_by(TabsToClose::AllPanes), "acbd");
-        let single_pane = opened(&[("a", false), ("b", false)]);
+        let single_pane = panes_with_tabs(&[("a", false), ("b", false)]);
         assert!(
             (single_pane.tabs_to_close(&"b".into(), TabsToClose::Pane)).is_empty(),
             "единственная панель не закрывается"
@@ -671,7 +680,7 @@ mod tests {
 
     #[test]
     fn merged_panes_leave_their_tabs_in_order_in_the_active_one() {
-        let mut panes = opened(&[("a", false), ("b", false), ("c", true), ("d", false)]);
+        let mut panes = panes_with_tabs(&[("a", false), ("b", false), ("c", true), ("d", false)]);
         assert!(panes.try_move(&"d".into(), Side::Bottom));
         panes.show(&"c".into());
         assert_eq!(picture(&panes), "a [b]|*[c]|[d]");
@@ -687,9 +696,9 @@ mod tests {
     /// открылась её первая вкладка.
     #[test]
     fn saved_panes_come_to_their_places_one_by_one() {
-        let saved_pane = |tabs: &[&str], shown: &str| PaneTabs {
+        let saved_pane = |tabs: &[&str], shown_name: &str| PaneTabs {
             tabs: tabs.iter().map(PathBuf::from).collect(),
-            shown: Some(shown.into()),
+            shown_path: Some(shown_name.into()),
             ..PaneTabs::default()
         };
         let mut panes = PanesState::default();
@@ -701,7 +710,7 @@ mod tests {
                 saved_pane(&["d", "e"], "e"),
             ],
             splits: SplitTree::parse("(right 0.3 * 0.2 * 0.5 (down 0.6 * 0.4 *))"),
-            shown: Some("d".into()),
+            shown_path: Some("d".into()),
         });
         let mut steps = Vec::new();
         for name in ["d", "x", "b", "c", "a", "e"] {

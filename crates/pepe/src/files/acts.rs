@@ -36,7 +36,7 @@ impl Files {
             },
             area: TREE,
             anchor: Anchor::Point(at),
-            acts: actions,
+            actions,
             enabled: Vec::new(),
         });
     }
@@ -208,7 +208,7 @@ impl Files {
             KeyAction::EditRedo => cx.send(FileOpsMsg::Redo),
             KeyAction::EditCopy | KeyAction::EditCut => cx.send(FileOpsMsg::Clip {
                 paths: marked_paths(),
-                cut: action == KeyAction::EditCut,
+                is_cut: action == KeyAction::EditCut,
             }),
             KeyAction::EditPaste => {
                 if let Some(dir) = self.target_folder() {

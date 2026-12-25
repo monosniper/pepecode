@@ -319,8 +319,8 @@ impl PdfTab {
         let line = frame.line as f64;
         let page_spans = self.page_spans(frame);
         let pages = PdfPages {
-            placed: &page_spans,
-            drawn: &self.page_pictures,
+            page_spans: &page_spans,
+            page_pictures: &self.page_pictures,
             left: frame.left,
             width: frame.width,
             top: self.pages_scroll.drawn_top(now) * line,
@@ -338,7 +338,7 @@ impl PdfTab {
         now: Instant,
     ) -> PdfStrip<'a> {
         PdfStrip {
-            placed: spans,
+            page_spans: spans,
             thumbs: &self.thumbnail_pictures,
             left: frame.strip,
             width: frame.thumb,

@@ -62,6 +62,13 @@ pub fn run() -> ExitCode {
     ])
 }
 
+/// Проверяет, что грамматика `name` установлена: без неё замер подсветки мерил бы пустую работу.
+fn assert_grammar(name: &str) {
+    if let Err(error) = pepe_lib::lang::grammars::load(name) {
+        panic!("грамматика {name}: {error}");
+    }
+}
+
 /// Окно без дисплея с кадром в память.
 struct MeasuredWindow {
     headless: HeadlessWindow,
@@ -89,7 +96,7 @@ impl MeasuredWindow {
         headless.exec.send(ConfigMsg::SettingsPath {
             file: None,
             home,
-            shown: String::new(),
+            display_path: String::new(),
         });
 
         MeasuredWindow {
@@ -144,13 +151,13 @@ impl MeasuredWindow {
                 self.headless.exec.wake();
                 continue;
             }
-            let Some(remaining) = MAX_WAIT.checked_sub(start.elapsed()) else {
+            let Some(remaining_time) = MAX_WAIT.checked_sub(start.elapsed()) else {
                 return false;
             };
-            if self.headless.pending() == 0 {
+            if self.headless.pending_count() == 0 {
                 return is_done(self);
             }
-            if !self.headless.wait(remaining) {
+            if !self.headless.wait(remaining_time) {
                 return false;
             }
         }
@@ -184,7 +191,7 @@ impl MeasuredWindow {
 
     /// Ждёт, пока кончатся все работы и не останется наступивших сроков.
     fn run_until_idle(&mut self) {
-        if !self.run_until(|_| false) && self.headless.pending() > 0 {
+        if !self.run_until(|_| false) && self.headless.pending_count() > 0 {
             println!("работы полос не кончились за {MAX_WAIT:?}");
         }
     }

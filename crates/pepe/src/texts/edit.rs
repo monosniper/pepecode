@@ -217,18 +217,18 @@ impl Texts {
         let revision = open_text.editor().buffer().revision();
         let views = cx.views();
         let ids = views.ids::<LineGaps>().filter(|(_, it)| it == path);
-        let published: Vec<_> = ids.filter_map(|id| views.read::<LineGaps>(id)).collect();
-        if published.iter().any(|it| it.revision != revision) {
+        let line_gaps: Vec<_> = ids.filter_map(|id| views.read::<LineGaps>(id)).collect();
+        if line_gaps.iter().any(|it| it.revision != revision) {
             return;
         }
-        let revealed = published.iter().find(|it| it.is_revealed);
+        let revealed = line_gaps.iter().find(|it| it.is_revealed);
         let revealed = revealed.and_then(|it| it.gaps.first()).copied();
-        let gaps = published.iter().flat_map(|it| it.gaps.iter().copied());
+        let gaps = line_gaps.iter().flat_map(|it| it.gaps.iter().copied());
         let (gaps, now) = (gaps.collect(), cx.now);
-        let folds: Vec<_> = (published.iter())
+        let folds: Vec<_> = (line_gaps.iter())
             .flat_map(|it| it.folds.iter().copied())
             .collect();
-        let old_line_count = published.iter().find_map(|it| it.old_line_count);
+        let old_line_count = line_gaps.iter().find_map(|it| it.old_line_count);
         let is_new = revealed.is_some_and(|gap| !open_text.editor().gaps().contains(&gap));
         let visible_size = self.visible_size(path, cx);
         if let Some(open_text) = self.open_texts.get_mut(path, cx) {

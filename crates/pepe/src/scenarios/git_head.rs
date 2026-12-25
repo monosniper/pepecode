@@ -8,8 +8,8 @@ const FILES: &[(&str, &str)] = &[("a.rs", "a\n"), ("b.rs", "b\n"), ("d.rs", "d\n
 
 /// Окно проекта `FILES` на ветке `trunk`. В ветке `другая` правлены `a.rs` и `b.rs`, добавлен
 /// `c.rs` и удалён `d.rs`.
-fn repo_with_branch(reversed: bool) -> Harness {
-    let mut h = Harness::not_started(FILES, reversed);
+fn repo_with_branch(is_order_reversed: bool) -> Harness {
+    let mut h = Harness::not_started(FILES, is_order_reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "-m", "начало"]);
@@ -27,9 +27,9 @@ fn repo_with_branch(reversed: bool) -> Harness {
 }
 
 fn both_orders(scenario: impl Fn(&mut Harness)) {
-    for reversed in [false, true] {
+    for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = repo_with_branch(reversed);
+        let mut h = repo_with_branch(is_order_reversed);
         h.open("a.rs", false);
         h.settle();
         h.take_notices();

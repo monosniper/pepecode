@@ -49,7 +49,7 @@ fn three_panes(h: &mut Harness) {
 fn edit(h: &mut Harness, name: &str) {
     h.click(&h.text_area(name), 0, 0);
     h.key("x");
-    assert!(h.dirty(name));
+    assert!(h.is_dirty(name));
 }
 
 fn is_asking(h: &Harness) -> bool {
@@ -185,7 +185,7 @@ fn pane_with_unsaved_tabs_closes_after_the_answer() {
         h.settle();
         assert_eq!(h.tabs(), "!*c.txt|*d.txt");
         assert_eq!(h.on_disk("b.txt"), "б\n");
-        assert!(h.dirty("d.txt"), "другая панель не тронута");
+        assert!(h.is_dirty("d.txt"), "другая панель не тронута");
     });
 }
 
@@ -202,7 +202,7 @@ fn merged_panes_keep_every_tab_and_their_order() {
         assert_eq!(h.tabs(), "!a.txt b.txt *c.txt d.txt|");
         assert_eq!(h.splits(), "*");
         assert_eq!(h.focus(), h.text_area("c.txt"));
-        assert!(h.dirty("c.txt"));
+        assert!(h.is_dirty("c.txt"));
         h.key(MERGE);
         assert_eq!(h.tabs(), "!a.txt b.txt *c.txt d.txt|");
         assert_eq!(h.notice(), Some((t(UiText::NothingToMerge), Tone::Error)));

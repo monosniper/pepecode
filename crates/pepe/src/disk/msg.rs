@@ -90,7 +90,7 @@ pub enum DiskMsg {
     /// Пришёл ответ меню или окошка о кодировке текста `path`.
     EncodingAnswered {
         path: PathBuf,
-        pick: EncodingQuestion,
+        question: EncodingQuestion,
         answer: Reply<PopupAnswer>,
     },
     /// Файл прочитан в кодировке, выбранной для текста ревизии `revision`.
@@ -177,7 +177,7 @@ pub enum DiskState {
     ForeignContent {
         buffer: Buffer,
         /// Отступ, угаданный по прочитанному.
-        detected: IndentationLayer,
+        detected_indentation: IndentationLayer,
         stamp: FileStamp,
     },
     /// Файл не читается; `error` - причина, если о ней ещё не сообщали.
@@ -192,7 +192,7 @@ pub enum DiskState {
 pub struct RereadFile {
     pub buffer: Buffer,
     /// Отступ, угаданный по прочитанному.
-    pub detected: IndentationLayer,
+    pub detected_indentation: IndentationLayer,
     pub stamp: FileStamp,
 }
 
@@ -251,7 +251,7 @@ pub struct ReplaceSummary {
     pub count: usize,
     pub files: usize,
     /// Файлы, в которых заменить не удалось, с причиной.
-    pub failed: Vec<String>,
+    pub errors: Vec<String>,
     /// Файлов в проекте больше предела обхода: до остальных замена не дошла.
     pub is_truncated: bool,
 }
@@ -264,13 +264,13 @@ impl ReplaceSummary {
         if self.is_truncated {
             message = Phrase::ReplaceTruncated(&message).to_string();
         }
-        if self.failed.is_empty() {
+        if self.errors.is_empty() {
             return match self.is_truncated {
                 true => StatusMsg::Show(message),
                 false => StatusMsg::Done(message),
             };
         }
-        let (message, failures) = (&message, &self.failed.join(", "));
+        let (message, failures) = (&message, &self.errors.join(", "));
 
         StatusMsg::Fail(
             Phrase::NotReplaced {
@@ -315,11 +315,11 @@ impl SaveFailure {
 
 #[derive(Debug)]
 pub enum DiskEvent {
-    /// Файлы изменены снаружи; `moved` - те из них, что появились, пропали или переименованы.
-    /// `all` - могло измениться всё, и списки пусты.
+    /// Файлы изменены снаружи; `created_or_deleted` - те из них, что появились, пропали или
+    /// переименованы. `all` - могло измениться всё, и списки пусты.
     Changed {
         paths: Vec<PathBuf>,
-        moved: Vec<PathBuf>,
+        created_or_deleted: Vec<PathBuf>,
         all: bool,
     },
     /// Запись файла кончилась; `failure` - почему она не удалась.

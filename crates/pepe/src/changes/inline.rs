@@ -58,22 +58,22 @@ const OLD_COLORS: &str = "request colors";
 pub(super) struct Inline {
     pub(super) diff: Arc<InlineDiff>,
     /// Прежние строки, с которых начинаются развёрнутые куски без изменений.
-    expanded: BTreeSet<usize>,
+    expanded_folds: BTreeSet<usize>,
 }
 
 impl Inline {
     /// Ряды для удалённых строк и подписей свёрнутого.
     pub(super) fn gaps(&self) -> Vec<Gap> {
-        let removed = self.diff.changes.iter().map(|change| Gap {
-            before: change.new.start,
+        let removed_gaps = self.diff.changes.iter().map(|change| Gap {
+            next_line: change.new.start,
             rows: change.old.len(),
         });
         let folds = self.diff.folds.iter().map(|(_, last)| Gap {
-            before: last + 1,
+            next_line: last + 1,
             rows: 1,
         });
 
-        removed.chain(folds).collect()
+        removed_gaps.chain(folds).collect()
     }
 }
 
@@ -143,45 +143,46 @@ impl Changes {
     pub(super) fn sync_inline(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let is_review = (cx.read::<ComparedCommit>(&())).is_some_and(|it| it.is_review);
         let text = cx.read::<Text>(path);
-        let known = self
+        let known_text = self
             .texts
             .get(path)
             .filter(|it| is_review && !it.changes.is_empty());
-        let Some((known, text)) = known.zip(text) else {
+        let Some((known_text, text)) = known_text.zip(text) else {
             self.headers.remove(path, cx);
             if self.texts.get(path).is_some_and(|it| it.inline.is_some())
-                && let Some(known) = self.texts.get_mut(path, cx)
+                && let Some(known_text) = self.texts.get_mut(path, cx)
             {
-                known.inline = None;
+                known_text.inline = None;
             }
             return;
         };
-        let old = match &known.old {
+        let old = match &known_text.old {
             Some(OldText::Known(old)) => old.clone(),
             _ => pepe_core::Buffer::empty(path).snapshot(),
         };
         let line_count = text.snapshot.line_count();
-        let changes = Arc::clone(&known.changes);
-        let is_new = known.inline.is_none();
+        let changes = Arc::clone(&known_text.changes);
+        let is_new = known_text.inline.is_none();
         let caret = cx
             .read::<Caret>(path)
             .map_or(0, |caret| caret.position.line);
         let folds = unchanged_folds(&changes, line_count, CONTEXT);
-        let mut expanded =
-            (known.inline.as_ref()).map_or_else(BTreeSet::new, |inline| inline.expanded.clone());
+        let mut expanded_folds = (known_text.inline.as_ref())
+            .map_or_else(BTreeSet::new, |inline| inline.expanded_folds.clone());
         if is_new {
             // Файл открыли на этом месте: оно остаётся видно.
             let around = folds
                 .iter()
                 .find(|(head, last)| (head + 1..=*last).contains(&caret));
-            expanded.extend(around.map(|(head, _)| fold_key(&changes, *head)));
+            expanded_folds.extend(around.map(|(head, _)| fold_key(&changes, *head)));
         }
-        let is_shown = |(head, _): &(usize, usize)| !expanded.contains(&fold_key(&changes, *head));
+        let is_shown =
+            |(head, _): &(usize, usize)| !expanded_folds.contains(&fold_key(&changes, *head));
         let folds = folds.into_iter().filter(is_shown).collect();
-        let old_colors = (known.inline.as_ref())
+        let old_colors = (known_text.inline.as_ref())
             .and_then(|inline| inline.diff.old_colors.clone())
             .filter(|_| {
-                known
+                known_text
                     .inline
                     .as_ref()
                     .is_some_and(|it| is_same(&it.diff.old, &old))
@@ -193,10 +194,13 @@ impl Changes {
             changes,
             folds,
         });
-        if (known.inline.as_ref()).is_none_or(|inline| inline.diff != diff)
-            && let Some(known) = self.texts.get_mut(path, cx)
+        if (known_text.inline.as_ref()).is_none_or(|inline| inline.diff != diff)
+            && let Some(known_text) = self.texts.get_mut(path, cx)
         {
-            known.inline = Some(Inline { diff, expanded });
+            known_text.inline = Some(Inline {
+                diff,
+                expanded_folds,
+            });
         }
         if self.headers.get(path).is_none() {
             self.headers.insert(path.clone(), Header, cx);
@@ -236,17 +240,17 @@ impl Changes {
     fn edit_inline(&mut self, path: &PathBuf, cx: &mut Cx<Self>, edit: impl FnOnce(&mut Inline)) {
         if self.texts.get(path).is_some_and(|it| it.inline.is_some())
             && let Some(inline) =
-                (self.texts.get_mut(path, cx)).and_then(|known| known.inline.as_mut())
+                (self.texts.get_mut(path, cx)).and_then(|known_text| known_text.inline.as_mut())
         {
             edit(inline);
         }
     }
 
     /// Текст развернул строки без изменений под строкой `head`.
-    pub(super) fn unfolded(&mut self, path: &PathBuf, head: usize, cx: &mut Cx<Self>) {
+    pub(super) fn handle_unfold(&mut self, path: &PathBuf, head: usize, cx: &mut Cx<Self>) {
         self.edit_inline(path, cx, |inline| {
             let key = fold_key(&inline.diff.changes, head);
-            inline.expanded.insert(key);
+            inline.expanded_folds.insert(key);
             let folds = inline.diff.folds.iter().filter(|fold| fold.0 != head);
             let folds = folds.copied().collect();
             inline.diff = Arc::new(InlineDiff {
@@ -295,19 +299,19 @@ impl Changes {
         let Some(path) = Self::shown_path(cx) else {
             return;
         };
-        let known = self
+        let known_text = self
             .texts
             .get(&path)
             .filter(|it| !it.is_first && it.inline.is_some());
-        let Some((step, known)) = self.arriving_step.zip(known) else {
+        let Some((step, known_text)) = self.arriving_step.zip(known_text) else {
             return;
         };
         if self.arrived_from.as_ref() == Some(&path) {
             return;
         }
         let change = match step > 0 {
-            true => known.changes.first(),
-            false => known.changes.last(),
+            true => known_text.changes.first(),
+            false => known_text.changes.last(),
         };
         if let Some(change) = change {
             let at = (change.line(), 0).into();

@@ -148,7 +148,7 @@ impl TextSummary {
             ..TextSummary::default()
         };
 
-        Some(match text.supported {
+        Some(match text.is_supported {
             true => summary.with_text(text, caret, views),
             false => summary.with_viewer(file, views),
         })
@@ -231,10 +231,10 @@ impl TextSummary {
 /// Номер открытого запроса; если показанный файл он не меняет, это сказано рядом.
 fn request_text(views: &ViewReader) -> Option<String> {
     let request = views.read::<OpenedRequest>(&())?;
-    let shown = views
+    let active_path = views
         .read::<ShownFiles>(&())
-        .and_then(|shown| shown.active());
-    let name = shown.and_then(|path| path.strip_prefix(&request.worktree).ok());
+        .and_then(|shown_files| shown_files.active());
+    let name = active_path.and_then(|path| path.strip_prefix(&request.worktree).ok());
     let is_untouched = name.is_some_and(|name| {
         let name = name.to_string_lossy();
 

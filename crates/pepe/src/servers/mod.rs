@@ -97,7 +97,7 @@ struct LanguageModule {
 /// Процесс сервера и тексты, которые он знает.
 struct RunningServer {
     subscription: Subscription,
-    started: Instant,
+    started_at: Instant,
     /// `None` - сервер ещё не ответил на `initialize`.
     known_features: Option<Box<KnownServerFeatures>>,
     indexing: ServerProgress,
@@ -119,7 +119,7 @@ struct SentText {
 struct WaitingQuestion {
     question: ServerQuestion,
     responder: Responder<Servers>,
-    since: Instant,
+    asked_at: Instant,
     /// Модуль языка.
     module: usize,
 }
@@ -130,7 +130,7 @@ struct WaitingQuestions(Vec<WaitingQuestion>);
 pub struct Servers {
     modules: TrackedMap<LanguageModule>,
     processes: TrackedMap<RunningServer>,
-    waiting: TrackedMap<WaitingQuestions>,
+    waiting_questions: TrackedMap<WaitingQuestions>,
     /// Для каждого текста с неотправленной правкой - когда кончится пауза набора.
     typing_deadlines: BTreeMap<PathBuf, Instant>,
     /// Номера открытий текстов, для которых сервер уже готовили.
@@ -147,7 +147,7 @@ pub struct Servers {
 views_from_state! { Servers {
     modules: LanguageModule[module: usize] => { LanguageServer(module) }
     processes: RunningServer[command: Program] => { ServerActivity(command) }
-    waiting: WaitingQuestions[id: ()] => { Activity(ComponentId::Servers) }
+    waiting_questions: WaitingQuestions[id: ()] => { Activity(ComponentId::Servers) }
     problems: FileProblems[path: PathBuf] => { Problems(path) }
     outlines: OutlineState[path: PathBuf] => { Outline(path) }
     tokens: Tokens[path: PathBuf] => { Decorations((ComponentId::Servers, path)) }
@@ -163,7 +163,7 @@ impl ComputeView<LanguageServer> for LanguageModule {
             _ if activity.is_some() => ServerState::Running,
             _ => ServerState::Waits,
         };
-        let ready_activity = activity.filter(|activity| activity.ready);
+        let ready_activity = activity.filter(|activity| activity.is_ready);
 
         LanguageServerView {
             state,
@@ -183,10 +183,10 @@ impl ComputeView<ServerActivity> for RunningServer {
         let features = self.known_features.as_ref().map(|it| &it.features);
 
         ServerActivityView {
-            ready: features.is_some(),
+            is_ready: features.is_some(),
             symbols: features.is_some_and(|it| it.symbols),
             project_symbols: features.is_some_and(|it| it.project_symbols),
-            busy: self.busy.map(|since| (since, self.is_indexing())),
+            busy: self.busy.map(|started_at| (started_at, self.is_indexing())),
             percent: self.percent,
         }
     }
@@ -207,12 +207,12 @@ impl ComputeView<Activity> for WaitingQuestions {
             let matching = busy_servers
                 .iter()
                 .filter(|((_, is_scan), _)| *is_scan == is_first_scan);
-            let earliest = matching.min_by_key(|((since, _), _)| *since)?;
-            let &((since, _), percent) = earliest;
+            let earliest = matching.min_by_key(|((started_at, _), _)| *started_at)?;
+            let &((started_at, _), percent) = earliest;
 
             Some(ActivityView {
                 indicator,
-                since,
+                since: started_at,
                 percent,
                 can_stop: false,
             })
@@ -229,7 +229,7 @@ impl ComputeView<Activity> for WaitingQuestions {
             .find(&mut is_server_running)
             .map(|waiting_question| ActivityView {
                 indicator: WorkIndicator::QueryingServer,
-                since: waiting_question.since,
+                since: waiting_question.asked_at,
                 percent: None,
                 can_stop: false,
             });
@@ -252,7 +252,7 @@ impl Default for Servers {
         Servers {
             modules: TrackedMap::default(),
             processes: TrackedMap::default(),
-            waiting: TrackedMap::with_initial([((), WaitingQuestions::default())]),
+            waiting_questions: TrackedMap::with_initial([((), WaitingQuestions::default())]),
             typing_deadlines: BTreeMap::new(),
             prepared_for: BTreeMap::new(),
             problems: TrackedMap::default(),
@@ -288,18 +288,24 @@ impl RunningServer {
     }
 
     /// Сообщает готовому серверу об изменённых на диске файлах `paths`, которые у него не открыты.
-    /// Файл, которого нет, удалён, а есть - создан, если он среди `moved`, иначе изменён.
-    fn notify_watched_files(&self, paths: &[PathBuf], moved: &[PathBuf], cx: &mut Cx<Servers>) {
+    /// Файл, которого нет, удалён, а есть - создан, если он среди `created_or_deleted`, иначе
+    /// изменён.
+    fn notify_watched_files(
+        &self,
+        paths: &[PathBuf],
+        created_or_deleted: &[PathBuf],
+        cx: &mut Cx<Servers>,
+    ) {
         let is_closed = |path: &&PathBuf| !self.sent_texts.contains_key(*path);
         let closed: Vec<PathBuf> = paths.iter().filter(is_closed).cloned().collect();
         if self.known_features.is_none() || closed.is_empty() {
             return;
         }
-        let (server, moved) = (self.subscription.id(), moved.to_vec());
+        let (server, created_or_deleted) = (self.subscription.id(), created_or_deleted.to_vec());
         cx.notify(&self.subscription, Invalidation::Nothing, move |system| {
             let kind = |path: &PathBuf| match system.stamp(path) {
                 Ok(None) => FileChangeType::DELETED,
-                Ok(Some(_)) if moved.contains(path) => FileChangeType::CREATED,
+                Ok(Some(_)) if created_or_deleted.contains(path) => FileChangeType::CREATED,
                 Ok(Some(_)) | Err(_) => FileChangeType::CHANGED,
             };
             let files = closed.into_iter().map(|path| {
@@ -351,7 +357,7 @@ impl RunningServer {
                     language: language.id(),
                 };
 
-                (notice, Invalidation::Nothing, !text.dirty)
+                (notice, Invalidation::Nothing, !text.is_dirty)
             }
         };
         self.notify(invalidation, notice, cx);
@@ -424,7 +430,7 @@ fn parsed_texts<'a>(
 
 /// Язык, серверу которого показывают текст; `None` - текст слишком большой или это не текст.
 fn server_language(text: &TextView) -> Option<Language> {
-    text.served_as().filter(|_| text.supported)
+    text.served_as().filter(|_| text.is_supported)
 }
 
 impl Component for Servers {
@@ -445,8 +451,8 @@ impl Component for Servers {
                 self.ask_project_symbols(question, responder, cx)
             }
             ServersMsg::Withdrawn(id) => {
-                if let Some(waiting) = self.waiting.get_mut(&(), cx) {
-                    waiting
+                if let Some(waiting_questions) = self.waiting_questions.get_mut(&(), cx) {
+                    waiting_questions
                         .0
                         .retain(|waiting_question| waiting_question.responder.id() != id);
                 }
@@ -470,7 +476,12 @@ impl Component for Servers {
     /// Файлы изменены на диске снаружи: сохранённые ответы серверов о них устарели, а готовый
     /// сервер узнаёт о тех, что не держит открытыми.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        let Event::Disk(DiskEvent::Changed { paths, moved, all }) = event else {
+        let Event::Disk(DiskEvent::Changed {
+            paths,
+            created_or_deleted,
+            all,
+        }) = event
+        else {
             return;
         };
         for command in self.processes.ids() {
@@ -489,7 +500,7 @@ impl Component for Servers {
                     Invalidation::File(path.clone()),
                 );
             }
-            process.notify_watched_files(paths, moved, cx);
+            process.notify_watched_files(paths, created_or_deleted, cx);
         }
     }
 

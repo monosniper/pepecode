@@ -54,7 +54,7 @@ fn read_in_encoding(
     }
 
     Ok(RereadFile {
-        detected: IndentationLayer::detect(&buffer.snapshot()),
+        detected_indentation: IndentationLayer::detect(&buffer.snapshot()),
         buffer,
         stamp,
     })
@@ -109,7 +109,9 @@ pub(super) fn unencodable_request(path: &Path, sign: char, encoding: FileEncodin
 impl Disk {
     /// Открывает меню кодировки показанного текста: перечитать или сохранить в другой.
     pub(super) fn encoding_menu(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let active_path = cx.read::<ShownFiles>(&()).and_then(|shown| shown.active());
+        let active_path = cx
+            .read::<ShownFiles>(&())
+            .and_then(|shown_files| shown_files.active());
         let Some(path) = active_path
             .filter(|path| cx.read::<Text>(path).is_some())
             .cloned()
@@ -193,7 +195,7 @@ impl Disk {
         let slot = RequestSlot::for_file(slot, &path);
         cx.ask::<Popup>(request, slot, move |answer| DiskMsg::EncodingAnswered {
             path: path.clone(),
-            pick: encoding_question.clone(),
+            question: encoding_question.clone(),
             answer,
         });
     }
@@ -252,7 +254,7 @@ impl Disk {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        if !text.dirty {
+        if !text.is_dirty {
             return self.reread(path, encoding, cx);
         }
         let request = reread_request(&path, encoding);
@@ -293,7 +295,7 @@ impl Disk {
     ) {
         let RereadFile {
             buffer,
-            detected,
+            detected_indentation,
             stamp,
         } = match answer {
             Answer::Fresh(Ok(content)) => content,
@@ -327,7 +329,7 @@ impl Disk {
             path,
             revision,
             buffer,
-            detected,
+            detected_indentation,
             stamp,
         });
     }

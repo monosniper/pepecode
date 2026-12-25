@@ -313,14 +313,14 @@ fn refused_hook_shows_its_output_and_can_be_skipped_once() {
         assert_eq!(last_subject(h), "начало", "хук отказывает снова");
         click(h, &OUTPUT, t(UiText::CommitWithoutHooks));
         assert_eq!(last_subject(h), "правка");
-        assert!(!h.visible(&OUTPUT));
+        assert!(!h.is_visible(&OUTPUT));
         // Хуки выключались только на один раз.
         std::fs::write(h.path("a.txt"), "2\n").unwrap();
         git(h, &["add", "a.txt"]);
         refresh(h);
         h.type_in("вторая");
         press(h, "Ctrl+Enter");
-        assert!(h.visible(&OUTPUT));
+        assert!(h.is_visible(&OUTPUT));
     });
 }
 
@@ -505,13 +505,13 @@ fn message_survives_closing_the_tab() {
         press(h, "Ctrl+K");
         h.type_in("черновик");
         press(h, "Ctrl+K");
-        assert!(h.visible(&TREE) && !h.visible(&TAB));
+        assert!(h.is_visible(&TREE) && !h.is_visible(&TAB));
         press(h, "Ctrl+K");
         assert!(message(h).contains("черновик"));
         click(h, &crate::files::view::PANEL, t(UiText::Files));
-        assert!(h.visible(&TREE));
+        assert!(h.is_visible(&TREE));
         click(h, &crate::files::view::PANEL, t(UiText::Changes));
-        assert!(h.visible(&TAB));
+        assert!(h.is_visible(&TAB));
     });
 }
 
@@ -524,7 +524,7 @@ fn tab_stays_under_other_windows() {
         press(h, "Esc");
         press(h, "Ctrl+Shift+N");
         press(h, "Esc");
-        assert!(h.visible(&TAB));
+        assert!(h.is_visible(&TAB));
     });
 }
 
@@ -565,7 +565,7 @@ fn message_field_edits_many_rows() {
 fn folder_without_a_repository_has_no_tab() {
     super::harness::in_both_orders(FILES, |h| {
         press(h, "Ctrl+K");
-        assert!(!h.visible(&TAB));
+        assert!(!h.is_visible(&TAB));
         assert_eq!(h.notice(), Some((t(UiText::NoRepository), Tone::Plain)));
     });
 }
@@ -581,9 +581,9 @@ fn covered_tab_is_shown_again() {
         std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
         h.exec.send(crate::claude_chats::msg::ClaudeChatsMsg::List);
         h.settle();
-        assert!(!h.visible(&TAB));
+        assert!(!h.is_visible(&TAB));
         h.key("Ctrl+K");
         h.settle();
-        assert!(h.visible(&TAB));
+        assert!(h.is_visible(&TAB));
     });
 }

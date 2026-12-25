@@ -35,7 +35,7 @@ pub struct KeysView {
     pub segments: Vec<String>,
     pub segment: usize,
     /// Есть ли изменённые действия: если нет, "Сбросить все" отключена.
-    pub changed: bool,
+    pub is_changed: bool,
     pub lines: Vec<KeyLineView>,
     /// Выбранная строка - номер в `lines`.
     pub selected: Option<usize>,
@@ -77,7 +77,7 @@ pub struct KeyRow {
     /// Номера символов имени, совпавших с поиском.
     pub letters: Vec<usize>,
     /// Изменено пользователем: имя цвета `accent`, есть кнопка "↺".
-    pub changed: bool,
+    pub is_changed: bool,
     /// Ошибка в строке файла настроек про это действие.
     pub problem: Option<String>,
     pub chips: Vec<KeyChipView>,

@@ -122,8 +122,8 @@ mod tests {
         fs::write(&path, "чужое id").unwrap();
         assert!(matches!(second.write(None), Err(ReplaceError::Changed)));
         assert_eq!(fs::read_to_string(&path).unwrap(), "чужое id");
-        let missing = prepare_replacement(&directory.join("нет"), query_and_template);
-        assert!(matches!(missing, Err(ReplaceError::Failed(_))));
+        let missing_result = prepare_replacement(&directory.join("нет"), query_and_template);
+        assert!(matches!(missing_result, Err(ReplaceError::Failed(_))));
     }
 
     #[test]

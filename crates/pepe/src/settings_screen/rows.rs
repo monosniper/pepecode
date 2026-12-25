@@ -385,7 +385,7 @@ pub(super) fn row_effect(
     card: Option<usize>,
     settings: &Settings,
 ) -> RowEffect {
-    let toggled = |is_on: bool| if is_on { "off" } else { "on" }.to_owned();
+    let toggled_value = |is_on: bool| if is_on { "off" } else { "on" }.to_owned();
     let next_name = |names: &[&str], current: &str| {
         let index = names.iter().position(|name| *name == current).unwrap_or(0);
         let next_index = (index as isize + step).rem_euclid(names.len() as isize) as usize;
@@ -426,14 +426,23 @@ pub(super) fn row_effect(
 
             (key.into(), size.to_string())
         }
-        RowAction::CheckUpdates => ("check_updates".into(), toggled(settings.check_updates)),
-        RowAction::Wrap => ("wrap".into(), toggled(settings.wrap)),
-        RowAction::Inlays => ("inlay_hints".into(), toggled(settings.inlays)),
-        RowAction::Invisibles => ("invisible_characters".into(), toggled(settings.invisibles)),
-        RowAction::ChangedFolders => ("changed_folders".into(), toggled(settings.changed_folders)),
+        RowAction::CheckUpdates => (
+            "check_updates".into(),
+            toggled_value(settings.check_updates),
+        ),
+        RowAction::Wrap => ("wrap".into(), toggled_value(settings.wrap)),
+        RowAction::Inlays => ("inlay_hints".into(), toggled_value(settings.inlays)),
+        RowAction::Invisibles => (
+            "invisible_characters".into(),
+            toggled_value(settings.invisibles),
+        ),
+        RowAction::ChangedFolders => (
+            "changed_folders".into(),
+            toggled_value(settings.changed_folders),
+        ),
         RowAction::Language(module) => (
             format!("language.{}", Language::MODULES[module]),
-            toggled(settings.languages[module]),
+            toggled_value(settings.languages[module]),
         ),
         RowAction::Scope => {
             let is_whole_project = card.map_or(!settings.whole_project, |segment| segment == 1);
@@ -450,7 +459,7 @@ pub(super) fn row_effect(
 
             (
                 format!("check.{}.enabled", check.name),
-                toggled(check.enabled),
+                toggled_value(check.enabled),
             )
         }
         RowAction::OpenSettings => return RowEffect::OpenSettings,
@@ -482,10 +491,10 @@ mod tests {
     #[test]
     fn switches_flip_and_themes_step_round() {
         let settings = Settings::default();
-        let toggled = if settings.wrap { "off" } else { "on" };
+        let toggled_value = if settings.wrap { "off" } else { "on" };
         assert_eq!(
             row_effect(RowAction::Wrap, 1, None, &settings),
-            RowEffect::Store("wrap".into(), toggled.into())
+            RowEffect::Store("wrap".into(), toggled_value.into())
         );
         let last_theme = theme::NAMES.len() - 1;
         assert_eq!(
@@ -510,14 +519,14 @@ mod tests {
                 };
                 let rows = rows(VIEW, &settings, None, &EMPTY_INPUTS);
                 let row = rows.iter().find(|row| row.action == RowAction::UiLanguage);
-                let Control::Segments(names, chosen) = &row.unwrap().control else {
+                let Control::Segments(names, chosen_index) = &row.unwrap().control else {
                     panic!("не переключатель");
                 };
                 assert_eq!(
                     names[..],
                     [t(UiText::LanguageOfSystem), "Русский", "English"]
                 );
-                assert_eq!(*chosen, index);
+                assert_eq!(*chosen_index, index);
             }
         }
     }

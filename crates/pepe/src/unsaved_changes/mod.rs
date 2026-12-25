@@ -167,14 +167,14 @@ impl UnsavedQuestion {
                 .zip(checks)
                 .any(|(row_revision, &is_row_checked)| is_row_checked && row_revision == revision)
         };
-        let (checked, unchecked): (FileRevisions, FileRevisions) = self
+        let (checked_files, unchecked_files): (FileRevisions, FileRevisions) = self
             .files
             .into_iter()
             .partition(|(_, revision)| is_checked(revision));
 
         (
-            checked.into_keys().collect(),
-            unchecked.into_keys().collect(),
+            checked_files.into_keys().collect(),
+            unchecked_files.into_keys().collect(),
         )
     }
 }
@@ -200,7 +200,7 @@ fn asides(files: &FileRevisions, cx: &Cx<UnsavedChanges>) -> Vec<String> {
 }
 
 fn is_dirty(path: &PathBuf, cx: &Cx<UnsavedChanges>) -> bool {
-    cx.read::<Text>(path).is_some_and(|text| text.dirty)
+    cx.read::<Text>(path).is_some_and(|text| text.is_dirty)
 }
 
 /// Записано ли на диск нынешнее состояние текста, и не идёт ли запись.
@@ -231,21 +231,23 @@ fn update_paths(files: FileRevisions, cx: &Cx<UnsavedChanges>) -> FileRevisions 
 }
 
 impl UnsavedChanges {
-    /// Закрывает окно, а затем делает `after`. Если идёт запись, ждёт её конца; если есть правки,
-    /// спрашивает о них. `after` едет в самих сообщениях: с отменённым закрытием пропадает и оно.
-    fn quit(&mut self, after: AfterExit, cx: &mut Cx<Self>) {
+    /// Закрывает окно, а затем делает `after_exit`. Если идёт запись, ждёт её конца; если есть
+    /// правки, спрашивает о них. `after_exit` едет в самих сообщениях: с отменённым закрытием
+    /// пропадает и оно.
+    fn quit(&mut self, after_exit: AfterExit, cx: &mut Cx<Self>) {
         if cx.ids::<PendingWrite>().next().is_some() {
-            self.exit_wait.insert((), ExitWait::WritesEnd(after), cx);
+            self.exit_wait
+                .insert((), ExitWait::WritesEnd(after_exit), cx);
             return;
         }
         let unsaved_paths = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
         let unsaved_paths: Vec<PathBuf> = unsaved_paths.cloned().collect();
         if unsaved_paths.is_empty() {
-            return cx.send(SessionMsg::Exit(after));
+            return cx.send(SessionMsg::Exit(after_exit));
         }
         let request = self.prepare_question(true, unsaved_paths, cx);
         cx.ask::<Popup>(request, UNSAVED_QUESTION, move |reply| {
-            UnsavedChangesMsg::QuitAnswered(after, reply)
+            UnsavedChangesMsg::QuitAnswered(after_exit, reply)
         });
     }
 
@@ -352,13 +354,13 @@ impl UnsavedChanges {
     fn complete_pending(&mut self, cx: &mut Cx<Self>) {
         let is_confirmed = matches!(self.exit_wait.get(&()), Some(ExitWait::Confirmed(..)));
         if is_confirmed
-            && let Some(ExitWait::Confirmed(after, files)) = self.exit_wait.get_mut(&(), cx)
+            && let Some(ExitWait::Confirmed(after_exit, files)) = self.exit_wait.get_mut(&(), cx)
         {
-            let after = *after;
+            let after_exit = *after_exit;
             *files = update_paths(std::mem::take(files), cx);
             if files.keys().all(|path| is_written(path, cx)) {
                 self.exit_wait.remove(&(), cx);
-                cx.send(SessionMsg::Exit(after));
+                cx.send(SessionMsg::Exit(after_exit));
             }
         }
         if let Some(ProjectSwitch {
@@ -380,10 +382,10 @@ impl UnsavedChanges {
         self.files_to_close = update_paths(std::mem::take(&mut self.files_to_close), cx);
         self.files_to_close
             .retain(|path, revision| text_revision(path, cx) == Some(*revision));
-        let written = self
+        let written_files = self
             .files_to_close
             .extract_if(.., |path, _| is_written(path, cx));
-        let paths: Vec<PathBuf> = written.map(|(path, _)| path).collect();
+        let paths: Vec<PathBuf> = written_files.map(|(path, _)| path).collect();
         if !paths.is_empty() {
             cx.send(TextsMsg::CloseDiscarding { paths });
         }
@@ -412,9 +414,9 @@ impl Component for UnsavedChanges {
     /// и паника в окошке значат отказ.
     fn handle(&mut self, msg: UnsavedChangesMsg, cx: &mut Cx<Self>) {
         match msg {
-            UnsavedChangesMsg::Quit(after) => self.quit(after, cx),
+            UnsavedChangesMsg::Quit(after_exit) => self.quit(after_exit, cx),
             UnsavedChangesMsg::Close(paths) => self.close(paths, cx),
-            UnsavedChangesMsg::QuitAnswered(after, answer) => {
+            UnsavedChangesMsg::QuitAnswered(after_exit, answer) => {
                 let Some(question) = self.unsaved_question.take() else {
                     return;
                 };
@@ -424,8 +426,10 @@ impl Component for UnsavedChanges {
                         checks,
                     }) => {
                         let (paths, _) = question.split_by_checks(&checks);
-                        let exit_wait =
-                            ExitWait::Confirmed(after, Self::file_revisions(paths.clone(), cx));
+                        let exit_wait = ExitWait::Confirmed(
+                            after_exit,
+                            Self::file_revisions(paths.clone(), cx),
+                        );
                         self.exit_wait.insert((), exit_wait, cx);
                         cx.send(TextsMsg::SaveAnswered(paths));
                         self.complete_pending(cx);
@@ -433,7 +437,7 @@ impl Component for UnsavedChanges {
                     Reply::Answered(PopupAnswer::Button {
                         option: DISCARD_BUTTON,
                         ..
-                    }) => cx.send(SessionMsg::Exit(after)),
+                    }) => cx.send(SessionMsg::Exit(after_exit)),
                     _ => {}
                 }
             }
@@ -519,11 +523,11 @@ impl Component for UnsavedChanges {
                 self.cancel_waiting_switch(cx);
             }
             Event::Disk(DiskEvent::Written { failure: None, .. }) => {
-                if let Some(&ExitWait::WritesEnd(after)) = self.exit_wait.get(&())
+                if let Some(&ExitWait::WritesEnd(after_exit)) = self.exit_wait.get(&())
                     && cx.ids::<PendingWrite>().next().is_none()
                 {
                     self.exit_wait.remove(&(), cx);
-                    self.quit(after, cx);
+                    self.quit(after_exit, cx);
                 }
             }
             _ => {}

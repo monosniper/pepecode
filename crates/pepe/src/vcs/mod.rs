@@ -436,8 +436,8 @@ impl Component for Vcs {
             VcsMsg::RequestRefreshed(answer) => self.request_refreshed(answer, cx),
             VcsMsg::RequestChecked(request, answer) => self.request_checked(request, answer, cx),
             VcsMsg::Reviewed(answer) => self.review_received(answer, cx),
-            VcsMsg::RequestPasted(number, pasted) => self.request_pasted(number, pasted, cx),
-            VcsMsg::FilterPasted(pasted) => match pasted {
+            VcsMsg::RequestPasted(number, clipboard) => self.request_pasted(number, clipboard, cx),
+            VcsMsg::FilterPasted(clipboard) => match clipboard {
                 Ok(Some(clip)) => self.filter_pasted(&clip.text, cx),
                 Ok(None) => {}
                 Err(error) => cx.send(StatusMsg::Fail(
@@ -445,8 +445,8 @@ impl Component for Vcs {
                 )),
             },
             VcsMsg::OpenBranches(cause) => self.toggle_branches(cause, cx),
-            VcsMsg::BranchMenuChosen(branch, chosen) => {
-                self.branch_menu_chosen(branch, chosen, cx);
+            VcsMsg::BranchMenuChosen(branch, chosen_item) => {
+                self.branch_menu_chosen(branch, chosen_item, cx);
             }
             VcsMsg::AskAbort => self.ask_abort(cx),
             VcsMsg::BranchCompared(answer) => self.branch_compared(answer, cx),
@@ -472,16 +472,20 @@ impl Component for Vcs {
                 cx.send(StatusMsg::Fail(error));
             }
             VcsMsg::LinkOpened(_) => {}
-            VcsMsg::Pasted(number, pasted) => self.text_pasted(number, pasted, cx),
+            VcsMsg::Pasted(number, clipboard) => self.text_pasted(number, clipboard, cx),
         }
         self.update_blame_columns(cx);
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Disk(DiskEvent::Changed { paths, moved, all }) => {
+            Event::Disk(DiskEvent::Changed {
+                paths,
+                created_or_deleted,
+                all,
+            }) => {
                 // Появление или пропажа файла могли изменить всё, что git знает о проекте.
-                self.outdate(paths, *all || !moved.is_empty(), cx);
+                self.outdate(paths, *all || !created_or_deleted.is_empty(), cx);
                 if *all {
                     self.ask_local_branches(cx);
                 }

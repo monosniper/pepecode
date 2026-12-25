@@ -274,10 +274,10 @@ mod tests {
 
     #[test]
     fn compiled_languages_name_what_they_declare() {
-        let go = "package p\nconst A = 1\ntype S struct { F int }\ntype I interface {}\n\
+        let go_source = "package p\nconst A = 1\ntype S struct { F int }\ntype I interface {}\n\
             type N int\nfunc (s S) Run() {}\nfunc free() {}\n";
         assert_eq!(
-            outline("a.go", Language::Go, go),
+            outline("a.go", Language::Go, go_source),
             [
                 "Constant A",
                 "Struct S",

@@ -157,7 +157,7 @@ impl Hints {
             return None;
         }
         let (path, (line, column)) = views.read::<HoveredChar>(&())?;
-        let text = views.read::<Text>(path).filter(|text| text.supported)?;
+        let text = views.read::<Text>(path).filter(|text| text.is_supported)?;
         if current_text(&views) != Some(path) {
             return None;
         }
@@ -251,7 +251,7 @@ impl Hints {
         else {
             return;
         };
-        let ServerAnswer::Hover(hover) = &*answer.found else {
+        let ServerAnswer::Hover(hover) = &*answer.answer else {
             return;
         };
         if self.word.as_ref() != Some(&word) || answer.revision != word.revision {
@@ -354,7 +354,7 @@ impl Component for Hints {
             HintsMsg::InlaysAnswered(request, reply) => self.inlays_answered(request, reply, cx),
             HintsMsg::ToggleDoc(path, line) => self.toggle_doc(path, line, cx),
             HintsMsg::Link { path, line, url } => self.open_doc_link(&path, line, url, cx),
-            HintsMsg::Docs { raw } => self.set_docs_raw(raw, cx),
+            HintsMsg::Docs { is_raw } => self.set_docs_raw(is_raw, cx),
             HintsMsg::Browsed(url, Answer::Cached(Ok(())) | Answer::Fresh(Ok(()))) => {
                 cx.send(StatusMsg::Show(Phrase::Opening(&url).to_string()));
             }

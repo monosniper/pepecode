@@ -72,8 +72,8 @@ mod tests {
                 Shortcut::new(Mods::CTRL.with(Mods::SHIFT), key),
                 Shortcut::new(Mods::ALT, key),
             ];
-            let shown = format!("{}, {}", shortcuts[0], shortcuts[1]);
-            assert_eq!(parse(&shown), Ok(shortcuts), "{shown}");
+            let shortcuts_text = format!("{}, {}", shortcuts[0], shortcuts[1]);
+            assert_eq!(parse(&shortcuts_text), Ok(shortcuts), "{shortcuts_text}");
         }
         let comma = Shortcut::new(Mods::CTRL, Comma);
         assert_eq!(parse("Ctrl+,,Ctrl+D"), Ok(vec![comma, ctrl(b'D')]));
@@ -91,9 +91,9 @@ mod tests {
             Some(KeyAction::EditDuplicate)
         );
         // Лишние модификаторы не мешают: Ctrl+Shift+D дублирует строку, Shift+Enter начинает новую.
-        let shifted = Shortcut::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D'));
+        let shifted_shortcut = Shortcut::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D'));
         assert_eq!(
-            keymap.find(shifted, &editor),
+            keymap.find(shifted_shortcut, &editor),
             Some(KeyAction::EditDuplicate)
         );
         assert_eq!(
@@ -109,10 +109,13 @@ mod tests {
         assert_eq!(keymap.find(all, &editor), Some(KeyAction::EditRedo));
         assert_eq!(keymap.find(ctrl(b'Q'), &editor), None);
         // Ближний контекст важнее: ↑ при открытой подсказке параметров выбирает перегрузку.
-        let up = Shortcut::new(Mods::NONE, Up);
+        let up_arrow = Shortcut::new(Mods::NONE, Up);
         let signature = [Context::Signature, Context::Editor, Context::Global];
-        assert_eq!(keymap.find(up, &signature), Some(KeyAction::SignaturePrev));
-        assert_eq!(keymap.find(up, &editor), Some(KeyAction::CaretUp));
+        assert_eq!(
+            keymap.find(up_arrow, &signature),
+            Some(KeyAction::SignaturePrev)
+        );
+        assert_eq!(keymap.find(up_arrow, &editor), Some(KeyAction::CaretUp));
         assert!(
             keymap
                 .actions_for(Shortcut::new(Mods::NONE, Enter))

@@ -41,7 +41,7 @@ const SPINNER_DEADLINE: &str = "кадр знака работы";
 #[derive(Default)]
 struct StatusMessages {
     notice: Option<NoticeView>,
-    unsaved: Vec<(PathBuf, SaveFailure)>,
+    save_failures: Vec<(PathBuf, SaveFailure)>,
 }
 
 struct StatusArea;
@@ -71,9 +71,9 @@ impl ComputeView<Notice> for StatusMessages {
             tone: Tone::Plain,
         });
         let write_failure = || {
-            let (path, failure) = self.unsaved.first()?;
+            let (path, failure) = self.save_failures.first()?;
             let first = failure.text(path);
-            let text = match self.unsaved.len() {
+            let text = match self.save_failures.len() {
                 1 => first,
                 count => {
                     let first = &first;
@@ -134,7 +134,7 @@ impl Status {
     fn writes_finished(&mut self, cx: &mut Cx<Self>) {
         let write_failures = std::mem::take(&mut self.write_failures);
         if let Some(messages) = self.messages.get_mut(&(), cx) {
-            messages.unsaved = write_failures;
+            messages.save_failures = write_failures;
         }
     }
 
@@ -211,7 +211,8 @@ impl Component for Status {
             }
             // Файл пишется снова: чем кончится эта запись, важнее прежней ошибки.
             ViewId::PendingWrite(path) if cx.read::<PendingWrite>(path).is_some() => {
-                self.write_failures.retain(|(failed, _)| failed != path);
+                self.write_failures
+                    .retain(|(failed_path, _)| failed_path != path);
             }
             ViewId::WorkIndicators(()) | ViewId::Activity(_) => {
                 let shown_at = current_indicator(&cx.views()).map(|_| cx.now);

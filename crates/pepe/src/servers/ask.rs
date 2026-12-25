@@ -171,17 +171,20 @@ pub(super) fn symbols(subscription: &Subscription, file: &std::path::Path) -> Qu
     })
 }
 
-/// Запрос символов проекта, подходящих под набранное `typed`.
-pub(super) fn project_symbols(subscription: &Subscription, typed: String) -> Query<ServerReply> {
+/// Запрос символов проекта, подходящих под набранное `typed_text`.
+pub(super) fn project_symbols(
+    subscription: &Subscription,
+    typed_text: String,
+) -> Query<ServerReply> {
     // `searchKind` - расширение rust-analyzer: без него он ищет только типы. Остальные серверы
     // незнакомое поле пропускают.
-    let params = json!({"query": typed, "searchKind": "allSymbols"});
+    let params = json!({"query": typed_text, "searchKind": "allSymbols"});
     let dependency = Some(DependsOn::Project);
 
     request_with::<WorkspaceSymbolRequest>(subscription, params, dependency, move |result| {
         let response = lsp::parse::<WorkspaceSymbolRequest>(result).flatten();
 
-        ServerAnswer::ProjectSymbols(symbol_matches(response, &typed))
+        ServerAnswer::ProjectSymbols(symbol_matches(response, &typed_text))
     })
 }
 

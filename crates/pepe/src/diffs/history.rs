@@ -121,13 +121,13 @@ impl History {
 
     /// Оставляет коммиты, у которых набранное есть в сообщении, имени автора или хеше.
     fn filter(&mut self) {
-        let wanted = self.field.text().trim().to_lowercase();
+        let query = self.field.text().trim().to_lowercase();
         let is_found = |it: &FileCommit| {
             let commit = &it.commit;
 
-            commit.subject.to_lowercase().contains(&wanted)
-                || commit.author.to_lowercase().contains(&wanted)
-                || commit.hash.starts_with(&wanted)
+            commit.subject.to_lowercase().contains(&query)
+                || commit.author.to_lowercase().contains(&query)
+                || commit.hash.starts_with(&query)
         };
         let commits = self.commits.iter().flatten().enumerate();
         self.rows = commits
@@ -196,13 +196,13 @@ impl History {
             .collect();
         let rows = details.iter().filter_map(|(row, detail, top)| {
             let commit = &self.commit_at(*row)?.commit;
-            let shown = CommitRow {
+            let commit_row = CommitRow {
                 hash: &commit.short_hash,
                 subject: &commit.subject,
                 detail,
             };
 
-            Some((*row, shown, *top))
+            Some((*row, commit_row, *top))
         });
         layout.paint(painter, &view, rows, (self.list.selected(), hovered));
     }
@@ -238,12 +238,12 @@ fn read(
     let Some((lines, text)) = subject.lines.as_ref().filter(|_| is_of_lines) else {
         return Ok(file_commits(&call(file_command(name))?, name));
     };
-    let committed = match system.git_object(root, &format!("HEAD:{name}"))? {
+    let committed_text = match system.git_object(root, &format!("HEAD:{name}"))? {
         Object::Bytes(bytes) => Buffer::decoded(Path::new(name), &bytes, Some(text.encoding())),
         Object::Missing | Object::TooLarge => return Ok(Vec::new()),
     };
     // Git считает строки последнего коммита, а не текста с правками.
-    let changes = line_changes(&committed.snapshot(), text);
+    let changes = line_changes(&committed_text.snapshot(), text);
     match old_lines(&changes, lines) {
         Some(lines) => Ok(line_commits(&call(lines_command(name, &lines))?)),
         None => Err(t(UiText::LinesNotCommitted).to_owned()),
@@ -252,10 +252,10 @@ fn read(
 
 impl Diffs {
     pub(super) fn show_history(&mut self, request: HistoryRequest, cx: &mut Cx<Self>) {
-        let shown = || cx.read::<ShownFiles>(&())?.active().cloned();
+        let active_path = || cx.read::<ShownFiles>(&())?.active().cloned();
         let Some(path) = request
             .path
-            .or_else(shown)
+            .or_else(active_path)
             .filter(|path| !is_own_page(path))
         else {
             return cx.refuse(UiText::NoHistory);
@@ -265,7 +265,7 @@ impl Diffs {
         let Some(name) = name.map(|name| name.to_string_lossy().into_owned()) else {
             return cx.refuse(UiText::NoHistory);
         };
-        let text = cx.read::<Text>(&path).filter(|text| text.supported);
+        let text = cx.read::<Text>(&path).filter(|text| text.is_supported);
         let lines = match request.of {
             HistoryOf::File => None,
             HistoryOf::Line(line) => Some(line..line + 1),
@@ -279,9 +279,9 @@ impl Diffs {
             }),
         };
         let files = cx.read::<ChangedFiles>(&());
-        let changed = files.and_then(|files| files.iter().find(|file| file.path == name));
+        let changed_file = files.and_then(|files| files.iter().find(|file| file.path == name));
         let subject = Subject {
-            original: changed.and_then(|file| file.original.clone()),
+            original: changed_file.and_then(|file| file.original.clone()),
             name,
             file: path,
             lines: lines.zip(text.map(|text| text.snapshot.clone())),
@@ -378,24 +378,24 @@ impl Diffs {
             Answer::Cached(result) | Answer::Fresh(result) => result,
             Answer::Failed => return,
         };
-        let mut shown = None;
+        let mut selected_hash = None;
         self.edit_history(page, cx, |history| {
-            shown = history.selected().map(|it| it.commit.hash.clone());
+            selected_hash = history.selected().map(|it| it.commit.hash.clone());
             history.error = result.as_ref().err().cloned();
             history.commits = Some(result.unwrap_or_default());
             history.filter();
             let is_shown = |index: &usize| {
                 let commit = history.commits.as_ref().and_then(|it| it.get(*index));
 
-                commit.map(|it| &it.commit.hash) == shown.as_ref()
+                commit.map(|it| &it.commit.hash) == selected_hash.as_ref()
             };
             let row = history.rows.iter().position(is_shown);
             match row {
                 Some(row) => history.list.select_without_scroll(row),
-                None => (history.list, shown) = (List::new(0), None),
+                None => (history.list, selected_hash) = (List::new(0), None),
             }
         });
-        if shown.is_none() {
+        if selected_hash.is_none() {
             self.show_selected(page, cx);
         }
     }
@@ -434,7 +434,7 @@ impl Diffs {
         self.edit_comparison(page, cx, |comparison| {
             comparison.source = source;
             comparison.files = Arc::new(vec![file.clone()]);
-            comparison.only = lines;
+            comparison.shown_lines = lines;
             comparison.forget_texts();
         });
         self.open_file(page, file, StartAt::First, cx);
@@ -674,9 +674,9 @@ impl Diffs {
             ),
             (CommitMenuItem::Undo, UiText::UndoCommitItem, Icon::Undo),
         ];
-        let offered =
+        let offered_items =
             (all.into_iter()).filter(|(kind, ..)| is_last || *kind != CommitMenuItem::Undo);
-        let (kinds, items): (Vec<CommitMenuItem>, Vec<Item>) = offered
+        let (kinds, items): (Vec<CommitMenuItem>, Vec<Item>) = offered_items
             .map(|(kind, label, icon)| {
                 let item = Item {
                     text: t(label).into(),
@@ -697,12 +697,12 @@ impl Diffs {
         };
         let (page, hash) = (page.clone(), commit.hash.clone());
         cx.ask::<Popup>(PopupRequest::Menu(request), COMMIT_MENU, move |reply| {
-            let chosen = match reply {
+            let chosen_item = match reply {
                 Reply::Answered(PopupAnswer::Item { item, .. }) => kinds.get(item).copied(),
                 _ => None,
             };
 
-            DiffsMsg::CommitMenuChosen(page.clone(), hash.clone(), chosen)
+            DiffsMsg::CommitMenuChosen(page.clone(), hash.clone(), chosen_item)
         });
     }
 
@@ -710,10 +710,10 @@ impl Diffs {
         &mut self,
         page: &PathBuf,
         hash: String,
-        chosen: Option<CommitMenuItem>,
+        chosen_item: Option<CommitMenuItem>,
         cx: &mut Cx<Self>,
     ) {
-        match chosen {
+        match chosen_item {
             None => {}
             Some(CommitMenuItem::Open) => self.open_commit(page, cx),
             Some(CommitMenuItem::CopyHash) => {

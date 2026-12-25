@@ -52,7 +52,7 @@ struct QuestionDialog {
 #[derive(Default)]
 pub struct Popup {
     modal: TrackedMap<QuestionDialog>,
-    waiting: VecDeque<QuestionDialog>,
+    waiting_dialogs: VecDeque<QuestionDialog>,
     menu: TrackedMap<Menu>,
     /// Окошки вопросов о файлах. Сам вопрос публикует его владелец, а здесь хранятся выбранная
     /// кнопка и сдвиг.
@@ -181,7 +181,7 @@ impl ComputeView<Place> for DialogState {
         let question = views.read::<FileQuestion>(question_id);
         let active = views
             .read::<ShownFiles>(&())
-            .and_then(|shown| shown.active());
+            .and_then(|shown_files| shown_files.active());
         if question.is_none_or(|question| active != Some(&question.shown)) {
             return PlaceView::default();
         }
@@ -234,12 +234,14 @@ impl Popup {
     fn ask(&mut self, dialog: QuestionDialog, cx: &mut Cx<Self>) {
         let is_same_asker =
             |other: &QuestionDialog| other.responder.component() == dialog.responder.component();
-        let replaced = match self.modal.get(&()) {
+        let replaced_dialog = match self.modal.get(&()) {
             Some(current) if !is_same_asker(current) => {
-                match self.waiting.iter().position(is_same_asker) {
-                    Some(index) => Some(std::mem::replace(&mut self.waiting[index], dialog)),
+                match self.waiting_dialogs.iter().position(is_same_asker) {
+                    Some(index) => {
+                        Some(std::mem::replace(&mut self.waiting_dialogs[index], dialog))
+                    }
                     None => {
-                        self.waiting.push_back(dialog);
+                        self.waiting_dialogs.push_back(dialog);
 
                         None
                     }
@@ -251,7 +253,7 @@ impl Popup {
                 self.modal.insert((), dialog, cx)
             }
         };
-        if let Some(dialog) = replaced {
+        if let Some(dialog) = replaced_dialog {
             cx.answer(dialog.responder, Reply::Withdrawn);
         }
     }
@@ -259,7 +261,7 @@ impl Popup {
     /// Закрывает окошко и открывает следующее из очереди; возвращает закрытое.
     fn open_next(&mut self, cx: &mut Cx<Self>) -> Option<QuestionDialog> {
         let closed = self.modal.remove(&(), cx);
-        if let Some(dialog) = self.waiting.pop_front() {
+        if let Some(dialog) = self.waiting_dialogs.pop_front() {
             self.close(cx);
             self.modal.insert((), dialog, cx);
         }
@@ -284,7 +286,8 @@ impl Popup {
     }
 
     fn withdrawn(&mut self, id: QuestionId, cx: &mut Cx<Self>) {
-        self.waiting.retain(|dialog| dialog.responder.id() != id);
+        self.waiting_dialogs
+            .retain(|dialog| dialog.responder.id() != id);
         let asks_this = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(responder) if responder.id() == id);
         if self.menu.get(&()).is_some_and(asks_this) {
             self.menu.remove(&(), cx);
@@ -445,7 +448,7 @@ impl Component for Popup {
                 cause,
                 area,
                 anchor,
-                acts: actions,
+                actions,
                 enabled,
             } => self.open(
                 Menu::with_actions((actions, &enabled), (cause, area), anchor),

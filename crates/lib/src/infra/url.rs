@@ -13,7 +13,7 @@ pub fn urls(line: &str) -> Vec<(usize, usize)> {
     while index < chars.len() {
         let Some(scheme) = SCHEMES
             .iter()
-            .find(|scheme| starts(&chars[index..], scheme))
+            .find(|scheme| starts_with_scheme(&chars[index..], scheme))
         else {
             index += 1;
             continue;
@@ -43,7 +43,7 @@ pub fn url_at(line: &str, column: usize) -> Option<(usize, usize)> {
 /// Скобки, которые в ссылке идут парами.
 const BRACKETS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 
-fn starts(chars: &[char], scheme: &str) -> bool {
+fn starts_with_scheme(chars: &[char], scheme: &str) -> bool {
     let mut chars = chars.iter();
     scheme.chars().all(|scheme_char| {
         chars
@@ -91,7 +91,7 @@ fn trim(url: &[char]) -> usize {
 mod tests {
     use super::*;
 
-    fn found(line: &str) -> Vec<String> {
+    fn found_urls(line: &str) -> Vec<String> {
         let chars: Vec<char> = line.chars().collect();
 
         (urls(line).into_iter())
@@ -102,35 +102,38 @@ mod tests {
     #[test]
     fn links_are_found_without_trailing_punctuation() {
         assert_eq!(
-            found("см. https://example.com/a?b=1."),
+            found_urls("см. https://example.com/a?b=1."),
             ["https://example.com/a?b=1"]
         );
         assert_eq!(
-            found("// (https://wiki.ru/Foo_(bar)), дальше"),
+            found_urls("// (https://wiki.ru/Foo_(bar)), дальше"),
             ["https://wiki.ru/Foo_(bar)"]
         );
         assert_eq!(
-            found("$url = 'http://localhost:8080/api';"),
+            found_urls("$url = 'http://localhost:8080/api';"),
             ["http://localhost:8080/api"]
         );
         assert_eq!(
-            found("[ADR](https://git.example.ru/adr/14)"),
+            found_urls("[ADR](https://git.example.ru/adr/14)"),
             ["https://git.example.ru/adr/14"]
         );
-        assert_eq!(found("<a href=\"HTTPS://x.io/\">"), ["HTTPS://x.io/"]);
+        assert_eq!(found_urls("<a href=\"HTTPS://x.io/\">"), ["HTTPS://x.io/"]);
         assert_eq!(
-            found("file:///home/u/план.md, и всё"),
+            found_urls("file:///home/u/план.md, и всё"),
             ["file:///home/u/план.md"]
         );
         assert_eq!(
-            found("две: http://a.b http://c.d!"),
+            found_urls("две: http://a.b http://c.d!"),
             ["http://a.b", "http://c.d"]
         );
-        assert_eq!(found("[a](http://a.b/(c)[1]))]}."), ["http://a.b/(c)[1]"]);
+        assert_eq!(
+            found_urls("[a](http://a.b/(c)[1]))]}."),
+            ["http://a.b/(c)[1]"]
+        );
         let brackets = ")".repeat(100_000);
-        assert_eq!(found(&format!("http://a.b{brackets}")), ["http://a.b"]);
+        assert_eq!(found_urls(&format!("http://a.b{brackets}")), ["http://a.b"]);
         // Одна схема без адреса и слово "http" ссылками не считаются.
-        assert!(found("http:// и https и ftp://x").is_empty());
+        assert!(found_urls("http:// и https и ftp://x").is_empty());
     }
 
     #[test]

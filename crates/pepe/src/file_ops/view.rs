@@ -40,7 +40,7 @@ impl ViewType for NameField {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileClipboardView {
     pub paths: Vec<PathBuf>,
-    pub cut: bool,
+    pub is_cut: bool,
 }
 
 pub struct FileClipboard;
