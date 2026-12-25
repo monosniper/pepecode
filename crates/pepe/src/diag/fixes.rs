@@ -22,8 +22,9 @@ use crate::{
     },
     servers::{
         Servers,
-        msg::{QuestionKind, ServerQuestion, ServerResponse},
+        msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
     },
+    status::msg::StatusMsg,
     system::ServerAnswer,
     texts::{
         msg::TextsMsg,
@@ -104,6 +105,9 @@ impl Diag {
                     ServerAnswer::Fixes(actions) => actions.clone(),
                     _ => Vec::new(),
                 }
+            }
+            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Failed(error))) => {
+                return cx.send(StatusMsg::Fail(error));
             }
             Reply::Answered(ServerResponse::Refused(_)) => Vec::new(),
             Reply::Withdrawn | Reply::ServiceReset => return,

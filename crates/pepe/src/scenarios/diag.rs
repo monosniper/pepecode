@@ -80,7 +80,7 @@ fn hovered_problem(h: &Harness) -> Option<(String, bool)> {
 }
 
 /// Ошибка сервера в строке `line`; начало и конец - в единицах UTF-16.
-fn problem(line: usize, (from, to): (usize, usize), message: &str) -> Problem {
+pub(super) fn problem(line: usize, (from, to): (usize, usize), message: &str) -> Problem {
     Problem {
         start: position(line, from),
         end: position(line, to),
@@ -91,7 +91,7 @@ fn problem(line: usize, (from, to): (usize, usize), message: &str) -> Problem {
 }
 
 /// Сервер присылает замечания `problems` о нынешнем тексте `name`.
-fn send_problems(h: &mut Harness, file_name: &str, problems: &[Problem]) {
+pub(super) fn send_problems(h: &mut Harness, file_name: &str, problems: &[Problem]) {
     let path = h.path(file_name);
     let revision = h.see::<Text>(&path).map(|text| text.revision());
     h.signal(|| ServerEvent::Problems {
@@ -99,7 +99,7 @@ fn send_problems(h: &mut Harness, file_name: &str, problems: &[Problem]) {
         revision,
         problems: problems.to_vec(),
     });
-    while h.exec.receive_background() {}
+    h.receive_all();
 }
 
 /// Включает свою проверку, которая находит в файлах `.rs` строки с `TODO`.
@@ -178,7 +178,7 @@ fn problems_about_a_closed_opening_wait_for_fresh_ones() {
             revision: closed_revision,
             problems: vec![problem(1, (4, 5), "не найдено b")],
         });
-        while h.exec.receive_background() {}
+        h.receive_all();
         assert!(underlined_ranges(h, "a.rs").is_empty());
         send_problems(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         assert_eq!(underlined_ranges(h, "a.rs"), [(1, 4, 5, true)]);
@@ -651,6 +651,18 @@ fn nothing_to_fix_is_reported_at_the_caret() {
 }
 
 #[test]
+fn refusal_to_fix_names_the_reason_of_the_server() {
+    in_both_orders(FILES, |h| {
+        place_caret_at_fixable_problem(h);
+        h.answers(ACTION, Err("разбор не удался"));
+        h.key("Alt+Enter");
+        h.settle();
+        assert!(h.notice().unwrap().0.contains("разбор не удался"));
+        assert!(caret_tip_lines(h).is_empty());
+    });
+}
+
+#[test]
 fn reset_keeps_the_problems_and_the_queue() {
     in_both_orders(FILES, |h| {
         enable_todo_check(h, false);
@@ -754,7 +766,9 @@ fn fixes_are_asked_with_the_problems_under_the_cursor_in_the_units_of_the_server
         h.key("Alt+Enter");
         h.settle();
         let requests = h.take_requests(ACTION);
-        let problem = &requests[0]["context"]["diagnostics"][0];
+        let problems = requests[0]["context"]["diagnostics"].as_array().unwrap();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let problem = &problems[0];
         assert_eq!(problem["message"], "нет b");
         let place = |character: usize| json!({"line": 0, "character": character});
         assert_eq!(
@@ -887,8 +901,15 @@ fn broken_check_keeps_its_problems_and_says_why_once() {
             "исправная проверка обновляет свои замечания"
         );
         std::fs::remove_file(h.path("broken")).unwrap();
-        h.type_in("y");
+        h.key("Down");
+        h.type_in("z");
         finish_checks(h);
+        assert_eq!(
+            messages(h),
+            ["other: FIXMEy", "failing: xTODO zb"],
+            "починенная проверка обновляет замечания снова"
+        );
+        h.key("Up");
         h.rewrite("broken", "");
         h.type_in("y");
         finish_checks(h);

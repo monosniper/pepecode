@@ -10,6 +10,7 @@ pub mod view;
 mod wide;
 
 use std::{
+    ffi::OsString,
     path::{self, Path, PathBuf},
     time::Instant,
 };
@@ -17,6 +18,7 @@ use std::{
 use msg::PreviewMsg;
 use pepe_lib::{
     editor::scroll::wheel_of,
+    platform,
     viewers::{
         kind::ContentKind,
         preview::{self, MAX_PREVIEW_SIZE, PreviewContent, keep_last, too_large},
@@ -469,7 +471,7 @@ fn linked_file(document: &Path, link: &str) -> Option<PathBuf> {
 }
 
 /// Заменяет в адресе `%XX` байтами, которые они значат.
-fn decode_percents(text: &str) -> String {
+fn decode_percents(text: &str) -> OsString {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let [first, tail @ ..] = rest {
@@ -480,7 +482,7 @@ fn decode_percents(text: &str) -> String {
         rest = if byte.is_some() { &tail[2..] } else { tail };
     }
 
-    String::from_utf8_lossy(&bytes).into_owned()
+    platform::os_string(bytes)
 }
 
 type WheelEvent = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
@@ -650,5 +652,17 @@ impl Component for Preview {
                 text_preview.wide_scrolls.hide(cx.now);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_leads_to_a_name_that_is_not_utf8() {
+        let name = platform::os_string(b"\xff .txt".to_vec());
+        let file = linked_file(Path::new("/d/a.md"), "%FF%20.txt");
+        assert_eq!(file, Some(Path::new("/d").join(name)));
     }
 }
