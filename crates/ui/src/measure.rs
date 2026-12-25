@@ -212,8 +212,13 @@ pub fn run(groups: &[Group]) -> ExitCode {
     };
     let slack = slack();
     let mut is_within_limits = true;
-    for (_, run_measures) in groups.iter().filter(|(name, _)| is_chosen(name)) {
-        is_within_limits &= print_within_limits(run_measures(), slack);
+    for (name, run_measures) in groups.iter().filter(|(name, _)| is_chosen(name)) {
+        let rows = run_measures();
+        // Группа без замеров не дошла до них: например, файл не открылся.
+        if rows.is_empty() {
+            println!("{name:<52} замеров нет");
+        }
+        is_within_limits &= !rows.is_empty() && print_within_limits(rows, slack);
     }
 
     // Замерам без файлов удалять нечего.
@@ -358,6 +363,14 @@ pub fn long_file() -> Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_without_measures_is_a_failure() {
+        let code = |groups: &[Group]| format!("{:?}", run(groups));
+        assert_eq!(code(&[]), format!("{:?}", ExitCode::SUCCESS));
+        let empty: Group = ("work", Vec::new);
+        assert_eq!(code(&[empty]), format!("{:?}", ExitCode::FAILURE));
+    }
 
     #[test]
     fn unknown_group_is_an_error() {
