@@ -499,9 +499,11 @@ pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, Stri
 }
 
 /// Размеры файлов из списка, который напечатала программа: числа после `key` в начале строки.
+/// Размер, которого программа не назвала, считается больше любого предела.
 fn sizes<'a>(listing: &'a str, key: &'a str) -> impl Iterator<Item = u64> + 'a {
     (listing.lines())
-        .filter_map(move |line| line.trim_start().strip_prefix(key)?.trim().parse().ok())
+        .filter_map(move |line| line.trim_start().strip_prefix(key))
+        .map(|size| size.trim().parse().unwrap_or(u64::MAX))
 }
 
 /// Первая непустая строка вывода ошибок программы `program`, а без неё - имя программы.
@@ -812,6 +814,13 @@ mod tests {
         let listing_rar = "Archive: a.rar\n\n        Name: a.txt\n        Type: File\n        \
             Size: 1000\n Packed size: 20\n";
         assert_eq!(sizes(listing_rar, "Size: ").collect::<Vec<_>>(), [1000]);
+        let unknown = "Path = a\nSize =\u{20}\nPath = b\nSize = ?\n";
+        assert_eq!(
+            sizes(unknown, "Size = ").collect::<Vec<_>>(),
+            [u64::MAX, u64::MAX]
+        );
+        let mut counts = ArchiveCounts::with_budget(MAX_UNPACKED_SIZE);
+        assert!(counts.add(u64::MAX).is_err());
     }
 
     #[test]
