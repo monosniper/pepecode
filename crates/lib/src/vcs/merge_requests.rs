@@ -570,8 +570,9 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
             &clone_path,
         ];
         result = git::run(parent, &arguments, limit);
-        if result.is_ok() {
-            break;
+        match &result {
+            Ok(_) => break,
+            Err(error) => crate::log!("клонирование {address}: {error}"),
         }
     }
     let result = result.and_then(|_| {

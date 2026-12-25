@@ -253,7 +253,14 @@ fn copy_contents(
 fn keep_time_and_attributes(from: &Path, metadata: &fs::Metadata, to: &Path) -> io::Result<()> {
     // Время ставит владелец файла, даже если открыл его только для чтения.
     let copy = fs::File::options().read(true).open(to)?;
-    let _ = crate::platform::copy_attributes(from, metadata, &copy);
+    if let Err(error) = crate::platform::copy_attributes(from, metadata, &copy)
+        && !matches!(
+            error.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported
+        )
+    {
+        crate::log!("атрибуты {} не сохранены: {error}", to.display());
+    }
 
     copy.set_modified(metadata.modified()?)
 }

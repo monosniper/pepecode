@@ -24,8 +24,15 @@ pub fn last(state: Option<&Path>) -> Option<PathBuf> {
 
 /// Недавние проекты из каталога состояния `state`.
 pub fn recent(state: Option<&Path>) -> Vec<PathBuf> {
-    let recent_list =
-        state.and_then(|state| read_regular(&recent_file(state), MAX_STATE_FILE_SIZE).ok());
+    let recent_list = state.and_then(|state| {
+        read_regular(&recent_file(state), MAX_STATE_FILE_SIZE)
+            .inspect_err(|error| {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    crate::log!("недавние проекты не прочитаны: {error}");
+                }
+            })
+            .ok()
+    });
 
     parse(&recent_list.unwrap_or_default())
 }

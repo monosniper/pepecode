@@ -112,6 +112,7 @@ impl Drop for Clipboard {
     /// Поток не должен пережить дисплей: если он не остановился в срок, процесс обрывается.
     fn drop(&mut self) {
         if stop(&self.requests) == StopOutcome::TimedOut {
+            crate::log!("поток буфера обмена не остановился в срок");
             std::process::abort();
         }
     }

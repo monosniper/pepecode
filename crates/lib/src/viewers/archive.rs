@@ -489,10 +489,13 @@ pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, Stri
     creation.map_err(|error| error.to_string())?;
     let result = unpack(path, format, target);
     if result.is_err() {
-        let _ = match format {
+        let removal = match format {
             Format::Gz => fs::remove_file(target),
             _ => fs::remove_dir_all(target),
         };
+        if let Err(error) = removal {
+            crate::log!("распакованное в {} не удалено: {error}", target.display());
+        }
     }
 
     result

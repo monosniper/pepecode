@@ -269,7 +269,8 @@
 
 # files.8.55 перенос копией теряет атрибуты
 @ ../../lib/src/files/file_moves.rs
--    let _ = crate::platform::copy_attributes(from, metadata, &copy);
+-    if let Err(error) = crate::platform::copy_attributes(from, metadata, &copy)
++    if let Err(error) = io::Result::Ok(())
 
 # files.8.56 время исходника получает и копия
 @ ../../lib/src/files/file_moves.rs
