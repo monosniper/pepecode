@@ -85,18 +85,19 @@ pub fn inspect_job(job: CheckJob) -> CheckResults {
     }
 }
 
-/// Сливает задания из очереди в два: проверку области и проверку отдельных файлов. Файлы
-/// объединяются по пути, и текст берётся из более нового задания; остальное берётся из последнего.
+/// Сливает задания из очереди в два: проверку области и проверку отдельных файлов. Из проверок
+/// области берётся последняя: в ней все несохранённые тексты, а текст из прежней мог быть уже
+/// записан. Отдельные файлы объединяются по пути, и текст берётся из более нового задания;
+/// остальное берётся из последнего.
 pub fn coalesce(jobs: impl Iterator<Item = CheckJob>) -> (Option<CheckJob>, Option<CheckJob>) {
     let (mut scope_job, mut files_job): (Option<CheckJob>, Option<CheckJob>) = (None, None);
     for job in jobs {
-        let slot = if job.covers_all {
-            &mut scope_job
-        } else {
-            &mut files_job
-        };
-        let Some(queued) = slot.take() else {
-            *slot = Some(job);
+        if job.covers_all {
+            scope_job = Some(job);
+            continue;
+        }
+        let Some(queued) = files_job.take() else {
+            files_job = Some(job);
             continue;
         };
         let mut merged_targets: HashMap<PathBuf, CheckTarget> = (queued.targets.into_iter())
@@ -111,7 +112,7 @@ pub fn coalesce(jobs: impl Iterator<Item = CheckJob>) -> (Option<CheckJob>, Opti
             generation,
         } = job;
         merged_targets.extend((targets.into_iter()).map(|target| (target.path.clone(), target)));
-        *slot = Some(CheckJob {
+        files_job = Some(CheckJob {
             root,
             checks,
             targets: merged_targets.into_values().collect(),
@@ -531,10 +532,7 @@ mod tests {
             paths
         };
         assert_eq!((scope_job.generation, files_job.generation), (4, 3));
-        assert_eq!(
-            paths(&scope_job),
-            [PathBuf::from("/p/a"), PathBuf::from("/p/c")]
-        );
+        assert_eq!(paths(&scope_job), [PathBuf::from("/p/c")]);
         assert_eq!(paths(&files_job).len(), 3);
         assert_eq!(
             coalesce(std::iter::empty()).0.map(|job| job.generation),
