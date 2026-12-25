@@ -216,14 +216,36 @@ pub enum Phrase<'a> {
         files: usize,
     },
     /// Во что переименовывается символ и сколько правок для этого нужно.
-    RenameTo {
-        name: &'a dyn Display,
+    /// `undo` - сочетание, которое отменит переименование во всех файлах; пустое - не называть.
+    Renamed {
+        files: usize,
+        undo: &'a str,
+    },
+    RenameUndone(usize),
+    RenameRedone(usize),
+    /// Сколько мест отмечено в предпросмотре переименования.
+    RenameChecked {
         count: usize,
         files: usize,
     },
-    Renamed {
+    /// Сколько мест в группе предпросмотра; если отмечены не все, то сколько из них отмечено.
+    PlacesInGroup {
+        checked: usize,
         count: usize,
         files: usize,
+    },
+    PlacesElsewhere {
+        count: usize,
+        files: usize,
+    },
+    PlacesInThisFile(usize),
+    /// Номер строки после имени файла.
+    AtLine(usize),
+    NextPlace(&'a str),
+    /// Имена в файле с тех пор изменены, и вернуть можно не все.
+    NamesEdited {
+        path: &'a dyn Display,
+        count: usize,
     },
     NotRenamed(&'a dyn Display),
     NotReplaced {

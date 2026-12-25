@@ -4,6 +4,8 @@ use std::path::PathBuf;
 #[derive(Debug)]
 pub enum StatusMsg {
     Show(String),
+    /// Убрать сообщение.
+    Clear,
     /// Сообщение об ошибке или отказе.
     Fail(String),
     /// Сообщение, что действие удалось.

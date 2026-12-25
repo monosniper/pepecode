@@ -575,8 +575,18 @@ done
         UiText::RenameMovesFiles => "вместе с именем сервер меняет сами файлы",
         UiText::RenamesOutsideFiles => "сервер прислал правки не файлов",
         UiText::FilesChangedMeanwhile => "тексты изменились, пока готовились правки",
-        UiText::SymbolRename => "Переименование символа",
-        UiText::ApplyRename => "Применить",
+        UiText::RenamePreviewTitle => "Переименовать: предпросмотр",
+        UiText::PlacesInCode => "Код",
+        UiText::PlacesInText => "В строках и комментариях",
+        UiText::SpaceTogglesMark => "Пробел - снять или поставить отметку",
+        UiText::OnlyHere => "Только здесь",
+        UiText::RenameEverywhere => "Заменить везде",
+        UiText::RenameCancelButton => "Отмена",
+        UiText::RenameHere => "переименовать",
+        UiText::RenameCancel => "отмена",
+        UiText::RestoreInChanged => "Файл изменён после переименования. Имя сменится и в нём, остальные изменения останутся.",
+        UiText::RestoreName => "Вернуть имя",
+        UiText::RenameAnyway => "Переименовать",
         UiText::WriteOverChanges => {
             "Правки посчитаны по прежнему содержимому: запись сотрёт изменения другой программы."
         }

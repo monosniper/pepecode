@@ -9,6 +9,7 @@ use crate::{
     disk::msg::Overwrite,
     exec::{view::Point, work::Answer},
     panes::msg::TabOrder,
+    symbol_rename::msg::RestoreRequest,
     system::{ClipboardRead, FileStamp},
 };
 
@@ -88,6 +89,16 @@ pub enum JumpCause {
 
 #[derive(Debug)]
 pub enum TextsMsg {
+    /// Правка текста ревизии `revision`, часть общей: её отменяют и возвращают вместе с правками
+    /// других файлов, и просьбу об этом получает `SymbolRename`.
+    EditTogether {
+        path: PathBuf,
+        revision: u64,
+        command: Command,
+        group: u64,
+    },
+    /// Отменить или вернуть в этом тексте его часть общей правки.
+    UndoTogether(RestoreRequest),
     /// Открыть файл и поставить курсор на место `at`. Если файл уже читается, меняется только то,
     /// как его показать.
     Open {

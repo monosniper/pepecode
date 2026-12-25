@@ -170,6 +170,7 @@ impl Component for Status {
 
     fn handle(&mut self, msg: StatusMsg, cx: &mut Cx<Self>) {
         match msg {
+            StatusMsg::Clear => self.clear_notice(cx),
             StatusMsg::Show(text) => self.show_notice(text, Tone::Plain, cx),
             StatusMsg::Fail(text) => self.show_notice(text, Tone::Error, cx),
             StatusMsg::Done(text) => self.show_notice(text, Tone::Done, cx),

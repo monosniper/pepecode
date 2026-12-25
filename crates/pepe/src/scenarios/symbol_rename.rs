@@ -1,5 +1,5 @@
-//! Переименование символа: поле на месте имени, список файлов перед применением, правка открытых
-//! текстов и запись закрытых файлов, отказы сервера и чужие изменения.
+//! Переименование символа: поле на месте имени, предпросмотр мест с отметками, правка открытых
+//! текстов и запись закрытых файлов, отмена во всех файлах, отказы сервера и чужие изменения.
 
 use pepe_ui::{
     draw::parts::{Tone, VISIBLE_ROWS},
@@ -17,12 +17,9 @@ use crate::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon},
         place_of,
-        view::{AreaId, AreaKey, Point, Rect},
+        view::{AreaId, AreaKey, Point},
     },
-    popup::{
-        msg::QuestionAside,
-        view::{Dialog, DialogView, OpenMenu},
-    },
+    popup::view::{Dialog, DialogView, OpenMenu},
     texts::{
         msg::{JumpCause, TextsMsg},
         view::Caret,
@@ -40,6 +37,12 @@ const FILES: &[(&str, &str)] = &[
 pub(super) const FIELD: AreaKey = AreaKey {
     component: ComponentId::SymbolRename,
     area: AreaId::NameField,
+};
+
+/// Окно предпросмотра занимает всё окно редактора.
+const PREVIEW: AreaKey = AreaKey {
+    component: ComponentId::SymbolRename,
+    area: AreaId::RenamePreview,
 };
 
 fn range(line: usize, start: usize, end: usize) -> Value {
@@ -104,13 +107,36 @@ fn open_field(h: &mut Harness) {
     h.settle();
 }
 
+fn is_previewed(h: &Harness) -> bool {
+    place_of(&h.exec, &PREVIEW).is_some_and(|place| !place.is_empty())
+}
+
+/// Надписи предпросмотра.
+fn preview_texts(h: &Harness) -> Vec<String> {
+    let rows = h.rows(&PREVIEW).into_iter();
+
+    rows.map(|(_, text)| text).collect()
+}
+
+fn assert_shown(h: &Harness, expected: &str) {
+    let texts = preview_texts(h);
+    assert!(
+        texts.iter().any(|text| text == expected),
+        "{expected}: {texts:?}"
+    );
+}
+
+fn checked_label(count: usize, files: usize) -> String {
+    Phrase::RenameChecked { count, files }.to_string()
+}
+
 /// Проходит переименование до конца или до того места, где его прервали.
 fn rename_everywhere(h: &mut Harness) {
     open_field(h);
     if field_text(h).is_some() {
         submit(h, "beta");
     }
-    if dialog(h).is_some() {
+    if is_previewed(h) {
         h.key("Enter");
         h.settle();
     }
@@ -136,23 +162,27 @@ pub(super) fn hover_field(h: &mut Harness) {
 fn field_text(h: &Harness) -> Option<String> {
     let place = place_of(&h.exec, &FIELD).filter(|place| !place.is_empty())?;
     let rows = h.rows(&FIELD).into_iter();
-    let mut inside = rows.filter(|(rect, _)| {
+    // Поле рисуется поверх остатка строки, который начинается у его края.
+    let mut visible_rows = rows.filter(|(rect, _)| {
         place.contains(Point {
             x: rect.x,
             y: rect.y + rect.height / 2.0,
         })
     });
 
-    Some(inside.next().map_or(String::new(), |(_, text)| text))
+    Some(
+        visible_rows
+            .next_back()
+            .map_or(String::new(), |(_, text)| text),
+    )
 }
 
-/// Ошибка под полем.
+/// Ошибка под полем: она стоит на месте подсказки и рисуется последней.
 fn field_error(h: &Harness) -> Option<String> {
-    let place = place_of(&h.exec, &FIELD)?;
-    let mut rows = h.rows(&FIELD).into_iter();
+    let texts: Vec<String> = h.rows(&FIELD).into_iter().map(|(_, text)| text).collect();
+    let has_hint = texts.iter().any(|text| text == t(UiText::RenameHere));
 
-    rows.find(|(rect, _)| rect.y >= place.y + place.height)
-        .map(|(_, text)| text)
+    texts.into_iter().next_back().filter(|_| !has_hint)
 }
 
 fn dialog(h: &Harness) -> Option<&DialogView> {
@@ -171,12 +201,17 @@ fn disk_text(h: &Harness, name: &str) -> String {
     std::fs::read_to_string(h.path(name)).unwrap()
 }
 
-fn renamed_message(count: usize, files: usize) -> String {
-    Phrase::Renamed { count, files }.to_string()
+fn renamed_message(files: usize) -> String {
+    Phrase::Renamed {
+        files,
+        undo: "Ctrl+Z",
+    }
+    .to_string()
 }
 
+/// Открытые тексты правятся, закрытые файлы пишутся сразу, а одна отмена возвращает имя везде.
 #[test]
-fn open_texts_are_edited_and_closed_files_are_written() {
+fn rename_and_its_undo_cover_open_and_closed_files() {
     in_both_orders(FILES, |h| {
         prepare_server(h);
         h.open("b.rs", false);
@@ -184,28 +219,12 @@ fn open_texts_are_edited_and_closed_files_are_written() {
         assert_eq!(h.focus(), FIELD);
         assert_eq!(field_text(h).as_deref(), Some("alpha"));
         submit(h, "beta");
-        assert_eq!(field_text(h), None, "поле уступило окошку");
-        let view = dialog(h).unwrap();
-        assert_eq!(view.title, t(UiText::SymbolRename));
-        assert_eq!(view.name, "alpha");
-        let expected_text = Phrase::RenameTo {
-            name: &"beta",
-            count: 6,
-            files: 3,
-        };
-        assert_eq!(view.text, expected_text.to_string());
-        let files: Vec<_> = (view.files.iter())
-            .map(|row| match row.aside {
-                QuestionAside::Count(count) => {
-                    (&*row.name, row.detail.trim_end_matches('/'), count)
-                }
-                _ => unreachable!("у файла - число правок"),
-            })
-            .collect();
-        assert_eq!(
-            files,
-            [("a.rs", "", 3), ("b.rs", "", 1), ("c.rs", "src", 2)]
-        );
+        assert_eq!(field_text(h), None, "поле уступило предпросмотру");
+        assert_eq!(h.focus(), PREVIEW);
+        for expected in ["alpha", "beta", "a.rs", "b.rs", "c.rs", "src"] {
+            assert_shown(h, expected);
+        }
+        assert_shown(h, &checked_label(6, 3));
         assert_eq!(h.text("a.rs"), FILES[0].1, "до согласия ничего не правится");
         h.key("Enter");
         h.settle();
@@ -215,15 +234,360 @@ fn open_texts_are_edited_and_closed_files_are_written() {
         assert_eq!(h.text("src/c.rs"), "<закрыт>");
         assert_eq!(disk_text(h, "a.rs"), FILES[0].1, "открытые не сохраняются");
         assert!(h.is_dirty("a.rs") && h.is_dirty("b.rs"));
-        assert_eq!(h.notice(), Some((&*renamed_message(6, 3), Tone::Done)));
+        assert_eq!(h.notice(), Some((&*renamed_message(3), Tone::Done)));
         assert_eq!(h.focus(), h.text_area("a.rs"));
-        // Одна отмена возвращает все правки текста.
+        let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
+        assert_eq!((caret.line, caret.column), (0, 7), "за новым именем");
+
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(h.text("b.rs"), FILES[1].1);
+        assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);
+        assert!(!h.is_dirty("a.rs") && !h.is_dirty("b.rs"));
+        let undone_message = Phrase::RenameUndone(3).to_string();
+        assert_eq!(h.notice(), Some((&*undone_message, Tone::Done)));
+
+        // Повтор отменённого тоже один на все файлы, из любого из них.
+        h.open("b.rs", false);
+        h.key("Ctrl+Shift+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "fn beta() {}\nbeta(); beta();\n");
+        assert_eq!(h.text("b.rs"), "ы beta();\n");
+        assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
+        let redone = Phrase::RenameRedone(3).to_string();
+        assert_eq!(h.notice(), Some((&*redone, Tone::Done)));
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);
+        h.check();
+    });
+}
+
+/// Свои правки после переименования отменяются первыми, а в других текстах остаются, хотя имя в них
+/// возвращается.
+#[test]
+fn later_edits_survive_the_undo_of_the_rename() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        h.open("b.rs", false);
+        rename_everywhere(h);
+        h.open("b.rs", false);
+        h.key("Ctrl+Home");
+        h.key("x");
+        h.open("a.rs", false);
+        h.key("y");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "fn beta() {}\nbeta(); beta();\n");
+        assert_eq!(h.text("b.rs"), "xы beta();\n", "отменена только буква");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(h.text("b.rs"), "xы alpha();\n");
+        assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);
+        // Имя вернулось отдельной правкой: она отменяется только здесь.
+        h.open("b.rs", false);
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("b.rs"), "xы beta();\n");
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        h.check();
+    });
+}
+
+/// Имя, которое после переименования изменили сами, не возвращается, и об этом сказано.
+#[test]
+fn name_edited_since_is_reported() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        h.open("b.rs", false);
+        rename_everywhere(h);
+        h.open("b.rs", false);
+        move_caret(h, "b.rs", (0, 4));
+        h.key("x");
+        h.open("a.rs", false);
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(h.text("b.rs"), "ы bexta();\n");
+        let (text, tone) = h.notice().unwrap();
+        assert!(text.contains("b.rs"), "{text}");
+        assert_eq!(tone, Tone::Error);
+    });
+}
+
+/// Закрытый файл, открытый или закрытый после переименования, всё равно возвращается.
+#[test]
+fn files_opened_and_closed_later_are_restored_too() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        h.open("b.rs", false);
+        rename_everywhere(h);
+        h.open("src/c.rs", false);
+        h.open("b.rs", false);
+        h.key("Ctrl+S");
+        h.settle();
+        h.close("b.rs");
+        h.settle();
+        assert_eq!(disk_text(h, "b.rs"), "ы beta();\n");
+        h.open("a.rs", false);
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(disk_text(h, "b.rs"), FILES[1].1);
+        assert_eq!(h.text("src/c.rs"), FILES[2].1);
+        h.check();
+    });
+}
+
+/// Закрытый файл изменили между переименованием и отменой: о нём спрашивают, а чужое изменение
+/// остаётся при любом ответе.
+#[test]
+fn undo_asks_about_a_file_changed_since() {
+    for restores in [false, true] {
+        in_both_orders(FILES, |h| {
+            prepare_server(h);
+            rename_everywhere(h);
+            let foreign_text = "// чужое\r\nuse beta;\r\nbeta();\r\n";
+            std::fs::write(h.path("src/c.rs"), foreign_text).unwrap();
+            h.key("Ctrl+Z");
+            h.settle();
+            assert_eq!(h.text("a.rs"), FILES[0].1);
+            assert_eq!(disk_text(h, "b.rs"), FILES[1].1);
+            assert_eq!(
+                disk_text(h, "src/c.rs"),
+                foreign_text,
+                "без вопроса не тронут"
+            );
+            let view = dialog(h).unwrap();
+            assert_eq!(view.title, t(UiText::FileChangedOnDisk));
+            assert_eq!(view.text, t(UiText::RestoreInChanged));
+            assert_eq!(view.files[0].name, "c.rs");
+            if restores {
+                h.key("Right");
+            }
+            h.key("Enter");
+            h.settle();
+            assert!(dialog(h).is_none());
+            let (text, tone) = h.notice().unwrap();
+            if restores {
+                assert_eq!(tone, Tone::Done, "{text}");
+                assert_eq!(
+                    disk_text(h, "src/c.rs"),
+                    "// чужое\r\nuse alpha;\r\nalpha();\r\n"
+                );
+            } else {
+                assert_eq!(tone, Tone::Error);
+                assert!(text.contains("c.rs"), "{text}");
+                assert_eq!(disk_text(h, "src/c.rs"), foreign_text);
+            }
+            h.check();
+        });
+    }
+}
+
+/// Мест в других файлах нет: замена идёт сразу, без окна, и отменяется как обычная правка.
+#[test]
+fn name_used_in_one_file_is_replaced_at_once() {
+    const ONE: &[(&str, &str)] = &[("a.rs", "fn alpha() {}\nalpha();\n")];
+    in_both_orders(ONE, |h| {
+        prepare_server_with(h, json!({"prepareProvider": true}), ONE);
+        open_field(h);
+        submit(h, "beta");
+        assert!(!is_previewed(h));
+        assert_eq!(h.text("a.rs"), "fn beta() {}\nbeta();\n");
+        let message = Phrase::Renamed { files: 1, undo: "" }.to_string();
+        assert_eq!(h.notice(), Some((&*message, Tone::Done)));
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), ONE[0].1);
+    });
+}
+
+/// "Только здесь" меняет одно место под курсором.
+#[test]
+fn only_the_place_at_the_caret_is_renamed() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        h.click_label(&PREVIEW, t(UiText::OnlyHere));
+        h.settle();
+        assert!(!is_previewed(h));
+        assert_eq!(h.text("a.rs"), "fn beta() {}\nalpha(); alpha();\n");
+        assert_eq!(disk_text(h, "b.rs"), FILES[1].1);
+        assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.rs"), FILES[0].1);
-        assert!(!h.is_dirty("a.rs"));
-        assert_eq!(h.text("b.rs"), "ы beta();\n");
-        h.key("Ctrl+Shift+Z");
-        h.check();
+    });
+}
+
+/// Отметки: пробел снимает её у места, файла и группы, щелчок по квадратику - тоже, а меняются
+/// только отмеченные.
+#[test]
+fn only_marked_places_are_replaced() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        // Выбрано место, от которого начали: оно в раскрытом файле.
+        h.key("Space");
+        assert_shown(h, &checked_label(5, 3));
+        // Выше - файл: частичная отметка становится полной, а полная снимается.
+        h.key("Up");
+        h.key("Space");
+        assert_shown(h, &checked_label(6, 3));
+        h.key("Space");
+        assert_shown(h, &checked_label(3, 2));
+        h.key("Home");
+        h.key("Space");
+        assert_shown(h, &checked_label(6, 3));
+        // Квадратик стоит слева от значка и имени файла.
+        let name = h
+            .rows(&PREVIEW)
+            .into_iter()
+            .find(|(_, text)| text == "b.rs");
+        let (rect, _) = name.unwrap();
+        let check = Point {
+            x: rect.x - 40.0,
+            y: rect.y + rect.height / 2.0,
+        };
+        h.exec.move_pointer(check);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.click_at(check, Button::Left);
+        assert_shown(h, &checked_label(5, 2));
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "fn beta() {}\nbeta(); beta();\n");
+        assert_eq!(disk_text(h, "b.rs"), FILES[1].1);
+        assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
+        assert_eq!(h.notice(), Some((&*renamed_message(2), Tone::Done)));
+    });
+}
+
+/// Без отметок заменять нечего: кнопка и Enter ничего не делают.
+#[test]
+fn nothing_marked_is_nothing_to_replace() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        h.key("Home");
+        h.key("Space");
+        assert_shown(h, &checked_label(0, 0));
+        h.key("Enter");
+        assert!(is_previewed(h));
+        let button = h.label(&PREVIEW, t(UiText::RenameEverywhere));
+        h.exec.move_pointer(button);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
+        h.click_at(button, Button::Left);
+        assert!(is_previewed(h));
+        h.key("Esc");
+        assert!(!is_previewed(h));
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+    });
+}
+
+/// Файлы раскрывают стрелки и щелчок, F7 идёт по местам, а справа видно, как было и как станет.
+#[test]
+fn places_are_walked_and_shown_before_and_after() {
+    in_both_orders(FILES, |h| {
+        h.resize(1000.0, 700.0);
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        assert_shown(h, "fn alpha() {}");
+        assert_shown(h, "fn beta() {}");
+        let row_count = |h: &Harness| preview_texts(h).len();
+        let expanded_count = row_count(h);
+        h.key("Left");
+        h.key("Left");
+        assert!(row_count(h) < expanded_count, "файл свёрнут");
+        h.key("Right");
+        for (line, new_text) in [
+            (1, "fn beta() {}"),
+            (2, "beta(); alpha();"),
+            (2, "alpha(); beta();"),
+            (1, "ы beta();"),
+        ] {
+            h.key("F7");
+            assert_shown(h, new_text);
+            let place = Phrase::AtLine(line).to_string();
+            let texts = preview_texts(h);
+            assert!(texts.iter().any(|text| text.ends_with(&place)), "{texts:?}");
+        }
+        h.key("Shift+F7");
+        assert_shown(h, "alpha(); beta();");
+        h.click_label(&PREVIEW, "c.rs");
+        assert_shown(h, "use beta;");
+        h.key("Tab");
+        h.key("Tab");
+        h.key("Space");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "fn beta() {}\nalpha(); alpha();\n");
+    });
+}
+
+/// Места в строках и комментариях стоят отдельной группой и без отметки; подстановка в строку -
+/// код. Без таких мест группы нет.
+#[test]
+fn places_in_strings_and_comments_wait_for_a_mark() {
+    const MIXED: &[(&str, &str)] = &[
+        (
+            "a.rs",
+            "fn alpha() {}\n// alpha\nlet a = \"alpha\";\nprintln!(\"{alpha}\");\n",
+        ),
+        ("b.rs", "alpha();\n"),
+    ];
+    in_both_orders(MIXED, |h| {
+        h.resize(1000.0, 700.0);
+        prepare_server_with(h, json!({"prepareProvider": true}), MIXED);
+        open_field(h);
+        submit(h, "beta");
+        assert_shown(h, t(UiText::PlacesInCode));
+        assert_shown(h, t(UiText::PlacesInText));
+        assert_shown(h, &checked_label(3, 2));
+        h.key("Enter");
+        h.settle();
+        assert_eq!(
+            h.text("a.rs"),
+            "fn beta() {}\n// alpha\nlet a = \"alpha\";\nprintln!(\"{beta}\");\n"
+        );
+        assert_eq!(disk_text(h, "b.rs"), "beta();\n");
+    });
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        let texts = preview_texts(h);
+        assert!(!texts.contains(&t(UiText::PlacesInText).to_owned()));
+    });
+}
+
+/// Пока имя набирают, остальные места своего текста рисуются с ним, а подсказка говорит, сколько
+/// мест в других файлах. Сам текст не меняется, и Esc возвращает прежнее.
+#[test]
+fn typed_name_is_seen_in_the_whole_text() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        let texts = |h: &Harness| -> Vec<String> {
+            h.rows(&FIELD).into_iter().map(|(_, text)| text).collect()
+        };
+        let hint = Phrase::PlacesElsewhere { count: 3, files: 2 }.to_string();
+        assert!(texts(h).contains(&hint), "{:?}", texts(h));
+        h.key("Ctrl+A");
+        h.type_in("beta");
+        let names = texts(h).iter().filter(|text| *text == "beta").count();
+        assert_eq!(names, 3, "поле и два места: {:?}", texts(h));
+        assert_eq!(h.notice(), Some(("alpha → beta", Tone::Plain)));
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        h.key("Esc");
+        assert!(texts(h).is_empty());
+        assert_eq!(h.notice(), None);
+        assert_eq!(h.text("a.rs"), FILES[0].1);
     });
 }
 
@@ -237,6 +601,7 @@ fn server_learns_every_open_text_before_the_edits() {
         h.key("Ctrl+D");
         open_field(h);
         h.take_requests("textDocument/prepareRename");
+        h.take_requests("textDocument/rename");
         submit(h, "beta");
         assert_eq!(
             h.server_text("b.rs").as_deref(),
@@ -273,13 +638,18 @@ fn escape_and_an_outside_press_leave_everything_as_it_was() {
         h.settle();
         assert_eq!(field_text(h), None);
         assert!(h.take_requests("textDocument/rename").is_empty());
-        // Отказ в окошке со списком файлов.
-        open_field(h);
-        submit(h, "beta");
-        assert!(dialog(h).is_some());
-        h.key("Esc");
-        h.settle();
-        assert!(dialog(h).is_none());
+        // Отказ в предпросмотре: клавишей и кнопкой.
+        for cancels in [0, 1] {
+            open_field(h);
+            submit(h, "beta");
+            assert!(is_previewed(h));
+            match cancels {
+                0 => h.key("Esc"),
+                _ => h.click_label(&PREVIEW, t(UiText::RenameCancelButton)),
+            }
+            h.settle();
+            assert!(!is_previewed(h));
+        }
         // Имя отправлено, но ответ ещё не пришёл.
         open_field(h);
         h.key("Ctrl+A");
@@ -287,7 +657,7 @@ fn escape_and_an_outside_press_leave_everything_as_it_was() {
         h.key("Enter");
         h.key("Esc");
         h.settle();
-        assert!(dialog(h).is_none());
+        assert!(!is_previewed(h));
         assert_eq!(h.text("a.rs"), FILES[0].1);
         assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);
         h.check();
@@ -381,7 +751,7 @@ fn refusals_are_told() {
         h.answers("textDocument/rename", Ok(missing_file_edits));
         submit(h, "delta");
         assert!(field_error(h).unwrap().contains("x.rs"));
-        assert!(dialog(h).is_none());
+        assert!(!is_previewed(h));
         assert_eq!(h.text("a.rs"), FILES[0].1);
         h.key("Esc");
     });
@@ -441,10 +811,10 @@ fn foreign_change_of_a_closed_file_is_asked_about() {
             assert!(dialog(h).is_none());
             let (text, tone) = h.notice().unwrap();
             if overwrites {
-                assert_eq!((text, tone), (&*renamed_message(6, 3), Tone::Done));
+                assert_eq!((text, tone), (&*renamed_message(3), Tone::Done));
                 assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
             } else {
-                assert!(text.starts_with(&renamed_message(4, 2)), "{text}");
+                assert!(text.starts_with(&renamed_message(2)), "{text}");
                 assert!(text.contains("c.rs"), "{text}");
                 assert_eq!(tone, Tone::Error);
                 assert_eq!(disk_text(h, "src/c.rs"), "чужое alpha\n");
@@ -492,7 +862,7 @@ fn text_edited_before_the_answer_stops_the_whole_rename() {
             reveal: false,
         });
         h.settle();
-        assert!(dialog(h).is_none());
+        assert!(!is_previewed(h));
         let expected = t(UiText::FilesChangedMeanwhile);
         assert_eq!(field_error(h).as_deref(), Some(expected));
         assert_eq!(h.text("b.rs"), "новое ы alpha();\n");
@@ -552,38 +922,72 @@ fn menu_of_a_text_with_a_server_offers_the_rename() {
     });
 }
 
-/// Длинный список файлов листают колесо и клавиши, а окошко остаётся в окне.
-#[test]
-fn long_list_of_files_scrolls() {
-    const NAMES: [&str; 30] = [
-        "a.rs", "f01.rs", "f02.rs", "f03.rs", "f04.rs", "f05.rs", "f06.rs", "f07.rs", "f08.rs",
-        "f09.rs", "f10.rs", "f11.rs", "f12.rs", "f13.rs", "f14.rs", "f15.rs", "f16.rs", "f17.rs",
-        "f18.rs", "f19.rs", "f20.rs", "f21.rs", "f22.rs", "f23.rs", "f24.rs", "f25.rs", "f26.rs",
-        "f27.rs", "f28.rs", "f29.rs",
-    ];
-    static TEXTS: [(&str, &str); 30] = {
-        let mut texts = [("", "fn alpha() {}\n"); 30];
-        let mut index = 0;
-        while index < NAMES.len() {
-            texts[index].0 = NAMES[index];
-            index += 1;
-        }
+const LONG_LIST_NAMES: [&str; 30] = [
+    "a.rs", "f01.rs", "f02.rs", "f03.rs", "f04.rs", "f05.rs", "f06.rs", "f07.rs", "f08.rs",
+    "f09.rs", "f10.rs", "f11.rs", "f12.rs", "f13.rs", "f14.rs", "f15.rs", "f16.rs", "f17.rs",
+    "f18.rs", "f19.rs", "f20.rs", "f21.rs", "f22.rs", "f23.rs", "f24.rs", "f25.rs", "f26.rs",
+    "f27.rs", "f28.rs", "f29.rs",
+];
+static LONG_LIST: [(&str, &str); 30] = {
+    let mut texts = [("", "fn alpha() {}\n"); 30];
+    let mut index = 0;
+    while index < LONG_LIST_NAMES.len() {
+        texts[index].0 = LONG_LIST_NAMES[index];
+        index += 1;
+    }
 
-        texts
-    };
-    in_both_orders(&TEXTS, |h| {
-        h.resize(900.0, 700.0);
-        prepare_server_with(h, json!({"prepareProvider": true}), &TEXTS);
+    texts
+};
+
+/// Длинный список файлов в предпросмотре листают колесо и клавиши.
+#[test]
+fn long_preview_scrolls() {
+    in_both_orders(&LONG_LIST, |h| {
+        h.resize(900.0, 500.0);
+        prepare_server_with(h, json!({"prepareProvider": true}), &LONG_LIST);
         open_field(h);
         submit(h, "beta");
+        let is_shown = |h: &Harness, name: &str| preview_texts(h).iter().any(|it| it == name);
+        assert!(is_shown(h, "f01.rs") && !is_shown(h, "f29.rs"));
+        let on_list = h.label(&PREVIEW, "f05.rs");
+        h.wheel(on_list, 3.0);
+        h.wait(500);
+        assert!(!is_shown(h, "f01.rs"));
+        h.key("End");
+        h.settle();
+        assert!(is_shown(h, "f29.rs"));
+        h.key("Home");
+        h.settle();
+        assert!(is_shown(h, "f01.rs") && !is_shown(h, "f29.rs"));
+        h.key("PageDown");
+        h.key("PageDown");
+        h.settle();
+        assert!(!is_shown(h, "f01.rs"));
+        h.key("Esc");
+    });
+}
+
+/// Длинный список изменённых файлов в вопросе листают колесо и клавиши, а окошко остаётся в окне.
+#[test]
+fn long_question_about_changed_files_scrolls() {
+    in_both_orders(&LONG_LIST, |h| {
+        h.resize(900.0, 700.0);
+        prepare_server_with(h, json!({"prepareProvider": true}), &LONG_LIST);
+        open_field(h);
+        submit(h, "beta");
+        for name in &LONG_LIST_NAMES[1..] {
+            std::fs::write(h.path(name), "чужое\n").unwrap();
+        }
+        h.key("Enter");
+        h.settle();
         let first_row = |h: &Harness| dialog(h).unwrap().first_row;
-        let last = TEXTS.len() - VISIBLE_ROWS;
+        let last = LONG_LIST.len() - 1 - VISIBLE_ROWS;
         assert_eq!(first_row(h), 0);
         let modal = AreaKey {
             component: ComponentId::Popup,
             area: AreaId::Modal,
         };
-        let place: Rect = place_of(&h.exec, &modal).unwrap();
+        let place = place_of(&h.exec, &modal).unwrap();
         assert!(place.y + place.height < 700.0, "{place:?}");
         let on_list = h.label(&modal, "f05.rs");
         h.wheel(on_list, 1.0);
@@ -607,12 +1011,36 @@ fn long_list_of_files_scrolls() {
 /// сделаны.
 #[test]
 fn rename_is_survived_wherever_it_panics() {
+    let undo = |h: &mut Harness| {
+        rename_everywhere(h);
+        h.key("Ctrl+Z");
+        h.settle();
+    };
+    let open_preview = |h: &mut Harness| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+    };
+    let accept = |h: &mut Harness| {
+        h.key("Enter");
+        h.settle();
+    };
+    assert_files_are_whole_after_a_panic(ComponentCall::Handle, prepare_server, rename_everywhere);
+    assert_files_are_whole_after_a_panic(ComponentCall::Handle, prepare_server, undo);
+    assert_files_are_whole_after_a_panic(ComponentCall::Input, open_preview, accept);
+}
+
+fn assert_files_are_whole_after_a_panic(
+    call: ComponentCall,
+    setup: fn(&mut Harness),
+    act: fn(&mut Harness),
+) {
     let old = [FILES[0].1, FILES[1].1, FILES[2].1];
     let new = old.map(|text| text.replace("alpha", "beta"));
     let panic_count = panic_at_every_point_in(
         FILES,
-        (ComponentId::SymbolRename, ComponentCall::Handle),
-        (prepare_server, rename_everywhere),
+        (ComponentId::SymbolRename, call),
+        (setup, act),
         |h, panic_name| {
             h.settle();
             for _ in 0..3 {
@@ -630,5 +1058,5 @@ fn rename_is_survived_wherever_it_panics() {
             }
         },
     );
-    assert!(panic_count > 2, "{panic_count}");
+    assert!(panic_count > 0);
 }

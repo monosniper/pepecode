@@ -60,6 +60,7 @@ pub(super) fn rows() -> Vec<Measure> {
                             text: &new,
                             colors: None,
                         },
+                        first_line: 0,
                         rows: &rows,
                         edges: &edges,
                         is_split,

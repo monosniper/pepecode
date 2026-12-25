@@ -41,12 +41,10 @@
 -        if new_name.is_empty() {
 +        if new_name == "\0" {
 
-# symbol_rename.9 отказ в окошке правит файлы
-@ symbol_rename/mod.rs
--        if let Reply::Answered(PopupAnswer::Button { option: APPLY, .. }) = reply
--            && let Some(plan) = plan
-+        if let Reply::Answered(PopupAnswer::Button { .. }) = reply
-+            && let Some(plan) = plan
+# symbol_rename.9 отмена в предпросмотре правит файлы
+@ symbol_rename/preview.rs
+-            CANCEL => cx.send(StatusMsg::Clear),
++            CANCEL => self.prepare(preview.plan, own_caret, cx),
 
 # symbol_rename.10 сменившийся текст не останавливает остальные правки
 @ symbol_rename/mod.rs
@@ -79,7 +77,7 @@
 
 # symbol_rename.17 поле не растёт
 @ symbol_rename/field.rs
--        let width = (f64::from(text_width) + 4.0 * padding).max(f64::from(MIN_WIDTH * scale.ui));
+-        let width = (f64::from(text_width) + 2.0 * padding).max(f64::from(MIN_WIDTH * scale.ui));
 +        let _ = text_width;
 +        let width = f64::from(MIN_WIDTH * scale.ui);
 
@@ -103,3 +101,43 @@
 @ symbol_rename/mod.rs
 -            Answer::Fresh(Err(error)) => return self.show_error(error, cx),
 +            Answer::Fresh(Err(_)) => RenamePlan::default(),
+
+# symbol_rename.22 отмена в одном файле не трогает остальные
+@ texts/edit.rs
+-            return cx.send(SymbolRenameMsg::Restore(RestoreRequest {
++            return cx.send(SymbolRenameMsg::RestoreEdited(RestoreRequest {
+
+# symbol_rename.23 изменённый с тех пор файл возвращается без вопроса
+@ symbol_rename/undo.rs
+-                        writes.changed_files.push(file);
++                        ready_files.push(file);
+
+# symbol_rename.24 возврат имени стирает чужие изменения
+@ symbol_rename/undo.rs
+-        RestoredFile::Changed(write(super::plan::apply_edits(&current, edits)), missed)
++        RestoredFile::Changed(write(target.clone()), missed + 0 * edits.len())
+
+# symbol_rename.25 места в строках и комментариях отмечены сразу
+@ symbol_rename/plan.rs
+-                (place.kind, place.is_checked) = (PlaceKind::Text, false);
++                (place.kind, place.is_checked) = (PlaceKind::Text, true);
+
+# symbol_rename.26 подстановка в строку считается строкой
+@ symbol_rename/plan.rs
+-    let is_substituted = text_before.ends_with(['{', '$']);
++    let is_substituted = text_before.is_empty() && text_before.ends_with(['{', '$']);
+
+# symbol_rename.27 "Только здесь" меняет все отмеченные места
+@ symbol_rename/preview.rs
+-                        place.is_checked = file.path == preview.path && place.start == preview.at;
++                        place.is_checked |= file.path == preview.path && place.start == preview.at;
+
+# symbol_rename.28 предпросмотр открывается и без других мест
+@ symbol_rename/mod.rs
+-        if !is_elsewhere {
++        if !is_elsewhere && self.serial == 0 {
+
+# symbol_rename.29 имя в тексте, который правили после переименования, не возвращается
+@ symbol_rename/undo.rs
+-        if !edits.is_empty() {
++        if edits.is_empty() {

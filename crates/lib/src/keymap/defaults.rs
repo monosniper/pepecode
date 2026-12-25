@@ -93,7 +93,9 @@ const PICKS: &[Context] = &[
     Modal, Menu, Settings, Welcome, Tree, Changes, Comparison, Viewer,
 ];
 /// Контексты, где листают изменения.
-const CHANGED_TEXTS: &[Context] = &[Editor, Comparison, History];
+/// Контексты, где F7 ведёт к следующему изменению; в предпросмотре переименования - к следующему
+/// месту.
+const CHANGED_TEXTS: &[Context] = &[Editor, Comparison, History, Modal];
 const BUTTONS: &[Context] = &[Modal, Question];
 /// Контексты, части которых обходят Tab и Shift+Tab.
 const FOCUS: &[Context] = &[Modal, Question, Settings, Prompt, Message, Changes];

@@ -173,6 +173,8 @@ pub struct DiffSide<'a> {
 pub struct DiffView<'a> {
     pub old: DiffSide<'a>,
     pub new: DiffSide<'a>,
+    /// Номер в файле первой строки обеих версий: сравнивают и часть файла.
+    pub first_line: usize,
     pub rows: &'a [DiffRow],
     pub edges: &'a [(f64, f64)],
     pub is_split: bool,
@@ -225,7 +227,8 @@ fn number_width(painter: &Painter, line_count: usize) -> f32 {
 impl DiffView<'_> {
     /// Ширина номеров и знака перед текстом.
     fn text_left(&self, painter: &Painter) -> f32 {
-        let line_count = self.old.text.line_count().max(self.new.text.line_count());
+        let line_count =
+            self.first_line + self.old.text.line_count().max(self.new.text.line_count());
         let number = number_width(painter, line_count);
         let number_columns = if self.is_split { 1.0 } else { 2.0 };
 
@@ -410,13 +413,14 @@ impl DiffView<'_> {
         if let Some(fill) = fill {
             painter.out.fill(edges, top, line_height, fill);
         }
-        let line_count = self.old.text.line_count().max(self.new.text.line_count());
+        let line_count =
+            self.first_line + self.old.text.line_count().max(self.new.text.line_count());
         let number_column = number_width(painter, line_count);
         let mut left = column.left;
         for number in numbers {
             left += number_column;
             if let Some(number) = number {
-                let label = (number + 1).to_string();
+                let label = (self.first_line + number + 1).to_string();
                 let label_left =
                     left - painter.scaled(NUMBER_PAD) - painter.width(Face::Small, &label);
                 let label_top = scale.centered(Face::Small, top, line_height);

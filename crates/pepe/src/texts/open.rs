@@ -69,6 +69,8 @@ pub(super) struct OpenText {
     asked_folds: Vec<(usize, usize)>,
     /// Директория окна сохранения безымянного текста; `None` - директория проекта.
     pub(super) save_folder: Option<PathBuf>,
+    /// Общие с другими файлами правки: номер и состояние текста после каждой.
+    pub(super) shared_edits: Vec<(u64, u64)>,
 }
 
 /// Сколько текста помещается на экране: ячеек по ширине, целых рядов по высоте и ширина переноса.
@@ -134,6 +136,7 @@ impl OpenText {
             preedit: None,
             asked_folds: Vec::new(),
             save_folder: None,
+            shared_edits: Vec::new(),
         }
     }
 
@@ -411,6 +414,17 @@ impl OpenText {
             }
             None => self.replace(&rescued.text),
         }
+    }
+
+    /// Общая правка, которую отменит или, при `is_redo`, вернёт следующий шаг истории.
+    pub(super) fn shared_edit(&self, is_redo: bool) -> Option<u64> {
+        let state = match is_redo {
+            true => self.editor.redo_state()?,
+            false => self.editor.state(),
+        };
+        let mut edits = self.shared_edits.iter();
+
+        (edits.find(|(_, after)| *after == state)).map(|(group, _)| *group)
     }
 
     /// Выполняет команду и записывает правки в журнал.

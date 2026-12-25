@@ -30,10 +30,6 @@ const fn files_word(count: usize) -> &'static str {
     plural(count, "file", "files")
 }
 
-const fn edits_word(count: usize) -> &'static str {
-    plural(count, "edit", "edits")
-}
-
 pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
     match phrase {
         Phrase::AndMore(count) => write!(f, "and {count} more"),
@@ -271,18 +267,49 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::Replaced { count, files } => {
             write!(f, "Replaced {count} in {files} {}", files_word(files))
         }
-        Phrase::RenameTo { name, count, files } => write!(
+        Phrase::Renamed { files, undo } => {
+            write!(f, "Renamed in {files} {}", files_word(files))?;
+            match undo {
+                "" => Ok(()),
+                undo => write!(f, " · {undo} undoes it everywhere"),
+            }
+        }
+        Phrase::RenameUndone(files) => {
+            write!(f, "Rename undone in {files} {}", files_word(files))
+        }
+        Phrase::RenameRedone(files) => {
+            write!(f, "Rename redone in {files} {}", files_word(files))
+        }
+        Phrase::RenameChecked { count, files } => write!(
             f,
-            "to {name}: {count} {} in {files} {}",
-            edits_word(count),
+            "{} in {files} {} selected",
+            places(count),
             files_word(files)
         ),
-        Phrase::Renamed { count, files } => write!(
+        Phrase::PlacesInGroup {
+            checked,
+            count,
+            files,
+        } => {
+            match checked == count {
+                true => write!(f, "{}", places(count))?,
+                false => write!(f, "{checked} of {count}")?,
+            }
+
+            write!(f, " · {files} {}", files_word(files))
+        }
+        Phrase::PlacesElsewhere { count, files } => write!(
             f,
-            "Symbol renamed: {count} {} in {files} {}",
-            edits_word(count),
+            "{} more in {files} {} - a preview will open",
+            places(count),
             files_word(files)
         ),
+        Phrase::PlacesInThisFile(count) => write!(f, "{} more in this file", places(count)),
+        Phrase::AtLine(line) => write!(f, "line {line}"),
+        Phrase::NextPlace(key) => write!(f, "{key} - next place"),
+        Phrase::NamesEdited { path, count } => {
+            write!(f, "{path}: the name was edited since, {}", places(count))
+        }
         Phrase::NotRenamed(reason) => write!(f, "Symbol not renamed: {reason}"),
         Phrase::NotReplaced { done, failed } => write!(f, "{done}; not saved: {failed}"),
         Phrase::NotRead { path, error } => write!(f, "{path}: can't be read: {error}"),
@@ -821,5 +848,12 @@ fn change_extent(
         (0, new) => write!(f, " · {new} {} added", noun(new)),
         (old, 0) => write!(f, " · {old} {} deleted", noun(old)),
         (old, new) => write!(f, " · was {old} {}, now {new}", noun(old)),
+    }
+}
+
+fn places(count: usize) -> String {
+    match count {
+        1 => "1 place".to_owned(),
+        count => format!("{count} places"),
     }
 }
