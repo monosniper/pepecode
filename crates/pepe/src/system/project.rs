@@ -90,7 +90,7 @@ impl Replacement {
 pub fn has_matches(path: &Path, replacement: &Replacement) -> bool {
     !matches!(
         replaced_text(path, replacement.query_and_replacement()),
-        Ok(None)
+        Ok(Some(_)) | Err(ReplaceError::Unencodable(_))
     )
 }
 

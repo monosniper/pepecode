@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use pepe_core::TextPosition;
-use pepe_lib::search::project_search::CONTEXT_CHARS;
+use pepe_lib::search::project_search::{CONTEXT_CHARS, MAX_SEARCHED_FILE_SIZE};
 use pepe_ui::{
     draw::{
         Item,
@@ -1170,6 +1170,20 @@ fn project_replace_without_the_list_of_files_changes_nothing() {
             h.notice().map(|it| it.0.to_owned()),
             Some(not_replaced_message(0, 0, "нет ответа"))
         );
+    });
+}
+
+/// Большой файл поиск пропускает, поэтому и замена о нём не говорит.
+#[test]
+fn file_too_large_to_search_is_not_a_failed_replacement() {
+    in_both_orders(REPLACE_FILES, |h| {
+        let large_text = "id7\n".repeat(MAX_SEARCHED_FILE_SIZE as usize / 4 + 1);
+        std::fs::write(h.path("large.txt"), &large_text).unwrap();
+        prepare_replace(h);
+        replace_all(h);
+        h.settle();
+        assert_eq!(h.notice(), Some((&*replaced_message(5, 3), Tone::Done)));
+        assert_eq!(h.on_disk("large.txt"), large_text);
     });
 }
 
