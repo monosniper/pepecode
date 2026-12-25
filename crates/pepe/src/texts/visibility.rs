@@ -23,10 +23,7 @@ impl Texts {
             return (false, None);
         }
 
-        (
-            is_caret_visible(is_focused, elapsed),
-            Some(start + turn(elapsed)),
-        )
+        (is_caret_visible(elapsed), Some(start + turn(elapsed)))
     }
 
     /// Строки текста `path`, видимые целиком.

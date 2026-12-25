@@ -9,7 +9,7 @@ use std::{
 
 use crate::files::{
     RestoreError, Trash,
-    file_moves::{MoveError, Transfer, is_taken, move_one},
+    file_moves::{MoveError, is_taken, move_one},
 };
 use crate::infra::{panics, util::name};
 use crate::text::{Phrase, UiText};
@@ -19,8 +19,6 @@ use crate::text::{Phrase, UiText};
 pub enum FileOpResult {
     /// Создан файл или каталог (`true`); третье поле - шаги отмены.
     Created(PathBuf, bool, Vec<UndoStep>),
-    /// Места назначения переноса или копирования проверены.
-    DestinationsChecked(Transfer),
     /// Пути перенесены или скопированы (`copy`): пары прежнего и нового пути, ошибки, шаги отмены.
     Transferred {
         copy: bool,

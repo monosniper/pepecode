@@ -64,7 +64,7 @@ pub struct ProjectFiles {
 /// Файлы проекта `root`. В репозитории git это отслеживаемые файлы и неотслеживаемые, которых нет в
 /// `.gitignore`; без git каталоги обходит `walk`. Символьных ссылок в списке нет: их цель бывает и
 /// вне проекта. Ошибка - git не ответил или отказал в самом репозитории: обход вместо него отдал бы
-/// и игнорируемые файлы.
+/// и игнорируемые файлы. Если `is_stale` ответил "да", обход обрывается, и список неполон.
 pub fn project_files(root: &Path, is_stale: &dyn Fn() -> bool) -> Result<ProjectFiles, String> {
     files_within(root, is_stale, (MAX_FILES, LOCAL_TIMEOUT))
 }

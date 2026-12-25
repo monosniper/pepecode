@@ -108,7 +108,7 @@ pub(super) fn command_for(action: KeyAction, page: f64) -> Option<(Command, Scro
         KeyAction::CaretPageUpSelect => turn_page(-page, true),
         KeyAction::CaretPageDownSelect => turn_page(page, true),
         KeyAction::EditSelectAll => Some((Command::SelectAll, ScrollMode::Stay)),
-        _ => Some((edit(action, false)?, ScrollMode::Reveal)),
+        _ => Some((edit(action)?, ScrollMode::Reveal)),
     }
 }
 

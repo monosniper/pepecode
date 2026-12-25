@@ -124,7 +124,7 @@ pub fn create_folder(path: PathBuf) -> Result<FileOpResult, String> {
 
 /// Готовит переименование `old_path` в `new_path` как перенос в ту же директорию. Если имя занято,
 /// возвращает ошибку.
-pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<FileOpResult, String> {
+pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<Transfer, String> {
     if is_taken(&old_path, &new_path) {
         return Err(refusal(&new_path, &io::ErrorKind::AlreadyExists.into()));
     }
@@ -134,10 +134,7 @@ pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<FileOpResult,
         policy: CollisionPolicy::Free,
     }];
 
-    Ok(FileOpResult::DestinationsChecked(Transfer {
-        copy: false,
-        jobs,
-    }))
+    Ok(Transfer { copy: false, jobs })
 }
 
 /// Убирает `path` в корзину. Если вернуть его оттуда редактор не сможет, итог говорит об этом.

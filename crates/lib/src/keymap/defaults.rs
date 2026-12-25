@@ -575,9 +575,11 @@ impl Bindings {
 
     /// Подписи первых сочетаний действий.
     pub fn labels(&self) -> ShortcutLabels {
+        let table = self.table();
+
         ShortcutLabels::new(KeyAction::ALL.iter().filter_map(|&action| {
             let first_shortcut = match changeable(action) {
-                Some(_) => self.shortcuts(action).first().copied(),
+                Some(_) => shortcuts_in(&table, action).first().copied(),
                 None => DEFAULTS
                     .iter()
                     .find(|row| row.act == action)
@@ -649,10 +651,6 @@ pub fn parse(value: &str) -> Result<Vec<Shortcut>, String> {
 fn pieces(value: &str) -> Vec<&str> {
     let (mut pieces, mut start) = (Vec::new(), 0);
     for (index, _) in value.match_indices(',') {
-        // Запятая внутри уже принятой части.
-        if index < start {
-            continue;
-        }
         let head = value[start..index].trim();
         let is_key = head.ends_with('+') && split_mods(head).1.is_empty();
         let end = index + usize::from(is_key);

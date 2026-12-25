@@ -53,10 +53,7 @@ impl FileOps {
                     self.name_field.remove(&(), cx);
                     return;
                 }
-                let job = disk_job("places", move |_| match rename_path(old, new)? {
-                    FileOpResult::DestinationsChecked(transfer) => Ok(transfer),
-                    _ => Err(internal_error().into()),
-                });
+                let job = disk_job("places", move |_| rename_path(old, new));
                 cx.query(job, move |answer| FileOpsMsg::TransferPlan {
                     name: number,
                     answer,

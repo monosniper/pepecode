@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_lib::{
-    editor::tabs::{tab_row, tab_top},
+    editor::tabs::{tab_row_count, tab_top},
     infra::util::name,
     viewers::markdown_page::GitPage,
 };
@@ -42,9 +42,7 @@ pub(super) fn row_count(paths: &[PathBuf], width: usize, style: &UiStyle, fonts:
         width,
         has_arrows: false,
     };
-    let (rows, _) = tab_row(strip, &tab_widths(paths, style, fonts), 0);
-
-    rows
+    tab_row_count(strip, &tab_widths(paths, style, fonts))
 }
 
 /// Как стоит показанная вкладка: её ряд, сколько рядов всего и сколько видно.
@@ -86,12 +84,12 @@ impl TabBarLayout {
         let row_height = tab_row_top(1, scale) - tab_row_top(0, scale);
         let visible_rows = rect.height.saturating_sub(tab_row_top(0, scale)) / row_height;
         let visible_rows = visible_rows.clamp(1, TAB_ROWS);
-        let (all_rows, _) = tab_row(strip, &widths, 0);
+        let all_rows = tab_row_count(strip, &widths);
         strip.has_arrows = visible_rows < TAB_ROWS && all_rows > visible_rows;
         for width in &mut widths {
             *width = width.min(strip.row_width());
         }
-        let (rows, _) = tab_row(strip, &widths, 0);
+        let rows = tab_row_count(strip, &widths);
 
         TabBarLayout {
             area: rect,

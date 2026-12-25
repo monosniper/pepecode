@@ -3,7 +3,7 @@
 use pepe_ui::keys::Mods;
 
 /// Команда текста для действия; `None` - действие не двигает курсор и не правит текст.
-pub fn edit(action: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::Command> {
+pub fn edit(action: pepe_ui::keys::KeyAction) -> Option<pepe_core::Command> {
     use pepe_core::{Command, Motion};
     use pepe_ui::keys::KeyAction;
     let motion = |motion, select| Some(Command::Move { motion, select });
@@ -41,10 +41,8 @@ pub fn edit(action: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::C
         KeyAction::EditUndo => Some(Command::Undo),
         KeyAction::EditRedo => Some(Command::Redo),
         KeyAction::EditSelectAll => Some(Command::SelectAll),
-        // Если к Alt+J добавлен Ctrl без Shift, новый курсор не ставится.
-        KeyAction::CaretSelectNext if ctrl => None,
         KeyAction::CaretSelectNext => Some(Command::SelectNext),
-        KeyAction::CaretDropLast if !ctrl => Some(Command::DropLast),
+        KeyAction::CaretDropLast => Some(Command::DropLast),
         KeyAction::CaretSelectEvery => Some(Command::SelectEvery),
         KeyAction::CaretAddAbove => Some(Command::AddCaretLine(-1)),
         KeyAction::CaretAddBelow => Some(Command::AddCaretLine(1)),

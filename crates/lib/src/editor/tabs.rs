@@ -16,16 +16,12 @@ use pepe_ui::{
 use super::{caret_tracking::reveal, split_tree::Side};
 use crate::infra::util;
 
-/// Сколько рядов занимают вкладки с ширинами `tab_widths` в полосе `strip` и в каком ряду лежит вкладка
-/// `shown_tab`.
-pub fn tab_row(strip: TabStrip, tab_widths: &[f32], shown_tab: usize) -> (usize, Option<usize>) {
-    let tab_rects = tab_rects(strip, tab_widths);
-    let rows = (tab_rects.iter())
+/// Сколько рядов занимают вкладки с ширинами `tab_widths` в полосе `strip`.
+pub fn tab_row_count(strip: TabStrip, tab_widths: &[f32]) -> usize {
+    (tab_rects(strip, tab_widths).iter())
         .map(|&(row, ..)| row + 1)
         .max()
-        .unwrap_or(1);
-
-    (rows, tab_rects.get(shown_tab).map(|&(row, ..)| row))
+        .unwrap_or(1)
 }
 
 /// Верхний видимый ряд после прокрутки на `shift` рядов, когда всего рядов `rows`, а видно

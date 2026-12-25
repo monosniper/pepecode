@@ -27,8 +27,10 @@ pub fn verdict(
     slot: usize,
     shortcut: Shortcut,
 ) -> ShortcutCheck {
+    let not_changeable =
+        |action: KeyAction| ShortcutCheck::Forbidden(Phrase::FixedAct(&action.name()).to_string());
     let Some(row) = changeable(action) else {
-        return ShortcutCheck::Forbidden(Phrase::FixedAct(&action.name()).to_string());
+        return not_changeable(action);
     };
     let mut shortcuts = keymap.shortcuts(action);
     if shortcuts.contains(&shortcut) {
@@ -49,9 +51,7 @@ pub fn verdict(
         Err(BindError::TypesText(..)) => {
             return ShortcutCheck::Forbidden(t(UiText::TypesText).into());
         }
-        Err(BindError::NotChangeable(action)) => {
-            return ShortcutCheck::Forbidden(Phrase::FixedAct(&action.name()).to_string());
-        }
+        Err(BindError::NotChangeable(action)) => return not_changeable(action),
         // Соперников бывает несколько, по одному в каждом контексте действия: они собраны ниже.
         Err(BindError::Collision { .. }) | Ok(()) => {}
     }

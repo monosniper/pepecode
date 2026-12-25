@@ -93,6 +93,9 @@ const COLLISION_OPTIONS: [CollisionPolicy; 3] = [
     CollisionPolicy::Copy,
 ];
 
+/// Место кнопки "В корзину" в вопросе `trash_question`.
+const TRASH_OPTION: usize = 1;
+
 /// Вопрос, убрать ли `path` в корзину.
 fn trash_question(path: &Path, is_dir: bool) -> PopupQuestion {
     let text = match is_dir {
@@ -106,7 +109,7 @@ fn trash_question(path: &Path, is_dir: bool) -> PopupQuestion {
         name: name(path),
         text: t(text).into(),
         options: options.map(|label| QuestionOption::new(t(label))).into(),
-        primary: 1,
+        primary: TRASH_OPTION,
         cancel: Some(0),
         ..PopupQuestion::default()
     }
@@ -495,7 +498,7 @@ impl FileOps {
                     paths_to_select,
                 });
             }
-            FileOpResult::DestinationsChecked(_) | FileOpResult::Undone(_) => {}
+            FileOpResult::Undone(_) => {}
         }
     }
 }
@@ -520,7 +523,10 @@ impl Component for FileOps {
             FileOpsMsg::TrashAnswered { path, answer } => {
                 if !matches!(
                     answer,
-                    Reply::Answered(PopupAnswer::Button { option: 1, .. })
+                    Reply::Answered(PopupAnswer::Button {
+                        option: TRASH_OPTION,
+                        ..
+                    })
                 ) {
                     return;
                 }
