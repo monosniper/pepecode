@@ -67,13 +67,13 @@ pub fn typing(text: &Snapshot, position: TextPosition) -> (String, usize, String
     (line_before_caret, start, prefix)
 }
 
-/// Оставляет варианты, подходящие к набранному `prefix`, кроме уже набранного целиком
-/// и фраз: фразы ищутся заново.
+/// Оставляет варианты, подходящие к набранному `prefix`, кроме фраз: фразы ищутся заново. Вариант,
+/// набранный целиком, остаётся, только если он правит и другие места: добавляет подключение.
 pub fn narrow(items: &mut Vec<Candidate>, prefix: &str) {
     items.retain(|item| {
         !item.phrase
             && matches(&item.filter, prefix)
-            && item.filter.trim_start_matches('$') != prefix
+            && (item.filter.trim_start_matches('$') != prefix || !item.edits.is_empty())
     });
 }
 
@@ -163,6 +163,18 @@ mod tests {
         narrow(&mut items, "fo");
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].label, "format");
+    }
+
+    #[test]
+    fn whole_word_stays_if_it_adds_an_import() {
+        let mut items = words_of(&["DateTime", "DateTimeZone"]);
+        narrow(&mut items, "DateTime");
+        assert_eq!(items.len(), 1);
+        let mut items = words_of(&["DateTime"]);
+        let start = TextPosition { line: 0, column: 0 };
+        items[0].edits = vec![(start, start, "use DateTime;\n".into())];
+        narrow(&mut items, "DateTime");
+        assert_eq!(items.len(), 1);
     }
 
     #[test]
