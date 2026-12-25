@@ -988,7 +988,8 @@ impl System for FakeSystem {
         let transcript = home.join(format!("{}.md", state.last_session));
         fs::create_dir_all(home).unwrap();
         if !transcript.exists() {
-            fs::write(&transcript, title).unwrap();
+            let session = pepe_lib::chat::session_line(&state.last_session.to_string());
+            fs::write(&transcript, format!("{title}\n{session}")).unwrap();
         }
 
         Ok(transcript)

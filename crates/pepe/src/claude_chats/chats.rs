@@ -3,6 +3,22 @@
 
 use super::*;
 
+/// Сессия чата стенограммы `transcript`: из второй строки, а если там её нет, имя файла.
+fn session(transcript: &PathBuf, cx: &Cx<ClaudeChats>) -> String {
+    let line = cx
+        .read::<Text>(transcript)
+        .filter(|text| text.snapshot.line_count() > 1)
+        .map(|text| text.snapshot.line(1));
+    let session = line.as_deref().and_then(chat::session_of);
+    let file_name = || {
+        let name = transcript.file_stem().unwrap_or_default();
+
+        name.to_string_lossy().into_owned()
+    };
+
+    session.map_or_else(file_name, str::to_owned)
+}
+
 impl ClaudeChats {
     /// Отправляет сообщение `text`. Если показана стенограмма, его получает её чат, при
     /// необходимости запущенный заново с той же сессией. Из другой вкладки начинается новый чат в
@@ -30,7 +46,7 @@ impl ClaudeChats {
             });
             return self.send_to_transcript(transcript, title_root.unwrap_or(root), &text, cx);
         }
-        let title = format!("{}{}\n", chat::TITLE, root.display());
+        let title = format!("{}{}", chat::TITLE, root.display());
         let query = Query::new(WorkQueue::FileOps, move |system| {
             system.create_transcript(&dir, &title)
         });
@@ -92,9 +108,7 @@ impl ClaudeChats {
                 let command = cx
                     .read::<ToolCommands>(&())
                     .map(|tools| tools.claude.clone());
-                let session = (transcript.file_stem().unwrap_or_default())
-                    .to_string_lossy()
-                    .into_owned();
+                let session = session(&transcript, cx);
                 let chat_start = ChatStart {
                     command: command.unwrap_or_default(),
                     root,

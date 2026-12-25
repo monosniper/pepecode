@@ -191,12 +191,14 @@ impl<'a> Transcript<'a> {
 }
 
 /// Создаёт стенограмму нового чата в каталоге `home`: имя файла - номер новой сессии, первая
-/// строка - `title`.
+/// строка - `title`, вторая - номер сессии.
 pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, String> {
-    let transcript = home.join(format!("{}.md", chat::new_session_id()?));
+    let session = chat::new_session_id()?;
+    let transcript = home.join(format!("{session}.md"));
+    let start = format!("{title}\n{}", chat::session_line(&session));
     // Переписка доступна только владельцу.
     let result = ensure_private_dir(home).and_then(|()| match util::create_private(&transcript) {
-        Ok(mut file) => file.write_all(title.as_bytes()),
+        Ok(mut file) => file.write_all(start.as_bytes()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error),
     });
@@ -241,7 +243,9 @@ mod tests {
         let transcript = create_transcript(&home, "привет").unwrap();
         assert_eq!(mode(&home).unwrap() & 0o777, 0o700);
         assert_eq!(mode(&transcript).unwrap() & 0o777, 0o600);
-        assert_eq!(fs::read_to_string(&transcript).unwrap(), "привет");
+        let start = fs::read_to_string(&transcript).unwrap();
+        let session = transcript.file_stem().unwrap().to_str().unwrap();
+        assert_eq!(start, format!("привет\n{}", chat::session_line(session)));
     }
 
     /// Чат с программой `script` вместо claude и что от него пришло.
@@ -253,7 +257,7 @@ mod tests {
             command: program.display().to_string(),
             root: state.to_owned(),
             session: "00000000-0000-0000-0000-000000000000".into(),
-            transcript: create_transcript(&state.join("chats"), "привет\n").unwrap(),
+            transcript: create_transcript(&state.join("chats"), "привет").unwrap(),
         };
         let updates = Mutex::new(Vec::new());
         let (_chat, pipes) = Chat::new();

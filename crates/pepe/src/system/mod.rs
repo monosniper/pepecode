@@ -268,7 +268,7 @@ pub trait System: Trash + Send + Sync {
     /// Сообщает серверу, что ответ на вопрос не нужен. Он мог уже и прийти.
     fn cancel_request(&self, server: SubscriptionId, request: RequestId);
 
-    /// Создаёт стенограмму нового чата в каталоге `home`: имя файла - номер новой сессии, первая
+    /// Создаёт стенограмму нового чата в каталоге `home`: имя файла - номер новой сессии; первая
     /// строка - `title`.
     fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
     /// Запускает процесс чата. Его ответы дописываются и в файл стенограммы.
