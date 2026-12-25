@@ -116,10 +116,10 @@ pub fn create(path: PathBuf, is_dir: bool) -> Result<FileOpResult, String> {
     });
 
     created.map_err(|error| {
-        // Каталоги, созданные ради несостоявшегося файла, не остаются.
-        let _ = (path.ancestors().skip(1))
+        // Каталоги, созданные ради несостоявшегося файла, не остаются; нижних могло и не быть.
+        (path.ancestors().skip(1))
             .take_while(|dir| dir.starts_with(&top_created))
-            .try_for_each(fs::remove_dir);
+            .for_each(|dir| _ = fs::remove_dir(dir));
 
         refusal(&path, &error)
     })
@@ -193,6 +193,10 @@ mod tests {
             assert!(create(dir.join("a/b/").join(&long_name), is_dir).is_err());
             assert!(!dir.join("a").exists());
         }
+        // До нижних каталогов дело не дошло: верхний всё равно убран.
+        let deep = dir.join("a").join(&long_name).join("b/c");
+        assert!(create(deep, true).is_err());
+        assert!(!dir.join("a").exists());
         // Каталог, который уже был, остаётся, хотя и пуст.
         fs::create_dir(dir.join("a")).unwrap();
         assert!(create(dir.join("a/b").join(&long_name), false).is_err());
