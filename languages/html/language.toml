@@ -4,6 +4,7 @@ extensions = ["html", "htm"]
 block_comment = ["<!--", "-->"]
 indent = 4
 nested = ["javascript", "css"]
+format = "prettier"
 
 [grammar]
 crate = "tree-sitter-html"

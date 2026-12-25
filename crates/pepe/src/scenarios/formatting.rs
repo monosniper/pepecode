@@ -1,0 +1,509 @@
+//! Форматирование: пункт меню, весь файл и выделенное, программа и сервер языка, одна отмена, место
+//! курсора, уведомления, форматирование при сохранении.
+
+use pepe_core::TextPosition;
+use pepe_lib::format::{FormatError, FormatSource, Formatter};
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{Phrase, UiText, t},
+};
+use serde_json::{Value, json};
+
+use super::{
+    harness::{FormatterReply, Harness, default_capabilities, in_both_orders},
+    panics::panic_at_every_point_in,
+};
+use crate::{
+    config::view::Language,
+    exec::{
+        ComponentCall, ComponentId,
+        input::{Button, CursorIcon},
+        view::{AreaId, AreaKey},
+    },
+    formatting::TOAST_TIME,
+    popup::view::OpenMenu,
+    settings_screen::view::SettingsState,
+    texts::{
+        msg::{JumpCause, TextsMsg},
+        view::{Caret, Text},
+    },
+};
+
+const FILES: &[(&str, &str)] = &[
+    ("a.rs", "fn a(){\nlet кот=1;\n}\n\nfn b(){}\n"),
+    ("b.sql", "select 1\n"),
+    ("c.js", "a( 1 )\nb( 2 )\n"),
+    ("d.txt", "текст\n"),
+    ("c.py", "a( 1 )\nb( 2 )\n"),
+];
+const FORMATTED: &str = "fn a() {\n    let кот = 1;\n}\n\nfn b() {}\n";
+
+const TOAST: AreaKey = AreaKey {
+    component: ComponentId::Formatting,
+    area: AreaId::Toasts,
+};
+
+fn move_caret(h: &mut Harness, name: &str, at: (usize, usize)) {
+    let path = h.path(name);
+    h.exec.send(TextsMsg::MoveCaret {
+        path,
+        at: at.into(),
+        cause: JumpCause::NoHistory,
+    });
+}
+
+pub(super) fn format_shown(h: &mut Harness) {
+    h.key("Ctrl+Alt+L");
+    h.settle();
+}
+
+fn toast(h: &Harness) -> Vec<String> {
+    let rows = h.rows(&TOAST).into_iter();
+
+    rows.map(|(_, text)| text).collect()
+}
+
+fn place(line: usize, column: usize) -> TextPosition {
+    TextPosition { line, column }
+}
+
+fn formatted(source: &str, lines: usize) -> String {
+    Phrase::Formatted {
+        source: &source,
+        lines,
+    }
+    .to_string()
+}
+
+fn caret(h: &Harness, name: &str) -> (TextPosition, Option<(TextPosition, TextPosition)>) {
+    let caret = h.see::<Caret>(&h.path(name)).unwrap();
+
+    (caret.position, caret.selection)
+}
+
+/// Подпись и вторая строка пункта форматирования в меню текста `name`, вызванном у места `at`.
+fn menu_item(h: &mut Harness, name: &str, at: (usize, usize)) -> (String, String) {
+    let at = h.code(name, at);
+    h.click_at(at, Button::Right);
+    h.settle();
+    let menu = h.see::<OpenMenu>(&()).expect("меню открыто");
+    let titles = [t(UiText::FormatFile), t(UiText::FormatSelection)];
+    let item = menu.items.iter().find(|item| titles.contains(&&*item.text));
+    let item = item.expect("пункт есть");
+    let words = (item.text.clone(), item.detail.clone());
+    h.key("Esc");
+    h.settle();
+
+    words
+}
+
+fn syntax_error() -> FormatError {
+    FormatError {
+        message: "нет скобки".into(),
+        line: Some(1),
+        output: "error: нет скобки\n --> <stdin>:2:1".into(),
+    }
+}
+
+/// Сервер форматирует весь файл, а при `ranges` - и его часть.
+fn prepare_server(h: &mut Harness, ranges: bool) {
+    let mut initialize_result = default_capabilities();
+    let capabilities = &mut initialize_result["result"]["capabilities"];
+    capabilities["documentFormattingProvider"] = json!(true);
+    capabilities["documentRangeFormattingProvider"] = json!(ranges);
+    h.set_initialize_result(Some(initialize_result));
+    let answer = json!([
+        {"range": range((0, 0), (1, 0)), "newText": "a(1);\n"},
+    ]);
+    h.answers("textDocument/formatting", Ok(answer.clone()));
+    h.answers("textDocument/rangeFormatting", Ok(answer));
+}
+
+fn range(start: (usize, usize), end: (usize, usize)) -> Value {
+    json!({"start": {"line": start.0, "character": start.1},
+           "end": {"line": end.0, "character": end.1}})
+}
+
+/// Программа правит текст одной записью отмены: курсор остаётся у своего слова, а Ctrl+Z
+/// возвращает прежний текст.
+#[test]
+fn program_formats_the_file_as_one_undo_step() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        h.open("a.rs", false);
+        move_caret(h, "a.rs", (1, 6));
+        format_shown(h);
+        assert_eq!(h.text("a.rs"), FORMATTED);
+        assert_eq!(caret(h, "a.rs"), (place(1, 10), None), "у того же слова");
+        let message = formatted("rustfmt", 3);
+        assert_eq!(h.notice(), Some((&*message, Tone::Done)));
+        assert_eq!(toast(h), [""; 0]);
+        let jobs = h.format_jobs();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].source, FormatSource::Program(Formatter::Rustfmt));
+        assert_eq!(jobs[0].lines, None);
+        assert_eq!(jobs[0].text.text(), FILES[0].1);
+        h.key("Ctrl+Z");
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(caret(h, "a.rs"), (place(1, 6), None));
+        assert!(!h.dirty("a.rs"));
+    });
+}
+
+/// Выделение остаётся на тех же словах.
+#[test]
+fn selection_stays_on_its_words() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        h.open("a.rs", false);
+        move_caret(h, "a.rs", (1, 4));
+        h.key("Shift+Right");
+        h.key("Shift+Right");
+        h.key("Shift+Right");
+        format_shown(h);
+        assert_eq!(
+            caret(h, "a.rs").1,
+            Some((place(1, 8), place(1, 11))),
+            "выделено то же слово"
+        );
+    });
+}
+
+/// Уже отформатированный текст не меняется, и отменять нечего.
+#[test]
+fn formatted_text_stays_untouched() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        format_shown(h);
+        assert!(!h.dirty("a.rs"));
+        let message = formatted("rustfmt", 0);
+        assert_eq!(h.notice(), Some((&*message, Tone::Done)));
+    });
+}
+
+/// Выделенные строки получает программа, которая умеет форматировать часть; остальным достаётся
+/// файл целиком, и меню об этом говорит.
+#[test]
+fn selected_lines_go_to_a_program_that_formats_a_part() {
+    in_both_orders(FILES, |h| {
+        let prettier = Some(FormatSource::Program(Formatter::Prettier));
+        h.configure(|settings| settings.formats[Language::Javascript.module()].source = prettier);
+        h.open("c.js", false);
+        let whole = Phrase::FormatLines(3);
+        assert_eq!(
+            menu_item(h, "c.js", (0, 0)),
+            (t(UiText::FormatFile).into(), format!("{whole} · prettier"))
+        );
+        h.key("Shift+Down");
+        assert_eq!(
+            menu_item(h, "c.js", (0, 0)),
+            (
+                t(UiText::FormatSelection).into(),
+                format!("{} · prettier", Phrase::FormatLines(1))
+            )
+        );
+        format_shown(h);
+        assert_eq!(h.format_jobs()[0].lines, Some(0..1));
+
+        h.open("a.rs", false);
+        h.key("Shift+Down");
+        assert_eq!(
+            menu_item(h, "a.rs", (0, 0)).1,
+            Phrase::WholeFile(&"rustfmt").to_string()
+        );
+        format_shown(h);
+        assert_eq!(h.format_jobs()[1].lines, None);
+    });
+}
+
+/// Сервер языка получает отступы и строки выделения, а его правки тоже одна отмена.
+#[test]
+fn server_formats_the_file_and_the_selection() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h, true);
+        h.open("c.py", false);
+        h.settle();
+        format_shown(h);
+        assert_eq!(h.text("c.py"), "a(1);\nb( 2 )\n");
+        let requests = h.take_requests("textDocument/formatting");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["options"]["insertSpaces"], json!(true));
+        h.key("Ctrl+Z");
+        assert_eq!(h.text("c.py"), FILES[4].1);
+        h.key("Ctrl+Home");
+        h.key("Shift+Down");
+        format_shown(h);
+        let requests = h.take_requests("textDocument/rangeFormatting");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["range"], range((0, 0), (0, 6)));
+        assert_eq!(h.text("c.py"), "a(1);\nb( 2 )\n");
+        assert!(h.format_jobs().is_empty());
+    });
+}
+
+/// Сервер не форматирует часть файла: выделенное форматируется вместе со всем файлом.
+#[test]
+fn server_without_ranges_formats_the_whole_file() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h, false);
+        h.open("c.py", false);
+        h.settle();
+        h.key("Shift+Down");
+        format_shown(h);
+        assert_eq!(h.take_requests("textDocument/rangeFormatting").len(), 0);
+        assert_eq!(h.take_requests("textDocument/formatting").len(), 1);
+    });
+}
+
+/// Нечем форматировать: уведомление ведёт в настройки этого языка, закрывается само через восемь
+/// секунд, а повтор показывает его снова.
+#[test]
+fn nothing_to_format_with_leads_to_the_settings() {
+    in_both_orders(FILES, |h| {
+        h.open("b.sql", false);
+        let off = Some(FormatSource::Off);
+        h.configure(|settings| settings.formats[Language::Sql.module()].source = off);
+        assert_eq!(menu_item(h, "b.sql", (0, 0)).1, t(UiText::NoFormat));
+        format_shown(h);
+        let title = Phrase::NothingFormats(&"SQL").to_string();
+        assert!(toast(h).contains(&title), "{:?}", toast(h));
+        assert_eq!(h.text("b.sql"), FILES[1].1);
+        h.advance_and_wake(TOAST_TIME);
+        assert_eq!(toast(h), [""; 0], "закрылось само");
+
+        format_shown(h);
+        h.click_label(&TOAST, t(UiText::CloseToast));
+        h.settle();
+        assert_eq!(toast(h), [""; 0]);
+
+        format_shown(h);
+        let button = Phrase::SetUpFormatting(&"SQL").to_string();
+        let point = h.label(&TOAST, &button);
+        h.exec.move_pointer(point);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.click_at(point, Button::Left);
+        h.settle();
+        assert_eq!(toast(h), [""; 0]);
+        assert_eq!(h.see::<SettingsState>(&()).unwrap().selected.0, 2);
+    });
+}
+
+/// У файла без языка настраивать нечего.
+#[test]
+fn file_without_a_language_has_no_settings_button() {
+    in_both_orders(FILES, |h| {
+        h.open("d.txt", false);
+        format_shown(h);
+        let toast = toast(h);
+        assert!(toast.contains(&Phrase::NothingFormats(&"d.txt").to_string()));
+        assert!(toast.contains(&t(UiText::CloseToast).to_owned()));
+        assert!(!toast.iter().any(|text| text.contains("Настроить")));
+    });
+}
+
+/// Ошибка программы: текст не тронут, кнопки ведут к строке и показывают вывод, а само уведомление
+/// не закрывается.
+#[test]
+fn program_error_names_the_line_and_shows_the_output() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Fails(syntax_error()));
+        h.open("a.rs", false);
+        format_shown(h);
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert!(!h.dirty("a.rs"));
+        let title = Phrase::NotFormatted(&"rustfmt").to_string();
+        assert!(toast(h).contains(&title), "{:?}", toast(h));
+        h.advance_and_wake(TOAST_TIME * 2);
+        assert!(toast(h).contains(&title), "ошибка ждёт решения");
+        h.click_label(&TOAST, t(UiText::ProgramOutput));
+        h.settle();
+        let output = AreaKey {
+            component: ComponentId::Vcs,
+            area: AreaId::GitOutput,
+        };
+        let shown: Vec<String> = h.rows(&output).into_iter().map(|(_, text)| text).collect();
+        assert!(
+            shown.iter().any(|line| line.contains("<stdin>:2:1")),
+            "{shown:?}"
+        );
+        h.key("Esc");
+        h.settle();
+        h.click_label(&TOAST, &Phrase::ToLine(2).to_string());
+        h.settle();
+        assert_eq!(caret(h, "a.rs").0, place(1, 0));
+        assert_eq!(h.focus(), h.text_area("a.rs"));
+        assert_eq!(toast(h), [""; 0]);
+    });
+}
+
+/// Пока программа работает, текст правят: её итог уже не к месту.
+#[test]
+fn edits_made_meanwhile_win() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        h.open("a.rs", false);
+        h.key("Ctrl+Alt+L");
+        let finished = h.run_works();
+        h.key("x");
+        h.finish(finished);
+        h.settle();
+        assert_eq!(h.text("a.rs"), format!("x{}", FILES[0].1));
+        let message = Phrase::NotFormatted(&t(UiText::TextChangedMeanwhile)).to_string();
+        assert_eq!(h.notice(), Some((&*message, Tone::Error)));
+    });
+}
+
+fn format_on_save(h: &mut Harness) {
+    h.configure(|settings| settings.formats[Language::Rust.module()].on_save = true);
+}
+
+/// При сохранении на диск идёт отформатированный текст; без этой настройки - как есть.
+#[test]
+fn save_formats_first_when_asked_to() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        h.open("a.rs", false);
+        h.key("x");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), format!("x{}", FILES[0].1));
+        assert!(h.format_jobs().is_empty());
+
+        format_on_save(h);
+        h.key("y");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), FORMATTED);
+        assert_eq!(h.text("a.rs"), FORMATTED);
+        assert!(!h.dirty("a.rs"));
+        assert_eq!(h.format_jobs().len(), 1);
+    });
+}
+
+/// Форматировать не вышло - файл всё равно записан, а строка статуса говорит почему.
+#[test]
+fn save_goes_on_when_formatting_fails() {
+    for reply in [
+        FormatterReply::Fails(syntax_error()),
+        FormatterReply::Panics,
+    ] {
+        in_both_orders(FILES, |h| {
+            h.formatter_replies(reply.clone());
+            format_on_save(h);
+            h.open("a.rs", false);
+            h.key("x");
+            h.key("Ctrl+S");
+            h.settle();
+            assert_eq!(h.on_disk("a.rs"), format!("x{}", FILES[0].1));
+            assert!(!h.dirty("a.rs"));
+            assert_eq!(toast(h), [""; 0]);
+            let (text, tone) = h.notice().expect("сказано почему");
+            assert_eq!(tone, Tone::Error);
+            let start = Phrase::SavedNotFormatted(&"").to_string();
+            assert!(text.starts_with(start.trim_end()), "{text}");
+        });
+    }
+}
+
+/// Закрытие вкладки и выход с сохранением дожидаются форматирования.
+#[test]
+fn closing_with_a_save_waits_for_the_formatting() {
+    for quits in [false, true] {
+        in_both_orders(FILES, |h| {
+            h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+            format_on_save(h);
+            h.open("a.rs", false);
+            h.key("x");
+            if quits {
+                h.quit();
+            } else {
+                h.key("Ctrl+W");
+            }
+            h.key("Enter");
+            h.settle();
+            assert_eq!(h.on_disk("a.rs"), FORMATTED);
+            assert_eq!(h.format_jobs().len(), 1);
+            if !quits {
+                assert!(h.see::<Text>(&h.path("a.rs")).is_none(), "вкладка закрыта");
+            }
+        });
+    }
+}
+
+/// Причина прошлой неудачи не достаётся следующей записи.
+#[test]
+fn old_failure_is_not_repeated_after_a_good_save() {
+    in_both_orders(FILES, |h| {
+        format_on_save(h);
+        h.formatter_replies(FormatterReply::Fails(syntax_error()));
+        h.open("a.rs", false);
+        h.key("x");
+        h.no_writes(true);
+        h.key("Ctrl+S");
+        h.settle();
+        h.no_writes(false);
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), FORMATTED);
+        assert_ne!(h.notice().map(|(_, tone)| tone), Some(Tone::Error));
+    });
+}
+
+/// Паника в любом обращении не теряет запись файла.
+#[test]
+fn panic_never_loses_the_save() {
+    for call in [ComponentCall::Handle, ComponentCall::OnEvent] {
+        let act = |h: &mut Harness| {
+            h.key("Ctrl+S");
+            h.settle();
+        };
+        let setup = |h: &mut Harness| {
+            h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+            format_on_save(h);
+            h.open("a.rs", false);
+            h.key("x");
+        };
+        let count = panic_at_every_point_in(
+            FILES,
+            (ComponentId::Formatting, call),
+            (setup, act),
+            |h, place| {
+                h.key("Ctrl+S");
+                h.settle();
+                assert!(!h.dirty("a.rs"), "{place}");
+                assert_eq!(h.on_disk("a.rs"), h.text("a.rs"), "{place}");
+            },
+        );
+        assert!(count > 0);
+    }
+}
+
+/// Открывает уведомление, что форматировать нечем.
+pub(super) fn show_toast(h: &mut Harness) {
+    h.open("a.rs", false);
+    let off = Some(FormatSource::Off);
+    h.configure(|settings| settings.formats[Language::Rust.module()].source = off);
+    format_shown(h);
+}
+
+pub(super) fn hover_toast(h: &mut Harness) {
+    let point = h.label(&TOAST, t(UiText::CloseToast));
+    h.exec.move_pointer(point);
+    h.settle();
+}
+
+pub(super) fn close_toast(h: &mut Harness) {
+    h.click_label(&TOAST, t(UiText::CloseToast));
+    h.settle();
+}
+
+pub(super) fn wait_for_toast(h: &mut Harness) {
+    h.advance_and_wake(TOAST_TIME);
+}
+
+/// Нажимает в уведомлении кнопку настройки форматирования языка `language`.
+pub(super) fn set_up_from_the_toast(h: &mut Harness, language: &str) {
+    h.click_label(&TOAST, &Phrase::SetUpFormatting(&language).to_string());
+    h.settle();
+}

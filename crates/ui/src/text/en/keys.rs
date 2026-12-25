@@ -108,6 +108,7 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::CodeImplementation => "Go to Implementation",
         KeyAction::CodeUsages => "Find Usages",
         KeyAction::CodeRename => "Rename Symbol",
+        KeyAction::CodeFormat => "Format",
         KeyAction::CodeSignature => "Parameter Info",
         KeyAction::CodeFixes => "Quick Fix",
         KeyAction::CodeNextChange => "Next Change",

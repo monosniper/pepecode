@@ -9,6 +9,7 @@ docblocks = true
 imports = ["namespace_use_declaration", "use_declaration"]
 interfaces = ["interface_declaration"]
 methods = ["method_declaration"]
+format = "php-cs-fixer"
 
 [grammar]
 crate = "tree-sitter-php"

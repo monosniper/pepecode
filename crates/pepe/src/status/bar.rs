@@ -76,6 +76,7 @@ fn work_label(indicator: WorkIndicator) -> &'static str {
         WorkIndicator::Opening => UiText::WorkOpening,
         WorkIndicator::Listing => UiText::WorkListing,
         WorkIndicator::Saving => UiText::WorkSaving,
+        WorkIndicator::Formatting => UiText::WorkFormatting,
         WorkIndicator::ChoosingFolder => UiText::WorkChoosing,
         WorkIndicator::Searching | WorkIndicator::ReadingChats => UiText::WorkSearching,
         WorkIndicator::Replacing => UiText::WorkReplacing,

@@ -705,6 +705,7 @@ fn is_used(indicator: WorkIndicator) -> bool {
         | WorkIndicator::Moving
         | WorkIndicator::Copying
         | WorkIndicator::Saving
+        | WorkIndicator::Formatting
         | WorkIndicator::SavingSettings
         | WorkIndicator::Searching
         | WorkIndicator::ReadingChats

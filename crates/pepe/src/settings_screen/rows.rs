@@ -3,8 +3,9 @@
 
 use pepe_lib::{
     config::settings::{self, Settings},
+    format::{FormatSource, Formatter},
     keymap::Gesture,
-    lsp::registry::has_server,
+    lsp::registry::{self, has_server},
 };
 use pepe_ui::{
     draw::{
@@ -17,7 +18,7 @@ use pepe_ui::{
 };
 
 use crate::{
-    config::view::Language,
+    config::view::{Language, format_source},
     servers::view::{LanguageServerView, ServerState},
 };
 
@@ -53,6 +54,12 @@ pub(super) enum RowAction {
     ChangedFolders,
     UiLanguage,
     Language(usize),
+    /// Раскрыть или свернуть форматирование модуля языка.
+    Format(usize),
+    FormatSource(usize),
+    /// Программа, которой форматируется язык.
+    Formatter(usize),
+    FormatOnSave(usize),
     Gitlab,
     GitlabToken,
     /// Забыть токен и узел GitLab из настроек.
@@ -95,17 +102,22 @@ pub(super) const EMPTY_INPUTS: RowInputs = RowInputs {
     language_server: &|_| None,
 };
 
-/// Строки раздела `section`; строк "Окружения", "Подключений" и "О программе" здесь нет: их дают
+/// Строки раздела `section`, у языка `opened_format` раскрыто форматирование; строк "Окружения", "Подключений" и "О программе" здесь нет: их дают
 /// `Requirements`, `connections` и `about`.
 pub(super) fn rows(
-    section: usize,
+    (section, opened_format): (usize, Option<usize>),
     settings: &Settings,
     cards: Option<&(String, Vec<Card>)>,
     row_inputs: &RowInputs,
 ) -> Vec<SettingRow<RowAction>> {
     match section {
         VIEW => view(settings, cards, row_inputs.key_label),
-        LANGUAGES => languages(settings, row_inputs.language_server, row_inputs.key_label),
+        LANGUAGES => {
+            let mut rows = languages(settings, row_inputs.language_server, row_inputs.key_label);
+            rows.extend(formats(settings, opened_format));
+
+            rows
+        }
         CHECKS => checks(settings),
         _ => Vec::new(),
     }
@@ -291,6 +303,105 @@ fn languages(
     rows
 }
 
+fn module_language(module: usize) -> Language {
+    Language::TABLE[module].0
+}
+
+/// Чем форматируется модуль языка `module`; `None` - нечем.
+fn source_of(module: usize, settings: &Settings) -> Option<FormatSource> {
+    format_source(
+        module_language(module),
+        &settings.formats[module],
+        &settings.servers,
+    )
+}
+
+/// Номер сегмента источника: сервер, программа или выключено. Язык, который нечем форматировать,
+/// показан выключенным.
+fn source_segment(source: Option<&FormatSource>) -> usize {
+    match source {
+        Some(FormatSource::Server) => 0,
+        Some(FormatSource::Program(_) | FormatSource::Command(_)) => 1,
+        Some(FormatSource::Off) | None => 2,
+    }
+}
+
+/// Номер сегмента программы; своя команда - последний.
+fn formatter_segment(source: &FormatSource) -> usize {
+    let index =
+        (Formatter::ALL.iter()).position(|program| *source == FormatSource::Program(*program));
+
+    index.unwrap_or(Formatter::ALL.len())
+}
+
+/// Форматирование по модулям языков: чем форматируется каждый, а у раскрытого - выбор источника,
+/// программы и форматирование при сохранении.
+fn formats(settings: &Settings, opened: Option<usize>) -> Vec<SettingRow<RowAction>> {
+    let mut rows = vec![group(t(UiText::Formatting), t(UiText::FormattingNote))];
+    for (module, &name) in Language::MODULES.iter().enumerate() {
+        let source = source_of(module, settings);
+        let on_save = settings.formats[module].on_save;
+        let caption = match &source {
+            None => t(UiText::NoFormat).to_owned(),
+            Some(FormatSource::Off) => t(UiText::FormatTurnedOff).to_owned(),
+            Some(source) => {
+                let server = || registry::entry(module, &settings.servers).map(|it| it.name);
+                let program = source.program_name().map(str::to_owned).or_else(server);
+                let by = Phrase::FormatBy(&program.unwrap_or_default()).to_string();
+
+                match on_save {
+                    true => format!("{by} · {}", t(UiText::OnSave)),
+                    false => by,
+                }
+            }
+        };
+        let is_opened = opened == Some(module);
+        let button = if is_opened {
+            UiText::Collapse
+        } else {
+            UiText::SetUp
+        };
+        let button = Control::Button(t(button).into());
+        rows.push(row(name, &caption, button, RowAction::Format(module)));
+        if !is_opened {
+            continue;
+        }
+        let sources = [
+            UiText::FormatByServer,
+            UiText::FormatByProgram,
+            UiText::FormatOff,
+        ];
+        let sources = sources.map(|text| t(text).to_owned()).into();
+        rows.push(row(
+            t(UiText::FormatSourceLabel),
+            "",
+            Control::Segments(sources, source_segment(source.as_ref())),
+            RowAction::FormatSource(module),
+        ));
+        if let Some(source) = source.filter(|source| source_segment(Some(source)) == 1) {
+            let mut names: Vec<String> = Formatter::ALL
+                .map(|program| program.name().to_owned())
+                .into();
+            names.push(t(UiText::OwnCommand).into());
+            rows.push(row(
+                t(UiText::FormatterChoice),
+                "",
+                Control::Segments(names, formatter_segment(&source)),
+                RowAction::Formatter(module),
+            ));
+        }
+        rows.push(row(
+            t(UiText::FormatOnSave),
+            "",
+            Control::Toggle(on_save),
+            RowAction::FormatOnSave(module),
+        ));
+    }
+    rows.push(note(t(UiText::FormatPlacesNote)));
+
+    rows
+}
+
 /// Путь к скрипту проверки в её команде - первое слово с расширением скрипта.
 pub(super) fn script(command: &str) -> Option<String> {
     let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
@@ -358,6 +469,8 @@ pub(super) enum RowEffect {
     /// Записать значение ключа.
     Store(String, String),
     OpenSettings,
+    /// Раскрыть или свернуть форматирование модуля языка.
+    ToggleFormat(usize),
     /// Открыть поле узла GitLab с нынешним значением.
     EditGitlab,
     /// Открыть пустое поле токена.
@@ -435,6 +548,44 @@ pub(super) fn row_effect(
             format!("language.{}", Language::MODULES[module]),
             toggled(settings.languages[module]),
         ),
+        RowAction::Format(module) => return RowEffect::ToggleFormat(module),
+        RowAction::FormatSource(module) => {
+            let current = source_segment(source_of(module, settings).as_ref());
+            let next = (current as isize + step).rem_euclid(3) as usize;
+            let value = match card.unwrap_or(next) {
+                segment if segment == current => return RowEffect::Nothing,
+                0 => "server",
+                // Своей программы у языка нет: команду пишут в файле настроек.
+                1 => match Formatter::usual(module_language(module)) {
+                    Some(program) => program.name(),
+                    None => return RowEffect::OpenSettings,
+                },
+                _ => "off",
+            };
+
+            (
+                format!("format.{}", Language::MODULES[module]),
+                value.into(),
+            )
+        }
+        RowAction::Formatter(module) => {
+            let current =
+                source_of(module, settings).map_or(0, |source| formatter_segment(&source));
+            let count = Formatter::ALL.len() + 1;
+            let next = (current as isize + step).rem_euclid(count as isize) as usize;
+            let Some(program) = Formatter::ALL.get(card.unwrap_or(next)) else {
+                return RowEffect::OpenSettings;
+            };
+
+            (
+                format!("format.{}", Language::MODULES[module]),
+                program.name().into(),
+            )
+        }
+        RowAction::FormatOnSave(module) => (
+            format!("format_on_save.{}", Language::MODULES[module]),
+            toggled(settings.formats[module].on_save),
+        ),
         RowAction::Scope => {
             let is_whole_project = card.map_or(!settings.whole_project, |segment| segment == 1);
             let scope = if is_whole_project {
@@ -508,7 +659,7 @@ mod tests {
                     ui_language: choice,
                     ..Settings::default()
                 };
-                let rows = rows(VIEW, &settings, None, &EMPTY_INPUTS);
+                let rows = rows((VIEW, None), &settings, None, &EMPTY_INPUTS);
                 let row = rows.iter().find(|row| row.action == RowAction::UiLanguage);
                 let Control::Segments(names, chosen) = &row.unwrap().control else {
                     panic!("не переключатель");

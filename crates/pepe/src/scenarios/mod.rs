@@ -18,6 +18,7 @@ mod file_moves;
 mod file_outline;
 mod files;
 mod focus;
+mod formatting;
 mod found_bugs;
 mod frame_work;
 mod git_branches;

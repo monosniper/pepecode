@@ -22,8 +22,17 @@ const MARGIN: f32 = 8.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastTone {
     Info,
+    Warning,
     Success,
     Error,
+}
+
+/// Действие уведомления.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToastButton {
+    pub label: String,
+    /// Значок перед надписью.
+    pub icon: Option<Icon>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,7 +42,7 @@ pub struct Toast<'a> {
     pub title: &'a str,
     pub note: &'a str,
     /// Действия слева направо; первое - с рамкой.
-    pub buttons: &'a [String],
+    pub buttons: &'a [ToastButton],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,8 +159,8 @@ impl ToastLayout {
         // Ряд кнопок выступает влево на поле тихой кнопки; лишние переносятся.
         let row_left = text_left - painter.scaled(GAP);
         let mut left = row_left;
-        for (index, label) in toast.buttons.iter().enumerate() {
-            let width = painter.solid_width(BUTTON, (None, label, None));
+        for (index, button) in toast.buttons.iter().enumerate() {
+            let width = painter.solid_width(BUTTON, (button.icon, &button.label, None));
             let is_over = left > row_left && left + width > close.left;
             if index == 0 {
                 bottom += px(GAP);
@@ -219,6 +228,7 @@ impl ToastLayout {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let icon_color = match toast.tone {
             ToastTone::Info => theme.info,
+            ToastTone::Warning => theme.warning,
             ToastTone::Success => theme.success,
             ToastTone::Error => theme.error,
         };
@@ -238,9 +248,10 @@ impl ToastLayout {
             painter.write(Face::Caption, line.trim_end(), at, theme.muted);
             top += note_line as i32;
         }
-        for (index, (label, &rect)) in toast.buttons.iter().zip(&self.buttons).enumerate() {
+        for (index, (button, &rect)) in toast.buttons.iter().zip(&self.buttons).enumerate() {
             let is_hovered = hovered == Some(ToastSpot::Button(index));
-            painter.text_button((label, rect), index == 0, (theme.raised, is_hovered));
+            let content = (button.icon, &*button.label, rect);
+            painter.icon_text_button(content, index == 0, (theme.raised, is_hovered));
         }
         let ghost = GhostButton {
             rect: self.close,
@@ -261,6 +272,16 @@ impl Painter<'_> {
         &mut self,
         (label, rect): (&str, Rect),
         is_framed: bool,
+        colors: (u32, bool),
+    ) {
+        self.icon_text_button((None, label, rect), is_framed, colors);
+    }
+
+    /// То же со значком перед надписью.
+    fn icon_text_button(
+        &mut self,
+        (icon, label, rect): (Option<Icon>, &str, Rect),
+        is_framed: bool,
         (surface, is_hovered): (u32, bool),
     ) {
         if is_framed {
@@ -271,7 +292,7 @@ impl Painter<'_> {
                 hovered: is_hovered,
                 disabled: false,
                 focus: false,
-                icon: None,
+                icon,
                 label,
                 key: None,
             });
@@ -285,9 +306,16 @@ impl Painter<'_> {
             disabled: false,
         };
         let color = self.ghost(ghost, self.style.theme.text);
-        let padding = (rect.width - self.width(Face::Strong, label)) / 2.0;
+        let icon_room = icon.map_or(0.0, |_| {
+            self.solid_width(BUTTON, (icon, "", None)) - self.solid_width(BUTTON, (None, "", None))
+        });
+        let padding = (rect.width - icon_room - self.width(Face::Strong, label)) / 2.0;
+        let left = rect.left + padding;
+        if let Some(icon) = icon {
+            self.icon(icon, Size::S16, (left, rect.top, rect.height), color);
+        }
         let top = (self.style.scale).centered(Face::Strong, rect.top, rect.height);
-        self.write(Face::Strong, label, (rect.left + padding, top), color);
+        self.write(Face::Strong, label, (left + icon_room, top), color);
     }
 }
 
@@ -305,7 +333,10 @@ mod tests {
             fonts: &fonts,
         };
         let labels = ["Слить с сервера и отправить", "Посмотреть коммиты сервера"];
-        let labels = labels.map(str::to_owned);
+        let labels = labels.map(|label| ToastButton {
+            label: label.to_owned(),
+            icon: None,
+        });
         let toast = Toast {
             icon: Icon::CloudOff,
             tone: ToastTone::Error,

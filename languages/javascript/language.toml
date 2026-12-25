@@ -6,6 +6,7 @@ block_comment = ["/*", "*/"]
 indent = 4
 docblocks = true
 imports = ["import_statement"]
+format = "server"
 
 [grammar]
 crate = "tree-sitter-javascript"

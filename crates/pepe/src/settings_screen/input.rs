@@ -77,6 +77,7 @@ impl SettingsScreen {
         match row_effect(action, step, card, &inputs.settings) {
             RowEffect::Store(key, value) => cx.send(ConfigMsg::Store(vec![(key, Some(value))])),
             RowEffect::OpenSettings | RowEffect::CheckCode(None) => cx.send(ConfigMsg::OpenFile),
+            RowEffect::ToggleFormat(module) => self.toggle_format(module, cx),
             RowEffect::EditGitlab => {
                 let text = self.gitlab_host(cx).unwrap_or_default();
                 if let Some(screen) = self.screen.get_mut(&(), cx) {

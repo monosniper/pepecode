@@ -33,6 +33,7 @@ const KEYS: &[&str] = &[
     "imports",
     "interfaces",
     "methods",
+    "format",
     "grammar",
     "server",
 ];
@@ -324,7 +325,7 @@ fn generated(folders: &[Folder]) -> String {
             out,
             "    Description {{\n        title: {:?},\n        server_id: {:?},\n        \
              module: Language::{module},\n        comment: {},\n        indentation: {},\n        \
-             parser: {},\n        has_docblocks: {},\n        nodes: NodeKinds {{ imports: &{:?}, \
+             parser: {},\n        format: {},\n        has_docblocks: {},\n        nodes: NodeKinds {{ imports: &{:?}, \
              interfaces: &{:?}, methods: &{:?} }},\n        grammar: {},\n    }},",
             required(&folder.name, &folder.table, "name"),
             folder.text("server_id").unwrap_or(&folder.name),
@@ -335,6 +336,7 @@ fn generated(folders: &[Folder]) -> String {
                     .text("parser")
                     .map(|parser| format!("CustomParser::{}", variant(parser)))
             ),
+            option(folder.text("format").map(|format| format!("{format:?}"))),
             folder
                 .table
                 .get("docblocks")

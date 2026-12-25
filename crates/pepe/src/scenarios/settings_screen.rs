@@ -15,7 +15,7 @@ use pepe_ui::{
 };
 
 use super::{
-    appearance,
+    appearance, formatting,
     harness::{HEIGHT, Harness, WIDTH, in_both_orders},
 };
 use crate::{
@@ -1279,5 +1279,51 @@ fn github_is_checked_again_on_request() {
             "{texts:?}"
         );
         assert!(texts.contains(&Phrase::GhSignedIn(&"monosniper").to_string()));
+    });
+}
+
+/// Кнопка уведомления раскрывает форматирование своего языка. Источник, программу и "при
+/// сохранении" меняют нажатием и клавишами, а своя команда открывает файл настроек.
+#[test]
+fn language_formatting_is_set_up_on_the_screen() {
+    let press = |h: &mut Harness, label: &str| {
+        h.click_label(&SCREEN, label);
+        h.settle();
+    };
+    in_both_orders(&[("a.rs", "fn a(){}\n")], |h| {
+        formatting::show_toast(h);
+        formatting::set_up_from_the_toast(h, "Rust");
+        let row = selected_row(h).unwrap().1;
+        press(h, t(UiText::FormatByProgram));
+        assert!(
+            settings_text(h).contains("format.rust = rustfmt\n"),
+            "{}",
+            settings_text(h)
+        );
+        // Показалась строка программы.
+        press(h, "prettier");
+        assert!(settings_text(h).contains("format.rust = prettier\n"));
+        h.key("Left");
+        h.settle();
+        assert!(settings_text(h).contains("format.rust = rustfmt\n"));
+        h.key("Down");
+        h.key("Enter");
+        h.settle();
+        assert!(settings_text(h).contains("format_on_save.rust = on\n"));
+        press(h, t(UiText::FormatByServer));
+        assert!(settings_text(h).contains("format.rust = server\n"));
+
+        // Кнопка строки языка сворачивает его и раскрывает снова.
+        h.key("Up");
+        assert_eq!(selected_row(h), Some((2, row)));
+        h.key("Enter");
+        h.key("Down");
+        h.key("Up");
+        assert_eq!(selected_row(h), Some((2, row)));
+        h.key("Enter");
+        press(h, t(UiText::FormatByProgram));
+        press(h, t(UiText::OwnCommand));
+        assert_eq!(selected_row(h), None, "открыт файл настроек");
+        assert!(h.tabs().contains("*settings.conf"), "{}", h.tabs());
     });
 }

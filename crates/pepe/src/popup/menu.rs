@@ -12,7 +12,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Popup,
-    msg::{Anchor, Item, ItemIcon, LocationsHeader, MenuRequest},
+    msg::{Anchor, Item, ItemIcon, LocationsHeader, MenuLabel, MenuRequest},
     view::{LocationsView, OpenMenuView, VisibleItem, page_at},
 };
 use crate::{
@@ -89,12 +89,13 @@ fn matched_letters(text: &str, typed: &str) -> Option<Vec<usize>> {
     find(typed, text).map(|found| found.letters())
 }
 
-/// Значок пункта меню; он есть только у действий git.
+/// Значок пункта меню; он есть у действий git и форматирования.
 fn action_icon(action: KeyAction) -> Option<Icon> {
     Some(match action {
         KeyAction::GitCommitAndPush => Icon::Send,
         KeyAction::GitAmend => Icon::Pencil,
         KeyAction::GitUndoCommit | KeyAction::GitRevertFile => Icon::Undo,
+        KeyAction::CodeFormat => Icon::List,
         KeyAction::GitOpenFile => Icon::File,
         KeyAction::GitFileHistory | KeyAction::GitLinesHistory => Icon::History,
         _ => return None,
@@ -103,15 +104,22 @@ fn action_icon(action: KeyAction) -> Option<Icon> {
 
 impl Menu {
     pub(super) fn with_actions(
-        (actions, enabled): (Vec<KeyAction>, &[KeyAction]),
+        (actions, enabled, labels): (Vec<KeyAction>, &[KeyAction], Vec<MenuLabel>),
         (cause, area): (OpenCause, AreaKey),
         anchor: Anchor,
     ) -> Self {
         let item = |&action: &KeyAction| {
             let (text, key) = menu_label(action, enabled.contains(&action));
+            let own_label = labels.iter().find(|label| label.action == action);
+            let (text, detail) = match own_label {
+                Some(label) => (label.title.clone(), label.detail.clone()),
+                None => (text.to_owned(), String::new()),
+            };
 
             Item {
-                text: text.into(),
+                text,
+                is_tall: !detail.is_empty(),
+                detail,
                 key: Some(key),
                 icon: action_icon(action).map(ItemIcon::Action),
                 ..Item::default()
@@ -165,10 +173,18 @@ impl Menu {
             },
             None => PopupKind::Menu {
                 tall: self.two_line_rows,
+                tall_rows: self.tall_row_count(),
             },
         };
 
         page_at(&self.anchor, kind, views)
+    }
+
+    /// Сколько видимых строк выше остальных.
+    fn tall_row_count(&self) -> usize {
+        let items = self.visible_items.iter().map(|row| &self.items[row.item]);
+
+        items.filter(|item| item.is_tall).count()
     }
 
     /// Листает ли меню колесо: видимых строк больше, чем помещается (`page`).

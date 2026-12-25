@@ -36,8 +36,8 @@ use pepe_ui::{
     theme::Theme,
 };
 use rows::{
-    ABOUT, CONNECTIONS, EMPTY_INPUTS, ENVIRONMENT, KEYS, RowAction, RowEffect, RowInputs, SECTIONS,
-    row_effect,
+    ABOUT, CONNECTIONS, EMPTY_INPUTS, ENVIRONMENT, KEYS, LANGUAGES, RowAction, RowEffect,
+    RowInputs, SECTIONS, row_effect,
 };
 use view::{SCREEN, SettingsKeys, SettingsState, SettingsStateView, SettingsWindow};
 
@@ -137,6 +137,8 @@ impl ComputeView<Place> for FocusedField {
 
 struct OpenScreen {
     section: usize,
+    /// Модуль языка, у которого раскрыто форматирование.
+    opened_format: Option<usize>,
     /// Выбранная строка раздела.
     row: usize,
     /// Выбор двигали клавишами, а не указателем: у выбранной строки видно кольцо фокуса.
@@ -351,6 +353,7 @@ impl SettingsScreen {
         match self.screen.get_mut(&(), cx) {
             Some(screen) => {
                 screen.section = section;
+                screen.opened_format = None;
                 screen.row = first_row;
                 screen.list_scroll = ListScroll::default();
                 screen.keys = KeysPage::default();
@@ -358,6 +361,7 @@ impl SettingsScreen {
             None => {
                 let screen = OpenScreen {
                     section,
+                    opened_format: None,
                     row: first_row,
                     focus_visible: false,
                     list_scroll: ListScroll::default(),
@@ -640,6 +644,10 @@ impl Component for SettingsScreen {
     fn handle(&mut self, msg: SettingsScreenMsg, cx: &mut Cx<Self>) {
         match msg {
             SettingsScreenMsg::Toggle { connections } => self.toggle(connections, cx),
+            SettingsScreenMsg::ShowFormat(module) => {
+                self.show(LANGUAGES, cx);
+                self.toggle_format(module, cx);
+            }
             SettingsScreenMsg::LinkOpened(answer) => {
                 if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
                     cx.send(StatusMsg::Fail(error));

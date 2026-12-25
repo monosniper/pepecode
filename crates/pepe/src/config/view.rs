@@ -6,6 +6,7 @@ use std::{collections::BTreeSet, path::Path, sync::Arc};
 use pepe_core::IndentationLayer;
 use pepe_lib::{
     config::settings::{Check, Settings},
+    format::{FormatSetting, FormatSource},
     keymap::Bindings,
     lsp::registry::{ServerOverride, has_server},
 };
@@ -126,6 +127,59 @@ impl ViewType for IndentationSetting {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = IndentationSettingView;
+}
+
+/// Форматирование модулей языков из файла настроек.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormatSettingsView {
+    pub(super) by_module: Arc<[FormatSetting]>,
+    pub(super) servers: Arc<[ServerOverride]>,
+}
+
+/// Чем и когда форматируется файл.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileFormat {
+    pub language: Language,
+    /// `None` - нечем: ни в языке, ни в настройках ничего не сказано.
+    pub source: Option<FormatSource>,
+    pub on_save: bool,
+}
+
+impl FormatSettingsView {
+    /// Форматирование файла `path`. Язык действует и выключенный: он выключает подсветку и сервер.
+    #[expect(clippy::disallowed_methods, reason = "дом правила")]
+    pub fn of_file(&self, path: &Path) -> Option<FileFormat> {
+        Language::of(path).map(|language| self.of_language(language))
+    }
+
+    fn of_language(&self, language: Language) -> FileFormat {
+        let setting = &self.by_module[language.module()];
+
+        FileFormat {
+            language,
+            source: format_source(language, setting, &self.servers),
+            on_save: setting.on_save,
+        }
+    }
+}
+
+/// Чем форматируется язык `language`; `None` - нечем.
+pub fn format_source(
+    language: Language,
+    setting: &FormatSetting,
+    servers: &[ServerOverride],
+) -> Option<FormatSource> {
+    let by_server = || has_server(language.module(), servers).then_some(FormatSource::Server);
+
+    setting.source_for(language).or_else(by_server)
+}
+
+pub struct FormatSettings;
+
+impl ViewType for FormatSettings {
+    type Publisher = SinglePublisher<super::Config>;
+    type Id = ();
+    type Value = FormatSettingsView;
 }
 
 /// Красить ли директории, внутри которых есть изменения.

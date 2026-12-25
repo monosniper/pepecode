@@ -6,7 +6,8 @@ use lsp_types::{
     ClientCapabilities, CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
     CodeActionKind, CodeActionKindLiteralSupport, CodeActionLiteralSupport,
     CompletionClientCapabilities, CompletionItemCapability,
-    DidChangeWatchedFilesClientCapabilities, DocumentSymbolClientCapabilities, GotoCapability,
+    DidChangeWatchedFilesClientCapabilities, DocumentFormattingClientCapabilities,
+    DocumentRangeFormattingClientCapabilities, DocumentSymbolClientCapabilities, GotoCapability,
     InitializeParams, InlayHintClientCapabilities, PrepareSupportDefaultBehavior,
     RenameClientCapabilities, SemanticTokenType, SemanticTokensClientCapabilities,
     SemanticTokensClientCapabilitiesRequests, SemanticTokensFullOptions,
@@ -87,6 +88,12 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
             prepare_support: Some(true),
             prepare_support_default_behavior: Some(PrepareSupportDefaultBehavior::IDENTIFIER),
             ..Default::default()
+        }),
+        formatting: Some(DocumentFormattingClientCapabilities {
+            dynamic_registration: Some(false),
+        }),
+        range_formatting: Some(DocumentRangeFormattingClientCapabilities {
+            dynamic_registration: Some(false),
         }),
         document_symbol: Some(DocumentSymbolClientCapabilities {
             hierarchical_document_symbol_support: Some(true),

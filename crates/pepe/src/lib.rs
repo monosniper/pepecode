@@ -15,6 +15,7 @@ pub mod exec;
 pub mod file_ops;
 pub mod file_outline;
 pub mod files;
+mod formatting;
 pub mod highlighting;
 pub mod hints;
 pub mod history;

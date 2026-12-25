@@ -34,6 +34,7 @@ pub use pepe_lib::diag::{
     CheckResults,
     checks::{CheckJob, CheckTarget},
 };
+pub use pepe_lib::format::{FormatError, FormatJob};
 use pepe_lib::lsp::registry::ServerEntry;
 pub use pepe_lib::platform::{
     FileChange,
@@ -292,6 +293,8 @@ pub trait System: Trash + Send + Sync {
     /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает
     /// (`is_web_address`).
     fn open_url(&self, address: &str) -> Result<(), String>;
+    /// Форматирует текст программой задания и возвращает новый текст целиком.
+    fn format(&self, job: &FormatJob) -> Result<String, FormatError>;
     /// Запускает для файлов задания команды проверки кода из настроек.
     fn run_checks(&self, job: CheckJob) -> CheckResults;
 

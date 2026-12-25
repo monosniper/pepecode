@@ -1,0 +1,61 @@
+## Форматирование: правка, место курсора, сохранение, уведомления
+
+# formatting.01 вставленное за выделением попадает в него
+@ ../../core/src/editor/typing.rs
+-                if is_kept {
++                if is_kept && false {
+
+# formatting.02 итог ложится на правленый без него текст
+@ formatting/mod.rs
+-        if revision != Some(run.revision) || is_read_only(&path, &cx.views()) {
++        if false && revision != Some(run.revision) || is_read_only(&path, &cx.views()) {
+
+# formatting.03 при отказе перед записью файл не записан
+@ formatting/mod.rs
+             return cx.send(TextsMsg::SaveFormatted {
+-                path: path.to_owned(),
++                path: PathBuf::new(),
+
+# formatting.04 после паники ждавшие файлы не записаны
+@ formatting/mod.rs
+     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
+-        self.save_waiting(cx);
+
+# formatting.05 выделение отдают тому, кто форматирует только целиком
+@ formatting/mod.rs
+-        let lines = lines.filter(|_| formats_ranges(&source, language, &cx.views()));
+
+# formatting.06 уведомление само не закрывается
+@ formatting/toast.rs
+-        closes_at: Some(now + TOAST_TIME),
++        closes_at: Some(now + TOAST_TIME * 100),
+
+# formatting.07 последняя строка выделения без символов тоже считается
+@ formatting/view.rs
+-    let has_tail = end.column > 0 || end.line == start.line;
++    let has_tail = true;
+
+# formatting.08 о записи без форматирования не сказано
+@ formatting/mod.rs
+-            cx.send(StatusMsg::Fail(note));
++            drop(note);
+
+# formatting.09 раскрытое форматирование не сворачивается
+@ settings_screen/form.rs
+-        screen.opened_format = (!is_opened).then_some(module);
++        screen.opened_format = Some(module);
+
+# formatting.10 php-cs-fixer с ошибкой разбора считается успехом
+@ ../../lib/src/format.rs
+-    if !result.success || result.error_output.contains("not fixed due to errors") {
++    if !result.success {
+
+# formatting.11 форматирование при сохранении принято за правку, и вкладка не закрывается
+@ unsaved_changes/mod.rs
+-            if current != *revision && self.reformatted.remove(path) {
++            if false && current != *revision && self.reformatted.remove(path) {
+
+# formatting.12 причина прошлой неудачи остаётся до следующей записи
+@ formatting/mod.rs
+-        self.notes_after_save.remove(path);
+         self.serial += 1;

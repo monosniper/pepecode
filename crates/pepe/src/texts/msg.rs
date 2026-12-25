@@ -121,6 +121,8 @@ pub enum TextsMsg {
     },
     /// Записать по ответу на вопрос о правках. Сообщение в строке статуса при этом остаётся.
     SaveAnswered(Vec<PathBuf>),
+    /// Записать текст, который форматировали перед записью.
+    SaveFormatted { path: PathBuf, overwrite: Overwrite },
     /// Состояние `state` записано на диск: текст был ревизии `revision`, у файла отметка `stamp`.
     Saved {
         path: PathBuf,

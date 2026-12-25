@@ -4,3 +4,4 @@ extensions = ["md", "markdown"]
 block_comment = ["<!--", "-->"]
 indent = 4
 parser = "markdown"
+format = "prettier"

@@ -3,7 +3,10 @@
 pub mod msg;
 pub mod view;
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use pepe_ui::text::{UiText, t};
 
@@ -41,6 +44,8 @@ pub struct UnsavedChanges {
     exit_wait: TrackedMap<ExitWait>,
     /// Вкладки, которые закроются после записи.
     files_to_close: FileRevisions,
+    /// Те из них, чья следующая ревизия - от форматирования.
+    reformatted: BTreeSet<PathBuf>,
     unsaved_question: Option<UnsavedQuestion>,
     project_switch: Option<ProjectSwitch>,
     /// Вопрос о правках, заданный при смене проекта.
@@ -303,8 +308,15 @@ impl UnsavedChanges {
             }
         }
         self.files_to_close = update_paths(std::mem::take(&mut self.files_to_close), cx);
+        for (path, revision) in &mut self.files_to_close {
+            let current = text_revision(path, cx).unwrap_or(*revision);
+            if current != *revision && self.reformatted.remove(path) {
+                *revision = current;
+            }
+        }
         self.files_to_close
             .retain(|path, revision| text_revision(path, cx) == Some(*revision));
+        (self.reformatted).retain(|path| self.files_to_close.contains_key(path));
         let written = self
             .files_to_close
             .extract_if(.., |path, _| is_written(path, cx));
@@ -339,6 +351,11 @@ impl Component for UnsavedChanges {
         match msg {
             UnsavedChangesMsg::Quit(after) => self.quit(after, cx),
             UnsavedChangesMsg::Close(paths) => self.close(paths, cx),
+            UnsavedChangesMsg::Reformatting(path) => {
+                if self.files_to_close.contains_key(&path) {
+                    self.reformatted.insert(path);
+                }
+            }
             UnsavedChangesMsg::QuitAnswered(after, answer) => {
                 let Some(question) = self.unsaved_question.take() else {
                     return;

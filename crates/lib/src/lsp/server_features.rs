@@ -26,6 +26,9 @@ pub struct ServerFeatures {
     pub rename: bool,
     /// Сервер говорит, что переименует в этом месте (`prepareRename`).
     pub prepare_rename: bool,
+    /// Сервер форматирует файл (`formatting`) и его часть (`rangeFormatting`).
+    pub formats: bool,
+    pub formats_ranges: bool,
     /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): с ней у методов показываются значки.
     pub hierarchy: bool,
 }
@@ -66,6 +69,14 @@ impl ServerFeatures {
             prepare_rename: matches!(
                 &capabilities.rename_provider,
                 Some(OneOf::Right(options)) if options.prepare_provider == Some(true)
+            ),
+            formats: matches!(
+                capabilities.document_formatting_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
+            ),
+            formats_ranges: matches!(
+                capabilities.document_range_formatting_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
             ),
             hierarchy: false,
         }

@@ -26,9 +26,9 @@ use pepe_ui::{
 };
 use view::{
     ChangedFoldersSetting, CheckSettings, CheckSettingsView, CurrentSettings, CurrentSettingsView,
-    IndentationSetting, IndentationSettingView, InlaySetting, InvisiblesSetting, Keymap, Language,
-    Languages, LanguagesView, Style, ToolCommands, ToolCommandsView, UiLanguageSetting,
-    WrapSetting,
+    FormatSettings, FormatSettingsView, IndentationSetting, IndentationSettingView, InlaySetting,
+    InvisiblesSetting, Keymap, Language, Languages, LanguagesView, Style, ToolCommands,
+    ToolCommandsView, UiLanguageSetting, WrapSetting,
 };
 
 use crate::{
@@ -147,6 +147,7 @@ views_from_state! { Config {
         UiLanguageSetting(id),
         WrapSetting(id),
         IndentationSetting(id),
+        FormatSettings(id),
         Keymap(id),
         ChangedFoldersSetting(id),
         InlaySetting(id),
@@ -205,6 +206,15 @@ impl ComputeView<IndentationSetting> for AppliedSettings {
         IndentationSettingView {
             common: self.settings.indentation,
             by_module: self.settings.language_indentation.into(),
+        }
+    }
+}
+
+impl ComputeView<FormatSettings> for AppliedSettings {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> FormatSettingsView {
+        FormatSettingsView {
+            by_module: self.settings.formats.to_vec().into(),
+            servers: self.settings.servers.to_vec().into(),
         }
     }
 }

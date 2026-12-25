@@ -17,6 +17,7 @@ use super::{
     places::OpeningLayer,
 };
 use crate::{
+    config::view::FormatSettings,
     disk::{
         msg::{DiskMsg, Overwrite},
         view::PendingWrite,
@@ -26,6 +27,7 @@ use crate::{
         view::{EDITOR, Place, PlaceId, WorkIndicator},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    formatting::msg::FormattingMsg,
     panes::{
         msg::{PanesMsg, TabOrder},
         view::{PaneTabs, text_area},
@@ -60,6 +62,31 @@ impl Texts {
             (true, true) => _ = self.opening_layer.remove(&(), cx),
             _ => {}
         }
+    }
+
+    /// Записывает правленый текст, а если его язык форматируется при сохранении, сначала отдаёт
+    /// `Formatting`: оно вернёт просьбу сообщением `SaveFormatted`.
+    pub(super) fn format_and_save(
+        &mut self,
+        path: &PathBuf,
+        (overwrite, emits_saving): (Overwrite, bool),
+        cx: &mut Cx<Self>,
+    ) {
+        let is_edited = |open_text: &OpenText| open_text.editor().is_dirty();
+        let formats = cx
+            .read::<FormatSettings>(&())
+            .and_then(|settings| settings.of_file(path))
+            .is_some_and(|format| format.on_save);
+        if !formats || !self.open_texts.get(path).is_some_and(is_edited) {
+            return self.save(path, (overwrite, emits_saving), cx);
+        }
+        if emits_saving {
+            cx.emit(TextsEvent::Saving);
+        }
+        cx.send(FormattingMsg::BeforeSave {
+            path: path.clone(),
+            overwrite,
+        });
     }
 
     /// Записывает текст, если он правлен. Если файл уже пишется, запоминает просьбу, чтобы записать

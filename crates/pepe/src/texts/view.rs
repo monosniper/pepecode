@@ -1,18 +1,22 @@
 //! Что тексты публикуют о себе: содержимое, видимые ряды, курсоры, журнал правок и место для
 //! сеанса.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_core::{CaretRange, Gap, Indentation, Snapshot, TextChange, TextPosition};
-use pepe_lib::session::file_view_states::FileViewState;
+use pepe_lib::{session::file_view_states::FileViewState, viewers::kind::ContentKind};
 use pepe_ui::draw::{Line, TextDecorations};
 
 use super::journal::EditJournal;
 use crate::{
+    claude_chats::view::is_transcript,
     config::view::Language,
     exec::{
         AnyPublisher, ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
-        view::{AreaId, AreaKey, MoveAnimationXY, Place, PlaceId, Point},
+        view::{AreaId, AreaKey, FileQuestion, MoveAnimationXY, Place, PlaceId, Point},
     },
     panes::view::{ShownFiles, text_area},
     system::FileStamp,
@@ -253,6 +257,14 @@ impl JournalView {
     pub fn remembered(&self) -> usize {
         self.0.remembered()
     }
+}
+
+/// Нельзя ли править текст: о нём открыт вопрос о диске, его вкладка показывает не текст или это
+/// текст чата.
+pub fn is_read_only(path: &Path, views: &ViewReader) -> bool {
+    (views.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some()
+        || !ContentKind::of(path).edits_text()
+        || is_transcript(path)
 }
 
 /// Оформление, которое владелец `ComponentId` публикует для текста `PathBuf`: подсветка, замечания,

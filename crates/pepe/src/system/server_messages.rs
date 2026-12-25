@@ -18,7 +18,7 @@ use lsp_types::{
         Notification, PublishDiagnostics,
     },
 };
-use pepe_core::Snapshot;
+use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{
     diag::Problem,
     lang::{semantic_tokens::Token, syntax::HighlightKind},
@@ -133,6 +133,8 @@ pub enum ServerAnswer {
     TypeHierarchy(Vec<TypeHierarchyItem>),
     Tokens(Arc<[Token]>),
     RenameTarget(RenameTarget),
+    /// Правки, которые форматируют текст: места в единицах UTF-16 и новый текст.
+    Formatted(Vec<(TextPosition, TextPosition, String)>),
     /// Правки файлов, которые дают символу новое имя.
     Renamed(Result<Vec<FileEdits>, UnsupportedEdit>),
 }

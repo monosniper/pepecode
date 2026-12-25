@@ -58,6 +58,22 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OfTotalHidden { at, total, hidden } => {
             write!(f, "{at} of {total} · {hidden} hidden")
         }
+        Phrase::Formatted { source, lines: 0 } => write!(f, "Formatted: {source} · no changes"),
+        Phrase::Formatted { source, lines } => {
+            write!(f, "Formatted: {source} · {}", Phrase::FormatLines(lines))
+        }
+        Phrase::NotFormatted(source) => write!(f, "Not formatted: {source}"),
+        Phrase::SavedNotFormatted(reason) => write!(f, "Saved, not formatted: {reason}"),
+        Phrase::NothingFormats(what) => write!(f, "Nothing formats {what}"),
+        Phrase::SetUpFormatting(language) => write!(f, "Set Up {language} Formatting"),
+        Phrase::ToLine(line) => write!(f, "Go to Line {line}"),
+        Phrase::ErrorAtLine { line, error } => write!(f, "line {line}: {error}"),
+        Phrase::ServerIsOff(name) => write!(f, "the {name} language server is off"),
+        Phrase::FormatLines(count) => {
+            write!(f, "{count} {}", if count == 1 { "line" } else { "lines" })
+        }
+        Phrase::WholeFile(source) => write!(f, "whole file: {source} can't format a part"),
+        Phrase::FormatBy(source) => write!(f, "format: {source}"),
         Phrase::SaveAnd { count, exit } => {
             let verb = if exit { "Quit" } else { "Close" };
             match count {

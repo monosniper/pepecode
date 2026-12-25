@@ -26,6 +26,25 @@ pub enum Phrase<'a> {
         total: usize,
         hidden: usize,
     },
+    /// Итог форматирования; строк может быть и ноль.
+    Formatted {
+        source: &'a dyn Display,
+        lines: usize,
+    },
+    NotFormatted(&'a dyn Display),
+    SavedNotFormatted(&'a dyn Display),
+    NothingFormats(&'a dyn Display),
+    SetUpFormatting(&'a dyn Display),
+    ToLine(usize),
+    ErrorAtLine {
+        line: usize,
+        error: &'a dyn Display,
+    },
+    ServerIsOff(&'a dyn Display),
+    FormatLines(usize),
+    /// Выделение расширено до файла: программа не форматирует часть.
+    WholeFile(&'a dyn Display),
+    FormatBy(&'a dyn Display),
     SaveAnd {
         count: usize,
         exit: bool,

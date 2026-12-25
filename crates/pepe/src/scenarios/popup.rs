@@ -146,6 +146,7 @@ fn open_action_menu(h: &mut Harness, actions: &[KeyAction], spot: HitSpot) {
         anchor: Anchor::Point(point(100.0, 60.0)),
         acts: actions.to_vec(),
         enabled: Vec::new(),
+        labels: Vec::new(),
     });
 }
 

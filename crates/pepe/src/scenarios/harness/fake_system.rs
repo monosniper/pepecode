@@ -42,12 +42,22 @@ use crate::{
     exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
     system::{
         self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable,
-        Object, Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement,
-        RescuedFiles, SavedPoint, ServerEvent, ServerStart, System, SystemClipboard,
-        UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
+        DocumentNotice, FileStamp, FormatError, FormatJob, GrammarPool, HighlightRequest,
+        InstallResult, Installable, Object, Observer, ParseResult, ProjectMatches, ProjectQuery,
+        Replacement, Requirement, RescuedFiles, SavedPoint, ServerEvent, ServerStart, System,
+        SystemClipboard, UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
     },
 };
+
+/// Чем кончится программа форматирования.
+#[derive(Clone, Debug, Default)]
+pub enum FormatterReply {
+    #[default]
+    SameText,
+    Text(String),
+    Fails(FormatError),
+    Panics,
+}
 
 /// Чем отказывает запись файла. Прежний файл при любом отказе цел: неполную запись проверяют тесты
 /// `files::disk::save`.
@@ -170,6 +180,9 @@ pub(super) struct FakeState {
     pub(super) externally_opened: Vec<PathBuf>,
     /// Сколько заданий проверок выполнено; задание с файлом `упадёт.rs` паникует.
     pub(super) check_job_count: usize,
+    /// Что вернёт программа форматирования и какие задания ей дали.
+    pub(super) formatter_reply: FormatterReply,
+    pub(super) format_jobs: Vec<FormatJob>,
     /// Нарисованные страницы PDF: номер и ширина.
     pub(super) rendered_pages: Vec<(usize, usize)>,
     pub(super) recording: Option<RecordedMachine>,
@@ -878,6 +891,20 @@ impl System for FakeSystem {
         self.state().git.launches.push(root.to_owned());
 
         Ok(())
+    }
+
+    fn format(&self, job: &FormatJob) -> Result<String, FormatError> {
+        let mut state = self.state();
+        state.format_jobs.push(job.clone());
+        match state.formatter_reply.clone() {
+            FormatterReply::SameText => Ok(job.text.text()),
+            FormatterReply::Text(text) => Ok(text),
+            FormatterReply::Fails(error) => Err(error),
+            FormatterReply::Panics => {
+                drop(state);
+                panic!("форматирование упало")
+            }
+        }
     }
 
     fn run_checks(&self, mut job: CheckJob) -> CheckResults {

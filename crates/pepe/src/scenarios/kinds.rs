@@ -39,10 +39,10 @@ use crate::{
     preview::view::{PreviewPane, preview_area},
     system::{
         ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, MergeRequest,
-        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestInfo,
-        Requirement, RescuedFiles, ServerEvent, ServerStart, System, Trash, UnpackedArchive,
-        WatchEvent, WriteError,
+        DocumentNotice, FileStamp, FormatError, FormatJob, HighlightRequest, InstallResult,
+        Installable, MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
+        Replacement, RequestInfo, Requirement, RescuedFiles, ServerEvent, ServerStart, System,
+        Trash, UnpackedArchive, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -346,6 +346,9 @@ impl System for PanickingSystem {
         panic_always()
     }
     fn open_url(&self, _: &str) -> Result<(), String> {
+        panic_always()
+    }
+    fn format(&self, _: &FormatJob) -> Result<String, FormatError> {
         panic_always()
     }
     fn run_checks(&self, _: CheckJob) -> CheckResults {

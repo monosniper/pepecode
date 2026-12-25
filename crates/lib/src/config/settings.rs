@@ -9,6 +9,7 @@ use std::{
 use pepe_core::{INDENT_SIZES, IndentStyle, IndentationLayer};
 use pepe_ui::draw::FONT_SIZE;
 
+use crate::format::{FormatSetting, FormatSource};
 use crate::keymap;
 use crate::lsp::registry::{Install, ServerOverride};
 use crate::text::{self, LanguageChoice, Phrase, UiText, t};
@@ -67,6 +68,8 @@ pub struct Settings {
     /// Отступ файлов всех языков и поверх него - модулей языков, по номерам из `Language::MODULES`.
     pub indentation: IndentationLayer,
     pub language_indentation: [IndentationLayer; Language::MODULES.len()],
+    /// Форматирование модулей языков, по тем же номерам.
+    pub formats: [FormatSetting; Language::MODULES.len()],
     /// Показывать в коде подсказки языкового сервера: имена параметров у аргументов.
     pub inlays: bool,
     /// Отмечать в тексте невидимые символы: места нулевой ширины и управляющие направлением.
@@ -141,6 +144,7 @@ impl Default for Settings {
             wrap: false,
             indentation: IndentationLayer::default(),
             language_indentation: [IndentationLayer::default(); Language::MODULES.len()],
+            formats: std::array::from_fn(|_| FormatSetting::default()),
             inlays: true,
             invisibles: true,
             changed_folders: true,
@@ -209,6 +213,15 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                     Ok(indent(layer, key, value)?)
                 })
             }
+            Some(("format", name)) => language_module(name).map(|module| {
+                let source = (!value.is_empty()).then(|| FormatSource::parse(value));
+                settings.formats[module].source = source;
+            }),
+            Some(("format_on_save", name)) => language_module(name).and_then(|module| {
+                settings.formats[module].on_save = switch(t(UiText::FormatOnSave), value)?;
+
+                Ok(())
+            }),
             Some(("key", id)) => keys(&mut settings, id, value),
             Some(("color", name)) => {
                 colors.push((number, name, value));

@@ -34,6 +34,7 @@ use crate::{
         },
         view::{OpenCause, Point, Rect},
     },
+    formatting::view::menu_label,
     hints::msg::HintsMsg,
     panes::view::text_area,
     popup::msg::{Anchor, PopupMsg},
@@ -566,6 +567,7 @@ impl Texts {
             (KeyAction::EditCut, has_selection),
             (KeyAction::EditCopy, has_selection),
             (KeyAction::EditPaste, true),
+            (KeyAction::CodeFormat, true),
             (KeyAction::EditComment, comment_marks(path).is_some()),
             (KeyAction::CodeRename, has_server),
             (KeyAction::EditMoveLineUp, true),
@@ -598,6 +600,7 @@ impl Texts {
                 .filter_map(|(action, is_enabled)| is_enabled.then_some(action))
                 .collect(),
             enabled: wrap_action.into_iter().collect(),
+            labels: menu_label(path, &cx.views()).into_iter().collect(),
         });
     }
 

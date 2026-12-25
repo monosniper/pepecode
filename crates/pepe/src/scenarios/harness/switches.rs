@@ -2,7 +2,10 @@
 
 use std::{fs, path::PathBuf};
 
-use pepe_lib::session::rescue_files::{WindowCopies, decode_utf8, read_all};
+use pepe_lib::{
+    format::FormatJob,
+    session::rescue_files::{WindowCopies, decode_utf8, read_all},
+};
 
 use super::*;
 use crate::{
@@ -40,6 +43,16 @@ impl Harness {
     /// Во время замены в файле `name` его текст снаружи изменят на `text`.
     pub fn change_during_replace(&self, name: &str, text: &str) {
         self.system.state().changed_during_replace = Some((self.path(name), text.into()));
+    }
+
+    /// Чем кончится следующее форматирование программой.
+    pub fn formatter_replies(&self, reply: FormatterReply) {
+        self.system.state().formatter_reply = reply;
+    }
+
+    /// Задания, которые получила программа форматирования.
+    pub fn format_jobs(&self) -> Vec<FormatJob> {
+        self.system.state().format_jobs.clone()
     }
 
     /// Сколько заданий проверок выполнено.

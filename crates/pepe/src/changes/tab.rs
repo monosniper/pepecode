@@ -428,6 +428,7 @@ impl Changes {
             anchor: Anchor::Point(point),
             acts: COMMIT_MENU.to_vec(),
             enabled: Vec::new(),
+            labels: Vec::new(),
         });
     }
 
@@ -458,6 +459,7 @@ impl Changes {
             acts: (acts.into_iter())
                 .filter_map(|(action, is_shown)| is_shown.then_some(action))
                 .collect(),
+            labels: Vec::new(),
             enabled: is_staged
                 .then_some(KeyAction::GitStage)
                 .into_iter()

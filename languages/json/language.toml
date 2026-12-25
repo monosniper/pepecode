@@ -2,6 +2,7 @@ name = "JSON"
 order = 7
 extensions = ["json", "jsonc"]
 indent = 4
+format = "prettier"
 
 [grammar]
 crate = "tree-sitter-json"

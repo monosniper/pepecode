@@ -54,6 +54,7 @@ impl PopupContent for CompletionListView {
                 PopupRow {
                     text: &row.label,
                     sub: &row.hint,
+                    tall: false,
                     key: "",
                     marks: (&row.marks, &[]),
                     icon: RowIcon::Kind(row.letter, color),

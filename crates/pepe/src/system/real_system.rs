@@ -14,6 +14,7 @@ use pepe_core::{Buffer, DiskEntry, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     diag::checks,
     files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
+    format,
     infra::{
         clipboard::ClipboardHandle,
         process::{self, LOCAL_TIMEOUT},
@@ -51,10 +52,11 @@ use serde_json::Value;
 
 use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
-    FileStamp, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InstallResult,
-    Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches,
-    ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, SavedPoint, ServerEvent,
-    ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
+    FileStamp, FormatError, FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest,
+    InstallResult, Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest,
+    ProjectMatches, ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, SavedPoint,
+    ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent,
+    WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -489,6 +491,10 @@ impl System for RealSystem {
             Ok(status) => Err(Phrase::SecondWindowFailed(&status).to_string()),
             Err(error) => Err(Phrase::WindowNotOpened(&error).to_string()),
         }
+    }
+
+    fn format(&self, job: &FormatJob) -> Result<String, FormatError> {
+        format::format(job, &platform::home().unwrap_or_default())
     }
 
     fn run_checks(&self, job: CheckJob) -> CheckResults {

@@ -7,7 +7,7 @@ use pepe_lib::vcs::repository::Operation;
 use pepe_ui::{
     draw::{
         DrawList, Icon, UiStyle,
-        parts::{Painter, Toast, ToastSpot, ToastTone, ToastsLayout},
+        parts::{Painter, Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout},
     },
     text::{Phrase, UiText, t},
 };
@@ -15,24 +15,20 @@ use pepe_ui::{
 use super::{
     Vcs,
     msg::{OutputState, VcsMsg},
+    view::TOASTS_AREA,
 };
 use crate::{
     config::view::Style,
     diffs::msg::DiffsMsg,
     exec::{
-        ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
+        ComputeView, Cx, TrackingReader, ViewReader,
         input::{Button, CursorIcon, HitInfo, HitSpot, Input},
-        view::{Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceView, Point, Rect, Window},
+        view::{Area, AreaKind, AreaView, Place, PlaceView, Point, Rect, Window},
         work::{Query, WorkQueue},
     },
     status::view::STATUS_AREA,
     updates::view::UPDATE_CARD,
     widget::with_measuring_pen,
-};
-
-pub(super) const TOASTS_AREA: AreaKey = AreaKey {
-    component: ComponentId::Vcs,
-    area: AreaId::Toasts,
 };
 
 /// Больше стольких уведомлений разом не бывает: новое вытесняет самое старое.
@@ -145,13 +141,16 @@ pub(super) struct Toasts(Vec<ToastState>);
 
 impl Toasts {
     fn with<R>(&self, callback: impl FnOnce(&[Toast]) -> R) -> R {
-        let texts: Vec<(String, &str, Vec<String>)> = (self.0.iter())
+        let texts: Vec<(String, &str, Vec<ToastButton>)> = (self.0.iter())
             .map(|toast| {
                 let note = match &toast.note {
                     ToastNote::Key(key) => t(*key),
                     ToastNote::Text(text) => text,
                 };
-                let labels = toast.actions.iter().map(|it| t(it.label()).to_owned());
+                let labels = toast.actions.iter().map(|it| ToastButton {
+                    label: t(it.label()).to_owned(),
+                    icon: None,
+                });
 
                 (toast.title.to_string(), note, labels.collect())
             })

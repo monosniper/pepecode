@@ -16,6 +16,8 @@ struct Description {
     comment: Option<CommentMarks>,
     indentation: IndentationLayer,
     parser: Option<CustomParser>,
+    /// Чем язык форматируется, если в настройках не сказано другого.
+    format: Option<&'static str>,
     has_docblocks: bool,
     nodes: NodeKinds,
     grammar: Option<GrammarRules>,
@@ -181,6 +183,11 @@ impl Language {
 
     pub fn custom_parser(self) -> Option<CustomParser> {
         self.description().parser
+    }
+
+    /// Чем язык принято форматировать - словами настройки `format.<язык>`.
+    pub fn format(self) -> Option<&'static str> {
+        self.description().format
     }
 
     /// Оформляются ли докблоки языка.
