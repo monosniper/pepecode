@@ -330,7 +330,7 @@ wrap = off
 # indent.typescript = 2
 # tab_width.go = 8
 
-# What formats a language (Ctrl+Alt+L): server - its language server, rustfmt, prettier,
+# What formats a language: server - its language server, rustfmt, prettier,
 # php-cs-fixer, a custom command (reads the text from stdin, writes to stdout, {file} is the
 # file path) or off. The program is searched in the project (vendor/bin, node_modules/.bin),
 # then in PATH.

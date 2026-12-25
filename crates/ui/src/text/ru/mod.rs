@@ -336,7 +336,7 @@ wrap = off
 # indent.typescript = 2
 # tab_width.go = 8
 
-# Чем форматировать язык (Ctrl+Alt+L): server - его языковой сервер, rustfmt, prettier,
+# Чем форматировать язык: server - его языковой сервер, rustfmt, prettier,
 # php-cs-fixer, своя команда (читает текст из stdin, пишет в stdout, {file} - путь файла) или
 # off. Программа ищется сначала в проекте (vendor/bin, node_modules/.bin), потом в PATH.
 # format.php = php-cs-fixer

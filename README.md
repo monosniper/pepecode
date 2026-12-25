@@ -39,7 +39,7 @@
 
 Только подсветка: C, C++, CSS, Diff, gettext (PO), Go, GraphQL, HTML, INI, Java, JSON, Lua, Makefile, Markdown, Python, Ruby, Shell, SQL, TOML, Twig, XML, YAML.
 
-Форматирование (Ctrl+Alt+L, пункт меню текста) - всего файла или выделенного, а по настройке языка - при сохранении: PHP - `php-cs-fixer`, Rust - `rustfmt`, JavaScript и TypeScript - языковой сервер, CSS, GraphQL, HTML, JSON, Markdown и YAML - `prettier`. Остальным языкам и вместо принятого - языковой сервер или своя команда в настройках.
+Команда "Форматировать" и такой же пункт меню текста форматируют файл или выделенное, а по настройке языка файл форматируется и при сохранении. PHP - `php-cs-fixer`, Rust - `rustfmt`, JavaScript и TypeScript - языковой сервер, CSS, GraphQL, HTML, JSON, Markdown и YAML - `prettier`. Остальным языкам и вместо принятого - языковой сервер или своя команда в настройках.
 
 ## Сборка и установка
 

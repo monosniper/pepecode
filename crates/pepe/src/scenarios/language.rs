@@ -1273,7 +1273,10 @@ fn language_row_tells_what_its_server_is_doing() {
         open_language_settings(h);
         assert_eq!(language_row(h, "php"), t(UiText::LanguageOff));
         assert_eq!(language_row(h, "python"), t(UiText::ServerWithFirstFile));
-        let rows = h.rows(&SCREEN);
+        // Ниже идёт форматирование: оно есть у всех языков.
+        let rows: Vec<_> = (h.rows(&SCREEN).into_iter())
+            .take_while(|(_, text)| text != t(UiText::Formatting))
+            .collect();
         for name in ["go", "markdown", "html"] {
             assert!(
                 rows.iter().all(|(_, text)| text != name),
