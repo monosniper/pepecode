@@ -11,6 +11,7 @@ mod highlighting;
 mod live;
 mod redraw;
 mod request;
+mod typing;
 mod work;
 
 use std::{
@@ -59,6 +60,7 @@ pub fn run() -> ExitCode {
         ("grammars", work::grammars),
         ("live", live::rows),
         ("highlighting", highlighting::rows),
+        ("typing", typing::rows),
     ])
 }
 

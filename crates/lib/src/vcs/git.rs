@@ -351,22 +351,30 @@ fn hunks(diff: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 }
 
 /// Сдвигает вслед за правками `edits` авторов строк `blame`; `lines` - число строк текста после
-/// правок.
+/// правок. Работы столько, сколько строк задели правки: набор в строке списка не копирует.
 pub fn shift(blame: &mut Option<Arc<Blames>>, edits: &[pepe_core::TextChange], lines: usize) {
-    if edits.is_empty() {
+    let Some(blame) = blame.as_mut().filter(|blame| !blame.is_empty()) else {
         return;
-    }
-    let new_line = |line| crate::lang::syntax::edit_tracking::moved_line(line, edits);
-    if let Some(blame) = blame.as_mut().filter(|blame| !blame.is_empty()) {
-        let mut shifted_blame = vec![None; lines];
-        for (index, author) in blame.iter().enumerate() {
-            if let Some(slot) = new_line(index).and_then(|index| shifted_blame.get_mut(index))
-                && slot.is_none()
-            {
-                slot.clone_from(author);
-            }
+    };
+    for edit in edits {
+        let (start, old_end, new_end) = (edit.start, edit.old_end.line, edit.new_end.line);
+        if start.line == old_end && start.line == new_end || start.line >= blame.len() {
+            continue;
         }
-        *blame = Arc::new(shifted_blame);
+        let author = |line: usize| blame.get(line).cloned().flatten();
+        let mut authors = vec![None; new_end - start.line + 1];
+        // Уцелевшее начало первой строки и уцелевший конец последней оставляют им прежних авторов.
+        let kept_author = (start.chars > 0).then(|| author(start.line)).flatten();
+        let end_author = (start.chars == 0 || start.line != old_end).then(|| author(old_end));
+        authors[new_end - start.line] = end_author.flatten();
+        if kept_author.is_some() {
+            authors[0] = kept_author;
+        }
+        let replaced = start.line..(old_end + 1).min(blame.len());
+        Arc::make_mut(blame).splice(replaced, authors);
+    }
+    if blame.len() != lines {
+        Arc::make_mut(blame).resize(lines, None);
     }
 }
 
@@ -374,6 +382,84 @@ pub fn shift(blame: &mut Option<Arc<Blames>>, edits: &[pepe_core::TextChange], l
 mod tests {
     use super::*;
     use crate::vcs::user_command::call_for_user;
+    use pepe_core::{ByteChange, EditPoint, TextChange};
+
+    /// Правка от места `start` до `old_end`, после которой конец встал на `new_end`; места - строка
+    /// и символ.
+    fn edit(start: (usize, usize), old_end: (usize, usize), new_end: (usize, usize)) -> TextChange {
+        let point = |(line, chars)| EditPoint {
+            line,
+            chars,
+            byte: chars,
+            utf16: chars,
+        };
+
+        TextChange {
+            from: 0,
+            start: point(start),
+            old_end: point(old_end),
+            new_end: point(new_end),
+            bytes: ByteChange {
+                start: 0,
+                old_end: 0,
+                new_end: 0,
+            },
+        }
+    }
+
+    /// Авторы строк "abcd" после правок: по букве на строку, точка - автора нет.
+    fn shifted(edits: &[TextChange], lines: usize) -> String {
+        let blame = |label: char| Blame {
+            author: String::new(),
+            time: 0,
+            utc_offset: 0,
+            summary: String::new(),
+            label: label.into(),
+        };
+        let blames = "abcd".chars().map(|label| Some(Arc::new(blame(label))));
+        let mut blames = Some(Arc::new(blames.collect::<Blames>()));
+        shift(&mut blames, edits, lines);
+        let labels = (blames.iter().flat_map(|blames| blames.iter()))
+            .map(|blame| blame.as_ref().map_or(".", |blame| &blame.label));
+
+        labels.collect()
+    }
+
+    #[test]
+    fn line_authors_follow_edits() {
+        let cases = [
+            ("буква", edit((1, 2), (1, 2), (1, 3)), 4, "abcd"),
+            ("Enter в строке", edit((1, 2), (1, 2), (2, 0)), 5, "ab.cd"),
+            ("Enter в начале", edit((1, 0), (1, 0), (2, 0)), 5, "a.bcd"),
+            ("склейка строк", edit((1, 2), (2, 0), (1, 2)), 3, "abd"),
+            ("удалены целиком", edit((1, 0), (3, 0), (1, 0)), 2, "ad"),
+            (
+                "замена двух тремя",
+                edit((1, 1), (2, 1), (3, 1)),
+                5,
+                "ab.cd",
+            ),
+            (
+                "дописано в конец",
+                edit((3, 1), (3, 1), (5, 0)),
+                6,
+                "abcd..",
+            ),
+        ];
+        for (name, edit, lines, authors) in cases {
+            assert_eq!(shifted(&[edit], lines), authors, "{name}");
+        }
+        let edits = [edit((0, 1), (0, 1), (1, 0)), edit((3, 0), (4, 0), (3, 0))];
+        assert_eq!(shifted(&edits, 4), "a.bd");
+    }
+
+    #[test]
+    fn typing_in_a_line_keeps_the_list_of_authors() {
+        let mut blames = Some(Arc::new(vec![None; 3]));
+        let old_blames = blames.clone().unwrap();
+        shift(&mut blames, &[edit((1, 0), (1, 1), (1, 5))], 3);
+        assert!(Arc::ptr_eq(&old_blames, &blames.unwrap()));
+    }
 
     /// Каталог с двумя репозиториями, `server` и `project`. В каждом один коммит с файлом `a` под
     /// фильтром `f` и драйвером сравнения `d`, на диске файл правлен. Рядом лежит программа

@@ -31,14 +31,21 @@ fn git(directory: &Path, arguments: &[&str]) -> Option<String> {
     output.ok().map(|output| output.trim().to_owned())
 }
 
+/// Делает каталог `root` репозиторием, в котором записаны все его файлы.
+pub(super) fn commit_all(root: &Path) -> Option<()> {
+    git(root, &["init", "-q"])?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "a"])?;
+
+    Some(())
+}
+
 /// Окно с открытым запросом, который меняет `FILE`.
 fn open_request() -> Option<MeasuredWindow> {
     let old = php_class(LINES);
     let (root, state) = measure::create_project("request", &[(FILE, &old)]);
     let (home, _) = measure::create_project("request-home", &[("b.txt", "б\n")]);
-    git(&root, &["init", "-q"])?;
-    git(&root, &["add", "-A"])?;
-    git(&root, &["commit", "-q", "-m", "a"])?;
+    commit_all(&root)?;
     let base = git(&root, &["rev-parse", "HEAD"])?;
     let new: String = (old.lines().enumerate())
         .map(|(index, line)| match index % 5 {

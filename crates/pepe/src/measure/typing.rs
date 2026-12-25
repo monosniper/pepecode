@@ -1,0 +1,161 @@
+//! Замеры набора в больших файлах на Rust с подсветкой и без сервера языка, в проекте git и окне
+//! 4K: буква, Enter и Backspace в середине и в конце файла. Кадром считается и нажатие, и приход
+//! ответов фона после него: свежих цветов, структуры файла, дополнений.
+
+use std::{path::PathBuf, time::Duration};
+
+use pepe_core::{Command, TextPosition};
+use pepe_lib::config::settings;
+use pepe_ui::measure::{self, BUDGET, Measure, Percentile};
+
+use super::{MAX_WAIT, MeasuredWindow, request::commit_all};
+use crate::{
+    config::msg::ConfigMsg,
+    exec::ComponentId,
+    texts::{
+        msg::TextsMsg,
+        view::{Decorations, Text},
+    },
+};
+
+const SIZE: (usize, usize) = (3840, 2160);
+const SCALE: f64 = 2.0;
+const LINE_COUNTS: [usize; 2] = [21_000, 50_000];
+/// Строка, за которой набирают в середине файла.
+const EDITED_LINE: &str = "            let rate = rates.get(name).copied().unwrap_or(1.0);";
+const TYPED: &str = "va";
+/// Пауза перед буквой: набор не идёт по прогретым кэшам процессора.
+const PAUSE: Duration = Duration::from_millis(20);
+/// Сколько раз набирается и стирается одно и то же.
+const ROUNDS: usize = 60;
+/// Команда, которой нет: сервер языка не запускается, даже если установлен.
+const NO_SERVER: &str = "server.rust = pepe-measure-no-server\n";
+
+/// Времена кадров по нажатиям.
+#[derive(Default)]
+struct FrameTimes {
+    letter: Vec<f64>,
+    enter: Vec<f64>,
+    backspace: Vec<f64>,
+    answers: Vec<f64>,
+}
+
+pub(super) fn rows() -> Vec<Measure> {
+    let mut out = Vec::new();
+    for line_count in LINE_COUNTS {
+        let text = measure::rust_source(line_count);
+        let middle = (text.lines().enumerate().skip(line_count / 2))
+            .find(|(_, line)| *line == EDITED_LINE)
+            .map(|(line, text)| TextPosition {
+                line,
+                column: text.chars().count(),
+            });
+        let end = TextPosition {
+            line: text.lines().count(),
+            column: 0,
+        };
+        let name = format!("typing-{line_count}");
+        let (root, state) = measure::create_project(&name, &[("a.rs", &text)]);
+        if commit_all(&root).is_none() {
+            println!("набор, {line_count} строк: нет репозитория git");
+            continue;
+        }
+        let path = root.join("a.rs");
+        let mut window = MeasuredWindow::with_scale(&root, &state, SIZE, SCALE);
+        let (settings, _) = settings::parse(NO_SERVER);
+        (window.headless.exec).send(ConfigMsg::Settings(Box::new(settings)));
+        window.open(&path);
+        if !window.run_until(|window| window.is_shown(&path)) {
+            println!("набор, {line_count} строк: не показан");
+            continue;
+        }
+        window.run_until_idle();
+        let decorations =
+            (window.headless.exec).read::<Decorations>(&(ComponentId::Highlighting, path.clone()));
+        if decorations.is_none_or(|it| it.syntax_colors.is_none()) {
+            println!(
+                "набор, {line_count} строк: нет подсветки, грамматики ставит tools/grammars.py"
+            );
+            continue;
+        }
+        for (place, position) in [("середина", middle), ("конец", Some(end))] {
+            let position = position.expect("строка для набора в образце");
+            let times = type_at(&mut window, &path, position);
+            let name = |case| format!("набор, {} тыс. строк, {place}: {case}", line_count / 1000);
+            for (case, times) in [
+                ("буква", times.letter),
+                ("Enter", times.enter),
+                ("Backspace", times.backspace),
+                ("ответы фона", times.answers),
+            ] {
+                out.push(Measure::of(name(case), times, BUDGET, Percentile::P99));
+            }
+        }
+    }
+
+    out
+}
+
+/// Набирает на месте `position` буквы и новую строку и стирает их, пока текст не станет прежним.
+fn type_at(window: &mut MeasuredWindow, path: &PathBuf, position: TextPosition) -> FrameTimes {
+    let revision = (window.headless.exec.read::<Text>(path)).map_or(0, |text| text.revision());
+    window.headless.exec.send(TextsMsg::Edit {
+        path: path.clone(),
+        revision,
+        command: Command::SetCaret {
+            caret_position: position,
+            select: false,
+        },
+        reveal: true,
+    });
+    window.run_until_idle();
+    // Оба буфера окна уже нарисованы целиком.
+    window.frame();
+    window.frame();
+    let length = |window: &MeasuredWindow| {
+        let text = window.headless.exec.read::<Text>(path);
+
+        text.map_or(0, |text| text.snapshot.len_bytes())
+    };
+    let initial_length = length(window);
+    let mut times = FrameTimes::default();
+    for _ in 0..ROUNDS {
+        for letter in TYPED.chars() {
+            std::thread::sleep(PAUSE);
+            let time = window.timed(|window| window.type_text(&letter.to_string()));
+            times.letter.push(time);
+            times.answers.extend(window.answer_frames());
+        }
+        times.enter.push(window.timed(|window| window.key("Enter")));
+        times.answers.extend(window.answer_frames());
+        while length(window) > initial_length {
+            (times.backspace).push(window.timed(|window| window.key("Backspace")));
+            times.answers.extend(window.answer_frames());
+        }
+    }
+
+    times
+}
+
+impl MeasuredWindow {
+    /// Ждёт конца работ. Пришедшее к одному времени отдаёт исполнителю вместе и рисует кадр, как
+    /// цикл окна; возвращает времена этих кадров.
+    fn answer_frames(&mut self) -> Vec<f64> {
+        let mut times = Vec::new();
+        self.headless.start_works();
+        while self.headless.pending() > 0 {
+            let Some(finished) = self.headless.wait_finished(MAX_WAIT) else {
+                println!("работы набора не кончились за {MAX_WAIT:?}");
+                break;
+            };
+            times.push(self.timed(|window| {
+                window.headless.deliver(finished);
+                while window.headless.deliver_finished() {}
+                while window.headless.exec.receive_background() {}
+            }));
+            self.headless.start_works();
+        }
+
+        times
+    }
+}
