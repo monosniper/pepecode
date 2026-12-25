@@ -57,7 +57,10 @@ fn session_that_failed_to_write_is_written_again() {
         let _ = fs::remove_dir_all(&directory);
         fs::write(&directory, "").unwrap();
         h.open("a.rs", false);
+        h.key("Right");
+        h.key("Left");
         pass_save_deadline(h);
+        assert!(directory.is_file());
         fs::remove_file(&directory).unwrap();
         h.key("Right");
         h.key("Left");
