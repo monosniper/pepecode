@@ -234,8 +234,8 @@ impl System for RealSystem {
         store::read_state(self.state.as_deref(), name)
     }
 
-    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
-        store::write_state(self.state.as_deref(), files);
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) -> bool {
+        store::write_state(self.state.as_deref(), files)
     }
 
     fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {

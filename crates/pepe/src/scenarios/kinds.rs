@@ -264,7 +264,7 @@ impl System for PanickingSystem {
     fn read_state(&self, _: &Path) -> Result<Option<Vec<u8>>, String> {
         panic_always()
     }
-    fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) {
+    fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) -> bool {
         panic_always()
     }
     fn update_state(&self, _: &Path, _: &dyn Fn(&[u8]) -> Vec<u8>) {

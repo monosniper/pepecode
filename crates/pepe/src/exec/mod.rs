@@ -827,12 +827,12 @@ impl Exec {
             self.publish(std::mem::take(&mut effects.touched_views), Vec::new());
             is_reset = !self.crashed;
         }
+        // О видах, сменившихся при публикации, наблюдатели узнают раньше всего остального.
+        let publish_steps = self.step_stack.split_off(height_before_publish);
         self.rescue();
         if panic_count >= MAX_PANICS || !is_reset {
             return self.give_up();
         }
-        // О видах, сменившихся при публикации, наблюдатели узнают раньше всего остального.
-        let publish_steps = self.step_stack.split_off(height_before_publish);
         self.push(Step::Event(Event::Exec(ExecEvent::ComponentPanicked(
             component,
         ))));
@@ -889,13 +889,17 @@ impl Exec {
         self.recent_panics.len()
     }
 
-    /// Пишет в каталог восстановления правленые тексты, какими они опубликованы последний раз.
-    fn rescue(&self) {
+    /// Пишет в каталог восстановления правленые тексты, какими они опубликованы последний раз. Об
+    /// отказе узнаёт пользователь: правки не защищены.
+    fn rescue(&mut self) {
         let Some(root) = self.read::<view::Project>(&()) else {
             return;
         };
-        for text in crate::registry::edited(&self.views()) {
-            self.system.rescue(root, text);
+        let results = crate::registry::edited(&self.views())
+            .map(|text| self.system.rescue(root, text))
+            .collect::<Vec<_>>();
+        if results.contains(&false) {
+            self.push(Step::Event(Event::Exec(ExecEvent::RescueFailed)));
         }
     }
 
@@ -903,11 +907,11 @@ impl Exec {
     fn give_up(&mut self) {
         self.step_stack.clear();
         self.crashed = true;
+        self.works.stop_on_exit();
     }
 }
 
 /// Место области `area`.
-        self.works.stop_on_exit();
 pub fn place_of(exec: &Exec, area: &AreaKey) -> Option<Rect> {
     exec.views()
         .place(area)

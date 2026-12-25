@@ -189,6 +189,10 @@ impl Component for Status {
                 self.show_notice(internal_error().into(), Tone::Error, cx);
                 self.shows_internal_error = true;
             }
+            Event::Exec(ExecEvent::RescueFailed) => {
+                self.show_notice(t(UiText::CopyNotWritten).into(), Tone::Error, cx);
+                self.shows_internal_error = true;
+            }
             Event::Exec(ExecEvent::ActionRefused(reason)) => {
                 self.show_notice(t(*reason).into(), Tone::Plain, cx)
             }

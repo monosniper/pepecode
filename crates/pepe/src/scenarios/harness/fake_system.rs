@@ -399,9 +399,9 @@ impl System for FakeSystem {
         store::read_state(Some(&self.state_dir), name)
     }
 
-    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) -> bool {
         assert!(!self.state().write_state_panics, "запись состояния упала");
-        store::write_state(Some(&self.state_dir), files);
+        store::write_state(Some(&self.state_dir), files)
     }
 
     fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {

@@ -138,10 +138,12 @@ pub(crate) fn update_state(state: Option<&Path>, name: &Path, change: &dyn Fn(&[
 }
 
 /// Заменяет файлы каталога состояния и создаёт каталоги на пути к ним; об ошибке сообщает журналу.
-pub(crate) fn write_state(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) {
+/// Возвращает, записаны ли все.
+pub(crate) fn write_state(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) -> bool {
     let Some(state) = state else {
-        return;
+        return true;
     };
+    let mut are_written = true;
     for (name, text) in files {
         let file = state.join(name);
         let result = file
@@ -154,8 +156,11 @@ pub(crate) fn write_state(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) {
             });
         if let Err(error) = result {
             log!("не записан {}: {error}", file.display());
+            are_written = false;
         }
     }
+
+    are_written
 }
 
 /// Каким закрыли окно: развёрнутым или с размером.

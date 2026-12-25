@@ -145,9 +145,13 @@ impl Default for WindowCopies {
 }
 
 impl WindowCopies {
-    /// Пишет в каталог `directory` копию текста взамен прежней копии того же файла.
+    /// Пишет в каталог `directory` копию текста взамен прежней копии того же файла. Если прежняя
+    /// новее, она остаётся: запоздавшая работа не затирает копию, сделанную при сбое.
     pub fn write(&mut self, directory: &Path, text: &Snapshot) -> io::Result<()> {
         let source = text.path();
+        if (self.held.get(source)).is_some_and(|(copied, _)| *copied > text.revision()) {
+            return Ok(());
+        }
         let copy = HeldCopy::write(directory, (source, None), &self.suffix, |writer| {
             text.byte_chunks(0..text.len_bytes())
                 .try_for_each(|chunk| writer.write_all(chunk.as_bytes()))
@@ -315,6 +319,18 @@ mod tests {
         let rescued = read(&directory, decode_file);
         assert_eq!((rescued.files.len(), rescued.unreadable.len()), (1, 0));
         assert_eq!(rescued.files[0].text, "Ёж");
+    }
+
+    /// Работа со старым текстом дошла до записи после копии, которую сделал сбой.
+    #[test]
+    fn late_copy_does_not_replace_a_newer_one() {
+        let directory = TempDir::new("rescue-late");
+        let (old, new) = (snapshot(&directory, "раз"), snapshot(&directory, "два"));
+        let mut copies = WindowCopies::default();
+        copies.write(&directory.join("копии"), &new).unwrap();
+        copies.write(&directory.join("копии"), &old).unwrap();
+        let (_, copy) = copies.held.values().next().unwrap();
+        assert!(fs::read_to_string(&copy.path).unwrap().ends_with("два"));
     }
 
     #[test]
