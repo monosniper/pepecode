@@ -370,7 +370,15 @@ impl PlacedItem<'_> {
                 ref pixels,
                 width,
                 at,
-            } => (pixels.as_ptr().addr(), width, at).hash(&mut out),
+            } => {
+                // Точки готовятся к каждому кадру заново, поэтому сравниваются они сами, а не их
+                // место в памяти.
+                (width, at).hash(&mut out);
+                for pair in pixels.chunks(2) {
+                    let low = pair.get(1).copied().unwrap_or_default();
+                    out.write_u64(u64::from(pair[0]) << 32 | u64::from(low));
+                }
+            }
             Item::Page {
                 ref picture,
                 rows,

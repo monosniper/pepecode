@@ -31,6 +31,7 @@ fn face_of(kind: &BlockKind, style: Style) -> Face {
         BlockKind::Code => Face::Mono,
         _ if style.code => Face::ProseCode,
         BlockKind::Row(true) => Face::TableHead,
+        BlockKind::Row(false) if style.strong => Face::Strong,
         BlockKind::Row(false) => Face::Body,
         _ if style.strong => Face::ProseStrong,
         _ => Face::Prose,

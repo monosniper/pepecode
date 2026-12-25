@@ -172,14 +172,11 @@ impl TextSetter<'_> {
         let mut prefix = String::new();
         while start < text.len() {
             let rest_of_text = &text[start..];
-            let max_chars = columns.saturating_sub(prefix.chars().count()).max(1);
-            let end = match rest_of_text.chars().count() <= max_chars {
-                true => rest_of_text.len(),
+            let room = max_width - self.measure(Face::Mono, &prefix, scale);
+            let max_end = self.fitting_code(rest_of_text, room, scale);
+            let end = match max_end == rest_of_text.len() {
+                true => max_end,
                 false => {
-                    let max_end = rest_of_text
-                        .char_indices()
-                        .nth(max_chars)
-                        .map_or(rest_of_text.len(), |(byte, _)| byte);
                     // Режем после последнего пробела или запятой, которые помещаются в строку, а
                     // если их нет - на последнем поместившемся символе.
                     rest_of_text[..max_end]
@@ -228,6 +225,21 @@ impl TextSetter<'_> {
         }
 
         lines
+    }
+
+    /// Сколько байтов от начала строки кода `text` помещаются в ширину `room`; один символ
+    /// помещается всегда.
+    fn fitting_code(&mut self, text: &str, room: f32, scale: f32) -> usize {
+        if self.measure(Face::Mono, text, scale) <= room {
+            return text.len();
+        }
+        let ends: Vec<usize> = (text.char_indices().skip(1).map(|(byte, _)| byte))
+            .chain([text.len()])
+            .collect();
+        let count =
+            ends.partition_point(|&end| self.measure(Face::Mono, &text[..end], scale) <= room);
+
+        ends[count.saturating_sub(1)]
     }
 
     /// Дописывает куски `runs` в `wrapper`, перенося их по словам. Слово, которое шире строки,
@@ -465,4 +477,41 @@ fn styled_runs(block: &Block) -> Vec<(String, RunStyle)> {
             (text, run_style)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Строка кода переносится по своей ширине, а не по числу символов: таб и иероглиф шире буквы.
+    #[test]
+    fn code_is_wrapped_by_its_measured_width() {
+        let width = |text: &str| -> f32 {
+            let cells = text.chars().map(|char| match char {
+                '\t' => 4.0,
+                '漢' => 2.0,
+                _ => 1.0,
+            });
+
+            cells.sum()
+        };
+        let mut measure = |_: Face, text: &str, _: f32| width(text);
+        let mut setter = TextSetter(&mut measure);
+        for text in [
+            "\t\tодин два три четыре",
+            "漢漢漢漢漢漢漢漢漢漢漢漢",
+            "abcdefghij klmnop",
+        ] {
+            let row = InfoRow {
+                text,
+                colors: &[],
+                code: true,
+            };
+            let lines = setter.wrap_code(&row, 16.0, 1.0);
+            assert!(lines.len() > 1, "{text}");
+            for line in lines {
+                assert!(width(&line.text) <= 16.0, "{text}: {}", line.text);
+            }
+        }
+    }
 }

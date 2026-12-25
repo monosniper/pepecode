@@ -1,5 +1,7 @@
 //! Декодированная картинка: кадры анимации, вписывание в область и уменьшение.
 
+use std::ops::Range;
+
 /// Декодированная картинка: пиксели 0xAARRGGBB по строкам. У анимации в `frames` лежат кадры
 /// целиком и их длительность в миллисекундах. Первый кадр хранится в `pixels`, поэтому в `frames`
 /// на его месте пусто.
@@ -50,15 +52,24 @@ const MAX_SAMPLES: usize = 4;
 
 /// Уменьшает картинку до `width` x `height`. Каждый пиксель - среднее по своему участку исходной
 /// картинки (не больше `MAX_SAMPLES` точек по стороне) с учётом прозрачности. Пиксели - 0xAARRGGBB.
-pub fn shrink(picture: &Picture, (width, height): (usize, usize)) -> Vec<u32> {
+pub fn shrink(picture: &Picture, size: (usize, usize)) -> Vec<u32> {
+    shrink_rows(picture, size, 0..size.1)
+}
+
+/// Строки `rows` картинки, уменьшенной `shrink` до `width` x `height`.
+pub fn shrink_rows(
+    picture: &Picture,
+    (width, height): (usize, usize),
+    rows: Range<usize>,
+) -> Vec<u32> {
     let sampled_range = |index: usize, source_size: usize, size: usize| {
         let range = index * source_size / size
             ..((index + 1) * source_size / size).max(index * source_size / size + 1);
         let step = range.len().div_ceil(MAX_SAMPLES).max(1);
         range.step_by(step)
     };
-    let mut pixels = Vec::with_capacity(width * height);
-    for y in 0..height {
+    let mut pixels = Vec::with_capacity(width * rows.len());
+    for y in rows {
         for x in 0..width {
             let (mut sums, mut sample_count) = ([0u64; 4], 0u64);
             for row in sampled_range(y, picture.height, height) {

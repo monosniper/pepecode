@@ -1,9 +1,11 @@
 //! Части списков: подложка, значок, подпись и кнопка строки, строка кода, надпись пустого списка,
 //! подвал и расчёт видимых строк.
 
+use std::sync::Arc;
+
 use super::{GhostButton, Painter};
 use crate::{
-    draw::{FILL_HOVER, Face, Icon, LineColors, Rect, Size, canvas::blend, code::rows_from},
+    draw::{FILL_HOVER, Face, Icon, Line, LineColors, Rect, Size, canvas::blend, code::rows_from},
     keys::KeyAction,
     syntax::Span,
     text::UiText,
@@ -154,8 +156,40 @@ impl Painter<'_> {
             next_left += self.write(Face::Caption, text, (next_left, top), theme.dim)
                 + self.scaled(FOOT_GAP);
         }
-        let note_left = rect.right() - self.scaled(FOOT_PAD) - self.width(Face::Caption, note);
-        self.write(Face::Caption, note, (note_left, top), theme.dim);
+        let note_right = rect.right() - self.scaled(FOOT_PAD);
+        let note = self
+            .fonts
+            .fit(Face::Caption, note, note_right - next_left, scale);
+        let note_top = scale.centered(Face::Caption, rect.top, rect.height);
+        self.out
+            .text(&note, (note_right - note.width(), note_top), theme.dim);
+    }
+
+    /// Раскладывает начало кода `text`, которое помещается в `max_width`: это не больше `max_chars`
+    /// символов, а табы и широкие знаки занимают и больше ячейки. На обрезанном краю ставится
+    /// многоточие. Возвращает строку и число символов в ней.
+    fn lay_within(&self, text: &str, (max_chars, max_width): (usize, f32)) -> (Arc<Line>, usize) {
+        let scale = self.style.scale;
+        let is_cut = text.chars().nth(max_chars).is_some();
+        let shown_text: String = text.chars().take(max_chars).collect();
+        let line = self.fonts.lay(Face::Mono, &shown_text, scale);
+        let len = shown_text.chars().count();
+        if len == 0 || !is_cut && line.width() <= max_width + 0.5 {
+            return (line, len);
+        }
+        let ellipsis_width = self.width(Face::Mono, "…");
+        let mut kept_len = (len - usize::from(is_cut)).min(len);
+        loop {
+            let mut kept_text: String = text.chars().take(kept_len).collect();
+            kept_text.push('…');
+            let line = self.fonts.lay(Face::Mono, &kept_text, scale);
+            if line.width() <= max_width + 0.5 || kept_len == 0 {
+                return (line, kept_len + 1);
+            }
+            // Лишнее измеряется, поэтому хватает одного-двух шагов.
+            let extra = (line.width() - max_width) / ellipsis_width.max(1.0);
+            kept_len = kept_len.saturating_sub((extra / 2.0).ceil().max(1.0) as usize);
+        }
     }
 
     /// Рисует строку кода не шире `max_width`. Участки подсветки заданы в байтах, найденное - в
@@ -171,21 +205,19 @@ impl Painter<'_> {
         let cell = self.width(Face::Mono, "0").max(1.0);
         let max_chars = (max_width / cell).max(0.0) as usize;
         let hidden_len = hidden_prefix_len(found, max_chars);
-        let mut shown_text: String = text.chars().skip(hidden_len).take(max_chars).collect();
-        if max_chars > 0 && hidden_len + max_chars < text.chars().count() {
-            shown_text.pop();
-            shown_text.push('…');
-        }
+        let rest = &text[byte(text, hidden_len)..];
+        let (line, shown_len) = self.lay_within(rest, (max_chars, max_width));
         let (found_start, found_end) = (
             found.0.saturating_sub(hidden_len),
-            found.1.saturating_sub(hidden_len).min(max_chars),
+            found.1.saturating_sub(hidden_len).min(shown_len),
         );
         if found_end > found_start {
-            let edges = (x + found_start as f32 * cell, x + found_end as f32 * cell);
             let rows = (top, scale.line(Face::Mono));
-            self.out.round(edges, rows, self.scaled(2.0), theme.found);
+            for (left, right) in line.char_ranges(found_start, found_end) {
+                let edges = (x + left, x + right);
+                self.out.round(edges, rows, self.scaled(2.0), theme.found);
+            }
         }
-        let line = self.fonts.lay(Face::Mono, &shown_text, scale);
         let tint = LineColors {
             spans: spans.into(),
             base: byte(text, hidden_len),
@@ -273,6 +305,7 @@ pub(crate) fn hidden_prefix_len(found: (usize, usize), max_chars: usize) -> usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, Item};
 
     #[test]
     fn far_match_shifts_the_line_into_view() {
@@ -292,5 +325,80 @@ mod tests {
         assert_eq!(rows, [(1, -5), (2, 5), (3, 15), (4, 25)]);
         assert_eq!(visible_rows(98.0, 10, 30, 100).count(), 2);
         assert_eq!(visible_rows(0.0, 10, 30, 0).count(), 0);
+    }
+
+    fn with_painter<R>(check: impl FnOnce(&mut Painter) -> R) -> R {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+
+        check(&mut Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        })
+    }
+
+    /// Края подложки найденного `found` в строке `text`, нарисованной не шире `max_width`.
+    fn found_edges(text: &str, found: (usize, usize), max_width: f32) -> (Vec<(f32, f32)>, f32) {
+        with_painter(|painter| {
+            let width = painter.code_in_row((text, &[], found), (0.0, 0), max_width);
+            let edges = painter.out.items().iter().filter_map(|item| match item {
+                Item::Round { edges, .. } => Some(*edges),
+                _ => None,
+            });
+
+            (edges.collect(), width)
+        })
+    }
+
+    #[test]
+    fn match_is_marked_where_wide_signs_and_tabs_put_it() {
+        let cell = with_painter(|painter| painter.width(Face::Mono, "0"));
+        let near = |edges: &[(f32, f32)], from: f32, to: f32| {
+            let [(left, right)] = edges else {
+                panic!("{edges:?}");
+            };
+            assert!(
+                (left - from * cell).abs() < 0.5 && (right - to * cell).abs() < 0.5,
+                "{edges:?}"
+            );
+        };
+        near(&found_edges("ab foo", (3, 6), 1000.0).0, 3.0, 6.0);
+        near(&found_edges("界界foo", (2, 5), 1000.0).0, 4.0, 7.0);
+        near(&found_edges("a\tfoo", (2, 5), 1000.0).0, 4.0, 7.0);
+    }
+
+    #[test]
+    fn wide_code_stays_within_its_row() {
+        let cell = with_painter(|painter| painter.width(Face::Mono, "0"));
+        let max_width = 20.0 * cell;
+        for text in ["x".repeat(40), "界".repeat(15), "\tx".repeat(9)] {
+            let (_, width) = found_edges(&text, (0, 0), max_width);
+            assert!(width <= max_width + 1.0, "{text:?}: {width}");
+            assert!(width > max_width - 5.0 * cell, "{text:?}: {width}");
+        }
+    }
+
+    /// Сводка не ложится на подсказки клавиш: в узком списке она обрезана.
+    #[test]
+    fn note_of_the_foot_does_not_cover_the_keys() {
+        with_painter(|painter| {
+            let rect = Rect {
+                left: 0.0,
+                top: 0,
+                width: 220.0,
+                height: 30,
+            };
+            let note = "1000 совпадений в 200 файлах, показаны не все";
+            painter.list_foot(rect, &[(KeyAction::ListAccept, "открыть")], note);
+            let texts: Vec<_> = (painter.out.items().iter())
+                .filter_map(|item| match item {
+                    Item::Text { line, at, .. } => Some((at.0, line.width())),
+                    _ => None,
+                })
+                .collect();
+            for pair in texts.windows(2) {
+                assert!(pair[0].0 + pair[0].1 <= pair[1].0 + 0.5, "{texts:?}");
+            }
+        });
     }
 }
