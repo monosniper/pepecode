@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use lsp_types::{CodeActionOrCommand, WorkspaceEdit};
 use pepe_core::{Command, TextPosition};
 use pepe_lib::{
-    diag::fixes::{Fix, edits_from_end, fixes, text_edits},
-    lsp,
+    diag::fixes::{Fix, edits_from_end, fixes},
+    lsp::rename::file_edits,
 };
 use pepe_ui::text::{UiText, t};
 
@@ -196,8 +196,8 @@ impl Diag {
         }
     }
 
-    /// Применяет правки `edit` к файлу вопроса `request` одним шагом отмены. Правки других файлов
-    /// пропускаются.
+    /// Применяет правки `edit` к файлу вопроса `request` одним шагом отмены. Исправление, которое
+    /// меняет и другие файлы, не применяется совсем: сделанное наполовину сломало бы код.
     fn apply_fix(request: &FixRequest, revision: u64, edit: &WorkspaceEdit, cx: &mut Cx<Self>) {
         if !Self::is_current(request, revision, false, cx) {
             return;
@@ -205,7 +205,11 @@ impl Diag {
         let Some(text) = cx.read::<Text>(&request.path) else {
             return;
         };
-        let edits = text_edits(edit, &lsp::uri(&request.path));
+        let edits = match file_edits(edit).as_deref() {
+            Ok([]) => return Self::report_no_fixes(cx),
+            Ok([file]) if file.path == request.path => file.edits.clone(),
+            _ => return cx.send(NavMsg::ShowHint(t(UiText::FixChangesOtherFiles).into())),
+        };
         let edits = edits_from_end(&text.snapshot, edits);
         cx.send(TextsMsg::Edit {
             path: request.path.clone(),

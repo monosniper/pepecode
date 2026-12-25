@@ -41,6 +41,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::NothingFound => "ничего не найдено",
         UiText::SearchIncomplete => "часть файлов не просмотрена из-за внутренней ошибки",
         UiText::NothingToFix => "исправить нечего",
+        UiText::FixChangesOtherFiles => "не применено: исправление меняет и другие файлы",
         UiText::Name => "Имя",
         UiText::Size => "Размер",
         UiText::Fit => "Вписать",
