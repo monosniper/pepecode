@@ -25,6 +25,8 @@ impl Zoom {
     /// Один щелчок колеса - один шаг, движение пальцев накапливается. От себя - крупнее.
     pub fn wheel(&mut self, wheel: WheelInput) -> Option<i32> {
         match wheel {
+            // Колесо наклонили вбок.
+            WheelInput::Notch(0.0) => {}
             WheelInput::Notch(lines) => self.wheel -= lines.signum() * ZOOM_LINES,
             WheelInput::Fingers(lines) => self.wheel -= lines,
             WheelInput::FingersLifted => self.wheel = 0.0,
@@ -52,6 +54,7 @@ mod tests {
         let mut zoom = Zoom::default();
         assert_eq!(zoom.wheel(WheelInput::Notch(-9.0)), Some(1), "щелчок - шаг");
         assert_eq!(zoom.wheel(WheelInput::Notch(3.0)), Some(-1));
+        assert_eq!(zoom.wheel(WheelInput::Notch(-0.0)), None, "вбок");
         assert_eq!(zoom.wheel(WheelInput::Fingers(2.0)), None);
         assert_eq!(zoom.wheel(WheelInput::Fingers(2.0)), Some(-1));
         assert_eq!(
