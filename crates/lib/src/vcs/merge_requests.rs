@@ -144,11 +144,44 @@ pub fn ask_info(
     );
     // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.
     let header = format!("PRIVATE-TOKEN: {token}");
-    let arguments = ["-s", "--max-time", "6", "--header", "@-", &address];
-    let answer =
-        crate::infra::process::call("curl", &arguments, None, Some(&header), INFO_TIMEOUT)?;
+    let (code, answer) = gitlab_answer(&address, &header, Duration::from_secs(6), INFO_TIMEOUT)?;
 
-    info(&answer).map(Some).ok_or(answer)
+    info(&answer)
+        .filter(|_| code == 200)
+        .map(Some)
+        .ok_or_else(|| Phrase::HttpStatus(code).to_string())
+}
+
+/// Ответ GitLab с адреса `address`: код HTTP и содержимое. Заголовок `header` с токеном передаётся
+/// через stdin, чтобы его не было видно в списке процессов. `network_limit` - срок самого запроса,
+/// `limit` - программы.
+pub(super) fn gitlab_answer(
+    address: &str,
+    header: &str,
+    network_limit: Duration,
+    limit: Duration,
+) -> Result<(u16, String), String> {
+    let network_limit = network_limit.as_secs().to_string();
+    let arguments = [
+        "-sS",
+        "--max-time",
+        &network_limit,
+        "--header",
+        "@-",
+        "--write-out",
+        "\n%{http_code}",
+        address,
+    ];
+    let output = crate::infra::process::call("curl", &arguments, None, Some(header), limit)?;
+
+    with_code(&output).ok_or(output)
+}
+
+/// Содержимое ответа и код в последней строке, который дописал curl.
+fn with_code(output: &str) -> Option<(u16, String)> {
+    let (body, code) = output.rsplit_once('\n')?;
+
+    Some((code.parse().ok()?, body.to_owned()))
 }
 
 /// Скачивает запрос и раскладывает его в каталог кэша. Сведения GitLab `info` необязательны: с
@@ -534,15 +567,16 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
         }
     }
     let result = result.and_then(|_| {
-        // Такой же клон мог тем временем сделать другой процесс.
-        if is_clone_finished(directory) {
-            return Ok(());
-        }
-        if directory.exists() {
+        // Такой же клон мог тем временем сделать другой процесс и уже в нём работать, поэтому
+        // занятое место сначала сверяется, а не освобождается.
+        fs::rename(&unfinished, directory).or_else(|_| {
+            if is_clone_finished(directory) {
+                return Ok(());
+            }
             fs::remove_dir_all(directory).map_err(error_text)?;
-        }
 
-        fs::rename(&unfinished, directory).map_err(error_text)
+            fs::rename(&unfinished, directory).map_err(error_text)
+        })
     });
     let _ = fs::remove_dir_all(&unfinished);
 
@@ -569,6 +603,13 @@ fn safe_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_is_taken_from_the_end_of_the_answer() {
+        assert_eq!(with_code("{\n}\n404"), Some((404, "{\n}".into())));
+        assert_eq!(with_code("\n000"), Some((0, String::new())));
+        assert_eq!(with_code("<html>"), None);
+    }
 
     fn opened(number: u64, title: &str) -> PreparedRequest {
         PreparedRequest {

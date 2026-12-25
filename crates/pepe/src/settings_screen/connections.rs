@@ -105,7 +105,11 @@ impl GitlabState<'_> {
 
         matches!(
             token,
-            Some(TokenStatus::Valid { .. } | TokenStatus::Refused { .. })
+            Some(
+                TokenStatus::Valid { .. }
+                    | TokenStatus::Refused { .. }
+                    | TokenStatus::Unchecked { .. }
+            )
         )
     }
 
@@ -173,6 +177,10 @@ fn token_result(token: Option<&TokenStatus>) -> ConnectionResult {
         Some(TokenStatus::Refused { .. }) => {
             (ConnectionTone::Fails, t(UiText::TokenRefused).to_owned())
         }
+        Some(TokenStatus::Unchecked { error, .. }) => (
+            ConnectionTone::Fails,
+            Phrase::TokenNotChecked(error).to_string(),
+        ),
     };
 
     ConnectionResult {
@@ -183,12 +191,12 @@ fn token_result(token: Option<&TokenStatus>) -> ConnectionResult {
 }
 
 /// Плашка проверки ключа SSH на узле `name` и значок состояния карточки; `ssh` - ответ узла,
-/// `None` - проверка идёт, `time` - когда она кончилась. При отказе значок - `refused`.
+/// `None` - проверка идёт, `time` - когда она кончилась. Отказ по ключу отличается от узла, до
+/// которого не достучались.
 fn ssh_check(
     name: &str,
     ssh: Option<&Result<String, String>>,
     time: Option<(u8, u8)>,
-    refused: UiText,
 ) -> (ConnectionResult, (ConnectionTone, String)) {
     let command = format!("ssh -T git@{name}");
     let detail = match time {
@@ -206,11 +214,18 @@ fn ssh_check(
             Phrase::SshWorks(user).to_string(),
             UiText::Connected,
         ),
-        Some(Err(error)) => (
-            ConnectionTone::Fails,
-            format!("{}: {error}", t(UiText::SshRefused)),
-            refused,
-        ),
+        Some(Err(error)) => {
+            let (text, badge) = match error.contains("Permission denied") {
+                true => (UiText::SshRefused, UiText::NotConnected),
+                false => (UiText::SshUnreachable, UiText::GitlabUnreachable),
+            };
+
+            (
+                ConnectionTone::Fails,
+                format!("{}: {error}", t(text)),
+                badge,
+            )
+        }
     };
     let result = ConnectionResult {
         tone,
@@ -223,7 +238,7 @@ fn ssh_check(
 
 fn github_view(check: Option<&GithubCheck>) -> GithubView {
     let (ssh, time) = (check.map(|it| &it.status.ssh), check.and_then(|it| it.time));
-    let (ssh, badge) = ssh_check("github.com", ssh, time, UiText::NotConnected);
+    let (ssh, badge) = ssh_check("github.com", ssh, time);
     let (tone, text) = match check.map(|check| &check.status.gh) {
         None => (
             ConnectionTone::Checking,
@@ -278,15 +293,20 @@ pub(super) fn view(state: &GitlabState, github: Option<&GithubCheck>) -> Connect
     let name = host.split(':').next().unwrap_or(host);
     let check = state.check;
     let (ssh, time) = (check.map(|it| &it.status.ssh), check.and_then(|it| it.time));
-    let (ssh, badge) = ssh_check(name, ssh, time, UiText::GitlabUnreachable);
+    let (ssh, badge) = ssh_check(name, ssh, time);
     view.badge = Some(badge);
     view.ssh = Some((ssh, t(UiText::CheckAgain).to_owned()));
     let token = check.map(|check| &check.status.token);
     let token_value = match (state.unsaved_token, token) {
         (Some(typed), _) => value(typed, false),
-        (None, Some(TokenStatus::Valid { mask, .. } | TokenStatus::Refused { mask })) => {
-            value(mask, false)
-        }
+        (
+            None,
+            Some(
+                TokenStatus::Valid { mask, .. }
+                | TokenStatus::Refused { mask }
+                | TokenStatus::Unchecked { mask, .. },
+            ),
+        ) => value(mask, false),
         (None, Some(TokenStatus::Missing) | None) => value("glpat-…", true),
     };
     view.token = Some(TokenView {

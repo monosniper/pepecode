@@ -660,8 +660,13 @@ fn paint_head(painter: &mut Painter, head: Head, (left, right): (f32, f32), head
         (icon_left, tile_top, tile),
         theme.muted,
     );
+    let badge_icon = (head.badge.as_ref()).and_then(|(tone, _)| tone_icon(painter, *tone, true));
+    let badge_icon_width = match badge_icon {
+        Some(_) => scale.icon(Size::S12) + painter.scaled(6.0),
+        None => 0.0,
+    };
     let badge_width = head.badge.map_or(0.0, |(_, text)| {
-        scale.icon(Size::S12) + painter.scaled(6.0) + painter.width(Face::Caption, text)
+        badge_icon_width + painter.width(Face::Caption, text)
     });
     let text_left = left + tile as f32 + painter.scaled(ITEM_GAP);
     let max_width = (right - badge_width - painter.scaled(ITEM_GAP) - text_left).max(0.0);
@@ -681,15 +686,13 @@ fn paint_head(painter: &mut Painter, head: Head, (left, right): (f32, f32), head
         scale.centered(Face::Caption, caption_top, caption_height),
     );
     painter.out.text(&caption, at, theme.dim);
-    if let Some((tone, text)) = head.badge {
+    if let Some((_, text)) = head.badge {
         let badge_left = right - badge_width;
-        let mut text_left = badge_left;
-        if let Some((icon, color)) = tone_icon(painter, *tone, true) {
+        if let Some((icon, color)) = badge_icon {
             painter.icon(icon, Size::S12, (badge_left, head_top, head_height), color);
-            text_left += scale.icon(Size::S12) + painter.scaled(6.0);
         }
         let at = (
-            text_left,
+            badge_left + badge_icon_width,
             scale.centered(Face::Caption, head_top, head_height),
         );
         painter.write(Face::Caption, text, at, theme.muted);
@@ -1073,5 +1076,34 @@ mod tests {
         let field = field(&painter, frame, (&bare, 0.0), 1).unwrap();
         assert_eq!(field.rect.top, bare_layout.address.top + frame.body as i32);
         assert!(super::field(&painter, frame, (&bare, 0.0), 2).is_none());
+    }
+
+    /// Пока связь проверяют, значка у метки нет, и надпись стоит у правого края карточки.
+    #[test]
+    fn badge_ends_at_the_right_edge_with_and_without_its_icon() {
+        let fonts = Fonts::new();
+        for tone in [ConnectionTone::Works, ConnectionTone::Checking] {
+            let mut out = DrawList::default();
+            let mut painter = Painter {
+                out: &mut out,
+                style: &DEFAULT_STYLE,
+                fonts: &fonts,
+            };
+            let badge = (tone, "проверяется".to_owned());
+            let head = Head {
+                icon: Icon::Folder,
+                title: "GitHub",
+                caption: "git по SSH",
+                badge: Some(&badge),
+            };
+            paint_head(&mut painter, head, (0.0, 400.0), 0);
+            let texts = out.texts();
+            let text = texts.iter().find(|it| it.text == badge.1).unwrap();
+            assert!(
+                (text.left + text.width - 400.0).abs() < 1.0,
+                "{}",
+                text.left
+            );
+        }
     }
 }

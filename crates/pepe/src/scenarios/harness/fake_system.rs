@@ -101,10 +101,14 @@ pub struct FakeUpdates {
     pub has_no_clock: bool,
     /// На сколько секунд часы переведены назад.
     pub clock_lag: u64,
+    /// Сколько секунд система проспала: часы сроков при этом стояли.
+    pub slept: u64,
 }
 
 #[derive(Default)]
 pub(super) struct FakeState {
+    /// Проверки подключений паникуют.
+    pub connections_panic: bool,
     /// Токены GitLab по узлам и ответ проверки GitHub.
     pub tokens: std::collections::BTreeMap<String, String>,
     /// `GITLAB_TOKEN` из окружения.
@@ -233,6 +237,11 @@ pub struct FakeSystem {
 impl FakeSystem {
     pub(super) fn backups_dir(&self) -> Option<PathBuf> {
         store::backups_dir(Some(&self.state_dir))
+    }
+
+    fn panic_in_connections(&self) {
+        let must_panic = self.state().connections_panic;
+        assert!(!must_panic, "проверка подключения паникует");
     }
 
     pub(super) fn state(&self) -> MutexGuard<'_, FakeState> {
@@ -900,7 +909,7 @@ impl System for FakeSystem {
         }
         drop(state);
 
-        pepe_lib::diag::checks::inspect_job(job)
+        pepe_lib::diag::checks::inspect_job(job, is_needed)
     }
 
     fn preview(&self, path: &Path, text: &str, mut images: Images) -> (PreviewContent, Images) {
@@ -933,6 +942,7 @@ impl System for FakeSystem {
 
     /// Без заданного ответа ключ и `gh` работают под octocat.
     fn github_status(&self) -> crate::system::GithubStatus {
+        self.panic_in_connections();
         (self.state().github.clone()).unwrap_or(crate::system::GithubStatus {
             ssh: Ok("octocat".into()),
             gh: crate::system::GhLogin::SignedIn("octocat".into()),
@@ -940,6 +950,7 @@ impl System for FakeSystem {
     }
 
     fn gitlab_status(&self, host: &str, is_configured: bool) -> crate::system::GitlabStatus {
+        self.panic_in_connections();
         let state = self.state();
         let from_environment = (state.environment_token.as_ref()).filter(|_| is_configured);
 
@@ -1042,7 +1053,7 @@ impl System for FakeSystem {
             return None;
         }
         let elapsed = self.now().duration_since(self.started).as_secs();
-        let seconds = STARTED + elapsed - state.updates.clock_lag;
+        let seconds = STARTED + elapsed + state.updates.slept - state.updates.clock_lag;
         let (year, month, day) = pepe_lib::infra::util::date(seconds);
 
         Some(LocalTime {

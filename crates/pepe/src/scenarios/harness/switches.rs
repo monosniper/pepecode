@@ -131,6 +131,11 @@ impl Harness {
         self.system.state().restore_panics = must_panic;
     }
 
+    /// Проверки подключений к GitHub и GitLab отныне паникуют.
+    pub fn make_connections_panic(&self) {
+        self.system.state().connections_panic = true;
+    }
+
     /// Каталоги, прочитанные с прошлого вызова.
     pub fn listed(&self) -> Vec<PathBuf> {
         std::mem::take(&mut self.system.state().listed_dirs)

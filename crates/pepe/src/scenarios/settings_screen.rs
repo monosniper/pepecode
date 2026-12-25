@@ -1074,7 +1074,7 @@ fn key_is_checked_again_on_request() {
         let refused = format!("{}: Permission denied (publickey).", t(UiText::SshRefused));
         let texts = connection_texts(h);
         assert!(texts.contains(&refused), "{texts:?}");
-        assert!(texts.contains(&t(UiText::GitlabUnreachable).into()));
+        assert!(texts.contains(&t(UiText::NotConnected).into()));
         let checked = texts
             .iter()
             .any(|it| it.starts_with("ssh -T git@git.нет · "));
@@ -1258,7 +1258,7 @@ fn github_key_works_under_the_login_from_ssh() {
     });
 }
 
-/// Без связи с GitHub виден ответ ssh и значок "не подключён".
+/// Без связи с GitHub виден ответ ssh и сказано, что связи нет, а не что ключ не подошёл.
 #[test]
 fn github_without_a_connection_is_not_connected() {
     in_both_orders(&[], |h| {
@@ -1268,9 +1268,9 @@ fn github_without_a_connection_is_not_connected() {
         h.key("Ctrl+Shift+Comma");
         h.settle();
         let texts = connection_texts(h);
-        let refused = format!("{}: {refused}", t(UiText::SshRefused));
-        assert!(texts.contains(&refused), "{texts:?}");
-        assert!(texts.contains(&t(UiText::NotConnected).into()));
+        let unreachable = format!("{}: {refused}", t(UiText::SshUnreachable));
+        assert!(texts.contains(&unreachable), "{texts:?}");
+        assert!(texts.contains(&t(UiText::GitlabUnreachable).into()));
         assert!(texts.contains(&t(UiText::GhSignedOut).into()));
     });
 }
@@ -1320,5 +1320,42 @@ fn github_is_checked_again_on_request() {
             "{texts:?}"
         );
         assert!(texts.contains(&Phrase::GhSignedIn(&"monosniper").to_string()));
+    });
+}
+
+/// Origin сменили, пока экран был закрыт: открытый снова показывает новый узел.
+#[test]
+fn origin_is_read_again_when_the_section_opens() {
+    super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        assert!(!connection_texts(h).contains(&"git.amocrm.ru".into()));
+        h.key("Esc");
+        h.settle();
+        let origin = "git@git.amocrm.ru:core/core_backend.git";
+        super::vcs::git(h, &["remote", "add", "origin", origin]);
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"git.amocrm.ru".into()), "{texts:?}");
+    });
+}
+
+/// Проверка подключения упала: карточка говорит об ошибке, а не ждёт ответа вечно.
+#[test]
+fn panicked_check_of_a_connection_is_a_failure() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
+        h.make_connections_panic();
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(!texts.contains(&t(UiText::CheckingSsh).into()), "{texts:?}");
+        let failures = texts
+            .iter()
+            .filter(|it| it.contains(pepe_lib::infra::panics::internal_error()));
+        assert!(failures.count() >= 2, "{texts:?}");
     });
 }

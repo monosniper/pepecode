@@ -62,6 +62,7 @@ use crate::{
     },
     servers::view::LanguageServer,
     status::msg::StatusMsg,
+    system::{GhLogin, GithubStatus, GitlabStatus, TokenStatus},
     updates::{msg::UpdatesMsg, view::UpdateStatus},
     widget::{
         field::Field,
@@ -376,6 +377,8 @@ impl SettingsScreen {
         if section == CONNECTIONS {
             // Есть ли программа связки ключей, говорит свежая проверка окружения.
             cx.send(RequirementsMsg::Recheck);
+            // С прошлого раза origin могли сменить.
+            self.origin = None;
             self.read_origin(cx);
             if !self.asked_github {
                 self.check_github(cx);
@@ -573,11 +576,12 @@ impl SettingsScreen {
         (project, answer): (Option<PathBuf>, Answer<Option<String>>),
         cx: &mut Cx<Self>,
     ) {
-        if let Answer::Fresh(host) | Answer::Cached(host) = answer
-            && let Some((read_for, origin_host)) = self.origin.as_mut()
-            && *read_for == project
-        {
-            *origin_host = host;
+        if (self.origin.as_ref()).is_some_and(|(read_for, _)| *read_for == project) {
+            // Непрочитанный origin спросят снова.
+            self.origin = match answer {
+                Answer::Fresh(host) | Answer::Cached(host) => Some((project, host)),
+                Answer::Failed => None,
+            };
         }
         self.sync_gitlab(cx);
     }
@@ -630,11 +634,35 @@ impl SettingsScreen {
     }
 
     fn gitlab_checked(&mut self, host: String, answer: Answer<GitlabCheck>, cx: &Cx<Self>) {
-        if let Answer::Fresh(check) | Answer::Cached(check) = answer
-            && self.gitlab_host(cx).as_ref() == Some(&host)
-        {
+        let check = match answer {
+            Answer::Fresh(check) | Answer::Cached(check) => check,
+            Answer::Failed => GitlabCheck {
+                status: GitlabStatus {
+                    ssh: Err(internal_error().into()),
+                    token: TokenStatus::Unchecked {
+                        mask: String::new(),
+                        error: internal_error().into(),
+                    },
+                },
+                time: None,
+            },
+        };
+        if self.gitlab_host(cx).as_ref() == Some(&host) {
             self.gitlab_status = Some((host, check));
         }
+    }
+
+    fn github_checked(&mut self, answer: Answer<GithubCheck>) {
+        self.github_status = Some(match answer {
+            Answer::Fresh(check) | Answer::Cached(check) => check,
+            Answer::Failed => GithubCheck {
+                status: GithubStatus {
+                    ssh: Err(internal_error().into()),
+                    gh: GhLogin::SignedOut,
+                },
+                time: None,
+            },
+        });
     }
 
     /// Забывает токен узла, а узел, записанный в настройках, убирает из них.
@@ -683,11 +711,7 @@ impl Component for SettingsScreen {
                 self.origin_read((project, answer), cx);
             }
             SettingsScreenMsg::GitlabChecked(host, answer) => self.gitlab_checked(host, answer, cx),
-            SettingsScreenMsg::GithubChecked(answer) => {
-                if let Answer::Fresh(check) | Answer::Cached(check) = answer {
-                    self.github_status = Some(check);
-                }
-            }
+            SettingsScreenMsg::GithubChecked(answer) => self.github_checked(answer),
             SettingsScreenMsg::TokenSaved(answer) => self.token_saved(answer, cx),
             SettingsScreenMsg::TokenForgotten(host, answer) => {
                 self.token_forgotten(&host, answer, cx);

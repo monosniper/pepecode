@@ -637,6 +637,7 @@ pub enum UiText {
     CheckingSsh,
     SshRefused,
     CheckAgain,
+    SshUnreachable,
     AccessToken,
     TokenHint,
     Disconnect,

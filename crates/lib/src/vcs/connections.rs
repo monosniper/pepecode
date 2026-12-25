@@ -4,7 +4,8 @@ use std::{thread, time::Duration};
 
 use crate::{
     infra::process::{LOCAL_TIMEOUT, call, run},
-    vcs::tokens::token,
+    text::Phrase,
+    vcs::{merge_requests::gitlab_answer, tokens::token},
 };
 
 /// Сколько проверка ждёт ответа одного подключения.
@@ -33,9 +34,14 @@ pub enum TokenStatus {
         mask: String,
         until: Option<String>,
     },
-    /// GitLab его не принял или не ответил.
+    /// GitLab его не принял.
     Refused {
         mask: String,
+    },
+    /// GitLab не ответил, поэтому о токене ничего не известно.
+    Unchecked {
+        mask: String,
+        error: String,
     },
 }
 
@@ -101,17 +107,30 @@ fn token_status(host: &str, is_configured: bool) -> TokenStatus {
     // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.
     let header = format!("PRIVATE-TOKEN: {token}");
     let address = format!("https://{host}/api/v4/personal_access_tokens/self");
-    let arguments = ["-s", "--max-time", "5", "--header", "@-", &address];
-    let answer = call("curl", &arguments, None, Some(&header), PROBE_TIMEOUT).ok();
-    let answer = answer.and_then(|it| serde_json::from_str::<serde_json::Value>(&it).ok());
-    let is_active = (answer.as_ref())
-        .and_then(|answer| answer.get("active")?.as_bool())
-        .unwrap_or(false);
-    let until = answer.and_then(|answer| Some(answer.get("expires_at")?.as_str()?.to_owned()));
+    let answer = gitlab_answer(&address, &header, Duration::from_secs(5), PROBE_TIMEOUT);
 
-    match is_active {
-        true => TokenStatus::Valid { mask, until },
-        false => TokenStatus::Refused { mask },
+    status_of(mask, answer)
+}
+
+/// Что ответ GitLab `answer` - код и содержимое - говорит о токене.
+fn status_of(mask: String, answer: Result<(u16, String), String>) -> TokenStatus {
+    let (code, body) = match answer {
+        Ok(answer) => answer,
+        Err(error) => return TokenStatus::Unchecked { mask, error },
+    };
+    let body = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
+    match (code, body.get("active").and_then(|it| it.as_bool())) {
+        (200, Some(true)) => TokenStatus::Valid {
+            mask,
+            until: (body.get("expires_at"))
+                .and_then(|it| it.as_str())
+                .map(str::to_owned),
+        },
+        (200, Some(false)) | (401 | 403, _) => TokenStatus::Refused { mask },
+        _ => TokenStatus::Unchecked {
+            mask,
+            error: Phrase::HttpStatus(code).to_string(),
+        },
     }
 }
 
@@ -120,11 +139,10 @@ fn token_status(host: &str, is_configured: bool) -> TokenStatus {
 pub fn gitlab_status(host: &str, is_configured: bool) -> GitlabStatus {
     let (ssh, token) = thread::scope(|scope| {
         let ssh = scope.spawn(|| ssh_user(host, greeted_user));
+        // Токен проверяется, пока идёт ssh.
+        let token = token_status(host, is_configured);
 
-        (
-            ssh.join().unwrap_or_else(|_| Err(String::new())),
-            token_status(host, is_configured),
-        )
+        (ssh.join().unwrap_or_else(|_| Err(String::new())), token)
     });
 
     GitlabStatus { ssh, token }
@@ -197,6 +215,28 @@ mod tests {
         assert_eq!(masked("glpat-abcdefgh3f9a"), "glpat-••••••••3f9a");
         assert_eq!(masked("abcdefghijklmnop"), "••••••••mnop");
         assert_eq!(masked("короткий"), "••••••••");
+    }
+
+    #[test]
+    fn silent_server_does_not_refuse_the_token() {
+        let status = |code, body: &str| status_of("м".into(), Ok((code, body.into())));
+        let refused = TokenStatus::Refused { mask: "м".into() };
+        assert_eq!(status(401, "{\"message\":\"401\"}"), refused);
+        assert_eq!(status(200, "{\"active\":false}"), refused);
+        let valid = status(200, "{\"active\":true,\"expires_at\":\"2027-03-14\"}");
+        assert!(
+            matches!(valid, TokenStatus::Valid { until: Some(day), .. } if day == "2027-03-14")
+        );
+        for unknown in [
+            status(502, "<html>"),
+            status(200, "<html>"),
+            status_of("м".into(), Err("нет связи".into())),
+        ] {
+            assert!(
+                matches!(unknown, TokenStatus::Unchecked { .. }),
+                "{unknown:?}"
+            );
+        }
     }
 
     #[test]

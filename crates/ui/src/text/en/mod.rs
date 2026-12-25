@@ -759,6 +759,7 @@ done
         UiText::CheckingSsh => "Checking the SSH key…",
         UiText::SshRefused => "The server refused the SSH key",
         UiText::CheckAgain => "Check Again",
+        UiText::SshUnreachable => "The server did not answer over SSH",
         UiText::AccessToken => "Access token",
         UiText::TokenHint => {
             "Optional: needed for MR titles and the branch an MR targets. Scope read_api."

@@ -767,6 +767,7 @@ done
         UiText::CheckingSsh => "Ключ SSH проверяется…",
         UiText::SshRefused => "Сервер не пустил по ключу SSH",
         UiText::CheckAgain => "Проверить снова",
+        UiText::SshUnreachable => "Сервер не ответил по SSH",
         UiText::AccessToken => "Токен доступа",
         UiText::TokenHint => {
             "Необязательно: нужен для названий MR и ветки, в которую MR идёт. Права read_api."

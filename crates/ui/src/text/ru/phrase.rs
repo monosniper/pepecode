@@ -748,6 +748,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CheckedAt(hour, minute) => write!(f, "проверено в {hour}:{minute:02}"),
         Phrase::TokenNotSaved(value) => write!(f, "Токен не записан: {value}"),
         Phrase::TokenNotForgotten(value) => write!(f, "Токен не удалён: {value}"),
+        Phrase::TokenNotChecked(value) => write!(f, "Токен не проверен: {value}"),
+        Phrase::EditsInStash(stash) => write!(
+            f,
+            "они ждут в git stash: верните их командой git stash pop --index '{stash}'"
+        ),
+        Phrase::HttpStatus(code) => write!(f, "сервер ответил кодом {code}"),
     }
 }
 
