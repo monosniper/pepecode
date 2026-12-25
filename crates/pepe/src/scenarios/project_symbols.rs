@@ -526,3 +526,21 @@ fn question_goes_in_time_while_the_list_still_moves() {
         assert_eq!(queries(h), ["run"]);
     });
 }
+
+/// Пока файл символа читали, открыли другой проект: файл прежнего в нём не открывается.
+#[test]
+fn symbol_of_the_former_project_is_not_opened() {
+    in_both_orders(FILES, |h| {
+        open_window(h);
+        type_and_pause(h, "run");
+        h.settle();
+        h.key("Enter");
+        let finished = h.run_works();
+        let root = h.path("другой");
+        std::fs::create_dir_all(&root).unwrap();
+        h.exec.set_project(root);
+        h.finish(finished);
+        h.settle();
+        assert_eq!(h.text("src/run.rs"), "<закрыт>");
+    });
+}

@@ -145,7 +145,7 @@ impl GrepLayout {
             list: ListArea {
                 top: body.top + scale.size(LIST_PAD) as i32,
                 row: row_height,
-                height: grep_rows(scale.ui, area.height) * row_height,
+                height: fitting_rows(scale.ui, area.height) * row_height,
             },
             preview_header,
             preview: if has_preview {
@@ -297,9 +297,19 @@ impl GrepLayout {
             height,
             ..
         } = self.list;
+        // Колонка номеров - по самому длинному номеру из видимых.
+        let shown = visible_rows(view.top, row_height, height, view.count);
+        let numbers = shown.filter_map(|(index, _)| match (view.row_at)(index) {
+            GrepRow::Hit { line, .. } => Some(line + 1),
+            GrepRow::File { .. } => None,
+        });
+        let longest = numbers.max().unwrap_or(0).to_string();
+        let number_width = painter.scaled(NUMBER).max(
+            painter.width(Face::Small, &longest) + painter.scaled(NUMBER_GAP) + painter.scaled(4.0),
+        );
         self.list.part(painter, self.area_width, |painter| {
             for (index, row_top) in visible_rows(view.top, row_height, height, view.count) {
-                self.paint_row(painter, (index, row_top), view, hovered);
+                self.paint_row(painter, (index, row_top, number_width), view, hovered);
             }
         });
         draw_footer(painter, self.footer, view.more);
@@ -447,7 +457,7 @@ impl GrepLayout {
     fn paint_row(
         &self,
         painter: &mut Painter,
-        (index, top): (usize, i32),
+        (index, top, number_width): (usize, i32, f32),
         view: &GrepView,
         hovered: Option<FinderSpot>,
     ) {
@@ -513,9 +523,9 @@ impl GrepLayout {
                 found,
             } => {
                 let number = (line + 1).to_string();
-                let text_left = row_edges.0 + painter.scaled(4.0) + painter.scaled(NUMBER);
+                let text_left = row_edges.0 + painter.scaled(4.0) + number_width;
                 let number_left =
-                    text_left - painter.scaled(12.0) - painter.width(Face::Small, &number);
+                    text_left - painter.scaled(NUMBER_GAP) - painter.width(Face::Small, &number);
                 painter.write(Face::Small, &number, (number_left, small_text_top), faint);
                 let text_place = (text_left, scale.centered(Face::Mono, top, row_height));
                 painter.code_in_row((&text, &colors, found), text_place, right - text_left);
@@ -536,6 +546,8 @@ pub(crate) const FIELD_BAND: f32 = 44.0;
 pub(crate) const LIST_WIDTH: f32 = 464.0;
 pub(crate) const ROW: f32 = 24.0;
 pub(crate) const PREVIEW_HEADER_HEIGHT: f32 = 32.0;
+/// Промежуток между номером строки и её текстом.
+const NUMBER_GAP: f32 = 12.0;
 pub(crate) const NUMBER: f32 = 36.0;
 
 /// Строка списка поиска по проекту.
@@ -586,11 +598,17 @@ pub struct GrepView<'a, 'r> {
     pub place: Option<(&'a str, &'a str, usize)>,
 }
 
-/// Сколько строк списка помещается в окне поиска по проекту, если высота области текста - `height`.
+/// Страница списка в окне поиска по проекту, если высота области текста - `height`: сколько строк в
+/// нём помещается, но не меньше одной.
 pub fn grep_rows(scale: f32, height: usize) -> usize {
+    fitting_rows(scale, height).max(1)
+}
+
+/// Сколько строк списка помещается в теле окна; в очень низком - ни одной.
+fn fitting_rows(scale: f32, height: usize) -> usize {
     let padding = scaled(LIST_PAD, scale);
 
-    (grep_body(scale, height).saturating_sub(2 * padding) / scaled(ROW, scale)).max(1)
+    grep_body(scale, height).saturating_sub(2 * padding) / scaled(ROW, scale)
 }
 
 /// Высота тела окна поиска по проекту (список и предпросмотр) в области высотой `height`.

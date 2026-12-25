@@ -43,6 +43,7 @@ pub enum UiText {
     NothingFound,
     SearchIncomplete,
     NothingToFix,
+    GitRefusedFiles,
     FixChangesOtherFiles,
     Name,
     Size,

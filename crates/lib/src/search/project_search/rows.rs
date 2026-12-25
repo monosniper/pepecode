@@ -92,7 +92,10 @@ fn hit_row<'a>(line: &'a FoundLine, query_and_template: Option<(&Query, &str)>) 
         };
     };
     let (start, end) = line.found;
-    let replacement = query.replacement_at(&line.text, start, template);
+    let replacement = match &line.source {
+        Some(source) => query.replacement_at(source, line.column, template),
+        None => query.replacement_at(&line.text, start, template),
+    };
     let byte_offset = |index| pepe_ui::util::byte(&line.text, index);
     let (start_byte, end_byte) = (byte_offset(start), byte_offset(end));
     let text = format!(
@@ -191,6 +194,7 @@ mod tests {
             column: 0,
             length: 4,
             text: "let x = run(1);".into(),
+            source: None,
             found: (8, 12),
             colors: vec![(0, 3, HighlightKind(1)), (12, 13, HighlightKind(2))],
             spot: Default::default(),
@@ -210,5 +214,24 @@ mod tests {
             &*colors,
             [(0, 3, HighlightKind(1)), (15, 16, HighlightKind(2))]
         );
+    }
+
+    /// Строка показана без отступа и обрезана, а замену определяет строка файла целиком.
+    #[test]
+    fn swap_is_the_one_that_will_be_written() {
+        let flags = SearchFlags {
+            regex: true,
+            ..SearchFlags::default()
+        };
+        let query = Query::new(r"(^|\s)foo(x*)", flags).unwrap();
+        let source = format!(" foo{}", "x".repeat(500));
+        let (start, end) = query.first(&source).unwrap();
+        let found = super::super::scan::found_line;
+        let line = found("a".into(), "a".into(), 0, &source, start, end - start);
+        let GrepRow::Hit { text, .. } = hit_row(&line, Some((&query, "[$1|$2]"))) else {
+            panic!("строка найденного");
+        };
+        let (written, _) = query.replace_text(&source, "[$1|$2]");
+        assert!(text.starts_with(&written), "{text}");
     }
 }

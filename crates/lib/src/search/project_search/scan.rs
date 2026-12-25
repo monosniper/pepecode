@@ -17,7 +17,7 @@ use std::{
 
 use pepe_core::{Query, Snapshot};
 
-use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE};
+use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE, MAX_SOURCE_LEN};
 use crate::search::files::{ProjectFiles, project_files};
 use crate::vcs::git;
 
@@ -278,6 +278,7 @@ pub fn found_line(
         line,
         column,
         length,
+        source: (text != source && source.len() <= MAX_SOURCE_LEN).then(|| source.into()),
         text,
         found: (start, start + shown_length),
         colors: Vec::new(),

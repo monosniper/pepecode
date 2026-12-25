@@ -9,7 +9,11 @@ use std::{
 
 use pepe_core::TextPosition;
 
-use crate::{infra::process::LOCAL_TIMEOUT, vcs::git};
+use crate::{
+    infra::process::LOCAL_TIMEOUT,
+    text::{UiText, t},
+    vcs::git,
+};
 
 /// Каталоги, в которые не заходит обход проекта без git.
 const IGNORED_DIRS: [&str; 3] = ["target", "node_modules", "vendor"];
@@ -59,7 +63,8 @@ pub struct ProjectFiles {
 
 /// Файлы проекта `root`. В репозитории git это отслеживаемые файлы и неотслеживаемые, которых нет в
 /// `.gitignore`; без git каталоги обходит `walk`. Символьных ссылок в списке нет: их цель бывает и
-/// вне проекта. Ошибка - git не ответил: обход вместо него отдал бы и игнорируемые файлы.
+/// вне проекта. Ошибка - git не ответил или отказал в самом репозитории: обход вместо него отдал бы
+/// и игнорируемые файлы.
 pub fn project_files(root: &Path, is_stale: &dyn Fn() -> bool) -> Result<ProjectFiles, String> {
     files_within(root, is_stale, (MAX_FILES, LOCAL_TIMEOUT))
 }
@@ -72,6 +77,9 @@ fn files_within(
 ) -> Result<ProjectFiles, String> {
     let arguments = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
     let Some(output) = git::output_in_repository(root, &arguments, timeout)? else {
+        if git::is_installed() && git::is_in_working_copy(root) {
+            return Err(t(UiText::GitRefusedFiles).to_owned());
+        }
         let mut paths = Vec::new();
         // Лишний файл отличает обрезанный список от полного.
         walk(root, Path::new(""), (&mut paths, max_files + 1), is_stale);
@@ -238,6 +246,20 @@ mod tests {
     }
 
     /// Обход вместо не ответившего git отдал бы игнорируемые файлы.
+    /// Git отказал в самом репозитории: обходом в список попали бы игнорируемые файлы.
+    #[test]
+    fn refusal_inside_a_repository_is_an_error() {
+        let root = TempDir::new("files-refused");
+        fs::write(root.join("a"), "").unwrap();
+        assert!(project_files(&root, &|| false).is_ok(), "репозитория нет");
+        fs::create_dir(root.join(".git")).unwrap();
+        fs::write(root.join(".git/HEAD"), "испорчен").unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        assert!(project_files(&root, &|| false).is_err());
+        assert!(project_files(&root.join("src"), &|| false).is_err());
+        assert!(project_files(&root.join(".git"), &|| false).is_ok());
+    }
+
     #[test]
     fn silent_git_is_an_error_and_not_a_walk() {
         let root = TempDir::new("silent-git");

@@ -35,6 +35,7 @@ use pepe_ui::{
     keys::Mods,
     text::Phrase,
 };
+use symbols::SYMBOL_TARGET;
 use view::Prompt;
 
 use crate::{
@@ -209,6 +210,7 @@ impl Search {
     fn forget_project(&mut self, cx: &mut Cx<Self>) {
         self.close(cx);
         cx.cancel(SCAN_PROJECT);
+        cx.cancel(SYMBOL_TARGET);
         self.saved = SavedSearch {
             flags: self.saved.flags,
             ..SavedSearch::default()

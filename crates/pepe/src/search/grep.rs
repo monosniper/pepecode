@@ -79,6 +79,8 @@ pub(super) struct ProjectSearch {
     pub(super) is_searching: bool,
     /// Когда начать поиск, если набор не продолжится.
     pub(super) search_deadline: Option<Instant>,
+    /// "Заменить все" ещё выполняется: второе нажатие заменило бы уже заменённое.
+    pub(super) is_replacing: bool,
     /// Диск менялся после поиска.
     pub(super) is_outdated: bool,
     /// Файлы, цвета которых уже запрошены.
@@ -142,6 +144,7 @@ impl ProjectSearch {
             self.search_deadline,
             self.focused_preview,
         ) = (false, None, None);
+        self.is_replacing = false;
 
         self
     }
