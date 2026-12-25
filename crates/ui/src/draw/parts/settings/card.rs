@@ -63,17 +63,20 @@ pub(super) fn paint_card(
                 code_height - code_height / 2,
                 card.background,
             );
+            // Карточка, ушедшая вверх за край, обрезается сверху, а строки сдвигаются вместе с ней.
+            let hidden_above = (-top).max(0);
             let clip = PixelRect {
                 left: x as usize,
                 top: top.max(0) as usize,
                 width: (width - border) as usize,
-                height: code_height,
+                height: code_height.saturating_sub(hidden_above as usize),
             };
             let line_height = scale.size(16.0);
             painter.part(clip, |painter| {
                 for (line_index, words) in card.sample.iter().enumerate() {
                     let mut word_left = 12.0 * ui;
-                    let row_top = (12.0 * ui) as i32 + (line_index * line_height) as i32;
+                    let row_top =
+                        (12.0 * ui) as i32 + (line_index * line_height) as i32 - hidden_above;
                     for (text, color) in words {
                         word_left += painter.write(Face::Small, text, (word_left, row_top), *color);
                     }
@@ -276,4 +279,47 @@ pub fn style_cards(theme: Theme) -> Vec<Card> {
     });
 
     cards.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, Item};
+
+    /// Карточка стиля, ушедшая вверх за край области, обрезает код сверху: строки остаются на своих
+    /// местах и не заходят на подпись.
+    #[test]
+    fn card_above_the_edge_keeps_its_lines_in_place() {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let style = DEFAULT_STYLE.clone();
+        let card = style_cards(style.theme.clone()).remove(0);
+        let mut painter = Painter {
+            out: &mut out,
+            style: &style,
+            fonts: &fonts,
+        };
+        let (top, height) = (-40.0, 160.0);
+        paint_card(
+            &mut painter,
+            &card,
+            (10.0, top, 200.0, height),
+            (false, false, false),
+        );
+        let first_word = card.sample[0][0].0;
+        let first = out
+            .texts()
+            .into_iter()
+            .find(|it| it.text == first_word)
+            .unwrap();
+        assert_eq!(first.top, top as i32 + 12, "строка на своём месте");
+        let clip_bottom = out.items().iter().find_map(|item| match item {
+            Item::BeginClip(area) => Some(area.top + area.height),
+            _ => None,
+        });
+        let caption_top = (top + height - 28.0) as usize;
+        assert!(
+            clip_bottom.unwrap() <= caption_top,
+            "код не заходит на подпись"
+        );
+    }
 }
