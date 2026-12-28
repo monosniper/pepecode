@@ -61,7 +61,15 @@ const FORMATTER_KEYS: &[&str] = &[
 ];
 const VALUE_KEYS: &[&str] = &["file", "key", "default"];
 const GRAMMAR_KEYS: &[&str] = &["name", "crate", "version", "source", "highlights"];
-const SERVER_KEYS: &[&str] = &["name", "command", "install", "version", "builds", "review"];
+const SERVER_KEYS: &[&str] = &[
+    "name",
+    "command",
+    "install",
+    "version",
+    "builds",
+    "review",
+    "max_file_mb",
+];
 const BUILD_KEYS: &[&str] = &["system", "url", "sha256"];
 
 /// Язык: имя его директории и описание.
@@ -138,11 +146,7 @@ impl Folder {
     }
 
     fn number(&self, key: &str) -> Option<i64> {
-        self.table.get(key).map(|value| {
-            value
-                .as_integer()
-                .unwrap_or_else(|| panic!("{}: {key} - не число", self.name))
-        })
+        number(&self.name, &self.table, key)
     }
 
     /// Грамматика, описанная в этой директории.
@@ -184,6 +188,14 @@ fn text<'a>(folder: &str, table: &'a Table, key: &str) -> Option<&'a str> {
         value
             .as_str()
             .unwrap_or_else(|| panic!("{folder}: {key} - не строка"))
+    })
+}
+
+fn number(folder: &str, table: &Table, key: &str) -> Option<i64> {
+    table.get(key).map(|value| {
+        value
+            .as_integer()
+            .unwrap_or_else(|| panic!("{folder}: {key} - не число"))
     })
 }
 
@@ -746,13 +758,18 @@ fn servers(modules: &[&Folder], by_name: &BTreeMap<&str, &Folder>) -> String {
                 format!("{review:?}")
             });
 
+            let max_file_size =
+                number(&folder.name, server, "max_file_mb").map(|size| format!("{size} << 20"));
+
             format!(
                 "    ServerDescription {{\n        languages: &[{}],\n        name: {:?},\n        \
-                 command: {:?},\n        install: {install},\n        review: {},\n    }},\n",
+                 command: {:?},\n        install: {install},\n        review: {},\n        \
+                 max_file_size: {},\n    }},\n",
                 languages.join(", "),
                 required(&folder.name, server, "name"),
                 required(&folder.name, server, "command"),
                 option(review),
+                option(max_file_size),
             )
         })
         .collect();

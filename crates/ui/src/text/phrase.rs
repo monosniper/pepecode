@@ -443,6 +443,8 @@ pub enum Phrase<'a> {
     NoTrashUndo(&'a dyn Display),
     InstallMayGoOn(&'a dyn Display),
     WatchStopped(&'a dyn Display),
+    /// Файл больше предела сервера языка, в мегабайтах.
+    FileTooLargeForServer(usize),
     ServerNotAsked(&'a dyn Display),
     NoServerFor(&'a dyn Display),
     Opening(&'a dyn Display),

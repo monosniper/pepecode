@@ -47,7 +47,7 @@ fn breadcrumb_symbols(
         return Vec::new();
     };
 
-    enclosing_symbols(&outline.flat_symbols, caret.position)
+    enclosing_symbols(&outline.file_structure.symbols, caret.position)
         .into_iter()
         .cloned()
         .collect()

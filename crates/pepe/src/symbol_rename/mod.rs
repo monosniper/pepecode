@@ -228,8 +228,7 @@ impl SymbolRename {
         let (Some(text), Some(caret)) = (cx.read::<Text>(&path), cx.read::<Caret>(&path)) else {
             return;
         };
-        if text.served_as().is_none() || !text.is_supported {
-            let reason = t(UiText::NoLanguageForFile);
+        if let Some(reason) = text.server_refusal() {
             return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&reason).to_string()));
         }
         let request = RenameRequest {

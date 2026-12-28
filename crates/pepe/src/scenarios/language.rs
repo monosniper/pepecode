@@ -1014,6 +1014,63 @@ fn heirs_in_libraries_and_in_the_same_file_are_left_out() {
     });
 }
 
+/// О классах вдали от экрана сервер не спрашивают, пока до них не прокрутят: в большом файле их
+/// тысячи.
+#[test]
+fn hierarchy_is_asked_only_for_classes_near_the_screen() {
+    const FAR: &[Type] = &[
+        Type {
+            file: "C.php",
+            name: "C",
+            line: 1,
+            is_interface: false,
+            methods: &[("run", 3)],
+            supertypes: &["I"],
+            subtypes: &[],
+        },
+        Type {
+            file: "C.php",
+            name: "F",
+            line: 1000,
+            is_interface: false,
+            methods: &[("run", 1002)],
+            supertypes: &["I"],
+            subtypes: &[],
+        },
+        Type {
+            file: "I.php",
+            name: "I",
+            line: 1,
+            is_interface: true,
+            methods: &[("run", 2)],
+            supertypes: &[],
+            subtypes: &[],
+        },
+    ];
+    in_both_orders(&[], |h| {
+        start_typed_server(h, FAR, true);
+        let asked_lines = |h: &Harness| -> Vec<u64> {
+            let requests = h
+                .take_requests("textDocument/prepareTypeHierarchy")
+                .into_iter();
+
+            requests
+                .map(|params| params["position"]["line"].as_u64().unwrap())
+                .collect()
+        };
+        let icon_lines = |h: &Harness| -> Vec<usize> {
+            method_icons(h, "C.php").iter().map(|icon| icon.0).collect()
+        };
+        assert_eq!((asked_lines(h), icon_lines(h)), (vec![1], vec![3]));
+        h.key("Ctrl+End");
+        h.settle();
+        assert_eq!((asked_lines(h), icon_lines(h)), (vec![1000], vec![1002]));
+        h.key("Ctrl+Home");
+        h.settle();
+        assert_eq!((asked_lines(h), icon_lines(h)), (vec![], vec![3]));
+    });
+}
+
 /// Сервер, который не умеет иерархию типов, о ней не спрашивается, и значков нет.
 #[test]
 fn server_without_type_hierarchy_is_not_asked_and_gives_no_signs() {

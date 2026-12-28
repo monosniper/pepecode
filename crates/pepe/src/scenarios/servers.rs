@@ -6,6 +6,7 @@ use pepe_lib::{
     diag::Problem,
     lsp::{LocationKind, Progress, SignatureTrigger},
 };
+use pepe_ui::text::Phrase;
 use serde_json::{Value, json};
 
 use super::{
@@ -916,6 +917,12 @@ fn server_is_not_shown_large_and_binary_files() {
         h.change_on_disk("a.rs", &large_text);
         h.settle();
         assert_eq!(h.take_notices(), ["close a.rs"], "вырос за порог");
+        h.key("Ctrl+B");
+        h.settle();
+        let megabytes = Language::Rust.served_limit() >> 20;
+        let reason = Phrase::FileTooLargeForServer(megabytes).to_string();
+        let refusal = Phrase::ServerNotAsked(&reason).to_string();
+        assert_eq!(h.notice().map(|(text, _)| text), Some(refusal.as_str()));
         std::fs::write(h.path("c.rs"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.open("c.rs", false);
         assert!(h.take_notices().is_empty());
