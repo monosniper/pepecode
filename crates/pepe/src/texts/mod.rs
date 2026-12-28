@@ -286,6 +286,7 @@ impl Component for Texts {
                 );
             }
             TextsMsg::Wrap => self.toggle_wrap(cx),
+            TextsMsg::Wrapped { path, answer } => self.wrapped(&path, answer, cx),
             TextsMsg::Pasted(clipboard) => self.paste_clipboard(clipboard, cx),
             TextsMsg::Blocks {
                 path,

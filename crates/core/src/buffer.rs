@@ -18,6 +18,7 @@ use ropey::{Rope, RopeSlice};
 
 use crate::{
     bidi::{self, Direction, LineOrder},
+    cells,
     encoding::FileEncoding,
     word::is_word,
 };
@@ -85,6 +86,9 @@ pub struct TextChange {
 /// Порядок показа скольких графем самое большее помнят `KnownLines`.
 const MAX_ORDERED: usize = 4 << 20;
 
+/// Строка длиннее стольких символов считается длинной: место в ней дорого искать с её начала.
+const LONG_LINE_LEN: usize = 4096;
+
 /// Что известно о строках текста.
 #[derive(Default)]
 struct KnownLines {
@@ -93,6 +97,9 @@ struct KnownLines {
     /// Было ли в тексте письмо справа налево. Как и длина самой длинной строки, обратно не
     /// сбрасывается: в большинстве файлов его нет, и строки на него не просматриваются.
     has_right_to_left: bool,
+    /// Номера длинных строк по порядку, в которых каждый символ занимает одну ячейку: номер символа
+    /// в них равен номеру ячейки. Правка может забыть такую строку, но лишней здесь не бывает.
+    single_cell_lines: Vec<usize>,
     /// Порядок показа строк, которые спрашивали последними, с номерами строк.
     orders: Mutex<Vec<(usize, Arc<LineOrder>)>>,
 }
@@ -123,18 +130,27 @@ impl KnownLines {
         orders.drain(..excess_count);
     }
 
-    /// Забывает порядок правленых строк `edited_range`, на месте которых стало `added_count` плюс
-    /// одна, и сдвигает номера следующих.
+    /// Забывает порядок и ячейки правленых строк `edited_range`, на месте которых стало
+    /// `added_count` плюс одна, и сдвигает номера следующих.
     fn follow_edit(&mut self, edited_range: RangeInclusive<usize>, added_count: usize) {
+        let shift_line = |line: &mut usize| {
+            if *line > *edited_range.end() {
+                *line = *line - edited_range.end() + edited_range.start() + added_count;
+            }
+        };
+        self.single_cell_lines.retain_mut(|line| {
+            let is_kept = !edited_range.contains(line);
+            shift_line(line);
+
+            is_kept
+        });
         let orders = self
             .orders
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
         orders.retain_mut(|(line, _)| {
             let is_kept = !edited_range.contains(line);
-            if *line > *edited_range.end() {
-                *line = *line - edited_range.end() + edited_range.start() + added_count;
-            }
+            shift_line(line);
 
             is_kept
         });
@@ -207,6 +223,11 @@ impl Buffer {
             known_lines: Box::new(KnownLines {
                 max_len: max_len(text.lines()),
                 has_right_to_left: bidi::has_right_to_left(&content),
+                single_cell_lines: (text.lines().enumerate())
+                    .filter(|(_, line)| line.len_chars() > LONG_LINE_LEN)
+                    .filter(|(_, line)| is_single_cell(without_line_break(*line)))
+                    .map(|(index, _)| index)
+                    .collect(),
                 ..KnownLines::default()
             }),
             revision: next_revision(),
@@ -346,6 +367,36 @@ impl Buffer {
         self.content(index).chunks()
     }
 
+    /// Как `cells::column_at_cell`, но для строки `index`. Длинную строку, в которой каждый символ
+    /// занимает одну ячейку, не просматривает: видимая часть строк ищется на каждый кадр.
+    pub fn column_at_cell(&self, index: usize, cell: usize, tab_width: usize) -> (usize, usize) {
+        if self
+            .known_lines
+            .single_cell_lines
+            .binary_search(&index)
+            .is_ok()
+        {
+            let column = cell.min(self.line_len(index));
+
+            return (column, column);
+        }
+
+        cells::column_at_cell(self.line_chunks(index), cell, tab_width)
+    }
+
+    /// Занимает ли каждый символ строки `index` одну ячейку. О длинной строке отвечает по
+    /// `KnownLines`.
+    fn is_single_cell_line(&self, index: usize) -> bool {
+        let content = self.content(index);
+
+        match content.len_chars() > LONG_LINE_LEN {
+            true => (self.known_lines.single_cell_lines)
+                .binary_search(&index)
+                .is_ok(),
+            false => is_single_cell(content),
+        }
+    }
+
     fn part(&self, index: usize, range: Range<usize>) -> RopeSlice<'_> {
         let line = self.content(index);
         let len = line.len_chars();
@@ -390,6 +441,11 @@ impl Buffer {
             old_end: self.text.char_to_byte(range.end),
             new_end: start_byte + text.len(),
         };
+        // Правка собирает строки из начала первой, вставленного и конца последней.
+        let has_single_cells = [start.line, old_end.line]
+            .into_iter()
+            .all(|line| self.is_single_cell_line(line))
+            && (text.split(['\n', '\r'])).all(|line| cells::count_single_cells(line).is_some());
         self.text.remove(range.clone());
         self.text.insert(range.start, text);
         let new_end_index = range.start + text.chars().count();
@@ -402,6 +458,14 @@ impl Buffer {
         self.known_lines.max_len = self.known_lines.max_len.max(max_len(edited_lines));
         self.known_lines.has_right_to_left |= bidi::has_right_to_left(text);
         (self.known_lines).follow_edit(start.line..=old_end.line, last_line - first_line);
+        if has_single_cells {
+            let long_lines: Vec<usize> = (first_line..=last_line)
+                .filter(|&line| self.line_len(line) > LONG_LINE_LEN)
+                .collect();
+            let known_lines = &mut self.known_lines.single_cell_lines;
+            let position = known_lines.partition_point(|&line| line < first_line);
+            known_lines.splice(position..position, long_lines);
+        }
         let new_end = self.edit_point(new_end_index);
         let from = std::mem::replace(&mut self.revision, next_revision());
         if self.changes.len() == MAX_CHANGES {
@@ -525,6 +589,11 @@ fn merge_two_changes(merged_change: TextChange, next: &TextChange) -> TextChange
         new_end,
         bytes,
     }
+}
+
+/// Занимает ли каждый символ строки `content` одну ячейку.
+fn is_single_cell(content: RopeSlice) -> bool {
+    (content.chunks()).all(|chunk| cells::count_single_cells(chunk).is_some())
 }
 
 fn max_len<'a>(lines: impl Iterator<Item = RopeSlice<'a>>) -> usize {
@@ -964,5 +1033,53 @@ pub(crate) mod tests {
         assert_eq!(snapshot.text_of_lines(0..2, 2, true), "");
         assert_eq!(snapshot.text_of_lines(0..2, 5, true), "cd\n");
         assert_eq!(snapshot.text_of_lines(0..2, 6, true), "ab\ncd\n");
+    }
+
+    /// Место в длинной строке после любых правок то же, что при её проходе с начала, а строка, где
+    /// все символы в одну ячейку, остаётся известной.
+    #[test]
+    fn place_in_a_long_line_is_known_after_edits() {
+        let long = |word: &str| word.repeat(2 * LONG_LINE_LEN / word.chars().count());
+        let text = [
+            &long("abc где "),
+            "short",
+            &long("漢 ab"),
+            &long("\tx"),
+            &long("abc"),
+        ]
+        .join("\r\n");
+        let mut buffer = buffer("long-lines", text);
+        let known_lines = |buffer: &Buffer| buffer.known_lines.single_cell_lines.clone();
+        assert_eq!(known_lines(&buffer), [0, 4]);
+        let start_of = |buffer: &Buffer, line: usize| buffer.text.line_to_char(line);
+        let long_letters = long("abc");
+        // Строка и столбец начала правки, сколько символов она убирает, вставленное и известные
+        // строки после неё.
+        let edits: [(usize, usize, usize, &str, &[usize]); 10] = [
+            (0, 10, 0, "я", &[0, 4]),
+            (0, 10, 1, "\t", &[4]),
+            (4, 5, 0, "x\nz", &[5]),
+            (5, 4_000, 0, "漢", &[]),
+            (1, 2, 0, &long_letters, &[1]),
+            (0, 0, 0, "\n\n", &[3]),
+            (3, 4_100, 0, "\n", &[3]),
+            (3, 4_100, 1, "", &[3]),
+            (3, 0, 4_098, "", &[3]),
+            (3, 0, 1, "", &[]),
+        ];
+        for (index, (line, column, removed, inserted, known)) in edits.into_iter().enumerate() {
+            let start = start_of(&buffer, line) + column;
+            buffer.replace(start..start + removed, inserted);
+            assert_eq!(known_lines(&buffer), known, "правка {index}");
+            for line in 0..buffer.line_count() {
+                for cell in [0, 1, 7, 5_000, usize::MAX] {
+                    assert_eq!(
+                        buffer.column_at_cell(line, cell, 4),
+                        cells::column_at_cell(buffer.line_chunks(line), cell, 4),
+                        "правка {index}: {line}, {cell}"
+                    );
+                }
+            }
+        }
     }
 }

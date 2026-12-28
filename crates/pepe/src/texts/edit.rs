@@ -205,6 +205,7 @@ impl Texts {
         cx: &mut Cx<Self>,
     ) {
         let (rect, command_kind) = (Self::text_rect(path, cx), CommandKind::from(&command));
+        let mut is_rewrapped = false;
         if let Some(open_text) = self.open_texts.get_mut(path, cx) {
             let old_revision = open_text.editor().buffer().revision();
             open_text.stop_animations(cx.now);
@@ -214,7 +215,8 @@ impl Texts {
             if let Some(visible_size) = visible_size
                 .filter(|visible_size| visible_size.wrap_width != open_text.editor().wrap_width())
             {
-                open_text.apply(Command::Wrap(visible_size.wrap_width));
+                open_text.apply(visible_size.wrap_command());
+                is_rewrapped = true;
             }
             open_text.apply_scroll_mode(scroll_mode, visible_size, cx.now);
             for head in open_text.take_unfolded() {
@@ -230,6 +232,9 @@ impl Texts {
                     is_jump,
                 });
             }
+        }
+        if is_rewrapped {
+            self.wrap_rest(path, cx);
         }
     }
 

@@ -1,6 +1,6 @@
 //! Подсказки в коде: сдвигают ячейки символов, которые стоят после них.
 
-use pepe_core::{Editor, Inlay, TextPosition, cells::column_at_cell};
+use pepe_core::{Editor, Inlay, TextPosition};
 
 /// Поле вокруг подписи подсказки на её фоне.
 pub const INLAY_PAD: f32 = 3.0;
@@ -15,13 +15,12 @@ pub fn inlays_between(editor: &Editor, index: usize, from: usize, to: usize) -> 
     &inlays[start..start + inlays[start..].partition_point(|inlay| inlay.at.column < to)]
 }
 
-/// Как `column_at_cell`, но в строке `index` редактора с её подсказками. Ячейки подсказки относятся
-/// к символу, перед которым она стоит.
+/// Как `cells::column_at_cell`, но в строке `index` редактора с её подсказками. Ячейки подсказки
+/// относятся к символу, перед которым она стоит.
 pub fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
     let (inlays, tab_width) = (editor.inlays(index), editor.indentation().tab_width);
-    let chunks = editor.buffer().line_chunks(index);
     if inlays.is_empty() {
-        return column_at_cell(chunks, cell, tab_width);
+        return editor.buffer().column_at_cell(index, cell, tab_width);
     }
     let line = editor.buffer().line(index, 0..usize::MAX);
     let (mut end, mut inlay_cells) = ((0, 0), 0);

@@ -1,14 +1,14 @@
 //! Сценарии набора: что публикуется после ввода, что пересчитывается и что видят другие компоненты.
 
 use super::{
-    harness::{Harness, in_both_orders},
+    harness::{HEIGHT, Harness, in_both_orders},
     probes::ObserverLog,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     disk::view::PendingWrite,
     exec::{ComponentId, ViewId, ViewTypeId, input::Button},
-    texts::view::{Caret, JOURNAL_CHUNK_SIZE, Journal, MAX_JOURNAL_CHUNKS, Text},
+    texts::view::{Caret, JOURNAL_CHUNK_SIZE, Journal, MAX_JOURNAL_CHUNKS, Text, Viewport},
 };
 
 #[test]
@@ -205,12 +205,7 @@ fn long_line_is_wrapped_by_the_place_and_the_caret_stays_on_the_screen() {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let path = h.path("a.rs");
-        let row_count = |h: &Harness| {
-            h.see::<crate::texts::view::Viewport>(&path)
-                .unwrap()
-                .rows
-                .len()
-        };
+        let row_count = |h: &Harness| h.see::<Viewport>(&path).unwrap().rows.len();
         let full_width_rows = row_count(h);
         assert!(
             full_width_rows > 1,
@@ -224,5 +219,48 @@ fn long_line_is_wrapped_by_the_place_and_the_caret_stays_on_the_screen() {
         }
         let position = h.see::<Caret>(&path).unwrap().position;
         assert!(position.column > 0, "вниз - по рядам переноса");
+    });
+}
+
+/// При смене ширины большой текст сразу перенесён на экране, а ниже и выше него - когда кончится
+/// работа. Её итог экрана не меняет, а после правки или паники она начинается заново.
+#[test]
+fn large_text_is_wrapped_on_the_screen_before_the_rest() {
+    let text = format!("коротко\n{}\n", "слово ".repeat(60)).repeat(3_000);
+    in_both_orders(&[("a.txt", &text)], |h| {
+        h.configure(|settings| settings.wrap = true);
+        h.open("a.txt", false);
+        let path = h.path("a.txt");
+        let viewport = |h: &Harness| h.see::<Viewport>(&path).unwrap().clone();
+        let shown_rows = |h: &Harness| -> Vec<(usize, usize, usize, i32)> {
+            let rows = viewport(h).rows;
+
+            (rows.iter())
+                .map(|row| (row.line, row.start, row.end, row.top))
+                .collect()
+        };
+        // Переключённый дважды перенос считает все строки сразу.
+        let rewrapped_total = |h: &mut Harness| {
+            h.key("Alt+Z");
+            h.key("Alt+Z");
+            viewport(h).total
+        };
+        h.key("Ctrl+End");
+        h.key("PageUp");
+        let after_resize: [fn(&mut Harness); 3] = [
+            |_| {},
+            |h| h.key("я"),
+            |h| h.exec.panic_component(ComponentId::Texts),
+        ];
+        for (after_resize, width) in after_resize.into_iter().zip([600.0, 700.0, 500.0]) {
+            h.resize(width, HEIGHT);
+            after_resize(h);
+            let (rows, total) = (shown_rows(h), viewport(h).total);
+            h.settle();
+            assert_eq!(shown_rows(h), rows, "{width}");
+            let settled_total = viewport(h).total;
+            assert_ne!(settled_total, total, "{width}");
+            assert_eq!(settled_total, rewrapped_total(h), "{width}");
+        }
     });
 }

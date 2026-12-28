@@ -83,6 +83,26 @@ impl Editor {
         }
     }
 
+    /// Ближайшая строка ниже `line`, которая не скрыта свёрткой.
+    pub(super) fn visible_line_below(&self, line: usize) -> Option<usize> {
+        let fold = self.folds.binary_search_by_key(&line, |fold| fold.head);
+        let last = fold.map_or(line, |index| self.folds[index].last);
+
+        Some(last + 1).filter(|&next| next < self.buffer.line_count())
+    }
+
+    /// Ближайшая строка выше `line`, которая не скрыта свёрткой.
+    pub(super) fn visible_line_above(&self, line: usize) -> Option<usize> {
+        let previous = line.checked_sub(1)?;
+        let index = self.folds.partition_point(|fold| fold.head < previous);
+        let fold = index.checked_sub(1).map(|index| self.folds[index]);
+
+        Some(match fold {
+            Some(fold) if previous <= fold.last => fold.head,
+            _ => previous,
+        })
+    }
+
     /// Сворачивает строки после `head` по `last`, а если в `head` уже что-то свёрнуто,
     /// разворачивает. Возвращает, изменились ли свёртки.
     pub(super) fn fold(&mut self, head: usize, last: usize) -> bool {
