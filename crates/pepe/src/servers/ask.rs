@@ -1,7 +1,7 @@
 //! Составляет запросы серверу языка: параметры протокола, от чего зависит ответ и как его
 //! прочитать.
 
-use std::{ops, sync::Arc};
+use std::{ops, path::Path, sync::Arc};
 
 use lsp_types::{
     CompletionContext, CompletionParams, CompletionTriggerKind, DocumentFormattingParams,
@@ -20,14 +20,15 @@ use lsp_types::{
 };
 use pepe_core::{IndentStyle, Indentation, Snapshot, TextPosition};
 use pepe_lib::{
-    lang::{semantic_tokens::decode, syntax::HighlightKind},
+    hints::breadcrumbs,
+    lang::{completion, semantic_tokens::decode, syntax::HighlightKind},
     lsp::{
         self, LocationKind, SignatureTrigger,
         problems::fixes,
         rename::{file_edits, rename_target},
         server_features::ServerFeatures,
     },
-    nav::symbols::symbol_matches,
+    nav::{hierarchy::Type, symbols::symbol_matches},
 };
 use serde_json::{Value, json};
 
@@ -37,7 +38,7 @@ use crate::{
         view::WorkIndicator,
         work::{DependsOn, Query, Subscription},
     },
-    system::{Inlays, ServerAnswer, ServerReply},
+    system::{FileStructure, Inlays, ServerAnswer, ServerReply},
 };
 
 impl QuestionKind {
@@ -115,19 +116,29 @@ fn request_with<R: Request>(
     dependency: Option<DependsOn>,
     parse_answer: impl FnOnce(Value) -> ServerAnswer + Send + 'static,
 ) -> Query<ServerReply> {
-    let server = subscription.id();
     let cache_key = format!("{} {json_params}", R::METHOD);
-    let query = Query::to_process(subscription, move |system, reply_sender| {
-        let reply_sender = reply_sender.map(|reply: Result<Value, String>| {
-            ServerReply(reply.map(|result| Arc::new(parse_answer(result))))
-        });
-        system.ask_server(server, R::METHOD, json_params, reply_sender);
-    });
+    let query = uncached_request::<R>(subscription, json_params, parse_answer);
 
     match dependency {
         Some(dependency) => query.cached_for(dependency, cache_key),
         None => query,
     }
+}
+
+/// Запрос `R`, ответ на который не хранится.
+fn uncached_request<R: Request>(
+    subscription: &Subscription,
+    json_params: Value,
+    parse_answer: impl FnOnce(Value) -> ServerAnswer + Send + 'static,
+) -> Query<ServerReply> {
+    let server = subscription.id();
+
+    Query::to_process(subscription, move |system, reply_sender| {
+        let reply_sender = reply_sender.map(|reply: Result<Value, String>| {
+            ServerReply(reply.map(|result| Arc::new(parse_answer(result))))
+        });
+        system.ask_server(server, R::METHOD, json_params, reply_sender);
+    })
 }
 
 fn document(text: &Snapshot) -> TextDocumentIdentifier {
@@ -160,13 +171,42 @@ fn partial_result_params() -> PartialResultParams {
     PartialResultParams::default()
 }
 
-/// Запрос структуры файла `file`.
-pub(super) fn symbols(subscription: &Subscription, file: &std::path::Path) -> Query<ServerReply> {
-    let params = DocumentSymbolParams {
+fn symbols_params(file: &Path) -> DocumentSymbolParams {
+    DocumentSymbolParams {
         text_document: TextDocumentIdentifier::new(lsp::uri(file)),
         work_done_progress_params: work_done_params(),
         partial_result_params: partial_result_params(),
+    }
+}
+
+/// Запрос структуры открытого текста `text`. Ответ разбирается в фоне: в большом файле десятки
+/// тысяч частей.
+pub(super) fn outline(subscription: &Subscription, text: &Snapshot) -> Query<ServerReply> {
+    let params = serde_json::to_value(symbols_params(text.path()));
+    let params = params.expect("типы протокола записываются в JSON");
+    let dependency = DependsOn::File(text.path().to_owned());
+    let cache_key = format!(
+        "{} {}",
+        DocumentSymbolRequest::METHOD,
+        text.path().display()
+    );
+    let text = text.clone();
+    let parse_answer = move |result| {
+        let response = lsp::parse::<DocumentSymbolRequest>(result).flatten();
+
+        ServerAnswer::Outline(response.map(|response| FileStructure {
+            types: Arc::new(Type::all(Some(&response))),
+            symbols: Arc::new(breadcrumbs::symbols(Some(response), &text)),
+        }))
     };
+
+    uncached_request::<DocumentSymbolRequest>(subscription, params, parse_answer)
+        .cached_for(dependency, cache_key)
+}
+
+/// Запрос структуры файла `file`.
+fn symbols(subscription: &Subscription, file: &Path) -> Query<ServerReply> {
+    let params = symbols_params(file);
     let dependency = Some(DependsOn::File(file.to_owned()));
 
     request::<DocumentSymbolRequest>(subscription, &params, dependency, |result| {
@@ -213,7 +253,7 @@ pub(super) fn tokens(
             None => Vec::new(),
         };
 
-        ServerAnswer::Tokens(decode(&data, &legend).into())
+        ServerAnswer::Tokens(Arc::new(decode(&data, &legend)))
     })
 }
 
@@ -409,7 +449,9 @@ pub(super) fn query(
             };
 
             request::<Completion>(subscription, &params, None, |result| {
-                ServerAnswer::Completions(lsp::parse::<Completion>(result).flatten())
+                let response = lsp::parse::<Completion>(result).flatten();
+
+                ServerAnswer::Completions(completion::server::items(response))
             })
         }
         QuestionKind::Signature(trigger, position) => {

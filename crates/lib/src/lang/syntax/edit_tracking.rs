@@ -1,7 +1,10 @@
 //! Сдвигает вслед за правками `pepe_core::TextChange` то, что уже известно о тексте: номера строк
 //! и места, цвета, токены сервера, свёртки и имена интерфейсов.
 
-use pepe_ui::{semantic::Token, syntax::LineSpans};
+use pepe_ui::{
+    semantic::{FileTokens, Token},
+    syntax::LineSpans,
+};
 
 use super::{CharPosition, FileHighlight, Folds, InterfaceNames};
 
@@ -158,9 +161,17 @@ pub fn shift_colors(colors: &mut FileHighlight, change: &pepe_core::TextChange) 
     colors.replace(old_lines, new_lines);
 }
 
+/// Сдвигает токены файла за правкой `change`.
+pub fn shift_tokens(tokens: &mut FileTokens, change: &pepe_core::TextChange) {
+    let edited_lines = change.start.line..=change.old_end.line;
+    tokens.edit(edited_lines, change.new_end.line, |token| {
+        shift_token(token, change)
+    });
+}
+
 /// Токен после правки `change`: токен до неё остаётся на месте, токен после неё сдвигается вместе
 /// с её концом. `None` - правка задела токен.
-pub fn shift_token(token: Token, change: &pepe_core::TextChange) -> Option<Token> {
+fn shift_token(token: Token, change: &pepe_core::TextChange) -> Option<Token> {
     let pepe_core::TextChange {
         start,
         old_end,

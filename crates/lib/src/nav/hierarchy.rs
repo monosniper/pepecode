@@ -3,8 +3,9 @@
 //! `prepareTypeHierarchy`, `typeHierarchy/supertypes` и `typeHierarchy/subtypes`.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, SymbolKind, TypeHierarchyItem};
@@ -19,7 +20,7 @@ pub const MAX_DEPTH: usize = 32;
 pub type TypeKey = (PathBuf, TextPosition);
 
 /// Вопрос серверу об иерархии типов.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HierarchyStep {
     /// Типы файла с методами.
     Outline(PathBuf),
@@ -31,19 +32,12 @@ pub enum HierarchyStep {
     Subs(TypeKey),
 }
 
-/// Добавляет вопрос `step` в `steps`, если его там нет.
-pub fn add_step(steps: &mut Vec<HierarchyStep>, step: HierarchyStep) {
-    if !steps.contains(&step) {
-        steps.push(step);
-    }
-}
-
 /// Известное об иерархии типов. Значение `None` - вопрос задан, ответа ещё нет.
 #[derive(Debug, Default)]
 pub struct Hierarchy {
     /// Типы файлов. О вкладках их даёт ответ о структуре для хлебных крошек, об остальных файлах
     /// задаётся отдельный вопрос.
-    pub files: HashMap<PathBuf, Option<Vec<Type>>>,
+    pub files: HashMap<PathBuf, Option<Arc<Vec<Type>>>>,
     /// Элементы иерархии, которые прислал сервер: о классах вкладок спрашивают по месту имени из
     /// структуры, родители и наследники приходят в ответах о них.
     pub items: BTreeMap<TypeKey, Option<TypeHierarchyItem>>,
@@ -129,7 +123,7 @@ fn without_parameters(name: &str) -> String {
 
 #[derive(Debug)]
 pub enum HierarchyAnswer {
-    Outline(Vec<Type>),
+    Outline(Arc<Vec<Type>>),
     Items(Option<Vec<TypeHierarchyItem>>),
 }
 
@@ -171,7 +165,7 @@ impl Hierarchy {
         &self,
         key: &TypeKey,
         to_subtypes: bool,
-        steps: &mut Vec<HierarchyStep>,
+        steps: &mut BTreeSet<HierarchyStep>,
     ) -> &[TypeKey] {
         let links = match to_subtypes {
             true => &self.subtypes,
@@ -181,10 +175,12 @@ impl Hierarchy {
             return type_keys.as_deref().unwrap_or_default();
         }
         match self.items.get(key) {
-            None => add_step(steps, HierarchyStep::Prepare(key.0.clone(), key.1)),
+            None => _ = steps.insert(HierarchyStep::Prepare(key.0.clone(), key.1)),
             Some(None) => {}
-            Some(Some(_)) if to_subtypes => add_step(steps, HierarchyStep::Subs(key.clone())),
-            Some(Some(_)) => add_step(steps, HierarchyStep::Supers(key.clone())),
+            Some(Some(_)) if to_subtypes => {
+                steps.insert(HierarchyStep::Subs(key.clone()));
+            }
+            Some(Some(_)) => _ = steps.insert(HierarchyStep::Supers(key.clone())),
         }
 
         &[]
@@ -192,9 +188,9 @@ impl Hierarchy {
 
     /// Тип `key` в структуре его файла: самый внутренний тип, в котором лежит место имени. Если
     /// структура не известна, в `steps` добавляется вопрос о ней.
-    pub fn type_of(&self, key: &TypeKey, steps: &mut Vec<HierarchyStep>) -> Option<&Type> {
+    pub fn type_of(&self, key: &TypeKey, steps: &mut BTreeSet<HierarchyStep>) -> Option<&Type> {
         let Some(types) = self.files.get(&key.0) else {
-            add_step(steps, HierarchyStep::Outline(key.0.clone()));
+            steps.insert(HierarchyStep::Outline(key.0.clone()));
             return None;
         };
 
@@ -225,7 +221,7 @@ impl Hierarchy {
     /// элемент иерархии типа; если он не известен, вопрос пропускается.
     pub fn mark_asked(
         &mut self,
-        steps: Vec<HierarchyStep>,
+        steps: BTreeSet<HierarchyStep>,
     ) -> Vec<(HierarchyStep, Option<TypeHierarchyItem>)> {
         let mut questions = Vec::new();
         for step in steps {

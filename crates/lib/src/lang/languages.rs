@@ -70,6 +70,8 @@ pub struct ServerDescription {
     pub install: ServerInstall,
     /// Настройки `initialize` в JSON для окна просмотра, где открыт чужой код.
     pub review: Option<&'static str>,
+    /// Наибольший файл в байтах, с которым сервер справляется; `None` - `MAX_SERVED_SIZE`.
+    pub max_file_size: Option<usize>,
 }
 
 /// Как ставится встроенный сервер.
@@ -87,9 +89,11 @@ pub enum ServerInstall {
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста. В
 /// пределе помещается код в 300 тыс. строк.
 pub const MAX_HIGHLIGHTED_SIZE: usize = 12 << 20;
-/// Файл крупнее этого серверу языка не показывается: он держит его у себя целиком и разбирает
-/// медленнее подсветки.
-const MAX_SERVED_SIZE: usize = 1 << 20;
+/// Файл крупнее этого серверу языка не показывается, если в описании сервера нет своего предела
+/// (`max_file_mb`). До него и серверу PHP, и серверу JavaScript хватает около секунды, чтобы ответить
+/// о слове после правки. Дальше `tsserver` держит гигабайты памяти, а PHPantom ищет замечания
+/// десятки секунд: время растёт квадратично.
+const MAX_SERVED_SIZE: usize = 2 << 20;
 /// Предел размера файла у языков со своим разбором без дерева: на байт текста им нужен только байт
 /// классов.
 const CUSTOM_PARSER_LIMIT: usize = 32 << 20;
@@ -154,7 +158,12 @@ impl Language {
     pub fn served_limit(self) -> usize {
         match self.grammar() {
             None => CUSTOM_PARSER_LIMIT,
-            Some(_) => MAX_SERVED_SIZE,
+            Some(_) => {
+                let module = self.description().module;
+                let server = SERVERS.iter().find(|it| it.languages.contains(&module));
+
+                (server.and_then(|server| server.max_file_size)).unwrap_or(MAX_SERVED_SIZE)
+            }
         }
     }
 
@@ -263,8 +272,15 @@ mod tests {
         assert_eq!(marks(Language::Rust), Some(("//", None)));
         assert_eq!(marks(Language::Css), Some(("/*", Some("*/"))));
         assert_eq!(marks(Language::Json), None);
-        let limits = [Language::Rust, Language::Po].map(|it| (it.limit(), it.served_limit()));
-        assert_eq!(limits, [(12 << 20, 1 << 20), (32 << 20, 32 << 20)]);
+        let limits = |language: Language| (language.limit(), language.served_limit());
+        assert_eq!(
+            limits(Language::Po),
+            (CUSTOM_PARSER_LIMIT, CUSTOM_PARSER_LIMIT)
+        );
+        assert_eq!(
+            limits(Language::Go),
+            (MAX_HIGHLIGHTED_SIZE, MAX_SERVED_SIZE)
+        );
         let indentation = Language::Rust.indentation();
         assert_eq!(
             (indentation.style, indentation.size),
@@ -283,6 +299,23 @@ mod tests {
             [Language::Javascript, Language::Css]
         );
         assert_eq!(nested(Language::Rust), []);
+    }
+
+    /// Предел из описания сервера действует у всех его языков, а у остальных - общий. Серверу
+    /// показывают только то, что подсвечивается.
+    #[test]
+    fn served_limit_comes_from_the_server_description() {
+        assert!(SERVERS.iter().any(|server| server.max_file_size.is_some()));
+        for server in &SERVERS {
+            let limit = server.max_file_size.unwrap_or(MAX_SERVED_SIZE);
+            for language in Language::ALL {
+                let module = Language::TABLE[language.module()].0;
+                if language.grammar().is_some() && server.languages.contains(&module) {
+                    assert_eq!(language.served_limit(), limit, "{language:?}");
+                    assert!(limit <= language.limit(), "{language:?}");
+                }
+            }
+        }
     }
 
     #[test]

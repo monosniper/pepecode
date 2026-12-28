@@ -45,7 +45,7 @@ impl Servers {
             queries.push(tokens.in_slot(RequestSlot::for_file("tokens", path)));
         }
         if known_features.features.symbols {
-            let outline = ask::symbols(&process.subscription, path);
+            let outline = ask::outline(&process.subscription, &text.snapshot);
             queries.push(outline.in_slot(RequestSlot::for_file("outline", path)));
         }
         let revision = text.revision();
@@ -205,13 +205,10 @@ impl Servers {
                 self.tokens.insert(path.clone(), tokens, cx);
                 self.follow(&path, cx);
             }
-            ServerAnswer::Symbols(Some(symbols)) => {
-                let flat_symbols = breadcrumbs::symbols(Some((**symbols).clone()), &text.snapshot);
-                let (symbols, flat_symbols) = (symbols.clone(), Arc::new(flat_symbols));
+            ServerAnswer::Outline(Some(file_structure)) => {
                 let outline = OutlineState(OutlineView {
                     revision,
-                    symbols,
-                    flat_symbols,
+                    file_structure: file_structure.clone(),
                 });
                 self.outlines.insert(path, outline, cx);
             }

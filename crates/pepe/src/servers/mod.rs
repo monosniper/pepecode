@@ -20,7 +20,6 @@ use std::{
 use lsp_types::FileChangeType;
 use pepe_core::merge_changes;
 use pepe_lib::{
-    hints::breadcrumbs,
     infra::panics::internal_error,
     lsp::{
         self, Program, Progress,

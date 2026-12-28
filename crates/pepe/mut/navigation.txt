@@ -179,3 +179,12 @@
 @ texts/pointer.rs
 -            true => CursorIcon::Pointer,
 +            true => CursorIcon::Text,
+
+# navigation.17.31 прокрутка к другим классам не спрашивает их иерархию
+@ nav/mod.rs
+-                self.viewport_changed(path, cx);
+
+# navigation.17.32 иерархия спрашивается о классах всего файла
+@ nav/marks.rs
+-        let (mut marks, method_icons, steps) = self.hierarchy.signs(path, &lines, &root);
++        let (mut marks, method_icons, steps) = self.hierarchy.signs(path, &(0..usize::MAX), &root);

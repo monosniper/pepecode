@@ -8,11 +8,11 @@ use std::{
 };
 
 use lsp_types::{
-    CodeAction, CodeActionOrCommand, CompletionResponse, DidChangeTextDocumentParams,
-    DidChangeWatchedFilesParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DidSaveTextDocumentParams, DocumentSymbolResponse, FileChangeType, FileEvent, Hover, InlayHint,
-    PublishDiagnosticsParams, SignatureHelp, TextDocumentContentChangeEvent,
-    TextDocumentIdentifier, TextDocumentItem, TypeHierarchyItem, VersionedTextDocumentIdentifier,
+    CodeAction, CodeActionOrCommand, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
+    DocumentSymbolResponse, FileChangeType, FileEvent, Hover, InlayHint, PublishDiagnosticsParams,
+    SignatureHelp, TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
+    TypeHierarchyItem, VersionedTextDocumentIdentifier,
     notification::{
         DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
         DidSaveTextDocument, Notification, PublishDiagnostics,
@@ -21,14 +21,15 @@ use lsp_types::{
 use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{
     diag::Problem,
-    lang::{semantic_tokens::Token, syntax::HighlightKind},
+    hints::breadcrumbs::Symbol,
+    lang::{completion::Candidate, semantic_tokens::FileTokens, syntax::HighlightKind},
     lsp::{
         self, Progress,
         problems::problems,
         rename::{FileEdits, RenameTarget, UnsupportedEdit},
         server_features::{ServerFeatures, offers_hierarchy, token_kinds},
     },
-    nav::symbols::ProjectSymbol,
+    nav::{hierarchy::Type, symbols::ProjectSymbol},
 };
 use pepe_ui::text::{Phrase, UiText, t};
 use serde_json::{Value, json};
@@ -133,21 +134,33 @@ pub enum ServerAnswer {
     /// Файл, строка и позиция.
     Locations(Vec<(PathBuf, usize, usize)>),
     Hover(Option<Hover>),
-    Completions(Option<CompletionResponse>),
+    /// Варианты дополнения, готовые к показу.
+    Completions(Vec<Candidate>),
     Signature(Option<SignatureHelp>),
     Fixes(Vec<CodeActionOrCommand>),
     ResolvedFix(Option<Box<CodeAction>>),
     Inlays(Inlays),
     Symbols(Option<Arc<DocumentSymbolResponse>>),
+    /// Структура открытого текста; `None` - сервер её не дал.
+    Outline(Option<FileStructure>),
     /// Символы проекта, лучшие первыми.
     ProjectSymbols(Vec<ProjectSymbol>),
     TypeHierarchy(Vec<TypeHierarchyItem>),
-    Tokens(Arc<[Token]>),
+    Tokens(Arc<FileTokens>),
     RenameTarget(RenameTarget),
     /// Правки, которые форматируют текст: места в единицах UTF-16 и новый текст.
     Formatted(Vec<(TextPosition, TextPosition, String)>),
     /// Правки файлов, которые дают символу новое имя.
     Renamed(Result<Vec<FileEdits>, UnsupportedEdit>),
+}
+
+/// Структура открытого текста: части по порядку и типы с методами.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileStructure {
+    /// Места - в символах текста, каким он был при вопросе.
+    pub symbols: Arc<Vec<Symbol>>,
+    /// Места - в единицах UTF-16.
+    pub types: Arc<Vec<Type>>,
 }
 
 /// Подсказки в коде. Обёртка нужна, чтобы их сравнивать: типы протокола этого не умеют.

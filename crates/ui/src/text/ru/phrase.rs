@@ -610,6 +610,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{name} в корзине, но отмена вернуть его не сможет")
         }
         Phrase::ChatError(cause) => write!(f, "[ошибка] {cause}"),
+        Phrase::FileTooLargeForServer(megabytes) => write!(f, "файл больше {megabytes} МБ"),
         Phrase::ServerNotAsked(reason) => write!(f, "языковой сервер не спрошен: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "у языка {language} нет языкового сервера"),
         Phrase::Opening(url) => write!(f, "открытие {url}"),

@@ -2,12 +2,12 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Snapshot, TextChange};
+use pepe_core::Snapshot;
 use pepe_lib::{
     diag::Problem,
     lang::{
-        semantic_tokens::Token,
-        syntax::edit_tracking::{moved_span, shift_token},
+        semantic_tokens::FileTokens,
+        syntax::edit_tracking::{moved_span, shift_tokens},
     },
 };
 use pepe_ui::draw::TextDecorations;
@@ -116,11 +116,11 @@ impl ComputeView<Problems> for FileProblems {
 pub(super) struct Tokens {
     pub(super) revision: u64,
     line_count: usize,
-    tokens: Arc<[Token]>,
+    tokens: Arc<FileTokens>,
 }
 
 impl Tokens {
-    pub(super) fn new(revision: u64, text: &TextView, tokens: Arc<[Token]>) -> Self {
+    pub(super) fn new(revision: u64, text: &TextView, tokens: Arc<FileTokens>) -> Self {
         Tokens {
             revision,
             line_count: text.snapshot.line_count(),
@@ -136,15 +136,9 @@ impl Tokens {
         self.revision = text.revision();
         let is_usable = edits.is_some() || line_count == self.line_count;
         self.line_count = line_count;
-        let shift = |tokens: Vec<Token>, change: &TextChange| {
-            let tokens = tokens.into_iter();
-
-            tokens
-                .filter_map(|token| shift_token(token, change))
-                .collect()
-        };
         if let Some(edits) = edits.filter(|edits| !edits.is_empty()) {
-            self.tokens = edits.iter().fold(self.tokens.to_vec(), shift).into();
+            let tokens = Arc::make_mut(&mut self.tokens);
+            edits.iter().for_each(|edit| shift_tokens(tokens, edit));
         }
 
         is_usable

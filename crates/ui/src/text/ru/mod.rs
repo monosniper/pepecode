@@ -510,7 +510,7 @@ done
         UiText::ServerNoPipes => "у сервера нет каналов ввода и вывода",
         UiText::NoBuildForSystem => "готовой сборки под эту систему нет",
         UiText::ChecksumMismatch => "контрольная сумма архива не сошлась",
-        UiText::NoLanguageForFile => "нет включённого модуля языка, файл не текст или больше 1 МБ",
+        UiText::NoLanguageForFile => "нет включённого модуля языка или файл не текст",
         UiText::PhraseKind => "фраза",
         UiText::CompletionClash => "дополнение не вставлено: правка сервера задевает набранное слово",
         UiText::DocParams => "Параметры:",
