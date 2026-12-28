@@ -635,6 +635,41 @@ pub enum Phrase<'a> {
     /// Правки ветки лежат в этой записи `git stash`.
     EditsInStash(&'a dyn Display),
     HttpStatus(u16),
+    /// Сдвиг подмодуля: записанный и текущий коммит.
+    SubmoduleShift {
+        old: &'a str,
+        new: &'a str,
+    },
+    /// Первый коммит нового подмодуля или последний убранного.
+    SubmoduleCommit(&'a str),
+    /// Содержимое файла лежит на сервере: что это, формат и размер.
+    LfsOnServer {
+        kind: LfsKind,
+        facts: &'a str,
+    },
+    LfsNeedsProgram {
+        kind: LfsKind,
+        facts: &'a str,
+        /// Путь программы из настроек; пустой - её искали в `PATH`.
+        program: &'a str,
+    },
+    LfsProgress {
+        done: &'a str,
+        total: &'a str,
+        remote: &'a str,
+    },
+    LfsPulled(&'a dyn Display),
+    ChooseProgram(&'a dyn Display),
+}
+
+/// Что лежит под LFS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LfsKind {
+    Picture,
+    Video,
+    Document,
+    Archive,
+    File,
 }
 
 /// Что считает `Phrase::Count`: к числу ставится слово в нужной форме.

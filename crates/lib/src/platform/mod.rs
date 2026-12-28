@@ -58,7 +58,7 @@ use other as system;
 
 use std::path::{Path, PathBuf};
 
-pub use desktop::{choose_folder, open, restore, system_fonts, trash};
+pub use desktop::{choose_folder, choose_program, open, restore, system_fonts, trash};
 pub use locale::ui_language;
 pub use system::{
     SYSTEM, Watcher, bytes, cache, choose_save_path, config, copy_attributes, create_private_dir,

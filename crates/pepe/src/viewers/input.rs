@@ -103,6 +103,7 @@ impl Viewers {
                 }
             }
             ViewerSpot::Unpack => self.unpack(path, cx),
+            ViewerSpot::Lfs(button) => self.press_lfs_button(path, button, cx),
             ViewerSpot::MarkdownLink => self.open_page_link(path, at, cx),
             ViewerSpot::Thumb(page) => {
                 let Some(rect) = content_rect(path, &cx.views()) else {

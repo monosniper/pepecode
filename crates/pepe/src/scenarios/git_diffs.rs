@@ -80,7 +80,7 @@ fn page(h: &Harness) -> AreaKey {
     diff_area(path.expect("вкладка показана"))
 }
 
-fn page_words(h: &Harness) -> Vec<String> {
+pub(super) fn page_words(h: &Harness) -> Vec<String> {
     words(h, &page(h))
 }
 

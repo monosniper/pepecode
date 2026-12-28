@@ -227,6 +227,8 @@ pub(super) struct FakeState {
     pub(super) partial_parse_count: usize,
     /// Каталог, который пользователь выберет в окошке системы.
     pub(super) chosen_folder: Option<PathBuf>,
+    /// Файл, который выберут в окне выбора программы.
+    pub(super) chosen_program: Option<PathBuf>,
     /// Ответы системного окна сохранения по порядку; без них пользователь отказывается.
     pub(super) save_dialog_answers: VecDeque<Result<Option<PathBuf>, String>>,
     /// С чем открывали системное окно сохранения.
@@ -453,6 +455,10 @@ impl System for FakeSystem {
         state.save_dialogs.push(dialog.clone());
 
         state.save_dialog_answers.pop_front().unwrap_or(Ok(None))
+    }
+
+    fn choose_program(&self, _: &str) -> Option<PathBuf> {
+        self.state().chosen_program.clone()
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {
@@ -748,7 +754,7 @@ impl System for FakeSystem {
         }
     }
 
-    fn check_environment(&self, servers: &[ServerEntry]) -> Vec<Requirement> {
+    fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let mut state = self.state();
         state.environment_check_count += 1;
         if let Some(recording) = &state.recording {
@@ -760,6 +766,7 @@ impl System for FakeSystem {
                 |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
 
             return environment::check_environment(
+                git_lfs,
                 servers,
                 find_program,
                 file_exists,
@@ -778,6 +785,7 @@ impl System for FakeSystem {
         };
 
         environment::check_environment(
+            git_lfs,
             servers,
             find_program,
             file_exists,
@@ -880,6 +888,12 @@ impl System for FakeSystem {
 
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
         self.state().git.object(dir, name)
+    }
+
+    fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf> {
+        let names = pepe_lib::vcs::lfs::pointers_in(dir);
+
+        names.into_iter().map(|name| dir.join(name)).collect()
     }
 
     fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String> {

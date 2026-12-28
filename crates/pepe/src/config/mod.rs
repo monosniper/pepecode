@@ -82,6 +82,7 @@ impl From<&Settings> for ToolCommandsState {
     fn from(settings: &Settings) -> Self {
         ToolCommandsState(ToolCommandsView {
             servers: settings.servers.to_vec().into(),
+            git_lfs: settings.git_lfs.clone(),
         })
     }
 }

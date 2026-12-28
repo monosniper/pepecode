@@ -22,7 +22,8 @@ use crate::{
     popup::msg::PopupAnswer,
     requirements::msg::RequirementAnswer,
     system::{
-        ClipboardRead, FileChange, GitOutput, Observer, ReviewCopy, System, UserResult, WatchEvent,
+        ClipboardRead, FileChange, FoundPointers, GitOutput, Observer, ReviewCopy, StatusAnswer,
+        System, UserResult, WatchEvent,
     },
 };
 
@@ -65,7 +66,13 @@ pub enum VcsMsg {
     FilterPasted(ClipboardRead),
     LocalBranches(Answer<LocalBranches>),
     /// Пришли состояния файлов на вопрос с этим номером.
-    Statuses(u64, Answer<GitOutput>),
+    Statuses(u64, Answer<StatusAnswer>),
+    /// Пришли указатели Git LFS, которые лежат в этой директории.
+    LfsPointersFound(PathBuf, Answer<FoundPointers>),
+    /// Скачать содержимое файла из Git LFS.
+    PullLfs(PathBuf),
+    /// Остановить скачивание этого файла.
+    CancelLfsPull(PathBuf),
     /// Пришли авторы строк текста `revision`.
     Blamed {
         path: PathBuf,

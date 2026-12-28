@@ -340,8 +340,8 @@
 
 # servers.9.63 проверка о прежних командах
 @ requirements/mod.rs
--            ViewId::ToolCommands(()) if self.is_check_running => {
-+            ViewId::ToolCommands(()) if self.is_check_running && self.install_number > 99 => {
+-                if self.is_check_running || self.requirements().is_some() && has_other_lfs {
++                if self.requirements().is_some() && has_other_lfs {
 
 # servers.9.64 грамматику открытого файла не спрашивают
 @ requirements/mod.rs

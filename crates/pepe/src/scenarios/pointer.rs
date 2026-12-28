@@ -738,6 +738,7 @@ fn tip_of_a_sign_comes_after_a_pause() {
             tooltip.map(|tooltip| match &tooltip.text {
                 TooltipText::Text(text) => text.to_string(),
                 TooltipText::Button { name, .. } => (*name).to_owned(),
+                TooltipText::Card(card) => card.title.1.clone(),
             })
         };
         let tooltip_area = AreaKey::new(ComponentId::Layout, AreaId::Tooltip);

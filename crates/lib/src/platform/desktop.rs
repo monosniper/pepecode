@@ -25,6 +25,14 @@ pub fn choose_folder() -> Option<PathBuf> {
     fs::canonicalize(folder).ok().filter(|path| path.is_dir())
 }
 
+/// Показывает системный диалог выбора файла программы `program` и ждёт ответа, поэтому вызывать её
+/// из UI-потока нельзя. `None` - файл не выбран.
+pub fn choose_program(program: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title(Phrase::ChooseProgram(&program).to_string())
+        .pick_file()
+}
+
 /// Читает шрифты системы из каталогов ОС по правилам `fontdb`. Читаются заголовки всех файлов
 /// шрифтов, поэтому вызывать её из UI-потока нельзя.
 pub fn system_fonts() -> pepe_ui::draw::FontDatabase {

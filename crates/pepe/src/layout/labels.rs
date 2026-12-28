@@ -1,7 +1,7 @@
 //! Подписи поверх окна: размер у границы, которую тянут, и подсказка места под указателем.
 
 use pepe_ui::{
-    draw::{DrawList, Face, TooltipLabel, UiStyle, divider, layout::DividerState},
+    draw::{DrawList, Face, TooltipLabel, UiStyle, divider, layout::DividerState, parts::Painter},
     text::{Phrase, UiText, t},
 };
 
@@ -61,7 +61,7 @@ pub(super) fn paint_dividers(style: &UiStyle, views: &ViewReader, out: &mut Draw
     }
 }
 
-/// Рисует подсказку места под указателем: у кнопки справа, строку - снизу.
+/// Рисует подсказку места под указателем: у кнопки справа, строку и карточку - снизу.
 pub(super) fn paint_tooltip(style: &UiStyle, views: &ViewReader, out: &mut DrawList) {
     let Some(tooltip) = views.read::<Tooltip>(&()).and_then(Option::as_ref) else {
         return;
@@ -90,6 +90,10 @@ pub(super) fn paint_tooltip(style: &UiStyle, views: &ViewReader, out: &mut DrawL
                 hint: "",
             };
             label.draw_below(out, style, fonts, anchor, window.unwrap_or(anchor));
+        }
+        TooltipText::Card(card) => {
+            let painter = &mut Painter { out, style, fonts };
+            card.draw_below(painter, anchor, window.unwrap_or(anchor));
         }
     }
 }

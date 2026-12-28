@@ -47,6 +47,8 @@ pub(super) enum Purpose {
         name: String,
         hash: String,
     },
+    /// Содержимое этого файла из Git LFS.
+    PullLfs(PathBuf),
 }
 
 pub(super) struct QueuedWrite {
@@ -152,7 +154,26 @@ impl Vcs {
             && running_write.number == number
         {
             running_write.percent = Some(percent);
+            if let Purpose::PullLfs(path) = &running_write.purpose {
+                let path = path.clone();
+                self.lfs_pull_progress(&path, percent, cx);
+            }
         }
+    }
+
+    /// Идёт ли сейчас скачивание файла `path`.
+    pub(super) fn is_running_pull(&self, path: &PathBuf) -> bool {
+        let running_write = self.running_write.get(&ComponentId::Vcs);
+
+        running_write
+            .is_some_and(|it| matches!(&it.purpose, Purpose::PullLfs(pulled) if pulled == path))
+    }
+
+    /// Убирает из очереди скачивание файла `path`, которое ещё не началось.
+    pub(super) fn withdraw_pull(&mut self, path: &PathBuf) {
+        self.waiting_writes.retain(|queued_write| {
+            !matches!(&queued_write.purpose, Purpose::PullLfs(pulled) if pulled == path)
+        });
     }
 
     /// Нажали на ход записи: останавливает её, если это не опасно.
@@ -204,6 +225,7 @@ impl Vcs {
             Purpose::Fetch => self.fetched(result, cx),
             Purpose::Create(name) => self.handle_creation_result(&name, result, cx),
             Purpose::Rename(name) => self.renamed(&name, result, cx),
+            Purpose::PullLfs(path) => self.handle_pull_result(&path, result, cx),
             Purpose::Delete { name, hash } => self.handle_deletion_result(&name, &hash, result, cx),
         }
         self.start_next_write(cx);

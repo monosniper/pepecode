@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     draw::{InputView, canvas::blend},
-    git_status::{GitStatus, GitStatuses},
+    git_status::{GitStatus, GitStatuses, SubmoduleState},
     text::UiText,
     theme::Theme,
 };
@@ -40,6 +40,10 @@ pub(crate) const ICON: f32 = 16.0;
 pub(crate) const GAP: f32 = 6.0;
 /// Отступ имени от правого края строки дерева.
 pub(crate) const NAME_RIGHT: f32 = 8.0;
+/// Место буквы состояния у правого края и наименьшая ширина имени: если с меткой ему остаётся
+/// меньше, метки нет.
+pub(crate) const LETTER: f32 = 12.0;
+pub(crate) const MIN_NAME: f32 = 40.0;
 /// Кнопки шапки и подвала панели: высота (`size-control-sm`) и отступ внутри.
 pub(crate) const BUTTON: f32 = 24.0;
 /// Ширина свёрнутой панели файлов у левого края окна.
@@ -48,6 +52,14 @@ pub(in crate::draw) const COLLAPSED_PANEL_WIDTH: f32 = 30.0;
 /// Высота строки дерева, списка и шапки панели (`size-row`).
 pub fn row_height(scale: f32) -> usize {
     crate::draw::geom::scaled(ROW, scale)
+}
+
+/// Чем строка дерева отличается от обычной директории или файла.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeMark {
+    Submodule(SubmoduleState),
+    /// Вместо содержимого файла на диске лежит указатель Git LFS.
+    LfsPointer,
 }
 
 /// Какие строки дерева выделены особо.
@@ -64,6 +76,8 @@ pub struct TreeMarks<'a> {
     pub drop: Option<usize>,
     /// Вырезанные файлы и директории: до вставки приглушены вместе со всем содержимым.
     pub cut_paths: &'a [PathBuf],
+    /// Метка строки с этим путём.
+    pub node_mark: &'a dyn Fn(&Path) -> Option<NodeMark>,
 }
 
 /// Поле имени в строке дерева: имя нового файла или директории либо новое имя существующего.

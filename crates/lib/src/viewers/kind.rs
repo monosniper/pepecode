@@ -1,13 +1,36 @@
 //! Определяет по расширению, а у своих страниц - по каталогу, чем файл показывается во вкладке:
-//! текстом, картинкой, кадром видео, страницами PDF или списком архива.
+//! текстом, картинкой, кадром видео, страницами PDF или списком архива. Указатель Git LFS
+//! узнаётся по содержимому.
 
 use std::path::Path;
+
+use pepe_core::Buffer;
+
+use crate::vcs::lfs::Pointer;
 
 /// Расширение файла `path` прописными: "PNG".
 pub fn format_of(path: &Path) -> String {
     (path.extension())
         .map(|extension| extension.to_string_lossy().to_uppercase())
         .unwrap_or_default()
+}
+
+/// Тип содержимого файла `path` по его имени: "image/png".
+pub fn media_type(path: &Path) -> String {
+    let format = format_of(path).to_lowercase();
+    let group = match ContentKind::of(path) {
+        ContentKind::Picture => "image",
+        ContentKind::Video => "video",
+        ContentKind::Pdf | ContentKind::Archive(_) => "application",
+        _ => return "application/octet-stream".into(),
+    };
+    let format = match format.as_str() {
+        "jpg" => "jpeg",
+        "svg" => "svg+xml",
+        format => format,
+    };
+
+    format!("{group}/{format}")
 }
 
 /// Чем файл показывается во вкладке.
@@ -21,6 +44,8 @@ pub enum ContentKind {
     MarkdownPage,
     /// Вкладка git: сравнение версий (`GitPage`).
     GitPage,
+    /// Указатель Git LFS вместо содержимого, каким бы ни был сам файл.
+    LfsPointer,
     Archive(crate::viewers::archive::Format),
 }
 
@@ -39,24 +64,33 @@ impl ContentKind {
         }
     }
 
-    /// Читает файл `path` для вкладки. Текст читается только у текстового вида, в кодировке
+    /// Чем показан прочитанный файл `path`; `is_pointer` - вместо содержимого нашёлся указатель.
+    pub fn of_read(path: &Path, is_pointer: bool) -> Self {
+        match is_pointer {
+            true => Self::LfsPointer,
+            false => Self::of(path),
+        }
+    }
+
+    /// Читает файл `path` для вкладки. Вместо указателя Git LFS открывается файл без текста, но с
+    /// этим указателем. Текст читается только у текстового вида, в кодировке
     /// `encoding`, если байты к ней подходят (`Buffer::decoded`). Предел размера действует только на
     /// него: остальные виды читают свои файлы сами.
-    pub fn read(
-        path: &Path,
-        encoding: Option<pepe_core::FileEncoding>,
-    ) -> std::io::Result<pepe_core::Buffer> {
+    pub fn read(path: &Path, encoding: Option<pepe_core::FileEncoding>) -> std::io::Result<Buffer> {
         use crate::infra::util;
+        if let Ok(Some(pointer)) = Pointer::read(path) {
+            return Ok(Buffer::with_pointer(path, &pointer.text));
+        }
         match Self::of(path) {
             Self::Text => {
                 let bytes = util::read_regular(path, util::MAX_FILE_SIZE)?;
 
-                Ok(pepe_core::Buffer::decoded(path, &bytes, encoding))
+                Ok(Buffer::decoded(path, &bytes, encoding))
             }
             _ => {
                 util::regular(path, u64::MAX)?;
 
-                Ok(pepe_core::Buffer::without_text(path))
+                Ok(Buffer::without_text(path))
             }
         }
     }
@@ -74,6 +108,32 @@ mod tests {
 
     use super::*;
     use crate::infra::util::{MAX_FILE_SIZE, TempDir};
+
+    #[test]
+    fn pointer_replaces_the_content_of_any_kind() {
+        let directory = TempDir::new("kind-pointer");
+        let hash = "4d".repeat(32);
+        let pointer =
+            format!("version https://git-lfs.github.com/spec/v1\noid sha256:{hash}\nsize 7\n");
+        for name in ["a.png", "a.txt"] {
+            let path = directory.join(name);
+            std::fs::write(&path, &pointer).unwrap();
+            let buffer = ContentKind::read(&path, None).unwrap();
+            assert!(!buffer.is_supported());
+            assert!(buffer.is_pointer());
+            assert_eq!(buffer.snapshot().text(), pointer);
+            let kind = ContentKind::of_read(&path, buffer.is_pointer());
+            assert_eq!(kind, ContentKind::LfsPointer);
+            assert!(!kind.edits_text());
+            std::fs::write(&path, "другое").unwrap();
+            let replaced = ContentKind::read(&path, None).unwrap();
+            assert!(!replaced.same_as(&buffer.snapshot()));
+            assert_eq!(
+                ContentKind::of_read(&path, replaced.is_pointer()),
+                ContentKind::of(&path)
+            );
+        }
+    }
 
     #[test]
     fn size_limit_is_only_for_text() {

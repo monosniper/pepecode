@@ -79,6 +79,8 @@ pub struct Requirements {
     allowed_servers: HashSet<&'static str>,
     report: TrackedMap<EnvironmentReport>,
     is_check_running: bool,
+    /// Путь `git-lfs` из настроек, с которым началась последняя проверка.
+    checked_git_lfs: String,
     /// Вопросы без ответа в порядке прихода.
     pending_questions: VecDeque<PendingQuestion>,
     open_dialog: Option<(MissingRequirement, PendingQuestion)>,
@@ -106,6 +108,7 @@ impl Default for Requirements {
             allowed_servers: HashSet::new(),
             report: TrackedMap::with_initial([((), EnvironmentReport(None))]),
             is_check_running: false,
+            checked_git_lfs: String::new(),
             pending_questions: VecDeque::new(),
             open_dialog: None,
             installations: BTreeMap::new(),
@@ -196,6 +199,10 @@ impl Requirements {
                 programs,
                 purpose,
             }) => first_missing(requirements, programs, *purpose),
+            QuestionSubject::ComponentQuestion(RequirementQuestion::Install {
+                program,
+                purpose,
+            }) => first_missing(requirements, &[program], *purpose),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
                 lacking_server(
                     requirements,
@@ -222,6 +229,16 @@ impl Requirements {
         for question in std::mem::take(&mut self.pending_questions) {
             match self.check_availability(&question.subject, cx) {
                 Availability::Present => answer_question(question, RequirementAnswer::Present, cx),
+                Availability::Missing(missing_requirement)
+                    if matches!(
+                        question.subject,
+                        QuestionSubject::ComponentQuestion(RequirementQuestion::Install { .. })
+                    ) =>
+                {
+                    // Прежний отказ снят: установку попросили сами.
+                    self.declined_requirements.remove(&missing_requirement);
+                    self.start_installation(missing_requirement, question, cx);
+                }
                 Availability::Missing(missing_requirement)
                     if self.declined_requirements.contains(&missing_requirement) =>
                 {
@@ -264,17 +281,8 @@ impl Requirements {
                 self.allowed_servers.insert(name);
                 self.pending_questions.push_front(question);
             }
-            (CONFIRM_BUTTON, false, installable) => {
-                self.install_number += 1;
-                let number = self.install_number;
-                let query = Query::new(WorkQueue::Programs, move |system| {
-                    system.install(installable)
-                });
-                cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
-                    RequirementsMsg::Installed(number, answer)
-                });
-                self.installations
-                    .insert(number, (missing_requirement, question));
+            (CONFIRM_BUTTON, false, _) => {
+                self.start_installation(missing_requirement, question, cx);
             }
             _ => {
                 self.declined_requirements.insert(missing_requirement);
@@ -282,6 +290,24 @@ impl Requirements {
             }
         }
         self.ask_next(cx);
+    }
+
+    fn start_installation(
+        &mut self,
+        missing_requirement: MissingRequirement,
+        question: PendingQuestion,
+        cx: &mut Cx<Self>,
+    ) {
+        self.install_number += 1;
+        let number = self.install_number;
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.install(missing_requirement.installable)
+        });
+        cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
+            RequirementsMsg::Installed(number, answer)
+        });
+        self.installations
+            .insert(number, (missing_requirement, question));
     }
 
     fn install_finished(
@@ -340,9 +366,11 @@ impl Requirements {
             return;
         };
         self.is_check_running = true;
+        self.checked_git_lfs = tools.git_lfs.clone();
+        let git_lfs = tools.git_lfs.clone();
         let servers = registry::entries(&tools.servers);
         let query = Query::new(WorkQueue::Programs, move |system| {
-            system.check_environment(&servers)
+            system.check_environment(&git_lfs, &servers)
         });
         let query = query
             .in_slot(ENVIRONMENT_CHECK)
@@ -493,9 +521,13 @@ impl Component for Requirements {
             }
             ViewId::Project(()) if self.requirements().is_none() => self.check(cx),
             // Идущая проверка относится к прежним командам: начинаем новую.
-            ViewId::ToolCommands(()) if self.is_check_running => {
-                self.is_check_running = false;
-                self.check(cx);
+            ViewId::ToolCommands(()) => {
+                let git_lfs = cx.read::<ToolCommands>(&()).map(|tools| &tools.git_lfs);
+                let has_other_lfs = git_lfs != Some(&self.checked_git_lfs);
+                if self.is_check_running || self.requirements().is_some() && has_other_lfs {
+                    self.is_check_running = false;
+                    self.check(cx);
+                }
             }
             _ => {}
         }
@@ -507,6 +539,7 @@ impl Component for Requirements {
             declined_requirements: std::mem::take(&mut self.declined_requirements),
             allowed_servers: std::mem::take(&mut self.allowed_servers),
             report: std::mem::take(&mut self.report),
+            checked_git_lfs: std::mem::take(&mut self.checked_git_lfs),
             ..Requirements::default()
         };
     }
