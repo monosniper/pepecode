@@ -876,9 +876,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::SubmoduleShift { old, new } => write!(f, "подмодуль: {old} → {new}"),
         Phrase::SubmoduleCommit(commit) => write!(f, "подмодуль: {commit}"),
-        Phrase::AfterPull(commit) => {
-            write!(f, "После pull у остальных подмодуль встанет на {commit}")
-        }
         Phrase::LfsOnServer { kind, facts } => write!(
             f,
             "на диске указатель, {} на сервере: {facts}",

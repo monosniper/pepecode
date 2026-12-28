@@ -1,7 +1,10 @@
 //! Определяет состояния файлов в git, по которым красятся их имена: разбирает вывод
 //! `git status --porcelain=v2 -z` и `git diff --name-status`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_ui::git_status::GitStatus;
 
@@ -37,8 +40,8 @@ pub struct StatusEntry {
 pub struct RepositoryStatus {
     /// Корень рабочей копии.
     pub toplevel: PathBuf,
-    pub entries: Vec<StatusEntry>,
-    pub submodules: Vec<Submodule>,
+    pub entries: Arc<Vec<StatusEntry>>,
+    pub submodules: Arc<Vec<Submodule>>,
 }
 
 /// Коммиты подмодуля: в последнем коммите и в индексе основного репозитория. `None` - там его нет.

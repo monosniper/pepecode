@@ -271,7 +271,7 @@ impl JournalView {
 pub fn content_kind(path: &Path, views: &ViewReader) -> ContentKind {
     let text = views.read::<Text>(&path.to_owned());
 
-    ContentKind::of_read(path, text.and_then(|text| text.snapshot.pointer()))
+    ContentKind::of_read(path, text.is_some_and(|text| text.snapshot.is_pointer()))
 }
 
 /// Нельзя ли править текст: о нём открыт вопрос о диске, его вкладка показывает не текст или это

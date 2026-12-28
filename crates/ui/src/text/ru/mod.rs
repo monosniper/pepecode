@@ -853,6 +853,7 @@ done
         UiText::SubmoduleGuardTitle => "Сдвиг подмодуля в индексе",
         UiText::SubmoduleGuardText => "В коммит попадёт сдвиг подмодуля",
         UiText::SubmodulesGuardText => "В коммит попадёт сдвиг подмодулей",
+        UiText::SubmoduleAfterPull => "После pull у остальных подмодуль встанет на",
         UiText::SubmodulesAfterPull => "После pull у остальных подмодули встанут на эти коммиты",
         UiText::CommitWithShift => "Коммит со сдвигом",
         UiText::UnstageSubmodule => "Убрать подмодуль из индекса",

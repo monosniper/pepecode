@@ -2,7 +2,7 @@
 //! которая его скачивает.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read},
     path::Path,
@@ -52,7 +52,7 @@ impl Pointer {
         }
 
         Some(Pointer {
-            text: text.trim_end().to_owned(),
+            text: text.to_owned(),
             size: size.filter(|_| has_hash)?,
         })
     }
@@ -100,34 +100,45 @@ fn include_pattern(path: &str) -> String {
     path.replace([',', '*', '[', ']', '{', '}', '\\', '!'], "?")
 }
 
-/// Аргументы git, которые скачивают содержимое файла `path`.
-pub fn pull_arguments(path: &str) -> [String; 4] {
-    ["lfs", "pull", "--include", &include_pattern(path)].map(str::to_owned)
+/// Команда git для программы, выбранной в настройках: команду `lfs` git ищет в `PATH` раньше, чем
+/// среди псевдонимов.
+const CHOSEN_PROGRAM: &str = "chosen-lfs";
+
+/// Запускает ли команда git с аргументом `argument` программу `git-lfs`.
+pub(super) fn is_lfs(argument: &OsStr) -> bool {
+    argument == "lfs" || argument == CHOSEN_PROGRAM
+}
+
+/// Аргументы git, которые скачивают содержимое файла `path`. `program` - путь `git-lfs` из
+/// настроек, с ним работают и фильтры файлов; пустой - программа из `PATH`.
+pub fn pull_arguments(path: &str, program: &str) -> Vec<String> {
+    let quoted = format!("'{}'", program.replace('\'', r"'\''"));
+    let settings = [
+        format!("alias.{CHOSEN_PROGRAM}=!{quoted}"),
+        format!("filter.lfs.process={quoted} filter-process"),
+        format!("filter.lfs.smudge={quoted} smudge -- %f"),
+        format!("filter.lfs.clean={quoted} clean -- %f"),
+    ];
+    let (settings, name) = match program {
+        "" => (&settings[..0], "lfs"),
+        _ => (&settings[..], CHOSEN_PROGRAM),
+    };
+    let options = (settings.iter()).flat_map(|setting| ["-c".to_owned(), setting.clone()]);
+    let command = [name, "pull", "--include", &include_pattern(path)].map(str::to_owned);
+
+    options.chain(command).collect()
 }
 
 /// Команда скачивания файла `path`, какой её набрали бы в терминале.
 pub fn pull_command(path: &str) -> String {
-    let [lfs, pull, include, pattern] = pull_arguments(path);
+    let pattern = include_pattern(path);
     let is_plain = |char: char| char.is_alphanumeric() || "/._-+@%:=".contains(char);
     let pattern = match pattern.chars().all(is_plain) {
         true => pattern,
         false => format!("'{}'", pattern.replace('\'', r"'\''")),
     };
 
-    format!("git {lfs} {pull} {include} {pattern}")
-}
-
-/// Настройки git, с которыми команда `lfs` и фильтры файлов запускают программу `program`: в `PATH`
-/// её нет.
-pub fn program_settings(program: &str) -> Vec<String> {
-    let program = format!("'{}'", program.replace('\'', r"'\''"));
-
-    vec![
-        format!("alias.lfs=!{program}"),
-        format!("filter.lfs.process={program} filter-process"),
-        format!("filter.lfs.smudge={program} smudge -- %f"),
-        format!("filter.lfs.clean={program} clean -- %f"),
-    ]
+    format!("git lfs pull --include {pattern}")
 }
 
 /// Ход скачивания по строке `download 1/1 148000/421806 путь`: такие строки `git-lfs` пишет в файл
@@ -176,7 +187,7 @@ mod tests {
     fn pointer_is_known_by_its_content() {
         let pointer = Pointer::parse(pointer_text("421806").as_bytes()).unwrap();
         assert_eq!(pointer.size, 421_806);
-        assert!(pointer.text.ends_with("size 421806"));
+        assert!(pointer.text.ends_with("size 421806\n"));
         let extended = pointer_text("5").replace("oid", "ext-0-foo sha256:00\noid");
         assert_eq!(Pointer::parse(extended.as_bytes()).unwrap().size, 5);
         for text in [
@@ -217,13 +228,17 @@ mod tests {
             pull_command("img/a, [1].png"),
             "git lfs pull --include 'img/a? ?1?.png'"
         );
-        assert_eq!(pull_arguments("a*.png")[3], "a?.png");
-        let settings = program_settings("/o'x/git-lfs");
-        assert_eq!(settings[0], r"alias.lfs=!'/o'\''x/git-lfs'");
         assert_eq!(
-            settings[3],
+            pull_arguments("a*.png", ""),
+            ["lfs", "pull", "--include", "a?.png"]
+        );
+        let arguments = pull_arguments("a.png", "/o'x/git-lfs");
+        assert_eq!(arguments[1], r"alias.chosen-lfs=!'/o'\''x/git-lfs'");
+        assert_eq!(
+            arguments[7],
             r"filter.lfs.clean='/o'\''x/git-lfs' clean -- %f"
         );
+        assert_eq!(arguments[8..], ["chosen-lfs", "pull", "--include", "a.png"]);
     }
 
     #[test]

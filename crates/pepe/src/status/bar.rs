@@ -528,7 +528,7 @@ impl<'a> Bar<'a> {
         let text_width = |text: &str| self.fonts.width(Face::Caption, text, scale);
         let mut right = self.area.width as f32 - Status::LEFT * scale.ui;
         // Без места курсора сведения стоят у самого края.
-        right -= match summary.position.is_empty() {
+        right -= match summary.position.is_empty() && !summary.items.is_empty() {
             true => -Status::GAP * scale.ui,
             false => text_width(&summary.position),
         };

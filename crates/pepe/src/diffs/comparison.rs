@@ -312,7 +312,8 @@ fn committed_version(
 }
 
 fn readable(buffer: Buffer) -> Version {
-    match buffer.is_supported() {
+    // Указатель LFS сравнивается как текст: в коммите записан такой же.
+    match buffer.is_supported() || buffer.is_pointer() {
         true => Version::Text(buffer.snapshot()),
         false => Version::Unreadable,
     }

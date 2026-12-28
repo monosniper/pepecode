@@ -201,22 +201,17 @@ pub(super) fn with_view<R>(
 }
 
 impl Viewers {
-    pub(super) fn press_lfs_button(
-        &mut self,
-        path: &PathBuf,
-        button: LfsButton,
-        cx: &mut Cx<Self>,
-    ) {
+    pub(super) fn press_lfs_button(&mut self, path: &Path, button: LfsButton, cx: &mut Cx<Self>) {
         match button {
-            LfsButton::Download => cx.send(VcsMsg::PullLfs(path.clone())),
-            LfsButton::Cancel => cx.send(VcsMsg::CancelLfsPull(path.clone())),
+            LfsButton::Download => cx.send(VcsMsg::PullLfs(path.to_owned())),
+            LfsButton::Cancel => cx.send(VcsMsg::CancelLfsPull(path.to_owned())),
             LfsButton::CheckAgain => cx.send(RequirementsMsg::Recheck),
             LfsButton::Install => {
                 let question = RequirementQuestion::Install {
                     program: lfs::PROGRAM,
                     purpose: Purpose::Lfs,
                 };
-                let path = path.clone();
+                let path = path.to_owned();
                 let slot = RequestSlot::for_file("need", &path);
                 cx.ask::<Requirements>(question, slot, move |reply| {
                     ViewersMsg::RequirementAnswered {

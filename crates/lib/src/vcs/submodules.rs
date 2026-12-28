@@ -190,7 +190,8 @@ mod tests {
 
     #[test]
     fn only_commits_are_taken_from_the_index() {
-        let output = "160000 1234 0\tlib/a b\0100644 5678 0\tfile\0";
+        let output = "160000 1234 0\tlib/a b\0\
+                      100644 5678 0\tfile\0";
         assert_eq!(recorded_commits(output), [("lib/a b", "1234")]);
         assert_eq!(
             current_commit("# branch.oid 99\0# branch.head x\0"),

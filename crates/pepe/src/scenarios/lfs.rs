@@ -8,11 +8,13 @@ use pepe_ui::{
 };
 
 use super::{
+    git_diffs::page_words,
     harness::Harness,
     vcs::{both_repo, git, refresh, words, write},
 };
 use crate::{
     config::view::ToolCommands,
+    diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
     exec::{
         ComponentId,
         input::{Button, CursorIcon, HitSpot},
@@ -388,7 +390,7 @@ fn program_can_be_chosen_by_its_path() {
         let [call] = &pulls(h)[..] else {
             panic!("{:?}", pulls(h));
         };
-        assert!(call.contains("alias.lfs=!'/opt/lfs/tool'"), "{call}");
+        assert!(call.contains("alias.chosen-lfs=!'/opt/lfs/tool'"), "{call}");
         assert_eq!(state(h, name), None);
     });
 }
@@ -419,6 +421,26 @@ fn only_shown_folders_are_searched_for_pointers() {
         h.click_row("img");
         h.settle();
         assert!(!known(h, "img/new.png"));
+    });
+}
+
+/// Указатель, который сменился вместе с содержимым на сервере, сравнивается построчно.
+#[test]
+fn changed_pointers_are_compared_as_text() {
+    both_repo(FILES, |h| {
+        write(h, "table.md", &POINTER.replace("421806", "5"));
+        refresh(h);
+        h.exec.send(DiffsMsg::Compare(CompareRequest {
+            source: ComparedSource::WorkingCopy,
+            file: None,
+            start_at: StartAt::First,
+            keeps_focus: false,
+        }));
+        h.settle();
+        let words = page_words(h).join(" ");
+        for line in ["size 421806", "size 5"] {
+            assert!(words.contains(line), "{line}: {words}");
+        }
     });
 }
 

@@ -304,7 +304,7 @@ impl Disk {
             // Файл перестал быть текстовым: вкладка остаётся с прежним текстом. Указатель Git LFS
             // его заменяет: содержимое можно скачать.
             DiskState::ForeignContent { buffer, stamp, .. }
-                if text.is_supported && !buffer.is_supported() && buffer.pointer().is_none() =>
+                if text.is_supported && !buffer.is_supported() && !buffer.is_pointer() =>
             {
                 let message = Phrase::NoLongerText(&path.display()).to_string();
                 self.unreadable.insert(path, stamp);

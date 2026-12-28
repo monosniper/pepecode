@@ -7,7 +7,7 @@ use crate::{
     keys::KeyAction,
 };
 
-/// Размеры при масштабе 1: ширина, шапка и ряд кнопок, поля содержимого, его ряды и промежутки.
+/// Размеры при масштабе 1: наименьшая ширина, шапка и ряд кнопок, поля содержимого, его ряды и промежутки.
 const WIDTH: f32 = 480.0;
 const HEAD: f32 = 36.0;
 const PAD: f32 = 12.0;
@@ -32,7 +32,8 @@ pub struct CommitGuard<'a> {
     pub shifts: &'a [(String, String)],
     /// Подпись под списком, если подмодулей больше, чем названо.
     pub rest: &'a str,
-    pub note: &'a str,
+    /// Пояснение и коммит, набранный как код, в конце; пустой - его нет.
+    pub note: (&'a str, &'a str),
     /// Надписи кнопок в порядке `CommitGuardButton::ALL`.
     pub labels: [&'a str; 3],
     pub focus: CommitGuardButton,
@@ -65,6 +66,7 @@ pub struct CommitGuardLayout {
     pub rect: Rect,
     /// Места кнопок в порядке `CommitGuardButton::ALL`.
     buttons: [Rect; 3],
+    shows_key: bool,
 }
 
 impl CommitGuardLayout {
@@ -79,7 +81,27 @@ impl CommitGuardLayout {
             + 2 * scale.size(PAD);
         let height = 2 * scale.size(HEAD) + body;
         let max_width = (window.width as f32 - 2.0 * margin).max(1.0);
-        let width = painter.scaled(WIDTH).min(max_width);
+        let gap = painter.scaled(BUTTON_GAP);
+        let button_widths = |shows_key| {
+            CommitGuardButton::ALL.map(|button| {
+                let label = guard.labels[button as usize];
+                let key = key(guard, button).filter(|_| shows_key);
+
+                match button {
+                    CommitGuardButton::Cancel => {
+                        painter.width(Face::Strong, label) + painter.scaled(2.0 * QUIET_PAD)
+                    }
+                    _ => painter.solid_width(BUTTON, (None, label, key)),
+                }
+            })
+        };
+        let foot_width = |widths: [f32; 3]| {
+            widths.iter().sum::<f32>() + 2.0 * gap + painter.scaled(PAD + BUTTON_PAD)
+        };
+        // Клавиша на кнопке пропадает там, где не помещается.
+        let shows_key = foot_width(button_widths(true)) <= max_width;
+        let widths = button_widths(shows_key);
+        let width = (painter.scaled(WIDTH).max(foot_width(widths))).min(max_width);
         let rect = Rect {
             left: at.0.min(window.width as f32 - margin - width).max(0.0),
             top: (at.1 - height as i32).max(0),
@@ -96,28 +118,18 @@ impl CommitGuardLayout {
             width,
             height: button_height,
         };
-        let width_of = |button: CommitGuardButton| match button {
-            CommitGuardButton::Cancel => {
-                painter.width(Face::Strong, guard.labels[0]) + painter.scaled(2.0 * QUIET_PAD)
-            }
-            _ => painter.solid_width(
-                BUTTON,
-                (None, guard.labels[button as usize], key(guard, button)),
-            ),
-        };
-        let gap = painter.scaled(BUTTON_GAP);
-        let unstage_width = width_of(CommitGuardButton::Unstage);
+        let [cancel_width, commit_width, unstage_width] = widths;
         let unstage_left = rect.right() - painter.scaled(BUTTON_PAD) - unstage_width;
-        let commit_width = width_of(CommitGuardButton::Commit);
         let cancel_left = rect.left + painter.scaled(PAD);
 
         CommitGuardLayout {
             rect,
             buttons: [
-                place(cancel_left, width_of(CommitGuardButton::Cancel)),
+                place(cancel_left, cancel_width),
                 place(unstage_left - gap - commit_width, commit_width),
                 place(unstage_left, unstage_width),
             ],
+            shows_key,
         }
     }
 
@@ -200,7 +212,7 @@ impl CommitGuardLayout {
                 focus,
                 icon: None,
                 label,
-                key: key(guard, button),
+                key: key(guard, button).filter(|_| self.shows_key),
             });
         }
     }
@@ -239,9 +251,14 @@ impl CommitGuardLayout {
             painter.write(Face::Body, guard.rest, at, theme.muted);
             top += step;
         }
-        let note = (painter.fonts).fit(Face::Caption, guard.note, right - left, scale);
-        let note_top = scale.centered(Face::Caption, top, scale.size(NOTE));
+        let (note, commit) = guard.note;
+        let note_row = scale.size(NOTE);
+        let note = painter.fonts.fit(Face::Caption, note, right - left, scale);
+        let note_top = scale.centered(Face::Caption, top, note_row);
         painter.out.text(&note, (left, note_top), theme.muted);
+        let commit_top = scale.centered(Face::Mono, top, note_row);
+        let commit_left = left + note.width() + painter.width(Face::Caption, " ");
+        painter.write(Face::Mono, commit, (commit_left, commit_top), theme.muted);
     }
 }
 
@@ -266,7 +283,7 @@ mod tests {
             text: "В коммит попадёт сдвиг подмодулей",
             shifts: &shifts,
             rest: "и ещё 2",
-            note: "пояснение",
+            note: ("пояснение", "8e04b7d"),
             labels: ["Отмена", "Коммит со сдвигом", "Убрать подмодули из индекса"],
             focus: CommitGuardButton::Unstage,
         };

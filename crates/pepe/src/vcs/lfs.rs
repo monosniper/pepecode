@@ -77,18 +77,13 @@ fn pull(system: &dyn System, path: &Path, program: &str, observer: &Observer) ->
     let output = system.git(directory, &arguments, LOCAL_TIMEOUT)?;
     let (toplevel, prefix) = output.split_once('\n').unwrap_or((&output, ""));
     let name_in_repository = format!("{}{}", prefix.trim_end(), name.to_string_lossy());
-    let settings = match program {
-        "" => Vec::new(),
-        program => lfs::program_settings(program),
-    };
-    let options = settings.iter().flat_map(|setting| ["-c", setting]);
-    let command = lfs::pull_arguments(&name_in_repository);
-    let arguments: Vec<&str> = options.chain(command.iter().map(String::as_str)).collect();
+    let arguments = lfs::pull_arguments(&name_in_repository, program);
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = system.git_for_user(Path::new(toplevel), &arguments, None, observer)?;
     let is_pointer = || {
         let read = system.read(path, None);
 
-        read.is_ok_and(|(buffer, _)| buffer.pointer().is_some())
+        read.is_ok_and(|(buffer, _)| buffer.is_pointer())
     };
 
     // Без настроенных фильтров `git lfs pull` пропускает файл, но отказом это не считает.

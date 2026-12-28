@@ -715,6 +715,7 @@ pub enum UiText {
     SubmoduleGuardTitle,
     SubmoduleGuardText,
     SubmodulesGuardText,
+    SubmoduleAfterPull,
     SubmodulesAfterPull,
     CommitWithShift,
     UnstageSubmodule,

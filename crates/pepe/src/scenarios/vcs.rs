@@ -121,7 +121,7 @@ impl Git {
         if arguments.contains(&self.failing) {
             return Err("нет ответа".into());
         }
-        if let [.., "lfs", "pull", "--include", path] = arguments {
+        if let [.., "lfs" | "chosen-lfs", "pull", "--include", path] = arguments {
             return Ok(self.lfs.pull(dir, path, observer));
         }
         let author = ["-c", "user.name=Мария Котова", "-c", "user.email=m@k"];

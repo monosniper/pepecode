@@ -846,6 +846,7 @@ done
         UiText::SubmoduleGuardTitle => "Submodule Move Is Staged",
         UiText::SubmoduleGuardText => "The commit will include a submodule move",
         UiText::SubmodulesGuardText => "The commit will include submodule moves",
+        UiText::SubmoduleAfterPull => "After a pull, others will get the submodule at",
         UiText::SubmodulesAfterPull => "After a pull, others will get the submodules at these commits",
         UiText::CommitWithShift => "Commit With the Move",
         UiText::UnstageSubmodule => "Unstage the Submodule",

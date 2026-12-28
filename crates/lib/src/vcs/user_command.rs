@@ -145,7 +145,10 @@ fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
         command.env("GIT_SSH_COMMAND", ssh_command);
     }
     // О ходе `git-lfs` говорит только терминалу и файлу; файлом служит тот же stderr.
-    if arguments.iter().any(|argument| argument.as_ref() == "lfs") {
+    if arguments
+        .iter()
+        .any(|argument| lfs::is_lfs(argument.as_ref()))
+    {
         command.env("GIT_LFS_PROGRESS", "/dev/stderr");
     }
 
@@ -321,6 +324,30 @@ mod tests {
             matches!(amend_result, UserResult::Done { .. }),
             "{amend_result:?}"
         );
+    }
+
+    /// Ход `git-lfs` пишет в файл, которым служит stderr: до сообщений он не доходит.
+    #[test]
+    fn progress_of_lfs_is_told_apart_from_its_messages() {
+        let root = repository("user-lfs");
+        let program = root.join("свой 'git-lfs'");
+        let script = "#!/bin/sh\nfor size in 10 55; do\n\
+            echo \"download 1/1 $size/100 $3\" >> \"$GIT_LFS_PROGRESS\"\ndone\necho готово >&2\n";
+        fs::write(&program, script).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
+        let arguments = lfs::pull_arguments("a b.png", &program.to_string_lossy());
+        let percents = RefCell::new(Vec::new());
+        let observer = Observer {
+            on_percent: &|percent| percents.borrow_mut().push(percent),
+            is_needed: &|| true,
+        };
+        let result = run_for_user(&root, &arguments, None, LOCAL_TIMEOUT, &observer);
+        let done = UserResult::Done {
+            output: String::new(),
+            log: "готово".into(),
+        };
+        assert_eq!(result, Ok(done));
+        assert_eq!(*percents.borrow(), [10, 55]);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use pepe_lib::{
@@ -30,8 +31,8 @@ pub(super) fn repository_status(system: &dyn System, root: &Path) -> Option<Repo
 
     Some(RepositoryStatus {
         toplevel,
-        entries,
-        submodules,
+        entries: Arc::new(entries),
+        submodules: Arc::new(submodules),
     })
 }
 

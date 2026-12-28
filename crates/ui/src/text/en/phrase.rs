@@ -820,9 +820,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::SubmoduleShift { old, new } => write!(f, "submodule: {old} → {new}"),
         Phrase::SubmoduleCommit(commit) => write!(f, "submodule: {commit}"),
-        Phrase::AfterPull(commit) => {
-            write!(f, "After a pull, others will get the submodule at {commit}")
-        }
         Phrase::LfsOnServer { kind, facts } => {
             let kind = lfs_kind(kind);
 

@@ -56,8 +56,10 @@ const ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
 ];
 
-/// Отступ окошка от края панели и от черты над полем коммита при масштабе 1.
+/// Отступ окошка от края окна, а у открытой вкладки - от её края, и от черты над полем коммита при
+/// масштабе 1.
 const LEFT: f32 = 12.0;
+const TAB_LEFT: f32 = 6.0;
 const BOTTOM_GAP: f32 = 2.0;
 /// Насколько окошко выше низа окна, если вкладка "Изменения" закрыта.
 const BOTTOM: f32 = 150.0;
@@ -94,12 +96,12 @@ impl Guard {
         let (text, note, unstage) = match &self.shifts[..] {
             [shift] => (
                 UiText::SubmoduleGuardText,
-                Phrase::AfterPull(short_hash(&shift.new)).to_string(),
+                (t(UiText::SubmoduleAfterPull), short_hash(&shift.new)),
                 UiText::UnstageSubmodule,
             ),
             _ => (
                 UiText::SubmodulesGuardText,
-                t(UiText::SubmodulesAfterPull).to_owned(),
+                (t(UiText::SubmodulesAfterPull), ""),
                 UiText::UnstageSubmodules,
             ),
         };
@@ -109,8 +111,8 @@ impl Guard {
             text: t(text),
             shifts: &shifts,
             rest: &rest,
-            note: &note,
-            labels: [t(UiText::Cancel), t(UiText::CommitWithShift), t(unstage)],
+            note,
+            labels: [t(UiText::Dismiss), t(UiText::CommitWithShift), t(unstage)],
             focus: self.focus,
         })
     }
@@ -140,7 +142,10 @@ impl Guard {
                 let tab_layout = ChangesLayout::new(&painter, rect, ("", "", false));
                 let bottom = (rect.top + tab_layout.list_height) as i32;
 
-                (rect.left as f32 + left, bottom - (BOTTOM_GAP * ui) as i32)
+                (
+                    rect.left as f32 + TAB_LEFT * ui,
+                    bottom - (BOTTOM_GAP * ui) as i32,
+                )
             }
             None => (left, window.height as i32 - (BOTTOM * ui) as i32),
         };

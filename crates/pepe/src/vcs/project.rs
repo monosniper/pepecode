@@ -376,8 +376,8 @@ impl Vcs {
         let status = status.unwrap_or_else(|| {
             Arc::new(RepositoryStatus {
                 toplevel: PathBuf::new(),
-                entries: Vec::new(),
-                submodules: Vec::new(),
+                entries: Arc::default(),
+                submodules: Arc::default(),
             })
         });
         let statuses = Arc::new(colored_names(&self.root, &status));
@@ -414,10 +414,7 @@ impl Vcs {
         let old = self.repository.get(&());
         let is_fresh = status.is_some();
         let known = match status {
-            Some(status) => Some((
-                Arc::new(status.entries.clone()),
-                Arc::new(status.submodules.clone()),
-            )),
+            Some(status) => Some((Arc::clone(&status.entries), Arc::clone(&status.submodules))),
             None => old.map(|old| (Arc::clone(&old.entries), Arc::clone(&old.submodules))),
         };
         let git_dir = self.local_branches.git_dirs.first();

@@ -50,8 +50,8 @@ impl Viewers {
         let content = match kind {
             ContentKind::LfsPointer => {
                 let text = cx.read::<Text>(&path.to_owned());
-                let pointer = text.and_then(|text| text.snapshot.pointer());
-                let Some(pointer) = pointer.and_then(|it| Pointer::parse(it.as_bytes())) else {
+                let pointer = text.map(|text| text.snapshot.text()).unwrap_or_default();
+                let Some(pointer) = Pointer::parse(pointer.as_bytes()) else {
                     return;
                 };
 

@@ -64,12 +64,11 @@ impl ContentKind {
         }
     }
 
-    /// Чем показан прочитанный файл `path`; `pointer` - указатель, который нашёлся вместо
-    /// содержимого.
-    pub fn of_read(path: &Path, pointer: Option<&std::sync::Arc<str>>) -> Self {
-        match pointer {
-            Some(_) => Self::LfsPointer,
-            None => Self::of(path),
+    /// Чем показан прочитанный файл `path`; `is_pointer` - вместо содержимого нашёлся указатель.
+    pub fn of_read(path: &Path, is_pointer: bool) -> Self {
+        match is_pointer {
+            true => Self::LfsPointer,
+            false => Self::of(path),
         }
     }
 
@@ -121,15 +120,16 @@ mod tests {
             std::fs::write(&path, &pointer).unwrap();
             let buffer = ContentKind::read(&path, None).unwrap();
             assert!(!buffer.is_supported());
-            assert_eq!(buffer.pointer().map(|it| &**it), Some(pointer.trim_end()));
-            let kind = ContentKind::of_read(&path, buffer.pointer());
+            assert!(buffer.is_pointer());
+            assert_eq!(buffer.snapshot().text(), pointer);
+            let kind = ContentKind::of_read(&path, buffer.is_pointer());
             assert_eq!(kind, ContentKind::LfsPointer);
             assert!(!kind.edits_text());
             std::fs::write(&path, "другое").unwrap();
             let replaced = ContentKind::read(&path, None).unwrap();
             assert!(!replaced.same_as(&buffer.snapshot()));
             assert_eq!(
-                ContentKind::of_read(&path, replaced.pointer()),
+                ContentKind::of_read(&path, replaced.is_pointer()),
                 ContentKind::of(&path)
             );
         }

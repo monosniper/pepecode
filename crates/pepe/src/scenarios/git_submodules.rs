@@ -11,15 +11,17 @@ use pepe_ui::{
         DEFAULT_STYLE, Item,
         parts::{ChangesSpot, CommitGuardButton, TooltipCard},
     },
-    git_status::SubmoduleState,
+    git_status::{GitStatus, SubmoduleState},
     text::{Phrase, UiText, t},
 };
 
 use super::{
+    git_diffs::page_words,
     harness::Harness,
     vcs::{git_command, press, refresh, text_color, words, write},
 };
 use crate::{
+    diffs::msg::{CompareRequest, ComparedFile, ComparedSource, DiffsMsg, StartAt},
     exec::{
         ComponentId,
         input::{Button, CursorIcon, HitSpot, TOOLTIP_DELAY, TooltipText},
@@ -297,6 +299,29 @@ fn changed_lines_of_a_submodule_file_come_from_its_repository() {
     });
 }
 
+/// Файл подмодуля сравнивается с коммитом своего репозитория.
+#[test]
+fn submodule_file_is_compared_with_its_own_commit() {
+    both(|h| {
+        write(h, "libs/sub/in.txt", "раз\nправка\n");
+        h.open("libs/sub/in.txt", false);
+        h.settle();
+        h.exec.send(DiffsMsg::Compare(CompareRequest {
+            source: ComparedSource::WorkingCopy,
+            file: Some(ComparedFile {
+                path: "libs/sub/in.txt".into(),
+                original: None,
+                status: GitStatus::Modified,
+            }),
+            start_at: StartAt::First,
+            keeps_focus: false,
+        }));
+        h.settle();
+        let words = page_words(h).join(" ");
+        assert!(words.contains("правка") && words.contains("два"), "{words}");
+    });
+}
+
 /// О переходе подмодуля на другой коммит говорит слежка за его каталогом git.
 #[test]
 fn checkout_inside_a_submodule_is_noticed() {
@@ -446,7 +471,7 @@ fn canceled_question_changes_nothing() {
         assert!(!guard_is_open(h));
         assert_eq!(status(h), staged);
         press(h, "Ctrl+Enter");
-        let at = h.label(&GUARD, t(UiText::Cancel));
+        let at = h.label(&GUARD, t(UiText::Dismiss));
         h.exec.move_pointer(at);
         let hovered = h.see::<PointerTarget>(&()).unwrap().hovered.clone();
         let cancel = HitSpot::CommitGuard(CommitGuardButton::Cancel);

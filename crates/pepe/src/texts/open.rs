@@ -354,7 +354,7 @@ impl OpenText {
 
     /// Чем показан файл `path` с этим содержимым.
     pub(super) fn content_kind(&self, path: &Path) -> ContentKind {
-        ContentKind::of_read(path, self.editor.buffer().pointer())
+        ContentKind::of_read(path, self.editor.buffer().is_pointer())
     }
 
     pub(super) fn set_detected_indentation(&mut self, layer: IndentationLayer) {
