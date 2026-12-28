@@ -1,7 +1,7 @@
 //! Наблюдаемое словами для принятых итогов: записей `replay/` и таблицы клавиш.
 
 use pepe_ui::{
-    draw::parts::Focus,
+    draw::parts::{DIRECTORY_FIELD, Focus, MASK_FIELD},
     text::{UiText, t},
 };
 
@@ -67,8 +67,13 @@ impl Harness {
         let (text, switches, replace_focused) =
             (&prompt.text, prompt.switches, prompt.replace_focused);
         let replacement_words = replacement_words.unwrap_or_default();
+        let scope_words = match (&*prompt.scope, prompt.focused_field) {
+            ("", DIRECTORY_FIELD | MASK_FIELD) => " везде".to_owned(),
+            ("", _) => String::new(),
+            (scope, _) => format!(" {scope:?}"),
+        };
         let words = format!(
-            "{label} {text:?}{replacement_words} {switches:?} замена в фокусе {replace_focused}"
+            "{label} {text:?}{replacement_words}{scope_words} {switches:?} замена в фокусе {replace_focused}"
         );
         let rows = prompt.rows.filter(|_| prompt.kind == SearchKind::File);
         let list_words = rows.map(|rows| match rows.count {

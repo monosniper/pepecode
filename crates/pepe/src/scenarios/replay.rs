@@ -50,7 +50,7 @@ use crate::{
 };
 
 /// Работы чтения: место запроса и слово, которым работа названа в итогах.
-const JOBS: [(&str, &str); 7] = [
+const JOBS: [(&str, &str); 8] = [
     ("dir", "чтение каталога"),
     ("open", "открытие файла"),
     ("check", "сверка с диском"),
@@ -58,15 +58,17 @@ const JOBS: [(&str, &str); 7] = [
     ("reread", "перечитать файл"),
     ("place lines", "строки мест"),
     ("namespace", "пространство имён"),
+    ("scope-dir", "проверка директории"),
 ];
 
 /// То же для работ поиска.
-const SEARCH_WORKS: [(&str, &str); 5] = [
+const SEARCH_WORKS: [(&str, &str); 6] = [
     ("find", "поиск в файле"),
     ("grep", "поиск по проекту"),
     ("walk", "индекс файлов"),
     ("rank", "ранжирование"),
     ("swap", "замена по проекту"),
+    ("scope-dirs", "директории проекта"),
 ];
 
 /// То же для работ `Session`.
@@ -97,6 +99,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         // Новое окно открывает система: для итогов это не работа.
         (WorkQueue::Windows, _) => None,
         (WorkQueue::Keyring, _) => Some("связка ключей"),
+        (WorkQueue::Programs, Some("code fonts")) => Some("поиск шрифтов"),
         (WorkQueue::Programs, Some("format")) => Some("форматирование"),
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
         (WorkQueue::Programs, Some("save dialog")) => Some("окно сохранения"),

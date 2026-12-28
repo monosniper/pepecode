@@ -13,6 +13,7 @@ use pepe_lib::{
         replace::{ReplaceError, prepare_replacement, replaced_text},
         scan::{self, FoundLines, OpenTexts},
     },
+    search::scope::SearchScope,
 };
 use pepe_ui::text::{Phrase, UiText, t};
 
@@ -22,6 +23,7 @@ pub struct ProjectQuery {
     pub query: Arc<Query>,
     /// Искомое в том виде, в каком его набрали.
     pub text: String,
+    pub scope: SearchScope,
     pub open_texts: OpenTexts,
 }
 
@@ -29,6 +31,7 @@ pub struct ProjectQuery {
 pub struct ProjectMatches {
     /// Искомое и переключатели.
     pub query: (String, SearchFlags),
+    pub scope: SearchScope,
     pub lines: Arc<[FoundLine]>,
     /// Нашлось больше, чем в `lines`.
     pub is_truncated: bool,
@@ -46,6 +49,7 @@ pub fn search_project(
         root,
         query,
         text,
+        scope,
         open_texts,
     } = project_query;
     let is_cancelled = || !is_needed();
@@ -53,16 +57,17 @@ pub fn search_project(
         lines,
         is_truncated,
         is_incomplete,
-    } = scan::search(root, query, open_texts, &is_cancelled);
+    } = scan::search((root, scope), query, open_texts, &is_cancelled);
     let needs_suggestion = lines.is_empty() && is_needed() && !query.flags().regex;
 
     ProjectMatches {
         query: (text.clone(), query.flags()),
+        scope: scope.clone(),
         lines: lines.into(),
         is_truncated,
         is_incomplete,
         suggestion: needs_suggestion
-            .then(|| scan::suggest_name(root, text, &is_cancelled))
+            .then(|| scan::suggest_name((root, scope), text, &is_cancelled))
             .flatten(),
     }
 }
@@ -70,6 +75,8 @@ pub fn search_project(
 #[derive(Debug)]
 pub struct Replacement {
     pub root: PathBuf,
+    /// Где заменять.
+    pub scope: SearchScope,
     pub query: Arc<Query>,
     pub new_text: String,
 }

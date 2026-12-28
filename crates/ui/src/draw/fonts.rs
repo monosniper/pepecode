@@ -1,5 +1,6 @@
 //! Шрифты и кэш разложенных строк: по нему же измеряется ширина текста.
 
+pub(crate) mod code_font;
 pub(crate) mod face;
 pub(crate) mod glyphs;
 pub(crate) mod visual_order;
@@ -23,7 +24,10 @@ use pepe_core::{
 use super::{Face, FontDatabase, Scale};
 use crate::draw::{
     fonts::{
-        glyphs::{LaidOutLine, Tabs, add_system, own_fonts, shape_at, shape_visible},
+        code_font::{CodeFace, CodeFontChoice, CodeFontSearch, CodeFontStatus},
+        glyphs::{
+            Font, LaidOutLine, Tabs, add_system, own_fonts, shape_at, shape_font, shape_visible,
+        },
         visual_order::OrderedPlaces,
     },
     work_counts::count_laid_line,
@@ -47,6 +51,12 @@ impl Line {
 
     pub fn width(&self) -> f32 {
         self.layout.width
+    }
+
+    /// Сколько в строке глифов: у лигатуры их бывает меньше, чем знаков.
+    #[cfg(any(test, feature = "drawn"))]
+    pub fn glyph_count(&self) -> usize {
+        self.layout.glyphs.len()
     }
 
     /// Расстояние от верха строки до базовой линии.
@@ -326,8 +336,23 @@ struct OrderedLine {
     parts: Vec<(Range<usize>, Arc<Line>, u64)>,
 }
 
+/// Строка образца: семейство, кегль и высота строки в битах `f32`, текст.
+type SampleKey = (Box<str>, u32, u32, Box<str>);
+
 struct Inner {
     system: FontSystem,
+    chosen_code_font: CodeFontChoice,
+    /// Действующий шрифт кода: выбранный, а пока он не найден - встроенный.
+    code_face: CodeFace,
+    /// Пришли ли шрифты системы. До этого неизвестно, есть ли среди них выбранный.
+    has_system_fonts: bool,
+    /// Сколько раз сменились шрифты и сколько раз из них приходили шрифты системы.
+    version: u32,
+    system_version: u32,
+    /// Шрифты образцов в списке выбора; `None` - семейство не подходит.
+    sample_faces: HashMap<Box<str>, Option<CodeFace>>,
+    /// Разложенные образцы: каждый с номером кадра, которому он понадобился последним.
+    samples: HashMap<SampleKey, (Arc<Line>, u64)>,
     /// Разложенные строки по виду, а внутри вида - по тексту.
     lines_by_style: HashMap<LineStyleKey, Lines>,
     /// Раздвинутые строки по адресу исходной и раздвинутым местам. Кадры сравнивают строки по
@@ -336,6 +361,15 @@ struct Inner {
     /// Строки, разложенные по частям: по адресу порядка, масштабу интерфейса и размеру кода.
     ordered_lines: HashMap<(usize, u32, u32), OrderedLine>,
     frame: u64,
+}
+
+impl Inner {
+    /// Выбранный шрифт кода, а если его нет - встроенный.
+    fn find_code_face(&mut self) -> CodeFace {
+        let chosen_face = CodeFace::find(&mut self.system, &self.chosen_code_font.family);
+
+        chosen_face.unwrap_or_else(|| CodeFace::built_in(&mut self.system))
+    }
 }
 
 /// Шрифты: измеряют текст и хранят разложенные строки. Чтение меняет только кэш, поэтому он лежит в
@@ -353,9 +387,19 @@ impl Default for Fonts {
 impl Fonts {
     /// Встроенные шрифты.
     pub fn new() -> Self {
+        let mut system = own_fonts();
+        let code_face = CodeFace::built_in(&mut system);
+
         Fonts {
             inner: RefCell::new(Inner {
-                system: own_fonts(),
+                system,
+                chosen_code_font: CodeFontChoice::default(),
+                code_face,
+                has_system_fonts: false,
+                version: 0,
+                system_version: 0,
+                sample_faces: HashMap::new(),
+                samples: HashMap::new(),
                 lines_by_style: HashMap::new(),
                 spread_lines: HashMap::new(),
                 ordered_lines: HashMap::new(),
@@ -365,13 +409,115 @@ impl Fonts {
     }
 
     /// Добавляет шрифты системы запасными: в них ищутся эмодзи, CJK и письменности, которых нет во
-    /// встроенных.
+    /// встроенных. Среди них же ищется выбранный шрифт кода.
     pub fn system(&mut self, database: &FontDatabase) {
         let inner = self.inner.get_mut();
         add_system(&mut inner.system, database);
+        inner.has_system_fonts = true;
+        inner.code_face = inner.find_code_face();
+        inner.version += 1;
+        inner.system_version += 1;
         inner.lines_by_style.clear();
         inner.spread_lines.clear();
         inner.ordered_lines.clear();
+        inner.sample_faces.clear();
+        inner.samples.clear();
+    }
+
+    /// Делает выбранным шрифт кода `choice`; возвращает, другим ли стал вид кода. Ненайденный
+    /// шрифт остаётся выбранным: он начнёт действовать, когда найдётся.
+    pub fn choose_code_font(&mut self, choice: CodeFontChoice) -> bool {
+        let inner = self.inner.get_mut();
+        if inner.chosen_code_font == choice {
+            return false;
+        }
+        inner.chosen_code_font = choice;
+        inner.code_face = inner.find_code_face();
+        inner.version += 1;
+        // Строки шрифта интерфейса остаются прежними.
+        inner
+            .lines_by_style
+            .retain(|(face, ..), _| !face.is_code_font());
+        inner.spread_lines.clear();
+        inner.ordered_lines.clear();
+
+        true
+    }
+
+    pub fn code_font_status(&self) -> CodeFontStatus {
+        let inner = self.inner.borrow();
+
+        CodeFontStatus {
+            is_missing: inner.has_system_fonts
+                && *inner.code_face.family != *inner.chosen_code_font.family,
+            supports_ligatures: inner.code_face.supports_ligatures(),
+        }
+    }
+
+    /// Номер вида шрифтов: он другой, когда сменились шрифт кода, лигатуры или шрифты системы.
+    pub fn version(&self) -> u32 {
+        self.inner.borrow().version
+    }
+
+    /// Номер набора шрифтов системы: пока он прежний, прежние и найденные `code_font_search`.
+    pub fn system_version(&self) -> u32 {
+        self.inner.borrow().system_version
+    }
+
+    /// Высота строки кода при масштабе 1.
+    pub fn code_line(&self) -> f32 {
+        self.inner.borrow().code_face.line_height
+    }
+
+    /// Поиск моноширинных шрифтов среди известных сейчас.
+    pub fn code_font_search(&self) -> CodeFontSearch {
+        CodeFontSearch::new(&self.inner.borrow().system)
+    }
+
+    /// Образец `text`, написанный семейством `family` с лигатурами: кегль и высота строки `size`
+    /// при масштабе 1. Если семейство не подходит, образец написан шрифтом кода.
+    pub fn sample(&self, family: &str, size: (f32, f32), text: &str, scale: Scale) -> Arc<Line> {
+        let Inner {
+            system,
+            code_face,
+            sample_faces,
+            samples,
+            frame,
+            ..
+        } = &mut *self.inner.borrow_mut();
+        let (font_size, line_height) = (size.0 * scale.ui, size.1 * scale.ui);
+        let key = (
+            family.into(),
+            font_size.to_bits(),
+            line_height.to_bits(),
+            text.into(),
+        );
+        let (line, used_at) = samples.entry(key).or_insert_with(|| {
+            count_laid_line();
+            let sample_face = (sample_faces.entry(family.into()))
+                .or_insert_with(|| CodeFace::find(system, family));
+            let face = sample_face.as_ref().unwrap_or(code_face);
+            let font = Font {
+                code_face: Some(face),
+                has_ligatures: true,
+                size: font_size,
+                line: line_height.round(),
+                weight: face.weight.0,
+                tabs: Tabs {
+                    width: TAB_WIDTH,
+                    start_cell: 0,
+                },
+            };
+            let line = Line {
+                layout: shape_font(system, text, font, None),
+                text: text.into(),
+            };
+
+            (Arc::new(line), *frame)
+        });
+        *used_at = *frame;
+
+        Arc::clone(line)
     }
 
     /// Отмечает начало кадра. Если кэш переполнен, забывает строки, которые не понадобились в
@@ -388,6 +534,7 @@ impl Fonts {
         }
         let last_frame = inner.frame;
         inner.spread_lines.retain(|_, it| it.used_at >= last_frame);
+        (inner.samples).retain(|_, (_, used_at)| *used_at >= last_frame);
         inner.ordered_lines.retain(|_, line| {
             line.parts.retain(|(.., used_at)| *used_at >= last_frame);
 
@@ -471,10 +618,15 @@ impl Fonts {
         let cell = self.cell(scale);
         let Inner {
             system,
+            code_face,
             ordered_lines,
             frame,
             ..
         } = &mut *self.inner.borrow_mut();
+        let scale = Scale {
+            code_line: code_face.line_height,
+            ..scale
+        };
         let key = (
             Arc::as_ptr(order).addr(),
             scale.ui.to_bits(),
@@ -493,7 +645,7 @@ impl Fonts {
         count_laid_line();
         let places = &ordered_line.places;
         let line = Arc::new(Line {
-            layout: shape_visible(system, places, &cells, (scale.ui, scale.code)),
+            layout: shape_visible(system, places, &cells, code_face, scale),
             text: Arc::clone(&order.text),
         });
         (ordered_line.parts).push((cells, Arc::clone(&line), *frame));
@@ -509,10 +661,17 @@ impl Fonts {
     ) -> Arc<Line> {
         let Inner {
             system,
+            chosen_code_font,
+            code_face,
             lines_by_style,
             frame,
             ..
         } = &mut *self.inner.borrow_mut();
+        // Вид с новой высотой строки публикуется позже, чем сменился шрифт.
+        let scale = Scale {
+            code_line: code_face.line_height,
+            ..scale
+        };
         let style = (
             face,
             tabs,
@@ -532,7 +691,8 @@ impl Fonts {
                 system,
                 text,
                 (face, tabs, direction),
-                (scale.ui, scale.code),
+                (code_face, chosen_code_font.has_ligatures),
+                scale,
             ),
             text: text.into(),
         });

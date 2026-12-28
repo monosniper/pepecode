@@ -86,7 +86,7 @@ fn find(h: &mut Harness, text: &str) {
 
 /// Наводит указатель на части окошка поиска по порядку и возвращает точку кнопки с подсказкой
 /// `name`.
-fn button_point(h: &mut Harness, name: &str) -> Point {
+pub(super) fn button_point(h: &mut Harness, name: &str) -> Point {
     let panel_place = place_of(&h.exec, &INPUT_LINE).unwrap();
     let mut y = panel_place.y + 8.0;
     while y < panel_place.y + panel_place.height {
@@ -1127,6 +1127,7 @@ const REPLACE_FILES: &[(&str, &str)] = &[
 /// Открывает `a-open.txt` и `shown.txt`, набирает запрос и шаблон замены и ждёт найденного. В
 /// предпросмотре - уже открытый `a-open.txt`.
 fn prepare_replace(h: &mut Harness) {
+    h.resize(800.0, 500.0);
     h.open("a-open.txt", false);
     h.open("shown.txt", false);
     h.key("Ctrl+Shift+R");

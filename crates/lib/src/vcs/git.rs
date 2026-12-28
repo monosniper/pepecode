@@ -579,7 +579,11 @@ mod tests {
             for arguments in calls {
                 let _ = launch(&project, arguments, process::LOCAL_TIMEOUT);
             }
-            crate::search::project_search::scan::suggest_name(&project, "main", &|| false);
+            crate::search::project_search::scan::suggest_name(
+                (&project, &Default::default()),
+                "main",
+                &|| false,
+            );
         }
     }
 

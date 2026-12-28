@@ -19,7 +19,7 @@ use pepe_ui::{
 
 use super::msg::{PasteField, SettingsScreenMsg};
 use super::{
-    OpenScreen, ScreenInputs, SettingsScreen,
+    FocusedField, OpenScreen, ScreenInputs, SettingsScreen,
     rows::{KEYS, SECTIONS},
     view::SettingsKeys,
 };
@@ -226,6 +226,9 @@ impl SettingsScreen {
         let Some(screen) = self.screen.get(&()) else {
             return;
         };
+        if screen.font_list.is_some() {
+            return self.font_list_action(action, cx);
+        }
         if screen.gitlab.is_some() {
             if matches!(action, KeyAction::ListAccept | KeyAction::CommonCancel) {
                 return self.submit_gitlab(cx);
@@ -319,15 +322,20 @@ impl SettingsScreen {
         let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        let is_search_edited = match screen.gitlab.as_mut() {
-            Some(field) => {
-                field.insert_typed(text);
-                false
+        let focused_field = screen.focused_field();
+        if screen.field_mut().insert_typed(text) == FieldOutcome::Edited {
+            self.field_edited(focused_field, cx);
+        }
+    }
+
+    /// Текст поля `field` другой: найденное в нём ищется заново.
+    fn field_edited(&mut self, field: Option<FocusedField>, cx: &mut Cx<Self>) {
+        match field {
+            Some(FocusedField::Keys { .. }) => {
+                self.apply_keys_outcome(KeysOutcome::SearchChanged, cx);
             }
-            None => screen.keys.field_mut().insert_typed(text) == FieldOutcome::Edited,
-        };
-        if is_search_edited {
-            self.apply_keys_outcome(KeysOutcome::SearchChanged, cx);
+            Some(FocusedField::Fonts) => self.font_query_changed(cx),
+            Some(FocusedField::Gitlab) | None => {}
         }
     }
 
@@ -349,13 +357,16 @@ impl SettingsScreen {
         let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
-        match (target, screen.gitlab.as_mut()) {
-            (PasteField::Gitlab, Some(field)) => field.paste(&text),
-            (PasteField::KeySearch, None) if screen.section == KEYS => {
-                screen.keys.field_mut().paste(&text);
-                self.apply_keys_outcome(KeysOutcome::SearchChanged, cx);
-            }
-            _ => {}
+        let focused_field = screen.focused_field();
+        let is_target = match focused_field {
+            Some(FocusedField::Gitlab) => target == PasteField::Gitlab,
+            Some(FocusedField::Keys { .. }) => target == PasteField::KeySearch,
+            Some(FocusedField::Fonts) => target == PasteField::FontSearch,
+            None => false,
+        };
+        if is_target {
+            screen.field_mut().paste(&text);
+            self.field_edited(focused_field, cx);
         }
     }
 

@@ -3,8 +3,11 @@
 
 use std::path::PathBuf;
 
-use pepe_lib::editor::tabs::PathForm;
-use pepe_ui::{draw::parts::FilesHeaderSpot, text::Phrase};
+use pepe_lib::{editor::tabs::PathForm, infra::util::relative};
+use pepe_ui::{
+    draw::parts::FilesHeaderSpot,
+    text::{Phrase, UiText, t},
+};
 
 use super::panel;
 use super::tree::TreeState;
@@ -21,14 +24,20 @@ use crate::{
         view::{FileClipboard, NameField},
     },
     layout::msg::LayoutMsg,
-    popup::msg::{Anchor, PopupMsg},
+    popup::msg::{Anchor, MenuLabel, PopupMsg},
+    search::msg::{GrepStart, SearchMsg},
     status::msg::StatusMsg,
     texts::msg::TextsMsg,
 };
 
 impl Files {
     /// Открывает у точки `at` меню действий, вызванное нажатием в `spot`.
-    fn open_menu(actions: Vec<KeyAction>, at: Point, spot: HitSpot, cx: &mut Cx<Self>) {
+    fn open_menu(
+        (actions, labels): (Vec<KeyAction>, Vec<MenuLabel>),
+        at: Point,
+        spot: HitSpot,
+        cx: &mut Cx<Self>,
+    ) {
         let menu_action = Action::Menu;
         cx.send(PopupMsg::Menu {
             cause: OpenCause {
@@ -39,7 +48,7 @@ impl Files {
             anchor: Anchor::Point(at),
             actions,
             enabled: Vec::new(),
-            labels: Vec::new(),
+            labels,
         });
     }
 
@@ -52,10 +61,31 @@ impl Files {
         if !tree_state.tree.is_marked(row) {
             tree_state.tree.select(row);
         }
-        let is_file = tree_state.tree.nodes().get(row).is_some_and(|it| !it.dir);
+        let node = tree_state.tree.nodes().get(row);
+        let is_file = node.is_some_and(|it| !it.dir);
+        let folder = node.filter(|it| it.dir);
+        let labels = folder.map_or(Vec::new(), |node| {
+            let path = relative(&node.path, tree_state.tree.root()).to_string_lossy();
+            let label = |action, title, detail: String| MenuLabel {
+                action,
+                title: t(title).into(),
+                detail,
+            };
+            let place = Phrase::DirectoryWithNested(&path).to_string();
+
+            vec![
+                label(KeyAction::FindProject, UiText::FindInFolder, place),
+                label(
+                    KeyAction::ReplaceProject,
+                    UiText::ReplaceInFolder,
+                    String::new(),
+                ),
+            ]
+        });
         let has_clipboard = cx.read::<FileClipboard>(&()).is_some();
         let is_available = |action: &KeyAction| match action {
             KeyAction::ListOpenAside => is_file,
+            KeyAction::FindProject | KeyAction::ReplaceProject => !is_file,
             KeyAction::EditPaste => has_clipboard,
             _ => true,
         };
@@ -64,7 +94,7 @@ impl Files {
             .filter(is_available)
             .chain(PATH_ACTIONS)
             .collect();
-        Self::open_menu(actions, at, HitSpot::Row(row), cx);
+        Self::open_menu((actions, labels), at, HitSpot::Row(row), cx);
     }
 
     pub(super) fn press_header_button(&mut self, spot: FilesHeaderSpot, cx: &mut Cx<Self>) {
@@ -79,7 +109,8 @@ impl Files {
                     Point { x, y: y + height },
                     [KeyAction::TreeNewFile, KeyAction::TreeNewFolder],
                 );
-                Self::open_menu(actions.into(), at, HitSpot::FilesPanelHeader(spot), cx);
+                let spot = HitSpot::FilesPanelHeader(spot);
+                Self::open_menu((actions.into(), Vec::new()), at, spot, cx);
             }
             FilesHeaderSpot::Hide => cx.send(LayoutMsg::TogglePanel),
             FilesHeaderSpot::Segment(0) => self.close_lists(cx),
@@ -153,7 +184,21 @@ impl Files {
         cx.send(FileOpsMsg::CreateFolder { base: parent });
     }
 
-    pub(super) fn run_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
+    /// Поиск или замена по проекту: на директории - в ней, на файле - во всём проекте.
+    fn search_project(&self, cause: OpenCause, replace: bool, cx: &mut Cx<Self>) {
+        let node = self.tree.get(&()).and_then(|tree_state| {
+            let folder = tree_state.selected_node().filter(|node| node.dir)?;
+
+            Some(relative(&folder.path, tree_state.tree.root()).to_owned())
+        });
+        cx.send(SearchMsg::Grep {
+            cause,
+            replace,
+            start: node.map_or(GrepStart::WholeProject, GrepStart::Directory),
+        });
+    }
+
+    pub(super) fn run_action(&mut self, action: KeyAction, spot: HitSpot, cx: &mut Cx<Self>) {
         let Some(tree_state) = self.tree.get(&()) else {
             return;
         };
@@ -172,6 +217,13 @@ impl Files {
                 if let Some(tree_state) = self.tree_for_selection(cx) {
                     tree_state.tree.mark_all();
                 }
+            }
+            KeyAction::FindProject | KeyAction::ReplaceProject => {
+                let cause = OpenCause {
+                    action: Action::Key(action),
+                    spot,
+                };
+                self.search_project(cause, action == KeyAction::ReplaceProject, cx);
             }
             KeyAction::TreeNewFile => cx.send(TextsMsg::New {
                 folder: self.target_folder(),

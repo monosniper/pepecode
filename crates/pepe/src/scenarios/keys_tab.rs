@@ -259,7 +259,8 @@ fn search_by_press_finds_the_last_stroke_and_toggles_off() {
         click_spot(h, KeySpot::ByPress, HEADER_POINT);
         h.key("Ctrl+W");
         h.key("Alt+D");
-        assert_eq!(visible_actions(h), [KeyAction::EditDuplicate]);
+        let with_shortcut = [KeyAction::EditDuplicate, KeyAction::FindDirectory];
+        assert_eq!(visible_actions(h), with_shortcut);
         assert_eq!(h.tabs(), tabs, "Ctrl+W исполнено");
         click_spot(h, KeySpot::ByPress, HEADER_POINT);
         assert_eq!(

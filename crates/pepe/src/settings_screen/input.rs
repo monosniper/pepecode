@@ -81,6 +81,7 @@ impl SettingsScreen {
         match row_effect(action, step, card, &inputs.settings) {
             RowEffect::Store(key, value) => cx.send(ConfigMsg::Store(vec![(key, Some(value))])),
             RowEffect::OpenSettings | RowEffect::CheckCode(None) => cx.send(ConfigMsg::OpenFile),
+            RowEffect::ChooseCodeFont => self.open_font_list(cx),
             RowEffect::ToggleFormat(module) => self.toggle_format(module, cx),
             RowEffect::EditGitlab => {
                 let text = self.gitlab_host(cx).unwrap_or_default();
@@ -155,6 +156,9 @@ impl SettingsScreen {
             return;
         };
         let section = screen.section;
+        if screen.font_list.is_some() {
+            return self.click_with_font_list((spot, point, clicks), cx);
+        }
         let is_edited_field = screen.gitlab.is_some()
             && matches!(spot, Some(SettingsSpot::Field(index)) if index == screen.row);
         if !is_edited_field {
@@ -190,22 +194,26 @@ impl SettingsScreen {
                     cx.capture_pointer(capture);
                 }
             }
-            None => {}
+            Some(SettingsSpot::Spot(SettingsPart::Font(_) | SettingsPart::FontList)) | None => {}
         }
         self.sync_field(cx);
     }
 
     /// Обрабатывает щелчок в поле. Если это поле GitLab и его ещё не правят, щелчок начинает
     /// правку.
-    fn press_field(&mut self, (index, point, clicks): (usize, Point, usize), cx: &mut Cx<Self>) {
+    pub(super) fn press_field(
+        &mut self,
+        (index, point, clicks): (usize, Point, usize),
+        cx: &mut Cx<Self>,
+    ) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
         let Some(screen) = self.screen.get(&()) else {
             return;
         };
-        let (section, is_editing_gitlab) = (screen.section, screen.gitlab.is_some());
-        if section != KEYS && !is_editing_gitlab {
+        let section = screen.section;
+        if screen.focused_field().is_none() {
             if let Some(screen) = self.screen.get_mut(&(), cx) {
                 screen.row = index;
             }
@@ -222,11 +230,7 @@ impl SettingsScreen {
             if section == KEYS {
                 screen.keys.close_popup();
             }
-            let field = match screen.gitlab.as_mut() {
-                Some(field) => field,
-                None => screen.keys.field_mut(),
-            };
-            field.press(
+            screen.field_mut().press(
                 (point.x, field_layout),
                 (clicks, extends_selection),
                 fonts_and_scale,
@@ -250,11 +254,9 @@ impl SettingsScreen {
         if let Some(field_layout) = self.pressed_field()
             && let Some(screen) = self.screen.get_mut(&(), cx)
         {
-            let field = match screen.gitlab.as_mut() {
-                Some(field) => field,
-                None => screen.keys.field_mut(),
-            };
-            return field.drag_selection((point.x, field_layout), fonts_and_scale);
+            return screen
+                .field_mut()
+                .drag_selection((point.x, field_layout), fonts_and_scale);
         }
         // Содержимое от места и размера экрана не зависит, поэтому состояние экрана не трогается.
         if self.screen.get(&()).is_some()
@@ -276,6 +278,9 @@ impl SettingsScreen {
         let Some(screen) = self.screen.get(&()) else {
             return;
         };
+        if screen.font_list.is_some() {
+            return self.scroll_font_list(wheel, cx);
+        }
         let (total_height, visible_height, row_edges) = self.column_extent(screen, &inputs);
         let line_height = inputs.style.line() as f64;
         let now = cx.now;

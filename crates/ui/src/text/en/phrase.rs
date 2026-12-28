@@ -41,11 +41,31 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             files,
         } => write!(
             f,
-            "{matches}{} {} · {files} {}",
+            "{matches}{} {} in {files} {}",
             if has_more { "+" } else { "" },
             plural(matches, "result", "results"),
             files_word(files)
         ),
+        Phrase::InsideDirectory(path) => write!(f, "In {path}/"),
+        Phrase::SearchScope { directory, mask } => {
+            if let Some((path, is_nested)) = directory {
+                let path = if path.is_empty() { "the root" } else { path };
+                let nested = if is_nested {
+                    ""
+                } else {
+                    " without subdirectories"
+                };
+                write!(f, "in {path}{nested}")?;
+            }
+            let separator = if directory.is_some() && !mask.is_empty() {
+                ", "
+            } else {
+                ""
+            };
+
+            write!(f, "{separator}{mask}")
+        }
+        Phrase::DirectoryWithNested(path) => write!(f, "{path}, with subdirectories"),
         Phrase::Page(page) => write!(f, "Page {page}"),
         Phrase::FoldedLines(hidden_count) => {
             write!(
@@ -475,6 +495,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 reset => write!(f, ", {reset} to match the interface"),
             }
         }
+        Phrase::BuiltInFont(name) => write!(f, "{name} (built-in)"),
+        Phrase::CodeFontMissing(name) => write!(f, "{name} - not found, using the built-in font"),
+        Phrase::FontListNote { accept, close } => write!(
+            f,
+            "{accept} to choose, {close} to close · the interface font stays the same"
+        ),
         Phrase::WrapNote(key) => {
             write!(f, "Wrap long lines to the pane width in tabs by default")?;
             match key.to_string().as_str() {

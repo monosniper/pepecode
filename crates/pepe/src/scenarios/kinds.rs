@@ -13,7 +13,7 @@ use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, Snapshot};
 use pepe_lib::{
     infra::util::size,
     lsp::registry::ServerEntry,
-    search::files::ProjectFiles,
+    search::{files::ProjectFiles, scope::SearchScope},
     updates::{Description, SignedDescription, UpdateError, Version},
     viewers::{
         archive::{ArchiveContents, Format},
@@ -302,7 +302,12 @@ impl System for PanickingSystem {
     fn paste(&self) -> ClipboardReadFn {
         panic_always()
     }
-    fn list_project_files(&self, _: &Path, _: &dyn Fn() -> bool) -> Result<ProjectFiles, String> {
+    fn list_project_files(
+        &self,
+        _: &Path,
+        _: &SearchScope,
+        _: &dyn Fn() -> bool,
+    ) -> Result<ProjectFiles, String> {
         panic_always()
     }
     fn search_project(&self, _: &ProjectQuery, _: &(dyn Fn() -> bool + Sync)) -> ProjectMatches {

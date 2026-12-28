@@ -16,8 +16,10 @@ Ctrl+Shift+C | курсоры: 1:11-1:0; меню:
 Alt+Shift+C | меню:
 Ctrl+Alt+Shift+C | курсоры: 1:11-1:0; меню:
 Ctrl+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Alt+D | меню:
 Ctrl+Alt+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+Shift+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Alt+Shift+D | меню:
 Ctrl+Alt+Shift+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+Super+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+F | меню:; строка: Найти "" [false, false, false] замена в фокусе false
@@ -32,8 +34,10 @@ Ctrl+Alt+J | меню:
 Alt+Shift+J | меню:
 Ctrl+Alt+Shift+J | курсоры: 1:11-1:8 2:11-2:8 1:3-1:0; меню:
 Ctrl+K | меню:; статус: в проекте нет репозитория git
+Alt+K | меню:
 Ctrl+Alt+K | меню:; статус: в проекте нет репозитория git
 Ctrl+Shift+K | меню:; статус: в проекте нет репозитория git
+Alt+Shift+K | меню:
 Ctrl+Alt+Shift+K | меню:; статус: в проекте нет репозитория git
 Ctrl+Alt+L | меню:; работа: Formatting; форматирование:
 Ctrl+Alt+Shift+L | меню:; работа: Formatting; форматирование:

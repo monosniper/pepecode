@@ -22,7 +22,10 @@ use pepe_lib::{
     lang::grammars,
     lsp::registry::{self, ServerEntry},
     platform::{self, environment, requirements},
-    search::files::{ProjectFiles, project_files},
+    search::{
+        files::{ProjectFiles, project_files},
+        scope::SearchScope,
+    },
     session::rescue_files::{WindowCopies, remove_copy},
     updates::{
         Description, Installation, SignedDescription, Source, UpdateError, Version,
@@ -280,9 +283,10 @@ impl System for RealSystem {
     fn list_project_files(
         &self,
         root: &Path,
+        scope: &SearchScope,
         is_needed: &dyn Fn() -> bool,
     ) -> Result<ProjectFiles, String> {
-        project_files(root, &|| !is_needed())
+        project_files(root, scope, &|| !is_needed())
     }
 
     fn search_project(

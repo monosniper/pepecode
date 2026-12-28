@@ -266,6 +266,8 @@ fn found_lines_lead_to_the_new_path_of_a_renamed_folder() {
 fn found_lines_move_with_the_renamed_folder_at_once() {
     in_both_orders(FILES, |h| {
         find_and_rename(h);
+        // Из дерева поиск пошёл бы в выбранной директории.
+        h.key("Esc");
         h.key("Ctrl+Shift+F");
         h.work();
         h.key("Enter");

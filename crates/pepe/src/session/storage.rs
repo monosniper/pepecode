@@ -7,10 +7,21 @@ use pepe_lib::{
 };
 
 use super::*;
-use crate::{exec::AfterExit, servers::msg::ServersMsg};
+use crate::{
+    exec::AfterExit,
+    search::{
+        msg::SearchMsg,
+        view::{MAX_RECENT_SCOPES, RecentScopes, RecentScopesView},
+    },
+    servers::msg::ServersMsg,
+};
 
 /// Наименьшая доля панели в сеансе прежнего вида: нулевую долю следующий сеанс не прочтёт.
 const MIN_PANE_SHARE: f32 = 0.15;
+
+/// Виды строк о недавних масках и директориях поиска.
+const MASK_LINE: &str = "search-mask";
+const DIRECTORY_LINE: &str = "search-dir";
 
 /// Что сделать после записи окна и сеанса.
 pub(super) enum AfterSave {
@@ -87,6 +98,22 @@ fn layout_lines(views: &ViewReader, is_last: bool) -> Vec<u8> {
     text
 }
 
+/// Строки сеанса о недавних масках и директориях поиска, новые первыми.
+fn scope_lines(views: &ViewReader) -> Vec<u8> {
+    let Some(recent) = views.read::<RecentScopes>(&()) else {
+        return Vec::new();
+    };
+    let masks = recent.masks.iter().map(|mask| (MASK_LINE, mask));
+    let directories = recent.directories.iter().map(|path| (DIRECTORY_LINE, path));
+    let lines = masks
+        .chain(directories)
+        .filter(|(_, text)| !text.contains('\n'));
+
+    lines
+        .flat_map(|(kind, text)| format!("{kind} {text}\n").into_bytes())
+        .collect()
+}
+
 /// Строки сеанса об открытых текстах: кодировка, если это не UTF-8, перенос строк, если его
 /// переключали, и место.
 fn text_lines(views: &ViewReader, is_last: bool) -> Vec<u8> {
@@ -140,6 +167,7 @@ impl Session {
     /// открытых. `is_last` - проект закрывается.
     fn session_text(&self, views: &ViewReader, is_last: bool) -> Vec<u8> {
         let mut text = layout_lines(views, is_last);
+        text.extend(scope_lines(views));
         let pane_count = views.read::<Tabs>(&()).map_or(0, |tabs| tabs.panes.len());
         for (index, path) in &self.unavailable_tabs {
             let index = if *index < pane_count { *index } else { 0 };
@@ -296,6 +324,7 @@ impl Session {
             panel_collapsed,
             encodings,
             wraps,
+            recent_scopes,
             file_view_states,
         } = session;
         self.unavailable_tabs = unavailable_tabs;
@@ -314,6 +343,9 @@ impl Session {
             encodings,
             wraps,
         }));
+        if recent_scopes != RecentScopesView::default() {
+            cx.send(SearchMsg::RestoreRecentScopes(recent_scopes));
+        }
         cx.send(SessionMsg::Restored(root));
     }
 
@@ -673,6 +705,13 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
 
         value.and_then(|value| std::str::from_utf8(value).ok())
     };
+    let texts_of = |kind: &str| -> Vec<String> {
+        let texts = paths_of(kind).into_iter();
+
+        (texts.filter_map(|text| text.into_os_string().into_string().ok()))
+            .take(MAX_RECENT_SCOPES)
+            .collect()
+    };
     let splits = value_of("splits").and_then(SplitTree::parse);
     // В сеансе прежнего вида панелей не больше двух: вкладки правой - `side`, доля левой - `share`.
     let (splits, tab_lists) = match splits {
@@ -732,6 +771,10 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
         panel_collapsed: lines().any(|line| line == b"hidden"),
         encodings: encodings(text),
         wraps: wraps(text),
+        recent_scopes: RecentScopesView {
+            masks: texts_of(MASK_LINE),
+            directories: texts_of(DIRECTORY_LINE),
+        },
         file_view_states: file_view_states(text),
     }
 }

@@ -11,6 +11,7 @@ use crate::{
     },
     panes::msg::TabOrder,
     popup::msg::PopupAnswer,
+    search::view::RecentScopesView,
     system::RescuedFiles,
 };
 
@@ -89,6 +90,8 @@ pub struct SavedSession {
     pub encodings: HashMap<PathBuf, FileEncoding>,
     /// Включён ли перенос строк у файлов, где его переключали.
     pub wraps: Vec<(PathBuf, bool)>,
+    /// Недавние маски и директории поиска по проекту.
+    pub recent_scopes: RecentScopesView,
     /// Места файлов от давних к новым.
     pub file_view_states: Vec<(PathBuf, FileViewState)>,
 }

@@ -15,7 +15,10 @@ use pepe_lib::{
     files::{RestoreError, Trash, disk::save, file_ops},
     lsp::registry::ServerEntry,
     platform::environment,
-    search::files::{ProjectFiles, project_files},
+    search::{
+        files::{ProjectFiles, project_files},
+        scope::SearchScope,
+    },
     session::rescue_files::{WindowCopies, remove_copy},
     updates::{
         Description, SignedDescription, UpdateError, Version, app_version::AppVersion,
@@ -563,6 +566,7 @@ impl System for FakeSystem {
     fn list_project_files(
         &self,
         root: &Path,
+        scope: &SearchScope,
         is_needed: &dyn Fn() -> bool,
     ) -> Result<ProjectFiles, String> {
         assert!(!root.join("упадёт.txt").exists(), "обход упал");
@@ -574,7 +578,7 @@ impl System for FakeSystem {
         }
         drop(state);
 
-        let mut files = project_files(root, &|| !is_needed())?;
+        let mut files = project_files(root, scope, &|| !is_needed())?;
         files.is_truncated |= scan_is_truncated;
 
         Ok(files)

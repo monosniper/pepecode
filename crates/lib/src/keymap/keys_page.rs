@@ -684,7 +684,7 @@ mod tests {
         assert_eq!(
             verdict(
                 KeyAction::EditDuplicate,
-                Shortcut::new(Mods::ALT, Letter(b'D'))
+                Shortcut::new(Mods::ALT, Letter(b'Y'))
             ),
             ShortcutCheck::Free(None)
         );

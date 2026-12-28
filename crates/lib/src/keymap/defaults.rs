@@ -269,6 +269,8 @@ pub const DEFAULTS: &[Binding] = &[
     binding(FindCase, PROMPT, &[alt(letter(b'C'))]),
     binding(FindWord, PROMPT, &[alt(letter(b'W'))]),
     binding(FindRegex, PROMPT, &[alt(letter(b'R'))]),
+    binding(FindDirectory, PROMPT, &[alt(letter(b'D'))]),
+    binding(FindMask, PROMPT, &[alt(letter(b'K'))]),
     binding(FindSelectFound, PROMPT, &[alt(Enter)]),
     binding(
         ListOpenAside,

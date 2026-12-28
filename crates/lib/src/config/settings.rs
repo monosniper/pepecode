@@ -7,7 +7,7 @@ use std::{
 };
 
 use pepe_core::{INDENT_SIZES, IndentStyle, IndentationLayer};
-use pepe_ui::draw::FONT_SIZE;
+use pepe_ui::draw::{BUILT_IN_CODE_FONT, FONT_SIZE};
 
 use crate::format::{FormatSetting, FormatSource};
 use crate::keymap;
@@ -50,6 +50,11 @@ pub struct Settings {
     pub zoom: f32,
     /// Размер шрифта кода в пикселях; `None` - как у интерфейса.
     pub code_size: Option<f32>,
+    /// Семейство шрифта кода. Если такого шрифта в системе нет, действует встроенный, а имя
+    /// остаётся.
+    pub code_font: String,
+    /// Сливать знаки вроде `=>` в один, если шрифт это умеет.
+    pub ligatures: bool,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     pub languages: [bool; Language::MODULES.len()],
     /// Записи языковых серверов из настроек по тем же номерам; вместо пустой действует встроенная.
@@ -134,6 +139,8 @@ impl Default for Settings {
             ui_language: LanguageChoice::default(),
             zoom: 1.0,
             code_size: None,
+            code_font: BUILT_IN_CODE_FONT.to_owned(),
+            ligatures: false,
             languages: [true; Language::MODULES.len()],
             servers: std::array::from_fn(|_| ServerOverride::default()),
             gitlab: String::new(),
@@ -323,6 +330,13 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             Ok(size) if FONT_SIZES.contains(&size) => settings.code_size = Some(size),
             _ => return Err(Phrase::BadCodeSize(&value).to_string().into()),
         },
+        "code_font" => {
+            settings.code_font = match value {
+                "" => BUILT_IN_CODE_FONT.to_owned(),
+                family => family.to_owned(),
+            };
+        }
+        "ligatures" => settings.ligatures = switch(t(UiText::Ligatures), value)?,
         "git_lfs" => settings.git_lfs = value.to_owned(),
         "wrap" => settings.wrap = switch(t(UiText::WrapSetting), value)?,
         "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
@@ -650,6 +664,23 @@ mod tests {
         for bad in ["checks.scope = x\n", "gitlab = -x\n", "gitlab = a/b\n"] {
             assert_eq!(of(bad).1.len(), 1, "{bad}");
         }
+    }
+
+    #[test]
+    fn code_font_is_kept_by_name_and_the_built_in_is_the_default() {
+        let settings = Settings::default();
+        assert_eq!(
+            (&*settings.code_font, settings.ligatures),
+            (BUILT_IN_CODE_FONT, false)
+        );
+        let (settings, problems) = parse("code_font = Fira Code # любимый\nligatures = on\n");
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(
+            (&*settings.code_font, settings.ligatures),
+            ("Fira Code", true)
+        );
+        assert_eq!(parse("code_font =\n").0.code_font, BUILT_IN_CODE_FONT);
+        assert_eq!(parse("ligatures = да\n").1.len(), 1);
     }
 
     #[test]

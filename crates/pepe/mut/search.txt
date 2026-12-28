@@ -322,3 +322,41 @@
 @ search/files.rs
 -        if cx.views().project().is_none() {
 +        if cx.read::<Project>(&()).is_none() {
+
+# search.15.1 замена берёт файлы всего проекта, а не области
+@ search/replace.rs
+-        system.list_project_files(&replacement.root, &replacement.scope, &|| token.is_needed())?;
++        system.list_project_files(&replacement.root, &Default::default(), &|| token.is_needed())?;
+
+# search.15.2 ответ из кэша не различает маски
+@ search/grep.rs
+-        let mask = scope.mask.as_ref().map_or("", |mask| mask.text());
++        let mask = "";
+
+# search.15.3 замена начинается до того, как принята набранная директория
+@ search/replace.rs
+-        if grep.scope.has_unchosen_directory(root) {
++        if false {
+
+# search.15.4 закрытое окно маску не запоминает
+@ search/mod.rs
+-                self.remember_mask(&grep.scope.active_mask(), cx);
+
+# search.15.5 после паники недавние маски забыты
+@ search/mod.rs
+-            recent_scopes: std::mem::take(&mut self.recent_scopes),
+
+# search.15.6 проверка набранной директории возвращает её после "Весь проект"
+@ search/scope.rs
+     fn search_whole_project(&mut self, cx: &mut Cx<Self>) {
+-        cx.cancel(CHECK_DIRECTORY);
+
+# search.15.7 предел обхода расходуют и файлы не под маской
+@ ../../lib/src/search/files.rs
+-            Ok(kind) if kind.is_file() && scope.has_masked(&path) => files.push(path),
++            Ok(kind) if kind.is_file() => files.push(path),
+
+# search.15.8 на файле дерева поиск идёт там же, где в прошлый раз
+@ files/acts.rs
+-            start: node.map_or(GrepStart::WholeProject, GrepStart::Directory),
++            start: node.map_or(GrepStart::Remembered, GrepStart::Directory),
