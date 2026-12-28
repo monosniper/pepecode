@@ -18,7 +18,10 @@ use std::{
 use pepe_core::{Query, Snapshot};
 
 use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE, MAX_SOURCE_LEN};
-use crate::search::files::{ProjectFiles, project_files};
+use crate::search::{
+    files::{ProjectFiles, project_files},
+    scope::SearchScope,
+};
 use crate::vcs::git;
 
 /// Тексты открытых файлов: в них бывают несохранённые правки.
@@ -35,15 +38,15 @@ pub struct FoundLines {
     pub is_incomplete: bool,
 }
 
-/// Строки проекта `root`, где есть искомое, не больше `MAX_LINES`. Работа прекращается, как только
-/// `is_stale` скажет, что поиск устарел.
+/// Строки файлов области `scope` проекта `root`, где есть искомое, не больше `MAX_LINES`. Работа
+/// прекращается, как только `is_stale` скажет, что поиск устарел.
 pub fn search(
-    root: &Path,
+    (root, scope): (&Path, &SearchScope),
     query: &Query,
     open_texts: &OpenTexts,
     is_stale: &(dyn Fn() -> bool + Sync),
 ) -> FoundLines {
-    let files = project_files(root, is_stale).unwrap_or_else(|error| {
+    let files = project_files(root, scope, is_stale).unwrap_or_else(|error| {
         log!("файлы проекта: {error}");
 
         ProjectFiles {
@@ -126,13 +129,13 @@ pub(super) fn search_files(
     })
 }
 
-/// Имя из проекта, похожее на искомое `text`, в котором, видимо, опечатка. Перебираются слова
-/// отслеживаемых файлов, начинающиеся с тех же двух букв, не больше `MAX_WORDS` разных; подходит
+/// Имя из области `scope` проекта `root`, похожее на искомое `text`, в котором, видимо, опечатка.
+/// Перебираются слова отслеживаемых файлов, начинающиеся с тех же двух букв, не больше `MAX_WORDS` разных; подходит
 /// ближайшее, если от искомого его отделяет не больше одной правки на четыре символа. Искомое из
 /// нескольких слов подсказки не получает. Когда поиск устаревает (`is_stale`) или проходит
 /// `SUGGESTION_TIMEOUT`, `git grep` убивается, а подсказки нет.
 pub fn suggest_name(
-    root: &Path,
+    (root, scope): (&Path, &SearchScope),
     text: &str,
     is_stale: &(dyn Fn() -> bool + Sync),
 ) -> Option<String> {
@@ -143,22 +146,34 @@ pub fn suggest_name(
     }
     let first_letters: String = text.chars().take(2).collect();
     let pattern = format!("\\b{first_letters}[[:alnum:]_]*");
-    let arguments = ["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern];
-    let (mut command, limit) = git::command(root, &arguments, SUGGESTION_TIMEOUT).ok()?;
+    let arguments = ["grep", "-H", "-z", "-o", "-I", "-i", "-E", "-e", &pattern];
+    let base = root.join(scope.base());
+    let (mut command, limit) = git::command(&base, &arguments, SUGGESTION_TIMEOUT).ok()?;
     let started_at = Instant::now();
     let is_over = || is_stale() || started_at.elapsed() > limit;
     let max_distance = (length / 4).max(1);
     let mut words = HashSet::new();
     read_while_fresh(&mut command, &is_over, |output| {
-        for (word, _) in crate::infra::util::lines(BufReader::new(output), MAX_GREP_LINE) {
+        // Путь файла git печатает перед каждым словом, а слова одного файла идут подряд.
+        let (mut last_file, mut is_in_scope) = (Vec::new(), false);
+        for (line, _) in crate::infra::util::lines(BufReader::new(output), MAX_GREP_LINE) {
             if is_over() || words.len() >= MAX_WORDS {
                 break;
             }
-            let Ok(word) = String::from_utf8(word) else {
+            let Some(file_length) = line.iter().position(|&byte| byte == 0) else {
+                continue;
+            };
+            let (file, word) = (&line[..file_length], &line[file_length + 1..]);
+            if last_file != file {
+                last_file = file.to_vec();
+                let path = scope.base().join(crate::platform::os_str(file));
+                is_in_scope = scope.contains(&path);
+            }
+            let Some(word) = std::str::from_utf8(word).ok().filter(|_| is_in_scope) else {
                 continue;
             };
             if word != text && word.chars().count().abs_diff(length) <= max_distance {
-                words.insert(word);
+                words.insert(word.to_owned());
             }
         }
     })?;
@@ -339,6 +354,7 @@ pub fn search_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::scope::{FileMask, ScopeDirectory};
     use std::fs;
 
     fn literal_query(text: &str) -> Query {
@@ -422,7 +438,7 @@ mod tests {
         // Поиск находит слово сразу, но не кончается, пока на месте файл `slow`.
         let slow_mark = programs.join("slow");
         let script = format!(
-            "case \"$*\" in *grep*) echo needle; [ ! -e {0} ] || {{ sleep 60; touch {0}-ended; }};; esac",
+            "case \"$*\" in *grep*) printf 'a.txt\\0needle\\n'; [ ! -e {0} ] || {{ sleep 60; touch {0}-ended; }};; esac",
             slow_mark.display()
         );
         crate::infra::util::write_program(&programs.join("git"), &script);
@@ -433,7 +449,8 @@ mod tests {
         }
         let slow_mark = PathBuf::from(std::env::var_os("SLOW").unwrap());
         let ended_mark = slow_mark.with_file_name("slow-ended");
-        let suggest = |is_stale| suggest_name(&programs, "neddle", &move || is_stale);
+        let scope = SearchScope::default();
+        let suggest = |is_stale| suggest_name((&programs, &scope), "neddle", &move || is_stale);
         for (is_stale, time) in [(true, Duration::ZERO), (false, SUGGESTION_TIMEOUT)] {
             let started_at = Instant::now();
             assert_eq!(suggest(is_stale), None);
@@ -460,7 +477,8 @@ mod tests {
         fs::write(root.join("target/c.rs"), "needle\n").unwrap();
         fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
         let mut files = Vec::new();
-        crate::search::files::walk(&root, Path::new(""), (&mut files, 9), &|| false);
+        let scope = SearchScope::default();
+        crate::search::files::walk((&root, &scope), Path::new(""), (&mut files, 9), &|| false);
         files.sort();
         let query = literal_query("needle");
         let found_lines: Vec<_> = files
@@ -527,7 +545,7 @@ mod tests {
         let bytes = crate::files::disk::encodings::tests::encoded(sample, cp1251);
         fs::write(root.join("a.txt"), bytes).unwrap();
         let search_result = search(
-            &root,
+            (&root, &SearchScope::default()),
             &literal_query("мягких"),
             &OpenTexts::new(),
             &|| false,
@@ -539,6 +557,53 @@ mod tests {
             .map(|line| line.text.as_str())
             .collect();
         assert_eq!(texts, [sample]);
+    }
+
+    /// Файлы вне области не занимают места в пределе найденных строк.
+    #[test]
+    fn files_out_of_the_scope_do_not_spend_the_limit_of_lines() {
+        let root = crate::infra::util::TempDir::new("scoped-search");
+        fs::create_dir(root.join("app")).unwrap();
+        fs::write(root.join("a.txt"), "needle\n".repeat(MAX_LINES + 1)).unwrap();
+        fs::write(root.join("app/b.txt"), "needle\n").unwrap();
+        fs::write(root.join("app/c.md"), "needle\n").unwrap();
+        let scope = SearchScope {
+            directory: Some(ScopeDirectory {
+                path: "app".into(),
+                is_nested: true,
+            }),
+            mask: FileMask::parse("*.txt").unwrap(),
+        };
+        let query = literal_query("needle");
+        let result = search((&root, &scope), &query, &OpenTexts::new(), &|| false);
+        let names: Vec<_> = result.lines.iter().map(|line| line.name.as_str()).collect();
+        assert_eq!((names, result.is_truncated), (vec!["app/b.txt"], false));
+    }
+
+    #[test]
+    fn suggested_name_is_from_the_scope() {
+        let root = crate::infra::util::TempDir::new("scoped-suggestion");
+        fs::create_dir(root.join("app")).unwrap();
+        fs::write(root.join("a.txt"), "needle\n").unwrap();
+        fs::write(root.join("app/b.txt"), "neddles\n").unwrap();
+        for arguments in [&["init", "-q"][..], &["add", "."]] {
+            let limit = crate::infra::process::LOCAL_TIMEOUT;
+            crate::vcs::user_command::call_for_user(&root, arguments, limit).unwrap();
+        }
+        let suggest = |directory: Option<&str>, mask| {
+            let scope = SearchScope {
+                directory: directory.map(|path| ScopeDirectory {
+                    path: path.into(),
+                    is_nested: true,
+                }),
+                mask: FileMask::parse(mask).unwrap(),
+            };
+
+            suggest_name((&root, &scope), "needlee", &|| false)
+        };
+        assert_eq!(suggest(None, "").as_deref(), Some("needle"));
+        assert_eq!(suggest(Some("app"), ""), None);
+        assert_eq!(suggest(None, "*.md"), None);
     }
 
     #[test]

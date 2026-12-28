@@ -11,6 +11,7 @@ use pepe_core::TextPosition;
 
 use crate::{
     infra::process::LOCAL_TIMEOUT,
+    search::scope::SearchScope,
     text::{UiText, t},
     vcs::git,
 };
@@ -21,11 +22,11 @@ const IGNORED_DIRS: [&str; 3] = ["target", "node_modules", "vendor"];
 /// Больше стольких файлов обход проекта без git не собирает.
 pub const MAX_FILES: usize = 200_000;
 
-/// Собирает файлы каталога `directory` (путь от корня `root`) и его подкаталогов по порядку имён,
-/// но не больше `max_files`. Скрытые каталоги и каталоги из `IGNORED_DIRS` пропускаются. Обход
-/// прекращается, как только `is_stale` скажет, что он больше не нужен.
+/// Собирает файлы области `scope` проекта `root` по порядку имён, начиная с каталога `directory`
+/// (путь от корня), но не больше `max_files`. Скрытые каталоги и каталоги из `IGNORED_DIRS`
+/// пропускаются. Обход прекращается, как только `is_stale` скажет, что он больше не нужен.
 pub fn walk(
-    root: &Path,
+    (root, scope): (&Path, &SearchScope),
     directory: &Path,
     (files, max_files): (&mut Vec<PathBuf>, usize),
     is_stale: &dyn Fn() -> bool,
@@ -43,11 +44,12 @@ pub fn walk(
         let is_searched = name
             .to_str()
             .is_some_and(|name| !name.starts_with('.') && !IGNORED_DIRS.contains(&name));
+        let path = directory.join(name);
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() && is_searched => {
-                walk(root, &directory.join(name), (files, max_files), is_stale)
+            Ok(kind) if kind.is_dir() && is_searched && scope.is_nested() => {
+                walk((root, scope), &path, (files, max_files), is_stale)
             }
-            Ok(kind) if kind.is_file() => files.push(directory.join(name)),
+            Ok(kind) if kind.is_file() && scope.has_masked(&path) => files.push(path),
             _ => {}
         }
     }
@@ -61,28 +63,41 @@ pub struct ProjectFiles {
     pub is_truncated: bool,
 }
 
-/// Файлы проекта `root`. В репозитории git это отслеживаемые файлы и неотслеживаемые, которых нет в
-/// `.gitignore`; без git каталоги обходит `walk`. Символьных ссылок в списке нет: их цель бывает и
-/// вне проекта. Ошибка - git не ответил или отказал в самом репозитории: обход вместо него отдал бы
-/// и игнорируемые файлы. Если `is_stale` ответил "да", обход обрывается, и список неполон.
-pub fn project_files(root: &Path, is_stale: &dyn Fn() -> bool) -> Result<ProjectFiles, String> {
-    files_within(root, is_stale, (MAX_FILES, LOCAL_TIMEOUT))
+/// Файлы области `scope` проекта `root`. В репозитории git это отслеживаемые файлы и
+/// неотслеживаемые, которых нет в `.gitignore`; если в выбранной директории git таких не видит
+/// (`vendor`), то все её файлы. Без git каталоги обходит `walk`. Символьных ссылок в списке нет: их
+/// цель бывает и вне проекта. Ошибка - git не ответил или отказал в самом репозитории: обход вместо
+/// него отдал бы и игнорируемые файлы. Если `is_stale` ответил "да", обход обрывается, и список
+/// неполон.
+pub fn project_files(
+    root: &Path,
+    scope: &SearchScope,
+    is_stale: &dyn Fn() -> bool,
+) -> Result<ProjectFiles, String> {
+    files_within((root, scope), is_stale, (MAX_FILES, LOCAL_TIMEOUT))
 }
 
 /// `project_files` с пределом числа файлов для обхода и сроком для git.
 fn files_within(
-    root: &Path,
+    (root, scope): (&Path, &SearchScope),
     is_stale: &dyn Fn() -> bool,
     (max_files, timeout): (usize, Duration),
 ) -> Result<ProjectFiles, String> {
-    let arguments = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
-    let Some(output) = git::output_in_repository(root, &arguments, timeout)? else {
-        if git::is_installed() && git::is_in_working_copy(root) {
+    let base = root.join(scope.base());
+    if scope.directory.is_some() && !base.is_dir() {
+        return Ok(ProjectFiles::default());
+    }
+    // Команда идёт в самой директории: git обходит только её, а у подмодуля отвечает его
+    // репозиторий.
+    let list = |arguments: &[&str]| git::output_in_repository(&base, arguments, timeout);
+    let Some(output) = list(&["ls-files", "-c", "-o", "--exclude-standard", "-z"])? else {
+        if git::is_installed() && git::is_in_working_copy(&base) {
             return Err(t(UiText::GitRefusedFiles).to_owned());
         }
         let mut paths = Vec::new();
         // Лишний файл отличает обрезанный список от полного.
-        walk(root, Path::new(""), (&mut paths, max_files + 1), is_stale);
+        let limited_paths = (&mut paths, max_files + 1);
+        walk((root, scope), scope.base(), limited_paths, is_stale);
         let is_truncated = paths.len() > max_files;
         paths.truncate(max_files);
 
@@ -91,9 +106,14 @@ fn files_within(
             is_truncated,
         });
     };
+    let output = match output.is_empty() && !scope.base().as_os_str().is_empty() {
+        true => list(&["ls-files", "-o", "-z"])?.unwrap_or_default(),
+        false => output,
+    };
     let mut paths: Vec<PathBuf> = (output.split(|&byte| byte == 0))
         .filter(|path| !path.is_empty())
-        .map(|file| PathBuf::from(crate::platform::os_str(file)))
+        .map(|file| scope.base().join(crate::platform::os_str(file)))
+        .filter(|path| scope.contains(path))
         .collect();
     // Файл с конфликтом слияния git перечисляет несколько раз - по разу на каждую сторону.
     paths.dedup();
@@ -191,6 +211,7 @@ pub fn split_position<'a>(typed_text: &'a str, root: &Path) -> (&'a str, Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::scope::{FileMask, ScopeDirectory};
     use crate::vcs::user_command;
     use crate::{infra::util::TempDir, search::fuzzy::rank};
 
@@ -226,7 +247,14 @@ mod tests {
         for name in ["a", "b", "c"] {
             fs::write(root.join(name), "").unwrap();
         }
-        let list = |max_files| files_within(&root, &|| false, (max_files, LOCAL_TIMEOUT)).unwrap();
+        let list = |max_files| {
+            files_within(
+                (&root, &SearchScope::default()),
+                &|| false,
+                (max_files, LOCAL_TIMEOUT),
+            )
+            .unwrap()
+        };
         let full_list = list(3);
         assert_eq!((full_list.paths.len(), full_list.is_truncated), (3, false));
         let cut_list = list(2);
@@ -240,7 +268,11 @@ mod tests {
         fs::write(outside.join("чужой.txt"), "x").unwrap();
         fs::write(root.join("свой.txt"), "x").unwrap();
         std::os::unix::fs::symlink(outside.join("чужой.txt"), root.join("ссылка.txt")).unwrap();
-        let list = || project_files(&root, &|| false).unwrap().paths;
+        let list = || {
+            project_files(&root, &SearchScope::default(), &|| false)
+                .unwrap()
+                .paths
+        };
         assert_eq!(list(), [PathBuf::from("свой.txt")], "без git");
         for arguments in [&["init", "-q"][..], &["add", "."]] {
             user_command::call_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
@@ -248,19 +280,97 @@ mod tests {
         assert_eq!(list(), [PathBuf::from("свой.txt")], "с git");
     }
 
-    /// Обход вместо не ответившего git отдал бы игнорируемые файлы.
+    /// Пути файлов директории `directory`, с вложенными или без них, подошедших под маску `mask`.
+    fn scoped_files(root: &Path, (directory, is_nested): (&str, bool), mask: &str) -> Vec<String> {
+        let scope = SearchScope {
+            directory: Some(ScopeDirectory {
+                path: directory.into(),
+                is_nested,
+            }),
+            mask: FileMask::parse(mask).unwrap(),
+        };
+        let files = project_files(root, &scope, &|| false).unwrap().paths;
+
+        (files.iter())
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn scope_is_listed_alike_with_git_and_without_it() {
+        let root = TempDir::new("scoped-files");
+        for file in ["app/a.php", "app/b.txt", "app/deep/c.php", "lib/d.php"] {
+            fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            fs::write(root.join(file), "x").unwrap();
+        }
+        let check = |case: &str| {
+            let list = |directory, mask| scoped_files(&root, directory, mask);
+            let nested = list(("app", true), "*.php");
+            assert_eq!(nested, ["app/a.php", "app/deep/c.php"], "{case}");
+            assert_eq!(list(("app", false), "*.php"), ["app/a.php"], "{case}");
+            assert_eq!(list(("app/deep", true), ""), ["app/deep/c.php"], "{case}");
+            assert!(list(("нет", true), "").is_empty(), "{case}");
+        };
+        check("без git");
+        user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        check("с git");
+    }
+
+    /// Предел обхода считает только подошедшие под маску.
+    #[test]
+    fn mask_does_not_spend_the_limit_of_the_walk() {
+        let root = TempDir::new("masked-limit");
+        for name in ["a.txt", "b.txt", "c.php"] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        let scope = SearchScope {
+            mask: FileMask::parse("*.php").unwrap(),
+            ..SearchScope::default()
+        };
+        let files = files_within((&root, &scope), &|| false, (1, LOCAL_TIMEOUT)).unwrap();
+        assert_eq!(
+            (files.paths, files.is_truncated),
+            (vec!["c.php".into()], false)
+        );
+    }
+
+    /// Директорию выбрали сами, поэтому файлы в ней находятся, даже если git их не видит.
+    #[test]
+    fn ignored_directory_is_listed_when_it_is_chosen() {
+        let root = TempDir::new("ignored-scope");
+        user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        fs::write(root.join(".gitignore"), "vendor/\n*.log\n").unwrap();
+        fs::create_dir_all(root.join("vendor/pkg")).unwrap();
+        fs::create_dir_all(root.join("app")).unwrap();
+        for file in ["vendor/pkg/a.php", "app/b.php", "app/c.log"] {
+            fs::write(root.join(file), "x").unwrap();
+        }
+        assert_eq!(
+            scoped_files(&root, ("vendor", true), ""),
+            ["vendor/pkg/a.php"]
+        );
+        assert_eq!(scoped_files(&root, ("app", true), ""), ["app/b.php"]);
+        assert_eq!(
+            scoped_files(&root, ("", true), ""),
+            [".gitignore", "app/b.php"]
+        );
+    }
+
     /// Git отказал в самом репозитории: обходом в список попали бы игнорируемые файлы.
     #[test]
     fn refusal_inside_a_repository_is_an_error() {
         let root = TempDir::new("files-refused");
         fs::write(root.join("a"), "").unwrap();
-        assert!(project_files(&root, &|| false).is_ok(), "репозитория нет");
+        assert!(
+            project_files(&root, &SearchScope::default(), &|| false).is_ok(),
+            "репозитория нет"
+        );
         fs::create_dir(root.join(".git")).unwrap();
         fs::write(root.join(".git/HEAD"), "испорчен").unwrap();
         fs::create_dir(root.join("src")).unwrap();
-        assert!(project_files(&root, &|| false).is_err());
-        assert!(project_files(&root.join("src"), &|| false).is_err());
-        assert!(project_files(&root.join(".git"), &|| false).is_ok());
+        assert!(project_files(&root, &SearchScope::default(), &|| false).is_err());
+        assert!(project_files(&root.join("src"), &SearchScope::default(), &|| false).is_err());
+        assert!(project_files(&root.join(".git"), &SearchScope::default(), &|| false).is_ok());
     }
 
     #[test]
@@ -269,7 +379,13 @@ mod tests {
         user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
         fs::write(root.join(".gitignore"), "dist.js\n").unwrap();
         fs::write(root.join("dist.js"), "").unwrap();
-        let list = |timeout| files_within(&root, &|| false, (MAX_FILES, timeout));
+        let list = |timeout| {
+            files_within(
+                (&root, &SearchScope::default()),
+                &|| false,
+                (MAX_FILES, timeout),
+            )
+        };
         assert!(list(Duration::ZERO).is_err());
         let files = list(LOCAL_TIMEOUT).unwrap();
         assert_eq!(files.paths, [PathBuf::from(".gitignore")]);
