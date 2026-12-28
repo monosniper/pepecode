@@ -31,7 +31,7 @@ impl TooltipTimer {
         };
         let delay = match text {
             TooltipText::Button { .. } => Duration::ZERO,
-            TooltipText::Text(_) => TOOLTIP_DELAY,
+            TooltipText::Text(_) | TooltipText::Card(_) => TOOLTIP_DELAY,
         };
         let is_recently_shown = self
             .last_shown

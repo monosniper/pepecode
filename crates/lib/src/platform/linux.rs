@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-pub use file_dialogs::{choose_folder, choose_save_path};
+pub use file_dialogs::{choose_folder, choose_program, choose_save_path};
 use rustix::{
     fs::{
         Access, CWD, OFlags, RenameFlags, XattrFlags, access, fgetxattr, fgetxattr_query,

@@ -5,6 +5,7 @@ mod acts;
 mod choose;
 mod dirs;
 mod drag;
+mod marks;
 pub mod msg;
 mod panel;
 mod tree;
@@ -425,6 +426,7 @@ impl Component for Files {
                     cursor_icon: CursorIcon::Pointer,
                     click_group: (row, 0),
                     autoscrolls,
+                    tooltip: self.submodule_tooltip(row, at, views),
                     ..HitInfo::default()
                 })
             }
@@ -469,6 +471,7 @@ impl Component for Files {
                     focused: tree_state.has_focus,
                     drop: (tree_state.drop_target.as_ref()).and_then(|dir| tree_state.row_of(dir)),
                     cut_paths: cut_files.map_or(&[], |clipboard| &clipboard.paths),
+                    node_mark: &|path| marks::node_mark(path, views),
                 };
                 let hovered = match (views.hovered_spot(&TREE), views.hovered_spot(&NAME)) {
                     (Some(HitSpot::Row(row)), _) => Some(TreeSpot::Row(row)),

@@ -18,6 +18,10 @@ const GROUP: f32 = 36.0;
 const GROUP_TOP: f32 = 8.0;
 const GROUP_PAD: f32 = 16.0;
 const FILE: f32 = 24.0;
+/// Строка файла с пояснением под именем и высоты её рядов.
+const TALL_FILE: f32 = 36.0;
+const TALL_NAME: f32 = 18.0;
+const NOTE: f32 = 14.0;
 const BUTTON: f32 = 24.0;
 const LETTER: f32 = 12.0;
 const GAP: f32 = 8.0;
@@ -60,6 +64,38 @@ pub struct ChangedFileRow<'a> {
     pub badge: &'a str,
     /// Кнопка строки; видна под указателем и у выбранной.
     pub button: Option<Icon>,
+    /// Значок строки; `None` - выбирается по имени файла.
+    pub icon: Option<Icon>,
+    /// Пояснение под именем; пустое - его нет.
+    pub note: &'a str,
+}
+
+/// Какой высоты строка списка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeRowHeight {
+    Group,
+    File,
+    /// Файл с пояснением под именем.
+    TallFile,
+}
+
+impl ChangeRowHeight {
+    fn pixels(self, style: &UiStyle) -> usize {
+        style.scale.size(match self {
+            ChangeRowHeight::Group => GROUP,
+            ChangeRowHeight::File => FILE,
+            ChangeRowHeight::TallFile => TALL_FILE,
+        })
+    }
+}
+
+impl ChangedFileRow<'_> {
+    fn height(&self) -> ChangeRowHeight {
+        match self.note {
+            "" => ChangeRowHeight::File,
+            _ => ChangeRowHeight::TallFile,
+        }
+    }
 }
 
 /// Нижняя часть вкладки.
@@ -133,11 +169,14 @@ pub(super) fn status_color(theme: &Theme, status: GitStatus) -> u32 {
 }
 
 /// Верх и низ каждой строки списка от его начала, в пикселях.
-pub fn change_row_edges(style: &UiStyle, is_group: impl Iterator<Item = bool>) -> Vec<(f64, f64)> {
+pub fn change_row_edges(
+    style: &UiStyle,
+    heights: impl Iterator<Item = ChangeRowHeight>,
+) -> Vec<(f64, f64)> {
     let mut top = 0;
-    let row_edges = is_group.map(|is_group| {
+    let row_edges = heights.map(|height| {
         let start = top;
-        top += style.scale.size(if is_group { GROUP } else { FILE });
+        top += height.pixels(style);
 
         (start as f64, top as f64)
     });
@@ -275,6 +314,9 @@ impl ChangesLayout {
             }
             ChangeRow::File(file) => {
                 file.button?;
+
+                let row_height = file.height().pixels(painter.style);
+                let top = top + (row_height - side) as i32 / 2;
 
                 Some(button(self.aside_left(painter, file), top))
             }
@@ -491,7 +533,7 @@ impl ChangesLayout {
         (mark, button, hovered): (RowState, Option<Rect>, Option<bool>),
     ) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
-        let height = scale.size(FILE);
+        let height = file.height().pixels(painter.style);
         let left = painter.scaled(SPACE);
         let row_colors = painter.row(RowBackground {
             rect: Rect {
@@ -528,9 +570,24 @@ impl ChangesLayout {
             let place = ((min_left, right), (top, height));
             right = self.paint_badge(painter, file.badge, place, row_colors.fill);
         }
-        let (icon, icon_color) = painter.file_icon(file.name, row_colors.faint);
+        let (icon, icon_color) = match file.icon {
+            Some(icon) => (icon, row_colors.faint),
+            None => painter.file_icon(file.name, row_colors.faint),
+        };
         painter.icon(icon, Size::S16, (left, top, height), icon_color);
         let room = right - painter.scaled(DIR_GAP) - name_left;
+        let (top, height) = match file.note {
+            "" => (top, height),
+            note => {
+                let (name_height, note_height) = (scale.size(TALL_NAME), scale.size(NOTE));
+                let top = top + (height - name_height - note_height) as i32 / 2;
+                let note = painter.fonts.fit(Face::Small, note, room, scale);
+                let note_top = scale.centered(Face::Small, top + name_height as i32, note_height);
+                painter.out.text(&note, (name_left, note_top), color);
+
+                (top, name_height)
+            }
+        };
         let name = painter.fonts.fit(Face::Body, file.name, room, scale);
         let name_top = scale.centered(Face::Body, top, height);
         painter.out.text(&name, (name_left, name_top), color);
@@ -684,6 +741,8 @@ mod tests {
             lines: (14, 2),
             badge: "",
             button: Some(Icon::Plus),
+            icon: None,
+            note: "",
         }
     }
 
@@ -773,5 +832,41 @@ mod tests {
                 "{width}"
             );
         }
+    }
+    #[test]
+    fn note_stands_under_the_name_in_a_taller_row() {
+        let fonts = Fonts::new();
+        let mut out = DrawList::default();
+        let painter = &mut Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let area = PixelRect {
+            left: 0,
+            top: 0,
+            width: 340,
+            height: 400,
+        };
+        let layout = ChangesLayout::new(painter, area, ("", "", false));
+        let file = ChangedFileRow {
+            note: "подмодуль",
+            icon: Some(Icon::LogoGit),
+            lines: (0, 0),
+            ..file("storybook", "frontend")
+        };
+        let edges = change_row_edges(
+            &DEFAULT_STYLE,
+            [ChangeRowHeight::Group, file.height()].into_iter(),
+        );
+        assert_eq!(edges, [(0.0, 36.0), (36.0, 72.0)]);
+        let button = layout.row_button(painter, &ChangeRow::File(file.clone()), 36);
+        assert_eq!(button.unwrap().top, 42);
+        layout.paint_file(painter, &file, 36, (RowState::Plain, None, None));
+        let texts = out.texts();
+        let text = |text: &str| texts.iter().find(|it| it.text == text).unwrap();
+        assert_eq!(text("storybook").left, text("подмодуль").left);
+        assert!(text("storybook").top < text("подмодуль").top);
+        assert!(text("подмодуль").top < 72);
     }
 }

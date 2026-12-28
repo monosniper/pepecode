@@ -235,6 +235,8 @@ impl ViewType for CurrentSettings {
 pub struct ToolCommandsView {
     /// Серверы языков из настроек пользователя по номерам модулей языков.
     pub servers: Arc<[ServerOverride]>,
+    /// Путь программы `git-lfs`; пустой - она ищется в `PATH`.
+    pub git_lfs: String,
 }
 
 pub struct ToolCommands;

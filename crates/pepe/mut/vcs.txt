@@ -36,6 +36,7 @@
 @ vcs/project.rs
 -                let subscription = cx.subscribe(GitWatch(dir.clone()), VcsMsg::GitDirChanged);
 +                let subscription = cx.subscribe(GitWatch(dir.join("нет")), VcsMsg::GitDirChanged);
+                 self.git_watches.insert(dir.clone(), subscription);
 
 # vcs.18.08 перемена в .git не старит ответы и не спрашивает состояния
 @ vcs/project.rs

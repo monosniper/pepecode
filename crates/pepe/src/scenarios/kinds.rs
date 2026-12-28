@@ -287,6 +287,12 @@ impl System for PanickingSystem {
     fn choose_save_path(&self, _: &SaveDialog) -> Result<Option<PathBuf>, String> {
         panic_always()
     }
+    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, String> {
+        panic_always()
+    }
+    fn lfs_pointers(&self, _: &Path) -> Vec<PathBuf> {
+        panic_always()
+    }
     fn highlight(&self, _: &HighlightRequest, _: u64, _: bool) -> Result<ParseResult, String> {
         panic_always()
     }
@@ -332,7 +338,7 @@ impl System for PanickingSystem {
     fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, String> {
         panic_always()
     }
-    fn check_environment(&self, _: &[ServerEntry]) -> Vec<Requirement> {
+    fn check_environment(&self, _: &str, _: &[ServerEntry]) -> Vec<Requirement> {
         panic_always()
     }
     fn install(&self, _: Installable) -> InstallResult {

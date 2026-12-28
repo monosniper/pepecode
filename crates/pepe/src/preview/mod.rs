@@ -56,7 +56,7 @@ use crate::{
     system::ClipboardText,
     texts::{
         msg::{OpenParams, TextsMsg},
-        view::Text,
+        view::{Text, content_kind},
     },
 };
 
@@ -126,7 +126,7 @@ views_from_state! { Preview {
 /// Есть ли у текста `path` предпросмотр.
 fn has_preview(path: &std::path::Path, views: &ViewReader) -> bool {
     preview::has(path)
-        && ContentKind::of(path).edits_text()
+        && content_kind(path, views).edits_text()
         && views.read::<Text>(&path.to_path_buf()).is_some()
 }
 
@@ -150,6 +150,7 @@ impl ComputeView<PreviewPane> for PreviewData {
             || !self.is_enabled
             || is_grep_open
             || views.read::<Text>(&path).is_none()
+            || !content_kind(&path, &views.views()).edits_text()
         {
             return None;
         }

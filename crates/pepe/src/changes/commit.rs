@@ -127,7 +127,7 @@ impl Changes {
             then_push,
             ..CommitRequest::default()
         };
-        self.start_commit(request, cx);
+        self.commit_guarded(request, cx);
     }
 
     /// Набранное сообщение; одно подставленное начало сообщением не считается.
@@ -138,7 +138,7 @@ impl Changes {
         (!text.is_empty() && text != self.prefix.trim()).then(|| text.to_owned())
     }
 
-    fn start_commit(&mut self, request: CommitRequest, cx: &mut Cx<Self>) {
+    pub(super) fn start_commit(&mut self, request: CommitRequest, cx: &mut Cx<Self>) {
         let Some(root) = self.toplevel() else {
             return;
         };
@@ -362,7 +362,7 @@ impl Changes {
             amends: true,
             ..CommitRequest::default()
         };
-        self.start_commit(request, cx);
+        self.commit_guarded(request, cx);
     }
 
     /// Отменяет последний коммит: его правки остаются в индексе, а сообщение - в поле.

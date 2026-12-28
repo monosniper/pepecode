@@ -255,6 +255,10 @@ impl System for RealSystem {
         platform::choose_save_path(dialog)
     }
 
+    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, String> {
+        platform::choose_program(program)
+    }
+
     fn highlight(
         &self,
         request: &HighlightRequest,
@@ -330,10 +334,11 @@ impl System for RealSystem {
         registry::find_or_install(entry, root)
     }
 
-    fn check_environment(&self, servers: &[ServerEntry]) -> Vec<Requirement> {
+    fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let data = platform::data().unwrap_or_default();
 
         environment::check_environment(
+            git_lfs,
             servers,
             find_program,
             platform::is_executable,
@@ -398,6 +403,12 @@ impl System for RealSystem {
 
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
         self.git_objects.read(dir, name, LOCAL_TIMEOUT)
+    }
+
+    fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf> {
+        let names = pepe_lib::vcs::lfs::pointers_in(dir);
+
+        names.into_iter().map(|name| dir.join(name)).collect()
     }
 
     fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String> {

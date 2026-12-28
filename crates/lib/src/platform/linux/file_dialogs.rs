@@ -1,4 +1,5 @@
-//! Системные окна выбора директории и места для файла через xdg-desktop-portal (`FileChooser`).
+//! Системные окна выбора директории, программы и места для файла через xdg-desktop-portal
+//! (`FileChooser`).
 
 use std::{
     fs,
@@ -13,7 +14,7 @@ use ashpd::{
 use crate::{
     lsp,
     platform::SaveDialog,
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 
 fn first_path(files: &SelectedFiles) -> Option<PathBuf> {
@@ -35,6 +36,14 @@ async fn ask_folder() -> Result<Option<PathBuf>, Error> {
         .title(t(UiText::OpenFolder))
         .modal(true)
         .directory(true);
+
+    Ok(first_path(&request.send().await?.response()?))
+}
+
+async fn ask_program(program: &str) -> Result<Option<PathBuf>, Error> {
+    let request = SelectedFiles::open_file()
+        .title(&*Phrase::ChooseProgram(&program).to_string())
+        .modal(true);
 
     Ok(first_path(&request.send().await?.response()?))
 }
@@ -62,6 +71,12 @@ pub fn choose_folder() -> Result<Option<PathBuf>, String> {
     let folder = answer(pollster::block_on(ask_folder()))?;
 
     Ok(folder.map(canonical_target))
+}
+
+/// Показывает системное окно выбора файла программы `program` и ждёт ответа, поэтому вызывать её из
+/// UI-потока нельзя. `None` - пользователь отказался; ошибка - окно не открылось.
+pub fn choose_program(program: &str) -> Result<Option<PathBuf>, String> {
+    answer(pollster::block_on(ask_program(program)))
 }
 
 /// Путь `path` без символических ссылок: по нему узнаётся уже открытый файл. Файла может ещё не

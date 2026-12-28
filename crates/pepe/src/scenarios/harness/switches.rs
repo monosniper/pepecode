@@ -216,9 +216,14 @@ impl Harness {
         self.system.state().change_before_write = Some(text.into());
     }
 
-    /// Окно выбора директории не открывается по причине `error`.
-    pub fn fail_folder_dialog(&self, error: &str) {
-        self.system.state().folder_dialog_error = Some(error.into());
+    /// Окна выбора не открываются по причине `error`.
+    pub fn fail_file_dialog(&self, error: Option<&str>) {
+        self.system.state().file_dialog_error = error.map(Into::into);
+    }
+
+    /// Файл, который выберут в системном окне выбора программы.
+    pub fn choose_program(&self, program: Option<PathBuf>) {
+        self.system.state().chosen_program = program;
     }
 
     /// Чем кончится следующее из ещё не отвеченных системных окон сохранения: выбранный файл, `None` -

@@ -50,7 +50,7 @@ use crate::{
         msg::{OpenParams, TextsMsg},
         view::Text,
     },
-    vcs::view::ComparedCommit,
+    vcs::view::{ComparedCommit, compared_commit_of},
     widget::scroll::Scroll,
 };
 
@@ -313,7 +313,8 @@ fn committed_version(
 }
 
 fn readable(buffer: Buffer) -> Version {
-    match buffer.is_supported() {
+    // Указатель LFS сравнивается как текст: в коммите записан такой же.
+    match buffer.is_supported() || buffer.is_pointer() {
         true => Version::Text(buffer.snapshot()),
         false => Version::Unreadable,
     }
@@ -539,6 +540,17 @@ impl Diffs {
                     _ => compared_commit.commit.clone(),
                 };
                 let path = root.join(&file.path);
+                // У файла подмодуля прежняя версия - в его репозитории.
+                let own = compared_commit_of(&path, &cx.views());
+                let own = own.filter(|own| own.toplevel != root);
+                let own_name = own
+                    .as_ref()
+                    .and_then(|own| path.strip_prefix(&own.toplevel).ok());
+                let own_name = own_name.map(|name| name.to_string_lossy().into_owned());
+                let (root, commit, old_name) = match own.zip(own_name) {
+                    Some((own, name)) => (own.toplevel, own.commit, name),
+                    None => (root, commit, old_name),
+                };
                 let text = cx.read::<Text>(&path).filter(|text| text.is_supported);
                 let text = text.map(|text| text.snapshot.clone());
 

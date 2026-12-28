@@ -881,7 +881,7 @@ fn selected_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
         h.settle();
         assert!(h.launched().is_empty(), "передумал - ничего");
         assert_eq!(h.notice(), None);
-        h.fail_folder_dialog("портала нет");
+        h.fail_file_dialog(Some("портала нет"));
         h.key("Ctrl+O");
         h.settle();
         assert!(

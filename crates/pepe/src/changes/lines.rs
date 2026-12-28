@@ -10,7 +10,7 @@ use pepe_core::{
     Buffer, FileEncoding, Gap, Snapshot, TAB_WIDTH, TextPosition,
     diff::{self, LineChange},
 };
-use pepe_lib::vcs::objects::Object;
+use pepe_lib::vcs::{objects::Object, submodules};
 use pepe_ui::{
     draw::{LineFill, TextDecorations, parts::ChangeCardLayout},
     text::{Phrase, UiText, t},
@@ -32,7 +32,7 @@ use crate::{
         msg::{JumpCause, JumpTarget, TextsMsg},
         view::{Caret, Decorations, Journal, LineGaps, LineGapsView, Text},
     },
-    vcs::view::{ComparedCommit, OpenedRequest},
+    vcs::view::{ComparedCommit, OpenedRequest, compared_commit_of},
 };
 
 const OLD_TEXT: &str = "old text";
@@ -139,16 +139,22 @@ impl Changes {
     }
 
     /// Как git назовёт прежний текст файла и есть ли файл в индексе; `None` - файл не из этой
-    /// рабочей копии.
+    /// рабочей копии. Файл подмодуля принадлежит его репозиторию.
     fn old_text_name(&self, path: &Path, cx: &Cx<Self>) -> Option<(String, bool)> {
-        let compared_commit = cx.read::<ComparedCommit>(&())?;
+        let views = cx.views();
+        let compared_commit = compared_commit_of(path, &views)?;
         let name = path.strip_prefix(&compared_commit.toplevel).ok()?;
         if name.starts_with(".git") {
             return None;
         }
         let name = name.to_str()?;
-        let entries = self.repository.as_ref().map(|it| &it.entries);
-        let entry = entries.and_then(|entries| entries.iter().find(|entry| entry.path == name));
+        let repository = self.repository.as_ref();
+        let submodule = repository.and_then(|it| submodules::containing(&it.submodules, path));
+        let entries = match submodule {
+            Some(submodule) => submodule.entries(),
+            None => repository.map_or(&[][..], |it| &it.entries[..]),
+        };
+        let entry = entries.iter().find(|entry| entry.path == name);
         // У переименованного файла прежний текст лежит под прежним именем.
         let old_name = (entry.and_then(|entry| entry.original.as_deref())).unwrap_or(name);
         let is_tracked =
@@ -230,11 +236,11 @@ impl Changes {
 
     fn ask_old_text(&self, path: &PathBuf, cx: &mut Cx<Self>) {
         let (Some(changes), Some(compared_commit)) =
-            (self.texts.get(path), cx.read::<ComparedCommit>(&()))
+            (self.texts.get(path), compared_commit_of(path, &cx.views()))
         else {
             return;
         };
-        let (toplevel, source) = (compared_commit.toplevel.clone(), changes.source.clone());
+        let (toplevel, source) = (compared_commit.toplevel, changes.source.clone());
         let file = path.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let (name, encoding) = source;

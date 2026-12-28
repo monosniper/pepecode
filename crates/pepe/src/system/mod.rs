@@ -52,6 +52,7 @@ pub use pepe_lib::vcs::{
     objects::Object,
     points::SavedPoint,
     review_copies::ReviewCopy,
+    status::RepositoryStatus,
     user_command::{Observer, UserResult, refusal_text},
 };
 use pepe_lib::viewers::{
@@ -93,6 +94,14 @@ use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSen
 /// Вывод команды git; `None` - команда не удалась. Такой ответ не сохраняется.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GitOutput(pub Option<String>);
+
+/// Состояние репозитория вместе с подмодулями; `None` - git не ответил. Такой ответ не сохраняется.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusAnswer(pub Option<Arc<RepositoryStatus>>);
+
+/// Файлы директории, вместо содержимого которых на диске лежат указатели Git LFS.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundPointers(pub Vec<PathBuf>);
 
 /// Распакованный архив: директория и сколько записей пропущено, потому что их пути выходят за неё.
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +215,9 @@ pub trait System: Trash + Send + Sync {
     /// Файл, который пользователь выбрал в системном окне сохранения; `None` - передумал. Ошибка -
     /// окно не открылось. О замене существующего файла спрашивает само окно.
     fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String>;
+    /// Показывает системное окно выбора файла программы `program`; `None` - он не выбран. Ошибка -
+    /// окно не открылось.
+    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, String>;
     /// Разбирает текст. Если `install_number` - номер установки грамматик - больше прежнего,
     /// грамматики готовятся заново. Если грамматику языка не подготовить, первый разбор вернёт
     /// ошибку, а следующие - текст без цветов. Ошибка разбора `is_background`, о котором
@@ -261,8 +273,8 @@ pub trait System: Trash + Send + Sync {
         entry: &ServerEntry,
         root: &Path,
     ) -> Result<Vec<OsString>, String>;
-    /// Проверяет, что из нужного редактору есть на машине.
-    fn check_environment(&self, servers: &[ServerEntry]) -> Vec<Requirement>;
+    /// Проверяет, что из нужного редактору есть на машине; `git_lfs` - путь программы из настроек.
+    fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, installable: Installable) -> InstallResult;
     /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает
@@ -298,6 +310,8 @@ pub trait System: Trash + Send + Sync {
     /// Содержимое файла из истории или индекса репозитория `dir`: `name` - `HEAD:путь` или
     /// `:0:путь`, где путь - от корня репозитория.
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String>;
+    /// Файлы директории `dir`, вместо которых лежат указатели Git LFS.
+    fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf>;
     /// Дерево git всей рабочей копии `toplevel` вместе с новыми файлами; индекс не меняется.
     fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String>;
     /// Ставит точку - снимок рабочей копии перед тем, что названо в `reason`.

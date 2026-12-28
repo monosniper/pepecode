@@ -27,6 +27,8 @@ pub enum Purpose {
     Archive(&'static str),
     Video,
     Git,
+    /// Скачать файлы Git LFS.
+    Lfs,
     Download,
     /// Запустить языковой сервер языка с этим названием.
     Server(&'static str),
@@ -231,6 +233,7 @@ fn purpose_text(purpose: Purpose) -> String {
         Purpose::Archive(extension) => Phrase::ForArchives(&extension).to_string(),
         Purpose::Video => t(UiText::ForVideo).into(),
         Purpose::Git => t(UiText::ForGit).into(),
+        Purpose::Lfs => t(UiText::ForLfs).into(),
         Purpose::Download => t(UiText::ForDownload).into(),
         Purpose::Server(title) => Phrase::ForServer(&title).to_string(),
         Purpose::Highlight(title) => Phrase::ForHighlight(&title).to_string(),

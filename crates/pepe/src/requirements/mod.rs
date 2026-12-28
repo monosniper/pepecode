@@ -79,9 +79,9 @@ pub struct Requirements {
     allowed_servers: HashSet<&'static str>,
     report: TrackedMap<EnvironmentReport>,
     is_check_running: bool,
-    /// Для каких настроек серверов запущена последняя проверка.
-    checked_servers: Option<Arc<[ServerOverride]>>,
-    /// Настройки серверов сменились: отчёт относится к прежним, и вопросы ждут нового.
+    /// Для каких настроек серверов и пути `git-lfs` запущена последняя проверка.
+    checked_tools: Option<(Arc<[ServerOverride]>, String)>,
+    /// Настройки сменились: отчёт относится к прежним, и вопросы ждут нового.
     is_report_outdated: bool,
     /// Вопросы без ответа в порядке прихода.
     pending_questions: VecDeque<PendingQuestion>,
@@ -110,7 +110,7 @@ impl Default for Requirements {
             allowed_servers: HashSet::new(),
             report: TrackedMap::with_initial([((), EnvironmentReport(None))]),
             is_check_running: false,
-            checked_servers: None,
+            checked_tools: None,
             is_report_outdated: false,
             pending_questions: VecDeque::new(),
             open_dialog: None,
@@ -202,6 +202,10 @@ impl Requirements {
                 programs,
                 purpose,
             }) => first_missing(requirements, programs, *purpose),
+            QuestionSubject::ComponentQuestion(RequirementQuestion::Install {
+                program,
+                purpose,
+            }) => first_missing(requirements, &[program], *purpose),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
                 lacking_server(
                     requirements,
@@ -228,6 +232,16 @@ impl Requirements {
         for question in std::mem::take(&mut self.pending_questions) {
             match self.check_availability(&question.subject, cx) {
                 Availability::Present => answer_question(question, RequirementAnswer::Present, cx),
+                Availability::Missing(missing_requirement)
+                    if matches!(
+                        question.subject,
+                        QuestionSubject::ComponentQuestion(RequirementQuestion::Install { .. })
+                    ) =>
+                {
+                    // Прежний отказ снят: установку попросили сами.
+                    self.declined_requirements.remove(&missing_requirement);
+                    self.start_installation(missing_requirement, question, cx);
+                }
                 Availability::Missing(missing_requirement)
                     if self.declined_requirements.contains(&missing_requirement) =>
                 {
@@ -270,17 +284,8 @@ impl Requirements {
                 self.allowed_servers.insert(name);
                 self.pending_questions.push_front(question);
             }
-            (CONFIRM_BUTTON, false, installable) => {
-                self.install_number += 1;
-                let number = self.install_number;
-                let query = Query::new(WorkQueue::Programs, move |system| {
-                    system.install(installable)
-                });
-                cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
-                    RequirementsMsg::Installed(number, answer)
-                });
-                self.installations
-                    .insert(number, (missing_requirement, question));
+            (CONFIRM_BUTTON, false, _) => {
+                self.start_installation(missing_requirement, question, cx);
             }
             _ => {
                 self.declined_requirements.insert(missing_requirement);
@@ -288,6 +293,24 @@ impl Requirements {
             }
         }
         self.ask_next(cx);
+    }
+
+    fn start_installation(
+        &mut self,
+        missing_requirement: MissingRequirement,
+        question: PendingQuestion,
+        cx: &mut Cx<Self>,
+    ) {
+        self.install_number += 1;
+        let number = self.install_number;
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.install(missing_requirement.installable)
+        });
+        cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
+            RequirementsMsg::Installed(number, answer)
+        });
+        self.installations
+            .insert(number, (missing_requirement, question));
     }
 
     fn install_finished(
@@ -346,10 +369,11 @@ impl Requirements {
             return;
         };
         self.is_check_running = true;
-        self.checked_servers = Some(Arc::clone(&tools.servers));
+        let git_lfs = tools.git_lfs.clone();
+        self.checked_tools = Some((Arc::clone(&tools.servers), git_lfs.clone()));
         let servers = registry::entries(&tools.servers);
         let query = Query::new(WorkQueue::Programs, move |system| {
-            system.check_environment(&servers)
+            system.check_environment(&git_lfs, &servers)
         });
         let query = query
             .in_slot(ENVIRONMENT_CHECK)
@@ -357,11 +381,13 @@ impl Requirements {
         cx.query(query, RequirementsMsg::CheckResult);
     }
 
-    /// Запущена ли последняя проверка для прежних настроек серверов.
+    /// Запущена ли последняя проверка для прежних настроек.
     fn is_check_outdated(&self, cx: &Cx<Self>) -> bool {
-        let servers = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
+        let tools = cx.read::<ToolCommands>(&());
 
-        (self.checked_servers.as_ref()).is_some_and(|checked| Some(checked) != servers)
+        (self.checked_tools.as_ref()).is_some_and(|(servers, git_lfs)| {
+            tools.is_none_or(|tools| tools.servers != *servers || tools.git_lfs != *git_lfs)
+        })
     }
 
     /// Сохраняет итог проверки и по нему разбирает вопросы и грамматики открытых текстов.
@@ -524,7 +550,7 @@ impl Component for Requirements {
             declined_requirements: std::mem::take(&mut self.declined_requirements),
             allowed_servers: std::mem::take(&mut self.allowed_servers),
             report: std::mem::take(&mut self.report),
-            checked_servers: self.checked_servers.take(),
+            checked_tools: self.checked_tools.take(),
             is_report_outdated: self.is_report_outdated,
             ..Requirements::default()
         };

@@ -10,6 +10,7 @@ use std::{
 use crate::lang::syntax::Language;
 use crate::lsp::registry::ServerEntry;
 use crate::text::{Phrase, UiText, t};
+use crate::vcs::lfs;
 
 /// Что именно нужно: программа, языковой сервер или грамматика подсветки.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,8 +56,9 @@ impl fmt::Display for RequirementPurpose {
 }
 
 /// Программы, которые ищутся в PATH: имя, функция, системный пакет.
-const PROGRAMS: [(&str, UiText, &str); 11] = [
+const PROGRAMS: [(&str, UiText, &str); 12] = [
     ("git", UiText::UseGit, "git"),
+    (lfs::PROGRAM, UiText::UseLfs, "git-lfs"),
     ("ffmpeg", UiText::UseVideo, "ffmpeg"),
     ("ffprobe", UiText::UseVideo, "ffmpeg"),
     ("tar", UiText::UseTar, "tar"),
@@ -91,11 +93,13 @@ pub fn apt(package: &str) -> String {
     Phrase::InstallPackage(&package).to_string()
 }
 
-/// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `servers` - записи реестра
-/// языковых серверов, `find_program` ищет программу, а `find_grammar` - грамматику по имени,
-/// `is_executable` проверяет, можно ли запустить файл,
-/// `file_exists` - есть ли он, `data` - каталог данных редактора с серверами и грамматиками.
+/// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `git_lfs` - путь программы
+/// `git-lfs` из настроек (пустой - искать её), `servers` - записи реестра языковых серверов,
+/// `find_program` ищет программу, а `find_grammar` - грамматику по имени, `is_executable` проверяет,
+/// можно ли запустить файл, `file_exists` - есть ли он, `data` - каталог данных редактора с серверами
+/// и грамматиками.
 pub fn check_environment(
+    git_lfs: &str,
     servers: &[ServerEntry],
     find_program: impl Fn(&str) -> Option<PathBuf>,
     is_executable: impl Fn(&Path) -> bool,
@@ -119,7 +123,14 @@ pub fn check_environment(
         };
     let mut requirements: Vec<Requirement> = (PROGRAMS.iter())
         .map(|&(name, purpose, package)| {
-            requirement(name, purpose, &[], find_program(name), &apt(package))
+            let path = match git_lfs {
+                path if name == lfs::PROGRAM && !path.is_empty() => {
+                    Some(PathBuf::from(path)).filter(|path| is_executable(path))
+                }
+                _ => find_program(name),
+            };
+
+            requirement(name, purpose, &[], path, &apt(package))
         })
         .collect();
     // node и npm нужны тем языкам, чьи серверы ставит npm.
@@ -217,6 +228,7 @@ mod tests {
             crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
 
         check_environment(
+            "",
             &servers,
             find_program,
             file_exists,
@@ -276,6 +288,7 @@ mod tests {
         assert!(requirement("html").modules.contains(&twig.unwrap()));
         let complete = listed(&[
             "git",
+            "git-lfs",
             "ffmpeg",
             "ffprobe",
             "tar",
@@ -316,5 +329,25 @@ mod tests {
             .find(|requirement| requirement.name == "ffprobe")
             .unwrap();
         assert_eq!(ffprobe.install, "sudo apt install ffmpeg");
+    }
+    #[test]
+    fn program_from_the_settings_must_be_executable() {
+        let path_of = |git_lfs: &str| {
+            let requirements = check_environment(
+                git_lfs,
+                &[],
+                |name| Some(Path::new("/usr/bin").join(name)),
+                |path| path == Path::new("/opt/git-lfs"),
+                |_| false,
+                |_| None,
+                Path::new("/d"),
+            );
+            let requirement = requirements.into_iter().find(|it| it.name == "git-lfs");
+
+            requirement.unwrap().path
+        };
+        assert_eq!(path_of(""), Some("/usr/bin/git-lfs".into()));
+        assert_eq!(path_of("/opt/git-lfs"), Some("/opt/git-lfs".into()));
+        assert_eq!(path_of("/opt/нет"), None);
     }
 }

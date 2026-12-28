@@ -4,7 +4,9 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{ProcessQueue, SubscriptionId, WorkQueue};
-use crate::system::{FileColors, GitOutput, ProjectMatches, ServerReply};
+use crate::system::{
+    FileColors, FoundPointers, GitOutput, ProjectMatches, ServerReply, StatusAnswer,
+};
 
 /// Какие сохранённые ответы устарели.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,6 +112,8 @@ pub struct AnswerCaches {
     colors: AnswerCache<FileColors>,
     project_matches: AnswerCache<ProjectMatches>,
     git: AnswerCache<GitOutput>,
+    statuses: AnswerCache<StatusAnswer>,
+    lfs_pointers: AnswerCache<FoundPointers>,
 }
 
 impl AnswerCaches {
@@ -122,7 +126,11 @@ impl AnswerCaches {
                 .invalidate(invalidation),
             WorkQueue::Highlight => self.colors.invalidate(invalidation),
             WorkQueue::Search => self.project_matches.invalidate(invalidation),
-            WorkQueue::Git => self.git.invalidate(invalidation),
+            WorkQueue::Git => {
+                self.git.invalidate(invalidation.clone());
+                self.statuses.invalidate(invalidation.clone());
+                self.lfs_pointers.invalidate(invalidation);
+            }
             WorkQueue::Reads
             | WorkQueue::Writes
             | WorkQueue::GitWrites
@@ -187,5 +195,21 @@ impl CacheableAnswer for GitOutput {
 
     fn is_cacheable(&self) -> bool {
         self.0.is_some()
+    }
+}
+
+impl CacheableAnswer for StatusAnswer {
+    fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        (queue == WorkQueue::Git).then_some(&mut caches.statuses)
+    }
+
+    fn is_cacheable(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl CacheableAnswer for FoundPointers {
+    fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        (queue == WorkQueue::Git).then_some(&mut caches.lfs_pointers)
     }
 }

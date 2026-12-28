@@ -8,7 +8,7 @@ use std::{
 use pepe_core::{Buffer, Command, Editor, Gap, IndentationLayer, TextPosition, WrappedLines};
 use pepe_lib::{
     editor::scroll::WheelInput, files::untitled::is_untitled, keymap::Gesture,
-    session::file_view_states::FileViewState,
+    session::file_view_states::FileViewState, viewers::kind::ContentKind,
 };
 use pepe_ui::draw::code::{caret_column, position_column, seek_line};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -341,6 +341,11 @@ impl OpenText {
     pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<FileStamp>, now: Instant) {
         self.apply_disk_state(Command::Reload(buffer), disk, now);
         self.history_start = self.editor.buffer().revision();
+    }
+
+    /// Чем показан файл `path` с этим содержимым.
+    pub(super) fn content_kind(&self, path: &Path) -> ContentKind {
+        ContentKind::of_read(path, self.editor.buffer().is_pointer())
     }
 
     pub(super) fn set_detected_indentation(&mut self, layer: IndentationLayer) {

@@ -3,7 +3,7 @@
 use std::fmt::{self, Formatter};
 
 use super::text;
-use crate::text::{CountNoun, Phrase, UiText};
+use crate::text::{CountNoun, LfsKind, Phrase, UiText};
 use crate::util::plural;
 use pepe_core::PatternErrorKind;
 
@@ -86,9 +86,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "системное окно сохранения не открылось, нужен xdg-desktop-portal: {error}"
         ),
-        Phrase::NoFolderDialog(error) => write!(
+        Phrase::NoFileDialog(error) => write!(
             f,
-            "системное окно выбора директории не открылось, нужен xdg-desktop-portal: {error}"
+            "системное окно выбора не открылось, нужен xdg-desktop-portal: {error}"
         ),
         Phrase::TargetIsEdited(path) => write!(
             f,
@@ -869,6 +869,47 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "они ждут в git stash: верните их командой git stash pop --index '{stash}'"
         ),
+        Phrase::SubmoduleShift { old, new } => write!(f, "подмодуль: {old} → {new}"),
+        Phrase::SubmoduleCommit(commit) => write!(f, "подмодуль: {commit}"),
+        Phrase::LfsOnServer { kind, facts } => write!(
+            f,
+            "на диске указатель, {} на сервере: {facts}",
+            match kind {
+                LfsKind::Picture => "сама картинка",
+                LfsKind::Video => "само видео",
+                LfsKind::Document => "сам документ",
+                LfsKind::Archive => "сам архив",
+                LfsKind::File => "сам файл",
+            }
+        ),
+        Phrase::LfsNeedsProgram {
+            kind,
+            facts,
+            program,
+        } => {
+            let kind = match kind {
+                LfsKind::Picture => "картинка",
+                LfsKind::Video => "видео",
+                LfsKind::Document => "документ",
+                LfsKind::Archive => "архив",
+                LfsKind::File => "файл",
+            };
+            write!(
+                f,
+                "файл под LFS: на диске указатель, {kind} {facts} - на сервере. "
+            )?;
+            match program {
+                "" => write!(f, "git-lfs не найдена в PATH"),
+                program => write!(f, "git-lfs не запускается: {program}"),
+            }
+        }
+        Phrase::LfsProgress {
+            done,
+            total,
+            remote,
+        } => write!(f, "{done} из {total} · {remote}"),
+        Phrase::LfsPulled(path) => write!(f, "скачан {path}"),
+        Phrase::ChooseProgram(program) => write!(f, "Программа {program}"),
         Phrase::HttpStatus(code) => write!(f, "сервер ответил кодом {code}"),
     }
 }

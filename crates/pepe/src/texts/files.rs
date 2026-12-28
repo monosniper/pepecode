@@ -168,10 +168,10 @@ impl Texts {
         if source != target {
             self.close_discarding(std::slice::from_ref(&target), cx);
             self.remove_places(&source, cx);
-            self.add_places(&target, cx);
             if let Some(open_text) = self.open_texts.rename(&source, target.clone(), cx) {
                 open_text.apply(Command::SetPath(target.clone()));
             }
+            self.add_places(&target, cx);
         }
         let (views, now) = (cx.views(), cx.now);
         if let Some(open_text) = self.open_texts.get_mut(&target, cx) {
@@ -593,14 +593,14 @@ impl Texts {
         let mut has_moved = false;
         for (from, to) in moves.collect::<Vec<_>>() {
             self.remove_places(&from, cx);
-            self.add_places(&to, cx);
             // Под новым путём вид докблоков выбирается заново.
             self.raw_docblocks.remove(&from);
             self.raw_docblocks.remove(&to);
             if let Some(open_text) = self.open_texts.rename(&from, to.clone(), cx) {
-                open_text.apply(Command::SetPath(to));
+                open_text.apply(Command::SetPath(to.clone()));
                 has_moved = true;
             }
+            self.add_places(&to, cx);
         }
         if has_moved {
             self.read_editorconfig(cx);

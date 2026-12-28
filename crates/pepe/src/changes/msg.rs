@@ -30,6 +30,8 @@ pub enum ChangesMsg {
     Totals(u64, Answer<Option<ChangeTotals>>),
     /// Файлы добавлены в индекс или убраны из него.
     IndexChanged(Reply<WriteResult>),
+    /// Сдвинутые подмодули убраны из индекса.
+    SubmodulesUnstaged(Reply<WriteResult>),
     /// Коммит кончился.
     Committed(CommitRequest, Reply<WriteResult>),
     /// Отказ хука: повторить коммит с хуками или без них.

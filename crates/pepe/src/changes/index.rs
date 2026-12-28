@@ -41,7 +41,7 @@ const REVERT: RequestSlot = RequestSlot::new("revert-file");
 const REVERT_QUESTION: RequestSlot = RequestSlot::new("revert-question");
 
 /// Пути для git: он читает их из ввода через нулевой байт и берёт буквально.
-fn path_command(name: &'static str, options: &[&'static str]) -> Vec<&'static str> {
+pub(super) fn path_command(name: &'static str, options: &[&'static str]) -> Vec<&'static str> {
     let paths_from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
 
     [&["--literal-pathspecs", name], options, &paths_from_input].concat()
@@ -160,6 +160,21 @@ impl Changes {
             at: None,
             params,
         });
+    }
+
+    /// Говорит, почему действие `action` не для выбранного подмодуля; `false` - выбран файл.
+    pub(super) fn refuse_submodule(&self, action: KeyAction, cx: &mut Cx<Self>) -> bool {
+        let file = self.tab.get(&()).and_then(|tab| tab.selected_file());
+        let is_submodule = file.is_some_and(|file| file.submodule.is_some());
+        if is_submodule {
+            let text = match action {
+                KeyAction::GitRevertFile => UiText::RevertSubmodule,
+                _ => UiText::SubmoduleHasNoText,
+            };
+            cx.send(StatusMsg::Show(t(text).into()));
+        }
+
+        is_submodule
     }
 
     pub(super) fn copy_path(&self, action: KeyAction, cx: &mut Cx<Self>) {

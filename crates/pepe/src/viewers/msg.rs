@@ -15,6 +15,8 @@ pub enum AfterInstall {
     /// Прочитать файл заново. Если программа уже была, это не поможет, поэтому нужна установка.
     Reread,
     Unpack,
+    /// Ничего: наличие программы видно по проверке окружения.
+    Nothing,
 }
 
 #[derive(Debug)]
@@ -63,6 +65,8 @@ pub enum ViewersMsg {
         job: PageRequest,
         answer: Answer<Option<Picture>>,
     },
+    /// Выбран файл программы `git-lfs`; `None` - не выбран.
+    ProgramChosen(Answer<Result<Option<PathBuf>, String>>),
     /// Ответ `Requirements` о недостающей программе.
     RequirementAnswered {
         path: PathBuf,

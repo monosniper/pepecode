@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use pepe_core::{Tree, is_outside_project};
 
-use super::{FieldState, GhostButton, Painter, RowBackground, RowState, Surface, visible_rows};
+use super::{
+    FieldState, GhostButton, Painter, RowBackground, RowState, Surface, status_letter, visible_rows,
+};
 use crate::draw::{
     DrawList, Face, FieldLayout, Fonts, HAIRLINE_ALPHA, Icon, NameColors, PixelRect, Rect, Scale,
     Size, UiStyle,
@@ -15,13 +17,14 @@ use crate::draw::{
     parts::{
         field::{FIELD_PAD, FieldBorder, INLINE_FIELD_HEIGHT},
         files::tree::{
-            BUTTON, FilesHeader, FilesHeaderSpot, GAP, HEADER_HEIGHT, ICON, NAME_RIGHT, RowContent,
-            SEGMENT_PAD, SETTINGS, TreeEdit, TreeMarks, foreign_color, row_height,
-            worst_problem_under,
+            BUTTON, FilesHeader, FilesHeaderSpot, GAP, HEADER_HEIGHT, ICON, LETTER, MIN_NAME,
+            NAME_RIGHT, NodeMark, RowContent, SEGMENT_PAD, SETTINGS, TreeEdit, TreeMarks,
+            foreign_color, row_height, worst_problem_under,
         },
     },
 };
-use crate::text::t;
+use crate::git_status::{GitStatus, SubmoduleState};
+use crate::text::{UiText, t};
 
 /// Раскладка шапки панели файлов. Переключатель из одного варианта не показывается.
 #[derive(Clone, Debug)]
@@ -211,6 +214,11 @@ pub enum TreeSpot {
     Field,
 }
 
+/// Левый край содержимого строки дерева на уровне `depth` от края дерева.
+pub fn tree_row_left(scale: Scale, depth: usize) -> f32 {
+    (SPACE + depth as f32 * (ICON + GAP)) * scale.ui
+}
+
 impl Painter<'_> {
     /// Рисует шапку шириной `width`: переключатель (включённый сегмент - на подложке), кнопку
     /// нового файла и кнопку, которая сворачивает панель.
@@ -376,6 +384,9 @@ impl Painter<'_> {
                 }
                 continue;
             };
+            let node_mark = (marks.node_mark)(&node.path);
+            let is_hovered = hovered == Some(TreeSpot::Row(index));
+            let mut faint = theme.dim;
             let renaming = edit.filter(|edit| !edit.creates_folder && edit.at == index);
             if renaming.is_none() {
                 let is_revealed = marks.revealed_path == Some(&*node.path);
@@ -387,7 +398,7 @@ impl Painter<'_> {
                     _ if marks.shown_path == Some(&*node.path) => RowState::Shown,
                     _ => RowState::Plain,
                 };
-                self.row(RowBackground {
+                let row_colors = self.row(RowBackground {
                     rect: Rect {
                         left: row_edges.0,
                         top,
@@ -395,17 +406,27 @@ impl Painter<'_> {
                         height: row_height,
                     },
                     mark: row_state,
-                    hovered: hovered == Some(TreeSpot::Row(index)),
+                    hovered: is_hovered,
                     surface: Surface::Chrome,
                 });
+                faint = match is_hovered {
+                    true => theme.muted,
+                    false => row_colors.faint,
+                };
             }
+            let is_missing =
+                node_mark == Some(NodeMark::Submodule(SubmoduleState::Missing)) && !node.open;
             let name = node.name();
             let (icon, color) = match (node.dir, node.open) {
+                _ if is_missing => (Icon::LogoGit, theme.dim),
+                _ if matches!(node_mark, Some(NodeMark::Submodule(_))) => {
+                    (Icon::LogoGit, theme.muted)
+                }
                 (true, true) => (Icon::FolderOpen, theme.dim),
                 (true, false) => (Icon::Folder, theme.dim),
                 _ => self.file_icon(&name, theme.dim),
             };
-            if node.dir {
+            if node.dir && !is_missing {
                 let chevron = match node.open {
                     true => Icon::ChevronDown,
                     false => Icon::ChevronRight,
@@ -425,13 +446,29 @@ impl Painter<'_> {
                 {
                     theme.dim
                 }
-                Some(names) => name_color(theme, names, (&node.path, node.dir), theme.text),
+                _ if is_missing => theme.dim,
+                Some(names) => {
+                    let is_shifted =
+                        node_mark == Some(NodeMark::Submodule(SubmoduleState::Shifted));
+                    let base_color = if is_shifted {
+                        theme.modified
+                    } else {
+                        theme.text
+                    };
+
+                    name_color(theme, names, (&node.path, node.dir), base_color)
+                }
                 None if is_outside_project(&node.path, tree.root()) => {
                     foreign_color(theme, theme.text)
                 }
                 None => theme.text,
             };
-            let name_right = row_edges.1 - self.scaled(NAME_RIGHT);
+            let mut name_right = row_edges.1 - self.scaled(NAME_RIGHT);
+            if let Some(node_mark) = node_mark {
+                let wanted = self.width(Face::Body, &name).min(self.scaled(MIN_NAME));
+                let place = ((text_left + wanted, name_right), (top, row_height));
+                name_right = self.node_mark(node_mark, place, faint);
+            }
             let name = self
                 .fonts
                 .fit(Face::Body, &name, name_right - text_left, scale);
@@ -442,6 +479,42 @@ impl Painter<'_> {
                 self.wave((text_left, text_left + name.width()), bottom, error);
             }
         }
+    }
+
+    /// Рисует метку строки у правого края места `(left, right)`; возвращает её левый край с
+    /// промежутком перед ней. Метка, которая не помещается, не рисуется.
+    fn node_mark(
+        &mut self,
+        node_mark: NodeMark,
+        ((left, mut right), (top, height)): ((f32, f32), (i32, usize)),
+        faint: u32,
+    ) -> f32 {
+        let theme = &self.style.theme;
+        let (label, color, letter) = match node_mark {
+            NodeMark::Submodule(SubmoduleState::Recorded) => return right,
+            NodeMark::Submodule(SubmoduleState::Shifted) => (
+                UiText::SubmoduleShifted,
+                theme.modified,
+                status_letter(GitStatus::Modified),
+            ),
+            NodeMark::Submodule(SubmoduleState::Missing) => (UiText::SubmoduleMissing, faint, ""),
+            NodeMark::LfsPointer => (UiText::LfsRowMark, faint, ""),
+        };
+        let gap = self.scaled(GAP);
+        let letter_room = match letter {
+            "" => 0.0,
+            _ => self.scaled(LETTER) + gap,
+        };
+        if right - letter_room - self.width(Face::Mark, t(label)) - gap < left {
+            return right;
+        }
+        if !letter.is_empty() {
+            let inset = (self.scaled(LETTER) - self.width(Face::Small, letter)) / 2.0;
+            self.row_aside((Face::Small, letter), (right - inset, top, height), color);
+            right -= letter_room;
+        }
+
+        self.row_aside((Face::Mark, t(label)), (right, top, height), color) - gap
     }
 
     fn tree_field(

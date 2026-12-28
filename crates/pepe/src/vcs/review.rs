@@ -2,6 +2,7 @@
 //! кэша, куда запрос скачан, а рабочая копия не меняется и возвращается, когда запрос закроют.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -444,7 +445,7 @@ impl Vcs {
             (review.files.iter()).map(|it| (self.root.join(&it.file.path), it.file.status));
         let decorations = FileDecorationsView::Git {
             root: self.root.clone(),
-            statuses: Arc::new(GitStatuses::new(&self.root, statuses)),
+            statuses: Arc::new(GitStatuses::new(&self.root, statuses, HashSet::new())),
         };
         if self.file_decorations.get(&ComponentId::Vcs) != Some(&decorations) {
             self.file_decorations

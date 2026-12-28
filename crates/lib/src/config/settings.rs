@@ -57,6 +57,8 @@ pub struct Settings {
     /// Узел GitLab. Токен из `GITLAB_TOKEN` отправляется только ему. Пустая
     /// строка - узел не задан.
     pub gitlab: String,
+    /// Путь программы `git-lfs`; пустой - она ищется в `PATH`.
+    pub git_lfs: String,
     /// Свои проверки кода и что они проверяют: только изменённые файлы или весь проект.
     pub checks: Vec<Check>,
     pub whole_project: bool,
@@ -135,6 +137,7 @@ impl Default for Settings {
             languages: [true; Language::MODULES.len()],
             servers: std::array::from_fn(|_| ServerOverride::default()),
             gitlab: String::new(),
+            git_lfs: String::new(),
             checks: Vec::new(),
             whole_project: false,
             wrap: false,
@@ -292,7 +295,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     (settings, in_order(problems))
 }
 
-/// Применяет ключ без группы: тему, стиль, область проверок, шрифт, перенос строк,
+/// Применяет ключ без группы: тему, стиль, область проверок, шрифт, перенос строк, путь git-lfs,
 /// узел GitLab.
 fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineError> {
     match key {
@@ -320,6 +323,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             Ok(size) if FONT_SIZES.contains(&size) => settings.code_size = Some(size),
             _ => return Err(Phrase::BadCodeSize(&value).to_string().into()),
         },
+        "git_lfs" => settings.git_lfs = value.to_owned(),
         "wrap" => settings.wrap = switch(t(UiText::WrapSetting), value)?,
         "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
         "inlay_hints" => settings.inlays = switch(t(UiText::InlayHints), value)?,
@@ -635,10 +639,13 @@ mod tests {
     #[test]
     fn plain_keys_are_known_and_applied() {
         let of = |text: &str| parse(text);
-        let (settings, errors) = of("checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\n");
+        let (settings, errors) = of(
+            "checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\ngit_lfs = /o p/git-lfs\n",
+        );
         assert!(errors.is_empty() && settings.unknown_keys.is_empty());
         assert!(settings.whole_project);
         assert_eq!(settings.gitlab, "git.x-y.z:80");
+        assert_eq!(settings.git_lfs, "/o p/git-lfs");
         assert!(!of("checks.scope = changed\n").0.whole_project);
         for bad in ["checks.scope = x\n", "gitlab = -x\n", "gitlab = a/b\n"] {
             assert_eq!(of(bad).1.len(), 1, "{bad}");

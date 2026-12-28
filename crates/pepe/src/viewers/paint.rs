@@ -14,13 +14,17 @@ use pepe_ui::{
     draw::{
         self, DrawList, Icon, UiStyle,
         buttons::BarButton,
-        parts::{ArchiveView, ImageView, Notice, Painter, ViewerBar, ViewerSpot, is_zoom_disabled},
+        parts::{
+            ArchiveView, ImageView, LfsLayout, Notice, Painter, ViewerBar, ViewerSpot,
+            is_zoom_disabled,
+        },
     },
     text::{CountNoun, Phrase, UiText, t},
 };
 
 use super::{
-    ArchiveTab, PictureTab, TabContent, ViewerTab, pdf::frame_in, unreadable, view::viewer_area,
+    ArchiveTab, PictureTab, TabContent, ViewerTab, lfs, pdf::frame_in, unreadable,
+    view::viewer_area,
 };
 use crate::{
     exec::{
@@ -32,6 +36,9 @@ use crate::{
     texts::view::Text,
     widget::with_measuring_pen,
 };
+
+/// Подпись файла, который хранится в Git LFS.
+const LFS: &str = "LFS";
 
 /// Делит место текста `rect` на полосу просмотрщика и содержимое.
 pub(super) fn parts(rect: Rect, views: &ViewReader) -> (draw::PixelRect, draw::PixelRect) {
@@ -69,6 +76,10 @@ impl ViewerHeader {
         };
         let mut details = vec![folder(path, &root)];
         let mut aside = String::new();
+        if let TabContent::Lfs(_) = &tab.content {
+            details.extend([LFS.to_owned(), lfs::state(path, views).label().to_owned()]);
+            aside = t(UiText::ViewOnly).into();
+        }
         if let TabContent::Pdf(Some(pdf_tab)) = &tab.content {
             let count = pdf_tab.pages.len();
             details.push(Phrase::Count(CountNoun::Pages, count).to_string());
@@ -290,6 +301,15 @@ impl ViewerTab {
                     let frame = frame_in(area.into(), views);
                     pdf_tab.paint((size, frame), (now, hovered_page), painter);
                 }
+                TabContent::Lfs(pointer) => {
+                    let hovered_button = match hovered {
+                        Some(ViewerSpot::Lfs(button)) => Some(button),
+                        _ => None,
+                    };
+                    lfs::with_view(path, pointer, views, |view| {
+                        LfsLayout::new(painter, size, view).paint(painter, view, hovered_button);
+                    });
+                }
                 content => {
                     if let Some(notice) = note(path, content) {
                         painter.notice(size, &notice);
@@ -359,6 +379,11 @@ impl ViewerTab {
                         .contains(at)
                         .then_some((ViewerSpot::Unpack, archive_tab.unpacking))
                 }
+                TabContent::Lfs(pointer) => lfs::with_view(path, pointer, views, |view| {
+                    let button = LfsLayout::new(painter, size, view).under(view, at)?;
+
+                    Some((ViewerSpot::Lfs(button), false))
+                }),
                 TabContent::Pdf(Some(pdf_tab)) => {
                     let frame = frame_in(area.into(), views);
                     let page = pdf_tab.thumb_at((size, frame), (at, now), painter);

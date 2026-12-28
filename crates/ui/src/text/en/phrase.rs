@@ -3,7 +3,7 @@
 use std::fmt::{self, Formatter};
 
 use super::text;
-use crate::text::{CountNoun, Phrase, UiText};
+use crate::text::{CountNoun, LfsKind, Phrase, UiText};
 use pepe_core::PatternErrorKind;
 
 /// Месяц `month` сокращённо: "Dec 21".
@@ -80,9 +80,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "The system save dialog did not open, xdg-desktop-portal is required: {error}"
         ),
-        Phrase::NoFolderDialog(error) => write!(
+        Phrase::NoFileDialog(error) => write!(
             f,
-            "The system folder dialog did not open, xdg-desktop-portal is required: {error}"
+            "The system file dialog did not open, xdg-desktop-portal is required: {error}"
         ),
         Phrase::TargetIsEdited(path) => write!(
             f,
@@ -813,11 +813,53 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "they are waiting in git stash: restore them with git stash pop --index '{stash}'"
         ),
+        Phrase::SubmoduleShift { old, new } => write!(f, "submodule: {old} → {new}"),
+        Phrase::SubmoduleCommit(commit) => write!(f, "submodule: {commit}"),
+        Phrase::LfsOnServer { kind, facts } => {
+            let kind = lfs_kind(kind);
+
+            write!(
+                f,
+                "the pointer is on disk, the {kind} itself is on the server: {facts}"
+            )
+        }
+        Phrase::LfsNeedsProgram {
+            kind,
+            facts,
+            program,
+        } => {
+            let kind = lfs_kind(kind);
+            write!(
+                f,
+                "file under LFS: the pointer is on disk, the {kind}, {facts}, is on the server. "
+            )?;
+            match program {
+                "" => write!(f, "git-lfs is not found in PATH"),
+                program => write!(f, "git-lfs does not run: {program}"),
+            }
+        }
+        Phrase::LfsProgress {
+            done,
+            total,
+            remote,
+        } => write!(f, "{done} of {total} · {remote}"),
+        Phrase::LfsPulled(path) => write!(f, "{path} is downloaded"),
+        Phrase::ChooseProgram(program) => write!(f, "The {program} Program"),
         Phrase::HttpStatus(code) => write!(f, "the server answered with code {code}"),
     }
 }
 
 /// Слово `noun` при числе `count`.
+const fn lfs_kind(kind: LfsKind) -> &'static str {
+    match kind {
+        LfsKind::Picture => "picture",
+        LfsKind::Video => "video",
+        LfsKind::Document => "document",
+        LfsKind::Archive => "archive",
+        LfsKind::File => "file",
+    }
+}
+
 const fn count_noun(noun: CountNoun, count: usize) -> &'static str {
     match noun {
         CountNoun::Files => files_word(count),

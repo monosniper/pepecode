@@ -1,9 +1,14 @@
 //! Определяет состояния файлов в git, по которым красятся их имена: разбирает вывод
 //! `git status --porcelain=v2 -z` и `git diff --name-status`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_ui::git_status::GitStatus;
+
+use super::submodules::Submodule;
 
 /// Команда, которая спрашивает состояния файлов репозитория. Индекс она не блокирует: иначе git писал
 /// бы в `.git` и будил слежку за ним.
@@ -26,6 +31,24 @@ pub struct StatusEntry {
     pub staged: Option<GitStatus>,
     /// Состояние рабочей копии против индекса; у новых, игнорируемых и конфликтов - только оно.
     pub unstaged: Option<GitStatus>,
+    /// Записанные коммиты, если путь - подмодуль.
+    pub commits: Option<SubmoduleCommits>,
+}
+
+/// Всё, что git знает о рабочей копии: состояния её файлов и подмодули вместе с вложенными.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepositoryStatus {
+    /// Корень рабочей копии.
+    pub toplevel: PathBuf,
+    pub entries: Arc<Vec<StatusEntry>>,
+    pub submodules: Arc<Vec<Submodule>>,
+}
+
+/// Коммиты подмодуля: в последнем коммите и в индексе основного репозитория. `None` - там его нет.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubmoduleCommits {
+    pub head: Option<String>,
+    pub index: Option<String>,
 }
 
 impl StatusEntry {
@@ -67,18 +90,49 @@ pub fn entries(output: &str) -> Vec<StatusEntry> {
             _ => continue,
         };
         let original = record.starts_with('2').then(|| records.next()).flatten();
-        if let Some(path) = record.splitn(field_count, ' ').nth(field_count - 1) {
+        let fields: Vec<&str> = record.splitn(field_count, ' ').collect();
+        if let Some(path) = fields.get(field_count - 1) {
             entries.push(StatusEntry {
                 path: path.trim_end_matches('/').to_owned(),
                 original: original.map(str::to_owned),
                 staged,
                 unstaged,
+                commits: submodule_commits(&fields),
             });
         }
     }
 
     entries
 }
+
+/// Коммиты подмодуля из полей записи `1` или `2`: виды в последнем коммите и в индексе и хеши там
+/// же. `None` - запись не о подмодуле.
+fn submodule_commits(fields: &[&str]) -> Option<SubmoduleCommits> {
+    let [
+        "1" | "2",
+        _,
+        _,
+        head_mode,
+        index_mode,
+        _,
+        head_hash,
+        index_hash,
+        ..,
+    ] = fields
+    else {
+        return None;
+    };
+    let commit = |mode: &str, hash: &str| (mode == SUBMODULE_MODE).then(|| hash.to_owned());
+    let commits = SubmoduleCommits {
+        head: commit(head_mode, head_hash),
+        index: commit(index_mode, index_hash),
+    };
+
+    (commits != SubmoduleCommits::default()).then_some(commits)
+}
+
+/// Вид подмодуля в деревьях и индексе git.
+const SUBMODULE_MODE: &str = "160000";
 
 fn letter(letter: u8) -> Option<GitStatus> {
     Some(match letter {
@@ -168,6 +222,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn submodule_brings_its_recorded_commits() {
+        let record = |modes: &str, letters: &str| {
+            let output = format!("1 {letters} SC.. {modes} 160000 aaa bbb lib/s b\0");
+
+            entries(&output).remove(0)
+        };
+        let commits = |head: Option<&str>, index: Option<&str>| {
+            Some(SubmoduleCommits {
+                head: head.map(str::to_owned),
+                index: index.map(str::to_owned),
+            })
+        };
+        let shifted = record("160000 160000", "MM");
+        assert_eq!(shifted.path, "lib/s b");
+        assert_eq!(shifted.commits, commits(Some("aaa"), Some("bbb")));
+        assert_eq!(
+            record("000000 160000", "A.").commits,
+            commits(None, Some("bbb"))
+        );
+    }
+
+    #[test]
     fn porcelain_v2_gives_every_status_with_spaces_renames_and_whole_folders() {
         let hash = "0".repeat(40);
         let ordinary_record = |status_letters: &str, path: &str| {
@@ -191,6 +267,7 @@ mod tests {
         let statuses: Vec<_> = name_statuses(Path::new(&records[0]), &entries).collect();
         let path = |name: &str| Path::new("/r").join(name);
         assert_eq!(entries[4].original.as_deref(), Some("old.rs"));
+        assert!(entries.iter().all(|entry| entry.commits.is_none()));
         assert_eq!(
             statuses,
             [

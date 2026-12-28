@@ -9,6 +9,7 @@ pub(crate) mod breadcrumbs;
 pub(crate) mod button;
 pub(crate) mod change_card;
 pub(crate) mod changes;
+pub(crate) mod commit_guard;
 pub(crate) mod diff;
 pub(crate) mod diff_header;
 pub(crate) mod empty;
@@ -27,6 +28,7 @@ pub(crate) mod popup;
 pub(crate) mod rename_preview;
 mod request_panel;
 mod requests;
+pub(crate) mod runs;
 pub(crate) mod settings;
 pub(crate) mod status;
 pub(crate) mod surface;
@@ -34,6 +36,7 @@ pub(crate) mod table;
 pub(crate) mod tabs;
 pub(crate) mod text_box;
 pub(crate) mod toast;
+pub(crate) mod tooltip_card;
 pub(crate) mod update;
 pub(crate) mod viewer;
 pub(crate) mod welcome;
@@ -47,9 +50,10 @@ pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_rects};
 pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
 pub use change_card::{ChangeCard, ChangeCardLayout, ChangeCardSpot, OldLine};
 pub use changes::{
-    ChangeRow, ChangedFileRow, ChangesFooter, ChangesLayout, ChangesSpot, CommitView,
-    FooterContent, change_row_edges, status_letter,
+    ChangeRow, ChangeRowHeight, ChangedFileRow, ChangesFooter, ChangesLayout, ChangesSpot,
+    CommitView, FooterContent, change_row_edges, status_letter,
 };
+pub use commit_guard::{CommitGuard, CommitGuardButton, CommitGuardLayout, shown_shift_count};
 pub use diff::{DiffRow, DiffSide, DiffSpot, DiffView, diff_row_edges, diff_rows, shown_cells};
 pub use diff_header::{DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffTabSpot};
 pub use empty::NoFilesLayout;
@@ -57,12 +61,12 @@ pub use field::{
     FIELD_PAD, FieldBorder, FieldLayout, FieldState, INLINE_FIELD_HEIGHT, InputView, char_at_x,
 };
 pub use files::tree::{
-    FilesHeader, FilesHeaderSpot, NameColors, TreeEdit, TreeMarks, footer_height, name_color,
-    row_height, worst_problem_under,
+    FilesHeader, FilesHeaderSpot, NameColors, NodeMark, TreeEdit, TreeMarks, footer_height,
+    name_color, row_height, worst_problem_under,
 };
 pub use files::{
     FilesHeaderLayout, TreeSpot, collapsed_panel_buttons, is_error_row, settings_button_rect,
-    tree_field_layout, tree_node, tree_row_field_layout, tree_rows,
+    tree_field_layout, tree_node, tree_row_field_layout, tree_row_left, tree_rows,
 };
 pub use find::{FindLayout, FindSpot, FindView};
 pub use finder::grep::{GrepRow, GrepView, grep_rows};
@@ -93,6 +97,7 @@ pub use rename_preview::{
 };
 pub use request_panel::{RequestPanelRow, request_filter, request_row_heights};
 pub use requests::{RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_height};
+pub use runs::Run;
 pub use settings::about::{
     AboutControl, AboutRow, AboutStatus, AboutView, about_extent, about_span,
 };
@@ -119,11 +124,13 @@ pub use tabs::{
 };
 pub use text_box::TextBoxLayout;
 pub use toast::{Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout};
+pub use tooltip_card::{CardLine, CardTone, TooltipCard};
 pub use update::{
     UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone, VISIBLE_CHANGES,
 };
 pub use viewer::archive::{ArchiveView, archive_rows};
 pub use viewer::image::{ImageView, ZoomState, fit_zoom};
+pub use viewer::lfs::{LfsButton, LfsButtonLook, LfsLayout, LfsView};
 pub use viewer::pdf::{PdfPages, PdfStrip};
 pub use viewer::{Notice, ViewerBar, ViewerSpot, is_zoom_disabled};
 pub use welcome::{WelcomeLayout, WelcomeSpot};

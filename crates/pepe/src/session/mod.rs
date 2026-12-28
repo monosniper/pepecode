@@ -324,7 +324,7 @@ impl Component for Session {
                 let root = match answer {
                     Answer::Fresh(Ok(Some(root))) | Answer::Cached(Ok(Some(root))) => root,
                     Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                        let message = Phrase::NoFolderDialog(&error).to_string();
+                        let message = Phrase::NoFileDialog(&error).to_string();
 
                         return cx.send(StatusMsg::Fail(message));
                     }

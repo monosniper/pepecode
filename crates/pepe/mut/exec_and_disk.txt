@@ -814,8 +814,8 @@
 
 # exec_and_disk.3.60 переименованный пишется под прежним именем
 @ texts/files.rs
--                open_text.apply(Command::SetPath(to));
-+                let _ = (open_text, to);
+-                open_text.apply(Command::SetPath(to.clone()));
++                let _ = open_text;
 
 # exec_and_disk.3.61 соседняя по имени директория переезжает тоже
 @ ../../lib/src/infra/util.rs
