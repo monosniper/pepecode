@@ -23,6 +23,7 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, OpenCause, Point, Rect, Window, WindowView},
     },
+    file_ops::view::NAME,
     files::view::{FileTree, PANEL, TREE},
     panes::view::{Tabs, tab_bar_area, text_area},
     popup::msg::{Anchor, PopupMsg},
@@ -42,6 +43,9 @@ pub const TITLE_BUTTON_Y: f64 = 19.0;
 
 /// Имя закрытия окна для `Harness::act`.
 pub const CLOSE: &str = "закрыть";
+
+/// Сочетание, которое назначает `Harness::bind`.
+pub const BOUND_SHORTCUT: &str = "Ctrl+Alt+K";
 
 /// Нажатие по имени: один символ набирается, прочее - сочетание клавиш в раскладке US.
 pub fn pressed(name: &str) -> KeyPress {
@@ -91,7 +95,7 @@ impl Harness {
         self.settle();
     }
 
-    /// Назначает действию `action` сочетание Ctrl+Alt+K.
+    /// Назначает действию `action` сочетание `BOUND_SHORTCUT`.
     pub fn bind(&mut self, action: KeyAction) {
         let shortcut = Shortcut::new(Mods::CTRL.with(Mods::ALT), KeyName::Letter(b'K'));
         self.configure(|settings| settings.keymap.set(action, vec![shortcut]).unwrap());
@@ -459,6 +463,14 @@ impl Harness {
         };
         self.click_label(&menu, t(item));
         self.settle();
+    }
+
+    /// Открывает поле имени новой директории в выбранной строке дерева назначенным сочетанием.
+    pub fn start_new_folder(&mut self) {
+        self.bind(KeyAction::TreeNewFolder);
+        self.key(BOUND_SHORTCUT);
+        self.settle();
+        assert_eq!(self.focus(), NAME);
     }
 
     pub fn menu_button(&mut self) {

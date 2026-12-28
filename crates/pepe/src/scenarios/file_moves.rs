@@ -286,7 +286,7 @@ fn redo_brings_the_undone_copy_back() {
 fn undone_creation_removes_the_new_folders_too() {
     in_both_orders(FILES, |h| {
         select_row(h, "a.txt");
-        h.add_from_files_panel(UiText::NewFolder);
+        h.start_new_folder();
         enter_name(h, "new/b");
         assert!(exists(h, "new/b"));
         select_row(h, "a.txt");

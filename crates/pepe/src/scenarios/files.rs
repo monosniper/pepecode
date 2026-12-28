@@ -62,10 +62,6 @@ fn enter_name(h: &mut Harness, text: &str) {
     press_key(h, "Enter");
 }
 
-fn start_new_folder(h: &mut Harness) {
-    h.add_from_files_panel(UiText::NewFolder);
-}
-
 fn name_error(h: &Harness) -> Option<&str> {
     h.see::<NameField>(&())?.error.as_deref()
 }
@@ -576,7 +572,7 @@ fn plus_button_makes_a_folder_in_the_root() {
 fn name_error_is_read_in_full_in_a_tooltip() {
     in_both_orders(FILES, |h| {
         select_row(h, "src");
-        start_new_folder(h);
+        h.start_new_folder();
         enter_name(h, &format!("../{}", "x".repeat(80)));
         let error = name_error(h).unwrap().to_owned();
         let error_row = h
@@ -600,7 +596,7 @@ fn name_error_is_read_in_full_in_a_tooltip() {
 fn name_field_makes_folders_and_shows_refusals() {
     in_both_orders(FILES, |h| {
         select_row(h, "src");
-        start_new_folder(h);
+        h.start_new_folder();
         assert_eq!(h.focus(), NAME);
         let name_field = h.see::<NameField>(&()).unwrap();
         assert_eq!(
@@ -624,7 +620,7 @@ fn name_field_makes_folders_and_shows_refusals() {
         assert!(h.see::<NameField>(&()).is_none());
         assert!(h.path("src/x/y").is_dir());
         select_row(h, "a.txt");
-        start_new_folder(h);
+        h.start_new_folder();
         enter_name(h, "директория/");
         assert!(h.path("директория").is_dir());
         assert_eq!(h.focus(), TREE, "директория клавиш не уводит");
@@ -633,7 +629,7 @@ fn name_field_makes_folders_and_shows_refusals() {
             "{:?}",
             h.tree()
         );
-        start_new_folder(h);
+        h.start_new_folder();
         press_key(h, "Esc");
         assert!(h.see::<NameField>(&()).is_none());
         assert_eq!(h.focus(), TREE);
@@ -1715,7 +1711,7 @@ fn name_field_and_its_error_at_the_bottom_are_in_sight() {
             press_key(h, "Down");
         }
         assert!(h.see::<FileTree>(&()).unwrap().count >= 40);
-        start_new_folder(h);
+        h.start_new_folder();
         let field = place_of(&h.exec, &NAME).unwrap();
         assert!(is_in_sight(h, field.y + field.height), "{field:?}");
     });

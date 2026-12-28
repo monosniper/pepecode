@@ -97,6 +97,14 @@ fn context_priority(context: Context) -> usize {
         .unwrap_or(ORDER.len())
 }
 
+/// Действия, которые открывают строки ввода.
+const OPENING_INPUT: &[KeyAction] = &[
+    KeyAction::FindInFile,
+    KeyAction::ReplaceInFile,
+    KeyAction::FindProject,
+    KeyAction::ReplaceProject,
+];
+
 /// Сочетания окна, которые экран настроек берёт и не исполняет: вкладка и поиск под ним не
 /// меняются.
 const SETTINGS_IGNORED: &[KeyAction] = &[
@@ -179,7 +187,26 @@ impl KeyLookup<'_> {
         std::iter::successors(Some(context), parent_context).collect()
     }
 
-    fn interpret(&self, context: Context) -> KeyMeaning {
+    /// Действие области, которому назначено ровно это сочетание. Оно важнее сочетания окна, и только
+    /// в строке ввода раньше него действует то, которое такие строки открывает.
+    fn own_action(&self, context: Context, actions: &[KeyAction]) -> Option<KeyAction> {
+        let find_exact = |context| self.bindings.find_exact(self.shortcut?, context);
+        let is_input_line = matches!(
+            context,
+            Context::Prompt | Context::Message | Context::PromptList
+        );
+        let opens_line =
+            || find_exact(Context::Global).is_some_and(|action| OPENING_INPUT.contains(&action));
+
+        find_exact(context)
+            .filter(|action| actions.contains(action) && !(is_input_line && opens_line()))
+    }
+
+    /// Что нажатие значит для области с контекстом `context` и действиями `actions`.
+    fn interpret(&self, context: Context, actions: &[KeyAction]) -> KeyMeaning {
+        if let Some(action) = self.own_action(context, actions) {
+            return KeyMeaning::ContextAction(action);
+        }
         let ctrl = self.are_modifiers_held(Mods::CTRL);
         let global = self.find(&[Context::Global]);
         let context_action = || self.find(&[context]);
@@ -190,22 +217,13 @@ impl KeyLookup<'_> {
             Context::Prompt | Context::Message | Context::PromptList => {
                 let global = global.filter(|action| ctrl || *action == KeyAction::PanelFiles);
                 // Сочетания, которыми открывают строки ввода, действуют раньше, чем сочетания поля.
-                let opens_input = |action: &KeyAction| {
-                    matches!(
-                        action,
-                        KeyAction::FindInFile
-                            | KeyAction::ReplaceInFile
-                            | KeyAction::FindProject
-                            | KeyAction::ReplaceProject
-                    )
-                };
                 let is_search_option = matches!(
                     context_action(),
                     Some(KeyAction::FindCase | KeyAction::FindWord | KeyAction::FindRegex)
                 );
                 match global {
                     Some(action)
-                        if opens_input(&action)
+                        if OPENING_INPUT.contains(&action)
                             || context_action().is_none()
                             || is_search_option =>
                     {
@@ -524,7 +542,7 @@ impl Exec {
                 continue;
             };
             let meaning = normalize_enter(
-                key_lookup.interpret(key_handling.context),
+                key_lookup.interpret(key_handling.context, view.actions),
                 key_handling.context,
                 view,
             );

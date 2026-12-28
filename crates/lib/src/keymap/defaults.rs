@@ -503,17 +503,21 @@ impl Bindings {
         Ok(())
     }
 
+    /// Действие, которому в контексте назначено ровно это сочетание, без лишних модификаторов.
+    pub fn find_exact(&self, shortcut: Shortcut, context: Context) -> Option<KeyAction> {
+        let table = self.table();
+        let binding = (table.iter())
+            .find(|binding| binding.context == context && binding.shortcut == shortcut);
+
+        binding.map(|binding| binding.act)
+    }
+
     /// Действие для сочетания `shortcut` в цепочке контекстов `contexts`, от ближнего к общему.
     /// Сначала ищется точное совпадение. Без него годится сочетание с той же клавишей, все
     /// модификаторы которого зажаты, а из нескольких таких - с наибольшим их числом.
     pub fn find(&self, shortcut: Shortcut, contexts: &[Context]) -> Option<KeyAction> {
         let table = self.table();
-        let exact_match = contexts.iter().find_map(|&context| {
-            let binding = table
-                .iter()
-                .find(|binding| binding.context == context && binding.shortcut == shortcut);
-            binding.map(|binding| binding.act)
-        });
+        let exact_match = (contexts.iter()).find_map(|&it| self.find_exact(shortcut, it));
         // Из одинаково подходящих берётся первое по таблице умолчаний, в каком бы контексте оно ни
         // было.
         let find_loose_match = || {

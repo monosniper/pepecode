@@ -118,11 +118,11 @@
 # pointer_and_drag.23 Enter с лишними модификаторами в строке - ничего
 @ exec/input/keys.rs
 -            let meaning = normalize_enter(
--                key_lookup.interpret(key_handling.context),
+-                key_lookup.interpret(key_handling.context, view.actions),
 -                key_handling.context,
 -                view,
 -            );
-+            let meaning = key_lookup.interpret(key_handling.context);
++            let meaning = key_lookup.interpret(key_handling.context, view.actions);
 
 # pointer_and_drag.24 Shift+Enter у строки, которая его берёт, - тоже ввод
 @ exec/input/keys.rs

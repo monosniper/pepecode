@@ -176,8 +176,8 @@
 
 # input.4.31 открывающее строку сочетание уступает её полю
 @ exec/input/keys.rs
--                        if opens_input(&action)
-+                        if opens_input(&action) && false
+-                        if OPENING_INPUT.contains(&action)
++                        if OPENING_INPUT.contains(&action) && false
 
 # input.4.33 двойное нажатие берёт букву у ближней границы
 @ texts/pointer.rs
@@ -290,3 +290,18 @@
 -        let Some((area, hit)) = self.area_at(at, is_ignored) else {
 -            return;
 -        };
+
+# input.4.60 сочетание окна с лишним модификатором важнее точного сочетания области
+@ exec/input/keys.rs
+-            return KeyMeaning::ContextAction(action);
++            _ = action;
+
+# input.4.61 точное сочетание действия, которого у области нет, отнимает нажатие у окна
+@ exec/input/keys.rs
+-            .filter(|action| actions.contains(action) && !(is_input_line && opens_line()))
++            .filter(|_| !actions.is_empty() && !(is_input_line && opens_line()))
+
+# input.4.62 точное сочетание поля важнее того, что открывает строку
+@ exec/input/keys.rs
+-            .filter(|action| actions.contains(action) && !(is_input_line && opens_line()))
++            .filter(|action| actions.contains(action) || is_input_line && opens_line())

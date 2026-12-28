@@ -14,7 +14,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::harness::{Harness, in_both_orders};
+use super::harness::{BOUND_SHORTCUT, Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -563,7 +563,7 @@ fn acts_close_the_tabs_of_their_panel() {
             let second_tab = h.tab("b.txt");
             h.click_at(second_tab, Button::Left);
             h.bind(action);
-            h.key("Ctrl+Alt+K");
+            h.key(BOUND_SHORTCUT);
             h.settle();
             assert_eq!(h.tabs(), expected, "{action:?}");
         });
@@ -682,7 +682,7 @@ fn path_of_the_shown_file_is_copied_by_its_keys() {
             (KeyAction::PathCopyName, "d.txt".into()),
         ] {
             h.bind(action);
-            h.key("Ctrl+Alt+K");
+            h.key(BOUND_SHORTCUT);
             assert_eq!(h.copied_text(), Some(text), "{action:?}");
         }
     });
