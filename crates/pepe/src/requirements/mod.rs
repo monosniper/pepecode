@@ -547,16 +547,16 @@ impl Component for Requirements {
 
     /// Итог проверки, отказы и разрешения сохраняются, а прерванная проверка начинается заново.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
-        let was_check_running = self.is_check_running;
         *self = Requirements {
             declined_requirements: std::mem::take(&mut self.declined_requirements),
             allowed_servers: std::mem::take(&mut self.allowed_servers),
             report: std::mem::take(&mut self.report),
             checked_tools: self.checked_tools.take(),
             is_report_outdated: self.is_report_outdated,
+            is_check_running: self.is_check_running,
             ..Requirements::default()
         };
-        if was_check_running {
+        if std::mem::take(&mut self.is_check_running) {
             self.check(cx);
         }
     }

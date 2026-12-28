@@ -467,8 +467,8 @@ impl Formatting {
         }
     }
 
-    /// Файл или директория `old` теперь `new`: итог форматирования относится к прежнему пути, поэтому
-    /// ждавшие его файлы записываются как есть.
+    /// Файл или директория `old` теперь `new`: итог форматирования относится к прежнему пути,
+    /// поэтому ждавшие его файлы записываются как есть.
     fn save_moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
         let moved_paths: Vec<(PathBuf, PathBuf)> = (self.runs.keys())
             .filter_map(|path| Some((path.clone(), path_after_move(path, old, new)?)))

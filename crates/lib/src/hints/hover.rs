@@ -68,7 +68,8 @@ fn block_language(fence: &str, file_language: Option<Language>) -> Option<Langua
 }
 
 /// Разбивает разметку на строки подсказки. Код из блоков ``` раскрашивается по языку блока, а если
-/// он не назван, - по языку файла, остальной текст остаётся разметкой Markdown, а несколько пустых строк подряд сливаются в одну.
+/// он не назван, - по языку файла, остальной текст остаётся разметкой Markdown, а несколько пустых
+/// строк подряд сливаются в одну.
 pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     let mut lines: Vec<InfoLine> = Vec::new();
     let mut open_block: Option<(Vec<String>, Option<Language>)> = None;

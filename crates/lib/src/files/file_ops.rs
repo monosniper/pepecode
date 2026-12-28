@@ -149,8 +149,8 @@ pub fn trashed_what(paths: &[PathBuf]) -> String {
     }
 }
 
-/// Убирает `paths` в корзину. Если вернуть какой-то оттуда редактор не сможет, итог говорит об этом.
-/// Ошибка - не убран ни один.
+/// Убирает `paths` в корзину. Если вернуть какой-то оттуда редактор не сможет, итог говорит об
+/// этом. Ошибка - не убран ни один.
 pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, String> {
     let (mut trashed_paths, mut errors, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     let mut notice = None;

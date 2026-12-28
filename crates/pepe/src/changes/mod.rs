@@ -44,8 +44,6 @@ use crate::{
 };
 use card::{CARD, ShownChange};
 use guard::{GUARD, Guard};
-#[cfg(test)]
-pub(crate) use index::MAX_UNTRACKED;
 use inline::Header;
 use lines::TextChanges;
 use msg::{ChangeTotals, ChangesMsg, CommitRequest, LastCommitPurpose};
