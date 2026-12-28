@@ -572,15 +572,6 @@ impl Texts {
                 self.wraps.insert(new_path, wraps);
             }
         }
-        let is_moved = |path: &PathBuf| path_after_move(path, old, new);
-        let closed_paths: Vec<PathBuf> = self.wraps.keys().cloned().collect();
-        for path in closed_paths {
-            if let Some(new_path) = is_moved(&path)
-                && let Some(wraps) = self.wraps.remove(&path)
-            {
-                self.wraps.insert(new_path, wraps);
-            }
-        }
         let new_path =
             |(path, _): (&PathBuf, _)| Some((path.clone(), path_after_move(path, old, new)?));
         let is_kept = |to: &PathBuf| {
