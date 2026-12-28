@@ -156,7 +156,9 @@ pub fn make(
     let git = |arguments: &[&str]| {
         call_for_user(toplevel, arguments, LOCAL_TIMEOUT).map(|output| output.trim().to_owned())
     };
-    let Some(tree) = working_tree(toplevel, git_dir, is_needed)? else {
+    // Быстрый git успевает закончить и после просьбы остановиться.
+    let tree = working_tree(toplevel, git_dir, is_needed)?;
+    let Some(tree) = tree.filter(|_| is_needed()) else {
         return Ok(None);
     };
     let known_points = points(&git(&POINTS_COMMAND)?);
