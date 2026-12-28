@@ -21,4 +21,4 @@
     shown <проект>/a.txt
 ---
 клавиша Ctrl+Alt+Shift+Super+G
-клавиша Ctrl+Alt+Shift+B
+клавиша Ctrl+Shift+B

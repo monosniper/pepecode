@@ -132,8 +132,8 @@ Alt+Shift+Space | запись настроек:; работа: SavingSettings
 Ctrl+Alt+Shift+Space | запись настроек:; работа: SavingSettings
 Ctrl+Comma | настройки: None
 Ctrl+Alt+Comma | настройки: None
-Ctrl+Shift+Comma | настройки: None
-Ctrl+Alt+Shift+Comma | настройки: None
+Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; проверка окружения:; работа: Connecting
+Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; проверка окружения:; работа: Connecting
 Ctrl+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Alt+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 Ctrl+Shift+Slash | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту

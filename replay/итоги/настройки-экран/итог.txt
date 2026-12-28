@@ -43,7 +43,7 @@
 == щелчок надпись "Подключения"
   настройки: Some((3, 1))
   работы: подключения, подключения
-== клавиша Right
+== клавиша Enter
   строка: Узел GitLab, например git.example.ru "" [false, false, false] замена в фокусе false
 == набрать "git.example.ru"
   строка: Узел GitLab, например git.example.ru "git.example.ru" [false, false, false] замена в фокусе false
