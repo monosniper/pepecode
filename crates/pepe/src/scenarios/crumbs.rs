@@ -12,7 +12,7 @@ use crate::{
         view::{AreaId, AreaKey, Point},
     },
     hints::view::Breadcrumbs,
-    servers::view::Outline,
+    servers::view::{Outline, TYPING_DELAY},
     texts::view::Caret,
 };
 
@@ -63,13 +63,17 @@ fn outline_is_read_by_the_text_it_was_asked_about() {
             let run = json!({"name": "run", "kind": 12, "range": place(12, 29), "selectionRange": place(15, 18)});
             h.answers("textDocument/documentSymbol", Ok(json!([run])));
             h.open("a.rs", false);
+            h.key("End");
+            h.key(" ");
+            h.key("Home");
             h.key("Right");
             h.key("Right");
+            h.advance_and_wake(TYPING_DELAY);
             h.work();
             for _ in 0..4 {
                 h.key("Delete");
             }
-            h.deliver_replies();
+            assert!(h.deliver_replies() > 0);
             let outline = h.see::<Outline>(&h.path("a.rs")).unwrap();
             assert_eq!(
                 outline.flat_symbols[0].name_start.column, 11,

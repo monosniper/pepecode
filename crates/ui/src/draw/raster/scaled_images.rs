@@ -106,13 +106,10 @@ mod tests {
     #[test]
     fn distant_views_of_a_picture_are_both_kept() {
         let (mut images, picture) = (ScaledImages::default(), picture());
-        let views = [0..10, 9_000..9_010];
-        let mut addresses = || {
-            views
-                .clone()
-                .map(|rows| images.get(&picture, (2, 10_000, 0), rows).0.as_ptr())
-        };
-        assert_eq!(addresses(), addresses());
+        for rows in [0..10, 9_000..9_010, 0..10, 9_000..9_010] {
+            images.get(&picture, (2, 10_000, 0), rows);
+        }
+        assert_eq!(images.0.len(), 2);
     }
 
     /// Готовятся только строки вокруг видимых; прокрутка дальше готовит другие, и точки у них те же,

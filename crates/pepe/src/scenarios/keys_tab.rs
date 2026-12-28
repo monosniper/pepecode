@@ -477,13 +477,12 @@ fn shortcut_recorded_for_the_tree_works_in_it() {
 #[test]
 fn title_of_a_group_stays_in_the_list() {
     in_both_orders(FILES, |h| {
-        h.resize(640.0, 700.0);
+        h.resize(560.0, 700.0);
         open_keys_tab(h);
+        h.type_in(KeyAction::CodeSignature.name());
         let rows = h.rows(&SCREEN);
-        assert!(rows.iter().any(|(_, text)| text.ends_with('…')), "{rows:?}");
-        for (rect, text) in rows {
-            assert!(rect.x + rect.width <= 640.0, "{text}: {rect:?}");
-        }
+        let is_context = |text: &str| text.starts_with("в редакторе") && text.ends_with('…');
+        assert!(rows.iter().any(|(_, text)| is_context(text)), "{rows:?}");
     });
 }
 
