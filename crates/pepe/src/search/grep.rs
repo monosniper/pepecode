@@ -26,7 +26,7 @@ use super::{
     line::{SearchLine, SearchMode},
     msg::{GrepStart, SearchMsg},
     open_texts, paint,
-    scope::ScopeFields,
+    scope::{CHECK_DIRECTORY, ScopeFields},
     view::TYPING_DELAY,
 };
 use crate::{
@@ -447,6 +447,7 @@ impl Search {
     /// Окошко закрыто: отменяет поиск и запросы цветов, сохраняет список.
     pub(super) fn close_project_search(&mut self, grep: ProjectSearch, cx: &mut Cx<Self>) {
         cx.cancel(GREP);
+        cx.cancel(CHECK_DIRECTORY);
         for path in &grep.color_requests {
             cx.cancel(RequestSlot::for_file(COLOR_REQUEST, path));
         }

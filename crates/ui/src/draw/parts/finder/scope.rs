@@ -16,6 +16,9 @@ use crate::{
     text::{UiText, t},
 };
 
+/// Маска в пустом поле.
+const MASK_EXAMPLE: &str = "*.php";
+
 /// Номера полей директории и маски среди полей окошка: до них идут искомое и замена.
 pub const DIRECTORY_FIELD: usize = 2;
 pub const MASK_FIELD: usize = 3;
@@ -296,7 +299,6 @@ impl ScopeLayout {
         let rect = field.rect;
         let icon_place = (rect.left + painter.scaled(FIELD_PAD), rect.top, rect.height);
         let text_top = scale.centered(field.face, rect.top, rect.height);
-        let example = t(UiText::MaskExample);
         if !view.is_masked {
             painter.bordered_rect(
                 (rect.left, rect.right()),
@@ -305,7 +307,7 @@ impl ScopeLayout {
                 (painter.raised_hair(), painter.raised_hover()),
             );
             let text = if view.mask.text.is_empty() {
-                example
+                MASK_EXAMPLE
             } else {
                 view.mask.text
             };
@@ -326,7 +328,9 @@ impl ScopeLayout {
         };
         painter.field(field, view.mask, field_state);
         if view.mask.text.is_empty() {
-            let text = painter.fonts.fit(field.face, example, field.text.1, scale);
+            let text = painter
+                .fonts
+                .fit(field.face, MASK_EXAMPLE, field.text.1, scale);
             painter.out.text(&text, (field.text.0, text_top), theme.dim);
         }
         painter.icon(Icon::Filter, Size::S16, icon_place, theme.dim);

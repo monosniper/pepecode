@@ -50,7 +50,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::SearchScope { directory, mask } => {
             if let Some((path, is_nested)) = directory {
                 let path = if path.is_empty() { "the root" } else { path };
-                let nested = if is_nested { "" } else { ", not nested" };
+                let nested = if is_nested {
+                    ""
+                } else {
+                    " without subdirectories"
+                };
                 write!(f, "in {path}{nested}")?;
             }
             let separator = if directory.is_some() && !mask.is_empty() {
@@ -61,7 +65,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
 
             write!(f, "{separator}{mask}")
         }
-        Phrase::DirectoryWithNested(path) => write!(f, "{path}, with nested"),
+        Phrase::DirectoryWithNested(path) => write!(f, "{path}, with subdirectories"),
         Phrase::Page(page) => write!(f, "Page {page}"),
         Phrase::FoldedLines(hidden_count) => {
             write!(

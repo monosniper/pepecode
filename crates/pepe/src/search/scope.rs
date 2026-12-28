@@ -28,7 +28,7 @@ use crate::{
     widget::field::Field,
 };
 
-const CHECK_DIRECTORY: RequestSlot = RequestSlot::new("scope-dir");
+pub(super) const CHECK_DIRECTORY: RequestSlot = RequestSlot::new("scope-dir");
 
 /// Строка параметров окошка поиска по проекту.
 pub(super) struct ScopeFields {
@@ -258,6 +258,7 @@ impl Search {
     }
 
     fn search_whole_project(&mut self, cx: &mut Cx<Self>) {
+        cx.cancel(CHECK_DIRECTORY);
         self.close_scope_list(cx);
         if let Some(scope) = self.scope_fields_mut(cx) {
             scope.settle();
@@ -468,6 +469,7 @@ impl Search {
 
     /// Ищет в директории `directory`.
     pub(super) fn choose_directory(&mut self, directory: PathBuf, cx: &mut Cx<Self>) {
+        cx.cancel(CHECK_DIRECTORY);
         self.remember_directory(&directory, cx);
         if let Some(scope) = self.scope_fields_mut(cx) {
             scope.set_directory(directory);

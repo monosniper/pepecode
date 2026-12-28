@@ -16,8 +16,10 @@ Ctrl+Shift+C | меню:
 Alt+Shift+C | меню:
 Ctrl+Alt+Shift+C | меню:
 Ctrl+D | меню:
+Alt+D | меню:
 Ctrl+Alt+D | меню:
 Ctrl+Shift+D | меню:
+Alt+Shift+D | меню:
 Ctrl+Alt+Shift+D | меню:
 Ctrl+Super+D | меню:
 Ctrl+F | меню:
@@ -32,8 +34,10 @@ Ctrl+Alt+J | меню:
 Alt+Shift+J | меню:
 Ctrl+Alt+Shift+J | меню:
 Ctrl+K | меню:
+Alt+K | меню:
 Ctrl+Alt+K | меню:
 Ctrl+Shift+K | меню:
+Alt+Shift+K | меню:
 Ctrl+Alt+Shift+K | меню:
 Ctrl+Alt+L | меню:
 Ctrl+Alt+Shift+L | меню:

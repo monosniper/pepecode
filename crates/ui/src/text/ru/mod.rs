@@ -24,7 +24,6 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::InDirectory => "Директория",
         UiText::WithNested => "с вложенными",
         UiText::FileMask => "Маска файла",
-        UiText::MaskExample => "*.php",
         UiText::ChooseInProjectTree => "Выбрать в дереве проекта",
         UiText::RecentMasks => "Недавние маски",
         UiText::NoRecentMasks => "недавних масок нет",

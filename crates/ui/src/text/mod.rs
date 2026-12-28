@@ -27,8 +27,6 @@ pub enum UiText {
     InDirectory,
     WithNested,
     FileMask,
-    /// Маска для примера в пустом поле.
-    MaskExample,
     ChooseInProjectTree,
     RecentMasks,
     NoRecentMasks,

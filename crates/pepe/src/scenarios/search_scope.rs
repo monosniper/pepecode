@@ -249,6 +249,40 @@ fn ignored_directory_is_searched_when_it_is_typed() {
     });
 }
 
+/// Ответ о набранной директории приходит, когда ищут уже во всём проекте, и ничего не меняет.
+#[test]
+fn late_answer_about_the_typed_directory_is_dropped() {
+    in_both_orders(FILES, |h| {
+        std::fs::create_dir_all(h.path("vendor")).unwrap();
+        open_search(h);
+        h.key("Alt+D");
+        h.work();
+        h.type_in("vendor");
+        h.key("Enter");
+        h.click_label(&INPUT_LINE, t(UiText::WholeProject));
+        h.work();
+        search(h);
+        assert_eq!((scope(h), found_files(h).len()), ("", 5));
+    });
+}
+
+/// Искомое то же, а маска другая: ответ прошлого поиска не подходит.
+#[test]
+fn cached_answer_is_kept_for_its_own_mask() {
+    in_both_orders(FILES, |h| {
+        open_search(h);
+        for (mask, count) in [("*.md", 1), ("*.twig", 1), ("*.php", 3), ("*.md", 1)] {
+            h.key("Alt+K");
+            h.key("Ctrl+A");
+            h.type_in(mask);
+            h.advance_and_wake(TYPING_DELAY);
+            h.work();
+            assert_eq!(found_files(h).len(), count, "{mask}");
+            h.key("Enter");
+        }
+    });
+}
+
 #[test]
 fn recent_masks_are_listed_newest_first_and_chosen() {
     in_both_orders(FILES, |h| {
