@@ -33,6 +33,7 @@ use history::Edit;
 pub use history::EditHistory;
 pub use inlays::{INLAY_SIZE, Inlay};
 pub use lines::CommentMarks;
+pub use wrap::{WrapWork, WrappedLines};
 
 /// Число правок во всех редакторах. Номер состояния текста поэтому не повторяется у файла, который
 /// закрыли и открыли заново, и запись, начатая прежним редактором, не помечает новый сохранённым.
@@ -93,6 +94,15 @@ pub enum Command {
     /// Переносит строки по ширине области в ячейках; ноль выключает перенос. Верх области просмотра
     /// остаётся на том же месте текста.
     Wrap(usize),
+    /// Как `Wrap`, но при смене ширины большой текст переносится только у области просмотра в `rows`
+    /// рядов. Остальное считает `Editor::pending_wrap`.
+    WrapVisible {
+        width: usize,
+        rows: usize,
+    },
+    /// Ставит посчитанный `WrapWork` перенос всех строк. Если текст с тех пор сменился, не
+    /// действует.
+    FinishWrap(WrappedLines),
     /// Задаёт отступ файла: шаг для новых отступов и ширину таба. Верх области просмотра остаётся
     /// на том же месте текста.
     SetIndentation(Indentation),
@@ -478,6 +488,13 @@ impl Editor {
 
                 return is_changed;
             }
+            Command::WrapVisible { width, rows } => {
+                let is_changed = self.wrap_visible(width, rows);
+                self.refresh_goal_columns();
+
+                return is_changed;
+            }
+            Command::FinishWrap(wrapped_lines) => return self.finish_wrap(wrapped_lines),
             Command::SetIndentation(indentation) => {
                 let is_changed = self.set_indentation(indentation);
                 self.refresh_goal_columns();

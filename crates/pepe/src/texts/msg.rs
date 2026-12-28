@@ -1,6 +1,8 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Command, EditHistory, FileEncoding, IndentationLayer, TextPosition};
+use pepe_core::{
+    Buffer, Command, EditHistory, FileEncoding, IndentationLayer, TextPosition, WrappedLines,
+};
 use pepe_lib::session::file_view_states::FileViewState;
 use pepe_ui::draw::DocBlock;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -183,6 +185,11 @@ pub enum TextsMsg {
     },
     /// Переключить перенос строк у текста с курсором.
     Wrap,
+    /// Посчитан перенос всех строк текста; `None` - работу бросили.
+    Wrapped {
+        path: PathBuf,
+        answer: Answer<Option<WrappedLines>>,
+    },
     /// Прочитан буфер обмена для первой из ждущих вставок.
     Pasted(ClipboardRead),
     /// Изменить вид докблоков `blocks`, найденных в тексте ревизии `revision`.

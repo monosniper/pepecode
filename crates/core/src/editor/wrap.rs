@@ -1,7 +1,7 @@
 //! Перенос длинных строк по ширине области: где рвать строку, с каким отступом её продолжать и как
 //! пересчитать разрывы после правок.
 
-use std::{borrow::Cow, ops::Range, thread};
+use std::{borrow::Cow, collections::BTreeSet, ops::Range, thread};
 
 use ropey::Rope;
 
@@ -12,8 +12,9 @@ use crate::{cells, indentation::Indentation};
 /// Отступ продолжения строки сверх отступа самой строки, в ячейках.
 const CONTINUATION_INDENT: usize = 2;
 
-/// Размер текста в байтах, начиная с которого все строки переносит несколько потоков.
-const PARALLEL_SIZE: usize = 1 << 20;
+/// Размер текста в байтах, начиная с которого он большой: все его строки переносит несколько
+/// потоков, а по новой ширине - `WrapWork`, по частям такого же размера.
+const LARGE_TEXT_SIZE: usize = 1 << 20;
 const MAX_THREADS: usize = 4;
 
 /// Номер перенесённой строки и начала её рядов продолжения.
@@ -28,6 +29,76 @@ pub(super) struct LineWraps {
     breaks_by_line: Vec<LineBreaks>,
     /// Число рядов продолжения до каждой из этих строк, последним - число всех.
     extra_rows_before: Vec<usize>,
+    /// По ширине `width` перенесены только строки у области просмотра и правленые, а остальные - по
+    /// прежней: их считает `WrapWork`.
+    is_partial: bool,
+    /// Растёт с каждой сменой разрывов: по нему видно, что итог `WrapWork` устарел.
+    version: u64,
+}
+
+/// Перенос всех строк текста, который считают вне потока окна. Итог принимает
+/// `Command::FinishWrap`.
+pub struct WrapWork {
+    text: Rope,
+    inlays: Vec<Inlay>,
+    row_cells: (usize, usize),
+    stamp: (u64, u64),
+}
+
+/// Итог `WrapWork`.
+pub struct WrappedLines {
+    breaks_by_line: Vec<LineBreaks>,
+    extra_rows_before: Vec<usize>,
+    /// Номера текста и разрывов, для которых он посчитан.
+    stamp: (u64, u64),
+}
+
+/// Разрывы не печатаются: их бывают десятки тысяч.
+impl std::fmt::Debug for WrappedLines {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("WrappedLines")
+            .field("stamp", &self.stamp)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WrapWork {
+    /// Считает разрывы всех строк; `None` - по дороге `is_needed` ответил, что они не нужны.
+    pub fn run(self, is_needed: impl Fn() -> bool) -> Option<WrappedLines> {
+        let (text, line_count) = (&self.text, self.text.len_lines());
+        let (mut breaks_by_line, mut start) = (Vec::new(), 0);
+        while start < line_count {
+            if !is_needed() {
+                return None;
+            }
+            let end_byte = (text.line_to_byte(start) + LARGE_TEXT_SIZE).min(text.len_bytes());
+            let end = match end_byte == text.len_bytes() {
+                true => line_count,
+                false => text.byte_to_line(end_byte).max(start + 1),
+            };
+            let part = breaks_of_lines(text, &self.inlays, self.row_cells, start..end);
+            breaks_by_line.extend(part);
+            start = end;
+        }
+
+        Some(WrappedLines {
+            extra_rows_before: count_extra_rows(&breaks_by_line),
+            breaks_by_line,
+            stamp: self.stamp,
+        })
+    }
+}
+
+/// Число рядов продолжения до каждой из перенесённых строк, последним - число всех.
+fn count_extra_rows(breaks_by_line: &[LineBreaks]) -> Vec<usize> {
+    let mut row_count = 0;
+    let counts = breaks_by_line.iter().map(|(_, breaks)| {
+        row_count += breaks.len();
+
+        row_count
+    });
+
+    std::iter::once(0).chain(counts).collect()
 }
 
 impl LineWraps {
@@ -47,13 +118,8 @@ impl LineWraps {
     }
 
     fn recount(&mut self) {
-        let mut row_count = 0;
-        self.extra_rows_before.clear();
-        self.extra_rows_before.push(0);
-        for (_, breaks) in &self.breaks_by_line {
-            row_count += breaks.len();
-            self.extra_rows_before.push(row_count);
-        }
+        self.extra_rows_before = count_extra_rows(&self.breaks_by_line);
+        self.version += 1;
     }
 }
 
@@ -139,11 +205,10 @@ fn breaks_of_lines(
     breaks
 }
 
-/// Начала рядов продолжения всех строк текста. Строки большого текста делятся между потоками: пока
-/// меняется ширина окна, перенос считается заново на каждый кадр.
+/// Начала рядов продолжения всех строк текста. Строки большого текста делятся между потоками.
 fn all_breaks(text: &Rope, inlays: &[Inlay], row_cells: (usize, usize)) -> Vec<LineBreaks> {
     let line_count = text.len_lines();
-    let thread_count = match text.len_bytes() >= PARALLEL_SIZE {
+    let thread_count = match text.len_bytes() >= LARGE_TEXT_SIZE {
         true => thread::available_parallelism().map_or(1, |count| count.get().min(MAX_THREADS)),
         false => 1,
     };
@@ -406,6 +471,96 @@ impl Editor {
         true
     }
 
+    /// Переносит строки по ширине `width` ячеек, но в большом тексте, где они уже перенесены по
+    /// другой, - только у области просмотра в `row_count` рядов: пока меняется ширина окна, это
+    /// делается на каждый кадр. Остальные до `FinishWrap` стоят по прежней ширине. Возвращает,
+    /// сменилась ли ширина.
+    pub(super) fn wrap_visible(&mut self, width: usize, row_count: usize) -> bool {
+        let is_small = self.buffer.text.len_bytes() < LARGE_TEXT_SIZE;
+        if is_small || width == 0 || self.wraps.width == 0 || width == self.wraps.width {
+            return self.wrap(width);
+        }
+        self.keep_top(|editor| {
+            (editor.wraps.width, editor.wraps.is_partial) = (width, true);
+            let mut breaks = editor.breaks_around_top(row_count);
+            // Место курсора в ряду считается и тогда, когда его не видно.
+            let caret_lines: BTreeSet<usize> =
+                editor.carets().map(|caret| caret.position.line).collect();
+            for line in caret_lines {
+                if let Err(index) = breaks.binary_search_by_key(&line, |entry| entry.0) {
+                    breaks.insert(index, (line, editor.computed_breaks(line)));
+                }
+            }
+            editor.replace_breaks(breaks);
+        });
+
+        true
+    }
+
+    /// Разрывы строк на экране в `row_count` рядов, а с ними строк на экран выше и на экран ниже: их
+    /// может показать прокрутка, пока остальные не посчитаны.
+    fn breaks_around_top(&self, row_count: usize) -> Vec<LineBreaks> {
+        let (top_position, _) = self.top_position();
+        let line_breaks = |line: usize| (line, self.computed_breaks(line));
+        let mut breaks = Vec::new();
+        let (mut line, mut rows_above) = (top_position.line, 0);
+        while rows_above < row_count
+            && let Some(previous) = self.visible_line_above(line)
+        {
+            breaks.push(line_breaks(previous));
+            rows_above += breaks.last().map_or(0, |(_, starts)| starts.len()) + 1;
+            line = previous;
+        }
+        breaks.reverse();
+        let (mut next_line, mut rows_below) = (Some(top_position.line), 0);
+        while let Some(line) = next_line.filter(|_| rows_below < 2 * row_count) {
+            let entry = line_breaks(line);
+            // Ряды верхней строки, которые выше области просмотра, экрана не занимают.
+            let hidden_rows = match line == top_position.line {
+                true => entry
+                    .1
+                    .partition_point(|&start| start <= top_position.column),
+                false => 0,
+            };
+            rows_below += entry.1.len() + 1 - hidden_rows;
+            breaks.push(entry);
+            next_line = self.visible_line_below(line);
+        }
+
+        breaks
+    }
+
+    /// Работа, которая переносит все строки, если по нынешней ширине перенесены не все.
+    pub fn pending_wrap(&self) -> Option<WrapWork> {
+        self.wraps.is_partial.then(|| WrapWork {
+            text: self.buffer.text.clone(),
+            inlays: self.inlays.clone(),
+            row_cells: self.row_cells(),
+            stamp: self.wrap_stamp(),
+        })
+    }
+
+    /// Номера текста и разрывов.
+    fn wrap_stamp(&self) -> (u64, u64) {
+        (self.buffer.revision(), self.wraps.version)
+    }
+
+    /// Ставит разрывы, которые посчитал `WrapWork`; верх области просмотра остаётся на том же месте
+    /// текста. Возвращает `false`, если текст или разрывы с тех пор сменились.
+    pub(super) fn finish_wrap(&mut self, wrapped_lines: WrappedLines) -> bool {
+        if !self.wraps.is_partial || wrapped_lines.stamp != self.wrap_stamp() {
+            return false;
+        }
+        self.keep_top(|editor| {
+            let wraps = &mut editor.wraps;
+            wraps.breaks_by_line = wrapped_lines.breaks_by_line;
+            wraps.extra_rows_before = wrapped_lines.extra_rows_before;
+            wraps.is_partial = false;
+        });
+
+        true
+    }
+
     /// Задаёт отступ файла. От ширины таба зависят разрывы строк. Возвращает, сменился ли отступ.
     pub(super) fn set_indentation(&mut self, indentation: Indentation) -> bool {
         let old_indentation = self.indentation;
@@ -449,6 +604,7 @@ impl Editor {
     fn rewrap_all(&mut self) {
         self.wraps.revision = self.buffer.revision();
         self.wraps.breaks_by_line.clear();
+        self.wraps.is_partial = false;
         if self.wraps.width > 0 {
             self.wraps.breaks_by_line =
                 all_breaks(&self.buffer.text, &self.inlays, self.row_cells());
@@ -521,36 +677,45 @@ impl Editor {
     /// Пересчитывает разрывы строк `lines`; верх области просмотра остаётся на том же месте текста.
     pub(super) fn rewrap_lines(&mut self, lines: &[usize]) {
         if self.wraps.width > 0 && !lines.is_empty() {
-            self.keep_top(|editor| editor.replace_breaks(lines));
+            let line_count = self.buffer.line_count();
+            let lines = lines.iter().filter(|&&line| line < line_count);
+            let breaks = lines
+                .map(|&line| (line, self.computed_breaks(line)))
+                .collect();
+            self.keep_top(|editor| editor.replace_breaks(breaks));
         }
     }
 
-    fn replace_breaks(&mut self, lines: &[usize]) {
-        let (mut starts, row_cells) = (Vec::new(), self.row_cells());
-        for &line in lines
-            .iter()
-            .filter(|&&line| line < self.buffer.line_count())
-        {
-            let line_inlays = inlays_on_line(&self.inlays, line);
-            push_breaks(
-                &Cow::from(self.buffer.content(line)),
-                row_cells,
-                line_inlays,
-                &mut starts,
-            );
-            let entries = &mut self.wraps.breaks_by_line;
-            let entry_index = entries.binary_search_by_key(&line, |entry| entry.0);
-            match (entry_index, starts.is_empty()) {
-                (Ok(entry_index), true) => drop(entries.remove(entry_index)),
-                (Ok(entry_index), false) => {
-                    entries[entry_index].1 = std::mem::take(&mut starts).into_boxed_slice()
-                }
-                (Err(entry_index), false) => {
-                    entries.insert(entry_index, (line, std::mem::take(&mut starts).into()))
-                }
-                (Err(_), true) => {}
-            }
-        }
+    /// Разрывы строки `line` по нынешней ширине.
+    fn computed_breaks(&self, line: usize) -> Box<[usize]> {
+        let mut starts = Vec::new();
+        push_breaks(
+            &Cow::from(self.buffer.content(line)),
+            self.row_cells(),
+            inlays_on_line(&self.inlays, line),
+            &mut starts,
+        );
+
+        starts.into()
+    }
+
+    /// Заменяет разрывы строк на `breaks`: строки идут по порядку, у строки в один ряд разрывов нет.
+    fn replace_breaks(&mut self, breaks: Vec<LineBreaks>) {
+        let (Some(&(first, _)), Some(&(last, _))) = (breaks.first(), breaks.last()) else {
+            return;
+        };
+        let entries = &mut self.wraps.breaks_by_line;
+        let start = entries.partition_point(|entry| entry.0 < first);
+        let end = entries.partition_point(|entry| entry.0 <= last);
+        let is_replaced =
+            |line: usize| (breaks.binary_search_by_key(&line, |entry| entry.0)).is_ok();
+        let mut new_entries: Vec<LineBreaks> = (entries[start..end].iter_mut())
+            .filter(|entry| !is_replaced(entry.0))
+            .map(std::mem::take)
+            .collect();
+        new_entries.extend(breaks.into_iter().filter(|entry| !entry.1.is_empty()));
+        new_entries.sort_unstable_by_key(|entry| entry.0);
+        entries.splice(start..end, new_entries);
         self.wraps.recount();
     }
 }
@@ -597,7 +762,7 @@ mod tests {
                 text.push_str(&"-".repeat(index % 7));
                 text.push_str(line_break);
             }
-            while text.len() < PARALLEL_SIZE {
+            while text.len() < LARGE_TEXT_SIZE {
                 text.push_str("ещё одна длинная строка");
                 text.push_str(line_break);
             }
@@ -836,5 +1001,123 @@ mod tests {
         assert_eq!(editor.top(), 3.5);
         assert!(!editor.apply(Command::Wrap(20)));
         assert!(!editor.apply(Command::ScrollSideways(3.0)));
+    }
+
+    /// Большой текст, где длинные и короткие строки идут вперемешку.
+    fn large_text() -> String {
+        let mut text = String::new();
+        for index in 0..60_000 {
+            text.push_str(["раз два три четыре пять", "abc", "", "\tab cd ef gh"][index % 4]);
+            text.push_str(&" -".repeat(index % 7));
+            text.push('\n');
+        }
+        assert!(text.len() > LARGE_TEXT_SIZE);
+
+        text
+    }
+
+    fn all_line_breaks(editor: &Editor) -> Vec<&[usize]> {
+        (0..editor.buffer().line_count())
+            .map(|line| editor.breaks(line))
+            .collect()
+    }
+
+    fn finish(editor: &mut Editor) -> bool {
+        let work = editor.pending_wrap().expect("перенесены не все строки");
+
+        editor.apply(Command::FinishWrap(work.run(|| true).unwrap()))
+    }
+
+    /// При новой ширине строки на экране, на экран выше и ниже и строка курсора сразу перенесены по
+    /// ней, а после `FinishWrap` - все. Верх области просмотра остаётся на своём тексте.
+    #[test]
+    fn large_text_is_wrapped_on_the_screen_first() {
+        const ROWS: usize = 40;
+        let text = large_text();
+        for (old_width, width, fold) in [
+            (12, 8, None),
+            (8, 20, None),
+            (8, 12, Some((30_010, 45_000))),
+        ] {
+            let mut expected = wrapped(&text, width);
+            let mut editor = wrapped(&text, old_width);
+            for editor in [&mut expected, &mut editor] {
+                if let Some((head, last)) = fold {
+                    editor.apply(Command::Fold(head, last));
+                }
+                let caret_position = TextPosition {
+                    line: 100,
+                    column: 15,
+                };
+                editor.apply(Command::SetCaret {
+                    caret_position,
+                    select: false,
+                });
+            }
+            editor.apply(Command::Scroll(editor.row_of(30_000) as f64 + 0.5));
+            let top_position = editor.top_position();
+            assert!(editor.pending_wrap().is_none());
+            let rows = ROWS;
+            assert!(editor.apply(Command::WrapVisible { width, rows }));
+            assert_eq!(editor.top_position(), top_position);
+            let top = editor.top() as usize;
+            for row in top - ROWS..top + 2 * ROWS {
+                let line = editor.line_at(row);
+                assert_eq!(editor.breaks(line), expected.breaks(line), "{line}");
+            }
+            assert_eq!(editor.breaks(100), expected.breaks(100));
+            assert_ne!(all_line_breaks(&editor), all_line_breaks(&expected));
+            let caret_position = editor.caret_position();
+            assert_eq!(editor.goal_column, editor.row_column(caret_position));
+
+            assert!(finish(&mut editor));
+            assert!(editor.pending_wrap().is_none());
+            assert_eq!(all_line_breaks(&editor), all_line_breaks(&expected));
+            assert_eq!(editor.rows(), expected.rows());
+            assert_eq!(editor.top_position(), top_position);
+        }
+    }
+
+    /// Итог, посчитанный для прежнего текста, прежней ширины или прежних подсказок, не ставится.
+    #[test]
+    fn outdated_wrap_is_refused() {
+        let mut editor = wrapped(&large_text(), 12);
+        let narrow = |width| Command::WrapVisible { width, rows: 10 };
+        editor.apply(narrow(8));
+        let inlay = Inlay {
+            at: TextPosition { line: 4, column: 3 },
+            label: "подсказка".into(),
+        };
+        for command in [
+            Command::Insert("раз два три четыре\n".into()),
+            narrow(9),
+            Command::Inlays(vec![inlay]),
+        ] {
+            let outdated_work = editor.pending_wrap().unwrap();
+            editor.apply(command);
+            let wrapped_lines = outdated_work.run(|| true).unwrap();
+            assert!(!editor.apply(Command::FinishWrap(wrapped_lines)));
+        }
+        assert!(finish(&mut editor));
+        for line in (0..2_000).chain(59_000..60_000) {
+            assert_eq!(
+                *editor.breaks(line),
+                *editor.computed_breaks(line),
+                "{line}"
+            );
+        }
+        assert!(editor.pending_wrap().is_none());
+        editor.apply(narrow(8));
+        assert!(editor.pending_wrap().unwrap().run(|| false).is_none());
+        editor.apply(Command::Wrap(0));
+        assert!(editor.pending_wrap().is_none(), "переноса больше нет");
+    }
+
+    #[test]
+    fn small_text_is_wrapped_whole_at_once() {
+        let mut editor = wrapped(&"aaaa bbbb\n".repeat(200), 10);
+        editor.apply(Command::WrapVisible { width: 6, rows: 1 });
+        assert!(editor.pending_wrap().is_none());
+        assert_eq!(editor.breaks(199), [5]);
     }
 }

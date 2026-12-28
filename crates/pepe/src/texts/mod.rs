@@ -286,6 +286,7 @@ impl Component for Texts {
                 );
             }
             TextsMsg::Wrap => self.toggle_wrap(cx),
+            TextsMsg::Wrapped { path, answer } => self.wrapped(&path, answer, cx),
             TextsMsg::Pasted(clipboard) => self.paste_clipboard(clipboard, cx),
             TextsMsg::Blocks {
                 path,
@@ -643,5 +644,8 @@ impl Component for Texts {
         }
         self.update_opening_layer(cx);
         self.stop_animations(None, cx);
+        for path in self.open_texts.ids() {
+            self.wrap_rest(&path, cx);
+        }
     }
 }

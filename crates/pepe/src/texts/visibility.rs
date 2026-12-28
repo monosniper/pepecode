@@ -1,7 +1,10 @@
 //! Какая часть текста видна на экране, и что от этого зависит: мигание курсора, раскладка и
 //! остановка анимаций.
 
+use pepe_core::WrappedLines;
+
 use super::*;
+use crate::exec::work::{Answer, Query, WorkQueue};
 
 impl Texts {
     /// Виден ли в `now` курсор текста `open_text` и когда это сменится. В окне без фокуса он не
@@ -73,6 +76,44 @@ impl Texts {
                 None => open_text.hide(cx.now),
             }
         }
+        self.wrap_rest(path, cx);
+    }
+
+    /// Просит перенести остальные строки текста `path`, если сейчас по ширине места перенесены
+    /// только видимые. Новая просьба отменяет прежнюю.
+    pub(super) fn wrap_rest(&self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let open_text = self.open_texts.get(path);
+        let Some(work) = open_text.and_then(|open_text| open_text.editor().pending_wrap()) else {
+            return;
+        };
+        let query = Query::cancellable(WorkQueue::Search, move |_, cancel_token| {
+            work.run(|| cancel_token.is_needed())
+        });
+        let path = path.clone();
+        cx.query(
+            query.in_slot(RequestSlot::for_file("wrap", &path)),
+            move |answer| TextsMsg::Wrapped {
+                path: path.clone(),
+                answer,
+            },
+        );
+    }
+
+    /// Ставит посчитанный перенос строк. Если текст с тех пор правили, просит посчитать заново.
+    pub(super) fn wrapped(
+        &mut self,
+        path: &PathBuf,
+        answer: Answer<Option<WrappedLines>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (Answer::Fresh(Some(wrapped_lines)) | Answer::Cached(Some(wrapped_lines))) = answer
+        else {
+            return;
+        };
+        if let Some(open_text) = self.open_texts.get_mut(path, cx) {
+            open_text.finish_wrap(wrapped_lines, cx.now);
+        }
+        self.wrap_rest(path, cx);
     }
 
     /// Нельзя ли править текст: о нём открыт вопрос о диске, его вкладка показывает не текст или

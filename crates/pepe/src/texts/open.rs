@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Command, Editor, Gap, IndentationLayer, TextPosition};
+use pepe_core::{Buffer, Command, Editor, Gap, IndentationLayer, TextPosition, WrappedLines};
 use pepe_lib::{
     editor::scroll::WheelInput, files::untitled::is_untitled, keymap::Gesture,
     session::file_view_states::FileViewState,
@@ -80,6 +80,16 @@ pub(super) struct VisibleSize {
     pub(super) columns: f64,
     pub(super) page_rows: f64,
     pub(super) wrap_width: usize,
+}
+
+impl VisibleSize {
+    /// Перенос строк по ширине места.
+    pub(super) fn wrap_command(&self) -> Command {
+        Command::WrapVisible {
+            width: self.wrap_width,
+            rows: self.page_rows.ceil() as usize,
+        }
+    }
 }
 
 /// Ширина, высота и масштаб окна.
@@ -274,7 +284,7 @@ impl OpenText {
                 old_window == window_size && self.is_caret_visible(old_size)
             });
         if self.editor.wrap_width() != visible_size.wrap_width {
-            self.run_keeping_scroll(Command::Wrap(visible_size.wrap_width), now);
+            self.run_keeping_scroll(visible_size.wrap_command(), now);
         }
         if let Some(scroll_mode) = self.pending_scroll.take() {
             self.apply_scroll_mode(scroll_mode, Some(visible_size), now);
@@ -282,6 +292,11 @@ impl OpenText {
         } else if was_caret_visible && !self.is_caret_visible(visible_size) {
             self.reveal(visible_size, now);
         }
+    }
+
+    /// Ставит перенос всех строк, посчитанный вне потока окна.
+    pub(super) fn finish_wrap(&mut self, wrapped_lines: WrappedLines, now: Instant) {
+        self.run_keeping_scroll(Command::FinishWrap(wrapped_lines), now);
     }
 
     /// Виден ли курсор целиком, если на экране помещается `visible_size`.

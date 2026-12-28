@@ -10,7 +10,7 @@ use pepe_ui::{
     measure::{self, BUDGET, FRAMES, Measure, Percentile, WRAP, time},
 };
 
-use super::MeasuredWindow;
+use super::{MAX_WAIT, MeasuredWindow};
 use crate::{
     exec::view::WindowView,
     texts::{msg::TextsMsg, view::Viewport},
@@ -210,7 +210,7 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
 }
 
 /// Перенос строк в файле на 300 тыс. строк, где каждая десятая - длинная: включение и выключение,
-/// смена ширины окна, прокрутка, набор и вставка строк.
+/// смена ширины окна, итог переноса невидимых строк, прокрутка, набор и вставка строк.
 pub(super) fn wrap() -> Vec<Measure> {
     let Some((mut window, path)) =
         open_sample_file("wrap", "wrap.txt", &measure::wrap_text(), SIZE)
@@ -231,13 +231,26 @@ pub(super) fn wrap() -> Vec<Measure> {
         focused: true,
     };
     // Ширина текста - 80 и 100 колонок окна 1920 точек.
-    let resize_times = (0..10)
-        .map(|step| {
-            let width = SIZE.0 as f64 - f64::from(step % 2) * 400.0;
-            window.timed(|window| window.headless.exec.window(window_view(width)))
-        })
+    let widths = |step| SIZE.0 as f64 - f64::from(step % 2) * 400.0;
+    let resize_times = (0..100)
+        .map(|step| window.timed(|window| window.headless.exec.window(window_view(widths(step)))))
         .collect();
+    window.run_until_idle();
+    let mut rest_times = Vec::new();
+    for step in 0..20 {
+        window.headless.exec.window(window_view(widths(step)));
+        window.frame();
+        window.headless.start_works();
+        while window.headless.pending_count() > 0 {
+            let Some(finished_work) = window.headless.wait_finished(MAX_WAIT) else {
+                println!("перенос невидимых строк не кончился");
+                return Vec::new();
+            };
+            rest_times.push(window.timed(|window| window.headless.deliver(finished_work)));
+        }
+    }
     window.headless.exec.window(window_view(SIZE.0 as f64));
+    window.run_until_idle();
     let top = window.top(&path);
     window.edit(&path, Command::Scroll(150_000.0 - top));
     let scroll_times = (0..100)
@@ -269,6 +282,12 @@ pub(super) fn wrap() -> Vec<Measure> {
         Measure::of(name("включение"), enable_times, WRAP, Percentile::P50),
         Measure::of(name("выключение"), disable_times, WRAP, Percentile::P50),
         Measure::of(name("смена ширины"), resize_times, BUDGET, Percentile::P99),
+        Measure::of(
+            name("невидимые строки"),
+            rest_times,
+            BUDGET,
+            Percentile::P99,
+        ),
         Measure::of(
             name("кадр прокрутки"),
             scroll_times,
