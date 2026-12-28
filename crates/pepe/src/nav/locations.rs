@@ -9,10 +9,7 @@ use std::{
 use pepe_core::TextPosition;
 use pepe_lib::{
     infra::util,
-    lang::syntax::{
-        edit_tracking::{self, position_after_edit},
-        snippets,
-    },
+    lang::syntax::{edit_tracking::position_after_edit, snippets},
     lsp::LocationKind,
     nav::{
         NOTHING_FOUND, is_after_new, is_own_definition,
@@ -95,13 +92,11 @@ fn menu_items(locations: &[(PathBuf, TextPosition, Option<u64>)], root: &Path) -
 
 /// Место вопроса `request` в нынешнем тексте.
 fn position_now(request: &LocationsRequest, cx: &Cx<Nav>) -> TextPosition {
-    let edits =
-        (cx.read::<Journal>(&request.path)).and_then(|it| it.changes_since(request.revision));
-    let position = (request.position.line, request.position.column);
-    let ((line, column), _) =
-        position_after_edit(position, &edits.unwrap_or_default(), |place| place.chars);
+    let journal = cx.read::<Journal>(&request.path);
 
-    TextPosition { line, column }
+    journal.map_or(request.position, |it| {
+        it.position_now(request.position, request.revision)
+    })
 }
 
 impl Nav {
@@ -301,11 +296,10 @@ impl Nav {
             revision.and_then(|revision| cx.read::<Journal>(&path)?.changes_since(revision));
         let position = match edits {
             Some(edits) => {
-                let ((line, column), _) = edit_tracking::position_after_edit(
-                    (position.line, position.column),
-                    &edits,
-                    |position| position.utf16,
-                );
+                let ((line, column), _) =
+                    position_after_edit((position.line, position.column), &edits, |position| {
+                        position.utf16
+                    });
                 TextPosition { line, column }
             }
             None => position,
@@ -569,7 +563,9 @@ impl Nav {
                     Self::jump(location, in_other_pane, cx);
                 }
             }
-            _ => {
+            Reply::Answered(PopupAnswer::Button { .. } | PopupAnswer::RemoveItem(_))
+            | Reply::Withdrawn
+            | Reply::ServiceReset => {
                 self.locations_menu = None;
                 self.forget_list(cx);
             }

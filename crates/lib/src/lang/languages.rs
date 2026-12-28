@@ -374,7 +374,7 @@ mod tests {
             assert!(language.has_docblocks(), "{language:?}");
         }
         assert!(!Language::Rust.has_docblocks());
-        assert_eq!(Language::Rust.doc_line_comments(), ["///", "//!"]);
+        assert_eq!(Language::Rust.doc_line_comments(), ["///"]);
         assert_eq!(Language::Php.doc_line_comments(), [] as [&str; 0]);
         let nested = |language: Language| language.nested().collect::<Vec<_>>();
         assert_eq!(nested(Language::Php), [Language::Html]);

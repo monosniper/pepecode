@@ -615,6 +615,10 @@ impl Search {
                 .collect();
             grep.version += 1;
         };
+        let searched_edits = std::mem::take(&mut self.searched_edits).into_iter();
+        self.searched_edits = searched_edits
+            .map(|(path, edit)| (path_after_move(&path, old, new).unwrap_or(path), edit))
+            .collect();
         move_paths(&mut self.saved_search.grep);
         if let Some(grep) = self.grep_mut(cx) {
             move_paths(grep);

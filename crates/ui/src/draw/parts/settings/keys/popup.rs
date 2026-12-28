@@ -149,7 +149,7 @@ fn record_popup_layout(
     let mut chips = Vec::new();
     for (index, chip) in popup.chips.iter().enumerate() {
         let state = chip_state(popup, index, chip.state);
-        let is_editable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        let is_editable = state != ChipState::Recording;
         let key_chip = KeyChip {
             label: &chip.label,
             state,
@@ -166,7 +166,7 @@ fn record_popup_layout(
             width,
             height: scale.size(KEY_CHIP_HEIGHT),
         };
-        let is_pressable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        let is_pressable = state != ChipState::Recording;
         chips.push((chip_rect, key_chip.remove_button(painter), is_pressable));
         chip_left += width + CHIP_GAP * ui;
     }
@@ -287,7 +287,7 @@ pub(super) fn paint_popup(
     next_top += scale.size(NAME) as i32;
     for (index, (chip, (chip_rect, ..))) in popup.chips.iter().zip(&layout.chips).enumerate() {
         let state = chip_state(popup, index, chip.state);
-        let is_removable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        let is_removable = state != ChipState::Recording;
         let key_chip = KeyChip {
             label: &chip.label,
             state,

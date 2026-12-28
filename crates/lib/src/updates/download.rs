@@ -46,12 +46,9 @@ pub(super) fn refusal(code: Option<i32>, message: &str, url: &str) -> UpdateErro
     match code {
         // Ответ больше заявленного.
         Some(63) => UpdateError::BadArchive,
-        // Связь есть: узел ответил отказом (22, 37), файл не записан (23), сертификат или шифр не
-        // подошли (35, 51, 58, 60, 77).
-        Some(22 | 23 | 35 | 37 | 51 | 58 | 60 | 77) => {
-            UpdateError::Other(last_line.unwrap_or(t(UiText::NoExplanation)).into())
-        }
-        Some(_) => UpdateError::NoConnection(host_of(url)),
+        // Узел не нашёлся (5, 6), не ответил (7, 28, 52) или связь оборвалась (18, 55, 56).
+        Some(5 | 6 | 7 | 18 | 28 | 52 | 55 | 56) => UpdateError::NoConnection(host_of(url)),
+        Some(_) => UpdateError::Other(last_line.unwrap_or(t(UiText::NoExplanation)).into()),
         None => UpdateError::Other(t(UiText::DownloadKilled).into()),
     }
 }

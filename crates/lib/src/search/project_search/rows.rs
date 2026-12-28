@@ -65,7 +65,6 @@ pub fn row<'a>(
             let (directory, file) = name.rsplit_once('/').unwrap_or(("", name));
 
             GrepRow::File {
-                path: &line.path,
                 name: file,
                 dir: directory,
                 count,

@@ -15,8 +15,8 @@ pub type NameFieldNumber = u64;
 pub enum FileOpsMsg {
     /// Открыть поле имени новой директории в каталоге `base`.
     CreateFolder { base: PathBuf },
-    /// Открыть поле нового имени в строке пути `path`; `dir` - это директория.
-    Rename { path: PathBuf, dir: bool },
+    /// Открыть поле нового имени в строке пути `path`.
+    Rename { path: PathBuf, is_dir: bool },
     /// Убрать пути в корзину, спросив об этом; у каждого - директория ли это. Если под каким-то есть
     /// несохранённые правки - отказать.
     Trash(Vec<(PathBuf, bool)>),
@@ -44,9 +44,9 @@ pub enum FileOpsMsg {
         name: Option<NameFieldNumber>,
         answer: Answer<Result<FileOpResult, String>>,
     },
-    /// Отмена или повтор (`redo`) кончились.
+    /// Отмена (`is_undo`) или повтор кончились.
     Undone {
-        redo: bool,
+        is_undo: bool,
         answer: Answer<FileOpResult>,
     },
     /// Пользователь ответил, убирать ли пути в корзину.

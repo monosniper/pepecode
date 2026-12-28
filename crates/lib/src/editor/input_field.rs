@@ -2,7 +2,7 @@
 //! Позиции - номера символов.
 
 use pepe_core::{
-    bidi::{Direction, direction, has_right_to_left},
+    bidi::{Direction, line_direction},
     cells::boundary,
     is_word,
 };
@@ -436,7 +436,7 @@ impl Field {
 
     /// Идёт ли текст справа налево. Стрелка влево ведёт в нём к следующей букве.
     fn is_right_to_left(&self) -> bool {
-        has_right_to_left(&self.text) && direction(self.text.chars()) == Direction::RightToLeft
+        line_direction(&self.text) == Some(Direction::RightToLeft)
     }
 
     /// Граница слова от позиции `index`: с `forward` - конец следующего слова, иначе начало

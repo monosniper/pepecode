@@ -273,11 +273,13 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         let hex =
             hex.filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
         let color = hex.and_then(|hex| u32::from_str_radix(hex, 16).ok());
+        let is_known = match color {
+            Some(color) => settings.theme.set_color(name, color),
+            None => settings.theme.color(name).is_some(),
+        };
         match color {
-            _ if settings.theme.color(name).is_none() => {
-                unknown_keys.push((number, Phrase::NoColor(&name).to_string()));
-            }
-            Some(color) => _ = settings.theme.set_color(name, color),
+            _ if !is_known => unknown_keys.push((number, Phrase::NoColor(&name).to_string())),
+            Some(_) => {}
             None => problems.push((number, Phrase::BadColor(&value).to_string())),
         }
     }

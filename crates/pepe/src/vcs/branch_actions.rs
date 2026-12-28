@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{panics::internal_error, process::LOCAL_TIMEOUT},
     vcs::{
         git::has_no_ancestor,
         remote::RemoteRefusal,
@@ -553,7 +553,7 @@ impl Vcs {
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
                 return cx.send(StatusMsg::Fail(error));
             }
-            Answer::Failed => return,
+            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
         };
         cx.send(DiffsMsg::Compare(CompareRequest {
             source: ComparedSource::Commits { old, new },

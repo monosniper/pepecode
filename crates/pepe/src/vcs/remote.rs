@@ -724,10 +724,10 @@ impl Vcs {
         let Some(operation) = self.local_branches.operation else {
             return;
         };
-        self.close_toasts(ToastTopic::Merge, cx);
         let Some(git_dir) = self.local_branches.git_dirs.first().cloned() else {
             return;
         };
+        self.close_toasts(ToastTopic::Merge, cx);
         let toplevel = self.local_branches.toplevel.clone();
         let write = GitWrite::new(move |system, root, observer| {
             let point = system.make_point(&toplevel, &git_dir, t(UiText::BeforeAbort), observer)?;
@@ -743,8 +743,11 @@ impl Vcs {
 
     pub(super) fn aborted(&mut self, result: WriteResult, cx: &mut Cx<Self>) {
         let log = match result {
-            Ok(UserResult::Done { .. } | UserResult::Stopped) => {
+            Ok(UserResult::Done { .. }) => {
                 return cx.send(StatusMsg::Done(t(UiText::OperationAborted).into()));
+            }
+            Ok(UserResult::Stopped) => {
+                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
             }
             Ok(UserResult::Refused { log, .. }) => log,
             Err(error) => error,

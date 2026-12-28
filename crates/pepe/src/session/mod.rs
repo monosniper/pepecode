@@ -95,7 +95,6 @@ const RECENT_LIST: RequestSlot = RequestSlot::new("recent");
 const SAVE_RECENT: RequestSlot = RequestSlot::new("recent-kept");
 const SAVE_SESSION: RequestSlot = RequestSlot::new("kept");
 const FORGET_RESCUED: RequestSlot = RequestSlot::new("forget");
-const OPEN_WINDOW: RequestSlot = RequestSlot::new("launch-window");
 const RESCUE_QUESTION: RequestSlot = RequestSlot::new("asked");
 const PROJECT_MENU: RequestSlot = RequestSlot::new("projects");
 const RECENT_MENU: RequestSlot = RequestSlot::new("recalled");
@@ -333,9 +332,11 @@ impl Component for Session {
                 match self.project() {
                     // В открытом проекте директория открывается в новом окне.
                     Some(_) => {
+                        // О падении одного окна сообщают, даже если уже открыто следующее.
+                        let slot = RequestSlot::for_file("launch-window", &root);
                         let query =
                             Query::new(WorkQueue::Windows, move |system| system.open_window(&root));
-                        cx.query(query.in_slot(OPEN_WINDOW), SessionMsg::LaunchFinished);
+                        cx.query(query.in_slot(slot), SessionMsg::LaunchFinished);
                     }
                     None => self.open(root, cx),
                 }

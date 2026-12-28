@@ -232,7 +232,7 @@ impl Files {
             KeyAction::TreeRename => {
                 if let Some(node) = tree_state.selected_node() {
                     let (path, is_dir) = (node.path.clone(), node.dir);
-                    cx.send(FileOpsMsg::Rename { path, dir: is_dir });
+                    cx.send(FileOpsMsg::Rename { path, is_dir });
                 }
             }
             KeyAction::TreeDelete => {

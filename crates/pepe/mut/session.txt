@@ -106,9 +106,11 @@
 # session.23.21 выбранная директория с открытым проектом открывается в этом окне
 @ session/mod.rs
 -                    Some(_) => {
+-                        // О падении одного окна сообщают, даже если уже открыто следующее.
+-                        let slot = RequestSlot::for_file("launch-window", &root);
 -                        let query =
 -                            Query::new(WorkQueue::Windows, move |system| system.open_window(&root));
--                        cx.query(query.in_slot(OPEN_WINDOW), SessionMsg::LaunchFinished);
+-                        cx.query(query.in_slot(slot), SessionMsg::LaunchFinished);
 -                    }
 +                    Some(_) => self.open(root, cx),
 

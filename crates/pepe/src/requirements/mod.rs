@@ -525,9 +525,11 @@ impl Component for Requirements {
                     self.checked_texts.remove(path);
                     return;
                 };
-                if self.checked_texts.insert(path.clone(), opening_id) != Some(opening_id)
-                    && self.requirements().is_some()
-                {
+                if self.checked_texts.get(path) == Some(&opening_id) {
+                    return;
+                }
+                self.checked_texts.insert(path.clone(), opening_id);
+                if self.requirements().is_some() {
                     self.queue_grammar(path, cx);
                     self.ask_next(cx);
                 }

@@ -557,7 +557,8 @@ mod tests {
         write_program(&dir.join("bin/cargo"), install_script);
         fs::write(dir.join("kept"), "").unwrap();
         let servers = dir.join("servers");
-        for name in ["..", "../x", "a/../../x", "/etc"] {
+        let outside = dir.join("снаружи").display().to_string();
+        for name in ["..", "../x", "a/../../x", &outside] {
             let mut server = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
             server.name = name.into();
             let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();

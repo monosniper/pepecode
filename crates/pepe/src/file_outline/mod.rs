@@ -7,7 +7,6 @@ pub mod view;
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
-use pepe_lib::lang::syntax::edit_tracking::position_after_edit;
 
 use crate::{
     exec::{
@@ -112,11 +111,7 @@ impl FileOutline {
         is_aside: bool,
         cx: &mut Cx<Self>,
     ) {
-        let edits = (cx.read::<Journal>(&path)).and_then(|it| it.changes_since(revision));
-        let ((line, column), _) =
-            position_after_edit((at.line, at.column), &edits.unwrap_or_default(), |place| {
-                place.chars
-            });
+        let at = (cx.read::<Journal>(&path)).map_or(at, |it| it.position_now(at, revision));
         let params = OpenParams {
             in_other_pane: is_aside,
             show: true,
@@ -124,7 +119,7 @@ impl FileOutline {
         };
         cx.send(TextsMsg::Open {
             path,
-            at: Some(JumpTarget::from((line, column))),
+            at: Some(JumpTarget::from((at.line, at.column))),
             params,
         });
     }

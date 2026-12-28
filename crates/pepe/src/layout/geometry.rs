@@ -36,7 +36,7 @@ pub(super) fn resize_direction_at(at: Point, views: &ViewReader) -> Option<Resiz
 pub(super) fn project_menu_point(views: &ViewReader) -> Option<Point> {
     let texts = HeadingTexts::new(views);
     let title = title_bar(&texts, views)?;
-    let [(left, _), ..] = title.project_button_edges();
+    let [(left, _), ..] = title.button_edges();
     let (_, place) = views.place(&WINDOW_BACKGROUND)?;
 
     Some(Point {

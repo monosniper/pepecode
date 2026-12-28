@@ -152,12 +152,6 @@ impl TextSetter<'_> {
         if !piece.is_empty() {
             pieces.push((piece, starts_line));
         }
-        // Если в первую строку не поместился даже один символ, первый кусок пуст и не нужен.
-        if let Some(first_piece) = pieces.first_mut()
-            && first_piece.0.is_empty()
-        {
-            pieces.remove(0);
-        }
 
         pieces
     }

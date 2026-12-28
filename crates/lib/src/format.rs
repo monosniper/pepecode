@@ -493,8 +493,9 @@ mod tests {
             ..job
         };
         // Программа из PATH машины тестов бывает и найдена, но программа выше корня - никогда.
-        if let Ok(formatted) = format(&outside_job, &root) {
-            assert!(!formatted.contains(&path));
+        match format(&outside_job, &root) {
+            Ok(formatted) => assert!(!formatted.contains(&path)),
+            Err(error) => assert!(format!("{error:?}").contains("prettier"), "{error:?}"),
         }
     }
 

@@ -528,13 +528,8 @@ mod tests {
                 &|| false,
             )
         };
-        assert_eq!(
-            (
-                search_result(true).lines.len(),
-                search_result(true).is_incomplete
-            ),
-            (1, true)
-        );
+        let result = search_result(true);
+        assert_eq!((result.lines.len(), result.is_incomplete), (1, true));
         assert!(!search_result(false).is_incomplete);
     }
 

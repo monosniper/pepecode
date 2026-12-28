@@ -10,6 +10,7 @@ use pepe_lib::{
 
 use super::{Hints, msg::HintsMsg, msg::HoveredWord};
 use crate::{
+    config::view::Languages,
     exec::{
         Cx, Reply,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -115,9 +116,11 @@ impl Hints {
         let Some((path, line, _)) = locations.first().cloned() else {
             return self.declaration_doc_read(word, Answer::Fresh(None), cx);
         };
-        let word_language = cx.read::<Text>(&word.path).and_then(|text| text.language);
         let open_text = cx.read::<Text>(&path);
-        let language = (open_text.and_then(|text| text.language)).or(word_language);
+        let languages = cx.read::<Languages>(&());
+        let language = (open_text.and_then(|text| text.language))
+            .or_else(|| languages?.language_of(&path))
+            .or_else(|| cx.read::<Text>(&word.path)?.language);
         let Some(language) = language.filter(|language| has_doc_comments(*language)) else {
             return self.declaration_doc_read(word, Answer::Fresh(None), cx);
         };

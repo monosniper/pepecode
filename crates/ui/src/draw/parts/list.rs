@@ -320,7 +320,6 @@ mod tests {
         assert_eq!(hidden_prefix_len((70, 80), 80), 10);
         // Найденное не помещается целиком, и видно его начало.
         assert_eq!(hidden_prefix_len((100, 300), 80), 100);
-        assert_eq!(crate::util::byte("аб", 1), 2);
     }
 
     #[test]

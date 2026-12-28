@@ -523,9 +523,10 @@ impl Editor {
                 return std::mem::replace(&mut self.old_line_count, lines) != lines;
             }
             Command::SetPath(path) => {
+                let has_changed = self.buffer.path != path;
                 self.buffer.path = path;
 
-                return true;
+                return has_changed;
             }
             Command::RelabelEncoding(encoding) => return self.set_encoding(encoding),
             Command::Encode(encoding) => {

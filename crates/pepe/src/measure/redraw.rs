@@ -24,7 +24,7 @@ use crate::{
 /// Событий в замере.
 const EVENTS: usize = 200;
 /// Промежуток между кадрами плавной прокрутки.
-const FRAME_INTERVAL: Duration = Duration::from_millis(8);
+pub(super) const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 /// Строка, которую ищут по проекту: она есть только в неоткрытых файлах.
 const NEEDLE: &str = "needle";
 

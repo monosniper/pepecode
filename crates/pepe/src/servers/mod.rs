@@ -499,14 +499,12 @@ impl Component for Servers {
             for (path, sent) in &mut process.sent_texts {
                 sent.unchanged &= !all && !paths.contains(path);
             }
-            if *all {
-                cx.invalidate_answers(process.subscription.queue(), Invalidation::All);
-            }
-            for path in paths {
-                cx.invalidate_answers(
-                    process.subscription.queue(),
-                    Invalidation::File(path.clone()),
-                );
+            let queue = process.subscription.queue();
+            match all {
+                true => cx.invalidate_answers(queue, Invalidation::All),
+                false => (paths.iter()).for_each(|path| {
+                    cx.invalidate_answers(queue, Invalidation::File(path.clone()))
+                }),
             }
             process.notify_watched_files(paths, created_or_deleted, cx);
         }

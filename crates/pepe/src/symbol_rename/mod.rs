@@ -609,7 +609,7 @@ impl SymbolRename {
             self.waiting_rename = Some((serial, answer));
             return;
         }
-        let (Answer::Fresh(rename) | Answer::Cached(rename)) = answer else {
+        let Answer::Fresh(rename) = answer else {
             return fail(internal_error(), cx);
         };
         let is_text_ready = |file: &RecordedFile| {

@@ -361,10 +361,7 @@ impl FileOps {
         let job = disk_job("undo", move |system| {
             FileOpResult::Undone(run(record, is_undo, system))
         });
-        cx.query(job, move |answer| FileOpsMsg::Undone {
-            redo: !is_undo,
-            answer,
-        });
+        cx.query(job, move |answer| FileOpsMsg::Undone { is_undo, answer });
         // Паника раньше этого места отбросила бы работу, и запись остаётся в истории.
         stack.pop();
         self.undo_in_progress = Some(started_record);
@@ -565,8 +562,8 @@ impl Component for FileOps {
                 let field = NameFieldState::create_folder(self.next_number(), base);
                 self.name_field.insert((), field, cx);
             }
-            FileOpsMsg::Rename { path, dir } => {
-                let field = NameFieldState::rename(self.next_number(), path, dir);
+            FileOpsMsg::Rename { path, is_dir } => {
+                let field = NameFieldState::rename(self.next_number(), path, is_dir);
                 self.name_field.insert((), field, cx);
             }
             FileOpsMsg::Trash(paths) => self.ask_trash(paths, cx),
@@ -598,7 +595,7 @@ impl Component for FileOps {
                 self.apply_collision_answer(number, answer, cx)
             }
             FileOpsMsg::Done { name, answer } => self.finish_job(name, answer, cx),
-            FileOpsMsg::Undone { redo, answer } => self.finish_undo(!redo, answer, cx),
+            FileOpsMsg::Undone { is_undo, answer } => self.finish_undo(is_undo, answer, cx),
             FileOpsMsg::Pasted(number, clipboard) => self.text_pasted(number, clipboard, cx),
         }
     }

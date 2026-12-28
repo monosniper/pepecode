@@ -485,18 +485,19 @@ impl Diffs {
     }
 
     fn drag_bar(&mut self, path: &PathBuf, at: Option<Point>, cx: &mut Cx<Self>) {
+        let Some(at) = at else {
+            // Полосу отпускают и тогда, когда страница уже не видна.
+            return self.edit_comparison(path, cx, |comparison| comparison.vertical.release_bar());
+        };
         let Some(parts) = self.parts(path, &cx.views()) else {
             return;
         };
         let (scale, now) = (cx.style().scale.ui, cx.now);
-        self.edit_comparison(path, cx, |comparison| match at {
-            Some(at) => {
-                let geometry = comparison.scrollbar(parts.body, scale);
-                let y = at.y - parts.body.top as f64;
-                comparison.top += (comparison.vertical).drag_bar(y, geometry, comparison.top, now);
-                comparison.follow_scroll(parts.body.height as f64);
-            }
-            None => comparison.vertical.release_bar(),
+        self.edit_comparison(path, cx, |comparison| {
+            let geometry = comparison.scrollbar(parts.body, scale);
+            let y = at.y - parts.body.top as f64;
+            comparison.top += (comparison.vertical).drag_bar(y, geometry, comparison.top, now);
+            comparison.follow_scroll(parts.body.height as f64);
         });
     }
 

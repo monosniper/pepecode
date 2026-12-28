@@ -687,14 +687,18 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
     let mut unavailable_tabs = Vec::new();
     let mut existing_files = |index: usize, kind: &str| -> Vec<PathBuf> {
         let mut paths = paths_of(kind);
-        paths.retain(|path| match system.stamp(path) {
-            _ if is_untitled(path) => true,
-            Ok(None) => false,
-            Ok(Some(_)) => !system.is_dir(path),
-            Err(_) => {
-                unavailable_tabs.push((index, path.clone()));
+        paths.retain(|path| {
+            if is_untitled(path) {
+                return true;
+            }
+            match system.stamp(path) {
+                Ok(None) => false,
+                Ok(Some(_)) => !system.is_dir(path),
+                Err(_) => {
+                    unavailable_tabs.push((index, path.clone()));
 
-                true
+                    true
+                }
             }
         });
 

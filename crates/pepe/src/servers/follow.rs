@@ -207,7 +207,7 @@ impl Servers {
                 self.follow(&path, cx);
             }
             ServerAnswer::Symbols(Some(symbols)) => {
-                let flat_symbols = breadcrumbs::symbols(Some((**symbols).clone()), &snapshot);
+                let flat_symbols = breadcrumbs::symbols(Some(symbols), &snapshot);
                 let (symbols, flat_symbols) = (symbols.clone(), Arc::new(flat_symbols));
                 let outline = OutlineState(OutlineView {
                     revision: snapshot.revision(),
