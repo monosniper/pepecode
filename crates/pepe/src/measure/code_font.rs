@@ -11,7 +11,7 @@ use pepe_ui::{
     measure::{self, BUDGET, CODE_FONT, Measure, Percentile},
 };
 
-use super::{MeasuredWindow, typing::NO_SERVER};
+use super::{MeasuredWindow, NO_SERVER};
 use crate::config::msg::ConfigMsg;
 
 const SIZE: (usize, usize) = (3840, 2160);

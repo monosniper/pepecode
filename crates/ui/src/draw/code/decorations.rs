@@ -17,7 +17,7 @@ use crate::{
 pub struct TextDecorations {
     pub syntax_colors: Option<Arc<FileHighlight>>,
     /// Семантические токены сервера поверх `syntax_colors`: накладываются на рисуемые строки.
-    pub tokens: Option<Arc<[crate::semantic::Token]>>,
+    pub tokens: Option<Arc<crate::semantic::FileTokens>>,
     /// Вхождения поиска: строка и столбцы начала и конца, по порядку.
     pub search_matches: Arc<Vec<(usize, usize, usize)>>,
     /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.

@@ -190,7 +190,7 @@ impl Harness {
 
         Some((
             outline.revision,
-            first_symbol_name(&outline.symbols).to_owned(),
+            outline.file_structure.symbols[0].name.clone(),
         ))
     }
 

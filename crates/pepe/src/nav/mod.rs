@@ -6,6 +6,8 @@ mod marks;
 pub mod msg;
 
 use std::{
+    collections::BTreeMap,
+    ops::Range,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -108,7 +110,9 @@ pub struct Nav {
     /// Скрытые в списке виды использований, по биту на вид; сохраняются до закрытия редактора.
     hidden_usages: u8,
     /// Ревизия структуры открытого текста, из которой взяты его типы.
-    outline_revisions: std::collections::BTreeMap<PathBuf, u64>,
+    outline_revisions: BTreeMap<PathBuf, u64>,
+    /// Строки открытого текста, для классов которых построены значки.
+    icon_lines: BTreeMap<PathBuf, Range<usize>>,
     /// Номер последнего вопроса о шаге иерархии; из него получается место запроса.
     hierarchy_request: u64,
 }
@@ -454,6 +458,7 @@ impl Component for Nav {
                 }
             }
             ViewId::Viewport(path) => {
+                self.viewport_changed(path, cx);
                 if self
                     .hovered_char
                     .as_ref()

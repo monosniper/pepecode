@@ -526,7 +526,7 @@ done
         UiText::ServerNoPipes => "the server has no input and output pipes",
         UiText::NoBuildForSystem => "no prebuilt binary for this system",
         UiText::ChecksumMismatch => "archive checksum mismatch",
-        UiText::NoLanguageForFile => "its language is turned off, or the file isn't text or is over 1 MB",
+        UiText::NoLanguageForFile => "its language is turned off, or the file isn't text",
         UiText::PhraseKind => "phrase",
         UiText::CompletionClash => "Completion not inserted: the server's edit overlaps the typed word",
         UiText::DocParams => "Parameters:",
