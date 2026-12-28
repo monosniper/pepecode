@@ -452,6 +452,8 @@ impl Editor {
                 | Command::ReplaceElsewhere(_)
         );
         let mut is_paired = false;
+        // Символ, который остаётся вверху экрана, и доля его ряда.
+        let mut kept_top = None;
         // Отмена, возврат и замены могут править где угодно.
         let edits_anywhere = matches!(
             command,
@@ -593,7 +595,11 @@ impl Editor {
                 })
             }
             Command::Replace(edits) => self.replace(edits),
-            Command::ReplaceElsewhere(edits) => self.replace_elsewhere(edits),
+            Command::ReplaceElsewhere(edits) => {
+                kept_top = self.replace_elsewhere(edits);
+
+                kept_top.is_some()
+            }
             Command::NewLine => self.for_each_caret(|editor, _| editor.new_line()),
             Command::Indent if self.selects_several_lines() => self.indent_lines(),
             Command::Indent => self.for_each_caret(|editor, _| {
@@ -656,6 +662,9 @@ impl Editor {
         });
         self.shift_gaps(old_revision);
         self.rewrap();
+        if let Some((index, row_part)) = kept_top {
+            self.top = self.row_at(self.buffer.position(index)) as f64 + row_part;
+        }
         if !keeps_goal_column {
             self.refresh_goal_columns();
         }

@@ -228,6 +228,11 @@ pub fn decode(
     read(bytes, encoding).map(|text| (text, encoding))
 }
 
+/// Не текст ли `bytes`: в них есть нулевой байт, а метки порядка байтов, с которой это UTF-16, нет.
+pub fn is_binary(bytes: &[u8]) -> bool {
+    bytes.contains(&0) && encoding_rs::Encoding::for_bom(bytes).is_none()
+}
+
 /// Байт управляющего символа, которого в тексте не бывает: всё ниже пробела, кроме табуляции,
 /// переводов строки и страницы, `ESC` и конца файла DOS.
 fn is_control(byte: u8) -> bool {
