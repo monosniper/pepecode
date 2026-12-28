@@ -612,6 +612,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{name} is in the trash, but undo can't restore it")
         }
         Phrase::ChatError(cause) => write!(f, "[error] {cause}"),
+        Phrase::FileTooLargeForServer(megabytes) => write!(f, "it's over {megabytes} MB"),
         Phrase::ServerNotAsked(reason) => write!(f, "No language server for this file: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "No language server for {language}"),
         Phrase::Opening(url) => write!(f, "Opening {url}"),

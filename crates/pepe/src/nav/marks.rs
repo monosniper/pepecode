@@ -3,6 +3,7 @@
 //! метод или список мест.
 
 use std::{
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -27,7 +28,7 @@ use crate::{
         view::Outline,
     },
     system::ServerAnswer,
-    texts::view::{Decorations, Journal, Text},
+    texts::view::{Decorations, Journal, Text, Viewport, ViewportView},
 };
 
 /// Значки у методов текста и ссылка под указателем в нём.
@@ -54,6 +55,7 @@ impl Nav {
         let Some(text) = cx.read::<Text>(path) else {
             self.hierarchy.forget_file(path);
             self.outline_revisions.remove(path);
+            self.icon_lines.remove(path);
             self.method_icons.remove(path, cx);
             return;
         };
@@ -108,7 +110,7 @@ impl Nav {
         if is_already_read || cx.read::<Text>(path).is_none_or(is_text_newer) {
             return;
         }
-        let types = Type::all(Some(&outline.symbols));
+        let types = outline.file_structure.types.clone();
         self.outline_revisions
             .insert(path.clone(), outline.revision);
         self.hierarchy.forget_file(path);
@@ -116,10 +118,35 @@ impl Nav {
         self.update_method_icons(path, cx);
     }
 
-    /// Строит значки у методов текста `path` по известной части иерархии и спрашивает сервер о
-    /// недостающих шагах, по вопросу на шаг.
+    /// Текст `path` прокручен, показан или скрыт: строит значки классов, которые появились на
+    /// экране.
+    pub(super) fn viewport_changed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let visible_lines = cx
+            .read::<Viewport>(path)
+            .and_then(ViewportView::visible_lines);
+        let Some(visible_lines) = visible_lines else {
+            return;
+        };
+        let covers_visible_lines = |lines: &Range<usize>| {
+            lines.start <= visible_lines.start && visible_lines.end <= lines.end
+        };
+        if !self.icon_lines.get(path).is_some_and(covers_visible_lines) {
+            self.update_method_icons(path, cx);
+        }
+    }
+
+    /// Строит значки у методов видимых классов текста `path` по известной части иерархии и
+    /// спрашивает сервер о недостающих шагах, по вопросу на шаг. У скрытого текста прежние значки
+    /// остаются, пока его не покажут.
     fn update_method_icons(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
+            return;
+        };
+        let lines = cx
+            .read::<Viewport>(path)
+            .and_then(ViewportView::lines_around);
+        let Some(lines) = lines else {
+            self.icon_lines.remove(path);
             return;
         };
         let (revision, can_ask) = (
@@ -127,7 +154,8 @@ impl Nav {
             text.served_as().is_some() && text.is_supported,
         );
         let root = super::locations::project_root(cx);
-        let (mut marks, method_icons, steps) = self.hierarchy.signs(path, &root);
+        let (mut marks, method_icons, steps) = self.hierarchy.signs(path, &lines, &root);
+        self.icon_lines.insert(path.clone(), lines);
         let mut method_icons = Arc::new(method_icons);
         // Строки методов взяты из последней структуры файла, правки после неё их сдвигают.
         let outline_revision = self
@@ -225,7 +253,7 @@ impl Nav {
         let hierarchy_answer = match &*answer.answer {
             ServerAnswer::TypeHierarchy(items) => HierarchyAnswer::Items(Some(items.clone())),
             ServerAnswer::Symbols(symbols) => {
-                HierarchyAnswer::Outline(Type::all(symbols.as_deref()))
+                HierarchyAnswer::Outline(Arc::new(Type::all(symbols.as_deref())))
             }
             _ => return,
         };

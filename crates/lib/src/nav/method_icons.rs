@@ -4,6 +4,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -39,7 +40,7 @@ impl Hierarchy {
         &self,
         parent: &TypeKey,
         method: &str,
-        steps: &mut Vec<HierarchyStep>,
+        steps: &mut BTreeSet<HierarchyStep>,
     ) -> Option<(PathBuf, TextPosition, &str)> {
         let mut key = parent;
         for _ in 0..MAX_DEPTH {
@@ -66,7 +67,7 @@ impl Hierarchy {
         &self,
         key: &TypeKey,
         root: &Path,
-        steps: &mut Vec<HierarchyStep>,
+        steps: &mut BTreeSet<HierarchyStep>,
     ) -> Vec<TypeKey> {
         let mut subtypes: Vec<TypeKey> = Vec::new();
         let mut visited_types = BTreeSet::from([key.clone()]);
@@ -98,7 +99,7 @@ impl Hierarchy {
         &self,
         (path, class): (&Path, &Type),
         root: &Path,
-        steps: &mut Vec<HierarchyStep>,
+        steps: &mut BTreeSet<HierarchyStep>,
     ) -> Vec<(usize, String, MethodRelation)> {
         let key = (path.to_owned(), class.at);
         let mut parents: Vec<&TypeKey> = (self.related_types(&key, false, steps).iter())
@@ -157,14 +158,16 @@ impl Hierarchy {
         relations
     }
 
-    /// Значки у методов классов файла `path` проекта `root` по известному об иерархии и вопросы
-    /// о том, чего ещё не хватает.
+    /// Значки у методов классов файла `path` проекта `root`, которые задевают строки `lines`, по
+    /// известному об иерархии и вопросы о том, чего ещё не хватает. На каждый класс нужно
+    /// несколько вопросов, а в большом файле классов тысячи, поэтому весь файл не спрашивается.
     pub fn signs(
         &self,
         path: &Path,
+        lines: &Range<usize>,
         root: &Path,
-    ) -> (Vec<MethodLinks>, Vec<MethodIcon>, Vec<HierarchyStep>) {
-        let mut steps = Vec::new();
+    ) -> (Vec<MethodLinks>, Vec<MethodIcon>, BTreeSet<HierarchyStep>) {
+        let mut steps = BTreeSet::new();
         let mut relations_by_line: BTreeMap<usize, (String, Vec<MethodRelation>)> = BTreeMap::new();
         // Ограничение: строки методов вкладки - из последнего ответа о структуре; значок,
         // пересчитанный между правкой и следующим ответом, может встать на прежнюю строку до
@@ -173,7 +176,9 @@ impl Hierarchy {
             Some(Some(types)) => types.as_slice(),
             _ => &[],
         };
-        for class in types.iter().filter(|class| class.class) {
+        let is_near =
+            |class: &&Type| class.range.0.line < lines.end && lines.start <= class.range.1.line;
+        for class in types.iter().filter(|class| class.class).filter(is_near) {
             for (line, name, relation) in self.method_relations((path, class), root, &mut steps) {
                 let (_, relations) = relations_by_line
                     .entry(line)

@@ -458,6 +458,8 @@ pub enum Phrase<'a> {
         lines: usize,
     },
     ChatError(&'a dyn Display),
+    /// Файл больше предела сервера языка, в мегабайтах.
+    FileTooLargeForServer(usize),
     ServerNotAsked(&'a dyn Display),
     NoServerFor(&'a dyn Display),
     Opening(&'a dyn Display),

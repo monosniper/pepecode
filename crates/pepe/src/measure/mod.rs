@@ -13,6 +13,7 @@ mod live;
 mod redraw;
 mod request;
 mod right_to_left;
+mod server_answers;
 mod typing;
 mod work;
 
@@ -47,6 +48,8 @@ use crate::{
 const MAX_WAIT: Duration = Duration::from_secs(60);
 /// Если за это время не пришло ни итога работы, ни другого сообщения, считается, что всё затихло.
 const QUIET_PERIOD: Duration = Duration::from_millis(30);
+/// Настройка с командой, которой нет: сервер Rust не запускается, даже если установлен.
+const NO_SERVER: &str = "server.rust = pepe-measure-no-server\n";
 
 pub fn run() -> ExitCode {
     measure::run(&[
@@ -63,6 +66,7 @@ pub fn run() -> ExitCode {
         ("live", live::rows),
         ("highlighting", highlighting::rows),
         ("typing", typing::rows),
+        ("server_answers", server_answers::rows),
         ("right_to_left", right_to_left::rows),
         ("code_font", code_font::rows),
     ])

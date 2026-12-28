@@ -40,7 +40,7 @@ use crate::{
     files::view::{FileDecorations, FileDecorationsView},
     hints::view::Hover,
     panes::view::text_area,
-    scenarios::harness::{Harness, cell_point, first_symbol_name},
+    scenarios::harness::{Harness, cell_point},
     servers::view::{LanguageServer, Outline, Problems},
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -986,7 +986,7 @@ fn language_server_is_notified_asked_and_put_out() {
     project.wait_until("строение", |exec| {
         let symbol_name = exec
             .read::<Outline>(&path)
-            .map(|it| first_symbol_name(&it.symbols));
+            .map(|it| it.file_structure.symbols[0].name.as_str());
 
         symbol_name == Some("снаружи")
     });

@@ -10,7 +10,7 @@ use std::{
 };
 
 use lsp_types::{
-    Diagnostic, DocumentSymbolResponse, Position,
+    Diagnostic, Position,
     request::{DocumentSymbolRequest, HoverRequest, InlayHintRequest, Request as _},
 };
 use pepe_core::Snapshot;
@@ -165,14 +165,6 @@ impl FakeState {
             InlayHintRequest::METHOD => json!([{"position": zero, "label": size_label}]),
             _ => Value::Null,
         }
-    }
-}
-
-/// Имя первого символа в структуре файла.
-pub fn first_symbol_name(response: &DocumentSymbolResponse) -> &str {
-    match response {
-        DocumentSymbolResponse::Nested(symbols) => &symbols[0].name,
-        DocumentSymbolResponse::Flat(symbols) => &symbols[0].name,
     }
 }
 

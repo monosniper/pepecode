@@ -29,7 +29,8 @@ type CacheKey = (String, DependsOn, Version);
 /// Сколько ответов помнит очередь работ, если тип ответа не задаёт своего предела.
 const DEFAULT_CACHE_LIMIT: usize = 256;
 
-/// Сохранённые ответы. Когда их больше предела, выбрасывается тот, что дольше всех не нужен.
+/// Сохранённые ответы: на каждый вопрос - только о новейшей версии. Когда их больше предела,
+/// выбрасывается тот, что дольше всех не нужен.
 pub(super) struct Cache<V> {
     entries: BTreeMap<CacheKey, (V, u64)>,
     use_counter: u64,
@@ -46,6 +47,16 @@ impl<V: Clone> Cache<V> {
 
     pub(super) fn put(&mut self, key: CacheKey, value: V, limit: usize) {
         self.use_counter += 1;
+        // Версии только растут, и прежние ответы уже никто не спросит, а токены и структура большого
+        // файла занимают мегабайты.
+        let (question, depends_on, _) = &key;
+        let oldest_key = (question.clone(), depends_on.clone(), Version::default());
+        let outdated_keys: Vec<CacheKey> = (self.entries.range(oldest_key..key.clone()))
+            .map(|(outdated_key, _)| outdated_key.clone())
+            .collect();
+        for outdated_key in outdated_keys {
+            self.entries.remove(&outdated_key);
+        }
         self.entries.insert(key, (value, self.use_counter));
         if self.entries.len() > limit {
             let least_used = self
@@ -209,5 +220,36 @@ impl CacheableAnswer for StatusAnswer {
 impl CacheableAnswer for FoundPointers {
     fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
         (queue == WorkQueue::Git).then_some(&mut caches.lfs_pointers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_version_replaces_only_the_answer_to_the_same_question() {
+        let mut answers = AnswerCache::<u8>::default();
+        let (file, other_file) = (DependsOn::File("/a".into()), DependsOn::File("/b".into()));
+        let key = |answers: &AnswerCache<u8>, question: &str, depends_on: &DependsOn| {
+            let version = answers.version(depends_on);
+
+            (question.to_owned(), depends_on.clone(), version)
+        };
+        for (value, (question, depends_on)) in
+            (0..).zip([("слова", &file), ("слова", &other_file), ("цвета", &file)])
+        {
+            let key = key(&answers, question, depends_on);
+            answers.cache.put(key, value, DEFAULT_CACHE_LIMIT);
+        }
+        for value in 3..6 {
+            answers.invalidate(Invalidation::File("/a".into()));
+            let key = key(&answers, "слова", &file);
+            answers.cache.put(key, value, DEFAULT_CACHE_LIMIT);
+        }
+        let values: Vec<u8> = (answers.cache.entries.values())
+            .map(|(value, _)| *value)
+            .collect();
+        assert_eq!(values, [5, 1, 2]);
     }
 }

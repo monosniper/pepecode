@@ -6,11 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lsp_types::DocumentSymbolResponse;
 use pepe_core::{Snapshot, TextPosition};
-use pepe_lib::{diag::Problem, hints::breadcrumbs::Symbol, lsp::Program};
+use pepe_lib::{diag::Problem, lsp::Program};
 
-use crate::exec::{SinglePublisher, ViewReader, ViewType};
+use crate::{
+    exec::{SinglePublisher, ViewReader, ViewType},
+    system::FileStructure,
+};
 
 /// Пауза набора, после которой правка уходит серверу.
 pub(crate) const TYPING_DELAY: Duration = Duration::from_millis(300);
@@ -136,14 +138,14 @@ impl ViewType for ServerActivity {
 #[derive(Clone, Debug)]
 pub struct OutlineView {
     pub revision: u64,
-    pub symbols: Arc<DocumentSymbolResponse>,
-    /// Та же структура плоским списком; места - в символах текста, каким он был при ответе.
-    pub flat_symbols: Arc<Vec<Symbol>>,
+    pub file_structure: FileStructure,
 }
 
 impl PartialEq for OutlineView {
     fn eq(&self, other: &Self) -> bool {
-        self.revision == other.revision && Arc::ptr_eq(&self.symbols, &other.symbols)
+        self.revision == other.revision && {
+            Arc::ptr_eq(&self.file_structure.symbols, &other.file_structure.symbols)
+        }
     }
 }
 

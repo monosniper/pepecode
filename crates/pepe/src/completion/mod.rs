@@ -14,7 +14,7 @@ use pepe_lib::{
         completion::{
             Candidate, CandidateList,
             insert::{Insertion, insertion},
-            position_after_text, server,
+            position_after_text,
             typed::{is_member_access, kind_of, narrow, summary, typing},
             words::{self, PHRASE, PhraseCache},
         },
@@ -303,11 +303,11 @@ impl Completion {
             {
                 let server_answer = Arc::try_unwrap(answer.answer)
                     .unwrap_or_else(|server_answer| (*server_answer).clone());
-                let ServerAnswer::Completions(completions) = server_answer else {
+                let ServerAnswer::Completions(items) = server_answer else {
                     return;
                 };
 
-                server::items(completions)
+                items
             }
             ServerResponse::Refused(
                 NoAnswerReason::NoServer | NoAnswerReason::NoProject | NoAnswerReason::NotReady,
