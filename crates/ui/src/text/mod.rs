@@ -345,6 +345,8 @@ pub enum UiText {
     FileNameHint,
     SymbolNameHint,
     NoCacheDir,
+    AllReviewsBusy,
+    RequestNotOpened,
     ProcessKilled,
     NoProject,
     CacheNoParent,

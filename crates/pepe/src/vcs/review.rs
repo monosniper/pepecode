@@ -26,6 +26,7 @@ use pepe_ui::{
 use super::{
     REVIEWED, Vcs,
     msg::{PanelView, ReviewContents, VcsMsg},
+    toasts::{ToastAction, ToastNote, ToastState, ToastTopic},
     view::{OpenedRequest, OpenedRequestView, ReviewedCommit, ReviewedFile},
 };
 use crate::{
@@ -33,19 +34,25 @@ use crate::{
     config::view::CurrentSettings,
     diffs::msg::ComparedFile,
     exec::{
-        ComponentId, ComputeView, Cx, TrackingReader,
+        ComponentId, ComputeView, Cx, Reply, TrackingReader,
         view::WorkIndicator,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     files::view::FileDecorationsView,
     session::msg::SessionMsg,
     status::msg::StatusMsg,
-    system::System,
-    texts::msg::{JumpCause, OpenParams, TextsMsg},
+    system::{ReviewCopy, System},
+    texts::{
+        msg::{JumpCause, OpenParams, TextsMsg},
+        view::Text,
+    },
+    unsaved_changes::{UnsavedChanges, msg::CanSwitchProject},
 };
 
 pub(super) const PREPARED: RequestSlot = RequestSlot::new("prepared request");
 const REFRESHED: RequestSlot = RequestSlot::new("refreshed request");
+const LEFT: RequestSlot = RequestSlot::new("left request");
+pub(super) const LAID_OUT: RequestSlot = RequestSlot::new("laid out request");
 const RECENT: RequestSlot = RequestSlot::new("recent requests");
 const SAVE_RECENT: RequestSlot = RequestSlot::new("requests-kept");
 
@@ -54,15 +61,18 @@ pub(super) struct Review {
     pub(super) request: PreparedRequest,
     /// Проект, из которого запрос открыли.
     home: PathBuf,
+    /// Копия просмотра, где лежат его файлы: пока запрос открыт, другие окна её не берут.
+    copy: Arc<ReviewCopy>,
     pub(super) files: Arc<Vec<ReviewedFile>>,
     pub(super) commits: Arc<Vec<ReviewedCommit>>,
 }
 
 impl Review {
-    pub(super) fn new(request: PreparedRequest, home: PathBuf) -> Self {
+    fn new(request: PreparedRequest, home: PathBuf, copy: Arc<ReviewCopy>) -> Self {
         Review {
             request,
             home,
+            copy,
             files: Arc::default(),
             commits: Arc::default(),
         }
@@ -75,7 +85,7 @@ impl ComputeView<OpenedRequest> for Review {
             number: self.request.number,
             info: self.request.info.clone(),
             home: self.home.clone(),
-            worktree: self.request.worktree.clone(),
+            worktree: self.copy.worktree.clone(),
             files: Arc::clone(&self.files),
         }
     }
@@ -208,35 +218,148 @@ impl Vcs {
         (root, gitlab)
     }
 
-    /// Открывает скачанный запрос; о несохранённых правках проекта спросят.
+    /// Открывает скачанный запрос. Копия просмотра у репозитория одна: если в этом окне она уже
+    /// показывает другой запрос, сначала спрашивают о правках в нём.
     pub(super) fn open_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
         self.remember_request(&request, cx);
+        let is_replaced = |review: &Review| {
+            review.request.repository == request.repository && review.request.link != request.link
+        };
+        if !self.review().is_some_and(is_replaced) {
+            return self.lay_out_request(request, cx);
+        }
+        cx.ask::<UnsavedChanges>(CanSwitchProject, LEFT, move |reply| {
+            VcsMsg::RequestLeft(request.clone(), reply)
+        });
+    }
+
+    /// О правках в открытом запросе ответили; без согласия он остаётся.
+    pub(super) fn request_left(
+        &mut self,
+        request: PreparedRequest,
+        reply: Reply<bool>,
+        cx: &mut Cx<Self>,
+    ) {
+        if !matches!(reply, Reply::Answered(true)) {
+            return;
+        }
+        // От правок отказались, а файлы под ними сейчас сменятся.
+        let is_dirty = |path: &&PathBuf| cx.read::<Text>(path).is_some_and(|text| text.is_dirty);
+        let paths = cx.ids::<Text>().filter(is_dirty).cloned().collect();
+        cx.send(TextsMsg::CloseDiscarding { paths });
+        self.lay_out_request(request, cx);
+    }
+
+    /// Раскладывает запрос в копии просмотра: своей, если окно её уже занимает.
+    pub(super) fn lay_out_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
+        self.close_toasts(ToastTopic::Request, cx);
+        self.laid_out_request = Some(request.clone());
+        let holder = self.review().or(self.pending_review.as_ref());
+        let current = holder.map(|review| Arc::clone(&review.copy));
+        let laid_out = request.clone();
+        let query = Query::new(WorkQueue::Git, move |system| {
+            system.lay_out_request(&request, current.clone())
+        });
+        let query = query
+            .in_slot(LAID_OUT)
+            .indicator(WorkIndicator::PreparingReview);
+        cx.query(query, move |answer| {
+            VcsMsg::RequestLaidOut(laid_out.clone(), answer)
+        });
+    }
+
+    /// Запрос разложен: показывает его вместо проекта или прежнего запроса.
+    pub(super) fn request_laid_out(
+        &mut self,
+        request: PreparedRequest,
+        answer: Answer<Result<Arc<ReviewCopy>, String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let result = match answer {
+            Answer::Cached(result) | Answer::Fresh(result) => result,
+            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
+        };
+        let copy = match result {
+            Ok(copy) => copy,
+            Err(error) => {
+                // Отказ сохранить правки или коммиты копии кончается командой.
+                let command = error.find("git -C ").map(|start| error[start..].to_owned());
+                let toast = ToastState {
+                    actions: command.map(ToastAction::CopyCommand).into_iter().collect(),
+                    note: ToastNote::Text(error),
+                    ..ToastState::failure(ToastTopic::Request, UiText::RequestNotOpened)
+                };
+
+                self.show_toast(toast, cx);
+                self.laid_out_request = None;
+
+                return;
+            }
+        };
+        if self.root == copy.worktree && self.review().is_some() {
+            self.replace_request(request, cx);
+            self.laid_out_request = None;
+
+            return;
+        }
         let home = self
             .review()
             .map_or(&self.root, |review| &review.home)
             .clone();
-        let root = request.worktree.clone();
-        // Запрос уже открыт: прежние файлы и коммиты видны, пока не прочитаны новые.
-        if self.root == root
-            && let Some(review) = self.review.get_mut(&(), cx)
-        {
-            review.request = request;
-            return self.review_changed(cx);
-        }
-        self.pending_review = Some(Review::new(request, home));
+        let root = copy.worktree.clone();
+        self.pending_review = Some(Review::new(request, home, copy));
         cx.send(SessionMsg::OpenReview(root));
+        self.laid_out_request = None;
+    }
+
+    /// Копия, открытая в этом окне, переключена на `request`: файлы на диске уже его.
+    fn replace_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
+        let is_other = |review: &Review| review.request.link != request.link;
+        // Признак ставится первым: после паники посреди замены она повторяется целиком.
+        self.has_unseen_review |= self.review().is_some_and(is_other);
+        let is_unseen = self.has_unseen_review;
+        if is_unseen {
+            let paths = cx.ids::<Text>().cloned().collect();
+            cx.send(TextsMsg::CloseDiscarding { paths });
+            cx.cancel(REFRESHED);
+            self.request_panel.remove(&(), cx);
+            self.request_tabs.remove(&(), cx);
+        }
+        let new = request.head.clone();
+        let Some(review) = self.review.get_mut(&(), cx) else {
+            return;
+        };
+        let old = std::mem::replace(&mut review.request, request).head;
+        // Тот же запрос открыт снова: прежние файлы и коммиты видны, пока не прочитаны новые.
+        if is_unseen {
+            (review.files, review.commits) = (Arc::default(), Arc::default());
+        }
+        self.files_replaced(old, new, cx);
+        self.review_changed(cx);
+        if is_unseen {
+            self.refresh_request(cx);
+        }
+    }
+
+    /// Файлы, которые различаются в прежней и новой голове запроса, сменились на диске.
+    fn files_replaced(&self, old: String, new: String, cx: &mut Cx<Self>) {
+        if old != new {
+            self.ask_head_changes((old, new), self.root.clone(), cx);
+        }
     }
 
     /// Пока запрос открыт из кэша, на сервере могло появиться новое.
     pub(super) fn refresh_request(&self, cx: &mut Cx<Self>) {
-        let link = self.review().map(|review| review.request.link.clone());
-        let request = link.and_then(|link| pepe_lib::vcs::git::parse_merge_request(&link));
-        if let Some(request) = request {
+        let Some(review) = self.review() else {
+            return;
+        };
+        let copy = Arc::clone(&review.copy);
+        if let Some(request) = pepe_lib::vcs::git::parse_merge_request(&review.request.link) {
             let (root, gitlab) = self.request_place(cx);
             let query = Query::new(WorkQueue::Git, move |system| {
                 let info = system.request_info(&request, &gitlab).ok().flatten();
 
-                system.prepare_request(Some(&root), &request, info)
+                system.refresh_request(Some(&root), &request, info, &copy)
             });
             cx.query(query.in_slot(REFRESHED), VcsMsg::RequestRefreshed);
         }
@@ -257,7 +380,9 @@ impl Vcs {
         }
         self.remember_request(&fresh, cx);
         if let Some(review) = self.review.get_mut(&(), cx) {
-            review.request = fresh;
+            let new = fresh.head.clone();
+            let old = std::mem::replace(&mut review.request, fresh);
+            self.files_replaced(old.head, new, cx);
         }
         self.review_changed(cx);
     }
@@ -272,7 +397,7 @@ impl Vcs {
     /// Проект сменился: режим MR начинается вместе с каталогом запроса и кончается без него.
     pub(super) fn sync_review(&mut self, cx: &mut Cx<Self>) {
         let root = self.root.clone();
-        let is_expected = |review: &mut Review| review.request.worktree == root;
+        let is_expected = |review: &mut Review| review.copy.worktree == root;
         let review = self.pending_review.take_if(is_expected);
         self.request_panel.remove(&(), cx);
         self.request_tabs.remove(&(), cx);
@@ -400,11 +525,16 @@ impl Vcs {
     }
 }
 
-/// Каталог запроса на диске: git его ещё не удалил.
+/// Есть ли ещё коммиты запроса в его репозитории.
 pub(super) fn is_cached(system: &dyn System, request: &PreparedRequest) -> bool {
-    let git = request.worktree.join(".git");
-    let exists = system.stamp(&git).is_ok_and(|stamp| stamp.is_some());
-    let has_base = ["cat-file", "-e", &request.base];
+    let has = |revision: &str| {
+        let arguments = ["cat-file", "-e", revision];
 
-    exists && (system.git(&request.worktree, &has_base, LOCAL_TIMEOUT)).is_ok()
+        system
+            .git(&request.repository, &arguments, LOCAL_TIMEOUT)
+            .is_ok()
+    };
+    let is_known = !request.repository.as_os_str().is_empty() && !request.head.is_empty();
+
+    is_known && has(&request.base) && has(&request.head)
 }

@@ -32,7 +32,7 @@ use pepe_lib::{
         connections, git,
         merge_requests::{self, GIT_NETWORK_TIMEOUT},
         objects::Objects,
-        status, tokens,
+        review_copies, status, tokens,
         user_command::{self, USER_TIMEOUT},
     },
     viewers::{
@@ -54,9 +54,9 @@ use super::{
     ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
     FileStamp, FormatError, FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest,
     InstallResult, Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest,
-    ProjectMatches, ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, SaveDialog,
-    SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn,
-    WatchEvent, WriteError,
+    ProjectMatches, ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy,
+    SaveDialog, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
+    UserResult, WakeFn, WatchEvent, WriteError,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -482,6 +482,24 @@ impl System for RealSystem {
         info: Option<RequestInfo>,
     ) -> Result<PreparedRequest, String> {
         merge_requests::prepare(root, request, info)
+    }
+
+    fn refresh_request(
+        &self,
+        root: Option<&Path>,
+        request: &MergeRequest,
+        info: Option<RequestInfo>,
+        copy: &ReviewCopy,
+    ) -> Result<PreparedRequest, String> {
+        merge_requests::refresh(root, request, info, copy)
+    }
+
+    fn lay_out_request(
+        &self,
+        request: &PreparedRequest,
+        current: Option<Arc<ReviewCopy>>,
+    ) -> Result<Arc<ReviewCopy>, String> {
+        review_copies::lay_out(request, current)
     }
 
     fn open_window(&self, root: &Path) -> Result<(), String> {

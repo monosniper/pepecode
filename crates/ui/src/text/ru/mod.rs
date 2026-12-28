@@ -479,6 +479,8 @@ done
         UiText::ReadingFileList => "чтение списка файлов…",
         UiText::FileNameHint => "имя файла или его части: SesLoTe",
         UiText::SymbolNameHint => "имя класса, функции или метода или его части: SesLoTe",
+        UiText::AllReviewsBusy => "Все копии просмотра заняты другими окнами: закройте один из запросов",
+        UiText::RequestNotOpened => "Запрос не открыт",
         UiText::NoCacheDir => "не найден каталог кэша: не задан HOME",
         UiText::ProcessKilled => "программу прервал сигнал",
         UiText::NoProject => "директория не открыта",

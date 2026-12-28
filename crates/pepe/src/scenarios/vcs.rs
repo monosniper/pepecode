@@ -4,6 +4,7 @@
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::Duration,
 };
 
@@ -32,7 +33,7 @@ use crate::{
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     status::view::Notice,
-    system::{MergeRequest, Object, Observer, PreparedRequest, UserResult},
+    system::{MergeRequest, Object, Observer, PreparedRequest, ReviewCopy, UserResult},
     texts::{
         msg::{OpenParams, TextsMsg},
         view::{Caret, Decorations},
@@ -51,6 +52,8 @@ pub struct Git {
     /// Команда git, которая отказывает, как при вышедшем сроке; пусто - не отказывает ни одна.
     pub failing: &'static str,
     pub prepared: Option<Result<PreparedRequest, String>>,
+    /// Каталог копии просмотра или отказ разложить в ней запрос.
+    pub review: Result<PathBuf, String>,
     /// Ответ GitLab о запросе; `Ok(None)` - токена нет.
     pub info: Result<Option<RequestInfo>, String>,
     /// Проекты запущенных окон.
@@ -117,7 +120,7 @@ impl Git {
         self.info.clone()
     }
 
-    /// Готовый запрос `prepared` со сведениями `info`, как их положил бы `lay_out`.
+    /// Скачанный запрос `prepared` со сведениями `info`.
     pub fn prepare(
         &mut self,
         request: &MergeRequest,
@@ -135,6 +138,16 @@ impl Git {
 
         Ok(prepared)
     }
+
+    /// Ставит каталог `review` на голову запроса, как настоящая копия просмотра.
+    pub fn lay_out(&mut self, request: &PreparedRequest) -> Result<Arc<ReviewCopy>, String> {
+        self.calls.push(format!("lay out {}", request.number));
+        let worktree = self.review.clone()?;
+        let arguments = ["checkout", "-q", "--detach", &request.head];
+        pepe_lib::vcs::user_command::call_for_user(&worktree, &arguments, GIT_LIMIT)?;
+
+        Ok(Arc::new(ReviewCopy::unlocked(worktree)))
+    }
 }
 
 impl Default for Git {
@@ -143,6 +156,7 @@ impl Default for Git {
             calls: Vec::new(),
             failing: "",
             prepared: None,
+            review: Err("копии нет".into()),
             info: Ok(None),
             launches: Vec::new(),
             objects: Objects::default(),
@@ -482,10 +496,14 @@ pub fn open_review(h: &mut Harness, base: &str) {
         link: REQUEST_LINK.into(),
         number: 4812,
         info: info.clone(),
-        worktree: h.path(""),
+        repository: h.path(""),
+        head: head(h),
         base: base.to_owned(),
     };
-    h.git(|git| (git.prepared, git.info) = (Some(Ok(prepared)), Ok(Some(info))));
+    let review = Ok(h.path(""));
+    h.git(|git| {
+        (git.prepared, git.info, git.review) = (Some(Ok(prepared)), Ok(Some(info)), review);
+    });
     h.exec.set_project(home);
     h.settle();
     h.key("Ctrl+Shift+M");

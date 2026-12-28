@@ -41,8 +41,8 @@ use crate::{
         ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
         DocumentNotice, FileStamp, FormatError, FormatJob, HighlightRequest, InstallResult,
         Installable, MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
-        Replacement, RequestInfo, Requirement, RescuedFiles, SaveDialog, ServerEvent, ServerStart,
-        System, Trash, UnpackedArchive, WatchEvent, WriteError,
+        Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent,
+        ServerStart, System, Trash, UnpackedArchive, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -408,6 +408,22 @@ impl System for PanickingSystem {
         _: &MergeRequest,
         _: Option<RequestInfo>,
     ) -> Result<PreparedRequest, String> {
+        panic_always()
+    }
+    fn refresh_request(
+        &self,
+        _: Option<&Path>,
+        _: &MergeRequest,
+        _: Option<RequestInfo>,
+        _: &ReviewCopy,
+    ) -> Result<PreparedRequest, String> {
+        panic_always()
+    }
+    fn lay_out_request(
+        &self,
+        _: &PreparedRequest,
+        _: Option<Arc<ReviewCopy>>,
+    ) -> Result<Arc<ReviewCopy>, String> {
         panic_always()
     }
     fn open_window(&self, _: &Path) -> Result<(), String> {

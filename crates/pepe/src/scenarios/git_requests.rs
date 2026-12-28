@@ -5,11 +5,11 @@ use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     harness::Harness,
-    vcs::{REQUEST_LINK, press, review_window, words},
+    vcs::{REQUEST_LINK, git, head, press, review_window, words},
 };
 use crate::{
     exec::{
-        ComponentId,
+        ComponentCall, ComponentId, panic_injection,
         view::{AreaId, AreaKey, WorkIndicator, WorkIndicators},
     },
     files::view::{PANEL, TREE, panel_list_area},
@@ -20,11 +20,16 @@ use crate::{
         msg::{JumpCause, TextsMsg},
         view::Caret,
     },
+    vcs::view::TOASTS_AREA,
 };
 
 const POPUP: AreaKey = AreaKey {
     component: ComponentId::Vcs,
     area: AreaId::Requests,
+};
+const QUESTION: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Modal,
 };
 const LIST: AreaKey = panel_list_area(ComponentId::Vcs);
 
@@ -40,7 +45,7 @@ const CHANGED: &[(&str, &str)] = &[
     ("z.txt", "зет\n"),
 ];
 
-fn both_requests(scenario: impl Fn(&mut Harness)) {
+fn both_requests(mut scenario: impl FnMut(&mut Harness)) {
     for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
         let mut h = review_window(FILES, CHANGED, is_order_reversed);
@@ -474,6 +479,166 @@ fn paste_new_link(h: &mut Harness, info: Result<Option<RequestInfo>, String>) {
     });
     press(h, "Ctrl+Shift+M");
     h.type_in(NEW_LINK);
+}
+
+const OTHER_LINK: &str = "https://git.example.ru/core/app/-/merge_requests/77";
+
+/// Кладёт в репозиторий ещё один запрос от того же предка, что и открытый: он меняет `прочее.txt`.
+fn add_other_request(h: &mut Harness) {
+    let opened = h.git(|git| git.prepared.clone()).unwrap().unwrap();
+    git(h, &["checkout", "-q", "--detach", &opened.base]);
+    std::fs::write(h.path("прочее.txt"), "другое\n").unwrap();
+    git(h, &["add", "-A"]);
+    git(h, &["commit", "-q", "-m", "другой"]);
+    let other = PreparedRequest {
+        link: OTHER_LINK.into(),
+        number: 77,
+        head: head(h),
+        ..opened.clone()
+    };
+    git(h, &["checkout", "-q", "--detach", &opened.head]);
+    h.settle();
+    h.git(|git| (git.prepared, git.info) = (Some(Ok(other)), Ok(None)));
+}
+
+fn open_other_request(h: &mut Harness) {
+    press(h, "Ctrl+Shift+M");
+    h.type_in(OTHER_LINK);
+    h.settle();
+    press(h, "Enter");
+}
+
+fn modified(h: &Harness, name: &str) -> std::time::SystemTime {
+    std::fs::metadata(h.path(name)).unwrap().modified().unwrap()
+}
+
+fn opened_number(h: &Harness) -> Option<u64> {
+    Some(h.see::<crate::vcs::view::OpenedRequest>(&())?.number)
+}
+
+/// Следующий запрос встаёт на место открытого в той же копии: вкладки прежнего закрыты, а файлы,
+/// одинаковые в обоих, не переписаны.
+#[test]
+fn next_request_replaces_the_opened_one() {
+    both_requests(|h| {
+        add_other_request(h);
+        let untouched = modified(h, "app/лишний.txt");
+        h.open("app/a.txt", false);
+        h.settle();
+        open_other_request(h);
+        assert_eq!(opened_number(h), Some(77));
+        assert_eq!(h.exec.views().project(), Some(&h.path("")));
+        assert_eq!(shown_name(h).as_deref(), Some("прочее.txt"));
+        assert_eq!(h.text("прочее.txt"), "другое\n");
+        assert!(
+            h.see::<crate::texts::view::Text>(&h.path("app/a.txt"))
+                .is_none()
+        );
+        let files = words(h, &LIST);
+        assert!(files.contains(&"прочее.txt".into()), "{files:?}");
+        assert!(!files.contains(&"новый.txt".into()), "{files:?}");
+        assert!(!h.path("app/новый.txt").exists());
+        assert_eq!(modified(h, "app/лишний.txt"), untouched, "не переписан");
+    });
+}
+
+/// О правках в открытом запросе спрашивают до того, как сменятся файлы.
+#[test]
+fn edits_of_the_opened_request_are_asked_about() {
+    both_requests(|h| {
+        add_other_request(h);
+        h.open("app/a.txt", false);
+        h.settle();
+        h.type_in("правка");
+        open_other_request(h);
+        assert_eq!(opened_number(h), Some(4812));
+        press(h, "Esc");
+        assert_eq!(opened_number(h), Some(4812));
+        assert!(h.text("app/a.txt").contains("правка"));
+        assert!(!h.git(|git| git.calls.contains(&"lay out 77".to_owned())));
+        open_other_request(h);
+        h.click_label(&QUESTION, t(UiText::DontSave));
+        h.settle();
+        assert_eq!(opened_number(h), Some(77));
+        assert_eq!(h.text("прочее.txt"), "другое\n");
+        assert!(!h.is_visible(&QUESTION));
+    });
+}
+
+/// Паника в любом месте замены запроса: файлы копии уже от следующего, поэтому открыт он целиком.
+#[test]
+fn panic_while_replacing_the_request_does_not_mix_the_two() {
+    let mut checkpoint = 0;
+    let mut has_panicked = true;
+    while has_panicked {
+        assert!(checkpoint < 100, "замена не кончается");
+        both_requests(|h| {
+            add_other_request(h);
+            press(h, "Ctrl+Shift+M");
+            h.type_in(OTHER_LINK);
+            h.settle();
+            h.key("Enter");
+            let mut laid_out = None;
+            while laid_out.is_none() {
+                for work in h.exec.take_works() {
+                    let is_laid_out = work.name() == Some("laid out request");
+                    let finished_work = work.run(&*h.system);
+                    match is_laid_out {
+                        true => laid_out = Some(finished_work),
+                        false => h.exec.work_finished(finished_work),
+                    }
+                }
+                h.receive_all();
+            }
+            h.panic_at(ComponentId::Vcs, ComponentCall::Handle, checkpoint);
+            h.finish(laid_out.into_iter().collect());
+            has_panicked = panic_injection::pending().is_none();
+            panic_injection::inject(None);
+            h.settle();
+            assert_eq!(opened_number(h), Some(77), "{checkpoint}");
+            assert_eq!(shown_name(h).as_deref(), Some("прочее.txt"), "{checkpoint}");
+            let files = words(h, &LIST);
+            assert!(
+                files.contains(&"прочее.txt".into()),
+                "{checkpoint}: {files:?}"
+            );
+            assert!(
+                !files.contains(&"новый.txt".into()),
+                "{checkpoint}: {files:?}"
+            );
+        });
+        checkpoint += 1;
+    }
+    assert!(checkpoint > 5, "{checkpoint}");
+}
+
+/// Копию просмотра не переключить: открытый запрос остаётся, а причина видна в уведомлении.
+#[test]
+fn refusal_to_switch_the_copy_is_explained() {
+    both_requests(|h| {
+        add_other_request(h);
+        let refusal = Phrase::EditedReview {
+            worktree: &"/копия",
+        }
+        .to_string();
+        h.git(|git| git.review = Err(refusal.clone()));
+        open_other_request(h);
+        assert_eq!(opened_number(h), Some(4812));
+        let texts = words(h, &TOASTS_AREA);
+        assert!(
+            texts.contains(&t(UiText::RequestNotOpened).into()),
+            "{texts:?}"
+        );
+        h.click_label(&TOASTS_AREA, t(UiText::Copy));
+        h.settle();
+        assert_eq!(h.copied_text().as_deref(), Some("git -C /копия stash -u"));
+        assert!(h.is_visible(&TOASTS_AREA));
+        let review = Ok(h.path(""));
+        h.git(|git| git.review = review);
+        open_other_request(h);
+        assert_eq!(opened_number(h), Some(77));
+        assert!(!h.is_visible(&TOASTS_AREA));
+    });
 }
 
 /// Один круг работ: начатое ими ждёт следующего.

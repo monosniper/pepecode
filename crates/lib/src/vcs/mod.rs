@@ -12,6 +12,7 @@ pub mod objects;
 pub mod points;
 pub mod remote;
 pub mod repository;
+pub mod review_copies;
 pub mod status;
 pub mod tokens;
 pub mod user_command;

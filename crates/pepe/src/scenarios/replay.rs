@@ -146,7 +146,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
             // И список точек тоже.
             "points" => return None,
             "switch" => "переход на ветку",
-            "prepared request" => "загрузка запроса",
+            "prepared request" | "laid out request" => "загрузка запроса",
             other => panic!("работы git `{other}` нет"),
         }),
         // Свою ли запись заметила слежка: для итогов это не работа.
