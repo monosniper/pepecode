@@ -627,18 +627,16 @@ mod tests {
     use std::thread;
 
     use super::*;
+    use crate::infra::util::{write_executable, write_program};
 
     #[test]
     fn package_is_named_only_for_a_missing_program() {
         let name = "viewers::archive::tests::package_is_named_only_for_a_missing_program";
         let programs = crate::infra::util::TempDir::new("unpack-programs");
-        let fake = programs.join("7z");
-        fs::write(
-            &fake,
-            "#!/bin/sh\nprintf '\\nархив повреждён\\n' >&2\nexit 2\n",
-        )
-        .unwrap();
-        crate::platform::set_mode(&fake, 0o755).unwrap();
+        write_program(
+            &programs.join("7z"),
+            "printf '\\nархив повреждён\\n' >&2\nexit 2",
+        );
         let prefix = format!("PATH={}", programs.display());
         if !crate::infra::util::is_rerun(&prefix, name) {
             return;
@@ -651,8 +649,7 @@ mod tests {
         assert!(error(Format::Rar).contains(package));
         // Программа есть, но не запускается: пакет ставить незачем.
         let broken = PathBuf::from(std::env::var_os("PATH").unwrap()).join("unrar");
-        fs::write(&broken, "#!/нет/оболочки\n").unwrap();
-        crate::platform::set_mode(&broken, 0o755).unwrap();
+        write_executable(&broken, "#!/нет/оболочки\n");
         assert!(!error(Format::Rar).contains(package));
     }
 
@@ -1049,20 +1046,17 @@ mod tests {
     #[test]
     fn folder_outside_utf8_reaches_the_program() {
         let name = "viewers::archive::tests::folder_outside_utf8_reaches_the_program";
-        let programs = std::env::temp_dir().join("pepe-7z-outside-utf8");
+        let programs = crate::infra::util::TempDir::new("7z-programs");
+        let script = "[ \"$1\" = x ] && : > \"${4#-o}/готово\"; exit 0";
+        write_program(&programs.join("7z"), script);
         if !crate::infra::util::is_rerun(&format!("PATH={}:$PATH", programs.display()), name) {
             return;
         }
-        fs::create_dir_all(&programs).unwrap();
-        let script = "#!/bin/sh\n[ \"$1\" = x ] && : > \"${4#-o}/готово\"; exit 0\n";
-        fs::write(programs.join("7z"), script).unwrap();
-        crate::platform::set_mode(&programs.join("7z"), 0o755).unwrap();
         let directory = crate::infra::util::TempDir::new("7z");
         let archive = directory.join("a.7z");
         fs::write(&archive, "архив").unwrap();
         let target = directory.join(crate::platform::os_str(b"\xff"));
         extract(&archive, Format::SevenZ, &target).unwrap();
         assert!(target.join("готово").exists());
-        fs::remove_dir_all(&programs).unwrap();
     }
 }

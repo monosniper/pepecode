@@ -12,7 +12,7 @@ use std::{
 
 use pepe_lib::{
     config::settings::{Check, Settings},
-    infra::util::TempDir,
+    infra::util::{TempDir, write_program},
     keymap::key_press::{KeyPress, press},
     platform::{mode, set_mode},
     session::rescue_files,
@@ -318,12 +318,7 @@ fn make_hostile_repository(home: &Path) {
     let root = home.join("p");
     let program = home.join("program");
     let marker = home.join("marker");
-    fs::write(
-        &program,
-        format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
-    )
-    .unwrap();
-    set_mode(&program, 0o755).unwrap();
+    write_program(&program, &format!("touch '{}'\ncat", marker.display()));
     let git = |arguments: &[&str]| {
         let output = std::process::Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])

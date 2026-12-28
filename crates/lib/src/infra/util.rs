@@ -1,5 +1,5 @@
 //! Общие помощники: пути для показа, путь после переименования директории, безопасное чтение чужих
-//! файлов, размер файла, временный каталог тестов.
+//! файлов, размер файла, временный каталог и подставные программы тестов.
 
 use crate::{
     files::untitled::untitled_title,
@@ -242,6 +242,28 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Кладёт в `path` сценарий оболочки, готовый к запуску.
+#[cfg(feature = "tests")]
+pub fn write_program(path: &Path, script: &str) {
+    write_executable(path, &format!("#!/bin/sh\n{script}\n"));
+}
+
+/// Кладёт в `path` файл с текстом `content` и правом запуска. Пишет его другой процесс: файл,
+/// открытый на запись здесь, унаследовал бы процесс, который в этот миг запускает соседний тест, и
+/// до своего `exec` держал бы его открытым, а такой файл система не исполняет (ETXTBSY).
+#[cfg(feature = "tests")]
+pub fn write_executable(path: &Path, content: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // Путь к оболочке полный: тест бывает запущен с одними подставными программами в PATH.
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$2\" > \"$1\"", "sh"])
+        .arg(path)
+        .arg(content)
+        .status();
+    assert!(status.unwrap().success());
+    crate::platform::set_mode(path, 0o755).unwrap();
 }
 
 /// Запускает тест `name` ещё раз в новом процессе, перед которым оболочка выполняет `shell_prefix`

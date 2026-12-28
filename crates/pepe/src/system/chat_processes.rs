@@ -247,7 +247,7 @@ pub(crate) fn saved_chats(home: &Path) -> Result<Vec<(PathBuf, String)>, String>
 #[cfg(test)]
 mod tests {
     use pepe_lib::{
-        infra::util::TempDir,
+        infra::util::{TempDir, write_program},
         platform::{mode, set_mode},
     };
 
@@ -270,8 +270,7 @@ mod tests {
     /// Чат с программой `script` вместо claude и что от него пришло.
     fn run_script(state: &Path, script: &str) -> (ChatStart, Vec<ChatUpdate>) {
         let program = state.join("claude");
-        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-        set_mode(&program, 0o755).unwrap();
+        write_program(&program, script);
         let start = ChatStart {
             command: program.display().to_string(),
             root: state.to_owned(),
@@ -311,9 +310,13 @@ mod tests {
     #[test]
     fn chat_ends_without_the_children_that_hold_its_errors() {
         let state = TempDir::new("chat-child");
-        let started_at = std::time::Instant::now();
-        let (_, updates) = run_script(&state, "echo причина >&2; sleep 20 >/dev/null &");
-        assert!(started_at.elapsed() < Duration::from_secs(10));
+        let ended_mark = state.join("ended");
+        let script = format!(
+            "echo причина >&2; (sleep 20; : > '{}') >/dev/null &",
+            ended_mark.display()
+        );
+        let (_, updates) = run_script(&state, &script);
+        assert!(!ended_mark.exists(), "чат ждал потомка");
         assert!(
             matches!(&updates[..], [ChatUpdate::Appended(text)] if text.contains("причина")),
             "{updates:?}"

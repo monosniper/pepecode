@@ -106,19 +106,10 @@ fn duration_text(seconds: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        process::{Command, Stdio},
-    };
+    use std::process::{Command, Stdio};
 
     use super::*;
-
-    /// Создаёт в каталоге `programs` программу `name` - сценарий оболочки.
-    fn fake(programs: &Path, name: &str, script: &str) {
-        let program = programs.join(name);
-        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-        crate::platform::set_mode(&program, 0o755).unwrap();
-    }
+    use crate::infra::util::write_program;
 
     #[test]
     fn package_is_named_only_for_a_missing_program() {
@@ -133,11 +124,14 @@ mod tests {
         let error = || open(Path::new("a.mp4")).unwrap_err();
         let package = "(пакет ffmpeg)";
         assert!(error().contains(package), "нет ffprobe");
-        fake(&programs, "ffprobe", "echo 'видео повреждено' >&2; exit 1");
+        write_program(
+            &programs.join("ffprobe"),
+            "echo 'видео повреждено' >&2; exit 1",
+        );
         assert!(error().ends_with("видео повреждено"), "{}", error());
-        fake(&programs, "ffprobe", "echo duration=2");
+        write_program(&programs.join("ffprobe"), "echo duration=2");
         assert!(error().contains(package), "нет ffmpeg");
-        fake(&programs, "ffmpeg", "echo 'кадра нет' >&2; exit 1");
+        write_program(&programs.join("ffmpeg"), "echo 'кадра нет' >&2; exit 1");
         assert!(error().ends_with("кадра нет"), "{}", error());
     }
 

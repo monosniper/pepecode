@@ -597,7 +597,10 @@ mod tests {
     use std::{fs, os::unix::process::CommandExt, path::Path, sync::Arc};
 
     use pepe_core::Buffer;
-    use pepe_lib::infra::{process::quoted, util::TempDir};
+    use pepe_lib::infra::{
+        process::quoted,
+        util::{TempDir, write_program},
+    };
 
     use super::*;
     use crate::system::Language;
@@ -727,9 +730,8 @@ mod tests {
         let write_command = |code: usize| {
             // В пути временного каталога бывают пробелы.
             let called = quoted(called.to_str().unwrap());
-            let script = format!("#!/bin/sh\nprintf '%s|' \"$@\" > {called}\nexit {code}\n");
-            fs::write(&command, script).unwrap();
-            platform::set_mode(&command, 0o755).unwrap();
+            let script = format!("printf '%s|' \"$@\" > {called}\nexit {code}");
+            write_program(&command, &script);
         };
         let open = || {
             let result = system().open_window(Path::new("/проект"));
