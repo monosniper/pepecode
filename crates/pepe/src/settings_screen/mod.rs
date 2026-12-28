@@ -21,7 +21,10 @@ use pepe_lib::{
     infra::{panics::internal_error, process::LOCAL_TIMEOUT},
     keymap::keys_page::KeysPage,
     platform::requirements::{self as installation, InstallResult},
-    vcs::tokens,
+    vcs::{
+        remotes::{REMOTES_COMMAND, Remotes},
+        tokens,
+    },
 };
 use pepe_ui::{
     draw::{
@@ -73,7 +76,7 @@ use crate::{
 
 const SCROLL_DEADLINE: &str = "движение колонки настроек";
 
-const ORIGIN: RequestSlot = RequestSlot::new("gitlab origin");
+const REMOTE: RequestSlot = RequestSlot::new("gitlab remote");
 const GITLAB: RequestSlot = RequestSlot::new("gitlab status");
 const GITHUB: RequestSlot = RequestSlot::new("github status");
 const KEYRING_INSTALL: RequestSlot = RequestSlot::new("keyring install");
@@ -274,8 +277,8 @@ pub struct SettingsScreen {
     /// GitHub проверяли; проверка, пришедшая последней, а пока идёт новая - `None`.
     asked_github: bool,
     github_status: Option<GithubCheck>,
-    /// Проект, origin которого прочитан или читается, и узел GitLab в нём.
-    origin: Option<(Option<PathBuf>, Option<String>)>,
+    /// Проект, адрес удалённого которого прочитан или читается, и узел GitLab в нём.
+    remote: Option<(Option<PathBuf>, Option<String>)>,
     /// Набранный токен, пока он не записан, и почему не записался.
     unsaved_token: Option<String>,
     token_error: Option<TokenError>,
@@ -336,7 +339,7 @@ impl SettingsScreen {
     }
 
     /// Показывает раздел `section` с начала и выбирает его первую доступную строку. Для
-    /// "Подключений" читает origin проекта, для "Окружения" просит проверку требований.
+    /// "Подключений" читает адрес удалённого проекта, для "Окружения" просит проверку требований.
     fn show(&mut self, section: usize, cx: &mut Cx<Self>) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
@@ -382,9 +385,9 @@ impl SettingsScreen {
         if section == CONNECTIONS {
             // Есть ли программа связки ключей, говорит свежая проверка окружения.
             cx.send(RequirementsMsg::Recheck);
-            // С прошлого раза origin могли сменить.
-            self.origin = None;
-            self.read_origin(cx);
+            // С прошлого раза адрес могли сменить.
+            self.remote = None;
+            self.read_remote(cx);
             if !self.asked_github {
                 self.check_github(cx);
             }
@@ -530,18 +533,18 @@ impl SettingsScreen {
         };
     }
 
-    /// Узел GitLab из origin проекта `project`, если он уже прочитан.
-    fn origin_host(&self, project: Option<&PathBuf>) -> Option<&str> {
-        let (read_for, host) = self.origin.as_ref()?;
+    /// Узел GitLab из адреса удалённого проекта `project`, если он уже прочитан.
+    fn remote_host(&self, project: Option<&PathBuf>) -> Option<&str> {
+        let (read_for, host) = self.remote.as_ref()?;
 
         (read_for.as_ref() == project).then_some(host.as_deref())?
     }
 
-    /// Узел GitLab из настроек, а без него - из origin проекта.
+    /// Узел GitLab из настроек, а без него - из адреса удалённого проекта.
     fn gitlab_host(&self, cx: &Cx<Self>) -> Option<String> {
         let settings = cx.read::<CurrentSettings>(&())?;
         let stored_host = Some(settings.settings.gitlab.as_str()).filter(|host| !host.is_empty());
-        let host = stored_host.or_else(|| self.origin_host(cx.read::<Project>(&())));
+        let host = stored_host.or_else(|| self.remote_host(cx.read::<Project>(&())));
 
         host.map(str::to_owned)
     }
@@ -551,41 +554,41 @@ impl SettingsScreen {
         (cx.read::<CurrentSettings>(&())).is_some_and(|settings| settings.settings.gitlab == host)
     }
 
-    /// Читает origin проекта, если он ещё не прочитан.
-    fn read_origin(&mut self, cx: &mut Cx<Self>) {
+    /// Читает адрес удалённого проекта, если он ещё не прочитан.
+    fn read_remote(&mut self, cx: &mut Cx<Self>) {
         let project = cx.read::<Project>(&()).cloned();
         if self
-            .origin
+            .remote
             .as_ref()
             .is_some_and(|(read_for, _)| *read_for == project)
         {
             return;
         }
-        self.origin = Some((project.clone(), None));
+        self.remote = Some((project.clone(), None));
         let Some(root) = project.clone() else {
             return;
         };
         let query = Query::new(WorkQueue::Programs, move |system| {
-            let address = system.git(&root, &["remote", "get-url", "origin"], LOCAL_TIMEOUT);
+            let git = |arguments: &[&str]| system.git(&root, arguments, LOCAL_TIMEOUT).ok();
+            let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+            let remotes = Remotes::parse(&git(&REMOTES_COMMAND).unwrap_or_default());
+            let address = git(&["remote", "get-url", remotes.of(branch.trim())])?;
 
-            address
-                .ok()
-                .as_deref()
-                .and_then(connections::gitlab_of_origin)
+            connections::gitlab_of_address(&address)
         });
-        cx.query(query.in_slot(ORIGIN), move |answer| {
-            SettingsScreenMsg::OriginRead(project.clone(), answer)
+        cx.query(query.in_slot(REMOTE), move |answer| {
+            SettingsScreenMsg::RemoteRead(project.clone(), answer)
         });
     }
 
-    fn origin_read(
+    fn remote_read(
         &mut self,
         (project, answer): (Option<PathBuf>, Answer<Option<String>>),
         cx: &mut Cx<Self>,
     ) {
-        if (self.origin.as_ref()).is_some_and(|(read_for, _)| *read_for == project) {
-            // Непрочитанный origin спросят снова.
-            self.origin = match answer {
+        if (self.remote.as_ref()).is_some_and(|(read_for, _)| *read_for == project) {
+            // Непрочитанный адрес спросят снова.
+            self.remote = match answer {
                 Answer::Fresh(host) | Answer::Cached(host) => Some((project, host)),
                 Answer::Failed => None,
             };
@@ -718,8 +721,8 @@ impl Component for SettingsScreen {
                     cx.send(StatusMsg::Fail(error));
                 }
             }
-            SettingsScreenMsg::OriginRead(project, answer) => {
-                self.origin_read((project, answer), cx);
+            SettingsScreenMsg::RemoteRead(project, answer) => {
+                self.remote_read((project, answer), cx);
             }
             SettingsScreenMsg::GitlabChecked(host, answer) => self.gitlab_checked(host, answer, cx),
             SettingsScreenMsg::GithubChecked(answer) => self.github_checked(answer),

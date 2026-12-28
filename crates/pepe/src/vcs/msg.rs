@@ -6,6 +6,7 @@ use std::{
 
 use pepe_lib::vcs::{
     merge_requests::{PreparedRequest, RequestInfo},
+    remotes::{RemoteBranch, Remotes},
     repository::{Commit, LocalBranch, Operation},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -101,10 +102,12 @@ pub enum VcsMsg {
     BranchAnswered(BranchQuestion, Reply<PopupAnswer>),
     /// Пришло, сколько коммитов есть только на этой ветке, и её последний.
     DeletionChecked(String, Answer<Result<(usize, String), String>>),
-    /// Пришли ветки origin, известные локально.
-    KnownRemoteBranches(Answer<GitOutput>),
-    /// Пришли ветки origin с сервера.
-    RemoteBranches(Answer<GitOutput>),
+    /// Пришли ветки удалённого с этим именем, известные локально.
+    KnownRemoteBranches(String, Answer<GitOutput>),
+    /// Пришли ветки удалённого с этим именем от его сервера.
+    RemoteBranches(String, Answer<GitOutput>),
+    /// Выбрано, с каким из удалённых сделать действие.
+    RemoteChosen(RemoteAction, Vec<String>, Reply<PopupAnswer>),
     /// Поставить запись другого компонента в очередь.
     Write(GitWrite, Responder<super::Vcs>),
     /// Спросивший отменил запись.
@@ -156,8 +159,10 @@ pub struct LocalBranches {
     pub toplevel: PathBuf,
     /// Последний коммит; `None` - коммитов ещё нет.
     pub head: Option<String>,
-    /// Основная ветка сервера вместе с его именем: `origin/main`.
-    pub main_branch: Option<String>,
+    /// Удалённые репозитории.
+    pub remotes: Remotes,
+    /// Основная ветка на сервере текущей ветки.
+    pub main_branch: Option<RemoteBranch>,
     pub git_dirs: Vec<PathBuf>,
 }
 
@@ -168,6 +173,11 @@ impl LocalBranches {
 
     pub fn current(&self) -> Option<&LocalBranch> {
         (self.locals.iter()).find(|branch| branch.name == self.current_branch)
+    }
+
+    /// Удалённый репозиторий, с которым обменивается текущая ветка.
+    pub fn remote(&self) -> &str {
+        self.remotes.of(&self.current_branch)
     }
 }
 
@@ -245,9 +255,10 @@ impl fmt::Debug for GitWrite {
 /// Что уйдёт на сервер.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PushPlan {
-    pub branch: String,
-    /// Пара ветки на сервере: её имя вместе с `origin/` и хеш; `None` - на сервере ветки нет.
-    pub pair: Option<(String, String)>,
+    /// Ветка на сервере, в которую уйдёт одноимённая своя.
+    pub target: RemoteBranch,
+    /// Последний известный коммит ветки на сервере; `None` - на сервере её нет.
+    pub server_hash: Option<String>,
     /// Последние неотправленные коммиты, новые сверху.
     pub commits: Vec<Commit>,
     pub ahead: usize,
@@ -255,12 +266,20 @@ pub struct PushPlan {
     pub behind: usize,
 }
 
+/// Действие с удалённым репозиторием.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteAction {
+    Push,
+    Update,
+    Fetch,
+}
+
 /// О чём спрашивает окошко.
 #[derive(Clone, Debug)]
 pub enum RemoteQuestion {
     Push(PushPlan),
-    /// Ветка разошлась с сервером: слить ли.
-    Merge,
+    /// Ветка разошлась со своей парой на сервере с этим именем: слить ли.
+    Merge(String),
     Abort,
     /// Коммиты сервера только показаны.
     ServerCommits,
@@ -301,7 +320,8 @@ pub enum BranchQuestion {
     /// Что делать с правками при переходе; `has_leave` - можно ли оставить их на прежней ветке.
     Switch {
         name: String,
-        is_remote: bool,
+        /// С какого удалённого её забрать; `None` - ветка локальная.
+        remote: Option<String>,
         has_leave: bool,
     },
     /// Удалить ли ветку, чьих коммитов больше нигде нет.
@@ -312,8 +332,8 @@ pub enum BranchQuestion {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListedBranch {
     pub name: String,
-    /// Локально её нет, она только на сервере.
-    pub is_remote: bool,
+    /// Удалённый репозиторий, если локально ветки нет.
+    pub remote: Option<String>,
     pub is_current: bool,
     /// Открыта в другой рабочей копии.
     pub is_in_worktree: bool,
@@ -338,8 +358,10 @@ pub enum BranchMenuItem {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BranchBase {
     Current,
-    /// Основная ветка сервера с этим именем: перед этим её забирают.
-    Main(String),
-    /// Другая ветка; `true` - она только на сервере.
-    Other(String, bool),
+    /// Основная ветка сервера: перед этим её забирают.
+    Main(RemoteBranch),
+    /// Другая локальная ветка.
+    Local(String),
+    /// Ветка, которая есть только на сервере.
+    Remote(RemoteBranch),
 }

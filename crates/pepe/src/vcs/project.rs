@@ -10,6 +10,7 @@ use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
         git::statuses,
+        remotes::{REMOTES_COMMAND, RemoteBranch, Remotes},
         repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
         status::RepositoryStatus,
         submodules::Submodule,
@@ -23,7 +24,6 @@ use pepe_ui::{
 use super::{
     LOCAL_BRANCHES, REQUIREMENT_REQUEST, STATUS_DELAY, STATUSES, Vcs,
     branch_actions::COMPARED,
-    branches::{KNOWN_BRANCHES, REMOTE_BRANCHES},
     msg::{LocalBranches, VcsMsg},
     remote::SERVER_COMMITS,
     review::LAID_OUT,
@@ -72,22 +72,23 @@ fn git_dirs(system: &dyn System, root: &Path) -> Vec<PathBuf> {
     exists.then_some(git_dir).into_iter().collect()
 }
 
-/// Основная ветка сервера: `origin/main` или та, на которую он указывает сам.
-fn main_branch(system: &dyn System, root: &Path) -> Option<String> {
-    let head = ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"];
+/// Основная ветка сервера `remote`: та, на которую он указывает сам, `main` или `master`.
+fn main_branch(system: &dyn System, root: &Path, remote: &str) -> Option<RemoteBranch> {
+    let reference = |name| RemoteBranch::new(remote, name).reference();
+    let head = ["symbolic-ref", "-q", &reference("HEAD")];
     if let Ok(name) = system.git(root, &head, LOCAL_TIMEOUT) {
-        return Some(name.trim().to_owned());
+        return RemoteBranch::of_reference(remote, name.trim());
     }
     let known = [
         "for-each-ref",
         "--count=1",
-        "--format=%(refname:short)",
-        "refs/remotes/origin/main",
-        "refs/remotes/origin/master",
+        "--format=%(refname)",
+        &reference("main"),
+        &reference("master"),
     ];
     let name = system.git(root, &known, LOCAL_TIMEOUT).ok()?;
 
-    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+    RemoteBranch::of_reference(remote, name.trim())
 }
 
 struct GitWatch(PathBuf);
@@ -120,7 +121,6 @@ impl Vcs {
         cx.cancel(LAID_OUT);
         self.laid_out_request = None;
         self.sync_review(cx);
-        self.remote_branches.clear();
         self.forget_waiting_writes(cx);
         self.toasts.remove(&(), cx);
         self.output.remove(&(), cx);
@@ -128,12 +128,9 @@ impl Vcs {
         self.git_watches.clear();
         self.submodule_watches.clear();
         self.forget_lfs(cx);
-        // Ветки origin прежнего проекта больше не нужны, а чтение у нового начинается сразу.
-        cx.cancel(KNOWN_BRANCHES);
-        cx.cancel(REMOTE_BRANCHES);
+        self.forget_remote_branches(cx);
         cx.cancel(COMPARED);
         cx.cancel(SERVER_COMMITS);
-        (self.is_fetching_branches, self.has_remote_branches) = (false, false);
         self.ask_local_branches(cx);
         self.publish_compared_commit(cx);
         self.ask_review(cx);
@@ -240,13 +237,18 @@ impl Vcs {
                 false => system.git(&root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT),
             };
 
+            let current_branch = current_branch.unwrap_or_default().trim().to_owned();
+            let remotes = system.git(&root, &REMOTES_COMMAND, LOCAL_TIMEOUT);
+            let remotes = Remotes::parse(&remotes.unwrap_or_default());
+
             LocalBranches {
-                current_branch: current_branch.unwrap_or_default().trim().to_owned(),
                 locals: local_branches(&branches.unwrap_or_default()),
                 operation: (git_dirs.first()).and_then(|git_dir| operation(git_dir, exists)),
                 toplevel: toplevel.map_or_else(|_| root.clone(), |it| it.trim_end().into()),
                 head: head.ok().map(|head| head.trim().to_owned()),
-                main_branch: main_branch(system, &root),
+                main_branch: main_branch(system, &root, remotes.of(&current_branch)),
+                current_branch,
+                remotes,
                 git_dirs,
             }
         });
@@ -261,7 +263,11 @@ impl Vcs {
         let repo_appeared = branches.has_repo() && !self.local_branches.has_repo();
         let old_head = self.local_branches.head.take();
         let moved_head = old_head.zip(branches.head.clone());
+        let is_remote_changed = branches.remote() != self.local_branches.remote();
         self.local_branches = branches;
+        if is_remote_changed {
+            self.forget_remote_branches(cx);
+        }
         let git_dirs = &self.local_branches.git_dirs;
         self.git_watches.retain(|dir, _| git_dirs.contains(dir));
         for dir in git_dirs {

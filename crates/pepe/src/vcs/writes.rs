@@ -3,7 +3,7 @@
 
 use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Instant};
 
-use pepe_lib::vcs::repository::Operation;
+use pepe_lib::vcs::{remotes::RemoteBranch, repository::Operation};
 
 use super::{
     Vcs,
@@ -25,20 +25,18 @@ pub(super) enum Purpose {
     /// Переход на ветку с этим именем.
     Switch(String),
     /// Загрузка ветки с сервера и перемотка на неё.
-    Update {
-        branch: String,
-    },
-    /// Слияние с парой на сервере; с планом - чтобы потом отправить.
+    Update(RemoteBranch),
+    /// Слияние с парой на сервере; с `then_push_to` - чтобы потом отправить этому удалённому.
     MergeServer {
-        then_push: bool,
+        then_push_to: Option<String>,
     },
     /// Перенос или отмена коммита.
     Apply(Operation),
     Push(PushPlan),
     /// Прерывает начатое слияние.
     Abort,
-    /// Загрузка веток с сервера.
-    Fetch,
+    /// Загрузка веток удалённого с этим именем.
+    Fetch(String),
     /// Новая ветка с этим именем.
     Create(String),
     /// Новое имя ветки.
@@ -217,12 +215,12 @@ impl Vcs {
             Purpose::Asked(responder) => cx.answer(responder, Reply::Answered(result)),
             _ if !is_same_project => {}
             Purpose::Switch(name) => self.handle_switch_result(&name, result, cx),
-            Purpose::Update { branch } => self.handle_update_result(branch, result, cx),
-            Purpose::MergeServer { then_push } => self.server_merged(then_push, result, cx),
+            Purpose::Update(branch) => self.handle_update_result(branch, result, cx),
+            Purpose::MergeServer { then_push_to } => self.server_merged(then_push_to, result, cx),
             Purpose::Apply(operation) => self.handle_merge_result(operation, result, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),
             Purpose::Abort => self.aborted(result, cx),
-            Purpose::Fetch => self.fetched(result, cx),
+            Purpose::Fetch(remote) => self.fetched(&remote, result, cx),
             Purpose::Create(name) => self.handle_creation_result(&name, result, cx),
             Purpose::Rename(name) => self.renamed(&name, result, cx),
             Purpose::PullLfs(path) => self.handle_pull_result(&path, result, cx),

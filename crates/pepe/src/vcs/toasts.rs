@@ -88,8 +88,9 @@ pub(super) enum ToastAction {
     },
     /// Скопировать команду, которая устраняет причину.
     CopyCommand(String),
-    MergeAndPush,
-    ShowServerCommits,
+    /// Слить ветку с сервера с этим именем и отправить снова.
+    MergeAndPush(String),
+    ShowServerCommits(String),
     ResolveConflicts(Vec<String>),
     Abort(Operation),
 }
@@ -100,8 +101,8 @@ impl ToastAction {
             ToastAction::OpenLink(_) => UiText::CreateRequest,
             ToastAction::ShowOutput { .. } => UiText::GitOutputButton,
             ToastAction::CopyCommand(_) => UiText::Copy,
-            ToastAction::MergeAndPush => UiText::MergeAndPush,
-            ToastAction::ShowServerCommits => UiText::ShowServerCommits,
+            ToastAction::MergeAndPush(_) => UiText::MergeAndPush,
+            ToastAction::ShowServerCommits(_) => UiText::ShowServerCommits,
             ToastAction::ResolveConflicts(_) => UiText::ResolveConflicts,
             ToastAction::Abort(operation) => abort_label(*operation),
         }
@@ -260,7 +261,7 @@ impl Vcs {
             action,
             Some(
                 ToastAction::ShowOutput { .. }
-                    | ToastAction::ShowServerCommits
+                    | ToastAction::ShowServerCommits(_)
                     | ToastAction::CopyCommand(_)
             )
         );
@@ -278,8 +279,8 @@ impl Vcs {
                 self.show_output(OutputState::of_git(title, &log), cx);
             }
             Some(ToastAction::CopyCommand(command)) => cx.copy(command),
-            Some(ToastAction::MergeAndPush) => self.merge_server(true, cx),
-            Some(ToastAction::ShowServerCommits) => self.ask_server_commits(cx),
+            Some(ToastAction::MergeAndPush(remote)) => self.merge_server(remote, true, cx),
+            Some(ToastAction::ShowServerCommits(remote)) => self.ask_server_commits(remote, cx),
             Some(ToastAction::ResolveConflicts(files)) => {
                 cx.send(DiffsMsg::Merge(files.into_iter().next()))
             }

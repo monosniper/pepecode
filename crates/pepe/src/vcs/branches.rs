@@ -6,7 +6,10 @@ mod views;
 
 use std::time::Instant;
 
-use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::merge_requests::GIT_NETWORK_TIMEOUT};
+use pepe_lib::{
+    infra::process::LOCAL_TIMEOUT,
+    vcs::{merge_requests::GIT_NETWORK_TIMEOUT, remotes::RemoteBranch},
+};
 use pepe_ui::{
     draw::{
         DrawList, FieldLayout, PixelRect, UiStyle,
@@ -20,7 +23,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Vcs,
-    msg::{BranchBase, ListedBranch, VcsMsg},
+    msg::{BranchBase, ListedBranch, RemoteAction, VcsMsg},
     output_or_none,
     view::{BranchLabel, OpenedRequest},
 };
@@ -50,8 +53,8 @@ pub(super) const BRANCHES_AREA: AreaKey = AreaKey {
     area: AreaId::InputLine,
 };
 
-pub(super) const KNOWN_BRANCHES: RequestSlot = RequestSlot::new("known");
-pub(super) const REMOTE_BRANCHES: RequestSlot = RequestSlot::new("served");
+const KNOWN_BRANCHES: RequestSlot = RequestSlot::new("known");
+const REMOTE_BRANCHES: RequestSlot = RequestSlot::new("served");
 
 const OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
@@ -68,7 +71,8 @@ const ACTIONS: &[KeyAction] =
 /// Строка окошка.
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
-    Action(BranchAction),
+    /// Действие и его надпись.
+    Action(BranchAction, String),
     /// Черта между действиями и ветками.
     Separator,
     Title(String),
@@ -151,31 +155,31 @@ impl Vcs {
         }
     }
 
-    /// Спрашивает ветки origin: сначала известные локально, затем список с сервера. Пока идёт
+    /// Спрашивает ветки удалённого, с которым обменивается текущая: сначала известные локально, затем список с сервера. Пока идёт
     /// прежнее чтение, новое не начинается: список принесёт оно.
     fn read_remote_branches(&mut self, cx: &mut Cx<Self>) {
         if std::mem::replace(&mut self.is_fetching_branches, true) {
             return;
         }
         self.has_remote_branches = false;
-        let root = self.root.clone();
+        let (root, remote) = (self.root.clone(), self.local_branches.remote().to_owned());
+        let references = format!("refs/remotes/{remote}");
         let query = Query::new(WorkQueue::Git, move |system| {
-            let arguments = [
-                "for-each-ref",
-                "--format=%(refname:short)",
-                "refs/remotes/origin",
-            ];
+            let arguments = ["for-each-ref", "--format=%(refname)", &references];
 
             GitOutput(system.git(&root, &arguments, LOCAL_TIMEOUT).ok())
         });
-        cx.query(query.in_slot(KNOWN_BRANCHES), VcsMsg::KnownRemoteBranches);
-        let root = self.root.clone();
-        let cache_key = "ls-remote".to_owned();
+        let known_remote = remote.clone();
+        cx.query(query.in_slot(KNOWN_BRANCHES), move |answer| {
+            VcsMsg::KnownRemoteBranches(known_remote.clone(), answer)
+        });
+        let (root, asked_remote) = (self.root.clone(), remote.clone());
+        let cache_key = format!("ls-remote {remote}");
         let query = Query::new(WorkQueue::Git, move |system| {
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
             let output = system.git(
                 &root,
-                &["ls-remote", "--heads", "origin"],
+                &["ls-remote", "--heads", &asked_remote],
                 GIT_NETWORK_TIMEOUT,
             );
 
@@ -185,23 +189,41 @@ impl Vcs {
         let query = query
             .cached_for(dependency, cache_key)
             .indicator(WorkIndicator::LoadingBranches);
-        cx.query(query.in_slot(REMOTE_BRANCHES), VcsMsg::RemoteBranches);
+        cx.query(query.in_slot(REMOTE_BRANCHES), move |answer| {
+            VcsMsg::RemoteBranches(remote.clone(), answer)
+        });
     }
 
-    pub(super) fn known_branches_received(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
+    /// Забывает ветки сервера: проект или удалённый репозиторий другой. Открытому окошку они
+    /// читаются заново.
+    pub(super) fn forget_remote_branches(&mut self, cx: &mut Cx<Self>) {
+        cx.cancel(KNOWN_BRANCHES);
+        cx.cancel(REMOTE_BRANCHES);
+        self.remote_branches.clear();
+        (self.is_fetching_branches, self.has_remote_branches) = (false, false);
+        if self.branches.get(&()).is_some() {
+            self.read_remote_branches(cx);
+        }
+    }
+
+    pub(super) fn known_branches_received(
+        &mut self,
+        remote: &str,
+        answer: Answer<GitOutput>,
+        cx: &mut Cx<Self>,
+    ) {
         let Some(output) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
             return;
         };
-        let names = output
-            .lines()
-            .filter_map(|name| name.strip_prefix("origin/"));
-        let names = names.filter(|name| *name != "HEAD").map(str::to_owned);
-        self.remote_branches = names.collect();
+        self.remote_branches = (output.lines())
+            .filter_map(|reference| RemoteBranch::of_reference(remote, reference))
+            .collect();
         self.update_rows(true, cx);
     }
 
     pub(super) fn remote_branches_received(
         &mut self,
+        remote: &str,
         answer: Answer<GitOutput>,
         cx: &mut Cx<Self>,
     ) {
@@ -212,7 +234,9 @@ impl Vcs {
         let names = output
             .lines()
             .filter_map(|line| line.split_once("\trefs/heads/"));
-        self.remote_branches = names.map(|(_, name)| name.to_owned()).collect();
+        self.remote_branches = (names.into_iter())
+            .map(|(_, name)| RemoteBranch::new(remote, name))
+            .collect();
         self.has_remote_branches = true;
         self.update_rows(true, cx);
     }
@@ -338,24 +362,24 @@ impl Vcs {
         };
         let purpose = popup.purpose;
         match popup.rows.get(popup.list.selected()).cloned() {
-            Some(Row::Action(BranchAction::Merge)) => {
+            Some(Row::Action(BranchAction::Merge, _)) => {
                 cx.send(StatusMsg::Show(t(UiText::MergeChoose).into()));
                 self.set_purpose(Purpose::Merge, cx);
             }
-            Some(Row::Action(action)) => {
+            Some(Row::Action(action, _)) => {
                 self.branches.remove(&(), cx);
                 match action {
                     BranchAction::New => self.open_new_branch(BranchBase::Current, cx),
-                    BranchAction::Fetch => self.fetch(cx),
-                    BranchAction::Update => self.update_branch(cx),
-                    BranchAction::Push => self.plan_push(cx),
+                    BranchAction::Fetch => self.start_remote_action(RemoteAction::Fetch, cx),
+                    BranchAction::Update => self.start_remote_action(RemoteAction::Update, cx),
+                    BranchAction::Push => self.start_remote_action(RemoteAction::Push, cx),
                     BranchAction::Merge => {}
                 }
             }
             Some(Row::Branch(branch)) => {
                 self.branches.remove(&(), cx);
                 match purpose {
-                    Purpose::Switch => self.request_switch(branch.name, branch.is_remote, cx),
+                    Purpose::Switch => self.request_switch(branch.name, branch.remote, cx),
                     Purpose::Merge => self.merge_branch(&branch, cx),
                 }
             }

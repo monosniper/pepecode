@@ -465,7 +465,7 @@ mod tests {
             let link = format!("https://git.x/a/b/-/merge_requests/{number}");
             let request = git::parse_merge_request(&link).unwrap();
 
-            fetch(&self.cache, &self.project, &request, None).unwrap()
+            fetch(&self.cache, (&self.project, "origin"), &request, None).unwrap()
         }
 
         fn lay_out(

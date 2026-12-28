@@ -219,9 +219,11 @@ impl ViewType for LfsPointers {
 }
 
 /// Содержимое файла скачивается из Git LFS или ждёт очереди; вида нет - не скачивается.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LfsPullView {
     pub percent: usize,
+    /// Имя удалённого, с которого оно идёт.
+    pub remote: String,
 }
 
 pub struct LfsPull;

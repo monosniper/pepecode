@@ -711,7 +711,20 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RereadIn(encoding) => write!(f, "Перечитать в {encoding}?"),
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} не читается в {encoding}"),
         Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
-        Phrase::PushNew(value) => write!(f, "{value} - новая ветка на сервере"),
+        Phrase::PushNew { branch, remote } => {
+            write!(f, "{branch} - новая ветка на {}", server(remote, "сервере"))
+        }
+        Phrase::PushToRemote(remote) => write!(f, "Отправить в {remote}"),
+        Phrase::UpdateFrom(remote) => write!(f, "Обновить ветку из {remote}"),
+        Phrase::FetchFrom(remote) => write!(f, "Получить из {remote}"),
+        Phrase::Fetched(remote) => write!(f, "ветки с {} получены", server(remote, "сервера")),
+        Phrase::BranchNotOnServer(remote) => {
+            write!(f, "этой ветки на {} нет", server(remote, "сервере"))
+        }
+        Phrase::BranchNotFetched(remote) => write!(
+            f,
+            "Ветка ещё не получена с сервера: сначала \"Получить из {remote}\""
+        ),
         Phrase::Pushed { branch, count } => write!(
             f,
             "{branch}: {} {count} {}",
@@ -981,6 +994,14 @@ fn in_files(count: usize) -> String {
 
 fn places(count: usize) -> String {
     format!("{count} {}", plural(count, ["место", "места", "мест"]))
+}
+
+/// Сервер словом `word` в нужном падеже и с именем удалённого, если оно не пусто.
+fn server(remote: &str, word: &str) -> String {
+    match remote {
+        "" => word.to_owned(),
+        _ => format!("{word} {remote}"),
+    }
 }
 
 #[cfg(test)]
