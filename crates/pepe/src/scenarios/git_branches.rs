@@ -175,7 +175,10 @@ fn new_branch_from_main_takes_it_fresh_from_the_server() {
         press(h, "Enter");
         assert_eq!(branch(h), "fresh");
         assert_eq!(h.on_disk("b.txt"), "свежее\n");
-        let upstream = git_output(h, &["config", "--get", "branch.fresh.merge"]);
+        let upstream = git_output(
+            h,
+            &["config", "--default", "", "--get", "branch.fresh.merge"],
+        );
         assert_eq!(upstream, "", "за основной веткой новая не следит");
     });
 }
