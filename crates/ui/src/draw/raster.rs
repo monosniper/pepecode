@@ -199,17 +199,25 @@ impl Raster {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::fonts::code_font::tests::{PLAIN, fonts_with};
     use crate::draw::{DEFAULT_STYLE, FloatingShape, Icon, PixelRect, Size};
 
     const SIDE: usize = 60;
 
     /// Кадр, в котором список нарисован поверх цвета `background`.
     fn drawn_pixels(background: u32, draw: impl FnOnce(&mut DrawList)) -> Vec<u32> {
+        drawn_pixels_with(&Fonts::new(), background, draw)
+    }
+
+    fn drawn_pixels_with(
+        fonts: &Fonts,
+        background: u32,
+        draw: impl FnOnce(&mut DrawList),
+    ) -> Vec<u32> {
         let mut list = DrawList::default();
         draw(&mut list);
         let mut pixels = vec![background; SIDE * SIDE];
-        let fonts = Fonts::new();
-        Raster::default().draw(&list, (&DEFAULT_STYLE, &fonts), &mut pixels, (SIDE, SIDE));
+        Raster::default().draw(&list, (&DEFAULT_STYLE, fonts), &mut pixels, (SIDE, SIDE));
 
         pixels
     }
@@ -289,6 +297,30 @@ mod tests {
         let italic = text(crate::theme::ITALIC, None);
         assert_ne!(italic, text(crate::theme::ROMAN, None));
         assert!(italic == text(crate::theme::ITALIC, no_spans()));
+    }
+
+    /// Полужирное видно и у шрифта, в котором такого веса нет.
+    #[test]
+    fn bold_text_is_heavier_in_any_code_font() {
+        for family in [crate::draw::BUILT_IN_CODE_FONT, PLAIN] {
+            let fonts = fonts_with(family, false);
+            let ink = |font_style| -> u64 {
+                let line = fonts.lay(crate::draw::Face::Code, "код", crate::draw::Scale::DEFAULT);
+                let pixels = drawn_pixels_with(&fonts, 0, |out| {
+                    out.push(Item::Text {
+                        line,
+                        at: (5.0, 5),
+                        color: 0xff,
+                        font_style,
+                        tint: None,
+                    });
+                });
+
+                pixels.into_iter().map(u64::from).sum()
+            };
+            let (regular, bold) = (ink(crate::theme::ROMAN), ink(crate::theme::BOLD));
+            assert!(bold * 10 > regular * 11, "{family}: {regular} {bold}");
+        }
     }
 
     #[test]

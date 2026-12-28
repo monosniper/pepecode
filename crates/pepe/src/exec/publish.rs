@@ -15,7 +15,7 @@ use super::{
     published::{Dependency, PutResult, StoredView, TrackingReader, ViewId, ViewTypeId, ViewValue},
     view::{Area, AreaKey, Place, StackView},
 };
-use crate::registry::UiLanguageSetting;
+use crate::registry::{CodeFontSetting, UiLanguageSetting};
 
 /// Предел пересчётов одного вида за публикацию. Больше бывает, только если виды зависят друг от
 /// друга по кругу.
@@ -158,6 +158,13 @@ impl Exec {
         text::set_language(language)
     }
 
+    /// Делает действующим шрифт кода из настроек; возвращает, сменился ли он.
+    fn apply_code_font(&mut self) -> bool {
+        let choice = self.read::<CodeFontSetting>(&()).cloned();
+
+        self.fonts.choose_code_font(choice.unwrap_or_default())
+    }
+
     /// Публикует `Stack` заново после выбора ребёнка корня.
     pub(super) fn republish_stack(&mut self) {
         let (view, _) = self.stack_view();
@@ -204,6 +211,10 @@ impl Exec {
             publication.queue.extend(self.all_view_ids());
             self.painted_version = None;
             self.push(Step::Event(Event::Exec(ExecEvent::LanguageChanged)));
+        }
+        if *view_id == ViewId::CodeFontSetting(()) && self.apply_code_font() {
+            publication.queue.extend(self.all_view_ids());
+            self.painted_version = None;
         }
         publication.stack_changed |= [Area::VIEW_TYPE, Place::VIEW_TYPE].contains(&view_type);
     }

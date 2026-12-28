@@ -10,7 +10,10 @@ use pepe_lib::{
     keymap::Bindings,
     lsp::registry::{ServerOverride, has_server},
 };
-use pepe_ui::{draw::UiStyle, text::LanguageChoice};
+use pepe_ui::{
+    draw::{CodeFontChoice, UiStyle},
+    text::LanguageChoice,
+};
 
 use crate::exec::{SinglePublisher, ViewType};
 pub use crate::system::Language;
@@ -85,6 +88,16 @@ impl ViewType for UiLanguageSetting {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = LanguageChoice;
+}
+
+/// Шрифт кода и лигатуры из настроек. Когда он меняется, исполнитель меняет шрифт и вычисляет все
+/// виды заново.
+pub struct CodeFontSetting;
+
+impl ViewType for CodeFontSetting {
+    type Publisher = SinglePublisher<super::Config>;
+    type Id = ();
+    type Value = CodeFontChoice;
 }
 
 /// Переносятся ли строки текстов по ширине.

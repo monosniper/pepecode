@@ -374,6 +374,15 @@ pub enum Phrase<'a> {
         wheel: &'a dyn Display,
         reset: &'a dyn Display,
     },
+    /// Встроенный шрифт в списке шрифтов.
+    BuiltInFont(&'a dyn Display),
+    /// Выбранного шрифта кода в системе нет.
+    CodeFontMissing(&'a dyn Display),
+    /// Подвал списка шрифтов: клавиши выбора и закрытия.
+    FontListNote {
+        accept: &'a dyn Display,
+        close: &'a dyn Display,
+    },
     WrapNote(&'a dyn Display),
     ServerGives {
         definition: &'a dyn Display,

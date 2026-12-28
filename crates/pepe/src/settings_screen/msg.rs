@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use pepe_ui::draw::CodeFontInfo;
+
 use crate::{
     exec::{Reply, work::Answer},
     popup::msg::PopupAnswer,
@@ -27,6 +29,8 @@ pub enum SettingsScreenMsg {
     TokenForgotten(String, Answer<Result<(), String>>),
     /// Установка программы связки ключей закончилась.
     KeyringInstalled(Answer<InstallResult>),
+    /// Моноширинные шрифты системы с этим номером набора (`Fonts::system_version`).
+    CodeFontsFound(u32, Answer<Vec<CodeFontInfo>>),
     /// Содержимое буфера обмена для вставки в поле.
     Pasted(PasteField, ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".
@@ -53,4 +57,5 @@ pub enum PasteField {
     /// Адрес узла GitLab.
     Gitlab,
     KeySearch,
+    FontSearch,
 }

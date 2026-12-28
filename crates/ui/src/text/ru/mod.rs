@@ -226,6 +226,16 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::FontSize => "Размер шрифта",
         UiText::FontSizeNote => "Весь интерфейс крупнее или мельче вместе с ним · от 8 до 40",
         UiText::CodeSize => "Размер шрифта кода",
+        UiText::CodeFont => "Шрифт кода",
+        UiText::CodeFontNote => {
+            "Из моноширинных шрифтов системы; шрифт интерфейса - встроенный Onest"
+        }
+        UiText::Ligatures => "Лигатуры",
+        UiText::LigaturesNote => "`=>` и `!=` слитно, одним знаком",
+        UiText::LigaturesUnsupported => "шрифт не поддерживает",
+        UiText::NoLigatures => "без лигатур",
+        UiText::FindFont => "Найти шрифт по имени",
+        UiText::MonospacedFonts => "Моноширинные шрифты системы",
         UiText::EditorGroup => "Редактор",
         UiText::InlayHints => "Подсказки в коде",
         UiText::InlayHintsNote => "Имена параметров у аргументов вызова - от языкового сервера",
@@ -332,6 +342,13 @@ font_size = 13
 # с зажатым Ctrl и щипок над текстом, обычный размер кода возвращает font_size; интерфейс
 # при этом не меняется.
 # code_size = 13
+
+# Шрифт кода: имя моноширинного шрифта системы. Без него и пока такого шрифта в системе нет -
+# встроенный JetBrains Mono.
+# code_font = JetBrains Mono
+
+# Лигатуры: => и != слитно, одним знаком, если шрифт это умеет: on или off.
+ligatures = off
 
 # Перенос длинных строк по ширине панели: on или off. Так открываются вкладки, у вкладки
 # перенос переключается отдельно.

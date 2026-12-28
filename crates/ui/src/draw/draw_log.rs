@@ -4,7 +4,7 @@
 //! нарисовали, где и каким цветом. У каждого потока свой журнал; ведётся он только
 //! внутри `drawn_by`.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
 use crate::draw::{Icon, PixelRect};
 
@@ -16,7 +16,7 @@ pub enum Kind {
     /// Строка текста шрифтом `family` веса `weight`.
     Text {
         text: String,
-        family: &'static str,
+        family: Arc<str>,
         weight: u16,
     },
     Icon(Icon),

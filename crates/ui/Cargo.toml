@@ -7,8 +7,10 @@ license.workspace = true
 
 [dependencies]
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+harfrust = { version = "0.5", default-features = false, features = ["std"] }
 pepe-core = { path = "../core" }
 pulldown-cmark = { version = "0.13", default-features = false }
+swash = { version = "0.2.6", default-features = false, features = ["render", "scale", "std"] }
 zeno = { version = "0.3", default-features = false, features = ["eval", "std"] }
 
 [build-dependencies]

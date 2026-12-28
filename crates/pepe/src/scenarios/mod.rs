@@ -5,6 +5,7 @@ mod appearance;
 mod branches;
 mod claude_chats;
 mod closing_panes;
+mod code_font;
 mod colors;
 mod completion;
 mod config;

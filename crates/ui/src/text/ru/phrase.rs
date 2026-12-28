@@ -483,6 +483,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 reset => write!(f, ", {reset} - как у интерфейса"),
             }
         }
+        Phrase::BuiltInFont(name) => write!(f, "{name} (встроенный)"),
+        Phrase::CodeFontMissing(name) => {
+            write!(f, "{name} - не найден, используется встроенный")
+        }
+        Phrase::FontListNote { accept, close } => write!(
+            f,
+            "{accept} - выбрать, {close} - закрыть · шрифт интерфейса не меняется"
+        ),
         Phrase::WrapNote(key) => {
             write!(
                 f,

@@ -150,4 +150,5 @@ python3 tools/texts.py .
 
 - правила подсветки `languages/*/highlights.scm` и стили подсветки из Helix в `crates/ui/styles/` (файлы с пометкой "Helix" в первой строке) - MPL-2.0, текст в `languages/LICENSE`; `languages/puppet/highlights.scm` - из tree-sitter-puppet, MIT, подробно в `languages/README.md`;
 - шрифты JetBrains Mono и Onest в `crates/ui/assets/` - SIL Open Font License 1.1, тексты рядом со шрифтами;
+- шрифты тестов в `crates/ui/assets/test-fonts/` сделаны из DejaVu Sans Mono, лицензия рядом; в программу не входят;
 - логотипы языков в `crates/ui/assets/icons/` - CC0 1.0 и товарные знаки владельцев, подробно в `crates/ui/assets/icons/LICENSES.md`.
