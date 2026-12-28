@@ -428,7 +428,7 @@ mod tests {
     use pepe_core::Buffer;
 
     use super::*;
-    use crate::{infra::util::TempDir, platform::set_mode};
+    use crate::infra::util::{TempDir, write_program};
 
     fn job(root: &Path, name: &str, text: &str, source: FormatSource) -> FormatJob {
         let path = root.join(name);
@@ -440,13 +440,6 @@ mod tests {
             text: Buffer::decoded(&path, text.as_bytes(), None).snapshot(),
             lines: None,
         }
-    }
-
-    /// Кладёт в `path` программу-сценарий.
-    fn script(path: &Path, code: &str) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, format!("#!/bin/sh\n{code}\n")).unwrap();
-        set_mode(path, 0o755).unwrap();
     }
 
     #[test]
@@ -510,7 +503,7 @@ mod tests {
         let root = TempDir::new("format-project");
         let source = FormatSource::Program(Formatter::Prettier);
         let job = job(&root, "web/src/a.css", "a{}", source);
-        script(
+        write_program(
             &root.join("web/node_modules/.bin/prettier"),
             "echo \"$2\"; cat",
         );
@@ -530,7 +523,7 @@ mod tests {
     #[test]
     fn part_of_a_file_is_named_in_utf16_units() {
         let root = TempDir::new("format-range");
-        script(&root.join("node_modules/.bin/prettier"), "echo \"$3 $4\"");
+        write_program(&root.join("node_modules/.bin/prettier"), "echo \"$3 $4\"");
         let source = FormatSource::Program(Formatter::Prettier);
         assert!(source.formats_ranges(Language::Tsx) && !source.formats_ranges(Language::Css));
         let job = FormatJob {
@@ -546,7 +539,7 @@ mod tests {
         let root = TempDir::new("format-php");
         fs::write(root.join(PHP_RULES[1]), "").unwrap();
         let program = root.join("vendor/bin/php-cs-fixer");
-        script(
+        write_program(
             &program,
             "for copy; do :; done\nls -a > ls.txt\n(basename \"$copy\"; cat \"$copy\") > \"$copy.new\" && mv \"$copy.new\" \"$copy\"",
         );
@@ -555,7 +548,7 @@ mod tests {
         assert_eq!(format(&job, &root).unwrap(), "Foo.php\n<?php\n");
         let listing = fs::read_to_string(root.join("ls.txt")).unwrap();
         assert!(listing.contains(PHP_RULES[1]), "правила рядом: {listing}");
-        script(
+        write_program(
             &program,
             "echo 'Files that were not fixed due to errors' >&2\necho 'Parse error: x on line 3.' >&2",
         );

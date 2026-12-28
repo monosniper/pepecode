@@ -392,6 +392,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "в просмотре есть коммиты, которых нет ни в одной ветке; сохранить их веткой: git -C \
              {worktree} branch <имя> {commit}"
         ),
+        Phrase::EditedReview { worktree } => write!(
+            f,
+            "в копии просмотра есть незакоммиченные правки; отложить их: git -C {worktree} stash -u"
+        ),
         Phrase::NotSaved { path, error } => write!(f, "не удалось сохранить {path}: {error}"),
         Phrase::Capitalized(text) => {
             let mut chars = text.chars();

@@ -1,6 +1,7 @@
 //! Сценарии вкладки "Изменения": группы, индекс, сообщение и коммит, отказ хука, дополнение и
 //! отмена коммита, откат файла.
 
+use pepe_lib::infra::util::write_program;
 use pepe_ui::{
     draw::parts::{ChangesSpot, Tone},
     text::{Phrase, UiText, t},
@@ -89,9 +90,7 @@ fn last_subject(h: &Harness) -> String {
 }
 
 fn set_hook(h: &Harness, name: &str, script: &str) {
-    let hook = h.path(".git/hooks").join(name);
-    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-    pepe_lib::platform::set_mode(&hook, 0o755).unwrap();
+    write_program(&h.path(".git/hooks").join(name), script);
 }
 
 #[test]

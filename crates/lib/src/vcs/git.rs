@@ -399,7 +399,7 @@ pub fn shift(blame: &mut Option<Arc<Blames>>, edits: &[pepe_core::TextChange], l
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vcs::user_command::call_for_user;
+    use crate::{infra::util::write_program, vcs::user_command::call_for_user};
     use pepe_core::{ByteChange, EditPoint, TextChange};
 
     /// Правка от места `start` до `old_end`, после которой конец встал на `new_end`; места - строка
@@ -491,12 +491,11 @@ mod tests {
             let directory = crate::infra::util::TempDir::new(name);
             let hostile = Self { directory };
             let script = format!(
-                "#!/bin/sh\necho >> '{}'\ncase \"$1\" in\ncat) cat ;;\npack) shift; \
-                 exec git-upload-pack \"$@\" ;;\nesac\n",
+                "echo >> '{}'\ncase \"$1\" in\ncat) cat ;;\npack) shift; \
+                 exec git-upload-pack \"$@\" ;;\nesac",
                 hostile.marker().display()
             );
-            std::fs::write(hostile.directory.join("program"), script).unwrap();
-            crate::platform::set_mode(&hostile.directory.join("program"), 0o755).unwrap();
+            write_program(&hostile.directory.join("program"), &script);
             hostile.repository("server");
             hostile.repository("project");
             hostile.set("project", "remote.origin.url", &hostile.path("server"));
@@ -720,7 +719,7 @@ mod tests {
         switch(process::LOCAL_TIMEOUT).unwrap();
         assert!(!hostile.has_program_run());
         let hook = project.join(".git/hooks/post-checkout");
-        std::fs::copy(hostile.path("program"), &hook).unwrap();
+        write_program(&hook, &format!("exec {program}"));
         switch(process::LOCAL_TIMEOUT).unwrap();
         assert!(hostile.has_program_run());
         std::fs::remove_file(&hook).unwrap();
@@ -758,8 +757,7 @@ mod tests {
         ]);
         let hook = root.join(".git/hooks/post-checkout");
         let marker = root.join("hooked");
-        std::fs::write(&hook, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
-        crate::platform::set_mode(&hook, 0o755).unwrap();
+        write_program(&hook, &format!("touch {}", marker.display()));
         run(&["checkout", "-q", "--detach", "HEAD"]);
         assert!(!marker.exists());
     }

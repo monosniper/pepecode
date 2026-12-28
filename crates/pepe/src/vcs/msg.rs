@@ -1,6 +1,7 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use pepe_lib::vcs::{
@@ -21,8 +22,8 @@ use crate::{
     popup::msg::PopupAnswer,
     requirements::msg::RequirementAnswer,
     system::{
-        ClipboardRead, FileChange, FoundPointers, GitOutput, Observer, StatusAnswer, System,
-        UserResult, WatchEvent,
+        ClipboardRead, FileChange, FoundPointers, GitOutput, Observer, ReviewCopy, StatusAnswer,
+        System, UserResult, WatchEvent,
     },
 };
 
@@ -54,6 +55,10 @@ pub enum VcsMsg {
     RequestRefreshed(Answer<Result<PreparedRequest, String>>),
     /// Есть ли ещё в кэше недавний запрос.
     RequestChecked(PreparedRequest, Answer<bool>),
+    /// Можно ли показать этот запрос вместо открытого: о правках в нём спросили.
+    RequestLeft(PreparedRequest, Reply<bool>),
+    /// Запрос разложен в копии просмотра или не разложен.
+    RequestLaidOut(PreparedRequest, Answer<Result<Arc<ReviewCopy>, String>>),
     /// Пришло, что поменял открытый запрос.
     Reviewed(Answer<Result<ReviewContents, String>>),
     /// Прочитанное из буфера обмена - окошку "Открыть MR" с этим номером и фильтру изменений.

@@ -103,7 +103,9 @@
 
 # vcs.18.21 вкладки запроса остаются после его закрытия
 @ vcs/review.rs
+-        let review = self.pending_review.take_if(is_expected);
 -        self.request_panel.remove(&(), cx);
++        let review = self.pending_review.take_if(is_expected);
 
 # vcs.18.22 переход на ветку с правками в открытых текстах
 @ vcs/remote.rs
@@ -252,3 +254,23 @@
 @ vcs/branch_actions.rs
 -                is_own && is_free && !is_protected,
 +                is_own && is_free,
+
+# vcs.23.01 занятую другим окном копию просмотра переключают
+@ ../../lib/src/vcs/review_copies.rs
+-        lock.try_lock().ok()?;
++        let _ = lock.try_lock();
+
+# vcs.23.02 правки в копии просмотра уезжают в другой запрос
+@ ../../lib/src/vcs/review_copies.rs
+-            if contents.is_of(&request_name(request.number)) {
++            if !contents.is_of("") {
+
+# vcs.23.03 вкладки прежнего запроса остаются
+@ vcs/review.rs
+-            let paths = cx.ids::<Text>().cloned().collect();
++            let paths = Vec::new();
+
+# vcs.23.04 о правках в открытом запросе не спрашивают
+@ vcs/review.rs
+-        if !self.review().is_some_and(is_replaced) {
++        if !self.review().is_some_and(is_replaced) || true {

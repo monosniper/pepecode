@@ -99,6 +99,10 @@ pub enum Phrase<'a> {
         commit: &'a str,
         worktree: &'a dyn Display,
     },
+    /// Незакоммиченные правки в копии просмотра `worktree`, которую просят переключить.
+    EditedReview {
+        worktree: &'a dyn Display,
+    },
     RescueFound(usize),
     /// Копии несохранённых правок, которые не прочитались: их пути.
     RescueUnreadable(&'a dyn Display),

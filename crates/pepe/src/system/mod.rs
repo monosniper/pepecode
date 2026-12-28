@@ -53,6 +53,7 @@ pub use pepe_lib::vcs::{
     merge_requests::{PreparedRequest, RequestInfo},
     objects::Object,
     points::SavedPoint,
+    review_copies::ReviewCopy,
     status::RepositoryStatus,
     user_command::{Observer, UserResult, refusal_text},
 };
@@ -364,13 +365,27 @@ pub trait System: Trash + Send + Sync {
         request: &MergeRequest,
         gitlab: &str,
     ) -> Result<Option<RequestInfo>, String>;
-    /// Скачивает запрос на слияние и раскладывает его в каталоге кэша; `info` - сведения GitLab.
+    /// Скачивает запрос на слияние; `info` - сведения GitLab.
     fn prepare_request(
         &self,
         root: Option<&Path>,
         request: &MergeRequest,
         info: Option<RequestInfo>,
     ) -> Result<PreparedRequest, String>;
+    /// Скачивает свежее состояние запроса и кладёт его в копию `copy`, если она ещё показывает его.
+    fn refresh_request(
+        &self,
+        root: Option<&Path>,
+        request: &MergeRequest,
+        info: Option<RequestInfo>,
+        copy: &ReviewCopy,
+    ) -> Result<PreparedRequest, String>;
+    /// Раскладывает скачанный запрос в копии просмотра; `current` - копия, занятая этим окном.
+    fn lay_out_request(
+        &self,
+        request: &PreparedRequest,
+        current: Option<Arc<ReviewCopy>>,
+    ) -> Result<Arc<ReviewCopy>, String>;
     /// Открывает ещё одно окно редактора с проектом `root` и ждёт, пока его закроют.
     fn open_window(&self, root: &Path) -> Result<(), String>;
     /// Разбирает текст `text` файла `path` для предпросмотра. Картинки Markdown читает с диска

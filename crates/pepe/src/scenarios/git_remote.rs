@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use pepe_lib::infra::util::write_program;
 use pepe_ui::{
     draw::parts::Tone,
     text::{Phrase, UiText, t},
@@ -262,9 +263,7 @@ fn protected_branch_is_never_replaced() {
 fn declined_push_tells_the_reason_and_keeps_the_output() {
     in_both_orders_with_server(|h, _| {
         let hook = h.path(".git/server/hooks/pre-receive");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, "#!/bin/sh\necho нельзя по пятницам\nexit 1\n").unwrap();
-        pepe_lib::platform::set_mode(&hook, 0o755).unwrap();
+        write_program(&hook, "echo нельзя по пятницам\nexit 1");
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         press(h, "Enter");
@@ -291,10 +290,8 @@ fn declined_push_tells_the_reason_and_keeps_the_output() {
 fn link_to_a_new_request_is_offered_after_the_push() {
     in_both_orders_with_server(|h, _| {
         let hook = h.path(".git/server/hooks/post-receive");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         let link = "https://git.x.ru/a/b/-/merge_requests/new?merge_request%5Bsource_branch%5D=c";
-        std::fs::write(&hook, format!("#!/bin/sh\necho \"  {link}\"\n")).unwrap();
-        pepe_lib::platform::set_mode(&hook, 0o755).unwrap();
+        write_program(&hook, &format!("echo \"  {link}\""));
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         press(h, "Enter");
@@ -396,9 +393,8 @@ fn running_command_outlives_a_panic() {
 fn long_output_is_scrolled_and_closed_by_a_press_outside() {
     in_both_orders_with_server(|h, _| {
         let hook = h.path(".git/hooks/pre-push");
-        let script = "#!/bin/sh\nfor i in $(seq 1 60); do echo строка $i; done\nexit 1\n";
-        std::fs::write(&hook, script).unwrap();
-        pepe_lib::platform::set_mode(&hook, 0o755).unwrap();
+        let script = "for i in $(seq 1 60); do echo строка $i; done\nexit 1";
+        write_program(&hook, script);
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         press(h, "Enter");

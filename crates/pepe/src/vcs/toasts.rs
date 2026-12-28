@@ -42,6 +42,7 @@ pub(super) enum ToastTopic {
     Update,
     Merge,
     Branch,
+    Request,
 }
 
 /// Заголовок. Хранится не текстом, чтобы сменить язык вместе с интерфейсом.
@@ -85,6 +86,8 @@ pub(super) enum ToastAction {
         title: UiText,
         log: String,
     },
+    /// Скопировать команду, которая устраняет причину.
+    CopyCommand(String),
     MergeAndPush,
     ShowServerCommits,
     ResolveConflicts(Vec<String>),
@@ -96,6 +99,7 @@ impl ToastAction {
         match self {
             ToastAction::OpenLink(_) => UiText::CreateRequest,
             ToastAction::ShowOutput { .. } => UiText::GitOutputButton,
+            ToastAction::CopyCommand(_) => UiText::Copy,
             ToastAction::MergeAndPush => UiText::MergeAndPush,
             ToastAction::ShowServerCommits => UiText::ShowServerCommits,
             ToastAction::ResolveConflicts(_) => UiText::ResolveConflicts,
@@ -250,10 +254,15 @@ impl Vcs {
             ToastSpot::Close => None,
             ToastSpot::Button(button) => toast.actions.get(button).cloned(),
         };
-        // Вывод и список коммитов только показывают: решение остаётся за уведомлением.
+        // Вывод и список коммитов только показывают, а команду ещё исполнят: решение остаётся за
+        // уведомлением.
         let stays_open = matches!(
             action,
-            Some(ToastAction::ShowOutput { .. } | ToastAction::ShowServerCommits)
+            Some(
+                ToastAction::ShowOutput { .. }
+                    | ToastAction::ShowServerCommits
+                    | ToastAction::CopyCommand(_)
+            )
         );
         if !stays_open {
             self.close_toasts(toast.topic, cx);
@@ -268,6 +277,7 @@ impl Vcs {
             Some(ToastAction::ShowOutput { title, log }) => {
                 self.show_output(OutputState::of_git(title, &log), cx);
             }
+            Some(ToastAction::CopyCommand(command)) => cx.copy(command),
             Some(ToastAction::MergeAndPush) => self.merge_server(true, cx),
             Some(ToastAction::ShowServerCommits) => self.ask_server_commits(cx),
             Some(ToastAction::ResolveConflicts(files)) => {

@@ -944,6 +944,24 @@ impl System for FakeSystem {
         self.state().git.prepare(request, info)
     }
 
+    fn refresh_request(
+        &self,
+        _: Option<&Path>,
+        request: &crate::system::MergeRequest,
+        info: Option<crate::system::RequestInfo>,
+        _: &crate::system::ReviewCopy,
+    ) -> Result<crate::system::PreparedRequest, String> {
+        self.state().git.prepare(request, info)
+    }
+
+    fn lay_out_request(
+        &self,
+        request: &crate::system::PreparedRequest,
+        _: Option<std::sync::Arc<crate::system::ReviewCopy>>,
+    ) -> Result<std::sync::Arc<crate::system::ReviewCopy>, String> {
+        self.state().git.lay_out(request)
+    }
+
     fn open_window(&self, root: &Path) -> Result<(), String> {
         self.state().git.launches.push(root.to_owned());
 

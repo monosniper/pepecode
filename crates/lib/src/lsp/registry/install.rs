@@ -334,17 +334,8 @@ impl ServerEntry {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use super::*;
-    use crate::infra::util::TempDir;
-
-    /// Создаёт в `bin` подставную программу `name` - сценарий оболочки.
-    fn fake(bin: &Path, name: &str, script: &str) {
-        let file = bin.join(name);
-        fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
-        crate::platform::set_mode(&file, 0o755).unwrap();
-    }
+    use crate::infra::util::{TempDir, write_program};
 
     /// Каталог для подставных программ и функция поиска, которая сначала находит их, а потом
     /// настоящие программы из PATH.
@@ -397,7 +388,7 @@ mod tests {
         let (dir, find_program) = bench("download");
         let source = dir.join("source");
         fs::create_dir_all(&source).unwrap();
-        fake(&source, "own-lsp", "true");
+        write_program(&source.join("own-lsp"), "true");
         let archive = dir.join("own.tar.gz");
         let tar_arguments = [
             "czf".as_ref(),
@@ -419,7 +410,7 @@ mod tests {
             "while [ \"$1\" != -o ]; do shift; done; cp {} \"$2\"",
             quoted(&archive.to_string_lossy())
         );
-        fake(&dir.join("bin"), "curl", &script);
+        write_program(&dir.join("bin/curl"), &script);
         let sum = crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT).unwrap();
         let build = |sha256: &str| Install::Download {
             version: "1.0".into(),
@@ -458,7 +449,7 @@ mod tests {
     /// Собирает в каталоге `dir` архив `own.tar.gz` с сервером `own-lsp`; возвращает его адрес и
     /// SHA-256.
     fn packed(dir: &Path) -> (String, String) {
-        fake(dir, "own-lsp", "true");
+        write_program(&dir.join("own-lsp"), "true");
         let archive = dir.join("own.tar.gz");
         let pack = ["czf".as_ref(), archive.as_os_str(), "-C".as_ref()];
         let pack = [&pack[..], &[dir.as_os_str(), "own-lsp".as_ref()]].concat();
@@ -508,14 +499,14 @@ mod tests {
             "{crash_once} \"$4\"; echo half > \"$4/own-lsp\"; kill -9 $$; }}; exec {} \"$@\"",
             quoted(&real_tar.to_string_lossy())
         );
-        fake(&bin, "tar", &tar);
-        fake(&bin, "node", "true");
+        write_program(&bin.join("tar"), &tar);
+        write_program(&bin.join("node"), "true");
         let npm = format!(
             "while [ \"$1\" != --prefix ]; do shift; done; {crash_once} \"$2\"; \
              echo half > \"$2/own-lsp\"; kill -9 $$; }}; echo whole > \"$2/own-lsp\"; \
              chmod +x \"$2/own-lsp\""
         );
-        fake(&bin, "npm", &npm);
+        write_program(&bin.join("npm"), &npm);
         for (install, folder) in [
             (download(&url, &sum), "download"),
             (npm_install(&["own@2.0.0"]), "npm"),
@@ -538,7 +529,7 @@ mod tests {
     #[test]
     fn failed_rename_tells_its_reason_and_keeps_the_old_folder() {
         let (dir, find_program) = bench("rename");
-        fake(&dir.join("bin"), "cargo", "rm -r \"$3\"; echo x > \"$3\"");
+        write_program(&dir.join("bin/cargo"), "rm -r \"$3\"; echo x > \"$3\"");
         let servers = dir.join("servers");
         let server = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
         let old_file = server.dir(&servers).join("прежнее");
@@ -556,7 +547,7 @@ mod tests {
     fn folder_outside_the_servers_is_not_replaced() {
         let (dir, find_program) = bench("outside");
         let install_script = "mkdir -p \"$3\"; echo > \"$3/own-lsp\"; chmod +x \"$3/own-lsp\"";
-        fake(&dir.join("bin"), "cargo", install_script);
+        write_program(&dir.join("bin/cargo"), install_script);
         fs::write(dir.join("kept"), "").unwrap();
         let servers = dir.join("servers");
         for name in ["..", "../x", "a/../../x", "/etc"] {
@@ -573,6 +564,17 @@ mod tests {
         assert_eq!(names, ["bin", "kept", "servers"]);
     }
 
+    /// Стоит ли кто-нибудь в очереди за замком файла `lock`.
+    fn is_awaited(lock: &File) -> bool {
+        let inode = std::os::unix::fs::MetadataExt::ino(&lock.metadata().unwrap());
+        let inode = format!(":{inode} ");
+        let locks = fs::read_to_string("/proc/locks").unwrap();
+
+        locks
+            .lines()
+            .any(|line| line.contains(" -> ") && line.contains(&inode))
+    }
+
     /// Другое окно - другой процесс: установку одного сервера оно ждёт на замке файла.
     #[test]
     fn install_waits_for_the_lock_of_another_window() {
@@ -582,18 +584,21 @@ mod tests {
             "echo x >> {}; mkdir -p \"$3\"; echo > \"$3/own-lsp\"; chmod +x \"$3/own-lsp\"",
             quoted(&count.to_string_lossy())
         );
-        fake(&dir.join("bin"), "cargo", &script);
+        write_program(&dir.join("bin/cargo"), &script);
         let servers = dir.join("servers");
         let server = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
         let foreign_lock = lock_server(&servers, &server.name).unwrap();
         std::thread::scope(|scope| {
             let install =
                 scope.spawn(|| prepare(&server, &dir, &dir, &servers, &|name| find_program(name)));
-            std::thread::sleep(Duration::from_millis(200));
-            assert!(!install.is_finished() && !count.exists(), "замок занят");
+            while !is_awaited(&foreign_lock) {
+                assert!(!install.is_finished(), "установка не ждёт замка");
+                std::thread::yield_now();
+            }
+            assert!(!count.exists());
             // Пока ждали, сервер поставило другое окно.
             fs::create_dir_all(server.dir(&servers)).unwrap();
-            fake(&server.dir(&servers), "own-lsp", "true");
+            write_program(&server.dir(&servers).join("own-lsp"), "true");
             drop(foreign_lock);
             assert!(install.join().unwrap().is_ok());
         });
@@ -609,7 +614,7 @@ mod tests {
             "echo \"$@\" > {}; exit 7",
             quoted(&arguments.to_string_lossy())
         );
-        fake(&dir.join("bin"), "curl", &script);
+        write_program(&dir.join("bin/curl"), &script);
         let server = entry("{dir}/own-lsp", download("https://x/a.tar.gz", "00"));
         assert!(prepare(&server, &dir, &dir, &dir.join("servers"), &find_program).is_err());
         let arguments = fs::read_to_string(&arguments).unwrap();
@@ -647,43 +652,39 @@ mod tests {
         let (dir, _) = bench("parallel");
         let bin = dir.join("bin");
         let (started_mark, finish_mark) = (dir.join("started"), dir.join("finish"));
+        // Срок у цикла свой: если быстрая установка ждёт медленную, тест падает, а не зависает.
         let slow_script = format!(
-            "touch {}; while [ ! -e {} ]; do sleep 0.05; done",
+            "touch {}; for step in $(seq 1200); do [ ! -e {} ] || exit 0; sleep 0.05; done",
             quoted(&started_mark.to_string_lossy()),
             quoted(&finish_mark.to_string_lossy())
         );
-        fake(&bin, "cargo", &slow_script);
-        fake(&bin, "rustup", "echo own-analyzer");
-        fake(&bin, "own-analyzer", "true");
+        write_program(&bin.join("cargo"), &slow_script);
+        write_program(&bin.join("rustup"), "echo own-analyzer");
+        write_program(&bin.join("own-analyzer"), "true");
         let mut slow_server = entry("{dir}/slow", cargo_install("slow@1.0.0"));
         slow_server.name = "slow".into();
         let quick_server = entry("own-analyzer", Install::Rustup("own-analyzer".into()));
         let servers = dir.join("servers");
-        let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
-            scope.spawn(|| {
+            let slow_install = scope.spawn(|| {
                 prepare(&slow_server, &dir, &dir, &servers, &|name| {
                     tool_in(&bin, name)
                 })
             });
-            let deadline = Instant::now() + Duration::from_secs(10);
             while !started_mark.exists() {
-                if Instant::now() > deadline {
-                    // Без метки медленная установка ждала бы вечно, а с ней и этот тест.
-                    fs::write(&finish_mark, "").unwrap();
-                    panic!("медленная установка не началась");
-                }
-                std::thread::sleep(Duration::from_millis(10));
+                assert!(
+                    !slow_install.is_finished(),
+                    "медленная установка не началась"
+                );
+                std::thread::yield_now();
             }
-            scope.spawn(|| {
-                let result = prepare(&quick_server, &dir, &dir, &servers, &|name| {
-                    tool_in(&bin, name)
-                });
-                let _ = sender.send(result.is_ok());
+            let result = prepare(&quick_server, &dir, &dir, &servers, &|name| {
+                tool_in(&bin, name)
             });
-            let is_ready = receiver.recv_timeout(Duration::from_secs(5));
+            let is_slow_finished = slow_install.is_finished();
             fs::write(&finish_mark, "").unwrap();
-            assert_eq!(is_ready, Ok(true));
+            assert!(result.is_ok(), "{result:?}");
+            assert!(!is_slow_finished, "быстрая ждала медленную");
         });
     }
 
@@ -700,7 +701,7 @@ mod tests {
         let (_, sum) = packed(&dir);
         let odd_archive = dir.join("own.tar.gz?a=1&b='2'");
         fs::rename(dir.join("own.tar.gz"), &odd_archive).unwrap();
-        fake(&dir.join("bin"), "curl", "cp \"$3\" \"$2\"");
+        write_program(&dir.join("bin/curl"), "cp \"$3\" \"$2\"");
         let server = entry(
             "{dir}/own-lsp",
             download(&odd_archive.to_string_lossy(), &sum),
@@ -720,7 +721,7 @@ mod tests {
                 SERVER_INSTALL_STEP_TIMEOUT,
             )
         };
-        fake(&dir.join("bin"), "sha256sum", "exit 1");
+        write_program(&dir.join("bin/sha256sum"), "exit 1");
         assert!(install().is_err());
         assert!(!server.dir(&servers).exists(), "прерванная установка");
         fs::remove_file(dir.join("bin/sha256sum")).unwrap();
@@ -742,10 +743,10 @@ mod tests {
     fn npm_installs_packages_into_the_server_folder() {
         let (dir, find_program) = bench("npm");
         let bin = dir.join("bin");
-        fake(&bin, "node", "true");
+        write_program(&bin.join("node"), "true");
         let script = "while [ \"$1\" != --prefix ]; do shift; done; \
                       mkdir -p \"$2/node_modules/own\" && echo \"$3 $4\" > \"$2/node_modules/own/cli.js\"";
-        fake(&bin, "npm", script);
+        write_program(&bin.join("npm"), script);
         let server = entry(
             "node {dir}/node_modules/own/cli.js --stdio",
             npm_install(&["own@1.0.0", "typescript@6.0.3"]),
@@ -773,7 +774,7 @@ mod tests {
         let (dir, find_program) = bench("cargo");
         let script = "mkdir -p \"$3/bin\" && echo \"$4 $5\" > \"$3/bin/$6\" && \
                       chmod +x \"$3/bin/$6\"";
-        fake(&dir.join("bin"), "cargo", script);
+        write_program(&dir.join("bin/cargo"), script);
         let servers = dir.join("servers");
         // Другая версия ставится в свой каталог, а не берётся прежняя.
         for version in ["1.0.0", "1.1.0"] {
@@ -800,8 +801,8 @@ mod tests {
             "case \"$2\" in list) cat {added_components} 2>/dev/null || true;; add) echo \"$3 (installed)\" >> {added_components};; esac",
             added_components = quoted(&added_components.to_string_lossy())
         );
-        fake(&bin, "rustup", &script);
-        fake(&bin, "own-analyzer", "true");
+        write_program(&bin.join("rustup"), &script);
+        write_program(&bin.join("own-analyzer"), "true");
         let server = entry("own-analyzer", Install::Rustup("own-analyzer".into()));
         let servers = dir.join("servers");
         let command = prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
@@ -835,12 +836,11 @@ mod tests {
         let (bin, root) = (dir.join("bin"), dir.join("project"));
         fs::create_dir(&root).unwrap();
         let places = dir.join("places");
-        fake(
-            &bin,
-            "rustup",
+        write_program(
+            &bin.join("rustup"),
             &format!("pwd >> {}", quoted(&places.to_string_lossy())),
         );
-        fake(&bin, "own-analyzer", "true");
+        write_program(&bin.join("own-analyzer"), "true");
         let server = entry("own-analyzer", Install::Rustup("own-analyzer".into()));
         prepare(&server, &root, &dir, &dir.join("servers"), &find_program).unwrap();
         let root = fs::canonicalize(&root).unwrap();
@@ -856,7 +856,7 @@ mod tests {
         let server = entry("own-absent-lsp", Install::Package("own-pkg".into()));
         let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();
         assert_eq!(error, Phrase::NoProgram(&"own-absent-lsp").to_string());
-        fake(&dir.join("bin"), "own-absent-lsp", "true");
+        write_program(&dir.join("bin/own-absent-lsp"), "true");
         assert!(prepare(&server, &dir, &dir, &servers, &find_program).is_ok());
         let without_tools = entry("{dir}/x", cargo_install("x@1.0.0"));
         let tool_error = prepare(&without_tools, &dir, &dir, &servers, &|_| None).unwrap_err();

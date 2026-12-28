@@ -474,6 +474,8 @@ done
         UiText::ReadingFileList => "Reading the file list…",
         UiText::FileNameHint => "File name or parts of it: SesLoTe",
         UiText::SymbolNameHint => "Class, function, or method name or parts of it: SesLoTe",
+        UiText::AllReviewsBusy => "Every review copy is in use by another window: close one of the requests",
+        UiText::RequestNotOpened => "Request not opened",
         UiText::NoCacheDir => "cache folder not found: HOME is not set",
         UiText::ProcessKilled => "the program was killed by a signal",
         UiText::NoProject => "No folder is open",

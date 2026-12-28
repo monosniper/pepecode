@@ -1,13 +1,14 @@
 //! Кадр файла запроса на слияние: 10 тыс. строк, изменена каждая пятая, прежние строки стоят в
 //! тексте.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use pepe_core::Command;
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
         merge_requests::{PreparedRequest, RequestInfo},
+        review_copies::ReviewCopy,
         user_command::call_for_user,
     },
 };
@@ -60,13 +61,15 @@ fn open_request() -> Option<MeasuredWindow> {
         link: String::new(),
         number: 1,
         info: RequestInfo::default(),
-        worktree: root.clone(),
+        repository: root.clone(),
+        head: git(&root, &["rev-parse", "HEAD"])?,
         base,
     };
     let mut window = MeasuredWindow::new(&home, &state, SIZE);
     window.run_until_idle();
-    let checked = VcsMsg::RequestChecked(request, Answer::Fresh(true));
-    window.headless.exec.send(checked);
+    let copy = Arc::new(ReviewCopy::unlocked(root.clone()));
+    let laid_out = VcsMsg::RequestLaidOut(request, Answer::Fresh(Ok(copy)));
+    window.headless.exec.send(laid_out);
     let path = root.join(FILE);
     let id = (crate::exec::ComponentId::Changes, path);
     let is_compared = |window: &MeasuredWindow| {

@@ -1,0 +1,723 @@
+//! Рабочие копии просмотра: каталоги кэша, где лежат файлы открытых запросов на слияние. На
+//! репозиторий хватает одной: следующий запрос переключает её, и git переписывает только файлы,
+//! которые различаются. Копия, открытая в другом окне, заперта, и окно берёт соседнюю.
+
+use std::{
+    ffi::OsStr,
+    fs::{self, File},
+    io::{self, Read, Seek, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, SystemTime},
+};
+
+use super::merge_requests::{
+    GIT_NETWORK_TIMEOUT, PreparedRequest, dependency_links, is_worktree_ready, link_dependencies,
+    lost_commit, remove_clean_worktree, request_name, safe_name,
+};
+use crate::{
+    infra::process::{LOCAL_TIMEOUT, quoted},
+    text::{Phrase, UiText, t},
+    vcs::git,
+};
+
+/// Сколько копий бывает у репозитория: столько окон одновременно показывают разные запросы.
+const MAX_COPIES: usize = 3;
+/// Лишняя копия и ссылки запроса, к которым не обращались дольше этого, удаляются.
+const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
+/// Каталог с пустыми файлами по именам запросов: время файла - когда запрос скачивали или открывали.
+const USED_REQUESTS: &str = "used";
+/// Содержимое замка копии, пока её переключают.
+const SWITCHING: &str = "switching\n";
+
+/// Копия просмотра, занятая этим окном. Замок на её файле держится, пока значение живо, а после
+/// сбоя его снимает система.
+#[derive(Debug)]
+pub struct ReviewCopy {
+    pub worktree: PathBuf,
+    lock: Mutex<File>,
+}
+
+/// Что лежит в копии по записи в её замке.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Contents {
+    /// Записи нет.
+    #[default]
+    Unknown,
+    /// Переключение оборвалось: правок пользователя в копии нет, а файлы - от двух запросов.
+    Switching,
+    Request {
+        name: String,
+        head: String,
+    },
+}
+
+impl Contents {
+    fn parse(text: &str) -> Self {
+        if text == SWITCHING {
+            return Contents::Switching;
+        }
+
+        match text.lines().collect::<Vec<_>>()[..] {
+            [name, head] => Contents::Request {
+                name: name.to_owned(),
+                head: head.to_owned(),
+            },
+            _ => Contents::Unknown,
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Contents::Unknown => String::new(),
+            Contents::Switching => SWITCHING.to_owned(),
+            Contents::Request { name, head } => format!("{name}\n{head}\n"),
+        }
+    }
+
+    fn is_of(&self, request: &str) -> bool {
+        matches!(self, Contents::Request { name, .. } if name == request)
+    }
+}
+
+fn read_contents(mut lock: &File) -> Contents {
+    let mut text = String::new();
+    let result = (lock.rewind()).and_then(|()| lock.read_to_string(&mut text));
+
+    result.map_or(Contents::Unknown, |_| Contents::parse(&text))
+}
+
+fn write_contents(mut lock: &File, contents: &Contents) -> Result<(), String> {
+    let mut write = || {
+        lock.set_len(0)?;
+        lock.rewind()?;
+        lock.write_all(contents.text().as_bytes())?;
+
+        lock.sync_data()
+    };
+
+    write().map_err(|error: io::Error| error.to_string())
+}
+
+/// Открывает файл замка `path`, не меняя его.
+fn lock_file(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+
+    (options.read(true).write(true).create(true).truncate(false)).open(path)
+}
+
+/// Каталог копий просмотра репозитория `repository` в каталоге кэша `cache`.
+pub(super) fn copies_directory(cache: &Path, repository: &Path) -> PathBuf {
+    (cache.join("worktrees")).join(safe_name(&repository.to_string_lossy()))
+}
+
+/// Замок на выбор копии: пока он держится, другое окно не примет проверяемую копию за занятую.
+fn lock_choice(directory: &Path) -> Result<File, String> {
+    let lock = || {
+        fs::create_dir_all(directory)?;
+        let file = lock_file(&directory.join("choice.lock"))?;
+        file.lock()?;
+
+        Ok(file)
+    };
+
+    lock().map_err(|error: io::Error| error.to_string())
+}
+
+/// Свободная копия, запертая для выбора.
+struct FreeCopy {
+    copy: ReviewCopy,
+    exists: bool,
+    contents: Contents,
+    used_at: SystemTime,
+}
+
+/// Копии каталога `directory`, не занятые другими окнами, по порядку номеров; тех, которых ещё нет,
+/// - тоже.
+fn free_copies(directory: &Path) -> impl Iterator<Item = FreeCopy> {
+    (1..=MAX_COPIES).filter_map(move |number| {
+        let worktree = directory.join(format!("view-{number}"));
+        let lock = lock_file(&worktree.with_extension("lock")).ok()?;
+        lock.try_lock().ok()?;
+        let used_at = lock.metadata().and_then(|metadata| metadata.modified());
+
+        Some(FreeCopy {
+            exists: worktree.exists(),
+            contents: read_contents(&lock),
+            used_at: used_at.unwrap_or(SystemTime::UNIX_EPOCH),
+            copy: ReviewCopy {
+                worktree,
+                lock: Mutex::new(lock),
+            },
+        })
+    })
+}
+
+/// Копия для запроса `request`: та, где он уже лежит, иначе самая давняя из свободных, иначе новая.
+fn choose(directory: &Path, request: &str) -> Result<ReviewCopy, String> {
+    let _choice = lock_choice(directory)?;
+    let chosen = free_copies(directory).min_by_key(|free| {
+        let has_request = free.exists && free.contents.is_of(request);
+
+        (!has_request, !free.exists, free.used_at)
+    });
+
+    (chosen.map(|free| free.copy)).ok_or_else(|| t(UiText::AllReviewsBusy).to_owned())
+}
+
+/// Раскладывает запрос в копии просмотра и возвращает её. `current` - копия, которую это окно уже
+/// занимает: если она того же репозитория, переключается она.
+pub fn lay_out(
+    request: &PreparedRequest,
+    current: Option<Arc<ReviewCopy>>,
+) -> Result<Arc<ReviewCopy>, String> {
+    let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
+
+    lay_out_in(&cache, request, current)
+}
+
+fn lay_out_in(
+    cache: &Path,
+    request: &PreparedRequest,
+    current: Option<Arc<ReviewCopy>>,
+) -> Result<Arc<ReviewCopy>, String> {
+    let directory = copies_directory(cache, &request.repository);
+    let is_same_repository = |copy: &Arc<ReviewCopy>| copy.worktree.parent() == Some(&*directory);
+    let copy = match current.filter(is_same_repository) {
+        Some(copy) => copy,
+        None => Arc::new(choose(&directory, &request_name(request.number))?),
+    };
+    copy.show(cache, request, false)?;
+    mark_used(&directory, &request_name(request.number));
+
+    Ok(copy)
+}
+
+impl ReviewCopy {
+    /// Каталог `worktree`, который никто не запирает.
+    #[cfg(any(feature = "tests", feature = "measure"))]
+    pub fn unlocked(worktree: PathBuf) -> Self {
+        ReviewCopy {
+            worktree,
+            lock: Mutex::new(File::open("/dev/null").unwrap()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, File> {
+        self.lock.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ставит копию на голову запроса. Если `only_same`, копия другого запроса остаётся прежней.
+    pub(super) fn show(
+        &self,
+        cache: &Path,
+        request: &PreparedRequest,
+        only_same: bool,
+    ) -> Result<(), String> {
+        let lock = self.lock();
+        let contents = read_contents(&lock);
+        let name = request_name(request.number);
+        if only_same && !contents.is_of(&name) {
+            return Ok(());
+        }
+        let shown = Contents::Request {
+            name: name.clone(),
+            head: request.head.clone(),
+        };
+        let repository = &request.repository;
+        if !is_worktree_ready(repository, &self.worktree) {
+            self.create(repository, &request.head)?;
+        } else if contents == Contents::Switching {
+            force(&self.worktree, &request.head)?;
+        } else {
+            self.switch(&lock, contents, request)?;
+        }
+        write_contents(&lock, &shown)?;
+        // Языковому серверу нужны зависимости. У проекта они установлены, а у клона в кэше их нет.
+        if !repository.starts_with(cache) {
+            link_dependencies(repository, &self.worktree);
+        }
+
+        Ok(())
+    }
+
+    fn create(&self, repository: &Path, head: &str) -> Result<(), String> {
+        let add = [
+            OsStr::new("worktree"),
+            OsStr::new("add"),
+            // Запись о копии, чей каталог удалили в обход git, не мешает.
+            OsStr::new("--force"),
+            OsStr::new("--detach"),
+            self.worktree.as_os_str(),
+            OsStr::new(head),
+        ];
+
+        git::run(repository, &add, GIT_NETWORK_TIMEOUT).map(drop)
+    }
+
+    /// Переключает готовую копию, в которой лежит `contents`. Чужие правки и коммиты, которые при
+    /// этом потерялись бы, - отказ.
+    fn switch(
+        &self,
+        lock: &File,
+        contents: Contents,
+        request: &PreparedRequest,
+    ) -> Result<(), String> {
+        let worktree = &self.worktree;
+        let revision = ["rev-parse", "--verify", "HEAD"];
+        let old_head = git::run(worktree, &revision, LOCAL_TIMEOUT)?;
+        let old_head = old_head.trim();
+        if old_head == request.head {
+            return Ok(());
+        }
+        let is_own_head = matches!(&contents, Contents::Request { head, .. } if head == old_head);
+        if !is_own_head && let Some(commit) = lost_commit(worktree)? {
+            let worktree = &quoted(&worktree.to_string_lossy());
+            let commit = &commit;
+
+            return Err(Phrase::LostCommits { commit, worktree }.to_string());
+        }
+        let Some(links) = dependency_links(&request.repository, worktree)? else {
+            // Правки в том же запросе git сохраняет сам или отказывается переключать.
+            if contents.is_of(&request_name(request.number)) {
+                let checkout = ["checkout", "--detach", &request.head];
+
+                return git::run(worktree, &checkout, GIT_NETWORK_TIMEOUT).map(drop);
+            }
+
+            return Err(Phrase::EditedReview {
+                worktree: &quoted(&worktree.to_string_lossy()),
+            }
+            .to_string());
+        };
+        write_contents(lock, &Contents::Switching)?;
+        for link in links {
+            fs::remove_file(link).map_err(|error| error.to_string())?;
+        }
+        let checkout = ["checkout", "--detach", &request.head];
+        let result = git::run(worktree, &checkout, GIT_NETWORK_TIMEOUT);
+        if result.is_err() && force(worktree, old_head).is_ok() {
+            write_contents(lock, &contents)?;
+        }
+
+        result.map(drop)
+    }
+}
+
+/// Доводит до ревизии `head` копию, переключение которой оборвалось: правок в ней нет.
+fn force(worktree: &Path, head: &str) -> Result<(), String> {
+    let path = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index.lock",
+    ];
+    let index_lock = git::run(worktree, &path, LOCAL_TIMEOUT)?;
+    // Кроме git, запущенного владельцем замка копии, индекс никто не пишет.
+    let _ = fs::remove_file(index_lock.trim_end_matches('\n'));
+    let checkout = ["checkout", "--force", "--detach", head];
+    git::run(worktree, &checkout, GIT_NETWORK_TIMEOUT)?;
+
+    git::run(worktree, &["clean", "-fdq"], LOCAL_TIMEOUT).map(drop)
+}
+
+/// Отмечает, что запрос `name` скачали или открыли.
+pub(super) fn mark_used(directory: &Path, name: &str) {
+    let marks = directory.join(USED_REQUESTS);
+    let result = fs::create_dir_all(&marks).and_then(|()| File::create(marks.join(name)));
+    if let Err(error) = result.and_then(|mark| mark.set_modified(SystemTime::now())) {
+        crate::log!("запрос {name} не отмечен: {error}");
+    }
+}
+
+fn is_old(path: &Path) -> bool {
+    let modified = fs::metadata(path).and_then(|metadata| metadata.modified());
+
+    modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > MAX_AGE))
+}
+
+/// Удаляет чистый каталог просмотра `worktree`; почему он остался, говорит журнал.
+fn remove(repository: &Path, worktree: &Path) {
+    match remove_clean_worktree(repository, worktree) {
+        Ok(true) => {}
+        Ok(false) => crate::log!("каталог с правками остаётся: {}", worktree.display()),
+        Err(error) => crate::log!("просмотр {} не удалён: {error}", worktree.display()),
+    }
+}
+
+/// Удаляет каталог, который версии без общих копий завели для одного запроса `name`.
+pub(super) fn remove_own_directory(cache: &Path, repository: &Path, name: &str) {
+    let worktree = copies_directory(cache, repository).join(name);
+    if worktree.exists() {
+        remove(repository, &worktree);
+    }
+}
+
+/// Убирает забытое у репозитория `repository`: лишние копии и ссылки запросов, к которым давно не
+/// обращались, и каталоги отдельных запросов `review-*`. Каталоги с правками остаются.
+pub(super) fn remove_forgotten(cache: &Path, repository: &Path) {
+    let directory = copies_directory(cache, repository);
+    for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+        if entry.file_name().as_encoded_bytes().starts_with(b"review-") {
+            remove(repository, &entry.path());
+        }
+    }
+    if let Ok(_choice) = lock_choice(&directory) {
+        for free in free_copies(&directory) {
+            if free.exists && is_old(&free.copy.worktree.with_extension("lock")) {
+                remove(repository, &free.copy.worktree);
+            }
+        }
+    }
+    let list = [
+        "for-each-ref",
+        "--format=%(refname:lstrip=2)",
+        "refs/pepe/review-*",
+    ];
+    let names = git::run(repository, &list, LOCAL_TIMEOUT).unwrap_or_default();
+    for name in names.lines() {
+        let mark = directory.join(USED_REQUESTS).join(name);
+        if !mark.exists() {
+            mark_used(&directory, name);
+        } else if is_old(&mark) {
+            for namespace in ["refs/pepe", "refs/pepe-base"] {
+                let reference = format!("{namespace}/{name}");
+                let _ = git::run(repository, &["update-ref", "-d", &reference], LOCAL_TIMEOUT);
+            }
+            let _ = fs::remove_file(mark);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
+
+    use super::*;
+    use crate::{infra::util::TempDir, vcs::merge_requests::fetch};
+
+    const FILE_COUNT: usize = 300;
+
+    /// Сервер с основной веткой, проект и каталог кэша. Запрос с номером N меняет `file-N`,
+    /// удаляет `gone-N` и добавляет `new-N`.
+    struct Bench {
+        root: TempDir,
+        cache: PathBuf,
+        project: PathBuf,
+    }
+
+    fn run(directory: &Path, arguments: &[&str]) -> String {
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+
+        git::run(directory, &[&identity, arguments].concat(), LOCAL_TIMEOUT).unwrap()
+    }
+
+    impl Bench {
+        fn new(name: &str) -> Self {
+            let root = TempDir::new(name);
+            let (cache, project) = (root.join("cache"), root.join("project"));
+            let server = root.join("server");
+            for directory in [&server, &project] {
+                fs::create_dir_all(directory).unwrap();
+            }
+            run(&server, &["init", "-q", "-b", "main"]);
+            for index in 0..FILE_COUNT {
+                fs::write(server.join(format!("file-{index}")), "прежний\n").unwrap();
+            }
+            for number in 1..=5 {
+                fs::write(server.join(format!("gone-{number}")), "").unwrap();
+            }
+            fs::write(server.join(".gitignore"), "vendor/\n").unwrap();
+            run(&server, &["add", "-A"]);
+            run(&server, &["commit", "-q", "-m", "начало"]);
+            run(&project, &["init", "-q", "-b", "work"]);
+            let address = server.to_string_lossy();
+            run(&project, &["remote", "add", "origin", &address]);
+            fs::create_dir(project.join("vendor")).unwrap();
+            fs::write(project.join(".gitignore"), "vendor/\n").unwrap();
+            let bench = Bench {
+                root,
+                cache,
+                project,
+            };
+            for number in 1..=5 {
+                bench.change(number, "новый\n");
+            }
+
+            bench
+        }
+
+        /// Ставит на сервере запрос `number`, где в файле запроса текст `text`.
+        fn change(&self, number: u64, text: &str) {
+            let server = self.root.join("server");
+            run(&server, &["checkout", "-q", "--detach", "main"]);
+            fs::write(server.join(format!("file-{number}")), text).unwrap();
+            fs::write(server.join(format!("new-{number}")), text).unwrap();
+            fs::remove_file(server.join(format!("gone-{number}"))).unwrap();
+            run(&server, &["add", "-A"]);
+            run(&server, &["commit", "-q", "-m", "запрос"]);
+            let reference = format!("refs/merge-requests/{number}/head");
+            run(&server, &["update-ref", &reference, "HEAD"]);
+            run(&server, &["checkout", "-q", "main"]);
+        }
+
+        fn fetch(&self, number: u64) -> PreparedRequest {
+            let link = format!("https://git.x/a/b/-/merge_requests/{number}");
+            let request = git::parse_merge_request(&link).unwrap();
+
+            fetch(&self.cache, &self.project, &request, None).unwrap()
+        }
+
+        fn lay_out(
+            &self,
+            number: u64,
+            current: Option<&Arc<ReviewCopy>>,
+        ) -> Result<Arc<ReviewCopy>, String> {
+            lay_out_in(&self.cache, &self.fetch(number), current.cloned())
+        }
+
+        fn directory(&self) -> PathBuf {
+            copies_directory(&self.cache, &self.project)
+        }
+    }
+
+    fn read(copy: &ReviewCopy, name: &str) -> String {
+        fs::read_to_string(copy.worktree.join(name)).unwrap_or_default()
+    }
+
+    /// Запрос, файлы которого лежат в копии.
+    fn shown(copy: &ReviewCopy) -> Vec<u64> {
+        let is_shown = |number: &u64| {
+            let changed = read(copy, &format!("file-{number}")) == "новый\n";
+            let added = copy.worktree.join(format!("new-{number}")).exists();
+            let deleted = !copy.worktree.join(format!("gone-{number}")).exists();
+            assert!(changed == added && added == deleted, "{number}");
+
+            changed
+        };
+
+        (1..=5).filter(is_shown).collect()
+    }
+
+    /// Время изменения и номер каждого файла: переписанный файл получает другие.
+    fn stamps(directory: &Path) -> BTreeMap<String, (i64, i64, u64)> {
+        let entries = fs::read_dir(directory).unwrap().flatten();
+        let files = entries.filter(|entry| entry.path().is_file());
+
+        files
+            .map(|entry| {
+                let metadata = entry.metadata().unwrap();
+                let stamp = (metadata.mtime(), metadata.mtime_nsec(), metadata.ino());
+
+                (entry.file_name().into_string().unwrap(), stamp)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn next_request_rewrites_only_the_files_that_differ() {
+        let bench = Bench::new("copies-switch");
+        let first = bench.lay_out(1, None).unwrap();
+        assert_eq!(shown(&first), [1]);
+        assert!(first.worktree.join("vendor").is_symlink());
+        let before = stamps(&first.worktree);
+        let second = bench.lay_out(2, Some(&first)).unwrap();
+        assert_eq!(second.worktree, first.worktree);
+        assert_eq!(shown(&second), [2]);
+        assert!(second.worktree.join("vendor").is_symlink());
+        let after = stamps(&second.worktree);
+        let rewritten: Vec<&str> = (after.iter())
+            .filter(|(name, stamp)| before.get(*name) != Some(stamp))
+            .map(|(name, _)| &**name)
+            .collect();
+        assert_eq!(rewritten, ["file-1", "file-2", "gone-1", "new-2"]);
+        assert!(after.len() > FILE_COUNT);
+        // Окно закрыли: копию переключает другое.
+        drop((first, second));
+        let third = bench.lay_out(3, None).unwrap();
+        assert_eq!(shown(&third), [3]);
+        assert_eq!(stamps(&third.worktree)["file-9"], before["file-9"]);
+        assert!(!bench.directory().join("view-2").exists());
+    }
+
+    /// Каждое значение `ReviewCopy` здесь - своё окно: замки разных открытий файла друг другу мешают
+    /// и в одном процессе.
+    #[test]
+    fn request_open_in_another_window_stays_in_its_copy() {
+        let bench = Bench::new("copies-windows");
+        let first = bench.lay_out(1, None).unwrap();
+        let before = stamps(&first.worktree);
+        let second = bench.lay_out(2, None).unwrap();
+        assert_ne!(second.worktree, first.worktree);
+        assert_eq!((shown(&first), shown(&second)), (vec![1], vec![2]));
+        assert_eq!(stamps(&first.worktree), before);
+        let third = bench.lay_out(3, None).unwrap();
+        let refusal = bench.lay_out(4, None).unwrap_err();
+        assert_eq!(refusal, t(UiText::AllReviewsBusy));
+        assert_eq!(shown(&bench.lay_out(4, Some(&third)).unwrap()), [4]);
+
+        // Из свободных берётся та, где запрос уже лежит, а нет такой - самая давняя.
+        let (old, recent) = (second.worktree.clone(), first.worktree.clone());
+        drop((first, second));
+        for (worktree, age) in [(&old, 60), (&recent, 30)] {
+            let lock = lock_file(&worktree.with_extension("lock")).unwrap();
+            let time = SystemTime::now() - Duration::from_secs(age);
+            lock.set_modified(time).unwrap();
+        }
+        let again = bench.lay_out(1, None).unwrap();
+        assert_eq!(again.worktree, recent);
+        drop(again);
+        let other = bench.lay_out(5, None).unwrap();
+        assert_eq!((&other.worktree, shown(&other)), (&old, vec![5]));
+    }
+
+    #[test]
+    fn edits_and_commits_in_the_copy_are_not_lost() {
+        let bench = Bench::new("copies-edits");
+        let copy = bench.lay_out(1, None).unwrap();
+        for file in ["file-7", "своё"] {
+            fs::write(copy.worktree.join(file), "правка\n").unwrap();
+            let refusal = bench.lay_out(2, Some(&copy)).unwrap_err();
+            assert!(refusal.contains("stash -u"), "{refusal}");
+            assert_eq!(
+                (shown(&copy), read(&copy, file)),
+                (vec![1], "правка\n".into())
+            );
+            run(&copy.worktree, &["stash", "-u"]);
+        }
+        // Свежее состояние того же запроса правок в других файлах не трогает.
+        fs::write(copy.worktree.join("file-7"), "правка\n").unwrap();
+        bench.change(1, "новее\n");
+        bench.lay_out(1, Some(&copy)).unwrap();
+        assert_eq!(read(&copy, "file-1"), "новее\n");
+        assert_eq!(read(&copy, "file-7"), "правка\n");
+
+        run(&copy.worktree, &["commit", "-q", "-a", "-m", "своё"]);
+        let commit = run(&copy.worktree, &["rev-parse", "HEAD"]);
+        let refusal = bench.lay_out(2, Some(&copy)).unwrap_err();
+        assert!(refusal.contains(commit.trim()), "{refusal}");
+        run(&copy.worktree, &["branch", "сохранено"]);
+        assert_eq!(shown(&bench.lay_out(2, Some(&copy)).unwrap()), [2]);
+    }
+
+    /// Запрос на сервере переписали, и его прежняя голова осталась только в копии: терять в ней
+    /// нечего.
+    #[test]
+    fn replaced_head_of_the_request_is_not_a_commit_of_the_user() {
+        let bench = Bench::new("copies-replaced");
+        let copy = bench.lay_out(1, None).unwrap();
+        bench.change(1, "переписан\n");
+        bench.fetch(1);
+        assert_eq!(shown(&bench.lay_out(2, Some(&copy)).unwrap()), [2]);
+    }
+
+    #[test]
+    fn interrupted_switch_is_finished() {
+        let bench = Bench::new("copies-interrupted");
+        let copy = bench.lay_out(1, None).unwrap();
+        fs::write(copy.worktree.join("file-2"), "нов").unwrap();
+        fs::write(copy.worktree.join("new-2"), "нов").unwrap();
+        fs::write(copy.worktree.join("new-3"), "").unwrap();
+        fs::write(bench.project.join(".git/worktrees/view-1/index.lock"), "").unwrap();
+        write_contents(&copy.lock(), &Contents::Switching).unwrap();
+        assert_eq!(shown(&bench.lay_out(2, Some(&copy)).unwrap()), [2]);
+        let status = run(&copy.worktree, &["status", "--porcelain"]);
+        assert_eq!(status, "?? vendor\n");
+    }
+
+    #[test]
+    fn failed_switch_leaves_the_former_request() {
+        let bench = Bench::new("copies-failed");
+        let copy = bench.lay_out(1, None).unwrap();
+        let missing = PreparedRequest {
+            head: "1".repeat(40),
+            ..bench.fetch(2)
+        };
+        assert!(copy.show(&bench.cache, &missing, false).is_err());
+        assert_eq!(shown(&copy), [1]);
+        assert!(read_contents(&copy.lock()).is_of(&request_name(1)));
+    }
+
+    /// Свежее состояние запроса, который в копии уже сменили, её не трогает.
+    #[test]
+    fn late_refresh_does_not_bring_the_former_request_back() {
+        let bench = Bench::new("copies-late");
+        let copy = bench.lay_out(1, None).unwrap();
+        bench.lay_out(2, Some(&copy)).unwrap();
+        copy.show(&bench.cache, &bench.fetch(1), true).unwrap();
+        assert_eq!(shown(&copy), [2]);
+    }
+
+    #[test]
+    fn forgotten_copies_and_directories_of_requests_are_removed() {
+        let bench = Bench::new("copies-forgotten");
+        let directory = bench.directory();
+        let copies = [1, 2, 3].map(|number| bench.lay_out(number, None).unwrap());
+        // Каталоги, которые версии без общих копий завели каждому запросу.
+        let add = |name: &str, head: &str| {
+            let path = directory.join(name);
+            let path = path.to_string_lossy();
+            run(
+                &bench.project,
+                &["worktree", "add", "-q", "--detach", &path, head],
+            );
+        };
+        let own_name = request_name(4);
+        let head = bench.fetch(4).head;
+        add(&own_name, &head);
+        for name in [
+            "review-clean",
+            "review-edited",
+            "review-staged",
+            "review-committed",
+        ] {
+            add(name, &format!("refs/pepe-base/{own_name}"));
+        }
+        for name in ["review-edited", "review-staged", "review-committed"] {
+            fs::write(directory.join(name).join("file-1"), "правка\n").unwrap();
+        }
+        run(&directory.join("review-staged"), &["add", "-A"]);
+        let commit = ["commit", "-q", "-a", "-m", "своё"];
+        run(&directory.join("review-committed"), &commit);
+        // Голову этого запроса на сервере заменили: каталог убирает само скачивание.
+        bench.change(4, "переписан\n");
+        bench.fetch(4);
+        assert!(!directory.join(own_name).exists());
+
+        let old_time = SystemTime::now() - 2 * MAX_AGE;
+        let make_old = |path: &Path| lock_file(path).unwrap().set_modified(old_time).unwrap();
+        for copy in &copies {
+            make_old(&copy.worktree.with_extension("lock"));
+        }
+        let mark = |number| directory.join(USED_REQUESTS).join(request_name(number));
+        make_old(&mark(2));
+        fs::remove_file(mark(3)).unwrap();
+        let [first, second, third] = copies;
+        let worktrees = [&first, &second, &third].map(|copy| copy.worktree.clone());
+        fs::write(third.worktree.join("file-1"), "правка\n").unwrap();
+        drop((second, third));
+        remove_forgotten(&bench.cache, &bench.project);
+        let left = worktrees.map(|worktree| worktree.exists());
+        assert_eq!(left, [true, false, true], "открыта, забыта, с правками");
+        assert!(!directory.join("review-clean").exists());
+        for name in ["review-edited", "review-staged", "review-committed"] {
+            assert!(directory.join(name).exists(), "{name}");
+        }
+        for namespace in ["refs/pepe", "refs/pepe-base"] {
+            let has_reference = |number| {
+                let reference = format!("{namespace}/{}", request_name(number));
+                let arguments = ["rev-parse", "--verify", "-q", &reference];
+
+                git::run(&bench.project, &arguments, LOCAL_TIMEOUT).is_ok()
+            };
+            assert_eq!([1, 2, 3, 4].map(has_reference), [true, false, true, true]);
+        }
+        assert!(mark(3).exists() && !mark(2).exists());
+        let refusal = bench.lay_out(5, None).unwrap_err();
+        assert!(
+            refusal.contains("view-3"),
+            "самая давняя - с правками: {refusal}"
+        );
+        drop(first);
+    }
+}
