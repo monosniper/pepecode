@@ -155,13 +155,13 @@ fn typed_gitlab_is_stored_on_esc_close_and_project_change() {
         h.key("Ctrl+Shift+Comma");
         h.work();
         assert_eq!(selected_row(h), Some((3, 1)));
-        h.key("Right");
+        h.key("Enter");
         h.type_in("git.one");
         h.key("Esc");
         h.work();
         assert_eq!(selected_row(h), Some((3, 1)), "Esc закрыл поле, а не экран");
         assert_eq!(saved_gitlab(h), "git.one");
-        h.key("Right");
+        h.key("Enter");
         h.key("Ctrl+A");
         h.type_in("git.two");
         h.key("Ctrl+Comma");
@@ -176,7 +176,7 @@ fn typed_gitlab_is_stored_on_esc_close_and_project_change() {
             "с узлом первая - кнопка проверки"
         );
         h.key("Down");
-        h.key("Right");
+        h.key("Enter");
         h.key("Ctrl+A");
         h.type_in("git.three");
         let other_root = h.path("other");
