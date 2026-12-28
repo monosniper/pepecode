@@ -7,7 +7,7 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::harness::{Harness, in_both_orders};
+use super::harness::{BOUND_SHORTCUT, Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -331,7 +331,7 @@ fn shortcuts_without_effect_say_why() {
         in_both_orders(FILES, |h| {
             h.open("a.txt", false);
             h.bind(action);
-            h.key("Ctrl+Alt+K");
+            h.key(BOUND_SHORTCUT);
             h.settle();
             assert_eq!(h.tabs(), "!*a.txt|", "{action:?}");
             assert_eq!(h.notice(), Some((t(reason), Tone::Error)), "{action:?}");
@@ -354,7 +354,7 @@ fn shortcuts_without_tabs_say_that_there_are_none() {
     for (action, reason) in refusals {
         in_both_orders(FILES, |h| {
             h.bind(action);
-            h.key("Ctrl+Alt+K");
+            h.key(BOUND_SHORTCUT);
             h.settle();
             let expected = reason.map(|reason| (t(reason), Tone::Error));
             assert_eq!(h.notice(), expected, "{action:?}");

@@ -2,9 +2,10 @@
 //! дополнения и область под окошком.
 
 use pepe_lib::keymap::key_press::press;
+use pepe_ui::text::{UiText, t};
 
 use super::{
-    harness::{Harness, TITLE_BUTTON_Y, WIDTH, in_both_orders, pressed},
+    harness::{BOUND_SHORTCUT, Harness, TITLE_BUTTON_Y, WIDTH, in_both_orders, pressed},
     probes::{LIST, ObserverLog, ObserverLogView, ObserverProbeMsg},
 };
 use crate::{
@@ -553,5 +554,27 @@ fn release_of_the_right_button_does_not_end_the_left_drag() {
             .unwrap();
         let end_column = caret.selection.map(|(_, end)| end.column);
         assert_eq!(end_column, Some(8));
+    });
+}
+
+/// Точное сочетание области важнее сочетания окна с лишним Alt, но только там, где у области есть
+/// это действие.
+#[test]
+fn exact_shortcut_of_an_area_beats_a_loose_one_of_the_window() {
+    in_both_orders(FILES, |h| {
+        let opens_changes =
+            |h: &Harness| h.notice().map(|(text, _)| text) == Some(t(UiText::NoRepository));
+        h.open("a.txt", false);
+        h.key("Ctrl+F");
+        h.bind(KeyAction::FindCase);
+        h.key(BOUND_SHORTCUT);
+        h.settle();
+        assert_eq!(h.prompt().unwrap().switches, [true, false, false]);
+        assert!(!opens_changes(h));
+        h.key("Esc");
+        h.key("Ctrl+Shift+N");
+        h.key(BOUND_SHORTCUT);
+        h.settle();
+        assert!(opens_changes(h), "{:?}", h.notice());
     });
 }

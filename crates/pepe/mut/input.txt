@@ -290,3 +290,13 @@
 -        let Some((area, hit)) = self.area_at(at, is_ignored) else {
 -            return;
 -        };
+
+# input.4.60 сочетание окна с лишним модификатором важнее точного сочетания области
+@ exec/input/keys.rs
+-            return KeyMeaning::ContextAction(action);
++            _ = action;
+
+# input.4.61 точное сочетание действия, которого у области нет, отнимает нажатие у окна
+@ exec/input/keys.rs
+-        action.filter(|action| actions.contains(action))
++        action.filter(|_| !actions.is_empty())

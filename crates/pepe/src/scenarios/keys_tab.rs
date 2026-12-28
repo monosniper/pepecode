@@ -17,13 +17,18 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders};
+use super::{
+    harness::{BOUND_SHORTCUT, HEIGHT, Harness, WIDTH, in_both_orders},
+    vcs::both_repo,
+};
 use crate::{
     config::view::{CurrentSettings, Keymap},
     exec::{
         input::{Button, HitSpot},
         view::{Point, PointerTarget},
     },
+    file_ops::view::NAME,
+    files::view::TREE,
     settings_screen::view::{SCREEN, SettingsState},
 };
 
@@ -434,5 +439,36 @@ fn paste_goes_into_the_search_field() {
         assert!(actions.contains(&KeyAction::EditDuplicate), "{actions:?}");
         assert!(!actions.contains(&KeyAction::CodeDefinition), "{actions:?}");
         assert_eq!(h.text("a.txt"), "а\n");
+    });
+}
+
+/// Сочетание, записанное в настройках для действия дерева, работает в дереве, хотя с лишним Alt
+/// подходит и сочетание окна Ctrl+K. Прочие клавиши дерева работают, как раньше.
+#[test]
+fn shortcut_recorded_for_the_tree_works_in_it() {
+    both_repo(FILES, |h| {
+        open_keys_tab(h);
+        h.type_in(KeyAction::TreeNewFolder.name());
+        let (_, add_button) = spot_in_row(h, KeyAction::TreeNewFolder, |it| {
+            matches!(it, KeySpot::Add(_))
+        });
+        click(h, add_button);
+        h.key(BOUND_SHORTCUT);
+        click_spot(h, KeySpot::Confirm, add_button);
+        assert_eq!(shortcuts(h, KeyAction::TreeNewFolder), [BOUND_SHORTCUT]);
+        for _ in 0..3 {
+            h.key("Esc");
+        }
+        h.settle();
+        assert!(!h.is_visible(&SCREEN));
+
+        h.choose("a.txt");
+        for shortcut in [BOUND_SHORTCUT, "Shift+F6"] {
+            h.key(shortcut);
+            h.settle();
+            assert_eq!(h.focus(), NAME, "{shortcut}");
+            h.key("Esc");
+            assert_eq!(h.focus(), TREE, "{shortcut}");
+        }
     });
 }

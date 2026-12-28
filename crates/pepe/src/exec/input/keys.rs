@@ -179,7 +179,19 @@ impl KeyLookup<'_> {
         std::iter::successors(Some(context), parent_context).collect()
     }
 
-    fn interpret(&self, context: Context) -> KeyMeaning {
+    /// Действие области, которому назначено ровно это сочетание. Оно важнее сочетания окна, которое
+    /// подошло с лишним модификатором.
+    fn own_action(&self, context: Context, actions: &[KeyAction]) -> Option<KeyAction> {
+        let action = self.bindings.find_exact(self.shortcut?, context);
+
+        action.filter(|action| actions.contains(action))
+    }
+
+    /// Что нажатие значит для области с контекстом `context` и действиями `actions`.
+    fn interpret(&self, context: Context, actions: &[KeyAction]) -> KeyMeaning {
+        if let Some(action) = self.own_action(context, actions) {
+            return KeyMeaning::ContextAction(action);
+        }
         let ctrl = self.are_modifiers_held(Mods::CTRL);
         let global = self.find(&[Context::Global]);
         let context_action = || self.find(&[context]);
@@ -524,7 +536,7 @@ impl Exec {
                 continue;
             };
             let meaning = normalize_enter(
-                key_lookup.interpret(key_handling.context),
+                key_lookup.interpret(key_handling.context, view.actions),
                 key_handling.context,
                 view,
             );

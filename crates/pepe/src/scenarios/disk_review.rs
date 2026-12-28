@@ -4,7 +4,7 @@
 use pepe_lib::platform::{mode, set_mode};
 use pepe_ui::text::{UiText, t};
 
-use super::harness::{Harness, WriteFailure, in_both_orders};
+use super::harness::{BOUND_SHORTCUT, Harness, WriteFailure, in_both_orders};
 use crate::{
     disk::msg::DiskMsg,
     exec::{ComponentCall, ComponentId, input::KeyAction, view::FileQuestion},
@@ -440,7 +440,7 @@ fn wrap_switched_under_a_question_checks_nothing() {
         h.key("x");
         h.change_on_disk("a.rs", "снаружи\n");
         let initial_wrap = h.is_wrapped();
-        h.key("Ctrl+Alt+K");
+        h.key(BOUND_SHORTCUT);
         assert_eq!((h.is_wrapped(), h.questions()), (!initial_wrap, 1));
         assert!(!started_works(h).contains(&"check"));
     });
