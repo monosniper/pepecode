@@ -139,10 +139,6 @@ pub fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
-pub fn uuid() -> Result<String, String> {
-    Err(t(UiText::Unsupported).into())
-}
-
 pub fn sha256(_: &Path, _: Duration) -> Result<String, String> {
     Err(t(UiText::Unsupported).into())
 }

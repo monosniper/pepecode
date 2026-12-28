@@ -38,7 +38,6 @@ fn restart_note(warning: RestartWarning) -> &'static str {
     t(match warning {
         RestartWarning::Nothing => UiText::RestartKeepsTabs,
         RestartWarning::Tabs => UiText::RestartLosesTabs,
-        RestartWarning::Chat => UiText::RestartStopsClaude,
     })
 }
 

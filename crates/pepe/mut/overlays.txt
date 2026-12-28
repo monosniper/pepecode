@@ -10,12 +10,6 @@
 -                action: (spot == HitSpot::Encoding).then_some(Action::Menu),
 +                action: None,
 
-# overlays.07 строка сообщения отдаёт фокус нажатием мимо
-@ claude_chats/line.rs
-                 closes_on_outside_click: false,
--                keeps_focus: true,
-+                keeps_focus: false,
-
 # overlays.08 строку с фокусом не спрашивают
 @ exec/input/pointer.rs
 -        if let Some(area) = (self.focus_target(&area))

@@ -19,7 +19,7 @@
 | `libloading` | загрузка грамматик tree-sitter из `.so` |
 | `toml` | описания языков `languages/`; только при сборке |
 | `imara-diff` | сопоставление строк и слов двух версий текста |
-| `serde_json` | JSON для обмена с языковым сервером и Claude Code |
+| `serde_json` | JSON для обмена с языковым сервером |
 | `lsp-types` | типы сообщений протокола языкового сервера |
 | `png` | декодирование PNG для показа картинки во вкладке |
 | `zune-jpeg`, `zune-core` | декодирование JPEG |
@@ -58,7 +58,7 @@
 
 ## Исполнитель и компоненты
 
-Редактор - исполнитель (`crates/pepe/src/exec`) и 31 компонент, по модулю на каждый: `Texts`, `Panes`, `Layout`, `History`, `Disk`, `UnsavedChanges`, `Files`, `FileOps`, `Session`, `Config`, `SettingsScreen`, `Requirements`, `Popup`, `Status`, `Search`, `Highlighting`, `Servers`, `Diag`, `Hints`, `FileOutline`, `Completion`, `Nav`, `SymbolRename`, `Formatting`, `Vcs`, `Changes`, `Diffs`, `Viewers`, `Preview`, `ClaudeChats`, `Updates`. Список - в `crates/pepe/src/registry.rs`.
+Редактор - исполнитель (`crates/pepe/src/exec`) и 30 компонентов, по модулю на каждый: `Texts`, `Panes`, `Layout`, `History`, `Disk`, `UnsavedChanges`, `Files`, `FileOps`, `Session`, `Config`, `SettingsScreen`, `Requirements`, `Popup`, `Status`, `Search`, `Highlighting`, `Servers`, `Diag`, `Hints`, `FileOutline`, `Completion`, `Nav`, `SymbolRename`, `Formatting`, `Vcs`, `Changes`, `Diffs`, `Viewers`, `Preview`, `Updates`. Список - в `crates/pepe/src/registry.rs`.
 
 - Компонент пишет только своё состояние и читает чужое через опубликованное (`view.rs`): вид - функция от отслеживаемого состояния (`TrackedState`) компонента; виды одного типа (`ViewType`) различаются id (вид одного текста, одной области). Исполнитель пересчитывает вид, когда изменено состояние, от которого вид зависит, или сменилось прочитанное им чужое, и публикует изменившееся.
 - Другим компонент пишет сообщениями (`msg.rs`); сообщение доставляет исполнитель по стеку шагов (`step_stack`).

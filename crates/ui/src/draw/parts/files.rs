@@ -2,7 +2,7 @@
 
 pub(crate) mod tree;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pepe_core::{Tree, is_outside_project};
 
@@ -315,54 +315,6 @@ impl Painter<'_> {
                 disabled: false,
             };
             self.icon_button((icon, theme.dim), ghost);
-        }
-    }
-
-    /// Рисует список в панели файлов `rect`, прокрученный до строки `top`. У каждой строки -
-    /// подпись и файл, о котором она; пустой путь - строка не о файле.
-    pub fn files_list<'a>(
-        &mut self,
-        rect: PixelRect,
-        rows: impl Iterator<Item = (&'a str, &'a Path)>,
-        (selected, hovered): (usize, Option<usize>),
-        top: f64,
-    ) {
-        let (theme, scale) = (&self.style.theme, self.style.scale);
-        let PixelRect { width, height, .. } = rect;
-        self.out.fill((0.0, width as f32), 0, height, theme.chrome);
-        let row_height = row_height(scale.ui);
-        let left = self.scaled(SPACE);
-        let mut visible = visible_rows(top, row_height, height, usize::MAX).peekable();
-        let first_visible = visible.peek().map_or(0, |&(index, _)| index);
-        for ((index, (text, path)), (_, row_top)) in
-            rows.enumerate().skip(first_visible).zip(visible)
-        {
-            let row_state = match index == selected {
-                true => RowState::Selected,
-                false => RowState::Plain,
-            };
-            let row_colors = self.row(RowBackground {
-                rect: Rect {
-                    left,
-                    top: row_top,
-                    width: width as f32 - 2.0 * left,
-                    height: row_height,
-                },
-                mark: row_state,
-                hovered: hovered == Some(index),
-                surface: Surface::Chrome,
-            });
-            let name = path.file_name().map(|name| name.to_string_lossy());
-            let text_left = match name {
-                Some(name) => {
-                    let (icon, color) = self.file_icon(&name, row_colors.faint);
-
-                    self.row_icon(icon, (left, row_top, row_height), color)
-                }
-                None => left,
-            };
-            let text_top = scale.centered(Face::Body, row_top, row_height);
-            self.write(Face::Body, text, (text_left, text_top), theme.text);
         }
     }
 

@@ -4,7 +4,6 @@
 #[macro_use]
 pub mod infra;
 
-pub mod chat;
 pub mod config;
 pub mod diag;
 pub mod editor;

@@ -1,7 +1,6 @@
 //! Всё, чем редактор обращается к машине: типаж `System`, его настоящая реализация, окно и потоки
 //! работ.
 
-mod chat_processes;
 mod clipboard;
 mod folder_watcher;
 mod grammar_pool;
@@ -29,7 +28,6 @@ use std::{
 };
 
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
-pub use pepe_lib::chat::ChatUpdate;
 pub use pepe_lib::diag::{
     CheckResults,
     checks::{CheckJob, CheckTarget},
@@ -70,8 +68,6 @@ pub use pepe_lib::{
 use pepe_ui::{markdown::Block, picture::Picture, syntax::FileHighlight, text::UiLanguage};
 use serde_json::Value;
 
-#[cfg(test)]
-pub(crate) use chat_processes::saved_chats;
 #[cfg(test)]
 pub(crate) use clipboard::SystemClipboard;
 pub use clipboard::{ClipboardRead, ClipboardReadFn, ClipboardText};
@@ -144,24 +140,6 @@ pub enum WatchEvent {
     EventsLost,
     /// За каталогом следить не удалось. Приходит только в одну подписку: причина у всех одна.
     Refused(String),
-}
-
-/// Как запустить чат: команда из настроек, рабочий каталог, номер сессии и файл стенограммы, в
-/// который дописываются ответы.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ChatStart {
-    pub command: String,
-    pub root: PathBuf,
-    pub session: String,
-    pub transcript: PathBuf,
-}
-
-/// Что пришло от процесса чата. Последним приходит `Update(ChatUpdate::Ended)`.
-#[derive(Debug)]
-pub enum ChatEvent {
-    /// Процесс запущен или не запустился.
-    Launched(Result<(), String>),
-    Update(ChatUpdate),
 }
 
 /// Операционная система. В ней же и корзина (`Trash`).
@@ -273,25 +251,14 @@ pub trait System: Trash + Send + Sync {
     /// Сообщает серверу, что ответ на вопрос не нужен. Он мог уже и прийти.
     fn cancel_request(&self, server: SubscriptionId, request: RequestId);
 
-    /// Создаёт стенограмму нового чата в каталоге `home`: имя файла - номер новой сессии; первая
-    /// строка - `title`.
-    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
-    /// Запускает процесс чата. Его ответы дописываются и в файл стенограммы.
-    fn start_chat(&self, start: ChatStart, sender: SubscriptionSender<ChatEvent>);
-    fn send_to_chat(&self, chat: SubscriptionId, text: &str);
-    /// Отвечает на запрос разрешения `id`; `input` - входные данные вызова, `None` - отказ.
-    fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>);
-    /// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху.
-    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String>;
-
     /// Команда запуска сервера `entry` для проекта `root`. Если его нет, сначала ставит его.
     fn find_or_install_server(
         &self,
         entry: &ServerEntry,
         root: &Path,
     ) -> Result<Vec<OsString>, String>;
-    /// Проверяет, что из нужного редактору есть на машине; `claude` - команда чата.
-    fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
+    /// Проверяет, что из нужного редактору есть на машине.
+    fn check_environment(&self, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, installable: Installable) -> InstallResult;
     /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает

@@ -99,14 +99,8 @@ pub enum DiskMsg {
         revision: u64,
         answer: Answer<Result<RereadFile, String>>,
     },
-    /// Сверить открытый файл с диском: его записали не через текст (чат, настройки).
+    /// Сверить открытый файл с диском: его записали не через текст (файл настроек).
     Recheck(PathBuf),
-    /// Чат, который ведёт стенограмму `path`, начался (`live`) или кончился. Пока он идёт, с диском
-    /// её не сверяют: во вкладке может быть больше, чем в файле.
-    ChatTranscript {
-        path: PathBuf,
-        live: bool,
-    },
     Ask(DiskRequest, Responder<super::Disk>),
     Withdrawn(QuestionId),
 }

@@ -11,13 +11,6 @@ use super::{EDITS, Editor, Motion};
 use crate::buffer::TextPosition;
 
 impl Editor {
-    pub(super) fn append(&mut self, text: &str) -> bool {
-        let end = self.buffer.len_chars();
-        self.buffer.replace(end..end, text);
-
-        !text.is_empty()
-    }
-
     /// Отступ строки `line` до символа `column`.
     pub(super) fn indent(&self, line: usize, column: usize) -> String {
         (self.buffer.content(line).chars())
@@ -843,23 +836,6 @@ mod tests {
         assert!(!editor.apply(Command::Duplicate));
         assert!(!editor.is_dirty());
         assert_eq!(editor.buffer().line_len(0), 0);
-    }
-
-    #[test]
-    fn appended_text_leaves_cursor_selection_and_history_alone() {
-        let mut editor = Editor::new(buffer("append", "раз\nдва"));
-        editor.apply(Command::Type("я".into()));
-        editor.apply(Command::Saved(editor.state()));
-        place(&mut editor, 0, 1, false);
-        place(&mut editor, 1, 2, true);
-        let selection = editor.selection();
-
-        assert!(editor.apply(Command::Append("\nтри".into())));
-        assert_eq!(text(&editor), "яраз\nдва\nтри");
-        assert_eq!(editor.selection(), selection);
-        assert!(!editor.is_dirty());
-        editor.apply(Command::Undo);
-        assert_eq!(text(&editor), "раз\nдва\nтри");
     }
 
     #[test]

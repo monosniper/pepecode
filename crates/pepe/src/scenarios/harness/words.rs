@@ -156,7 +156,6 @@ impl Harness {
             "InstallingServer" => "Providing",
             "ScanningProject" => "Indexing",
             "IndexingUsages" => "Referencing",
-            "ReadingChats" => "Searching",
             other => other,
         };
 

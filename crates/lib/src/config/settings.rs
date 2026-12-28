@@ -18,7 +18,6 @@ use crate::{lang::syntax::Language, theme::Theme};
 /// Пределы размера шрифта интерфейса и кода. Действуют в файле, на экране настроек и при
 /// Ctrl+колесе.
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
-const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
 pub fn template() -> &'static str {
@@ -58,8 +57,6 @@ pub struct Settings {
     /// Узел GitLab. Токен из `GITLAB_TOKEN` отправляется только ему. Пустая
     /// строка - узел не задан.
     pub gitlab: String,
-    /// Команда запуска Claude Code для чатов.
-    pub claude: String,
     /// Свои проверки кода и что они проверяют: только изменённые файлы или весь проект.
     pub checks: Vec<Check>,
     pub whole_project: bool,
@@ -138,7 +135,6 @@ impl Default for Settings {
             languages: [true; Language::MODULES.len()],
             servers: std::array::from_fn(|_| ServerOverride::default()),
             gitlab: String::new(),
-            claude: CLAUDE.to_owned(),
             checks: Vec::new(),
             whole_project: false,
             wrap: false,
@@ -296,7 +292,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     (settings, in_order(problems))
 }
 
-/// Применяет ключ без группы: тему, стиль, область проверок, шрифт, перенос строк, команду Claude,
+/// Применяет ключ без группы: тему, стиль, область проверок, шрифт, перенос строк,
 /// узел GitLab.
 fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineError> {
     match key {
@@ -324,7 +320,6 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             Ok(size) if FONT_SIZES.contains(&size) => settings.code_size = Some(size),
             _ => return Err(Phrase::BadCodeSize(&value).to_string().into()),
         },
-        "claude" => settings.claude = value.to_owned(),
         "wrap" => settings.wrap = switch(t(UiText::WrapSetting), value)?,
         "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
         "inlay_hints" => settings.inlays = switch(t(UiText::InlayHints), value)?,
@@ -619,12 +614,10 @@ mod tests {
     #[test]
     fn plain_keys_are_known_and_applied() {
         let of = |text: &str| parse(text);
-        let (settings, errors) =
-            of("checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\nclaude = claude --x\n");
+        let (settings, errors) = of("checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\n");
         assert!(errors.is_empty() && settings.unknown_keys.is_empty());
         assert!(settings.whole_project);
         assert_eq!(settings.gitlab, "git.x-y.z:80");
-        assert_eq!(settings.claude, "claude --x");
         assert!(!of("checks.scope = changed\n").0.whole_project);
         for bad in ["checks.scope = x\n", "gitlab = -x\n", "gitlab = a/b\n"] {
             assert_eq!(of(bad).1.len(), 1, "{bad}");
@@ -651,9 +644,10 @@ mod tests {
 
     #[test]
     fn hash_in_quotes_is_not_a_comment() {
-        let command = r#"claude --append-system-prompt "a #b" 'c # d'"#;
+        let command = r#"grep --regexp "a #b" 'c # d'"#;
         assert_eq!(strip_comment(&format!("{command} # \"e")), command);
-        assert_eq!(parse(&format!("claude = {command}\n")).0.claude, command);
+        let settings = parse(&format!("check.own = {command}\n")).0;
+        assert_eq!(settings.checks[0].command, command);
         assert_eq!(strip_comment(r#"echo "a\" # b" # c"#), r#"echo "a\" # b""#);
         // Незакрытая кавычка комментарий не прячет.
         assert_eq!(strip_comment("echo don't # c"), "echo don't");

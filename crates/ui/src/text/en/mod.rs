@@ -163,7 +163,6 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::WorkMoving => "Moving",
         UiText::WorkCopying => "Copying",
         UiText::Changes => "Changes",
-        UiText::List => "List",
         UiText::Tab => "Tab",
         UiText::SectionView => "Appearance",
         UiText::SectionLanguages => "Languages",
@@ -195,16 +194,13 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::PackageNote => "Installed by the system, which will ask for the administrator password",
         UiText::OwnInstallNote => "Installed automatically, with progress in the status bar",
         UiText::InstallerFailed => "the installer stopped with an error",
-        UiText::ClaudeSetupNote => "To install Claude Code, follow the instructions on its page",
         UiText::RustSetupNote => "To install cargo and rustup, follow the instructions on their page",
         UiText::ForVideo => "video previews",
         UiText::ForGit => "branches and blame",
         UiText::ForDownload => "downloading the language server",
-        UiText::ForChat => "Claude chats",
         UiText::WorkInstalling => "Installing",
         UiText::UseBzip2 => "bzip2 archives",
         UiText::UseZstd => "zstd archives",
-        UiText::UseClaude => "Claude chats",
         UiText::UseNode => "JavaScript and TypeScript server",
         UiText::UseRust => "installing servers with cargo and rustup",
         UiText::ThemeGraphite => "Graphite",
@@ -294,7 +290,6 @@ PATH is a file or a project folder; without it, the last project opens.
         UiText::CancelDownload => "Cancel",
         UiText::RestartKeepsTabs => "Takes effect after a restart. Your tabs and cursors will be restored.",
         UiText::RestartLosesTabs => "Takes effect after a restart. The tabs in this window won't be restored.",
-        UiText::RestartStopsClaude => "Takes effect after a restart. It will interrupt Claude's response.",
         UiText::UnpackingVersion => "Unpacking and verifying",
         UiText::UpdatesNotConfigured => "update checks aren't configured",
         UiText::NotInstalledVersion => "the pepe command doesn't point to an installed version",
@@ -417,10 +412,6 @@ language.rust = on
 # Equal, Backquote, Space; arrows Left, Right, Up, Down; PageUp, PageDown; numpad Num0-Num9,
 # NumAdd, NumSubtract, NumMultiply, NumDivide, NumDecimal.
 # key.code.signature = none
-
-# Claude Code chats: the launch command (chats are hidden in the editor for now).
-# The permission mode and model are set by its arguments.
-# claude = claude --permission-mode acceptEdits
 ",
         UiText::CheckTemplate => "#!/bin/sh
 # A custom PepeCode check. Takes file paths and prints issues as
@@ -483,15 +474,8 @@ done
         UiText::GhNotInstalled => "gh is not installed",
         UiText::Recent => "Recent",
         UiText::NoChangedLines => "No changed lines in this file",
-        UiText::ChatEnded => "Claude chat ended: the next message in its tab will start it again",
-        UiText::NoSavedChats => "No saved chats",
-        UiText::ClaudeLabel => "Claude: ",
         UiText::NoHome => "HOME is not set",
-        UiText::EmptyClaudeCommand => "the claude command is empty",
-        UiText::ClaudeNoPipes => "claude has no input and output pipes",
-        UiText::UserDenied => "denied by the user",
         UiText::InternalError => "Internal error, see the log for details",
-        UiText::EmptyCommand => "the command is empty",
         UiText::UnitB => "B",
         UiText::UnitKb => "KB",
         UiText::UnitMb => "MB",
@@ -594,7 +578,6 @@ done
         UiText::Unsupported => "not supported on this system: pepe runs only on Linux",
         UiText::ServerStopped => "Language server stopped",
         UiText::HighlightStopped => "The syntax highlighting thread stopped: see the log for details",
-        UiText::ChatLimit => "[subscription limit reached]",
         UiText::SvgFailed => "SVG rendering stopped with an error",
         UiText::SvgNoSize => "no dimensions: width and height or viewBox",
         UiText::SvgTooLarge => "the SVG image doesn't fit in memory",

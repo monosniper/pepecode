@@ -189,8 +189,6 @@ impl Harness {
         is_order_reversed: bool,
     ) -> Self {
         panic_injection::inject(None);
-        // У потока теста могли остаться стенограммы чатов прошлого сценария.
-        pepe_lib::chat::fresh();
         text::set_language(UiLanguage::Russian);
         let state = FakeState {
             capabilities: Some(default_capabilities()),
@@ -276,7 +274,6 @@ impl Harness {
             .watches
             .keys()
             .chain(state.servers.keys())
-            .chain(state.chats.keys())
             .copied()
             .collect();
         assert!(

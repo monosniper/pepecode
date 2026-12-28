@@ -51,18 +51,13 @@ use pepe_ui::{
 use serde_json::Value;
 
 use super::{
-    ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
-    FileStamp, FormatError, FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest,
-    InstallResult, Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest,
-    ProjectMatches, ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy,
-    SaveDialog, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
-    UserResult, WakeFn, WatchEvent, WriteError,
-    chat_processes::{self, ChatProcesses},
-    clipboard::SystemClipboard,
-    folder_watcher::FolderWatcher,
-    is_web_address, project,
-    server_processes::ServerProcesses,
-    store,
+    CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp, FormatError,
+    FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InstallResult,
+    Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches,
+    ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog,
+    SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn,
+    WatchEvent, WriteError, clipboard::SystemClipboard, folder_watcher::FolderWatcher,
+    is_web_address, project, server_processes::ServerProcesses, store,
 };
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
@@ -79,7 +74,6 @@ pub struct RealSystem {
     state: Option<PathBuf>,
     watcher: FolderWatcher,
     servers: ServerProcesses,
-    chats: ChatProcesses,
     system_clipboard: Mutex<SystemClipboard>,
     /// Аварийные копии этого окна.
     copies: Mutex<WindowCopies>,
@@ -95,8 +89,7 @@ impl RealSystem {
         RealSystem {
             state,
             watcher: FolderWatcher::new(wake.clone()),
-            servers: ServerProcesses::new(wake.clone()),
-            chats: ChatProcesses::new(wake),
+            servers: ServerProcesses::new(wake),
             system_clipboard: Mutex::default(),
             copies: Mutex::default(),
             git_objects: Objects::default(),
@@ -142,7 +135,6 @@ impl RealSystem {
     /// Окно закрыто: останавливает процессы редактора.
     pub fn close(&self) {
         self.servers.close();
-        self.chats.close();
     }
 }
 
@@ -327,26 +319,6 @@ impl System for RealSystem {
         self.servers.cancel_request(server, request);
     }
 
-    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
-        chat_processes::create_transcript(home, title)
-    }
-
-    fn start_chat(&self, start: ChatStart, sender: SubscriptionSender<ChatEvent>) {
-        self.chats.start_chat(start, sender);
-    }
-
-    fn send_to_chat(&self, chat: SubscriptionId, text: &str) {
-        self.chats.say(chat, text);
-    }
-
-    fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
-        self.chats.permit(chat, id, input);
-    }
-
-    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-        chat_processes::saved_chats(home)
-    }
-
     fn find_or_install_server(
         &self,
         entry: &ServerEntry,
@@ -355,11 +327,10 @@ impl System for RealSystem {
         registry::find_or_install(entry, root)
     }
 
-    fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
+    fn check_environment(&self, servers: &[ServerEntry]) -> Vec<Requirement> {
         let data = platform::data().unwrap_or_default();
 
         environment::check_environment(
-            claude,
             servers,
             find_program,
             platform::is_executable,
@@ -606,7 +577,6 @@ impl System for RealSystem {
     fn stop_subscription(&self, id: SubscriptionId) {
         self.watcher.stop(id);
         self.servers.stop(id);
-        self.chats.stop(id);
     }
 }
 

@@ -124,8 +124,6 @@ pub enum AreaKind {
     /// детей.
     InputLine {
         closes_on_outside_click: bool,
-        /// Нажатие мимо не отнимает у неё фокус: так у строк ссылки и сообщения.
-        keeps_focus: bool,
         /// Лежит над затемнением и экраном настроек: так у окошка веток.
         above_backdrop: bool,
     },

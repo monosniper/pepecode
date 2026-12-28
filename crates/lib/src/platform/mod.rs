@@ -25,7 +25,6 @@
 //!   `state`, `cache`, `data_home`, `data`);
 //! - язык интерфейса, если он не выбран в настройках, - по `LC_ALL`, `LC_MESSAGES` и `LANG`
 //!   (`ui_language`);
-//! - случайный UUID даёт ядро через `/proc/sys/kernel/random/uuid` (`uuid`);
 //! - закрыт ли файл для записи и можно ли его запустить, проверяет `access` (`is_read_only`,
 //!   `is_executable`);
 //! - права файлов и каталогов и символьные ссылки задаются средствами Unix (`mode`, `set_mode`,
@@ -67,7 +66,7 @@ pub use system::{
     is_executable, is_process_alive, is_read_only, is_same_file, kill_group, low_priority, mode,
     non_blocking, open_in_place, os_str, os_string, own_group, owner_only, rename_new,
     replace_process, running_programs, set_mode, sha256, state, symlink, sync_volume,
-    terminate_group, uuid,
+    terminate_group,
 };
 #[cfg(feature = "tests")]
 pub use system::{attribute_value, fifo, permissions_are_enforced, set_attribute, socket};

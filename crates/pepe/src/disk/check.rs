@@ -106,7 +106,7 @@ impl Disk {
         let Some(text) = cx.read::<Text>(path) else {
             return;
         };
-        if self.pending_writes.get(path).is_some() || self.active_transcripts.contains(path) {
+        if self.pending_writes.get(path).is_some() {
             return;
         }
         let (known_stamp, unreadable_stamp) = (text.disk, self.unreadable.get(path).copied());

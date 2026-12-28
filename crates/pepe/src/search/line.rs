@@ -319,7 +319,6 @@ impl ComputeView<Area> for SearchLine {
             },
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: self.kind() != SearchKind::Find,
-                keeps_focus: false,
                 above_backdrop: false,
             })
         }

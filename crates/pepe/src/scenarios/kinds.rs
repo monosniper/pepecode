@@ -38,11 +38,11 @@ use crate::{
     },
     preview::view::{PreviewPane, preview_area},
     system::{
-        ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, FormatError, FormatJob, HighlightRequest, InstallResult,
-        Installable, MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
-        Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent,
-        ServerStart, System, Trash, UnpackedArchive, WatchEvent, WriteError,
+        CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
+        FormatError, FormatJob, HighlightRequest, InstallResult, Installable, MergeRequest,
+        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestInfo,
+        Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent, ServerStart, System, Trash,
+        UnpackedArchive, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -324,25 +324,10 @@ impl System for PanickingSystem {
     fn cancel_request(&self, _: SubscriptionId, _: RequestId) {
         panic_always()
     }
-    fn create_transcript(&self, _: &Path, _: &str) -> Result<PathBuf, String> {
-        panic_always()
-    }
-    fn start_chat(&self, _: ChatStart, _: SubscriptionSender<ChatEvent>) {
-        panic_always()
-    }
-    fn send_to_chat(&self, _: SubscriptionId, _: &str) {
-        panic_always()
-    }
-    fn answer_permission(&self, _: SubscriptionId, _: &str, _: Option<Value>) {
-        panic_always()
-    }
-    fn saved_chats(&self, _: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-        panic_always()
-    }
     fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, String> {
         panic_always()
     }
-    fn check_environment(&self, _: &str, _: &[ServerEntry]) -> Vec<Requirement> {
+    fn check_environment(&self, _: &[ServerEntry]) -> Vec<Requirement> {
         panic_always()
     }
     fn install(&self, _: Installable) -> InstallResult {

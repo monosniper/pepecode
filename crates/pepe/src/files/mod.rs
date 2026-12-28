@@ -343,10 +343,7 @@ impl Component for Files {
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
             ViewId::Project(()) => self.project_changed(cx),
-            ViewId::Stack(()) => {
-                self.update_focus(cx);
-                self.close_covered_lists(cx);
-            }
+            ViewId::Stack(()) => self.update_focus(cx),
             ViewId::PanelList(component) => self.panel_list_changed(*component, cx),
             ViewId::NameField(()) => self.show_name_error(cx),
             ViewId::Window(()) => {

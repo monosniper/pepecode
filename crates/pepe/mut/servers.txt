@@ -358,11 +358,6 @@
 -            return self.pending_questions.push_front(question);
 +            return ;
 
-# servers.9.69 чат спрашивает о программе по умолчанию
-@ requirements/mod.rs
--            }) => first_missing(requirements, programs, *purpose, &tools.claude),
-+            }) => first_missing(requirements, programs, *purpose, "claude"),
-
 # servers.9.70 значка проверки нет
 @ requirements/mod.rs
          let query = query

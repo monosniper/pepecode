@@ -42,7 +42,8 @@ use view::Environment;
 const ENVIRONMENT_CHECK: RequestSlot = RequestSlot::new("survey");
 const DIALOG_REQUEST: RequestSlot = RequestSlot::new("lack");
 
-/// Кнопки окошка: первая отменяет, вторая устанавливает, а для Claude Code открывает ссылку.
+/// Кнопки окошка: первая отменяет, вторая устанавливает, а если редактор поставить программу не
+/// может, открывает страницу с инструкцией.
 const CANCEL_BUTTON: usize = 0;
 const CONFIRM_BUTTON: usize = 1;
 
@@ -194,7 +195,7 @@ impl Requirements {
             QuestionSubject::ComponentQuestion(RequirementQuestion::Programs {
                 programs,
                 purpose,
-            }) => first_missing(requirements, programs, *purpose, &tools.claude),
+            }) => first_missing(requirements, programs, *purpose),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
                 lacking_server(
                     requirements,
@@ -339,9 +340,9 @@ impl Requirements {
             return;
         };
         self.is_check_running = true;
-        let (claude, servers) = (tools.claude.clone(), registry::entries(&tools.servers));
+        let servers = registry::entries(&tools.servers);
         let query = Query::new(WorkQueue::Programs, move |system| {
-            system.check_environment(&claude, &servers)
+            system.check_environment(&servers)
         });
         let query = query
             .in_slot(ENVIRONMENT_CHECK)

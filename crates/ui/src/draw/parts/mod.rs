@@ -55,7 +55,6 @@ pub use diff_header::{DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffTabSpot}
 pub use empty::NoFilesLayout;
 pub use field::{
     FIELD_PAD, FieldBorder, FieldLayout, FieldState, INLINE_FIELD_HEIGHT, InputView, char_at_x,
-    status_field,
 };
 pub use files::tree::{
     FilesHeader, FilesHeaderSpot, NameColors, TreeEdit, TreeMarks, footer_height, name_color,
@@ -112,7 +111,7 @@ pub use settings::view::{
     SettingsView, form_extent, form_span,
 };
 pub use settings::{SettingsLayout, SettingsSpot};
-pub use status::{STATUS_BAR_HEIGHT, Status, Tone, WorkView};
+pub use status::{STATUS_BAR_HEIGHT, Status, Tone};
 pub use table::TableText;
 pub use tabs::{
     TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,

@@ -256,19 +256,6 @@ impl OpenText {
         self.shift((0.0, resume_shift));
     }
 
-    /// Дописывает `text` в конец. Если конец текста был виден, он остаётся на экране. Плавная
-    /// прокрутка не прерывается.
-    pub(super) fn append(&mut self, text: String, visible_size: Option<VisibleSize>, now: Instant) {
-        let (last_row, top) = (self.row_range().max, self.editor.top());
-        self.run_keeping_scroll(Command::Append(text), now);
-        if let Some(VisibleSize { page_rows, .. }) = visible_size
-            && last_row < top + page_rows
-        {
-            let new_last_row = self.row_range().max;
-            self.shift((0.0, (new_last_row + 1.0 - page_rows - top).max(0.0)));
-        }
-    }
-
     /// Подгоняет перенос строк под размер места и показывает курсор, если показ был отложен или
     /// видимый курсор ушёл за край места, когда в том же окне изменилась панель
     /// (`is_place_changed`). Смена размера окна текст к курсору не прокручивает.

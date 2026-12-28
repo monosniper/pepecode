@@ -7,7 +7,7 @@ use pepe_core::{FileEncoding, TextPosition};
 use pepe_lib::{config::settings::Check, diag::checks::EDIT_PAUSE};
 
 use super::{
-    claude_chats, completion, file_outline, formatting,
+    completion, file_outline, formatting,
     harness::{CLOSE, Harness, editor_components, in_both_orders},
     probes::{ObserverLog, ObserverProbeMsg, TextPresence},
     symbol_rename, updates,
@@ -653,25 +653,6 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Nav, ComponentCall::ComputeView | ComponentCall::Paint) => {
             (open_text, find_no_definition)
         }
-        (ComponentId::ClaudeChats, ComponentCall::Handle) => {
-            (open_text, claude_chats::open_message_line)
-        }
-        (ComponentId::ClaudeChats, ComponentCall::Changed) => {
-            (claude_chats::start_chat, |h| h.key("Ctrl+W"))
-        }
-        (ComponentId::ClaudeChats, ComponentCall::Input) => {
-            (open_message_line, |h| h.type_in("да"))
-        }
-        (ComponentId::ClaudeChats, ComponentCall::ComputeView | ComponentCall::Paint) => {
-            (open_text, claude_chats::open_message_line)
-        }
-        (ComponentId::ClaudeChats, ComponentCall::HitTest) => {
-            (open_message_line, hover_message_line)
-        }
-        (ComponentId::ClaudeChats, ComponentCall::Subscribed) => {
-            (open_text, |h| claude_chats::send_message(h, "да"))
-        }
-
         (ComponentId::Layout | ComponentId::FileOps, ComponentCall::Changed) => {
             return Err(NO_WATCH);
         }
@@ -853,19 +834,6 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
 fn open_settings(h: &mut Harness) {
     open_text(h);
     h.key("Ctrl+Comma");
-    h.settle();
-}
-
-fn open_message_line(h: &mut Harness) {
-    open_text(h);
-    claude_chats::open_message_line(h);
-}
-
-fn hover_message_line(h: &mut Harness) {
-    h.exec.move_pointer(Point {
-        x: 300.0,
-        y: super::harness::HEIGHT - 10.0,
-    });
     h.settle();
 }
 

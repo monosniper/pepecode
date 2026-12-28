@@ -163,7 +163,6 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::WorkMoving => "Перенос",
         UiText::WorkCopying => "Копирование",
         UiText::Changes => "Изменения",
-        UiText::List => "Список",
         UiText::Tab => "Таб",
         UiText::SectionView => "Вид",
         UiText::SectionLanguages => "Языки",
@@ -195,16 +194,13 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::PackageNote => "Пакет ставится системой: она спросит пароль администратора",
         UiText::OwnInstallNote => "Редактор поставит его сам, ход установки - в строке статуса",
         UiText::InstallerFailed => "установка остановилась с ошибкой",
-        UiText::ClaudeSetupNote => "Claude Code ставится по инструкции на странице",
         UiText::RustSetupNote => "cargo и rustup ставятся по инструкции на странице",
         UiText::ForVideo => "видео",
         UiText::ForGit => "веток и авторов строк",
         UiText::ForDownload => "скачивания языкового сервера",
-        UiText::ForChat => "чатов Claude",
         UiText::WorkInstalling => "Установка",
         UiText::UseBzip2 => "архивы bzip2",
         UiText::UseZstd => "архивы zstd",
-        UiText::UseClaude => "чаты Claude",
         UiText::UseNode => "сервер JavaScript и TypeScript",
         UiText::UseRust => "установка серверов через cargo и rustup",
         UiText::ThemeGraphite => "Графит",
@@ -297,9 +293,6 @@ pub(super) const fn text(key: UiText) -> &'static str {
         }
         UiText::RestartLosesTabs => {
             "Включится после перезапуска. Вкладки этого окна не вернутся."
-        }
-        UiText::RestartStopsClaude => {
-            "Включится после перезапуска. Он оборвёт ответ Claude."
         }
         UiText::UnpackingVersion => "Распаковка и проверка",
         UiText::UpdatesNotConfigured => "проверка обновлений не настроена",
@@ -422,10 +415,6 @@ language.rust = on
 # стрелки Left, Right, Up, Down; PageUp, PageDown; цифровой блок Num0-Num9, NumAdd, NumSubtract,
 # NumMultiply, NumDivide, NumDecimal.
 # key.code.signature = none
-
-# Чаты Claude Code: команда запуска (в редакторе чаты пока спрятаны).
-# Режим разрешений и модель задаются её аргументами.
-# claude = claude --permission-mode acceptEdits
 ",
         UiText::CheckTemplate => "#!/bin/sh
 # Своя проверка PepeCode. Получает пути файлов, печатает замечания строками
@@ -488,15 +477,8 @@ done
         UiText::GhNotInstalled => "gh не установлен",
         UiText::Recent => "Недавние",
         UiText::NoChangedLines => "в этом файле нет изменённых строк",
-        UiText::ChatEnded => "чат Claude завершился: следующее сообщение в его вкладке запустит его заново",
-        UiText::NoSavedChats => "сохранённых чатов нет",
-        UiText::ClaudeLabel => "Claude: ",
         UiText::NoHome => "не задан HOME",
-        UiText::EmptyClaudeCommand => "команда claude пуста",
-        UiText::ClaudeNoPipes => "у claude нет каналов ввода и вывода",
-        UiText::UserDenied => "пользователь не разрешил",
         UiText::InternalError => "Внутренняя ошибка - подробности в журнале",
-        UiText::EmptyCommand => "команда пуста",
         UiText::UnitB => "Б",
         UiText::UnitKb => "КБ",
         UiText::UnitMb => "МБ",
@@ -602,7 +584,6 @@ done
         UiText::Unsupported => "не поддерживается на этой системе: pepe работает только под Linux",
         UiText::ServerStopped => "языковой сервер остановился",
         UiText::HighlightStopped => "поток подсветки синтаксиса остановился: подробности в журнале",
-        UiText::ChatLimit => "[лимит подписки исчерпан]",
         UiText::SvgFailed => "отрисовка SVG остановилась с ошибкой",
         UiText::SvgNoSize => "нет размеров: width и height или viewBox",
         UiText::SvgTooLarge => "растр SVG не помещается в память",

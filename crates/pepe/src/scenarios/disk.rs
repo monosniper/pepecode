@@ -1,4 +1,4 @@
-//! Диск и закрытие: файлы в других кодировках, запись настроек, стенограммы чатов, копии файлов для
+//! Диск и закрытие: файлы в других кодировках, запись настроек, копии файлов для
 //! проверок, вопросы о правках при смене проекта и сохранность набранного при панике.
 
 use std::fs;
@@ -12,7 +12,7 @@ use super::{
     rules::cp1251,
 };
 use crate::{
-    disk::msg::{DiskMsg, DiskReply, Overwrite, SettingsWrite},
+    disk::msg::{DiskReply, Overwrite, SettingsWrite},
     exec::{Reply, view::AreaId, work::WorkQueue},
     status::view::STATUS_AREA,
     texts::view::Text,
@@ -293,26 +293,6 @@ fn settings_refused_are_reported() {
             matches!(replies[..], [Reply::Answered(DiskReply::Settings(Err(_)))]),
             "{replies:?}"
         );
-    });
-}
-
-/// Пока чат идёт, изменения его стенограммы на диске не замечаются; когда он кончился - замечаются.
-#[test]
-fn transcript_of_a_live_chat_is_not_checked() {
-    in_both_orders(&[("chat.md", "раз\n")], |h| {
-        h.open("chat.md", false);
-        let path = h.path("chat.md");
-        h.exec.send(DiskMsg::ChatTranscript {
-            path: path.clone(),
-            live: true,
-        });
-        h.change_on_disk("chat.md", "два\n");
-        h.return_to_window();
-        h.settle();
-        assert_eq!((h.text("chat.md"), h.questions()), ("раз\n".into(), 0));
-        h.exec.send(DiskMsg::ChatTranscript { path, live: false });
-        h.change_on_disk("chat.md", "три\n");
-        assert_eq!(h.text("chat.md"), "три\n");
     });
 }
 
@@ -622,30 +602,6 @@ fn reread_of_the_same_keeps_the_undo() {
     });
 }
 
-/// После сброса `Disk` помнит, какие стенограммы принадлежат идущим чатам.
-#[test]
-fn transcript_stays_live_after_the_reset_of_the_disk() {
-    in_both_orders(&[("chat.md", "раз\n")], |h| {
-        h.open("chat.md", false);
-        let path = h.path("chat.md");
-        h.exec.send(DiskMsg::ChatTranscript { path, live: true });
-        h.panic_at(
-            crate::exec::ComponentId::Disk,
-            crate::exec::ComponentCall::Handle,
-            0,
-        );
-        let other_path = h.path("другой.md");
-        h.exec.send(DiskMsg::ChatTranscript {
-            path: other_path,
-            live: true,
-        });
-        h.assert_panicked();
-        h.wait(1000);
-        h.change_on_disk("chat.md", "два\n");
-        assert_eq!(h.text("chat.md"), "раз\n");
-    });
-}
-
 /// Форматтер меняет файл сразу после записи: остальные узнают об этом, хотя запись была только что.
 /// Своя запись чужой не считается.
 #[test]
@@ -662,23 +618,5 @@ fn foreign_change_right_after_our_write_is_told_to_the_rest() {
         h.change_on_disk("a.rs", "отформатировано\n");
         assert_eq!(h.text("a.rs"), "отформатировано\n");
         assert_eq!((after_own_write, changes(h)), (0, 1));
-    });
-}
-
-/// Стенограмму изменили, пока чат шёл: когда он кончился, вкладка сверяется с диском.
-#[test]
-fn transcript_is_checked_when_the_chat_ends() {
-    in_both_orders(&[("chat.md", "раз\n")], |h| {
-        h.open("chat.md", false);
-        let transcript = |h: &Harness, live| DiskMsg::ChatTranscript {
-            path: h.path("chat.md"),
-            live,
-        };
-        h.exec.send(transcript(h, true));
-        h.change_on_disk("chat.md", "раз\nдва\n");
-        assert_eq!(h.text("chat.md"), "раз\n");
-        h.exec.send(transcript(h, false));
-        h.settle();
-        assert_eq!(h.text("chat.md"), "раз\nдва\n");
     });
 }

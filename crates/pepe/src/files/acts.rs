@@ -8,7 +8,7 @@ use pepe_ui::{draw::parts::FilesHeaderSpot, text::Phrase};
 
 use super::panel;
 use super::tree::TreeState;
-use super::view::{PANEL, PanelList, TREE, is_covered_by_list, panel_list_area};
+use super::view::{PANEL, TREE, panel_list_area};
 use super::{Files, PATH_ACTIONS, ROW_MENU, has_project};
 use crate::{
     exec::{
@@ -103,24 +103,6 @@ impl Files {
             cx.act(
                 Action::Key(KeyAction::CommonCancel),
                 spot,
-                panel_list_area(component),
-            );
-        }
-    }
-
-    /// Если открыта строка со своим списком, просит владельцев закрыть списки на месте дерева.
-    pub(super) fn close_covered_lists(&self, cx: &mut Cx<Self>) {
-        if !is_covered_by_list(&cx.views()) {
-            return;
-        }
-        let views = cx.views();
-        let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
-        for &component in lists.iter().filter(|component| {
-            (views.read::<PanelList>(component)).is_some_and(|list| !list.is_tab)
-        }) {
-            cx.act(
-                Action::Key(KeyAction::CommonCancel),
-                HitSpot::Unnamed,
                 panel_list_area(component),
             );
         }

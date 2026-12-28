@@ -113,16 +113,6 @@ pub(super) fn command_for(action: KeyAction, page: f64) -> Option<(Command, Scro
 }
 
 impl Texts {
-    /// Дописывает `text` в конец. Если текст показан и его конец был виден, конец остаётся на
-    /// экране.
-    pub(super) fn append(&mut self, path: &PathBuf, text: String, cx: &mut Cx<Self>) {
-        let is_shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active()) == Some(path);
-        let visible_size = self.visible_size(path, cx).filter(|_| is_shown);
-        if let Some(open_text) = self.open_texts.get_mut(path, cx) {
-            open_text.append(text, visible_size, cx.now);
-        }
-    }
-
     /// Выполняет команду и прерывает плавную прокрутку. Текст, о котором открыт вопрос о диске, не
     /// правится.
     pub(super) fn run(

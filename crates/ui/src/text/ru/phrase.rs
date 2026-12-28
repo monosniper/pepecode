@@ -254,7 +254,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::ExitCode(code) => write!(f, "код выхода {code}"),
         Phrase::Seconds(seconds) => write!(f, "{seconds} с"),
-        Phrase::ClaudeAsks(about) => write!(f, "Claude просит разрешения на {about}"),
         Phrase::PageOf { page, pages } => write!(f, "стр. {page} из {pages}"),
         Phrase::Selected { chars, lines } => match lines {
             1 => write!(f, "выделено: {chars}"),
@@ -591,14 +590,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BranchIs(name) => write!(f, "ветка: {name}"),
         Phrase::Locals(count) => write!(f, "Локальные · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" не годится как имя ветки"),
-        Phrase::ChatRefusal(output) => write!(f, "[отказ] {output}"),
-        Phrase::ChatHook { hook, code, output } => write!(f, "[хук {hook}, код {code}] {output}"),
-        Phrase::ChatPermission(about) => write!(f, "[нужно разрешение] {about}"),
-        Phrase::HiddenLines { text, lines } => write!(
-            f,
-            "{text}… (ещё {lines} {})",
-            plural(lines, ["строка", "строки", "строк"])
-        ),
         Phrase::WatchStopped(error) => write!(
             f,
             "слежка за диском остановлена: {error}; изменения на диске видны при возврате в окно"
@@ -609,7 +600,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoTrashUndo(name) => {
             write!(f, "{name} в корзине, но отмена вернуть его не сможет")
         }
-        Phrase::ChatError(cause) => write!(f, "[ошибка] {cause}"),
         Phrase::ServerNotAsked(reason) => write!(f, "языковой сервер не спрошен: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "у языка {language} нет языкового сервера"),
         Phrase::Opening(url) => write!(f, "открытие {url}"),
@@ -679,9 +669,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ArchiveFiles(count) => write!(f, "в архиве больше {count} файлов"),
         Phrase::OutputOverMb { program, megabytes } => {
             write!(f, "{program}: вывод больше {megabytes} МБ")
-        }
-        Phrase::LineSkipped(megabytes) => {
-            write!(f, "строка вывода больше {megabytes} МБ пропущена")
         }
         Phrase::PictureTooBig { width, height } => {
             write!(f, "картинка {width}x{height} слишком большая")

@@ -32,27 +32,8 @@ pub const fn panel_list_area(component: ComponentId) -> AreaKey {
     }
 }
 
-/// Открыта ли строка, рядом с которой списку в панели не место: поиск файла по имени, окошко веток
-/// или имя в дереве. Пока она открыта, списки на месте дерева не показываются.
-pub fn is_covered_by_list(views: &ViewReader) -> bool {
-    let order = views
-        .read::<crate::exec::view::Stack>(&())
-        .map(|it| &it.order);
-    let is_open = |area: &AreaKey| order.is_some_and(|order| order.contains(area));
-    let prompt = views.read::<crate::search::view::Prompt>(&());
-    let is_file_search = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
-    let branches = AreaKey {
-        component: ComponentId::Vcs,
-        area: AreaId::InputLine,
-    };
-
-    (is_file_search && is_open(&crate::search::view::INPUT_LINE))
-        || is_open(&branches)
-        || is_open(&crate::file_ops::view::NAME)
-}
-
-/// Список компонента `ComponentId` на месте дерева. Опубликованный список занимает место дерева и
-/// берёт фокус; из нескольких виден открытый последним. Его область - `panel_list_area(component)`.
+/// Список компонента `ComponentId` на месте дерева и подвала. Опубликованный список берёт фокус; из
+/// нескольких виден открытый последним. Его область - `panel_list_area(component)`.
 /// Убирает список его владелец, в том числе по `CommonCancel` в этой области: его шлёт сегмент
 /// шапки, возвращающий дерево.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,9 +42,6 @@ pub struct PanelListView {
     pub label: UiText,
     /// Сколько в списке строк.
     pub count: usize,
-    /// Это вкладка панели, а не список на время: она занимает и место подвала и не закрывается,
-    /// когда открывают строку со своим списком.
-    pub is_tab: bool,
 }
 
 pub struct PanelList;

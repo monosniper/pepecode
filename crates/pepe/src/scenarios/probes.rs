@@ -467,8 +467,7 @@ impl ComputeView<Place> for Screen {
 impl ComputeView<PanelList> for FileList {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
-            is_tab: false,
-            label: UiText::List,
+            label: UiText::Recent,
             count: self.0.len(),
         }
     }
@@ -565,7 +564,6 @@ impl ComputeView<Area> for Line {
             actions: &[KeyAction::CommonCancel],
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: false,
-                keeps_focus: false,
                 above_backdrop: false,
             })
         }

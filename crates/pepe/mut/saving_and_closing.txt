@@ -12,11 +12,6 @@
 -                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
 +                    Query::new(WorkQueue::Reads, write).indicator(WorkIndicator::SavingSettings);
 
-# saving_and_closing.13.03 проверка стенограммы на диске
-@ disk/check.rs
--        if self.pending_writes.get(path).is_some() || self.active_transcripts.contains(path) {
-+        if self.pending_writes.get(path).is_some()  {
-
 # saving_and_closing.13.04 символ вне кодировки не проверяется до записи
 @ disk/mod.rs
 -            if let Some(character) = snapshot.unencodable() {

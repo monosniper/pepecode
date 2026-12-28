@@ -66,9 +66,6 @@ pub enum Command {
         text: String,
         history: EditHistory,
     },
-    /// Дописывает текст в конец файла, как прочитанный с диска. История правок, признак
-    /// несохранённых правок, курсор, выделение и область просмотра остаются.
-    Append(String),
     /// Сворачивает строки после `head` по `last` включительно, а если в строке `head` уже что-то
     /// свёрнуто, разворачивает.
     Fold(usize, usize),
@@ -540,13 +537,6 @@ impl Editor {
                 self.rewrap();
 
                 return true;
-            }
-            Command::Append(text) => {
-                let is_changed = self.append(&text);
-                self.shift_gaps(old_revision);
-                self.rewrap();
-
-                return is_changed;
             }
             // Файл могли закрыть и открыть заново, пока он писался: состояние прежнего редактора
             // не помечает этот ни сохранённым, ни изменённым.

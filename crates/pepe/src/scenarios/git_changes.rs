@@ -599,16 +599,16 @@ fn folder_without_a_repository_has_no_tab() {
     });
 }
 
-/// Поверх вкладки открыли список чатов: Ctrl+K возвращает её.
+/// Поверх вкладки открыли чужой список: Ctrl+K возвращает её.
 #[test]
 fn covered_tab_is_shown_again() {
     both_repo(&[("a.txt", "а\n")], |h| {
         h.key("Ctrl+K");
         h.settle();
-        let chats_dir = pepe_lib::chat::transcripts_dir().unwrap();
-        std::fs::create_dir_all(&chats_dir).unwrap();
-        std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
-        h.exec.send(crate::claude_chats::msg::ClaudeChatsMsg::List);
+        h.exec
+            .send(super::probes::ObserverProbeMsg::ShowFileList(vec![
+                "a.txt".into(),
+            ]));
         h.settle();
         assert!(!h.is_visible(&TAB));
         h.key("Ctrl+K");

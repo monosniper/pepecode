@@ -9,10 +9,7 @@ use std::{
 };
 
 use pepe_lib::vcs::merge_requests::RequestInfo;
-use pepe_lib::{
-    chat,
-    vcs::{objects::Objects, user_command::run_for_user},
-};
+use pepe_lib::vcs::{objects::Objects, user_command::run_for_user};
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item, parts::Tone},
     text::{UiText, t},
@@ -20,10 +17,10 @@ use pepe_ui::{
 
 use super::{
     harness::{HEIGHT, Harness, WIDTH, in_both_orders},
+    probes::ObserverProbeMsg,
     resets::open_and_hold,
 };
 use crate::{
-    claude_chats::msg::ClaudeChatsMsg,
     exec::{
         ComponentId,
         input::{Button, CursorIcon, HitSpot},
@@ -798,24 +795,22 @@ fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
     }
 }
 
-/// Список изменений открывается и поверх списка чатов, а сегмент "Файлы" закрывает оба.
+/// Список изменений открывается и поверх чужого списка, а сегмент "Файлы" закрывает оба.
 #[test]
 fn files_segment_closes_the_lists_opened_over_each_other() {
     both_reviews(&[("b.txt", "в\n")], |h| {
         let changes = panel_list_area(ComponentId::Vcs);
-        let chats = panel_list_area(ComponentId::ClaudeChats);
-        let chats_dir = chat::transcripts_dir().unwrap();
-        std::fs::create_dir_all(&chats_dir).unwrap();
-        std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
-        h.exec.send(ClaudeChatsMsg::List);
+        let other_list = panel_list_area(ComponentId::ObserverProbe);
+        h.exec
+            .send(ObserverProbeMsg::ShowFileList(vec!["a.txt".into()]));
         h.settle();
-        assert!(h.is_visible(&chats));
+        assert!(h.is_visible(&other_list));
         h.key("Ctrl+K");
         h.work();
-        assert!(h.is_visible(&changes) && !h.is_visible(&chats));
+        assert!(h.is_visible(&changes) && !h.is_visible(&other_list));
         h.click_label(&PANEL, t(UiText::Files));
         assert!(h.is_visible(&TREE));
-        assert!(!h.is_visible(&changes) && !h.is_visible(&chats));
+        assert!(!h.is_visible(&changes) && !h.is_visible(&other_list));
     });
 }
 

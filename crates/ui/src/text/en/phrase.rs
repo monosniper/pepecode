@@ -241,7 +241,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::ExitCode(code) => write!(f, "exit code {code}"),
         Phrase::Seconds(seconds) => write!(f, "{seconds}s"),
-        Phrase::ClaudeAsks(about) => write!(f, "Claude asks for permission: {about}"),
         Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
         Phrase::Selected { chars, lines } => match lines {
             1 => write!(f, "{chars} selected"),
@@ -573,14 +572,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BranchIs(name) => write!(f, "Branch: {name}"),
         Phrase::Locals(count) => write!(f, "Local · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" isn't a valid branch name"),
-        Phrase::ChatRefusal(output) => write!(f, "[denied] {output}"),
-        Phrase::ChatHook { hook, code, output } => write!(f, "[hook {hook}, code {code}] {output}"),
-        Phrase::ChatPermission(about) => write!(f, "[permission required] {about}"),
-        Phrase::HiddenLines { text, lines } => write!(
-            f,
-            "{text}… ({lines} more {})",
-            plural(lines, "line", "lines")
-        ),
         Phrase::WatchStopped(error) => write!(
             f,
             "watching for file changes stopped: {error}; changes on disk are noticed when you return to the window"
@@ -591,7 +582,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoTrashUndo(name) => {
             write!(f, "{name} is in the trash, but undo can't restore it")
         }
-        Phrase::ChatError(cause) => write!(f, "[error] {cause}"),
         Phrase::ServerNotAsked(reason) => write!(f, "No language server for this file: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "No language server for {language}"),
         Phrase::Opening(url) => write!(f, "Opening {url}"),
@@ -659,9 +649,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ArchiveFiles(count) => write!(f, "the archive has over {count} files"),
         Phrase::OutputOverMb { program, megabytes } => {
             write!(f, "{program}: output is over {megabytes} MB")
-        }
-        Phrase::LineSkipped(megabytes) => {
-            write!(f, "an output line over {megabytes} MB was skipped")
         }
         Phrase::PictureTooBig { width, height } => {
             write!(f, "a {width}x{height} image is too large")

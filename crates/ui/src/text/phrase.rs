@@ -197,7 +197,6 @@ pub enum Phrase<'a> {
     },
     ExitCode(i32),
     Seconds(&'a dyn Display),
-    ClaudeAsks(&'a dyn Display),
     PageOf {
         page: usize,
         pages: usize,
@@ -421,21 +420,9 @@ pub enum Phrase<'a> {
     BranchIs(&'a dyn Display),
     Locals(usize),
     BadBranchName(&'a dyn Display),
-    ChatRefusal(&'a dyn Display),
-    ChatHook {
-        hook: &'a dyn Display,
-        code: i64,
-        output: &'a dyn Display,
-    },
     NoTrashUndo(&'a dyn Display),
     InstallMayGoOn(&'a dyn Display),
     WatchStopped(&'a dyn Display),
-    ChatPermission(&'a dyn Display),
-    HiddenLines {
-        text: &'a dyn Display,
-        lines: usize,
-    },
-    ChatError(&'a dyn Display),
     ServerNotAsked(&'a dyn Display),
     NoServerFor(&'a dyn Display),
     Opening(&'a dyn Display),
@@ -481,7 +468,6 @@ pub enum Phrase<'a> {
         program: &'a dyn Display,
         megabytes: usize,
     },
-    LineSkipped(u64),
     PictureTooBig {
         width: usize,
         height: usize,

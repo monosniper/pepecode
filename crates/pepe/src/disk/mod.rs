@@ -8,7 +8,7 @@ mod save_as;
 pub mod view;
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::PathBuf,
     sync::Arc,
     time::Instant,
@@ -102,8 +102,6 @@ pub struct Disk {
     focused: bool,
     /// Точка, у которой открывается меню кодировки: над кодировкой в строке статуса.
     anchor: Option<Point>,
-    /// Стенограммы идущих чатов: с диском они не сверяются.
-    active_transcripts: BTreeSet<PathBuf>,
     /// Номера открытия текстов, которые ждут файла от окна системы; о первом оно спрашивает сейчас
     /// или он уже пишется.
     texts_to_place: VecDeque<u64>,
@@ -537,13 +535,6 @@ impl Component for Disk {
                 answer,
             } => self.reread_finished(path, revision, answer, cx),
             DiskMsg::Recheck(path) => self.check(&path, cx),
-            DiskMsg::ChatTranscript { path, live: true } => {
-                _ = self.active_transcripts.insert(path)
-            }
-            DiskMsg::ChatTranscript { path, live: false } => {
-                self.active_transcripts.remove(&path);
-                self.check(&path, cx);
-            }
             DiskMsg::Ask(DiskRequest::Settings(SettingsWrite { file, values }), responder) => {
                 let write = move |system: &dyn System| system.write_settings(&file, &values);
                 let query =
@@ -573,21 +564,12 @@ impl Component for Disk {
         }
     }
 
-    /// Запаниковавший `Texts` мог не получить итог записи или чтения: сверяется всё. Чаты
-    /// запаниковавшего `ClaudeChats` прерваны, и их стенограммы снова сверяются с диском.
+    /// Запаниковавший `Texts` мог не получить итог записи или чтения: сверяется всё.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        match event {
-            Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Texts)) => {
-                self.full_check_at = Some(cx.now);
-                self.forget_reloads(cx);
-                self.texts_to_place.clear();
-            }
-            Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {
-                for path in std::mem::take(&mut self.active_transcripts) {
-                    self.check(&path, cx);
-                }
-            }
-            _ => {}
+        if let Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Texts)) = event {
+            self.full_check_at = Some(cx.now);
+            self.forget_reloads(cx);
+            self.texts_to_place.clear();
         }
     }
 
@@ -696,8 +678,8 @@ impl Component for Disk {
         }
     }
 
-    /// Слежка, вопросы о файлах, последние записи, счёт идущей замены, фокус окна и стенограммы идущих
-    /// чатов остаются. Идущие записи дойдут до конца, но пишущимся не считается ни один файл.
+    /// Слежка, вопросы о файлах, последние записи, счёт идущей замены и фокус окна остаются. Идущие
+    /// записи дойдут до конца, но пишущимся не считается ни один файл.
     /// Изменения, которые разбирались во время паники, потеряны, поэтому сверяется всё.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Disk {
@@ -707,7 +689,6 @@ impl Component for Disk {
             project_replace: self.project_replace.take(),
             full_check_at: Some(cx.now),
             focused: self.focused,
-            active_transcripts: std::mem::take(&mut self.active_transcripts),
             ..Disk::default()
         };
         self.forget_reloads(cx);

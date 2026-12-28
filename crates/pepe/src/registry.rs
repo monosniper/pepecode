@@ -74,7 +74,6 @@ macro_rules! components {
             Changes: changes = crate::changes::Changes;
             Diffs: diffs = crate::diffs::Diffs;
             Session: session = crate::session::Session;
-            ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
             Updates: updates = crate::updates::Updates;
             Formatting: formatting = crate::formatting::Formatting;
             #[cfg(test)] EchoProbe: echo_probe = crate::scenarios::probes::EchoProbe;
@@ -205,7 +204,6 @@ macro_rules! view_types {
             SettingsState: settings_state = crate::settings_screen::view::SettingsState;
             SettingsWindow: settings_window = crate::settings_screen::view::SettingsWindow;
             SettingsKeys: settings_keys = crate::settings_screen::view::SettingsKeys;
-            PermissionRequest: permission_request = crate::claude_chats::view::PermissionRequest;
             UpdateStatus: update_status = crate::updates::view::UpdateStatus;
             UpdateNotice: update_notice = crate::updates::view::UpdateNotice;
             NewReleases: new_releases = crate::updates::view::NewReleases;
@@ -292,10 +290,8 @@ pub enum WorkIndicator {
     ChoosingFolder,
     ChoosingFile,
     Searching,
-    ReadingChats,
     Replacing,
     SavingSettings,
-    Chatting,
     LoadingBranches,
     PreparingReview,
     SwitchingBranch,

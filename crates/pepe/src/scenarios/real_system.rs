@@ -1062,56 +1062,6 @@ fn server_dead_at_once_is_not_raised_again() {
     assert_eq!(project.on_disk("starts").lines().count(), 1);
 }
 
-/// Настоящий процесс чата: поддельный claude выдаёт одно событие текста и завершается. Ответ
-/// попадает и во вкладку, и в файл стенограммы, а о конце чата сообщает строка статуса.
-#[test]
-fn chat_process_writes_its_transcript() {
-    let home = TempDir::new("edge-chat-claude");
-    let fake_claude = home.join("claude.sh");
-    let event =
-        r#"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"Привет"}}}"#;
-    fs::write(&fake_claude, format!("printf '%s\\n' '{event}'\n")).unwrap();
-    let command = format!("sh {}", fake_claude.display());
-    let settings = move |_: &LoopFixture| {
-        let mut settings = settings_without_languages();
-        settings.claude = command.clone();
-        settings
-    };
-    let make_system =
-        |state, wake| -> Arc<dyn System> { Arc::new(RealSystem::new(Some(state), wake)) };
-    let mut project = open_project("edge-chat", ("a.txt", "раз"), settings, make_system);
-    project
-        .window_loop
-        .exec
-        .send(crate::claude_chats::msg::ClaudeChatsMsg::OpenMessageLine);
-    project.wait_until("строка сообщения", |exec| {
-        exec.read::<crate::exec::view::Stack>(&())
-            .is_some_and(|it| it.focused_area == crate::claude_chats::view::MESSAGE_LINE)
-    });
-    project.type_in("да");
-    project.key("Enter");
-    let transcript = pepe_lib::chat::transcripts_dir().unwrap().join("1.md");
-    let transcript_text = |exec: &Exec| {
-        let text = exec.read::<Text>(&transcript);
-
-        text.map(|it| it.snapshot.text())
-    };
-    project.wait_until("сказанное во вкладке", |exec| {
-        transcript_text(exec).is_some_and(|it| it.ends_with("Привет"))
-    });
-    project.wait_until("чат кончился", |exec| {
-        let notice = exec.read::<crate::status::view::Notice>(&());
-        let ended_text = pepe_ui::text::t(pepe_ui::text::UiText::ChatEnded);
-
-        notice
-            .and_then(Option::as_ref)
-            .is_some_and(|it| it.text == ended_text)
-    });
-    let file = fs::read_to_string(&transcript).unwrap();
-    assert_eq!(Some(file), transcript_text(&project.window_loop.exec));
-    let _ = fs::remove_dir_all(pepe_lib::chat::transcripts_dir().unwrap());
-}
-
 /// Метод ввода включён, пока набирать есть куда, знает место курсора, а прерванный набор
 /// начинается заново.
 #[test]

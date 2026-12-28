@@ -6,7 +6,6 @@ use super::view::TREE;
 use super::{Files, has_project};
 use crate::{
     changes::msg::ChangesMsg,
-    claude_chats::msg::ClaudeChatsMsg,
     exec::{
         ComponentId, Cx, ViewReader,
         input::{KeyAction, PointerCapture, TooltipContent, TooltipText},
@@ -241,7 +240,6 @@ impl Files {
     pub(super) fn list_wheel(&self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         match self.panel.get(&()).and_then(|it| it.lists.last()) {
             Some(ComponentId::Vcs) => cx.send(VcsMsg::Wheel(wheel)),
-            Some(ComponentId::ClaudeChats) => cx.send(ClaudeChatsMsg::Wheel(wheel)),
             Some(ComponentId::Changes) => cx.send(ChangesMsg::Wheel(wheel)),
             _ => {}
         }

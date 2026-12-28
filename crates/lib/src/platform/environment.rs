@@ -72,7 +72,6 @@ const PROGRAMS: [(&str, UiText, &str); 11] = [
         "libsecret-tools",
     ),
 ];
-const CLAUDE: &str = "npm install -g @anthropic-ai/claude-code";
 /// node и npm ставятся одним системным пакетом.
 const NODE: [&str; 2] = ["node", "npm"];
 const NODE_PACKAGE: &str = "nodejs npm";
@@ -92,12 +91,11 @@ pub fn apt(package: &str) -> String {
     Phrase::InstallPackage(&package).to_string()
 }
 
-/// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `claude` - команда чата из
-/// настроек, `servers` - записи реестра языковых серверов, `find_program` ищет программу, а
-/// `find_grammar` - грамматику по имени, `is_executable` проверяет, можно ли запустить файл,
+/// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `servers` - записи реестра
+/// языковых серверов, `find_program` ищет программу, а `find_grammar` - грамматику по имени,
+/// `is_executable` проверяет, можно ли запустить файл,
 /// `file_exists` - есть ли он, `data` - каталог данных редактора с серверами и грамматиками.
 pub fn check_environment(
-    claude: &str,
     servers: &[ServerEntry],
     find_program: impl Fn(&str) -> Option<PathBuf>,
     is_executable: impl Fn(&Path) -> bool,
@@ -124,18 +122,6 @@ pub fn check_environment(
             requirement(name, purpose, &[], find_program(name), &apt(package))
         })
         .collect();
-    let chat_program = claude.split_whitespace().next().unwrap_or("claude");
-    let chat_path = match chat_program.contains('/') {
-        true => Some(PathBuf::from(chat_program)).filter(|path| is_executable(path)),
-        false => find_program(chat_program),
-    };
-    requirements.push(requirement(
-        chat_program,
-        UiText::UseClaude,
-        &[],
-        chat_path,
-        CLAUDE,
-    ));
     // node и npm нужны тем языкам, чьи серверы ставит npm.
     let npm_modules: Vec<usize> = (servers.iter())
         .filter(|entry| entry.install.tools().contains(&NODE[0]))
@@ -231,7 +217,6 @@ mod tests {
             crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
 
         check_environment(
-            "claude --x",
             &servers,
             find_program,
             file_exists,
@@ -266,7 +251,6 @@ mod tests {
         assert_eq!(requirement("git").path, Some(PathBuf::from("/usr/bin/git")));
         assert_eq!(requirement("ffmpeg").path, None);
         assert_eq!(requirement("ffmpeg").install, "sudo apt install ffmpeg");
-        assert_eq!(requirement("claude").path, None);
         assert!(requirement("PHPantom").install.contains("sha256sum -c"));
         assert!(
             requirement("PHPantom")
@@ -302,7 +286,6 @@ mod tests {
             "unrar",
             "curl",
             "secret-tool",
-            "claude",
             "node",
             "npm",
             "rustup",

@@ -12,7 +12,6 @@ use pepe_ui::draw::{Line, TextDecorations};
 
 use super::journal::EditJournal;
 use crate::{
-    claude_chats::view::is_transcript,
     config::view::Language,
     exec::{
         AnyPublisher, ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
@@ -267,12 +266,10 @@ impl JournalView {
     }
 }
 
-/// Нельзя ли править текст: о нём открыт вопрос о диске, его вкладка показывает не текст или это
-/// текст чата.
+/// Нельзя ли править текст: о нём открыт вопрос о диске, или его вкладка показывает не текст.
 pub fn is_read_only(path: &Path, views: &ViewReader) -> bool {
     (views.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some()
         || !ContentKind::of(path).edits_text()
-        || is_transcript(path)
 }
 
 /// Оформление, которое владелец `ComponentId` публикует для текста `PathBuf`: подсветка, замечания,

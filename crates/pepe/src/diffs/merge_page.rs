@@ -90,7 +90,6 @@ impl ComputeView<Area> for MergeWindow {
             actions: ACTIONS,
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: false,
-                keeps_focus: false,
                 above_backdrop: true,
             })
         }

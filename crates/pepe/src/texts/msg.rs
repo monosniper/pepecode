@@ -204,8 +204,6 @@ pub enum TextsMsg {
     Rescued { path: PathBuf, text: RescuedText },
     /// Открыть вкладки прошлого сеанса.
     RestoreTabs(SavedTabs),
-    /// Дописать в конец файла чата. Курсоры, выделения и история правок не меняются.
-    Append { path: PathBuf, text: String },
     /// Открыть меню действий текста `path`: правую кнопку нажали в точке `at` рядом с ним.
     Menu { path: PathBuf, at: Point },
     /// Прокрутить текст колесом, которое крутили над предпросмотром справа от него.

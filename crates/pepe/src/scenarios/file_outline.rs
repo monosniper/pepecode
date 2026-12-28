@@ -340,11 +340,13 @@ fn chosen_symbol_stays_chosen_when_the_symbols_change() {
         h.key("Down");
         assert_eq!((rows(h).count, rows(h).selected), (3, 2), "two");
         let path = h.path("b.php");
-        let revision = h.see::<Text>(&path).unwrap().revision();
+        let text = h.see::<Text>(&path).unwrap();
+        let (revision, line) = (text.revision(), text.snapshot.line_count() - 1);
+        let end = TextPosition { line, column: 0 };
         h.exec.send(TextsMsg::Edit {
             path,
             revision,
-            command: Command::Append("function last() {}\n".into()),
+            command: Command::Replace(vec![(end, end, "function last() {}\n".into())]),
             reveal: false,
         });
         let path = h.path("b.php");

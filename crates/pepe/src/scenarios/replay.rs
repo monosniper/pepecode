@@ -205,7 +205,6 @@ fn component_id(name: &str) -> ComponentId {
         "поиск" => ComponentId::Search,
         "дерево" => ComponentId::Files,
         "файлы" => ComponentId::FileOps,
-        "чаты" => ComponentId::ClaudeChats,
         _ => panic!("части `{name}` нет"),
     }
 }

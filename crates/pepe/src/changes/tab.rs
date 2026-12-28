@@ -107,7 +107,6 @@ impl ComputeView<PanelList> for Tab {
         PanelListView {
             label: UiText::Changes,
             count: super::file_count(&self.rows),
-            is_tab: true,
         }
     }
 }

@@ -41,12 +41,11 @@ use crate::{
     config::view::Language,
     exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
     system::{
-        self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, FormatError, FormatJob, GrammarPool, HighlightRequest,
-        InstallResult, Installable, Object, Observer, ParseResult, ProjectMatches, ProjectQuery,
-        Replacement, Requirement, RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart,
-        System, SystemClipboard, UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError,
-        store,
+        self, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
+        FormatError, FormatJob, GrammarPool, HighlightRequest, InstallResult, Installable, Object,
+        Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement,
+        RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart, System, SystemClipboard,
+        UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
     },
 };
 
@@ -129,11 +128,6 @@ pub(super) struct FakeState {
     pub github: Option<crate::system::GithubStatus>,
     pub(super) updates: FakeUpdates,
     pub(super) watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
-    pub(super) chats: BTreeMap<SubscriptionId, Chat>,
-    /// Номер последней сессии чата.
-    pub(super) last_session: u64,
-    /// С чем запускали чаты, по порядку.
-    pub(super) started_chats: Vec<ChatStart>,
     pub(super) servers: BTreeMap<SubscriptionId, Server>,
     pub(super) delayed_replies: Vec<DelayedReply>,
     /// Сколько вопросов отменили, пока сервер держал ответ на них.
@@ -754,7 +748,7 @@ impl System for FakeSystem {
         }
     }
 
-    fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
+    fn check_environment(&self, servers: &[ServerEntry]) -> Vec<Requirement> {
         let mut state = self.state();
         state.environment_check_count += 1;
         if let Some(recording) = &state.recording {
@@ -766,7 +760,6 @@ impl System for FakeSystem {
                 |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
 
             return environment::check_environment(
-                claude,
                 servers,
                 find_program,
                 file_exists,
@@ -785,7 +778,6 @@ impl System for FakeSystem {
         };
 
         environment::check_environment(
-            claude,
             servers,
             find_program,
             file_exists,
@@ -1068,48 +1060,6 @@ impl System for FakeSystem {
         state.cancelled_requests += count_before - state.delayed_replies.len();
     }
 
-    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
-        let mut state = self.state();
-        state.last_session += 1;
-        let transcript = home.join(format!("{}.md", state.last_session));
-        fs::create_dir_all(home).unwrap();
-        if !transcript.exists() {
-            let session = pepe_lib::chat::session_line(&state.last_session.to_string());
-            fs::write(&transcript, format!("{title}\n{session}")).unwrap();
-        }
-
-        Ok(transcript)
-    }
-
-    fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
-        let mut state = self.state();
-        state.started_chats.push(start.clone());
-        let chat = Chat {
-            start,
-            feed,
-            messages: Vec::new(),
-            permission_answers: Vec::new(),
-        };
-        state.chats.insert(chat.feed.id(), chat);
-    }
-
-    fn send_to_chat(&self, chat_id: SubscriptionId, text: &str) {
-        if let Some(chat) = self.state().chats.get_mut(&chat_id) {
-            chat.messages.push(text.to_owned());
-        }
-    }
-
-    fn answer_permission(&self, chat_id: SubscriptionId, id: &str, input: Option<Value>) {
-        if let Some(chat) = self.state().chats.get_mut(&chat_id) {
-            chat.permission_answers
-                .push((id.to_owned(), input.is_some()));
-        }
-    }
-
-    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-        system::saved_chats(home)
-    }
-
     /// Список не зависит от настоящего: каждый выпуск менял бы итоги записей.
     fn changelog(&self) -> &'static str {
         "# Список изменений\n\n## 1.0.0-beta.1 - 2026-12-21\n\n- Первая бета\n\
@@ -1203,9 +1153,7 @@ impl System for FakeSystem {
     fn stop_subscription(&self, id: SubscriptionId) {
         let mut state = self.state();
         assert!(
-            state.servers.remove(&id).is_some()
-                | state.watches.remove(&id).is_some()
-                | state.chats.remove(&id).is_some(),
+            state.servers.remove(&id).is_some() | state.watches.remove(&id).is_some(),
             "погашено неоткрытое"
         );
     }

@@ -9,10 +9,7 @@ use pepe_lib::{
     updates::{UpdateError, Version},
 };
 
-use super::{
-    claude_chats,
-    harness::{Harness, in_both_orders},
-};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
@@ -993,14 +990,6 @@ fn about_section_updates_like_the_card() {
         h.settle();
         assert!(h.exec.should_restart());
     });
-}
-
-/// Ответ Claude при перезапуске оборвётся: плашка об этом предупреждает.
-#[test]
-fn restart_during_an_answer_of_claude_is_warned_about() {
-    let mut h = ready_harness(&[], false);
-    claude_chats::start_chat(&mut h);
-    assert_eq!(h.update_status(), ready(NEW, RestartWarning::Chat));
 }
 
 /// Вкладок запроса на слияние сеанс не хранит, и об этом сказано.

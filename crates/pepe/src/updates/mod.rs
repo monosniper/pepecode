@@ -37,8 +37,8 @@ use crate::{
         TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input},
         view::{
-            Activity, Area, AreaId, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Project,
-            Rect, RunningVersion, Window,
+            Area, AreaId, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Project, Rect,
+            RunningVersion, Window,
         },
         views_from_state,
         work::{
@@ -193,15 +193,13 @@ impl UpdateState {
                 UpdateStatusView::Installing(number(description))
             }
             (Stage::Ready(version), _) => {
-                let chat = views.read::<Activity>(&ComponentId::ClaudeChats);
                 // Вкладки помнит сеанс проекта, а у запроса на слияние и у окна без проекта его нет.
                 views.read::<Project>(&());
                 let is_review = views.read::<OpenedRequest>(&()).is_some();
                 let keeps_tabs = !is_review && views.views().project().is_some();
-                let warning = match (chat, keeps_tabs) {
-                    (Some(Some(_)), _) => RestartWarning::Chat,
-                    (_, false) => RestartWarning::Tabs,
-                    (_, true) => RestartWarning::Nothing,
+                let warning = match keeps_tabs {
+                    false => RestartWarning::Tabs,
+                    true => RestartWarning::Nothing,
                 };
 
                 UpdateStatusView::Ready {

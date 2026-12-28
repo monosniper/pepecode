@@ -99,7 +99,6 @@ impl ComputeView<Area> for NameFieldState {
             actions: ACTIONS,
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: true,
-                keeps_focus: false,
                 above_backdrop: false,
             })
         }
