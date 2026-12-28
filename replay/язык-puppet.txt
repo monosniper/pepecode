@@ -1,0 +1,35 @@
+# Цвета языка puppet: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.pp
+    # сумма
+    class web::site (String $root = '/srv', Integer $port = 80) inherits web::params {
+      include web::base
+
+      file { "${root}/${facts['os']['family']}.conf":
+        ensure  => file,
+        content => template('web/site.erb'),
+        notify  => Service['nginx'],
+      }
+      if $port > 1024 and $root =~ /^\/srv/ {
+        notice("порт ${port}\n")
+      }
+    }
+
+    /* узлы */
+    define web::vhost { }
+    node 'a.example', default { }
+сеанс
+    tab <проект>/a.pp
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

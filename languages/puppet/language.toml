@@ -1,0 +1,12 @@
+name = "Puppet"
+order = 28
+extensions = ["pp"]
+line_comment = "#"
+block_comment = ["/*", "*/"]
+indent = 2
+
+[grammar]
+crate = "tree-sitter-puppet"
+version = "1.3.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

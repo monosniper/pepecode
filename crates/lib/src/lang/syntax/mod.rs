@@ -509,6 +509,57 @@ mod tests {
     }
 
     #[test]
+    fn puppet_manifest_is_colored() {
+        let text = "class web::site (String $root = '/srv') {\n\
+            file { \"${root}/${facts['os']['name']}/$::fqdn\":\n\
+            ensure => file, # заметка\n\
+            }\n\
+            if $x =~ /^a/ { fail('нет') } else { contain web::b }\n\
+            }\n\
+            define web::vhost { }\n\
+            node 'a', default { }\n\
+            /* блок */\n\
+            class { 'c': mode => 1 }\n";
+        let kind = |name| HighlightKind::of(name).unwrap();
+        let (variable, keyword) = (kind("variable"), HighlightKind::Keyword);
+        let cases = [
+            (0, "class", keyword),
+            (0, "site", HighlightKind::Type),
+            (0, "String", HighlightKind::Type),
+            (0, "$root", kind("variable.parameter")),
+            (0, "'/srv'", HighlightKind::String),
+            (1, "file", HighlightKind::Type),
+            (1, "${", kind("punctuation.special")),
+            (1, "root", variable),
+            (1, "/", HighlightKind::String),
+            (1, "facts", variable),
+            (1, "'os'", HighlightKind::String),
+            (1, "$::fqdn", variable),
+            (2, "ensure", HighlightKind::Property),
+            (2, "file", HighlightKind::Constant),
+            (2, "# заметка", HighlightKind::Comment),
+            (4, "if", keyword),
+            (4, "$x", variable),
+            (4, "/^a/", kind("string.regexp")),
+            (4, "fail", HighlightKind::Function),
+            (4, "else", keyword),
+            (4, "contain", keyword),
+            (6, "define", keyword),
+            (6, "vhost", HighlightKind::Function),
+            (7, "node", keyword),
+            (7, "default", HighlightKind::Constant),
+            (8, "/* блок */", HighlightKind::Comment),
+            (9, "class", keyword),
+            (9, "'c'", HighlightKind::String),
+            (9, "mode", HighlightKind::Property),
+        ];
+        for (line, part, kind) in cases {
+            let line = colored(Language::Puppet, text, line);
+            assert!(has_span(&line, part, kind), "{part}: {line:?}");
+        }
+    }
+
+    #[test]
     fn mysql_statements_are_colored_by_their_structure() {
         let text = "-- заметка\n\
             INSERT INTO `t` (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a);\n\

@@ -90,6 +90,17 @@ fn enter_and_tab_step_as_the_file_is_already_indented() {
     });
 }
 
+/// В тексте без отступов шаг берётся из описания языка.
+#[test]
+fn text_without_indents_takes_the_step_of_its_language() {
+    in_both_orders(&[("a.pp", "x\n"), ("a.rs", "x\n")], |h| {
+        for (name, step) in [("a.pp", "  "), ("a.rs", "    ")] {
+            h.open(name, false);
+            assert_eq!(typed_indent(h, name), step.repeat(2), "{name}");
+        }
+    });
+}
+
 #[test]
 fn shift_tab_takes_one_step_of_the_file_from_the_caret_line() {
     in_both_orders(FILES, |h| {
