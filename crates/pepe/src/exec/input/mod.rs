@@ -12,9 +12,9 @@ pub use pepe_lib::editor::input_field::{Preedit, TextInput};
 use pepe_lib::editor::split_tree::PaneId;
 use pepe_ui::draw::parts::FilesHeaderSpot;
 use pepe_ui::draw::parts::{
-    BranchFormSpot, BranchesSpot, ChangeCardSpot, ChangesSpot, DiffTabSpot, FinderSpot, MergeSpot,
-    OutputSpot, PreviewSpot, RenamePreviewSpot, RequestsSpot, SettingsSpot, ToastSpot,
-    UpdateCardSpot, ViewerSpot,
+    BranchFormSpot, BranchesSpot, ChangeCardSpot, ChangesSpot, CommitGuardButton, DiffTabSpot,
+    FinderSpot, MergeSpot, OutputSpot, PreviewSpot, RenamePreviewSpot, RequestsSpot, SettingsSpot,
+    ToastSpot, TooltipCard, UpdateCardSpot, ViewerSpot,
 };
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -136,6 +136,8 @@ pub enum HitSpot {
     Diff(DiffTabSpot),
     /// Кнопка окошка изменения.
     ChangeCard(ChangeCardSpot),
+    /// Кнопка окошка о сдвиге подмодуля в индексе.
+    CommitGuard(CommitGuardButton),
     /// Место вкладки "Изменения".
     Changes(ChangesSpot),
     /// Место окошка с выводом git.
@@ -184,6 +186,8 @@ pub enum TooltipText {
     },
     /// Строка. Видна после задержки, снизу.
     Text(Arc<str>),
+    /// Карточка с несколькими строками. Видна после задержки, снизу.
+    Card(Arc<TooltipCard>),
 }
 
 /// Ответ владельца области о том, что в ней под точкой.

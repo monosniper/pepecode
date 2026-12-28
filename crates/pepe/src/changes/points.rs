@@ -9,6 +9,7 @@ use pepe_lib::{
         git::statuses,
         points::{POINT_LIFETIME_DAYS, POINTS_COMMAND, SavedPoint, points},
         status::{line_totals, of_letter},
+        submodules,
     },
 };
 use pepe_ui::{
@@ -20,7 +21,7 @@ use pepe_ui::{
 use super::{
     Changes,
     msg::{ChangesMsg, FileSincePoint, PointPurpose},
-    rows::{ChangedFile, Group},
+    rows::{ChangedFile, CommitShift, Group},
     tab::Part,
 };
 use crate::{
@@ -71,6 +72,8 @@ impl From<FileSincePoint> for ChangedFile {
             status: file.status,
             lines,
             is_partial: false,
+            submodule: None,
+            note: String::new(),
         }
     }
 }
@@ -306,7 +309,28 @@ impl Changes {
             .as_mut()
             .filter(|it| it.point.commit == commit)
         {
-            since_point.files = files.into_iter().map(ChangedFile::from).collect();
+            let repository = self.repository.as_ref();
+            // Строки у подмодуля не считаются, а в точке записан только его коммит.
+            let shift_of = |path: &str| {
+                let repository = repository?;
+                let root = repository.toplevel.join(path);
+                let submodule = submodules::at(&repository.submodules, &root)?;
+
+                Some(CommitShift {
+                    old: None,
+                    new: submodule.commit().map(str::to_owned),
+                })
+            };
+            let files = files.into_iter().map(|file| {
+                let shift = shift_of(&file.file.path);
+                let file = ChangedFile::from(file);
+
+                match shift {
+                    Some(shift) => file.with_shift(shift),
+                    None => file,
+                }
+            });
+            since_point.files = files.collect();
             self.update_rows(cx);
         }
     }

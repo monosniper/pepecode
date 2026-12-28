@@ -731,6 +731,7 @@ fn is_used(indicator: WorkIndicator) -> bool {
         | WorkIndicator::Fetching
         | WorkIndicator::Merging
         | WorkIndicator::Committing
+        | WorkIndicator::PullingLfs
         | WorkIndicator::ChoosingFolder
         | WorkIndicator::ChoosingFile
         | WorkIndicator::Connecting

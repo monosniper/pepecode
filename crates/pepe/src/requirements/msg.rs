@@ -15,6 +15,11 @@ pub enum RequirementQuestion {
         programs: Vec<&'static str>,
         purpose: Purpose,
     },
+    /// Поставить программу: пользователь уже согласился, и окошка с вопросом нет.
+    Install {
+        program: &'static str,
+        purpose: Purpose,
+    },
     /// Можно ли готовить сервер языка: есть ли он сам, а если нет - разрешена ли установка и есть
     /// ли чем его ставить.
     Server(Language),

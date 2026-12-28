@@ -20,12 +20,15 @@ use crate::{
     },
     status::msg::StatusMsg,
     system::FileStamp,
-    texts::view::Text,
+    texts::view::{Text, content_kind},
     widget::list::ListScroll,
 };
-use pepe_lib::viewers::{
-    archive::{self, ArchiveContents},
-    kind::ContentKind,
+use pepe_lib::{
+    vcs::lfs::Pointer,
+    viewers::{
+        archive::{self, ArchiveContents},
+        kind::ContentKind,
+    },
 };
 use pepe_ui::picture::Picture;
 use std::{
@@ -43,8 +46,17 @@ impl Viewers {
         (opening_id, disk): (u64, Option<FileStamp>),
         cx: &mut Cx<Self>,
     ) {
-        let kind = ContentKind::of(path);
+        let kind = content_kind(path, &cx.views());
         let content = match kind {
+            ContentKind::LfsPointer => {
+                let text = cx.read::<Text>(&path.to_owned());
+                let pointer = text.map(|text| text.snapshot.text()).unwrap_or_default();
+                let Some(pointer) = Pointer::parse(pointer.as_bytes()) else {
+                    return;
+                };
+
+                TabContent::Lfs(pointer)
+            }
             ContentKind::Picture => TabContent::Reading,
             ContentKind::Video => TabContent::Frame(None),
             ContentKind::Archive(format) => TabContent::Archive(ArchiveTab {
@@ -138,6 +150,8 @@ impl Viewers {
                 });
             }
             ContentKind::Text | ContentKind::GitPage => {}
+            // Прежнее чтение было о содержимом, которого на диске больше нет.
+            ContentKind::LfsPointer => cx.cancel(slot),
         }
     }
 
@@ -162,7 +176,7 @@ impl Viewers {
     pub(super) fn sync_with_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let views = cx.views();
         let text = views.read::<Text>(path);
-        let shown_text = text.filter(|_| ContentKind::of(path) != ContentKind::Text);
+        let shown_text = text.filter(|_| content_kind(path, &views) != ContentKind::Text);
         let Some(text) = shown_text else {
             // Возможно, текст не закрыт, а переименован. Если вкладка уже перенесена под новое имя,
             // `rename` уберёт эту.

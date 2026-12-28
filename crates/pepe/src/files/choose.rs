@@ -1,6 +1,7 @@
 //! Выбор строк дерева клавишами и указателем, раскрытие каталогов, открытие файлов.
 
 use super::drag::PressedRows;
+use super::marks;
 use super::tree::{TreeState, page, tree_edit};
 use super::view::TREE;
 use super::{Files, has_project};
@@ -19,6 +20,7 @@ use crate::{
     widget::list::step,
 };
 use pepe_lib::keymap::Gesture;
+use pepe_ui::git_status::SubmoduleState;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -120,6 +122,17 @@ impl Files {
     pub(super) fn toggle(&mut self, row: usize, cx: &mut Cx<Self>) {
         let (page, now) = (self.page(&cx.views()), cx.now);
         let name_field = cx.read::<NameField>(&());
+        let views = cx.views();
+        let is_empty_submodule = |node: &pepe_core::Node| {
+            let submodule = marks::submodule(&node.path, &views);
+
+            !node.open && submodule.is_some_and(|it| it.state() == SubmoduleState::Missing)
+        };
+        let node = (self.tree.get(&())).and_then(|it| it.tree.nodes().get(row));
+        // В нескачанном подмодуле раскрывать нечего.
+        if node.is_some_and(is_empty_submodule) {
+            return;
+        }
         let Some(tree_state) = self.tree.get_mut(&(), cx) else {
             return;
         };

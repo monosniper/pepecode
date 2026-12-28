@@ -1,13 +1,18 @@
 //! Строки вкладки "Изменения": группы и файлы в них.
 
-use pepe_lib::vcs::status::StatusEntry;
+use std::path::Path;
+
+use pepe_lib::vcs::{
+    status::{StatusEntry, SubmoduleCommits},
+    submodules::{self, Submodule, short_hash},
+};
 use pepe_ui::{
     draw::{
         Icon,
-        parts::{ChangeRow, ChangedFileRow},
+        parts::{ChangeRow, ChangeRowHeight, ChangedFileRow},
     },
     git_status::GitStatus,
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::msg::ChangeTotals;
@@ -56,6 +61,31 @@ impl Group {
     }
 }
 
+/// Коммиты подмодуля до изменения и после; `None` - там его нет или коммит неизвестен.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct CommitShift {
+    pub(super) old: Option<String>,
+    pub(super) new: Option<String>,
+}
+
+impl CommitShift {
+    /// Пояснение строки: "подмодуль: 3f9a1c2 → 8e04b7d".
+    fn note(&self) -> String {
+        match (&self.old, &self.new) {
+            (Some(old), Some(new)) => Phrase::SubmoduleShift {
+                old: short_hash(old),
+                new: short_hash(new),
+            }
+            .to_string(),
+            (old, new) => {
+                let commit = new.as_ref().or(old.as_ref());
+
+                Phrase::SubmoduleCommit(commit.map_or("?", |commit| short_hash(commit))).to_string()
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ChangedFile {
     pub(super) group: Group,
@@ -69,9 +99,23 @@ pub(super) struct ChangedFile {
     pub(super) is_partial: bool,
     /// В последнем коммите его нет.
     pub(super) is_new: bool,
+    /// Что сменилось, если это подмодуль.
+    pub(super) submodule: Option<CommitShift>,
+    /// Пояснение под именем; пустое - его нет.
+    pub(super) note: String,
 }
 
 impl ChangedFile {
+    /// Тот же файл как подмодуль со сдвигом `shift`: строк в нём не считают.
+    pub(super) fn with_shift(self, shift: CommitShift) -> Self {
+        ChangedFile {
+            note: shift.note(),
+            submodule: Some(shift),
+            lines: (0, 0),
+            ..self
+        }
+    }
+
     pub(super) fn compared_file(&self) -> ComparedFile {
         ComparedFile {
             path: self.path.clone(),
@@ -95,6 +139,14 @@ impl Row {
         }
     }
 
+    pub(super) fn height(&self) -> ChangeRowHeight {
+        match self {
+            Row::Group(..) => ChangeRowHeight::Group,
+            Row::File(file) if file.note.is_empty() => ChangeRowHeight::File,
+            Row::File(_) => ChangeRowHeight::TallFile,
+        }
+    }
+
     pub(super) fn view(&self) -> ChangeRow<'_> {
         match self {
             Row::Group(group, count) => ChangeRow::Group {
@@ -115,6 +167,8 @@ impl Row {
                         false => "",
                     },
                     button: file.group.button(),
+                    icon: file.submodule.is_some().then_some(Icon::LogoGit),
+                    note: &file.note,
                 })
             }
         }
@@ -122,8 +176,12 @@ impl Row {
 }
 
 /// Файлы всех групп по порядку. Пока новые файлы не перечислены, их место занимают названные
-/// целиком директории.
-pub(super) fn files(entries: &[StatusEntry], totals: &ChangeTotals) -> Vec<ChangedFile> {
+/// целиком директории. `submodules` - подмодули репозитория с корнем `toplevel`.
+pub(super) fn files(
+    entries: &[StatusEntry],
+    totals: &ChangeTotals,
+    (toplevel, submodules): (&Path, &[Submodule]),
+) -> Vec<ChangedFile> {
     let mut files = Vec::new();
     for entry in entries {
         let file = |group, status, lines: Option<&(usize, usize)>| ChangedFile {
@@ -135,10 +193,24 @@ pub(super) fn files(entries: &[StatusEntry], totals: &ChangeTotals) -> Vec<Chang
             is_partial: entry.is_partial(),
             is_new: entry.staged == Some(GitStatus::Added)
                 || entry.unstaged == Some(GitStatus::Untracked),
+            submodule: None,
+            note: String::new(),
         };
+        let shifted =
+            |file: ChangedFile, shift: &dyn Fn(SubmoduleCommits) -> CommitShift| match entry
+                .commits
+                .clone()
+            {
+                Some(commits) => file.with_shift(shift(commits)),
+                None => file,
+            };
         let unstaged_lines = totals.unstaged.get(&entry.path);
         if let Some(status) = entry.staged {
-            files.push(file(Group::Staged, status, totals.staged.get(&entry.path)));
+            let file = file(Group::Staged, status, totals.staged.get(&entry.path));
+            files.push(shifted(file, &|commits| CommitShift {
+                old: commits.head,
+                new: commits.index,
+            }));
         }
         match entry.unstaged {
             None | Some(GitStatus::Ignored) => {}
@@ -162,7 +234,18 @@ pub(super) fn files(entries: &[StatusEntry], totals: &ChangeTotals) -> Vec<Chang
                     false => files.extend(untracked_files),
                 }
             }
-            Some(status) => files.push(file(Group::Modified, status, unstaged_lines)),
+            Some(status) => {
+                let file = file(Group::Modified, status, unstaged_lines);
+                files.push(shifted(file, &|commits| {
+                    let submodule = submodules::at(submodules, &toplevel.join(&entry.path));
+                    let commit = submodule.and_then(Submodule::commit);
+
+                    CommitShift {
+                        old: commits.index,
+                        new: commit.map(str::to_owned),
+                    }
+                }));
+            }
         }
     }
     files.sort_by(|one, other| (one.group, &one.path).cmp(&(other.group, &other.path)));
@@ -224,7 +307,12 @@ mod tests {
             original: None,
             staged,
             unstaged,
+            commits: None,
         }
+    }
+
+    fn no_submodules() -> (&'static Path, &'static [Submodule]) {
+        (Path::new(""), &[])
     }
 
     fn row_labels(rows: &[Row]) -> Vec<String> {
@@ -250,7 +338,7 @@ mod tests {
             untracked: [("новое/x".into(), 3), ("новое/y".into(), 1)].into(),
             ..ChangeTotals::default()
         };
-        let rows = rows(files(&entries, &totals));
+        let rows = rows(files(&entries, &totals, no_submodules()));
         assert_eq!(
             row_labels(&rows),
             [
@@ -276,7 +364,11 @@ mod tests {
         let before: Vec<_> = ["a", "b", "c"]
             .map(|path| entry(path, None, modified))
             .into();
-        let list = |entries: &[StatusEntry]| rows(files(entries, &ChangeTotals::default()));
+        let list = |entries: &[StatusEntry]| {
+            let totals = ChangeTotals::default();
+
+            rows(files(entries, &totals, no_submodules()))
+        };
         let old_rows = list(&before);
         let mut after = before.clone();
         after[1].staged = after[1].unstaged.take();

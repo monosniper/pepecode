@@ -119,8 +119,8 @@
 
 # input.4.22 подсказка-строка без паузы
 @ exec/input/tooltip.rs
--            TooltipText::Text(_) => TOOLTIP_DELAY,
-+            TooltipText::Text(_) => Duration::ZERO,
+-            TooltipText::Text(_) | TooltipText::Card(_) => TOOLTIP_DELAY,
++            TooltipText::Text(_) | TooltipText::Card(_) => Duration::ZERO,
 
 # input.4.23 после соседней подсказки пауза полная
 @ exec/input/tooltip.rs

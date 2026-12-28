@@ -43,7 +43,7 @@
 
 # claude_chats.22.07 стенограмма правится с клавиатуры
 @ texts/view.rs
-         || !ContentKind::of(path).edits_text()
+         || !content_kind(path, views).edits_text()
 -        || is_transcript(path)
 +        || is_transcript(path) && false
 

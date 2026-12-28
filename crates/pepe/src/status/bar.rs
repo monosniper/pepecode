@@ -4,7 +4,7 @@ use pepe_core::{IndentStyle, Indentation};
 use pepe_lib::{
     files::untitled::{is_untitled, untitled_title},
     infra::{panics::internal_error, util::relative},
-    viewers::markdown_page::is_own_page,
+    viewers::{kind::media_type, markdown_page::is_own_page},
 };
 use pepe_ui::{
     draw::{
@@ -38,6 +38,9 @@ const MARK_GAP: f32 = 14.0;
 /// Точка у языка с сервером: сторона и отступ от названия.
 const SERVER_DOT: f32 = 6.0;
 const SERVER_DOT_GAP: f32 = 6.0;
+/// Ход скачивания: полоса (ширина и высота) и промежуток между частями.
+const DOWNLOAD_BAR: (f32, f32) = (48.0, 3.0);
+const DOWNLOAD_GAP: f32 = 6.0;
 
 /// Нажимаемый участок строки: что это, левый и правый край, верх и высота.
 type ClickableItem = (HitSpot, (f32, f32), (i32, usize));
@@ -93,6 +96,7 @@ fn work_label(indicator: WorkIndicator) -> &'static str {
         WorkIndicator::Fetching => UiText::WorkFetching,
         WorkIndicator::Merging => UiText::WorkMerging,
         WorkIndicator::Committing => UiText::WorkCommitting,
+        WorkIndicator::PullingLfs => UiText::WorkPullingLfs,
         WorkIndicator::Connecting => UiText::WorkConnecting,
         WorkIndicator::QueryingServer => UiText::WorkDefining,
         WorkIndicator::InstallingServer => UiText::WorkProviding,
@@ -184,6 +188,14 @@ impl TextSummary {
                     format!(" · {percent:.0}%")
                 });
                 format!("{width}x{height}{video}{percent}")
+            }
+            Some(ViewerContentView::Lfs { .. }) => {
+                let content = format!("{} · LFS", media_type(file));
+
+                return TextSummary {
+                    items: vec![content],
+                    ..self
+                };
             }
             _ => String::new(),
         };
@@ -425,6 +437,9 @@ impl<'a> Bar<'a> {
         left: f32,
     ) -> f32 {
         let (ui, muted) = (self.style.scale.ui, self.style.theme.muted);
+        if activity.indicator == WorkIndicator::PullingLfs {
+            return self.paint_download(out, activity, left);
+        }
         let (from, sweep) = match activity.percent {
             Some(percent) => (0.0, percent.min(100) as f32 / 100.0),
             None => ((spinner_frame % 12) as f32 / 12.0, 0.25),
@@ -462,6 +477,32 @@ impl<'a> Bar<'a> {
         }
     }
 
+    /// Рисует ход скачивания: значок, подпись, полосу и проценты.
+    fn paint_download(&self, out: &mut DrawList, activity: ActivityView, left: f32) -> f32 {
+        let (scale, height) = (self.style.scale, self.area.height);
+        let (theme, gap) = (&self.style.theme, DOWNLOAD_GAP * scale.ui);
+        let color = match self.hovered == Some(HitSpot::WorkIndicator) {
+            true => theme.text,
+            false => theme.muted,
+        };
+        let mut left = left + self.icon(out, Icon::Download, left, color) + gap;
+        let label = work_label(activity.indicator);
+        left += self.write(out, Face::Caption, label, left, color) + gap;
+        let percent = activity.percent.unwrap_or(0).min(100);
+        let (width, bar_height) = (DOWNLOAD_BAR.0 * scale.ui, scale.size(DOWNLOAD_BAR.1));
+        let rows = ((height as i32 - bar_height as i32) / 2, bar_height);
+        let radius = bar_height as f32 / 2.0;
+        let track = self.style.on_chrome(FILL_ACTIVE);
+        out.round((left, left + width), rows, radius, track);
+        if percent > 0 {
+            let done_right = left + width * percent as f32 / 100.0;
+            out.round((left, done_right), rows, radius, theme.dim);
+        }
+        left += width + gap;
+
+        left + self.write(out, Face::Small, &format!("{percent}%"), left, color)
+    }
+
     /// Рисует метку об обновлении левее `right`; возвращает её участок.
     fn paint_update_mark(&self, out: &mut DrawList, right: f32) -> Option<ClickableItem> {
         let mark = self.update_mark?;
@@ -486,7 +527,11 @@ impl<'a> Bar<'a> {
         let (height, summary) = (self.area.height, &self.text_summary);
         let text_width = |text: &str| self.fonts.width(Face::Caption, text, scale);
         let mut right = self.area.width as f32 - Status::LEFT * scale.ui;
-        right -= text_width(&summary.position);
+        // Без места курсора сведения стоят у самого края.
+        right -= match summary.position.is_empty() && !summary.items.is_empty() {
+            true => -Status::GAP * scale.ui,
+            false => text_width(&summary.position),
+        };
         self.write(out, Face::Caption, &summary.position, right, theme.accent);
         let mut encoding_item = None;
         for (index, item) in summary.items.iter().enumerate().rev() {

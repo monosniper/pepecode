@@ -7,7 +7,7 @@ mod phrase;
 mod ru;
 
 pub use language::{LanguageChoice, UiLanguage, language, set_language};
-pub use phrase::{CountNoun, Phrase};
+pub use phrase::{CountNoun, LfsKind, Phrase};
 
 /// Текст интерфейса без подстановок.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -702,6 +702,49 @@ pub enum UiText {
     TokenWorks,
     TokenRefused,
     TokensNote,
+    SubmoduleTitle,
+    SubmoduleRecorded,
+    SubmoduleShifted,
+    SubmoduleMissing,
+    SubmoduleUrl,
+    SubmoduleRecordedCommit,
+    SubmoduleCurrentCommit,
+    SubmoduleNoCommit,
+    SubmoduleUnknownCommit,
+    SubmoduleShiftNote,
+    SubmoduleMissingNote,
+    SubmoduleMissingNoteEnd,
+    SubmoduleGuardTitle,
+    SubmoduleGuardText,
+    SubmodulesGuardText,
+    SubmoduleAfterPull,
+    SubmodulesAfterPull,
+    CommitWithShift,
+    UnstageSubmodule,
+    UnstageSubmodules,
+    SubmoduleUnstaged,
+    SubmoduleHasNoText,
+    RevertSubmodule,
+    LfsRowMark,
+    LfsMissingTitle,
+    LfsMissing,
+    LfsPulling,
+    LfsPullingTitle,
+    LfsNoProgram,
+    LfsNoProgramTitle,
+    LfsPointer,
+    LfsDownload,
+    LfsDownloadRunning,
+    LfsInTerminal,
+    LfsThen,
+    LfsStillPointer,
+    LfsCanceled,
+    ViewOnly,
+    ChooseProgramPath,
+    StopDownload,
+    ForLfs,
+    UseLfs,
+    WorkPullingLfs,
 }
 
 /// Текст `key` на языке интерфейса.

@@ -1,10 +1,11 @@
 //! Просмотрщики: что показывает вкладка, если файл - не текст. Это картинка, в том числе с
-//! анимацией, кадр видео, PDF со страницами и миниатюрами, архив, который можно распаковать, или
-//! страница с оформленным текстом.
+//! анимацией, кадр видео, PDF со страницами и миниатюрами, архив, который можно распаковать,
+//! страница с оформленным текстом или заглушка файла Git LFS.
 //! Просмотрщик следует за открытым текстом по `TextView.opened`, поэтому переименование файла его
 //! не сбрасывает. Если файл сменился на диске, он перечитывается.
 
 mod input;
+mod lfs;
 mod markdown_page;
 pub mod msg;
 mod paint;
@@ -23,6 +24,7 @@ use msg::{AfterInstall, ViewersMsg};
 use pdf::PdfTab;
 use pepe_lib::{
     infra::util::relative,
+    vcs::lfs::Pointer,
     viewers::{
         archive::{self, ArchiveContents, Format},
         kind::ContentKind,
@@ -51,9 +53,10 @@ use crate::{
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    requirements::msg::Purpose,
+    requirements::{msg::Purpose, view::Environment},
     status::msg::StatusMsg,
     system::{FileStamp, UnpackedArchive},
+    vcs::view::LfsPull,
     widget::list::ListScroll,
 };
 
@@ -119,6 +122,8 @@ enum TabContent {
     Pdf(Option<Box<PdfTab>>),
     /// Страница с оформленным текстом; `None` - ещё читается.
     MarkdownPage(Option<MarkdownPageTab>),
+    /// На диске лежит указатель Git LFS.
+    Lfs(Pointer),
 }
 
 /// Вкладка, в которой открыт не текст.
@@ -181,6 +186,15 @@ impl ComputeView<ViewerContent> for ViewerTab {
                 top: page_tab
                     .as_ref()
                     .map_or(0.0, |page_tab| page_tab.scroll.top()),
+            },
+            TabContent::Lfs(pointer) => ViewerContentView::Lfs {
+                size: pointer.size,
+                state: {
+                    views.read::<LfsPull>(path);
+                    views.read::<Environment>(&());
+
+                    lfs::state(path, &views.views())
+                },
             },
             TabContent::Picture(picture_tab) => {
                 // Масштаб вписанной картинки зависит от места под полосой просмотрщика.
@@ -414,6 +428,7 @@ impl Component for Viewers {
                     cx.send(StatusMsg::Fail(error));
                 }
             }
+            ViewersMsg::ProgramChosen(answer) => self.program_chosen(answer, cx),
             ViewersMsg::RequirementAnswered { path, retry, reply } => {
                 if let crate::exec::Reply::Answered(answer) = reply {
                     self.requirement_answered(&path, retry, answer, cx);

@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use super::lfs;
 use crate::infra::process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch};
 
 /// Срок команды пользователя. Хуки и отправка большой ветки длятся минутами, а зависшую команду
@@ -154,6 +155,13 @@ fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
     if let Some(ssh_command) = ssh_command(directory) {
         command.env("GIT_SSH_COMMAND", ssh_command);
     }
+    // О ходе `git-lfs` говорит только терминалу и файлу; файлом служит тот же stderr.
+    if arguments
+        .iter()
+        .any(|argument| lfs::is_lfs(argument.as_ref()))
+    {
+        command.env("GIT_LFS_PROGRESS", "/dev/stderr");
+    }
 
     command
 }
@@ -240,6 +248,9 @@ const STAGES: [(&str, usize, usize); 4] = [
 
 /// Ход всей команды по строке git `Writing objects:  45% (9/20)`; `None` - строка не о ходе.
 fn percent(line: &str) -> Option<usize> {
+    if let Some(percent) = lfs::percent(line) {
+        return Some(percent);
+    }
     let (rest, start, share) = STAGES
         .iter()
         .find_map(|&(title, start, share)| Some((line.strip_prefix(title)?, start, share)))?;
@@ -259,7 +270,8 @@ fn without_progress(error_output: &str) -> String {
         let is_progress = message.contains("% (") && message.contains(": ")
             || message.starts_with("Enumerating objects:")
             || message.starts_with("Total ") && message.contains("(delta ")
-            || message.starts_with("Delta compression using");
+            || message.starts_with("Delta compression using")
+            || lfs::is_progress(message);
 
         (!is_progress).then_some(visible_line)
     });
@@ -321,6 +333,30 @@ mod tests {
             matches!(amend_result, UserResult::Done { .. }),
             "{amend_result:?}"
         );
+    }
+
+    /// Ход `git-lfs` пишет в файл, которым служит stderr: до сообщений он не доходит.
+    #[test]
+    fn progress_of_lfs_is_told_apart_from_its_messages() {
+        let root = repository("user-lfs");
+        let program = root.join("свой 'git-lfs'");
+        let script = "#!/bin/sh\nfor size in 10 55; do\n\
+            echo \"download 1/1 $size/100 $3\" >> \"$GIT_LFS_PROGRESS\"\ndone\necho готово >&2\n";
+        fs::write(&program, script).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
+        let arguments = lfs::pull_arguments("a b.png", &program.to_string_lossy());
+        let percents = RefCell::new(Vec::new());
+        let observer = Observer {
+            on_percent: &|percent| percents.borrow_mut().push(percent),
+            is_needed: &|| true,
+        };
+        let result = run_for_user(&root, &arguments, None, LOCAL_TIMEOUT, &observer);
+        let done = UserResult::Done {
+            output: String::new(),
+            log: "готово".into(),
+        };
+        assert_eq!(result, Ok(done));
+        assert_eq!(*percents.borrow(), [10, 55]);
     }
 
     #[test]

@@ -83,6 +83,7 @@ impl From<&Settings> for ToolCommandsState {
         ToolCommandsState(ToolCommandsView {
             servers: settings.servers.to_vec().into(),
             claude: settings.claude.clone(),
+            git_lfs: settings.git_lfs.clone(),
         })
     }
 }

@@ -539,6 +539,7 @@ fn method_icon_tooltip(h: &mut Harness, name: &str, line: usize) -> String {
     let text = tooltip.map(|tooltip| match &tooltip.text {
         TooltipText::Text(text) => text.to_string(),
         TooltipText::Button { name, .. } => (*name).to_owned(),
+        TooltipText::Card(card) => card.title.1.clone(),
     });
 
     text.unwrap_or_else(|| panic!("подсказки знака строки {line} нет"))

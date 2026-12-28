@@ -145,6 +145,8 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
             "old text" => return None,
             // И список точек тоже.
             "points" => return None,
+            // Указатели LFS для меток дерева ищутся сами.
+            "lfs-pointers" => return None,
             "switch" => "переход на ветку",
             "prepared request" | "laid out request" => "загрузка запроса",
             other => panic!("работы git `{other}` нет"),

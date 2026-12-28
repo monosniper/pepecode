@@ -72,7 +72,7 @@ const ACTS: &[KeyAction] = &[
 
 impl ComputeView<Area> for OpenText {
     fn compute_view(&self, path: &PathBuf, _: &mut TrackingReader) -> AreaView {
-        let focused_child = match ContentKind::of(path) {
+        let focused_child = match self.content_kind(path) {
             ContentKind::GitPage => Some(diff_area(path.clone())),
             kind if !kind.edits_text() => Some(viewer_area(path.clone())),
             _ => self.preview_focused.then(|| preview_area(path.clone())),

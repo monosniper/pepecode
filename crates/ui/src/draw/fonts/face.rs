@@ -26,6 +26,8 @@ pub enum Face {
     Label,
     /// Счётчики, git-буквы, даты в колонке авторов (`code-micro`).
     Small,
+    /// Метка строки дерева: "сдвинут", "LFS, не скачан" (Onest 11/14).
+    Mark,
     /// Код в списках, подсказках и полях поиска (`code-small`).
     Mono,
     /// Поле запроса окна поиска файла (JetBrains Mono 15/20).
@@ -70,6 +72,7 @@ impl Face {
             Self::Caption => ("Onest", 12.0, 16.0, 400),
             Self::Label => ("Onest", 12.0, 16.0, 560),
             Self::Small => ("JetBrains Mono", 11.0, 16.0, 400),
+            Self::Mark => ("Onest", 11.0, 14.0, 400),
             Self::Mono => ("JetBrains Mono", 12.0, 18.0, 400),
             Self::Query => ("JetBrains Mono", 15.0, 20.0, 400),
             Self::Title => ("Onest", 14.0, 20.0, 600),

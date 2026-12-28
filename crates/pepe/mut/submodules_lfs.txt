@@ -1,0 +1,69 @@
+## Подмодули и файлы Git LFS
+
+# submodules_lfs.01 записанным считается коммит из индекса
+@ vcs/submodules.rs
+-        let committed = entry.and_then(|entry| entry.commits.as_ref()?.head.clone());
++        let committed = entry.and_then(|entry| entry.commits.as_ref()?.index.clone());
+
+# submodules_lfs.02 нескачанный подмодуль отвечает за основной репозиторий
+@ vcs/submodules.rs
+-    if !exists(system, &root.join(".git")) {
++    if !exists(system, root) {
+
+# submodules_lfs.03 за каталогом git подмодуля не следят
+@ vcs/project.rs
+-        self.watch_submodules(&status, cx);
+
+# submodules_lfs.04 коммит со сдвигом идёт без вопроса
+@ changes/commit.rs
+             then_push,
+             ..CommitRequest::default()
+         };
+-        self.commit_guarded(request, cx);
++        self.start_commit(request, cx);
+
+# submodules_lfs.05 окошко остаётся, когда сдвига в индексе нет
+@ changes/mod.rs
+-        self.sync_guard(cx);
+
+# submodules_lfs.06 подмодуль попадает в список сравнения
+@ changes/mod.rs
+-        .filter(|file| file.submodule.is_none())
+
+# submodules_lfs.07 полоса изменений файла подмодуля считается от основного репозитория
+@ changes/lines.rs
+-        let compared_commit = compared_commit_of(path, &views)?;
++        let compared_commit = views.read::<ComparedCommit>(&())?.clone();
+
+# submodules_lfs.08 нескачанный подмодуль раскрывается
+@ files/choose.rs
+-            !node.open && submodule.is_some_and(|it| it.state() == SubmoduleState::Missing)
++            node.open && submodule.is_some_and(|it| it.state() == SubmoduleState::Missing)
+
+# submodules_lfs.09 команда, которая ничего не скачала, считается удачной
+@ vcs/lfs.rs
+-        UserResult::Done { output, log } if is_pointer() => UserResult::Refused {
++        UserResult::Done { output, log } if is_pointer() && false => UserResult::Refused {
+
+# submodules_lfs.10 ждущее скачивание не уходит из очереди
+@ vcs/lfs.rs
+-        self.withdraw_pull(path);
+
+# submodules_lfs.11 место просмотра остаётся, когда указатель стал текстом
+@ texts/mod.rs
+-                    if !is_same_kind {
++                    if !is_same_kind && false {
+
+# submodules_lfs.12 новый путь git-lfs не проверяется
+@ requirements/mod.rs
+-                if self.is_check_running || self.requirements().is_some() && has_other_lfs {
++                if self.is_check_running {
+
+# submodules_lfs.13 после отказа команду для терминала больше не показывают
+@ requirements/mod.rs
+-                    self.declined_requirements.remove(&missing_requirement);
+
+# submodules_lfs.14 ответ о директории не стареет вместе с её файлами
+@ vcs/project.rs
+-                for path in paths.iter().map(PathBuf::as_path).chain(folders) {
++                for path in paths.iter().map(PathBuf::as_path).chain(folders).take(paths.len()) {
