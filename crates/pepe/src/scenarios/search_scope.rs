@@ -561,6 +561,32 @@ fn replace_waits_until_the_typed_directory_is_searched() {
     });
 }
 
+/// Набранной директории нет: "Заменить все" не меняет и найденное в прежней.
+#[test]
+fn nothing_is_replaced_while_the_typed_directory_is_wrong() {
+    in_both_orders(FILES, |h| {
+        h.resize(1300.0, 800.0);
+        h.key("Ctrl+Shift+R");
+        h.type_in("key");
+        h.key("Shift+Tab");
+        h.type_in("id");
+        search(h);
+        h.key("Alt+D");
+        h.work();
+        h.type_in("нет");
+        h.key("Esc");
+        for _ in 0..2 {
+            h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
+            h.settle();
+        }
+        assert!(shows_text(h, t(UiText::NoSuchDirectory)));
+        assert_eq!(found_files(h).len(), 5, "найденное прежнее");
+        for (path, text) in FILES {
+            assert_eq!(h.on_disk(path), *text, "{path}");
+        }
+    });
+}
+
 #[test]
 fn tab_goes_round_the_shown_fields() {
     in_both_orders(FILES, |h| {
