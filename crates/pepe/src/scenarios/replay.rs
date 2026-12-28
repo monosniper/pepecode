@@ -780,9 +780,12 @@ impl Player {
     /// Доводит начатое до конца и проверяет, что компоненты согласны между собой.
     pub(super) fn settle_and_check(&mut self) {
         self.work();
+        let mut round = 0;
         while self.harness.deliver_replies() > 0 {
             self.take_works();
             self.work();
+            round += 1;
+            assert!(round < MAX_WORK_ROUNDS, "ответы не стихают");
         }
         self.check_frame();
         self.harness.check();

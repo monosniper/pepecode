@@ -640,13 +640,13 @@ fn escape_and_an_outside_press_leave_everything_as_it_was() {
         assert_eq!(field_text(h), None);
         assert!(h.take_requests("textDocument/rename").is_empty());
         // Отказ в предпросмотре: клавишей и кнопкой.
-        for cancels in [0, 1] {
+        for is_cancelled_by_key in [true, false] {
             open_field(h);
             submit(h, "beta");
             assert!(is_previewed(h));
-            match cancels {
-                0 => h.key("Esc"),
-                _ => h.click_label(&PREVIEW, t(UiText::RenameCancelButton)),
+            match is_cancelled_by_key {
+                true => h.key("Esc"),
+                false => h.click_label(&PREVIEW, t(UiText::RenameCancelButton)),
             }
             h.settle();
             assert!(!is_previewed(h));
@@ -700,13 +700,14 @@ fn field_covers_the_name_and_grows() {
 
 #[test]
 fn refusals_are_told() {
-    let changed = "сервер занят";
+    let server_error = "сервер занят";
     in_both_orders(FILES, |h| {
         // Язык без сервера.
         h.open("d.txt", false);
         h.key("Shift+F6");
         h.settle();
-        assert!(h.notice().is_some_and(|(text, _)| !text.is_empty()));
+        let not_asked = Phrase::ServerNotAsked(&t(UiText::NoLanguageForFile)).to_string();
+        assert_eq!(h.notice().map(|it| it.0), Some(&*not_asked));
         assert_eq!(field_text(h), None);
         let not_renamed = |reason: &str| Phrase::NotRenamed(&reason).to_string();
         prepare_server(h);
@@ -715,10 +716,10 @@ fn refusals_are_told() {
         let expected = not_renamed(t(UiText::NothingToRename));
         assert_eq!(h.notice(), Some((&*expected, Tone::Error)));
         assert_eq!(field_text(h), None);
-        h.answers("textDocument/prepareRename", Err(changed));
+        h.answers("textDocument/prepareRename", Err(server_error));
         open_field(h);
         let (text, tone) = h.notice().unwrap();
-        assert!(text.contains(changed), "{text}");
+        assert!(text.contains(server_error), "{text}");
         assert_eq!(tone, Tone::Error);
         // Отказ на само имя виден под полем и пропадает, когда имя правят.
         h.answers("textDocument/prepareRename", Ok(range(0, 3, 8)));

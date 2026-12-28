@@ -821,7 +821,8 @@ fn card_follows_the_corner_of_the_window() {
             (card.x + card.width, card.y + card.height)
         };
         let before = right_and_bottom(h);
-        h.resize(900.0, 500.0);
+        let (width, height) = (super::harness::WIDTH, super::harness::HEIGHT);
+        h.resize(width + 100.0, height + 100.0);
         assert_eq!(right_and_bottom(h), (before.0 + 100.0, before.1 + 100.0));
     });
 }

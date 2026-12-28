@@ -676,7 +676,7 @@ fn work_once(h: &mut Harness) {
     h.receive_all();
 }
 
-fn is_downloaded(h: &Harness) -> bool {
+fn is_download_started(h: &Harness) -> bool {
     h.git(|git| git.calls.contains(&"prepare 9999".to_owned()))
 }
 
@@ -706,7 +706,7 @@ fn request_without_token_is_named_by_number() {
         paste_new_link(h, Ok(None));
         assert_eq!(numbers_in_popup(h), 2, "номер и название");
         h.settle();
-        assert!(is_downloaded(h));
+        assert!(is_download_started(h));
         assert_eq!(numbers_in_popup(h), 2);
     });
 }
@@ -721,26 +721,26 @@ fn title_comes_before_the_download() {
         };
         paste_new_link(h, Ok(Some(info)));
         work_once(h);
-        assert!(!is_downloaded(h));
+        assert!(!is_download_started(h));
         let texts = words(h, &POPUP);
         assert!(texts.contains(&"Кэш сессий".into()), "{texts:?}");
         assert!(!is_download_shown(h));
         h.settle();
-        assert!(is_downloaded(h));
+        assert!(is_download_started(h));
         assert!(words(h, &POPUP).contains(&"Кэш сессий".into()));
     });
 }
 
 /// Enter до конца скачивания показывает его ход, а скачанный запрос открывается сам.
 #[test]
-fn request_opens_when_it_is_downloaded() {
+fn request_opens_when_it_is_download_started() {
     both_requests(|h| {
         paste_new_link(h, Ok(None));
         assert!(!is_download_shown(h));
         h.key("Enter");
         assert!(is_download_shown(h));
         work_once(h);
-        assert!(!is_downloaded(h));
+        assert!(!is_download_started(h));
         assert!(is_download_shown(h), "скачивание после сведений GitLab");
         assert!(h.is_visible(&POPUP));
         h.settle();
@@ -756,9 +756,10 @@ fn refused_info_leaves_the_number() {
     both_requests(|h| {
         paste_new_link(h, Err("curl: (6) Could not resolve host".into()));
         work_once(h);
+        assert!(!is_download_started(h));
         assert_eq!(numbers_in_popup(h), 2);
         h.settle();
-        assert!(is_downloaded(h));
+        assert!(is_download_started(h));
         assert_eq!(numbers_in_popup(h), 2);
         let texts = words(h, &POPUP);
         assert!(!texts.iter().any(|it| it.contains("curl")), "{texts:?}");

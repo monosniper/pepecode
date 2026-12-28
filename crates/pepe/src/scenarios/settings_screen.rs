@@ -1080,7 +1080,7 @@ fn key_is_checked_again_on_request() {
         let refused = format!("{}: Permission denied (publickey).", t(UiText::SshRefused));
         let texts = connection_texts(h);
         assert!(texts.contains(&refused), "{texts:?}");
-        assert!(texts.contains(&t(UiText::NotConnected).into()));
+        assert!(texts.contains(&t(UiText::NotConnected).into()), "{texts:?}");
         let checked = texts
             .iter()
             .any(|it| it.starts_with("ssh -T git@git.нет · "));

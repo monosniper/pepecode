@@ -504,15 +504,20 @@ fn tab_stays_under_other_windows() {
 }
 
 /// Длинное сообщение прокручивается за курсором, стрелки ходят по рядам, щелчок ставит курсор.
+/// Набирает сообщение коммита из пяти строк.
+fn type_five_rows(h: &mut Harness) {
+    for line in ["первая", "вторая", "третья", "четвёртая", "пятая"]
+    {
+        h.type_in(line);
+        h.key("Enter");
+    }
+}
+
 #[test]
 fn message_field_edits_many_rows() {
     both_repo(FILES, |h| {
         press(h, "Ctrl+K");
-        for line in ["первая", "вторая", "третья", "четвёртая", "пятая"]
-        {
-            h.type_in(line);
-            h.key("Enter");
-        }
+        type_five_rows(h);
         let texts = message(h);
         assert!(
             !texts.contains("первая") && texts.contains("пятая"),
@@ -596,11 +601,7 @@ fn composed_text_of_a_long_message_stays_in_view() {
 fn message_field_is_scrolled_by_the_touchpad() {
     both_repo(FILES, |h| {
         press(h, "Ctrl+K");
-        for line in ["первая", "вторая", "третья", "четвёртая", "пятая"]
-        {
-            h.type_in(line);
-            h.key("Enter");
-        }
+        type_five_rows(h);
         assert!(!message(h).contains("первая"), "{}", message(h));
         let at = h.label(&TAB, "пятая");
         for _ in 0..100 {
@@ -669,7 +670,7 @@ fn the_wheel_over_the_panel_head_scrolls_the_changes() {
         };
         h.wheel(head, 5.0);
         h.wait(1000);
-        assert_ne!(first_row(h), initial_row);
+        assert!(first_row(h) > initial_row, "{:?}", first_row(h));
     });
 }
 
@@ -693,6 +694,7 @@ fn commit_button_is_off_while_the_commit_goes() {
         h.key("Ctrl+Enter");
         assert_ne!(color(h), enabled);
         h.settle();
+        assert_eq!(last_subject(h), "Тема");
     });
 }
 

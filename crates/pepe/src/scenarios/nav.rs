@@ -736,7 +736,7 @@ fn signs_wait_for_a_fresh_outline_when_the_edits_are_unknown() {
         h.watched(&["h/a.rs"]);
         h.work();
         assert_eq!(method_icons(h, "h/a.rs"), []);
-        // Состояние сервера сменилось: значки всех текстов составляются снова.
+        // После сброса `Nav` составляет значки всех текстов заново.
         h.exec.panic_component(ComponentId::Nav);
         h.work();
         assert_eq!(method_icons(h, "h/a.rs"), []);
@@ -769,6 +769,7 @@ fn only_the_pointed_icon_of_the_line_is_lit() {
                 HitSpot::ImplementationIcon(0),
             ),
         ] {
+            // `h.at` даёт точку внутри ячейки, а не её край.
             h.exec.move_pointer(Point {
                 x: text_start.x - f64::from(offset) - 3.0,
                 ..text_start

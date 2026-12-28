@@ -857,6 +857,7 @@ fn pdf_opens_and_draws_only_what_is_seen() {
                 "{expected}: {texts:?}"
             );
         }
+        // Миниатюра первой страницы нарисована.
         thumb_point(h, "a.pdf", 1);
         let status_rows = h.rows(&crate::status::view::STATUS_AREA);
         assert!(

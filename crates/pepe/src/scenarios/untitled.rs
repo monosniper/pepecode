@@ -533,14 +533,10 @@ fn closed_untitled_tab_is_not_a_place_to_go_back_to() {
 fn place_is_asked_again_after_a_panic() {
     in_both_orders(FILES, |h| {
         type_untitled(h, "текст");
-        h.answer_save_dialog(Ok(None));
         h.key("Ctrl+S");
         h.exec.panic_component(ComponentId::Disk);
         h.settle();
         h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
-        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
-        h.key("Ctrl+S");
-        h.settle();
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.on_disk("c.txt"), "текст");

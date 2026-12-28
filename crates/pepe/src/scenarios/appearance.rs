@@ -391,7 +391,6 @@ fn crumb_parts_are_muted_but_the_last_and_a_chevron_stands_between() {
             json!([{"name": "A", "kind": 5, "range": range((1, 0), (5, 1)), "selectionRange": range((1, 5), (1, 6)), "children": [run]}])
         });
         h.open("a.rs", false);
-        h.settle();
         h.click(&h.text_area("a.rs"), 3, 9);
         h.settle();
         let pieces = drawn_pieces(h, &breadcrumbs_area(h, "a.rs"));
@@ -553,7 +552,6 @@ fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() 
     in_both_orders(HIERARCHY_FILES, |h| {
         answer_hierarchy(h);
         h.open("h/c.rs", false);
-        h.settle();
         let theme = &DEFAULT_STYLE.theme;
         let path = h.path("h/c.rs");
         let decorations = h
@@ -614,7 +612,6 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
             settings.inlays = false;
         });
         h.open("vendor/lib.php", false);
-        h.settle();
         let rows = &h.see::<Viewport>(&h.path("vendor/lib.php")).unwrap().rows;
         assert!(
             !rows.iter().any(|row| (4..=7).contains(&row.line)),

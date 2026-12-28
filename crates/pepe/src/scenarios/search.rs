@@ -1211,6 +1211,7 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         };
         while !is_over_check(h) {
             check_point.x -= 4.0;
+            assert!(check_point.x > 0.0, "флажка нет");
             h.exec.move_pointer(check_point);
         }
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);

@@ -466,7 +466,7 @@ impl System for PanickingSystem {
 /// случилось.
 fn work_losing_thread(h: &mut Harness, lost_work: &str) -> usize {
     let mut lost_count = 0;
-    loop {
+    for _ in 0..MAX_WORK_ROUNDS {
         let works = h.exec.take_works();
         let is_idle = works.is_empty();
         let finished_works = works
@@ -484,6 +484,7 @@ fn work_losing_thread(h: &mut Harness, lost_work: &str) -> usize {
             return lost_count;
         }
     }
+    panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов");
 }
 
 /// Если поток кадра видео потерян, вкладка сообщает "кадр не получен" и больше ничего не ждёт.

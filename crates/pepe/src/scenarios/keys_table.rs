@@ -495,12 +495,18 @@ fn check(name: &str) {
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scenarios/keys_table");
     let path = path.join(format!("{name}.txt"));
+    assert!(table.lines().count() > 20, "{name}: в таблице мало строк");
     if super::harness::accepts_outcomes() {
         fs::create_dir_all(path.parent().expect("каталог таблиц")).expect("каталог таблиц");
         fs::write(&path, &table).expect("таблица принята");
         return;
     }
-    let accepted_text = fs::read_to_string(&path).unwrap_or_default();
+    let accepted_text = match fs::read_to_string(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            panic!("{name}: таблицы нет, PEPE_ACCEPT=1 - принять")
+        }
+        text => text.expect("таблица читается"),
+    };
     let parse_rows = |text: &str| -> BTreeMap<String, String> {
         let rows = text.lines().map(|line| {
             let row = line.split_once(" | ");
@@ -508,14 +514,15 @@ fn check(name: &str) {
             row.unwrap_or_else(|| panic!("{name}: в строке {line:?} нет \" | \""))
         });
 
-        rows.map(|(shortcut, outcome)| (shortcut.to_owned(), outcome.to_owned()))
-            .collect()
+        let mut outcomes = BTreeMap::new();
+        for (shortcut, outcome) in rows {
+            let former_outcome = outcomes.insert(shortcut.to_owned(), outcome.to_owned());
+            assert_eq!(former_outcome, None, "{name}: {shortcut} записано дважды");
+        }
+
+        outcomes
     };
     let (new_rows, accepted_rows) = (parse_rows(&table), parse_rows(&accepted_text));
-    assert!(
-        accepted_rows.len() > 20,
-        "{name}: таблицы нет, PEPE_ACCEPT=1 - принять"
-    );
     let shortcuts: std::collections::BTreeSet<&String> =
         new_rows.keys().chain(accepted_rows.keys()).collect();
     let nothing = String::from("ничего");

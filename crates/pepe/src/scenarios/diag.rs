@@ -568,6 +568,7 @@ fn fix_of_the_former_text_is_dropped() {
         h.key("Alt+Enter");
         h.type_in("y");
         h.settle();
+        assert!(!h.take_requests(ACTION).is_empty(), "вопрос ушёл");
         assert!(!h.popup(AreaId::Menu), "ответ о прежнем тексте");
         assert_eq!(h.text("a.rs"), "fn a() {\n    yb();\n}\n");
     });
@@ -583,6 +584,7 @@ fn selected_fix_refused_by_the_server_is_not_applied() {
         h.settle();
         h.key("Enter");
         h.settle();
+        assert_eq!(h.take_requests("codeAction/resolve").len(), 1);
         assert_eq!(h.text("a.rs"), "fn a() {\n    b();\n}\n");
     });
 }

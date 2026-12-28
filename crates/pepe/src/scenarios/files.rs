@@ -1651,6 +1651,7 @@ fn save_in_progress_does_not_lose_the_edits_of_a_moved_file() {
         select_row(h, "a.txt");
         h.key("Shift+F6");
         h.type_in("z");
+        assert!(h.see::<PendingWrite>(&h.path("a.txt")).is_some());
         h.key("Enter");
         h.settle();
         assert_eq!(h.on_disk("z.txt"), "xа");
