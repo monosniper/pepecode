@@ -342,7 +342,12 @@ pub enum Phrase<'a> {
     /// Проверено сегодня в это время.
     CheckedToday(u8, u8),
     /// Проверено в этот день: месяц и день, час и минута.
-    CheckedOn((u8, u8), (u8, u8)),
+    CheckedOn {
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+    },
     CheckFailed(&'a dyn Display),
     UpdateFailedBecause(&'a dyn Display),
     /// Нет связи с узлом.
@@ -510,7 +515,10 @@ pub enum Phrase<'a> {
         encoding: &'a dyn Display,
     },
     /// Номер перегрузки в подсказке параметров и их число.
-    Overload(usize, usize),
+    Overload {
+        number: usize,
+        total: usize,
+    },
     /// Сегмент изменённых действий вкладки "Клавиши" и их число.
     ChangedActs(usize),
     /// Сегмент действий с ошибками в файле настроек и их число.
@@ -626,7 +634,7 @@ pub enum Phrase<'a> {
         files: usize,
     },
     ConflictsInFile {
-        value: usize,
+        conflicts: usize,
     },
     /// Точка поставлена; сколько дней она хранится.
     PointMade {

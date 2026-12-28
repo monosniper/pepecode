@@ -247,7 +247,7 @@ impl MergeWindow {
         ];
         let rest = match left(file) {
             0 => String::new(),
-            count => Phrase::ConflictsInFile { value: count }.to_string(),
+            conflicts => Phrase::ConflictsInFile { conflicts }.to_string(),
         };
         let (hovered, has_result_focus, can_finish) = state.unwrap_or_default();
 

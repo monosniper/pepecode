@@ -4,8 +4,17 @@ use std::fmt::{self, Formatter};
 
 use super::text;
 use crate::text::{CountNoun, LfsKind, Phrase, UiText};
-use crate::util::plural;
 use pepe_core::PatternErrorKind;
+
+/// Форма слова для числа `count`. В `forms` стоят формы для 1, для 2-4 и для 5: "метод", "метода",
+/// "методов".
+fn plural(count: usize, forms: [&'static str; 3]) -> &'static str {
+    match (count % 10, count % 100) {
+        (1, last_two) if last_two != 11 => forms[0],
+        (2..=4, last_two) if !(12..=14).contains(&last_two) => forms[1],
+        _ => forms[2],
+    }
+}
 
 /// Месяц `month` в родительном падеже: "21 декабря".
 fn month_name(month: u8) -> &'static str {
@@ -269,7 +278,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CodeSizeIs(size) => write!(f, "размер шрифта кода: {size}"),
         Phrase::NotWatched(error) => write!(
             f,
-            "нет слежки за каталогом: {error}; изменения на диске видны при возврате в окно"
+            "нет слежки за директорией: {error}; изменения на диске видны при возврате в окно"
         ),
         Phrase::SettingsNotWritten(error) => write!(f, "настройки не записаны: {error}"),
         Phrase::CheckNotRun { check, reason } => write!(
@@ -450,7 +459,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 text(UiText::LatestVersion)
             )
         }
-        Phrase::CheckedOn((month, day), (hour, minute)) => write!(
+        Phrase::CheckedOn {
+            month,
+            day,
+            hour,
+            minute,
+        } => write!(
             f,
             "{}. Проверено {day} {} в {hour}:{minute:02}",
             text(UiText::LatestVersion),
@@ -462,7 +476,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::NoConnectionTo(host) => write!(f, "нет связи с {host}"),
         Phrase::VersionsNotWritable(error) => {
-            write!(f, "каталог версий закрыт для записи: {error}")
+            write!(f, "директория версий закрыта для записи: {error}")
         }
         Phrase::VersionDoesNotStart(error) => {
             write!(f, "новая версия не запустилась на этой системе: {error}")
@@ -577,7 +591,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::DownloadFailed(reason) => write!(f, "архив не скачан: {reason}"),
         Phrase::BadServerFolder(path) => {
-            write!(f, "каталог сервера вне каталога серверов: {path}")
+            write!(f, "директория сервера вне директории серверов: {path}")
         }
         Phrase::InstallPackage(package) => write!(f, "sudo apt install {package}"),
         Phrase::InstallArchive { place, url, sum } => write!(
@@ -645,7 +659,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Переопределён в {classes} {}",
             plural(classes, ["классе", "классах", "классах"])
         ),
-        Phrase::Overload(at, of) => write!(f, "{at} из {of}"),
+        Phrase::Overload { number, total } => write!(f, "{number} из {total}"),
         Phrase::ChangedActs(count) => write!(f, "Изменённые · {count}"),
         Phrase::KeyErrors(count) => write!(f, "Ошибки · {count}"),
         Phrase::NothingOn(shortcut) => write!(f, "На {shortcut} ничего нет"),
@@ -778,7 +792,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             plural(value, forms(CountNoun::Files))
         ),
         Phrase::Committed(value) => write!(f, "коммит создан: {value}"),
-        Phrase::Lasted(value) => write!(f, "{value:.1} с"),
+        Phrase::Lasted(value) => {
+            write!(f, "{} с", format!("{value:.1}").replace('.', ","))
+        }
         Phrase::IndexRefused(value) => write!(f, "индекс не изменён: {value}"),
         Phrase::NotReverted(value) => write!(f, "файл не откачен: {value}"),
         Phrase::MergeInto(value) => write!(f, "Слить {value} в текущую"),
@@ -849,11 +865,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             plural(conflicts, ["конфликт", "конфликта", "конфликтов"]),
             plural(files, ["файле", "файлах", "файлах"])
         ),
-        Phrase::ConflictsInFile { value } => write!(
+        Phrase::ConflictsInFile { conflicts } => write!(
             f,
-            "{} {value} {} в этом файле",
-            plural(value, ["остался", "осталось", "осталось"]),
-            plural(value, ["конфликт", "конфликта", "конфликтов"])
+            "{} {conflicts} {} в этом файле",
+            plural(conflicts, ["остался", "осталось", "осталось"]),
+            plural(conflicts, ["конфликт", "конфликта", "конфликтов"])
         ),
         Phrase::PointMade { days } => write!(
             f,
@@ -1051,7 +1067,7 @@ mod tests {
         let only_here = |count| Phrase::OnlyHere { name: &"x", count }.to_string();
         assert_eq!(only_here(1), "1 коммит есть только на ней и пропадёт: x");
         assert_eq!(only_here(5), "5 коммитов есть только на ней и пропадут: x");
-        let left = |value| Phrase::ConflictsInFile { value }.to_string();
+        let left = |conflicts| Phrase::ConflictsInFile { conflicts }.to_string();
         assert_eq!(left(21), "остался 21 конфликт в этом файле");
         assert_eq!(left(2), "осталось 2 конфликта в этом файле");
         let reverted = |files| {

@@ -196,7 +196,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Programs => "Программы",
         UiText::LanguageServers => "Языковые серверы",
         UiText::Grammars => "Грамматики подсветки",
-        UiText::GrammarsNote => "tools/grammars.py запускается в каталоге исходников PepeCode",
+        UiText::GrammarsNote => "tools/grammars.py запускается в директории исходников PepeCode",
         UiText::EnvironmentNote => "Щелчок по строке копирует команду установки или найденный путь",
         UiText::WorkCheckingEnvironment => "Окружение",
         UiText::UseGit => "авторы строк, ветки, просмотр изменений",
@@ -281,7 +281,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Add => "Добавить",
         UiText::ChecksMarks => "Замечания - жёлтая волна, отметки у полосы прокрутки и подсказка.",
         UiText::ChecksInSettings => "В файле настроек: check.имя = команда {files}.",
-        UiText::NoSettingsDir => "не найден каталог настроек: не задан HOME",
+        UiText::NoSettingsDir => "не найдена директория настроек: не задан HOME",
         UiText::LanguageOff => "выключен",
         UiText::PreparingServer => "подготовка сервера…",
         UiText::HighlightOnlyState => "только подсветка",
@@ -421,7 +421,7 @@ language.rust = on
 # typescript-language-server, rust - rust-analyzer. Свой сервер любому языку или вместо
 # встроенного:
 # server.php = программа аргументы
-# Программа ищется в PATH или по полному пути (можно от ~/); {dir} - каталог сервера
+# Программа ищется в PATH или по полному пути (можно от ~/); {dir} - директория сервера
 # в ~/.local/share/pepe/servers, программа {dir}/путь берётся из PATH по имени файла, если она
 # там есть. Своя команда ничего не ставит, пока не задан способ установки:
 # server.php.install = download адрес-архива-tar.gz sha256 версия
@@ -508,10 +508,10 @@ done
         UiText::SymbolNameHint => "имя класса, функции или метода или его части: SesLoTe",
         UiText::AllReviewsBusy => "Все копии просмотра заняты другими окнами: закройте один из запросов",
         UiText::RequestNotOpened => "Запрос не открыт",
-        UiText::NoCacheDir => "не найден каталог кэша: не задан HOME",
+        UiText::NoCacheDir => "не найдена директория кэша: не задан HOME",
         UiText::ProcessKilled => "программу прервал сигнал",
         UiText::NoProject => "директория не открыта",
-        UiText::CacheNoParent => "у каталога кэша нет родителя",
+        UiText::CacheNoParent => "у директории кэша нет родителя",
         UiText::GhNotInstalled => "gh не установлен",
         UiText::Recent => "Недавние",
         UiText::RecentNotSaved => "список недавних проектов не записан: проект вернётся в него при следующем запуске",
@@ -555,7 +555,7 @@ done
         UiText::GettingFrame => "получение кадра…",
         UiText::FrameFailed => "кадр не получен",
         UiText::MarkdownUnreadable => "Страница не прочитана",
-        UiText::PdfUnreadable => "pdf не читается",
+        UiText::PdfUnreadable => "PDF не читается",
         UiText::PictureUnreadable => "картинка не читается",
         UiText::BinaryFile => "двоичный файл",
         UiText::OpenInPlayer => "Открыть в плеере",
