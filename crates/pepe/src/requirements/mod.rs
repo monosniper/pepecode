@@ -11,7 +11,7 @@ use std::{
 };
 
 use pepe_lib::{
-    lsp::registry,
+    lsp::registry::{self, ServerOverride},
     platform::requirements::{
         self, MissingRequirement, first_missing, lacking_grammar, lacking_server,
     },
@@ -79,6 +79,10 @@ pub struct Requirements {
     allowed_servers: HashSet<&'static str>,
     report: TrackedMap<EnvironmentReport>,
     is_check_running: bool,
+    /// Для каких настроек серверов запущена последняя проверка.
+    checked_servers: Option<Arc<[ServerOverride]>>,
+    /// Настройки серверов сменились: отчёт относится к прежним, и вопросы ждут нового.
+    is_report_outdated: bool,
     /// Вопросы без ответа в порядке прихода.
     pending_questions: VecDeque<PendingQuestion>,
     open_dialog: Option<(MissingRequirement, PendingQuestion)>,
@@ -106,6 +110,8 @@ impl Default for Requirements {
             allowed_servers: HashSet::new(),
             report: TrackedMap::with_initial([((), EnvironmentReport(None))]),
             is_check_running: false,
+            checked_servers: None,
+            is_report_outdated: false,
             pending_questions: VecDeque::new(),
             open_dialog: None,
             installations: BTreeMap::new(),
@@ -187,8 +193,8 @@ impl Requirements {
         if let QuestionSubject::Terminal(missing_requirement, _) = subject {
             return Availability::Missing(*missing_requirement);
         }
-        let Some((requirements, tools)) = self.requirements().zip(cx.read::<ToolCommands>(&()))
-        else {
+        let report = self.requirements().filter(|_| !self.is_report_outdated);
+        let Some((requirements, tools)) = report.zip(cx.read::<ToolCommands>(&())) else {
             return Availability::Unknown;
         };
         let missing_requirement = match subject {
@@ -340,6 +346,7 @@ impl Requirements {
             return;
         };
         self.is_check_running = true;
+        self.checked_servers = Some(Arc::clone(&tools.servers));
         let servers = registry::entries(&tools.servers);
         let query = Query::new(WorkQueue::Programs, move |system| {
             system.check_environment(&servers)
@@ -350,9 +357,17 @@ impl Requirements {
         cx.query(query, RequirementsMsg::CheckResult);
     }
 
+    /// Запущена ли последняя проверка для прежних настроек серверов.
+    fn is_check_outdated(&self, cx: &Cx<Self>) -> bool {
+        let servers = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
+
+        (self.checked_servers.as_ref()).is_some_and(|checked| Some(checked) != servers)
+    }
+
     /// Сохраняет итог проверки и по нему разбирает вопросы и грамматики открытых текстов.
     fn apply_report(&mut self, answer: work::Answer<Vec<Requirement>>, cx: &mut Cx<Self>) {
         self.is_check_running = false;
+        self.is_report_outdated = false;
         if let work::Answer::Cached(requirements) | work::Answer::Fresh(requirements) = answer
             && let Some(report) = self.report.get_mut(&(), cx)
         {
@@ -492,22 +507,29 @@ impl Component for Requirements {
                 }
             }
             ViewId::Project(()) if self.requirements().is_none() => self.check(cx),
-            // Идущая проверка относится к прежним командам: начинаем новую.
-            ViewId::ToolCommands(()) if self.is_check_running => {
+            // Проверка, идущая или конченная, относится к прежним командам: начинаем новую.
+            ViewId::ToolCommands(()) if self.is_check_outdated(cx) => {
                 self.is_check_running = false;
+                self.is_report_outdated = true;
                 self.check(cx);
             }
             _ => {}
         }
     }
 
-    /// Итог проверки, отказы и разрешения сохраняются.
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+    /// Итог проверки, отказы и разрешения сохраняются, а прерванная проверка начинается заново.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
+        let was_check_running = self.is_check_running;
         *self = Requirements {
             declined_requirements: std::mem::take(&mut self.declined_requirements),
             allowed_servers: std::mem::take(&mut self.allowed_servers),
             report: std::mem::take(&mut self.report),
+            checked_servers: self.checked_servers.take(),
+            is_report_outdated: self.is_report_outdated,
             ..Requirements::default()
         };
+        if was_check_running {
+            self.check(cx);
+        }
     }
 }

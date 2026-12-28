@@ -30,6 +30,8 @@ pub struct LocationsRequest {
     pub(super) serial: u64,
     pub(super) kind: LocationKind,
     pub(super) position: TextPosition,
+    /// Спросили о месте курсора, а не о названном.
+    pub(super) is_at_caret: bool,
     pub(super) path: PathBuf,
     pub(super) revision: u64,
 }

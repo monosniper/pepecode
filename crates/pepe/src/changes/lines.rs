@@ -7,7 +7,7 @@ use std::{
 };
 
 use pepe_core::{
-    Buffer, FileEncoding, Gap, Snapshot, TextPosition,
+    Buffer, FileEncoding, Gap, Snapshot, TAB_WIDTH, TextPosition,
     diff::{self, LineChange},
 };
 use pepe_lib::vcs::objects::Object;
@@ -61,19 +61,23 @@ pub(super) struct TextChanges {
 }
 
 impl ComputeView<LineGaps> for TextChanges {
-    fn compute_view(&self, _: &PathBuf, views: &mut TrackingReader) -> LineGapsView {
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> LineGapsView {
         let gap = self.card.map(|(next_line, line_count)| Gap {
             next_line,
             rows: ChangeCardLayout::rows(views.style(), line_count),
         });
 
         if let Some(inline) = &self.inline {
+            let text = views.read::<Text>(path);
+            let tab_width = text.map_or(TAB_WIDTH, |text| text.indentation.tab_width);
+
             return LineGapsView {
                 revision: self.revision,
                 gaps: inline.gaps(),
                 is_revealed: false,
                 folds: inline.diff.folds.clone(),
                 old_line_count: Some(inline.diff.old.line_count()),
+                columns: inline.diff.removed_columns(tab_width),
             };
         }
 

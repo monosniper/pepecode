@@ -1608,3 +1608,24 @@ fn text_below_the_window_stays_drawn() {
         assert_eq!(h.focus(), INPUT_LINE);
     });
 }
+
+/// Окошко закрыли и открыли, пока файлы пишутся: вторая замена не начинается.
+#[test]
+fn reopened_window_does_not_replace_twice() {
+    in_both_orders(REPLACE_FILES, |h| {
+        prepare_replace(h);
+        h.key("Shift+Tab");
+        h.key("Ctrl+A");
+        h.type_in("id-id$1");
+        h.advance_and_wake(TYPING_DELAY);
+        h.work();
+        replace_all(h);
+        let finished_plans = h.run_works();
+        h.finish(finished_plans);
+        h.key("Esc");
+        h.key("Ctrl+Shift+R");
+        replace_all(h);
+        h.settle();
+        assert_eq!(h.on_disk("closed.txt"), "x id-id3\r\nid-id4\n");
+    });
+}

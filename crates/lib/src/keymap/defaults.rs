@@ -304,14 +304,11 @@ pub const DEFAULTS: &[Binding] = &[
     fixed(TreeCollapse, &[Tree], &[plain(Left)]),
     fixed(TreeExpand, &[Tree], &[plain(Right)]),
     fixed(ButtonPress, BUTTONS, &[plain(Space)]),
+    fixed(ButtonPress, &[Settings], &[plain(Enter), plain(Space)]),
     fixed(FocusNext, FOCUS, &[plain(Tab)]),
     fixed(FocusPrev, FOCUS, &[shift(Tab)]),
     fixed(ChoicePrev, &[Settings, Modal, Question], &[plain(Left)]),
-    fixed(
-        ChoiceNext,
-        &[Settings],
-        &[plain(Right), plain(Enter), plain(Space)],
-    ),
+    fixed(ChoiceNext, &[Settings], &[plain(Right)]),
     fixed(ChoiceNext, BUTTONS, &[plain(Right)]),
     fixed(
         UsagesFilter,

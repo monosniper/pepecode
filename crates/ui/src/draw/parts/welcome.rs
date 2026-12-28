@@ -78,6 +78,11 @@ impl WelcomeLayout {
         self.rows.len()
     }
 
+    /// Место крестика строки с номером `index`, от угла области.
+    pub fn forget_rect(&self, painter: &Painter, index: usize) -> Rect {
+        self.forget_button(painter, self.rows[index])
+    }
+
     /// Место крестика строки `row`.
     fn forget_button(&self, painter: &Painter, row: Rect) -> Rect {
         painter.row_button_at(row, self.edges.1 - 12.0 * painter.style.scale.ui)

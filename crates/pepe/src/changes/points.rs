@@ -27,7 +27,7 @@ use crate::{
     diffs::msg::ComparedFile,
     exec::{
         Cx, Reply,
-        view::Point,
+        view::{Point, WorkIndicator},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
@@ -186,9 +186,12 @@ impl Changes {
             PointPurpose::Manual => UiText::ManualPoint,
             PointPurpose::Accept => UiText::AcceptedPoint,
         });
-        let write = GitWrite::new(move |system, _, _| {
-            system.make_point(&root, &git_dir, reason).map(done_result)
+        let write = GitWrite::new(move |system, _, observer| {
+            let point = system.make_point(&root, &git_dir, reason, observer)?;
+
+            Ok(point.map_or(UserResult::Stopped, done_result))
         });
+        let write = write.shown_as(WorkIndicator::Saving).stoppable();
         cx.ask::<Vcs>(write, MAKE_POINT, move |reply| {
             ChangesMsg::PointMade(purpose, reply)
         });
@@ -358,7 +361,10 @@ impl Changes {
         };
         let (root, git_dir) = (repository.toplevel.clone(), repository.git_dir.clone());
         let write = GitWrite::new(move |system, _, observer| {
-            system.make_point(&root, &git_dir, t(UiText::BeforeRevertAll))?;
+            let point = system.make_point(&root, &git_dir, t(UiText::BeforeRevertAll), observer)?;
+            if point.is_none() {
+                return Ok(UserResult::Stopped);
+            }
 
             restore(system, (&root, &git_dir), &commit, observer)
         });

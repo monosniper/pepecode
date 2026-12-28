@@ -354,3 +354,21 @@ fn sides_of_a_renamed_file_have_their_own_languages() {
         },
     );
 }
+
+/// Пока меню последнего коммита открыто, поверх него появился другой: отменять нечего.
+#[test]
+fn newer_commit_is_not_undone_by_the_menu_of_the_former() {
+    both_with_history(|h| {
+        git(h, &["checkout", "-q", "a.txt"]);
+        refresh(h);
+        show(h, HistoryOf::File);
+        let at = point_of(h, DiffTabSpot::History(HistorySpot::Commit(0)));
+        h.click_at(at, Button::Right);
+        h.settle();
+        git(h, &["commit", "-q", "--allow-empty", "-m", "чужой"]);
+        h.click_label(&MENU, t(UiText::UndoCommitItem));
+        h.settle();
+        assert_eq!(log(h)[0], "чужой");
+        assert!(h.notice().is_some(), "сказано почему");
+    });
+}

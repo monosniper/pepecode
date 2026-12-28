@@ -130,6 +130,8 @@ impl AnswerCaches {
             | WorkQueue::FileOps
             | WorkQueue::Programs
             | WorkQueue::Clipboard
+            | WorkQueue::Keyring
+            | WorkQueue::Windows
             | WorkQueue::PdfPages => {}
         }
     }

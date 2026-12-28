@@ -147,7 +147,7 @@ impl Disk {
             .insert(source.clone(), PendingWriteState { revision }, cx);
         let query = Query::new(WorkQueue::Writes, move |system| {
             let is_new = matches!(system.stamp(snapshot.path()), Ok(None));
-            let result = write_snapshot(system, &snapshot, Overwrite::default());
+            let result = write_snapshot(system, &snapshot, Overwrite::default(), None);
 
             SavedAs { result, is_new }
         });

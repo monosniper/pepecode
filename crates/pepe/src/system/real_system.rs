@@ -196,8 +196,11 @@ impl System for RealSystem {
         &self,
         snapshot: &Snapshot,
         overwrite_read_only: bool,
+        expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError> {
-        save::write(snapshot, overwrite_read_only, self.backups_dir().as_deref())
+        let backups = self.backups_dir();
+
+        save::write(snapshot, overwrite_read_only, expected, backups.as_deref())
     }
 
     fn write_settings(
@@ -232,8 +235,8 @@ impl System for RealSystem {
         store::write_state(self.state.as_deref(), files)
     }
 
-    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
-        store::update_state(self.state.as_deref(), name, change);
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) -> bool {
+        store::update_state(self.state.as_deref(), name, change)
     }
 
     fn is_dir(&self, path: &Path) -> bool {
@@ -406,8 +409,9 @@ impl System for RealSystem {
         toplevel: &Path,
         git_dir: &Path,
         reason: &str,
-    ) -> Result<SavedPoint, String> {
-        pepe_lib::vcs::points::make(toplevel, git_dir, reason)
+        observer: &Observer,
+    ) -> Result<Option<SavedPoint>, String> {
+        pepe_lib::vcs::points::make(toplevel, git_dir, reason, observer.is_needed)
     }
 
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {

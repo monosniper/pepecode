@@ -6,7 +6,10 @@ use std::path::Path;
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
-        git::has_no_ancestor, remote::RemoteRefusal, repository::is_protected, status::StatusEntry,
+        git::has_no_ancestor,
+        remote::RemoteRefusal,
+        repository::{Operation, is_protected},
+        status::StatusEntry,
     },
 };
 use pepe_ui::{
@@ -64,15 +67,18 @@ fn stash_message(branch: &str) -> String {
     format!("pepe: {branch}")
 }
 
-/// Имя записи `git stash` с правками ветки `branch`, самой новой.
+/// Имя записи `git stash` с правками ветки `branch`, самой новой. Прежние версии git называют в её
+/// заголовке только последнюю часть имени ветки.
 fn stashed_edits(system: &dyn System, root: &Path, branch: &str) -> Option<String> {
     let list = ["stash", "list", "--format=%gd%x00%gs"];
     let output = system.git(root, &list, LOCAL_TIMEOUT).ok()?;
-    let expected = format!("On {branch}: {}", stash_message(branch));
+    let message = stash_message(branch);
+    let last_part = branch.rsplit('/').next().unwrap_or(branch);
+    let titles = [branch, last_part].map(|name| format!("On {name}: {message}"));
 
     (output.lines())
         .filter_map(|line| line.split_once('\0'))
-        .find(|(_, message)| *message == expected)
+        .find(|(_, title)| titles.iter().any(|it| it == title))
         .map(|(name, _)| name.to_owned())
 }
 
@@ -495,7 +501,7 @@ impl Vcs {
         };
         let write = GitWrite::new(move |system, root, _| merge(system, root, &source));
         let write = write.shown_as(WorkIndicator::Merging).changing_files();
-        self.enqueue(write, Purpose::MergeServer { then_push: false }, cx);
+        self.enqueue(write, Purpose::Apply(Operation::Merge), cx);
     }
 
     /// Сравнивает ветку с текущей: показывает, что появилось в ней после общего предка.

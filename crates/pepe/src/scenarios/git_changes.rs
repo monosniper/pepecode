@@ -14,7 +14,7 @@ use super::{
 use crate::{
     exec::{
         ComponentId,
-        input::{Button, CursorIcon, HitSpot},
+        input::{Button, CursorIcon, HitSpot, Preedit, TextInput},
         place_of,
         view::{AreaId, AreaKey, Point, PointerTarget, Tooltip},
     },
@@ -564,6 +564,34 @@ fn menu_opens_over_the_button_of_a_row() {
 }
 
 /// Тачпад шлёт движение долями ряда: они накапливаются, и сообщение прокручивается.
+/// Набираемое через способ ввода видно, где бы ни стоял курсор: и длинное, и со спрятанным курсором.
+#[test]
+fn composed_text_of_a_long_message_stays_in_view() {
+    both_repo(FILES, |h| {
+        press(h, "Ctrl+K");
+        for line in ["первая", "вторая", "третья", "четвёртая"] {
+            h.type_in(line);
+            h.key("Enter");
+        }
+        let long_text = format!("{}конец", "слово ".repeat(40));
+        for text in ["набор", &long_text] {
+            for is_caret_hidden in [false, true] {
+                let preedit = Preedit {
+                    text: text.into(),
+                    caret: (!is_caret_hidden).then(|| text.chars().count()),
+                };
+                h.exec.compose(TextInput::Preedit(preedit));
+                let last_word = text.rsplit(' ').next().unwrap();
+                assert!(
+                    message(h).contains(last_word),
+                    "{is_caret_hidden}: {}",
+                    message(h)
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn message_field_is_scrolled_by_the_touchpad() {
     both_repo(FILES, |h| {
@@ -665,5 +693,43 @@ fn commit_button_is_off_while_the_commit_goes() {
         h.key("Ctrl+Enter");
         assert_ne!(color(h), enabled);
         h.settle();
+    });
+}
+
+/// `git add -N` только обещает файл: в последнем коммите его нет, и откат убирает его целиком.
+#[test]
+fn intended_file_is_reverted_as_a_new_one() {
+    both_repo(FILES, |h| {
+        std::fs::write(h.path("новый.txt"), "2\n").unwrap();
+        git(h, &["add", "-N", "новый.txt"]);
+        open_list(h);
+        let row = h.label(&TAB, "новый.txt");
+        h.click_at(row, Button::Right);
+        h.settle();
+        click(h, &MENU, pepe_ui::keys::KeyAction::GitRevertFile.name());
+        assert!(h.is_visible(&MODAL));
+        let question = h.see::<Dialog>(&AreaId::Modal).unwrap();
+        assert_eq!(question.text, t(UiText::RevertNewFileNote));
+        click(h, &MODAL, t(UiText::RevertFileButton));
+        assert!(!h.path("новый.txt").exists());
+        assert!(status(h).is_empty());
+    });
+}
+
+/// Новых файлов больше, чем перечисляет список: кнопка группы добавляет все.
+#[test]
+fn group_button_stages_the_files_beyond_the_list() {
+    let count = crate::changes::MAX_UNTRACKED + 50;
+    both_repo(FILES, |h| {
+        std::fs::create_dir(h.path("много")).unwrap();
+        for number in 0..count {
+            std::fs::write(h.path(&format!("много/{number}")), "").unwrap();
+        }
+        open_list(h);
+        assert!(words(h, &TAB).contains(&t(UiText::GroupUntrackedCut).to_owned()));
+        let button = hover_button(h, t(UiText::GroupUntrackedCut));
+        h.click_at(button, Button::Left);
+        h.settle();
+        assert_eq!(staged(h), count);
     });
 }

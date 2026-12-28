@@ -1,6 +1,8 @@
 //! Сообщает серверам об открытии, правках и закрытии текстов и принимает от них токены и
 //! структуру этих текстов.
 
+use pepe_core::Snapshot;
+
 use super::*;
 
 impl Servers {
@@ -48,15 +50,14 @@ impl Servers {
             let outline = ask::symbols(&process.subscription, path);
             queries.push(outline.in_slot(RequestSlot::for_file("outline", path)));
         }
-        let revision = text.revision();
         for query in queries {
-            let file = path.clone();
+            let (file, snapshot) = (path.clone(), text.snapshot.clone());
             cx.query(query, move |answer| {
-                let path = file.clone();
+                let (path, snapshot) = (file.clone(), snapshot.clone());
 
                 ServersMsg::TextInfoReceived {
                     path,
-                    revision,
+                    snapshot,
                     answer,
                 }
             });
@@ -183,11 +184,11 @@ impl Servers {
         }
     }
 
-    /// Сохраняет токены или структуру текста `revision` из ответа сервера.
+    /// Сохраняет токены или структуру из ответа сервера; `snapshot` - текст, о котором его спросили.
     pub(super) fn text_info_received(
         &mut self,
         path: PathBuf,
-        revision: u64,
+        snapshot: Snapshot,
         answer: Answer<ServerReply>,
         cx: &mut Cx<Self>,
     ) {
@@ -201,15 +202,15 @@ impl Servers {
         };
         match &*server_answer {
             ServerAnswer::Tokens(received_tokens) => {
-                let tokens = Tokens::new(revision, text, received_tokens.clone());
+                let tokens = Tokens::new(snapshot.revision(), text, received_tokens.clone());
                 self.tokens.insert(path.clone(), tokens, cx);
                 self.follow(&path, cx);
             }
             ServerAnswer::Symbols(Some(symbols)) => {
-                let flat_symbols = breadcrumbs::symbols(Some((**symbols).clone()), &text.snapshot);
+                let flat_symbols = breadcrumbs::symbols(Some((**symbols).clone()), &snapshot);
                 let (symbols, flat_symbols) = (symbols.clone(), Arc::new(flat_symbols));
                 let outline = OutlineState(OutlineView {
-                    revision,
+                    revision: snapshot.revision(),
                     symbols,
                     flat_symbols,
                 });

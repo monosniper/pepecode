@@ -16,7 +16,7 @@ use super::{
     plan::Edit,
 };
 use crate::{
-    disk::msg::ClosedFileWrite,
+    disk::msg::{AskedFile, ClosedFileWrite},
     exec::{
         Cx,
         view::WorkIndicator,
@@ -161,7 +161,7 @@ impl RecordedFile {
         let write = |snapshot: Snapshot| ClosedFile {
             write: ClosedFileWrite {
                 snapshot,
-                read_stamp: Some(stamp),
+                read_file: AskedFile(Some(stamp)),
             },
             record: self.clone(),
         };

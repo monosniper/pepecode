@@ -90,6 +90,8 @@ pub struct Search {
     /// Есть, пока открыто окошко поиска по проекту.
     backdrop: TrackedMap<Backdrop>,
     saved_search: SavedSearch,
+    /// Идёт замена по проекту: она продолжается и при закрытом окошке.
+    is_replacing: bool,
     /// Проект, к которому относится `saved_search`.
     root: Option<PathBuf>,
     /// Сколько строк поиска открыто за всё время: по этому числу они получают номера.

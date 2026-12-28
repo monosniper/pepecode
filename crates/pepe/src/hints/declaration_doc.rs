@@ -113,13 +113,13 @@ impl Hints {
             return;
         }
         let Some((path, line, _)) = locations.first().cloned() else {
-            return;
+            return self.declaration_doc_read(word, Answer::Fresh(None), cx);
         };
         let word_language = cx.read::<Text>(&word.path).and_then(|text| text.language);
         let open_text = cx.read::<Text>(&path);
         let language = (open_text.and_then(|text| text.language)).or(word_language);
         let Some(language) = language.filter(|language| has_doc_comments(*language)) else {
-            return;
+            return self.declaration_doc_read(word, Answer::Fresh(None), cx);
         };
         if let Some(text) = open_text {
             let doc = doc_in(&text.snapshot, line, language);
@@ -143,8 +143,11 @@ impl Hints {
         answer: Answer<Option<String>>,
         cx: &mut Cx<Self>,
     ) {
-        let (Answer::Cached(Some(doc)) | Answer::Fresh(Some(doc))) = answer else {
-            return;
+        let doc = match answer {
+            Answer::Cached(Some(doc)) | Answer::Fresh(Some(doc)) => Some(doc),
+            // Сохранённый ответ указывал на прежнее объявление: его описание к новому не относится.
+            Answer::Fresh(None) => None,
+            Answer::Cached(None) | Answer::Failed => return,
         };
         if self.word.as_ref() != Some(&word) {
             return;
@@ -152,11 +155,14 @@ impl Hints {
         let Some(known) = (self.declaration_doc.as_mut()).filter(|known| known.word == word) else {
             return;
         };
-        if known.doc.as_ref() == Some(&doc) {
+        if known.doc == doc {
             return;
         }
-        let markup = format!("{}\n\n{doc}", known.server_markup);
-        known.doc = Some(doc);
+        let markup = match &doc {
+            Some(doc) => format!("{}\n\n{doc}", known.server_markup),
+            None => known.server_markup.clone(),
+        };
+        known.doc = doc;
         self.show_markup(word, markup, cx);
     }
 }

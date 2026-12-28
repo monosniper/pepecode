@@ -1414,3 +1414,125 @@ fn panicked_check_of_a_connection_is_a_failure() {
         assert!(failures.count() >= 2, "{texts:?}");
     });
 }
+
+/// Адрес, скопированный из браузера, становится узлом; непонятный остаётся в поле с причиной.
+#[test]
+fn pasted_address_becomes_the_host() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        h.click_label(&SCREEN, t(UiText::NotSet));
+        h.type_in("https://git.example.ru/");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(saved_gitlab(h), "git.example.ru");
+        h.click_label(&SCREEN, "git.example.ru");
+        h.key("Ctrl+A");
+        h.type_in("git example");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(saved_gitlab(h), "git.example.ru", "в файл не попало");
+        let expected = Phrase::BadGitlabHost(&"git example").to_string();
+        assert_eq!(h.notice().map(|(text, _)| text), Some(&*expected));
+        assert!(connection_texts(h).contains(&"git example".into()));
+    });
+}
+
+/// Второй токен набрали, пока первый записывался: в связке остаётся второй, и ответ о первом его не
+/// стирает.
+#[test]
+fn token_typed_during_the_save_of_another_wins() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        h.click_label(&SCREEN, "glpat-…");
+        h.type_in("glpat-секрет-1111");
+        h.key("Enter");
+        h.click_label(&SCREEN, "glpat-секрет-1111");
+        h.key("Ctrl+A");
+        h.type_in("glpat-секрет-2222");
+        h.key("Enter");
+        let first_round = h.run_works();
+        assert_eq!(first_round.len(), 1, "связку спрашивают по одному");
+        h.finish(first_round);
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-••••••••2222".into()), "{texts:?}");
+    });
+}
+
+/// Пока ставилась программа связки ключей, узел сменили: токен прежнего узла новому не достаётся.
+#[test]
+fn typed_token_belongs_to_its_host() {
+    in_both_orders(&[], |h| {
+        h.set_missing_programs(&["secret-tool"]);
+        type_token(h);
+        h.click_label(&SCREEN, t(UiText::Install));
+        let installation = h.run_works();
+        h.configure(|settings| settings.gitlab = "git.other.ru".into());
+        h.set_missing_programs(&[]);
+        h.finish(installation);
+        h.settle();
+        assert_eq!(h.stored_tokens(), [""; 0]);
+        let texts = connection_texts(h);
+        assert!(
+            !texts.iter().any(|text| text.contains("секрет")),
+            "{texts:?}"
+        );
+    });
+}
+
+/// Узел из origin записали в настройки: теперь ему достаётся `GITLAB_TOKEN`, и проверка идёт снова.
+#[test]
+fn host_named_in_the_settings_is_checked_again() {
+    super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.set_environment_token("glpat-секрет-3f9a");
+        let origin = "git@git.example.org:team/app.git";
+        super::vcs::git(h, &["remote", "add", "origin", origin]);
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        h.configure(|settings| settings.gitlab = "git.example.org".into());
+        h.settle();
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
+    });
+}
+
+/// Стрелки меняют значения, а кнопки нажимают Enter и щелчок: ссылки "О программе" стрелка не
+/// открывает.
+#[test]
+fn arrows_do_not_press_the_buttons() {
+    in_both_orders(&[], |h| {
+        h.key("Ctrl+Comma");
+        h.key("Shift+Tab");
+        h.settle();
+        for _ in 0..10 {
+            h.key("Left");
+            h.key("Right");
+            h.settle();
+            h.key("Down");
+        }
+        assert!(h.browsed_links().is_empty(), "{:?}", h.browsed_links());
+        assert!(h.is_visible(&SCREEN));
+    });
+}
+
+/// Ctrl+Shift+, на другом разделе открывает "Подключения", а на них самих закрывает экран.
+#[test]
+fn connections_key_goes_to_its_section() {
+    in_both_orders(&[], |h| {
+        h.key("Ctrl+Comma");
+        h.settle();
+        assert_eq!(selected_row(h).map(|it| it.0), Some(0));
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        assert!(connection_texts(h).contains(&t(UiText::GitlabGroup).into()));
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        assert!(!h.is_visible(&SCREEN));
+    });
+}

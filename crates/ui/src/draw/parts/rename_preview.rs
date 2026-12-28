@@ -545,7 +545,7 @@ fn paint_row(
             painter.out.text(&name, (name_left, name_top), theme.text);
             let dir_left = name_left + name.width() + painter.scaled(4.0);
             let dir = painter.fonts.fit(Face::Caption, dir, end - dir_left, scale);
-            if dir.text().chars().count() > 1 {
+            if !matches!(dir.text(), "" | "…") {
                 let dir_top = scale.centered(Face::Caption, top, height);
                 painter.out.text(&dir, (dir_left, dir_top), colors.faint);
             }

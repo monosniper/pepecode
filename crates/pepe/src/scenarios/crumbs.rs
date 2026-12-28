@@ -12,6 +12,7 @@ use crate::{
         view::{AreaId, AreaKey, Point},
     },
     hints::view::Breadcrumbs,
+    servers::view::Outline,
     texts::view::Caret,
 };
 
@@ -48,6 +49,35 @@ fn answer_outline(h: &mut Harness) {
 
 fn caret(h: &Harness, name: &str) -> TextPosition {
     h.see::<Caret>(&h.path(name)).unwrap().position
+}
+
+/// Места ответа считаются по тексту, о котором спросили: до правки перед именем стоял знак из двух
+/// единиц UTF-16.
+#[test]
+fn outline_is_read_by_the_text_it_was_asked_about() {
+    in_both_orders(
+        &[("a.rs", "/*😀😀😀😀*/fn run() { go(); }\n")],
+        |h| {
+            h.set_initialize_result(Some(default_capabilities()));
+            let place = |start: u32, end: u32| json!({"start": {"line": 0, "character": start}, "end": {"line": 0, "character": end}});
+            let run = json!({"name": "run", "kind": 12, "range": place(12, 29), "selectionRange": place(15, 18)});
+            h.answers("textDocument/documentSymbol", Ok(json!([run])));
+            h.open("a.rs", false);
+            h.key("Right");
+            h.key("Right");
+            h.work();
+            for _ in 0..4 {
+                h.key("Delete");
+            }
+            h.deliver_replies();
+            let outline = h.see::<Outline>(&h.path("a.rs")).unwrap();
+            assert_eq!(
+                outline.flat_symbols[0].name_start.column, 11,
+                "{:?}",
+                outline.flat_symbols
+            );
+        },
+    );
 }
 
 /// Полоса стоит под текстом во всю его ширину и показывает части до курсора. Щелчок по внешней

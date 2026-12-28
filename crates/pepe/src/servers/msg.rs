@@ -1,7 +1,7 @@
 use std::{ffi::OsString, ops::Range, path::PathBuf, sync::Arc};
 
 use lsp_types::{CodeAction, TypeHierarchyItem};
-use pepe_core::{Indentation, TextPosition};
+use pepe_core::{Indentation, Snapshot, TextPosition};
 use pepe_lib::{
     diag::Problem,
     lsp::{LocationKind, Program, SignatureTrigger},
@@ -146,10 +146,10 @@ pub enum ServersMsg {
     /// Команда сервера модуля готова или не нашлась.
     ProgramFound(usize, Answer<Result<Vec<OsString>, String>>),
     ProcessEvent(Program, ServerEvent),
-    /// Структура или токены текста `revision`.
+    /// Структура или токены текста `snapshot`.
     TextInfoReceived {
         path: PathBuf,
-        revision: u64,
+        snapshot: Snapshot,
         answer: Answer<ServerReply>,
     },
 }

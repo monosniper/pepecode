@@ -111,10 +111,7 @@ impl TextBox {
                     .place(start, action == KeyAction::CaretLineStartSelect);
             }
             KeyAction::CaretLineEnd | KeyAction::CaretLineEndSelect => {
-                // У перенесённого ряда последний символ - пробел: курсор остаётся в этом же ряду.
-                let is_wrapped = (layout.rows.get(row + 1))
-                    .is_some_and(|next| next.start == layout.rows[row].end);
-                let end = layout.rows[row].end - usize::from(is_wrapped);
+                let end = layout.last_caret(row);
                 self.field
                     .place(end, action == KeyAction::CaretLineEndSelect);
             }
@@ -129,9 +126,13 @@ impl TextBox {
         FieldOutcome::Unchanged
     }
 
-    /// Прокручивает поле так, чтобы курсор был виден.
+    /// Прокручивает поле так, чтобы курсор был виден. Раскладка - вместе с неподтверждённым
+    /// текстом.
     pub fn show_caret(&mut self, layout: &TextBoxLayout) {
-        let row = layout.row_of(self.input().caret.unwrap_or(0));
+        let input = self.input();
+        // Способ ввода прячет курсор, пока набирает: видно должно быть набираемое.
+        let caret = input.caret.or(input.preedit.map(|(_, end)| end));
+        let row = layout.row_of(caret.unwrap_or(0));
         let last_top = layout.rows.len().saturating_sub(layout.page());
         let first_visible = (row + 1).saturating_sub(layout.page());
         self.first_row = self.first_row.clamp(first_visible, row).min(last_top);

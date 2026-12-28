@@ -543,16 +543,18 @@ impl Diffs {
         }
     }
 
-    fn max_left(&self, path: &PathBuf, now: Instant, views: &ViewReader) -> f64 {
+    pub(super) fn max_left(&self, path: &PathBuf, now: Instant, views: &ViewReader) -> f64 {
         let (Some(comparison), Some(parts)) = (self.comparison.get(path), self.parts(path, views))
         else {
             return 0.0;
         };
         let view = comparison.view(None, now, self.tab_width(views));
 
+        let longest_line = comparison.longest_line(self.tab_width(views));
+
         view.map_or(0.0, |view| {
             with_measuring_pen(views.style(), views.fonts(), |pen| {
-                view.max_left(pen, parts.body.width as f32, comparison.longest_line())
+                view.max_left(pen, parts.body.width as f32, longest_line)
             })
         })
     }

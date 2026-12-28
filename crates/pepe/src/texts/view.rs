@@ -322,6 +322,8 @@ pub struct LineGapsView {
     pub folds: Vec<(usize, usize)>,
     /// Сколько строк в прежнем тексте, чьи номера нужны слева.
     pub old_line_count: Option<usize>,
+    /// Ширина в ячейках самой длинной строки кода в промежутках.
+    pub columns: usize,
 }
 
 pub struct LineGaps;

@@ -43,13 +43,13 @@ impl ScaledImages {
         self.0.retain(|image| image.source.strong_count() > 0);
         let source = Arc::downgrade(picture);
         let is_same = |image: &ScaledImage| image.source.ptr_eq(&source);
-        let cached_index = (self.0.iter()).position(|image| image.key == key && is_same(image));
-        let cached_image = cached_index.map(|index| self.0.remove(index));
         let has_visible_rows = |image: &ScaledImage| {
             image.rows.start <= visible_rows.start && visible_rows.end <= image.rows.end
         };
-        let image = match cached_image.filter(has_visible_rows) {
-            Some(image) => image,
+        let cached_index = (self.0.iter())
+            .position(|image| image.key == key && is_same(image) && has_visible_rows(image));
+        let image = match cached_index {
+            Some(index) => self.0.remove(index),
             None => {
                 let first = visible_rows.start.saturating_sub(ROWS_AROUND);
                 let rows = first..(visible_rows.end + ROWS_AROUND).min(key.1);
@@ -102,6 +102,19 @@ mod tests {
         assert_eq!(images.0.len(), 1);
     }
 
+    /// Два вида одной картинки, прокрученные далеко друг от друга, не вытесняют строки друг друга.
+    #[test]
+    fn distant_views_of_a_picture_are_both_kept() {
+        let (mut images, picture) = (ScaledImages::default(), picture());
+        let views = [0..10, 9_000..9_010];
+        let mut addresses = || {
+            views
+                .clone()
+                .map(|rows| images.get(&picture, (2, 10_000, 0), rows).0.as_ptr())
+        };
+        assert_eq!(addresses(), addresses());
+    }
+
     /// Готовятся только строки вокруг видимых; прокрутка дальше готовит другие, и точки у них те же,
     /// что у растра целиком.
     #[test]
@@ -130,7 +143,7 @@ mod tests {
                     .iter())
             );
         }
-        assert_eq!(images.0.len(), 1);
+        assert_eq!(images.0.len(), 3, "0..100 и 900..1000 готовятся вместе");
     }
 
     #[test]

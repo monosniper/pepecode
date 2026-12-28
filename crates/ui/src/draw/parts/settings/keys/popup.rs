@@ -225,15 +225,14 @@ fn chip_state(popup: &RecordPopup, index: usize, state: ChipState) -> ChipState 
     }
 }
 
-/// Что в окошке записи под точкой `at` экрана настроек. `None` - точка мимо окошка, `Some(None)` -
-/// пустое место окошка: нажатия оно дальше не пропускает.
+/// Что в окошке записи под точкой `at` экрана настроек. `None` - точка мимо окошка.
 pub(in super::super) fn popup_under(
     painter: &Painter,
     (frame, width, height): (SettingsColumns, f32, usize),
     view: &KeysView,
     scroll: f32,
     at: (f64, f64),
-) -> Option<Option<KeySpot>> {
+) -> Option<KeySpot> {
     let popup = view.popup.as_ref()?;
     let body = frame.body as usize;
     let anchor = anchor(painter, frame, (view, scroll), body)?;
@@ -243,24 +242,24 @@ pub(in super::super) fn popup_under(
     }
     let layout = record_popup_layout(painter, popup, rect, lines.len());
     if layout.confirm.is_some_and(|rect| rect.contains(at)) {
-        return Some(Some(KeySpot::Confirm));
+        return Some(KeySpot::Confirm);
     }
     if layout.cancel.is_some_and(|rect| rect.contains(at)) {
-        return Some(Some(KeySpot::Cancel));
+        return Some(KeySpot::Cancel);
     }
     if layout.add.contains(at) {
-        return Some(Some(KeySpot::PopupAdd));
+        return Some(KeySpot::PopupAdd);
     }
     for (index, (chip_rect, remove_button, is_pressable)) in layout.chips.iter().enumerate().rev() {
         if remove_button.is_some_and(|rect| rect.contains(at)) {
-            return Some(Some(KeySpot::PopupRemove(index)));
+            return Some(KeySpot::PopupRemove(index));
         }
         if *is_pressable && chip_rect.contains(at) {
-            return Some(Some(KeySpot::PopupChip(index)));
+            return Some(KeySpot::PopupChip(index));
         }
     }
 
-    Some(None)
+    Some(KeySpot::PopupBody)
 }
 
 pub(super) fn paint_popup(

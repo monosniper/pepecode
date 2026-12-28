@@ -85,10 +85,11 @@ impl Drop for TemporaryIndex {
     }
 }
 
-fn call(command: Command) -> Result<String, String> {
+/// Вывод команды; `None` - её остановили, потому что она больше не нужна (`is_needed`).
+fn call(command: Command, is_needed: &dyn Fn() -> bool) -> Result<Option<String>, String> {
     let watch = process::Watch {
         on_error_output: &|_| {},
-        is_needed: &|| true,
+        is_needed,
     };
     let result = process::run_watched(command, None, SNAPSHOT_TIMEOUT, &watch)?;
     let Some(ProcessOutput {
@@ -98,11 +99,11 @@ fn call(command: Command) -> Result<String, String> {
         ..
     }) = result
     else {
-        return Err(String::new());
+        return Ok(None);
     };
 
     match success {
-        true => Ok(output),
+        true => Ok(Some(output)),
         false => Err(error_output.trim().to_owned()),
     }
 }
@@ -110,6 +111,15 @@ fn call(command: Command) -> Result<String, String> {
 /// Записывает дерево всей рабочей копии `toplevel`, как если бы её целиком добавили в индекс, и
 /// возвращает его имя. `git_dir` - каталог git этой копии.
 pub fn write_working_tree(toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+    working_tree(toplevel, git_dir, &|| true).map(Option::unwrap_or_default)
+}
+
+/// То же, но `None` - остановлено, потому что больше не нужно (`is_needed`).
+fn working_tree(
+    toplevel: &Path,
+    git_dir: &Path,
+    is_needed: &dyn Fn() -> bool,
+) -> Result<Option<String>, String> {
     let index = TemporaryIndex::copy_of(&git_dir.join("index"), git_dir)
         .map_err(|error| error.to_string())?;
     let run = |arguments: &[&str]| {
@@ -126,25 +136,34 @@ pub fn write_working_tree(toplevel: &Path, git_dir: &Path) -> Result<String, Str
             .env("LANGUAGE", "en")
             .env("GIT_INDEX_FILE", &index.0);
 
-        call(command)
+        call(command, is_needed)
     };
-    run(&["add", "-A", "--", "."])?;
+    if run(&["add", "-A", "--", "."])?.is_none() {
+        return Ok(None);
+    }
 
-    Ok(run(&["write-tree"])?.trim().to_owned())
+    Ok(run(&["write-tree"])?.map(|tree| tree.trim().to_owned()))
 }
 
 /// Ставит точку перед тем, что названо в `reason`, и удаляет слишком старые. Если с прошлой точки
-/// ничего не менялось, новая не нужна.
-pub fn make(toplevel: &Path, git_dir: &Path, reason: &str) -> Result<SavedPoint, String> {
+/// ничего не менялось, новая не нужна. `None` - остановлено раньше, чем снимок собран.
+pub fn make(
+    toplevel: &Path,
+    git_dir: &Path,
+    reason: &str,
+    is_needed: &dyn Fn() -> bool,
+) -> Result<Option<SavedPoint>, String> {
     let git = |arguments: &[&str]| {
         call_for_user(toplevel, arguments, LOCAL_TIMEOUT).map(|output| output.trim().to_owned())
     };
-    let tree = write_working_tree(toplevel, git_dir)?;
+    let Some(tree) = working_tree(toplevel, git_dir, is_needed)? else {
+        return Ok(None);
+    };
     let known_points = points(&git(&POINTS_COMMAND)?);
     if let Some(last) = known_points.first() {
         let last_tree = git(&["rev-parse", &format!("{}^{{tree}}", last.commit)])?;
         if last_tree == tree {
-            return Ok(last.clone());
+            return Ok(Some(last.clone()));
         }
     }
     // Имя автора в настройках git бывает не задано, а точка нужна всё равно.
@@ -173,7 +192,10 @@ pub fn make(toplevel: &Path, git_dir: &Path, reason: &str) -> Result<SavedPoint,
     }
     let current = points(&git(&POINTS_COMMAND)?);
 
-    (current.into_iter().find(|point| point.commit == commit)).ok_or(commit)
+    match current.into_iter().find(|point| point.commit == commit) {
+        Some(point) => Ok(Some(point)),
+        None => Err(commit),
+    }
 }
 
 /// Время от начала эпохи. Секунд мало: по ним две точки подряд не упорядочить.
@@ -255,10 +277,18 @@ mod tests {
         git(&directory, &["init", "-q"]);
         let git_dir = directory.join(".git");
         let write = |text: &str| fs::write(directory.join("a.txt"), text).unwrap();
+        let point = |reason: &str| {
+            make(&directory, &git_dir, reason, &|| true)
+                .unwrap()
+                .unwrap()
+        };
         write("1\n");
-        let first = make(&directory, &git_dir, "вручную").unwrap();
+        let stopped_point = make(&directory, &git_dir, "зря", &|| false);
+        assert_eq!(stopped_point, Ok(None), "остановлено");
+        assert_eq!(points(&git(&directory, &POINTS_COMMAND)), []);
+        let first = point("вручную");
         assert_eq!(first.reason, "вручную");
-        assert_eq!(make(&directory, &git_dir, "ещё раз").unwrap(), first);
+        assert_eq!(point("ещё раз"), first);
         write("2\n");
         // Точка, поставленная месяц назад, уходит вместе с появлением новой.
         let month_ago = first.time - 30 * 24 * 60 * 60;
@@ -277,7 +307,7 @@ mod tests {
         let old_reference = reference(u128::from(month_ago) * 1000, old.trim());
         git(&directory, &["update-ref", &old_reference, old.trim()]);
         assert_eq!(points(&git(&directory, &POINTS_COMMAND)).len(), 2);
-        let second = make(&directory, &git_dir, "перед откатом").unwrap();
+        let second = point("перед откатом");
         assert_ne!(second.commit, first.commit);
         let known_points = points(&git(&directory, &POINTS_COMMAND));
         assert_eq!(known_points, [second, first]);

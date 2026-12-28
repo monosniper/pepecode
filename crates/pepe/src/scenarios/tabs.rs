@@ -1213,3 +1213,23 @@ fn only_the_active_pane_has_the_accent_line() {
         );
     });
 }
+
+/// Нажатая вкладка вернулась туда, откуда её потянули: её всё ещё тянут, и подсказки нет.
+#[test]
+fn tab_dragged_back_has_no_tooltip() {
+    in_both_orders(&[("a.txt", "а\n"), ("b.txt", "б\n")], |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", false);
+        let tab_point = h.tab("b.txt");
+        h.exec.move_pointer(tab_point);
+        h.exec.press(tab_point, Button::Left);
+        h.exec.move_pointer(Point {
+            x: tab_point.x + 6.0,
+            ..tab_point
+        });
+        h.exec.move_pointer(tab_point);
+        h.advance_and_wake(TOOLTIP_DELAY);
+        assert_eq!(h.see::<Tooltip>(&()), Some(&None));
+        h.exec.release(tab_point, Button::Left);
+    });
+}

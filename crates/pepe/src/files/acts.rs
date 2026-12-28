@@ -177,14 +177,18 @@ impl Files {
                 folder: self.target_folder(),
             }),
             KeyAction::TreeNewFolder => self.start_creating_folder(cx),
-            KeyAction::TreeRename | KeyAction::TreeDelete => {
+            KeyAction::TreeRename => {
                 if let Some(node) = tree_state.selected_node() {
                     let (path, is_dir) = (node.path.clone(), node.dir);
-                    cx.send(match action {
-                        KeyAction::TreeRename => FileOpsMsg::Rename { path, dir: is_dir },
-                        _ => FileOpsMsg::Trash { path, dir: is_dir },
-                    });
+                    cx.send(FileOpsMsg::Rename { path, dir: is_dir });
                 }
+            }
+            KeyAction::TreeDelete => {
+                let marked_nodes = tree_state.tree.marked_nodes();
+                let paths = marked_nodes
+                    .iter()
+                    .map(|node| (node.path.clone(), node.dir));
+                cx.send(FileOpsMsg::Trash(paths.collect()));
             }
             KeyAction::EditUndo => cx.send(FileOpsMsg::Undo),
             KeyAction::EditRedo => cx.send(FileOpsMsg::Redo),

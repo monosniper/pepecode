@@ -620,3 +620,17 @@ fn foreign_change_right_after_our_write_is_told_to_the_rest() {
         assert_eq!((after_own_write, changes(h)), (0, 1));
     });
 }
+
+/// Файл сменился между проверкой и записью: чужое не затёрто, о нём спрашивают.
+#[test]
+fn change_right_before_the_write_is_not_overwritten() {
+    in_both_orders(&[("a.rs", "alpha\n")], |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.change_before_write("чужое\n");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "чужое\n");
+        assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
+    });
+}

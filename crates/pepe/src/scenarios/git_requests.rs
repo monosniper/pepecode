@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     exec::{
-        ComponentCall, ComponentId, panic_injection,
-        view::{AreaId, AreaKey, WorkIndicator, WorkIndicators},
+        ComponentCall, ComponentId, panic_injection, place_of,
+        view::{AreaId, AreaKey, Point, WorkIndicator, WorkIndicators},
     },
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
@@ -18,7 +18,7 @@ use crate::{
     status::view::STATUS_AREA,
     texts::{
         msg::{JumpCause, TextsMsg},
-        view::Caret,
+        view::{Caret, Viewport},
     },
     vcs::view::TOASTS_AREA,
 };
@@ -93,6 +93,34 @@ fn opened_request_takes_the_place_of_the_project() {
         assert!(title.contains(&t(UiText::OpenRequest).into()), "{title:?}");
         assert!(!h.is_visible(&LIST) && h.is_visible(&TREE));
     });
+}
+
+/// Удалённая строка длиннее строк нового текста прокручивается вбок до конца.
+#[test]
+fn text_rolls_sideways_to_the_end_of_a_removed_line() {
+    let long_line = format!("{}\n", "ш".repeat(400));
+    for is_order_reversed in [false, true] {
+        let mut h = review_window(
+            &[("a.txt", &long_line)],
+            &[("a.txt", "1\n")],
+            is_order_reversed,
+        );
+        let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
+        let inside = Point {
+            x: place.x + 200.0,
+            y: place.y + 10.0,
+        };
+        h.wheel_sideways(inside, 1000.0);
+        h.wait(1000);
+        let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+        let columns =
+            (place.width - f64::from(viewport.grid.gutter)) / f64::from(viewport.grid.cell);
+        assert!(
+            (viewport.left - (401.0 - columns)).abs() < 0.1,
+            "{}",
+            viewport.left
+        );
+    }
 }
 
 /// Дерево изменений: директории сжаты в путь и сворачиваются; файл не из запроса возвращает "Файлы".

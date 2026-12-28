@@ -50,6 +50,7 @@ impl Painter<'_> {
                 Some(blend(surface_color, theme.accent, SELECTED_ALPHA))
             }
             (RowState::Shown, Surface::Chrome) => Some(theme.shown),
+            (RowState::Shown, _) => Some(blend(surface_color, theme.text, FILL_HOVER)),
             _ if row.hovered => Some(blend(surface_color, theme.text, FILL_HOVER)),
             _ => None,
         };
@@ -296,7 +297,8 @@ pub(crate) const FOOT_GAP: f32 = 12.0;
 /// Сколько символов строки скрыть слева, чтобы найденное `match_range` вместе с десятком символов
 /// после него поместилось в `max_chars` ячеек. Начало найденного не скрывается никогда.
 pub(crate) fn hidden_prefix_len(match_range: (usize, usize), max_chars: usize) -> usize {
-    if match_range.1 <= max_chars {
+    // На месте последнего поместившегося символа может стоять многоточие.
+    if match_range.1 < max_chars {
         return 0;
     }
 
@@ -314,6 +316,8 @@ mod tests {
     fn far_match_shifts_the_line_into_view() {
         assert_eq!(hidden_prefix_len((5, 10), 80), 0);
         assert_eq!(hidden_prefix_len((100, 110), 80), 40);
+        // Последний символ найденного спрятало бы многоточие.
+        assert_eq!(hidden_prefix_len((70, 80), 80), 10);
         // Найденное не помещается целиком, и видно его начало.
         assert_eq!(hidden_prefix_len((100, 300), 80), 100);
         assert_eq!(crate::util::byte("аб", 1), 2);
@@ -378,6 +382,27 @@ mod tests {
             let (_, width) = found_edges(&text, (0, 0), max_width);
             assert!(width <= max_width + 1.0, "{text:?}: {width}");
             assert!(width > max_width - 5.0 * cell, "{text:?}: {width}");
+        }
+    }
+
+    /// Показанная строка видна на любой поверхности.
+    #[test]
+    fn shown_row_stands_out_on_every_surface() {
+        for surface in [Surface::Chrome, Surface::Inset, Surface::Raised] {
+            with_painter(|painter| {
+                painter.row(RowBackground {
+                    rect: Rect {
+                        left: 0.0,
+                        top: 0,
+                        width: 100.0,
+                        height: 24,
+                    },
+                    mark: RowState::Shown,
+                    hovered: false,
+                    surface,
+                });
+                assert_eq!(painter.out.items().len(), 1, "{surface:?}");
+            });
         }
     }
 

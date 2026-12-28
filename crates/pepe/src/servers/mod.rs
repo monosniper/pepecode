@@ -472,9 +472,9 @@ impl Component for Servers {
             }
             ServersMsg::TextInfoReceived {
                 path,
-                revision,
+                snapshot,
                 answer,
-            } => self.text_info_received(path, revision, answer, cx),
+            } => self.text_info_received(path, snapshot, answer, cx),
         }
     }
 

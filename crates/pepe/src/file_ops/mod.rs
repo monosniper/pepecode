@@ -8,7 +8,7 @@ mod name_field;
 pub mod view;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -17,7 +17,8 @@ use pepe_lib::{
     files::{
         file_moves::{CollisionPolicy, Transfer, check, plan},
         file_ops::{
-            act, create_folder, rename_path, transfer_paths, transferred_what, trash, valid_name,
+            act, create_folder, rename_path, transfer_paths, transferred_what, trash, trashed_what,
+            valid_name,
         },
         file_undo::{FileOpResult, FileUndoHistory, UndoOutcome, UndoRecord, UndoStep, run},
     },
@@ -96,17 +97,22 @@ const COLLISION_OPTIONS: [CollisionPolicy; 3] = [
 /// Место кнопки "В корзину" в вопросе `trash_question`.
 const TRASH_OPTION: usize = 1;
 
-/// Вопрос, убрать ли `path` в корзину.
-fn trash_question(path: &Path, is_dir: bool) -> PopupQuestion {
-    let text = match is_dir {
-        true => UiText::TrashGoesWithContents,
-        false => UiText::TrashGoes,
+/// Вопрос, убрать ли пути в корзину; у каждого - директория ли это.
+fn trash_question(paths: &[(PathBuf, bool)]) -> PopupQuestion {
+    let (text, title_name) = match paths {
+        [(path, true)] => (UiText::TrashGoesWithContents, name(path)),
+        [(path, false)] => (UiText::TrashGoes, name(path)),
+        _ => {
+            let names: Vec<String> = paths.iter().map(|(path, _)| name(path)).collect();
+
+            (UiText::TrashAllGo, names.join(", "))
+        }
     };
     let options = [UiText::Cancel, UiText::ToTrash];
 
     PopupQuestion {
         title: t(UiText::TrashQuestion).into(),
-        name: name(path),
+        name: title_name,
         text: t(text).into(),
         options: options.map(|label| QuestionOption::new(t(label))).into(),
         primary: TRASH_OPTION,
@@ -172,18 +178,25 @@ fn disk_job<V: Send + 'static>(
 }
 
 impl FileOps {
-    fn ask_trash(&mut self, path: PathBuf, is_dir: bool, cx: &mut Cx<Self>) {
-        if has_unsaved_edits(&path, cx) {
-            return refuse_unsaved(&path, cx);
+    /// Спрашивает, убрать ли `paths` в корзину. Путь внутри другого уходит вместе с ним.
+    fn ask_trash(&mut self, mut paths: Vec<(PathBuf, bool)>, cx: &mut Cx<Self>) {
+        let all_paths: BTreeSet<PathBuf> = paths.iter().map(|(path, _)| path.clone()).collect();
+        let is_inside_another =
+            |path: &Path| (path.ancestors().skip(1)).any(|folder| all_paths.contains(folder));
+        paths.retain(|(path, _)| !is_inside_another(path));
+        let Some((first_path, _)) = paths.first() else {
+            return;
+        };
+        if let Some((path, _)) = paths.iter().find(|(path, _)| has_unsaved_edits(path, cx)) {
+            return refuse_unsaved(path, cx);
         }
-        let (question, slot) = (
-            trash_question(&path, is_dir),
-            RequestSlot::for_file("trash", &path),
-        );
+        let slot = RequestSlot::for_file("trash", first_path);
+        let question = trash_question(&paths);
+        let paths: Vec<PathBuf> = paths.into_iter().map(|(path, _)| path).collect();
         cx.ask::<Popup>(PopupRequest::Question(question), slot, move |answer| {
-            let path = path.clone();
+            let paths = paths.clone();
 
-            FileOpsMsg::TrashAnswered { path, answer }
+            FileOpsMsg::TrashAnswered { paths, answer }
         });
     }
 
@@ -223,7 +236,8 @@ impl FileOps {
         );
     }
 
-    /// Кладёт в директорию `dir` копию скопированного; вырезанное переносит и забывает.
+    /// Кладёт в директорию `dir` копию скопированного или переносит вырезанное. Оно забывается, когда
+    /// перенос удался.
     fn paste(&mut self, dir: &Path, cx: &mut Cx<Self>) {
         let Some(FileClipboardState(FileClipboardView { paths, is_cut })) = self.clipboard.get(&())
         else {
@@ -235,10 +249,31 @@ impl FileOps {
             return cx.send(StatusMsg::Show(message.to_string()));
         };
         let (paths, is_cut) = (paths.clone(), *is_cut);
-        if is_cut {
-            self.clipboard.remove(&(), cx);
-        }
         self.transfer(&paths, dir, !is_cut, cx);
+    }
+
+    /// Забывает перенесённые пути вырезанного: на прежнем месте их больше нет.
+    fn forget_moved(&mut self, pairs: &[(PathBuf, PathBuf)], cx: &mut Cx<Self>) {
+        let Some(FileClipboardState(FileClipboardView {
+            paths,
+            is_cut: true,
+        })) = self.clipboard.get(&())
+        else {
+            return;
+        };
+        let is_moved = |path: &PathBuf| pairs.iter().any(|(old, _)| old == path);
+        let kept_paths: Vec<PathBuf> = (paths.iter())
+            .filter(|path| !is_moved(path))
+            .cloned()
+            .collect();
+        if kept_paths.len() == paths.len() {
+            return;
+        }
+        if kept_paths.is_empty() {
+            self.clipboard.remove(&(), cx);
+        } else if let Some(FileClipboardState(clipboard)) = self.clipboard.get_mut(&(), cx) {
+            clipboard.paths = kept_paths;
+        }
     }
 
     /// Продолжает перенос, когда места проверены или о занятом ответили: спрашивает о следующем
@@ -454,6 +489,9 @@ impl FileOps {
                 undo,
             } => {
                 self.history.record(transferred_what(copy, &pairs), undo);
+                if !copy {
+                    self.forget_moved(&pairs, cx);
+                }
                 let mut changed_paths = Vec::new();
                 for (old, new) in &pairs {
                     let (from, to) = (old.display(), new.display());
@@ -477,22 +515,34 @@ impl FileOps {
                     false => self.show_refusal(name, errors.join("; "), cx),
                 }
             }
-            FileOpResult::Trashed { path, undo, notice } => {
-                log!("убран в корзину {}", path.display());
-                if let Some(notice) = notice {
+            FileOpResult::Trashed {
+                paths,
+                errors,
+                undo,
+                notice,
+            } => {
+                for path in &paths {
+                    log!("убран в корзину {}", path.display());
+                }
+                if !errors.is_empty() {
+                    cx.send(StatusMsg::Fail(errors.join("; ")));
+                } else if let Some(notice) = notice {
                     cx.send(StatusMsg::Show(notice));
                 }
-                self.history.record(act(UiText::ActDeleting, &path), undo);
+                self.history.record(trashed_what(&paths), undo);
                 // Текст, в котором тем временем появились правки, не закрывается: больше их нигде
                 // нет.
                 let unedited_files = cx.ids::<Text>().filter(|file| {
-                    file.starts_with(&path) && cx.read::<Text>(file).is_some_and(|it| !it.is_dirty)
+                    paths.iter().any(|path| file.starts_with(path))
+                        && cx.read::<Text>(file).is_some_and(|it| !it.is_dirty)
                 });
-                let paths: Vec<PathBuf> = unedited_files.cloned().collect();
-                if !paths.is_empty() {
-                    cx.send(TextsMsg::Close { paths });
+                let closed_files: Vec<PathBuf> = unedited_files.cloned().collect();
+                if !closed_files.is_empty() {
+                    cx.send(TextsMsg::Close {
+                        paths: closed_files,
+                    });
                 }
-                let (changed_paths, paths_to_select) = (vec![path], Vec::new());
+                let (changed_paths, paths_to_select) = (paths, Vec::new());
                 cx.send(FilesMsg::Done {
                     changed_paths,
                     paths_to_select,
@@ -519,8 +569,8 @@ impl Component for FileOps {
                 let field = NameFieldState::rename(self.next_number(), path, dir);
                 self.name_field.insert((), field, cx);
             }
-            FileOpsMsg::Trash { path, dir } => self.ask_trash(path, dir, cx),
-            FileOpsMsg::TrashAnswered { path, answer } => {
+            FileOpsMsg::Trash(paths) => self.ask_trash(paths, cx),
+            FileOpsMsg::TrashAnswered { paths, answer } => {
                 if !matches!(
                     answer,
                     Reply::Answered(PopupAnswer::Button {
@@ -530,7 +580,7 @@ impl Component for FileOps {
                 ) {
                     return;
                 }
-                let job = disk_job("trash", move |system| trash(path, system));
+                let job = disk_job("trash", move |system| trash(paths, system));
                 let name = None;
                 cx.query(job, move |answer| FileOpsMsg::Done { name, answer });
             }
@@ -614,7 +664,7 @@ pub(crate) mod questions {
     use pepe_lib::files::file_moves::TransferItem;
 
     pub(crate) fn trash(path: &Path, is_dir: bool) -> PopupQuestion {
-        trash_question(path, is_dir)
+        trash_question(&[(path.to_owned(), is_dir)])
     }
 
     /// Перенос (`copy` - копия), у которого заняты места `taken_paths`.

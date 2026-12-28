@@ -26,9 +26,10 @@ pub enum FileOpResult {
         errors: Vec<String>,
         undo: Vec<UndoStep>,
     },
-    /// Путь убран в корзину; `notice` - что об этом сказать пользователю.
+    /// Пути убраны в корзину: ошибки остальных, шаги отмены и что ещё сказать пользователю.
     Trashed {
-        path: PathBuf,
+        paths: Vec<PathBuf>,
+        errors: Vec<String>,
         undo: Vec<UndoStep>,
         notice: Option<String>,
     },
@@ -248,7 +249,8 @@ fn run_step(
 
             Ok(StepResult {
                 effect: FileOpResult::Trashed {
-                    path: path.clone(),
+                    paths: vec![path.clone()],
+                    errors: Vec::new(),
                     undo: Vec::new(),
                     notice: None,
                 },
@@ -412,7 +414,7 @@ mod tests {
         };
         let outcome = run(record(steps.clone()), true, &NoTrash);
         assert_eq!(outcome.error.as_deref(), Some("a изменён с тех пор"));
-        assert_eq!(outcome.remaining_steps, [rest.clone()]);
+        assert_eq!(outcome.remaining_steps, std::slice::from_ref(&rest));
         fs::remove_file(dir.join("a")).unwrap();
         let outcome = run(record(steps), true, &NoTrash);
         assert_eq!(outcome.remaining_steps, [rest]);

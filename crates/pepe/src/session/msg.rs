@@ -43,6 +43,8 @@ pub enum SessionMsg {
     RescueAnswered(Reply<PopupAnswer>),
     /// Запись в каталог состояния кончилась.
     StateWritten,
+    /// Проект убран из файла недавних; `false` - файл не записан.
+    RecentForgotten(bool),
     /// Записан ли сеанс.
     SessionWritten(Answer<bool>),
     /// Кончилась запись аварийной копии текста `path` ревизии `revision`; `false` - не удалась.

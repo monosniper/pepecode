@@ -39,6 +39,12 @@ impl StatusEntry {
         }
     }
 
+    /// В последнем коммите файла нет: он новый, добавлен в индекс или обещан ему (`git add -N`).
+    pub fn is_new(&self) -> bool {
+        self.staged == Some(GitStatus::Added)
+            || matches!(self.unstaged, Some(GitStatus::Untracked | GitStatus::Added))
+    }
+
     /// Файл в индексе, а в рабочей копии он правлен ещё раз.
     pub fn is_partial(&self) -> bool {
         self.staged.is_some() && self.unstaged.is_some()

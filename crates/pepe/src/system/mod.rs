@@ -74,6 +74,7 @@ pub use clipboard::{ClipboardRead, ClipboardReadFn, ClipboardText};
 pub use grammar_pool::GrammarPool;
 #[cfg(feature = "measure")]
 pub use headless::HeadlessWindow;
+pub(crate) use launch::EMPTY_WINDOW_FLAG;
 pub use launch::{Launch, dirs, flag_answer};
 pub use project::{ProjectMatches, ProjectQuery, Replacement};
 #[cfg(test)]
@@ -162,11 +163,13 @@ pub trait System: Trash + Send + Sync {
     /// Создаёт файл с текстом `text`. Файл, который уже есть, не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Пишет файл или создаёт его. Файл только для чтения пишет, только если `overwrite_read_only`.
+    /// Если к самой записи отметка файла уже не `expected`, он остаётся как есть.
     /// Возвращает отметку записанного.
     fn write(
         &self,
         snapshot: &Snapshot,
         overwrite_read_only: bool,
+        expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError>;
     /// Записывает значения в файл настроек `file`; `None` удаляет строки ключа. Возвращает новый
     /// текст файла или текст отказа.
@@ -194,7 +197,8 @@ pub trait System: Trash + Send + Sync {
     /// Заменяет файл каталога состояния на то, что `change` делает из прежнего содержимого; если
     /// файла нет, оно пустое. Другое окно в это время файл не меняет. Файл, который не прочитан,
     /// остаётся прежним; об ошибке сообщает только журналу.
-    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>);
+    /// `false` - файл не прочитан или не записан.
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) -> bool;
     fn is_dir(&self, path: &Path) -> bool;
     fn home(&self) -> Option<PathBuf>;
     /// Каталог, который пользователь выбрал в окошке системы; `None` - передумал.
@@ -302,7 +306,8 @@ pub trait System: Trash + Send + Sync {
         toplevel: &Path,
         git_dir: &Path,
         reason: &str,
-    ) -> Result<SavedPoint, String>;
+        observer: &Observer,
+    ) -> Result<Option<SavedPoint>, String>;
     /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
     /// Переключает проект `root` на ветку `name`. Если `remote`, сначала забирает её с origin и

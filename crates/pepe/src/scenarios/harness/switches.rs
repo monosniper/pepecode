@@ -206,6 +206,16 @@ impl Harness {
         self.system.state().chosen_folder = folder;
     }
 
+    /// Токены GitLab в связке ключей.
+    pub fn stored_tokens(&self) -> Vec<String> {
+        self.system.state().tokens.values().cloned().collect()
+    }
+
+    /// Другая программа запишет `text` в файл между его проверкой и записью.
+    pub fn change_before_write(&self, text: &str) {
+        self.system.state().change_before_write = Some(text.into());
+    }
+
     /// Окно выбора директории не открывается по причине `error`.
     pub fn fail_folder_dialog(&self, error: &str) {
         self.system.state().folder_dialog_error = Some(error.into());

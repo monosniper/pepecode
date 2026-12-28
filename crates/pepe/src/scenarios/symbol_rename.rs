@@ -18,6 +18,7 @@ use crate::{
         input::{Button, CursorIcon},
         place_of,
         view::{AreaId, AreaKey, Point},
+        work::FinishedWork,
     },
     popup::view::{Dialog, DialogView, OpenMenu},
     texts::{
@@ -990,6 +991,19 @@ static LONG_LIST: [(&str, &str); 30] = {
     texts
 };
 
+/// Директория файла в предпросмотре видна, даже если её имя - один символ.
+#[test]
+fn folder_of_one_letter_is_shown() {
+    const FILES: [(&str, &str); 2] = [("a.rs", "fn alpha() {}\n"), ("d/b.rs", "fn alpha() {}\n")];
+    in_both_orders(&FILES, |h| {
+        prepare_server_with(h, json!({"prepareProvider": true}), &FILES);
+        open_field(h);
+        submit(h, "beta");
+        assert_shown(h, "b.rs");
+        assert_shown(h, "d");
+    });
+}
+
 /// Длинный список файлов в предпросмотре листают колесо и клавиши.
 #[test]
 fn long_preview_scrolls() {
@@ -1117,4 +1131,81 @@ fn assert_files_are_whole_after_a_panic(
         },
     );
     assert!(panic_count > 0);
+}
+
+/// Исполняет работы по кругу, пока не наступит `is_done`; итоги последнего круга ещё не доставлены.
+fn works_until(h: &mut Harness, is_done: impl Fn(&Harness) -> bool) -> Vec<FinishedWork> {
+    for _ in 0..20 {
+        let finished_works = h.run_works();
+        if is_done(h) {
+            return finished_works;
+        }
+        h.finish(finished_works);
+    }
+    panic!("не дождались");
+}
+
+/// Второе переименование подтвердили, пока пишутся файлы первого: каждое отменяется целиком.
+#[test]
+fn rename_confirmed_during_the_writes_of_another_keeps_both_undoable() {
+    let files = [FILES, &[("z.rs", "omega\n")]].concat();
+    in_both_orders(&files, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        h.key("Enter");
+        let first_writes = works_until(h, |h| disk_text(h, "b.rs") == "ы beta();\n");
+        let root = h.path("").display().to_string();
+        h.answers("textDocument/prepareRename", Ok(range(1, 0, 4)));
+        let edits = json!({"changes": {
+            format!("file://{root}a.rs"): [{"range": range(1, 0, 4), "newText": "psi"}],
+            format!("file://{root}z.rs"): [{"range": range(0, 0, 5), "newText": "psi"}],
+        }});
+        h.answers("textDocument/rename", Ok(edits));
+        move_caret(h, "a.rs", (1, 1));
+        h.key("Shift+F6");
+        h.settle();
+        submit(h, "psi");
+        h.key("Enter");
+        h.settle();
+        h.finish(first_writes);
+        h.settle();
+        assert_eq!(h.text("a.rs"), "fn beta() {}\npsi(); beta();\n");
+        assert_eq!(disk_text(h, "z.rs"), "psi\n");
+        h.focus_text_below("a.rs");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(disk_text(h, "z.rs"), "omega\n");
+        assert_eq!(disk_text(h, "b.rs"), "ы beta();\n", "первое в силе");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(disk_text(h, "b.rs"), FILES[1].1);
+        assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);
+        h.check();
+    });
+}
+
+/// Файл удалили, а пока спрашивали о записи поверх, он появился снова: о новом спрашивают ещё раз.
+#[test]
+fn file_that_came_back_is_asked_about_again() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        std::fs::remove_file(h.path("src/c.rs")).unwrap();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(dialog(h).unwrap().title, t(UiText::FileChangedOnDisk));
+        std::fs::write(h.path("src/c.rs"), "новое\n").unwrap();
+        h.key("Right");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(disk_text(h, "src/c.rs"), "новое\n");
+        assert_eq!(dialog(h).unwrap().title, t(UiText::FileChangedOnDisk));
+        h.key("Right");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
+    });
 }

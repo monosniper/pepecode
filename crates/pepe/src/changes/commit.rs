@@ -10,7 +10,7 @@ use pepe_ui::{
 
 use super::{
     Changes,
-    msg::{ChangesMsg, CommitRequest, LastCommit, LastCommitPurpose},
+    msg::{ChangesMsg, CommitRequest, LastCommit, LastCommitPurpose, LastCommitRequest},
     tab::Part,
 };
 use crate::{
@@ -67,9 +67,9 @@ fn task_key(branch: &str) -> Option<&str> {
 
 fn last_commit(system: &dyn System, root: &Path) -> Result<LastCommit, String> {
     let git = |arguments: &[&str]| system.git(root, arguments, LOCAL_TIMEOUT);
-    if git(&["rev-parse", "--verify", "-q", "HEAD"]).is_err() {
+    let Ok(hash) = git(&["rev-parse", "--verify", "-q", "HEAD"]) else {
         return Err(t(UiText::NoCommitsYet).into());
-    }
+    };
     let containing = [
         "for-each-ref",
         "--count=1",
@@ -78,6 +78,7 @@ fn last_commit(system: &dyn System, root: &Path) -> Result<LastCommit, String> {
     ];
 
     Ok(LastCommit {
+        hash: hash.trim().to_owned(),
         message: git(&["log", "-1", "--format=%B"])?.trim_end().to_owned(),
         is_pushed: !git(&containing)?.trim().is_empty(),
         has_parent: git(&["rev-parse", "--verify", "-q", "HEAD~1"]).is_ok(),
@@ -270,7 +271,14 @@ impl Changes {
     }
 
     /// Спрашивает git о последнем коммите, чтобы дополнить его или отменить.
-    pub(super) fn ask_last_commit(&self, purpose: LastCommitPurpose, cx: &mut Cx<Self>) {
+    /// Узнаёт о последнем коммите, чтобы сделать с ним `purpose`. С `expected_hash` речь только об
+    /// этом коммите.
+    pub(super) fn ask_last_commit(
+        &self,
+        purpose: LastCommitPurpose,
+        expected_hash: Option<String>,
+        cx: &mut Cx<Self>,
+    ) {
         let Some(repository) = &self.repository else {
             return cx.refuse(UiText::NoRepository);
         };
@@ -280,13 +288,18 @@ impl Changes {
         let root = repository.toplevel.clone();
         let query = Query::new(WorkQueue::Git, move |system| last_commit(system, &root));
         cx.query(query.in_slot(LAST_COMMIT), move |answer| {
-            ChangesMsg::LastCommit(purpose, answer)
+            let request = LastCommitRequest {
+                purpose,
+                expected_hash: expected_hash.clone(),
+            };
+
+            ChangesMsg::LastCommit(request, answer)
         });
     }
 
     pub(super) fn last_commit_received(
         &mut self,
-        purpose: LastCommitPurpose,
+        request: LastCommitRequest,
         answer: Answer<Result<LastCommit, String>>,
         cx: &mut Cx<Self>,
     ) {
@@ -297,7 +310,10 @@ impl Changes {
             }
             Answer::Failed => return,
         };
-        match purpose {
+        if (request.expected_hash).is_some_and(|expected_hash| expected_hash != commit.hash) {
+            return cx.send(StatusMsg::Show(t(UiText::NotLastCommit).into()));
+        }
+        match request.purpose {
             LastCommitPurpose::Amend if commit.is_pushed => {
                 let question = PopupQuestion {
                     title: t(UiText::AmendTitle).into(),

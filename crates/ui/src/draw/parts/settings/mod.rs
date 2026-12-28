@@ -83,7 +83,7 @@ impl SettingsLayout {
             && let Some(spot) =
                 keys::popup::popup_under(painter, (frame, width, height), view, form.scroll, at)
         {
-            return spot.map(|spot| SettingsSpot::Spot(SettingsPart::Keys(spot)));
+            return Some(SettingsSpot::Spot(SettingsPart::Keys(spot)));
         }
         if self.close_button(painter).contains(at) {
             return Some(SettingsSpot::Spot(SettingsPart::Close));

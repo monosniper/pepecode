@@ -512,3 +512,50 @@ pub(super) fn set_up_from_the_toast(h: &mut Harness, language: &str) {
     h.click_label(&TOAST, &Phrase::SetUpFormatting(&language).to_string());
     h.settle();
 }
+
+/// Сервер языка не отвечает: запись ждёт его недолго, а потом файл пишется как есть, и сказано
+/// почему.
+#[test]
+fn save_does_not_wait_forever_for_the_server() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h, true);
+        h.set_initialize_result(None);
+        h.configure(|settings| {
+            settings.servers[Language::Python.module()].command = "pylsp".into();
+            settings.formats[Language::Python.module()].on_save = true;
+        });
+        h.open("c.py", false);
+        h.key("x");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("c.py"), FILES[4].1, "сервер ещё может ответить");
+        h.advance_and_wake(std::time::Duration::from_secs(60));
+        h.settle();
+        assert_eq!(h.on_disk("c.py"), format!("x{}", FILES[4].1));
+        assert!(!h.is_dirty("c.py"));
+        let (text, tone) = h.notice().expect("сказано почему");
+        assert_eq!(tone, Tone::Error);
+        let start = Phrase::SavedNotFormatted(&"").to_string();
+        assert!(text.starts_with(start.trim_end()), "{text}");
+    });
+}
+
+/// Файл переименовали, пока он форматируется перед записью: набранное записано под новым именем.
+#[test]
+fn renamed_file_is_saved_though_its_formatting_is_lost() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        format_on_save(h);
+        h.open("a.rs", false);
+        h.key("x");
+        h.key("Ctrl+S");
+        let formatted_text = h.run_works();
+        assert_eq!(h.format_jobs().len(), 1);
+        h.rename("a.rs", "z.rs");
+        h.finish(formatted_text);
+        h.settle();
+        assert_eq!(h.on_disk("z.rs"), format!("x{}", FILES[0].1));
+        assert!(!h.is_dirty("z.rs"));
+        assert!(!h.path("a.rs").exists());
+    });
+}

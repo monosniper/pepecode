@@ -17,8 +17,9 @@ pub enum FileOpsMsg {
     CreateFolder { base: PathBuf },
     /// Открыть поле нового имени в строке пути `path`; `dir` - это директория.
     Rename { path: PathBuf, dir: bool },
-    /// Убрать в корзину, спросив об этом; если под путём есть несохранённые правки - отказать.
-    Trash { path: PathBuf, dir: bool },
+    /// Убрать пути в корзину, спросив об этом; у каждого - директория ли это. Если под каким-то есть
+    /// несохранённые правки - отказать.
+    Trash(Vec<(PathBuf, bool)>),
     /// Перенести или скопировать (`copy`) пути в директорию `dir`.
     Transfer {
         paths: Vec<PathBuf>,
@@ -48,9 +49,9 @@ pub enum FileOpsMsg {
         redo: bool,
         answer: Answer<FileOpResult>,
     },
-    /// Пользователь ответил, убирать ли путь в корзину.
+    /// Пользователь ответил, убирать ли пути в корзину.
     TrashAnswered {
-        path: PathBuf,
+        paths: Vec<PathBuf>,
         answer: Reply<PopupAnswer>,
     },
     /// Пользователь ответил о занятом месте переноса с этим номером.

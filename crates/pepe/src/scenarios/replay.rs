@@ -94,8 +94,9 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         // Страницы PDF рисует тот же поток, который его читает: для итогов это не отдельная работа.
         (WorkQueue::Process(_) | WorkQueue::PdfPages, _) => None,
         (WorkQueue::Programs, Some("server")) => Some("сервер языка"),
-        // Новое окно просмотра открывает система: для итогов это не работа.
-        (WorkQueue::Programs, Some("launch")) => None,
+        // Новое окно открывает система: для итогов это не работа.
+        (WorkQueue::Windows, _) => None,
+        (WorkQueue::Keyring, _) => Some("связка ключей"),
         (WorkQueue::Programs, Some("format")) => Some("форматирование"),
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
         (WorkQueue::Programs, Some("save dialog")) => Some("окно сохранения"),

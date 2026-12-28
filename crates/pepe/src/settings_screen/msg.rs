@@ -22,7 +22,7 @@ pub enum SettingsScreenMsg {
     /// Подключение к GitHub проверено.
     GithubChecked(Answer<GithubCheck>),
     /// Токен записан в связку ключей или не записался.
-    TokenSaved(Answer<Result<(), String>>),
+    TokenSaved(u64, Answer<Result<(), String>>),
     /// Токен этого узла убран из связки ключей или остался в ней.
     TokenForgotten(String, Answer<Result<(), String>>),
     /// Установка программы связки ключей закончилась.

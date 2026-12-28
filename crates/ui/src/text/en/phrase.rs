@@ -655,7 +655,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{program}: output is over {megabytes} MB")
         }
         Phrase::PictureTooBig { width, height } => {
-            write!(f, "a {width}x{height} image is too large")
+            write!(f, "image {width}x{height} is too large")
         }
         Phrase::PreviewTooBig(kilobytes) => {
             write!(f, "The file is over {kilobytes} KB: no preview available.")

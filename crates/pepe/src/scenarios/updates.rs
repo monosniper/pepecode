@@ -23,7 +23,7 @@ use crate::{
     session::view::SAVE_INTERVAL,
     settings_screen::view::SCREEN,
     status::view::STATUS_AREA,
-    system::UpdateSetup,
+    system::{EMPTY_WINDOW_FLAG, UpdateSetup},
     texts::view::Text,
     updates::{
         msg::UpdatesMsg,
@@ -503,6 +503,22 @@ fn version_installed_by_another_window_is_noticed() {
     });
 }
 
+/// Версия поставлена, но ссылку тут же вернули: её снова предлагают поставить.
+#[test]
+fn version_unlinked_during_its_installation_is_offered_again() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        h.click_label(&UPDATE_CARD, "Обновить");
+        h.work_until_installing();
+        let finished_works = h.run_works();
+        h.updates(|updates| updates.linked_version = Version::parse(RUNNING).ok());
+        h.finish(finished_works);
+        h.settle();
+        assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
+    });
+}
+
 /// Вышла версия новее поставленной, но ещё не запущенной: предлагается она.
 #[test]
 fn version_newer_than_the_installed_one_is_offered() {
@@ -731,7 +747,7 @@ fn restart_opens_the_same_window() {
         h.open("a.txt", false);
         h.exec.set_project(PathBuf::new());
         h.settle();
-        assert_eq!(words(h), Vec::<String>::new());
+        assert_eq!(words(h), [EMPTY_WINDOW_FLAG]);
         h.open("a.txt", false);
         assert_eq!(words(h), [path_text(h.path("a.txt"))]);
     });

@@ -123,9 +123,8 @@ pub enum DiskReply {
 #[derive(Clone, Debug)]
 pub struct ClosedFileWrite {
     pub snapshot: Snapshot,
-    /// Отметка прочитанного файла: если на диске уже другая, запись отказывает. `None` - записать
-    /// поверх чужих изменений.
-    pub read_stamp: Option<FileStamp>,
+    /// Файл, каким его прочитали: если на диске уже другой, запись отказывает.
+    pub read_file: AskedFile,
 }
 
 /// Что записать в файл настроек `file`: `None` удаляет строки ключа.

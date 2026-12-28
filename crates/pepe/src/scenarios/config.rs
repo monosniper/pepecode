@@ -135,6 +135,21 @@ fn settings_tab_is_applied_when_written_and_reread() {
     });
 }
 
+/// Первой же правкой файл настроек опустошили: действуют умолчания, а не прочитанное при запуске.
+#[test]
+fn emptied_settings_file_returns_the_defaults() {
+    in_both_orders(&[], |h| {
+        h.configure(|settings| settings.wrap = true);
+        write_settings_file(h, "wrap = on\n");
+        open_settings_tab(h);
+        h.key("Ctrl+A");
+        h.key("Backspace");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.see::<WrapSetting>(&()), Some(&false));
+    });
+}
+
 /// Когда в файл записано значение, открытая вкладка его перечитывает и остаётся без правок.
 #[test]
 fn stored_value_rereads_the_open_tab() {

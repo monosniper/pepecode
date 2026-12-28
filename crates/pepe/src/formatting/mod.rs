@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     ops::Range,
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use msg::FormattingMsg;
@@ -19,7 +19,10 @@ use pepe_core::{
 };
 use pepe_lib::{
     format::{self, FormatError, FormatJob, FormatSource},
-    infra::{panics::internal_error, util::name},
+    infra::{
+        panics::internal_error,
+        util::{name, path_after_move},
+    },
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},
@@ -39,6 +42,7 @@ use crate::{
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    file_ops::msg::FileOpsEvent,
     panes::view::ShownFiles,
     servers::{
         Servers,
@@ -56,6 +60,9 @@ use crate::{
 
 const FORMAT: &str = "format";
 const TOAST_DEADLINE: &str = "уведомление о форматировании";
+const SAVE_DEADLINE: &str = "ожидание сервера перед записью";
+/// Сколько запись файла ждёт сервер языка: он бывает ещё не готов или ставится.
+const SERVER_SAVE_LIMIT: Duration = Duration::from_secs(5);
 
 /// Ради чего форматируют.
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +80,8 @@ struct Run {
     revision: u64,
     /// Чем форматируют: имя для сообщений.
     source: String,
+    /// Когда файл пора записать, не дожидаясь ответа.
+    save_at: Option<Instant>,
 }
 
 /// Почему текст не отформатирован.
@@ -163,6 +172,7 @@ impl Formatting {
             purpose,
             revision: text.revision(),
             source: String::new(),
+            save_at: None,
         };
         let format = cx
             .read::<FormatSettings>(&())
@@ -172,6 +182,8 @@ impl Formatting {
             Err(refusal) => return self.refuse(path, &run, refusal, cx),
         };
         run.source = source_name(&source, language, &cx.views());
+        run.save_at = (source == FormatSource::Server && matches!(purpose, Purpose::Save(_)))
+            .then_some(cx.now + SERVER_SAVE_LIMIT);
         self.runs.insert(path.clone(), run);
         let lines = lines.filter(|_| formats_ranges(&source, language, &cx.views()));
         let slot = RequestSlot::for_file(FORMAT, path);
@@ -439,6 +451,40 @@ impl Formatting {
         });
     }
 
+    /// Записывает как есть файлы, которые не дождались сервера.
+    fn save_overdue(&mut self, cx: &mut Cx<Self>) {
+        let is_overdue = |run: &Run| run.save_at.is_some_and(|at| at <= cx.now);
+        let overdue_paths: Vec<PathBuf> = (self.runs.iter())
+            .filter(|(_, run)| is_overdue(run))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in overdue_paths {
+            cx.cancel(RequestSlot::for_file(FORMAT, &path));
+            if let Some(run) = self.runs.remove(&path) {
+                let reason = t(UiText::ServerNotReady).to_owned();
+                self.refuse(&path, &run, Refusal::Failed(reason.into()), cx);
+            }
+        }
+    }
+
+    /// Файл или директория `old` теперь `new`: итог форматирования относится к прежнему пути, поэтому
+    /// ждавшие его файлы записываются как есть.
+    fn save_moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
+        let moved_paths: Vec<(PathBuf, PathBuf)> = (self.runs.keys())
+            .filter_map(|path| Some((path.clone(), path_after_move(path, old, new)?)))
+            .collect();
+        for (old_path, path) in moved_paths {
+            cx.cancel(RequestSlot::for_file(FORMAT, &old_path));
+            if let Some(Run {
+                purpose: Purpose::Save(overwrite),
+                ..
+            }) = self.runs.remove(&old_path)
+            {
+                cx.send(TextsMsg::SaveFormatted { path, overwrite });
+            }
+        }
+    }
+
     /// Записывает файлы, которые форматировались перед записью: итога уже не будет.
     fn save_waiting(&mut self, cx: &mut Cx<Self>) {
         for (path, run) in std::mem::take(&mut self.runs) {
@@ -485,6 +531,9 @@ impl Component for Formatting {
 
     /// Файл записан без форматирования: говорит почему. О неудавшейся записи скажет `Status`.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if let Event::FileOps(FileOpsEvent::Moved { old, new }) = event {
+            self.save_moved(old, new, cx);
+        }
         if let Event::Disk(DiskEvent::Written { path, failure }) = event
             && let Some(note) = self.notes_after_save.remove(path)
             && failure.is_none()
@@ -526,10 +575,15 @@ impl Component for Formatting {
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
-        Some(Deadline {
-            at: self.toast.get(&())?.closes_at?,
+        let toast_end = self.toast.get(&()).and_then(|toast| toast.closes_at);
+        let save_at = self.runs.values().filter_map(|run| run.save_at).min();
+        let deadlines = [(toast_end, TOAST_DEADLINE), (save_at, SAVE_DEADLINE)];
+        let nearest = (deadlines.into_iter()).filter_map(|(at, name)| Some((at?, name)));
+
+        nearest.min().map(|(at, name)| Deadline {
+            at,
             redraw: RedrawNeed::Nothing,
-            name: TOAST_DEADLINE,
+            name,
         })
     }
 
@@ -538,6 +592,7 @@ impl Component for Formatting {
         if self.toast.get(&()).is_some_and(is_over) {
             self.toast.remove(&(), cx);
         }
+        self.save_overdue(cx);
     }
 
     /// Ждавшие форматирования файлы записываются как есть.

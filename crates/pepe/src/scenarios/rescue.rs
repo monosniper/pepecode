@@ -434,3 +434,17 @@ fn refused_copy_at_a_panic_is_told() {
         assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::CopyNotWritten)));
     });
 }
+
+/// Набирают без остановки: копия пишется и посреди набора, а не только когда он затихнет.
+#[test]
+fn copy_does_not_wait_for_the_end_of_endless_typing() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        for _ in 0..30 {
+            h.key("x");
+            h.advance_and_wake(COPY_DELAY / 2);
+            h.settle();
+        }
+        assert!(h.rescued_text("a.rs").is_some());
+    });
+}

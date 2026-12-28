@@ -256,7 +256,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         settings.theme = settings.theme.styled(style);
     }
     // Свой цвет вида подсветки важнее цвета вида, в который он вложен, где бы ни стояла строка.
-    colors.sort_by_key(|(_, name, _)| name.len());
+    colors.sort_by_key(|(_, name, _)| Theme::full_color_name(name).len());
     for (number, name, value) in colors {
         let hex = value.strip_prefix('#');
         // `from_str_radix` принял бы и число со знаком, поэтому проверяются все символы.
@@ -333,10 +333,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             settings.check_updates = switch(t(UiText::CheckUpdates), value)?;
         }
         "gitlab" => {
-            let is_host = value
-                .chars()
-                .all(|char| char.is_alphanumeric() || ".-:".contains(char));
-            if !is_host || value.starts_with('-') {
+            if !is_host(value) {
                 return Err(Phrase::BadGitlabHost(&value).to_string().into());
             }
             settings.gitlab = value.to_owned();
@@ -493,6 +490,22 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), LineError>
     };
 
     Err(problem.into())
+}
+
+/// Годится ли `value` именем узла с портом или без; пустое значит, что узла нет.
+fn is_host(value: &str) -> bool {
+    let is_allowed = |char: char| char.is_alphanumeric() || ".-:".contains(char);
+
+    value.chars().all(is_allowed) && !value.starts_with('-')
+}
+
+/// Узел из набранного: годится и адрес из браузера. `None` - узла в нём нет.
+pub fn typed_host(typed_text: &str) -> Option<&str> {
+    let text = typed_text.trim();
+    let address = text.split_once("://").map_or(text, |(_, address)| address);
+    let host = address.split('/').next().unwrap_or_default();
+
+    is_host(host).then_some(host)
 }
 
 /// Читает значение переключателя `subject`: `on` или `off`, иначе ошибка.
@@ -745,6 +758,9 @@ mod tests {
         assert_eq!(scope_color(&text, "keyword.control"), 0x00ff00);
         assert_eq!(scope_color(&text, "keyword.control.return"), 0x00ff00);
         assert_eq!(scope_color(&text, "keyword.function"), 0xff0000);
+        // `property` - короткое имя `variable.other.member`, и общий цвет его не закрывает.
+        let text = "color.property = #00ff00\ncolor.variable = #ff0000\n";
+        assert_eq!(scope_color(text, "variable.other.member"), 0x00ff00);
     }
 
     #[test]
@@ -962,6 +978,21 @@ mod tests {
                 "настройки, строка 9: у проверки нет настройки \"speed\"",
             ]
         );
+    }
+
+    #[test]
+    fn host_is_taken_out_of_an_address() {
+        for text in [
+            "git.x.ru",
+            " git.x.ru/ ",
+            "https://git.x.ru/a/b",
+            "ssh://git.x.ru",
+        ] {
+            assert_eq!(typed_host(text), Some("git.x.ru"), "{text}");
+        }
+        assert_eq!(typed_host("https://git.x.ru:8443"), Some("git.x.ru:8443"));
+        assert_eq!(typed_host(""), Some(""));
+        assert_eq!(typed_host("git x"), None);
     }
 
     /// Значение стёрли, а комментарий строки остался: он не становится значением.

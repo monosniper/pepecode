@@ -120,6 +120,8 @@ pub struct Updates {
     /// Когда "сегодня" у времени проверки станет неправдой.
     midnight: Option<Instant>,
     is_focused: bool,
+    /// Версия поставлена, и осталось узнать, ведёт ли на неё команда `pepe`.
+    awaits_link: bool,
 }
 
 views_from_state! { Updates {
@@ -293,6 +295,7 @@ impl Default for Updates {
             check_at: None,
             midnight: None,
             is_focused: false,
+            awaits_link: false,
         }
     }
 }
@@ -516,7 +519,13 @@ impl Updates {
                 self.fail(description, error, cx);
             }
             // Поставленное видно по ссылке: после сброса стадия уже другая.
-            _ => self.read_linked(cx),
+            (result, _) => {
+                if let Err(error) = result {
+                    log!("обновление не поставлено: {error}");
+                }
+                self.awaits_link = true;
+                self.read_linked(cx);
+            }
         }
     }
 
@@ -524,6 +533,17 @@ impl Updates {
     fn read_linked(&mut self, cx: &mut Cx<Self>) {
         let query = Query::new(WorkQueue::Programs, |system| system.linked_version());
         cx.query(query.in_slot(LINKED), UpdatesMsg::Linked);
+    }
+
+    /// Версия поставлена, но ссылка ведёт не на неё: её вернули другим окном или не прочитали. Версию
+    /// снова предлагают поставить.
+    fn finish_installation(&mut self, cx: &mut Cx<Self>) {
+        if std::mem::take(&mut self.awaits_link)
+            && let Stage::Installing(description) = self.stage()
+        {
+            let description = description.clone();
+            self.set_stage(Stage::Available(description), false, cx);
+        }
     }
 
     /// Команда `pepe` ведёт на версию `linked_version`: новее запущенной - ждёт перезапуска, а если
@@ -684,14 +704,21 @@ impl Component for Updates {
             UpdatesMsg::VersionsChanged(WatchEvent::Paths(_) | WatchEvent::EventsLost) => {
                 self.read_linked(cx)
             }
-            UpdatesMsg::Linked(Answer::Fresh(linked) | Answer::Cached(linked)) => {
-                self.handle_linked_version(linked, cx);
+            UpdatesMsg::Linked(answer) => {
+                // Сохранённый ответ мог быть прочитан до установки.
+                let is_final = !matches!(answer, Answer::Cached(_));
+                if let Answer::Fresh(linked) | Answer::Cached(linked) = answer {
+                    self.handle_linked_version(linked, cx);
+                }
+                if is_final {
+                    self.finish_installation(cx);
+                }
             }
             UpdatesMsg::TimeRead(Answer::Cached(Some(now)) | Answer::Fresh(Some(now))) => {
                 self.time_read(now, cx);
             }
             UpdatesMsg::TimeRead(_) => {}
-            UpdatesMsg::Linked(Answer::Failed) | UpdatesMsg::Stored => {}
+            UpdatesMsg::Stored => {}
         }
     }
 

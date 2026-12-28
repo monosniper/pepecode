@@ -486,6 +486,7 @@ impl Component for Panes {
                     self.saved_tabs = None;
                 }
             }
+            PanesMsg::RestoreDone => self.saved_tabs = None,
             PanesMsg::RestoreOrder(order) => {
                 let state = self.state.get_mut(&(), cx);
                 self.saved_tabs = state.map(|state| state.number_saved_panes(order));
@@ -658,10 +659,9 @@ impl Component for Panes {
                     rect.height as f64,
                 );
                 // Пока вкладку тянут, подсказки у неё нет.
-                let is_dragged = self
-                    .pressed_tab
-                    .as_ref()
-                    .is_some_and(|pressed_tab| pressed_tab.pressed_at != at);
+                let is_dragged = self.pressed_tab.as_ref().is_some_and(|pressed_tab| {
+                    pressed_tab.has_moved || pressed_tab.pressed_at != at
+                });
                 let tooltip = (!is_cross && !is_dragged).then(|| {
                     let root = views
                         .read::<Project>(&())

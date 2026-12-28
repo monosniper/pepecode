@@ -610,6 +610,13 @@ mod tests {
         assert_eq!(scroll.wheel(WheelInput::Fingers(-5.0), range, now), -5.0);
     }
 
+    /// Верх остаётся за концом текста, в котором удалили строки, а ползунок - на полосе.
+    #[test]
+    fn thumb_stays_on_the_bar_past_the_end() {
+        let last_row = BAR.rows as f64 - 1.0;
+        assert_eq!(BAR.thumb(last_row * 5.0), BAR.thumb(last_row));
+    }
+
     #[test]
     fn thumb_is_held_where_it_was_taken() {
         let (now, mut scroll) = (Instant::now(), Scroll::default());

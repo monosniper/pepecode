@@ -42,10 +42,12 @@ use crate::{
     widget::{list::List, scroll::RowScroll, text_box::TextBox},
 };
 use card::{CARD, ShownChange};
+#[cfg(test)]
+pub(crate) use index::MAX_UNTRACKED;
 use inline::Header;
 use lines::TextChanges;
-use msg::{ChangeTotals, ChangesMsg, CommitRequest};
-use pepe_lib::vcs::points::SavedPoint;
+use msg::{ChangeTotals, ChangesMsg, CommitRequest, LastCommitPurpose};
+use pepe_lib::vcs::{points::SavedPoint, status::StatusEntry};
 use pepe_ui::draw::parts::DiffTabSpot;
 use points::SincePoint;
 use rows::{Group, Row, files, rows};
@@ -240,11 +242,16 @@ impl Changes {
         self.sync_texts(cx);
     }
 
+    /// Строки списка против последнего коммита.
+    fn commit_rows(&self, entries: &[StatusEntry]) -> Vec<Row> {
+        rows(files(entries, &self.totals), self.totals.is_untracked_cut)
+    }
+
     fn update_rows(&mut self, cx: &mut Cx<Self>) {
         let Some(repository) = &self.repository else {
             return;
         };
-        let commit_rows = rows(files(&repository.entries, &self.totals));
+        let commit_rows = self.commit_rows(&repository.entries);
         let segment = Segment(file_count(&commit_rows));
         if self.segment.get(&()) != Some(&segment) {
             self.segment.insert((), segment, cx);
@@ -258,7 +265,7 @@ impl Changes {
             self.files.insert((), ComparedFiles(Arc::new(files)), cx);
         }
         let rows = match &self.since_point {
-            Some(since_point) => rows(since_point.files.clone()),
+            Some(since_point) => rows(since_point.files.clone(), false),
             None => commit_rows,
         };
         self.publish_since_files(&rows, cx);
@@ -310,8 +317,8 @@ impl Changes {
             return cx.focus(tab::TAB);
         }
         let rows = match &self.since_point {
-            Some(since_point) => rows(since_point.files.clone()),
-            None => rows(files(&repository.entries, &self.totals)),
+            Some(since_point) => rows(since_point.files.clone(), false),
+            None => self.commit_rows(&repository.entries),
         };
         let first_file = rows.iter().position(|row| row.file().is_some());
         let message = self.message.take();
@@ -358,7 +365,10 @@ impl Component for Changes {
                 None => self.toggle(cx),
             },
             ChangesMsg::CommitAndPush => self.commit(true, cx),
-            ChangesMsg::AskLastCommit(purpose) => self.ask_last_commit(purpose, cx),
+            ChangesMsg::AskLastCommit(purpose) => self.ask_last_commit(purpose, None, cx),
+            ChangesMsg::UndoLastCommit(hash) => {
+                self.ask_last_commit(LastCommitPurpose::Undo, Some(hash), cx)
+            }
             ChangesMsg::Totals(serial, answer) => self.totals_received(serial, answer, cx),
             ChangesMsg::IndexChanged(reply) => self.index_changed(reply, cx),
             ChangesMsg::Committed(request, reply) => self.handle_commit_result(request, reply, cx),

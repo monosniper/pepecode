@@ -332,6 +332,64 @@ fn another_branch_is_compared_with_the_current_one() {
     });
 }
 
+/// Вбок сравнение прокручивается до конца самой длинной строки и вместе с ней становится короче.
+#[test]
+fn comparison_rolls_sideways_by_the_width_of_its_lines() {
+    let tabs = "\t".repeat(100);
+    both_repo(&[("a.txt", "а\n")], |h| {
+        std::fs::write(h.path("a.txt"), format!("а\n{tabs}конец\n")).unwrap();
+        refresh(h);
+        compare(h);
+        let place = place_of(&h.exec, &page(h)).unwrap();
+        let inside = Point {
+            x: place.x + 200.0,
+            y: place.y + 100.0,
+        };
+        h.exec.move_pointer(inside);
+        h.wheel_sideways(inside, 1000.0);
+        h.wait(1000);
+        let right_edge = |h: &Harness, end: &str| {
+            let rows = h.rows(&page(h));
+            let row = rows.iter().find(|(_, text)| text.ends_with(end));
+
+            row.map(|(rect, _)| rect.x + rect.width)
+        };
+        let end = right_edge(h, "конец").unwrap();
+        assert!(end < place.x + place.width, "{end}");
+        std::fs::write(h.path("a.txt"), "а\nкоротко\n").unwrap();
+        h.watched(&["a.txt"]);
+        h.settle();
+        let end = right_edge(h, "коротко").unwrap();
+        assert!(end > place.x, "{end}");
+    });
+}
+
+/// Показанный файл пропал из списка: шаг назад ведёт к последнему файлу, шаг вперёд - к первому.
+#[test]
+fn step_from_a_committed_file_goes_to_the_nearest_end() {
+    let files = [
+        ("a.txt", "а\n"),
+        ("b.txt", "б\n"),
+        ("c.txt", "в\n"),
+        ("d.txt", "г\n"),
+    ];
+    for (key, expected) in [("F7", "a.txt"), ("Shift+F7", "d.txt")] {
+        both_repo(&files, |h| {
+            for (name, _) in files {
+                std::fs::write(h.path(name), "новое\n").unwrap();
+            }
+            refresh(h);
+            compare(h);
+            press(h, "F7");
+            assert!(has(h, "b.txt"), "{:?}", page_words(h));
+            std::fs::write(h.path("b.txt"), "б\n").unwrap();
+            refresh(h);
+            press(h, key);
+            assert!(has(h, expected), "{key}: {:?}", page_words(h));
+        });
+    }
+}
+
 #[test]
 fn comparison_is_scrolled_and_closed() {
     let old: String = (0..200).map(|line| format!("старая {line}\n")).collect();

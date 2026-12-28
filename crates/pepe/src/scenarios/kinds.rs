@@ -243,7 +243,12 @@ impl System for PanickingSystem {
     fn create(&self, _: &Path, _: &str) -> io::Result<()> {
         panic_always()
     }
-    fn write(&self, _: &Snapshot, _: bool) -> Result<FileStamp, WriteError> {
+    fn write(
+        &self,
+        _: &Snapshot,
+        _: bool,
+        _: Option<Option<FileStamp>>,
+    ) -> Result<FileStamp, WriteError> {
         panic_always()
     }
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
@@ -267,7 +272,7 @@ impl System for PanickingSystem {
     fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) -> bool {
         panic_always()
     }
-    fn update_state(&self, _: &Path, _: &dyn Fn(&[u8]) -> Vec<u8>) {
+    fn update_state(&self, _: &Path, _: &dyn Fn(&[u8]) -> Vec<u8>) -> bool {
         panic_always()
     }
     fn is_dir(&self, _: &Path) -> bool {
@@ -375,7 +380,13 @@ impl System for PanickingSystem {
     fn working_tree(&self, _: &Path, _: &Path) -> Result<String, String> {
         panic_always()
     }
-    fn make_point(&self, _: &Path, _: &Path, _: &str) -> Result<crate::system::SavedPoint, String> {
+    fn make_point(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &str,
+        _: &crate::system::Observer,
+    ) -> Result<Option<crate::system::SavedPoint>, String> {
         panic_always()
     }
     fn line_counts(&self, _: &Path, _: &[PathBuf]) -> Vec<usize> {

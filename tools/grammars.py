@@ -113,7 +113,9 @@ def main():
     if sys.argv[1:] == ["--versions"]:
         print(versions_label(grammars))
         return
-    data_directory = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    data_directory = os.environ.get("XDG_DATA_HOME", "")
+    if not os.path.isabs(data_directory):
+        data_directory = os.path.expanduser("~/.local/share")
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else f"{data_directory}/pepe/grammars")
     directory.mkdir(parents=True, exist_ok=True)
     crates = {name: pathlib.Path(package["manifest_path"]).parent

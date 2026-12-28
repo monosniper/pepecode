@@ -47,7 +47,7 @@ pub fn mark_at((row, rows): (usize, usize), (height, line): (usize, usize), scal
 }
 
 /// Верх и длина ползунка, если в тексте `rows` рядов высотой `line`, а прокручен он до ряда `top`.
-/// `None` - прокручивать нечего.
+/// Верх за концом текста не выводит ползунок за полосу. `None` - прокручивать нечего.
 pub fn thumb_at(
     (top, rows): (f64, usize),
     (height, line): (usize, usize),
@@ -59,7 +59,8 @@ pub fn thumb_at(
     let length =
         (height * visible_rows / (last_row + visible_rows)).max(f64::from(THUMB_MIN * scale));
 
-    (last_row > 0.0 && length < height).then(|| ((height - length) * top / last_row, length))
+    (last_row > 0.0 && length < height)
+        .then(|| ((height - length) * top.min(last_row) / last_row, length))
 }
 
 /// До какого ряда нужно прокрутить текст из `rows` рядов, чтобы верх ползунка встал на

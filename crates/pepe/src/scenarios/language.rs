@@ -467,6 +467,35 @@ fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
     });
 }
 
+/// Текст поправили, пока вопрос о ссылке ждал сервера: спрашивают о том же имени, а не о слове у
+/// курсора.
+#[test]
+fn link_of_a_docblock_follows_the_edits_made_while_it_waits() {
+    let docblock = "<?php\nclass A\n{\n    /**\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
+    let name = "vendor/links.php";
+    in_both_orders(&[(name, docblock)], |h| {
+        start_php_server(h, json!({}));
+        h.set_initialize_result(None);
+        h.open(name, false);
+        h.settle();
+        h.click_at(label_center(h, name, "Builder"), Button::Left);
+        h.settle();
+        h.key("End");
+        h.key("Enter");
+        h.settle();
+        assert!(
+            h.text(name).starts_with("<?php\n\nclass"),
+            "{}",
+            h.text(name)
+        );
+        h.servers_ready();
+        h.settle();
+        let requests = h.take_requests("textDocument/definition");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["position"], json!({"line": 5, "character": 21}));
+    });
+}
+
 // Подсказки в коде.
 
 fn enable_inlays(h: &mut Harness) {
