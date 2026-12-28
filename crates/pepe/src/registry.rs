@@ -12,7 +12,7 @@ use pepe_lib::{
     lsp::SignatureTrigger,
 };
 
-pub(crate) use crate::config::view::{Keymap, Style, UiLanguageSetting};
+pub(crate) use crate::config::view::{CodeFontSetting, Keymap, Style, UiLanguageSetting};
 use crate::{
     changes::msg::{ChangesMsg, LastCommitPurpose},
     config::msg::ConfigMsg,
@@ -29,7 +29,7 @@ use crate::{
     nav::msg::NavMsg,
     panes::msg::PanesMsg,
     preview::msg::PreviewMsg,
-    search::msg::SearchMsg,
+    search::msg::{GrepStart, SearchMsg},
     session::msg::SessionMsg,
     settings_screen::msg::SettingsScreenMsg,
     symbol_rename::msg::SymbolRenameMsg,
@@ -130,6 +130,7 @@ macro_rules! view_types {
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             UiLanguageSetting: ui_language_setting = crate::config::view::UiLanguageSetting;
+            CodeFontSetting: code_font_setting = crate::config::view::CodeFontSetting;
             WrapSetting: wrap_setting = crate::config::view::WrapSetting;
             IndentationSetting: indentation_setting = crate::config::view::IndentationSetting;
             FormatSettings: format_settings = crate::config::view::FormatSettings;
@@ -180,6 +181,7 @@ macro_rules! view_types {
             SignatureHint: signature_hint = crate::hints::view::SignatureHint;
             Breadcrumbs: breadcrumbs = crate::hints::view::Breadcrumbs;
             Prompt: prompt = crate::search::view::Prompt;
+            RecentScopes: recent_scopes = crate::search::view::RecentScopes;
             Dialog: dialog = crate::popup::view::Dialog;
             OpenMenu: open_menu = crate::popup::view::OpenMenu;
             WorkIndicators: work_indicators = crate::exec::view::WorkIndicators;
@@ -235,6 +237,8 @@ pub enum AreaId {
     Settings,
     /// Поле экрана настроек: поиск вкладки "Клавиши", узел GitLab.
     SettingsField,
+    /// Список под полем строки параметров поиска по проекту.
+    ScopeList,
     /// Затемнение под окошком поиска по проекту.
     Backdrop,
     Modal,
@@ -437,7 +441,12 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::FindProject | KeyAction::ReplaceProject => {
             let replace = key_action == KeyAction::ReplaceProject;
 
-            SearchMsg::Grep { cause, replace }.into()
+            SearchMsg::Grep {
+                cause,
+                replace,
+                start: GrepStart::Remembered,
+            }
+            .into()
         }
         KeyAction::FindFile => SearchMsg::File(cause).into(),
         KeyAction::FindSymbolInFile => SearchMsg::FileSymbol(cause).into(),

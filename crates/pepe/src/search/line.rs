@@ -4,7 +4,11 @@ use std::sync::Arc;
 
 use pepe_core::{PatternError, Query, SearchFlags};
 use pepe_ui::{
-    draw::{InputView, buttons::SearchToggle},
+    draw::{
+        InputView,
+        buttons::SearchToggle,
+        parts::{DIRECTORY_FIELD, MASK_FIELD},
+    },
     text::Phrase,
 };
 
@@ -101,7 +105,12 @@ const FIND_OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::FindPrev,
 ];
 const PAGE_ACTIONS: &[KeyAction] = &[KeyAction::ListPageUp, KeyAction::ListPageDown];
-const GREP_OWN_ACTIONS: &[KeyAction] = &[KeyAction::FindProject, KeyAction::ReplaceProject];
+const GREP_OWN_ACTIONS: &[KeyAction] = &[
+    KeyAction::FindProject,
+    KeyAction::ReplaceProject,
+    KeyAction::FindDirectory,
+    KeyAction::FindMask,
+];
 /// Действия окошек поиска по имени, кроме того, что их открывает.
 const NAME_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
@@ -192,16 +201,33 @@ impl SearchLine {
         }
     }
 
-    /// Поле искомого или замены (`id` 1).
-    pub(super) fn field(&mut self, id: usize) -> &mut Field {
-        match (id, &mut self.replacement_field) {
-            (1, Some(field)) => field,
+    /// Поле `id`: искомое (0), замена (1), директория или маска.
+    pub(super) fn field(&self, id: usize) -> &Field {
+        match (id, &self.replacement_field, &self.mode) {
+            (1, Some(field), _) => field,
+            (DIRECTORY_FIELD, _, SearchMode::Grep(grep)) => &grep.scope.directory_field,
+            (MASK_FIELD, _, SearchMode::Grep(grep)) => &grep.scope.mask_field,
+            _ => &self.query_field,
+        }
+    }
+
+    pub(super) fn field_mut(&mut self, id: usize) -> &mut Field {
+        match (id, &mut self.replacement_field, &mut self.mode) {
+            (1, Some(field), _) => field,
+            (DIRECTORY_FIELD, _, SearchMode::Grep(grep)) => &mut grep.scope.directory_field,
+            (MASK_FIELD, _, SearchMode::Grep(grep)) => &mut grep.scope.mask_field,
             _ => &mut self.query_field,
         }
     }
 
-    pub(super) fn focused_field(&mut self) -> &mut Field {
-        self.field(usize::from(self.replace_focused))
+    /// Номер поля с фокусом.
+    pub(super) fn focused_id(&self) -> usize {
+        let scope_field = match &self.mode {
+            SearchMode::Grep(grep) => grep.scope.focus,
+            _ => None,
+        };
+
+        scope_field.unwrap_or(usize::from(self.replace_focused))
     }
 
     /// Составляет искомое по набранному и переключателям.
@@ -251,13 +277,9 @@ impl SearchLine {
 
 impl ComputeView<Prompt> for SearchLine {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PromptView {
-        let focused_field = match &self.replacement_field {
-            Some(field) if self.replace_focused => field,
-            _ => &self.query_field,
-        };
         let InputView {
             caret, selection, ..
-        } = focused_field.input();
+        } = self.field(self.focused_id()).input();
         let rows = match &self.mode {
             SearchMode::Grep(grep) => Some((&grep.list, grep.lines.len(), grep.version)),
             mode => mode.name_list(),
@@ -281,6 +303,11 @@ impl ComputeView<Prompt> for SearchLine {
                 top: list.top(),
                 version,
             }),
+            scope: match &self.mode {
+                SearchMode::Grep(grep) => grep.scope.summary(),
+                _ => String::new(),
+            },
+            focused_field: self.focused_id(),
         }
     }
 }

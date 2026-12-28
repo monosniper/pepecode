@@ -51,7 +51,7 @@ impl SettingsScreen {
 
         rows::rows(
             (section, expanded_format),
-            &inputs.settings,
+            (&inputs.settings, inputs.views.fonts().code_font_status()),
             self.cards.as_ref(),
             row_inputs,
         )
@@ -133,6 +133,7 @@ impl SettingsScreen {
             scroll: (screen.list_scroll.drawn_top(now) as f32).min(max_scroll),
             file: &inputs.file,
             editing: edited_input,
+            font_list: None,
         }
     }
 
@@ -175,8 +176,10 @@ impl SettingsScreen {
             }
             _ => {
                 let rows = self.shown_rows(screen, inputs);
-                let settings_view =
+                let fonts = self.found_fonts(screen, &inputs.settings);
+                let mut settings_view =
                     self.settings_view(screen, (inputs, now), Body::Rows(&rows), None);
+                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
 
                 layout.under(&painter, &settings_view, point)
             }
@@ -216,8 +219,10 @@ impl SettingsScreen {
             }
             _ => {
                 let rows = self.shown_rows(screen, inputs);
-                let settings_view =
+                let fonts = self.found_fonts(screen, &inputs.settings);
+                let mut settings_view =
                     self.settings_view(screen, (inputs, now), Body::Rows(&rows), None);
+                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
 
                 layout.field(&painter, &settings_view, index)
             }

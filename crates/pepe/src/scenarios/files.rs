@@ -518,7 +518,7 @@ fn row_menu_keeps_the_marked_and_offers_paste_after_a_copy() {
         assert_eq!(h.tree(), ["src>*", "a.txt", "b.txt"]);
         // Директорию нельзя открыть в соседней панели, зато в неё есть что вставить.
         let folder_menu = menu_texts(h);
-        assert_eq!(folder_menu.len(), 10);
+        assert_eq!(folder_menu.len(), 12, "ещё поиск и замена в директории");
         assert_ne!(file_menu, folder_menu);
         h.type_in("встав");
         press_key(h, "Enter");

@@ -1,11 +1,12 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
-use pepe_lib::lsp::Program;
+use pepe_lib::{lsp::Program, search::directories::ProjectDirectories};
 
 use crate::{
     exec::{Reply, view::OpenCause, work::Answer},
     highlighting::msg::FileLineColors,
+    search::view::RecentScopesView,
     servers::msg::ServerResponse,
     system::{ClipboardRead, ProjectMatches, Replacement},
 };
@@ -24,6 +25,7 @@ pub enum SearchMsg {
     Grep {
         cause: OpenCause,
         replace: bool,
+        start: GrepStart,
     },
     /// Открыть окошко поиска файла, а открытое закрыть.
     File(OpenCause),
@@ -54,6 +56,18 @@ pub enum SearchMsg {
         root: PathBuf,
         answer: Answer<Result<(Vec<String>, bool), String>>,
     },
+    /// Пришли директории проекта `root`, в которых есть файлы для поиска.
+    DirectoriesListed {
+        root: PathBuf,
+        answer: Answer<Result<Arc<ProjectDirectories>, String>>,
+    },
+    /// Узнали, есть ли в проекте набранная директория.
+    DirectoryChecked {
+        directory: PathBuf,
+        answer: Answer<bool>,
+    },
+    /// Недавние маски и директории из прочитанного сеанса.
+    RestoreRecentScopes(RecentScopesView),
     /// Пришли файлы, подходящие под набранное, лучшие первыми.
     Ranked(Answer<Vec<String>>),
     ProjectMatches(Answer<ProjectMatches>),
@@ -70,6 +84,16 @@ pub enum SearchMsg {
     Planned(Answer<Result<ReplacePlan, String>>),
     /// Прочитан буфер обмена для строки поиска с этим номером.
     Pasted(u64, ClipboardRead),
+}
+
+/// Где искать, когда окошко поиска по проекту открывается.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GrepStart {
+    /// Там же, где в прошлый раз.
+    Remembered,
+    WholeProject,
+    /// В директории с вложенными; путь - от корня проекта.
+    Directory(PathBuf),
 }
 
 /// Куда перейти к символу: файл, место имени со столбцом в единицах UTF-16 и открыть ли файл в

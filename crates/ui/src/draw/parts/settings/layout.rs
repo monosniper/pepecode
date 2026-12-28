@@ -5,8 +5,8 @@ use crate::draw::{
     PixelRect,
     parts::settings::view::{
         BODY_SIDE, BODY_TOP, CARD_GAP, COLUMN, Card, Control, GROUP_GAP, GROUP_HEAD, HEADER_HEIGHT,
-        MODAL, MODAL_MARGIN, NAV, NOTE, SETTING_ROW_HEIGHT, STYLE_CARD, SettingRow, THEME_CARD,
-        TILE, TILE_GAP, TILE_WIDTH, TILES,
+        MODAL, MODAL_MARGIN, NAV, NOTE, SELECT_ROW_HEIGHT, SETTING_ROW_HEIGHT, STYLE_CARD,
+        SettingRow, THEME_CARD, TILE, TILE_GAP, TILE_WIDTH, TILES,
     },
 };
 
@@ -139,6 +139,7 @@ pub(crate) fn setting_row_layouts<A>(
                 let card_rows = cards.len().div_ceil(per_row).max(1);
                 card_rows as f32 * card_height + (card_rows - 1) as f32 * CARD_GAP * scale
             }
+            Control::Select(_) => SELECT_ROW_HEIGHT * scale,
             _ => SETTING_ROW_HEIGHT * scale,
         };
         // Пояснение, которое стоит под рамкой или сеткой плиток, отходит от неё.

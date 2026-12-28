@@ -25,14 +25,19 @@ pub mod work_counts;
 
 /// База шрифтов системы. Приложение собирает её в фоне.
 pub type FontDatabase = cosmic_text::fontdb::Database;
+pub use cosmic_text::fontdb::Source as FontSource;
 
 pub use canvas::blend;
 pub use code::decorations::{LineFill, ProblemLine, TextDecorations};
 pub use code::gutter::MethodIcon;
 pub use display::{DrawList, DrawnText, Item, LineColors};
 pub use docblock::DocBlock;
-pub use fonts::face::{FONT_SIZE, Face};
+use fonts::face::LINE_HEIGHT;
 pub use fonts::{Fonts, Line};
+pub use fonts::{
+    code_font::{BUILT_IN_CODE_FONT, CodeFontChoice, CodeFontInfo, CodeFontSearch, CodeFontStatus},
+    face::{FONT_SIZE, Face},
+};
 pub use geom::{PixelRect, Rect, scaled};
 pub use icons::{Icon, Size, file_icon};
 pub use overlays::{FloatingShape, Signature, TooltipLabel, divider};
@@ -48,10 +53,16 @@ use crate::{keys::ShortcutLabels, theme::Theme};
 pub struct Scale {
     pub ui: f32,
     pub code: f32,
+    /// Высота строки кода при масштабе 1: её задаёт шрифт кода (`Fonts::code_line`).
+    pub code_line: f32,
 }
 
 impl Scale {
-    pub const DEFAULT: Scale = Scale { ui: 1.0, code: 1.0 };
+    pub const DEFAULT: Scale = Scale {
+        ui: 1.0,
+        code: 1.0,
+        code_line: LINE_HEIGHT,
+    };
 
     /// Переводит размер при масштабе 1 в пиксели, не меньше одного.
     pub fn size(self, pixels: f32) -> usize {
@@ -60,7 +71,7 @@ impl Scale {
 
     /// Высота строки начертания в пикселях.
     pub fn line(self, face: Face) -> usize {
-        face.line_at(self.ui, self.code)
+        face.line_at(self)
     }
 
     /// Сторона значка в пикселях.
@@ -85,6 +96,9 @@ pub struct UiStyle {
     pub theme: Theme,
     pub scale: Scale,
     pub keys: ShortcutLabels,
+    /// Номер вида шрифтов (`Fonts::version`): когда он другой, меняются места всего, что
+    /// отмеряно текстом.
+    pub fonts_version: u32,
 }
 
 impl UiStyle {
@@ -109,6 +123,7 @@ pub static DEFAULT_STYLE: UiStyle = UiStyle {
     theme: Theme::DARK,
     scale: Scale::DEFAULT,
     keys: ShortcutLabels::NONE,
+    fonts_version: 0,
 };
 
 /// Непрозрачность подложек поверх фона, доля цвета `text` из 255: под указателем (`fill-hover`), у

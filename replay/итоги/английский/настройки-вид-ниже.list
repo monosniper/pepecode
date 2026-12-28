@@ -58,33 +58,6 @@
 прямоугольник	001d1b18
 прямоугольник	001d1b18
 прямоугольник	001d1b18
-прямоугольник	002f2d2a
-текст "Catppuccin" Onest 400	00ece9e5
-текст "Helix" Onest 400	00908d89
-прямоугольник	003b3936
-прямоугольник	001d1b18
-прямоугольник	001d1b18
-прямоугольник	001d1b18
-прямоугольник	002f2d2a
-текст "Tokyo Night" Onest 400	00ece9e5
-текст "Helix" Onest 400	00908d89
-прямоугольник	003b3936
-прямоугольник	001d1b18
-прямоугольник	001d1b18
-прямоугольник	001d1b18
-прямоугольник	002f2d2a
-текст "GitHub Dark" Onest 400	00ece9e5
-текст "Helix" Onest 400	00908d89
-прямоугольник	003b3936
-прямоугольник	001d1b18
-прямоугольник	001d1b18
-прямоугольник	001d1b18
-текст "public " JetBrains Mono 400	00cf222e
-текст "function " JetBrains Mono 400	00cf222e
-текст "logout" JetBrains Mono 400	008250df
-текст "(" JetBrains Mono 400	0024292f
-текст "$s" JetBrains Mono 400	0024292f
-текст ")" JetBrains Mono 400	0024292f
 текст "{" JetBrains Mono 400	0024292f
 текст "    // TTL from config" JetBrains Mono 400	0057606a
 текст "    $ttl" JetBrains Mono 400	0024292f
@@ -121,6 +94,23 @@
 значок Minus	00908d89
 значок Plus	00908d89
 текст "13" JetBrains Mono 400	00ece9e5
+прямоугольник	002f2d2a
+текст "Code font" Onest 400	00ece9e5
+текст "From the system's monospaced fonts; the interface uses the built-in" Onest 400	00908d89
+текст "Onest" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00282523
+значок ChevronDown	00908d89
+текст "JetBrains Mono (built-in)" Onest 400	00ece9e5
+прямоугольник	002f2d2a
+текст "Ligatures" Onest 400	00ece9e5
+текст "=>" JetBrains Mono 400	00908d89
+текст " and " Onest 400	00908d89
+текст "!=" JetBrains Mono 400	00908d89
+текст " joined into one sign" Onest 400	00908d89
+прямоугольник	0073706d
+прямоугольник	00181613
+прямоугольник	00b8b5b1
 прямоугольник	002f2d2a
 текст "Custom colors on top of the theme" Onest 400	00ece9e5
 текст "color.* keys in the settings file" Onest 400	00908d89

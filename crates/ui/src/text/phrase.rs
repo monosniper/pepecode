@@ -18,6 +18,15 @@ pub enum Phrase<'a> {
         has_more: bool,
         files: usize,
     },
+    /// Директория, поддиректории которой перечислены.
+    InsideDirectory(&'a str),
+    /// Область поиска в плашке: директория (пустая - корень проекта), с вложенными ли, и маска.
+    SearchScope {
+        directory: Option<(&'a str, bool)>,
+        mask: &'a str,
+    },
+    /// Директория, в которой откроется поиск.
+    DirectoryWithNested(&'a str),
     Page(usize),
     FoldedLines(usize),
     Count(CountNoun, usize),
@@ -372,6 +381,15 @@ pub enum Phrase<'a> {
     CodeSizeNote {
         wheel: &'a dyn Display,
         reset: &'a dyn Display,
+    },
+    /// Встроенный шрифт в списке шрифтов.
+    BuiltInFont(&'a dyn Display),
+    /// Выбранного шрифта кода в системе нет.
+    CodeFontMissing(&'a dyn Display),
+    /// Подвал списка шрифтов: клавиши выбора и закрытия.
+    FontListNote {
+        accept: &'a dyn Display,
+        close: &'a dyn Display,
     },
     WrapNote(&'a dyn Display),
     ServerGives {
