@@ -14,6 +14,15 @@ pub const INPUT_LINE: AreaKey = AreaKey {
     area: AreaId::InputLine,
 };
 
+/// Список под полем директории или маски.
+pub const SCOPE_LIST: AreaKey = AreaKey {
+    component: ComponentId::Search,
+    area: AreaId::ScopeList,
+};
+
+/// Сколько масок и директорий помнится.
+pub(crate) const MAX_RECENT_SCOPES: usize = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SearchKind {
     /// В тексте активной вкладки.
@@ -45,6 +54,26 @@ pub struct PromptView {
     pub selection: Option<(usize, usize)>,
     /// Список под строкой; у поиска в тексте его нет.
     pub rows: Option<ResultsView>,
+    /// Где ищут по проекту словами плашки; пусто - везде.
+    pub scope: String,
+    /// Номер поля с фокусом: искомое, замена, директория, маска.
+    pub focused_field: usize,
+}
+
+/// Недавние маски файла и директории поиска по проекту, новые первыми.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecentScopesView {
+    pub masks: Vec<String>,
+    /// Пути от корня проекта.
+    pub directories: Vec<String>,
+}
+
+pub struct RecentScopes;
+
+impl ViewType for RecentScopes {
+    type Publisher = SinglePublisher<super::Search>;
+    type Id = ();
+    type Value = RecentScopesView;
 }
 
 /// Список окошка поиска.

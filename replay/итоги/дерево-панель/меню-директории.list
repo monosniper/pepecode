@@ -55,6 +55,11 @@
 текст "Insert" JetBrains Mono 400	00b8b5b1
 текст "Новый файл" Onest 400	00ece9e5
 текст "Новая директория" Onest 400	00ece9e5
+текст "Ctrl+Shift+F" JetBrains Mono 400	00908d89
+текст "Найти в директории…" Onest 400	00ece9e5
+текст "src, с вложенными" Onest 400	00908d89
+текст "Ctrl+Shift+R" JetBrains Mono 400	00908d89
+текст "Заменить в директории…" Onest 400	00ece9e5
 текст "Shift+F6" JetBrains Mono 400	00908d89
 текст "Переименовать" Onest 400	00ece9e5
 текст "Ctrl+X" JetBrains Mono 400	00908d89

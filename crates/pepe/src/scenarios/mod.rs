@@ -72,6 +72,7 @@ mod scripts;
 mod scroll;
 mod search;
 mod search_results;
+mod search_scope;
 mod servers;
 mod session;
 mod session_contents;

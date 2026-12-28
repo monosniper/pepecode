@@ -426,6 +426,8 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Search, Some("find")) => Some("поиск в файле"),
             (WorkQueue::Search, Some("walk")) => Some("индекс файлов"),
             (WorkQueue::Search, Some("rank")) => Some("ранжирование"),
+            (WorkQueue::Search, Some("scope-dirs")) => Some("директории проекта"),
+            (WorkQueue::Reads, Some("scope-dir")) => Some("проверка директории"),
             (WorkQueue::Git, Some("points")) => None,
             (WorkQueue::Git, Some("known")) => Some("ветки"),
             (WorkQueue::Git, Some("heads")) => Some("текущая ветка"),

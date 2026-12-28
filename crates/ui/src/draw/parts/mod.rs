@@ -29,6 +29,7 @@ pub(crate) mod rename_preview;
 mod request_panel;
 mod requests;
 pub(crate) mod runs;
+mod segments;
 pub(crate) mod settings;
 pub(crate) mod status;
 pub(crate) mod surface;
@@ -70,7 +71,11 @@ pub use files::{
     tree_field_layout, tree_node, tree_row_field_layout, tree_row_left, tree_rows,
 };
 pub use find::{FindLayout, FindSpot, FindView};
-pub use finder::grep::{GrepRow, GrepView, grep_rows};
+pub use finder::grep::{GrepRow, GrepShape, GrepView, grep_rows};
+pub use finder::scope::{DIRECTORY_FIELD, MASK_FIELD, ScopeSpot, ScopeView};
+pub use finder::scope_list::{
+    ScopeListFooter, ScopeListLayout, ScopeListView, ScopeRow, scope_row_edges,
+};
 pub use finder::{
     FinderSpot, FoundFileRow, FoundSymbolRow, GrepLayout, ListArea, NameFinderLayout,
     NameFinderView, NameRow, files_rows,

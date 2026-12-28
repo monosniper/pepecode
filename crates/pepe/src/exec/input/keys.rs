@@ -63,7 +63,9 @@ fn has_extra_modifier(action: KeyAction, mods: Mods) -> bool {
         | KeyAction::CaretDropLast
         | KeyAction::FindCase
         | KeyAction::FindWord
-        | KeyAction::FindRegex => ctrl,
+        | KeyAction::FindRegex
+        | KeyAction::FindDirectory
+        | KeyAction::FindMask => ctrl,
         _ => false,
     }
 }
@@ -219,7 +221,13 @@ impl KeyLookup<'_> {
                 // Сочетания, которыми открывают строки ввода, действуют раньше, чем сочетания поля.
                 let is_search_option = matches!(
                     context_action(),
-                    Some(KeyAction::FindCase | KeyAction::FindWord | KeyAction::FindRegex)
+                    Some(
+                        KeyAction::FindCase
+                            | KeyAction::FindWord
+                            | KeyAction::FindRegex
+                            | KeyAction::FindDirectory
+                            | KeyAction::FindMask
+                    )
                 );
                 match global {
                     Some(action)

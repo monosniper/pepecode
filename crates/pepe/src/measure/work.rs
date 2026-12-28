@@ -101,7 +101,7 @@ pub(super) fn ranking() -> Vec<Measure> {
     let file_count = window
         .headless
         .system
-        .list_project_files(&root, &|| true)
+        .list_project_files(&root, &Default::default(), &|| true)
         .unwrap()
         .paths
         .len();

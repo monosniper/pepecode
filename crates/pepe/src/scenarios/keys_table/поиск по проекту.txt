@@ -4,6 +4,8 @@ Ctrl+Shift+B | ветки:; работа: Branching; строка: Перекл�
 Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Alt+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
 Alt+Shift+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
+Alt+D | директории проекта:; строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Alt+Shift+D | директории проекта:; строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
 Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | строка:
@@ -11,8 +13,10 @@ Ctrl+Alt+Shift+F | строка:
 Ctrl+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+K | статус: в проекте нет репозитория git
+Alt+K | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
 Ctrl+Alt+K | статус: в проекте нет репозитория git
 Ctrl+Shift+K | статус: в проекте нет репозитория git
+Alt+Shift+K | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
 Ctrl+Alt+Shift+K | статус: в проекте нет репозитория git
 Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
