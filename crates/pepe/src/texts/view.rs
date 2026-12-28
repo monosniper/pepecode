@@ -263,8 +263,8 @@ impl JournalView {
         self.0.changes_since(revision)
     }
 
-    /// Место `position` текста `revision` в нынешнем тексте. Если журнал эту ревизию не помнит, место
-    /// остаётся прежним.
+    /// Место `position` текста `revision` в нынешнем тексте. Если журнал эту ревизию не помнит,
+    /// место остаётся прежним.
     pub fn position_now(&self, position: TextPosition, revision: u64) -> TextPosition {
         let changes = self.changes_since(revision).unwrap_or_default();
         let ((line, column), _) =
