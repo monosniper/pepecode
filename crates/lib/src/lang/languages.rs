@@ -121,6 +121,17 @@ impl Language {
         })
     }
 
+    /// Язык по имени, которым его называют в разметке: имя директории описания, имя для языковых
+    /// серверов или расширение.
+    pub fn by_name(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        let named = (Self::TABLE.iter())
+            .find(|(language, module)| *module == name || language.id() == name)
+            .map(|&(language, _)| language);
+
+        named.or_else(|| Self::by_extension(&name))
+    }
+
     /// Название языка для строки статуса.
     pub fn title(self) -> &'static str {
         self.description().title

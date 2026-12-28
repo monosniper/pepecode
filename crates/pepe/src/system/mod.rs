@@ -198,7 +198,7 @@ pub trait System: Trash + Send + Sync {
     fn is_dir(&self, path: &Path) -> bool;
     fn home(&self) -> Option<PathBuf>;
     /// Каталог, который пользователь выбрал в окошке системы; `None` - передумал.
-    fn choose_folder(&self) -> Option<PathBuf>;
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String>;
     /// Файл, который пользователь выбрал в системном окне сохранения; `None` - передумал. Ошибка -
     /// окно не открылось. О замене существующего файла спрашивает само окно.
     fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String>;

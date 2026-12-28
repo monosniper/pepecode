@@ -86,6 +86,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "системное окно сохранения не открылось, нужен xdg-desktop-portal: {error}"
         ),
+        Phrase::NoFolderDialog(error) => write!(
+            f,
+            "системное окно выбора директории не открылось, нужен xdg-desktop-portal: {error}"
+        ),
         Phrase::TargetIsEdited(path) => write!(
             f,
             "{path} открыт с несохранёнными правками: сначала сохраните или закройте его"

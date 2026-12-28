@@ -80,6 +80,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "The system save dialog did not open, xdg-desktop-portal is required: {error}"
         ),
+        Phrase::NoFolderDialog(error) => write!(
+            f,
+            "The system folder dialog did not open, xdg-desktop-portal is required: {error}"
+        ),
         Phrase::TargetIsEdited(path) => write!(
             f,
             "{path} is open with unsaved changes: save or close it first"

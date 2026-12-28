@@ -206,6 +206,11 @@ impl Harness {
         self.system.state().chosen_folder = folder;
     }
 
+    /// Окно выбора директории не открывается по причине `error`.
+    pub fn fail_folder_dialog(&self, error: &str) {
+        self.system.state().folder_dialog_error = Some(error.into());
+    }
+
     /// Чем кончится следующее из ещё не отвеченных системных окон сохранения: выбранный файл, `None` -
     /// отказ, ошибка - окно не открылось.
     pub fn answer_save_dialog(&self, answer: Result<Option<PathBuf>, &str>) {

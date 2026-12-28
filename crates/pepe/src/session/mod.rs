@@ -317,8 +317,14 @@ impl Component for Session {
             }
             SessionMsg::Choose => self.choose_folder(cx),
             SessionMsg::FolderChosen(answer) => {
-                let (Answer::Fresh(Some(root)) | Answer::Cached(Some(root))) = answer else {
-                    return;
+                let root = match answer {
+                    Answer::Fresh(Ok(Some(root))) | Answer::Cached(Ok(Some(root))) => root,
+                    Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                        let message = Phrase::NoFolderDialog(&error).to_string();
+
+                        return cx.send(StatusMsg::Fail(message));
+                    }
+                    _ => return,
                 };
                 match self.project() {
                     // В открытом проекте директория открывается в новом окне.

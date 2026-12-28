@@ -227,6 +227,8 @@ pub(super) struct FakeState {
     pub(super) partial_parse_count: usize,
     /// Каталог, который пользователь выберет в окошке системы.
     pub(super) chosen_folder: Option<PathBuf>,
+    /// Почему не открывается окно выбора директории.
+    pub(super) folder_dialog_error: Option<String>,
     /// Ответы системного окна сохранения по порядку; без них пользователь отказывается.
     pub(super) save_dialog_answers: VecDeque<Result<Option<PathBuf>, String>>,
     /// С чем открывали системное окно сохранения.
@@ -444,8 +446,13 @@ impl System for FakeSystem {
         None
     }
 
-    fn choose_folder(&self) -> Option<PathBuf> {
-        self.state().chosen_folder.clone()
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
+        let state = self.state();
+
+        match &state.folder_dialog_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(state.chosen_folder.clone()),
+        }
     }
 
     fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {

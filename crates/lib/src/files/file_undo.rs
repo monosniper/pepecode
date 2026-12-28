@@ -103,7 +103,8 @@ impl FileUndoHistory {
     }
 }
 
-/// Выполняет шаги записи по порядку до первой ошибки.
+/// Выполняет шаги записи по порядку до первой ошибки. Шаг, который не выполнить уже никогда, в
+/// невыполненные не попадает: иначе он закрыл бы собой прежние записи истории.
 pub fn run(record: UndoRecord, is_undo: bool, trash: &dyn Trash) -> UndoOutcome {
     run_with(record, is_undo, trash, &move_one)
 }
@@ -130,7 +131,7 @@ fn run_with(
     for step in steps.by_ref() {
         // Паника одного шага не теряет сделанного до него.
         let result = panics::catch(|| run_step(&step, trash, move_path));
-        match result.unwrap_or_else(|| Err(panics::internal_error().to_owned())) {
+        match result.unwrap_or_else(|| Err(StepRefusal::for_now(panics::internal_error()))) {
             Ok(result) => {
                 outcome.effects.push(result.effect);
                 outcome.inverse_steps.splice(0..0, result.inverse_step);
@@ -139,9 +140,11 @@ fn run_with(
                     break;
                 }
             }
-            Err(reason) => {
+            Err(StepRefusal { reason, is_final }) => {
                 outcome.error = Some(reason);
-                outcome.remaining_steps.push(step);
+                if !is_final {
+                    outcome.remaining_steps.push(step);
+                }
                 break;
             }
         }
@@ -159,22 +162,49 @@ struct StepResult {
     error: Option<String>,
 }
 
-/// Выполняет шаг. `Err` - на диске ничего не изменилось. Путь, который с тех пор изменили или
+/// Почему шаг не выполнен; на диске ничего не изменилось.
+struct StepRefusal {
+    reason: String,
+    /// Шаг не выполнить и позже: держать его в истории незачем.
+    is_final: bool,
+}
+
+impl StepRefusal {
+    fn for_now(reason: impl ToString) -> Self {
+        StepRefusal {
+            reason: reason.to_string(),
+            is_final: false,
+        }
+    }
+
+    fn forever(reason: impl ToString) -> Self {
+        StepRefusal {
+            reason: reason.to_string(),
+            is_final: true,
+        }
+    }
+}
+
+/// Выполняет шаг. Путь, который с тех пор изменили или
 /// заняли, не трогает.
-fn run_step(step: &UndoStep, trash: &dyn Trash, move_path: MoveFn) -> Result<StepResult, String> {
+fn run_step(
+    step: &UndoStep,
+    trash: &dyn Trash,
+    move_path: MoveFn,
+) -> Result<StepResult, StepRefusal> {
     let exists = |path: &Path| path.symlink_metadata().is_ok();
     match step {
         UndoStep::Move { from, to } => {
             if !exists(from) {
-                return Err(Phrase::NotInPlace(&name(from)).to_string());
+                return Err(StepRefusal::for_now(Phrase::NotInPlace(&name(from))));
             }
             if is_taken(from, to) {
-                return Err(Phrase::PlaceTaken(&name(to)).to_string());
+                return Err(StepRefusal::for_now(Phrase::PlaceTaken(&name(to))));
             }
             let error = match move_path(from, to) {
                 Ok(()) => None,
                 Err(error @ MoveError::SourceRemains(_)) => Some(error.message(from)),
-                Err(error) => return Err(error.message(from)),
+                Err(error) => return Err(StepRefusal::for_now(error.message(from))),
             };
             let effect = FileOpResult::Transferred {
                 copy: false,
@@ -205,12 +235,12 @@ fn run_step(step: &UndoStep, trash: &dyn Trash, move_path: MoveFn) -> Result<Ste
             mark: saved_mark,
         } => {
             if !exists(path) {
-                return Err(Phrase::Gone(&name(path)).to_string());
+                return Err(StepRefusal::forever(Phrase::Gone(&name(path))));
             }
             if saved_mark.is_none() || fingerprint(path) != *saved_mark {
-                return Err(Phrase::ChangedSince(&name(path)).to_string());
+                return Err(StepRefusal::forever(Phrase::ChangedSince(&name(path))));
             }
-            let id = trash.trash(path)?;
+            let id = trash.trash(path).map_err(StepRefusal::for_now)?;
             let inverse_step = id.map(|id| UndoStep::Restore {
                 path: path.clone(),
                 id,
@@ -228,11 +258,13 @@ fn run_step(step: &UndoStep, trash: &dyn Trash, move_path: MoveFn) -> Result<Ste
         }
         UndoStep::Restore { path, id } => {
             if exists(path) {
-                return Err(Phrase::PlaceTaken(&name(path)).to_string());
+                return Err(StepRefusal::for_now(Phrase::PlaceTaken(&name(path))));
             }
             trash.restore(id).map_err(|error| match error {
-                RestoreError::Missing => Phrase::NotInTrash(&name(path)).to_string(),
-                RestoreError::Failed(reason) => format!("{}: {reason}", name(path)),
+                RestoreError::Missing => StepRefusal::forever(Phrase::NotInTrash(&name(path))),
+                RestoreError::Failed(reason) => {
+                    StepRefusal::for_now(format!("{}: {reason}", name(path)))
+                }
             })?;
             let inverse_step = UndoStep::Trash {
                 path: path.clone(),
@@ -358,7 +390,32 @@ mod tests {
         };
         let outcome = run(record, true, &NoTrash);
         assert_eq!(outcome.error.as_deref(), Some("closed изменён с тех пор"));
-        assert_eq!(outcome.remaining_steps.len(), 1);
+        assert_eq!(outcome.remaining_steps, [], "отпечаток уже не совпадёт");
+    }
+
+    /// Шаг, который уже не выполнить, из записи уходит, а остальные ждут следующей отмены.
+    #[test]
+    fn hopeless_step_does_not_block_the_rest() {
+        let dir = TempDir::new("undo-hopeless");
+        fs::write(dir.join("a"), "a").unwrap();
+        fs::write(dir.join("b"), "b").unwrap();
+        let trash_step = |name: &str| UndoStep::Trash {
+            path: dir.join(name),
+            mark: fingerprint(&dir.join(name)),
+        };
+        let steps = vec![trash_step("a"), trash_step("b")];
+        let rest = steps[1].clone();
+        fs::write(dir.join("a"), "изменён").unwrap();
+        let record = |steps| UndoRecord {
+            operation_name: "копирование".into(),
+            steps,
+        };
+        let outcome = run(record(steps.clone()), true, &NoTrash);
+        assert_eq!(outcome.error.as_deref(), Some("a изменён с тех пор"));
+        assert_eq!(outcome.remaining_steps, [rest.clone()]);
+        fs::remove_file(dir.join("a")).unwrap();
+        let outcome = run(record(steps), true, &NoTrash);
+        assert_eq!(outcome.remaining_steps, [rest]);
     }
 
     #[test]
@@ -388,6 +445,8 @@ mod tests {
             };
             let outcome = run(record, true, &BrokenTrash(error));
             assert_eq!(outcome.error.as_deref(), Some(message));
+            let is_hopeless = message.ends_with("уже нет");
+            assert_eq!(outcome.remaining_steps.is_empty(), is_hopeless, "{message}");
         }
     }
 

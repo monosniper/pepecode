@@ -513,7 +513,9 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
     let line = line.trim();
     let (file, rest) = line.split_once(':')?;
     let (line_number, rest) = rest.split_once(':')?;
-    let line_number = line_number.trim().parse::<usize>().ok()?.checked_sub(1)?;
+    let line_number = line_number.trim().parse::<usize>().ok()?;
+    // Нулевую строку проверка называет, когда замечание - ко всему файлу.
+    let line_number = line_number.saturating_sub(1);
     // Столбец не нужен: замечание относится ко всей строке.
     let rest = match rest.split_once(':') {
         Some((column, message)) if column.trim().parse::<usize>().is_ok() => message,
@@ -621,6 +623,10 @@ mod tests {
         assert_eq!(
             parse(root, "src/b.php:3:7: SELECT без LIMIT"),
             Some((PathBuf::from("/p/src/b.php"), 2, "SELECT без LIMIT".into()))
+        );
+        assert_eq!(
+            parse(root, "src/b.php:0:1: файл не читается"),
+            Some((PathBuf::from("/p/src/b.php"), 0, "файл не читается".into()))
         );
         assert_eq!(parse(root, "PHP-стиль (правила):"), None);
     }

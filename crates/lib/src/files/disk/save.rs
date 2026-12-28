@@ -2,11 +2,15 @@
 //! изменений, запись значений в файл настроек.
 
 use std::{
+    collections::BTreeSet,
     ffi::{OsStr, OsString},
     fs::{self, File},
     io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -267,9 +271,37 @@ fn temporary_path(target: &Path, serial: u64) -> io::Result<PathBuf> {
     Ok(target.with_file_name(name))
 }
 
+/// Удаляет из каталога `directory` временные файлы процессов, которые оборвались посреди записи.
+/// Каталог просматривается раз за запуск.
+fn remove_abandoned(directory: &Path) {
+    static CHECKED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    let mut checked_directories = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !checked_directories.insert(directory.to_owned()) {
+        return;
+    }
+    drop(checked_directories);
+    let process_of = |name: &OsStr| -> Option<u32> {
+        let name = name.to_str()?.strip_prefix('.')?.strip_suffix(TEMPORARY)?;
+        let mut parts = name.rsplitn(3, '.');
+        parts.next()?.parse::<u64>().ok()?;
+        let process = parts.next()?.parse().ok()?;
+
+        parts.next().map(|_| process)
+    };
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        let is_abandoned = |process| !crate::platform::is_process_alive(process);
+        if process_of(&entry.file_name()).is_some_and(is_abandoned) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Создаёт временный файл: с обычными правами, если `is_public`, иначе только для владельца. Чужой
 /// файл с таким именем не затирается.
 fn create_temporary(temporary: &Path, is_public: bool) -> io::Result<File> {
+    if let Some(directory) = temporary.parent() {
+        remove_abandoned(directory);
+    }
     let result = match is_public {
         true => File::create_new(temporary),
         false => crate::infra::util::create_private(temporary),
@@ -499,10 +531,16 @@ fn rewrite(
             "прежнее содержимое {} не возвращено: {restore_error}",
             target.display()
         );
+        // Имя временного файла сделало бы его брошенным, когда процесс кончится.
+        let kept_text = temporary.with_extension("pepe-new");
+        let new_text = match fs::rename(temporary, &kept_text) {
+            Ok(()) => &kept_text,
+            Err(_) => temporary,
+        };
         let message = Phrase::FileSpoiled {
             error: &error,
             old_text: &backup.path().display(),
-            new_text: &temporary.display(),
+            new_text: &new_text.display(),
         };
 
         return Err(RewriteError::Spoiled(io::Error::other(message.to_string())));
@@ -706,6 +744,22 @@ mod tests {
         assert_eq!((is_link("г"), is_link("к")), (true, true));
     }
 
+    /// Запись прежнего процесса оборвалась: следующая запись в каталог убирает её временный файл.
+    #[test]
+    fn temporary_file_of_a_dead_process_is_removed() {
+        let dir = crate::infra::util::TempDir::new("save-abandoned");
+        let temporary = |process| dir.join(format!(".a.txt.{process}.7{TEMPORARY}"));
+        let (abandoned, living) = (temporary(i32::MAX as u32), temporary(std::process::id()));
+        let others = [living, dir.join(".pepe-save"), dir.join("свой.pepe-save")];
+        for file in others.iter().chain([&abandoned]) {
+            fs::write(file, "").unwrap();
+        }
+        let snapshot = Buffer::decoded(&dir.join("a.txt"), b"x", None).snapshot();
+        write(&snapshot, false, None).unwrap();
+        assert!(!abandoned.exists());
+        assert!(others.iter().all(|file| file.exists()));
+    }
+
     #[test]
     fn foreign_temporary_file_is_not_overwritten() {
         let directory = crate::infra::util::TempDir::new("save-foreign");
@@ -901,8 +955,10 @@ mod tests {
             panic!("{rescued_files:?}");
         };
         assert_eq!((&backup.path, &*backup.text), (&path, "прежний"));
-        assert!(temporary.exists());
-        for copy_path in [&backup.copy, &temporary] {
+        // Имя уже не временное: новый текст не уберут вместе с файлами кончившегося процесса.
+        let new_text = directory.join("новый.pepe-new");
+        assert!(new_text.exists() && !is_temporary(new_text.file_name().unwrap()));
+        for copy_path in [&backup.copy, &new_text] {
             let path_text = copy_path.display().to_string();
             assert!(error.to_string().contains(&path_text), "{error}");
         }

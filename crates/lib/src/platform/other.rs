@@ -35,6 +35,14 @@ pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, String> 
     Ok(window.save_file())
 }
 
+/// Показывает системное окно выбора директории и ждёт ответа, поэтому вызывать её из UI-потока
+/// нельзя. `None` - пользователь отказался.
+pub fn choose_folder() -> Result<Option<PathBuf>, String> {
+    let window = rfd::FileDialog::new().set_title(t(UiText::OpenFolder));
+
+    Ok(window.pick_folder())
+}
+
 /// Слежка за каталогами.
 #[derive(Debug)]
 pub struct Watcher;

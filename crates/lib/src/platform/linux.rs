@@ -1,6 +1,6 @@
 //! Реализация зависимых от системы функций для Linux.
 
-mod save_dialog;
+mod file_dialogs;
 mod watch;
 
 use std::{
@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+pub use file_dialogs::{choose_folder, choose_save_path};
 use rustix::{
     fs::{
         Access, CWD, OFlags, RenameFlags, XattrFlags, access, fgetxattr, fgetxattr_query,
@@ -27,7 +28,6 @@ use rustix::{
     io::Errno,
     process::{Pid, Signal, kill_process_group, test_kill_process},
 };
-pub use save_dialog::choose_save_path;
 pub use watch::Watcher;
 
 use crate::infra::process;

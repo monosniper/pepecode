@@ -530,7 +530,12 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
             (true, false) => {
                 is_replaced = true;
                 out += &line;
-                out += comment_tail(content);
+                let comment = comment_tail(content);
+                match value.is_empty() && comment.trim_start().starts_with('#') {
+                    // Решётка без пробела за ней сама стала бы значением.
+                    true => out += &comment.replacen('#', "# ", 1),
+                    false => out += comment,
+                }
                 out += &piece[content.len()..];
             }
             (true, true) => {}
@@ -566,8 +571,11 @@ pub fn unset(text: &str, key: &str) -> String {
 }
 
 /// Отрезает от значения комментарий. Он начинается с решётки после пробела или таба, а решётка в
-/// начале значения - это запись цвета. В кавычках, которые закрыты, решётка - часть значения.
+/// начале значения - это запись цвета, если за ней нет пробела. В кавычках, которые закрыты, решётка - часть значения.
 fn strip_comment(value: &str) -> &str {
+    if value == "#" || value.starts_with("# ") || value.starts_with("#\t") {
+        return "";
+    }
     let mut index = 0;
     while let Some(offset) = value[index..].find(['#', '"', '\'']) {
         index += offset;
@@ -954,5 +962,22 @@ mod tests {
                 "настройки, строка 9: у проверки нет настройки \"speed\"",
             ]
         );
+    }
+
+    /// Значение стёрли, а комментарий строки остался: он не становится значением.
+    #[test]
+    fn cleared_value_leaves_its_comment_a_comment() {
+        for comment in ["# рабочий", "#рабочий"] {
+            let text = set(
+                &format!("gitlab = git.example.ru {comment}\n"),
+                "gitlab",
+                "",
+            );
+            assert!(text.contains("рабочий"), "{text}");
+            let (settings, errors) = parse(&text);
+            assert_eq!(settings.gitlab, "", "{text}");
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+        assert_eq!(strip_comment("#c0ffee # кофе"), "#c0ffee");
     }
 }

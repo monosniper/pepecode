@@ -276,7 +276,7 @@ impl System for PanickingSystem {
     fn home(&self) -> Option<PathBuf> {
         panic_always()
     }
-    fn choose_folder(&self) -> Option<PathBuf> {
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
         panic_always()
     }
     fn choose_save_path(&self, _: &SaveDialog) -> Result<Option<PathBuf>, String> {

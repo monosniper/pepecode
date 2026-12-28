@@ -37,6 +37,7 @@ pub enum Phrase<'a> {
     SavedTo(&'a dyn Display),
     /// Системное окно сохранения не открылось.
     NoSaveDialog(&'a dyn Display),
+    NoFolderDialog(&'a dyn Display),
     /// Файл, поверх которого сохраняют, открыт в другой вкладке с правками.
     TargetIsEdited(&'a dyn Display),
     /// Итог форматирования; строк может быть и ноль.

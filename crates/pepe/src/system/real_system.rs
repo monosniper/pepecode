@@ -244,7 +244,7 @@ impl System for RealSystem {
         platform::home()
     }
 
-    fn choose_folder(&self) -> Option<PathBuf> {
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
         platform::choose_folder()
     }
 
@@ -441,7 +441,11 @@ impl System for RealSystem {
         request: &MergeRequest,
         gitlab: &str,
     ) -> Result<Option<RequestInfo>, String> {
-        let token = tokens::token(&request.host, request.host == gitlab);
+        // Открытый проект виден и без токена.
+        let token = tokens::token(&request.host, request.host == gitlab)
+            .inspect_err(|error| log!("токен узла {} не прочитан: {error}", request.host))
+            .ok()
+            .flatten();
 
         merge_requests::ask_info(request, token.as_deref())
     }

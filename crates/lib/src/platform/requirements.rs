@@ -2,7 +2,12 @@
 //! ставит недостающее: системный пакет - через `pkexec apt install`, грамматики - через
 //! `tools/grammars.py`.
 
-use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use super::environment::{self, Kind, Requirement};
 use crate::{
@@ -286,11 +291,16 @@ fn install_result(outcome: Result<ProcessOutput, String>, is_package: bool) -> I
     }
 }
 
-/// Путь к `tools/grammars.py` в исходниках, из которых собран редактор: он запущен как
-/// `<исходники>/target/<сборка>/pepe`.
+/// Путь к `tools/grammars.py` в исходниках, из которых собран редактор.
 fn grammars_script() -> Option<PathBuf> {
-    let binary = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let script = binary.ancestors().nth(3)?.join("tools/grammars.py");
+    script_above(&std::env::current_exe().ok()?.canonicalize().ok()?)
+}
+
+/// Скрипт грамматик исходников, внутри которых собрана программа `binary`: каталог сборки бывает
+/// вложен в `target` глубже обычного.
+fn script_above(binary: &Path) -> Option<PathBuf> {
+    let is_source = |directory: &&Path| directory.join("languages/rust/language.toml").is_file();
+    let script = (binary.ancestors().find(is_source))?.join("tools/grammars.py");
 
     script.is_file().then_some(script)
 }
@@ -298,6 +308,23 @@ fn grammars_script() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `target/release/pepe` и `target/<система>/release/pepe` собраны из одних исходников.
+    #[test]
+    fn script_of_grammars_is_found_from_any_depth() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let script = Some(source.join("tools/grammars.py"));
+        for binary in [
+            "target/release/pepe",
+            "target/x86_64-unknown-linux-gnu/release/pepe",
+        ] {
+            assert_eq!(script_above(&source.join(binary)), script, "{binary}");
+        }
+        assert_eq!(script_above(Path::new("/usr/bin/pepe")), None);
+    }
 
     #[test]
     fn unstopped_installation_of_a_package_is_not_called_over() {
