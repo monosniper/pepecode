@@ -4,13 +4,13 @@
 
 use std::{
     cell::RefCell,
-    fs, io,
+    fs,
+    io::Read,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
-    time::{Duration, Instant},
 };
 
 use flate2::write::GzEncoder;
@@ -90,9 +90,20 @@ impl FakeRelease<'_> {
     }
 }
 
+/// Кладёт в `path` сценарий оболочки, готовый к запуску. Пишет его другой процесс: файл, открытый на
+/// запись здесь, унаследовал бы процесс, который в этот миг запускает соседний тест, и до своего
+/// `exec` держал бы его открытым, а такой файл система не исполняет (ETXTBSY).
 fn write_program(path: &Path, script: &str) {
-    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    platform::set_mode(path, 0o755).unwrap();
+    let status = Command::new("sh")
+        .args([
+            "-c",
+            "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+            "sh",
+        ])
+        .arg(path)
+        .arg(format!("#!/bin/sh\n{script}\n"))
+        .status();
+    assert!(status.unwrap().success());
 }
 
 fn url(path: &Path) -> String {
@@ -322,54 +333,72 @@ fn older_and_the_same_version_do_not_replace_the_linked_one() {
     }
 }
 
-/// `curl`, который пишет байт и ждёт, пока его не завершат.
-fn write_slow_curl(home: &Home) -> impl Fn(&str) -> Option<PathBuf> + use<> {
-    let (curl, id) = (home.dir.join("curl"), home.dir.join("curl-id"));
-    let script = format!(
-        "while [ \"$1\" != -o ]; do shift; done; printf x > \"$2\"; echo $$ > {}; sleep 60",
-        id.display()
+/// `curl`, который выполняет `script`, где `$2` - файл загрузки.
+fn write_curl(home: &Home, script: &str) -> impl Fn(&str) -> Option<PathBuf> + use<> {
+    let curl = home.dir.join("curl");
+    write_program(
+        &curl,
+        &format!("while [ \"$1\" != -o ]; do shift; done\n{script}"),
     );
-    write_program(&curl, &script);
 
     move |_: &str| Some(curl.clone())
 }
 
+/// `curl` держит канал открытым, пока жив он или его потомок, а не завершённый пишет в канал сам:
+/// конец пустого канала означает, что завершена вся группа.
 #[test]
 fn cancelled_download_ends_the_program() {
     let home = Home::new("update-cancelled");
     FakeRelease::new(NEW).publish(&home.releases());
     let description = home.latest().unwrap();
-    let slow_curl = write_slow_curl(&home);
-    let id_file = home.dir.join("curl-id");
-    let read_id = || -> Option<u32> { fs::read_to_string(&id_file).ok()?.trim().parse().ok() };
-    let started_at = Instant::now();
-    let result =
-        (home.installation).download(&description, &slow_curl, &|_| {}, &|| read_id().is_none());
+    let pipe = home.dir.join("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let script = format!(
+        "printf x > \"$2\"; exec 3> {}; sleep 60; echo дожил >&3",
+        quoted(&pipe.to_string_lossy())
+    );
+    let slow_curl = write_curl(&home, &script);
+    let opened_pipe = RefCell::new(None);
+    // Канал открывается, когда его открыл и `curl`: к отмене загрузка уже идёт.
+    let cancel = || {
+        *opened_pipe.borrow_mut() = Some(fs::File::open(&pipe).unwrap());
+        false
+    };
+    let result = (home.installation).download(&description, &slow_curl, &|_| {}, &cancel);
     assert_eq!(result, Err(UpdateError::Cancelled));
-    assert!(started_at.elapsed() < Duration::from_secs(30));
-    let id = read_id().unwrap();
-    while platform::is_process_alive(id) {
-        assert!(
-            started_at.elapsed() < Duration::from_secs(30),
-            "curl не завершён"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    let mut written = String::new();
+    let mut pipe = opened_pipe.take().unwrap();
+    pipe.read_to_string(&mut written).unwrap();
+    assert_eq!(written, "", "curl не завершён");
     home.assert_untouched();
 }
 
+/// Загрузка обрывается сама, и когда лишнее пришло сразу, и когда ответ не кончается. `curl`, который
+/// не оборвали, вышел бы с кодом 7, и отказ был бы другим.
 #[test]
 fn answer_larger_than_described_is_cut_off() {
     let home = Home::new("update-large");
     FakeRelease::new(NEW).publish(&home.releases());
-    let description = Description {
+    let described = home.latest().unwrap();
+    let empty = Description {
         size: 0,
-        ..home.latest().unwrap()
+        ..described.clone()
     };
-    let slow_curl = write_slow_curl(&home);
-    let result = (home.installation).download(&description, &slow_curl, &|_| {}, &|| true);
-    assert_eq!(result, Err(UpdateError::BadArchive));
-    home.assert_untouched();
+    for (description, output) in [
+        (&empty, "printf x"),
+        (&described, "head -c 5000000 /dev/zero"),
+    ] {
+        let slow_curl = write_curl(&home, &format!("{output} > \"$2\"; sleep 60; exit 7"));
+        let result = (home.installation).download(description, &slow_curl, &|_| {}, &|| true);
+        assert_eq!(result, Err(UpdateError::BadArchive), "{output}");
+        home.assert_untouched();
+    }
 }
 
 #[test]
@@ -438,24 +467,6 @@ fn full_disk_is_noticed_before_the_download() {
         ..home.latest().unwrap()
     };
     assert_eq!(home.download(&description), Err(UpdateError::NoSpace));
-    home.assert_untouched();
-}
-
-/// Узел отдаёт больше обещанного и не кончает: загрузка обрывается сама.
-#[test]
-fn endless_answer_is_cut() {
-    let home = Home::new("update-endless");
-    FakeRelease::new(NEW).publish(&home.releases());
-    let description = home.latest().unwrap();
-    let curl = home.dir.join("curl");
-    let body =
-        "while [ \"$1\" != -o ]; do shift; done\nhead -c 5000000 /dev/zero > \"$2\"\nsleep 60";
-    write_program(&curl, body);
-    let started_at = Instant::now();
-    let find_program = |_: &str| Some(curl.clone());
-    let result = (home.installation).download(&description, &find_program, &|_| {}, &|| true);
-    assert_eq!(result, Err(UpdateError::BadArchive));
-    assert!(started_at.elapsed() < Duration::from_secs(30));
     home.assert_untouched();
 }
 
@@ -539,20 +550,10 @@ struct OpenWindow(Child);
 
 impl OpenWindow {
     fn new(program: &Path) -> Self {
-        const ATTEMPTS: usize = 100;
-        for _ in 0..ATTEMPTS {
-            // Программа, одна на многие команды (busybox), узнаёт свою по нулевому аргументу.
-            let result = Command::new(program).arg0("sleep").arg("60").spawn();
-            match result {
-                Ok(process) => return Self(process),
-                // Скопированный файл ещё держит открытым чужой запуск.
-                Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
-                    thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("{}: {error}", program.display()),
-            }
-        }
-        panic!("{} занят", program.display());
+        // Программа, одна на многие команды (busybox), узнаёт свою по нулевому аргументу.
+        let process = Command::new(program).arg0("sleep").arg("60").spawn();
+
+        Self(process.unwrap())
     }
 }
 
@@ -619,7 +620,11 @@ fn versions_of_open_windows_are_kept() {
     ] {
         fs::create_dir(directory).unwrap();
     }
-    fs::copy(find_program("sleep").unwrap(), old.join("pepe")).unwrap();
+    // Копирует другой процесс - по той же причине, что в `write_program`.
+    let copied = Command::new("cp")
+        .args([find_program("sleep").unwrap(), old.join("pepe")])
+        .status();
+    assert!(copied.unwrap().success());
     let window = OpenWindow::new(&old.join("pepe"));
     FakeRelease::new(NEW).publish(&home.releases());
     home.update().unwrap();
@@ -637,18 +642,18 @@ fn versions_of_open_windows_are_kept() {
 #[test]
 fn abandoned_downloads_are_removed() {
     let home = Home::new("update-abandoned");
-    let mut ended = Command::new("true").spawn().unwrap();
-    ended.wait().unwrap();
+    // Номер больше любого, что даёт система: номер завершённого процесса мог бы достаться новому.
+    let ended = i32::MAX.unsigned_abs();
     let directory = |process: u32| {
         home.versions()
             .join(format!(".{OLD}.0.{process}.pepe-update"))
     };
-    for process in [ended.id(), 1] {
+    for process in [ended, 1] {
         fs::create_dir(directory(process)).unwrap();
     }
     FakeRelease::new(NEW).publish(&home.releases());
     home.update().unwrap();
-    assert!(!directory(ended.id()).exists());
+    assert!(!directory(ended).exists());
     assert!(directory(1).exists(), "этот процесс жив");
 }
 
