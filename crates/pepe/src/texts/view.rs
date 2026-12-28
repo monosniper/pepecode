@@ -2,6 +2,7 @@
 //! сеанса.
 
 use std::{
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -11,7 +12,10 @@ use pepe_lib::{
     lang::syntax::edit_tracking::position_after_edit, session::file_view_states::FileViewState,
     viewers::kind::ContentKind,
 };
-use pepe_ui::draw::{Line, TextDecorations};
+use pepe_ui::{
+    draw::{Line, TextDecorations},
+    text::{Phrase, UiText, t},
+};
 
 use super::journal::EditJournal;
 use crate::{
@@ -77,6 +81,24 @@ impl TextView {
     pub fn served_as(&self) -> Option<Language> {
         self.language
             .filter(|language| self.snapshot.len_bytes() <= language.served_limit())
+    }
+
+    /// Почему текст не показывается серверу языка, словами для пользователя; `None` -
+    /// показывается.
+    pub fn server_refusal(&self) -> Option<String> {
+        if self.is_supported && self.served_as().is_some() {
+            return None;
+        }
+        let language = self.language.filter(|_| self.is_supported);
+
+        Some(match language {
+            Some(language) => {
+                let megabytes = language.served_limit() >> 20;
+
+                Phrase::FileTooLargeForServer(megabytes).to_string()
+            }
+            None => t(UiText::NoLanguageForFile).into(),
+        })
     }
 }
 
@@ -161,6 +183,23 @@ pub struct ViewportView {
     pub rows: Vec<Row>,
     /// Рядов во всём тексте.
     pub total: usize,
+}
+
+impl ViewportView {
+    /// Строки видимых рядов; у скрытого текста - `None`.
+    pub fn visible_lines(&self) -> Option<Range<usize>> {
+        let (first, last) = (self.rows.first()?, self.rows.last()?);
+
+        Some(first.line..last.line + 1)
+    }
+
+    /// Видимые строки и ещё по странице сверху и снизу.
+    pub fn lines_around(&self) -> Option<Range<usize>> {
+        let visible_lines = self.visible_lines()?;
+        let page = visible_lines.len();
+
+        Some(visible_lines.start.saturating_sub(page)..visible_lines.end + page)
+    }
 }
 
 impl ViewportView {

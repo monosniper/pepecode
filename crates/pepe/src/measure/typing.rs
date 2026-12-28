@@ -8,7 +8,7 @@ use pepe_core::{Command, TextPosition};
 use pepe_lib::config::settings;
 use pepe_ui::measure::{self, BUDGET, Measure, Percentile};
 
-use super::{MAX_WAIT, MeasuredWindow, request::commit_all};
+use super::{MAX_WAIT, MeasuredWindow, NO_SERVER, request::commit_all};
 use crate::{
     config::msg::ConfigMsg,
     exec::ComponentId,
@@ -28,8 +28,6 @@ const TYPED_TEXT: &str = "va";
 const PAUSE: Duration = Duration::from_millis(20);
 /// Сколько раз набирается и стирается одно и то же.
 const ROUNDS: usize = 60;
-/// Команда, которой нет: сервер языка не запускается, даже если установлен.
-pub(super) const NO_SERVER: &str = "server.rust = pepe-measure-no-server\n";
 
 /// Времена кадров по нажатиям.
 #[derive(Default)]

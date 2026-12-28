@@ -456,7 +456,7 @@ impl TextPainter<'_> {
             from => buffer.line_byte(row.line, from),
         };
         let tokens = self.decorations.tokens.as_deref();
-        let tokens = tokens.map_or(&[][..], |tokens| semantic::on_line(tokens, row.line));
+        let tokens = tokens.map_or(&[][..], |tokens| tokens.on_line(row.line));
         let spans = match tokens {
             [] => Arc::clone(spans),
             tokens => {

@@ -76,9 +76,9 @@ fn outline_is_read_by_the_text_it_was_asked_about() {
             assert!(h.deliver_replies() > 0);
             let outline = h.see::<Outline>(&h.path("a.rs")).unwrap();
             assert_eq!(
-                outline.flat_symbols[0].name_start.column, 11,
+                outline.file_structure.symbols[0].name_start.column, 11,
                 "{:?}",
-                outline.flat_symbols
+                outline.file_structure.symbols
             );
         },
     );

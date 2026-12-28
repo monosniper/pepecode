@@ -29,6 +29,7 @@ highlights = ["queries/highlights.scm"]
 name = "rust-analyzer"
 command = "rust-analyzer"
 install = "rustup rust-analyzer"
+max_file_mb = 5
 
 # В чужом коде нельзя запускать сценарии сборки и процедурные макросы.
 [server.review]

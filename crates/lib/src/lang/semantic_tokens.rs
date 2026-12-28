@@ -5,7 +5,7 @@
 use lsp_types::SemanticToken;
 
 use crate::lang::syntax::HighlightKind;
-pub use pepe_ui::semantic::Token;
+pub use pepe_ui::semantic::{FileTokens, Token};
 
 /// Вид подсветки токена из протокола LSP; переменные и параметры остаются за грамматикой:
 /// она различает `$this`, параметры и свойства не хуже.
@@ -32,10 +32,9 @@ pub fn highlight_kind(kind: &str) -> Option<HighlightKind> {
 /// Разбирает сжатый ответ сервера: место каждого токена записано сдвигом от прошлого - на сколько
 /// строк ниже и на сколько правее, если строка та же. Токены, виду которых в `legend` не
 /// сопоставлена подсветка, пропускаются.
-pub fn decode(data: &[SemanticToken], legend: &[Option<HighlightKind>]) -> Vec<Token> {
+pub fn decode(data: &[SemanticToken], legend: &[Option<HighlightKind>]) -> FileTokens {
     let (mut line, mut start) = (0usize, 0usize);
-    let mut tokens = Vec::with_capacity(data.len());
-    for token in data {
+    let file_tokens = data.iter().filter_map(|token| {
         let (line_shift, start_shift, length, kind_index) = (
             token.delta_line as usize,
             token.delta_start as usize,
@@ -47,17 +46,16 @@ pub fn decode(data: &[SemanticToken], legend: &[Option<HighlightKind>]) -> Vec<T
         } else {
             start = start.saturating_add(start_shift);
         }
-        if let Some(Some(highlight)) = legend.get(kind_index) {
-            tokens.push(Token {
-                line,
-                start,
-                length,
-                class: *highlight,
-            });
-        }
-    }
 
-    tokens
+        Some(Token {
+            line,
+            start,
+            length,
+            class: (*legend.get(kind_index)?)?,
+        })
+    });
+
+    file_tokens.collect()
 }
 
 #[cfg(test)]
@@ -92,7 +90,7 @@ mod tests {
             class,
         };
         assert_eq!(
-            decode(&data, &legend),
+            decode(&data, &legend).iter().collect::<Vec<_>>(),
             [
                 token(2, 4, 3, HighlightKind::Type),
                 token(2, 10, 5, HighlightKind::Function)
@@ -104,7 +102,7 @@ mod tests {
     fn huge_numbers_from_the_server_do_not_overflow() {
         let legend = [Some(HighlightKind::Type)];
         let data = tokens(&[u32::MAX, u32::MAX, u32::MAX, 0, 0, 0, u32::MAX, 1, 0, 0]);
-        let tokens = decode(&data, &legend);
+        let tokens: Vec<Token> = decode(&data, &legend).iter().collect();
         assert_eq!(tokens.len(), 2);
         let huge = Token {
             line: u32::MAX as usize,

@@ -23,6 +23,6 @@
 +                rows: None,
 
 # drawn_rows.5 хлебные крошки по структуре файла без мест
-@ servers/follow.rs
--                let flat_symbols = breadcrumbs::symbols(Some(symbols), &snapshot);
-+                let flat_symbols = Vec::new();
+@ servers/ask.rs
+-            symbols: Arc::new(breadcrumbs::symbols(Some(response), &text)),
++            symbols: Arc::default(),

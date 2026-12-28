@@ -1,6 +1,8 @@
 //! Семантическая подсветка: находит токены строки и перекрашивает ими участки, раскрашенные
 //! грамматикой.
 
+use std::{ops::RangeInclusive, sync::Arc};
+
 use crate::syntax::{HighlightKind, Span};
 
 /// Токен: строка, начало и длина в единицах UTF-16 (так считает сервер) и вид подсветки.
@@ -12,12 +14,128 @@ pub struct Token {
     pub class: HighlightKind,
 }
 
-/// Токены строки `line`. Токены упорядочены по строкам и столбцам: так их отдаёт сервер.
-pub fn on_line(tokens: &[Token], line: usize) -> &[Token] {
-    let start = tokens.partition_point(|token| token.line < line);
-    let count = tokens[start..].partition_point(|token| token.line == line);
+/// Сколько токенов в одном куске токенов файла. Кусок кончается вместе со строкой, поэтому бывает и
+/// длиннее.
+const CHUNK_SIZE: usize = 512;
 
-    &tokens[start..start + count]
+/// Токены файла по порядку строк и столбцов. Лежат кусками, общими у копий: копия и правка
+/// нескольких строк не проходят по всему файлу.
+#[derive(Clone, Default)]
+pub struct FileTokens {
+    chunks: Vec<Chunk>,
+}
+
+/// Токены соседних строк; строки одного файла в разные куски не делятся.
+#[derive(Clone)]
+struct Chunk {
+    /// Строка файла, от которой отсчитаны строки токенов.
+    first_line: usize,
+    /// Последняя строка куска в файле.
+    last_line: usize,
+    tokens: Arc<[Token]>,
+}
+
+impl Chunk {
+    /// Токены куска со строками файла.
+    fn file_tokens(&self) -> impl Iterator<Item = Token> {
+        self.tokens.iter().map(|&token| Token {
+            line: token.line + self.first_line,
+            ..token
+        })
+    }
+}
+
+impl FileTokens {
+    /// Токены строки `line`; сами строки в них отсчитаны от начала куска.
+    pub fn on_line(&self, line: usize) -> &[Token] {
+        let index = self.chunks.partition_point(|chunk| chunk.last_line < line);
+        let Some(chunk) = (self.chunks.get(index)).filter(|chunk| chunk.first_line <= line) else {
+            return &[];
+        };
+        let line = line - chunk.first_line;
+        let start = chunk.tokens.partition_point(|token| token.line < line);
+        let count = chunk.tokens[start..].partition_point(|token| token.line == line);
+
+        &chunk.tokens[start..start + count]
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Token> {
+        self.chunks.iter().flat_map(Chunk::file_tokens)
+    }
+
+    /// Правка заменила строки `lines`, и последняя из них стала строкой `new_end`. Токены строк
+    /// `lines` переводит `shifted`, порядка он не меняет; токены ниже сдвигаются вместе со строками.
+    pub fn edit(
+        &mut self,
+        lines: RangeInclusive<usize>,
+        new_end: usize,
+        shifted: impl Fn(Token) -> Option<Token>,
+    ) {
+        let (start, old_end) = lines.into_inner();
+        let line_after = |line: usize| line - old_end + new_end;
+        let first = self.chunks.partition_point(|chunk| chunk.last_line < start);
+        let last = (self.chunks).partition_point(|chunk| chunk.first_line <= old_end);
+        let edited_tokens = (self.chunks[first..last].iter())
+            .flat_map(Chunk::file_tokens)
+            .filter_map(|token| match token.line {
+                line if line < start => Some(token),
+                line if line > old_end => Some(Token {
+                    line: line_after(line),
+                    ..token
+                }),
+                _ => shifted(token),
+            });
+        let edited_tokens: FileTokens = edited_tokens.collect();
+        for chunk in &mut self.chunks[last..] {
+            chunk.first_line = line_after(chunk.first_line);
+            chunk.last_line = line_after(chunk.last_line);
+        }
+        self.chunks.splice(first..last, edited_tokens.chunks);
+    }
+}
+
+impl FromIterator<Token> for FileTokens {
+    /// Собирает токены, которые идут по порядку строк и столбцов.
+    fn from_iter<I: IntoIterator<Item = Token>>(tokens: I) -> Self {
+        let mut chunks: Vec<Chunk> = Vec::new();
+        let mut chunk_tokens: Vec<Token> = Vec::new();
+        let mut first_line = 0;
+        let mut tokens = tokens.into_iter().peekable();
+        while let Some(token) = tokens.next() {
+            if chunk_tokens.is_empty() {
+                first_line = token.line;
+            }
+            let last_line = token.line;
+            chunk_tokens.push(Token {
+                line: token.line - first_line,
+                ..token
+            });
+            let is_line_over = tokens.peek().is_none_or(|next| next.line != last_line);
+            if is_line_over && (chunk_tokens.len() >= CHUNK_SIZE || tokens.peek().is_none()) {
+                chunks.push(Chunk {
+                    first_line,
+                    last_line,
+                    tokens: chunk_tokens.as_slice().into(),
+                });
+                chunk_tokens.clear();
+            }
+        }
+
+        FileTokens { chunks }
+    }
+}
+
+/// Равны, когда равны токены: на куски они могут быть поделены по-разному.
+impl PartialEq for FileTokens {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl std::fmt::Debug for FileTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
 }
 
 /// Накладывает токены строки `line_tokens` на участки грамматики `spans`. Участок токена
@@ -177,14 +295,103 @@ mod tests {
                 (8, 10, HighlightKind::Type)
             ]
         );
-        let tokens = [
-            token(0, 1, 1),
-            token(2, 0, 1),
-            token(2, 3, 1),
-            token(5, 0, 1),
-        ];
-        assert_eq!(on_line(&tokens, 2), &tokens[1..3]);
-        assert!(on_line(&tokens, 1).is_empty() && on_line(&tokens, 9).is_empty());
+    }
+
+    /// Токены в строках файла: по одному-два на каждой строке, кроме каждой седьмой.
+    fn sample_tokens(line_count: usize) -> Vec<Token> {
+        let lines = (0..line_count).filter(|line| line % 7 != 3);
+
+        lines
+            .flat_map(|line| {
+                (0..1 + line % 2).map(move |index| Token {
+                    line,
+                    start: 10 * index,
+                    length: 5,
+                    class: HighlightKind::Type,
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn edited_tokens_match_a_plain_list() {
+        let line_count = 3 * CHUNK_SIZE;
+        let mut plain = sample_tokens(line_count);
+        let mut tokens: FileTokens = plain.iter().copied().collect();
+        // Первая и последняя заменённые строки и новый номер последней.
+        for (start, old_end, new_end) in [
+            (0, 0, 0),
+            (5, 5, 9),
+            (line_count / 2, line_count / 2, line_count / 2 + 1),
+            (100, 2 * CHUNK_SIZE, 100),
+            (0, 3, 2),
+            (1, 90, 5 * CHUNK_SIZE),
+            (100 * CHUNK_SIZE, 100 * CHUNK_SIZE, 100 * CHUNK_SIZE + 1),
+            (0, 100 * CHUNK_SIZE, 0),
+        ] {
+            // С последней строки остаются вторые токены, остальные заменены.
+            let shifted = |token: Token| {
+                (token.line == old_end && token.start > 0).then_some(Token {
+                    line: new_end,
+                    ..token
+                })
+            };
+            plain = (plain.into_iter())
+                .filter_map(|token| match token.line {
+                    line if line < start => Some(token),
+                    line if line > old_end => Some(Token {
+                        line: line - old_end + new_end,
+                        ..token
+                    }),
+                    _ => shifted(token),
+                })
+                .collect();
+            tokens.edit(start..=old_end, new_end, shifted);
+            assert!(tokens.iter().eq(plain.iter().copied()), "{start}");
+            let columns = |tokens: &[Token]| tokens.iter().map(|it| it.start).collect::<Vec<_>>();
+            for line in 0..plain.last().map_or(0, |token| token.line) + 2 {
+                let expected: Vec<Token> = (plain.iter().copied())
+                    .filter(|it| it.line == line)
+                    .collect();
+                assert_eq!(columns(tokens.on_line(line)), columns(&expected), "{line}");
+            }
+        }
+    }
+
+    /// Правка одной строки не копирует токены остальных.
+    #[test]
+    fn edit_keeps_the_other_chunks_shared() {
+        let before: FileTokens = sample_tokens(20 * CHUNK_SIZE).into_iter().collect();
+        let mut after = before.clone();
+        after.edit(CHUNK_SIZE..=CHUNK_SIZE, CHUNK_SIZE + 1, Some);
+        let is_shared = |chunk: &&Chunk| {
+            (before.chunks.iter()).any(|it| Arc::ptr_eq(&it.tokens, &chunk.tokens))
+        };
+        let new_count = after
+            .chunks
+            .iter()
+            .filter(|chunk| !is_shared(chunk))
+            .count();
+        assert!(before.chunks.len() > 10);
+        assert_eq!(new_count, 1);
+    }
+
+    /// Все токены одной длинной строки лежат в одном куске.
+    #[test]
+    fn long_line_is_not_split() {
+        let token = |line, start| Token {
+            line,
+            start,
+            length: 1,
+            class: HighlightKind::Type,
+        };
+        let long_line = (0..3 * CHUNK_SIZE).map(|start| token(4, start));
+        let tokens: FileTokens = long_line.chain([token(5, 0)]).collect();
+        assert_eq!(tokens.on_line(4).len(), 3 * CHUNK_SIZE);
+        assert_eq!(tokens.on_line(5).len(), 1);
+        for line in [0, 3, 6] {
+            assert!(tokens.on_line(line).is_empty(), "{line}");
+        }
     }
 
     #[test]

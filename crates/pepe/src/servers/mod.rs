@@ -20,7 +20,6 @@ use std::{
 use lsp_types::FileChangeType;
 use pepe_core::merge_changes;
 use pepe_lib::{
-    hints::breadcrumbs,
     infra::panics::internal_error,
     lsp::{
         self, Program, Progress,
@@ -472,9 +471,9 @@ impl Component for Servers {
             }
             ServersMsg::TextInfoReceived {
                 path,
-                snapshot,
+                revision,
                 answer,
-            } => self.text_info_received(path, snapshot, answer, cx),
+            } => self.text_info_received(path, revision, answer, cx),
         }
     }
 

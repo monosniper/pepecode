@@ -49,7 +49,7 @@ impl ComputeView<FileSymbols> for Declarations {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> Option<FileSymbolsView> {
         let from_server = views.read::<Outline>(path).map(|outline| FileSymbolsView {
             revision: outline.revision,
-            symbols: outline.flat_symbols.clone(),
+            symbols: outline.file_structure.symbols.clone(),
         });
 
         from_server.or_else(|| self.0.clone())

@@ -49,13 +49,6 @@ fn request_slot(path: &Path) -> RequestSlot {
     RequestSlot::for_file("inlays", path)
 }
 
-fn visible_lines(cx: &Cx<Hints>, path: &PathBuf) -> Option<Range<usize>> {
-    let rows = &cx.read::<Viewport>(path)?.rows;
-    let (first, last) = (rows.first()?, rows.last()?);
-
-    Some(first.line..last.line + 1)
-}
-
 impl Hints {
     /// Запрашивает подсказки для видимых строк показанных текстов и ещё страницы сверху и снизу,
     /// если их ещё не запрашивали для нынешнего текста и прежний вопрос о файле не ждёт ответа.
@@ -77,7 +70,10 @@ impl Hints {
                 continue;
             };
             let (revision, line_count) = (text.revision(), text.snapshot.line_count());
-            let Some(visible_lines) = visible_lines(cx, &path) else {
+            let viewport = cx.read::<Viewport>(&path);
+            let Some((visible_lines, lines_around)) =
+                viewport.and_then(|it| Some((it.visible_lines()?, it.lines_around()?)))
+            else {
                 continue;
             };
             if self.languages_without_server.contains(&language) {
@@ -98,9 +94,7 @@ impl Hints {
             {
                 continue;
             }
-            let page = visible_lines.len().max(1);
-            let requested_lines = visible_lines.start.saturating_sub(page)
-                ..(visible_lines.end + page).min(line_count);
+            let requested_lines = lines_around.start..lines_around.end.min(line_count);
             let question = ServerQuestion {
                 path: path.clone(),
                 revision,
