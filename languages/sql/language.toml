@@ -1,6 +1,8 @@
 name = "SQL"
 order = 9
 extensions = ["sql"]
+icon = "database"
+icon_color = "sql"
 line_comment = "--"
 block_comment = ["/*", "*/"]
 indent = 4

@@ -1,5 +1,6 @@
 //! Значки интерфейса и типов файлов: выбирает значок и цвет по имени файла (`file_icon`,
-//! `file_kind`), рисует значки со сглаживанием и хранит их растры в кэше. Сами значки - в `set`.
+//! `file_kind`), рисует значки со сглаживанием и хранит их растры в кэше. Сами значки - в `set`, а
+//! чей какой, говорят описания языков и `assets/file_icons.toml`: таблицы из них собирает `build.rs`.
 
 mod set;
 
@@ -150,90 +151,10 @@ fn raster(icon: Icon, size: Size, scale: f32) -> Vec<u8> {
     alpha
 }
 
-/// Имена или расширения, значок и тип файла, который задаёт цвет.
-type Entry = (&'static [&'static str], Icon, Option<FileKind>);
+/// Имя, его начало или расширение, значок и тип файла, который задаёт цвет.
+type Entry = (&'static str, Icon, Option<FileKind>);
 
-/// Значки по полному имени файла (без учёта регистра).
-const BY_NAME: [Entry; 5] = [
-    (&["dockerfile"], Icon::LogoDocker, None),
-    (&["makefile"], Icon::Terminal, None),
-    (
-        &["license", "license.md", "copying"],
-        Icon::LogoLicense,
-        None,
-    ),
-    (
-        &[".gitignore", ".gitattributes", ".gitmodules"],
-        Icon::LogoGit,
-        None,
-    ),
-    (&[".editorconfig"], Icon::Sliders, Some(FileKind::Config)),
-];
-
-/// Значки по расширению (без учёта регистра). У языков это логотипы цвета своего типа.
-const BY_EXTENSION: [Entry; 37] = [
-    (&["php"], Icon::LogoPhp, Some(FileKind::Php)),
-    (&["rs"], Icon::LogoRust, Some(FileKind::Rust)),
-    (
-        &["js", "mjs", "cjs"],
-        Icon::LogoJavascript,
-        Some(FileKind::Script),
-    ),
-    (&["ts"], Icon::LogoTypescript, Some(FileKind::Script)),
-    (&["jsx", "tsx"], Icon::LogoReact, Some(FileKind::Script)),
-    (&["vue"], Icon::LogoVuedotjs, Some(FileKind::Script)),
-    (&["html", "htm"], Icon::LogoHtml5, Some(FileKind::Markup)),
-    (&["xml"], Icon::Code, Some(FileKind::Markup)),
-    (&["twig"], Icon::LogoSymfony, Some(FileKind::Markup)),
-    (&["css"], Icon::LogoCss, Some(FileKind::Style)),
-    (&["scss", "sass"], Icon::LogoSass, Some(FileKind::Style)),
-    (&["less"], Icon::LogoLess, Some(FileKind::Style)),
-    (&["json"], Icon::LogoJson, Some(FileKind::Json)),
-    (&["md"], Icon::LogoMarkdown, Some(FileKind::Markdown)),
-    (&["toml"], Icon::LogoToml, Some(FileKind::Config)),
-    (&["yml", "yaml"], Icon::LogoYaml, Some(FileKind::Config)),
-    (
-        &["conf", "ini", "cfg", "env"],
-        Icon::Sliders,
-        Some(FileKind::Config),
-    ),
-    (&["svg"], Icon::LogoSvg, Some(FileKind::Image)),
-    (
-        &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"],
-        Icon::Image,
-        Some(FileKind::Image),
-    ),
-    (&["py"], Icon::LogoPython, Some(FileKind::Shell)),
-    (
-        &["sh", "bash", "zsh"],
-        Icon::LogoGnubash,
-        Some(FileKind::Shell),
-    ),
-    (&["lock"], Icon::Lock, Some(FileKind::Config)),
-    (
-        &["sql", "db", "sqlite"],
-        Icon::Database,
-        Some(FileKind::Sql),
-    ),
-    (&["csv", "tsv"], Icon::Table, Some(FileKind::Sql)),
-    (
-        &["zip", "gz", "tar", "7z", "xz"],
-        Icon::Archive,
-        Some(FileKind::Archive),
-    ),
-    (&["pdf"], Icon::Book, None),
-    (&["mp4", "webm", "mkv", "mov", "avi"], Icon::Film, None),
-    (&["ttf", "otf", "woff", "woff2"], Icon::Type, None),
-    (&["go"], Icon::LogoGo, None),
-    (&["c", "h"], Icon::LogoC, None),
-    (&["cpp", "cc", "hpp"], Icon::LogoCplusplus, None),
-    (&["java"], Icon::LogoJava, None),
-    (&["lua"], Icon::LogoLua, None),
-    (&["rb"], Icon::LogoRuby, None),
-    (&["kt"], Icon::LogoKotlin, None),
-    (&["swift"], Icon::LogoSwift, None),
-    (&["txt", "log"], Icon::FileText, None),
-];
+include!(concat!(env!("OUT_DIR"), "/file_icons.rs"));
 
 pub fn file_icon(name: &str) -> Icon {
     entry(name).map_or(Icon::File, |&(_, icon, _)| icon)
@@ -245,21 +166,23 @@ pub(crate) fn file_kind(name: &str) -> Option<FileKind> {
     entry(name).and_then(|&(.., kind)| kind)
 }
 
+/// Запись для файла с именем `name`; регистр букв не важен.
 fn entry(name: &str) -> Option<&'static Entry> {
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    // `Dockerfile.dev` считается тем же Dockerfile.
-    let is_dockerfile = name
-        .get(..11)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("dockerfile."));
-    let full_name = if is_dockerfile { "dockerfile" } else { name };
-    let has_name =
-        |names: &[&str], name: &str| names.iter().any(|listed| listed.eq_ignore_ascii_case(name));
-    let by_name = BY_NAME
-        .iter()
-        .find(|(names, ..)| has_name(names, full_name));
+    let with = |entries: &'static [Entry], text: &str| {
+        (entries.iter()).find(|(listed, ..)| listed.eq_ignore_ascii_case(text))
+    };
+    let by_prefix = || {
+        BY_PREFIX.iter().find(|(prefix, ..)| {
+            let start = name.get(..prefix.len());
 
-    by_name
-        .or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| has_name(extensions, extension)))
+            start.is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        })
+    };
+
+    with(BY_NAME, name)
+        .or_else(by_prefix)
+        .or_else(|| with(BY_EXTENSION, extension))
 }
 
 /// Сторона фона под значком: им отмечены надпись посреди просмотра и карточка архива.
@@ -278,12 +201,19 @@ mod tests {
         assert_eq!(file_icon("Makefile"), Icon::Terminal);
         assert_eq!(file_icon("archive.tar.gz"), Icon::Archive);
         assert_eq!(file_icon("logo.PNG"), Icon::Image);
+        assert_eq!(file_icon("x.jsx"), Icon::LogoReact);
+        assert_eq!(file_icon("logo.svg"), Icon::LogoSvg);
+        assert_eq!(file_icon("Cargo.lock"), Icon::Lock);
+        assert_eq!(file_icon(".gitignore"), Icon::LogoGit);
         assert_eq!(file_icon("README"), Icon::File);
         assert_eq!(file_icon(".env"), Icon::Sliders);
         assert_eq!(file_icon("Dockerfile.dev"), file_icon("dockerfile"));
         assert_eq!(file_icon("dockerfile-notes.md"), file_icon("a.md"));
         assert_eq!(file_kind("a.PHP"), Some(FileKind::Php));
         assert_eq!(file_kind("x.tsx"), Some(FileKind::Script));
+        assert_eq!(file_kind("x.jsx"), Some(FileKind::Script));
+        assert_eq!(file_kind("logo.svg"), Some(FileKind::Image));
+        assert_eq!(file_kind("a.xml"), Some(FileKind::Markup));
         assert_eq!(file_kind("pack.tar.gz"), Some(FileKind::Archive));
         assert_eq!(file_kind("README"), None);
     }

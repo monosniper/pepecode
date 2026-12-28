@@ -1,0 +1,78 @@
+# Значки файлов, которые не принадлежат ни одному языку. Поля - те же, что у значков в
+# `languages/<язык>/language.toml`; если файл назвал и язык, действует значок языка.
+
+[[files]]
+files = ["dockerfile", "dockerfile.*"]
+icon = "logo-docker"
+
+[[files]]
+files = ["license", "license.md", "copying"]
+icon = "logo-license"
+
+[[files]]
+files = [".gitignore", ".gitattributes", ".gitmodules"]
+icon = "logo-git"
+
+[[files]]
+extensions = ["vue"]
+icon = "logo-vuedotjs"
+icon_color = "script"
+
+[[files]]
+extensions = ["scss", "sass"]
+icon = "logo-sass"
+icon_color = "style"
+
+[[files]]
+extensions = ["less"]
+icon = "logo-less"
+icon_color = "style"
+
+[[files]]
+extensions = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]
+icon = "image"
+icon_color = "image"
+
+[[files]]
+extensions = ["lock"]
+icon = "lock"
+icon_color = "config"
+
+[[files]]
+extensions = ["db", "sqlite"]
+icon = "database"
+icon_color = "sql"
+
+[[files]]
+extensions = ["csv", "tsv"]
+icon = "table"
+icon_color = "sql"
+
+[[files]]
+extensions = ["zip", "gz", "tar", "7z", "xz"]
+icon = "archive"
+icon_color = "archive"
+
+[[files]]
+extensions = ["pdf"]
+icon = "book"
+
+[[files]]
+extensions = ["mp4", "webm", "mkv", "mov", "avi"]
+icon = "film"
+
+[[files]]
+extensions = ["ttf", "otf", "woff", "woff2"]
+icon = "type"
+
+[[files]]
+extensions = ["kt"]
+icon = "logo-kotlin"
+
+[[files]]
+extensions = ["swift"]
+icon = "logo-swift"
+
+[[files]]
+extensions = ["txt", "log"]
+icon = "file-text"

@@ -2,6 +2,7 @@ name = "Makefile"
 order = 13
 extensions = ["mk", "mak"]
 files = ["Makefile", "makefile", "GNUmakefile"]
+icon = "terminal"
 line_comment = "#"
 indent = 4
 server_id = "makefile"

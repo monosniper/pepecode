@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+use pepe_ui::project_files::LIBRARY_DIRS;
+
 use crate::text::{Phrase, UiText, t};
 use crate::{
     infra::process::LOCAL_TIMEOUT,
@@ -305,13 +307,11 @@ fn main_branch(repository: &Path, remote: &str) -> Result<Option<String>, String
     Ok(branch.map(str::to_owned))
 }
 
-/// Каталоги зависимостей, которых нет в git: их ссылки кладутся в рабочий каталог просмотра.
-const DEPENDENCY_DIRECTORIES: [&str; 2] = ["vendor", "node_modules"];
 /// Глубина, до которой каталоги зависимостей ищутся в проекте.
 const MAX_DEPENDENCY_DEPTH: usize = 3;
 
 /// Кладёт в рабочий каталог просмотра `worktree` ссылки на каталоги зависимостей проекта
-/// `repository` (`vendor`, `node_modules`), которые git игнорирует и которых в `worktree` нет.
+/// `repository` (`library_dirs` языков), которые git игнорирует и которых в `worktree` нет.
 pub(super) fn link_dependencies(repository: &Path, worktree: &Path) {
     let mut dependencies = Vec::new();
     find_dependencies(repository, Path::new(""), 0, &mut dependencies);
@@ -350,10 +350,7 @@ fn find_dependencies(root: &Path, relative: &Path, depth: usize, dependencies: &
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || name == ".git" {
             continue;
         }
-        match DEPENDENCY_DIRECTORIES
-            .iter()
-            .any(|dependency| name == *dependency)
-        {
+        match LIBRARY_DIRS.iter().any(|dependency| name == *dependency) {
             true => dependencies.push(path),
             false if depth + 1 < MAX_DEPENDENCY_DEPTH => {
                 find_dependencies(root, &path, depth + 1, dependencies)
@@ -451,7 +448,7 @@ const INITIALIZING: &[u8] = b"initializing";
 /// Положена ли ссылка `relative` в просмотр `worktree` функцией `link_dependencies`.
 fn is_dependency_link(repository: &Path, worktree: &Path, relative: &Path) -> bool {
     fs::read_link(worktree.join(relative)).is_ok_and(|target| target == repository.join(relative))
-        && DEPENDENCY_DIRECTORIES
+        && LIBRARY_DIRS
             .iter()
             .any(|name| relative.file_name() == Some(name.as_ref()))
 }
