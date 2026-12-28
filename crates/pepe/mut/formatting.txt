@@ -48,8 +48,8 @@
 
 # formatting.10 php-cs-fixer с ошибкой разбора считается успехом
 @ ../../lib/src/format.rs
--    if !result.success || result.error_output.contains("not fixed due to errors") {
-+    if !result.success {
+-        match result.success && !has_failed {
++        match result.success {
 
 # formatting.11 форматирование при сохранении принято за правку, и вкладка не закрывается
 @ unsaved_changes/mod.rs

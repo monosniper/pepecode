@@ -46,9 +46,6 @@ const CHOOSE_PROGRAM: RequestSlot = RequestSlot::new("choose-program");
 /// Ключ настройки с путём программы `git-lfs`.
 const PROGRAM_SETTING: &str = "git_lfs";
 
-/// С какого сервера идёт скачивание.
-const REMOTE: &str = "origin";
-
 /// Команда, после которой git сам скачивает и записывает файлы LFS.
 const INSTALL_FILTERS: &str = "git lfs install";
 
@@ -134,10 +131,11 @@ pub(super) fn with_view<R>(
         LfsStateView::Pulling(percent) => {
             let done = u128::from(pointer.size) * percent as u128 / 100;
             let (done, total) = part_of_size(done as u64, pointer.size);
+            let pull = views.read::<LfsPull>(&path.to_owned());
             let detail = Phrase::LfsProgress {
                 done: &done,
                 total: &total,
-                remote: REMOTE,
+                remote: pull.map_or("", |pull| &pull.remote),
             };
             let running = t(UiText::LfsDownloadRunning);
             let buttons = [

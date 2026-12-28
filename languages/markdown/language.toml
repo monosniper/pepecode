@@ -1,6 +1,8 @@
 name = "Markdown"
 order = 10
 extensions = ["md", "markdown"]
+icon = "logo-markdown"
+icon_color = "markdown"
 block_comment = ["<!--", "-->"]
 indent = 4
 parser = "markdown"

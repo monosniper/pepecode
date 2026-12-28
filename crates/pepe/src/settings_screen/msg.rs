@@ -15,8 +15,8 @@ pub enum SettingsScreenMsg {
     ShowFormat(usize),
     /// Браузер открыл ссылку или не смог.
     LinkOpened(Answer<Result<(), String>>),
-    /// Узел GitLab из origin этого проекта.
-    OriginRead(Option<PathBuf>, Answer<Option<String>>),
+    /// Узел GitLab из адреса удалённого этого проекта.
+    RemoteRead(Option<PathBuf>, Answer<Option<String>>),
     /// Подключение к этому узлу GitLab проверено.
     GitlabChecked(String, Answer<GitlabCheck>),
     /// Подключение к GitHub проверено.

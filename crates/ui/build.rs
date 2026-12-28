@@ -1,7 +1,23 @@
 //! Собирает значки из `assets/icons/{12,16,20}/<имя>.svg` в перечисление `Icon` с рисунком для
 //! каждого размера сетки. Результат - `OUT_DIR/icons.rs`, его подключает `draw/icons/set.rs`.
+//! Какой значок у какого файла, говорят описания языков `languages/<язык>/language.toml` и
+//! `assets/file_icons.toml`: из них - `OUT_DIR/file_icons.rs`. Оттуда же имена директорий с
+//! библиотеками, `OUT_DIR/library_dirs.rs`.
 
-use std::{env, fmt::Write, fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    env,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use toml::{Table, Value};
+
+#[path = "src/theme/file_kinds.rs"]
+mod file_kinds;
+
+use file_kinds::FILE_KINDS;
 
 const GRIDS: [(&str, &str); 3] = [("S12", "12"), ("S16", "16"), ("S20", "20")];
 
@@ -44,11 +60,194 @@ fn main() {
         }
     }
     out += "        }\n    }\n}\n";
+    let out_directory = PathBuf::from(env::var("OUT_DIR").unwrap());
+    fs::write(out_directory.join("icons.rs"), out).unwrap();
+
+    let languages = languages();
+    let owners = languages.iter().cloned().chain(other_files());
     fs::write(
-        Path::new(&env::var("OUT_DIR").unwrap()).join("icons.rs"),
-        out,
+        out_directory.join("file_icons.rs"),
+        file_icons(owners, &names),
     )
     .unwrap();
+    let library_dirs: BTreeSet<String> = (languages.iter())
+        .flat_map(|(name, table)| directories(name, table, "library_dirs"))
+        .collect();
+    let library_dirs = Vec::from_iter(library_dirs);
+    let code = format!(
+        "/// Директории с чужими библиотеками внутри проекта: `library_dirs` всех языков.\n\
+         pub const LIBRARY_DIRS: &[&str] = &{library_dirs:?};\n"
+    );
+    fs::write(out_directory.join("library_dirs.rs"), code).unwrap();
+}
+
+/// Описания языков с именами их директорий, по алфавиту.
+fn languages() -> Vec<(String, Table)> {
+    let root = Path::new("../../languages");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut languages: Vec<_> = (fs::read_dir(root).expect("директория languages"))
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let table = read_table(&path.join("language.toml"));
+
+            (name, table)
+        })
+        .collect();
+    languages.sort_by(|one, other| one.0.cmp(&other.0));
+
+    languages
+}
+
+/// Записи `assets/file_icons.toml`: файлы, которые не принадлежат языкам.
+fn other_files() -> Vec<(String, Table)> {
+    const KEYS: [&str; 4] = ["files", "extensions", "icon", "icon_color"];
+
+    let path = Path::new("assets/file_icons.toml");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let table = read_table(path);
+    let records = table.get("files").and_then(Value::as_array);
+    let records = records.expect("file_icons.toml: нет списка files");
+
+    (records.iter())
+        .map(|record| {
+            let record = record
+                .as_table()
+                .expect("file_icons.toml: запись - таблица");
+            for key in record.keys() {
+                assert!(KEYS.contains(&key.as_str()), "file_icons.toml: поле {key}");
+            }
+
+            ("file_icons.toml".to_owned(), record.clone())
+        })
+        .collect()
+}
+
+fn read_table(path: &Path) -> Table {
+    let text = fs::read_to_string(path);
+    let text = text.unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+
+    text.parse()
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn string<'a>(owner: &str, key: &str, value: &'a Value) -> &'a str {
+    let text = value.as_str();
+
+    text.unwrap_or_else(|| panic!("{owner}: {key} - не строка"))
+}
+
+fn strings<'a>(owner: &str, table: &'a Table, key: &str) -> Vec<&'a str> {
+    let values = table.get(key).map(|value| {
+        let values = value.as_array();
+
+        values.unwrap_or_else(|| panic!("{owner}: {key} - не список"))
+    });
+
+    (values.into_iter().flatten())
+        .map(|value| string(owner, key, value))
+        .collect()
+}
+
+/// Имена директорий из поля `key`.
+fn directories(owner: &str, table: &Table, key: &str) -> Vec<String> {
+    let names = strings(owner, table, key);
+    for name in &names {
+        assert!(
+            !name.is_empty() && !name.contains('/'),
+            "{owner}: в {key} имена директорий, а не пути: {name:?}"
+        );
+    }
+
+    names.into_iter().map(str::to_owned).collect()
+}
+
+/// Таблицы значков по имени файла, его началу и расширению; что написано раньше, важнее.
+fn file_icons(owners: impl Iterator<Item = (String, Table)>, icons: &[&String]) -> String {
+    let (mut by_name, mut by_prefix, mut by_extension) =
+        (String::new(), String::new(), String::new());
+    for (owner, table) in owners {
+        let icon = |key: &str, value: &Value| {
+            let name = string(&owner, key, value);
+            assert!(
+                icons.iter().any(|icon| *icon == name),
+                "{owner}: {key} - нет значка {name:?}, имена - файлы assets/icons/16"
+            );
+
+            camel_case(name)
+        };
+        let color = |key: &str, value: &Value| {
+            let name = string(&owner, key, value);
+            assert!(
+                FILE_KINDS.contains(&name),
+                "{owner}: {key} - нет типа файлов {name:?}, есть {}",
+                FILE_KINDS.join(", ")
+            );
+
+            camel_case(name)
+        };
+        let own_icon = table.get("icon").map(|value| icon("icon", value));
+        let own_color = table
+            .get("icon_color")
+            .map(|value| color("icon_color", value));
+        let special_icons = table.get("file_icons").map(|value| {
+            let icons = value.as_table();
+
+            icons.unwrap_or_else(|| panic!("{owner}: file_icons - не таблица"))
+        });
+        let (files, extensions) = (
+            strings(&owner, &table, "files"),
+            strings(&owner, &table, "extensions"),
+        );
+        for name in special_icons.into_iter().flat_map(Table::keys) {
+            assert!(
+                files.contains(&&**name) || extensions.contains(&&**name),
+                "{owner}: file_icons - {name:?} нет ни в files, ни в extensions"
+            );
+        }
+        // Значок и тип файла для цвета: свой у этого имени или общий.
+        let look = |name: &str| match special_icons.and_then(|icons| icons.get(name)) {
+            Some(Value::Table(look)) => {
+                for key in look.keys() {
+                    assert!(
+                        ["icon", "color"].contains(&&**key),
+                        "{owner}: file_icons - у {name:?} поле {key}"
+                    );
+                }
+                let value = look.get("icon");
+                let value =
+                    value.unwrap_or_else(|| panic!("{owner}: file_icons - у {name:?} нет icon"));
+                let color = look.get("color").map(|value| color("file_icons", value));
+
+                Some((icon("file_icons", value), color))
+            }
+            Some(value) => Some((icon("file_icons", value), own_color.clone())),
+            None => Some((own_icon.clone()?, own_color.clone())),
+        };
+        let add = |table: &mut String, name: &str, text: &str| {
+            let Some((icon, color)) = look(name) else {
+                return;
+            };
+            let color = color.map_or("None".into(), |kind| format!("Some(FileKind::{kind})"));
+            writeln!(table, "    ({text:?}, Icon::{icon}, {color}),").unwrap();
+        };
+        for name in files {
+            match name.strip_suffix('*') {
+                Some(prefix) => add(&mut by_prefix, name, prefix),
+                None => add(&mut by_name, name, name),
+            }
+        }
+        for extension in extensions {
+            add(&mut by_extension, extension, extension);
+        }
+    }
+
+    format!(
+        "/// Значки по полному имени файла.\nconst BY_NAME: &[Entry] = &[\n{by_name}];\n\n\
+         /// Значки по началу имени.\nconst BY_PREFIX: &[Entry] = &[\n{by_prefix}];\n\n\
+         /// Значки по расширению.\nconst BY_EXTENSION: &[Entry] = &[\n{by_extension}];\n"
+    )
 }
 
 /// Значки каталога `folder` по имени файла. Каждый - список частей: залита ли часть и её путь.

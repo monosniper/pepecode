@@ -1,6 +1,9 @@
 name = "XML"
 order = 15
 extensions = ["xml", "xsd", "xsl", "svg", "plist", "dist"]
+icon = "code"
+icon_color = "markup"
+file_icons = { svg = { icon = "logo-svg", color = "image" } }
 block_comment = ["<!--", "-->"]
 indent = 4
 

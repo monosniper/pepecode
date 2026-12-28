@@ -1,6 +1,8 @@
 name = "TOML"
 order = 14
 extensions = ["toml"]
+icon = "logo-toml"
+icon_color = "config"
 line_comment = "#"
 indent = 4
 

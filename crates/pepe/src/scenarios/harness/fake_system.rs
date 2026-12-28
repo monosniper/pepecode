@@ -935,8 +935,8 @@ impl System for FakeSystem {
         pepe_lib::vcs::status::line_counts(root, paths)
     }
 
-    fn checkout(&self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
-        self.state().git.checkout(root, name, is_remote)
+    fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), String> {
+        self.state().git.checkout(root, name, remote)
     }
 
     fn request_info(

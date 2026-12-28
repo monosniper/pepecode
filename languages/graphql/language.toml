@@ -4,6 +4,7 @@ extensions = ["graphql", "gql"]
 line_comment = "#"
 indent = 4
 format = "prettier"
+range_format = true
 
 [grammar]
 crate = "tree-sitter-graphql"

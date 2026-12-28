@@ -1897,6 +1897,7 @@ dependencies = [
  "cosmic-text",
  "pepe-core",
  "pulldown-cmark",
+ "toml",
  "zeno",
 ]
 

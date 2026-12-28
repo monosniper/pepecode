@@ -398,7 +398,7 @@ impl System for PanickingSystem {
     fn line_counts(&self, _: &Path, _: &[PathBuf]) -> Vec<usize> {
         panic_always()
     }
-    fn checkout(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
+    fn checkout(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
         panic_always()
     }
     fn request_info(&self, _: &MergeRequest, _: &str) -> Result<Option<RequestInfo>, String> {

@@ -192,18 +192,18 @@
 
 # vcs.21.01 замена на сервере не сверяет, что там лежит
 @ vcs/remote.rs
--            .map(|(_, hash)| format!("--force-with-lease=refs/heads/{}:{hash}", plan.branch));
+-            .map(|hash| format!("--force-with-lease=refs/heads/{name}:{hash}"));
 +            .map(|_| "--force".to_owned());
 
 # vcs.21.02 защищённую ветку предлагают заменить на сервере
 @ vcs/remote.rs
--            match is_protected(&plan.branch) {
+-            match is_protected(branch) {
 +            match false {
 
 # vcs.21.03 ветка уходит в ту, за которой следит
 @ vcs/remote.rs
--    let reference = format!("refs/remotes/origin/{branch}");
-+    let reference = format!("{branch}@{{upstream}}");
+-    let reference = branch.reference();
++    let reference = format!("{}@{{upstream}}", branch.name);
 
 # vcs.21.04 разошедшаяся ветка сливается без вопроса
 @ vcs/remote.rs

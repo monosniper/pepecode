@@ -9,7 +9,7 @@ use std::{
 };
 
 use pepe_core::TextPosition;
-use pepe_ui::{draw::MethodIcon, text::Phrase};
+use pepe_ui::{draw::MethodIcon, project_files::is_outside_project, text::Phrase};
 
 use super::hierarchy::{Hierarchy, HierarchyStep, MAX_DEPTH, Type, TypeKey};
 use crate::lang::syntax::edit_tracking::moved_line;
@@ -86,10 +86,8 @@ impl Hierarchy {
             }
             current_level = next_level;
         }
-        let is_library = |file: &Path| {
-            !pepe_core::is_outside_project(&key.0, root)
-                && pepe_core::is_outside_project(file, root)
-        };
+        let is_library =
+            |file: &Path| !is_outside_project(&key.0, root) && is_outside_project(file, root);
         subtypes.retain(|subtype| subtype.0 != key.0 && !is_library(&subtype.0));
 
         subtypes

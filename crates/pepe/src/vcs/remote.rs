@@ -1,6 +1,6 @@
 //! Обмен с сервером: "Обновить ветку" забирает коммиты и перематывает ветку, "Отправить" показывает,
-//! что уйдёт, и отправляет. Пара ветки на сервере - ветка `origin` с тем же именем: ветку, которая
-//! следит за чужой, нельзя отправить туда случайно.
+//! что уйдёт, и отправляет. Пара ветки на сервере - ветка её удалённого репозитория с тем же именем:
+//! ветку, которая следит за чужой, нельзя отправить туда случайно.
 
 use std::path::Path;
 
@@ -9,6 +9,7 @@ use pepe_lib::{
     vcs::{
         merge_requests::GIT_NETWORK_TIMEOUT,
         remote::{RemoteRefusal, new_request_link, refusal},
+        remotes::RemoteBranch,
         repository::{COMMIT_FORMAT, Commit, Operation, commits, is_protected},
     },
 };
@@ -19,7 +20,8 @@ use pepe_ui::{
 
 use super::{
     Vcs,
-    msg::{GitWrite, PushPlan, RemoteQuestion, VcsMsg, WriteResult},
+    msg::{GitWrite, PushPlan, RemoteAction, RemoteQuestion, VcsMsg, WriteResult},
+    title_anchor::title_anchor,
     toasts::{ToastAction, ToastNote, ToastState, ToastTitle, ToastTopic},
     view::abort_label,
     writes::Purpose,
@@ -28,13 +30,14 @@ use crate::{
     exec::{
         Cx, Reply,
         input::KeyAction,
-        view::WorkIndicator,
+        view::{Point, WorkIndicator},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
         Popup,
         msg::{
-            PopupAnswer, PopupQuestion, PopupRequest, QuestionAside, QuestionOption, QuestionRow,
+            Anchor, Item, ItemIcon, MenuRequest, PopupAnswer, PopupQuestion, PopupRequest,
+            QuestionAside, QuestionOption, QuestionRow,
         },
     },
     status::msg::StatusMsg,
@@ -44,6 +47,7 @@ use crate::{
 const PUSH_PLAN: RequestSlot = RequestSlot::new("push-plan");
 pub(super) const SERVER_COMMITS: RequestSlot = RequestSlot::new("server-commits");
 const DIALOG: RequestSlot = RequestSlot::new("remote-dialog");
+const REMOTE_MENU: RequestSlot = RequestSlot::new("remote-menu");
 
 /// Сколько коммитов перечисляет окошко; об остальных говорит последняя строка.
 const MAX_SHOWN_COMMITS: usize = 100;
@@ -53,16 +57,16 @@ const CANCEL: usize = 0;
 const ACCEPT: usize = 1;
 const REPLACE: usize = 2;
 
-/// Имя и хеш пары ветки `branch`.
-fn server_pair(system: &dyn System, root: &Path, branch: &str) -> Option<(String, String)> {
-    let reference = format!("refs/remotes/origin/{branch}");
+/// Последний известный коммит ветки сервера.
+fn server_hash(system: &dyn System, root: &Path, branch: &RemoteBranch) -> Option<String> {
+    let reference = branch.reference();
     let arguments = ["rev-parse", "--verify", "-q", &reference];
     let hash = system.git(root, &arguments, LOCAL_TIMEOUT).ok()?;
 
-    Some((format!("origin/{branch}"), hash.trim().to_owned()))
+    Some(hash.trim().to_owned())
 }
 
-/// Сколько коммитов есть только у нас и только на сервере.
+/// Сколько коммитов есть только у нас и только в `pair` с сервера.
 fn distance(system: &dyn System, root: &Path, pair: &str) -> Result<(usize, usize), String> {
     let range = format!("HEAD...{pair}");
     let arguments = ["rev-list", "--left-right", "--count", &range, "--"];
@@ -79,17 +83,18 @@ fn last_commits(system: &dyn System, root: &Path, range: &[&str]) -> Result<Vec<
     Ok(commits(&system.git(root, &arguments, LOCAL_TIMEOUT)?))
 }
 
-fn push_plan(system: &dyn System, root: &Path, branch: &str) -> Result<PushPlan, String> {
-    let pair = server_pair(system, root, branch);
-    let (commits, ahead, behind) = match &pair {
-        Some((_, hash)) => {
+fn push_plan(system: &dyn System, root: &Path, target: RemoteBranch) -> Result<PushPlan, String> {
+    let server_hash = server_hash(system, root, &target);
+    let (commits, ahead, behind) = match &server_hash {
+        Some(hash) => {
             let (ahead, behind) = distance(system, root, hash)?;
             let range = format!("{hash}..HEAD");
 
             (last_commits(system, root, &[&range])?, ahead, behind)
         }
         None => {
-            let range = ["HEAD", "--not", "--remotes=origin"];
+            let known = format!("--remotes={}", target.remote);
+            let range = ["HEAD", "--not", &known];
             let arguments = [&["rev-list", "--count"], &range[..], &["--"]].concat();
             let count = system.git(root, &arguments, LOCAL_TIMEOUT)?;
             let ahead = count.trim().parse().unwrap_or(0);
@@ -99,8 +104,8 @@ fn push_plan(system: &dyn System, root: &Path, branch: &str) -> Result<PushPlan,
     };
 
     Ok(PushPlan {
-        branch: branch.to_owned(),
-        pair,
+        target,
+        server_hash,
         commits,
         ahead,
         behind,
@@ -159,14 +164,81 @@ impl Vcs {
         Some(branch)
     }
 
-    /// Спрашивает git, что уйдёт на сервер; ответ откроет окошко отправки.
-    pub(super) fn plan_push(&mut self, cx: &mut Cx<Self>) {
+    /// Делает `action` с удалённым репозиторием текущей ветки, а если неизвестно, какой из них её, -
+    /// сначала спрашивает.
+    pub(super) fn start_remote_action(&mut self, action: RemoteAction, cx: &mut Cx<Self>) {
+        let branch = &self.local_branches.current_branch;
+        let remotes = &self.local_branches.remotes;
+        // Без открытой ветки отправлять и обновлять нечего: об этом скажет само действие.
+        let has_branch = action == RemoteAction::Fetch || !branch.is_empty();
+        let anchor = (remotes.is_choice_needed(branch) && has_branch && self.review().is_none())
+            .then(|| title_anchor(&cx.views(), 1))
+            .flatten();
+        let Some(anchor) = anchor else {
+            let remote = self.local_branches.remote().to_owned();
+
+            return self.run_remote_action(action, remote, cx);
+        };
+        let names = remotes.names().to_vec();
+        let item = |remote: &String| {
+            let (text, icon) = match action {
+                RemoteAction::Push => (Phrase::PushToRemote(remote), Icon::Send),
+                RemoteAction::Update => (Phrase::UpdateFrom(remote), Icon::ArrowDown),
+                RemoteAction::Fetch => (Phrase::FetchFrom(remote), Icon::Download),
+            };
+
+            Item {
+                text: text.to_string(),
+                icon: Some(ItemIcon::Action(icon)),
+                ..Item::default()
+            }
+        };
+        let request = MenuRequest {
+            cause: None,
+            anchor: Anchor::Point(Point {
+                x: anchor.left.into(),
+                y: anchor.top as f64,
+            }),
+            items: names.iter().map(item).collect(),
+            two_line_rows: false,
+            locations_header: None,
+        };
+        cx.ask::<Popup>(PopupRequest::Menu(request), REMOTE_MENU, move |reply| {
+            VcsMsg::RemoteChosen(action, names.clone(), reply)
+        });
+    }
+
+    pub(super) fn remote_chosen(
+        &mut self,
+        action: RemoteAction,
+        remotes: &[String],
+        reply: Reply<PopupAnswer>,
+        cx: &mut Cx<Self>,
+    ) {
+        if let Reply::Answered(PopupAnswer::Item { item, .. }) = reply
+            && let Some(remote) = remotes.get(item)
+        {
+            self.run_remote_action(action, remote.clone(), cx);
+        }
+    }
+
+    fn run_remote_action(&mut self, action: RemoteAction, remote: String, cx: &mut Cx<Self>) {
+        match action {
+            RemoteAction::Push => self.plan_push(remote, cx),
+            RemoteAction::Update => self.update_branch(remote, cx),
+            RemoteAction::Fetch => self.fetch(remote, cx),
+        }
+    }
+
+    /// Спрашивает git, что уйдёт на сервер `remote`; ответ откроет окошко отправки.
+    fn plan_push(&mut self, remote: String, cx: &mut Cx<Self>) {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
         let root = self.root.clone();
+        let target = RemoteBranch::new(remote, branch);
         let query = Query::new(WorkQueue::Git, move |system| {
-            push_plan(system, &root, &branch)
+            push_plan(system, &root, target)
         });
         cx.query(query.in_slot(PUSH_PLAN), VcsMsg::PushPlanned);
     }
@@ -187,26 +259,30 @@ impl Vcs {
                 ));
             }
         };
-        if plan.branch != self.local_branches.current_branch {
+        if plan.target.name != self.local_branches.current_branch {
             return;
         }
-        if plan.pair.is_some() && plan.ahead == 0 {
+        if plan.server_hash.is_some() && plan.ahead == 0 {
             return cx.send(StatusMsg::Show(t(UiText::NothingToPush).into()));
         }
-        let mut text = match &plan.pair {
-            Some((upstream, _)) => Phrase::PushTo {
-                branch: &plan.branch,
-                upstream,
-            }
-            .to_string(),
-            None => Phrase::PushNew(&plan.branch).to_string(),
-        };
+        let branch = &plan.target.name;
+        let mut text = match plan.server_hash.is_some() {
+            true => Phrase::PushTo {
+                branch,
+                upstream: &plan.target,
+            },
+            false => Phrase::PushNew {
+                branch,
+                remote: self.named_remote(&plan.target.remote),
+            },
+        }
+        .to_string();
         let mut options = vec![QuestionOption::new(t(UiText::Dismiss))];
         if plan.behind > 0 {
             let (ahead, behind) = (plan.ahead, plan.behind);
             text = format!("{text}. {}", Phrase::Diverged { ahead, behind });
             options.push(QuestionOption::new(t(UiText::MergeAndPush)));
-            match is_protected(&plan.branch) {
+            match is_protected(branch) {
                 true => text = format!("{text}. {}", t(UiText::ProtectedNoReplace)),
                 false => options.push(QuestionOption::danger(t(UiText::ReplaceOnServer))),
             }
@@ -225,6 +301,14 @@ impl Vcs {
         self.ask_remote(RemoteQuestion::Push(plan), question, cx);
     }
 
+    /// Имя удалённого `remote` для сообщения; пусто, если он один и так ясно, о каком речь.
+    pub(super) fn named_remote<'a>(&self, remote: &'a str) -> &'a str {
+        match self.local_branches.remotes.names().len() {
+            0 | 1 => "",
+            _ => remote,
+        }
+    }
+
     fn ask_remote(&self, subject: RemoteQuestion, question: PopupQuestion, cx: &mut Cx<Self>) {
         cx.ask::<Popup>(PopupRequest::Question(question), DIALOG, move |reply| {
             VcsMsg::RemoteAnswered(subject.clone(), reply)
@@ -241,10 +325,12 @@ impl Vcs {
             return;
         };
         match (subject, option) {
-            (RemoteQuestion::Push(plan), ACCEPT) if plan.behind > 0 => self.merge_server(true, cx),
+            (RemoteQuestion::Push(plan), ACCEPT) if plan.behind > 0 => {
+                self.merge_server(plan.target.remote, true, cx);
+            }
             (RemoteQuestion::Push(plan), ACCEPT) => self.push(plan, false, cx),
             (RemoteQuestion::Push(plan), REPLACE) => self.push(plan, true, cx),
-            (RemoteQuestion::Merge, ACCEPT) => self.merge_server(false, cx),
+            (RemoteQuestion::Merge(remote), ACCEPT) => self.merge_server(remote, false, cx),
             (RemoteQuestion::Abort, ACCEPT) => self.abort(cx),
             _ => {}
         }
@@ -254,14 +340,15 @@ impl Vcs {
     /// видел пользователь.
     fn push(&mut self, plan: PushPlan, replaces: bool, cx: &mut Cx<Self>) {
         self.close_toasts(ToastTopic::Push, cx);
-        let reference = format!("refs/heads/{0}:refs/heads/{0}", plan.branch);
-        let lease = (plan.pair.as_ref())
-            .filter(|_| replaces && !is_protected(&plan.branch))
-            .map(|(_, hash)| format!("--force-with-lease=refs/heads/{}:{hash}", plan.branch));
+        let RemoteBranch { remote, name } = plan.target.clone();
+        let reference = format!("refs/heads/{name}:refs/heads/{name}");
+        let lease = (plan.server_hash.as_ref())
+            .filter(|_| replaces && !is_protected(&name))
+            .map(|hash| format!("--force-with-lease=refs/heads/{name}:{hash}"));
         let write = GitWrite::new(move |system, root, observer| {
             let mut arguments = vec!["push", "--progress", "-u"];
             arguments.extend(lease.as_deref());
-            arguments.extend(["origin", &reference]);
+            arguments.extend([&*remote, &reference]);
 
             system.git_for_user(root, &arguments, None, observer)
         });
@@ -271,7 +358,7 @@ impl Vcs {
 
     pub(super) fn pushed(&mut self, plan: PushPlan, result: WriteResult, cx: &mut Cx<Self>) {
         let done = ToastTitle::Pushed {
-            branch: plan.branch.clone(),
+            branch: plan.target.name.clone(),
             count: plan.ahead,
         };
         let log = match result {
@@ -295,11 +382,13 @@ impl Vcs {
         };
         let refusal = refusal(&log);
         if refusal == RemoteRefusal::NewCommits {
-            let upstream = format!("origin/{}", plan.branch);
             let toast = ToastState {
                 icon: Icon::CloudOff,
-                note: ToastNote::Text(upstream),
-                actions: vec![ToastAction::MergeAndPush, ToastAction::ShowServerCommits],
+                note: ToastNote::Text(plan.target.to_string()),
+                actions: vec![
+                    ToastAction::MergeAndPush(plan.target.remote.clone()),
+                    ToastAction::ShowServerCommits(plan.target.remote),
+                ],
                 ..ToastState::failure(ToastTopic::Push, UiText::PushNewCommits)
             };
 
@@ -335,9 +424,9 @@ impl Vcs {
         self.show_toast(toast, cx);
     }
 
-    /// "Обновить ветку": забирает ветки с сервера и перематывает текущую. Если она разошлась со
-    /// своей парой, предлагает слить.
-    pub(super) fn update_branch(&mut self, cx: &mut Cx<Self>) {
+    /// "Обновить ветку": забирает ветки с сервера `remote` и перематывает текущую. Если она
+    /// разошлась со своей парой, предлагает слить.
+    fn update_branch(&mut self, remote: String, cx: &mut Cx<Self>) {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
@@ -345,16 +434,19 @@ impl Vcs {
             return;
         }
         self.close_toasts(ToastTopic::Update, cx);
-        let name = branch.clone();
+        let not_found = Phrase::BranchNotOnServer(self.named_remote(&remote)).to_string();
+        let branch = RemoteBranch::new(remote, branch);
+        let server_branch = branch.clone();
         let write = GitWrite::new(move |system, root, observer| {
-            let fetch = ["fetch", "--progress", "origin"];
+            let fetch = ["fetch", "--progress", &server_branch.remote];
             let fetched = system.git_for_user(root, &fetch, None, observer)?;
             if !matches!(fetched, UserResult::Done { .. }) {
                 return Ok(fetched);
             }
-            let Some((pair, _)) = server_pair(system, root, &name) else {
-                return Err(t(UiText::BranchNotOnServer).into());
-            };
+            if server_hash(system, root, &server_branch).is_none() {
+                return Err(not_found);
+            }
+            let pair = server_branch.to_string();
             let (ahead, behind) = distance(system, root, &pair)?;
             if ahead == 0 && behind > 0 {
                 let merge = ["merge", "--ff-only", "-q", &pair];
@@ -373,12 +465,12 @@ impl Vcs {
             .shown_as(WorkIndicator::Fetching)
             .stoppable()
             .changing_files();
-        self.enqueue(write, Purpose::Update { branch }, cx);
+        self.enqueue(write, Purpose::Update(branch), cx);
     }
 
     pub(super) fn handle_update_result(
         &mut self,
-        branch: String,
+        branch: RemoteBranch,
         result: WriteResult,
         cx: &mut Cx<Self>,
     ) {
@@ -401,7 +493,7 @@ impl Vcs {
         match (ahead, behind) {
             (_, 0) => cx.send(StatusMsg::Show(t(UiText::NothingToUpdate).into())),
             (0, count) => {
-                let branch = &branch;
+                let branch = &branch.name;
                 cx.send(StatusMsg::Done(
                     Phrase::Updated { branch, count }.to_string(),
                 ));
@@ -409,7 +501,7 @@ impl Vcs {
             (ahead, behind) => {
                 let question = PopupQuestion {
                     title: t(UiText::DivergedTitle).into(),
-                    name: branch,
+                    name: branch.name,
                     text: Phrase::Diverged { ahead, behind }.to_string(),
                     options: vec![
                         QuestionOption::new(t(UiText::Dismiss)),
@@ -419,13 +511,13 @@ impl Vcs {
                     cancel: Some(CANCEL),
                     ..PopupQuestion::default()
                 };
-                self.ask_remote(RemoteQuestion::Merge, question, cx);
+                self.ask_remote(RemoteQuestion::Merge(branch.remote), question, cx);
             }
         }
     }
 
-    /// Сливает в ветку её пару с сервера, а с `then_push` затем отправляет.
-    pub(super) fn merge_server(&mut self, then_push: bool, cx: &mut Cx<Self>) {
+    /// Сливает в ветку её пару с сервера `remote`, а с `then_push` затем отправляет.
+    pub(super) fn merge_server(&mut self, remote: String, then_push: bool, cx: &mut Cx<Self>) {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
@@ -434,32 +526,35 @@ impl Vcs {
         }
         self.close_toasts(ToastTopic::Push, cx);
         self.close_toasts(ToastTopic::Merge, cx);
-        let pair = format!("origin/{branch}");
+        let then_push_to = then_push.then(|| remote.clone());
+        let pair = RemoteBranch::new(remote, branch);
         let write = GitWrite::new(move |system, root, observer| {
             // На сервере могло появиться новое с тех пор, как ветку забирали.
-            let fetch = ["fetch", "--progress", "origin"];
+            let fetch = ["fetch", "--progress", &pair.remote];
             let fetched = system.git_for_user(root, &fetch, None, observer)?;
             if !matches!(fetched, UserResult::Done { .. }) {
                 return Ok(fetched);
             }
 
-            merge(system, root, &pair)
+            merge(system, root, &pair.to_string())
         });
         let write = write
             .shown_as(WorkIndicator::Merging)
             .stoppable()
             .changing_files();
-        self.enqueue(write, Purpose::MergeServer { then_push }, cx);
+        self.enqueue(write, Purpose::MergeServer { then_push_to }, cx);
     }
 
     pub(super) fn server_merged(
         &mut self,
-        then_push: bool,
+        then_push_to: Option<String>,
         result: WriteResult,
         cx: &mut Cx<Self>,
     ) {
-        if matches!(result, Ok(UserResult::Done { .. })) && then_push {
-            return self.plan_push(cx);
+        if matches!(result, Ok(UserResult::Done { .. }))
+            && let Some(remote) = then_push_to
+        {
+            return self.plan_push(remote, cx);
         }
         self.handle_merge_result((Operation::Merge, true), result, cx);
     }
@@ -546,15 +641,16 @@ impl Vcs {
         self.show_refusal(ToastTopic::Merge, (failed_title, refusal), log, cx);
     }
 
-    /// Показывает коммиты сервера, которых нет в ветке. Сначала забирает её: ссылку меняет и отправка,
-    /// поэтому это запись в общей очереди.
-    pub(super) fn ask_server_commits(&mut self, cx: &mut Cx<Self>) {
+    /// Показывает коммиты сервера `remote`, которых нет в ветке. Сначала забирает её: ссылку меняет и
+    /// отправка, поэтому это запись в общей очереди.
+    pub(super) fn ask_server_commits(&mut self, remote: String, cx: &mut Cx<Self>) {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
-        let reference = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+        let pair = RemoteBranch::new(remote, branch);
+        let fetched = pair.clone();
         let write = GitWrite::new(move |system, root, _| {
-            let fetch = ["fetch", "--no-tags", "origin", &reference];
+            let fetch = ["fetch", "--no-tags", &fetched.remote, &fetched.refspec()];
             let result = system.git(root, &fetch, GIT_NETWORK_TIMEOUT);
 
             result.map(|output| UserResult::Done {
@@ -563,15 +659,14 @@ impl Vcs {
             })
         });
         let write = write.shown_as(WorkIndicator::Fetching);
-        self.enqueue(write, Purpose::ShowServerCommits { branch }, cx);
+        self.enqueue(write, Purpose::ShowServerCommits(pair), cx);
     }
 
     /// Ветку забрали или связи нет: тогда остаются коммиты, известные с прошлого раза.
-    pub(super) fn read_server_commits(&mut self, branch: String, cx: &mut Cx<Self>) {
+    pub(super) fn read_server_commits(&mut self, pair: RemoteBranch, cx: &mut Cx<Self>) {
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let pair = format!("origin/{branch}");
-            let (_, behind) = distance(system, &root, &pair)?;
+            let (_, behind) = distance(system, &root, &pair.to_string())?;
             let range = format!("HEAD..{pair}");
 
             Ok((last_commits(system, &root, &[&range])?, behind))

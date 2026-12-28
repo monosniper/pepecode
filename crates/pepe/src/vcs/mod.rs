@@ -32,6 +32,7 @@ use pepe_lib::{
     vcs::{
         git::{Blame, Blames},
         merge_requests::PreparedRequest,
+        remotes::RemoteBranch,
         repository::Operation,
     },
 };
@@ -63,7 +64,7 @@ use crate::{
 use branch_form::{BranchFormState, FORM_AREA};
 use branches::{BRANCHES_AREA, Branches};
 use lfs::{FoundLfsPointers, Pull};
-use msg::{LocalBranches, VcsMsg};
+use msg::{LocalBranches, RemoteAction, VcsMsg};
 use output::{OUTPUT_AREA, Output};
 use request_panel::RequestPanel;
 use requests::{REQUESTS_AREA, Requests};
@@ -136,8 +137,8 @@ pub struct Vcs {
     lfs_pulls: TrackedMap<Pull>,
     blame_columns: TrackedMap<BlameColumnState>,
     branches: TrackedMap<Branches>,
-    /// Ветки origin для окошка веток.
-    remote_branches: Vec<String>,
+    /// Ветки удалённого репозитория для окошка веток.
+    remote_branches: Vec<RemoteBranch>,
     /// Список веток с сервера уже пришёл: известные локально его не заменяют.
     has_remote_branches: bool,
     is_fetching_branches: bool,
@@ -473,8 +474,15 @@ impl Component for Vcs {
             VcsMsg::BaseChosen(bases, reply) => self.base_chosen(&bases, reply, cx),
             VcsMsg::BranchAnswered(subject, reply) => self.branch_answered(subject, reply, cx),
             VcsMsg::DeletionChecked(name, answer) => self.deletion_checked(name, answer, cx),
-            VcsMsg::KnownRemoteBranches(answer) => self.known_branches_received(answer, cx),
-            VcsMsg::RemoteBranches(answer) => self.remote_branches_received(answer, cx),
+            VcsMsg::KnownRemoteBranches(remote, answer) => {
+                self.known_branches_received(&remote, answer, cx);
+            }
+            VcsMsg::RemoteBranches(remote, answer) => {
+                self.remote_branches_received(&remote, answer, cx);
+            }
+            VcsMsg::RemoteChosen(action, remotes, reply) => {
+                self.remote_chosen(action, &remotes, reply, cx);
+            }
             VcsMsg::Write(write, responder) => {
                 self.enqueue(write, Purpose::Asked(responder), cx);
             }
@@ -483,9 +491,9 @@ impl Component for Vcs {
             VcsMsg::WriteFinished(number, answer) => self.write_finished(number, answer, cx),
             VcsMsg::StopWrite => self.stop_write(cx),
             VcsMsg::ShowOutput(state) => self.show_output(state, cx),
-            VcsMsg::Push => self.plan_push(cx),
+            VcsMsg::Push => self.start_remote_action(RemoteAction::Push, cx),
             VcsMsg::PushPlanned(answer) => self.push_planned(answer, cx),
-            VcsMsg::Update => self.update_branch(cx),
+            VcsMsg::Update => self.start_remote_action(RemoteAction::Update, cx),
             VcsMsg::RemoteAnswered(subject, reply) => self.remote_answered(subject, reply, cx),
             VcsMsg::ServerCommits(answer) => self.server_commits_received(answer, cx),
             VcsMsg::LinkOpened(Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {

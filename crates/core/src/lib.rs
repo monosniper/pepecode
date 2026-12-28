@@ -26,5 +26,5 @@ pub use editor::{
 pub use encoding::{FileEncoding, decode, is_binary};
 pub use indentation::{INDENT_SIZES, IndentStyle, Indentation, IndentationLayer};
 pub use search::{PatternError, PatternErrorKind, Query, SearchFlags};
-pub use tree::{DiskEntry, Node, Tree, is_outside_project};
+pub use tree::{DiskEntry, Node, Tree};
 pub use word::{is_word, word_step_len};

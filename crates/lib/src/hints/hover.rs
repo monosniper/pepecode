@@ -5,7 +5,10 @@ use std::time::Duration;
 use lsp_types::{HoverContents, MarkedString};
 use pepe_ui::text::Phrase;
 
-use crate::lang::syntax::{Language, Span, snippet_colors};
+use crate::lang::{
+    languages::LinePattern,
+    syntax::{Language, Span, snippet_colors},
+};
 
 /// Сколько указатель должен простоять на имени, прежде чем редактор спросит о нём сервер.
 pub const HOVER_DELAY: Duration = Duration::from_millis(500);
@@ -116,9 +119,9 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     lines
 }
 
-/// Строки кода с цветами. Блок разбирается целиком, но код PHP показывается без обёртки, которую
-/// сервер добавляет ради разбора: без тега `<?php`, `namespace`, заголовка класса и закрывающей
-/// скобки. Общий отступ убирается.
+/// Строки кода с цветами. Блок разбирается целиком, но показывается без обёртки, которую сервер
+/// добавляет ради разбора: какие строки ею бывают, говорит описание языка (`HoverRules`). Общий
+/// отступ убирается.
 fn highlight_block(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
     let is_php = language == Some(Language::Php);
     let typed_lines: Vec<String> = match is_php {
@@ -127,18 +130,15 @@ fn highlight_block(block: &[String], language: Option<Language>) -> Vec<InfoLine
     };
     let block = &typed_lines[..];
     let colors = language.map(|language| snippet_colors(language, &block.join("\n")));
-    let is_tag = |text: &str| text.trim() == "<?php";
-    let is_wrapper = |text: &str| {
-        let text = text.trim();
-        is_php && (text.starts_with("namespace ") || text.ends_with('{') || text == "}")
-    };
-    let kept_count = block
-        .iter()
-        .filter(|text| !is_tag(text) && !is_wrapper(text))
-        .count();
-    // Если в блоке только обёртка, он показывается с ней, но без тега.
+    let rules = language.map(Language::hover_rules);
+    let is_any =
+        |patterns: &[LinePattern], text: &str| patterns.iter().any(|pattern| pattern.matches(text));
+    let is_hidden = |text: &str| rules.is_some_and(|rules| is_any(rules.hidden, text));
+    let is_wrapper = |text: &str| rules.is_some_and(|rules| is_any(rules.wrapper, text));
+    let has_content = (block.iter()).any(|text| !is_hidden(text) && !is_wrapper(text));
+    // Если в блоке только обёртка, он показывается с ней.
     let shown_lines: Vec<(usize, &String)> = (block.iter().enumerate())
-        .filter(|(_, text)| !is_tag(text) && (kept_count == 0 || !is_wrapper(text)))
+        .filter(|(_, text)| !is_hidden(text) && !(has_content && is_wrapper(text)))
         .collect();
     let common_indent = (shown_lines.iter())
         .filter(|(_, text)| !text.trim().is_empty())
@@ -241,7 +241,7 @@ mod tests {
     fn hover_markdown_becomes_text_and_code() {
         let answer = json!({"contents": {"kind": "markdown", "value":
             "Находит **сущность**.\n\n\n**$id** `int`\n\n```php\n<?php\nfunction find(int $id): ?Model;\n```"}});
-        let lines = lines(&markdown(hover(answer).contents), None);
+        let lines = lines(&markdown(hover(answer).contents), Some(Language::Php));
         let texts: Vec<_> = lines
             .iter()
             .map(|line| (line.text.as_str(), line.code))
@@ -296,11 +296,27 @@ mod tests {
         let lines = highlight_block(&block, Some(Language::Php));
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["public const int MAX = 10;"]);
-        // Обёртка бывает только у PHP: в других языках скобки - часть объявления.
-        let block = ["pub struct Point {", "    x: i32,", "}"].map(str::to_owned);
-        let lines = highlight_block(&block, Some(Language::Rust));
+        // Класс без содержимого - это он сам, а не обёртка.
+        let lines = highlight_block(
+            &["<?php", "class A {", "}"].map(String::from),
+            Some(Language::Php),
+        );
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(texts, block);
+        assert_eq!(texts, ["class A {", "}"]);
+    }
+
+    /// У остальных языков сервер ничего не заворачивает: скобки и `namespace` в ответе - сам код.
+    #[test]
+    fn declaration_of_another_language_is_shown_whole() {
+        for (language, declaration) in [
+            (Language::Rust, "pub struct Foo {\n    a: i32,\n}"),
+            (Language::Cpp, "namespace app {\nint a;\n}"),
+            (Language::Typescript, "interface Foo {\n    a: number;\n}"),
+        ] {
+            let lines = lines(&format!("```x\n{declaration}\n```"), Some(language));
+            let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+            assert_eq!(texts.join("\n"), declaration);
+        }
     }
 
     #[test]

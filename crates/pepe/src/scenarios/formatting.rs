@@ -2,7 +2,7 @@
 //! курсора, уведомления, форматирование при сохранении.
 
 use pepe_core::TextPosition;
-use pepe_lib::format::{FormatError, FormatSource, Formatter};
+use pepe_lib::format::{FormatError, FormatSource};
 use pepe_ui::{
     draw::parts::Tone,
     text::{Phrase, UiText, t},
@@ -140,7 +140,7 @@ fn program_formats_the_file_as_one_undo_step() {
         assert_eq!(toast(h), [""; 0]);
         let jobs = h.format_jobs();
         assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].source, FormatSource::Program(Formatter::Rustfmt));
+        assert_eq!(jobs[0].source, FormatSource::parse("rustfmt"));
         assert_eq!(jobs[0].lines, None);
         assert_eq!(jobs[0].text.text(), FILES[0].1);
         h.key("Ctrl+Z");
@@ -186,7 +186,7 @@ fn formatted_text_stays_untouched() {
 #[test]
 fn selected_lines_go_to_a_program_that_formats_a_part() {
     in_both_orders(FILES, |h| {
-        let prettier = Some(FormatSource::Program(Formatter::Prettier));
+        let prettier = Some(FormatSource::parse("prettier"));
         h.configure(|settings| settings.formats[Language::Javascript.module()].source = prettier);
         h.open("c.js", false);
         let file_lines = Phrase::FormatLines(3);

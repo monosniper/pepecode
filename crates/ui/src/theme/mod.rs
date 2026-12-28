@@ -1,6 +1,9 @@
 //! Цвета интерфейса: встроенные темы и стили подсветки.
 
 mod builtin;
+mod file_kinds;
+
+use file_kinds::FILE_KINDS;
 
 use crate::syntax::{SCOPES, TEXT};
 use crate::text::{UiText, t};
@@ -140,12 +143,6 @@ pub(crate) enum FileKind {
     Archive,
     Shell,
 }
-
-/// Имена типов файлов в настройках, `color.file.<имя>`. Порядок тот же, что в `FileKind`.
-const FILE_KINDS: [&str; 12] = [
-    "php", "script", "json", "markdown", "style", "markup", "rust", "config", "sql", "image",
-    "archive", "shell",
-];
 
 /// Начертание вида подсветки: прямое, курсив, полужирное.
 pub(crate) const ROMAN: u8 = 0;

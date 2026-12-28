@@ -1,6 +1,8 @@
 name = "CSS"
 order = 8
 extensions = ["css"]
+icon = "logo-css"
+icon_color = "style"
 block_comment = ["/*", "*/"]
 indent = 4
 imports = ["import_statement"]

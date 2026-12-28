@@ -135,19 +135,31 @@ fn branch_can_be_created_without_switching() {
 
 /// Копия репозитория на "сервере", где основная ветка ушла вперёд.
 fn add_server(h: &Harness) {
+    add_remote(h, "origin");
+}
+
+/// То же, а удалённый зовётся `remote`.
+fn add_remote(h: &Harness, remote: &str) {
     let server = h.path(".git/server").display().to_string();
     git(h, &["branch", "main"]);
     git(h, &["init", "-q", "--bare", "-b", "main", ".git/server"]);
-    git(h, &["remote", "add", "origin", &server]);
-    git(h, &["push", "-q", "origin", "main", "trunk"]);
-    git(h, &["fetch", "-q", "origin"]);
+    git(h, &["remote", "add", remote, &server]);
+    git(h, &["push", "-q", remote, "main", "trunk"]);
+    git(h, &["fetch", "-q", remote]);
     git(h, &["checkout", "-q", "main"]);
     commit(h, "b.txt", "свежее\n", "свежий коммит");
-    git(h, &["push", "-q", "origin", "main"]);
+    git(h, &["push", "-q", remote, "main"]);
     git(h, &["checkout", "-q", "trunk"]);
     git(h, &["branch", "-q", "-D", "main"]);
     // О новом коммите локально ещё не знают.
-    git(h, &["update-ref", "refs/remotes/origin/main", "trunk"]);
+    git(
+        h,
+        &[
+            "update-ref",
+            &format!("refs/remotes/{remote}/main"),
+            "trunk",
+        ],
+    );
 }
 
 #[test]
@@ -417,13 +429,37 @@ fn button_shows_the_distance_and_the_merge() {
     });
 }
 
+/// Удалённый зовётся не `origin`: окошко веток называет его, а основная ветка берётся с него.
+#[test]
+fn remote_of_any_name_gives_its_branches_and_the_main_one() {
+    both_repo(FILES, |h| {
+        add_remote(h, "upstream");
+        // О новом удалённом окошко узнаёт, когда уже открыто.
+        press(h, "Ctrl+Shift+B");
+        let texts = words(h, &BRANCHES);
+        assert!(texts.contains(&"upstream · 1".into()), "{texts:?}");
+        assert!(texts.contains(&Phrase::FetchFrom(&"upstream").to_string()));
+        press(h, "Esc");
+        choose(h, t(UiText::NewBranchItem));
+        click(h, &FORM, "trunk");
+        click(h, &MENU, "upstream/main");
+        h.type_in("fresh");
+        press(h, "Enter");
+        assert_eq!(branch(h), "fresh");
+        assert_eq!(h.on_disk("b.txt"), "свежее\n");
+    });
+}
+
 #[test]
 fn fetch_brings_new_branches_of_the_server() {
     both_repo(FILES, |h| {
         add_server(h);
         refresh(h);
-        choose(h, t(UiText::FetchItem));
-        assert_eq!(h.notice(), Some((t(UiText::Fetched), Tone::Done)));
+        choose(h, &Phrase::FetchFrom(&"origin").to_string());
+        assert_eq!(
+            h.notice(),
+            Some((&*Phrase::Fetched("").to_string(), Tone::Done))
+        );
         assert_eq!(
             git_output(h, &["log", "-1", "--format=%s", "origin/main"]),
             "свежий коммит"

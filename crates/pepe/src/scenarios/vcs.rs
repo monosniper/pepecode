@@ -138,8 +138,14 @@ impl Git {
         self.objects.read(dir, name, GIT_LIMIT)
     }
 
-    pub fn checkout(&mut self, root: &Path, name: &str, is_remote: bool) -> Result<(), String> {
-        self.calls.push(format!("checkout {name} {is_remote}"));
+    pub fn checkout(
+        &mut self,
+        root: &Path,
+        name: &str,
+        remote: Option<&str>,
+    ) -> Result<(), String> {
+        let from = remote.map_or(String::new(), |remote| format!(" from {remote}"));
+        self.calls.push(format!("checkout {name}{from}"));
         let arguments = ["checkout", name, "--"];
         let result = pepe_lib::vcs::user_command::call_for_user(root, &arguments, GIT_LIMIT);
 

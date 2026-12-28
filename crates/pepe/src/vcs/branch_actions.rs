@@ -8,6 +8,7 @@ use pepe_lib::{
     vcs::{
         git::has_no_ancestor,
         remote::RemoteRefusal,
+        remotes::RemoteBranch,
         repository::{Operation, is_protected},
         status::StatusEntry,
     },
@@ -93,7 +94,7 @@ fn switch(
     system: &dyn System,
     root: &Path,
     observer: &Observer,
-    (from, name, is_remote): (&str, &str, bool),
+    (from, name, remote): (&str, &str, Option<&str>),
     leaves_edits: bool,
 ) -> WriteResult {
     let run = |arguments: &[&str]| system.git_for_user(root, arguments, None, observer);
@@ -105,7 +106,7 @@ fn switch(
             return Ok(stashed);
         }
     }
-    if let Err(error) = system.checkout(root, name, is_remote) {
+    if let Err(error) = system.checkout(root, name, remote) {
         // Ветка прежняя: её правки возвращаются на место.
         if leaves_edits {
             run(&["stash", "pop", "-q", "--index"])?;
@@ -144,16 +145,21 @@ impl Vcs {
         self.changed_files().count()
     }
 
-    /// Переключает на ветку `name`. Если в рабочей копии есть правки, сначала спрашивает, что с
-    /// ними делать.
-    pub(super) fn request_switch(&mut self, name: String, is_remote: bool, cx: &mut Cx<Self>) {
+    /// Переключает на ветку `name`, а с `remote` сначала забирает её оттуда. Если в рабочей копии
+    /// есть правки, спрашивает, что с ними делать.
+    pub(super) fn request_switch(
+        &mut self,
+        name: String,
+        remote: Option<String>,
+        cx: &mut Cx<Self>,
+    ) {
         let current = &self.local_branches.current_branch;
         if name == *current || !self.is_ready_for_files_change(cx) {
             return;
         }
         let count = self.changed_file_count();
         if count == 0 {
-            return self.switch(name, is_remote, false, cx);
+            return self.switch(name, remote, false, cx);
         }
         let row = |entry: &StatusEntry| {
             let (dir, name) = entry.path.rsplit_once('/').unwrap_or(("", &entry.path));
@@ -190,7 +196,7 @@ impl Vcs {
         };
         let subject = BranchQuestion::Switch {
             name,
-            is_remote,
+            remote,
             has_leave: has_name,
         };
         self.ask_about_branch(subject, question, cx);
@@ -221,12 +227,12 @@ impl Vcs {
         match subject {
             BranchQuestion::Switch {
                 name,
-                is_remote,
+                remote,
                 has_leave,
             } => match option {
                 0 => {}
-                LEAVE if has_leave => self.switch(name, is_remote, true, cx),
-                CARRY | LEAVE => self.switch(name, is_remote, false, cx),
+                LEAVE if has_leave => self.switch(name, remote, true, cx),
+                CARRY | LEAVE => self.switch(name, remote, false, cx),
                 _ => {}
             },
             BranchQuestion::Delete { name, hash } if option == 1 => {
@@ -236,14 +242,20 @@ impl Vcs {
         }
     }
 
-    fn switch(&mut self, name: String, is_remote: bool, leaves_edits: bool, cx: &mut Cx<Self>) {
+    fn switch(
+        &mut self,
+        name: String,
+        remote: Option<String>,
+        leaves_edits: bool,
+        cx: &mut Cx<Self>,
+    ) {
         if !pepe_lib::vcs::git::is_branch(&name) {
             return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
         self.close_toasts(ToastTopic::Branch, cx);
         let (from, to) = (self.local_branches.current_branch.clone(), name.clone());
         let write = GitWrite::new(move |system, root, observer| {
-            let branches = (&*from, &*to, is_remote);
+            let branches = (&*from, &*to, remote.as_deref());
 
             switch(system, root, observer, branches, leaves_edits)
         });
@@ -318,17 +330,15 @@ impl Vcs {
         let write = GitWrite::new(move |system, root, observer| {
             let start = match &base {
                 BranchBase::Current => "HEAD".to_owned(),
-                BranchBase::Other(branch, false) => format!("refs/heads/{branch}"),
-                BranchBase::Main(branch) | BranchBase::Other(branch, true) => {
-                    let branch = branch.trim_start_matches("origin/");
-                    let reference = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-                    let fetch = ["fetch", "--progress", "origin", &reference];
+                BranchBase::Local(branch) => format!("refs/heads/{branch}"),
+                BranchBase::Main(branch) | BranchBase::Remote(branch) => {
+                    let fetch = ["fetch", "--progress", &branch.remote, &branch.refspec()];
                     let fetched = system.git_for_user(root, &fetch, None, observer)?;
                     if !matches!(fetched, UserResult::Done { .. }) {
                         return Ok(fetched);
                     }
 
-                    format!("refs/remotes/origin/{branch}")
+                    branch.reference()
                 }
             };
             let command: &[&str] = match switches {
@@ -465,19 +475,21 @@ impl Vcs {
         }
     }
 
-    /// "Получить из origin": обновляет ветки сервера, не трогая рабочую копию.
-    pub(super) fn fetch(&mut self, cx: &mut Cx<Self>) {
+    /// "Получить из ...": обновляет ветки сервера `remote`, не трогая рабочую копию.
+    pub(super) fn fetch(&mut self, remote: String, cx: &mut Cx<Self>) {
         self.close_toasts(ToastTopic::Update, cx);
-        let write = GitWrite::command(["fetch", "--progress", "--prune", "origin"])
+        let write = GitWrite::command(["fetch", "--progress", "--prune", &remote])
             .shown_as(WorkIndicator::Fetching)
             .stoppable();
-        self.enqueue(write, Purpose::Fetch, cx);
+        self.enqueue(write, Purpose::Fetch(remote), cx);
     }
 
-    pub(super) fn fetched(&mut self, result: WriteResult, cx: &mut Cx<Self>) {
+    pub(super) fn fetched(&mut self, remote: &str, result: WriteResult, cx: &mut Cx<Self>) {
         let log = match result {
             Ok(UserResult::Done { .. }) => {
-                return cx.send(StatusMsg::Done(t(UiText::Fetched).into()));
+                let done = Phrase::Fetched(self.named_remote(remote)).to_string();
+
+                return cx.send(StatusMsg::Done(done));
             }
             Ok(UserResult::Stopped) => {
                 return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
@@ -495,9 +507,9 @@ impl Vcs {
             return;
         }
         self.close_toasts(ToastTopic::Merge, cx);
-        let source = match branch.is_remote {
-            true => format!("origin/{}", branch.name),
-            false => branch.name.clone(),
+        let source = match &branch.remote {
+            Some(remote) => RemoteBranch::new(remote, &branch.name).to_string(),
+            None => branch.name.clone(),
         };
         let write = GitWrite::new(move |system, root, _| merge(system, root, &source));
         let write = write.shown_as(WorkIndicator::Merging).changing_files();
@@ -506,15 +518,17 @@ impl Vcs {
 
     /// Сравнивает ветку с текущей: показывает, что появилось в ней после общего предка.
     fn compare_branch(&self, branch: &ListedBranch, cx: &mut Cx<Self>) {
-        let reference = match branch.is_remote {
-            true => format!("refs/remotes/origin/{}", branch.name),
-            false => format!("refs/heads/{}", branch.name),
+        let reference = match &branch.remote {
+            Some(remote) => RemoteBranch::new(remote, &branch.name).reference(),
+            None => format!("refs/heads/{}", branch.name),
         };
+        let remote = branch.remote.as_deref();
+        let remote = remote.unwrap_or(self.local_branches.remote()).to_owned();
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let verify = ["rev-parse", "-q", "--verify", &reference];
             let new = (system.git(&root, &verify, LOCAL_TIMEOUT))
-                .map_err(|_| t(UiText::BranchNotFetched).to_owned())?;
+                .map_err(|_| Phrase::BranchNotFetched(&remote).to_string())?;
             let new = new.trim().to_owned();
             // У веток без общего предка он пуст: тогда новым считается всё.
             let ancestor = system.git(&root, &["merge-base", "HEAD", &new], LOCAL_TIMEOUT);
@@ -551,7 +565,7 @@ impl Vcs {
 
     pub(super) fn ask_branch_menu(&self, branch: ListedBranch, at: Point, cx: &mut Cx<Self>) {
         let is_free = !branch.is_current && !branch.is_in_worktree;
-        let is_own = !branch.is_remote;
+        let is_own = branch.remote.is_none();
         let is_protected = is_protected(&branch.name);
         let entries = [
             (
@@ -632,12 +646,15 @@ impl Vcs {
         };
         self.branches.remove(&(), cx);
         match chosen_item {
-            BranchMenuItem::Switch => self.request_switch(branch.name, branch.is_remote, cx),
+            BranchMenuItem::Switch => self.request_switch(branch.name, branch.remote, cx),
             BranchMenuItem::NewFrom if branch.is_current => {
                 self.open_new_branch(BranchBase::Current, cx);
             }
             BranchMenuItem::NewFrom => {
-                let base = BranchBase::Other(branch.name, branch.is_remote);
+                let base = match branch.remote {
+                    Some(remote) => BranchBase::Remote(RemoteBranch::new(remote, branch.name)),
+                    None => BranchBase::Local(branch.name),
+                };
                 self.open_new_branch(base, cx);
             }
             BranchMenuItem::Merge => self.merge_branch(&branch, cx),

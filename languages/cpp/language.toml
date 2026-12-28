@@ -1,6 +1,7 @@
 name = "C++"
 order = 21
 extensions = ["cpp", "cc", "cxx", "hpp", "hh", "hxx"]
+icon = "logo-cplusplus"
 line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4

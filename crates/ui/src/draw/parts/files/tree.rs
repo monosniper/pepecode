@@ -176,7 +176,9 @@ pub fn name_color(
         Some(GitStatus::Untracked) => theme.untracked,
         Some(GitStatus::Deleted) => theme.deleted,
         Some(GitStatus::Conflict) => theme.conflict,
-        _ if pepe_core::is_outside_project(path, root) => foreign_color(theme, base_color),
+        _ if crate::project_files::is_outside_project(path, root) => {
+            foreign_color(theme, base_color)
+        }
         Some(GitStatus::Ignored) => theme.dim,
         None if is_dir && colors_folders && statuses.changed_inside(path) => theme.modified,
         None => base_color,

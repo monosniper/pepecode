@@ -3,8 +3,9 @@
 
 use pepe_lib::{
     config::settings::{self, Settings},
-    format::{FormatSource, Formatter},
+    format::FormatSource,
     keymap::Gesture,
+    lang::languages::FORMATTERS,
     lsp::registry::{self, has_server},
 };
 use pepe_ui::{
@@ -352,10 +353,9 @@ fn source_segment(source: Option<&FormatSource>) -> usize {
 
 /// Номер сегмента программы; своя команда - последний.
 fn formatter_segment(source: &FormatSource) -> usize {
-    let index =
-        (Formatter::ALL.iter()).position(|program| *source == FormatSource::Program(*program));
+    let index = (FORMATTERS.iter()).position(|program| *source == FormatSource::Program(program));
 
-    index.unwrap_or(Formatter::ALL.len())
+    index.unwrap_or(FORMATTERS.len())
 }
 
 /// Форматирование по модулям языков: чем форматируется каждый, а у раскрытого - выбор источника,
@@ -403,9 +403,9 @@ fn formats(settings: &Settings, expanded_module: Option<usize>) -> Vec<SettingRo
             RowAction::FormatSource(module),
         ));
         if let Some(source) = source.filter(|source| source_segment(Some(source)) == 1) {
-            let mut names: Vec<String> = Formatter::ALL
-                .map(|program| program.name().to_owned())
-                .into();
+            let mut names: Vec<String> = (FORMATTERS.iter())
+                .map(|program| program.name.to_owned())
+                .collect();
             names.push(t(UiText::OwnCommand).into());
             rows.push(row(
                 t(UiText::FormatterChoice),
@@ -604,7 +604,7 @@ pub(super) fn row_effect(
         RowAction::Format(module) => return RowEffect::ToggleFormat(module),
         RowAction::FormatSource(module) => {
             let current = source_segment(source_of(module, settings).as_ref());
-            let has_program = Formatter::usual(module_language(module)).is_some();
+            let has_program = module_language(module).formatter().is_some();
             let mut next = (current as isize + step).rem_euclid(3) as usize;
             // Без своей программы перебирать нечего: её команду пишут в файле, и выбирают щелчком.
             if next == 1 && !has_program {
@@ -614,8 +614,8 @@ pub(super) fn row_effect(
                 segment if segment == current => return RowEffect::Nothing,
                 0 => "server",
                 // Своей программы у языка нет: команду пишут в файле настроек.
-                1 => match Formatter::usual(module_language(module)) {
-                    Some(program) => program.name(),
+                1 => match module_language(module).formatter() {
+                    Some(program) => program.name,
                     None => return RowEffect::OpenSettings,
                 },
                 _ => "off",
@@ -630,19 +630,19 @@ pub(super) fn row_effect(
             let current =
                 source_of(module, settings).map_or(0, |source| formatter_segment(&source));
             // Своя команда стоит за последней программой: её выбирают щелчком.
-            let count = Formatter::ALL.len();
+            let count = FORMATTERS.len();
             let next = match current < count {
                 true => (current as isize + step).rem_euclid(count as isize) as usize,
                 false if step < 0 => count - 1,
                 false => 0,
             };
-            let Some(program) = Formatter::ALL.get(card.unwrap_or(next)) else {
+            let Some(program) = FORMATTERS.get(card.unwrap_or(next)) else {
                 return RowEffect::OpenSettings;
             };
 
             (
                 format!("format.{}", Language::MODULES[module]),
-                program.name().into(),
+                program.name.into(),
             )
         }
         RowAction::FormatOnSave(module) => (
@@ -757,7 +757,7 @@ mod tests {
         };
         for step in [-1, 1] {
             let mut settings = settings.clone();
-            for formatter in Formatter::ALL {
+            for formatter in &FORMATTERS {
                 settings.formats[module].source = Some(FormatSource::Program(formatter));
                 assert!(!opens(RowAction::Formatter(module), step, &settings));
             }
@@ -768,7 +768,7 @@ mod tests {
                 );
             }
         }
-        let own_command = Some(Formatter::ALL.len());
+        let own_command = Some(FORMATTERS.len());
         let effect = row_effect(RowAction::Formatter(module), 1, own_command, &settings);
         assert_eq!(effect, RowEffect::OpenSettings);
     }

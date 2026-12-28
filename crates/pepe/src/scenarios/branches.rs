@@ -62,7 +62,7 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         h.type_in("dev");
         h.key("Enter");
         h.work();
-        assert!(git_calls(h).contains(&"checkout dev false".into()));
+        assert!(git_calls(h).contains(&"checkout dev".into()));
         assert!(words(h, &WINDOW_BACKGROUND).contains(&"dev".into()));
         let message = Phrase::BranchIs(&"dev").to_string();
         assert_eq!(h.notice(), Some((message.as_str(), Tone::Done)));
@@ -181,7 +181,7 @@ fn branches_of_origin_come_from_the_server() {
         h.type_in("far");
         h.key("Enter");
         h.work();
-        assert!(git_calls(h).contains(&"checkout far true".into()));
+        assert!(git_calls(h).contains(&"checkout far from origin".into()));
     });
 }
 

@@ -7,13 +7,14 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::{TextPosition, is_outside_project};
+use pepe_core::TextPosition;
 use pepe_lib::{
     lang::{docblock::reference_at, docs::blocks, syntax::Language},
     lsp::LocationKind,
 };
 use pepe_ui::{
     draw::{DocBlock, TextDecorations},
+    project_files::is_outside_project,
     text::{UiText, t},
 };
 

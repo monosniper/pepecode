@@ -415,7 +415,7 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Programs, Some(name @ ("choose" | "rescue" | "read"))) => {
                 super::replay::session_work(name)
             }
-            (WorkQueue::Programs, Some("gitlab origin" | "gitlab status" | "github status")) => {
+            (WorkQueue::Programs, Some("gitlab remote" | "gitlab status" | "github status")) => {
                 Some("подключения")
             }
             (WorkQueue::Programs, Some("save dialog")) => Some("окно сохранения"),

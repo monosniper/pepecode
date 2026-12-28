@@ -11,7 +11,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{git, git_command, git_output, press, words},
+    vcs::{git, git_command, git_output, press, refresh, words},
 };
 use crate::{
     exec::{
@@ -34,6 +34,11 @@ const OUTPUT: AreaKey = AreaKey {
 const MODAL: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Modal,
+};
+
+const MENU: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Menu,
 };
 
 const FILES: &[(&str, &str)] = &[("a.txt", "один\nдва\nтри\n"), ("b.txt", "б\n")];
@@ -60,16 +65,17 @@ impl Colleague {
     }
 }
 
-/// Проект на ветке `trunk`, которая есть на сервере, и копия коллеги.
-fn with_server(is_order_reversed: bool) -> (Harness, Colleague) {
+/// Проект на ветке `trunk`, которая есть на сервере, и копия коллеги. Удалённый в проекте зовётся
+/// `remote`.
+fn with_server(remote: &str, is_order_reversed: bool) -> (Harness, Colleague) {
     let mut h = Harness::not_started(FILES, is_order_reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "-m", "начало"]);
     git(&h, &["init", "-q", "--bare", "-b", "trunk", ".git/server"]);
     let server = h.path(".git/server").display().to_string();
-    git(&h, &["remote", "add", "origin", &server]);
-    git(&h, &["push", "-q", "-u", "origin", "trunk"]);
+    git(&h, &["remote", "add", remote, &server]);
+    git(&h, &["push", "-q", "-u", remote, "trunk"]);
     git(&h, &["clone", "-q", &server, ".git/colleague"]);
     let colleague = Colleague(h.path(".git/colleague"));
     h.begin();
@@ -78,9 +84,13 @@ fn with_server(is_order_reversed: bool) -> (Harness, Colleague) {
 }
 
 fn in_both_orders_with_server(scenario: impl Fn(&mut Harness, &Colleague)) {
+    in_both_orders_with_remote("origin", scenario);
+}
+
+fn in_both_orders_with_remote(remote: &str, scenario: impl Fn(&mut Harness, &Colleague)) {
     for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let (mut h, colleague) = with_server(is_order_reversed);
+        let (mut h, colleague) = with_server(remote, is_order_reversed);
         scenario(&mut h, &colleague);
         h.check();
     }
@@ -153,7 +163,11 @@ fn new_branch_goes_to_the_server_under_its_own_name() {
         h.settle();
         press(h, "Ctrl+Shift+K");
         let view = dialog(h).expect("окошко отправки");
-        assert_eq!(view.text, Phrase::PushNew(&"feature").to_string());
+        let new = Phrase::PushNew {
+            branch: &"feature",
+            remote: "",
+        };
+        assert_eq!(view.text, new.to_string());
         press(h, "Enter");
         assert_eq!(server_subject(h), "начало", "чужая ветка цела");
         let upstream = ["rev-parse", "--abbrev-ref", "feature@{upstream}"];
@@ -409,5 +423,84 @@ fn long_output_is_scrolled_and_closed_by_a_press_outside() {
         );
         h.click_at(Point { x: 700.0, y: 100.0 }, Button::Left);
         assert!(!h.is_visible(&OUTPUT));
+    });
+}
+
+/// Удалённый зовётся не `origin`: ветку забирают, сливают и отправляют туда, где она есть.
+#[test]
+fn branch_is_exchanged_with_a_remote_of_any_name() {
+    in_both_orders_with_remote("upstream", |h, colleague| {
+        colleague.push("b.txt", "свежее\n");
+        press(h, "Ctrl+Alt+U");
+        assert_eq!(h.on_disk("b.txt"), "свежее\n");
+        colleague.push("b.txt", "ещё свежее\n");
+        commit(h, "a.txt", "своё\n", "своя правка");
+        press(h, "Ctrl+Shift+K");
+        assert_eq!(dialog(h).unwrap().text, "trunk → upstream/trunk");
+        press(h, "Enter");
+        let texts = words(h, &TOASTS).join(" ");
+        assert!(texts.contains("upstream/trunk"), "{texts}");
+        click(h, &TOASTS, UiText::ShowServerCommits);
+        assert_eq!(dialog(h).unwrap().files[0].name, "правка коллеги");
+        press(h, "Esc");
+        click(h, &TOASTS, UiText::MergeAndPush);
+        press(h, "Enter");
+        assert!(server_subject(h).starts_with("Merge"));
+        assert_eq!(h.on_disk("b.txt"), "ещё свежее\n");
+    });
+}
+
+/// Новая ветка без пары уходит единственному удалённому и дальше следит за ним.
+#[test]
+fn new_branch_goes_to_the_only_remote() {
+    in_both_orders_with_remote("upstream", |h, _| {
+        git(h, &["checkout", "-q", "-b", "feature"]);
+        commit(h, "a.txt", "1\n", "правка");
+        refresh(h);
+        press(h, "Ctrl+Shift+K");
+        let view = dialog(h).expect("окошко отправки");
+        assert_eq!(view.files.len(), 1, "отправленные коммиты не повторяются");
+        press(h, "Enter");
+        let upstream = ["rev-parse", "--abbrev-ref", "feature@{upstream}"];
+        assert_eq!(git_output(h, &upstream), "upstream/feature");
+    });
+}
+
+/// Удалённых несколько, и ни один не `origin`: чей это обмен, выбирает человек. У ветки с парой
+/// вопроса нет.
+#[test]
+fn one_of_several_remotes_is_chosen_by_the_user() {
+    in_both_orders_with_remote("upstream", |h, _| {
+        git(h, &["init", "-q", "--bare", ".git/fork"]);
+        let fork = h.path(".git/fork").display().to_string();
+        git(h, &["remote", "add", "fork", &fork]);
+        git(h, &["checkout", "-q", "-b", "feature"]);
+        commit(h, "a.txt", "1\n", "правка");
+        refresh(h);
+        press(h, "Ctrl+Shift+K");
+        assert_eq!(dialog(h), None);
+        h.click_label(&MENU, &Phrase::PushToRemote(&"fork").to_string());
+        h.settle();
+        let new = Phrase::PushNew {
+            branch: &"feature",
+            remote: "fork",
+        };
+        assert_eq!(dialog(h).unwrap().text, new.to_string());
+        press(h, "Enter");
+        let subject = ["-C", &fork, "log", "-1", "--format=%s", "feature"];
+        assert_eq!(git_output(h, &subject), "правка");
+        commit(h, "a.txt", "2\n", "ещё правка");
+        refresh(h);
+        press(h, "Ctrl+Shift+K");
+        assert_eq!(dialog(h).unwrap().text, "feature → fork/feature");
+        press(h, "Esc");
+
+        git(h, &["checkout", "-q", "-b", "other"]);
+        refresh(h);
+        press(h, "Ctrl+Alt+U");
+        h.click_label(&MENU, &Phrase::UpdateFrom(&"upstream").to_string());
+        h.settle();
+        let missing = Phrase::BranchNotOnServer("upstream").to_string();
+        assert_eq!(h.notice().map(|(text, _)| text), Some(&*missing));
     });
 }

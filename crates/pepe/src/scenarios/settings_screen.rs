@@ -869,14 +869,14 @@ fn connection_texts(h: &Harness) -> Vec<String> {
 /// Окно размера доски: тексты карточки помещаются целиком.
 const BOARD: (f64, f64) = (1440.0, 900.0);
 
-/// Без узла в настройках карточка берёт узел из origin проекта и сразу проверяет ключ SSH; в
+/// Без узла в настройках карточка берёт узел из адреса удалённого проекта и сразу проверяет ключ SSH; в
 /// настройки узел при этом не пишется.
 #[test]
-fn gitlab_host_comes_from_the_origin() {
+fn gitlab_host_comes_from_the_remote() {
     super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
         h.resize(BOARD.0, BOARD.1);
-        let origin = "git@git.example.org:team/app.git";
-        super::vcs::git(h, &["remote", "add", "origin", origin]);
+        let address = "git@git.example.org:team/app.git";
+        super::vcs::git(h, &["remote", "add", "upstream", address]);
         h.key("Ctrl+Shift+Comma");
         h.settle();
         let texts = connection_texts(h);
@@ -898,7 +898,7 @@ fn gitlab_host_comes_from_the_origin() {
     });
 }
 
-/// Узел из origin проекта токена из `GITLAB_TOKEN` не получает: адрес мог написать кто угодно.
+/// Узел из адреса удалённого токена из `GITLAB_TOKEN` не получает: адрес мог написать кто угодно.
 /// Узлу, который назван в настройках, он достаётся.
 #[test]
 fn token_from_the_environment_goes_only_to_the_configured_host() {
@@ -918,7 +918,7 @@ fn token_from_the_environment_goes_only_to_the_configured_host() {
     });
 }
 
-/// Без узла и без origin в карточке только поле адреса.
+/// Без узла и без удалённого в карточке только поле адреса.
 #[test]
 fn without_a_host_only_the_address_is_asked() {
     in_both_orders(&[], |h| {
@@ -1169,7 +1169,7 @@ fn another_gitlab_host_is_checked_at_once() {
     });
 }
 
-/// "Отключить" забывает токен и узел из настроек: карточка возвращается к узлу из origin.
+/// "Отключить" забывает токен и узел из настроек: карточка возвращается к узлу из адреса удалённого.
 #[test]
 fn disconnect_forgets_the_token_and_the_stored_host() {
     super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
@@ -1234,7 +1234,7 @@ fn github(ssh: Result<&str, &str>, gh: GhLogin) -> GithubStatus {
     }
 }
 
-/// Карточка GitHub есть и без origin: ключ работает под логином из ответа ssh, вход в `gh` виден, а
+/// Карточка GitHub есть и без удалённого: ключ работает под логином из ответа ssh, вход в `gh` виден, а
 /// кнопка повторной проверки нажимается.
 #[test]
 fn github_key_works_under_the_login_from_ssh() {

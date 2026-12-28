@@ -8,22 +8,22 @@ use std::{
 };
 
 use pepe_core::TextPosition;
+use pepe_ui::project_files::LIBRARY_DIRS;
 
 use crate::{
     infra::process::LOCAL_TIMEOUT,
+    lang::languages::Language,
     text::{UiText, t},
     vcs::git,
 };
-
-/// Каталоги, в которые не заходит обход проекта без git.
-const IGNORED_DIRS: [&str; 3] = ["target", "node_modules", "vendor"];
 
 /// Больше стольких файлов обход проекта без git не собирает.
 pub const MAX_FILES: usize = 200_000;
 
 /// Собирает файлы каталога `directory` (путь от корня `root`) и его подкаталогов по порядку имён,
-/// но не больше `max_files`. Скрытые каталоги и каталоги из `IGNORED_DIRS` пропускаются. Обход
-/// прекращается, как только `is_stale` скажет, что он больше не нужен.
+/// но не больше `max_files`. Скрытые каталоги, чужие библиотеки и собранное (`library_dirs` и
+/// `build_dirs` языков) пропускаются. Обход прекращается, как только `is_stale` скажет, что он
+/// больше не нужен.
 pub fn walk(
     root: &Path,
     directory: &Path,
@@ -40,9 +40,11 @@ pub fn walk(
             return;
         }
         let name = entry.file_name();
-        let is_searched = name
-            .to_str()
-            .is_some_and(|name| !name.starts_with('.') && !IGNORED_DIRS.contains(&name));
+        let is_searched = name.to_str().is_some_and(|name| {
+            !name.starts_with('.')
+                && !LIBRARY_DIRS.contains(&name)
+                && !Language::BUILD_DIRS.contains(&name)
+        });
         match entry.file_type() {
             Ok(kind) if kind.is_dir() && is_searched => {
                 walk(root, &directory.join(name), (files, max_files), is_stale)
@@ -231,6 +233,18 @@ mod tests {
         assert_eq!((full_list.paths.len(), full_list.is_truncated), (3, false));
         let cut_list = list(2);
         assert_eq!((cut_list.paths.len(), cut_list.is_truncated), (2, true));
+    }
+
+    /// Без git имена библиотек и собранного известны из описаний языков.
+    #[test]
+    fn libraries_and_build_results_are_left_out_without_git() {
+        let root = TempDir::new("walk-dirs");
+        for directory in ["vendor", "web/node_modules", "target", ".hidden", "src"] {
+            fs::create_dir_all(root.join(directory)).unwrap();
+            fs::write(root.join(directory).join("a"), "").unwrap();
+        }
+        let files = project_files(&root, &|| false).unwrap();
+        assert_eq!(files.paths, [PathBuf::from("src/a")]);
     }
 
     #[test]

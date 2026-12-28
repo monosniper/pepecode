@@ -8,11 +8,14 @@ use std::{
     time::Duration,
 };
 
+use pepe_ui::project_files::LIBRARY_DIRS;
+
 use crate::text::{Phrase, UiText, t};
 use crate::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
         git::{self, MergeRequest},
+        remotes::Remotes,
         review_copies::{self, ReviewCopy},
     },
 };
@@ -211,9 +214,9 @@ pub fn prepare(
 ) -> Result<PreparedRequest, String> {
     let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
 
-    let repository = repository(root, request, &cache)?;
+    let (repository, remote) = repository(root, request, &cache)?;
 
-    fetch(&cache, &repository, request, info)
+    fetch(&cache, (&repository, &remote), request, info)
 }
 
 /// Скачивает свежее состояние запроса, кладёт его в копию просмотра `copy`, если в ней всё ещё этот
@@ -225,8 +228,8 @@ pub fn refresh(
     copy: &ReviewCopy,
 ) -> Result<PreparedRequest, String> {
     let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
-    let repository = repository(root, request, &cache)?;
-    let result = fetch(&cache, &repository, request, info);
+    let (repository, remote) = repository(root, request, &cache)?;
+    let result = fetch(&cache, (&repository, &remote), request, info);
     review_copies::remove_forgotten(&cache, &repository);
     let fresh = result?;
     copy.show(&cache, &fresh, true)?;
@@ -239,10 +242,10 @@ pub(super) fn request_name(number: u64) -> String {
     safe_name(&format!("review-{number}"))
 }
 
-/// Скачивает запрос в `repository`.
+/// Скачивает запрос в `repository` с его удалённого `remote`.
 pub(super) fn fetch(
     cache: &Path,
-    repository: &Path,
+    (repository, remote): (&Path, &str),
     request: &MergeRequest,
     info: Option<RequestInfo>,
 ) -> Result<PreparedRequest, String> {
@@ -256,7 +259,7 @@ pub(super) fn fetch(
         .map(|target| format!("refs/heads/{target}"));
     let target = match known_target {
         Some(target) => Some(target),
-        None => main_branch(repository)?,
+        None => main_branch(repository, remote)?,
     };
     // Головы кладутся в ссылки просмотра: общий FETCH_HEAD перезаписывался бы соседним просмотром.
     let (head_reference, base_reference) = (
@@ -265,7 +268,7 @@ pub(super) fn fetch(
     );
     let source = format!("+{}:{head_reference}", request.reference);
     let target_reference = target.as_ref().map(|it| format!("+{it}:{base_reference}"));
-    let mut arguments = vec!["fetch", "--no-tags", "origin", &source];
+    let mut arguments = vec!["fetch", "--no-tags", remote, &source];
     arguments.extend(target_reference.as_deref());
     git::run(repository, &arguments, GIT_NETWORK_TIMEOUT)?;
     let resolve = |name: &str| {
@@ -293,9 +296,9 @@ pub(super) fn fetch(
     })
 }
 
-/// Основная ветка сервера: `refs/heads/...`.
-fn main_branch(repository: &Path) -> Result<Option<String>, String> {
-    let arguments = ["ls-remote", "--symref", "origin", "HEAD"];
+/// Основная ветка на сервере `remote`: `refs/heads/...`.
+fn main_branch(repository: &Path, remote: &str) -> Result<Option<String>, String> {
+    let arguments = ["ls-remote", "--symref", remote, "HEAD"];
     let remote_head = git::run(repository, &arguments, GIT_NETWORK_TIMEOUT)?;
     let branch = (remote_head.lines())
         .find_map(|line| line.strip_prefix("ref: ")?.split('\t').next())
@@ -304,13 +307,11 @@ fn main_branch(repository: &Path) -> Result<Option<String>, String> {
     Ok(branch.map(str::to_owned))
 }
 
-/// Каталоги зависимостей, которых нет в git: их ссылки кладутся в рабочий каталог просмотра.
-const DEPENDENCY_DIRECTORIES: [&str; 2] = ["vendor", "node_modules"];
 /// Глубина, до которой каталоги зависимостей ищутся в проекте.
 const MAX_DEPENDENCY_DEPTH: usize = 3;
 
 /// Кладёт в рабочий каталог просмотра `worktree` ссылки на каталоги зависимостей проекта
-/// `repository` (`vendor`, `node_modules`), которые git игнорирует и которых в `worktree` нет.
+/// `repository` (`library_dirs` языков), которые git игнорирует и которых в `worktree` нет.
 pub(super) fn link_dependencies(repository: &Path, worktree: &Path) {
     let mut dependencies = Vec::new();
     find_dependencies(repository, Path::new(""), 0, &mut dependencies);
@@ -349,10 +350,7 @@ fn find_dependencies(root: &Path, relative: &Path, depth: usize, dependencies: &
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || name == ".git" {
             continue;
         }
-        match DEPENDENCY_DIRECTORIES
-            .iter()
-            .any(|dependency| name == *dependency)
-        {
+        match LIBRARY_DIRS.iter().any(|dependency| name == *dependency) {
             true => dependencies.push(path),
             false if depth + 1 < MAX_DEPENDENCY_DEPTH => {
                 find_dependencies(root, &path, depth + 1, dependencies)
@@ -450,25 +448,33 @@ const INITIALIZING: &[u8] = b"initializing";
 /// Положена ли ссылка `relative` в просмотр `worktree` функцией `link_dependencies`.
 fn is_dependency_link(repository: &Path, worktree: &Path, relative: &Path) -> bool {
     fs::read_link(worktree.join(relative)).is_ok_and(|target| target == repository.join(relative))
-        && DEPENDENCY_DIRECTORIES
+        && LIBRARY_DIRS
             .iter()
             .any(|name| relative.file_name() == Some(name.as_ref()))
 }
 
-/// Локальный репозиторий запроса на слияние: открытый проект, если его origin - тот же репозиторий,
-/// иначе клон в каталоге кэша. Клон делается без содержимого файлов: git загрузит его, когда оно
-/// понадобится.
-fn repository(root: Option<&Path>, review: &MergeRequest, cache: &Path) -> Result<PathBuf, String> {
+/// Локальный репозиторий запроса на слияние и имя удалённого в нём, откуда запрос забирать:
+/// открытый проект, если один из его удалённых - тот же репозиторий, иначе клон в каталоге кэша.
+/// Клон делается без содержимого файлов: git загрузит его, когда оно понадобится.
+fn repository(
+    root: Option<&Path>,
+    review: &MergeRequest,
+    cache: &Path,
+) -> Result<(PathBuf, String), String> {
     let (host, review_port) = (review.host.split_once(':')).unwrap_or((&review.host, ""));
-    let has_same_origin = |root: &&Path| {
-        let origin =
-            git::run(root, &["remote", "get-url", "origin"], LOCAL_TIMEOUT).unwrap_or_default();
+    let same_remote = |root: &Path| {
+        let is_same = |remote: &&String| {
+            let arguments = ["remote", "get-url", remote.as_str()];
+            let address = git::run(root, &arguments, LOCAL_TIMEOUT).unwrap_or_default();
 
-        git::origin(&origin) == Some((host, review.repository.as_str()))
-            && web_port(&origin).is_none_or(|port| port == review_port)
+            git::host_and_path(&address) == Some((host, review.repository.as_str()))
+                && web_port(&address).is_none_or(|port| port == review_port)
+        };
+
+        Remotes::read(root).names().iter().find(is_same).cloned()
     };
-    if let Some(root) = root.filter(has_same_origin) {
-        return Ok(root.to_owned());
+    if let Some((root, remote)) = root.and_then(|root| Some((root, same_remote(root)?))) {
+        return Ok((root.to_owned(), remote));
     }
     // На разных портах одного узла бывают разные серверы.
     let clone_directory = (cache.join("repos"))
@@ -484,8 +490,10 @@ fn repository(root: Option<&Path>, review: &MergeRequest, cache: &Path) -> Resul
         };
         clone(&clone_directory, &addresses, GIT_NETWORK_TIMEOUT)?;
     }
+    // Имя удалённому в клоне дают настройки git пользователя (`clone.defaultRemoteName`).
+    let remote = Remotes::read(&clone_directory).of("").to_owned();
 
-    Ok(clone_directory)
+    Ok((clone_directory, remote))
 }
 
 /// Порт адреса `address`, если это https: пустой, когда он не назван. Порт ssh к серверу запросов не
@@ -658,10 +666,10 @@ mod tests {
         run(&server, &["checkout", "-q", "main"]);
         run(&project, &["init", "-q", "-b", "work"]);
         let address = server.to_string_lossy();
-        run(&project, &["remote", "add", "origin", &address]);
+        run(&project, &["remote", "add", "upstream", &address]);
         let link = "https://git.x/a/b/-/merge_requests/7/diffs";
         let request = git::parse_merge_request(link).unwrap();
-        let prepared = fetch(&cache, &project, &request, None).unwrap();
+        let prepared = fetch(&cache, (&project, "upstream"), &request, None).unwrap();
         assert_eq!(prepared.link, "https://git.x/a/b/-/merge_requests/7");
         assert_eq!((&*prepared.base, &*prepared.info.target), (&*base, "main"));
         assert_eq!(
@@ -671,8 +679,53 @@ mod tests {
         assert!(!project.join("a").exists());
         let missing_request =
             git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
-        let error = fetch(&cache, &project, &missing_request, None).unwrap_err();
+        let error = fetch(&cache, (&project, "upstream"), &missing_request, None).unwrap_err();
         assert!(error.contains("couldn't find remote ref"), "{error}");
+    }
+
+    /// Запрос берётся из открытого проекта, как бы ни звался удалённый с этим адресом и сколько бы их
+    /// ни было, а чужой - из клона.
+    #[test]
+    fn project_with_any_remote_of_the_request_is_used() {
+        let root = crate::infra::util::TempDir::new("request-remote");
+        let (project, cache) = (root.join("project"), root.join("cache"));
+        fs::create_dir(&project).unwrap();
+        let run = |directory: &Path, arguments: &[&str]| {
+            git::run(directory, arguments, LOCAL_TIMEOUT).unwrap();
+        };
+        run(&project, &["init", "-q"]);
+        run(&project, &["remote", "add", "fork", "git@git.x:me/b.git"]);
+        run(
+            &project,
+            &["remote", "add", "upstream", "https://git.x/a/b"],
+        );
+        let find = |link| {
+            let request = git::parse_merge_request(link).unwrap();
+
+            repository(Some(&project), &request, &cache)
+        };
+        assert_eq!(
+            find("https://git.x/a/b/-/merge_requests/7"),
+            Ok((project.clone(), "upstream".into()))
+        );
+        assert_eq!(
+            find("https://git.x/me/b/-/merge_requests/1"),
+            Ok((project.clone(), "fork".into()))
+        );
+        let clone = cache.join("repos/git.x/other/b");
+        fs::create_dir_all(&clone).unwrap();
+        run(&clone, &["init", "-q"]);
+        run(
+            &clone,
+            &["remote", "add", "server", "git@git.x:other/b.git"],
+        );
+        let author = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "начало"];
+        run(&clone, &[&author[..], &commit].concat());
+        assert_eq!(
+            find("https://git.x/other/b/-/merge_requests/1"),
+            Ok((clone, "server".into()))
+        );
     }
 
     #[test]
@@ -812,7 +865,7 @@ mod tests {
         };
         let cache = root.join("cache");
         let own = repository(Some(&root), &review("git.invalid:8443"), &cache);
-        assert_eq!(own.as_deref(), Ok(&*root));
+        assert_eq!(own, Ok((root.to_path_buf(), "origin".to_owned())));
         assert!(repository(Some(&root), &review("git.invalid:9443"), &cache).is_err());
         assert!(repository(Some(&root), &review("git.invalid"), &cache).is_err());
         run(
@@ -820,7 +873,7 @@ mod tests {
             &["remote", "set-url", "origin", "git@git.invalid:a/b.git"],
         );
         let by_ssh = repository(Some(&root), &review("git.invalid:8443"), &cache);
-        assert_eq!(by_ssh.as_deref(), Ok(&*root));
+        assert_eq!(by_ssh, Ok((root.to_path_buf(), "origin".to_owned())));
     }
 
     #[test]
