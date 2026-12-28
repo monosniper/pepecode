@@ -37,6 +37,12 @@ pub enum ViewerContentView {
         title: String,
         detail: String,
     },
+    /// Содержимое файла лежит в Git LFS, на диске - указатель.
+    Lfs {
+        /// Размер самого файла в байтах.
+        size: u64,
+        state: LfsStateView,
+    },
     Picture {
         size: (usize, usize),
         frames: usize,
@@ -75,6 +81,16 @@ pub enum ViewerContentView {
         button: String,
         unpacking: bool,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LfsStateView {
+    /// Не скачан, скачать можно.
+    Missing,
+    /// Скачивается; сколько уже есть, в процентах.
+    Pulling(usize),
+    /// Скачать нечем: нет программы `git-lfs`.
+    NoProgram,
 }
 
 pub struct ViewerContent;

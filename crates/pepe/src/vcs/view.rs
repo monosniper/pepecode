@@ -1,7 +1,16 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use pepe_lib::vcs::{
-    history::FileCommit, merge_requests::RequestInfo, repository::Operation, status::StatusEntry,
+    history::FileCommit,
+    merge_requests::RequestInfo,
+    repository::Operation,
+    status::StatusEntry,
+    submodules::{self, Submodule},
 };
 use pepe_ui::{
     draw::{NameColors, title::HeadingMark},
@@ -154,6 +163,8 @@ pub struct RepositoryView {
     pub operation: Option<Operation>,
     /// Изменённые, новые и игнорируемые пути.
     pub entries: Arc<Vec<StatusEntry>>,
+    /// Подмодули вместе с вложенными.
+    pub submodules: Arc<Vec<Submodule>>,
     /// Номер ответа git о состояниях: файл мог смениться, а его состояние остаться прежним.
     pub serial: u64,
 }
@@ -164,6 +175,61 @@ impl ViewType for Repository {
     type Publisher = SinglePublisher<super::Vcs>;
     type Id = ();
     type Value = RepositoryView;
+}
+
+/// Репозиторий файла `path` - основной или подмодуль - и коммит, от которого считаются изменения.
+/// `None` - файл не из рабочей копии или коммитов в ней нет.
+pub fn compared_commit_of(path: &Path, views: &ViewReader) -> Option<ComparedCommitView> {
+    let compared_commit = views.read::<ComparedCommit>(&())?;
+    let repository = views.read::<Repository>(&());
+    let submodule = repository.and_then(|it| submodules::containing(&it.submodules, path));
+
+    match submodule {
+        Some(submodule) => Some(ComparedCommitView {
+            toplevel: submodule.root.clone(),
+            commit: submodule.commit()?.to_owned(),
+            is_review: false,
+        }),
+        None => Some(compared_commit.clone()),
+    }
+}
+
+/// Путь файла от корня его репозитория - основного или подмодуля, а вне их - от корня проекта.
+pub fn path_in_repository(path: &Path, views: &ViewReader) -> String {
+    let repository = views.read::<Repository>(&());
+    let root = repository.map(|repository| {
+        let submodule = submodules::containing(&repository.submodules, path);
+
+        submodule.map_or(&repository.toplevel, |submodule| &submodule.root)
+    });
+    let root = root.filter(|root| path.starts_with(root));
+    let root = root.or(views.project());
+    let relative_path = root.map_or(path, |root| pepe_lib::infra::util::relative(path, root));
+
+    relative_path.to_string_lossy().into_owned()
+}
+
+/// Файлы раскрытых директорий, вместо содержимого которых на диске лежат указатели Git LFS.
+pub struct LfsPointers;
+
+impl ViewType for LfsPointers {
+    type Publisher = SinglePublisher<super::Vcs>;
+    type Id = ();
+    type Value = Arc<BTreeSet<PathBuf>>;
+}
+
+/// Содержимое файла скачивается из Git LFS или ждёт очереди; вида нет - не скачивается.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LfsPullView {
+    pub percent: usize,
+}
+
+pub struct LfsPull;
+
+impl ViewType for LfsPull {
+    type Publisher = SinglePublisher<super::Vcs>;
+    type Id = PathBuf;
+    type Value = LfsPullView;
 }
 
 /// Подпись кнопки, которая прерывает начатое действие.

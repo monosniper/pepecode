@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use super::lfs;
 use crate::infra::process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch};
 
 /// Срок команды пользователя. Хуки и отправка большой ветки длятся минутами, а зависшую команду
@@ -143,6 +144,10 @@ fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
     if let Some(ssh_command) = ssh_command(directory) {
         command.env("GIT_SSH_COMMAND", ssh_command);
     }
+    // О ходе `git-lfs` говорит только терминалу и файлу; файлом служит тот же stderr.
+    if arguments.iter().any(|argument| argument.as_ref() == "lfs") {
+        command.env("GIT_LFS_PROGRESS", "/dev/stderr");
+    }
 
     command
 }
@@ -229,6 +234,9 @@ const STAGES: [(&str, usize, usize); 4] = [
 
 /// Ход всей команды по строке git `Writing objects:  45% (9/20)`; `None` - строка не о ходе.
 fn percent(line: &str) -> Option<usize> {
+    if let Some(percent) = lfs::percent(line) {
+        return Some(percent);
+    }
     let (rest, start, share) = STAGES
         .iter()
         .find_map(|&(title, start, share)| Some((line.strip_prefix(title)?, start, share)))?;
@@ -248,7 +256,8 @@ fn without_progress(error_output: &str) -> String {
         let is_progress = message.contains("% (") && message.contains(": ")
             || message.starts_with("Enumerating objects:")
             || message.starts_with("Total ") && message.contains("(delta ")
-            || message.starts_with("Delta compression using");
+            || message.starts_with("Delta compression using")
+            || lfs::is_progress(message);
 
         (!is_progress).then_some(visible_line)
     });

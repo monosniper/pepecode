@@ -42,6 +42,7 @@ use crate::{
     files::view::ExpandedFolders,
     panes::view::{ShownFiles, text_area},
     texts::view::Text,
+    vcs::view::Repository,
 };
 
 /// Если работа не кончилась за столько кругов, она порождает сама себя.
@@ -289,6 +290,13 @@ impl Harness {
         let git_dir = views.read::<Project>(&()).map(|root| root.join(".git"));
         let mut watched_dirs: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
         watched_dirs.retain(|dir| Some(*dir) != git_dir.as_deref());
+        // У подмодулей каталоги git свои.
+        let repository = views.read::<Repository>(&());
+        let submodules = repository.map(|repository| &repository.submodules[..]);
+        let submodule_dirs: Vec<&PathBuf> = (submodules.unwrap_or_default().iter())
+            .filter_map(|submodule| submodule.git_dir())
+            .collect();
+        watched_dirs.retain(|dir| !submodule_dirs.iter().any(|it| it.as_path() == *dir));
         // За каталогом версий следит `Updates`.
         let versions = state.updates.setup.versions.as_deref();
         watched_dirs.retain(|dir| Some(*dir) != versions);

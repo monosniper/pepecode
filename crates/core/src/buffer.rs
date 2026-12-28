@@ -164,6 +164,8 @@ pub struct Buffer {
     pub(crate) line_break: &'static str,
     /// Файл прочитан как текст; иначе текст пуст и не правится.
     pub(crate) is_supported: bool,
+    /// Текст указателя, если на диске вместо содержимого лежит он.
+    pointer: Option<Arc<str>>,
     /// Кодировка, в которой текст пишется на диск.
     pub(crate) encoding: FileEncoding,
     known_lines: Box<KnownLines>,
@@ -234,6 +236,7 @@ impl Buffer {
             text,
             line_break,
             is_supported,
+            pointer: None,
             encoding,
             changes: VecDeque::new(),
         }
@@ -246,10 +249,19 @@ impl Buffer {
             text: Rope::new(),
             line_break: "\n",
             is_supported: false,
+            pointer: None,
             encoding: FileEncoding::UTF8,
             known_lines: Box::default(),
             revision: next_revision(),
             changes: VecDeque::new(),
+        }
+    }
+
+    /// Файл, содержимое которого лежит не на диске: вместо него там указатель с текстом `pointer`.
+    pub fn with_pointer(path: &Path, pointer: &str) -> Self {
+        Self {
+            pointer: Some(pointer.into()),
+            ..Self::without_text(path)
         }
     }
 
@@ -262,7 +274,14 @@ impl Buffer {
     }
 
     pub fn same_as(&self, snapshot: &Snapshot) -> bool {
-        self.encoding == snapshot.encoding && self.text == snapshot.text
+        self.encoding == snapshot.encoding
+            && self.text == snapshot.text
+            && self.pointer == snapshot.pointer
+    }
+
+    /// Текст указателя, который лежит на диске вместо содержимого файла.
+    pub fn pointer(&self) -> Option<&Arc<str>> {
+        self.pointer.as_ref()
     }
 
     pub fn encoding(&self) -> FileEncoding {
@@ -347,6 +366,7 @@ impl Buffer {
             path: self.path.clone(),
             text: self.text.clone(),
             encoding: self.encoding,
+            pointer: self.pointer.clone(),
             revision: self.revision,
         }
     }
@@ -619,6 +639,7 @@ pub struct Snapshot {
     pub(crate) path: PathBuf,
     pub(crate) text: Rope,
     pub(crate) encoding: FileEncoding,
+    pointer: Option<Arc<str>>,
     revision: u64,
 }
 
@@ -641,6 +662,11 @@ impl Snapshot {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Текст указателя, который лежит на диске вместо содержимого файла.
+    pub fn pointer(&self) -> Option<&Arc<str>> {
+        self.pointer.as_ref()
     }
 
     /// Тот же текст под другим путём: так он пишется в новый файл.

@@ -86,6 +86,28 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// Размер `part` в единицах размера `total` и сам `total`: "148.0" и "411.9 КБ".
+pub fn part_of_size(part: u64, total: u64) -> (String, String) {
+    let total_text = size(total);
+    let unit_size = match total {
+        0..1024 => 1.0,
+        _ => {
+            let shown: f64 = (total_text.split(' ').next())
+                .and_then(|number| number.parse().ok())
+                .unwrap_or(1.0);
+
+            // Степень 1024, в которой показан `total`.
+            1024_f64.powf((total as f64 / shown).log(1024.0).round())
+        }
+    };
+    let part_text = match unit_size {
+        1.0 => part.to_string(),
+        unit_size => format!("{:.1}", part as f64 / unit_size),
+    };
+
+    (part_text, total_text)
+}
+
 /// Проверяет, что `path` - обычный файл не больше `limit` байт: чтение канала или устройства могло
 /// бы не кончиться. Все чтения чужих путей (вкладки, строки мест, файлы от языкового сервера) идут
 /// через эту функцию или `read_regular`.

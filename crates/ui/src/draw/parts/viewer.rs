@@ -20,6 +20,7 @@ use crate::{
 };
 
 pub(crate) mod archive;
+pub(crate) mod lfs;
 pub(crate) mod pdf;
 
 /// Что в просмотре под нажатием.
@@ -38,6 +39,8 @@ pub enum ViewerSpot {
     Thumb(usize),
     /// Ссылка вкладки-страницы.
     MarkdownLink,
+    /// Кнопка заглушки файла LFS.
+    Lfs(lfs::LfsButton),
 }
 
 impl Painter<'_> {

@@ -267,11 +267,18 @@ impl JournalView {
     }
 }
 
+/// Чем показан открытый файл: от имени это не зависит, если на диске лежит указатель Git LFS.
+pub fn content_kind(path: &Path, views: &ViewReader) -> ContentKind {
+    let text = views.read::<Text>(&path.to_owned());
+
+    ContentKind::of_read(path, text.and_then(|text| text.snapshot.pointer()))
+}
+
 /// Нельзя ли править текст: о нём открыт вопрос о диске, его вкладка показывает не текст или это
 /// текст чата.
 pub fn is_read_only(path: &Path, views: &ViewReader) -> bool {
     (views.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some()
-        || !ContentKind::of(path).edits_text()
+        || !content_kind(path, views).edits_text()
         || is_transcript(path)
 }
 

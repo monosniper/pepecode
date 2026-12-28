@@ -3,6 +3,7 @@
 
 mod card;
 mod commit;
+mod guard;
 mod index;
 mod inline;
 mod lines;
@@ -42,6 +43,7 @@ use crate::{
     widget::{list::List, scroll::RowScroll, text_box::TextBox},
 };
 use card::{CARD, ShownChange};
+use guard::{GUARD, Guard};
 use inline::Header;
 use lines::TextChanges;
 use msg::{ChangeTotals, ChangesMsg, CommitRequest};
@@ -96,6 +98,8 @@ pub struct Changes {
     arrived_from: Option<PathBuf>,
     /// Окошко изменения.
     card: TrackedMap<ShownChange>,
+    /// Окошко о сдвиге подмодуля в индексе.
+    guard: TrackedMap<Guard>,
     /// Изменённые файлы для вкладки "Сравнение": с последнего коммита и с выбранной точки.
     files: TrackedMap<ComparedFiles>,
     since_files: TrackedMap<FilesSince>,
@@ -125,6 +129,10 @@ views_from_state! { Changes {
     }
     files: ComparedFiles[id: ()] => { ChangedFiles(id) }
     since_files: FilesSince[commit: String] => { FilesSincePoint(commit) }
+    guard: Guard[id: ()] => {
+        Area(GUARD),
+        Place(PlaceId { area: GUARD, parent: GUARD }),
+    }
     card: ShownChange[id: ()] => {
         Area(CARD),
         Place(PlaceId { area: CARD, parent: CARD }),
@@ -167,6 +175,7 @@ fn compared_files(rows: &[Row]) -> Vec<ComparedFile> {
     let files = rows.iter().filter_map(Row::file);
 
     files
+        .filter(|file| file.submodule.is_none())
         .filter(|file| seen_paths.insert(&file.path))
         .map(rows::ChangedFile::compared_file)
         .collect()
@@ -206,6 +215,7 @@ impl Changes {
         );
         let Some(repository) = self.repository.clone() else {
             self.close(cx);
+            self.guard.remove(&(), cx);
             self.segment.remove(&(), cx);
             self.files.remove(&(), cx);
             for commit in self.since_files.ids() {
@@ -233,6 +243,7 @@ impl Changes {
             self.branch_changed(&repository.branch, cx);
         }
         self.update_rows(cx);
+        self.sync_guard(cx);
         self.ask_totals(cx);
         self.ask_merge_message(cx);
         self.ask_points(cx);
@@ -240,11 +251,18 @@ impl Changes {
         self.sync_texts(cx);
     }
 
+    /// Строки изменений с последнего коммита.
+    fn commit_rows(&self, repository: &RepositoryView) -> Vec<Row> {
+        let submodules = (&*repository.toplevel, &repository.submodules[..]);
+
+        rows(files(&repository.entries, &self.totals, submodules))
+    }
+
     fn update_rows(&mut self, cx: &mut Cx<Self>) {
         let Some(repository) = &self.repository else {
             return;
         };
-        let commit_rows = rows(files(&repository.entries, &self.totals));
+        let commit_rows = self.commit_rows(repository);
         let segment = Segment(file_count(&commit_rows));
         if self.segment.get(&()) != Some(&segment) {
             self.segment.insert((), segment, cx);
@@ -311,7 +329,7 @@ impl Changes {
         }
         let rows = match &self.since_point {
             Some(since_point) => rows(since_point.files.clone()),
-            None => rows(files(&repository.entries, &self.totals)),
+            None => self.commit_rows(repository),
         };
         let first_file = rows.iter().position(|row| row.file().is_some());
         let message = self.message.take();
@@ -361,6 +379,7 @@ impl Component for Changes {
             ChangesMsg::AskLastCommit(purpose) => self.ask_last_commit(purpose, cx),
             ChangesMsg::Totals(serial, answer) => self.totals_received(serial, answer, cx),
             ChangesMsg::IndexChanged(reply) => self.index_changed(reply, cx),
+            ChangesMsg::SubmodulesUnstaged(reply) => self.submodules_unstaged(reply, cx),
             ChangesMsg::Committed(request, reply) => self.handle_commit_result(request, reply, cx),
             ChangesMsg::RepeatCommit { without_hooks } => self.repeat_commit(without_hooks, cx),
             ChangesMsg::LastCommit(purpose, answer) => {
@@ -429,6 +448,7 @@ impl Component for Changes {
         match area {
             AreaId::PanelList => self.tab_input(input, cx),
             AreaId::ChangeCard => self.card_input(input, cx),
+            AreaId::CommitGuard => self.guard_input(input, cx),
             AreaId::DiffHeader(path) => {
                 if let Input::Pointer {
                     button: Button::Left,
@@ -453,6 +473,7 @@ impl Component for Changes {
         match area {
             AreaId::PanelList => Some(self.tab_hit_test(at, now, views)),
             AreaId::ChangeCard => Some(self.card_hit_test(at, views)),
+            AreaId::CommitGuard => self.guard_hit_test(at, views),
             AreaId::DiffHeader(path) => self.header_hit_test(path, at, views),
             _ => None,
         }
@@ -470,6 +491,7 @@ impl Component for Changes {
         match area {
             AreaId::PanelList => self.tab_paint(rect, now, (style, views), out),
             AreaId::ChangeCard => self.card_paint(now, (style, views), out),
+            AreaId::CommitGuard => self.guard_paint((style, views), out),
             AreaId::DiffHeader(path) => self.header_paint((path, rect), now, (style, views), out),
             _ => {}
         }

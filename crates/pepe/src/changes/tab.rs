@@ -139,7 +139,7 @@ impl ComputeView<Area> for Tab {
 
 impl Tab {
     fn edges(&self, style: &UiStyle) -> Vec<(f64, f64)> {
-        change_row_edges(style, self.rows.iter().map(|row| row.file().is_none()))
+        change_row_edges(style, self.rows.iter().map(Row::height))
     }
 
     /// Вызывает `callback` со строками списка в пикселях.
@@ -298,6 +298,11 @@ impl Changes {
 
     fn list_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         match action {
+            KeyAction::ListAccept
+            | KeyAction::GitOpenFile
+            | KeyAction::ListOpenAside
+            | KeyAction::GitRevertFile
+                if self.refuse_submodule(action, cx) => {}
             KeyAction::ListAccept => self.compare_selected(cx),
             KeyAction::GitOpenFile => self.open_selected(false, cx),
             KeyAction::ListOpenAside => self.open_selected(true, cx),
@@ -360,6 +365,10 @@ impl Changes {
             ChangesSpot::Row(row) => {
                 self.focus_part(Part::List, cx);
                 self.edit_list(cx, |list, _, _| list.select_without_scroll(row));
+                let selected = self.tab.get(&()).and_then(Tab::selected_file);
+                if selected.is_some_and(|file| file.submodule.is_some()) {
+                    return;
+                }
                 let is_aside = cx
                     .views()
                     .are_modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
@@ -442,12 +451,13 @@ impl Changes {
             return;
         };
         let has_button = file.group.button().is_some();
+        let is_submodule = file.submodule.is_some();
         let is_staged = file.group == super::rows::Group::Staged;
         let actions = [
             (KeyAction::GitStage, has_button),
-            (KeyAction::GitRevertFile, has_button),
-            (KeyAction::GitOpenFile, true),
-            (KeyAction::ListOpenAside, true),
+            (KeyAction::GitRevertFile, has_button && !is_submodule),
+            (KeyAction::GitOpenFile, !is_submodule),
+            (KeyAction::ListOpenAside, !is_submodule),
             (KeyAction::PathCopy, true),
             (KeyAction::PathCopyFromRoot, true),
             (KeyAction::PathCopyName, true),

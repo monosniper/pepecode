@@ -1,6 +1,7 @@
 //! Вопросы git о проекте: ветки, состояния файлов, слежка за `.git`.
 
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -10,12 +11,12 @@ use pepe_lib::{
     vcs::{
         git::statuses,
         repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
-        status::{STATUS_COMMAND, StatusEntry, entries, name_statuses},
+        status::RepositoryStatus,
+        submodules::Submodule,
     },
 };
 use pepe_ui::{
     draw::title::{HeadingMark, MarkKind},
-    git_status::GitStatuses,
     text::{Phrase, UiText, t},
 };
 
@@ -24,8 +25,8 @@ use super::{
     branch_actions::COMPARED,
     branches::{KNOWN_BRANCHES, REMOTE_BRANCHES},
     msg::{LocalBranches, VcsMsg},
-    output_or_none,
     remote::SERVER_COMMITS,
+    submodules::{colored_names, repository_status},
     view::{BranchLabelView, ComparedCommitView, RepositoryView},
 };
 use crate::{
@@ -44,7 +45,7 @@ use crate::{
         msg::{Purpose, RequirementAnswer, RequirementQuestion},
     },
     status::msg::StatusMsg,
-    system::{FileChange, GitOutput, System, WatchEvent},
+    system::{FileChange, StatusAnswer, System, WatchEvent},
 };
 
 /// Каталоги, в которых git хранит HEAD, индекс и ветки проекта `root`: у рабочей копии `git
@@ -122,6 +123,8 @@ impl Vcs {
         self.output.remove(&(), cx);
         self.forget_repo(cx);
         self.git_watches.clear();
+        self.submodule_watches.clear();
+        self.forget_lfs(cx);
         // Ветки origin прежнего проекта больше не нужны, а чтение у нового начинается сразу.
         cx.cancel(KNOWN_BRANCHES);
         cx.cancel(REMOTE_BRANCHES);
@@ -334,6 +337,7 @@ impl Vcs {
         if std::mem::take(&mut self.has_git_dir_changed) {
             self.ask_local_branches(cx);
         }
+        self.ask_lfs_pointers(false, cx);
         if !self.has_project() || self.review().is_some() {
             return;
         }
@@ -341,14 +345,7 @@ impl Vcs {
         let (request, root) = (self.status_request, self.root.clone());
         let cache_key = format!("status {}", root.display());
         let query = Query::new(WorkQueue::Git, move |system| {
-            let toplevel = system.git(&root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT);
-            let outputs = toplevel.and_then(|toplevel| {
-                Ok((toplevel, system.git(&root, &STATUS_COMMAND, LOCAL_TIMEOUT)?))
-            });
-            let output =
-                outputs.map(|(toplevel, statuses)| format!("{}\0{statuses}", toplevel.trim_end()));
-
-            GitOutput(output.ok())
+            StatusAnswer(repository_status(system, &root).map(Arc::new))
         });
         let query = query
             .cached_for(DependsOn::Project, cache_key)
@@ -359,26 +356,33 @@ impl Vcs {
     pub(super) fn statuses_received(
         &mut self,
         request: u64,
-        answer: Answer<GitOutput>,
+        answer: Answer<StatusAnswer>,
         cx: &mut Cx<Self>,
     ) {
         if request != self.status_request || !self.has_project() {
             return;
         }
-        let output = output_or_none(answer);
+        let status = match answer {
+            Answer::Cached(StatusAnswer(status)) | Answer::Fresh(StatusAnswer(status)) => status,
+            Answer::Failed => None,
+        };
         // Git не ответил: известные состояния вернее пустых.
-        if output.is_none()
+        if status.is_none()
             && self.local_branches.has_repo()
             && self.file_decorations.get(&ComponentId::Vcs).is_some()
         {
             return;
         }
-        let output = output.unwrap_or_default();
-        let (toplevel, records) = output.split_once('\0').unwrap_or_default();
-        let entries = Arc::new(entries(records));
-        let statuses = name_statuses(Path::new(toplevel), &entries);
-        let statuses = Arc::new(GitStatuses::new(&self.root, statuses));
-        self.publish_repository(Some(entries), cx);
+        let status = status.unwrap_or_else(|| {
+            Arc::new(RepositoryStatus {
+                toplevel: PathBuf::new(),
+                entries: Vec::new(),
+                submodules: Vec::new(),
+            })
+        });
+        let statuses = Arc::new(colored_names(&self.root, &status));
+        self.watch_submodules(&status, cx);
+        self.publish_repository(Some(&status), cx);
         let decorations = FileDecorationsView::Git {
             root: self.root.clone(),
             statuses,
@@ -389,14 +393,35 @@ impl Vcs {
         }
     }
 
-    /// Публикует репозиторий с состояниями `entries`; без них остаются прежние. Пока состояний нет,
-    /// вида нет: список изменений был бы пуст, а это неправда.
-    fn publish_repository(&mut self, entries: Option<Arc<Vec<StatusEntry>>>, cx: &mut Cx<Self>) {
+    /// Следит за каталогами git подмодулей: они лежат отдельно от каталога проекта.
+    fn watch_submodules(&mut self, status: &RepositoryStatus, cx: &mut Cx<Self>) {
+        let git_dirs: Vec<&PathBuf> = (status.submodules.iter())
+            .filter_map(Submodule::git_dir)
+            .collect();
+        self.submodule_watches
+            .retain(|dir, _| git_dirs.contains(&dir));
+        for dir in git_dirs {
+            if !self.submodule_watches.contains_key(dir) {
+                let subscription = cx.subscribe(GitWatch(dir.clone()), VcsMsg::GitDirChanged);
+                self.submodule_watches.insert(dir.clone(), subscription);
+            }
+        }
+    }
+
+    /// Публикует репозиторий с состояниями из `status`; без них остаются прежние. Пока состояний
+    /// нет, вида нет: список изменений был бы пуст, а это неправда.
+    fn publish_repository(&mut self, status: Option<&RepositoryStatus>, cx: &mut Cx<Self>) {
         let old = self.repository.get(&());
-        let is_fresh = entries.is_some();
-        let entries = entries.or_else(|| old.map(|old| Arc::clone(&old.entries)));
+        let is_fresh = status.is_some();
+        let known = match status {
+            Some(status) => Some((
+                Arc::new(status.entries.clone()),
+                Arc::new(status.submodules.clone()),
+            )),
+            None => old.map(|old| (Arc::clone(&old.entries), Arc::clone(&old.submodules))),
+        };
         let git_dir = self.local_branches.git_dirs.first();
-        let (Some(entries), Some(git_dir)) = (entries, git_dir) else {
+        let (Some((entries, submodules)), Some(git_dir)) = (known, git_dir) else {
             self.repository.remove(&(), cx);
             return;
         };
@@ -407,6 +432,7 @@ impl Vcs {
             branch: self.local_branches.current_branch.clone(),
             operation: self.local_branches.operation,
             entries,
+            submodules,
             serial,
         };
         if old != Some(&repository) {
@@ -419,8 +445,11 @@ impl Vcs {
         match all {
             true => cx.invalidate_answers(WorkQueue::Git, Invalidation::All),
             false => {
-                for path in paths {
-                    cx.invalidate_answers(WorkQueue::Git, Invalidation::File(path.clone()));
+                // Ответ о директории устарел вместе с ответами о её файлах.
+                let folders = paths.iter().filter_map(|path| path.parent());
+                let folders: BTreeSet<&Path> = folders.collect();
+                for path in paths.iter().map(PathBuf::as_path).chain(folders) {
+                    cx.invalidate_answers(WorkQueue::Git, Invalidation::File(path.to_owned()));
                 }
             }
         }

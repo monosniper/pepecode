@@ -1,17 +1,20 @@
 //! Работа с git: служебные команды и разбор их вывода (`git`, `status`), команды по просьбе
 //! пользователя (`user_command`), содержимое файлов из истории (`objects`), ветки и состояние
 //! репозитория (`repository`), ответы сервера (`remote`), защита от программ из настроек
-//! репозитория (`config_overrides`), отчёт о подключениях и просмотр ветки в отдельном окне.
+//! репозитория (`config_overrides`), подмодули (`submodules`) и файлы LFS (`lfs`), отчёт о
+//! подключениях и просмотр ветки в отдельном окне.
 
 mod config_overrides;
 pub mod connections;
 pub mod git;
 pub mod history;
+pub mod lfs;
 pub mod merge_requests;
 pub mod objects;
 pub mod points;
 pub mod remote;
 pub mod repository;
 pub mod status;
+pub mod submodules;
 pub mod tokens;
 pub mod user_command;

@@ -55,7 +55,39 @@ pub struct Git {
     pub info: Result<Option<RequestInfo>, String>,
     /// Проекты запущенных окон.
     pub launches: Vec<PathBuf>,
+    pub lfs: Lfs,
     objects: Objects,
+}
+
+/// Поддельный `git lfs pull`.
+#[derive(Default)]
+pub struct Lfs {
+    /// Что он запишет на место указателя; `None` - ничего.
+    pub content: Option<Vec<u8>>,
+    /// Отказ сервера; пустой - его нет.
+    pub refusal: &'static str,
+    /// Ход, о котором он сообщит, в процентах.
+    pub percents: Vec<usize>,
+}
+
+impl Lfs {
+    fn pull(&self, dir: &Path, path: &str, observer: &Observer) -> UserResult {
+        for &percent in &self.percents {
+            (observer.on_percent)(percent);
+        }
+        let (output, log) = (String::new(), self.refusal.to_owned());
+        if !(observer.is_needed)() {
+            return UserResult::Stopped;
+        }
+        if !self.refusal.is_empty() {
+            return UserResult::Refused { output, log };
+        }
+        if let Some(content) = &self.content {
+            std::fs::write(dir.join(path), content).unwrap();
+        }
+
+        UserResult::Done { output, log }
+    }
 }
 
 impl Git {
@@ -88,6 +120,9 @@ impl Git {
         self.calls.push(arguments.join(" "));
         if arguments.contains(&self.failing) {
             return Err("нет ответа".into());
+        }
+        if let [.., "lfs", "pull", "--include", path] = arguments {
+            return Ok(self.lfs.pull(dir, path, observer));
         }
         let author = ["-c", "user.name=Мария Котова", "-c", "user.email=m@k"];
         let arguments = [&author[..], arguments].concat();
@@ -145,6 +180,7 @@ impl Default for Git {
             prepared: None,
             info: Ok(None),
             launches: Vec::new(),
+            lfs: Lfs::default(),
             objects: Objects::default(),
         }
     }

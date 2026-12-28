@@ -199,11 +199,17 @@ impl Component for Texts {
                 if self.open_texts.get(&path).is_some_and(is_same_revision)
                     && let Some(open_text) = self.open_texts.get_mut(&path, cx)
                 {
+                    let old_kind = open_text.content_kind(&path);
                     open_text.reload(buffer, stamp, now);
+                    let is_same_kind = old_kind == open_text.content_kind(&path);
                     open_text.set_detected_indentation(detected_indentation);
                     open_text.update_indentation(&path, &views, now);
                     // После перечитывания мигание начинается заново.
                     self.blink_start = Some(cx.now);
+                    if !is_same_kind {
+                        self.remove_places(&path, cx);
+                        self.add_places(&path, cx);
+                    }
                 }
             }
             TextsMsg::Save { paths, overwrite } => {
@@ -569,7 +575,7 @@ impl Component for Texts {
         if let Some(open_text) = self
             .open_texts
             .get(path)
-            .filter(|_| ContentKind::of(path).edits_text())
+            .filter(|open_text| open_text.content_kind(path).edits_text())
         {
             if !open_text.editor().buffer().is_supported() {
                 return paint::binary((path, open_text.bytes()), rect.area(), (style, views), out);

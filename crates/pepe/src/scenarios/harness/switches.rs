@@ -206,6 +206,11 @@ impl Harness {
         self.system.state().chosen_folder = folder;
     }
 
+    /// Файл, который выберут в системном окне выбора программы.
+    pub fn choose_program(&self, program: Option<PathBuf>) {
+        self.system.state().chosen_program = program;
+    }
+
     /// Чем кончится следующее из ещё не отвеченных системных окон сохранения: выбранный файл, `None` -
     /// отказ, ошибка - окно не открылось.
     pub fn answer_save_dialog(&self, answer: Result<Option<PathBuf>, &str>) {

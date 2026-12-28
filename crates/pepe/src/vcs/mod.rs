@@ -5,6 +5,7 @@
 mod branch_actions;
 mod branch_form;
 mod branches;
+mod lfs;
 mod lines;
 pub mod msg;
 mod output;
@@ -13,6 +14,7 @@ mod remote;
 mod request_panel;
 mod requests;
 mod review;
+mod submodules;
 mod title_anchor;
 mod toasts;
 pub mod view;
@@ -60,6 +62,7 @@ use crate::{
 };
 use branch_form::{BranchFormState, FORM_AREA};
 use branches::{BRANCHES_AREA, Branches};
+use lfs::{FoundLfsPointers, Pull};
 use msg::{LocalBranches, VcsMsg};
 use output::{OUTPUT_AREA, Output};
 use request_panel::RequestPanel;
@@ -68,8 +71,8 @@ use review::Review;
 use toasts::Toasts;
 use view::{
     AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, BlameColumn, BlameColumnView, BranchLabel,
-    BranchLabelView, ComparedCommit, ComparedCommitView, DIVIDER_GRAB_WIDTH, OpenedRequest,
-    Repository, RepositoryView, STATUS_DELAY, TOASTS_AREA, blame_column_width,
+    BranchLabelView, ComparedCommit, ComparedCommitView, DIVIDER_GRAB_WIDTH, LfsPointers, LfsPull,
+    OpenedRequest, Repository, RepositoryView, STATUS_DELAY, TOASTS_AREA, blame_column_width,
 };
 
 use writes::{Purpose, RunningWrite, WaitingWrites};
@@ -124,6 +127,11 @@ pub struct Vcs {
     focused: bool,
     /// Слежка за каталогами git проекта.
     git_watches: BTreeMap<PathBuf, Subscription>,
+    /// Слежка за каталогами git подмодулей.
+    submodule_watches: BTreeMap<PathBuf, Subscription>,
+    lfs_pointers: TrackedMap<FoundLfsPointers>,
+    /// Скачивания файлов LFS: идущее и ждущие.
+    lfs_pulls: TrackedMap<Pull>,
     blame_columns: TrackedMap<BlameColumnState>,
     branches: TrackedMap<Branches>,
     /// Ветки origin для окошка веток.
@@ -187,6 +195,8 @@ views_from_state! { Vcs {
         Place(PlaceId { area: OUTPUT_AREA, parent: OUTPUT_AREA }),
     }
     repository: RepositoryView[id: ()] => { Repository(id) }
+    lfs_pointers: FoundLfsPointers[id: ()] => { LfsPointers(id) }
+    lfs_pulls: Pull[path: PathBuf] => { LfsPull(path) }
     compared_commit: ComparedCommitView[id: ()] => { ComparedCommit(id) }
     heading: BranchLabelView[id: ()] => { BranchLabel(id) }
     file_decorations: FileDecorationsView[id: ComponentId] => { FileDecorations(id) }
@@ -397,6 +407,7 @@ impl Component for Vcs {
         ViewTypeId::Window,
         ViewTypeId::Text,
         ViewTypeId::ShownFiles,
+        ViewTypeId::ExpandedFolders,
     ];
     type Msg = VcsMsg;
     type Event = crate::exec::Never;
@@ -416,6 +427,11 @@ impl Component for Vcs {
             VcsMsg::LocalBranches(Answer::Failed) => {}
             VcsMsg::HeadMoved { root, answer } => self.head_moved(&root, answer, cx),
             VcsMsg::Statuses(request, answer) => self.statuses_received(request, answer, cx),
+            VcsMsg::LfsPointersFound(folder, answer) => {
+                self.lfs_pointers_found(folder, answer, cx);
+            }
+            VcsMsg::PullLfs(path) => self.pull_lfs(path, cx),
+            VcsMsg::CancelLfsPull(path) => self.cancel_lfs_pull(&path, cx),
             VcsMsg::Blamed {
                 path,
                 revision,
@@ -616,6 +632,7 @@ impl Component for Vcs {
                 self.focused = focused;
             }
             ViewId::Text(path) => self.text_changed(path, cx),
+            ViewId::ExpandedFolders(()) => self.ask_lfs_pointers(true, cx),
             ViewId::ShownFiles(()) => {
                 self.ask_shown_blame(cx);
                 self.follow_shown_file(cx);
@@ -670,6 +687,8 @@ impl Component for Vcs {
             git_requirement_asked: self.git_requirement_asked,
             focused: self.focused,
             git_watches: std::mem::take(&mut self.git_watches),
+            submodule_watches: std::mem::take(&mut self.submodule_watches),
+            lfs_pointers: std::mem::take(&mut self.lfs_pointers),
             remote_branches: std::mem::take(&mut self.remote_branches),
             opened_count: self.opened_count,
             authors_width: self.authors_width,
