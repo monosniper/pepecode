@@ -10,12 +10,15 @@ mod line;
 pub mod msg;
 mod paint;
 mod replace;
+mod scope;
+mod scope_list;
 mod symbols;
 pub mod view;
 
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
+    sync::Arc,
     time::Instant,
 };
 
@@ -25,24 +28,25 @@ use grep::{Backdrop, PreviewedFile, ProjectSearch};
 use line::{SearchLine, SearchMode};
 use msg::{AfterSearch, SearchMsg};
 use pepe_core::{SearchFlags, Snapshot};
-use pepe_lib::keymap::Gesture;
+use pepe_lib::{keymap::Gesture, search::directories::ProjectDirectories};
 use pepe_ui::{
     draw::{
         DrawList, FieldLayout, Fonts, Scale, UiStyle,
         buttons::{FindButton, SearchToggle},
-        parts::{FindSpot, FinderSpot},
+        parts::{DIRECTORY_FIELD, FindSpot, FinderSpot},
     },
     keys::Mods,
     text::Phrase,
 };
+use scope_list::{ListKind, ScopeList};
 use symbols::SYMBOL_TARGET;
-use view::Prompt;
+use view::{Prompt, RecentScopes, RecentScopesView, SCOPE_LIST};
 
 use crate::{
     disk::msg::DiskEvent,
     exec::{
-        Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
-        ViewTypeId,
+        Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, TrackedValue, ViewId,
+        ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{
             Area, AreaId, AreaKey, HeldModifiers, OpenCause, Place, PlaceId, Point, Project, Rect,
@@ -89,6 +93,11 @@ pub struct Search {
     previewed_file: TrackedMap<PreviewedFile>,
     /// Есть, пока открыто окошко поиска по проекту.
     backdrop: TrackedMap<Backdrop>,
+    /// Открытый список под полем строки параметров.
+    scope_list: TrackedMap<ScopeList>,
+    recent_scopes: TrackedValue<RecentScopesView>,
+    /// Директории проекта, прочитанные последний раз.
+    directories: Arc<ProjectDirectories>,
     saved_search: SavedSearch,
     /// Проект, к которому относится `saved_search`.
     root: Option<PathBuf>,
@@ -129,6 +138,11 @@ views_from_state! { Search {
         Area(BACKDROP),
         Place(PlaceId { area: BACKDROP, parent: BACKDROP }),
     }
+    scope_list: ScopeList[id: ()] => {
+        Area(SCOPE_LIST),
+        Place(PlaceId { area: SCOPE_LIST, parent: SCOPE_LIST }),
+    }
+    recent_scopes: RecentScopesView[id: ()] => { RecentScopes(id) }
     previewed_file: PreviewedFile[path: PathBuf] => {
         Place(PlaceId { area: AreaKey { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: INPUT_LINE }),
     }
@@ -188,6 +202,8 @@ impl Search {
             SearchMode::Symbol(symbols) => symbols.cancel(cx),
             SearchMode::FileSymbol(_) => {}
             SearchMode::Grep(grep) => {
+                self.close_scope_list(cx);
+                self.remember_mask(&grep.scope.active_mask(), cx);
                 self.backdrop.remove(&(), cx);
                 self.close_project_search(*grep, cx);
             }
@@ -218,6 +234,8 @@ impl Search {
             flags: self.saved_search.flags,
             ..SavedSearch::default()
         };
+        *self.recent_scopes.get_mut(cx) = RecentScopesView::default();
+        self.directories = Arc::default();
     }
 }
 
@@ -226,12 +244,16 @@ impl Search {
         let Some(line) = self.line.get(&()) else {
             return;
         };
+        let is_replace_focused = line.replace_focused;
         let (is_find, is_by_name) = (
             matches!(line.mode, SearchMode::Find(_)),
             line.mode.name_list().is_some(),
         );
         let is_aside = action == KeyAction::ListOpenAside
             || cx.views().are_modifiers_held(Gesture::Aside.mods());
+        if self.run_scope_action(action, cx) {
+            return;
+        }
         match action {
             KeyAction::CommonCancel
             | KeyAction::FindInFile
@@ -253,7 +275,7 @@ impl Search {
                 if is_find =>
             {
                 match action {
-                    _ if line.replace_focused => self.replace_one(cx),
+                    _ if is_replace_focused => self.replace_one(cx),
                     KeyAction::FindSelectFound => self.select_found(cx),
                     _ => self.jump(if is_aside { -1 } else { 1 }, cx),
                 }
@@ -329,8 +351,15 @@ impl Search {
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
-        let (number, old_query) = (line.number, line.query_field.text().to_owned());
-        let is_edited = edit(line.focused_field(), number, cx) == FieldOutcome::Edited;
+        let (number, id) = (line.number, line.focused_id());
+        let old_query = line.query_field.text().to_owned();
+        let is_edited = edit(line.field_mut(id), number, cx) == FieldOutcome::Edited;
+        if id >= DIRECTORY_FIELD {
+            if is_edited {
+                self.scope_field_edited(id, cx);
+            }
+            return;
+        }
         // Список файлов составляется заново на каждую правку, даже если текст поля прежний.
         if line.query_field.text() != old_query
             || is_edited && matches!(line.mode, SearchMode::File(_))
@@ -358,6 +387,7 @@ impl Search {
     }
 
     fn toggle_replace(&mut self, cx: &mut Cx<Self>) {
+        self.focus_scope_field(None, cx);
         if let Some(line) = self.line.get_mut(&(), cx) {
             line.toggle_replace();
         }
@@ -375,7 +405,7 @@ impl Search {
         };
         let font_metrics = (cx.fonts(), cx.style().scale);
         if let Some(line) = self.line.get_mut(&(), cx) {
-            apply(line.field(id), (at.x - left, layout), font_metrics);
+            apply(line.field_mut(id), (at.x - left, layout), font_metrics);
         }
     }
 
@@ -402,6 +432,12 @@ impl Search {
         if !keeps_focus && let Some(grep) = self.grep_mut(cx) {
             grep.focused_preview = None;
         }
+        // Набранное в поле директории принимается до кнопки: заменять надо уже в ней.
+        match spot {
+            Some(FinderSpot::Find(FindSpot::Field(id))) => self.focus_field(id, cx),
+            Some(FinderSpot::Scope(_)) => {}
+            _ => self.focus_scope_field(None, cx),
+        }
         match button {
             Some(FindButton::Close) => return self.close(cx),
             Some(FindButton::Expand) => return self.toggle_replace(cx),
@@ -419,11 +455,12 @@ impl Search {
                 self.with_field_at((id, at), cx, |field, pointer, font_metrics| {
                     field.press(pointer, (clicks, is_shift_held), font_metrics);
                 });
-                if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.replace_focused = id == 1;
+                if id == DIRECTORY_FIELD {
+                    self.open_scope_list(ListKind::Directories, cx);
                 }
                 cx.capture_pointer(PointerCapture::FieldSelection);
             }
+            Some(FinderSpot::Scope(spot)) => self.press_scope(spot, cx),
             Some(FinderSpot::Find(FindSpot::Switch(switch))) => self.toggle(switch, cx),
             Some(FinderSpot::Check(row)) => self.toggle_excluded(row, cx),
             Some(FinderSpot::Line(row)) if self.grep().is_some() => {
@@ -474,7 +511,11 @@ impl Component for Search {
     fn handle(&mut self, msg: SearchMsg, cx: &mut Cx<Self>) {
         match msg {
             SearchMsg::Find { cause, replace } => self.open_find(cause, replace, cx),
-            SearchMsg::Grep { cause, replace } => self.open_grep(cause, replace, cx),
+            SearchMsg::Grep {
+                cause,
+                replace,
+                start,
+            } => self.open_grep(cause, (replace, start), cx),
             SearchMsg::File(cause) => self.open_files(cause, cx),
             SearchMsg::FileSymbol(cause) => self.open_file_symbols(cause, cx),
             SearchMsg::Symbol(cause) => self.open_symbols(cause, cx),
@@ -490,6 +531,13 @@ impl Component for Search {
                 all: replaced_count,
             } => self.replacement_sent(revision, replaced_count, cx),
             SearchMsg::FilesListed { root, answer } => self.scan_finished(root, answer, cx),
+            SearchMsg::DirectoriesListed { root, answer } => {
+                self.directories_listed(&root, answer, cx)
+            }
+            SearchMsg::DirectoryChecked { directory, answer } => {
+                self.directory_checked(directory, answer, cx)
+            }
+            SearchMsg::RestoreRecentScopes(saved) => self.restore_recent_scopes(saved, cx),
             SearchMsg::Ranked(answer) => self.ranking_received(answer, cx),
             SearchMsg::ProjectMatches(answer) => self.results_received(answer, cx),
             SearchMsg::SymbolsFound(server, reply) => self.symbols_found(server, reply, cx),
@@ -523,6 +571,7 @@ impl Component for Search {
             Event::Disk(DiskEvent::ReplaceFinished) => self.replace_finished(cx),
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {
                 self.move_grep_paths((old, new), cx);
+                self.move_scopes((old, new), cx);
                 self.files_moved(cx);
             }
             _ => {}
@@ -551,12 +600,16 @@ impl Component for Search {
         }
     }
 
-    fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        if *area == AreaId::ScopeList {
+            return self.scope_list_input(input, cx);
+        }
         match input {
             Input::Action(action, _) => self.run_action(action, cx),
             Input::Text(text) => self.edit_field(cx, |field, _, _| field.insert_typed(&text)),
             Input::Close => self.close(cx),
             Input::FocusChild(child) => {
+                self.focus_scope_field(None, cx);
                 if let Some(grep) = self.grep_mut(cx) {
                     grep.focused_preview = Some(child);
                 }
@@ -584,7 +637,11 @@ impl Component for Search {
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
-        (*area == AreaId::InputLine).then(|| self.hit_info_at(at, now, views))
+        match area {
+            AreaId::InputLine => Some(self.hit_info_at(at, now, views)),
+            AreaId::ScopeList => self.scope_list_hit(at, now, views),
+            _ => None,
+        }
     }
 
     fn paint(
@@ -598,6 +655,7 @@ impl Component for Search {
     ) {
         match area {
             AreaId::Backdrop => self.paint_backdrop((style, views), out),
+            AreaId::ScopeList => self.paint_scope_list(now, (style, views), out),
             _ => self.draw(now, (style, views), out),
         }
     }
@@ -612,7 +670,10 @@ impl Component for Search {
             SearchMode::Symbol(symbols) => (&symbols.list, symbols.search_deadline),
             SearchMode::FileSymbol(symbols) => (&symbols.list, None),
         };
-        let scroll = list.animation_end(now).map(|at| Deadline {
+        let scope_list = self.scope_list.get(&());
+        let scope_end = scope_list.and_then(|list| list.animation_end(now));
+        let scroll_end = list.animation_end(now).max(scope_end);
+        let scroll = scroll_end.map(|at| Deadline {
             at,
             redraw: RedrawNeed::UntilDeadline,
             name: SCROLL_DEADLINE,
@@ -632,12 +693,13 @@ impl Component for Search {
         self.run_symbol_search(cx);
     }
 
-    /// Закрывает строку и забывает найденное; переключатели и файлы проекта остаются.
+    /// Закрывает строку и забывает найденное; переключатели, файлы проекта и недавние маски остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Self {
             saved_search: self.state_after_panic(),
             root: self.root.take(),
             opened_count: self.opened_count,
+            recent_scopes: std::mem::take(&mut self.recent_scopes),
             ..Self::default()
         };
     }

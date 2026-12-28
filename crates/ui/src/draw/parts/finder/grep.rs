@@ -9,6 +9,7 @@ use super::{
         RowBackground, Surface, find::switch_rects, visible_rows,
     },
     FinderSpot, ListArea, draw_footer, row_state,
+    scope::{DIRECTORY_FIELD, MASK_FIELD, PILL, SCOPE_ROW, ScopeLayout, ScopeSpot, ScopeView},
 };
 use crate::{
     draw::{
@@ -27,6 +28,9 @@ use crate::{
 pub struct GrepLayout {
     pub rect: Rect,
     query: FieldLayout,
+    /// Плашка в поле запроса; `None` - поиск не сужен.
+    pill: Option<Rect>,
+    scope: ScopeLayout,
     replace: Option<(FieldLayout, Rect)>,
     switches: [(SearchToggle, Rect); 3],
     body: Rect,
@@ -39,8 +43,8 @@ pub struct GrepLayout {
 }
 
 impl GrepLayout {
-    /// Раскладывает окошко посередине области `area`; `has_replace` - с полем замены.
-    pub fn new(painter: &Painter, area: PixelRect, has_replace: bool) -> Self {
+    /// Раскладывает окошко посередине области `area`.
+    pub fn new(painter: &Painter, area: PixelRect, shape: GrepShape) -> Self {
         let scale = painter.style.scale;
         let margin = scale.size(GREP_MARGIN);
         let width = painter
@@ -82,7 +86,7 @@ impl GrepLayout {
                 surface_color: painter.style.theme.raised,
             }),
         };
-        let replace = has_replace.then(|| {
+        let replace = shape.has_replace.then(|| {
             let cut_width = (full_field.width + gap) / 2.0;
             query.rect.width -= cut_width;
             query.text.1 = (query.text.1 - cut_width).max(0.0);
@@ -110,6 +114,30 @@ impl GrepLayout {
 
             (field, button)
         });
+        let pill = (!shape.summary.is_empty()).then(|| {
+            let status_width = painter.width(Face::Small, shape.status) + painter.scaled(PILL_GAP);
+            let right = query.rect.right() - painter.scaled(8.0);
+            let room = right - status_width - text_left;
+            let wanted_width = painter.pill_width(shape.summary);
+            // Запросу остаётся место, а длинная плашка обрезается.
+            let width = (room - painter.scaled(MIN_QUERY)).max(painter.scaled(MIN_PILL));
+            let width = wanted_width.min(width);
+            query.text.1 = (room - width - painter.scaled(10.0)).max(0.0);
+            let pill_height = scale.size(PILL);
+
+            Rect {
+                left: right - width,
+                top: top + (full_field.height as i32 - pill_height as i32) / 2,
+                width,
+                height: pill_height,
+            }
+        });
+        let scope_row = Rect {
+            top: top + (scale.size(FIELD) + scale.size(FIELD_GAP)) as i32,
+            width: width - 2.0 * padding,
+            height: scale.size(SCOPE_ROW),
+            ..full_field
+        };
         let footer_height = scale.size(LIST_FOOTER_HEIGHT);
         let body = Rect {
             left: rect.left,
@@ -136,6 +164,8 @@ impl GrepLayout {
         GrepLayout {
             rect,
             query,
+            pill,
+            scope: ScopeLayout::new(painter, scope_row, shape.has_directory),
             replace,
             switches: switch_rects(
                 painter,
@@ -162,11 +192,12 @@ impl GrepLayout {
         }
     }
 
-    /// Поле запроса, а при `replace` - поле замены.
-    pub fn field(&self, replace: bool) -> Option<FieldLayout> {
-        match replace {
-            false => Some(self.query),
-            true => self.replace.map(|(field, _)| field),
+    /// Поле `id`: запрос (0), замена (1), директория или маска.
+    pub fn field(&self, id: usize) -> Option<FieldLayout> {
+        match id {
+            DIRECTORY_FIELD | MASK_FIELD => self.scope.field(id),
+            1 => self.replace.map(|(field, _)| field),
+            _ => Some(self.query),
         }
     }
 
@@ -206,7 +237,7 @@ impl GrepLayout {
         view: &GrepView,
     ) -> Option<(FinderSpot, Rect, bool)> {
         let at = (x, y);
-        let is_disabled = view.bad || view.count == 0;
+        let is_disabled = view.is_replace_disabled();
         let find_part = |spot, rect, is_disabled| (FinderSpot::Find(spot), rect, is_disabled);
         let replace = self.replace.iter().flat_map(|(field, button)| {
             [
@@ -218,9 +249,20 @@ impl GrepLayout {
                 ),
             ]
         });
-        let mut parts = [find_part(FindSpot::Field(0), self.query.rect, false)]
-            .into_iter()
+        let scope_part = |(rect, part)| match part {
+            Ok(MASK_FIELD) => find_part(FindSpot::Field(MASK_FIELD), rect, !view.scope.is_masked),
+            Ok(id) => find_part(FindSpot::Field(id), rect, false),
+            Err(spot) => {
+                let is_disabled = spot == ScopeSpot::RecentMasks && !view.scope.is_masked;
+
+                (FinderSpot::Scope(spot), rect, is_disabled)
+            }
+        };
+        let pill = (self.pill).map(|rect| (FinderSpot::Scope(ScopeSpot::Reset), rect, false));
+        let mut parts = (pill.into_iter())
+            .chain([find_part(FindSpot::Field(0), self.query.rect, false)])
             .chain(replace)
+            .chain(self.scope.parts().map(scope_part))
             .chain(
                 (self.switches.iter())
                     .map(|&(switch, rect)| find_part(FindSpot::Switch(switch), rect, false)),
@@ -344,7 +386,7 @@ impl GrepLayout {
             _ => None,
         };
         let field_state = |index| FieldState {
-            focus: view.focus && view.on_replace == (index == 1),
+            focus: view.focus && view.scope.focus.is_none() && view.on_replace == (index == 1),
             hovered: hovered_spot == Some(FindSpot::Field(index)),
             is_error: false,
         };
@@ -352,16 +394,35 @@ impl GrepLayout {
         let field = self.query.rect;
         let at = (field.left + painter.scaled(8.0), field.top, field.height);
         painter.icon(Icon::Search, Size::S16, at, theme.dim);
+        let status_right = match self.pill {
+            Some(pill) => {
+                let is_hovered = hovered == Some(FinderSpot::Scope(ScopeSpot::Reset));
+                painter.pill(pill, view.summary, is_hovered);
+
+                pill.left
+            }
+            None => field.right(),
+        };
         let at = (
-            field.right() - painter.scaled(10.0) - painter.width(Face::Small, view.status),
+            status_right - painter.scaled(10.0) - painter.width(Face::Small, view.status),
             scale.centered(Face::Small, field.top, field.height),
         );
         let color = if view.bad { theme.error } else { theme.dim };
         painter.write(Face::Small, view.status, at, color);
         painter.switches(&self.switches, view.switches, hovered_spot);
+        let hovered_part = match hovered {
+            Some(FinderSpot::Scope(spot)) => Some(Err(spot)),
+            Some(FinderSpot::Find(FindSpot::Field(id))) => Some(Ok(id)),
+            _ => None,
+        };
+        let scope = ScopeView {
+            focus: view.scope.focus.filter(|_| view.focus),
+            ..view.scope
+        };
+        self.scope.paint(painter, &scope, hovered_part);
         if let Some((input, (field, button))) = view.replace.zip(self.replace) {
             painter.field(field, input, field_state(1));
-            let disabled = view.bad || view.count == 0;
+            let disabled = view.is_replace_disabled();
             painter.solid(FilledButton {
                 rect: button,
                 kind: FilledButtonKind::Secondary,
@@ -534,18 +595,36 @@ impl GrepLayout {
     }
 }
 
+/// Что меняет раскладку окна поиска по проекту.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GrepShape<'a> {
+    /// Есть поле замены.
+    pub has_replace: bool,
+    /// Есть поле директории.
+    pub has_directory: bool,
+    /// Сводка в поле запроса и надпись плашки за ней; пустая - плашки нет.
+    pub status: &'a str,
+    pub summary: &'a str,
+}
+
 /// Размеры окна поиска по проекту при масштабе 1: наибольшие ширина и высота, поле от краёв
-/// области, шапка, поле запроса и полоса вокруг него, ширина списка, строка списка, шапка
+/// области, шапка, поле запроса и полоса под шапкой: само поле, промежуток, строка параметров, поле, ширина списка, строка списка, шапка
 /// предпросмотра, колонка номеров строк.
 pub(crate) const GREP_WIDTH: f32 = 1160.0;
 pub(crate) const GREP_HEIGHT: f32 = 740.0;
 pub(crate) const GREP_MARGIN: f32 = 12.0;
 pub(crate) const HEADER_HEIGHT: f32 = 36.0;
 pub(crate) const FIELD: f32 = 32.0;
-pub(crate) const FIELD_BAND: f32 = 44.0;
+pub(crate) const FIELD_BAND: f32 = FIELD + FIELD_GAP + SCOPE_ROW + 8.0;
+const FIELD_GAP: f32 = 6.0;
 pub(crate) const LIST_WIDTH: f32 = 464.0;
 pub(crate) const ROW: f32 = 24.0;
 pub(crate) const PREVIEW_HEADER_HEIGHT: f32 = 32.0;
+/// Плашка в поле запроса: место между ней и сводкой вместе с полем до неё, сколько остаётся запросу
+/// и наименьшая ширина плашки.
+const PILL_GAP: f32 = 10.0;
+const MIN_QUERY: f32 = 120.0;
+const MIN_PILL: f32 = 56.0;
 /// Промежуток между номером строки и её текстом.
 const NUMBER_GAP: f32 = 12.0;
 pub(crate) const NUMBER: f32 = 36.0;
@@ -587,8 +666,13 @@ pub struct GrepView<'a, 'r> {
     pub row_at: &'a dyn Fn(usize) -> GrepRow<'r>,
     pub top: f64,
     pub selected: usize,
-    /// Сводка справа в поле запроса ("13 совпадений · 7 файлов", "поиск…").
+    /// Сводка справа в поле запроса ("13 совпадений в 7 файлах", "поиск…").
     pub status: &'a str,
+    /// Где ищут: строка параметров и надпись плашки за сводкой.
+    pub scope: ScopeView<'a>,
+    pub summary: &'a str,
+    /// Набрана не та директория, в которой искали.
+    pub is_scope_pending: bool,
     /// Надпись вместо пустого списка и похожее имя, которое можно искать вместо набранного.
     pub empty: &'a str,
     pub suggestion: Option<&'a str>,
@@ -596,6 +680,13 @@ pub struct GrepView<'a, 'r> {
     pub truncation_note: &'a str,
     /// Файл предпросмотра: каталог, имя и номер строки.
     pub place: Option<(&'a str, &'a str, usize)>,
+}
+
+impl GrepView<'_, '_> {
+    /// Заменять нечего или ещё рано.
+    fn is_replace_disabled(&self) -> bool {
+        self.bad || self.is_scope_pending || self.count == 0
+    }
 }
 
 /// Страница списка в окне поиска по проекту, если высота области текста - `height`: сколько строк в

@@ -7,6 +7,7 @@ use pepe_core::TextPosition;
 use pepe_lib::search::{
     files::{MAX_FILES, MAX_RESULTS, by_path_suffix, split_position},
     fuzzy,
+    scope::SearchScope,
 };
 use pepe_ui::{
     draw::parts::FoundFileRow,
@@ -143,7 +144,8 @@ impl Search {
         };
         let project_root = root.clone();
         let query = Query::cancellable(WorkQueue::Search, move |system, token| {
-            let files = system.list_project_files(&root, &|| token.is_needed())?;
+            let files =
+                system.list_project_files(&root, &SearchScope::default(), &|| token.is_needed())?;
             let names = files.paths.iter().map(|it| it.to_string_lossy());
 
             Ok((names.map(Cow::into_owned).collect(), files.is_truncated))

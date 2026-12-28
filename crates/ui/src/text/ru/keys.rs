@@ -129,6 +129,8 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::FindCase => "Учитывать регистр",
         KeyAction::FindWord => "Целое слово",
         KeyAction::FindRegex => "Регулярное выражение",
+        KeyAction::FindDirectory => "Искать в директории",
+        KeyAction::FindMask => "Маска файла",
         KeyAction::FindSelectFound => "Выделить всё найденное",
         KeyAction::ListOpenAside => "Открыть в соседней панели",
         KeyAction::TreeNewFile => "Новый файл",

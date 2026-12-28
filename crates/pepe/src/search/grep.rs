@@ -17,14 +17,16 @@ use pepe_lib::{
         FoundLine,
         rows::{ResultRow, entries, entry_of},
     },
+    search::scope::SearchScope,
 };
 use pepe_ui::text::{UiText, t};
 
 use super::{
     Search, edited_revision,
     line::{SearchLine, SearchMode},
-    msg::SearchMsg,
+    msg::{GrepStart, SearchMsg},
     open_texts, paint,
+    scope::ScopeFields,
     view::TYPING_DELAY,
 };
 use crate::{
@@ -69,10 +71,11 @@ pub(super) struct ProjectSearch {
     pub(super) is_incomplete: bool,
     /// Близкое имя из проекта, если ничего не нашлось.
     pub(super) suggestion: Option<String>,
+    pub(super) scope: ScopeFields,
     /// Файлы, в которых заменять не нужно.
     pub(super) excluded_files: HashSet<PathBuf>,
-    /// Искомое и переключатели, по которым составлен список.
-    listed_query: Option<(String, SearchFlags)>,
+    /// Искомое, переключатели и область поиска, по которым составлен список.
+    listed_query: Option<(String, SearchFlags, SearchScope)>,
     /// Последнее искомое, для которого пришёл ответ: с ним окошко открывается снова.
     last_query: String,
     /// Поиск идёт или ждёт паузы в наборе.
@@ -145,6 +148,7 @@ impl ProjectSearch {
             self.focused_preview,
         ) = (false, None, None);
         self.is_replacing = false;
+        self.scope.settle();
 
         self
     }
@@ -168,12 +172,21 @@ impl Search {
     }
 
     /// Открывает окошко поиска по проекту с выделенным искомым, а без выделения - с прежним и его
-    /// списком.
-    pub(super) fn open_grep(&mut self, cause: OpenCause, replace: bool, cx: &mut Cx<Self>) {
+    /// списком. Где искать, говорит `start`.
+    pub(super) fn open_grep(
+        &mut self,
+        cause: OpenCause,
+        (replace, start): (bool, GrepStart),
+        cx: &mut Cx<Self>,
+    ) {
         if cx.views().project().is_none() {
             return cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
         }
         let selected_text = self.query_from_selection(cx);
+        self.close_scope_list(cx);
+        if let GrepStart::Directory(directory) = &start {
+            self.remember_directory(directory, cx);
+        }
         let grep = match self.line.remove(&(), cx) {
             // То же окошко открывается заново, и предпросмотр остаётся.
             Some(SearchLine {
@@ -193,10 +206,11 @@ impl Search {
             None => std::mem::take(&mut self.saved_search.grep),
         };
         let text = selected_text.unwrap_or_else(|| grep.last_query.clone());
-        let grep = ProjectSearch {
+        let mut grep = ProjectSearch {
             focused_preview: None,
             ..grep
         };
+        grep.scope.start(start);
         let replacement = replace.then(String::new);
         self.open(
             cause,
@@ -215,14 +229,17 @@ impl Search {
             return;
         };
         line.update_query();
-        let (query_key, has_query) = (
-            (line.query_field.text().to_owned(), line.flags),
-            line.query.is_some(),
-        );
+        let (query, has_query) = (line.query_field.text().to_owned(), line.query.is_some());
         let SearchMode::Grep(grep) = &mut line.mode else {
             return;
         };
         grep.search_deadline = None;
+        // Пока в маске ошибка, найденное остаётся от прошлого поиска.
+        let Ok(scope) = grep.scope.scope() else {
+            grep.is_searching = false;
+            return cx.cancel(GREP);
+        };
+        let query_key = (query, line.flags, scope);
         if grep.listed_query.as_ref() == Some(&query_key) && !grep.is_searching && !grep.is_outdated
         {
             return self.show_preview(cx);
@@ -250,15 +267,22 @@ impl Search {
         let Some((root, (line, _))) = cx.read::<Project>(&()).zip(self.grep()) else {
             return;
         };
-        let Some(query) = line.query.clone() else {
+        let scope = self.scope_fields().and_then(|scope| scope.scope().ok());
+        let Some((query, scope)) = line.query.clone().zip(scope) else {
             return;
         };
         let text = line.query_field.text().to_owned();
-        let cache_key = format!("{} {:?} {text}", root.display(), line.flags);
+        let mask = scope.mask.as_ref().map_or("", |mask| mask.text());
+        let (root_name, flags) = (root.display(), line.flags);
+        let cache_key = format!(
+            "{root_name} {flags:?} {:?} {mask:?} {text}",
+            scope.directory
+        );
         let project_query = system::ProjectQuery {
             root: root.clone(),
             query,
             text,
+            scope,
             open_texts: open_texts(cx),
         };
         let edited_texts = cx.ids::<Text>().filter_map(|path| {
@@ -281,11 +305,12 @@ impl Search {
     /// Пришёл список найденного: сначала сохранённый, затем свежий, если он другой. Если искомое то
     /// же, выбор в списке остаётся на месте.
     pub(super) fn results_received(&mut self, answer: Answer<ProjectMatches>, cx: &mut Cx<Self>) {
-        let Some((line, _)) = self.grep() else {
+        let Some((line, grep)) = self.grep() else {
             return;
         };
         let no_matches = || ProjectMatches {
             query: (line.query_field.text().to_owned(), line.flags),
+            scope: grep.scope.scope().unwrap_or_default(),
             lines: Arc::default(),
             is_truncated: false,
             is_incomplete: false,
@@ -298,14 +323,15 @@ impl Search {
         let Some(grep) = self.grep_mut(cx) else {
             return;
         };
-        let keeps_selection =
-            !grep.is_searching && grep.listed_query.as_ref() == Some(&matches.query);
+        let (text, flags) = matches.query;
+        let query_key = (text, flags, matches.scope);
+        let keeps_selection = !grep.is_searching && grep.listed_query.as_ref() == Some(&query_key);
         grep.lines = matches.lines.to_vec();
         grep.rows = entries(grep.lines.iter().map(|line| line.path.as_path()));
         (grep.is_truncated, grep.is_incomplete) = (matches.is_truncated, matches.is_incomplete);
         (grep.suggestion, grep.is_searching) = (matches.suggestion, false);
-        grep.last_query.clone_from(&matches.query.0);
-        (grep.listed_query, grep.is_outdated) = (Some(matches.query), false);
+        grep.last_query.clone_from(&query_key.0);
+        (grep.listed_query, grep.is_outdated) = (Some(query_key), false);
         match keeps_selection {
             true => {
                 let last_index = grep.lines.len().saturating_sub(1);

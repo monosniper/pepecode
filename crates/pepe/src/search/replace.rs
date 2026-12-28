@@ -38,7 +38,8 @@ fn plan(
     token: &CancelToken,
 ) -> Result<ReplacePlan, String> {
     let (mut changed_files, mut text_replacements) = (Vec::new(), Vec::new());
-    let files = system.list_project_files(&replacement.root, &|| token.is_needed())?;
+    let files =
+        system.list_project_files(&replacement.root, &replacement.scope, &|| token.is_needed())?;
     let is_truncated = files.is_truncated;
     let files = files
         .paths
@@ -75,8 +76,9 @@ fn plan(
 }
 
 impl Search {
-    /// "Заменить все": заменяет во всех файлах проекта, кроме снятых с замены. Пока идёт поиск или
-    /// прежняя замена либо список пуст, ничего не делает.
+    /// "Заменить все": заменяет во всех файлах области поиска, кроме снятых с замены. Пока идёт поиск
+    /// или прежняя замена, список пуст, в маске ошибка или набранная директория ещё не выбрана,
+    /// ничего не делает.
     pub(super) fn replace_project(&mut self, cx: &mut Cx<Self>) {
         let Some((line, grep)) = self.grep() else {
             return;
@@ -84,15 +86,20 @@ impl Search {
         if grep.is_searching || grep.is_replacing || grep.lines.is_empty() {
             return;
         }
-        let (Some(query), Some(replacement_field), Some(root)) = (
+        let (Some(query), Some(replacement_field), Some(root), Ok(scope)) = (
             &line.query,
             &line.replacement_field,
             cx.read::<Project>(&()),
+            grep.scope.scope(),
         ) else {
             return;
         };
+        if grep.scope.has_unchosen_directory(root) {
+            return;
+        }
         let replacement = Arc::new(Replacement {
             root: root.clone(),
+            scope,
             query: query.clone(),
             new_text: replacement_field.text().to_owned(),
         });

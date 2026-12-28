@@ -457,6 +457,8 @@ define_actions!(
     FindCase "find.case" Search,
     FindWord "find.word" Search,
     FindRegex "find.regex" Search,
+    FindDirectory "find.directory" Search,
+    FindMask "find.mask" Search,
     FindSelectFound "find.select_found" Search,
     ListOpenAside "list.open_aside" Search,
     TreeNewFile "tree.new_file" Tree,
