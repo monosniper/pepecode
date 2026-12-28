@@ -301,11 +301,16 @@ fn empty_mask_takes_the_focus_and_the_typed_directory_is_accepted() {
 fn cached_answer_is_kept_for_its_own_mask() {
     in_both_orders(FILES, |h| {
         open_search(h);
-        for (mask, count) in [("*.md", 1), ("*.twig", 1), ("*.php", 3), ("*.md", 1)] {
+        for (mask, count, cached_count) in [
+            ("*.md", 1, 0),
+            ("*.twig", 1, 0),
+            ("*.php", 3, 0),
+            ("*.md", 1, 1),
+        ] {
             h.key("Alt+K");
-            h.key("Ctrl+A");
             h.type_in(mask);
             h.advance_and_wake(TYPING_DELAY);
+            assert_eq!(found_files(h).len(), cached_count, "{mask}, сразу");
             h.work();
             assert_eq!(found_files(h).len(), count, "{mask}");
             h.key("Enter");
