@@ -100,6 +100,8 @@ pub struct Vcs {
     /// Открытый запрос на слияние и тот, чей каталог сейчас открывается.
     review: TrackedMap<Review>,
     pending_review: Option<Review>,
+    /// Запрос, который сейчас раскладывают в копии просмотра.
+    laid_out_request: Option<PreparedRequest>,
     /// Запрос только что открыли: его изменения ещё не показаны.
     has_unseen_review: bool,
     /// Вкладки запроса в панели файлов и показанная из них.
@@ -435,6 +437,8 @@ impl Component for Vcs {
             VcsMsg::RequestPrepared(answer) => self.request_prepared(answer, cx),
             VcsMsg::RequestRefreshed(answer) => self.request_refreshed(answer, cx),
             VcsMsg::RequestChecked(request, answer) => self.request_checked(request, answer, cx),
+            VcsMsg::RequestLeft(request, reply) => self.request_left(request, reply, cx),
+            VcsMsg::RequestLaidOut(request, answer) => self.request_laid_out(request, answer, cx),
             VcsMsg::Reviewed(answer) => self.review_received(answer, cx),
             VcsMsg::RequestPasted(number, clipboard) => self.request_pasted(number, clipboard, cx),
             VcsMsg::FilterPasted(clipboard) => match clipboard {
@@ -657,6 +661,7 @@ impl Component for Vcs {
             root: std::mem::take(&mut self.root),
             review: std::mem::take(&mut self.review),
             pending_review: self.pending_review.take(),
+            laid_out_request: self.laid_out_request.take(),
             has_unseen_review: self.has_unseen_review,
             request_tabs: std::mem::take(&mut self.request_tabs),
             recent_requests: std::mem::take(&mut self.recent_requests),
@@ -682,5 +687,9 @@ impl Component for Vcs {
         };
         self.schedule_statuses(cx);
         self.ask_review(cx);
+        // Ответ отброшен, а копия уже могла переключиться: раскладка повторяется.
+        if let Some(request) = self.laid_out_request.take() {
+            self.lay_out_request(request, cx);
+        }
     }
 }

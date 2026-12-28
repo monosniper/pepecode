@@ -26,6 +26,7 @@ use super::{
     msg::{LocalBranches, VcsMsg},
     output_or_none,
     remote::SERVER_COMMITS,
+    review::LAID_OUT,
     view::{BranchLabelView, ComparedCommitView, RepositoryView},
 };
 use crate::{
@@ -115,6 +116,8 @@ impl Vcs {
         self.branches.remove(&(), cx);
         self.branch_form.remove(&(), cx);
         self.requests.remove(&(), cx);
+        cx.cancel(LAID_OUT);
+        self.laid_out_request = None;
         self.sync_review(cx);
         self.remote_branches.clear();
         self.forget_waiting_writes(cx);
@@ -276,14 +279,20 @@ impl Vcs {
             self.ask_shown_blame(cx);
         }
         if let Some((old, new)) = moved_head.filter(|(old, new)| old != new) {
-            self.ask_head_changes(old, new, cx);
+            let toplevel = self.local_branches.toplevel.clone();
+            self.ask_head_changes((old, new), toplevel, cx);
         }
     }
 
     /// Спрашивает, какие файлы различаются в коммитах `old` и `new`: HEAD сдвинулся, и на диске
     /// они сменились, даже если за их каталогами никто не следит.
-    fn ask_head_changes(&self, old: String, new: String, cx: &mut Cx<Self>) {
-        let (root, toplevel) = (self.root.clone(), self.local_branches.toplevel.clone());
+    pub(super) fn ask_head_changes(
+        &self,
+        (old, new): (String, String),
+        toplevel: PathBuf,
+        cx: &mut Cx<Self>,
+    ) {
+        let root = self.root.clone();
         let project = root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let arguments = ["diff", "--no-renames", "--name-status", "-z", &old, &new];

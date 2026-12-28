@@ -1,25 +1,24 @@
-//! Запрос на слияние в кэше редактора: git скачивает его в служебную ссылку и раскладывает в
-//! отдельный рабочий каталог, а рабочий каталог проекта не меняется. Здесь же название запроса и
-//! ветка, в которую он идёт, от GitLab и список недавних.
+//! Запрос на слияние: git скачивает его в служебную ссылку, а файлы раскладывает `review_copies`.
+//! Здесь же название запроса и ветка, в которую он идёт, от GitLab и список недавних.
 
 use std::{
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use crate::text::{Phrase, UiText, t};
 use crate::{
     infra::process::LOCAL_TIMEOUT,
-    vcs::git::{self, MergeRequest},
+    vcs::{
+        git::{self, MergeRequest},
+        review_copies::{self, ReviewCopy},
+    },
 };
 
 /// Срок команды git, которая обращается к сети.
 pub const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
-/// Рабочий каталог просмотра, к которому не обращались и в котором ничего не менялось дольше этого,
-/// удаляется.
-const MAX_WORKTREE_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// Сколько ждать ответа GitLab о названии и ветках.
 const INFO_TIMEOUT: Duration = Duration::from_secs(8);
@@ -36,18 +35,21 @@ pub struct RequestInfo {
     pub target: String,
 }
 
-/// Готовый запрос на слияние: он разложен в своём каталоге кэша.
+/// Скачанный запрос на слияние: его коммиты лежат в репозитории `repository`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedRequest {
     pub link: String,
     pub number: u64,
     pub info: RequestInfo,
-    pub worktree: PathBuf,
+    /// Проект, из которого запрос скачан, или клон в каталоге кэша.
+    pub repository: PathBuf,
+    /// Последний коммит запроса.
+    pub head: String,
     /// Ревизия, от которой считать изменения: общий предок с веткой, в которую идёт запрос.
     pub base: String,
 }
 
-/// Недавние запросы из файла `text`, последние первыми. Запрос, чьего каталога больше нет, тоже
+/// Недавние запросы из файла `text`, последние первыми. Запрос, коммитов которого больше нет, тоже
 /// помнится: его скачают снова.
 pub fn recent(text: &str) -> Vec<PreparedRequest> {
     let request = |line: &str| {
@@ -63,7 +65,12 @@ pub fn recent(text: &str) -> Vec<PreparedRequest> {
                 target: next()?,
             },
             base: next()?,
-            worktree: next()?.into(),
+            // Здесь версии, которые раскладывали каждый запрос отдельно, держат его каталог.
+            repository: match next()?.as_str() {
+                "" => next()?.into(),
+                _ => PathBuf::new(),
+            },
+            head: next().unwrap_or_default(),
         })
     };
 
@@ -100,7 +107,9 @@ pub fn recent_text(requests: &[PreparedRequest]) -> String {
             single_line(source),
             single_line(target),
             request.base.clone(),
-            request.worktree.to_string_lossy().into_owned(),
+            String::new(),
+            request.repository.to_string_lossy().into_owned(),
+            request.head.clone(),
         ];
 
         fields.join("\t") + "\n"
@@ -189,12 +198,11 @@ fn with_code(output: &str) -> Option<(u16, String)> {
     Some((code.parse().ok()?, body.to_owned()))
 }
 
-/// Скачивает запрос и раскладывает его в каталог кэша. Сведения GitLab `info` необязательны: с
-/// ними известны название и ветка, в которую запрос идёт, а без них изменения считаются от
-/// основной ветки.
+/// Скачивает запрос. Сведения GitLab `info` необязательны: с ними известны название и ветка, в
+/// которую запрос идёт, а без них изменения считаются от основной ветки.
 ///
 /// В репозиторий добавляются только служебные записи: ссылки `refs/pepe/*` на показанные запросы,
-/// ссылки `refs/pepe-base/*` на ветку, в которую они идут, и запись о рабочем каталоге. Ветки,
+/// ссылки `refs/pepe-base/*` на ветку, в которую они идут, и записи о копиях просмотра. Ветки,
 /// метки, индекс и рабочий каталог проекта не меняются.
 pub fn prepare(
     root: Option<&Path>,
@@ -205,32 +213,42 @@ pub fn prepare(
 
     let repository = repository(root, request, &cache)?;
 
-    lay_out(&cache, &repository, request, info)
+    fetch(&cache, &repository, request, info)
 }
 
-/// Скачивает запрос в `repository` и раскладывает его в каталоге кэша `cache`.
-fn lay_out(
+/// Скачивает свежее состояние запроса, кладёт его в копию просмотра `copy`, если в ней всё ещё этот
+/// запрос, и убирает забытое прежними просмотрами.
+pub fn refresh(
+    root: Option<&Path>,
+    request: &MergeRequest,
+    info: Option<RequestInfo>,
+    copy: &ReviewCopy,
+) -> Result<PreparedRequest, String> {
+    let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
+    let repository = repository(root, request, &cache)?;
+    let result = fetch(&cache, &repository, request, info);
+    review_copies::remove_forgotten(&cache, &repository);
+    let fresh = result?;
+    copy.show(&cache, &fresh, true)?;
+
+    Ok(fresh)
+}
+
+/// Имя, под которым запрос `number` лежит в ссылках просмотра.
+pub(super) fn request_name(number: u64) -> String {
+    safe_name(&format!("review-{number}"))
+}
+
+/// Скачивает запрос в `repository`.
+pub(super) fn fetch(
     cache: &Path,
     repository: &Path,
     request: &MergeRequest,
     info: Option<RequestInfo>,
 ) -> Result<PreparedRequest, String> {
-    let name = safe_name(&format!("review-{}", request.number));
-    let worktree = cache
-        .join("worktrees")
-        .join(safe_name(&repository.to_string_lossy()))
-        .join(&name);
-    // Проверяется до `fetch`: он двигает ссылку просмотра, и её прежняя голова стала бы ничьей.
-    let is_worktree_ready = is_worktree_ready(repository, &worktree);
-    if is_worktree_ready && let Some(commit) = lost_commit(&worktree)? {
-        let worktree = &crate::infra::process::quoted(&worktree.to_string_lossy());
-
-        return Err(Phrase::LostCommits {
-            commit: &commit,
-            worktree,
-        }
-        .to_string());
-    }
+    let name = request_name(request.number);
+    // До `fetch`: он двигает ссылку просмотра, и голова прежнего каталога стала бы ничьей.
+    review_copies::remove_own_directory(cache, repository, &name);
     // Ветка, в которую идёт запрос, забирается вместе с ним, иначе общий предок считался бы от
     // устаревшей локальной копии.
     let known_target = (info.as_ref().map(|info| info.target.clone()))
@@ -245,9 +263,9 @@ fn lay_out(
         format!("refs/pepe/{name}"),
         format!("refs/pepe-base/{name}"),
     );
-    let head = format!("+{}:{head_reference}", request.reference);
+    let source = format!("+{}:{head_reference}", request.reference);
     let target_reference = target.as_ref().map(|it| format!("+{it}:{base_reference}"));
-    let mut arguments = vec!["fetch", "--no-tags", "origin", &head];
+    let mut arguments = vec!["fetch", "--no-tags", "origin", &source];
     arguments.extend(target_reference.as_deref());
     git::run(repository, &arguments, GIT_NETWORK_TIMEOUT)?;
     let resolve = |name: &str| {
@@ -255,38 +273,9 @@ fn lay_out(
 
         revision.map(|revision| revision.trim().to_owned())
     };
-    let head_revision = resolve(&head_reference)?;
-    for kept_worktree in prune_stale_reviews(repository, &worktree) {
-        crate::log!(
-            "каталог запроса с правками остаётся: {}",
-            kept_worktree.display()
-        );
-    }
-    if is_worktree_ready {
-        let checkout = ["checkout", "--detach", &head_revision];
-        git::run(&worktree, &checkout, GIT_NETWORK_TIMEOUT)?;
-    } else {
-        let parent = worktree.parent().ok_or(t(UiText::CacheNoParent))?;
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        let add = [
-            OsStr::new("worktree"),
-            OsStr::new("add"),
-            OsStr::new("--detach"),
-            worktree.as_os_str(),
-            OsStr::new(&head_revision),
-        ];
-        git::run(repository, &add, GIT_NETWORK_TIMEOUT)?;
-    }
-    // Языковому серверу нужны зависимости. У проекта они установлены, а у клона в кэше их нет.
-    if !repository.starts_with(cache) {
-        link_dependencies(repository, &worktree);
-    }
-    // Время изменения каталога служит временем обращения: по нему `prune_stale_reviews` находит
-    // забытые.
-    if let Ok(worktree_file) = fs::File::open(&worktree) {
-        let _ = worktree_file.set_modified(SystemTime::now());
-    }
-    let ancestor = ["merge-base", &head_revision, &base_reference];
+    let head = resolve(&head_reference)?;
+    review_copies::mark_used(&review_copies::copies_directory(cache, repository), &name);
+    let ancestor = ["merge-base", &head, &base_reference];
     let base = git::run(repository, &ancestor, LOCAL_TIMEOUT)
         .map_err(|_| t(UiText::NoCommonAncestor).to_owned())?;
     let target_name = target.map(|it| it.trim_start_matches("refs/heads/").to_owned());
@@ -298,8 +287,9 @@ fn lay_out(
             target: target_name.unwrap_or_default(),
             ..RequestInfo::default()
         }),
-        worktree,
+        repository: repository.to_owned(),
         base: base.trim().to_owned(),
+        head,
     })
 }
 
@@ -321,7 +311,7 @@ const MAX_DEPENDENCY_DEPTH: usize = 3;
 
 /// Кладёт в рабочий каталог просмотра `worktree` ссылки на каталоги зависимостей проекта
 /// `repository` (`vendor`, `node_modules`), которые git игнорирует и которых в `worktree` нет.
-fn link_dependencies(repository: &Path, worktree: &Path) {
+pub(super) fn link_dependencies(repository: &Path, worktree: &Path) {
     let mut dependencies = Vec::new();
     find_dependencies(repository, Path::new(""), 0, &mut dependencies);
     let Ok(real_worktree) = fs::canonicalize(worktree) else {
@@ -372,85 +362,35 @@ fn find_dependencies(root: &Path, relative: &Path, depth: usize, dependencies: &
     }
 }
 
-/// Удаляет рабочие каталоги просмотра репозитория `repository` рядом с `current_worktree`, к
-/// которым не обращались и в которых ничего не менялось дольше `MAX_WORKTREE_AGE`, вместе с их
-/// ссылками `refs/pepe/*` и `refs/pepe-base/*`. Каталоги с правками не удаляются и возвращаются.
-fn prune_stale_reviews(repository: &Path, current_worktree: &Path) -> Vec<PathBuf> {
-    let (Some(worktrees_directory), Some(oldest_time)) = (
-        current_worktree.parent(),
-        SystemTime::now().checked_sub(MAX_WORKTREE_AGE),
-    ) else {
-        return Vec::new();
-    };
-    let entries = fs::read_dir(worktrees_directory)
-        .into_iter()
-        .flatten()
-        .flatten();
-    let mut kept_worktrees = Vec::new();
-    for entry in entries {
-        let worktree = entry.path();
-        if worktree == current_worktree || has_changed_since(&worktree, oldest_time) {
-            continue;
-        }
-        match remove_clean_worktree(repository, &worktree) {
-            Ok(true) => {}
-            Ok(false) => {
-                kept_worktrees.push(worktree);
-                continue;
-            }
-            Err(error) => {
-                crate::log!("просмотр {} не удалён: {error}", worktree.display());
-                continue;
-            }
-        }
-        let name = entry.file_name();
-        for namespace in ["refs/pepe", "refs/pepe-base"] {
-            let reference = format!("{namespace}/{}", name.to_string_lossy());
-            let _ = git::run(repository, &["update-ref", "-d", &reference], LOCAL_TIMEOUT);
-        }
-    }
-
-    kept_worktrees
-}
-
-/// Менялось ли в каталоге `path` что-нибудь после `time`. По ссылкам не ходит. Если прочитать не
-/// удалось, считается, что менялось.
-fn has_changed_since(path: &Path, time: SystemTime) -> bool {
-    let Ok(metadata) = path.symlink_metadata() else {
-        return true;
-    };
-    if metadata.modified().map_or(true, |modified| modified > time) {
-        return true;
-    }
-    if !metadata.is_dir() {
-        return false;
-    }
-    let Ok(mut entries) = fs::read_dir(path) else {
-        return true;
-    };
-
-    entries.any(|entry| entry.map_or(true, |entry| has_changed_since(&entry.path(), time)))
-}
-
-/// Удаляет рабочий каталог просмотра `worktree`; `false` - в нём есть незакоммиченные правки или
-/// коммиты, которых нет ни в одной ветке, и он остаётся.
-fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, String> {
+/// Ссылки на зависимости проекта, которые положил в `worktree` редактор и которых git не
+/// игнорирует; `None` - в каталоге есть и незакоммиченные правки.
+pub(super) fn dependency_links(
+    repository: &Path,
+    worktree: &Path,
+) -> Result<Option<Vec<PathBuf>>, String> {
     // Правок внутри подмодулей этот вызов не видит: он в них не заходит. Каталог, где подмодули
     // извлечены, `git worktree remove` без `--force` не удаляет.
     let status_arguments = ["status", "--porcelain", "-z", "--untracked-files=all"];
     let status = git::output(worktree, &status_arguments, LOCAL_TIMEOUT)?;
-    let mut dependency_links = Vec::new();
-    for entry in (status.split(|&byte| byte == 0)).filter(|entry| !entry.is_empty()) {
-        // Ссылки на зависимости проекта - не правки: их положил сюда редактор.
-        let link = entry
-            .strip_prefix(b"?? ")
-            .map(|path| Path::new(crate::platform::os_str(path)))
-            .filter(|path| is_dependency_link(repository, worktree, path));
-        match link {
-            Some(link) => dependency_links.push(worktree.join(link)),
-            None => return Ok(false),
-        }
-    }
+    let link = |entry: &[u8]| {
+        let path = Path::new(crate::platform::os_str(entry.strip_prefix(b"?? ")?));
+
+        is_dependency_link(repository, worktree, path).then(|| worktree.join(path))
+    };
+    let entries = status.split(|&byte| byte == 0);
+
+    Ok(entries
+        .filter(|entry| !entry.is_empty())
+        .map(link)
+        .collect())
+}
+
+/// Удаляет рабочий каталог просмотра `worktree`; `false` - в нём есть незакоммиченные правки или
+/// коммиты, которых нет ни в одной ветке, и он остаётся.
+pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, String> {
+    let Some(dependency_links) = dependency_links(repository, worktree)? else {
+        return Ok(false);
+    };
     if lost_commit(worktree)?.is_some() {
         return Ok(false);
     }
@@ -470,7 +410,7 @@ fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, Str
 
 /// Коммит рабочего каталога `worktree`, до которого не дойти ни от одной ссылки репозитория: его
 /// сделали в просмотре, и после перехода на другую голову он потерялся бы.
-fn lost_commit(worktree: &Path) -> Result<Option<String>, String> {
+pub(super) fn lost_commit(worktree: &Path) -> Result<Option<String>, String> {
     let arguments = ["rev-list", "-n", "1", "HEAD", "--not", "--glob=refs/*"];
     let commit = git::run(worktree, &arguments, LOCAL_TIMEOUT)?;
 
@@ -480,7 +420,7 @@ fn lost_commit(worktree: &Path) -> Result<Option<String>, String> {
 /// Готов ли рабочий каталог `worktree`. Пока git его раскладывает, он держит на нём замок; если
 /// раскладку оборвали, замок остаётся, а каталог удаляется. Если git не ответил, каталог не
 /// трогается: в нём могут быть правки.
-fn is_worktree_ready(repository: &Path, worktree: &Path) -> bool {
+pub(super) fn is_worktree_ready(repository: &Path, worktree: &Path) -> bool {
     if !worktree.join(".git").exists() {
         return false;
     }
@@ -597,7 +537,7 @@ const MAX_READABLE_NAME_LENGTH: usize = 100;
 
 /// Делает из произвольной строки имя каталога или ссылки git: всё, кроме латинских букв, цифр и
 /// дефиса, заменяется на `_`. Хеш в конце различает строки, из которых иначе вышло бы одно имя.
-fn safe_name(name: &str) -> String {
+pub(super) fn safe_name(name: &str) -> String {
     let is_allowed = |sign: char| sign.is_ascii_alphanumeric() || sign == '-';
     let readable_name: String = name
         .chars()
@@ -629,7 +569,8 @@ mod tests {
                 source: "ветка".into(),
                 target: "main".into(),
             },
-            worktree: "/кэш/view".into(),
+            repository: "/проект".into(),
+            head: "def".into(),
             base: "abc".into(),
         }
     }
@@ -643,6 +584,9 @@ mod tests {
         assert_eq!(titles, ["два новое", "раз"]);
         assert_eq!(read[1], recent_requests[0]);
         assert_eq!(recent("мусор\n"), []);
+        // Строка с каталогом запроса вместо репозитория: коммиты искать негде.
+        let old = recent("l\t3\tтри\tи\tmain\tabc\t/кэш/review-3\n");
+        assert_eq!((old[0].number, &*old[0].repository), (3, Path::new("")));
         let many: Vec<_> = (0..30).map(|number| request(number, "")).collect();
         assert_eq!(with_recent(&many, &request(99, "")).len(), MAX_RECENT);
     }
@@ -657,7 +601,7 @@ mod tests {
 
     /// Запрос скачивается с сервера, а рабочая копия проекта остаётся прежней.
     #[test]
-    fn request_is_laid_out_in_the_cache() {
+    fn request_is_fetched_beside_the_working_copy() {
         let root = crate::infra::util::TempDir::new("request");
         let root = fs::canonicalize(&root).unwrap();
         let (server, project, cache) = (
@@ -691,17 +635,17 @@ mod tests {
         run(&project, &["remote", "add", "origin", &address]);
         let link = "https://git.x/a/b/-/merge_requests/7/diffs";
         let request = git::parse_merge_request(link).unwrap();
-        let prepared = lay_out(&cache, &project, &request, None).unwrap();
+        let prepared = fetch(&cache, &project, &request, None).unwrap();
         assert_eq!(prepared.link, "https://git.x/a/b/-/merge_requests/7");
         assert_eq!((&*prepared.base, &*prepared.info.target), (&*base, "main"));
         assert_eq!(
-            fs::read_to_string(prepared.worktree.join("a")).unwrap(),
+            run(&project, &["show", &format!("{}:a", prepared.head)]),
             "2\n"
         );
         assert!(!project.join("a").exists());
         let missing_request =
             git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
-        let error = lay_out(&cache, &project, &missing_request, None).unwrap_err();
+        let error = fetch(&cache, &project, &missing_request, None).unwrap_err();
         assert!(error.contains("couldn't find remote ref"), "{error}");
     }
 
@@ -768,79 +712,6 @@ mod tests {
         let root = crate::infra::util::TempDir::new("review-long");
         fs::create_dir(root.join(safe_name(&branch))).unwrap();
         assert_ne!(safe_name(&branch), safe_name(&format!("{branch}b")));
-    }
-
-    /// Делает всё в каталоге `path` старше срока просмотра.
-    fn make_old(path: &Path) {
-        if path.is_symlink() {
-            // Время самой ссылки меняет только `touch -h`.
-            let is_set = std::process::Command::new("touch")
-                .args(["-h", "-d", "2001-01-01"])
-                .arg(path)
-                .status();
-            return assert!(is_set.unwrap().success());
-        }
-        if path.is_dir() {
-            fs::read_dir(path)
-                .unwrap()
-                .for_each(|entry| make_old(&entry.unwrap().path()));
-        }
-        let old_time = SystemTime::now() - 2 * MAX_WORKTREE_AGE;
-        fs::File::open(path)
-            .unwrap()
-            .set_modified(old_time)
-            .unwrap();
-    }
-
-    #[test]
-    fn stale_review_is_removed_only_without_edits() {
-        let root = crate::infra::util::TempDir::new("review-stale");
-        let project = root.join("project");
-        fs::create_dir_all(project.join("app/src")).unwrap();
-        fs::create_dir(project.join("vendor")).unwrap();
-        fs::write(project.join("app/src/x.php"), "<?php\n").unwrap();
-        fs::write(project.join(".gitignore"), "vendor/\n").unwrap();
-        let run = |directory: &Path, arguments: &[&str]| {
-            let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
-            git::run(directory, &[&identity, arguments].concat(), LOCAL_TIMEOUT).unwrap()
-        };
-        run(&project, &["init", "-q"]);
-        run(&project, &["add", "-A"]);
-        run(&project, &["commit", "-q", "-m", "a"]);
-        let views = root.join("views");
-        let names = ["changed", "clean", "committed", "fresh", "new", "staged"];
-        for name in names {
-            let (view, reference) = (views.join(name), format!("refs/pepe/{name}"));
-            run(&project, &["update-ref", &reference, "HEAD"]);
-            let path = view.to_string_lossy();
-            run(&project, &["worktree", "add", "-q", "--detach", &path]);
-            link_dependencies(&project, &view);
-            assert!(view.join("vendor").is_symlink());
-        }
-        let edit = |name: &str, file: &str| {
-            let file = views.join(name).join("app/src").join(file);
-            fs::write(file, "<?php\n1;\n").unwrap();
-        };
-        for name in ["changed", "committed", "fresh", "staged"] {
-            edit(name, "x.php");
-        }
-        edit("new", "y.php");
-        run(&views.join("staged"), &["add", "app"]);
-        run(&views.join("committed"), &["commit", "-q", "-a", "-m", "b"]);
-        make_old(&views);
-        // Времени корня правка внутри не меняет.
-        edit("fresh", "x.php");
-        let mut kept_worktrees = prune_stale_reviews(&project, &views.join("current"));
-        kept_worktrees.sort();
-        let kept_names = ["changed", "committed", "new", "staged"];
-        assert_eq!(kept_worktrees, kept_names.map(|name| views.join(name)));
-        for name in names {
-            assert_eq!(views.join(name).exists(), name != "clean", "{name}");
-            let reference = format!("refs/pepe/{name}");
-            let arguments = ["rev-parse", "--verify", "-q", &reference];
-            let has_reference = git::run(&project, &arguments, LOCAL_TIMEOUT).is_ok();
-            assert_eq!(has_reference, name != "clean", "{name}");
-        }
     }
 
     /// Репозиторий `origin` с одним коммитом и функция, которая запускает в каталоге git.

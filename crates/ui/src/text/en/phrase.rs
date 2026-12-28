@@ -373,6 +373,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "the review has commits that aren't on any branch; to keep them on a branch: git -C \
              {worktree} branch <name> {commit}"
         ),
+        Phrase::EditedReview { worktree } => write!(
+            f,
+            "the review copy has uncommitted changes; to set them aside: git -C {worktree} stash -u"
+        ),
         Phrase::NotSaved { path, error } => write!(f, "Couldn't save {path}: {error}"),
         Phrase::Capitalized(text) => {
             let mut chars = text.chars();
