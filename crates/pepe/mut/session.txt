@@ -106,9 +106,8 @@
 # session.23.21 выбранная директория с открытым проектом открывается в этом окне
 @ session/mod.rs
 -                    Some(_) => {
--                        let query = Query::new(WorkQueue::Programs, move |system| {
--                            system.open_window(&root)
--                        });
+-                        let query =
+-                            Query::new(WorkQueue::Windows, move |system| system.open_window(&root));
 -                        cx.query(query.in_slot(OPEN_WINDOW), SessionMsg::LaunchFinished);
 -                    }
 +                    Some(_) => self.open(root, cx),
@@ -240,18 +239,19 @@
 
 # session.23.51 без проекта правки не копируются
 @ session/storage.rs
-         self.copy_at = None;
+         (self.copy_at, self.copy_by) = (None, None);
 -        let Some(root) = self.root.clone() else {
 +        let Some(root) = self.project().cloned() else {
 
 # session.24.01 копия пишется, не дожидаясь конца правок
 @ session/storage.rs
--            self.copy_at = Some(cx.now + COPY_DELAY);
-+            self.copy_at.get_or_insert(cx.now + COPY_DELAY);
+-            self.copy_at = Some(copy_by.min(cx.now + COPY_DELAY));
++            self.copy_at.get_or_insert(copy_by.min(cx.now + COPY_DELAY));
 
 # session.24.02 копии нет вовсе
 @ session/storage.rs
--            self.copy_at = Some(cx.now + COPY_DELAY);
+-            self.copy_at = Some(copy_by.min(cx.now + COPY_DELAY));
++            let _ = copy_by;
 
 # session.24.03 копируется и то, что уже скопировано
 @ session/storage.rs
@@ -260,7 +260,7 @@
 
 # session.24.04 срок копии остаётся после записи копий
 @ session/storage.rs
--        self.copy_at = None;
+-        (self.copy_at, self.copy_by) = (None, None);
          let Some(root) = self.root.clone() else {
              return;
          };
