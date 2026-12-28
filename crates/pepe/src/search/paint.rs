@@ -322,7 +322,9 @@ fn hit_info(spot: FinderSpot, rect: Rect, is_disabled: bool) -> HitInfo {
             ..hit_info
         },
         FinderSpot::Scope(scope_spot) => {
-            let tooltip = scope_spot.tip().map(|(name, action)| TooltipContent {
+            // Флажок без надписи уже высоты строки.
+            let tip = scope_spot.tip(rect.width > rect.height);
+            let tooltip = tip.map(|(name, action)| TooltipContent {
                 text: TooltipText::Button { name, action },
                 anchor: rect,
             });

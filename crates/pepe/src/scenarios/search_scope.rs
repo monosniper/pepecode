@@ -266,6 +266,36 @@ fn late_answer_about_the_typed_directory_is_dropped() {
     });
 }
 
+/// Фокус выделяет прежнее, и набранное его заменяет.
+#[test]
+fn field_with_new_focus_is_typed_over() {
+    in_both_orders(FILES, |h| {
+        open_search(h);
+        set_mask(h, "*.php");
+        h.key("Enter");
+        h.key("Alt+K");
+        assert_eq!(h.prompt().unwrap().selection, Some((0, 5)));
+        h.type_in("*.md");
+        search(h);
+        assert_eq!(scope(h), "*.md");
+    });
+}
+
+/// Флажок пустой маски уводит фокус из поля директории, и набранное в нём принимается.
+#[test]
+fn empty_mask_takes_the_focus_and_the_typed_directory_is_accepted() {
+    in_both_orders(FILES, |h| {
+        open_search(h);
+        h.key("Alt+D");
+        h.work();
+        h.type_in("app");
+        h.click_label(&INPUT_LINE, t(UiText::FileMask));
+        assert_eq!(h.prompt().unwrap().focused_field, 3);
+        search(h);
+        assert_eq!((scope(h), found_files(h).len()), ("в app", 3));
+    });
+}
+
 /// Искомое то же, а маска другая: ответ прошлого поиска не подходит.
 #[test]
 fn cached_answer_is_kept_for_its_own_mask() {

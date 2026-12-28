@@ -146,8 +146,16 @@ impl ScopeFields {
         (directory.into_iter()).chain(self.is_masked.then_some(MASK_FIELD))
     }
 
+    fn field_mut(&mut self, id: usize) -> &mut Field {
+        match id {
+            DIRECTORY_FIELD => &mut self.directory_field,
+            _ => &mut self.mask_field,
+        }
+    }
+
     fn set_directory(&mut self, directory: PathBuf) {
         self.directory_field = Field::new(directory.to_string_lossy());
+        self.directory_field.place(0, false);
         (self.directory, self.is_directory_wrong) = (directory, false);
     }
 
@@ -279,14 +287,17 @@ impl Search {
     fn toggle_mask(&mut self, cx: &mut Cx<Self>) {
         self.close_scope_list(cx);
         self.remember_current_mask(cx);
-        if let Some(scope) = self.scope_fields_mut(cx) {
-            scope.is_masked = !scope.is_masked;
-            match scope.is_masked {
-                // Пустое поле ждёт маску.
-                true if scope.mask_field.text().is_empty() => scope.focus = Some(MASK_FIELD),
-                false if scope.focus == Some(MASK_FIELD) => scope.focus = None,
-                _ => {}
+        let Some(scope) = self.scope_fields_mut(cx) else {
+            return;
+        };
+        scope.is_masked = !scope.is_masked;
+        match (scope.is_masked, scope.focus) {
+            // Пустое поле ждёт маску.
+            (true, _) if scope.mask_field.text().is_empty() => {
+                self.focus_scope_field(Some(MASK_FIELD), cx);
             }
+            (false, Some(MASK_FIELD)) => self.focus_scope_field(None, cx),
+            _ => {}
         }
         self.schedule_project_search(cx);
     }
@@ -336,6 +347,14 @@ impl Search {
         self.close_scope_list(cx);
         if let Some(scope) = self.scope_fields_mut(cx) {
             scope.focus = field;
+            // Без фокуса поле показывает начало текста, а с фокусом набранное заменяет прежнее.
+            if let Some(id) = previous_field {
+                scope.field_mut(id).place(0, false);
+            }
+            if let Some(id) = field {
+                let field = scope.field_mut(id);
+                field.select(0, field.text().chars().count());
+            }
         }
         match previous_field {
             Some(DIRECTORY_FIELD) => self.apply_typed_directory(cx),
@@ -482,6 +501,7 @@ impl Search {
     pub(super) fn choose_mask(&mut self, mask: String, cx: &mut Cx<Self>) {
         if let Some(scope) = self.scope_fields_mut(cx) {
             scope.mask_field.set(mask);
+            scope.mask_field.place(0, false);
             scope.is_masked = true;
         }
         self.remember_current_mask(cx);

@@ -114,15 +114,19 @@ impl GrepLayout {
 
             (field, button)
         });
-        let pill = (!shape.summary.is_empty()).then(|| {
-            let status_width = painter.width(Face::Small, shape.status) + painter.scaled(PILL_GAP);
-            let right = query.rect.right() - painter.scaled(8.0);
-            let room = right - status_width - text_left;
-            let wanted_width = painter.pill_width(shape.summary);
-            // Запросу остаётся место, а длинная плашка обрезается.
-            let width = (room - painter.scaled(MIN_QUERY)).max(painter.scaled(MIN_PILL));
-            let width = wanted_width.min(width);
-            query.text.1 = (room - width - painter.scaled(10.0)).max(0.0);
+        let status_width = painter.width(Face::Small, shape.status) + painter.scaled(PILL_GAP);
+        let right = query.rect.right() - painter.scaled(8.0);
+        let query_room = (right - status_width - painter.scaled(10.0) - text_left).max(0.0);
+        // Место отведено под самую длинную сводку, но в узком поле запрос важнее.
+        let min_query = painter.scaled(MIN_QUERY);
+        query.text.1 = query.text.1.max(query_room.min(min_query));
+        // В узком поле плашка обрезается, а если и на это нет места, о сужении говорит строка
+        // параметров под полем.
+        let pill_room = query_room - min_query;
+        let has_pill = !shape.summary.is_empty() && pill_room >= painter.scaled(MIN_PILL);
+        let pill = has_pill.then(|| {
+            let width = painter.pill_width(shape.summary).min(pill_room);
+            query.text.1 = query_room - width;
             let pill_height = scale.size(PILL);
 
             Rect {
@@ -623,7 +627,7 @@ pub(crate) const PREVIEW_HEADER_HEIGHT: f32 = 32.0;
 /// Плашка в поле запроса: место между ней и сводкой вместе с полем до неё, сколько остаётся запросу
 /// и наименьшая ширина плашки.
 const PILL_GAP: f32 = 10.0;
-const MIN_QUERY: f32 = 120.0;
+const MIN_QUERY: f32 = 80.0;
 const MIN_PILL: f32 = 56.0;
 /// Промежуток между номером строки и её текстом.
 const NUMBER_GAP: f32 = 12.0;
