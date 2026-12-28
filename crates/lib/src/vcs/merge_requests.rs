@@ -496,8 +496,8 @@ fn repository(
     Ok((clone_directory, remote))
 }
 
-/// Порт адреса `address`, если это https: пустой, когда он не назван. Порт ssh к серверу запросов не
-/// относится.
+/// Порт адреса `address`, если это https: пустой, когда он не назван. Порт ssh к серверу запросов
+/// не относится.
 fn web_port(address: &str) -> Option<&str> {
     let (scheme, rest) = address.trim().split_once("://")?;
     let host = rest.split('/').next()?.rsplit('@').next()?;

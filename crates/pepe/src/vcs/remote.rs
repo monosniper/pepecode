@@ -588,8 +588,8 @@ impl Vcs {
         self.enqueue(write, Purpose::Apply(operation), cx);
     }
 
-    /// Слияние кончилось: удалось, остановилось на конфликте или не началось. При `asks_server` перед
-    /// ним забирали ветку, и отказать мог сервер.
+    /// Слияние кончилось: удалось, остановилось на конфликте или не началось. При `asks_server`
+    /// перед ним забирали ветку, и отказать мог сервер.
     pub(super) fn handle_merge_result(
         &mut self,
         (operation, asks_server): (Operation, bool),
@@ -641,8 +641,8 @@ impl Vcs {
         self.show_refusal(ToastTopic::Merge, (failed_title, refusal), log, cx);
     }
 
-    /// Показывает коммиты сервера `remote`, которых нет в ветке. Сначала забирает её: ссылку меняет и
-    /// отправка, поэтому это запись в общей очереди.
+    /// Показывает коммиты сервера `remote`, которых нет в ветке. Сначала забирает её: ссылку меняет
+    /// и отправка, поэтому это запись в общей очереди.
     pub(super) fn ask_server_commits(&mut self, remote: String, cx: &mut Cx<Self>) {
         let Some(branch) = self.current_branch(cx) else {
             return;

@@ -236,8 +236,8 @@ impl FileOps {
         );
     }
 
-    /// Кладёт в директорию `dir` копию скопированного или переносит вырезанное. Оно забывается, когда
-    /// перенос удался.
+    /// Кладёт в директорию `dir` копию скопированного или переносит вырезанное. Оно забывается,
+    /// когда перенос удался.
     fn paste(&mut self, dir: &Path, cx: &mut Cx<Self>) {
         let Some(FileClipboardState(FileClipboardView { paths, is_cut })) = self.clipboard.get(&())
         else {

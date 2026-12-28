@@ -299,8 +299,8 @@ pub struct SettingsScreen {
     /// Карточки стилей подсветки и тема, для которой они собраны.
     cards: Option<(String, Vec<Card>)>,
     code_fonts: CodeFonts,
-    /// Узел GitLab, который проверяли последним, назван ли он был в настройках, и проверка, пришедшая
-    /// последней, с её узлом.
+    /// Узел GitLab, который проверяли последним, назван ли он был в настройках, и проверка,
+    /// пришедшая последней, с её узлом.
     asked_gitlab: Option<(String, bool)>,
     gitlab_status: Option<(String, GitlabCheck)>,
     /// GitHub проверяли; проверка, пришедшая последней, а пока идёт новая - `None`.
@@ -361,8 +361,8 @@ impl SettingsScreen {
         })
     }
 
-    /// Ctrl+, закрывает открытый экран, а закрытый открывает на первом разделе. С `connections` речь о
-    /// "Подключениях": на другом разделе экран переходит к ним.
+    /// Ctrl+, закрывает открытый экран, а закрытый открывает на первом разделе. С `connections`
+    /// речь о "Подключениях": на другом разделе экран переходит к ним.
     fn toggle(&mut self, connections: bool, cx: &mut Cx<Self>) {
         match self.screen.get(&()) {
             Some(screen) if connections && screen.section != CONNECTIONS => {

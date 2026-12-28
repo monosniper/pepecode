@@ -63,7 +63,7 @@ fn totals(system: &dyn System, root: &Path) -> Option<ChangeTotals> {
     let untracked = system.git(root, &list, LOCAL_TIMEOUT).ok()?;
     let mut names = untracked.split_terminator('\0');
     let paths: Vec<PathBuf> = (names.by_ref())
-        .take(MAX_UNTRACKED)
+        .take(super::view::MAX_UNTRACKED)
         .map(PathBuf::from)
         .collect();
     let is_untracked_cut = names.next().is_some();
@@ -77,9 +77,6 @@ fn totals(system: &dyn System, root: &Path) -> Option<ChangeTotals> {
         is_untracked_cut,
     })
 }
-
-/// Больше стольких новых файлов список не перечисляет.
-pub(crate) const MAX_UNTRACKED: usize = 2000;
 
 impl Changes {
     pub(super) fn ask_totals(&self, cx: &mut Cx<Self>) {
@@ -227,7 +224,8 @@ impl Changes {
         self.move_paths(group, &files, Vec::new(), cx);
     }
 
-    /// Добавляет файлы `files` и пути `more_paths` в индекс целиком, а из группы "В индексе" - убирает.
+    /// Добавляет файлы `files` и пути `more_paths` в индекс целиком, а из группы "В индексе" -
+    /// убирает.
     fn move_paths(
         &mut self,
         group: Group,

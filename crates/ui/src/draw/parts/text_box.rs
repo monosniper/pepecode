@@ -72,8 +72,8 @@ impl TextBoxLayout {
         (range.start + line.caret_at(x)).min(self.last_caret(row))
     }
 
-    /// Последнее место курсора в ряду `row`. За последним символом перенесённого ряда начинается уже
-    /// следующий ряд.
+    /// Последнее место курсора в ряду `row`. За последним символом перенесённого ряда начинается
+    /// уже следующий ряд.
     pub fn last_caret(&self, row: usize) -> usize {
         let range = &self.rows[row];
         let is_wrapped = (self.rows.get(row + 1)).is_some_and(|next| next.start == range.end);

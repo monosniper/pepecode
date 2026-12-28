@@ -15,8 +15,9 @@ fn attributes(host: &str) -> [&str; 4] {
     ["service", "pepecode", "host", host]
 }
 
-/// Токен узла `host`; `None` - его нет, а ошибка - связка его не отдала. `is_configured` - узел назван в настройках: только ему
-/// достаётся токен из переменной окружения, потому что в ней не сказано, чей он.
+/// Токен узла `host`; `None` - его нет, а ошибка - связка его не отдала. `is_configured` - узел
+/// назван в настройках: только ему достаётся токен из переменной окружения, потому что в ней не
+/// сказано, чей он.
 pub fn token(host: &str, is_configured: bool) -> Result<Option<String>, String> {
     if host.is_empty() {
         return Ok(None);

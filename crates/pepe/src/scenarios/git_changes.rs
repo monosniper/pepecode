@@ -564,7 +564,8 @@ fn menu_opens_over_the_button_of_a_row() {
 }
 
 /// Тачпад шлёт движение долями ряда: они накапливаются, и сообщение прокручивается.
-/// Набираемое через способ ввода видно, где бы ни стоял курсор: и длинное, и со спрятанным курсором.
+/// Набираемое через способ ввода видно, где бы ни стоял курсор: и длинное, и со спрятанным
+/// курсором.
 #[test]
 fn composed_text_of_a_long_message_stays_in_view() {
     both_repo(FILES, |h| {
@@ -719,7 +720,7 @@ fn intended_file_is_reverted_as_a_new_one() {
 /// Новых файлов больше, чем перечисляет список: кнопка группы добавляет все.
 #[test]
 fn group_button_stages_the_files_beyond_the_list() {
-    let count = crate::changes::MAX_UNTRACKED + 50;
+    let count = crate::changes::view::MAX_UNTRACKED + 50;
     both_repo(FILES, |h| {
         std::fs::create_dir(h.path("много")).unwrap();
         for number in 0..count {

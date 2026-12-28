@@ -535,8 +535,8 @@ impl Updates {
         cx.query(query.in_slot(LINKED), UpdatesMsg::Linked);
     }
 
-    /// Версия поставлена, но ссылка ведёт не на неё: её вернули другим окном или не прочитали. Версию
-    /// снова предлагают поставить.
+    /// Версия поставлена, но ссылка ведёт не на неё: её вернули другим окном или не прочитали.
+    /// Версию снова предлагают поставить.
     fn finish_installation(&mut self, cx: &mut Cx<Self>) {
         if std::mem::take(&mut self.awaits_link)
             && let Stage::Installing(description) = self.stage()
