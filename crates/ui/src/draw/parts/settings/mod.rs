@@ -5,6 +5,7 @@
 pub(crate) mod about;
 pub(crate) mod card;
 pub(crate) mod connections;
+pub(crate) mod font_list;
 pub(crate) mod keys;
 pub(crate) mod layout;
 pub(crate) mod row;
@@ -16,6 +17,7 @@ use crate::{
         FILL_HOVER, FILL_SELECTED, Face, FieldLayout, FloatingShape, Icon, Item, PixelRect, Rect,
         Size,
         parts::settings::{
+            font_list::{FontListLayout, FontListView},
             layout::{SettingRowLayout, SettingsColumns, settings_columns},
             view::{
                 Body, FOOTER_HEIGHT, NAV_PAD, NAV_ROW, NAV_TOP, RowPart, SettingRow, SettingsPart,
@@ -85,6 +87,11 @@ impl SettingsLayout {
         {
             return spot.map(|spot| SettingsSpot::Spot(SettingsPart::Keys(spot)));
         }
+        if let Some((list, layout)) = self.font_list(painter, form)
+            && let Some(spot) = layout.under(painter, list, at)
+        {
+            return Some(spot);
+        }
         if self.close_button(painter).contains(at) {
             return Some(SettingsSpot::Spot(SettingsPart::Close));
         }
@@ -122,7 +129,36 @@ impl SettingsLayout {
         }
     }
 
-    /// Место поля строки `index` раздела "Подключения" или поля поиска вкладки "Клавиши", в точках
+    /// Раскрытый список шрифтов и его раскладка, в точках экрана настроек.
+    fn font_list<'a, 'b, A>(
+        &self,
+        painter: &Painter,
+        form: &'b SettingsView<'a, A>,
+    ) -> Option<(&'b FontListView<'a>, FontListLayout)> {
+        let (list, Body::Rows(rows)) = (form.font_list.as_ref()?, &form.body) else {
+            return None;
+        };
+        let frame = self.columns(painter);
+        let select = row::control_rect(painter, frame, (rows, form.scroll), list.row)?;
+        let select = Rect {
+            top: select.top + frame.body as i32,
+            ..select
+        };
+        let area = (self.rect.width as f32, self.rect.height);
+
+        Some((
+            list,
+            FontListLayout::new(painter, select, area, list.fonts.len()),
+        ))
+    }
+
+    /// Сколько строк списка шрифтов видно сразу.
+    pub fn font_page<A>(&self, painter: &Painter, form: &SettingsView<A>) -> usize {
+        self.font_list(painter, form)
+            .map_or(1, |(_, layout)| layout.page)
+    }
+
+    /// Место поля списка шрифтов, поля строки `index` раздела "Подключения" или поля поиска вкладки "Клавиши", в точках
     /// окна.
     pub fn field<A>(
         &self,
@@ -132,7 +168,8 @@ impl SettingsLayout {
     ) -> Option<FieldLayout> {
         let frame = self.columns(painter);
         let layout = match form.body {
-            Body::Rows(_) | Body::About(_) => return None,
+            Body::Rows(_) => self.font_list(painter, form)?.1.field(painter),
+            Body::About(_) => return None,
             Body::Connections(view) => {
                 connections::field(painter, frame, (view, form.scroll), index)?
             }
@@ -354,6 +391,9 @@ impl SettingsLayout {
             disabled: false,
         };
         painter.icon_button((Icon::X, theme.dim), ghost);
+        if let Some((list, layout)) = self.font_list(painter, form) {
+            layout.paint(painter, list, hovered_part);
+        }
     }
 }
 

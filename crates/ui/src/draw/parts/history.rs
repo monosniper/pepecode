@@ -1,11 +1,14 @@
 //! Список коммитов файла слева от сравнения: заголовок, выбор между файлом и строками, поиск,
 //! коммиты и подвал.
 
-use super::{FieldState, Painter, RowBackground, RowState, Surface, field::FieldBorder};
+use super::{
+    FieldState, Painter, RowBackground, RowState, Surface,
+    field::FieldBorder,
+    segments::{SEGMENT_INSET, SegmentState},
+};
 use crate::{
     draw::{
-        FILL_HOVER, Face, FieldLayout, HAIRLINE_ALPHA, Icon, InputView, PixelRect, Rect, Size,
-        canvas::blend,
+        Face, FieldLayout, HAIRLINE_ALPHA, Icon, InputView, PixelRect, Rect, Size, canvas::blend,
     },
     text::{UiText, t},
 };
@@ -23,9 +26,6 @@ const ROW_SPACE: f32 = 6.0;
 const ROW_PAD: f32 = 8.0;
 const FOOTER: f32 = 36.0;
 const FIELD_TEXT: f32 = 28.0;
-const SEGMENT_INSET: f32 = 2.0;
-/// Непрозрачность рамки выбранной половины переключателя.
-const CHOSEN_BORDER_ALPHA: u32 = 0x26;
 
 /// Место списка коммитов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,52 +198,25 @@ impl HistoryLayout {
         view: &HistoryView,
         hovered: Option<HistorySpot>,
     ) {
-        let (theme, scale) = (painter.style.theme, painter.style.scale);
-        let border = scale.size(1.0) as f32;
-        let hair = blend(theme.chrome, theme.text, HAIRLINE_ALPHA);
         let [file, lines] = self.segments;
         let inset = painter.scaled(SEGMENT_INSET);
-        painter.bordered_rect(
-            (file.left - inset, lines.right() + inset),
-            (file.top - inset as i32, file.height + 2 * inset as usize),
-            (painter.scaled(6.0), border),
-            (hair, theme.inset),
-        );
-        let items = [
-            (
-                file,
-                UiText::WholeFile,
-                HistorySpot::File,
-                !view.is_of_lines,
-            ),
-            (
-                lines,
-                UiText::SelectedLines,
-                HistorySpot::Lines,
-                view.is_of_lines,
-            ),
-        ];
-        for (rect, label, spot, is_chosen) in items {
-            let (columns, rows) = ((rect.left, rect.right()), (rect.top, rect.height));
-            let color = match () {
-                () if is_chosen => {
-                    let border_color = blend(theme.raised, theme.text, CHOSEN_BORDER_ALPHA);
-                    let shape = (painter.scaled(4.0), border);
-                    painter.bordered_rect(columns, rows, shape, (border_color, theme.raised));
-                    theme.text
-                }
-                () if spot == HistorySpot::Lines && !view.has_lines => theme.disabled,
-                () if hovered == Some(spot) => {
-                    let fill = blend(theme.inset, theme.text, FILL_HOVER);
-                    (painter.out).round(columns, rows, painter.scaled(4.0), fill);
-                    theme.text
-                }
-                () => theme.muted,
-            };
-            let top = scale.centered(Face::Label, rect.top, rect.height);
-            let at = (rect.left + painter.scaled(PAD), top);
-            painter.write(Face::Label, t(label), at, color);
-        }
+        let frame = Rect {
+            left: file.left - inset,
+            top: file.top - inset as i32,
+            width: lines.right() - file.left + 2.0 * inset,
+            height: file.height + 2 * inset as usize,
+        };
+        painter.segments_frame(frame, painter.style.theme.chrome);
+        let state = |spot, is_chosen: bool, is_enabled: bool| match () {
+            () if is_chosen => SegmentState::Chosen,
+            () if !is_enabled => SegmentState::Disabled,
+            () if hovered == Some(spot) => SegmentState::Hovered,
+            () => SegmentState::Plain,
+        };
+        let file_state = state(HistorySpot::File, !view.is_of_lines, true);
+        painter.segment(file, t(UiText::WholeFile), file_state);
+        let lines_state = state(HistorySpot::Lines, view.is_of_lines, view.has_lines);
+        painter.segment(lines, t(UiText::SelectedLines), lines_state);
     }
 
     fn paint_field(&self, painter: &mut Painter, input: InputView) {

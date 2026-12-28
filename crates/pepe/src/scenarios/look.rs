@@ -7,6 +7,7 @@ use pepe_ui::{
 };
 
 use super::{
+    code_font::bring_fonts,
     harness::{HEIGHT, Harness, WIDTH, in_both_orders, window},
     viewers::PNG,
 };
@@ -15,9 +16,13 @@ use crate::exec::view::{Window, WindowView};
 /// Размер окна в точках: при двойном масштабе в нём видно и текст.
 const SIZE: (usize, usize) = (WIDTH as usize, HEIGHT as usize);
 
+/// Строка с лигатурами, которая шире окна.
+const LONG_LINE: &str = "fn main() {\n    match value { Some(one) => one != two && three >= four, None => first == second || third != fourth, _ => value -> other === last }\n}\n";
+
 const FILES: &[(&str, &str)] = &[
     ("a.txt", "код\nключ = \"漢字\" 😀\n漢\n"),
     ("漢字.md", "# 漢字\n\nтекст 😀 `漢`\n\n![a](a.png)\n"),
+    ("длинный.rs", LONG_LINE),
 ];
 
 fn system_fonts(h: &mut Harness) {
@@ -140,5 +145,30 @@ fn scale_repaints_the_text_the_preview_and_the_picture() {
 fn code_size_repaints_the_text() {
     assert_look_reaches_the_screen("a.txt", |h| {
         h.configure(|settings| settings.code_size = Some(20.0));
+    });
+}
+
+/// Шрифт кода задаёт ширину знака и высоту строки: от них зависят перенос, номера строк и места
+/// всего, что стоит у кода.
+#[test]
+fn code_font_repaints_the_text_and_the_preview() {
+    for name in ["a.txt", "漢字.md", "длинный.rs"] {
+        for (family, ligatures) in [("Test Plain Mono", false), ("Test Tall Mono", true)] {
+            assert_look_reaches_the_screen(name, |h| {
+                bring_fonts(h);
+                h.configure(|settings| {
+                    settings.wrap = true;
+                    settings.code_font = family.into();
+                    settings.ligatures = ligatures;
+                });
+            });
+        }
+    }
+}
+
+#[test]
+fn ligatures_repaint_the_text() {
+    assert_look_reaches_the_screen("длинный.rs", |h| {
+        h.configure(|settings| settings.ligatures = true);
     });
 }

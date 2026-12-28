@@ -413,7 +413,8 @@ impl PlacedItem<'_> {
 
 /// Быстрый отпечаток: по умножению на слово. Стойкость к подбору не нужна, а примитивов в кадре
 /// тысячи.
-struct Fingerprint(u64);
+#[derive(Default)]
+pub(in crate::draw) struct Fingerprint(u64);
 
 impl Hasher for Fingerprint {
     fn finish(&self) -> u64 {

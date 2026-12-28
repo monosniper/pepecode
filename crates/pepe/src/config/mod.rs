@@ -20,15 +20,15 @@ use pepe_lib::{
     keymap::Bindings,
 };
 use pepe_ui::{
-    draw::{FONT_SIZE, Scale, UiStyle},
+    draw::{CodeFontChoice, FONT_SIZE, Scale, UiStyle},
     keys::ShortcutLabels,
     text::{LanguageChoice, Phrase, UiText, t},
 };
 use view::{
-    ChangedFoldersSetting, CheckSettings, CheckSettingsView, CurrentSettings, CurrentSettingsView,
-    FormatSettings, FormatSettingsView, IndentationSetting, IndentationSettingView, InlaySetting,
-    InvisiblesSetting, Keymap, Language, Languages, LanguagesView, Style, ToolCommands,
-    ToolCommandsView, UiLanguageSetting, WrapSetting,
+    ChangedFoldersSetting, CheckSettings, CheckSettingsView, CodeFontSetting, CurrentSettings,
+    CurrentSettingsView, FormatSettings, FormatSettingsView, IndentationSetting,
+    IndentationSettingView, InlaySetting, InvisiblesSetting, Keymap, Language, Languages,
+    LanguagesView, Style, ToolCommands, ToolCommandsView, UiLanguageSetting, WrapSetting,
 };
 
 use crate::{
@@ -146,6 +146,7 @@ views_from_state! { Config {
     applied_settings: AppliedSettings[id: ()] => {
         Style(id),
         UiLanguageSetting(id),
+        CodeFontSetting(id),
         WrapSetting(id),
         IndentationSetting(id),
         FormatSettings(id),
@@ -178,14 +179,17 @@ impl ComputeView<Languages> for EnabledLanguages {
 impl ComputeView<Style> for AppliedSettings {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Arc<UiStyle> {
         let window_scale = views.read::<Window>(&()).map_or(1.0, |window| window.scale);
+        let fonts = views.fonts();
 
         Arc::new(UiStyle {
             theme: self.settings.theme,
             scale: Scale {
                 ui: window_scale as f32 * self.settings.zoom,
                 code: self.settings.code_zoom(),
+                code_line: fonts.code_line(),
             },
             keys: self.key_labels.clone(),
+            fonts_version: fonts.version(),
         })
     }
 }
@@ -193,6 +197,15 @@ impl ComputeView<Style> for AppliedSettings {
 impl ComputeView<UiLanguageSetting> for AppliedSettings {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> LanguageChoice {
         self.settings.ui_language
+    }
+}
+
+impl ComputeView<CodeFontSetting> for AppliedSettings {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> CodeFontChoice {
+        CodeFontChoice {
+            family: self.settings.code_font.clone(),
+            has_ligatures: self.settings.ligatures,
+        }
     }
 }
 

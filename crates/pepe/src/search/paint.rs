@@ -10,8 +10,8 @@ use pepe_ui::{
     draw::{
         self, DrawList, FloatingShape, Fonts, Item, PixelRect, UiStyle,
         parts::{
-            FindLayout, FindSpot, FindView, FinderSpot, GrepLayout, GrepView, NameFinderLayout,
-            NameFinderView, NameRow, Painter, char_at_x, files_rows, grep_rows,
+            FindLayout, FindSpot, FindView, FinderSpot, GrepLayout, GrepShape, GrepView,
+            NameFinderLayout, NameFinderView, NameRow, Painter, char_at_x, files_rows, grep_rows,
         },
     },
     text::{Phrase, UiText, t},
@@ -39,6 +39,9 @@ use crate::{
     search::view::INPUT_LINE,
     widget::with_measuring_pen,
 };
+
+/// Группа счёта нажатий у строк найденного; у полей это их номер, увеличенный на 1.
+const ROW_CLICKS: usize = 10;
 
 /// Переводит прямоугольник, отсчитанный от угла `within`, в координаты окна.
 fn to_window_rect(rect: draw::Rect, within: PixelRect) -> Rect {
@@ -74,7 +77,12 @@ pub(super) fn line_rect(line: &SearchLine, style: &UiStyle, views: &ViewReader) 
 pub(super) fn preview_rect(has_replacement: bool, style: &UiStyle, views: &ViewReader) -> Rect {
     let area = active_text_area(views);
     let preview = with_measuring_pen(style, views.fonts(), |painter| {
-        GrepLayout::new(painter, area, has_replacement).preview
+        let shape = GrepShape {
+            has_replace: has_replacement,
+            ..GrepShape::default()
+        };
+
+        GrepLayout::new(painter, area, shape).preview
     });
     let corner = Rect::from(preview);
 
@@ -83,6 +91,34 @@ pub(super) fn preview_rect(has_replacement: bool, style: &UiStyle, views: &ViewR
         y: corner.y + area.top as f64,
         ..corner
     }
+}
+
+/// Сводка в поле запроса окошка поиска по проекту и ошибка ли это.
+fn grep_status(line: &SearchLine, grep: &ProjectSearch) -> (String, bool) {
+    let error_text = (line.error_text()).or_else(|| grep.scope.error_text().map(str::to_owned));
+    if let Some(error_text) = error_text {
+        return (error_text, true);
+    }
+    let has_query = !line.query_field.text().is_empty();
+    let progress = (grep.is_searching, has_query);
+
+    (status(progress, &grep.lines, grep.is_truncated), false)
+}
+
+/// Раскладка окошка поиска по проекту.
+pub(super) fn grep_layout(
+    painter: &Painter,
+    area: PixelRect,
+    (line, grep): (&SearchLine, &ProjectSearch),
+) -> GrepLayout {
+    let shape = GrepShape {
+        has_replace: line.replacement_field.is_some(),
+        has_directory: grep.scope.is_directory,
+        status: &grep_status(line, grep).0,
+        summary: &grep.scope.summary(),
+    };
+
+    GrepLayout::new(painter, area, shape)
 }
 
 /// Сколько строк видно в списке поиска по проекту.
@@ -198,7 +234,7 @@ fn with_file_symbols<R>(
 /// Собирает вид окошка поиска по проекту с прокруткой `top` и передаёт его `show`.
 fn with_grep<R>(
     (line, grep, top): (&SearchLine, &ProjectSearch, f64),
-    has_focus: bool,
+    (has_focus, views): (bool, &ViewReader),
     show: impl FnOnce(&GrepView) -> R,
 ) -> R {
     let replacement = line
@@ -211,15 +247,8 @@ fn with_grep<R>(
         })
     };
     let has_query = !line.query_field.text().is_empty();
-    let error_text = line.error_text();
-    let has_error = error_text.is_some();
-    let status_text = error_text.unwrap_or_else(|| {
-        status(
-            (grep.is_searching, has_query),
-            &grep.lines,
-            grep.is_truncated,
-        )
-    });
+    let (status_text, has_error) = grep_status(line, grep);
+    let root = views.read::<Project>(&());
     let selected = grep.lines.get(grep.list.selected());
     let dir = selected.and_then(|line| Some(format!("{}/", line.name.rsplit_once('/')?.0)));
     let location = selected.map(|line| {
@@ -245,6 +274,9 @@ fn with_grep<R>(
         top,
         selected: entry_of(&grep.rows, grep.list.selected()),
         status: &status_text,
+        scope: grep.scope.view(),
+        summary: &grep.scope.summary(),
+        is_scope_pending: root.is_some_and(|root| grep.scope.has_unchosen_directory(root)),
         empty: empty(grep.is_searching, has_query),
         suggestion: grep.suggestion.as_deref().filter(|_| grep.lines.is_empty()),
         truncation_note: &truncation_note,
@@ -267,8 +299,11 @@ fn hit_info(spot: FinderSpot, rect: Rect, is_disabled: bool) -> HitInfo {
     };
     match spot {
         FinderSpot::Find(FindSpot::Field(_)) => HitInfo {
-            cursor_icon: CursorIcon::Text,
-            keeps_focus: false,
+            cursor_icon: match is_disabled {
+                true => CursorIcon::Default,
+                false => CursorIcon::Text,
+            },
+            keeps_focus: is_disabled,
             ..hit_info
         },
         FinderSpot::Find(find_spot) => {
@@ -286,6 +321,19 @@ fn hit_info(spot: FinderSpot, rect: Rect, is_disabled: bool) -> HitInfo {
             keeps_focus: false,
             ..hit_info
         },
+        FinderSpot::Scope(scope_spot) => {
+            // Флажок без надписи уже высоты строки.
+            let tip = scope_spot.tip(rect.width > rect.height);
+            let tooltip = tip.map(|(name, action)| TooltipContent {
+                text: TooltipText::Button { name, action },
+                anchor: rect,
+            });
+
+            HitInfo {
+                tooltip,
+                ..hit_info
+            }
+        }
         FinderSpot::Check(_) => hit_info,
     }
 }
@@ -314,10 +362,7 @@ impl Search {
 
                     FindLayout::new(painter, &view, area).field(painter, is_replacement)
                 }
-                SearchMode::Grep(_) => {
-                    GrepLayout::new(painter, area, line.replacement_field.is_some())
-                        .field(is_replacement)
-                }
+                SearchMode::Grep(grep) => grep_layout(painter, area, (line, grep)).field(id),
                 mode => mode.name_list().map(|(_, count, _)| {
                     NameFinderLayout::new(painter, area, count).field(painter)
                 }),
@@ -328,11 +373,7 @@ impl Search {
 
     /// Номер символа поля `id` под точкой `at`.
     fn field_char_at(&self, id: usize, at: Point, views: &ViewReader) -> usize {
-        let line = self.line.get(&());
-        let input = line.and_then(|line| match (id, &line.replacement_field) {
-            (1, replacement_field) => replacement_field.as_ref().map(|field| field.input()),
-            _ => Some(line.query_field.input()),
-        });
+        let input = self.line.get(&()).map(|line| line.field(id).input());
         let layout = self.field_layout(id, views).zip(input);
 
         layout.map_or(0, |((layout, left), input)| {
@@ -386,7 +427,7 @@ impl Search {
                     .map(|spot| (spot, layout.rect, false)))
             }
             SearchMode::Grep(grep) => {
-                let layout = GrepLayout::new(painter, area, line.replacement_field.is_some());
+                let layout = grep_layout(painter, area, (line, grep));
                 // Нажатие мимо окошка попадает в затемнение: левая кнопка закрывает окошко, правая
                 // открывает меню того, что под ним.
                 if !layout.rect.contains(point) {
@@ -404,7 +445,7 @@ impl Search {
 
                 Ok(with_grep(
                     (line, grep, grep.list.drawn_top(now)),
-                    false,
+                    (false, views),
                     |view| layout.under(painter, point, view),
                 ))
             }
@@ -416,7 +457,14 @@ impl Search {
         let hit_info = match result {
             Err(hit_info) => return hit_info,
             Ok(Some((spot, rect, is_disabled))) => {
-                hit_info(spot, to_window_rect(rect, area), is_disabled)
+                let hit_info = hit_info(spot, to_window_rect(rect, area), is_disabled);
+                let has_list = self.scope_list.get(&()).is_some();
+
+                // Подсказка кнопки закрыла бы открытый под ней список.
+                HitInfo {
+                    tooltip: hit_info.tooltip.filter(|_| !has_list),
+                    ..hit_info
+                }
             }
             // Пустое место окошка: у поиска в тексте нажатие на него ничего не делает.
             Ok(None) => HitInfo {
@@ -428,7 +476,7 @@ impl Search {
             HitSpot::Finder(FinderSpot::Find(FindSpot::Field(id))) => {
                 (1 + id, self.field_char_at(id, at, views))
             }
-            HitSpot::Finder(FinderSpot::Line(row)) => (3, self.first_match_index(row)),
+            HitSpot::Finder(FinderSpot::Line(row)) => (ROW_CLICKS, self.first_match_index(row)),
             _ => (0, 0),
         };
 
@@ -505,8 +553,9 @@ impl Search {
                 })
             }
             SearchMode::Grep(grep) => {
-                with_grep((line, grep, grep.list.drawn_top(now)), has_focus, |view| {
-                    let layout = GrepLayout::new(&painter, rect, view.replace.is_some());
+                let top = grep.list.drawn_top(now);
+                with_grep((line, grep, top), (has_focus, views), |view| {
+                    let layout = grep_layout(&painter, rect, (line, grep));
                     painter.part(rect, |painter| layout.paint(painter, view, hovered));
                 })
             }
@@ -524,7 +573,11 @@ impl Search {
             return;
         };
         let painter = Painter { out, style, fonts };
-        let rect = GrepLayout::new(&painter, area, line.replacement_field.is_some()).rect;
+        let shape = GrepShape {
+            has_replace: line.replacement_field.is_some(),
+            ..GrepShape::default()
+        };
+        let rect = GrepLayout::new(&painter, area, shape).rect;
         let popup_rect = draw::Rect {
             left: rect.left + area.left as f32,
             top: rect.top + area.top as i32,

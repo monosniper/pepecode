@@ -1,0 +1,175 @@
+== начало
+  вкладки: shown.txt*
+  текст shown.txt: "показанный\n"
+  курсоры shown.txt: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 3, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  каталог app: есть
+  каталог app/Services: есть
+  файл app/Services/a.php: "id в директории\n"
+  каталог app/Support: есть
+  файл app/Support/b.twig: "id в шаблоне\n"
+  файл app/c.php: "id рядом\n"
+  каталог config: есть
+  файл config/d.php: "id в настройках\n"
+  файл shown.txt: "показанный\n"
+== клавиша Ctrl+Shift+F
+  строка: Найти в проекте "" [false, false, false] замена в фокусе false
+  окно: 
+== набрать "id"
+  строка: Найти в проекте "id" [false, false, false] замена в фокусе false
+== время 120
+  работы: поиск по проекту
+== работа
+  вкладки: shown.txt app/Services/a.php*
+  текст app/Services/a.php: "id в директории\n"
+  курсоры app/Services/a.php: 0:2-0:0
+  работы: 
+== клавиша Alt+D
+  строка: Найти в проекте "id" везде [false, false, false] замена в фокусе false
+  работы: директории проекта
+== работа
+  работы: 
+== набрать "app/S"
+== клавиша Ctrl+A
+== набрать "app"
+== клавиша Enter
+  строка: Найти в проекте "id" "в app" [false, false, false] замена в фокусе false
+== время 120
+  работы: поиск по проекту
+== работа
+  работы: 
+== щелчок надпись "с вложенными"
+  строка: Найти в проекте "id" "в app без вложенных" [false, false, false] замена в фокусе false
+  указатель: pointer
+== время 120
+  работы: поиск по проекту
+== работа
+  вкладки: shown.txt app/c.php*
+  текст app/c.php: "id рядом\n"
+  курсоры app/c.php: 0:2-0:0
+  работы: 
+  текст app/Services/a.php - нет
+  курсоры app/Services/a.php - нет
+== щелчок надпись "с вложенными"
+  строка: Найти в проекте "id" "в app" [false, false, false] замена в фокусе false
+== щелчок значок FolderOpen
+  работы: директории проекта
+== работа
+  работы: 
+== клавиша Esc
+== клавиша Alt+K
+== набрать "*.php"
+  строка: Найти в проекте "id" "в app, *.php" [false, false, false] замена в фокусе false
+== время 120
+  работы: поиск по проекту
+== работа
+  вкладки: shown.txt app/Services/a.php*
+  текст app/Services/a.php: "id в директории\n"
+  курсоры app/Services/a.php: 0:2-0:0
+  работы: 
+  текст app/c.php - нет
+  курсоры app/c.php - нет
+== клавиша Down
+== клавиша Down
+== клавиша Down
+== клавиша Enter
+  строка: Найти в проекте "id" "в app, *.twig" [false, false, false] замена в фокусе false
+== время 120
+  работы: поиск по проекту
+== работа
+  вкладки: shown.txt app/Support/b.twig*
+  текст app/Support/b.twig: "id в шаблоне\n"
+  курсоры app/Support/b.twig: 0:2-0:0
+  работы: 
+  текст app/Services/a.php - нет
+  курсоры app/Services/a.php - нет
+== клавиша Alt+K
+== клавиша End
+== набрать ", !"
+  строка: Найти в проекте "id" "в app" [false, false, false] замена в фокусе false
+== клавиша Backspace
+  строка: Найти в проекте "id" "в app, *.twig" [false, false, false] замена в фокусе false
+== клавиша Backspace
+== клавиша Backspace
+== клавиша Esc
+  вкладки: shown.txt*
+  строка: 
+  указатель: text
+  текст app/Support/b.twig - нет
+  курсоры app/Support/b.twig - нет
+== клавиша Ctrl+Shift+F
+  строка: Найти в проекте "id" "в app, *.twig" [false, false, false] замена в фокусе false
+  указатель: pointer
+  работы: открытие файла
+== время 120
+== работа
+  вкладки: shown.txt app/Support/b.twig*
+  текст app/Support/b.twig: "id в шаблоне\n"
+  курсоры app/Support/b.twig: 0:2-0:0
+  работы: 
+== щелчок надпись "в app, *.twig"
+  строка: Найти в проекте "id" [false, false, false] замена в фокусе false
+  указатель: text
+== время 120
+  вкладки: shown.txt*
+  работы: открытие файла, подсветка, подсветка, подсветка, подсветка, поиск по проекту
+  текст app/Support/b.twig - нет
+  курсоры app/Support/b.twig - нет
+== работа
+  вкладки: shown.txt app/Services/a.php*
+  текст app/Services/a.php: "id в директории\n"
+  курсоры app/Services/a.php: 0:2-0:0
+  работы: 
+== клавиша Esc
+  вкладки: shown.txt*
+  строка: 
+  текст app/Services/a.php - нет
+  курсоры app/Services/a.php - нет
+== щелчок строка "config" право
+  меню: "Новый файл" из 11 строк, выбрана 0, фильтр ""
+  дерево: клавиши true, строк 3, выбрана Some(1), отмечено 1
+  указатель: default
+== щелчок пункт "Заменить в директории…"
+  меню: 
+  строка: Найти в проекте "id" -> "" "в config" [false, false, false] замена в фокусе true
+== набрать "key"
+  строка: Найти в проекте "id" -> "key" "в config" [false, false, false] замена в фокусе true
+== время 120
+  работы: поиск по проекту
+== работа
+  вкладки: shown.txt config/d.php*
+  текст config/d.php: "id в настройках\n"
+  курсоры config/d.php: 0:2-0:0
+  работы: 
+== щелчок надпись "Заменить все"
+  указатель: pointer
+  работы: замена по проекту
+== работа
+  вкладки: shown.txt config/d.php+*
+  текст config/d.php: "key в настройках\n"
+  курсоры config/d.php: 0:3
+  статус: заменено 1 в 1 файле
+  указатель: default
+  работы: 
+== клавиша Esc
+  вкладки: shown.txt* config/d.php+
+  строка: 
+  указатель: text

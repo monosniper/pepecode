@@ -8,6 +8,7 @@ use crate::draw::{
     parts::settings::{
         about::AboutView,
         connections::ConnectionsView,
+        font_list::FontListView,
         keys::view::{KeySpot, KeysView},
         layout::{setting_row_layouts, settings_columns},
     },
@@ -21,6 +22,10 @@ pub enum Control {
     /// Пояснение под группой мелким текстом.
     Note,
     Toggle(bool),
+    /// Переключатель, который сейчас ничего не меняет, и почему.
+    LockedToggle(String),
+    /// Значение, которое выбирают из списка. Подпись такой строки стоит над пояснением.
+    Select(SelectValue),
     /// Переключатель в коротком пункте: такие строки, идущие подряд, встают сеткой.
     Tile(bool),
     Button(String),
@@ -33,6 +38,14 @@ pub enum Control {
     StatusIcon(bool),
     /// Карточки тем или стилей и номер выбранной.
     Cards(Vec<Card>, usize),
+}
+
+/// Значение строки с выбором из списка.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectValue {
+    pub text: String,
+    /// Значение не действует: перед ним стоит знак предупреждения.
+    pub is_warning: bool,
 }
 
 /// Карточка темы или стиля подсветки.
@@ -78,6 +91,10 @@ pub enum SettingsPart {
     Head,
     /// Что под точкой во вкладке "Клавиши".
     Keys(KeySpot),
+    /// Строка списка шрифтов.
+    Font(usize),
+    /// Место списка шрифтов между строками и полем.
+    FontList,
 }
 
 /// Часть строки раздела.
@@ -115,6 +132,8 @@ pub struct SettingsView<'a, A> {
     pub file: &'a str,
     /// Поле выбранной строки, пока её значение правят.
     pub editing: Option<InputView<'a>>,
+    /// Раскрытый список шрифтов кода.
+    pub font_list: Option<FontListView<'a>>,
 }
 
 impl<A> SettingsView<'_, A> {
@@ -146,6 +165,11 @@ pub(crate) const BODY_SIDE: f32 = 32.0;
 pub(crate) const PINNED_GAP: f32 = 12.0;
 pub(crate) const COLUMN: f32 = 760.0;
 pub const SETTING_ROW_HEIGHT: f32 = 32.0;
+/// Высота строки с выбором из списка: подпись и до двух строк пояснения под ней.
+pub(crate) const SELECT_ROW_HEIGHT: f32 = 60.0;
+/// Ширина выбора из списка и наибольшая его доля в строке. Предупреждение занимает, сколько нужно.
+pub(crate) const SELECT_WIDTH: f32 = 260.0;
+pub(crate) const MAX_SELECT_SHARE: f32 = 0.75;
 pub(crate) const ROW_PAD: f32 = 12.0;
 pub(crate) const TILE: f32 = 28.0;
 pub(crate) const TILE_WIDTH: (f32, f32) = (240.0, 340.0);

@@ -4,6 +4,7 @@
 
 mod about;
 mod connections;
+mod fonts;
 mod form;
 mod input;
 mod keys;
@@ -14,6 +15,7 @@ pub mod view;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use connections::{GitlabState, KeyringInstall, TokenError};
+use fonts::{CodeFonts, FontList};
 use msg::{GithubCheck, GitlabCheck, SettingsScreenMsg};
 use pepe_lib::{
     config::settings::Settings,
@@ -111,6 +113,8 @@ enum FocusedField {
         captures_shortcuts: bool,
     },
     Gitlab,
+    /// Поиск в списке шрифтов кода.
+    Fonts,
 }
 
 impl ComputeView<Area> for FocusedField {
@@ -118,6 +122,7 @@ impl ComputeView<Area> for FocusedField {
         let (actions, captures_shortcuts) = match *self {
             FocusedField::Keys { captures_shortcuts } => (keys::ACTS, captures_shortcuts),
             FocusedField::Gitlab => (keys::GITLAB_ACTS, false),
+            FocusedField::Fonts => (keys::ACTS, false),
         };
 
         AreaView {
@@ -152,6 +157,8 @@ struct OpenScreen {
     /// Поле узла GitLab или его токена, пока его правят.
     gitlab: Option<Field>,
     edits_token: bool,
+    /// Раскрытый список шрифтов кода.
+    font_list: Option<FontList>,
     /// Поле, в котором зажат указатель.
     pressed_field: Option<FieldLayout>,
     /// Текст, показанный при открытии экрана: показ другого текста закрывает экран.
@@ -165,6 +172,9 @@ impl OpenScreen {
         if self.gitlab.is_some() {
             return Some(FocusedField::Gitlab);
         }
+        if self.font_list.is_some() {
+            return Some(FocusedField::Fonts);
+        }
         (self.section == KEYS).then(|| {
             let keys = &self.keys;
             let captures_shortcuts =
@@ -172,6 +182,15 @@ impl OpenScreen {
 
             FocusedField::Keys { captures_shortcuts }
         })
+    }
+
+    /// Поле, в которое идёт набор.
+    fn field_mut(&mut self) -> &mut Field {
+        match (&mut self.gitlab, &mut self.font_list) {
+            (Some(field), _) => field,
+            (None, Some(list)) => list.field_mut(),
+            (None, None) => self.keys.field_mut(),
+        }
     }
 }
 
@@ -271,6 +290,7 @@ pub struct SettingsScreen {
     window: TrackedMap<FloatingWindow>,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     cards: Option<(String, Vec<Card>)>,
+    code_fonts: CodeFonts,
     /// Узел GitLab, который проверяли последним, и проверка, пришедшая последней, с её узлом.
     asked_gitlab: Option<String>,
     gitlab_status: Option<(String, GitlabCheck)>,
@@ -362,6 +382,7 @@ impl SettingsScreen {
                 screen.row = first_row;
                 screen.list_scroll = ListScroll::default();
                 screen.keys = KeysPage::default();
+                screen.font_list = None;
             }
             None => {
                 let screen = OpenScreen {
@@ -373,6 +394,7 @@ impl SettingsScreen {
                     keys: KeysPage::default(),
                     gitlab: None,
                     edits_token: false,
+                    font_list: None,
                     pressed_field: None,
                     text_below,
                     project,
@@ -702,6 +724,7 @@ impl Component for SettingsScreen {
     const ID: ComponentId = ComponentId::SettingsScreen;
     const WATCHES: &'static [ViewTypeId] = &[
         ViewTypeId::CurrentSettings,
+        ViewTypeId::Style,
         ViewTypeId::ShownFiles,
         ViewTypeId::Project,
         ViewTypeId::Window,
@@ -731,6 +754,9 @@ impl Component for SettingsScreen {
                 self.token_forgotten(&host, answer, cx);
             }
             SettingsScreenMsg::KeyringInstalled(answer) => self.keyring_installed(answer, cx),
+            SettingsScreenMsg::CodeFontsFound(version, answer) => {
+                self.code_fonts_found(version, answer, cx);
+            }
             SettingsScreenMsg::Pasted(field, clipboard) => {
                 self.paste_clipboard(field, clipboard, cx)
             }
@@ -764,6 +790,8 @@ impl Component for SettingsScreen {
                 }
                 self.sync_gitlab(cx);
             }
+            // Могли прийти шрифты системы.
+            ViewId::Style(()) => self.find_code_fonts(cx),
             // Показ другой вкладки закрывает экран. Если же закрыли вкладку под ним, экран остаётся
             // над соседней.
             ViewId::ShownFiles(()) => {
@@ -908,10 +936,9 @@ impl Component for SettingsScreen {
         let spot = self.spot_at(screen, (&inputs, now), point);
         let cursor_icon = match spot {
             None | Some(SettingsSpot::Spot(SettingsPart::Outside)) => CursorIcon::Default,
+            Some(SettingsSpot::Spot(SettingsPart::FontList)) => CursorIcon::Default,
             Some(SettingsSpot::Spot(SettingsPart::Head)) => CursorIcon::Grab,
-            Some(SettingsSpot::Field(_)) if screen.section == KEYS || screen.gitlab.is_some() => {
-                CursorIcon::Text
-            }
+            Some(SettingsSpot::Field(_)) if screen.focused_field().is_some() => CursorIcon::Text,
             Some(_) => CursorIcon::Pointer,
         };
 
@@ -980,15 +1007,19 @@ impl Component for SettingsScreen {
             _ => {
                 let rows = self.shown_rows(screen, &inputs);
                 let edited_input = screen.gitlab.as_ref().map(Field::input);
-                let settings_view =
+                let fonts = self.found_fonts(screen, &inputs.settings);
+                let mut settings_view =
                     self.settings_view(screen, (&inputs, now), Body::Rows(&rows), edited_input);
+                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
                 layout.paint(&mut painter, &settings_view, hovered_spot);
             }
         }
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<crate::exec::Deadline> {
-        let deadline = self.screen.get(&())?.list_scroll.animation_end(now)?;
+        let screen = self.screen.get(&())?;
+        let list_end = (screen.font_list.as_ref()).and_then(|list| list.animation_end(now));
+        let deadline = screen.list_scroll.animation_end(now).max(list_end)?;
 
         Some(crate::exec::Deadline {
             at: deadline,

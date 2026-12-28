@@ -1,12 +1,16 @@
-//! Окошки поиска посреди редактора: поиск файла или символа по имени (`files`) и поиск по проекту (`grep`). Они
+//! Окошки поиска посреди редактора: поиск файла или символа по имени (`files`) и поиск по проекту (`grep`)
+//! со строкой параметров (`scope`) и списками под её полями (`scope_list`). Они
 //! раскладываются, определяют, что под точкой, и рисуются здесь, а предпросмотр рисует владелец
 //! текста.
 
 pub(crate) mod files;
 pub(crate) mod grep;
+pub(crate) mod scope;
+pub(crate) mod scope_list;
 
 pub use files::NameFinderLayout;
 pub use grep::GrepLayout;
+use scope::ScopeSpot;
 
 use super::{FindSpot, Painter, RowState, visible_rows};
 use crate::{
@@ -25,6 +29,8 @@ pub enum FinderSpot {
     Line(usize),
     /// Флажок замены у строки файла.
     Check(usize),
+    /// Где искать по проекту: строка параметров, плашка и список под полем.
+    Scope(ScopeSpot),
 }
 
 /// Действия, сочетания которых показаны в подвале обоих окошек.

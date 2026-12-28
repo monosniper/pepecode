@@ -77,6 +77,8 @@ const TREE_ACTIONS: &[KeyAction] = &[
     KeyAction::PathCopy,
     KeyAction::PathCopyFromRoot,
     KeyAction::PathCopyName,
+    KeyAction::FindProject,
+    KeyAction::ReplaceProject,
     KeyAction::CommonCancel,
 ];
 
@@ -139,10 +141,12 @@ impl Default for Files {
 }
 
 /// Меню строки дерева; какие из действий показать, решает `row_menu`.
-const ROW_MENU: [KeyAction; 8] = [
+const ROW_MENU: [KeyAction; 10] = [
     KeyAction::ListOpenAside,
     KeyAction::TreeNewFile,
     KeyAction::TreeNewFolder,
+    KeyAction::FindProject,
+    KeyAction::ReplaceProject,
     KeyAction::TreeRename,
     KeyAction::EditCut,
     KeyAction::EditCopy,
@@ -364,7 +368,7 @@ impl Component for Files {
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let has_list = self.panel.get(&()).is_some_and(|it| !it.lists.is_empty());
         match input {
-            Input::Action(action, _) => self.run_action(action, cx),
+            Input::Action(action, spot) => self.run_action(action, spot, cx),
             Input::Pointer {
                 spot: HitSpot::FilesPanelHeader(spot),
                 button: Button::Left,

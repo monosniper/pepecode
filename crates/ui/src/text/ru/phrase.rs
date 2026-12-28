@@ -41,11 +41,31 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             files,
         } => write!(
             f,
-            "{matches}{} {} · {files} {}",
+            "{matches}{} {} в {files} {}",
             if has_more { "+" } else { "" },
             plural(matches, ["совпадение", "совпадения", "совпадений"]),
-            plural(files, ["файл", "файла", "файлов"])
+            plural(files, ["файле", "файлах", "файлах"])
         ),
+        Phrase::InsideDirectory(path) => write!(f, "В {path}/"),
+        Phrase::SearchScope { directory, mask } => {
+            if let Some((path, is_nested)) = directory {
+                let path = if path.is_empty() { "корне" } else { path };
+                let nested = if is_nested {
+                    ""
+                } else {
+                    " без вложенных"
+                };
+                write!(f, "в {path}{nested}")?;
+            }
+            let separator = if directory.is_some() && !mask.is_empty() {
+                ", "
+            } else {
+                ""
+            };
+
+            write!(f, "{separator}{mask}")
+        }
+        Phrase::DirectoryWithNested(path) => write!(f, "{path}, с вложенными"),
         Phrase::Page(page) => write!(f, "стр. {page}"),
         Phrase::FoldedLines(hidden_count) => write!(
             f,
@@ -483,6 +503,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 reset => write!(f, ", {reset} - как у интерфейса"),
             }
         }
+        Phrase::BuiltInFont(name) => write!(f, "{name} (встроенный)"),
+        Phrase::CodeFontMissing(name) => {
+            write!(f, "{name} - не найден, используется встроенный")
+        }
+        Phrase::FontListNote { accept, close } => write!(
+            f,
+            "{accept} - выбрать, {close} - закрыть · шрифт интерфейса не меняется"
+        ),
         Phrase::WrapNote(key) => {
             write!(
                 f,

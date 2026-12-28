@@ -138,7 +138,7 @@ fn type_at(window: &mut MeasuredWindow, path: &PathBuf, position: TextPosition) 
 impl MeasuredWindow {
     /// Ждёт конца работ. Пришедшее к одному времени отдаёт исполнителю вместе и рисует кадр, как
     /// цикл окна; возвращает времена этих кадров.
-    fn answer_frames(&mut self) -> Vec<f64> {
+    pub(super) fn answer_frames(&mut self) -> Vec<f64> {
         let mut times = Vec::new();
         self.headless.start_works();
         while self.headless.pending_count() > 0 {
