@@ -294,11 +294,11 @@ fn cargo_is_only_a_link() {
     in_both_orders(FILES, |h| {
         // В отчёте `cargo` есть, только если им ставится какой-нибудь сервер.
         h.configure(|it| {
-            let server = &mut it.servers[Language::Python.module()];
+            let server = &mut it.servers[Language::Rust.module()];
             server.install = Install::parse("cargo own@1.0.0").ok();
         });
         recheck_without(h, &["cargo"]);
-        ask(h, programs_question(&["cargo"], Purpose::Server("Python")));
+        ask(h, programs_question(&["cargo"], Purpose::Server("Rust")));
         assert!(dialog_text(h).contains(RUST_SETUP), "{}", dialog_text(h));
         h.key("Enter");
         h.settle();
@@ -374,7 +374,7 @@ fn question_waits_for_the_survey() {
 fn survey_is_about_the_commands_of_now() {
     in_both_orders(FILES, |h| {
         h.exec.send(RequirementsMsg::Recheck);
-        h.configure(|it| it.servers[Language::Python.module()].command = "мой-сервер".into());
+        h.configure(|it| it.servers[Language::Rust.module()].name = "мой-сервер".into());
         let requirements = h.see::<Environment>(&()).unwrap().as_ref().unwrap();
         assert!(requirements.iter().any(|it| it.name == "мой-сервер"));
     });
