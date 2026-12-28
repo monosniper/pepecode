@@ -96,6 +96,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Programs, Some("server")) => Some("сервер языка"),
         // Новое окно просмотра открывает система: для итогов это не работа.
         (WorkQueue::Programs, Some("launch")) => None,
+        (WorkQueue::Programs, Some("code fonts")) => Some("поиск шрифтов"),
         (WorkQueue::Programs, Some("format")) => Some("форматирование"),
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
         (WorkQueue::Programs, Some("save dialog")) => Some("окно сохранения"),

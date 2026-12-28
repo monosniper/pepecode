@@ -472,6 +472,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 reset => write!(f, ", {reset} to match the interface"),
             }
         }
+        Phrase::BuiltInFont(name) => write!(f, "{name} (built-in)"),
+        Phrase::CodeFontMissing(name) => write!(f, "{name} - not found, using the built-in font"),
+        Phrase::FontListNote { accept, close } => write!(
+            f,
+            "{accept} to choose, {close} to close · the interface font stays the same"
+        ),
         Phrase::WrapNote(key) => {
             write!(f, "Wrap long lines to the pane width in tabs by default")?;
             match key.to_string().as_str() {

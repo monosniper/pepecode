@@ -12,7 +12,7 @@ use pepe_lib::{
     lsp::SignatureTrigger,
 };
 
-pub(crate) use crate::config::view::{Keymap, Style, UiLanguageSetting};
+pub(crate) use crate::config::view::{CodeFontSetting, Keymap, Style, UiLanguageSetting};
 use crate::{
     changes::msg::{ChangesMsg, LastCommitPurpose},
     config::msg::ConfigMsg,
@@ -131,6 +131,7 @@ macro_rules! view_types {
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             UiLanguageSetting: ui_language_setting = crate::config::view::UiLanguageSetting;
+            CodeFontSetting: code_font_setting = crate::config::view::CodeFontSetting;
             WrapSetting: wrap_setting = crate::config::view::WrapSetting;
             IndentationSetting: indentation_setting = crate::config::view::IndentationSetting;
             FormatSettings: format_settings = crate::config::view::FormatSettings;

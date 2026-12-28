@@ -1895,8 +1895,10 @@ name = "pepe-ui"
 version = "1.0.0-beta.1"
 dependencies = [
  "cosmic-text",
+ "harfrust 0.5.2",
  "pepe-core",
  "pulldown-cmark",
+ "swash",
  "zeno",
 ]
 

@@ -107,14 +107,15 @@ pub use settings::connections::{
     ConnectionPart, ConnectionResult, ConnectionTone, ConnectionValue, ConnectionsView, GithubView,
     TokenNotice, TokenView, connections_extent, connections_span,
 };
+pub use settings::font_list::{FontListView, FontOption};
 pub use settings::keys::popup::{CheckTone, RecordPopup, ShortcutCheckView};
 pub use settings::keys::view::{
     KeyChipView, KeyLineView, KeyRow, KeySearch, KeySpot, KeysView, keys_extent, keys_span,
 };
 pub use settings::layout::settings_area;
 pub use settings::view::{
-    Body, Card, Control, RowPart, SETTING_ROW_HEIGHT, SETTINGS_MIN_SIZE, SettingRow, SettingsPart,
-    SettingsView, form_extent, form_span,
+    Body, Card, Control, RowPart, SETTING_ROW_HEIGHT, SETTINGS_MIN_SIZE, SelectValue, SettingRow,
+    SettingsPart, SettingsView, form_extent, form_span,
 };
 pub use settings::{SettingsLayout, SettingsSpot};
 pub use status::{STATUS_BAR_HEIGHT, Status, Tone, WorkView};

@@ -9,8 +9,8 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        FONT_SIZE,
-        parts::{Card, Control, SettingRow, theme_cards},
+        BUILT_IN_CODE_FONT, CodeFontStatus, FONT_SIZE,
+        parts::{Card, Control, SelectValue, SettingRow, theme_cards},
     },
     keys::KeyAction,
     text::{LanguageChoice, Phrase, UiText, t},
@@ -47,6 +47,8 @@ pub(super) enum RowAction {
     SyntaxStyle,
     FontSize,
     CodeSize,
+    CodeFont,
+    Ligatures,
     OpenSettings,
     Wrap,
     Inlays,
@@ -106,12 +108,12 @@ pub(super) const EMPTY_INPUTS: RowInputs = RowInputs {
 /// `Requirements`, `connections` и `about`.
 pub(super) fn rows(
     (section, expanded_format): (usize, Option<usize>),
-    settings: &Settings,
+    (settings, code_font): (&Settings, CodeFontStatus),
     cards: Option<&(String, Vec<Card>)>,
     row_inputs: &RowInputs,
 ) -> Vec<SettingRow<RowAction>> {
     match section {
-        VIEW => view(settings, cards, row_inputs.key_label),
+        VIEW => view((settings, code_font), cards, row_inputs.key_label),
         LANGUAGES => {
             let mut rows = languages(settings, row_inputs.language_server, row_inputs.key_label);
             rows.extend(formats(settings, expanded_format));
@@ -168,8 +170,50 @@ fn language_index(settings: &Settings) -> usize {
     index.unwrap_or(0)
 }
 
+/// Имя шрифта кода для показа: у встроенного - с пометкой.
+pub(super) fn font_label(family: &str) -> String {
+    match family {
+        BUILT_IN_CODE_FONT => Phrase::BuiltInFont(&family).to_string(),
+        family => family.to_owned(),
+    }
+}
+
+/// Строки шрифта кода и его лигатур. Пока выбранного шрифта нет, лигатуры - у встроенного.
+fn code_font_rows(settings: &Settings, code_font: CodeFontStatus) -> [SettingRow<RowAction>; 2] {
+    let family = &settings.code_font;
+    let select = SelectValue {
+        text: match code_font.is_missing {
+            true => Phrase::CodeFontMissing(family).to_string(),
+            false => font_label(family),
+        },
+        is_warning: code_font.is_missing,
+    };
+    let (ligatures, action) = match code_font.supports_ligatures {
+        true => (Control::Toggle(settings.ligatures), RowAction::Ligatures),
+        false => (
+            Control::LockedToggle(t(UiText::LigaturesUnsupported).into()),
+            RowAction::Nothing,
+        ),
+    };
+
+    [
+        row(
+            t(UiText::CodeFont),
+            t(UiText::CodeFontNote),
+            Control::Select(select),
+            RowAction::CodeFont,
+        ),
+        row(
+            t(UiText::Ligatures),
+            t(UiText::LigaturesNote),
+            ligatures,
+            action,
+        ),
+    ]
+}
+
 fn view(
-    settings: &Settings,
+    (settings, code_font): (&Settings, CodeFontStatus),
     style_cards: Option<&(String, Vec<Card>)>,
     key_label: &dyn Fn(KeyAction) -> String,
 ) -> Vec<SettingRow<RowAction>> {
@@ -182,6 +226,7 @@ fn view(
         .filter(|(theme, _)| *theme == settings.theme_name)
         .map_or_else(Vec::new, |(_, cards)| cards.clone());
     let style_index = (theme::STYLES.iter()).position(|(name, _)| *name == settings.syntax_name);
+    let [font_row, ligatures_row] = code_font_rows(settings, code_font);
     vec![
         group(t(UiText::Theme), ""),
         row(
@@ -227,6 +272,8 @@ fn view(
             ),
             RowAction::CodeSize,
         ),
+        font_row,
+        ligatures_row,
         row(
             t(UiText::OwnColors),
             t(UiText::OwnColorsNote),
@@ -469,6 +516,8 @@ pub(super) enum RowEffect {
     /// Записать значение ключа.
     Store(String, String),
     OpenSettings,
+    /// Раскрыть список шрифтов кода.
+    ChooseCodeFont,
     /// Раскрыть или свернуть форматирование модуля языка.
     ToggleFormat(usize),
     /// Открыть поле узла GitLab с нынешним значением.
@@ -543,6 +592,8 @@ pub(super) fn row_effect(
             "check_updates".into(),
             toggled_value(settings.check_updates),
         ),
+        RowAction::CodeFont => return RowEffect::ChooseCodeFont,
+        RowAction::Ligatures => ("ligatures".into(), toggled_value(settings.ligatures)),
         RowAction::Wrap => ("wrap".into(), toggled_value(settings.wrap)),
         RowAction::Inlays => ("inlay_hints".into(), toggled_value(settings.inlays)),
         RowAction::Invisibles => (
@@ -668,7 +719,12 @@ mod tests {
                     ui_language: choice,
                     ..Settings::default()
                 };
-                let rows = rows((VIEW, None), &settings, None, &EMPTY_INPUTS);
+                let rows = rows(
+                    (VIEW, None),
+                    (&settings, CodeFontStatus::default()),
+                    None,
+                    &EMPTY_INPUTS,
+                );
                 let row = rows.iter().find(|row| row.action == RowAction::UiLanguage);
                 let Control::Segments(names, chosen_index) = &row.unwrap().control else {
                     panic!("не переключатель");

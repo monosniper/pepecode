@@ -1,0 +1,40 @@
+## Шрифт кода: настройка, исполнитель, список в настройках.
+
+# code_font.01 смена шрифта не вычисляет виды заново
+@ exec/publish.rs
+         if *view_id == ViewId::CodeFontSetting(()) && self.apply_code_font() {
+-            publication.queue.extend(self.all_view_ids());
+
+# code_font.02 вид не знает номера шрифтов: перенос остаётся по прежней ширине
+@ config/mod.rs
+-            fonts_version: fonts.version(),
++            fonts_version: 0,
+
+# code_font.03 высота строки не зависит от шрифта
+@ config/mod.rs
+-                code_line: fonts.code_line(),
++                ..Scale::DEFAULT
+
+# code_font.04 шрифты, пришедшие позже, в открытый список не попадают
+@ settings_screen/mod.rs
+-            ViewId::Style(()) => self.find_code_fonts(cx),
++            ViewId::Style(()) => {}
+
+# code_font.05 щелчок мимо списка его не закрывает
+@ settings_screen/fonts.rs
+-            _ => self.close_font_list(cx),
++            _ => {}
+
+# code_font.06 список открывается не на выбранном шрифте
+@ settings_screen/fonts.rs
+-        self.select_font(&inputs.settings.code_font, cx);
+
+# code_font.07 набранное не возвращает выбор к первому найденному
+@ settings_screen/fonts.rs
+-            font_list.list = List::default();
+
+# code_font.08 неактивный переключатель лигатур меняет настройку
+@ settings_screen/rows.rs
+             Control::LockedToggle(t(UiText::LigaturesUnsupported).into()),
+-            RowAction::Nothing,
++            RowAction::Ligatures,

@@ -1,27 +1,45 @@
 //! Строки раздела экрана настроек: группы, пояснения, карточки и строки с управлением в рамке.
 //! Находит, что в них под указателем, и рисует их.
 
+use std::sync::Arc;
+
 use super::{BORDER_ALPHA, Rows, SettingsSpot, is_visible};
 use crate::draw::{
-    FILL_HOVER, Face, HAIRLINE_ALPHA, Icon, Rect, Size,
+    FILL_HOVER, Face, HAIRLINE_ALPHA, Icon, Line, Rect, Size,
     canvas::blend,
     parts::{
         Painter,
         settings::{
             layout::{SettingRowLayout, SettingsColumns, card_grid, setting_row_layouts},
             view::{
-                CARD_GAP, CONTROL, CONTROL_PAD, Control, ROW_PAD, RowPart, STEPPER, SWITCH,
-                SettingRow, SettingsPart, SettingsView,
+                CARD_GAP, CONTROL, CONTROL_PAD, Control, MAX_SELECT_SHARE, ROW_PAD, RowPart,
+                SELECT_WIDTH, STEPPER, SWITCH, SelectValue, SettingRow, SettingsPart, SettingsView,
             },
         },
     },
 };
+
+/// Промежуток между причиной и переключателем, который ничего не меняет.
+const REASON_GAP: f32 = 6.0;
+/// Поля выбора из списка: слева, справа и между значками и текстом.
+const SELECT_GAP: f32 = 6.0;
+const SELECT_RIGHT: f32 = 8.0;
+const SELECT_PADS: f32 = CONTROL_PAD + 2.0 * SELECT_GAP + SELECT_RIGHT;
 
 /// Левый и правый край управления, прижатого к `right`.
 pub(super) fn control_edges(painter: &Painter, control: &Control, right: f32) -> (f32, f32) {
     let padding = painter.scaled(CONTROL_PAD);
     let width = match control {
         Control::Toggle(_) | Control::Tile(_) => painter.scaled(SWITCH.0),
+        Control::LockedToggle(reason) => {
+            painter.width(Face::Caption, reason) + painter.scaled(REASON_GAP + SWITCH.0)
+        }
+        Control::Select(value) if value.is_warning => {
+            let icons = 2.0 * painter.style.scale.icon(Size::S16);
+
+            painter.width(Face::Body, &value.text) + icons + painter.scaled(SELECT_PADS)
+        }
+        Control::Select(_) => painter.scaled(SELECT_WIDTH),
         Control::Button(label) => painter.width(Face::Strong, label) + 2.0 * padding,
         Control::Stepper(..) => painter.scaled(STEPPER),
         Control::StatusIcon(_) => painter.style.scale.icon(Size::S16),
@@ -73,7 +91,10 @@ fn row_parts(
     let (row_left, row_width) = (frame.left + layout.left, layout.width);
     let label_left = row_left + painter.scaled(ROW_PAD);
     let content_right = row_left + row_width - painter.scaled(ROW_PAD);
-    let (control_left, control_right) = control_edges(painter, control, content_right);
+    let (mut control_left, control_right) = control_edges(painter, control, content_right);
+    if let Control::Select(_) = control {
+        control_left = control_left.max(content_right - row_width * MAX_SELECT_SHARE);
+    }
     let control_top = row_top + (row_height as i32 - painter.style.scale.size(CONTROL) as i32) / 2;
 
     RowParts {
@@ -86,6 +107,30 @@ fn row_parts(
         control_right,
         control_top,
     }
+}
+
+/// Место управления строки `index` в колонке строк `rows`.
+pub(super) fn control_rect<A>(
+    painter: &Painter,
+    frame: SettingsColumns,
+    (rows, scroll_top): Rows<A>,
+    index: usize,
+) -> Option<Rect> {
+    let (layouts, _) = setting_row_layouts(rows, frame.column, painter.style.scale.ui);
+    let (row, layout) = (rows.get(index)?, layouts.get(index)?);
+    let parts = row_parts(
+        painter,
+        frame,
+        &row.control,
+        (layout.top - scroll_top, layout),
+    );
+
+    Some(Rect {
+        left: parts.control_left,
+        top: parts.control_top,
+        width: parts.control_right - parts.control_left,
+        height: painter.style.scale.size(CONTROL),
+    })
 }
 
 /// Что под точкой `at` колонки строк `rows`.
@@ -102,7 +147,7 @@ pub(super) fn row_spot_at<A>(
     for (index, (row, layout)) in rows.iter().zip(&layouts).enumerate().rev() {
         let top = layout.top - scroll_top;
         match &row.control {
-            Control::Group | Control::Note => {}
+            Control::Group | Control::Note | Control::LockedToggle(_) => {}
             Control::Cards(cards, _) => {
                 let (per_row, (width, height)) = card_grid(cards, frame.column, ui);
                 let gap = CARD_GAP * ui;
@@ -222,11 +267,12 @@ pub(super) fn rows<A>(
             }
             _ => None,
         };
+        let is_open = (form.font_list.as_ref()).is_some_and(|list| list.row == index);
         paint_row(
             painter,
             frame,
             (row, top, layout),
-            (is_focused, hovered_part),
+            (is_focused, is_open, hovered_part),
         );
     }
 }
@@ -235,7 +281,7 @@ fn paint_row<A>(
     painter: &mut Painter,
     frame: SettingsColumns,
     (row, top, layout): (&SettingRow<A>, f32, &SettingRowLayout),
-    (is_selected, hovered_part): (bool, Option<Option<RowPart>>),
+    (is_selected, is_open, hovered_part): (bool, bool, Option<Option<RowPart>>),
 ) {
     let theme = painter.style.theme;
     let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
@@ -309,21 +355,40 @@ fn paint_row<A>(
                 );
             }
             let max_width = (control_left - label_left - 16.0 * ui).max(0.0);
-            let label = painter.fonts.fit(Face::Body, &row.label, max_width, scale);
-            let at = (label_left, scale.centered(Face::Body, row_top, row_height));
-            painter.out.text(&label, at, theme.text);
-            let label_width = label.width();
-            let caption_max_width = max_width - label_width - 8.0 * ui;
-            if !row.caption.is_empty() && caption_max_width > 0.0 {
-                let caption =
-                    painter
-                        .fonts
-                        .fit(Face::Caption, &row.caption, caption_max_width, scale);
-                let at = (
-                    label_left + label_width + 8.0 * ui,
-                    scale.centered(Face::Caption, row_top, row_height),
+            if let Control::Select(_) = control {
+                let texts = (&*row.label, &*row.caption);
+                paint_stacked_texts(
+                    painter,
+                    texts,
+                    (label_left, max_width),
+                    (row_top, row_height),
                 );
-                painter.out.text(&caption, at, theme.dim);
+            } else {
+                let label = painter.fonts.fit(Face::Body, &row.label, max_width, scale);
+                let at = (label_left, scale.centered(Face::Body, row_top, row_height));
+                let color = match control {
+                    Control::LockedToggle(_) => theme.disabled,
+                    _ => theme.text,
+                };
+                painter.out.text(&label, at, color);
+                let caption_left = label_left + label.width() + 8.0 * ui;
+                let caption_right = label_left + max_width;
+                paint_caption(
+                    painter,
+                    &row.caption,
+                    (caption_left, caption_right),
+                    (row_top, row_height),
+                );
+            }
+            if let Control::Select(value) = control {
+                let rect = Rect {
+                    left: control_left,
+                    top: control_top,
+                    width: control_right - control_left,
+                    height: scale.size(CONTROL),
+                };
+                paint_select(painter, value, rect, (is_selected, is_open, is_hovered));
+                return;
             }
             paint_control(
                 painter,
@@ -333,6 +398,120 @@ fn paint_row<A>(
             );
         }
     }
+}
+
+/// Рисует пояснение `caption` между краями `edges` посередине строки `rows`. Знаки в обратных
+/// кавычках написаны шрифтом кода.
+fn paint_caption(
+    painter: &mut Painter,
+    caption: &str,
+    (left, right): (f32, f32),
+    (row_top, row_height): (i32, usize),
+) {
+    let (scale, color) = (painter.style.scale, painter.style.theme.dim);
+    let mut next_left = left;
+    for (index, part) in caption.split('`').enumerate() {
+        if part.is_empty() || next_left >= right {
+            continue;
+        }
+        let face = match index % 2 {
+            0 => Face::Caption,
+            _ => Face::Mono,
+        };
+        let line = painter.fonts.fit(face, part, right - next_left, scale);
+        let at = (next_left, scale.centered(face, row_top, row_height));
+        painter.out.text(&line, at, color);
+        next_left += line.width();
+        if line.text() != part {
+            return;
+        }
+    }
+}
+
+/// Рисует подпись, а под ней пояснение не больше чем в две строки.
+fn paint_stacked_texts(
+    painter: &mut Painter,
+    (label, caption): (&str, &str),
+    (left, max_width): (f32, f32),
+    (row_top, row_height): (i32, usize),
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let label = painter.fonts.fit(Face::Body, label, max_width, scale);
+    let lines = caption_lines(painter, caption, max_width);
+    let (label_height, line_height) = (scale.line(Face::Body), scale.line(Face::Caption));
+    let texts_height = label_height + lines.len() * line_height;
+    let mut top = row_top + (row_height as i32 - texts_height as i32) / 2;
+    painter.out.text(&label, (left, top), theme.text);
+    top += label_height as i32;
+    for line in lines {
+        painter.out.text(&line, (left, top), theme.dim);
+        top += line_height as i32;
+    }
+}
+
+/// Пояснение, перенесённое по словам; второй строке, в которую не вошёл остаток, ставится
+/// многоточие.
+fn caption_lines(painter: &Painter, caption: &str, max_width: f32) -> Vec<Arc<Line>> {
+    let scale = painter.style.scale;
+    let fits = |text: &str| painter.width(Face::Caption, text) <= max_width;
+    if fits(caption) {
+        return vec![painter.fonts.lay(Face::Caption, caption, scale)];
+    }
+    let first_end = (caption.match_indices(' '))
+        .map(|(space, _)| space)
+        .take_while(|&space| fits(&caption[..space]))
+        .last();
+    let (first, rest) = caption.split_at(first_end.unwrap_or(0));
+
+    [first, rest.trim_start()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(|part| painter.fonts.fit(Face::Caption, part, max_width, scale))
+        .collect()
+}
+
+/// Рисует выбор из списка: `is_selected` - строка выбрана клавишами, `is_open` - список раскрыт.
+fn paint_select(
+    painter: &mut Painter,
+    value: &SelectValue,
+    rect: Rect,
+    (is_selected, is_open, is_hovered): (bool, bool, bool),
+) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    if is_selected || is_open {
+        painter.focus_ring(rect, painter.scaled(6.0), theme.background);
+    }
+    let fill = match is_hovered {
+        true => painter.raised_hover(),
+        false => theme.raised,
+    };
+    let border_color = if is_open { theme.accent } else { theme.control };
+    painter.bordered_rect(
+        (rect.left, rect.right()),
+        (rect.top, rect.height),
+        (painter.scaled(6.0), scale.ui.max(1.0)),
+        (border_color, fill),
+    );
+    let icon_width = scale.icon(Size::S16);
+    let chevron_left = rect.right() - painter.scaled(SELECT_RIGHT) - icon_width;
+    let (chevron, chevron_color) = match is_open {
+        true => (Icon::ChevronUp, theme.text),
+        false => (Icon::ChevronDown, theme.dim),
+    };
+    let row = |left| (left, rect.top, rect.height);
+    painter.icon(chevron, Size::S16, row(chevron_left), chevron_color);
+    let mut text_left = rect.left + painter.scaled(CONTROL_PAD);
+    let mut color = theme.text;
+    if value.is_warning {
+        painter.icon(Icon::Warning, Size::S16, row(text_left), theme.warning);
+        text_left += icon_width + painter.scaled(SELECT_GAP);
+        color = theme.muted;
+    }
+    // Ширина посчитана по тексту, и без запаса округление отрезало бы ему конец.
+    let room = chevron_left - painter.scaled(SELECT_GAP) - text_left + 0.5;
+    let text = painter.fonts.fit(Face::Body, &value.text, room, scale);
+    let text_top = scale.centered(Face::Body, rect.top, rect.height);
+    painter.out.text(&text, (text_left, text_top), color);
 }
 
 /// Рисует управление строки между `left` и `right` с верхом `top`: `is_selected` - строка выбрана
@@ -365,6 +544,30 @@ pub(super) fn paint_control(
     }
     let border_color = theme.control;
     match control {
+        Control::LockedToggle(reason) => {
+            let reason_top = scale.centered(Face::Caption, top, height);
+            painter.write(Face::Caption, reason, (left, reason_top), theme.dim);
+            let (switch_width, switch_height) = (SWITCH.0 * ui, scale.size(SWITCH.1));
+            let switch_top = top + (height as i32 - switch_height as i32) / 2;
+            let switch_left = right - switch_width;
+            let track_color = blend(theme.background, theme.text, FILL_HOVER);
+            let switch_border = blend(theme.background, theme.text, HAIRLINE_ALPHA);
+            painter.bordered_rect(
+                (switch_left, right),
+                (switch_top, switch_height),
+                (switch_height as f32 / 2.0, border),
+                (switch_border, track_color),
+            );
+            let inset = scale.size(3.0);
+            let knob_height = switch_height - 2 * inset;
+            let (knob_left, knob_size) = (switch_left + inset as f32, knob_height as f32);
+            painter.out.round(
+                (knob_left, knob_left + knob_size),
+                (switch_top + inset as i32, knob_height),
+                knob_size / 2.0,
+                theme.disabled,
+            );
+        }
         Control::Toggle(is_on) | Control::Tile(is_on) => {
             let (switch_width, switch_height) = (SWITCH.0 * ui, scale.size(SWITCH.1));
             let switch_top = top + (height as i32 - switch_height as i32) / 2;

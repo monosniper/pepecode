@@ -226,6 +226,16 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::FontSize => "Font size",
         UiText::FontSizeNote => "Scales the whole interface · 8 to 40",
         UiText::CodeSize => "Code font size",
+        UiText::CodeFont => "Code font",
+        UiText::CodeFontNote => {
+            "From the system's monospaced fonts; the interface uses the built-in Onest"
+        }
+        UiText::Ligatures => "Ligatures",
+        UiText::LigaturesNote => "`=>` and `!=` joined into one sign",
+        UiText::LigaturesUnsupported => "not supported by the font",
+        UiText::NoLigatures => "no ligatures",
+        UiText::FindFont => "Find a font by name",
+        UiText::MonospacedFonts => "System monospaced fonts",
         UiText::EditorGroup => "Editor",
         UiText::InlayHints => "Inlay hints",
         UiText::InlayHintsNote => "Parameter names in calls, from the language server",
@@ -325,6 +335,13 @@ font_size = 13
 # Code font size in the editor, 8 to 40; same as font_size if not set. Change it with Ctrl and
 # the mouse wheel or by pinching over the text; the interface stays the same.
 # code_size = 13
+
+# Code font: the name of a monospaced system font. Without it, and while the system has no such
+# font, the built-in JetBrains Mono is used.
+# code_font = JetBrains Mono
+
+# Ligatures: => and != joined into one sign, if the font can do it: on or off.
+ligatures = off
 
 # Wrap long lines to the pane width: on or off. Applies to newly opened tabs, each tab can be
 # switched separately.

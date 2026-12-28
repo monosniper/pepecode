@@ -3,13 +3,15 @@
 
 use std::{
     borrow::Cow,
+    collections::HashMap,
+    hash::BuildHasherDefault,
     ops::Range,
     sync::{Arc, Mutex, PoisonError},
 };
 
 use cosmic_text::{
     Attrs, AttrsList, CacheKey, CacheKeyFlags, Family, FontSystem, Hinting, LayoutGlyph,
-    LayoutLine, ShapeLine, Shaping, SwashCache, SwashContent, SwashImage, Wrap, fontdb,
+    LayoutLine, ShapeLine, Shaping, SwashContent, Wrap, fontdb,
 };
 use pepe_core::{
     TAB_WIDTH,
@@ -17,13 +19,23 @@ use pepe_core::{
     cells,
 };
 
+use swash::{
+    scale::{Render, ScaleContext, Source, StrikeWith, image::Image},
+    zeno::{Angle, Format, Transform, Vector},
+};
+
 use crate::{
     draw::{
-        Face, FontDatabase,
+        BUILT_IN_CODE_FONT, Face, FontDatabase, Scale,
         canvas::{Canvas, blend},
-        fonts::visual_order::{
-            OrderedPlaces, VisualOrder, move_glyphs, order_of_glyphs, reorder_grid,
+        fonts::{
+            code_font::CodeFace,
+            face::Typeface,
+            visual_order::{
+                OrderedPlaces, VisualOrder, move_glyphs, order_of_glyphs, reorder_grid,
+            },
         },
+        placed::Fingerprint,
     },
     syntax::Span,
     theme::{BOLD, ITALIC, Theme},
@@ -31,6 +43,8 @@ use crate::{
 
 const CODE_FONT: &[u8] = include_bytes!("../../../assets/JetBrainsMono.ttf");
 const UI_FONT: &[u8] = include_bytes!("../../../assets/Onest.ttf");
+/// Семейство шрифта интерфейса.
+pub(super) const UI_FAMILY: &str = "Onest";
 
 #[derive(Clone)]
 pub(crate) struct LaidOutLine {
@@ -44,12 +58,21 @@ pub(crate) struct LaidOutLine {
     /// `None` - символы стоят слева направо в своём порядке.
     pub(crate) visual_order: Option<VisualOrder>,
     pub(in crate::draw) ink: InkExtent,
+    /// Есть ли лигатуры: рисунок такого глифа выходит далеко за его ячейку.
+    has_ligatures: bool,
+    /// Полужирное рисуется утолщением: другого веса у шрифта нет.
+    is_bold_synthetic: bool,
     /// Текст, семейство, вес и высота строки: они нужны журналу нарисованного.
     #[cfg(any(test, feature = "drawn"))]
-    drawn: (String, &'static str, u16, f32),
+    drawn: (String, Arc<str>, u16, f32),
 }
 
 impl LaidOutLine {
+    #[cfg(test)]
+    pub(super) fn drawn_family(&self) -> Arc<str> {
+        Arc::clone(&self.drawn.1)
+    }
+
     /// Шрифт и номер каждого глифа.
     pub(in crate::draw) fn glyph_ids(&self) -> impl Iterator<Item = (fontdb::ID, u16)> {
         self.glyphs
@@ -117,7 +140,7 @@ fn is_own_font(fonts: &FontSystem, font_id: fontdb::ID) -> bool {
 }
 
 fn is_own_family(name: &str) -> bool {
-    matches!(name, "JetBrains Mono" | "Onest")
+    name == BUILT_IN_CODE_FONT || name == UI_FAMILY
 }
 
 /// Встроенные шрифты: JetBrains Mono и Onest.
@@ -139,52 +162,62 @@ pub(crate) struct Tabs {
 
 /// Раскладывает строку начертанием `face` при масштабе `scale` и размере кода `code`; табы -
 /// `tabs`. `direction` - направление строки, в которой есть письмо справа налево; `None` -
-/// символы ставятся в своём порядке.
-pub(crate) fn shape_at(
+/// символы ставятся в своём порядке. Код пишется шрифтом `code_face`, с лигатурами при
+/// `has_ligatures`.
+pub(super) fn shape_at(
     fonts: &mut FontSystem,
     text: &str,
     (face, tabs, direction): (Face, Tabs, Option<Direction>),
-    (scale, code): (f32, f32),
+    (code_face, has_ligatures): (&CodeFace, bool),
+    scale: Scale,
 ) -> LaidOutLine {
-    let (family, size, _, weight) = face.spec();
+    let (typeface, size, _, weight) = face.spec();
     let font = Font {
-        family,
-        size: size * scale * face.zoom(code),
-        line: face.line_at(scale, code) as f32,
-        weight,
+        code_face: (typeface == Typeface::Code).then_some(code_face),
+        has_ligatures,
+        size: size * scale.ui * face.zoom(scale.code),
+        line: face.line_at(scale) as f32,
+        weight: match typeface {
+            Typeface::Code => code_face.weight.0,
+            Typeface::Interface => weight,
+        },
         tabs,
     };
 
     shape_font(fonts, text, font, direction)
 }
 
-/// Шрифт строки в пикселях: семейство, кегль, высота строки, вес - и табы.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Font {
-    pub(crate) family: &'static str,
-    pub(crate) size: f32,
-    pub(crate) line: f32,
-    pub(crate) weight: u16,
-    pub(crate) tabs: Tabs,
+/// Шрифт строки в пикселях: кегль, высота строки, вес - и табы.
+#[derive(Clone, Copy)]
+pub(super) struct Font<'a> {
+    /// `None` - шрифт интерфейса.
+    pub(super) code_face: Option<&'a CodeFace>,
+    pub(super) has_ligatures: bool,
+    pub(super) size: f32,
+    pub(super) line: f32,
+    pub(super) weight: u16,
+    pub(super) tabs: Tabs,
 }
 
 /// Раскладывает строку шрифтом `font`. Onest раскладывается полным шейпингом: у вариативного шрифта
 /// простой берёт ширины исходного начертания, без учёта веса. Моноширинные раскладываются простым,
 /// а строки не из ASCII и
 /// с табами - ещё и по сетке ячеек (`lay_on_grid`): табы простого шейпинга сбиваются от
-/// округления.
-fn shape_font(
+/// округления. Лигатуры заменяют глифы на уже найденных местах (`CodeFace::ligate`); в строке с
+/// письмом справа налево их нет.
+pub(super) fn shape_font(
     fonts: &mut FontSystem,
     text: &str,
     font: Font,
     direction: Option<Direction>,
 ) -> LaidOutLine {
     let text = without_paragraph_breaks(text);
+    let family = font.code_face.map_or(UI_FAMILY, |face| &face.family);
     let attrs = Attrs::new()
-        .family(Family::Name(font.family))
+        .family(Family::Name(family))
         .weight(cosmic_text::Weight(font.weight));
     let attrs = AttrsList::new(&attrs);
-    let is_monospace = font.family != "Onest";
+    let is_monospace = font.code_face.is_some();
     let shaping = match is_monospace {
         true => Shaping::Basic,
         false => Shaping::Advanced,
@@ -215,6 +248,17 @@ fn shape_font(
             (line.glyphs, char_edges, line.w, ascent_and_descent)
         }
     };
+    let ligated_glyphs = (font.code_face)
+        .filter(|_| font.has_ligatures && direction.is_none())
+        .map(|face| face.ligate(&text, &glyphs));
+    let has_ligatures = ligated_glyphs.as_ref().is_some_and(|ligated| {
+        let glyph_id = |glyph: &LayoutGlyph| glyph.glyph_id;
+
+        !ligated.iter().map(glyph_id).eq(glyphs.iter().map(glyph_id))
+    });
+    if let Some(ligated) = ligated_glyphs.filter(|_| has_ligatures) {
+        glyphs = ligated;
+    }
     let mut visual_order = None;
     let mut char_edges = Arc::new(char_edges);
     if let Some(direction) = direction {
@@ -238,25 +282,27 @@ fn shape_font(
         width,
         char_edges,
         visual_order,
+        has_ligatures,
+        is_bold_synthetic: font.code_face.is_some_and(|face| !face.is_variable),
         #[cfg(any(test, feature = "drawn"))]
-        drawn: (text.into_owned(), font.family, font.weight, font.line),
+        drawn: (text.into_owned(), family.into(), font.weight, font.line),
     }
 }
 
 /// Раскладывает видимую в ячейках `cells` часть строки кода, места символов которой - `places`.
 /// Глифы стоят на тех же местах, что и в разложенной целиком.
-pub(crate) fn shape_visible(
+pub(super) fn shape_visible(
     fonts: &mut FontSystem,
     places: &OrderedPlaces,
     cells: &Range<usize>,
-    (scale, code): (f32, f32),
+    code_face: &CodeFace,
+    scale: Scale,
 ) -> LaidOutLine {
-    let (family, size, _, weight) = Face::Code.spec();
-    let size = size * scale * Face::Code.zoom(code);
-    let line_height = Face::Code.line_at(scale, code) as f32;
+    let size = Face::Code.spec().1 * scale.ui * Face::Code.zoom(scale.code);
+    let line_height = Face::Code.line_at(scale) as f32;
     let attrs = Attrs::new()
-        .family(Family::Name(family))
-        .weight(cosmic_text::Weight(weight));
+        .family(Family::Name(&code_face.family))
+        .weight(code_face.weight);
     let attrs = AttrsList::new(&attrs);
     let (order, cell) = (&places.order, places.cell);
     let (placed_graphemes, tab_width) = (&order.placed_graphemes, order.tab_width);
@@ -312,8 +358,15 @@ pub(crate) fn shape_visible(
         width,
         char_edges: Arc::clone(&places.caret_edges),
         visual_order: Some(places.visual_order.clone()),
+        has_ligatures: false,
+        is_bold_synthetic: !code_face.is_variable,
         #[cfg(any(test, feature = "drawn"))]
-        drawn: (drawn_text, family, weight, line_height),
+        drawn: (
+            drawn_text,
+            Arc::clone(&code_face.family),
+            code_face.weight.0,
+            line_height,
+        ),
     }
 }
 
@@ -552,11 +605,13 @@ pub(crate) type SharedFonts<'a> = Mutex<&'a mut FontSystem>;
 /// заново: в нём остались глифы прежних масштабов и текстов.
 const MAX_GLYPH_BYTES: usize = 16 << 20;
 /// Во сколько байтов обходится сама запись кэша: у пробела растра нет.
-const GLYPH_ENTRY_BYTES: usize = size_of::<(CacheKey, Option<SwashImage>)>();
+const GLYPH_ENTRY_BYTES: usize = size_of::<(CacheKey, Option<Image>)>();
 
 /// Растры глифов.
 pub(crate) struct GlyphCache {
-    swash: SwashCache,
+    /// Готовые растры; `None` - рисовать нечего.
+    images: HashMap<CacheKey, Option<Image>, BuildHasherDefault<Fingerprint>>,
+    context: ScaleContext,
     /// Сколько байтов занято растрами.
     used_bytes: usize,
 }
@@ -564,7 +619,8 @@ pub(crate) struct GlyphCache {
 impl Default for GlyphCache {
     fn default() -> Self {
         GlyphCache {
-            swash: SwashCache::new(),
+            images: HashMap::default(),
+            context: ScaleContext::new(),
             used_bytes: 0,
         }
     }
@@ -572,26 +628,66 @@ impl Default for GlyphCache {
 
 impl GlyphCache {
     /// Растр глифа `key`; `None` - рисовать нечего.
-    fn image(&mut self, fonts: &SharedFonts, key: CacheKey) -> Option<&SwashImage> {
-        if !self.swash.image_cache.contains_key(&key) {
+    fn image(&mut self, fonts: &SharedFonts, key: CacheKey) -> Option<&Image> {
+        if !self.images.contains_key(&key) {
+            // Общие шрифты заняты, только пока ищется нужный: рисуют потоки одновременно, иначе
+            // первый кадр нового шрифта ждал бы каждого глифа по очереди.
             let mut fonts = fonts.lock().unwrap_or_else(PoisonError::into_inner);
-            let image = self.swash.get_image_uncached(&mut fonts, key);
+            let font = fonts.get_font(key.font_id, key.font_weight);
+            drop(fonts);
+            let image = font.and_then(|font| glyph_image(&mut self.context, &font, key));
             self.insert(key, image);
         }
 
-        self.swash.image_cache.get(&key)?.as_ref()
+        self.images.get(&key)?.as_ref()
     }
 
-    fn insert(&mut self, key: CacheKey, image: Option<SwashImage>) {
+    fn insert(&mut self, key: CacheKey, image: Option<Image>) {
         let bytes = GLYPH_ENTRY_BYTES + image.as_ref().map_or(0, |image| image.data.len());
         if self.used_bytes + bytes > MAX_GLYPH_BYTES {
-            self.swash.image_cache.clear();
+            self.images.clear();
             self.used_bytes = 0;
         }
         self.used_bytes += bytes;
-        self.swash.image_cache.insert(key, image);
+        self.images.insert(key, image);
     }
 }
+
+/// Рисует глиф `key` шрифтом `font`.
+fn glyph_image(
+    context: &mut ScaleContext,
+    font: &cosmic_text::Font,
+    key: CacheKey,
+) -> Option<Image> {
+    let swash = font.as_swash();
+    let mut scaler = (context.builder(swash))
+        .size(f32::from_bits(key.font_size_bits))
+        .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
+    let weight_axis = u32::from_be_bytes(*b"wght");
+    if let Some(axis) = swash.variations().find_by_tag(weight_axis) {
+        let weight = f32::from(key.font_weight.0).clamp(axis.min_value(), axis.max_value());
+        scaler = scaler.variations([(weight_axis, weight)]);
+    }
+    let skew = (key.flags)
+        .contains(CacheKeyFlags::FAKE_ITALIC)
+        .then(|| Transform::skew(Angle::from_degrees(ITALIC_ANGLE), Angle::ZERO));
+
+    Render::new(&[
+        Source::ColorOutline(0),
+        Source::ColorBitmap(StrikeWith::BestFit),
+        Source::Outline,
+    ])
+    .format(Format::Alpha)
+    .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
+    .transform(skew)
+    .render(&mut scaler.build(), key.glyph_id)
+}
+
+/// Наклон курсива у шрифта, который рисуется прямым, в градусах.
+const ITALIC_ANGLE: f32 = 14.0;
+
+/// Сколько самое большее ячеек занимает лигатура.
+const MAX_LIGATURE_CELLS: f32 = 8.0;
 
 pub(crate) fn draw_glyphs(
     canvas: &mut Canvas,
@@ -637,16 +733,23 @@ pub(crate) fn draw_glyphs(
             }
         });
         // Глифы за левым и правым краем кадра пропускаются, чтобы не искать их в кэше растров.
-        // Запас в ширину глифа нужен для частей, которые выступают за свою ячейку.
-        if left + glyph.x + 2.0 * glyph.w < 0.0
-            || left + glyph.x - glyph.w >= canvas.rect.width as f32
+        // Запас в ширину глифа нужен для частей, которые выступают за свою ячейку. Лигатура
+        // бывает нарисована одним глифом на месте нескольких, поэтому запас у неё больше.
+        let reach = match line_layout.has_ligatures {
+            true => glyph.w * MAX_LIGATURE_CELLS,
+            false => glyph.w,
+        };
+        if left + glyph.x + glyph.w + reach < 0.0
+            || left + glyph.x - reach >= canvas.rect.width as f32
         {
             continue;
         }
         let mut physical = glyph.physical((left, top as f32 + line_layout.baseline), 1.0);
         match font_style {
             ITALIC => physical.cache_key.flags |= CacheKeyFlags::FAKE_ITALIC,
-            BOLD => physical.cache_key.font_weight = fontdb::Weight::BOLD,
+            BOLD if !line_layout.is_bold_synthetic => {
+                physical.cache_key.font_weight = fontdb::Weight::BOLD;
+            }
             _ => {}
         }
         let Some(image) = glyphs.image(fonts, physical.cache_key) else {
@@ -658,63 +761,74 @@ pub(crate) fn draw_glyphs(
             SwashContent::Mask => 1,
             SwashContent::Color | SwashContent::SubpixelMask => 4,
         };
-        let width = image.placement.width as usize;
-        let left = physical.x + image.placement.left;
-        let top = physical.y - image.placement.top;
-        let columns = left.max(0) as usize..(left + width as i32).max(0) as usize;
-        if columns.is_empty() || columns.start >= canvas.rect.width {
-            continue;
-        }
-        #[cfg(any(test, feature = "drawn"))]
-        if image.content == SwashContent::Color {
-            let (x, y) = (left as f32, top as f32);
-            let height = image.placement.height as f32;
-            let bounds = (x, y, x + width as f32, y + height);
-            crate::draw::draw_log::log_drawn(
-                crate::draw::draw_log::Kind::ColorGlyph,
-                canvas.rect,
-                bounds,
-                0,
-            );
-        }
-        let columns = canvas.columns(columns);
-        if columns.is_empty() {
-            continue;
-        }
-        let first_column = (columns.start as i32 - left) as usize;
-        let bytes_per_row = width * bytes_per_pixel;
-        for y in canvas.rows(top..top + image.placement.height as i32) {
-            let row_start = (y as i32 - top) as usize * bytes_per_row;
-            let coverage =
-                &image.data[row_start..][..bytes_per_row][first_column * bytes_per_pixel..];
-            let pixels = canvas.row(y, columns.clone());
-            match image.content {
-                SwashContent::Mask => {
-                    for (pixel, &alpha) in pixels.iter_mut().zip(coverage) {
-                        *pixel = blend(*pixel, color, u32::from(alpha));
+        // Утолщённый глиф рисуется дважды, со сдвигом.
+        let thickening = (glyph.font_size / 16.0).round().max(1.0) as i32;
+        let is_thickened = font_style == BOLD
+            && line_layout.is_bold_synthetic
+            && image.content == SwashContent::Mask;
+        let shifts: &[i32] = match is_thickened {
+            true => &[0, thickening],
+            false => &[0],
+        };
+        for shift in shifts {
+            let width = image.placement.width as usize;
+            let left = physical.x + image.placement.left + shift;
+            let top = physical.y - image.placement.top;
+            let columns = left.max(0) as usize..(left + width as i32).max(0) as usize;
+            if columns.is_empty() || columns.start >= canvas.rect.width {
+                continue;
+            }
+            #[cfg(any(test, feature = "drawn"))]
+            if image.content == SwashContent::Color {
+                let (x, y) = (left as f32, top as f32);
+                let height = image.placement.height as f32;
+                let bounds = (x, y, x + width as f32, y + height);
+                crate::draw::draw_log::log_drawn(
+                    crate::draw::draw_log::Kind::ColorGlyph,
+                    canvas.rect,
+                    bounds,
+                    0,
+                );
+            }
+            let columns = canvas.columns(columns);
+            if columns.is_empty() {
+                continue;
+            }
+            let first_column = (columns.start as i32 - left) as usize;
+            let bytes_per_row = width * bytes_per_pixel;
+            for y in canvas.rows(top..top + image.placement.height as i32) {
+                let row_start = (y as i32 - top) as usize * bytes_per_row;
+                let coverage =
+                    &image.data[row_start..][..bytes_per_row][first_column * bytes_per_pixel..];
+                let pixels = canvas.row(y, columns.clone());
+                match image.content {
+                    SwashContent::Mask => {
+                        for (pixel, &alpha) in pixels.iter_mut().zip(coverage) {
+                            *pixel = blend(*pixel, color, u32::from(alpha));
+                        }
                     }
-                }
-                // У глифа свой цвет и своя прозрачность, цвет текста не участвует.
-                SwashContent::Color => {
-                    for (pixel, &[red, green, blue, alpha]) in
-                        pixels.iter_mut().zip(coverage.as_chunks().0)
-                    {
-                        let glyph_color = u32::from_be_bytes([0, red, green, blue]);
-                        *pixel = blend(*pixel, glyph_color, u32::from(alpha));
+                    // У глифа свой цвет и своя прозрачность, цвет текста не участвует.
+                    SwashContent::Color => {
+                        for (pixel, &[red, green, blue, alpha]) in
+                            pixels.iter_mut().zip(coverage.as_chunks().0)
+                        {
+                            let glyph_color = u32::from_be_bytes([0, red, green, blue]);
+                            *pixel = blend(*pixel, glyph_color, u32::from(alpha));
+                        }
                     }
-                }
-                // У каждого канала своё покрытие.
-                SwashContent::SubpixelMask => {
-                    for (pixel, &[red, green, blue, _]) in
-                        pixels.iter_mut().zip(coverage.as_chunks().0)
-                    {
-                        let background = *pixel;
-                        let blend_channel = |mask: u32, alpha: u8| {
-                            blend(background, color, u32::from(alpha)) & mask
-                        };
-                        *pixel = blend_channel(0xff0000, red)
-                            | blend_channel(0x00ff00, green)
-                            | blend_channel(0x0000ff, blue);
+                    // У каждого канала своё покрытие.
+                    SwashContent::SubpixelMask => {
+                        for (pixel, &[red, green, blue, _]) in
+                            pixels.iter_mut().zip(coverage.as_chunks().0)
+                        {
+                            let background = *pixel;
+                            let blend_channel = |mask: u32, alpha: u8| {
+                                blend(background, color, u32::from(alpha)) & mask
+                            };
+                            *pixel = blend_channel(0xff0000, red)
+                                | blend_channel(0x00ff00, green)
+                                | blend_channel(0x0000ff, blue);
+                        }
                     }
                 }
             }
@@ -730,7 +844,7 @@ mod tests {
     fn emoji_take_the_color_font_of_the_system() {
         let mut fonts = own_fonts();
         let text = "a😀b🇺🇿漢";
-        let base = AttrsList::new(&Attrs::new().family(Family::Name("JetBrains Mono")));
+        let base = AttrsList::new(&Attrs::new().family(Family::Name(BUILT_IN_CODE_FONT)));
         let emoji_ranges = |fonts: &FontSystem| -> Vec<(usize, usize)> {
             let attrs = with_emoji_font(fonts, text, &base);
             let spans = attrs
@@ -765,9 +879,9 @@ mod tests {
         let fonts = own_fonts();
         let font_id = fonts.db().faces().next().unwrap().id;
         let mut cache = GlyphCache::default();
-        let image = SwashImage {
+        let image = Image {
             data: vec![0; MAX_GLYPH_BYTES / 4],
-            ..SwashImage::new()
+            ..Image::new()
         };
         for size in 1..=20 {
             let position = (0.0, 0.0);
@@ -775,13 +889,10 @@ mod tests {
             let flags = CacheKeyFlags::empty();
             let (key, ..) = CacheKey::new(font_id, 5, size as f32, position, weight, flags);
             cache.insert(key, Some(image.clone()));
-            let cached_glyphs = cache.swash.image_cache.values().flatten();
+            let cached_glyphs = cache.images.values().flatten();
             let bytes: usize = cached_glyphs.map(|image| image.data.len()).sum();
             assert!(bytes <= MAX_GLYPH_BYTES);
-            assert!(
-                cache.swash.image_cache.contains_key(&key),
-                "новый глиф на месте"
-            );
+            assert!(cache.images.contains_key(&key), "новый глиф на месте");
         }
     }
 }

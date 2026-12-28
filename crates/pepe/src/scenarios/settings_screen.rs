@@ -109,7 +109,7 @@ fn keys_pick_rows_sections_and_edits_are_refused() {
         h.key("Down");
         assert_eq!(selected_row(h), Some((0, 3)));
         h.key("End");
-        assert_eq!(selected_row(h), Some((0, 14)));
+        assert_eq!(selected_row(h), Some((0, 16)));
         h.key("Home");
         assert_eq!(selected_row(h), Some((0, 1)));
         h.key("Tab");
@@ -134,12 +134,16 @@ fn selected_value_is_stored_and_applied() {
         let new_wrap = !h.see::<WrapSetting>(&()).copied().unwrap();
         h.key("End");
         (0..3).for_each(|_| h.key("Up"));
-        assert_eq!(selected_row(h), Some((0, 11)));
+        assert_eq!(selected_row(h), Some((0, 13)));
         h.key("Right");
         h.work();
         assert_eq!(h.see::<WrapSetting>(&()).copied(), Some(new_wrap));
         assert_eq!(settings::parse(&settings_text(h)).0.wrap, new_wrap);
         let initial_size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
+        // Строка размера выше края: выбор клавишами её показывает.
+        while selected_row(h) != Some((0, 8)) {
+            h.key("Up");
+        }
         click_spot(h, screen_spot(SettingsPart::Row(8, Some(RowPart::More))));
         h.work();
         let new_size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();

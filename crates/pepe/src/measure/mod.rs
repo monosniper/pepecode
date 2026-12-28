@@ -4,6 +4,7 @@
 //! `PEPE_MEASURE=frames,live` идут только эти группы, с `PEPE_REDRAW_CHECK=1` каждый кадр по частям
 //! сверяется с целым; время при этом не показательно.
 
+mod code_font;
 mod diff;
 mod drag;
 mod frames;
@@ -63,6 +64,7 @@ pub fn run() -> ExitCode {
         ("highlighting", highlighting::rows),
         ("typing", typing::rows),
         ("right_to_left", right_to_left::rows),
+        ("code_font", code_font::rows),
     ])
 }
 
