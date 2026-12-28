@@ -19,7 +19,11 @@ use super::{
     Description, Installation, Source, UpdateError, Version, changelog::Release, download::refusal,
 };
 use crate::{
-    infra::{process, process::quoted, util::TempDir},
+    infra::{
+        process,
+        process::quoted,
+        util::{TempDir, write_program},
+    },
     platform,
 };
 
@@ -88,22 +92,6 @@ impl FakeRelease<'_> {
         fs::write(releases.join("latest.json"), json).unwrap();
         fs::write(releases.join("latest.json.minisig"), signature.to_string()).unwrap();
     }
-}
-
-/// Кладёт в `path` сценарий оболочки, готовый к запуску. Пишет его другой процесс: файл, открытый на
-/// запись здесь, унаследовал бы процесс, который в этот миг запускает соседний тест, и до своего
-/// `exec` держал бы его открытым, а такой файл система не исполняет (ETXTBSY).
-fn write_program(path: &Path, script: &str) {
-    let status = Command::new("sh")
-        .args([
-            "-c",
-            "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
-            "sh",
-        ])
-        .arg(path)
-        .arg(format!("#!/bin/sh\n{script}\n"))
-        .status();
-    assert!(status.unwrap().success());
 }
 
 fn url(path: &Path) -> String {
@@ -620,7 +608,7 @@ fn versions_of_open_windows_are_kept() {
     ] {
         fs::create_dir(directory).unwrap();
     }
-    // Копирует другой процесс - по той же причине, что в `write_program`.
+    // Копирует другой процесс - по той же причине, что в `write_executable`.
     let copied = Command::new("cp")
         .args([find_program("sleep").unwrap(), old.join("pepe")])
         .status();

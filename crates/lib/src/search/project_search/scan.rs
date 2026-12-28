@@ -403,9 +403,8 @@ mod tests {
 
     #[test]
     fn stale_search_ends_a_silent_program() {
-        let start = Instant::now();
         let mut command = Command::new("sh");
-        command.args(["-c", "sleep 30"]);
+        command.args(["-c", "sleep 30; echo дожила"]);
         let mut read = Vec::new();
         assert!(
             read_while_fresh(&mut command, &|| true, |mut output| {
@@ -413,8 +412,7 @@ mod tests {
             })
             .is_some()
         );
-        assert!(read.is_empty());
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(read.is_empty(), "программа не завершена");
     }
 
     #[test]
@@ -424,24 +422,25 @@ mod tests {
         // Поиск находит слово сразу, но не кончается, пока на месте файл `slow`.
         let slow_mark = programs.join("slow");
         let script = format!(
-            "#!/bin/sh\ncase \"$*\" in *grep*) echo needle; [ ! -e {} ] || sleep 60;; esac\n",
+            "case \"$*\" in *grep*) echo needle; [ ! -e {0} ] || {{ sleep 60; touch {0}-ended; }};; esac",
             slow_mark.display()
         );
-        fs::write(programs.join("git"), script).unwrap();
-        crate::platform::set_mode(&programs.join("git"), 0o755).unwrap();
+        crate::infra::util::write_program(&programs.join("git"), &script);
         fs::write(&slow_mark, "").unwrap();
         let prefix = format!("PATH={0}:$PATH SLOW={0}/slow", programs.display());
         if !crate::infra::util::is_rerun(&prefix, name) {
             return;
         }
+        let slow_mark = PathBuf::from(std::env::var_os("SLOW").unwrap());
+        let ended_mark = slow_mark.with_file_name("slow-ended");
         let suggest = |is_stale| suggest_name(&programs, "neddle", &move || is_stale);
         for (is_stale, time) in [(true, Duration::ZERO), (false, SUGGESTION_TIMEOUT)] {
             let started_at = Instant::now();
             assert_eq!(suggest(is_stale), None);
             assert!(started_at.elapsed() >= time);
-            assert!(started_at.elapsed() < time + Duration::from_secs(20));
+            assert!(!ended_mark.exists(), "программа не завершена");
         }
-        fs::remove_file(std::env::var_os("SLOW").unwrap()).unwrap();
+        fs::remove_file(&slow_mark).unwrap();
         assert_eq!(suggest(false), Some("needle".into()));
     }
 

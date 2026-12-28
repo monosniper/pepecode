@@ -68,13 +68,24 @@ pub fn run_for_user(
     limit: Duration,
     observer: &Observer,
 ) -> Result<UserResult, String> {
-    let result = run_once(directory, arguments, input, limit, observer)?;
+    let run = || run_once(directory, arguments, input, limit, observer);
+
+    retry_locked(run, observer, || std::thread::sleep(LOCK_RETRY_DELAY))
+}
+
+/// Запускает команду, а если индекс занят, ждёт (`wait`) и повторяет её один раз.
+fn retry_locked(
+    run: impl Fn() -> Result<UserResult, String>,
+    observer: &Observer,
+    wait: impl FnOnce(),
+) -> Result<UserResult, String> {
+    let result = run()?;
     if !is_locked(&result) || !(observer.is_needed)() {
         return Ok(result);
     }
-    std::thread::sleep(LOCK_RETRY_DELAY);
+    wait();
 
-    run_once(directory, arguments, input, limit, observer)
+    run()
 }
 
 fn run_once(
@@ -263,7 +274,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::infra::util::TempDir;
+    use crate::infra::util::{TempDir, write_program};
 
     const AUTHOR: [&str; 4] = ["-c", "user.name=t", "-c", "user.email=t@t"];
 
@@ -283,9 +294,7 @@ mod tests {
     }
 
     fn set_hook(root: &Path, name: &str, script: &str) {
-        let hook = root.join(".git/hooks").join(name);
-        fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-        crate::platform::set_mode(&hook, 0o755).unwrap();
+        write_program(&root.join(".git/hooks").join(name), script);
     }
 
     #[test]
@@ -336,15 +345,10 @@ mod tests {
         fs::write(&lock, "").unwrap();
         let refused = run(&root, &["add", "a"]);
         assert!(is_locked(&refused), "{refused:?}");
-        let done = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                std::thread::sleep(LOCK_RETRY_DELAY / 2);
-                fs::remove_file(&lock).unwrap();
-            });
-
-            run(&root, &["add", "a"])
-        });
-        assert!(matches!(done, UserResult::Done { .. }), "{done:?}");
+        let add = || run_once(&root, &["add", "a"], None, LOCAL_TIMEOUT, &Observer::NONE);
+        let release = || fs::remove_file(&lock).unwrap();
+        let done = retry_locked(add, &Observer::NONE, release);
+        assert!(matches!(done, Ok(UserResult::Done { .. })), "{done:?}");
     }
 
     #[test]
