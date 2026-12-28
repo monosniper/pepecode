@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use pepe_lib::config::settings;
+use pepe_lib::{config::settings, keymap::key_press::press};
 use pepe_ui::{
     draw::{
         BUILT_IN_CODE_FONT, Face, FontDatabase, Item,
@@ -13,7 +13,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::harness::{Harness, WIDTH, in_both_orders};
+use super::harness::{Harness, WIDTH, in_both_orders, pressed};
 use crate::{
     config::view::{CurrentSettings, Style},
     exec::{
@@ -209,6 +209,25 @@ fn font_is_chosen_by_the_pointer() {
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.click_at(select, Button::Left);
         assert!(is_list_open(h));
+    });
+}
+
+/// Список не показывается, пока шрифты не найдены, а набранное за это время не теряется.
+#[test]
+fn list_waits_for_the_first_search() {
+    in_both_orders(&[("a.txt", "код")], |h| {
+        bring_fonts(h);
+        show_row(h, FONT_ROW);
+        h.exec.key(&pressed("Enter"));
+        assert!(!is_list_open(h));
+        for letter in ["t", "a"] {
+            h.exec.key(&press::text(letter));
+        }
+        h.settle();
+        assert!(is_list_open(h) && shows(h, TALL) && !shows(h, PLAIN));
+        h.key("Esc");
+        h.key("Enter");
+        assert!(is_list_open(h), "найденное известно");
     });
 }
 

@@ -39,7 +39,7 @@ use pepe_ui::{
 };
 use rows::{
     ABOUT, CONNECTIONS, EMPTY_INPUTS, ENVIRONMENT, KEYS, LANGUAGES, RowAction, RowEffect,
-    RowInputs, SECTIONS, VIEW, row_effect,
+    RowInputs, SECTIONS, row_effect,
 };
 use view::{SCREEN, SettingsKeys, SettingsState, SettingsStateView, SettingsWindow};
 
@@ -401,7 +401,6 @@ impl SettingsScreen {
                 cx.focus(crate::exec::view::EDITOR);
             }
         }
-        self.find_code_fonts(cx);
         if section == CONNECTIONS {
             // Есть ли программа связки ключей, говорит свежая проверка окружения.
             cx.send(RequirementsMsg::Recheck);
@@ -1008,7 +1007,7 @@ impl Component for SettingsScreen {
                 let fonts = self.found_fonts(screen, &inputs.settings);
                 let mut settings_view =
                     self.settings_view(screen, (&inputs, now), Body::Rows(&rows), edited_input);
-                settings_view.font_list = fonts::list_view(screen, &rows, &fonts, now);
+                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
                 layout.paint(&mut painter, &settings_view, hovered_spot);
             }
         }

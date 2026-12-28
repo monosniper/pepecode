@@ -9,23 +9,13 @@ use crate::widget::{field::FieldOutcome, list::List};
 const FONTS: RequestSlot = RequestSlot::new("code fonts");
 
 /// Известные моноширинные шрифты.
+#[derive(Default)]
 pub(super) struct CodeFonts {
     /// Номер набора шрифтов системы, среди которых их искали.
     asked_version: Option<u32>,
-    found: Vec<CodeFontInfo>,
-}
-
-/// Пока поиск идёт, известен только встроенный шрифт.
-impl Default for CodeFonts {
-    fn default() -> Self {
-        CodeFonts {
-            asked_version: None,
-            found: vec![CodeFontInfo {
-                family: BUILT_IN_CODE_FONT.into(),
-                supports_ligatures: true,
-            }],
-        }
-    }
+    /// `None` - первый поиск ещё не кончился: до этого раскрытый список не показывается, чтобы не
+    /// расти на глазах.
+    found: Option<Vec<CodeFontInfo>>,
 }
 
 /// Раскрытый список.
@@ -48,7 +38,7 @@ impl FontList {
 pub(super) fn list_view<'a>(
     screen: &'a OpenScreen,
     rows: &[SettingRow<RowAction>],
-    fonts: &'a [FontOption],
+    fonts: Option<&'a [FontOption]>,
     now: Instant,
 ) -> Option<FontListView<'a>> {
     let font_list = screen.font_list.as_ref()?;
@@ -56,18 +46,18 @@ pub(super) fn list_view<'a>(
     Some(FontListView {
         row: (rows.iter()).position(|row| row.action == RowAction::CodeFont)?,
         input: font_list.query.input(),
-        fonts,
+        fonts: fonts?,
         selected: font_list.list.selected(),
         scroll: font_list.list.drawn_top(now) as f32,
     })
 }
 
 impl SettingsScreen {
-    /// Ищет моноширинные шрифты, если открыт раздел "Вид", а набор шрифтов системы новый.
+    /// Ищет моноширинные шрифты, если список раскрыт, а набор шрифтов системы новый.
     pub(super) fn find_code_fonts(&mut self, cx: &mut Cx<Self>) {
         let version = cx.fonts().system_version();
-        let is_view_shown = (self.screen.get(&())).is_some_and(|screen| screen.section == VIEW);
-        if !is_view_shown || self.code_fonts.asked_version == Some(version) {
+        let is_list_open = (self.screen.get(&())).is_some_and(|screen| screen.font_list.is_some());
+        if !is_list_open || self.code_fonts.asked_version == Some(version) {
             return;
         }
         self.code_fonts.asked_version = Some(version);
@@ -79,7 +69,8 @@ impl SettingsScreen {
         });
     }
 
-    /// Найденное показывает и уже раскрытый список: в нём остаётся выбранной прежняя строка.
+    /// Показывает найденное в раскрытом списке. Строка в нём остаётся выбранной прежняя, а в первый
+    /// раз выбран действующий шрифт.
     pub(super) fn code_fonts_found(
         &mut self,
         version: u32,
@@ -89,33 +80,48 @@ impl SettingsScreen {
         if self.code_fonts.asked_version != Some(version) {
             return;
         }
-        let selected_family = self.selected_font(cx);
+        let chosen_family = || {
+            let settings = cx.read::<CurrentSettings>(&());
+
+            settings.map(|current| current.settings.code_font.clone())
+        };
+        let family = self.selected_font(cx).or_else(chosen_family);
         match answer {
-            Answer::Fresh(fonts) | Answer::Cached(fonts) => self.code_fonts.found = fonts,
-            // Непрочитанные шрифты ищутся снова, когда раздел откроют в следующий раз.
-            Answer::Failed => self.code_fonts.asked_version = None,
+            Answer::Fresh(fonts) | Answer::Cached(fonts) => self.code_fonts.found = Some(fonts),
+            // Поиск повторится, когда список раскроют в следующий раз.
+            Answer::Failed => {
+                self.code_fonts.asked_version = None;
+                self.code_fonts.found.get_or_insert_with(|| {
+                    vec![CodeFontInfo {
+                        family: BUILT_IN_CODE_FONT.into(),
+                        supports_ligatures: true,
+                    }]
+                });
+            }
         }
-        if let Some(family) = selected_family {
+        if let Some(family) = family {
             self.select_font(&family, cx);
         }
     }
 
-    /// Шрифты, в имени которых есть набранное.
-    pub(super) fn found_fonts(&self, screen: &OpenScreen, settings: &Settings) -> Vec<FontOption> {
-        let Some(font_list) = &screen.font_list else {
-            return Vec::new();
-        };
-        let query = font_list.query.text().trim().to_lowercase();
-        let options = self.code_fonts.found.iter().map(|font| FontOption {
+    /// Шрифты раскрытого списка, в имени которых есть набранное; `None` - показывать ещё нечего.
+    pub(super) fn found_fonts(
+        &self,
+        screen: &OpenScreen,
+        settings: &Settings,
+    ) -> Option<Vec<FontOption>> {
+        let query = screen.font_list.as_ref()?.query.text();
+        let query = query.trim().to_lowercase();
+        let options = (self.code_fonts.found.as_ref()?.iter()).map(|font| FontOption {
             family: font.family.clone(),
             label: font_label(&font.family),
             supports_ligatures: font.supports_ligatures,
             is_chosen: font.family == settings.code_font,
         });
 
-        options
-            .filter(|font| font.label.to_lowercase().contains(&query))
-            .collect()
+        let matching = options.filter(|font| font.label.to_lowercase().contains(&query));
+
+        Some(matching.collect())
     }
 
     /// Имя выбранного клавишами шрифта в раскрытом списке.
@@ -123,7 +129,7 @@ impl SettingsScreen {
         let inputs = self.screen_inputs(&cx.views())?;
         let screen = self.screen.get(&())?;
         let selected = screen.font_list.as_ref()?.list.selected();
-        let fonts = self.found_fonts(screen, &inputs.settings);
+        let fonts = self.found_fonts(screen, &inputs.settings)?;
 
         Some(fonts.get(selected)?.family.clone())
     }
@@ -133,13 +139,13 @@ impl SettingsScreen {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        self.find_code_fonts(cx);
         if let Some(screen) = self.screen.get_mut(&(), cx) {
             screen.font_list = Some(FontList {
                 query: Field::new(""),
                 list: List::default(),
             });
         }
+        self.find_code_fonts(cx);
         self.select_font(&inputs.settings.code_font, cx);
         self.sync_field(cx);
     }
@@ -157,10 +163,10 @@ impl SettingsScreen {
         let inputs = self.screen_inputs(&cx.views())?;
         let screen = self.screen.get(&())?;
         let rows = self.shown_rows(screen, &inputs);
-        let fonts = self.found_fonts(screen, &inputs.settings);
+        let fonts = self.found_fonts(screen, &inputs.settings)?;
         let mut settings_view =
             self.settings_view(screen, (&inputs, cx.now), Body::Rows(&rows), None);
-        settings_view.font_list = list_view(screen, &rows, &fonts, cx.now);
+        settings_view.font_list = list_view(screen, &rows, Some(&fonts), cx.now);
         let painter = Painter {
             out: &mut DrawList::default(),
             style: inputs.style,
@@ -183,7 +189,9 @@ impl SettingsScreen {
         let Some(screen) = self.screen.get(&()) else {
             return;
         };
-        let fonts = self.found_fonts(screen, &inputs.settings);
+        let Some(fonts) = self.found_fonts(screen, &inputs.settings) else {
+            return;
+        };
         let index = fonts.iter().position(|font| font.family == family);
         self.select_font_row(index.unwrap_or(0), cx);
     }
@@ -211,16 +219,15 @@ impl SettingsScreen {
     /// Выполняет действие в раскрытом списке: стрелки выбирают шрифт, Enter делает его шрифтом
     /// кода, Esc и Tab закрывают список, остальное - правка набранного.
     pub(super) fn font_list_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
-        let Some(rows) = self.font_rows(cx) else {
-            return;
-        };
+        let rows = self.font_rows(cx);
         let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
         let Some(font_list) = &mut screen.font_list else {
             return;
         };
-        if let Some(row) = font_list.list.step(action, rows, false, |_| false) {
+        let next_row = rows.and_then(|rows| font_list.list.step(action, rows, false, |_| false));
+        if let Some(row) = next_row {
             return self.select_font_row(row, cx);
         }
         match action {
@@ -265,8 +272,8 @@ impl SettingsScreen {
                     return;
                 };
                 let fonts = (self.screen.get(&()))
-                    .map_or_else(Vec::new, |it| self.found_fonts(it, &inputs.settings));
-                if let Some(font) = fonts.into_iter().nth(row) {
+                    .and_then(|screen| self.found_fonts(screen, &inputs.settings));
+                if let Some(font) = fonts.and_then(|fonts| fonts.into_iter().nth(row)) {
                     self.choose_font(font.family, cx);
                 }
             }

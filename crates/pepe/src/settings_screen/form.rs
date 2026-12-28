@@ -179,7 +179,7 @@ impl SettingsScreen {
                 let fonts = self.found_fonts(screen, &inputs.settings);
                 let mut settings_view =
                     self.settings_view(screen, (inputs, now), Body::Rows(&rows), None);
-                settings_view.font_list = fonts::list_view(screen, &rows, &fonts, now);
+                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
 
                 layout.under(&painter, &settings_view, point)
             }
@@ -222,7 +222,7 @@ impl SettingsScreen {
                 let fonts = self.found_fonts(screen, &inputs.settings);
                 let mut settings_view =
                     self.settings_view(screen, (inputs, now), Body::Rows(&rows), None);
-                settings_view.font_list = fonts::list_view(screen, &rows, &fonts, now);
+                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
 
                 layout.field(&painter, &settings_view, index)
             }
