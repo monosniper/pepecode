@@ -21,13 +21,14 @@ use super::{
     vcs::{git_command, press, refresh, text_color, words, write},
 };
 use crate::{
+    changes::view::ChangedFiles,
     diffs::msg::{CompareRequest, ComparedFile, ComparedSource, DiffsMsg, StartAt},
     exec::{
         ComponentId,
         input::{Button, CursorIcon, HitSpot, TOOLTIP_DELAY, TooltipText},
         view::{AreaId, AreaKey, PointerTarget, Tooltip},
     },
-    files::view::{TREE, panel_list_area},
+    files::view::{ExpandedFolders, TREE, panel_list_area},
     popup::view::OpenMenu,
     vcs::view::Repository,
 };
@@ -241,6 +242,8 @@ fn submodule_that_was_not_fetched_does_not_open() {
         press(h, "Right");
         assert_eq!(h.tree().len(), rows.len());
         assert!(!h.tree().iter().any(|row| row.contains("in.txt")));
+        let expanded = h.see::<ExpandedFolders>(&()).unwrap();
+        assert!(!expanded.contains(&h.path("libs/sub")), "{expanded:?}");
         // Скачали в терминале: метка пропадает, директория раскрывается.
         git_in(&h.path(""), &["submodule", "--quiet", "update", "--init"]);
         refresh(h);
@@ -361,6 +364,9 @@ fn shift_is_a_row_of_the_changes_and_goes_to_the_index_like_a_file() {
             text_color(h, &TAB, "sub"),
             Some(DEFAULT_STYLE.theme.modified)
         );
+        let compared = h.see::<ChangedFiles>(&()).unwrap();
+        let compared: Vec<&str> = compared.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(compared, ["a.txt"], "сравнение листает только файлы");
         let tabs = h.tabs();
         h.click_label(&TAB, "sub");
         h.settle();

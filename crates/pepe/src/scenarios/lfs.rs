@@ -22,6 +22,7 @@ use crate::{
     },
     files::view::TREE,
     popup::view::Dialog,
+    preview::view::preview_area,
     requirements::msg::RequirementsMsg,
     status::view::STATUS_AREA,
     system::InstallResult,
@@ -182,6 +183,10 @@ fn downloaded_text_is_edited() {
         click(h, "table.md", UiText::LfsDownload);
         h.settle();
         assert_eq!(content(h, "table.md"), None);
+        let area = viewer(h, "table.md");
+        assert!(!h.is_visible(&area), "места просмотра больше нет");
+        let preview = preview_area(h.path("table.md"));
+        assert!(h.is_visible(&preview), "у Markdown есть предпросмотр");
         assert_eq!(h.text("table.md"), "# строка\n");
         h.focus_text_below("table.md");
         h.type_in("я");
@@ -191,6 +196,7 @@ fn downloaded_text_is_edited() {
         h.change_on_disk("table.md", POINTER);
         h.settle();
         assert_eq!(state(h, "table.md"), Some(LfsStateView::Missing));
+        assert!(h.is_visible(&area));
     });
 }
 
@@ -410,13 +416,19 @@ fn only_shown_folders_are_searched_for_pointers() {
         h.click_row("img");
         h.settle();
         assert!(known(h, "img/empty.png"));
+        // Файл правили на месте: стареет ответ только о его директории.
         write(h, "table.md", "обычный\n");
-        write(h, "img/new.png", POINTER);
-        h.watched(&["table.md", "img/new.png"]);
+        h.watched_as(&[("table.md", false)]);
         h.settle();
         h.advance_and_wake(crate::vcs::view::STATUS_DELAY);
         h.settle();
         assert!(!known(h, "table.md"));
+        assert!(known(h, "img/empty.png"));
+        write(h, "img/new.png", POINTER);
+        h.watched(&["img/new.png"]);
+        h.settle();
+        h.advance_and_wake(crate::vcs::view::STATUS_DELAY);
+        h.settle();
         assert!(known(h, "img/new.png"));
         h.click_row("img");
         h.settle();
