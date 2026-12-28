@@ -213,6 +213,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Understood => "Got It",
         UiText::RunInTerminal => "Install command copied: run it in a terminal",
         UiText::PackageNote => "Installed by the system, which will ask for the administrator password",
+        UiText::ManualInstallNote => "The system cannot install this program",
         UiText::OwnInstallNote => "Installed automatically, with progress in the status bar",
         UiText::InstallerFailed => "the installer stopped with an error",
         UiText::ClaudeSetupNote => "To install Claude Code, follow the instructions on its page",
@@ -423,7 +424,7 @@ language.rust = on
 # language or instead of a built-in one:
 # server.php = program arguments
 # The program is looked up in PATH or by its full path (may start with ~/); {dir} is the server
-# folder in ~/.local/share/pepe/servers, and {dir}/path is taken from PATH by file name if it is
+# folder in {data}/servers, and {dir}/path is taken from PATH by file name if it is
 # there. Your own command installs nothing unless you set how to install it:
 # server.php.install = download tar.gz-archive-url sha256 version
 # server.php.install = npm package@version package@version
@@ -442,7 +443,7 @@ language.rust = on
 # Scope: changed - files changed in git and only their changed lines, project - all files.
 # checks.scope = changed
 # File extensions for a check, separated by spaces, go to .files; without it all files are checked.
-# check.my-rule = ~/.config/pepe/checks/my-rule.sh {files}
+# check.my-rule = {config}/checks/my-rule.sh {files}
 # check.my-rule.files = extension another
 # A check that is off doesn't run but stays in the settings.
 # check.my-rule.enabled = off
@@ -626,9 +627,8 @@ done
         UiText::PasteDropped => "Paste canceled: the text or cursor changed in the meantime",
         UiText::PasteNotEditable => "Can't paste: the text in this tab can't be edited right now",
         UiText::CutNotEditable => "Can't cut: the text in this tab can't be edited right now",
-        UiText::WaylandOnly => "the clipboard works only on Wayland",
         UiText::PanicSeries => "three internal errors in a row: see the log for details",
-        UiText::Unsupported => "not supported on this system: pepe runs only on Linux",
+        UiText::Unsupported => "not supported on this system",
         UiText::ServerStopped => "Language server stopped",
         UiText::HighlightStopped => "The syntax highlighting thread stopped: see the log for details",
         UiText::ChatLimit => "[subscription limit reached]",

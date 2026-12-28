@@ -6,7 +6,7 @@ use std::fs;
 use pepe_lib::config::settings;
 use pepe_ui::{
     draw::{FONT_SIZE, parts::Tone},
-    text::{LanguageChoice, UiLanguage, UiText, t, text_in},
+    text::{LanguageChoice, UiLanguage, UiText, t},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -164,7 +164,7 @@ fn missing_settings_file_opens_from_the_template() {
             h.exec.send(crate::config::msg::ConfigMsg::OpenFile);
             h.work();
             let file = h.settings_file();
-            let template = text_in(language, UiText::SettingsTemplate);
+            let template = settings::template_in(language);
             assert_eq!(settings_text(h), template);
             assert_eq!(h.see::<Text>(&file).unwrap().snapshot.text(), template);
         });

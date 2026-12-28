@@ -155,6 +155,7 @@ fn dialog(
         (None, installable) if installable.setup_page().is_some() => {
             &[UiText::Cancel, UiText::OpenLink]
         }
+        (None, installable) if !installable.is_installed_by_editor() => &[UiText::Understood],
         (None, _) => &[UiText::Cancel, UiText::Install],
     };
     PopupQuestion {

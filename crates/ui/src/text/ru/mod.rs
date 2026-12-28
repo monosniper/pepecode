@@ -213,6 +213,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Understood => "Понятно",
         UiText::RunInTerminal => "Команда установки скопирована: выполните её в терминале",
         UiText::PackageNote => "Пакет ставится системой: она спросит пароль администратора",
+        UiText::ManualInstallNote => "Средствами системы программу не поставить",
         UiText::OwnInstallNote => "Редактор поставит его сам, ход установки - в строке статуса",
         UiText::InstallerFailed => "установка остановилась с ошибкой",
         UiText::ClaudeSetupNote => "Claude Code ставится по инструкции на странице",
@@ -428,7 +429,7 @@ language.rust = on
 # встроенного:
 # server.php = программа аргументы
 # Программа ищется в PATH или по полному пути (можно от ~/); {dir} - каталог сервера
-# в ~/.local/share/pepe/servers, программа {dir}/путь берётся из PATH по имени файла, если она
+# в {data}/servers, программа {dir}/путь берётся из PATH по имени файла, если она
 # там есть. Своя команда ничего не ставит, пока не задан способ установки:
 # server.php.install = download адрес-архива-tar.gz sha256 версия
 # server.php.install = npm пакет@версия пакет@версия
@@ -447,7 +448,7 @@ language.rust = on
 # Область: changed - изменённые в git файлы и только изменённые строки, project - весь проект.
 # checks.scope = changed
 # Расширения файлов проверки (через пробел) - в .files, без него проверяются все файлы.
-# check.my-rule = ~/.config/pepe/checks/my-rule.sh {files}
+# check.my-rule = {config}/checks/my-rule.sh {files}
 # check.my-rule.files = расширение другое
 # Выключенная проверка не запускается, но остаётся в настройках.
 # check.my-rule.enabled = off
@@ -634,9 +635,8 @@ done
         UiText::PasteDropped => "вставка отменена: текст или курсор изменились, пока она шла",
         UiText::PasteNotEditable => "вставить нельзя: текст этой вкладки сейчас не правится",
         UiText::CutNotEditable => "вырезать нельзя: текст этой вкладки сейчас не правится",
-        UiText::WaylandOnly => "буфер обмена работает только под Wayland",
         UiText::PanicSeries => "три внутренние ошибки подряд: подробности в журнале",
-        UiText::Unsupported => "не поддерживается на этой системе: pepe работает только под Linux",
+        UiText::Unsupported => "не поддерживается на этой системе",
         UiText::ServerStopped => "языковой сервер остановился",
         UiText::HighlightStopped => "поток подсветки синтаксиса остановился: подробности в журнале",
         UiText::ChatLimit => "[лимит подписки исчерпан]",

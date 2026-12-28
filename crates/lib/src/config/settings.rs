@@ -1,4 +1,4 @@
-//! Файл настроек `~/.config/pepe/settings.conf`: где он лежит, значения по умолчанию, разбор и
+//! Файл настроек `settings.conf`: где он лежит, значения по умолчанию, разбор и
 //! изменение строк.
 
 use std::{
@@ -12,8 +12,8 @@ use pepe_ui::draw::{BUILT_IN_CODE_FONT, FONT_SIZE};
 use crate::format::{FormatSetting, FormatSource};
 use crate::keymap;
 use crate::lsp::registry::{Install, ServerOverride};
-use crate::text::{self, LanguageChoice, Phrase, UiText, t};
-use crate::{lang::syntax::Language, theme::Theme};
+use crate::text::{self, LanguageChoice, Phrase, UiLanguage, UiText, t};
+use crate::{lang::syntax::Language, lsp::registry::interned, platform, theme::Theme};
 
 /// Пределы размера шрифта интерфейса и кода. Действуют в файле, на экране настроек и при
 /// Ctrl+колесе.
@@ -22,7 +22,16 @@ const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
 pub fn template() -> &'static str {
-    t(UiText::SettingsTemplate)
+    template_in(text::language())
+}
+
+/// Образец файла настроек на языке `language`: на месте `{config}` и `{data}` - каталоги этой
+/// системы.
+pub fn template_in(language: UiLanguage) -> &'static str {
+    let template = text::text_in(language, UiText::SettingsTemplate);
+    let template = template.replace("{config}", platform::SHOWN_CONFIG);
+
+    interned(&template.replace("{data}", platform::SHOWN_DATA))
 }
 
 /// То же для файла, который создаёт запись значений `values`: если среди них язык интерфейса,
@@ -36,7 +45,7 @@ pub fn new_file_template(values: &[(String, Option<String>)]) -> &'static str {
         Some(LanguageChoice::System) | None => text::language(),
     };
 
-    text::text_in(language, UiText::SettingsTemplate)
+    template_in(language)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -632,6 +641,7 @@ fn comment_tail(line: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::PackageName;
     use crate::text::UiLanguage;
 
     #[test]
@@ -715,7 +725,7 @@ mod tests {
     #[test]
     fn template_is_the_default_settings() {
         for language in [UiLanguage::Russian, UiLanguage::English] {
-            let template = text::text_in(language, UiText::SettingsTemplate);
+            let template = template_in(language);
             assert_eq!(parse(template), (Settings::default(), Vec::new()));
         }
         assert_eq!(parse(""), (Settings::default(), Vec::new()));
@@ -725,7 +735,7 @@ mod tests {
     #[test]
     fn template_names_checks_hints_and_known_colors() {
         for language in [UiLanguage::Russian, UiLanguage::English] {
-            let template = text::text_in(language, UiText::SettingsTemplate);
+            let template = template_in(language);
             for key in [
                 "\ninlay_hints = on\n",
                 "\n# check.my-rule.files =",
@@ -869,7 +879,9 @@ mod tests {
         let python = &settings.servers[crate::lsp::registry::module("python").unwrap()];
         let expected = ServerOverride {
             command: "pylsp".into(),
-            install: Some(Install::Package("python3-pylsp".into())),
+            install: Some(Install::Package(vec![PackageName::of_this_system(
+                "python3-pylsp",
+            )])),
             name: "pylsp".into(),
         };
         assert_eq!(*python, expected);

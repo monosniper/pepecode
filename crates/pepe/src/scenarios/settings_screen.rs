@@ -798,7 +798,7 @@ fn language_is_switched_at_once() {
             let saved_text = settings_text(h);
             assert!(saved_text.contains(&format!("ui_language = {}", language_id(language))));
             // Файл создан первым нажатием.
-            let template = text_in(UiLanguage::English, UiText::SettingsTemplate);
+            let template = settings::template_in(UiLanguage::English);
             assert_eq!(saved_text.lines().next(), template.lines().next());
         }
     });
@@ -979,11 +979,9 @@ fn type_token(h: &mut Harness) {
 }
 
 fn keyring_missing() -> String {
-    let (program, package) = ("secret-tool", "libsecret-tools");
-
-    Phrase::NeedProgram {
-        program: &program,
-        package: &package,
+    Phrase::KeyringNeeds {
+        program: &"secret-tool",
+        install: &"sudo apt install libsecret-tools",
     }
     .to_string()
 }

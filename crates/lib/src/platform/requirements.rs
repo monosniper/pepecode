@@ -1,13 +1,16 @@
 //! Определяет по итогу проверки окружения (`environment`), чего не хватает действию редактора, и
-//! ставит недостающее: системный пакет - через `pkexec apt install`, грамматики - через
+//! ставит недостающее: системный пакет - командой, которую даёт реализация системы (`package_installer`), грамматики - через
 //! `tools/grammars.py`.
 
 use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
 
-use super::environment::{self, Kind, Requirement};
+use super::{
+    environment::{self, Kind, Requirement},
+    install_hint, package_installer, package_of, system_package,
+};
 use crate::{
     infra::process::ProcessOutput,
-    lang::syntax::Language,
+    lang::{grammars, syntax::Language},
     lsp::registry::{self, Install, ServerOverride},
     text::{Phrase, UiText, t},
 };
@@ -50,6 +53,8 @@ pub enum Installable {
         program: &'static str,
         package: &'static str,
     },
+    /// Программа, которую средствами системы не поставить: редактор только говорит, что она нужна.
+    Program(&'static str),
     /// Языковой сервер с именем из проверки окружения; его ставит редактор.
     Server(&'static str),
     /// Грамматика подсветки `<имя>.so`: ставит `tools/grammars.py`.
@@ -66,8 +71,16 @@ impl Installable {
         match self {
             Installable::Claude => Some(CLAUDE_SETUP),
             Installable::Rust(_) => Some(RUST_SETUP),
-            Installable::Package { .. } | Installable::Server(_) | Installable::Grammar(_) => None,
+            Installable::Package { .. }
+            | Installable::Program(_)
+            | Installable::Server(_)
+            | Installable::Grammar(_) => None,
         }
+    }
+
+    /// Ставит ли это сам редактор.
+    pub fn is_installed_by_editor(self) -> bool {
+        self.setup_page().is_none() && !matches!(self, Installable::Program(_))
     }
 }
 
@@ -88,9 +101,9 @@ impl MissingRequirement {
         let name_text = match installable {
             Installable::Package { program, .. } => program.to_owned(),
             Installable::Server(name) => name.into(),
-            Installable::Grammar(name) => Phrase::GrammarOf(&name).to_string(),
+            Installable::Grammar(name) => Phrase::GrammarOf(&grammars::file_name(name)).to_string(),
             Installable::Claude => "Claude Code".into(),
-            Installable::Rust(program) => program.into(),
+            Installable::Program(program) | Installable::Rust(program) => program.into(),
         };
 
         Phrase::NeedFor {
@@ -108,9 +121,12 @@ impl MissingRequirement {
         match (terminal, installable) {
             (Some(command), _) => (command.to_owned(), t(UiText::RunInTerminal)),
             (None, Installable::Package { package, .. }) => (
-                Phrase::AptPackage(&package).to_string(),
+                Phrase::SystemPackage(&package).to_string(),
                 t(UiText::PackageNote),
             ),
+            (None, Installable::Program(program)) => {
+                (install_hint(program, None), t(UiText::ManualInstallNote))
+            }
             (None, Installable::Claude) => (CLAUDE_SETUP.into(), t(UiText::ClaudeSetupNote)),
             (None, Installable::Rust(_)) => (RUST_SETUP.into(), t(UiText::RustSetupNote)),
             (None, _) => (String::new(), t(UiText::OwnInstallNote)),
@@ -118,11 +134,13 @@ impl MissingRequirement {
     }
 }
 
-/// Системный пакет с программой `program`, если он есть в таблице проверки окружения.
-pub fn package_of(program: &'static str) -> Option<Installable> {
-    let package = environment::package(program)?;
-
-    Some(Installable::Package { program, package })
+/// Как ставится программа `program`.
+pub fn installable_program(program: &'static str) -> Installable {
+    match package_of(program) {
+        Some(package) => Installable::Package { program, package },
+        None if environment::RUST.contains(&program) => Installable::Rust(program),
+        None => Installable::Program(program),
+    }
 }
 
 /// Не найдена ли программа `name` при проверке `requirements`.
@@ -162,7 +180,7 @@ pub fn first_missing(
         );
     }
     programs.iter().find_map(|&program| {
-        let installable = package_of(program).unwrap_or(Installable::Rust(program));
+        let installable = installable_program(program);
 
         is_missing(requirements, program).then_some(MissingRequirement {
             installable,
@@ -198,11 +216,14 @@ pub fn lacking_server(
         registry::interned(&entry.name),
         Purpose::Server(language.title()),
     );
-    if let Install::Package(package) = &entry.install {
-        let program = entry.command.split_whitespace().next().unwrap_or_default();
-        let installable = Installable::Package {
-            program: registry::interned(program),
-            package: registry::interned(package),
+    if let Install::Package(names) = &entry.install {
+        let program = registry::interned(entry.program_word());
+        let installable = match system_package(names) {
+            Some(package) => Installable::Package {
+                program,
+                package: registry::interned(package),
+            },
+            None => Installable::Program(program),
         };
         return Some(MissingRequirement {
             installable,
@@ -229,12 +250,12 @@ pub fn lacking_server(
 pub fn mark_installed(requirements: &mut [Requirement], installable: Installable) {
     for requirement in requirements {
         let installed = match installable {
-            Installable::Package { package, .. } => {
-                requirement.install == environment::apt(package)
+            Installable::Package { program, package } => {
+                requirement.install == install_hint(program, Some(package))
             }
             Installable::Grammar(_) => requirement.kind == Kind::Grammar,
             Installable::Server(name) => requirement.name == name,
-            Installable::Claude | Installable::Rust(_) => false,
+            Installable::Program(_) | Installable::Claude | Installable::Rust(_) => false,
         };
         if installed {
             requirement
@@ -262,15 +283,12 @@ pub fn install(installable: Installable) -> InstallResult {
     let home = crate::platform::home().unwrap_or_default();
     let tool = |name: &str| crate::infra::process::tool(name, &home);
     let (command, terminal): (Option<Vec<OsString>>, String) = match installable {
-        Installable::Package { package, .. } => {
-            let words = ["apt", "install", "-y"]
-                .into_iter()
-                .chain(package.split(' '));
-            let command = tool("pkexec").map(|pkexec| {
-                let words = words.map(OsString::from);
-                std::iter::once(pkexec.into()).chain(words).collect()
-            });
-            (command, environment::apt(package))
+        Installable::Package { program, package } => (
+            package_installer(package),
+            install_hint(program, Some(package)),
+        ),
+        Installable::Program(program) => {
+            return InstallResult::Failed(install_hint(program, None));
         }
         Installable::Grammar(_) => {
             let command = (tool("python3").zip(grammars_script()))
@@ -323,6 +341,24 @@ fn grammars_script() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Средствами системы такую программу не поставить: об этом сказано вместо установки.
+    #[test]
+    fn program_without_a_package_is_only_named() {
+        let program = installable_program("own-tool");
+        assert_eq!(program, Installable::Program("own-tool"));
+        assert!(!program.is_installed_by_editor());
+        let hint = Phrase::InstallProgram(&"own-tool").to_string();
+        let missing_requirement = MissingRequirement {
+            installable: program,
+            purpose: Purpose::Git,
+        };
+        assert_eq!(
+            missing_requirement.dialog_text(None),
+            (hint.clone(), t(UiText::ManualInstallNote))
+        );
+        assert_eq!(install(program), InstallResult::Failed(hint));
+    }
 
     #[test]
     fn unstopped_installation_of_a_package_is_not_called_over() {

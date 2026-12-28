@@ -518,9 +518,9 @@ fn first_error_line<'a>(error_output: &'a str, program: &'a str) -> &'a str {
 
 fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
     let error_text = |error: std::io::Error| error.to_string();
-    let run_program = |(program, package): (&str, &str), arguments: &[&std::ffi::OsStr]| {
+    let run_program = |program: &str, arguments: &[&std::ffi::OsStr]| {
         let output = process::run(program, arguments, None, None, UNPACK_TIMEOUT)
-            .map_err(|error| program_error(error, program, package))?;
+            .map_err(|error| program_error(error, program))?;
         match output.success {
             true => Ok(output.output),
             false => Err(first_error_line(&output.error_output, program).to_owned()),
@@ -562,8 +562,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
         }
         Format::Gz => gunzip(path, target, &mut counts)?,
         Format::SevenZ => {
-            let run_7z =
-                |arguments: &[&std::ffi::OsStr]| run_program(("7z", "p7zip-full"), arguments);
+            let run_7z = |arguments: &[&std::ffi::OsStr]| run_program("7z", arguments);
             let listing = run_7z(&["l".as_ref(), "-slt".as_ref(), path.as_os_str()])?;
             sizes(&listing, "Size = ").try_for_each(|size| counts.add(size))?;
             let mut directory_option = std::ffi::OsString::from("-o");
@@ -576,8 +575,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
             ])?;
         }
         Format::Rar => {
-            let run_unrar =
-                |arguments: &[&std::ffi::OsStr]| run_program(("unrar", "unrar"), arguments);
+            let run_unrar = |arguments: &[&std::ffi::OsStr]| run_program("unrar", arguments);
             let listing = run_unrar(&["lt".as_ref(), "-p-".as_ref(), path.as_os_str()])?;
             sizes(&listing, "Size: ").try_for_each(|size| counts.add(size))?;
             let arguments = ["x", "-o-", "-p-"].map(std::ffi::OsStr::new);

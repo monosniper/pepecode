@@ -299,7 +299,7 @@ pub fn new_session_id() -> Result<String, String> {
     crate::platform::uuid()
 }
 
-/// Каталог стенограмм `$XDG_STATE_HOME/pepe/chats`; вычисляется один раз.
+/// Каталог стенограмм `chats` в каталоге состояния; вычисляется один раз.
 #[cfg(not(feature = "tests"))]
 pub fn transcripts_dir() -> Option<PathBuf> {
     static TRANSCRIPTS_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();

@@ -1061,7 +1061,7 @@ impl System for FakeSystem {
 
     fn save_token(&self, host: &str, token: &str) -> Result<(), String> {
         let mut state = self.state();
-        let program = pepe_lib::vcs::tokens::PROGRAM;
+        let program = pepe_lib::platform::secrets::PROGRAM.expect("программа связки ключей");
         if state.missing_programs.iter().any(|name| name == program) {
             let error = "No such file or directory";
             return Err(Phrase::NotStarted {

@@ -15,6 +15,7 @@ use pepe_core::{Snapshot, TextPosition};
 use crate::{
     infra::process::{self, LOCAL_TIMEOUT, ProcessOutput},
     lang::languages::{FORMATTERS, Formatter, FormatterInput, Language, ProjectValue},
+    platform::shell,
     text::{Phrase, UiText, t},
 };
 
@@ -336,10 +337,12 @@ pub fn format(job: &FormatJob, home: &Path) -> Result<String, FormatError> {
         }
         FormatSource::Command(command) => {
             let command = crate::infra::dirs::expand_home_in_shell(command, home);
-            let file = process::quoted(&path.display().to_string());
+            let file = shell::quoted(&path.display().to_string());
             let command = command.replace("{file}", &file);
-            let arguments = ["-c", &command];
-            let result = process::run("sh", &arguments, path.parent(), Some(&text), LOCAL_TIMEOUT)?;
+            let words = shell::command(command.as_ref())?;
+            let (program, arguments) = (&words[0], &words[1..]);
+            let input = Some(text.as_str());
+            let result = process::run(program, arguments, path.parent(), input, LOCAL_TIMEOUT)?;
 
             match result.success {
                 true => Ok(result.output),

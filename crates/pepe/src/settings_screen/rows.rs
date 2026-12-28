@@ -7,6 +7,7 @@ use pepe_lib::{
     keymap::Gesture,
     lang::languages::FORMATTERS,
     lsp::registry::{self, has_server},
+    platform::shell,
 };
 use pepe_ui::{
     draw::{
@@ -498,12 +499,14 @@ fn checks(settings: &Settings) -> Vec<SettingRow<RowAction>> {
             RowAction::CheckCode(number),
         ));
     }
-    rows.push(row(
-        t(UiText::NewCheck),
-        t(UiText::NewCheckNote),
-        Control::Button(t(UiText::Add).into()),
-        RowAction::AddCheck,
-    ));
+    if let Some(sample) = shell::CHECK_SAMPLE {
+        rows.push(row(
+            t(UiText::NewCheck),
+            t(sample.note),
+            Control::Button(t(UiText::Add).into()),
+            RowAction::AddCheck,
+        ));
+    }
     rows.push(note(t(UiText::ChecksMarks)));
     rows.push(note(t(UiText::ChecksInSettings)));
 

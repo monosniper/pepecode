@@ -1,8 +1,9 @@
-//! Загружает грамматики tree-sitter: библиотеку `<имя>.so` с символом `tree_sitter_<имя>` и правила
+//! Загружает грамматики tree-sitter: динамическую библиотеку `<имя>` с символом `tree_sitter_<имя>` и правила
 //! подсветки `<имя>.scm`. У выпущенной версии они лежат в каталоге `grammars` рядом с программой, у
-//! собранной из исходников - в `~/.local/share/pepe/grammars`, куда их ставит `tools/grammars.py`.
+//! собранной из исходников - в `grammars` каталога данных, куда их ставит `tools/grammars.py`.
 //! Для тестов они собраны туда же, где сам крейт (`build.rs`).
 
+use crate::platform::LIBRARY_EXTENSION;
 use crate::text::Phrase;
 use std::{
     collections::HashMap,
@@ -44,9 +45,12 @@ pub fn are_outdated() -> bool {
 
 fn is_outdated(directory: &Path, versions: &str) -> bool {
     let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
-    let has_grammars = entries
-        .into_iter()
-        .any(|entry| entry.path().extension().is_some_and(|it| it == "so"));
+    let has_grammars = entries.into_iter().any(|entry| {
+        entry
+            .path()
+            .extension()
+            .is_some_and(|it| it == LIBRARY_EXTENSION)
+    });
     let installed_versions = crate::infra::util::read_text(&directory.join(VERSIONS_FILE));
 
     has_grammars && installed_versions.unwrap_or_default().trim() != versions
@@ -72,9 +76,14 @@ pub fn load(name: &str) -> GrammarLoad {
     grammar_load
 }
 
+/// Имя файла грамматики `name`.
+pub fn file_name(name: &str) -> String {
+    format!("{name}.{LIBRARY_EXTENSION}")
+}
+
 /// Файл грамматики `name`, если `load` её найдёт.
 pub fn available(name: &str) -> Option<PathBuf> {
-    let path = directory()?.join(format!("{name}.so"));
+    let path = directory()?.join(file_name(name));
 
     path.is_file().then_some(path)
 }
@@ -82,7 +91,7 @@ pub fn available(name: &str) -> Option<PathBuf> {
 /// Грамматика `name` из каталога `directory`. Принятая библиотека не выгружается: язык ссылается
 /// на её данные.
 pub fn installed(directory: &Path, name: &str) -> GrammarLoad {
-    let path = directory.join(format!("{name}.so"));
+    let path = directory.join(file_name(name));
     let shown_path = crate::platform::home().map_or_else(
         || path.display().to_string(),
         |home| crate::infra::dirs::shorten_home(&path, &home),

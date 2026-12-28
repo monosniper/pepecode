@@ -2,11 +2,11 @@
 //! ошибку или пустое значение.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::{OsStr, OsString, c_void},
     fs::{File, Metadata, OpenOptions},
     io,
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::Command,
     time::Duration,
 };
 
@@ -17,6 +17,118 @@ use crate::text::{UiText, t};
 fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, t(UiText::Unsupported))
 }
+
+/// Менеджер пакетов; здесь ставить программы средствами системы нечем.
+pub const PACKAGE_MANAGER: Option<&str> = None;
+
+pub fn package_of(_: &str) -> Option<&'static str> {
+    None
+}
+
+pub fn install_command(_: &str) -> Option<String> {
+    None
+}
+
+pub fn package_installer(_: &str) -> Option<Vec<OsString>> {
+    None
+}
+
+/// Хранилища секретов нет, и поставить его нельзя.
+pub mod secrets {
+    use crate::text::{UiText, t};
+
+    pub const PROGRAM: Option<&str> = None;
+
+    pub fn is_available() -> bool {
+        false
+    }
+
+    pub fn read(_: &str) -> Result<String, String> {
+        Err(t(UiText::Unsupported).into())
+    }
+
+    pub fn save(_: &str, _: &str) -> Result<(), String> {
+        Err(t(UiText::Unsupported).into())
+    }
+
+    pub fn remove(_: &str) -> Result<(), String> {
+        Err(t(UiText::Unsupported).into())
+    }
+}
+
+/// Командной оболочки нет: свои проверки и команды форматирования не запускаются.
+pub mod shell {
+    use std::{
+        ffi::{OsStr, OsString},
+        path::Path,
+    };
+
+    use crate::{
+        platform::ScriptSample,
+        text::{UiText, t},
+    };
+
+    pub const CHECK_SAMPLE: Option<ScriptSample> = None;
+
+    pub fn command(_: &OsStr) -> Result<Vec<OsString>, String> {
+        Err(t(UiText::Unsupported).into())
+    }
+
+    pub fn is_failure(_: i32) -> bool {
+        false
+    }
+
+    /// Слово без изменений: оно только показывается.
+    pub fn quoted(word: &str) -> String {
+        word.to_owned()
+    }
+
+    pub fn quoted_path(path: &Path) -> OsString {
+        path.as_os_str().to_owned()
+    }
+
+    pub fn quoted_home(home: &Path) -> String {
+        home.to_string_lossy().into_owned()
+    }
+
+    pub fn build_directory_command(_: &Path, _: impl FnOnce(&str) -> String) -> Option<String> {
+        None
+    }
+
+    pub fn unpack_archive_command(_: &Path, _: &str, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Буфер обмена, в котором ничего не лежит.
+pub struct SystemClipboard;
+
+impl SystemClipboard {
+    /// # Safety
+    ///
+    /// Требований к `display` нет: он не используется.
+    pub unsafe fn new(_: *mut c_void) -> Self {
+        SystemClipboard
+    }
+
+    pub fn store(&self, _: String) {}
+
+    pub fn load(&self) -> Result<Option<String>, String> {
+        Err(t(UiText::Unsupported).into())
+    }
+}
+
+/// Конец имени файла динамической библиотеки.
+pub const LIBRARY_EXTENSION: &str = std::env::consts::DLL_EXTENSION;
+
+/// Файл, который всегда пуст и принимает любую запись.
+pub const NULL_FILE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+pub const ERROR_OUTPUT_FILE: Option<&str> = None;
+
+/// Каталогов настроек и данных здесь нет, поэтому в образце настроек стоит только имя.
+pub const SHOWN_CONFIG: &str = "pepe";
+pub const SHOWN_DATA: &str = "pepe";
 
 /// Имя системы, по которому выбирается готовая сборка языкового сервера; для этой системы сборок
 /// нет.
@@ -77,6 +189,14 @@ pub fn data_home() -> Option<PathBuf> {
 
 pub fn data() -> Option<PathBuf> {
     None
+}
+
+pub fn user_programs() -> Option<PathBuf> {
+    None
+}
+
+pub fn program_directories(home: &Path) -> Vec<PathBuf> {
+    vec![home.join(".cargo/bin")]
 }
 
 /// Возвращает команду без изменений: понижать приоритет здесь нечем.
@@ -140,6 +260,10 @@ pub fn is_executable(path: &Path) -> bool {
 }
 
 pub fn uuid() -> Result<String, String> {
+    Err(t(UiText::Unsupported).into())
+}
+
+pub fn local_time(_: Duration) -> Result<String, String> {
     Err(t(UiText::Unsupported).into())
 }
 

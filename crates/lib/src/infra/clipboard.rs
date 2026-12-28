@@ -1,4 +1,4 @@
-//! Буфер обмена Wayland, который обслуживают отдельные потоки: один пишет, другой читает по запросу.
+//! Буфер обмена системы, который обслуживают отдельные потоки: один пишет, другой читает по запросу.
 //! Они останавливаются до закрытия дисплея.
 
 use std::{
@@ -10,15 +10,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::text::{Phrase, UiText, t};
+use crate::{
+    platform::SystemClipboard,
+    text::{Phrase, UiText, t},
+};
 
 /// Сколько при выходе ждать завершения потока буфера обмена.
 const STOP: Duration = Duration::from_millis(500);
 /// Сколько вставка ждёт программу, которая держит текст.
 #[cfg(not(feature = "tests"))]
 const PASTE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Ответы библиотеки, означающие "вставлять нечего", а не ошибку.
-const EMPTY_ANSWERS: [&str; 2] = ["selection is empty", "supported mime-type is not found"];
 /// Поток буфера уже завершился или ещё не получил дисплей.
 const THREAD_GONE: &str = "clipboard thread is gone or has no display";
 
@@ -149,13 +150,12 @@ pub struct ClipboardHandle(Sender<Request>);
 impl ClipboardHandle {
     /// # Safety
     ///
-    /// `display` - указатель на `wl_display`, который остаётся действительным, пока `stop`
-    /// не вернёт `StopOutcome::Stopped`. Если поток не остановился, `drop` буфера обрывает процесс.
+    /// `display` - дисплей окна (`SystemClipboard::new`), который остаётся действительным, пока
+    /// `stop` не вернёт `StopOutcome::Stopped`. Если поток не остановился, `drop` буфера обрывает процесс.
     pub unsafe fn attach(&self, display: *mut c_void) {
         // SAFETY: требование к `display` выполняет вызывающий, так сказано в `# Safety`.
-        let clipboard = unsafe { smithay_clipboard::Clipboard::new(display) };
-        let clipboard = Arc::new(WaylandClipboard(clipboard));
-        let _ = self.0.send(Request::Attach(clipboard));
+        let clipboard = unsafe { SystemClipboard::new(display) };
+        let _ = self.0.send(Request::Attach(Arc::new(clipboard)));
     }
 
     /// Останавливает поток. Если он не завершился в срок, соединение с дисплеем закрывать нельзя.
@@ -183,23 +183,13 @@ trait DisplayClipboard: Send + Sync {
     fn load(&self) -> PasteResult;
 }
 
-struct WaylandClipboard(smithay_clipboard::Clipboard);
-
-// SAFETY: не `Sync` в нём только приёмник ответов, а его трогает один `load`, который по условию
-// `DisplayClipboard` зовёт один поток; `store` лишь отправляет просьбу в канал.
-unsafe impl Sync for WaylandClipboard {}
-
-impl DisplayClipboard for WaylandClipboard {
+impl DisplayClipboard for SystemClipboard {
     fn store(&self, text: String) {
-        self.0.store(text);
+        self.store(text);
     }
 
     fn load(&self) -> PasteResult {
-        match self.0.load() {
-            Ok(text) => Ok(Some(text)),
-            Err(error) if EMPTY_ANSWERS.contains(&error.to_string().as_str()) => Ok(None),
-            Err(error) => Err(error.to_string()),
-        }
+        self.load()
     }
 }
 

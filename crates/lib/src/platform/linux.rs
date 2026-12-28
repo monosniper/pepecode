@@ -1,6 +1,10 @@
 //! Реализация зависимых от системы функций для Linux.
 
+mod clipboard;
+mod packages;
 mod save_dialog;
+pub mod secrets;
+pub mod shell;
 mod watch;
 
 use std::{
@@ -18,6 +22,8 @@ use std::{
     time::Duration,
 };
 
+pub use clipboard::SystemClipboard;
+pub use packages::{PACKAGE_MANAGER, install_command, package_installer, package_of};
 use rustix::{
     fs::{
         Access, CWD, OFlags, RenameFlags, XattrFlags, access, fgetxattr, fgetxattr_query,
@@ -38,6 +44,19 @@ pub const SYSTEM: Option<&str> = match cfg!(target_arch = "x86_64") {
     true => Some("x86_64-linux"),
     false => None,
 };
+
+/// Конец имени файла динамической библиотеки: в таких лежат грамматики подсветки.
+pub const LIBRARY_EXTENSION: &str = "so";
+
+/// Файл, который всегда пуст и принимает любую запись.
+pub const NULL_FILE: &str = "/dev/null";
+
+/// Файл, запись в который попадает в вывод ошибок самой программы.
+pub const ERROR_OUTPUT_FILE: Option<&str> = Some("/dev/stderr");
+
+/// Каталоги настроек и данных в том виде, в каком их показывает образец настроек.
+pub const SHOWN_CONFIG: &str = "~/.config/pepe";
+pub const SHOWN_DATA: &str = "~/.local/share/pepe";
 
 /// Домашний каталог из `HOME`; пустой и относительный путь не годится: он вёл бы в текущий каталог.
 pub fn home() -> Option<PathBuf> {
@@ -81,6 +100,42 @@ pub fn data_home() -> Option<PathBuf> {
 
 pub fn data() -> Option<PathBuf> {
     Some(data_home()?.join("pepe"))
+}
+
+/// Каталог, в котором лежат команды программ, поставленных пользователем для себя.
+pub fn user_programs() -> Option<PathBuf> {
+    Some(home()?.join(".local/bin"))
+}
+
+/// Где искать программы сверх `PATH`: `~/.cargo/bin` и каталоги node под nvm, начиная с самой новой
+/// версии. Редактор, запущенный из меню приложений, не получает их в `PATH`.
+pub fn program_directories(home: &Path) -> Vec<PathBuf> {
+    let version = |bin_dir: &PathBuf| {
+        let version_name = bin_dir
+            .parent()?
+            .file_name()?
+            .to_str()?
+            .trim_start_matches('v')
+            .to_owned();
+
+        Some(
+            version_name
+                .split('.')
+                .map(|part| part.parse().unwrap_or(0))
+                .collect::<Vec<u32>>(),
+        )
+    };
+    let mut nvm_dirs: Vec<PathBuf> = fs::read_dir(home.join(".nvm/versions/node"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join("bin"))
+        .collect();
+    nvm_dirs.sort_by_key(|bin_dir| std::cmp::Reverse(version(bin_dir)));
+
+    std::iter::once(home.join(".cargo/bin"))
+        .chain(nvm_dirs)
+        .collect()
 }
 
 /// Дополняет команду `command` запуском через `nice -n 10`, чтобы понизить приоритет.
@@ -156,6 +211,12 @@ pub fn uuid() -> Result<String, String> {
         fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|error| error.to_string())?;
 
     Ok(text.trim().to_owned())
+}
+
+/// Местное время вида `1797861720 2026-12-21 14:02`: секунды с начала 1970 года, дата, часы и
+/// минуты. Печатает его программа `date`, она же знает пояс.
+pub fn local_time(timeout: Duration) -> Result<String, String> {
+    process::call("date", &["+%s %Y-%m-%d %H:%M"], None, None, timeout)
 }
 
 /// SHA-256 файла `file` шестнадцатеричной строкой; `timeout` ограничивает работу `sha256sum`.
