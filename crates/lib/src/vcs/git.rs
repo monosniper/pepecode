@@ -1,5 +1,5 @@
 //! Запускает команды git и разбирает их вывод: авторов строк (blame), изменённые файлы и строки,
-//! адрес origin. Программы из настроек репозитория служебные вызовы не запускают. Здесь же разбор
+//! адрес удалённого. Программы из настроек репозитория служебные вызовы не запускают. Здесь же разбор
 //! ссылок на merge request и pull request. Команды запускаются из фоновых потоков.
 
 use std::{
@@ -283,7 +283,7 @@ pub fn parse_merge_request(link: &str) -> Option<MergeRequest> {
     })
 }
 
-/// Годится ли строка как имя ветки для `git fetch origin refs/heads/<имя>`. В имени недопустимы
+/// Годится ли строка как имя ветки для `git fetch <удалённый> refs/heads/<имя>`. В имени недопустимы
 /// двоеточие (после него git прочёл бы, куда писать ссылку), начало опции, шаблоны и пробелы.
 pub fn is_branch(name: &str) -> bool {
     let is_banned = |sign: char| sign.is_control() || " :*?[\\^~".contains(sign);
@@ -298,9 +298,9 @@ pub fn is_branch(name: &str) -> bool {
         && !name.contains(is_banned)
 }
 
-/// Узел и путь репозитория из адреса origin: `git@узел:путь.git`, `ssh://git@узел:порт/путь`,
+/// Узел и путь репозитория из адреса удалённого: `git@узел:путь.git`, `ssh://git@узел:порт/путь`,
 /// `https://имя:пароль@узел/путь`.
-pub fn origin(address: &str) -> Option<(&str, &str)> {
+pub fn host_and_path(address: &str) -> Option<(&str, &str)> {
     let address = address
         .trim()
         .trim_end_matches('/')
@@ -884,26 +884,29 @@ mod tests {
     }
 
     #[test]
-    fn origin_address_gives_the_host_and_the_path() {
+    fn remote_address_gives_the_host_and_the_path() {
         assert_eq!(
-            origin("git@github.com:owner/repo.git\n"),
+            host_and_path("git@github.com:owner/repo.git\n"),
             Some(("github.com", "owner/repo"))
         );
         assert_eq!(
-            origin("https://github.com/owner/repo"),
+            host_and_path("https://github.com/owner/repo"),
             Some(("github.com", "owner/repo"))
         );
         assert_eq!(
-            origin("https://oauth2:glpat-секрет@git.x.ru/a/b/c.git"),
+            host_and_path("https://oauth2:glpat-секрет@git.x.ru/a/b/c.git"),
             Some(("git.x.ru", "a/b/c"))
         );
         assert_eq!(
-            origin("ssh://git@git.x.ru:2222/a/b.git"),
+            host_and_path("ssh://git@git.x.ru:2222/a/b.git"),
             Some(("git.x.ru", "a/b"))
         );
-        assert_eq!(origin("/srv/git/repo"), None);
+        assert_eq!(host_and_path("/srv/git/repo"), None);
         // Чужой репозиторий с похожим именем не совпадает с путём из ссылки.
-        assert_ne!(origin("git@github.com:xfoo/bar.git").unwrap().1, "foo/bar");
+        assert_ne!(
+            host_and_path("git@github.com:xfoo/bar.git").unwrap().1,
+            "foo/bar"
+        );
     }
 
     #[test]

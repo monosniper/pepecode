@@ -548,7 +548,18 @@ pub enum Phrase<'a> {
         branch: &'a dyn Display,
         upstream: &'a dyn Display,
     },
-    PushNew(&'a dyn Display),
+    /// `remote` - имя удалённого, если его надо назвать, иначе пусто; у `Fetched` и
+    /// `BranchNotOnServer` так же.
+    PushNew {
+        branch: &'a dyn Display,
+        remote: &'a str,
+    },
+    PushToRemote(&'a dyn Display),
+    UpdateFrom(&'a dyn Display),
+    FetchFrom(&'a dyn Display),
+    Fetched(&'a str),
+    BranchNotOnServer(&'a str),
+    BranchNotFetched(&'a dyn Display),
     Pushed {
         branch: &'a dyn Display,
         count: usize,

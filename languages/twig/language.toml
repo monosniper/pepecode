@@ -1,6 +1,8 @@
 name = "Twig"
 order = 26
 extensions = ["twig"]
+icon = "logo-symfony"
+icon_color = "markup"
 block_comment = ["{#", "#}"]
 indent = 4
 parser = "twig"

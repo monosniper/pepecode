@@ -18,6 +18,10 @@ struct Description {
     parser: Option<CustomParser>,
     /// Чем язык форматируется, если в настройках не сказано другого.
     format: Option<&'static str>,
+    /// Программа, которой его обычно форматируют.
+    formatter: Option<&'static Formatter>,
+    has_range_format: bool,
+    hover: HoverRules,
     has_docblocks: bool,
     /// Знаки строчных комментариев документации (`///` Rust).
     doc_line_comments: &'static [&'static str],
@@ -60,6 +64,76 @@ pub struct NodeKinds {
     pub interfaces: &'static [&'static str],
     /// Методы внутри них.
     pub methods: &'static [&'static str],
+}
+
+/// Что не показывать из блоков кода в подсказке сервера о слове.
+#[derive(Clone, Copy, Debug)]
+pub struct HoverRules {
+    /// Строки, которых в подсказке не бывает.
+    pub hidden: &'static [LinePattern],
+    /// Обёртка, которую сервер добавляет к объявлению ради разбора. Если в блоке нет ничего, кроме
+    /// неё, она остаётся.
+    pub wrapper: &'static [LinePattern],
+}
+
+/// Образец строки кода; отступ и пробелы в конце строки не важны.
+#[derive(Clone, Copy, Debug)]
+pub enum LinePattern {
+    Whole(&'static str),
+    Start(&'static str),
+    End(&'static str),
+}
+
+impl LinePattern {
+    pub fn matches(self, line: &str) -> bool {
+        let line = line.trim();
+        match self {
+            LinePattern::Whole(text) => line == text,
+            LinePattern::Start(start) => line.starts_with(start),
+            LinePattern::End(end) => line.ends_with(end),
+        }
+    }
+}
+
+/// Программа форматирования.
+#[derive(Debug, PartialEq)]
+pub struct Formatter {
+    /// Имя в настройках и в `PATH`.
+    pub name: &'static str,
+    /// Где она лежит в проекте, который ставит её себе сам: пути от директории файла или любой
+    /// выше.
+    pub project_paths: &'static [&'static str],
+    pub input: FormatterInput,
+    /// Вместо `{file}` подставляется путь файла, вместо `{<имя>}` - значение из `values`.
+    pub arguments: &'static [&'static str],
+    /// Добавка к ним, чтобы отформатировать часть файла: `{start}` и `{end}` - её края в единицах
+    /// UTF-16. Пусто - программа форматирует только целиком.
+    pub range_arguments: &'static [&'static str],
+    /// Файлы, рядом с ближайшим из которых программа запускается, а без них - в корне проекта.
+    /// Пусто - в директории файла.
+    pub work_files: &'static [&'static str],
+    /// Слова, по которым узнаётся ошибка, если код выхода о ней не говорит.
+    pub failure: Option<&'static str>,
+    pub values: &'static [ProjectValue],
+}
+
+/// Как программа форматирования получает текст.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatterInput {
+    /// Читает из stdin, пишет в stdout.
+    Stdin,
+    /// Правит на месте копию файла с тем же именем.
+    Copy,
+}
+
+/// Значение для аргумента из файла проекта: то, что в кавычках на строке, которая начинается с
+/// `key`.
+#[derive(Debug, PartialEq)]
+pub struct ProjectValue {
+    pub name: &'static str,
+    pub file: &'static str,
+    pub key: &'static str,
+    pub default: &'static str,
 }
 
 /// Встроенный языковой сервер.
@@ -202,6 +276,21 @@ impl Language {
     /// Чем язык принято форматировать - словами настройки `format.<язык>`.
     pub fn format(self) -> Option<&'static str> {
         self.description().format
+    }
+
+    /// Программа, которой язык обычно форматируют, даже если по умолчанию это делает сервер.
+    pub fn formatter(self) -> Option<&'static Formatter> {
+        self.description().formatter
+    }
+
+    /// Умеют ли программы форматировать часть файла на этом языке.
+    pub fn has_range_format(self) -> bool {
+        self.description().has_range_format
+    }
+
+    /// Что не показывать из ответа сервера в подсказке о слове.
+    pub fn hover_rules(self) -> HoverRules {
+        self.description().hover
     }
 
     /// Оформляются ли докблоки языка.

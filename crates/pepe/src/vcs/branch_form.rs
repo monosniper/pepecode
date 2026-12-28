@@ -113,6 +113,16 @@ impl ComputeView<Place> for BranchFormState {
     }
 }
 
+/// Как подписано то, от чего отводят ветку: имя и пояснение; `current` - текущая ветка.
+fn base_label(base: &BranchBase, current: &str) -> (String, &'static str) {
+    match base {
+        BranchBase::Current => (current.to_owned(), t(UiText::CurrentBranchBase)),
+        BranchBase::Main(branch) => (branch.to_string(), t(UiText::FreshFromServer)),
+        BranchBase::Local(name) => (name.clone(), ""),
+        BranchBase::Remote(branch) => (branch.name.clone(), ""),
+    }
+}
+
 impl Vcs {
     pub(super) fn open_new_branch(&mut self, base: BranchBase, cx: &mut Cx<Self>) {
         let purpose = FormPurpose::New {
@@ -161,18 +171,16 @@ impl Vcs {
             0 => String::new(),
             count => Phrase::EditsStay(count).to_string(),
         };
+        let base_name;
         let (title, accept, base, check, note) = match &form.purpose {
             FormPurpose::New { base, switches } => {
-                let (name, about) = match base {
-                    BranchBase::Current => (&**current, t(UiText::CurrentBranchBase)),
-                    BranchBase::Main(name) => (&**name, t(UiText::FreshFromServer)),
-                    BranchBase::Other(name, _) => (&**name, ""),
-                };
+                let (name, about) = base_label(base, current);
+                base_name = name;
 
                 (
                     UiText::NewBranchTitle,
                     UiText::CreateButton,
-                    Some((t(UiText::BranchFrom), name, about)),
+                    Some((t(UiText::BranchFrom), &*base_name, about)),
                     Some((t(UiText::SwitchToNew), *switches)),
                     if *switches { &*stay_note } else { "" },
                 )
@@ -264,14 +272,7 @@ impl Vcs {
         };
         let bases = self.bases();
         let item = |base: &BranchBase| {
-            let (text, detail) = match base {
-                BranchBase::Current => (
-                    self.local_branches.current_branch.clone(),
-                    t(UiText::CurrentBranchBase),
-                ),
-                BranchBase::Main(name) => (name.clone(), t(UiText::FreshFromServer)),
-                BranchBase::Other(name, _) => (name.clone(), ""),
-            };
+            let (text, detail) = base_label(base, &self.local_branches.current_branch);
 
             Item {
                 text,

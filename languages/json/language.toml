@@ -1,8 +1,11 @@
 name = "JSON"
 order = 7
 extensions = ["json", "jsonc"]
+icon = "logo-json"
+icon_color = "json"
 indent = 4
 format = "prettier"
+range_format = true
 
 [grammar]
 crate = "tree-sitter-json"

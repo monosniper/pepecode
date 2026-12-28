@@ -11,6 +11,9 @@ pepe-core = { path = "../core" }
 pulldown-cmark = { version = "0.13", default-features = false }
 zeno = { version = "0.3", default-features = false, features = ["eval", "std"] }
 
+[build-dependencies]
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+
 # Список нарисованного за кадр для проверок вида в тестах (`draw::drawn`).
 [features]
 drawn = []

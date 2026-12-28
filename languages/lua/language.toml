@@ -1,6 +1,7 @@
 name = "Lua"
 order = 22
 extensions = ["lua"]
+icon = "logo-lua"
 line_comment = "--"
 block_comment = ["--[[", "]]"]
 indent = 4

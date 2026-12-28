@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::lsp::LocationKind;
-use pepe_ui::text::UiText;
+use pepe_ui::{project_files::is_outside_project, text::UiText};
 
 pub mod hierarchy;
 pub mod links;
@@ -36,19 +36,19 @@ pub fn is_own_definition(
 }
 
 /// Отсеивает из реализаций, найденных из файла проекта `origin`, места в файлах чужих библиотек
-/// (`pepe_core::is_outside_project`); второе число - сколько отсеяно. Если `origin` сам лежит
+/// (`is_outside_project`); второе число - сколько отсеяно. Если `origin` сам лежит
 /// в библиотеке, остаются все места.
 pub fn project_locations(
     locations: Vec<(PathBuf, usize, usize)>,
     origin: &Path,
     root: &Path,
 ) -> (Vec<(PathBuf, usize, usize)>, usize) {
-    if pepe_core::is_outside_project(origin, root) {
+    if is_outside_project(origin, root) {
         return (locations, 0);
     }
     let total_count = locations.len();
     let project_locations: Vec<_> = (locations.into_iter())
-        .filter(|(location_file, ..)| !pepe_core::is_outside_project(location_file, root))
+        .filter(|(location_file, ..)| !is_outside_project(location_file, root))
         .collect();
     let hidden_count = total_count - project_locations.len();
 

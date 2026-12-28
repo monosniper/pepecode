@@ -2,6 +2,7 @@ name = "Ruby"
 order = 25
 extensions = ["rb", "rake", "gemspec"]
 files = ["Gemfile", "Rakefile"]
+icon = "logo-ruby"
 line_comment = "#"
 indent = 4
 

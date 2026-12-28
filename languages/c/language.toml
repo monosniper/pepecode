@@ -1,6 +1,7 @@
 name = "C"
 order = 20
 extensions = ["c", "h"]
+icon = "logo-c"
 line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4

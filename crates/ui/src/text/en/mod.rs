@@ -396,7 +396,7 @@ language.rust = on
 # Server name in the install dialog and in the environment check:
 # server.php.name = name
 
-# GitLab host of the Connections section; without it the host of the project origin is used.
+# GitLab host of the Connections section; without it the host of the project remote is used.
 # The token from the GITLAB_TOKEN environment variable is sent only to this host.
 # gitlab = git.example.com
 
@@ -633,7 +633,7 @@ done
         UiText::PushDeclined => "The server declined the branch",
         UiText::NoServerAccess => "No access to the server: the key was refused",
         UiText::NoServerConnection => "No connection to the server",
-        UiText::NoGitServer => "The repository has no origin server",
+        UiText::NoGitServer => "The repository has no remote server",
         UiText::PushFailed => "The branch was not pushed",
         UiText::BranchUpdateFailed => "The branch was not updated",
         UiText::MergeFailed => "The merge failed",
@@ -642,7 +642,6 @@ done
         UiText::NothingToPush => "nothing to push: every commit is on the server",
         UiText::NothingToUpdate => "the branch is up to date",
         UiText::NoCurrentBranch => "a commit is checked out, not a branch",
-        UiText::BranchNotOnServer => "the server has no such branch",
         UiText::DivergedTitle => "The Branch Has Diverged",
         UiText::MergeFromServer => "Merge from Server",
         UiText::OperationStopped => "stopped",
@@ -697,7 +696,6 @@ done
         UiText::BranchOrAction => "Branch or action",
         UiText::InWorktree => "in another worktree",
         UiText::NewBranchItem => "New Branch…",
-        UiText::FetchItem => "Fetch from Origin",
         UiText::UpdateItem => "Update Branch",
         UiText::PushItem => "Push…",
         UiText::MergeItem => "Merge into Current…",
@@ -717,7 +715,6 @@ done
         UiText::BranchTaken => "This branch already exists",
         UiText::CurrentBranchBase => "current",
         UiText::FreshFromServer => "fresh from the server",
-        UiText::Fetched => "the branches are fetched",
         UiText::FetchFailed => "The branches were not fetched",
         UiText::CarryEdits => "Bring the Edits Along",
         UiText::LeaveOnBranch => "Leave on the Branch",
@@ -741,7 +738,6 @@ done
         UiText::NotComparable => "A binary or oversized file can't be compared",
         UiText::UnifiedView => "Unified View",
         UiText::SplitView => "Split View",
-        UiText::BranchNotFetched => "The branch isn't fetched yet: use \"Fetch from Origin\" first",
         UiText::NoConflicts => "There are no conflicts",
         UiText::NotMergeable => "A binary or oversized file can't be merged: pick a version with git checkout --ours or --theirs",
         UiText::MergeTitle => "Merge",

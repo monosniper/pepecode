@@ -47,17 +47,24 @@ impl BranchAction {
         BranchAction::Merge,
     ];
 
-    fn view(self) -> (Icon, UiText, Option<KeyAction>) {
+    fn view(self) -> (Icon, Option<KeyAction>) {
         match self {
-            BranchAction::New => (Icon::Plus, UiText::NewBranchItem, None),
-            BranchAction::Update => (
-                Icon::ArrowDown,
-                UiText::UpdateItem,
-                Some(KeyAction::GitUpdate),
-            ),
-            BranchAction::Push => (Icon::Send, UiText::PushItem, Some(KeyAction::GitPush)),
-            BranchAction::Fetch => (Icon::Download, UiText::FetchItem, None),
-            BranchAction::Merge => (Icon::Merge, UiText::MergeItem, None),
+            BranchAction::New => (Icon::Plus, None),
+            BranchAction::Update => (Icon::ArrowDown, Some(KeyAction::GitUpdate)),
+            BranchAction::Push => (Icon::Send, Some(KeyAction::GitPush)),
+            BranchAction::Fetch => (Icon::Download, None),
+            BranchAction::Merge => (Icon::Merge, None),
+        }
+    }
+
+    /// Надпись действия; ветки забирают у удалённого `remote`.
+    fn label(self, remote: &str) -> String {
+        match self {
+            BranchAction::New => t(UiText::NewBranchItem).to_owned(),
+            BranchAction::Update => t(UiText::UpdateItem).to_owned(),
+            BranchAction::Push => t(UiText::PushItem).to_owned(),
+            BranchAction::Fetch => Phrase::FetchFrom(&remote).to_string(),
+            BranchAction::Merge => t(UiText::MergeItem).to_owned(),
         }
     }
 }
@@ -69,12 +76,12 @@ pub(super) fn branches_anchor(views: &ViewReader) -> Option<TitleAnchor> {
 impl Row {
     pub(super) fn view(&self) -> BranchLine<'_> {
         match self {
-            Row::Action(action) => {
-                let (icon, label, key) = action.view();
+            Row::Action(action, label) => {
+                let (icon, key) = action.view();
 
                 BranchLine::Action {
                     icon,
-                    label: t(label),
+                    label,
                     key,
                     note: "",
                 }
@@ -127,7 +134,7 @@ pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed_text: &str) -> (Vec<Row>, 
         Some(ListedBranch {
             matched_letters: letters(&branch.name)?,
             name: branch.name.clone(),
-            is_remote: false,
+            remote: None,
             is_current: branch.name == *current,
             is_in_worktree: (branch.worktree.as_ref()).is_some_and(|path| path != toplevel),
             ahead: branch.ahead,
@@ -144,14 +151,14 @@ pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed_text: &str) -> (Vec<Row>, 
         .map(|branch| branch.name.as_str())
         .collect();
     let remote_only =
-        (vcs.remote_branches.iter()).filter(|name| !local_names.contains(name.as_str()));
+        (vcs.remote_branches.iter()).filter(|branch| !local_names.contains(&*branch.name));
     let total = locals().count() + remote_only.clone().count();
     let mut remote: Vec<ListedBranch> = remote_only
-        .filter_map(|name| {
+        .filter_map(|branch| {
             Some(ListedBranch {
-                matched_letters: letters(name)?,
-                name: name.clone(),
-                is_remote: true,
+                matched_letters: letters(&branch.name)?,
+                name: branch.name.clone(),
+                remote: Some(branch.remote.clone()),
                 is_current: false,
                 is_in_worktree: false,
                 ahead: 0,
@@ -169,12 +176,17 @@ pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed_text: &str) -> (Vec<Row>, 
     let has_actions = purpose == Purpose::Switch && vcs.local_branches.has_repo();
     let actions = BranchAction::ALL
         .iter()
-        .filter(|action| has_actions && letters(t(action.view().1)).is_some());
-    let mut rows: Vec<Row> = actions.map(|action| Row::Action(*action)).collect();
+        .map(|action| (*action, action.label(vcs.local_branches.remote())))
+        .filter(|(_, label)| has_actions && letters(label).is_some());
+    let mut rows: Vec<Row> = actions
+        .map(|(action, label)| Row::Action(action, label))
+        .collect();
+    let remote_name = (remote.first()).and_then(|branch| branch.remote.as_deref());
+    let remote_title = format!("{} · {remote_count}", remote_name.unwrap_or_default());
     let groups = [
         (t(UiText::Recent).to_owned(), recent),
         (Phrase::Locals(all_local.len()).to_string(), all_local),
-        (format!("origin · {remote_count}"), remote),
+        (remote_title, remote),
     ];
     let groups = groups.into_iter().filter(|(_, group)| !group.is_empty());
     let mut names = BTreeSet::new();

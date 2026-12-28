@@ -401,7 +401,7 @@ language.rust = on
 # Имя сервера в окошке установки и проверке окружения:
 # server.php.name = имя
 
-# Узел GitLab раздела Подключения; без него берётся узел origin проекта. Токен из
+# Узел GitLab раздела Подключения; без него берётся узел удалённого репозитория проекта. Токен из
 # переменной окружения GITLAB_TOKEN отправляется только на этот узел.
 # gitlab = git.example.ru
 
@@ -640,7 +640,7 @@ done
         UiText::PushDeclined => "Сервер не принял ветку",
         UiText::NoServerAccess => "Нет доступа к серверу: ключ не подошёл",
         UiText::NoServerConnection => "Нет связи с сервером",
-        UiText::NoGitServer => "У репозитория нет сервера origin",
+        UiText::NoGitServer => "У репозитория нет удалённого сервера",
         UiText::PushFailed => "Ветка не отправлена",
         UiText::BranchUpdateFailed => "Ветка не обновлена",
         UiText::MergeFailed => "Слияние не выполнено",
@@ -649,7 +649,6 @@ done
         UiText::NothingToPush => "отправлять нечего: все коммиты уже на сервере",
         UiText::NothingToUpdate => "ветка уже обновлена",
         UiText::NoCurrentBranch => "открыт отдельный коммит, а не ветка",
-        UiText::BranchNotOnServer => "этой ветки на сервере нет",
         UiText::DivergedTitle => "Ветка разошлась с сервером",
         UiText::MergeFromServer => "Слить с сервера",
         UiText::OperationStopped => "остановлено",
@@ -704,7 +703,6 @@ done
         UiText::BranchOrAction => "Ветка или действие",
         UiText::InWorktree => "в другой копии",
         UiText::NewBranchItem => "Новая ветка…",
-        UiText::FetchItem => "Получить из origin",
         UiText::UpdateItem => "Обновить ветку",
         UiText::PushItem => "Отправить…",
         UiText::MergeItem => "Слить в текущую…",
@@ -724,7 +722,6 @@ done
         UiText::BranchTaken => "Такая ветка уже есть",
         UiText::CurrentBranchBase => "текущая",
         UiText::FreshFromServer => "свежая с сервера",
-        UiText::Fetched => "ветки с сервера получены",
         UiText::FetchFailed => "Ветки с сервера не получены",
         UiText::CarryEdits => "Перенести правки",
         UiText::LeaveOnBranch => "Оставить на ветке",
@@ -748,7 +745,6 @@ done
         UiText::NotComparable => "Двоичный или слишком большой файл не сравнивается",
         UiText::UnifiedView => "Одной колонкой",
         UiText::SplitView => "Рядом",
-        UiText::BranchNotFetched => "Ветка ещё не получена с сервера: сначала \"Получить из origin\"",
         UiText::NoConflicts => "Конфликтов нет",
         UiText::NotMergeable => "Двоичный или слишком большой файл слить нельзя: возьмите одну из версий командой git checkout --ours или --theirs",
         UiText::MergeTitle => "Слияние",

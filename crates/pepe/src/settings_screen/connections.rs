@@ -1,5 +1,5 @@
 //! Раздел "Подключения": карточки сервера GitLab и GitHub. Узел GitLab берётся из настроек, а без
-//! него - из origin проекта.
+//! него - из адреса удалённого проекта.
 
 use pepe_lib::{
     platform::environment,
@@ -22,7 +22,7 @@ use crate::system::{GhLogin, TokenStatus};
 /// Что известно о подключении к GitLab.
 pub(super) struct GitlabState<'a> {
     pub(super) host: Option<&'a str>,
-    /// Узел записан в настройках, а не взят из origin.
+    /// Узел записан в настройках, а не взят из адреса удалённого.
     pub(super) is_stored: bool,
     /// Последняя проверка узла `host`; `None` - она ещё идёт.
     pub(super) check: Option<&'a GitlabCheck>,
@@ -119,9 +119,9 @@ impl GitlabState<'_> {
     }
 }
 
-/// Узел GitLab из адреса origin; GitHub - не GitLab.
-pub(super) fn gitlab_of_origin(address: &str) -> Option<String> {
-    let (host, _) = git::origin(address)?;
+/// Узел GitLab из адреса удалённого; GitHub - не GitLab.
+pub(super) fn gitlab_of_address(address: &str) -> Option<String> {
+    let (host, _) = git::host_and_path(address)?;
 
     (host != "github.com").then(|| host.to_owned())
 }
@@ -328,8 +328,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn origin_gives_the_gitlab_host_but_not_github() {
-        let host = |address| gitlab_of_origin(address);
+    fn address_gives_the_gitlab_host_but_not_github() {
+        let host = |address| gitlab_of_address(address);
         assert_eq!(
             host("git@git.example.org:team/app.git"),
             Some("git.example.org".into())

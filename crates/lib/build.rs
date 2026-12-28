@@ -15,7 +15,8 @@ use std::{
 
 use toml::{Table, Value};
 
-/// Что можно написать в `language.toml`: опечатка в имени не остаётся незамеченной.
+/// Что можно написать в `language.toml`: опечатка в имени не остаётся незамеченной. Значки и
+/// `library_dirs` читает сборка `pepe-ui`.
 const KEYS: &[&str] = &[
     "name",
     "order",
@@ -35,9 +36,30 @@ const KEYS: &[&str] = &[
     "interfaces",
     "methods",
     "format",
+    "range_format",
+    "icon",
+    "icon_color",
+    "file_icons",
+    "library_dirs",
+    "build_dirs",
+    "hover",
+    "formatter",
     "grammar",
     "server",
 ];
+const HOVER_KEYS: &[&str] = &["hidden", "wrapper"];
+const FORMATTER_KEYS: &[&str] = &[
+    "name",
+    "order",
+    "project_paths",
+    "input",
+    "arguments",
+    "range_arguments",
+    "work_files",
+    "failure",
+    "values",
+];
+const VALUE_KEYS: &[&str] = &["file", "key", "default"];
 const GRAMMAR_KEYS: &[&str] = &["name", "crate", "version", "source", "highlights"];
 const SERVER_KEYS: &[&str] = &[
     "name",
@@ -84,6 +106,14 @@ impl Folder {
         if let Some(server) = folder.server() {
             folder.check_keys(server, SERVER_KEYS);
         }
+        if let Some(hover) = folder.table.get("hover") {
+            let hover = hover.as_table();
+            let hover = hover.unwrap_or_else(|| panic!("{}: hover - не таблица", folder.name));
+            folder.check_keys(hover, HOVER_KEYS);
+        }
+        if let Some(formatter) = folder.formatter() {
+            folder.check_keys(formatter, FORMATTER_KEYS);
+        }
 
         folder
     }
@@ -103,19 +133,16 @@ impl Folder {
     }
 
     fn texts(&self, key: &str) -> Vec<&str> {
-        let values = self.table.get(key).map(|value| {
-            let values = value.as_array();
+        texts(&self.name, &self.table, key)
+    }
 
-            values.unwrap_or_else(|| panic!("{}: {key} - не список", self.name))
-        });
+    /// Поле "да или нет"; без него - нет.
+    fn flag(&self, key: &str) -> bool {
+        self.table.get(key).is_some_and(|value| {
+            let value = value.as_bool();
 
-        (values.into_iter().flatten())
-            .map(|value| {
-                value
-                    .as_str()
-                    .unwrap_or_else(|| panic!("{}: в {key} не строка", self.name))
-            })
-            .collect()
+            value.unwrap_or_else(|| panic!("{}: {key} - не true и не false", self.name))
+        })
     }
 
     fn number(&self, key: &str) -> Option<i64> {
@@ -130,6 +157,11 @@ impl Folder {
     /// Сервер, описанный в этой директории.
     fn server(&self) -> Option<&Table> {
         self.table.get("server").and_then(Value::as_table)
+    }
+
+    /// Программа форматирования, описанная в этой директории.
+    fn formatter(&self) -> Option<&Table> {
+        self.table.get("formatter").and_then(Value::as_table)
     }
 
     /// Модуль настроек, в который входит язык.
@@ -165,6 +197,22 @@ fn number(folder: &str, table: &Table, key: &str) -> Option<i64> {
             .as_integer()
             .unwrap_or_else(|| panic!("{folder}: {key} - не число"))
     })
+}
+
+fn texts<'a>(folder: &str, table: &'a Table, key: &str) -> Vec<&'a str> {
+    let values = table.get(key).map(|value| {
+        let values = value.as_array();
+
+        values.unwrap_or_else(|| panic!("{folder}: {key} - не список"))
+    });
+
+    (values.into_iter().flatten())
+        .map(|value| {
+            let text = value.as_str();
+
+            text.unwrap_or_else(|| panic!("{folder}: в {key} не строка"))
+        })
+        .collect()
 }
 
 fn required<'a>(folder: &str, table: &'a Table, key: &str) -> &'a str {
@@ -296,7 +344,15 @@ fn generated(folders: &[Folder]) -> String {
     )
     .unwrap();
     out += &file_names(folders);
+    writeln!(
+        out,
+        "\n    /// Директории с собранным: `build_dirs` всех языков.\n    \
+         pub const BUILD_DIRS: &[&'static str] = &{:?};",
+        Vec::from_iter(build_dirs(folders))
+    )
+    .unwrap();
     out += "}\n\n";
+    let formatters = Formatters::new(folders);
     writeln!(
         out,
         "static DESCRIPTIONS: [Description; {}] = [",
@@ -342,7 +398,7 @@ fn generated(folders: &[Folder]) -> String {
             out,
             "    Description {{\n        title: {:?},\n        server_id: {:?},\n        \
              module: Language::{module},\n        comment: {},\n        indentation: {},\n        \
-             parser: {},\n        format: {},\n        has_docblocks: {},\n        doc_line_comments: &{:?},\n        nodes: NodeKinds {{ imports: &{:?}, \
+             parser: {},\n        format: {},\n        formatter: {},\n        has_range_format: {},\n        hover: {},\n        has_docblocks: {},\n        doc_line_comments: &{:?},\n        nodes: NodeKinds {{ imports: &{:?}, \
              interfaces: &{:?}, methods: &{:?} }},\n        grammar: {},\n    }},",
             required(&folder.name, &folder.table, "name"),
             folder.text("server_id").unwrap_or(&folder.name),
@@ -354,10 +410,10 @@ fn generated(folders: &[Folder]) -> String {
                     .map(|parser| format!("CustomParser::{}", variant(parser)))
             ),
             option(folder.text("format").map(|format| format!("{format:?}"))),
-            folder
-                .table
-                .get("docblocks")
-                .is_some_and(|value| value.as_bool() == Some(true)),
+            option(formatters.usual(folder)),
+            folder.flag("range_format"),
+            hover(folder),
+            folder.flag("docblocks"),
             folder.texts("doc_line_comment"),
             folder.texts("imports"),
             folder.texts("interfaces"),
@@ -367,6 +423,7 @@ fn generated(folders: &[Folder]) -> String {
         .unwrap();
     }
     out += "];\n\n";
+    out += &formatters.code();
     out += &servers(&modules, &by_name);
 
     out
@@ -409,6 +466,202 @@ fn indentation(folder: &Folder) -> String {
         option(style.map(|style| format!("IndentStyle::{style}"))),
         option(size.map(i64::to_string)),
         option(folder.number("tab_width").map(|width| width.to_string())),
+    )
+}
+
+/// Имена директорий, в которые языки складывают собранное.
+fn build_dirs(folders: &[Folder]) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    for folder in folders {
+        for name in folder.texts("build_dirs") {
+            assert!(
+                !name.is_empty() && !name.contains('/'),
+                "{}: в build_dirs имена директорий, а не пути: {name:?}",
+                folder.name
+            );
+            names.insert(name);
+        }
+    }
+
+    names
+}
+
+/// Что не показывать из кода в подсказке о слове.
+fn hover(folder: &Folder) -> String {
+    let no_rules = Table::new();
+    let table = folder.table.get("hover").and_then(Value::as_table);
+    let table = table.unwrap_or(&no_rules);
+    // `*` на краю - любой текст; в середине строки он ничего не значит, и это скорее ошибка.
+    let pattern = |text: &str| {
+        let (kind, mark) = match (text.strip_prefix('*'), text.strip_suffix('*')) {
+            (None, None) => ("Whole", text),
+            (Some(end), None) => ("End", end),
+            (None, Some(start)) => ("Start", start),
+            (Some(_), Some(_)) => ("", ""),
+        };
+        assert!(
+            !mark.is_empty() && !mark.contains('*'),
+            "{}: в hover {text:?} - нужен текст, `текст*` или `*текст`",
+            folder.name
+        );
+
+        format!("LinePattern::{kind}({mark:?})")
+    };
+    let patterns = |key| {
+        let patterns = texts(&folder.name, table, key);
+
+        Vec::from_iter(patterns.into_iter().map(pattern)).join(", ")
+    };
+
+    format!(
+        "HoverRules {{ hidden: &[{}], wrapper: &[{}] }}",
+        patterns("hidden"),
+        patterns("wrapper")
+    )
+}
+
+/// Программы форматирования из описаний по порядку `order`.
+struct Formatters<'a>(Vec<(&'a Folder, &'a Table)>);
+
+impl<'a> Formatters<'a> {
+    fn new(folders: &'a [Folder]) -> Self {
+        let own = |folder: &'a Folder| Some((folder, folder.formatter()?));
+        let mut formatters: Vec<_> = folders.iter().filter_map(own).collect();
+        formatters.sort_by_key(|(folder, table)| {
+            let order = table.get("order").map(|order| {
+                let order = order.as_integer();
+
+                order.unwrap_or_else(|| panic!("{}: order - не число", folder.name))
+            });
+
+            order.unwrap_or(i64::MAX)
+        });
+        let formatters = Self(formatters);
+        let mut names = BTreeSet::new();
+        for (folder, table) in &formatters.0 {
+            let name = required(&folder.name, table, "name");
+            assert!(
+                names.insert(name),
+                "{}: программа форматирования {name} уже описана",
+                folder.name
+            );
+        }
+
+        formatters
+    }
+
+    /// Программа, которой обычно форматируют язык: своя, другого языка или названная в `format`.
+    fn usual(&self, folder: &Folder) -> Option<String> {
+        let named = |name: &str| {
+            (self.0.iter())
+                .position(|(folder, table)| required(&folder.name, table, "name") == name)
+        };
+        let by_format = folder.text("format").filter(|format| *format != "server");
+        let by_format = by_format.map(|format| {
+            named(format)
+                .unwrap_or_else(|| panic!("{}: format - нет программы {format:?}", folder.name))
+        });
+        let owner = match folder.table.get("formatter") {
+            None => return by_format.map(|index| format!("&FORMATTERS[{index}]")),
+            Some(Value::Table(_)) => &folder.name,
+            Some(Value::String(owner)) => owner,
+            Some(_) => panic!("{}: formatter - таблица или директория языка", folder.name),
+        };
+        let index = (self.0.iter()).position(|(folder, _)| folder.name == *owner);
+        let index = index
+            .unwrap_or_else(|| panic!("{}: у {owner} нет программы форматирования", folder.name));
+
+        Some(format!("&FORMATTERS[{index}]"))
+    }
+
+    fn code(&self) -> String {
+        let formatters: Vec<String> = (self.0.iter())
+            .map(|(folder, table)| formatter(folder, table))
+            .collect();
+
+        format!(
+            "/// Программы форматирования, которые редактор умеет запускать сам.\n\
+             pub static FORMATTERS: [Formatter; {}] = [\n{}];\n\n",
+            formatters.len(),
+            formatters.concat()
+        )
+    }
+}
+
+/// Имена в фигурных скобках из аргумента `argument`.
+fn placeholders(argument: &str) -> impl Iterator<Item = &str> {
+    let parts = argument.split('{').skip(1);
+
+    parts.filter_map(|part| Some(part.split_once('}')?.0))
+}
+
+fn formatter(folder: &Folder, table: &Table) -> String {
+    let name = &folder.name;
+    let input = match text(name, table, "input").unwrap_or("stdin") {
+        "stdin" => "Stdin",
+        "copy" => "Copy",
+        other => panic!("{name}: input - stdin или copy, а не {other:?}"),
+    };
+    let values = table.get("values").map(|values| {
+        let values = values.as_table();
+
+        values.unwrap_or_else(|| panic!("{name}: values - не таблица"))
+    });
+    let values: Vec<_> = values.into_iter().flatten().collect();
+    let list = |key, known_names: &[&str]| {
+        let arguments = texts(name, table, key);
+        for argument in &arguments {
+            for placeholder in placeholders(argument) {
+                assert!(
+                    known_names.contains(&placeholder),
+                    "{name}: в {key} неизвестное {{{placeholder}}}, есть {}",
+                    known_names.join(", ")
+                );
+            }
+        }
+
+        arguments
+    };
+    let value_names = values.iter().map(|(name, _)| name.as_str());
+    let known_names: Vec<&str> = ["file"].into_iter().chain(value_names).collect();
+    let arguments = list("arguments", &known_names);
+    assert!(
+        input != "Copy" || arguments.iter().any(|argument| argument.contains("{file}")),
+        "{name}: у программы с input = \"copy\" в arguments нет {{file}}"
+    );
+    let range_arguments = list("range_arguments", &["start", "end"]);
+    let project_paths = texts(name, table, "project_paths");
+    for path in &project_paths {
+        assert!(
+            !path.is_empty() && !path.starts_with('/'),
+            "{name}: в project_paths пути от директории проекта: {path:?}"
+        );
+    }
+    let values: Vec<String> = (values.iter())
+        .map(|(key, value)| {
+            let value = value.as_table();
+            let value = value.unwrap_or_else(|| panic!("{name}: values.{key} - не таблица"));
+            folder.check_keys(value, VALUE_KEYS);
+            let field = |field| required(name, value, field);
+
+            format!(
+                "ProjectValue {{ name: {key:?}, file: {:?}, key: {:?}, default: {:?} }}",
+                field("file"),
+                field("key"),
+                field("default")
+            )
+        })
+        .collect();
+
+    format!(
+        "    Formatter {{\n        name: {:?},\n        project_paths: &{project_paths:?},\n        \
+         input: FormatterInput::{input},\n        arguments: &{arguments:?},\n        \
+         range_arguments: &{range_arguments:?},\n        work_files: &{:?},\n        \
+         failure: {:?},\n        values: &[{}],\n    }},\n",
+        required(name, table, "name"),
+        texts(name, table, "work_files"),
+        text(name, table, "failure"),
+        values.join(", ")
     )
 }
 

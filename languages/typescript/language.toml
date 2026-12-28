@@ -1,6 +1,9 @@
 name = "TypeScript"
 order = 3
 extensions = ["ts", "mts", "cts"]
+icon = "logo-typescript"
+icon_color = "script"
+library_dirs = ["node_modules"]
 line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4
@@ -10,6 +13,8 @@ interfaces = ["interface_declaration"]
 methods = ["method_definition", "method_signature"]
 server = "javascript"
 format = "server"
+formatter = "javascript"
+range_format = true
 
 [grammar]
 crate = "tree-sitter-typescript"

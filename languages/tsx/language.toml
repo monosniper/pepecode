@@ -1,6 +1,8 @@
 name = "TSX"
 order = 4
 extensions = ["tsx"]
+icon = "logo-react"
+icon_color = "script"
 line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4
@@ -10,6 +12,8 @@ docblocks = true
 imports = ["import_statement"]
 interfaces = ["interface_declaration"]
 methods = ["method_definition", "method_signature"]
+formatter = "javascript"
+range_format = true
 
 [grammar]
 crate = "tree-sitter-typescript"

@@ -57,10 +57,10 @@ impl SettingsScreen {
         )
     }
 
-    /// Что известно о подключении к GitLab узла из настроек или из origin проекта.
+    /// Что известно о подключении к GitLab узла из настроек или из адреса удалённого проекта.
     pub(super) fn gitlab_state<'a>(&'a self, inputs: &'a ScreenInputs) -> GitlabState<'a> {
         let stored_host = Some(inputs.settings.gitlab.as_str()).filter(|host| !host.is_empty());
-        let host = stored_host.or_else(|| self.origin_host(inputs.views.read::<Project>(&())));
+        let host = stored_host.or_else(|| self.remote_host(inputs.views.read::<Project>(&())));
 
         let requirements = inputs.views.read::<Environment>(&());
         let lacks_keyring = (requirements.and_then(Option::as_deref))

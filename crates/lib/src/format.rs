@@ -1,7 +1,9 @@
 //! Форматирование текста: чем форматируется язык, запуск программы и разбор её ошибки. Через
-//! сервер языка форматирует `Servers`, здесь только программы.
+//! сервер языка форматирует `Servers`, здесь только программы: какие бывают и как их запускать,
+//! говорят описания языков (`Formatter`).
 
 use std::{
+    ffi::OsString,
     fs,
     ops::Range,
     path::{Path, PathBuf},
@@ -12,61 +14,15 @@ use pepe_core::{Snapshot, TextPosition};
 
 use crate::{
     infra::process::{self, LOCAL_TIMEOUT, ProcessOutput},
-    lang::languages::Language,
+    lang::languages::{FORMATTERS, Formatter, FormatterInput, Language, ProjectValue},
     text::{Phrase, UiText, t},
 };
-
-/// Программа форматирования, которую редактор умеет запускать сам.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Formatter {
-    Rustfmt,
-    Prettier,
-    PhpCsFixer,
-}
-
-impl Formatter {
-    pub const ALL: [Formatter; 3] = [
-        Formatter::Rustfmt,
-        Formatter::Prettier,
-        Formatter::PhpCsFixer,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Formatter::Rustfmt => "rustfmt",
-            Formatter::Prettier => "prettier",
-            Formatter::PhpCsFixer => "php-cs-fixer",
-        }
-    }
-
-    /// Программа, которой обычно форматируют язык `language`.
-    pub fn usual(language: Language) -> Option<Self> {
-        match language {
-            Language::Javascript | Language::Typescript | Language::Tsx => {
-                Some(Formatter::Prettier)
-            }
-            _ => match language.format().map(FormatSource::parse) {
-                Some(FormatSource::Program(program)) => Some(program),
-                _ => None,
-            },
-        }
-    }
-
-    /// Где программа лежит в проекте, который ставит её себе сам.
-    fn project_path(self) -> Option<&'static str> {
-        match self {
-            Formatter::Rustfmt => None,
-            Formatter::Prettier => Some("node_modules/.bin/prettier"),
-            Formatter::PhpCsFixer => Some("vendor/bin/php-cs-fixer"),
-        }
-    }
-}
 
 /// Чем форматируется язык.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FormatSource {
     Server,
-    Program(Formatter),
+    Program(&'static Formatter),
     /// Своя команда: читает текст из stdin и пишет в stdout. Вместо `{file}` подставляется путь
     /// файла.
     Command(String),
@@ -76,11 +32,11 @@ pub enum FormatSource {
 impl FormatSource {
     /// Разбирает значение настройки `format.<язык>`: `server`, `off`, имя программы или команда.
     pub fn parse(value: &str) -> Self {
-        let program = |program: &Formatter| program.name() == value;
+        let program = |program: &&Formatter| program.name == value;
         match value {
             "server" => FormatSource::Server,
             "off" | "" => FormatSource::Off,
-            _ => (Formatter::ALL.into_iter().find(program)).map_or_else(
+            _ => (FORMATTERS.iter().find(program)).map_or_else(
                 || FormatSource::Command(value.to_owned()),
                 FormatSource::Program,
             ),
@@ -90,7 +46,7 @@ impl FormatSource {
     /// Имя программы или команды для показа; у сервера и выключенного имени нет.
     pub fn program_name(&self) -> Option<&str> {
         match self {
-            FormatSource::Program(program) => Some(program.name()),
+            FormatSource::Program(program) => Some(program.name),
             FormatSource::Command(command) => {
                 let program = command.split_whitespace().next().unwrap_or_default();
 
@@ -102,16 +58,10 @@ impl FormatSource {
 
     /// Форматирует ли программа часть файла языка `language`. Своя команда получает текст целиком.
     pub fn formats_ranges(&self, language: Language) -> bool {
-        let prettier_languages = [
-            Language::Javascript,
-            Language::Typescript,
-            Language::Tsx,
-            Language::Json,
-            Language::Graphql,
-        ];
+        let has_range = |program: &Formatter| !program.range_arguments.is_empty();
 
-        *self == FormatSource::Program(Formatter::Prettier)
-            && prettier_languages.contains(&language)
+        matches!(self, FormatSource::Program(program) if has_range(program))
+            && language.has_range_format()
     }
 }
 
@@ -236,34 +186,33 @@ fn directories<'a>(path: &'a Path, root: Option<&'a Path>) -> impl Iterator<Item
 }
 
 /// Программа из проекта, а без неё - из PATH.
-fn located(program: Formatter, job: &FormatJob, home: &Path) -> Result<PathBuf, FormatError> {
-    let in_project = program.project_path().and_then(|relative| {
-        let directories = directories(job.text.path(), job.root.as_deref());
-
-        directories
-            .map(|directory| directory.join(relative))
-            .find(|path| crate::platform::is_executable(path))
-    });
+fn located(program: &Formatter, job: &FormatJob, home: &Path) -> Result<PathBuf, FormatError> {
+    let in_project = directories(job.text.path(), job.root.as_deref())
+        .flat_map(|directory| {
+            program
+                .project_paths
+                .iter()
+                .map(|path| directory.join(path))
+        })
+        .find(|path| crate::platform::is_executable(path));
 
     in_project
-        .or_else(|| process::tool(program.name(), home))
-        .ok_or_else(|| Phrase::NoProgram(&program.name()).to_string().into())
+        .or_else(|| process::tool(program.name, home))
+        .ok_or_else(|| Phrase::NoProgram(&program.name).to_string().into())
 }
 
-/// Выпуск Rust из `Cargo.toml` проекта: по нему rustfmt разбирает текст.
-fn rust_edition(job: &FormatJob) -> String {
-    let edition = |manifest: String| {
-        let line = manifest
-            .lines()
-            .find(|line| line.trim_start().starts_with("edition"))?;
+/// Значение `value` из ближайшего к тексту файла проекта, который его называет.
+fn project_value(value: &ProjectValue, job: &FormatJob) -> String {
+    let quoted = |text: String| {
+        let line = (text.lines()).find(|line| line.trim_start().starts_with(value.key))?;
 
-        // У `edition.workspace = true` значение стоит в манифесте выше.
+        // Строка есть, а кавычек нет: значение - в файле выше, как у `edition.workspace = true`.
         Some(line.split('"').nth(1)?.to_owned())
     };
-    let mut manifests = directories(job.text.path(), job.root.as_deref())
-        .filter_map(|directory| fs::read_to_string(directory.join("Cargo.toml")).ok());
+    let mut files = directories(job.text.path(), job.root.as_deref())
+        .filter_map(|directory| fs::read_to_string(directory.join(value.file)).ok());
 
-    manifests.find_map(edition).unwrap_or_else(|| "2021".into())
+    (files.find_map(quoted)).unwrap_or_else(|| value.default.to_owned())
 }
 
 /// Сколько единиц UTF-16 стоит перед строкой `line` текста.
@@ -272,9 +221,6 @@ fn utf16_offset(text: &Snapshot, line: usize) -> usize {
 
     text_before.encode_utf16().count()
 }
-
-/// Имена файлов с правилами php-cs-fixer.
-const PHP_RULES: [&str; 2] = [".php-cs-fixer.php", ".php-cs-fixer.dist.php"];
 
 /// Каталог, который исчезает вместе с копией текста.
 struct CopyDirectory(PathBuf);
@@ -297,34 +243,86 @@ impl Drop for CopyDirectory {
     }
 }
 
-/// Форматирует копию текста: php-cs-fixer правит файл на месте. Имя у копии прежнее, потому что на
-/// него смотрят правила.
-fn fix_php(program: &Path, job: &FormatJob, text: &str) -> Result<String, FormatError> {
-    let to_format_error = |error: std::io::Error| FormatError::from(error.to_string());
-    let path = job.text.path();
-    let directory = CopyDirectory::create().map_err(to_format_error)?;
-    let copy = directory.0.join(path.file_name().unwrap_or_default());
-    fs::write(&copy, text).map_err(to_format_error)?;
-    let mut directories_up = directories(path, job.root.as_deref());
-    let rules_directory = directories_up
-        .find(|directory| PHP_RULES.iter().any(|name| directory.join(name).is_file()));
-    let arguments = [
-        "fix".as_ref(),
-        "--no-interaction".as_ref(),
-        "--no-ansi".as_ref(),
-        "--using-cache=no".as_ref(),
-        "--show-progress=none".as_ref(),
-        "-vv".as_ref(),
-        copy.as_os_str(),
-    ];
-    let current = rules_directory.or(job.root.as_deref()).or(path.parent());
-    let result = process::run(program, &arguments, current, None, LOCAL_TIMEOUT)?;
-    // Файл с синтаксической ошибкой программа пропускает и выходит без ошибки.
-    if !result.success || result.error_output.contains("not fixed due to errors") {
-        return Err(error_of(&result));
+/// Аргументы программы `program` для файла `file`.
+fn arguments(program: &Formatter, job: &FormatJob, file: &Path) -> Vec<OsString> {
+    let argument = |argument: &&str| match *argument {
+        "{file}" => file.as_os_str().to_owned(),
+        argument => {
+            let argument = argument.replace("{file}", &file.display().to_string());
+            let with_values = program.values.iter().fold(argument, |argument, value| {
+                let place = format!("{{{}}}", value.name);
+
+                match argument.contains(&place) {
+                    true => argument.replace(&place, &project_value(value, job)),
+                    false => argument,
+                }
+            });
+
+            with_values.into()
+        }
+    };
+    let mut arguments: Vec<OsString> = program.arguments.iter().map(argument).collect();
+    if let Some(lines) = &job.lines {
+        let start = utf16_offset(&job.text, lines.start).to_string();
+        let end = utf16_offset(&job.text, lines.end).to_string();
+        let with_range =
+            |argument: &&str| argument.replace("{start}", &start).replace("{end}", &end);
+        arguments.extend(
+            program
+                .range_arguments
+                .iter()
+                .map(with_range)
+                .map(OsString::from),
+        );
     }
 
-    fs::read_to_string(&copy).map_err(to_format_error)
+    arguments
+}
+
+/// Директория, в которой запускается программа: от неё она ищет свои правила.
+fn work_directory<'a>(program: &Formatter, job: &'a FormatJob) -> Option<&'a Path> {
+    let path = job.text.path();
+    if program.work_files.is_empty() {
+        return path.parent();
+    }
+    let with_file = directories(path, job.root.as_deref())
+        .find(|directory| (program.work_files.iter()).any(|name| directory.join(name).is_file()));
+
+    with_file.or(job.root.as_deref()).or(path.parent())
+}
+
+/// Форматирует текст `text` программой `program`, которая лежит в `location`.
+fn run_formatter(
+    program: &Formatter,
+    location: &Path,
+    job: &FormatJob,
+    text: &str,
+) -> Result<String, FormatError> {
+    let to_format_error = |error: std::io::Error| FormatError::from(error.to_string());
+    let path = job.text.path();
+    let run = |file: &Path, input: Option<&str>| {
+        let arguments = arguments(program, job, file);
+        let directory = work_directory(program, job);
+        let result = process::run(location, &arguments, directory, input, LOCAL_TIMEOUT)?;
+        let has_failed = (program.failure).is_some_and(|words| result.error_output.contains(words));
+
+        match result.success && !has_failed {
+            true => Ok(result.output),
+            false => Err(error_of(&result)),
+        }
+    };
+    match program.input {
+        FormatterInput::Stdin => run(path, Some(text)),
+        FormatterInput::Copy => {
+            let directory = CopyDirectory::create().map_err(to_format_error)?;
+            // Имя у копии прежнее: на него смотрят правила программы.
+            let copy = directory.0.join(path.file_name().unwrap_or_default());
+            fs::write(&copy, text).map_err(to_format_error)?;
+            run(&copy, None)?;
+
+            fs::read_to_string(&copy).map_err(to_format_error)
+        }
+    }
 }
 
 /// Форматирует текст программой; `home` - домашний каталог. Возвращает новый текст целиком.
@@ -332,52 +330,21 @@ fn fix_php(program: &Path, job: &FormatJob, text: &str) -> Result<String, Format
 pub fn format(job: &FormatJob, home: &Path) -> Result<String, FormatError> {
     let path = job.text.path();
     let text = job.text.text();
-    let run = |program: &Path, arguments: &[String]| {
-        let result = process::run(
-            program,
-            arguments,
-            path.parent(),
-            Some(&text),
-            LOCAL_TIMEOUT,
-        )?;
-
-        match result.success {
-            true => Ok(result.output),
-            false => Err(error_of(&result)),
-        }
-    };
     match &job.source {
-        FormatSource::Program(formatter) => {
-            let program = located(*formatter, job, home)?;
-            match formatter {
-                Formatter::Rustfmt => {
-                    let arguments = ["--emit", "stdout", "--edition", &rust_edition(job)];
-
-                    run(&program, &arguments.map(str::to_owned))
-                }
-                Formatter::Prettier => {
-                    let mut arguments =
-                        vec!["--stdin-filepath".to_owned(), path.display().to_string()];
-                    if let Some(lines) = &job.lines {
-                        let (start, end) = (
-                            utf16_offset(&job.text, lines.start),
-                            utf16_offset(&job.text, lines.end),
-                        );
-                        arguments.push(format!("--range-start={start}"));
-                        arguments.push(format!("--range-end={end}"));
-                    }
-
-                    run(&program, &arguments)
-                }
-                Formatter::PhpCsFixer => fix_php(&program, job, &text),
-            }
+        FormatSource::Program(program) => {
+            run_formatter(program, &located(program, job, home)?, job, &text)
         }
         FormatSource::Command(command) => {
             let command = crate::infra::dirs::expand_home_in_shell(command, home);
             let file = process::quoted(&path.display().to_string());
             let command = command.replace("{file}", &file);
+            let arguments = ["-c", &command];
+            let result = process::run("sh", &arguments, path.parent(), Some(&text), LOCAL_TIMEOUT)?;
 
-            run(Path::new("sh"), &["-c".to_owned(), command])
+            match result.success {
+                true => Ok(result.output),
+                false => Err(error_of(&result)),
+            }
         }
         FormatSource::Server | FormatSource::Off => Ok(text.clone()),
     }
@@ -430,6 +397,12 @@ mod tests {
     use super::*;
     use crate::infra::util::{TempDir, write_program};
 
+    fn program(name: &str) -> FormatSource {
+        let program = FORMATTERS.iter().find(|program| program.name == name);
+
+        FormatSource::Program(program.unwrap())
+    }
+
     fn job(root: &Path, name: &str, text: &str, source: FormatSource) -> FormatJob {
         let path = root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -447,11 +420,7 @@ mod tests {
         for (value, source, name) in [
             ("server", FormatSource::Server, None),
             ("off", FormatSource::Off, None),
-            (
-                "prettier",
-                FormatSource::Program(Formatter::Prettier),
-                Some("prettier"),
-            ),
+            ("prettier", program("prettier"), Some("prettier")),
             (
                 "~/bin/sqlfmt --dialect pg",
                 FormatSource::Command("~/bin/sqlfmt --dialect pg".into()),
@@ -462,9 +431,18 @@ mod tests {
             assert_eq!(source.program_name(), name);
         }
         let default = FormatSetting::default();
-        let rustfmt = Some(FormatSource::Program(Formatter::Rustfmt));
+        let rustfmt = Some(program("rustfmt"));
         assert_eq!(default.source_for(Language::Rust), rustfmt);
         assert_eq!(default.source_for(Language::Sql), None);
+        // Язык, который форматирует сервер, всё равно знает свою программу.
+        for (language, name) in [
+            (Language::Tsx, Some("prettier")),
+            (Language::Css, Some("prettier")),
+            (Language::Php, Some("php-cs-fixer")),
+            (Language::Go, None),
+        ] {
+            assert_eq!(language.formatter().map(|program| program.name), name);
+        }
     }
 
     #[test]
@@ -501,7 +479,7 @@ mod tests {
     #[test]
     fn program_of_the_project_is_preferred_and_a_missing_one_is_named() {
         let root = TempDir::new("format-project");
-        let source = FormatSource::Program(Formatter::Prettier);
+        let source = program("prettier");
         let job = job(&root, "web/src/a.css", "a{}", source);
         write_program(
             &root.join("web/node_modules/.bin/prettier"),
@@ -524,7 +502,7 @@ mod tests {
     fn part_of_a_file_is_named_in_utf16_units() {
         let root = TempDir::new("format-range");
         write_program(&root.join("node_modules/.bin/prettier"), "echo \"$3 $4\"");
-        let source = FormatSource::Program(Formatter::Prettier);
+        let source = program("prettier");
         assert!(source.formats_ranges(Language::Tsx) && !source.formats_ranges(Language::Css));
         let job = FormatJob {
             lines: Some(1..2),
@@ -537,19 +515,20 @@ mod tests {
     #[test]
     fn php_is_fixed_in_a_copy_with_the_same_name() {
         let root = TempDir::new("format-php");
-        fs::write(root.join(PHP_RULES[1]), "").unwrap();
-        let program = root.join("vendor/bin/php-cs-fixer");
+        let rules = ".php-cs-fixer.dist.php";
+        fs::write(root.join(rules), "").unwrap();
+        let fixer = root.join("vendor/bin/php-cs-fixer");
         write_program(
-            &program,
+            &fixer,
             "for copy; do :; done\nls -a > ls.txt\n(basename \"$copy\"; cat \"$copy\") > \"$copy.new\" && mv \"$copy.new\" \"$copy\"",
         );
-        let source = FormatSource::Program(Formatter::PhpCsFixer);
+        let source = program("php-cs-fixer");
         let job = job(&root, "app/Foo.php", "<?php\n", source);
         assert_eq!(format(&job, &root).unwrap(), "Foo.php\n<?php\n");
         let listing = fs::read_to_string(root.join("ls.txt")).unwrap();
-        assert!(listing.contains(PHP_RULES[1]), "правила рядом: {listing}");
+        assert!(listing.contains(rules), "правила рядом: {listing}");
         write_program(
-            &program,
+            &fixer,
             "echo 'Files that were not fixed due to errors' >&2\necho 'Parse error: x on line 3.' >&2",
         );
         let error = format(&job, &root).unwrap_err();
@@ -592,9 +571,15 @@ mod tests {
     #[test]
     fn edition_is_read_from_the_nearest_manifest_that_names_it() {
         let root = TempDir::new("format-edition");
-        let source = FormatSource::Program(Formatter::Rustfmt);
+        let source = program("rustfmt");
         let job = job(&root, "crates/a/src/lib.rs", "", source);
-        assert_eq!(rust_edition(&job), "2021");
+        let edition = || {
+            let program = Language::Rust.formatter().unwrap();
+            let arguments = arguments(program, &job, job.text.path());
+
+            arguments.last().unwrap().to_owned()
+        };
+        assert_eq!(edition(), "2021");
         fs::write(
             root.join("Cargo.toml"),
             "[workspace.package]\nedition = \"2024\"\n",
@@ -605,7 +590,7 @@ mod tests {
             "[package]\nedition.workspace = true\n",
         )
         .unwrap();
-        assert_eq!(rust_edition(&job), "2024");
+        assert_eq!(edition(), "2024");
     }
 
     /// rustfmt есть везде, где собирают редактор.
@@ -613,7 +598,7 @@ mod tests {
     fn rustfmt_formats_and_names_the_broken_line() {
         let root = TempDir::new("format-rustfmt");
         let home = crate::platform::home().unwrap_or_default();
-        let source = FormatSource::Program(Formatter::Rustfmt);
+        let source = program("rustfmt");
         let formatted = format(&job(&root, "a.rs", "fn  a( ){}\n", source.clone()), &home);
         assert_eq!(formatted, Ok("fn a() {}\n".into()));
         let error = format(&job(&root, "a.rs", "fn a() {\n    (1;\n}\n", source), &home);

@@ -1,6 +1,7 @@
 name = "Go"
 order = 17
 extensions = ["go"]
+icon = "logo-go"
 line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4
