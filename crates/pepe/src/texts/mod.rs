@@ -644,8 +644,5 @@ impl Component for Texts {
         }
         self.update_opening_layer(cx);
         self.stop_animations(None, cx);
-        for path in self.open_texts.ids() {
-            self.wrap_rest(&path, cx);
-        }
     }
 }

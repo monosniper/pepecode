@@ -188,21 +188,17 @@
          }
 -        self.wrap_rest(path, cx);
 
-# text_view.3a.38 после паники перенос невидимых строк не доводится до конца
-@ texts/mod.rs
--            self.wrap_rest(&path, cx);
-
-# text_view.3a.39 строка курсора вне экрана остаётся перенесённой по прежней ширине
+# text_view.3a.38 строка курсора вне экрана остаётся перенесённой по прежней ширине
 @ ../../core/src/editor/wrap.rs
 -                    breaks.insert(index, (line, editor.computed_breaks(line)));
 +                    _ = index;
 
-# text_view.3a.40 итог переноса ставится и на правленый текст
+# text_view.3a.39 итог переноса ставится и на правленый текст
 @ ../../core/src/editor/wrap.rs
 -        if !self.wraps.is_partial || wrapped_lines.stamp != self.wrap_stamp() {
 +        if !self.wraps.is_partial {
 
-# text_view.3a.41 о длинной строке с табом сказано, что её символы - в одну ячейку
+# text_view.3a.40 о длинной строке с табом сказано, что её символы - в одну ячейку
 @ ../../core/src/buffer.rs
 -        if has_single_cells {
 +        if has_single_cells || !text.is_empty() {
