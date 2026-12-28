@@ -665,10 +665,20 @@ mod tests {
         let own_name = request_name(4);
         let head = bench.fetch(4).head;
         add(&own_name, &head);
-        for name in ["review-clean", "review-edited"] {
+        for name in [
+            "review-clean",
+            "review-edited",
+            "review-staged",
+            "review-committed",
+        ] {
             add(name, &format!("refs/pepe-base/{own_name}"));
         }
-        fs::write(directory.join("review-edited/file-1"), "правка\n").unwrap();
+        for name in ["review-edited", "review-staged", "review-committed"] {
+            fs::write(directory.join(name).join("file-1"), "правка\n").unwrap();
+        }
+        run(&directory.join("review-staged"), &["add", "-A"]);
+        let commit = ["commit", "-q", "-a", "-m", "своё"];
+        run(&directory.join("review-committed"), &commit);
         // Голову этого запроса на сервере заменили: каталог убирает само скачивание.
         bench.change(4, "переписан\n");
         bench.fetch(4);
@@ -690,7 +700,9 @@ mod tests {
         let left = worktrees.map(|worktree| worktree.exists());
         assert_eq!(left, [true, false, true], "открыта, забыта, с правками");
         assert!(!directory.join("review-clean").exists());
-        assert!(directory.join("review-edited").exists());
+        for name in ["review-edited", "review-staged", "review-committed"] {
+            assert!(directory.join(name).exists(), "{name}");
+        }
         for namespace in ["refs/pepe", "refs/pepe-base"] {
             let has_reference = |number| {
                 let reference = format!("{namespace}/{}", request_name(number));
