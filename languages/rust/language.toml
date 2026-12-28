@@ -3,6 +3,7 @@ order = 5
 extensions = ["rs"]
 line_comment = "//"
 block_comment = ["/*", "*/"]
+doc_line_comment = ["///", "//!"]
 indent = 4
 imports = ["use_declaration"]
 interfaces = ["trait_item"]

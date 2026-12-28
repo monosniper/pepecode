@@ -19,6 +19,8 @@ struct Description {
     /// Чем язык форматируется, если в настройках не сказано другого.
     format: Option<&'static str>,
     has_docblocks: bool,
+    /// Знаки строчных комментариев документации (`///` Rust).
+    doc_line_comments: &'static [&'static str],
     nodes: NodeKinds,
     grammar: Option<GrammarRules>,
 }
@@ -198,6 +200,12 @@ impl Language {
         self.description().has_docblocks
     }
 
+    /// Знаки строчных комментариев документации: строки с ними подряд над объявлением - его
+    /// описание.
+    pub fn doc_line_comments(self) -> &'static [&'static str] {
+        self.description().doc_line_comments
+    }
+
     pub fn node_kinds(self) -> NodeKinds {
         self.description().nodes
     }
@@ -266,6 +274,8 @@ mod tests {
             assert!(language.has_docblocks(), "{language:?}");
         }
         assert!(!Language::Rust.has_docblocks());
+        assert_eq!(Language::Rust.doc_line_comments(), ["///", "//!"]);
+        assert_eq!(Language::Php.doc_line_comments(), [] as [&str; 0]);
         let nested = |language: Language| language.nested().collect::<Vec<_>>();
         assert_eq!(nested(Language::Php), [Language::Html]);
         assert_eq!(

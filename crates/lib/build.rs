@@ -30,6 +30,7 @@ const KEYS: &[&str] = &[
     "parser",
     "nested",
     "docblocks",
+    "doc_line_comment",
     "imports",
     "interfaces",
     "methods",
@@ -329,7 +330,7 @@ fn generated(folders: &[Folder]) -> String {
             out,
             "    Description {{\n        title: {:?},\n        server_id: {:?},\n        \
              module: Language::{module},\n        comment: {},\n        indentation: {},\n        \
-             parser: {},\n        format: {},\n        has_docblocks: {},\n        nodes: NodeKinds {{ imports: &{:?}, \
+             parser: {},\n        format: {},\n        has_docblocks: {},\n        doc_line_comments: &{:?},\n        nodes: NodeKinds {{ imports: &{:?}, \
              interfaces: &{:?}, methods: &{:?} }},\n        grammar: {},\n    }},",
             required(&folder.name, &folder.table, "name"),
             folder.text("server_id").unwrap_or(&folder.name),
@@ -345,6 +346,7 @@ fn generated(folders: &[Folder]) -> String {
                 .table
                 .get("docblocks")
                 .is_some_and(|value| value.as_bool() == Some(true)),
+            folder.texts("doc_line_comment"),
             folder.texts("imports"),
             folder.texts("interfaces"),
             folder.texts("methods"),

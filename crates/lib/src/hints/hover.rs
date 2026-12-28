@@ -37,6 +37,21 @@ pub fn markdown(contents: HoverContents) -> String {
     }
 }
 
+/// Есть ли в разметке ответа текст помимо блоков кода и черт между ними.
+pub fn has_description(markup: &str) -> bool {
+    let mut is_in_code = false;
+    markup.lines().any(|line| {
+        let line = line.trim();
+        if line.starts_with("```") {
+            is_in_code = !is_in_code;
+
+            return false;
+        }
+
+        !is_in_code && !line.is_empty() && line.chars().any(|char| !matches!(char, '-' | '*' | '_'))
+    })
+}
+
 /// Разбивает разметку на строки подсказки. Код из блоков ``` раскрашивается по языку файла,
 /// остальной текст остаётся разметкой Markdown, а несколько пустых строк подряд сливаются в одну.
 pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
@@ -294,6 +309,20 @@ mod tests {
             .map(|&(start, end, _)| (start, end))
             .collect();
         assert_eq!(ends, [(0, lines[1].text.len() as u32)]);
+    }
+
+    #[test]
+    fn only_code_is_no_description() {
+        let declaration = "```php\n<?php\nclass Lead { public const A = 'a'; }\n```";
+        assert!(!has_description(declaration));
+        assert!(!has_description(&format!(
+            "{declaration}\n\n---\n\n{declaration}"
+        )));
+        assert!(!has_description(""));
+        assert!(has_description(&format!(
+            "{declaration}\n\nНазвание колонки."
+        )));
+        assert!(has_description("Находит **сущность**."));
     }
 
     #[test]

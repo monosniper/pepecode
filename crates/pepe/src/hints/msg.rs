@@ -33,6 +33,10 @@ pub enum HintsMsg {
     HoverAnswered(HoveredWord, Reply<ServerResponse>),
     /// Готовы раскрашенные строки ответа о слове; строка - его разметка.
     HoverLinesReady(HoveredWord, String, Answer<Arc<[InfoLine]>>),
+    /// Место объявления слова, о котором сервер ответил без описания.
+    DeclarationFound(HoveredWord, Reply<ServerResponse>),
+    /// Описание над объявлением слова.
+    DeclarationRead(HoveredWord, Answer<Option<String>>),
     /// Спросить параметры вызова у курсора текста с фокусом.
     Signature(SignatureTrigger),
     SignatureAnswered(SignaturePosition, Reply<ServerResponse>),

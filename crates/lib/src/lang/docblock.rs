@@ -1,7 +1,66 @@
 //! Докблоки `/** ... */` PHP и JSDoc: находит их в тексте и переводит в разметку Markdown, чтобы
-//! показать оформленными: сначала описание, затем таблица тегов с типами и описаниями.
+//! показать оформленными: сначала описание, затем таблица тегов с типами и описаниями. Описание
+//! над объявлением берётся и из строчных комментариев документации (`///` Rust).
 
-use crate::text::{Phrase, UiText, t};
+use crate::{
+    lang::syntax::Language,
+    text::{Phrase, UiText, t},
+};
+
+/// Разметка Markdown описания объявления в строке `declaration`: докблока или строчных комментариев
+/// документации языка `language` прямо над ней. Атрибуты и аннотации между описанием и объявлением
+/// пропускаются, пустая строка - нет. `line` - строка текста по номеру.
+pub fn above(
+    declaration: usize,
+    language: Language,
+    line: impl Fn(usize) -> String,
+) -> Option<String> {
+    let is_attribute = |text: &str| text.starts_with("#[") || text.starts_with('@');
+    let mut index = declaration;
+    let last_line = loop {
+        index = index.checked_sub(1)?;
+        let text = line(index);
+        if !is_attribute(text.trim()) {
+            break text;
+        }
+    };
+    if language.has_docblocks() && last_line.trim_end().ends_with("*/") {
+        let mut lines = vec![last_line];
+        while let Some(first) = lines.last().map(|text| text.trim_start().to_owned())
+            && !first.starts_with("/**")
+        {
+            if first.starts_with("/*") {
+                return None;
+            }
+            index = index.checked_sub(1)?;
+            lines.push(line(index));
+        }
+        lines.reverse();
+        let text = markdown(lines.iter().map(String::as_str));
+
+        return (!text.is_empty()).then_some(text);
+    }
+    let marks = language.doc_line_comments();
+    let doc_text = |text: &str| {
+        let text = text.trim_start();
+        let rest = marks.iter().find_map(|mark| text.strip_prefix(mark))?;
+        // `////` - уже обычный комментарий.
+        let rest = (!rest.starts_with('/')).then_some(rest)?;
+
+        Some(rest.strip_prefix(' ').unwrap_or(rest).trim_end().to_owned())
+    };
+    let mut lines = vec![doc_text(&last_line)?];
+    while let Some(previous) = index.checked_sub(1)
+        && let Some(text) = doc_text(&line(previous))
+    {
+        index = previous;
+        lines.push(text);
+    }
+    lines.reverse();
+    let text = lines.join("\n").trim().to_owned();
+
+    (!text.is_empty()).then_some(text)
+}
 
 /// Номера первой и последней строки каждого многострочного докблока среди строк `lines`. Докблоком
 /// считается комментарий, перед `/**` которого в строке стоит только отступ.
@@ -572,6 +631,69 @@ mod tests {
     fn only_multiline_docblocks_after_an_indent_are_found() {
         let text = "<?php\n/** @var int */\n$a = 1; /**\n */\n  /**\n   * x\n   */\n/**/\nfn();\n";
         assert_eq!(find(text.lines()), [(4, 6)]);
+    }
+
+    fn doc_above(text: &str, declaration: usize, language: Language) -> Option<String> {
+        let lines: Vec<&str> = text.lines().collect();
+
+        above(declaration, language, |index| lines[index].to_owned())
+    }
+
+    #[test]
+    fn php_docblock_above_the_declaration_is_taken_with_its_tags() {
+        let text = "<?php\nclass Lead\n{\n    /**\n     * Название колонки.\n     *\n     * @var string Id ответственного\n     */\n    public const ID = 'id';\n}\n";
+        let doc = doc_above(text, 8, Language::Php).unwrap();
+        assert!(doc.starts_with("Название колонки."), "{doc}");
+        assert!(doc.contains("`string` \u{2013} Id ответственного"), "{doc}");
+        assert_eq!(doc, markdown(text.lines().skip(3).take(5)));
+        // Докблок в одну строку.
+        let one_line = doc_above("/** @var int */\nconst A = 1;", 1, Language::Php).unwrap();
+        assert!(one_line.contains("`int`"), "{one_line}");
+    }
+
+    #[test]
+    fn rust_doc_lines_above_the_declaration_are_taken_as_markdown() {
+        let text = "// обычный\n/// Первая **строка**.\n///\n///     код\nfn f() {}\n";
+        assert_eq!(
+            doc_above(text, 4, Language::Rust).as_deref(),
+            Some("Первая **строка**.\n\n    код")
+        );
+        let inner = "//! Модуль.\n//!\n//! Второй абзац.\nuse a;\n";
+        assert_eq!(
+            doc_above(inner, 3, Language::Rust).as_deref(),
+            Some("Модуль.\n\nВторой абзац.")
+        );
+        assert_eq!(doc_above("//// рамка\nfn f() {}", 1, Language::Rust), None);
+    }
+
+    #[test]
+    fn blank_line_parts_the_comment_from_the_declaration() {
+        assert_eq!(doc_above("/// a\n\nfn f() {}", 2, Language::Rust), None);
+        let php = "<?php\n/**\n * a\n */\n\nconst A = 1;";
+        assert_eq!(doc_above(php, 5, Language::Php), None);
+        // Обычный блочный комментарий и язык без описаний - не описание.
+        assert_eq!(doc_above("/* a */\nconst A = 1;", 1, Language::Php), None);
+        assert_eq!(doc_above("/**\n * a\n */\nint a;", 3, Language::C), None);
+        assert_eq!(doc_above("fn f() {}", 0, Language::Rust), None);
+    }
+
+    #[test]
+    fn attributes_between_the_comment_and_the_declaration_are_skipped() {
+        let rust = "/// Точка.\n#[derive(Debug)]\n#[cfg(test)]\nstruct Point;";
+        assert_eq!(
+            doc_above(rust, 3, Language::Rust).as_deref(),
+            Some("Точка.")
+        );
+        let php = "<?php\n/**\n * Действие.\n */\n#[Route('/a')]\nfunction a() {}";
+        assert_eq!(
+            doc_above(php, 5, Language::Php).as_deref(),
+            Some("Действие.")
+        );
+        let ts = "/** Компонент. */\n@Component({})\nclass A {}";
+        assert_eq!(
+            doc_above(ts, 2, Language::Typescript).as_deref(),
+            Some("Компонент.")
+        );
     }
 
     #[test]

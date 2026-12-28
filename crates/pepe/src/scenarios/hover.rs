@@ -1,6 +1,8 @@
 //! Наведение: когда подсказка спрашивается у сервера, как показывается сохранённый ответ, когда
 //! вопрос отменяется и когда ответ устаревает.
 
+use serde_json::json;
+
 use super::harness::{Harness, in_both_orders};
 use crate::{
     disk::msg::Overwrite,
@@ -377,5 +379,61 @@ fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
         h.settle();
         h.change_on_disk("c.txt", "cccc");
         assert_eq!(reopen(h), (true, None), "о файле - есть, о проекте - нет");
+    });
+}
+
+const LEAD: &str = "<?php\nclass Lead\n{\n    /**\n     * Название колонки.\n     *\n     * @var string Id ответственного\n     */\n    public const ID = 'id';\n}\n";
+
+/// Сервер PHP отвечает о слове разметкой `hover`, а определение - строка константы в `lead.php`.
+/// Возвращает подсказку о `ID` в `a.php`.
+fn php_hint(h: &mut Harness, hover: &str, is_lead_open: bool) -> String {
+    let module = crate::config::view::Language::Php.module();
+    h.configure(|settings| {
+        settings.servers[module].command = "intelephense --stdio".into();
+        settings.languages[module] = true;
+        settings.inlays = false;
+    });
+    h.answers(
+        "textDocument/hover",
+        Ok(json!({"contents": {"kind": "markdown", "value": hover}})),
+    );
+    let definition = super::nav::protocol_location(h, "lead.php", 8, 17);
+    h.answers("textDocument/definition", Ok(json!([definition])));
+    if is_lead_open {
+        h.open("lead.php", false);
+    }
+    h.open("a.php", false);
+    h.settle();
+    h.point("a.php", 1, 11);
+    h.settle();
+
+    h.hint().expect("подсказка")
+}
+
+const DECLARATION: &str = "```php\n<?php\nclass Lead { public const ID = 'id'; }\n```";
+
+#[test]
+fn declaration_docblock_completes_the_hint_without_a_description() {
+    let files: &[(&str, &str)] = &[("a.php", "<?php\necho Lead::ID;\n"), ("lead.php", LEAD)];
+    for is_lead_open in [false, true] {
+        in_both_orders(files, |h| {
+            let hint = php_hint(h, DECLARATION, is_lead_open);
+            assert!(hint.starts_with(DECLARATION), "{hint}");
+            assert!(hint.contains("Название колонки."), "{hint}");
+            assert!(
+                hint.contains("`string` \u{2013} Id ответственного"),
+                "{hint}"
+            );
+        });
+    }
+}
+
+#[test]
+fn description_from_the_server_is_not_completed() {
+    let files: &[(&str, &str)] = &[("a.php", "<?php\necho Lead::ID;\n"), ("lead.php", LEAD)];
+    in_both_orders(files, |h| {
+        let hover = format!("{DECLARATION}\n\nОписание сервера.");
+        assert_eq!(php_hint(h, &hover, false), hover);
+        assert!(h.take_requests("textDocument/definition").is_empty());
     });
 }

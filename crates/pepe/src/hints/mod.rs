@@ -3,6 +3,7 @@
 
 mod breadcrumbs;
 mod card;
+mod declaration_doc;
 mod docs;
 mod inlays;
 pub mod msg;
@@ -53,6 +54,7 @@ use crate::{
 };
 use breadcrumbs::BreadcrumbsBar;
 use card::{card, card_path};
+use declaration_doc::DeclarationDoc;
 use docs::DocblocksState;
 use inlays::InlayState;
 use msg::{HintsMsg, HoveredWord};
@@ -79,6 +81,8 @@ pub struct Hints {
     word: Option<HoveredWord>,
     hover_deadline: Option<Instant>,
     hover: TrackedMap<HoverState>,
+    /// Описание над объявлением слова, если сервер его не прислал.
+    declaration_doc: Option<DeclarationDoc>,
     /// Окошко подсказки о слове и замечания; когда оно есть, решает `update_card`.
     card: TrackedMap<HoverCardAnchor>,
     signature: TrackedMap<SignatureState>,
@@ -192,6 +196,7 @@ impl Hints {
     fn clear_hover(&mut self, cx: &mut Cx<Self>) {
         cx.cancel(HOVER_REQUEST);
         cx.cancel(HOVER_LINES_REQUEST);
+        self.forget_declaration_doc(cx);
         (self.word, self.hover_deadline) = (None, None);
         self.hover.remove(&(), cx);
         self.update_card(cx);
@@ -239,8 +244,7 @@ impl Hints {
         });
     }
 
-    /// Показывает ответ о слове, если оно всё ещё под указателем. Код в нём красится долго, поэтому
-    /// ответ с кодом сначала уходит на разбор.
+    /// Показывает ответ о слове, если оно всё ещё под указателем.
     fn hover_answered(
         &mut self,
         word: HoveredWord,
@@ -258,6 +262,13 @@ impl Hints {
             return;
         }
         let markup = (hover.as_ref()).map_or_else(String::new, |it| markdown(it.contents.clone()));
+        let markup = self.with_declaration_doc(&word, markup, cx);
+        self.show_markup(word, markup, cx);
+    }
+
+    /// Показывает разметку подсказки о слове. Код в ней красится долго, поэтому разметка с кодом
+    /// сначала уходит на разбор.
+    fn show_markup(&mut self, word: HoveredWord, markup: String, cx: &mut Cx<Self>) {
         let language = cx.read::<Text>(&word.path).and_then(|text| text.language);
         // Раскраска сохранённого ответа не должна прийти после свежего.
         cx.cancel(HOVER_LINES_REQUEST);
@@ -347,6 +358,8 @@ impl Component for Hints {
             HintsMsg::HoverLinesReady(word, text, answer) => {
                 self.hover_lines_ready(word, text, answer, cx)
             }
+            HintsMsg::DeclarationFound(word, reply) => self.declaration_found(word, reply, cx),
+            HintsMsg::DeclarationRead(word, answer) => self.declaration_doc_read(word, answer, cx),
             HintsMsg::Signature(trigger) => self.ask_signature(trigger, cx),
             HintsMsg::SignatureAnswered(position, reply) => {
                 self.signature_answered(position, reply, cx)
