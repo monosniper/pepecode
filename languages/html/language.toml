@@ -1,6 +1,8 @@
 name = "HTML"
 order = 6
 extensions = ["html", "htm"]
+icon = "logo-html5"
+icon_color = "markup"
 block_comment = ["<!--", "-->"]
 indent = 4
 nested = ["javascript", "css"]

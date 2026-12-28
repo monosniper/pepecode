@@ -6,13 +6,15 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::is_outside_project;
 use pepe_lib::{
     editor::{split_tree::PaneId, tabs::TabsToClose},
     files::untitled::is_untitled,
     viewers::markdown_page::is_own_page,
 };
-use pepe_ui::draw::parts::{Tab, worst_problem_under};
+use pepe_ui::{
+    draw::parts::{Tab, worst_problem_under},
+    project_files::is_outside_project,
+};
 
 use super::{Panes, msg::PanesMsg, tab_bar_layout::TabBarLayout};
 use crate::{

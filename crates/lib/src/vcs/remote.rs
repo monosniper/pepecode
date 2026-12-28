@@ -12,7 +12,7 @@ pub enum RemoteRefusal {
     NoAccess,
     /// До сервера не дозвониться.
     NoConnection,
-    /// У репозитория нет сервера `origin`.
+    /// У репозитория нет удалённого с таким именем.
     NoServer,
     Other,
 }
@@ -46,9 +46,20 @@ pub fn refusal(log: &str) -> RemoteRefusal {
             RemoteRefusal::NoAccess
         }
         () if has(&NO_CONNECTION) => RemoteRefusal::NoConnection,
-        () if has(&["No such remote", "'origin' does not appear to be"]) => RemoteRefusal::NoServer,
+        () if log.contains("No such remote") || names_unknown_remote(log) => {
+            RemoteRefusal::NoServer
+        }
         () => RemoteRefusal::Other,
     }
+}
+
+/// Говорит ли git, что удалённого репозитория с таким именем нет. Теми же словами он говорит и о
+/// ненайденном пути, но в пути есть косая черта.
+fn names_unknown_remote(log: &str) -> bool {
+    let name = (log.split_once("' does not appear to be a git repository"))
+        .and_then(|(text, _)| text.rsplit_once('\''));
+
+    name.is_some_and(|(_, name)| !name.contains('/'))
 }
 
 const NO_CONNECTION: [&str; 6] = [
@@ -101,6 +112,14 @@ mod tests {
             (
                 "fatal: 'origin' does not appear to be a git repository",
                 RemoteRefusal::NoServer,
+            ),
+            (
+                "fatal: 'upstream' does not appear to be a git repository",
+                RemoteRefusal::NoServer,
+            ),
+            (
+                "fatal: '/srv/a.git' does not appear to be a git repository",
+                RemoteRefusal::Other,
             ),
             ("fatal: странное", RemoteRefusal::Other),
         ] {

@@ -1,12 +1,24 @@
 name = "JavaScript"
 order = 2
 extensions = ["js", "mjs", "cjs", "jsx"]
+icon = "logo-javascript"
+icon_color = "script"
+file_icons = { jsx = "logo-react" }
+library_dirs = ["node_modules"]
 line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4
 docblocks = true
 imports = ["import_statement"]
 format = "server"
+range_format = true
+
+[formatter]
+name = "prettier"
+order = 2
+project_paths = ["node_modules/.bin/prettier"]
+arguments = ["--stdin-filepath", "{file}"]
+range_arguments = ["--range-start={start}", "--range-end={end}"]
 
 [grammar]
 crate = "tree-sitter-javascript"

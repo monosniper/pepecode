@@ -32,6 +32,7 @@ use pepe_lib::{
         connections, git,
         merge_requests::{self, GIT_NETWORK_TIMEOUT},
         objects::Objects,
+        remotes::RemoteBranch,
         review_copies, status, tokens,
         user_command::{self, USER_TIMEOUT},
     },
@@ -425,23 +426,18 @@ impl System for RealSystem {
         status::line_counts(root, paths)
     }
 
-    fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
+    fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), String> {
         let run = |arguments: &[&str], limit| user_command::call_for_user(root, arguments, limit);
-        let remote_branch = format!("origin/{name}");
         let result = match remote {
-            true => {
-                let reference = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
+            Some(remote) => {
+                let branch = RemoteBranch::new(remote, name);
+                let fetch = ["fetch", "--no-tags", remote, &branch.refspec()];
+                let switch = ["checkout", "-b", name, "--track", &branch.to_string()];
 
-                let switch = ["checkout", "-b", name, "--track", &remote_branch];
-
-                run(
-                    &["fetch", "--no-tags", "origin", &reference],
-                    GIT_NETWORK_TIMEOUT,
-                )
-                .and_then(|_| run(&switch, CHECKOUT_TIMEOUT))
+                run(&fetch, GIT_NETWORK_TIMEOUT).and_then(|_| run(&switch, CHECKOUT_TIMEOUT))
             }
             // Без `--` имя удалённой ветки, которое совпало с файлом, вернуло бы файл из индекса.
-            false => run(&["checkout", name, "--"], CHECKOUT_TIMEOUT),
+            None => run(&["checkout", name, "--"], CHECKOUT_TIMEOUT),
         };
 
         result.map(drop)
@@ -631,10 +627,10 @@ mod tests {
     #[test]
     fn branch_of_the_server_becomes_a_tracking_one() {
         let directory = TempDir::new("checkout-remote");
-        let (origin, project) = (directory.join("origin"), directory.join("project"));
-        fs::create_dir(&origin).unwrap();
-        fs::write(origin.join("a.txt"), "main\n").unwrap();
-        pepe_replay::init_git(&origin);
+        let (server, project) = (directory.join("server"), directory.join("project"));
+        fs::create_dir(&server).unwrap();
+        fs::write(server.join("a.txt"), "main\n").unwrap();
+        pepe_replay::init_git(&server);
         let git = |root: &Path, arguments: &[&str]| {
             let identity = ["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"];
             let arguments = [&identity, arguments].concat();
@@ -643,27 +639,34 @@ mod tests {
 
             output.trim().to_owned()
         };
-        git(&directory, &["clone", "-q", "origin", "project"]);
-        git(&origin, &["checkout", "-q", "-b", "feature/far"]);
-        fs::write(origin.join("a.txt"), "far\n").unwrap();
-        git(&origin, &["commit", "-qam", "far"]);
+        let clone = ["clone", "-q", "-o", "upstream", "server", "project"];
+        git(&directory, &clone);
+        git(&server, &["checkout", "-q", "-b", "feature/far"]);
+        fs::write(server.join("a.txt"), "far\n").unwrap();
+        git(&server, &["commit", "-qam", "far"]);
         let read = || fs::read_to_string(project.join("a.txt")).unwrap();
 
         let system = system();
-        assert!(system.checkout(&project, "feature/far", false).is_err());
+        assert!(system.checkout(&project, "feature/far", None).is_err());
         assert_eq!(read(), "main\n");
-        system.checkout(&project, "feature/far", true).unwrap();
+        system
+            .checkout(&project, "feature/far", Some("upstream"))
+            .unwrap();
         assert_eq!(read(), "far\n");
         let head = ["rev-parse", "--abbrev-ref", "HEAD"];
         let upstream = ["rev-parse", "--abbrev-ref", "@{upstream}"];
         assert_eq!(git(&project, &head), "feature/far");
-        assert_eq!(git(&project, &upstream), "origin/feature/far");
-        system.checkout(&project, "main", false).unwrap();
+        assert_eq!(git(&project, &upstream), "upstream/feature/far");
+        system.checkout(&project, "main", None).unwrap();
         assert_eq!(
             (git(&project, &head).as_str(), &*read()),
             ("main", "main\n")
         );
-        assert!(system.checkout(&project, "missing", true).is_err());
+        assert!(
+            system
+                .checkout(&project, "missing", Some("upstream"))
+                .is_err()
+        );
         assert_eq!(git(&project, &head), "main");
     }
 
@@ -682,7 +685,7 @@ mod tests {
         run(&[&author[..], &["commit", "-q", "-m", "начало"]].concat());
         fs::write(project.join("docs"), "правка\n").unwrap();
         let system = RealSystem::new(None, Arc::new(|| {}));
-        assert!(system.checkout(&project, "docs", false).is_err());
+        assert!(system.checkout(&project, "docs", None).is_err());
         assert_eq!(
             fs::read_to_string(project.join("docs")).unwrap(),
             "правка\n"

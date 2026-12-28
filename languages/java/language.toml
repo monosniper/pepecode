@@ -1,6 +1,7 @@
 name = "Java"
 order = 19
 extensions = ["java"]
+icon = "logo-java"
 line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4

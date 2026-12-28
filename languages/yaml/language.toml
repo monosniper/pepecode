@@ -1,6 +1,8 @@
 name = "YAML"
 order = 11
 extensions = ["yaml", "yml"]
+icon = "logo-yaml"
+icon_color = "config"
 line_comment = "#"
 indent = 4
 format = "prettier"

@@ -4,7 +4,7 @@ pub(crate) mod tree;
 
 use std::path::PathBuf;
 
-use pepe_core::{Tree, is_outside_project};
+use pepe_core::Tree;
 
 use super::{
     FieldState, GhostButton, Painter, RowBackground, RowState, Surface, status_letter, visible_rows,
@@ -24,6 +24,7 @@ use crate::draw::{
     },
 };
 use crate::git_status::{GitStatus, SubmoduleState};
+use crate::project_files::is_outside_project;
 use crate::text::{UiText, t};
 
 /// Раскладка шапки панели файлов. Переключатель из одного варианта не показывается.

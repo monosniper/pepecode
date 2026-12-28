@@ -2,6 +2,8 @@ name = "INI"
 order = 18
 extensions = ["ini", "cfg", "conf", "properties", "env"]
 files = [".env", ".editorconfig", ".gitconfig", ".env.*"]
+icon = "sliders"
+icon_color = "config"
 # В файлах `.env` и `.properties` комментарий начинается только с `#`, а не с `;`.
 line_comment = "#"
 indent = 4

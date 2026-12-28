@@ -1,6 +1,9 @@
 name = "PHP"
 order = 1
 extensions = ["php"]
+icon = "logo-php"
+icon_color = "php"
+library_dirs = ["vendor"]
 line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4
@@ -10,6 +13,21 @@ imports = ["namespace_use_declaration", "use_declaration"]
 interfaces = ["interface_declaration"]
 methods = ["method_declaration"]
 format = "php-cs-fixer"
+
+# Объявление из ответа сервера завёрнуто ради разбора: `<?php namespace A; class B { ... }`.
+[hover]
+hidden = ["<?php"]
+wrapper = ["namespace *", "*{", "}"]
+
+# Правит файл на месте, а файл с синтаксической ошибкой пропускает и выходит без ошибки.
+[formatter]
+name = "php-cs-fixer"
+order = 3
+project_paths = ["vendor/bin/php-cs-fixer"]
+input = "copy"
+arguments = ["fix", "--no-interaction", "--no-ansi", "--using-cache=no", "--show-progress=none", "-vv", "{file}"]
+work_files = [".php-cs-fixer.php", ".php-cs-fixer.dist.php"]
+failure = "not fixed due to errors"
 
 [grammar]
 crate = "tree-sitter-php"

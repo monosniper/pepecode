@@ -676,7 +676,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RereadIn(encoding) => write!(f, "Reopen with {encoding}?"),
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} can't be read as {encoding}"),
         Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
-        Phrase::PushNew(value) => write!(f, "{value} is new on the server"),
+        Phrase::PushNew { branch, remote } => {
+            write!(f, "{branch} is new on {}", server(remote))
+        }
+        Phrase::PushToRemote(remote) => write!(f, "Push to {remote}"),
+        Phrase::UpdateFrom(remote) => write!(f, "Update Branch from {remote}"),
+        Phrase::FetchFrom(remote) => write!(f, "Fetch from {remote}"),
+        Phrase::Fetched("") => write!(f, "the branches are fetched"),
+        Phrase::Fetched(remote) => write!(f, "the branches are fetched from {remote}"),
+        Phrase::BranchNotOnServer(remote) => write!(f, "{} has no such branch", server(remote)),
+        Phrase::BranchNotFetched(remote) => write!(
+            f,
+            "The branch isn't fetched yet: use \"Fetch from {remote}\" first"
+        ),
         Phrase::Pushed { branch, count } => write!(
             f,
             "{branch}: {count} {} pushed",
@@ -899,5 +911,13 @@ fn places(count: usize) -> String {
     match count {
         1 => "1 place".to_owned(),
         count => format!("{count} places"),
+    }
+}
+
+/// Имя удалённого, а если оно пусто - просто сервер.
+fn server(remote: &str) -> &str {
+    match remote {
+        "" => "the server",
+        _ => remote,
     }
 }

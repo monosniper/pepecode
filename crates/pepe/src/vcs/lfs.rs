@@ -57,12 +57,14 @@ impl ComputeView<LfsPointers> for FoundLfsPointers {
 #[derive(Default)]
 pub(super) struct Pull {
     percent: usize,
+    remote: String,
 }
 
 impl ComputeView<LfsPull> for Pull {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> LfsPullView {
         LfsPullView {
             percent: self.percent,
+            remote: self.remote.clone(),
         }
     }
 }
@@ -172,7 +174,11 @@ impl Vcs {
         let write = (write.shown_as(WorkIndicator::PullingLfs))
             .stoppable()
             .changing_files();
-        self.lfs_pulls.insert(path.clone(), Pull::default(), cx);
+        let pull = Pull {
+            percent: 0,
+            remote: self.local_branches.remote().to_owned(),
+        };
+        self.lfs_pulls.insert(path.clone(), pull, cx);
         self.enqueue(write, Purpose::PullLfs(path), cx);
     }
 

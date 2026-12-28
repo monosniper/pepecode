@@ -100,7 +100,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
         (WorkQueue::Programs, Some("save dialog")) => Some("окно сохранения"),
         (WorkQueue::Programs, Some(name)) if session_work(name).is_some() => session_work(name),
-        (WorkQueue::Programs, Some("gitlab origin" | "gitlab status" | "github status")) => {
+        (WorkQueue::Programs, Some("gitlab remote" | "gitlab status" | "github status")) => {
             Some("подключения")
         }
         (WorkQueue::Programs, Some(name)) if name.contains("update") => Some("обновление"),
