@@ -36,9 +36,9 @@ pub fn file_command(path: &str) -> Vec<String> {
     with_format(&options, &["--", path])
 }
 
-/// Команда, которая перечисляет коммиты, менявшие строки `lines` (с нуля) файла `path` в последнем
-/// коммите.
-pub fn lines_command(path: &str, lines: &Range<usize>) -> Vec<String> {
+/// Команда, которая перечисляет коммиты, менявшие строки `lines` (с нуля) файла `path` в коммите
+/// `commit`.
+pub fn lines_command(commit: &str, path: &str, lines: &Range<usize>) -> Vec<String> {
     let count = format!("--max-count={MAX_COMMITS}");
     let range = format!(
         "-L{},{}:{path}",
@@ -47,7 +47,7 @@ pub fn lines_command(path: &str, lines: &Range<usize>) -> Vec<String> {
     );
     let options = ["-c", "core.quotePath=false", "log", &range, &count];
 
-    with_format(&options, &[])
+    with_format(&options, &[commit, "--"])
 }
 
 fn with_format(options: &[&str], paths: &[&str]) -> Vec<String> {
@@ -263,7 +263,7 @@ mod tests {
         );
         assert_eq!(commits[0].date.len(), "24.12.2026".len());
 
-        let lines = line_commits(&call(lines_command("новый", &(1..2))));
+        let lines = line_commits(&call(lines_command("HEAD", "новый", &(1..2))));
         let commit_fields: Vec<_> = (lines.iter())
             .map(|it| (&*it.commit.subject, &*it.path, it.lines.clone().unwrap()))
             .collect();
@@ -275,6 +275,10 @@ mod tests {
             ]
         );
         assert_eq!(lines[1].old_path, None);
+        let first_commit = &commits[3].commit.hash;
+        let lines = line_commits(&call(lines_command(first_commit, "мой файл", &(1..2))));
+        let subjects: Vec<_> = lines.iter().map(|it| &*it.commit.subject).collect();
+        assert_eq!(subjects, ["начало"], "строка в прежнем коммите");
 
         let base = &commits[3].commit.hash;
         let later_commits = commits_with_totals(&call(commits_after_command(base)));

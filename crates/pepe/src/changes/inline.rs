@@ -141,6 +141,8 @@ impl HeaderText {
 impl Changes {
     /// Изменения текста запроса сменились: составляет то, что в нём вставлено и свёрнуто.
     pub(super) fn sync_inline(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        // До сравнения: авторы строк другого прежнего текста в него не попадут.
+        self.ask_old_blames(path, cx);
         let is_review = (cx.read::<ComparedCommit>(&())).is_some_and(|it| it.is_review);
         let text = cx.read::<Text>(path);
         let known_text = self
@@ -190,6 +192,7 @@ impl Changes {
         let diff = Arc::new(InlineDiff {
             old: old.clone(),
             old_colors,
+            old_blames: known_text.old_blames.blames().cloned(),
             changes,
             folds,
         });

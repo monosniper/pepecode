@@ -31,6 +31,12 @@ fn caret_line_note(h: &Harness, name: &str) -> Option<(usize, String)> {
 /// Открывает `a.txt` и возвращает работу `name`, которую это начало; прочие кончены.
 pub(super) fn open_and_hold(h: &mut Harness, name: &str) -> RunnableWork {
     h.ask_open("a.txt", false);
+
+    hold(h, name)
+}
+
+/// Исполняет начатые работы, а работу `name` возвращает неисполненной.
+pub(super) fn hold(h: &mut Harness, name: &str) -> RunnableWork {
     let mut held_work = None;
     for _ in 0..20 {
         let works = h.exec.take_works();

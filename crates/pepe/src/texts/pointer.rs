@@ -197,18 +197,31 @@ impl RowLayout<'_> {
         at: Point,
         rect: Rect,
     ) -> Option<TooltipContent> {
-        let row = self.row_at_height(at.y - rect.y)?;
-        let (line, (left, _)) = self.note(decorations, &row, rect.area().width)?;
-        let (_, text) = decorations.line_end_note.as_ref()?;
+        let (width, y) = (rect.area().width, at.y - rect.y);
+        let (text, line, left, top) = match self.removed_line(decorations, y) {
+            Some(removed_line) => {
+                let (text, line, (left, _)) =
+                    self.removed_note(decorations, removed_line, width)?;
+
+                (text, line, left, removed_line.1)
+            }
+            None => {
+                let row = self.row_at_height(y)?;
+                let (line, (left, _)) = self.note(decorations, &row, width)?;
+                let (_, text) = decorations.line_end_note.as_ref()?;
+
+                (text.clone(), line, left, row.top)
+            }
+        };
         let note_rect = Rect::new(
             rect.x + f64::from(left),
-            rect.y + f64::from(row.top),
+            rect.y + f64::from(top),
             f64::from(line.width()),
             self.grid.line as f64,
         );
 
         note_rect.contains(at).then(|| TooltipContent {
-            text: TooltipText::Text(text.as_str().into()),
+            text: TooltipText::Text(text.into()),
             anchor: note_rect,
         })
     }
@@ -332,7 +345,7 @@ impl Texts {
         }
         let rect = place.at(now);
         // Пока текст выделяют мышью, полоса и значки под указателем не действуют.
-        if views.captured_source(&area) == Some(HitSpot::Text) {
+        if (views.captured_source(&area)).is_some_and(HitSpot::is_text) {
             return HitInfo {
                 cursor_icon: CursorIcon::Text,
                 autoscrolls: open_text.is_outside_text(at, rect, now, views),
@@ -384,6 +397,17 @@ impl Texts {
             return HitInfo {
                 tooltip,
                 ..button_hit(icon_spot)
+            };
+        }
+        if let Some((line, _)) = layout.removed_line(&decorations, at.y - rect.y) {
+            let position = open_text.caret_position_at(at, rect, now, views);
+
+            return HitInfo {
+                spot: HitSpot::RemovedLine(line),
+                cursor_icon: CursorIcon::Text,
+                click_group: (position.line, position.column),
+                tooltip: layout.note_tooltip_at(&decorations, at, rect),
+                ..text_hit
             };
         }
         if let Some(tooltip) = layout.note_tooltip_at(&decorations, at, rect) {
@@ -445,7 +469,7 @@ impl Texts {
             }),
             HitSpot::Docblock(line) => cx.send(HintsMsg::ToggleDoc(path.clone(), line)),
             HitSpot::DocblockLink(line, _) => self.press_link(path, line, at, cx),
-            HitSpot::Text => self.press_text(path, at, clicks, cx),
+            HitSpot::Text | HitSpot::RemovedLine(_) => self.press_text(path, at, clicks, cx),
             _ => {}
         }
     }

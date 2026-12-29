@@ -471,6 +471,7 @@ impl Preview {
                 tab_width: 4,
                 revert_label: None,
                 hovered: None,
+                removed_note: None,
             }
         });
         if let (Some(diff), Some(excerpt)) = (&mut diff, &excerpt) {

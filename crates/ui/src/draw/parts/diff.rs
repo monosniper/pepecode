@@ -11,7 +11,10 @@ use pepe_core::{
 
 use super::{GhostButton, Painter};
 use crate::{
-    draw::{Face, HAIRLINE_ALPHA, Icon, LineColors, PixelRect, Rect, Size, UiStyle},
+    draw::{
+        Face, HAIRLINE_ALPHA, Icon, LineColors, PixelRect, Rect, Size, UiStyle,
+        code::{NOTE_MIN, note_left},
+    },
     syntax::FileHighlight,
     text::Phrase,
 };
@@ -181,12 +184,28 @@ pub struct DiffView<'a> {
     /// Надпись кнопки отката; `None` - эти версии не правят.
     pub revert_label: Option<&'a str>,
     pub hovered: Option<DiffSpot>,
+    /// Подпись после конца удалённой строки под указателем.
+    pub removed_note: Option<&'a str>,
+}
+
+impl DiffSpot {
+    /// Изменение, к которому относится место.
+    fn change(self) -> Option<usize> {
+        match self {
+            DiffSpot::Change(change)
+            | DiffSpot::Removed { change, .. }
+            | DiffSpot::Revert(change) => Some(change),
+            DiffSpot::Fold(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffSpot {
     /// Изменение с этим номером.
     Change(usize),
+    /// Удалённая строка изменения.
+    Removed { line: usize, change: usize },
     /// Кнопка отката у изменения.
     Revert(usize),
     /// Свёрнутые строки, начиная с этой строки прежнего текста.
@@ -252,7 +271,7 @@ impl DiffView<'_> {
     }
 
     /// Видимые строки области высотой `height`: номер и верх.
-    fn visible(&self, height: usize) -> impl Iterator<Item = (usize, i32)> {
+    pub fn visible(&self, height: usize) -> impl Iterator<Item = (usize, i32)> {
         let first = self.edges.partition_point(|edges| edges.1 <= self.top);
         let bottom = self.top + height as f64;
         let edges = self.edges[first..].iter().enumerate();
@@ -318,7 +337,10 @@ impl DiffView<'_> {
 
         Some(match button.is_some_and(|rect| rect.contains(at)) {
             true => DiffSpot::Revert(change),
-            false => DiffSpot::Change(change),
+            false => match row {
+                DiffRow::Old { line, .. } => DiffSpot::Removed { line, change },
+                _ => DiffSpot::Change(change),
+            },
         })
     }
 
@@ -484,6 +506,32 @@ impl DiffView<'_> {
             }
             (painter.out).code(&laid_line, (-shift, line_top), theme.text, colors);
         });
+        let is_hovered =
+            matches!(self.hovered, Some(DiffSpot::Removed { line: it, .. }) if it == line);
+        if kind == LineKind::Old && is_hovered && !self.is_split {
+            let text_end = left - shift + laid_line.width();
+            self.paint_removed_note(painter, (text_end, edges.1), top);
+        }
+    }
+
+    /// Рисует подпись удалённой строки, текст которой кончается в `text_end`. Подпись не доходит до
+    /// места кнопки отката у края `right`.
+    fn paint_removed_note(&self, painter: &mut Painter, (text_end, right): (f32, f32), top: i32) {
+        let Some(note) = self.removed_note else {
+            return;
+        };
+        let scale = painter.style.scale;
+        let cell = painter.fonts.cell(scale);
+        let button_width =
+            (self.revert_label).map_or(0.0, |label| painter.labeled_width(Face::Label, label));
+        let left = note_left(text_end, cell, None, scale.ui);
+        let available_width = right - painter.scaled(REVERT_RIGHT) - button_width - cell - left;
+        if available_width < NOTE_MIN * cell {
+            return;
+        }
+        let label = (painter.fonts).fit(Face::Caption, note, available_width, scale);
+        let label_top = scale.centered(Face::Caption, top, painter.style.line());
+        (painter.out).text(&label, (left, label_top), painter.style.theme.dim);
     }
 
     fn paint_fold(
@@ -509,9 +557,8 @@ impl DiffView<'_> {
 
     /// Обводит изменение под указателем рамкой и рисует у него кнопку отката.
     fn paint_hovered_change(&self, painter: &mut Painter, (width, height): (f32, usize)) {
-        let (Some(label), Some(DiffSpot::Change(change) | DiffSpot::Revert(change))) =
-            (self.revert_label, self.hovered)
-        else {
+        let change = self.hovered.and_then(DiffSpot::change);
+        let Some((label, change)) = self.revert_label.zip(change) else {
             return;
         };
         let Some((top, bottom)) = self.change_edges(change) else {

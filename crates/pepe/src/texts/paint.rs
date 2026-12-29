@@ -1,7 +1,7 @@
 //! Рисование текста: ряды с фонами, подсветкой и подсказками, курсоры, колонки слева, докблоки и
 //! подпись строки.
 
-use std::{ops::RangeInclusive, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use pepe_core::{
     Editor, Inlay, TextPosition,
@@ -143,7 +143,7 @@ impl TextPainter<'_> {
                 self.paint_gutter(row, inline.as_ref(), out);
             }
             if let Some(painter) = &inline {
-                self.paint_inline_diff(painter, (visible_lines.clone(), rect.height), out);
+                self.paint_inline_diff(painter, (rect.width, rect.height), out);
             }
             for row in rows {
                 self.paint_change_mark(row, out);
@@ -560,22 +560,24 @@ impl TextPainter<'_> {
     fn paint_inline_diff(
         &self,
         painter: &InlinePainter,
-        (lines, height): (RangeInclusive<usize>, usize),
+        (width, height): (usize, usize),
         out: &mut DrawList,
     ) {
-        let (editor, line) = (self.editor(), self.layout.grid.line);
-        // Свёрнутое под последней видимой строкой кончается дальше неё.
-        let last = folded_span(editor, *lines.end()).map_or(*lines.end(), |(_, last)| last);
-        for gap in editor.gaps_between(*lines.start(), last) {
-            let top = self.layout.row_top(editor.gap_row(gap.next_line));
-            if top >= height as i32 {
-                break;
-            }
-            if top + (gap.rows * line) as i32 <= 0 {
-                continue;
-            }
+        let hovered_line = match self.hovered {
+            Some(HitSpot::RemovedLine(line)) => Some(line),
+            _ => None,
+        };
+        for (gap, top) in self.layout.visible_gaps(height) {
             if let Some(change) = painter.diff.removed_before(gap.next_line) {
                 painter.paint_removed(change, (top, height), out);
+                if let Some(line) = hovered_line.filter(|line| change.old.contains(line)) {
+                    let offset = (line - change.old.start) * self.layout.grid.line;
+                    let row = (line, top + offset as i32);
+                    let note = self.layout.removed_note(self.decorations, row, width);
+                    if let Some((_, note, at)) = note {
+                        out.text(&note, at, self.layout.style.theme.dim);
+                    }
+                }
             } else if let Some(fold) = painter.diff.fold_before(gap.next_line) {
                 let is_hovered = self.hovered == Some(HitSpot::UnchangedLines(fold.0));
                 painter.paint_fold(fold, (top, is_hovered), out);

@@ -305,7 +305,8 @@ impl Texts {
         scroll_mode: ScrollMode,
         cx: &mut Cx<Self>,
     ) {
-        if cx.views().captured_source(&text_area(path.clone())) == Some(HitSpot::Text) {
+        let captured_spot = cx.views().captured_source(&text_area(path.clone()));
+        if captured_spot.is_some_and(HitSpot::is_text) {
             cx.release_pointer();
         }
         self.run(path, command, scroll_mode, cx);

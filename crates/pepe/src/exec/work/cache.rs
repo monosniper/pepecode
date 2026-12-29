@@ -19,6 +19,8 @@ pub enum Invalidation {
 /// От чего зависит ответ.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DependsOn {
+    /// Ответ не устаревает: он о коммите, а тот не меняется.
+    Nothing,
     File(PathBuf),
     Project,
 }
@@ -95,6 +97,7 @@ impl<V> Default for AnswerCache<V> {
 impl<V> AnswerCache<V> {
     pub(super) fn version(&self, depends_on: &DependsOn) -> Version {
         match depends_on {
+            DependsOn::Nothing => Version::default(),
             DependsOn::File(path) => (
                 self.global_version,
                 self.file_versions.get(path).copied().unwrap_or(0),

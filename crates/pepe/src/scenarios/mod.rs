@@ -21,6 +21,7 @@ mod focus;
 mod formatting;
 mod found_bugs;
 mod frame_work;
+mod git_blame;
 mod git_branches;
 mod git_changes;
 mod git_diffs;

@@ -10,8 +10,9 @@ use pepe_core::{
 
 use super::gutter::numbers_width;
 use crate::{
+    blame::{Blame, Blames},
     draw::{
-        DrawList, Face, Fonts, Icon, LineColors, PixelRect, Size, UiStyle,
+        DrawList, Face, Fonts, Icon, Line, LineColors, PixelRect, Scale, Size, UiStyle,
         code::{FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD},
         parts::diff::{MAX_LINE_LEN, shown_cells},
     },
@@ -28,6 +29,8 @@ const FOLD_GAP: f32 = 6.0;
 pub struct InlineDiff {
     pub old: Snapshot,
     pub old_colors: Option<Arc<FileHighlight>>,
+    /// Авторы строк прежнего текста; `None` - неизвестны.
+    pub old_blames: Option<Arc<Blames>>,
     pub changes: Arc<Vec<LineChange>>,
     /// Свёрнутые строки без изменений: видимая строка перед ними и последняя из них.
     pub folds: Vec<(usize, usize)>,
@@ -35,13 +38,12 @@ pub struct InlineDiff {
 
 impl PartialEq for InlineDiff {
     fn eq(&self, other: &Self) -> bool {
-        let colors = (self.old_colors.as_ref()).zip(other.old_colors.as_ref());
-        let has_same_colors = match colors {
-            Some((colors, other)) => Arc::ptr_eq(colors, other),
-            None => self.old_colors.is_none() && other.old_colors.is_none(),
-        };
+        fn is_same<T>(one: &Option<Arc<T>>, other: &Option<Arc<T>>) -> bool {
+            one.as_ref().map(Arc::as_ptr) == other.as_ref().map(Arc::as_ptr)
+        }
 
-        has_same_colors
+        is_same(&self.old_colors, &other.old_colors)
+            && is_same(&self.old_blames, &other.old_blames)
             && Arc::ptr_eq(&self.changes, &other.changes)
             && self.old.revision() == other.old.revision()
             && self.folds == other.folds
@@ -84,6 +86,26 @@ impl InlineDiff {
         let widths = removed_lines.map(|line| shown_cells(&Lines::get(&self.old, line), tab_width));
 
         widths.max().unwrap_or(0)
+    }
+
+    /// Автор прежней строки `line`.
+    pub fn old_blame(&self, line: usize) -> Option<&Arc<Blame>> {
+        self.old_blames.as_ref()?.get(line)?.as_ref()
+    }
+
+    /// Раскладывает прежнюю строку `line`; возвращает и её показанный текст.
+    pub fn lay_old_line(
+        &self,
+        line: usize,
+        tab_width: usize,
+        (fonts, scale): (&Fonts, Scale),
+    ) -> (String, Arc<Line>) {
+        let text = Lines::get(&self.old, line);
+        let text: String = text.chars().take(MAX_LINE_LEN).collect();
+        let layout = (tab_width, 0, bidi::line_direction(&text));
+        let laid_line = fonts.lay_code(&text, layout, scale);
+
+        (text, laid_line)
     }
 
     /// Номер строки `line` в прежнем тексте; `None` - она новая.
@@ -193,12 +215,8 @@ impl InlinePainter<'_> {
         out.fill((0.0, width), top, line_height, theme.removed);
         self.paint_number(line, (self.number_edges().0, top), out);
         self.paint_sign("−", theme.deleted, top, out);
-        let text: String = Lines::get(&self.diff.old, line)
-            .chars()
-            .take(MAX_LINE_LEN)
-            .collect();
-        let direction = bidi::line_direction(&text);
-        let laid_line = (self.fonts).lay_code(&text, (tab_width, 0, direction), self.style.scale);
+        let (text, laid_line) =
+            (self.diff).lay_old_line(line, tab_width, (self.fonts, self.style.scale));
         let words = pair.map(|pair| word_changes(&text, &Lines::get(&self.new, pair)).0);
         let colors = (self.diff.old_colors.as_ref()).and_then(|colors| colors.get(line));
         let colors = colors.map(|spans| LineColors {

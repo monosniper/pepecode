@@ -6,6 +6,7 @@ use std::{
 };
 
 use pepe_lib::vcs::{
+    git::{self, Blames},
     history::FileCommit,
     merge_requests::RequestInfo,
     repository::Operation,
@@ -23,8 +24,10 @@ use crate::{
     exec::{
         ComponentId, SinglePublisher, ViewReader, ViewType,
         view::{AreaId, AreaKey},
+        work::{Answer, DependsOn, Query, WorkQueue},
     },
     files::view::{FileDecorations, FileDecorationsView},
+    system::GitOutput,
 };
 
 /// Сколько ждать после изменения: изменения подряд дают один вопрос о состояниях файлов.
@@ -91,6 +94,15 @@ pub struct BlameColumn;
 impl ViewType for BlameColumn {
     type Publisher = SinglePublisher<super::Vcs>;
     type Id = PathBuf;
+    type Value = BlameColumnView;
+}
+
+/// Колонка авторов включена: такая же стоит и во вкладке "Сравнение". Вида нет, если выключена.
+pub struct AuthorsColumn;
+
+impl ViewType for AuthorsColumn {
+    type Publisher = SinglePublisher<super::Vcs>;
+    type Id = ();
     type Value = BlameColumnView;
 }
 
@@ -175,6 +187,81 @@ impl ViewType for Repository {
     type Publisher = SinglePublisher<super::Vcs>;
     type Id = ();
     type Value = RepositoryView;
+}
+
+/// Файл, каким он записан в коммите.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommittedFile {
+    /// Корень рабочей копии.
+    pub toplevel: PathBuf,
+    /// Хеш коммита.
+    pub commit: String,
+    /// Путь файла в этом коммите от корня.
+    pub name: String,
+}
+
+impl CommittedFile {
+    /// Спрашивает git об авторах строк. Коммит не меняется, поэтому на сохранённый ответ git второй
+    /// раз не запускают.
+    fn blame_query(&self) -> Query<GitOutput> {
+        let CommittedFile {
+            toplevel,
+            commit,
+            name,
+        } = self.clone();
+        let question = format!("blame {commit} {}", toplevel.join(&name).display());
+
+        Query::revalidating(
+            WorkQueue::Git,
+            (DependsOn::Nothing, question),
+            move |system, known| {
+                known.unwrap_or_else(|| {
+                    let arguments = ["blame", "--porcelain", &commit, "--", &name];
+
+                    super::git_output(system, &toplevel, &arguments)
+                })
+            },
+        )
+    }
+}
+
+/// Авторы строк файла из коммита: о каком файле спросили и что ответил git.
+#[derive(Debug, Default)]
+pub struct CommittedBlames {
+    file: Option<CommittedFile>,
+    blames: Option<Arc<Blames>>,
+}
+
+impl CommittedBlames {
+    /// Авторы строк файла `file`, о которых ещё не спросили; `None` - ничьи.
+    pub fn of(file: Option<CommittedFile>) -> Self {
+        CommittedBlames { file, blames: None }
+    }
+
+    pub fn is_of(&self, file: Option<&CommittedFile>) -> bool {
+        self.file.as_ref() == file
+    }
+
+    /// Запрос об авторах; `None` - спрашивать не о чем.
+    pub fn query(&self) -> Option<Query<GitOutput>> {
+        self.file.as_ref().map(CommittedFile::blame_query)
+    }
+
+    /// Те же авторы, когда пришёл ответ о файле `file`; `None` - git не ответил, или ответ о прежнем
+    /// файле.
+    pub fn answered(&self, file: &CommittedFile, answer: Answer<GitOutput>) -> Option<Self> {
+        let output = super::output_or_none(answer).filter(|_| self.is_of(Some(file)))?;
+
+        Some(CommittedBlames {
+            file: self.file.clone(),
+            blames: Some(Arc::new(git::blame(&output))),
+        })
+    }
+
+    /// `None` - ответа ещё нет.
+    pub fn blames(&self) -> Option<&Arc<Blames>> {
+        self.blames.as_ref()
+    }
 }
 
 /// Репозиторий файла `path` - основной или подмодуль - и коммит, от которого считаются изменения.

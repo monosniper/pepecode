@@ -2,32 +2,38 @@
 
 use super::Painter;
 use crate::{
-    blame::Blames,
+    blame::{Blame, Blames},
     draw::{Face, PixelRect, canvas::blend},
 };
 
+/// Подписанный ряд колонки.
+pub struct AuthorRow<'a> {
+    pub top: i32,
+    pub blame: &'a Blame,
+    pub is_hovered: bool,
+}
+
 impl Painter<'_> {
-    /// Рисует колонку в `rect` с рядами высотой `row_height`. У каждого ряда - верх, строка файла и первый
-    /// ли это ряд строки. Автор строки `hovered_line` под указателем. Подписаны первые ряды строк и самый верхний видимый.
-    pub fn authors(
+    /// Рисует колонку в `rect` с рядами высотой `row_height`. Цвет ряда - по давности правки среди
+    /// правок за время `time_range`.
+    pub fn authors<'a>(
         &mut self,
         rect: PixelRect,
         row_height: usize,
-        (blames, hovered_line): (&Blames, Option<usize>),
-        rows: impl Iterator<Item = (i32, usize, bool)>,
+        time_range: (u64, u64),
+        rows: impl Iterator<Item = AuthorRow<'a>>,
     ) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let PixelRect { width, height, .. } = rect;
         self.out
             .fill((0.0, width as f32), 0, height, theme.background);
         let padding = PAD * scale.ui;
-        let time_range = time_range(blames);
-        for (row_index, (row_top, line, is_first_row)) in rows.enumerate() {
-            let blame = (blames.get(line).and_then(Option::as_ref))
-                .filter(|_| is_first_row || row_index == 0);
-            let Some(blame) = blame else {
-                continue;
-            };
+        for row in rows {
+            let AuthorRow {
+                top: row_top,
+                blame,
+                is_hovered,
+            } = row;
             let freshness = freshness(blame.time, time_range);
             let background = blend(theme.blame_old, theme.blame_new, (freshness * 255.0) as u32);
             self.out
@@ -45,7 +51,6 @@ impl Painter<'_> {
                 .fonts
                 .fit(Face::Caption, &blame.label, max_width, scale);
             let at = (padding, scale.centered(Face::Caption, row_top, row_height));
-            let is_hovered = hovered_line == Some(line);
             self.out
                 .text(&label, at, if is_hovered { theme.text } else { theme.dim });
             if is_hovered {
@@ -60,9 +65,9 @@ impl Painter<'_> {
 /// Отступы подписей от краёв колонки и между автором и датой.
 pub(crate) const PAD: f32 = 6.0;
 
-/// Время самой старой и самой новой правки среди строк файла, у которых есть автор.
-pub(crate) fn time_range(blames: &Blames) -> (u64, u64) {
-    let times = blames.iter().flatten().map(|blame| blame.time);
+/// Время самой старой и самой новой правки среди строк, у которых есть автор.
+pub fn blame_time_range<'a>(blames: impl IntoIterator<Item = &'a Blames>) -> (u64, u64) {
+    let times = (blames.into_iter().flatten().flatten()).map(|blame| blame.time);
 
     times.fold((u64::MAX, 0), |(oldest, newest), time| {
         (oldest.min(time), newest.max(time))

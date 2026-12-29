@@ -274,3 +274,22 @@
 @ vcs/review.rs
 -        if !self.review().is_some_and(is_replaced) {
 +        if !self.review().is_some_and(is_replaced) || true {
+
+# vcs.24.01 авторы удалённых строк спрашиваются на каждую правку файла запроса
+@ changes/lines.rs
+-        if known_text.old_blames.is_of(Some(&file)) {
++        if false {
+
+# vcs.24.02 перемена в .git старит авторов прежней версии
+@ vcs/view.rs
+-            (DependsOn::Nothing, question),
++            (DependsOn::Project, question),
+
+# vcs.24.03 пропавший ответ об авторах удалённых строк не спрашивают заново
+@ changes/mod.rs
+-        self.ask_lost_blames(cx);
+
+# vcs.24.04 нажатие на удалённую строку не ставит курсор
+@ texts/pointer.rs
+-            HitSpot::Text | HitSpot::RemovedLine(_) => self.press_text(path, at, clicks, cx),
++            HitSpot::Text => self.press_text(path, at, clicks, cx),
