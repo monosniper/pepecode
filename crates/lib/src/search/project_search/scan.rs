@@ -18,6 +18,7 @@ use std::{
 use pepe_core::{Query, Snapshot};
 
 use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE, MAX_SOURCE_LEN};
+use crate::infra::process_log::ProcessLog;
 use crate::search::{
     files::{ProjectFiles, project_files},
     scope::SearchScope,
@@ -219,6 +220,7 @@ pub(super) fn read_while_fresh(
     is_stale: &(dyn Fn() -> bool + Sync),
     read: impl FnOnce(ChildStdout),
 ) -> Option<()> {
+    let process_log = ProcessLog::start(command);
     let mut child = (crate::platform::own_group(command))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -242,6 +244,7 @@ pub(super) fn read_while_fresh(
         });
     }
     crate::infra::process::end(child);
+    process_log.into_iter().for_each(ProcessLog::stopped);
 
     Some(())
 }

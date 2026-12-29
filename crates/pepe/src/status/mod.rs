@@ -3,17 +3,19 @@
 mod bar;
 pub mod msg;
 pub mod view;
+mod work_log;
 
 use std::{path::PathBuf, time::Instant};
 
 use bar::Bar;
 use msg::StatusMsg;
-use pepe_lib::infra::panics::internal_error;
+use pepe_lib::infra::{log, panics::internal_error};
 use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Tone},
     text::{Phrase, UiText, t},
 };
 use view::{Notice, NoticeView, SPINNER_INTERVAL, STATUS_AREA, current_indicator};
+use work_log::LoggedWork;
 
 use crate::{
     disk::{
@@ -54,6 +56,8 @@ pub struct Status {
     /// С какого времени без перерыва показан значок работы: от него считаются кадры вращения.
     indicator_since: Option<Instant>,
     journal: Option<PathBuf>,
+    /// Показанная работа, о которой сказано в журнале; только в режиме отладки.
+    logged_work: Option<LoggedWork>,
     /// Показано сообщение о внутренней ошибке: команда из того же действия, что её вызвало,
     /// сообщения не убирает.
     shows_internal_error: bool,
@@ -106,6 +110,7 @@ impl Default for Status {
             write_failures: Vec::new(),
             indicator_since: None,
             journal: None,
+            logged_work: None,
             shows_internal_error: false,
         }
     }
@@ -223,6 +228,9 @@ impl Component for Status {
                 let shown_at = current_indicator(&cx.views()).map(|_| cx.now);
                 self.indicator_since =
                     shown_at.map(|shown_at| self.indicator_since.unwrap_or(shown_at));
+                if log::is_debug() {
+                    self.log_work(cx.now, &cx.views());
+                }
             }
             _ => {}
         }

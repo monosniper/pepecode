@@ -25,6 +25,17 @@ pub struct Launch {
 #[derive(Debug, PartialEq)]
 pub struct LaunchError(pub String, pub u8);
 
+/// Ключ режима отладки: с ним журнал подробнее.
+const DEBUG_FLAG: &str = "--debug";
+
+/// Убирает из `arguments` ключ режима отладки; `true` - он там был.
+pub fn take_debug_flag(arguments: &mut Vec<OsString>) -> bool {
+    let count = arguments.len();
+    arguments.retain(|argument| argument != DEBUG_FLAG);
+
+    arguments.len() < count
+}
+
 /// Ответ на ключ `argument`, после которого редактор завершается: версия, справка или отказ.
 /// `None` - это не ключ, а путь.
 pub fn flag_answer(argument: Option<&OsStr>) -> Option<Result<String, LaunchError>> {
@@ -170,7 +181,11 @@ mod tests {
         let version = answer("--version").unwrap().unwrap();
         assert_eq!(version, format!("pepe {}", AppVersion::current()));
         let help = answer("--help").unwrap().unwrap();
-        assert!(help.contains("--version") && help.contains("--help"));
+        assert!(
+            ["--version", "--help", DEBUG_FLAG]
+                .iter()
+                .all(|flag| help.contains(flag))
+        );
         for flag in ["-", "-v", "--versions"] {
             let error = answer(flag).unwrap().unwrap_err();
             assert!(
@@ -183,6 +198,20 @@ mod tests {
         assert_eq!(answer("проект"), None);
         assert_eq!(answer("./-v"), None);
         assert_eq!(flag_answer(None), None);
+    }
+
+    #[test]
+    fn debug_flag_goes_with_any_other_argument() {
+        for (words, others) in [
+            (&["--debug"][..], &[][..]),
+            (&["--debug", "проект"], &["проект"]),
+            (&["проект", "--debug"], &["проект"]),
+        ] {
+            let mut arguments: Vec<OsString> = words.iter().map(OsString::from).collect();
+            assert!(take_debug_flag(&mut arguments), "{words:?}");
+            assert_eq!(arguments, others);
+        }
+        assert!(!take_debug_flag(&mut vec!["./--debug".into()]));
     }
 
     #[test]

@@ -10,9 +10,9 @@ import re
 import sys
 
 CYRILLIC = re.compile('[А-Яа-яЁё]')
-# Вызовы, тексты которых попадают не в интерфейс, а в журнал pepe.log и в трассу: log!, имена
-# потоков, сообщения паник.
-JOURNAL_CALL = re.compile(r'(log!|panic!|unreachable!|assert!|assert_eq!|assert_ne!|debug_assert!|expect|spawn)\(')
+# Вызовы, тексты которых попадают не в интерфейс, а в журнал pepe.log и в трассу: log!,
+# debug_log!, имена потоков, сообщения паник.
+JOURNAL_CALL = re.compile(r'(log!|debug_log!|panic!|unreachable!|assert!|assert_eq!|assert_ne!|debug_assert!|expect|spawn)\(')
 # Имена потоков и сроков в постоянных `..._THREAD` и `..._DEADLINE` тоже видны только в журнале.
 JOURNAL_CONSTANT = re.compile(r'const \w*_(THREAD|DEADLINE): &str = "[^"]*";')
 # Пометки кода, который не входит в обычную сборку. Вторая стоит в pepe-lib у помощников, которые

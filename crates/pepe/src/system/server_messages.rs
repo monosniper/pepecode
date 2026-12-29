@@ -195,6 +195,12 @@ pub enum ServerEvent {
     NotStarted(String),
     /// Ход работы, её метка и выполненная доля в процентах.
     Progress(Progress, String, Option<u64>),
+    /// Чем занята работа с меткой `token`: приходит перед `Progress` и только в режиме отладки.
+    WorkDescription {
+        token: String,
+        title: Option<String>,
+        message: Option<String>,
+    },
     /// Замечания к файлу; без ревизии - сервер читал файл с диска.
     Problems {
         path: PathBuf,
@@ -212,6 +218,22 @@ pub fn refusal(message: &Value) -> Option<String> {
 }
 
 impl ServerEvent {
+    /// Название и пояснение работы из уведомления `$/progress`; `None` - в `message` их нет.
+    pub fn work_description(message: &Value) -> Option<ServerEvent> {
+        let (kind, _) = lsp::progress(message)?;
+        let text = |name: &str| {
+            let text = message.pointer("/params/value")?.get(name)?.as_str()?;
+
+            Some(text.to_owned())
+        };
+
+        (kind != Progress::End).then(|| ServerEvent::WorkDescription {
+            token: lsp::progress_token(message),
+            title: text("title"),
+            message: text("message"),
+        })
+    }
+
     /// Разбирает ответ на приветствие.
     pub fn from_initialize(message: &mut Value) -> ServerEvent {
         if let Some(refusal) = refusal(message) {

@@ -12,7 +12,7 @@ use std::{
 
 use super::{Description, UpdateError};
 use crate::{
-    infra::process,
+    infra::{process, process_log::ProcessLog},
     platform::{self, own_group},
     text::{UiText, t},
 };
@@ -104,8 +104,9 @@ fn run_curl(
         description.url.as_ref(),
     ];
     let mut command = Command::new(curl);
+    command.args(arguments);
+    let process_log = ProcessLog::start(&command);
     let mut child = own_group(&mut command)
-        .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -117,18 +118,23 @@ fn run_curl(
         }
         if !is_needed() {
             process::end(child);
+            process_log.into_iter().for_each(ProcessLog::stopped);
 
             return Err(UpdateError::Cancelled);
         }
         // Узел мог не назвать размер ответа, тогда предел `curl` не действует.
         if downloaded_size() > description.size {
             process::end(child);
+            process_log.into_iter().for_each(ProcessLog::stopped);
 
             return Err(UpdateError::BadArchive);
         }
         report(downloaded_size());
         thread::sleep(PROGRESS_INTERVAL);
     };
+    if let Some(process_log) = process_log {
+        process_log.exited(status);
+    }
     if status.success() {
         report(downloaded_size());
 

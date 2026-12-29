@@ -298,6 +298,8 @@ pub(super) const fn text(key: UiText) -> &'static str {
 
 ПУТЬ - файл или директория проекта; без него открывается последний проект.
 
+  --debug    писать подробности в журнал ~/.local/state/pepe/pepe.log
+             (то же - PEPE_DEBUG=1)
   --version  напечатать версию
   --help     напечатать эту справку",
         UiText::GrammarsOutdated => "грамматики устарели, пересобрать: tools/grammars.py",

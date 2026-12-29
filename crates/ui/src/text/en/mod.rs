@@ -298,6 +298,8 @@ Usage: pepe [PATH]
 
 PATH is a file or a project folder; without it, the last project opens.
 
+  --debug    write details to the log, ~/.local/state/pepe/pepe.log
+             (same as PEPE_DEBUG=1)
   --version  print the version
   --help     print this help",
         UiText::GrammarsOutdated => "Highlighting grammars are outdated, rebuild them: tools/grammars.py",
