@@ -110,10 +110,12 @@ impl Painter<'_> {
             width: (right - left) as usize,
             height: rows_height,
         };
-        self.part(rows_area, |painter| {
-            if let Some(notice) = archive.notice {
-                return painter.notice((rows_area.width, rows_area.height), notice);
-            }
+        if let Some(notice) = archive.notice {
+            let size = (rows_area.width, rows_area.height);
+
+            return self.part(rows_area, |painter| painter.notice(size, notice));
+        }
+        self.viewport(rows_area, |painter| {
             let padding = padding - border as f32;
             let size_right = size_right - left - border as f32;
             for (index, row_top) in

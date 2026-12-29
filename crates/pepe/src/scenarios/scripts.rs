@@ -49,23 +49,14 @@ fn fills(h: &Harness, name: &str, color: u32) -> Vec<(i32, i32, i32)> {
     let viewport = h.see::<Viewport>(&h.path(name)).unwrap();
     let (cell, gutter) = (viewport.grid.cell, viewport.grid.gutter);
     let in_cells = |x: f32| (x / cell).round() as i32;
-    let area = h.text_area(name);
-    let items = h.exec.drawn(&area).flat_map(DrawList::items);
+    let fills = exact_fills(h, name, color).into_iter();
+    let fills = fills.map(|((left, right), top, _)| {
+        let row = top / viewport.grid.line as i32;
 
-    (items.filter_map(|item| match item {
-        Item::Fill {
-            edges,
-            top,
-            color: item_color,
-            ..
-        } if *item_color == color => Some((
-            in_cells(edges.0 - gutter),
-            in_cells(edges.1 - edges.0),
-            *top / viewport.grid.line as i32,
-        )),
-        _ => None,
-    }))
-    .collect()
+        (in_cells(left - gutter), in_cells(right - left), row)
+    });
+
+    fills.collect()
 }
 
 fn selection(h: &Harness, name: &str) -> Vec<(i32, i32, i32)> {
@@ -728,15 +719,21 @@ fn found_words_are_marked_in_wrapped_and_shifted_lines() {
 /// Заливки области текста цвета `color`: края, верх и высота в точках.
 fn exact_fills(h: &Harness, name: &str, color: u32) -> Vec<((f32, f32), i32, usize)> {
     let area = h.text_area(name);
-    let items = h.exec.drawn(&area).flat_map(DrawList::items);
+    let place = crate::exec::place_of(&h.exec, &area).unwrap().area();
+    let items = h.exec.drawn(&area).flat_map(DrawList::placed);
 
-    (items.filter_map(|item| match item {
+    (items.filter_map(|(corner, item)| match item {
         Item::Fill {
             edges,
             top,
             height,
             color: item_color,
-        } if *item_color == color => Some((*edges, *top, *height)),
+        } if *item_color == color => {
+            let left = corner.0 as f32 - place.left as f32;
+            let top = corner.1 as i32 - place.top as i32 + top;
+
+            Some(((left + edges.0, left + edges.1), top, *height))
+        }
         _ => None,
     }))
     .collect()

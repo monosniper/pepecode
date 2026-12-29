@@ -66,7 +66,7 @@ impl ListArea {
     }
 
     /// Рисует через `draw` строки внутри полосы шириной `width`.
-    pub(super) fn part(
+    pub(super) fn viewport(
         &self,
         painter: &mut Painter,
         width: usize,
@@ -78,7 +78,7 @@ impl ListArea {
             width,
             height: self.height,
         };
-        painter.part(rect, draw);
+        painter.viewport(rect, draw);
     }
 }
 

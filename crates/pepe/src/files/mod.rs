@@ -485,7 +485,7 @@ impl Component for Files {
                 let (tree_area, top): (draw::PixelRect, f64) =
                     (rect.area(), tree_state.scroll.drawn_top(now));
                 let name_colors = names(views);
-                painter.part(tree_area, |painter| {
+                painter.viewport(tree_area, |painter| {
                     painter.tree(
                         tree_area,
                         (

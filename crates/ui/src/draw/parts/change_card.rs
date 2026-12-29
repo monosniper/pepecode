@@ -264,7 +264,7 @@ impl ChangeCard<'_> {
             height: (visible_bottom - visible_top) as usize,
         };
         let first = top.max(0.0) as usize;
-        painter.part(body, |painter| {
+        painter.viewport(body, |painter| {
             for (index, old) in self.lines.iter().enumerate().skip(first) {
                 let offset = ((index as f64 - top) * line_height as f64).round() as i32;
                 let row_top = body_top - visible_top + offset;

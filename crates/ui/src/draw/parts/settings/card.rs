@@ -76,7 +76,7 @@ pub(super) fn paint_card(
                 height: code_height.saturating_sub(hidden_above as usize),
             };
             let line_height = scale.size(16.0);
-            painter.part(clip, |painter| {
+            painter.viewport(clip, |painter| {
                 for (line_index, words) in card.sample.iter().enumerate() {
                     let mut word_left = 12.0 * ui;
                     let row_top =
@@ -317,7 +317,7 @@ mod tests {
             .unwrap();
         assert_eq!(first.top, top as i32 + 12, "строка на своём месте");
         let clip_bottom = out.items().iter().find_map(|item| match item {
-            Item::BeginClip(area) => Some(area.top + area.height),
+            Item::BeginClip(area, _) => Some(area.top + area.height),
             _ => None,
         });
         let caption_top = (top + height - 28.0) as usize;

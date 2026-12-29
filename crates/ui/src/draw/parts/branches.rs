@@ -209,7 +209,7 @@ impl BranchesLayout {
             rect.left + painter.scaled(INSET),
             rect.right() - painter.scaled(INSET),
         );
-        painter.part(list, |painter| {
+        painter.viewport(list, |painter| {
             let mut is_empty = true;
             for (index, line, top) in lines {
                 is_empty = false;

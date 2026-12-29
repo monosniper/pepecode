@@ -515,7 +515,7 @@ fn preview_block_moves_sideways_in_every_pane() {
             // Место блока - самая узкая обрезка: справа и слева от него ещё поля документа.
             let items = h.exec.drawn(&area).flat_map(|list| list.items());
             let clips = items.filter_map(|item| match item {
-                Item::BeginClip(clip) => Some(clip),
+                Item::BeginClip(clip, _) => Some(clip),
                 _ => None,
             });
             let block = clips.min_by_key(|clip| clip.width).expect("блок обрезан");

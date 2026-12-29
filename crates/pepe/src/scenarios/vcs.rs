@@ -760,7 +760,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         let items = h.exec.drawn(&authors_column).flat_map(|it| it.items());
         let clip_rights: Vec<usize> = items
             .filter_map(|it| match it {
-                Item::BeginClip(area) => Some(area.left + area.width),
+                Item::BeginClip(area, _) => Some(area.left + area.width),
                 _ => None,
             })
             .collect();

@@ -82,13 +82,11 @@ fn text_origin(h: &Harness) -> (f64, f64) {
 fn thumbs(h: &Harness) -> Vec<(Rect, u32)> {
     let preview_area = area(h);
     let place = preview_rect(h);
-    let (mut origins, mut thumbs) = (vec![(0.0, 0.0)], Vec::new());
+    let mut thumbs = Vec::new();
     let mut lists = h.exec.drawn(&preview_area);
-    for item in lists.next().unwrap().items() {
-        let (x, y) = *origins.last().unwrap();
+    for (corner, item) in lists.next().unwrap().placed() {
+        let (x, y) = (corner.0 as f64, corner.1 as f64);
         match item {
-            Item::BeginClip(clip) => origins.push((x + clip.left as f64, y + clip.top as f64)),
-            Item::EndClip => _ = origins.pop(),
             Item::Pill {
                 edges,
                 top,

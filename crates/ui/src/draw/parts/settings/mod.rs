@@ -336,7 +336,7 @@ impl SettingsLayout {
                     width,
                     height: height.saturating_sub(body),
                 };
-                painter.part(area, |painter| {
+                painter.viewport(area, |painter| {
                     let rows = (rows, form.scroll);
                     row::rows(painter, (frame, area.height), (form, rows), hovered);
                 });

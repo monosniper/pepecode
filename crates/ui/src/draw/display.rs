@@ -11,7 +11,7 @@ use crate::{draw::parts::viewer::image::ZoomState, picture::Picture, syntax::Spa
 pub enum Item {
     /// Начинает вложенную область, которая длится до своего `EndClip`. Места отсчитываются от её
     /// угла, и за её края рисунок не выходит.
-    BeginClip(PixelRect),
+    BeginClip(PixelRect, ClipKind),
     EndClip,
     Fill {
         edges: (f32, f32),
@@ -120,6 +120,15 @@ pub enum Item {
     },
 }
 
+/// Как содержимое вложенной области относится к её краям.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipKind {
+    /// Часть, которая раскладывает содержимое в свой размер: надписи помещаются в неё целиком.
+    Part,
+    /// Окно, под которым содержимое сдвигается: надписи у его краёв бывают видны частично.
+    Viewport,
+}
+
 /// Цвета подсветки строки: участки в байтах строки файла и байт, с которого начинается разложенный
 /// текст.
 #[derive(Clone, Debug)]
@@ -151,9 +160,18 @@ impl DrawList {
         self.items.push(item);
     }
 
-    /// Рисует через `draw` внутри `rect` этой области.
+    /// Рисует через `draw` внутри `rect` этой области то, что раскладывается в её размер.
     pub fn part(&mut self, rect: PixelRect, draw: impl FnOnce(&mut DrawList)) {
-        self.push(Item::BeginClip(rect));
+        self.clip((rect, ClipKind::Part), draw);
+    }
+
+    /// Рисует через `draw` внутри `rect` этой области то, что под ней сдвигается.
+    pub fn viewport(&mut self, rect: PixelRect, draw: impl FnOnce(&mut DrawList)) {
+        self.clip((rect, ClipKind::Viewport), draw);
+    }
+
+    fn clip(&mut self, (rect, kind): (PixelRect, ClipKind), draw: impl FnOnce(&mut DrawList)) {
+        self.push(Item::BeginClip(rect, kind));
         draw(self);
         self.push(Item::EndClip);
     }
@@ -221,7 +239,7 @@ impl DrawList {
         for item in &self.items[..item_count] {
             let (x, y) = origins.last().copied().unwrap_or_default();
             match item {
-                Item::BeginClip(area) => origins.push((x + area.left, y + area.top)),
+                Item::BeginClip(area, _) => origins.push((x + area.left, y + area.top)),
                 Item::EndClip => _ = origins.pop(),
                 _ => {}
             }
@@ -235,28 +253,39 @@ impl DrawList {
         &self.items
     }
 
+    /// Примитивы по порядку рисования, без границ вложенных областей; с каждым - угол области, в
+    /// которой он лежит, в координатах окна.
+    pub fn placed(&self) -> impl Iterator<Item = ((usize, usize), &Item)> {
+        let mut corners = vec![(0, 0)];
+
+        self.items.iter().filter_map(move |item| {
+            let (x, y) = corners.last().copied().unwrap_or_default();
+            match item {
+                Item::BeginClip(area, _) => corners.push((x + area.left, y + area.top)),
+                Item::EndClip => _ = corners.pop(),
+                item => return Some(((x, y), item)),
+            }
+
+            None
+        })
+    }
+
     /// Строки текста по порядку рисования.
     pub fn texts(&self) -> Vec<DrawnText<'_>> {
-        let (mut area_origins, mut texts) = (vec![(0, 0)], Vec::new());
-        for item in &self.items {
-            let (x, y) = area_origins.last().copied().unwrap_or_default();
-            match item {
-                Item::BeginClip(area) => area_origins.push((x + area.left, y + area.top)),
-                Item::EndClip => _ = area_origins.pop(),
-                Item::Text {
-                    line, at, color, ..
-                } => texts.push(DrawnText {
-                    text: line.text(),
-                    left: x as f32 + at.0,
-                    top: y as i32 + at.1,
-                    width: line.width(),
-                    color: *color,
-                }),
-                _ => {}
-            }
-        }
+        let texts = self.placed().filter_map(|((x, y), item)| match item {
+            Item::Text {
+                line, at, color, ..
+            } => Some(DrawnText {
+                text: line.text(),
+                left: x as f32 + at.0,
+                top: y as i32 + at.1,
+                width: line.width(),
+                color: *color,
+            }),
+            _ => None,
+        });
 
-        texts
+        texts.collect()
     }
 }
 

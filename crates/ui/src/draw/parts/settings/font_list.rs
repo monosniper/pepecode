@@ -208,7 +208,7 @@ impl FontListLayout {
             width: self.rect.right().ceil() as usize,
             height: list_height,
         };
-        painter.part(list, |painter| {
+        painter.viewport(list, |painter| {
             if view.fonts.is_empty() {
                 let row = self.row_rect(painter, 0);
                 let edges = (row.left, row.right());

@@ -357,7 +357,7 @@ impl RenamePreviewLayout {
         hovered: Option<RenamePreviewSpot>,
     ) {
         let rows_rect = self.rows_rect(painter);
-        painter.part(rows_rect, |painter| {
+        painter.viewport(rows_rect, |painter| {
             for (index, (row, edges)) in preview.rows.iter().zip(preview.edges).enumerate() {
                 let top = (edges.0 - preview.scroll_offset).round() as i32;
                 let bottom = edges.1 - preview.scroll_offset;

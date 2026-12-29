@@ -132,7 +132,7 @@ impl MarkdownPageTab {
         let area = column(rect, style.scale.ui);
         let document = document(&self.blocks, area.width, views);
         let top = self.scroll.drawn_top(now) as f32;
-        painter.part(area, |painter| {
+        painter.viewport(area, |painter| {
             painter.markdown_page((area.width, area.height), &document, top, None);
         });
     }

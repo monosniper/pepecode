@@ -136,7 +136,7 @@ pub fn paint(
         top: 0,
         ..rect
     };
-    out.part(text_area, |out| {
+    out.viewport(text_area, |out| {
         out.fill((0.0, rect.width as f32), top, height, theme.background);
         let margin = style.scale.size(MARGIN);
         let (block_top, block_height) = (top + margin as i32, height.saturating_sub(2 * margin));

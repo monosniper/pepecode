@@ -209,7 +209,7 @@ impl RequestsLayout {
         let edges = request_row_edges(painter, view);
         let first_recent = usize::from(view.rows.first().is_some_and(|row| row.is_new));
         let on_screen = |y: f64| (y - list_top).round() as i32;
-        painter.part(self.list, |painter| {
+        painter.viewport(self.list, |painter| {
             if let Some((top, _)) = edges.get(first_recent) {
                 let group_top = on_screen(*top) - scale.size(GROUP) as i32;
                 self.paint_group(painter, view.group, group_top);

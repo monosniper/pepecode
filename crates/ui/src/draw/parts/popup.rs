@@ -314,7 +314,7 @@ impl PopupLayout {
             width: rect.right().ceil().max(0.0) as usize,
             height,
         };
-        painter.part(list_rect, |painter| {
+        painter.viewport(list_rect, |painter| {
             if view.rows.is_empty() {
                 let row_edges = (rect.left + self.inset, rect.right() - self.inset);
                 painter.list_empty((row_edges, 0, row_height), t(EMPTY_LIST_TEXT));

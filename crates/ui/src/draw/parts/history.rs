@@ -172,7 +172,7 @@ impl HistoryLayout {
         self.paint_choice(painter, view, hovered);
         self.paint_field(painter, view.input);
         let row_height = scale.size(ROW);
-        painter.part(self.list, |painter| {
+        painter.viewport(self.list, |painter| {
             for (index, row, top) in rows {
                 let marks = (
                     index == selected,

@@ -157,11 +157,18 @@ pub struct Painter<'a> {
 }
 
 impl Painter<'_> {
-    /// Рисует через `draw` внутри `rect` этой области.
+    /// Рисует через `draw` внутри `rect` этой области то, что раскладывается в её размер.
     pub fn part(&mut self, rect: super::PixelRect, draw: impl FnOnce(&mut Painter)) {
         let (style, fonts) = (self.style, self.fonts);
         self.out
             .part(rect, |out| draw(&mut Painter { out, style, fonts }));
+    }
+
+    /// Рисует через `draw` внутри `rect` этой области то, что под ней сдвигается.
+    pub fn viewport(&mut self, rect: super::PixelRect, draw: impl FnOnce(&mut Painter)) {
+        let (style, fonts) = (self.style, self.fonts);
+        self.out
+            .viewport(rect, |out| draw(&mut Painter { out, style, fonts }));
     }
 
     pub fn width(&self, face: Face, text: &str) -> f32 {

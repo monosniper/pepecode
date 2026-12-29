@@ -731,7 +731,7 @@ impl Component for Vcs {
         // Правее колонки, над текстом, лежит только полоса перетаскивания.
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
         let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
-        painter.part(column_area, |painter| {
+        painter.viewport(column_area, |painter| {
             painter.authors(column_area, style.line(), time_range, rows)
         });
     }

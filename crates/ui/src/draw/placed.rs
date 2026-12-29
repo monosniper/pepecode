@@ -35,7 +35,7 @@ pub(super) fn placed_items<'a>(
         outer_areas.clear();
         for item in list.items() {
             match item {
-                Item::BeginClip(part) => {
+                Item::BeginClip(part, _) => {
                     outer_areas.push(area);
                     area = area.intersection(PixelRect {
                         left: area.left.saturating_add(part.left),
@@ -208,7 +208,7 @@ fn painted_bounds(item: &Item, style: &UiStyle) -> Option<(f32, f32, f32, f32)> 
         } => from_corner((at.0 as f32, at.1 as f32), (picture.width, rows)),
         Item::ScaledPicture { size, at, .. } => from_corner((at.0 as f32, at.1 as f32), size),
         Item::ZoomedPicture { room, .. } => from_corner((0.0, 0.0), room),
-        Item::Scrim(_) | Item::BeginClip(_) | Item::EndClip => return None,
+        Item::Scrim(_) | Item::BeginClip(..) | Item::EndClip => return None,
     })
 }
 
@@ -261,7 +261,7 @@ impl PlacedItem<'_> {
             }
         };
         match *self.item {
-            Item::BeginClip(_) | Item::EndClip | Item::Scrim(None) => {}
+            Item::BeginClip(..) | Item::EndClip | Item::Scrim(None) => {}
             Item::Fill {
                 edges,
                 top,

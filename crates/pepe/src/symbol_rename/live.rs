@@ -5,7 +5,10 @@ use std::{ops::Range, sync::Arc, time::Instant};
 
 use pepe_core::TextPosition;
 use pepe_ui::{
-    draw::{DrawList, Face, FieldLayout, FloatingShape, LineColors, Rect, UiStyle, parts::Painter},
+    draw::{
+        DrawList, Face, FieldLayout, FloatingShape, LineColors, PixelRect, Rect, UiStyle,
+        parts::Painter,
+    },
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };
@@ -14,7 +17,7 @@ use super::field::{ForeseenPlaces, RenameField};
 use crate::{
     exec::{ViewReader, view::Window},
     panes::view::text_area,
-    texts::view::{Row, Text, Viewport, ViewportView, decorations},
+    texts::view::{Grid, Row, Text, Viewport, decorations},
 };
 
 /// Размеры подсказки при масштабе 1: высота, поля, промежутки между частями и внутри них, отступ
@@ -99,14 +102,25 @@ impl RenameField {
             return;
         };
         let place = place.at(now);
-        let clip = place.area();
+        let area = place.area();
         let is_moving =
             viewport.vertical_animation.is_some() || viewport.horizontal_animation.is_some();
-        if is_moving || clip.is_empty() {
+        if is_moving || area.is_empty() {
             return;
         }
         let names = self.own_names();
-        out.part(clip, |out| {
+        // Код стоит правее колонок номеров и значков.
+        let gutter = (viewport.grid.gutter.round() as usize).min(area.width);
+        let clip = PixelRect {
+            left: area.left + gutter,
+            width: area.width - gutter,
+            ..area
+        };
+        let grid = Grid {
+            gutter: viewport.grid.gutter - gutter as f32,
+            ..viewport.grid
+        };
+        out.viewport(clip, |out| {
             let fonts = views.fonts();
             let painter = &mut Painter { out, style, fonts };
             for row in &viewport.rows {
@@ -114,7 +128,7 @@ impl RenameField {
                 if !pieces.is_empty() {
                     let field = field_layout.rect;
                     let edges = (field.right() - clip.left as f32, clip.width as f32);
-                    self.paint_row(painter, (row, viewport), &pieces, edges, (text, views));
+                    self.paint_row(painter, (row, grid), &pieces, edges, (text, views));
                 }
             }
         });
@@ -124,13 +138,12 @@ impl RenameField {
     fn paint_row(
         &self,
         painter: &mut Painter,
-        (row, viewport): (&Row, &ViewportView),
+        (row, grid): (&Row, Grid),
         pieces: &[Piece],
         (field_right, width): (f32, f32),
         (text, views): (&crate::texts::view::TextView, &ViewReader),
     ) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
-        let grid = viewport.grid;
         let origin = grid.gutter + row.continuation_indent - grid.shift;
         let mut left = origin + row.char_edge(pieces[0].chars.start);
         let line = text.snapshot.line(row.line);

@@ -110,7 +110,7 @@ impl TextBoxLayout {
             height: self.page() * self.row_height,
         };
         let fonts = painter.fonts;
-        painter.out.part(clip, |out| {
+        painter.out.viewport(clip, |out| {
             if input.text.is_empty() {
                 let line = fonts.lay(FACE, placeholder, scale);
                 out.text(&line, (0.0, 0), theme.dim);

@@ -477,7 +477,7 @@ pub(super) fn paint(
         width,
         height: height.saturating_sub(body),
     };
-    painter.part(area, |painter| {
+    painter.viewport(area, |painter| {
         let layout = ConnectionsLayout::new(frame, view, painter.style.scale.ui);
         let shift = -(scroll as i32);
         let state = |index: usize| {

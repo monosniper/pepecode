@@ -28,7 +28,10 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::{grid::RowLayout, view::Row};
+use super::{
+    grid::RowLayout,
+    view::{Grid, Row},
+};
 use crate::{
     exec::{
         ViewReader,
@@ -108,10 +111,9 @@ pub(super) struct TextPainter<'a> {
 impl TextPainter<'_> {
     /// Рисует весь текст в область `rect` списка `out`.
     pub(super) fn paint(&self, rect: PixelRect, out: &mut DrawList) {
-        out.part(rect, |out| {
-            let width = rect.width as f32;
+        out.viewport(rect, |out| {
             out.fill(
-                (0.0, width),
+                (0.0, rect.width as f32),
                 0,
                 rect.height,
                 self.layout.style.theme.background,
@@ -135,15 +137,19 @@ impl TextPainter<'_> {
                     from.line <= *visible_lines.end() && to.line >= *visible_lines.start()
                 });
             let selections: Vec<(TextPosition, TextPosition)> = selections.collect();
-            let inline = self.inline_painter(width);
+            let inline = self.inline_painter(rect.width as f32);
+            let (code, code_area) = self.code_part(rect);
             for row in rows {
                 if self.rendered_docblock(row.line).is_none() {
-                    self.paint_row(row, &selections, (width, inline.as_ref()), out);
+                    self.paint_row_fill(row, rect.width as f32, out);
+                    out.viewport(code_area, |out| {
+                        code.paint_row(row, &selections, inline.as_ref(), out);
+                    });
                 }
                 self.paint_gutter(row, inline.as_ref(), out);
             }
             if let Some(painter) = &inline {
-                self.paint_inline_diff(painter, (rect.width, rect.height), out);
+                self.paint_inline_diff(painter, (&code, code_area), out);
             }
             for row in rows {
                 self.paint_change_mark(row, out);
@@ -151,13 +157,43 @@ impl TextPainter<'_> {
             for row in rows.iter().filter(|row| row.row_in_line == 0) {
                 self.paint_docblock(row, rect, out);
             }
-            for row in rows {
-                self.paint_note(row, rect.width, out);
-            }
+            out.viewport(code_area, |out| {
+                for row in rows {
+                    code.paint_note(row, out);
+                }
+            });
             if let Some(alpha) = self.scrollbar_alpha {
                 self.paint_scrollbar((rect.width, rect.height), alpha, out);
             }
         });
+    }
+
+    /// Правая часть области `rect`, в которой код сдвигается вбок, - без колонок номеров и значков, -
+    /// и кто её рисует, отсчитывая места от её угла.
+    fn code_part(&self, rect: PixelRect) -> (TextPainter<'_>, PixelRect) {
+        let layout = &self.layout;
+        let left = (layout.grid.gutter.round() as usize).min(rect.width);
+        let width = rect.width - left;
+        let painter = TextPainter {
+            layout: RowLayout {
+                grid: Grid {
+                    gutter: layout.grid.gutter - left as f32,
+                    ..layout.grid
+                },
+                width,
+                preedit: layout.preedit.clone(),
+                ..*layout
+            },
+            ..*self
+        };
+        let area = PixelRect {
+            left,
+            top: 0,
+            width,
+            height: rect.height,
+        };
+
+        (painter, area)
     }
 
     /// Рисует полосу прокрутки и отметки строки курсора и замечаний; ошибки - поверх
@@ -209,13 +245,13 @@ impl TextPainter<'_> {
         &self,
         row: &Row,
         selections: &[(TextPosition, TextPosition)],
-        (width, inline): (f32, Option<&InlinePainter>),
+        inline: Option<&InlinePainter>,
         out: &mut DrawList,
     ) {
         let (style, grid) = (self.layout.style, self.layout.grid);
         let theme = &style.theme;
         let folded_label = folded_label(self.editor(), self.decorations, row);
-        self.paint_backgrounds(row, folded_label.as_deref(), width, out);
+        self.paint_backgrounds(row, folded_label.as_deref(), out);
         if let Some(inline) = inline {
             self.paint_changed_words(row, inline, out);
         }
@@ -343,17 +379,9 @@ impl TextPainter<'_> {
         self.layout.is_line_end(row)
     }
 
-    /// Рисует фоны под текстом: строки курсора, подписи свёрнутых строк,
-    /// найденного и слова-ссылки.
-    fn paint_backgrounds(
-        &self,
-        row: &Row,
-        folded_label: Option<&str>,
-        width: f32,
-        out: &mut DrawList,
-    ) {
-        let (style, grid) = (self.layout.style, self.layout.grid);
-        let (theme, ui) = (&style.theme, style.scale.ui);
+    /// Рисует фон ряда во всю ширину `width`: строки курсора и изменённой.
+    fn paint_row_fill(&self, row: &Row, width: f32, out: &mut DrawList) {
+        let (theme, grid) = (&self.layout.style.theme, self.layout.grid);
         let (top, height) = (row.top, grid.line);
         if row.line == self.editor().caret_position().line {
             out.fill((0.0, width), top, height, theme.current);
@@ -366,6 +394,13 @@ impl TextPainter<'_> {
         {
             out.fill((grid.gutter, width), top, height, fill.color(theme));
         }
+    }
+
+    /// Рисует фоны под текстом: подписи свёрнутых строк, найденного и слова-ссылки.
+    fn paint_backgrounds(&self, row: &Row, folded_label: Option<&str>, out: &mut DrawList) {
+        let (style, grid) = (self.layout.style, self.layout.grid);
+        let (theme, ui) = (&style.theme, style.scale.ui);
+        let (top, height) = (row.top, grid.line);
         if let Some(folded_label) = folded_label {
             let edges = self.layout.folded_label_edges(row, folded_label);
             let fill = match self.hovered == Some(HitSpot::FoldedLines(row.line)) {
@@ -561,23 +596,21 @@ impl TextPainter<'_> {
     fn paint_inline_diff(
         &self,
         painter: &InlinePainter,
-        (width, height): (usize, usize),
+        (code, code_area): (&TextPainter, PixelRect),
         out: &mut DrawList,
     ) {
         let hovered_line = match self.hovered {
             Some(HitSpot::RemovedLine(line)) => Some(line),
             _ => None,
         };
+        let height = code_area.height;
         for (gap, top) in self.layout.visible_gaps(height) {
             if let Some(change) = painter.diff.removed_before(gap.next_line) {
                 painter.paint_removed(change, (top, height), out);
                 if let Some(line) = hovered_line.filter(|line| change.old.contains(line)) {
                     let offset = (line - change.old.start) * self.layout.grid.line;
                     let row = (line, top + offset as i32);
-                    let note = self.layout.removed_note(self.decorations, row, width);
-                    if let Some((_, note, at)) = note {
-                        out.text(&note, at, self.layout.style.theme.dim);
-                    }
+                    out.viewport(code_area, |out| code.paint_removed_note(row, out));
                 }
             } else if let Some(fold) = painter.diff.fold_before(gap.next_line) {
                 let is_hovered = self.hovered == Some(HitSpot::UnchangedLines(fold.0));
@@ -756,9 +789,18 @@ impl TextPainter<'_> {
     }
 
     /// Рисует подпись после конца строки.
-    fn paint_note(&self, row: &Row, width: usize, out: &mut DrawList) {
-        if let Some((line, position)) = self.layout.note(self.decorations, row, width) {
-            out.text(&line, position, self.layout.style.theme.dim);
+    fn paint_note(&self, row: &Row, out: &mut DrawList) {
+        let layout = &self.layout;
+        if let Some((line, position)) = layout.note(self.decorations, row, layout.width) {
+            out.text(&line, position, layout.style.theme.dim);
+        }
+    }
+
+    /// Рисует подпись удалённой строки `row`: её номер в прежнем тексте и верх ряда.
+    fn paint_removed_note(&self, row: (usize, i32), out: &mut DrawList) {
+        let layout = &self.layout;
+        if let Some((_, note, at)) = layout.removed_note(self.decorations, row, layout.width) {
+            out.text(&note, at, layout.style.theme.dim);
         }
     }
 }

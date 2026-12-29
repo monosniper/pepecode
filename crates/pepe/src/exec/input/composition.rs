@@ -46,17 +46,20 @@ impl Exec {
         self.text_input_area().is_some()
     }
 
-    /// Место курсора, у которого метод ввода показывает свои окна; `None` - курсора не видно.
+    /// Место курсора, у которого метод ввода показывает свои окна, - в целых пикселях, как он
+    /// нарисован; `None` - курсора не видно.
     pub fn text_caret(&self) -> Option<Rect> {
         let mut lists = self.frame.iter().rev();
 
         lists.find_map(|(_, list)| {
             let (left, top, width, height) = list.text_caret()?;
 
+            let (left, right) = (left.round(), (left + width).round());
+
             Some(Rect::new(
                 left.into(),
                 top.into(),
-                width.into(),
+                (right - left).into(),
                 height as f64,
             ))
         })

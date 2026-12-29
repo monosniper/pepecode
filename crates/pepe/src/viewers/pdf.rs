@@ -15,7 +15,10 @@ use pepe_lib::viewers::pdf::{
     visible,
 };
 use pepe_ui::{
-    draw::parts::{Painter, PdfPages, PdfStrip},
+    draw::{
+        PixelRect,
+        parts::{Painter, PdfPages, PdfStrip},
+    },
     picture::Picture,
 };
 
@@ -325,9 +328,17 @@ impl PdfTab {
             width: frame.width,
             top: self.pages_scroll.drawn_top(now) * line,
         };
-        painter.pdf(size, pages);
         let thumbnail_spans = self.thumbnail_spans(frame);
-        painter.pdf_strip(size, self.strip_of(&thumbnail_spans, frame, now), hovered);
+        let area = PixelRect {
+            left: 0,
+            top: 0,
+            width: size.0,
+            height: size.1,
+        };
+        painter.viewport(area, |painter| {
+            painter.pdf(size, pages);
+            painter.pdf_strip(size, self.strip_of(&thumbnail_spans, frame, now), hovered);
+        });
     }
 
     /// Полоса миниатюр с местами `spans`, какой она нарисована в `now`.

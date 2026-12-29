@@ -196,7 +196,7 @@ impl Painter<'_> {
                 Some(wide_block) => {
                     let clip = wide_block.clip(height);
                     let left = line.left - wide_block.shift - clip.left as f32;
-                    self.part(clip, |painter| {
+                    self.viewport(clip, |painter| {
                         painter.markdown_line(line, (left, top), selection)
                     });
                 }

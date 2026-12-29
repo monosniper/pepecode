@@ -63,7 +63,7 @@ impl Painter<'_> {
             width: table_size.0,
             height: table_size.1,
         };
-        self.part(rect, |painter| painter.table_rows(table_size, text));
+        self.viewport(rect, |painter| painter.table_rows(table_size, text));
     }
 
     fn table_rows(&mut self, (width, height): (usize, usize), text: &TableText) {

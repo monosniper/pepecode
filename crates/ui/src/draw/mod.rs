@@ -30,7 +30,7 @@ pub use cosmic_text::fontdb::Source as FontSource;
 pub use canvas::blend;
 pub use code::decorations::{LineFill, ProblemLine, TextDecorations};
 pub use code::gutter::MethodIcon;
-pub use display::{DrawList, DrawnText, Item, LineColors};
+pub use display::{ClipKind, DrawList, DrawnText, Item, LineColors};
 pub use docblock::DocBlock;
 use fonts::face::LINE_HEIGHT;
 pub use fonts::{Fonts, Line};

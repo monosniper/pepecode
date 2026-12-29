@@ -236,7 +236,7 @@ impl InlinePainter<'_> {
         };
         let radius = WORD_RADIUS * self.style.scale.ui;
         let (_, word_fill) = theme.changed_words();
-        out.part(clip, |out| {
+        out.viewport(clip, |out| {
             let line_top = top.min(0);
             for word in words.into_iter().flatten() {
                 for (from, to) in laid_line.char_ranges(word.start, word.end) {

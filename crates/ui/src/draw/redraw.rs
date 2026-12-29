@@ -723,7 +723,7 @@ mod tests {
                 list_of(
                     &[
                         &items[..4],
-                        &[Item::BeginClip(part)],
+                        &[Item::BeginClip(part, crate::draw::ClipKind::Part)],
                         &items[4..],
                         &[Item::EndClip],
                     ]

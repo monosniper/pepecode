@@ -63,7 +63,7 @@ impl Raster {
         fonts: &SharedFonts,
     ) {
         match *item {
-            Item::BeginClip(_) | Item::EndClip => {}
+            Item::BeginClip(..) | Item::EndClip => {}
             Item::Fill {
                 edges,
                 top,

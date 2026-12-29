@@ -212,7 +212,7 @@ pub(super) fn paint(
         width,
         height: height.saturating_sub(body),
     };
-    painter.part(area, |painter| {
+    painter.viewport(area, |painter| {
         let layout = AboutLayout::new(painter, frame, width, view);
         let shift = -(scroll as i32);
         paint_head(painter, view, layout.left, shift);

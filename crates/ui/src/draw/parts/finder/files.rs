@@ -118,7 +118,7 @@ impl NameFinderLayout {
             rect.left + painter.scaled(4.0),
             rect.right() - painter.scaled(4.0),
         );
-        self.list.part(painter, self.area_width, |painter| {
+        self.list.viewport(painter, self.area_width, |painter| {
             if view.count == 0 {
                 let edges = (rect.left, rect.right());
                 painter.list_empty((edges, 0, scale.size(FILE_ROW)), view.empty);

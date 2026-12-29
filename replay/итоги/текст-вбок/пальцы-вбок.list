@@ -11,68 +11,58 @@
 прямоугольник	447 66 629 69	000969da
 прямоугольник	426 120 1191 744	00fbfbfa
 прямоугольник	426 120 1191 150	00f4f4f3
-текст "строка 1: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 120 1191 150	0024292f
+текст "строка 1: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 120 1191 150	0024292f
 прямоугольник	426 120 561 150	00f4f4f3
 прямоугольник	426 120 429 150	000969da
 текст "1" JetBrains Mono 400	477.3 120 489 150	000969da
-текст "коротко 1" JetBrains Mono 400	426 150 458.3 180	0024292f
 прямоугольник	426 150 561 180	00fbfbfa
 текст "2" JetBrains Mono 400	477.3 150 489 180	007b8490
-текст "строка 2: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 180 1191 210	0024292f
+текст "строка 2: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 180 1191 210	0024292f
 прямоугольник	426 180 561 210	00fbfbfa
 текст "3" JetBrains Mono 400	477.3 180 489 210	007b8490
-текст "коротко 2" JetBrains Mono 400	426 210 458.3 240	0024292f
 прямоугольник	426 210 561 240	00fbfbfa
 текст "4" JetBrains Mono 400	477.3 210 489 240	007b8490
-текст "строка 3: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 240 1191 270	0024292f
+текст "строка 3: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 240 1191 270	0024292f
 прямоугольник	426 240 561 270	00fbfbfa
 текст "5" JetBrains Mono 400	477.3 240 489 270	007b8490
-текст "коротко 3" JetBrains Mono 400	426 270 458.3 300	0024292f
 прямоугольник	426 270 561 300	00fbfbfa
 текст "6" JetBrains Mono 400	477.3 270 489 300	007b8490
-текст "строка 4: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 300 1191 330	0024292f
+текст "строка 4: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 300 1191 330	0024292f
 прямоугольник	426 300 561 330	00fbfbfa
 текст "7" JetBrains Mono 400	477.3 300 489 330	007b8490
-текст "коротко 4" JetBrains Mono 400	426 330 458.3 360	0024292f
 прямоугольник	426 330 561 360	00fbfbfa
 текст "8" JetBrains Mono 400	477.3 330 489 360	007b8490
-текст "строка 5: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 360 1191 390	0024292f
+текст "строка 5: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 360 1191 390	0024292f
 прямоугольник	426 360 561 390	00fbfbfa
 текст "9" JetBrains Mono 400	477.3 360 489 390	007b8490
-текст "коротко 5" JetBrains Mono 400	426 390 458.3 420	0024292f
 прямоугольник	426 390 561 420	00fbfbfa
 текст "10" JetBrains Mono 400	465.6 390 489 420	007b8490
-текст "строка 6: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 420 1191 450	0024292f
+текст "строка 6: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 420 1191 450	0024292f
 прямоугольник	426 420 561 450	00fbfbfa
 текст "11" JetBrains Mono 400	465.6 420 489 450	007b8490
-текст "коротко 6" JetBrains Mono 400	426 450 458.3 480	0024292f
 прямоугольник	426 450 561 480	00fbfbfa
 текст "12" JetBrains Mono 400	465.6 450 489 480	007b8490
-текст "строка 7: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 480 1191 510	0024292f
+текст "строка 7: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 480 1191 510	0024292f
 прямоугольник	426 480 561 510	00fbfbfa
 текст "13" JetBrains Mono 400	465.6 480 489 510	007b8490
-текст "коротко 7" JetBrains Mono 400	426 510 458.3 540	0024292f
 прямоугольник	426 510 561 540	00fbfbfa
 текст "14" JetBrains Mono 400	465.6 510 489 540	007b8490
-текст "строка 8: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 540 1191 570	0024292f
+текст "строка 8: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 540 1191 570	0024292f
 прямоугольник	426 540 561 570	00fbfbfa
 текст "15" JetBrains Mono 400	465.6 540 489 570	007b8490
-текст "коротко 8" JetBrains Mono 400	426 570 458.3 600	0024292f
 прямоугольник	426 570 561 600	00fbfbfa
 текст "16" JetBrains Mono 400	465.6 570 489 600	007b8490
-текст "строка 9: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 600 1191 630	0024292f
+текст "строка 9: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	561 600 1191 630	0024292f
 прямоугольник	426 600 561 630	00fbfbfa
 текст "17" JetBrains Mono 400	465.6 600 489 630	007b8490
-текст "коротко 9" JetBrains Mono 400	426 630 458.3 660	0024292f
 прямоугольник	426 630 561 660	00fbfbfa
 текст "18" JetBrains Mono 400	465.6 630 489 660	007b8490
-текст "строка 10: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi" JetBrains Mono 400	426 660 1191 690	0024292f
+текст "строка 10: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi" JetBrains Mono 400	561 660 1191 690	0024292f
 прямоугольник	426 660 561 690	00fbfbfa
 текст "19" JetBrains Mono 400	465.6 660 489 690	007b8490
-текст "коротко 10" JetBrains Mono 400	426 690 470 720	0024292f
 прямоугольник	426 690 561 720	00fbfbfa
 текст "20" JetBrains Mono 400	465.6 690 489 720	007b8490
-текст "строка 11: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi" JetBrains Mono 400	426 720 1191 744	0024292f
+текст "строка 11: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi" JetBrains Mono 400	561 720 1191 744	0024292f
 прямоугольник	426 720 561 744	00fbfbfa
 текст "21" JetBrains Mono 400	465.6 720 489 744	007b8490
 прямоугольник	1173 120 1188 123	000969da

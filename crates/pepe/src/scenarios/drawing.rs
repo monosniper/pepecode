@@ -145,17 +145,21 @@ fn caret_blinks_only_in_a_focused_window() {
 
 /// Сколько курсоров нарисовано в каждой области, где показан текст `name`.
 fn caret_counts(h: &Harness, name: &str) -> Vec<usize> {
-    let is_caret = |item: &&Item| {
+    let area = h.text_area(name);
+    let area_left = place_of(&h.exec, &area).map_or(0, |place| place.area().left);
+    // Того же цвета и ширины черта у номера строки курсора, но она стоит у края области.
+    let is_caret = |&((left, _), item): &((usize, usize), &Item)| {
         let caret_color = Theme::DARK.cursor;
 
         matches!(item, Item::Fill { edges, color, .. }
-            if *color == caret_color && edges.0 > 0.0 && edges.1 - edges.0 <= 2.0)
+            if *color == caret_color
+                && (left > area_left || edges.0 > 0.0)
+                && edges.1 - edges.0 <= 2.0)
     };
-    let area = h.text_area(name);
     let draw_lists = h.exec.drawn(&area);
 
     draw_lists
-        .map(|list| list.items().iter().filter(is_caret).count())
+        .map(|list| list.placed().filter(is_caret).count())
         .collect()
 }
 

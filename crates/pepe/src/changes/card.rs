@@ -492,7 +492,7 @@ impl Changes {
         let top = card.scroll.drawn_top(now);
         let fonts = views.fonts();
         let mut painter = Painter { out, style, fonts };
-        painter.part(placed_card.text_rect.area(), |painter| {
+        painter.viewport(placed_card.text_rect.area(), |painter| {
             (card.card((&title, &note))).paint(painter, &layout, top, hovered);
         });
     }

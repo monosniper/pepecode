@@ -559,7 +559,7 @@ impl Vcs {
                 height,
             };
             let is_large = review.files.len() > MANY_FILES;
-            painter.part(list, |painter| {
+            painter.viewport(list, |painter| {
                 for (row, top) in (panel.list).visible((row_height, height), panel.row_count(), now)
                 {
                     let is_selected = panel.list.selected() == row;

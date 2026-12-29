@@ -340,7 +340,7 @@ pub(super) fn paint(
         width,
         height: height.saturating_sub(body + top_height),
     };
-    painter.part(list, |painter| {
+    painter.viewport(list, |painter| {
         paint_list(painter, frame, (view, scroll), list.height, hovered_key)
     });
     let header = PixelRect {

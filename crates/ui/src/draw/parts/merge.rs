@@ -517,7 +517,7 @@ impl MergeView<'_> {
             MergeSide::Ours => (number_width, body.width as f32 - number_width - actions),
             MergeSide::Theirs => (actions, body.width as f32 - number_width - actions),
         };
-        painter.part(body, |painter| {
+        painter.viewport(body, |painter| {
             for line in lines {
                 if let Some(fill) = line.fill {
                     let color = fill.color(&theme);
@@ -540,7 +540,7 @@ impl MergeView<'_> {
                     width: text.1.max(0.0) as usize,
                     height: (line_height as i32 + line.top.min(0)).max(0) as usize,
                 };
-                painter.part(clip, |painter| {
+                painter.viewport(clip, |painter| {
                     let text: String = line.text.chars().take(MAX_LINE_LEN).collect();
                     let direction = pepe_core::bidi::line_direction(&text);
                     let laid_line = (painter.fonts).lay_code(

@@ -413,7 +413,7 @@ impl ChangesLayout {
             height: self.list_height,
         };
         (painter.out).fill(edges, 0, self.height, theme.chrome);
-        painter.part(list, |painter| {
+        painter.viewport(list, |painter| {
             for (index, row, top) in rows {
                 let hovered = match hovered {
                     Some(ChangesSpot::Row(row)) if row == index => Some(false),

@@ -81,9 +81,9 @@ impl Piece {
 
 /// Элементы списка рисования по порядку; высотой надписи считается `line_height`.
 fn pieces(list: &DrawList, line_height: f64) -> Vec<Piece> {
-    let (mut origins, mut pieces) = (vec![(0.0, 0.0)], Vec::new());
-    for item in list.items() {
-        let (x, y) = origins.last().copied().unwrap_or_default();
+    let mut pieces = Vec::new();
+    for (corner, item) in list.placed() {
+        let (x, y) = (corner.0 as f64, corner.1 as f64);
         let mut push = |mark, (left, top): (f64, f64), (width, height): (f64, f64), color| {
             pieces.push(Piece {
                 mark,
@@ -95,8 +95,6 @@ fn pieces(list: &DrawList, line_height: f64) -> Vec<Piece> {
             });
         };
         match item {
-            Item::BeginClip(clip) => origins.push((x + clip.left as f64, y + clip.top as f64)),
-            Item::EndClip => _ = origins.pop(),
             Item::Fill {
                 edges,
                 top,

@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use pepe_lib::editor::blink::BLINK_INTERVAL;
 use pepe_ui::draw::{
-    DrawList, PixelRect,
+    PixelRect,
     parts::settings_area,
     work_counts::{CountedLayout, take_work_counts},
 };
@@ -131,7 +131,7 @@ fn work_of(h: &mut Harness, event: impl FnOnce(&mut Harness)) -> Work {
         layouts: counts.layouts,
         laid_lines: counts.laid_lines,
         redrawn: counts.redrawn,
-        drawn_items: h.exec.frame().map(DrawList::items).map(<[_]>::len).sum(),
+        drawn_items: h.exec.frame().map(|list| list.placed().count()).sum(),
     }
 }
 

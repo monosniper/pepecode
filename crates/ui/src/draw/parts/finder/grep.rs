@@ -392,7 +392,7 @@ impl GrepLayout {
         let number_width = painter.scaled(NUMBER).max(
             painter.width(Face::Small, &longest) + painter.scaled(NUMBER_GAP) + painter.scaled(4.0),
         );
-        self.list.part(painter, self.area_width, |painter| {
+        self.list.viewport(painter, self.area_width, |painter| {
             for (index, row_top) in visible_rows(view.top, row_height, height, view.count) {
                 self.paint_row(painter, (index, row_top, number_width), view, hovered);
             }

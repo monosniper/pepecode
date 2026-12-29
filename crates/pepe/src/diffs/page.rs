@@ -195,7 +195,7 @@ impl Comparison {
         let blames = self.blames.iter().filter_map(|it| it.blames());
         let time_range = blame_time_range(blames.map(|blames| &**blames));
         let line_height = painter.style.line();
-        painter.part(area, |painter| {
+        painter.viewport(area, |painter| {
             painter.authors(area, line_height, time_range, rows)
         });
     }

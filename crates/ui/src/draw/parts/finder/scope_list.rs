@@ -227,7 +227,7 @@ impl ScopeListLayout {
             width: self.rect.right().ceil().max(0.0) as usize,
             height: self.list_height,
         };
-        painter.part(list_rect, |painter| {
+        painter.viewport(list_rect, |painter| {
             for (index, row, rect) in self.visible_rows(painter.style, view) {
                 let rect = Rect {
                     top: rect.top - self.list_top,

@@ -266,7 +266,7 @@ fn labels(list: &DrawList) -> Vec<Label> {
     for item in list.items() {
         let ((x, y), visible) = *areas.last().unwrap();
         match item {
-            Item::BeginClip(area) => {
+            Item::BeginClip(area, _) => {
                 let corner = (x + area.left as f64, y + area.top as f64);
                 let rect = Rect::new(corner.0, corner.1, area.width as f64, area.height as f64);
                 areas.push((corner, intersection(visible, rect)));

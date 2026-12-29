@@ -113,7 +113,7 @@ impl Painter<'_> {
             width: width.ceil() as usize,
             height: (rect.top + rect.height as i32).max(0) as usize,
         };
-        self.out.part(clip, |out| {
+        self.out.viewport(clip, |out| {
             let line_height = scale.line(face);
             if let Some((start, end)) = input.selection {
                 for (left, right) in line.char_ranges(start, end) {

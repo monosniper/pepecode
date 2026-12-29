@@ -329,7 +329,7 @@ pub(super) fn paint(
                     (&empty_document, 0.0)
                 }
             };
-            painter.part(content_rect, |painter| {
+            painter.viewport(content_rect, |painter| {
                 painter.markdown(size, document, shift, selection);
                 paint_scrollbars(painter, document, shift, (&text_preview.wide_scrolls, now));
             });

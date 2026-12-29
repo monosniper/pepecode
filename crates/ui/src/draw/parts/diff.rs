@@ -357,16 +357,24 @@ impl DiffView<'_> {
         let (width, height) = (size.0 as f32, size.1);
         let theme = painter.style.theme;
         painter.out.fill((0.0, width), 0, height, theme.background);
-        for (index, top) in self.visible(height) {
-            self.paint_row(painter, self.rows[index], (width, top));
-        }
-        if self.is_split {
-            let middle = (width / 2.0).round();
-            let border = painter.style.scale.size(1.0) as f32;
-            let hair = painter.style.on_text(HAIRLINE_ALPHA);
-            painter.out.fill((middle, middle + border), 0, height, hair);
-        }
-        self.paint_hovered_change(painter, (width, height));
+        let area = PixelRect {
+            left: 0,
+            top: 0,
+            width: size.0,
+            height,
+        };
+        painter.viewport(area, |painter| {
+            for (index, top) in self.visible(height) {
+                self.paint_row(painter, self.rows[index], (width, top));
+            }
+            if self.is_split {
+                let middle = (width / 2.0).round();
+                let border = painter.style.scale.size(1.0) as f32;
+                let hair = painter.style.on_text(HAIRLINE_ALPHA);
+                painter.out.fill((middle, middle + border), 0, height, hair);
+            }
+            self.paint_hovered_change(painter, (width, height));
+        });
     }
 
     fn paint_row(&self, painter: &mut Painter, row: DiffRow, (width, top): (f32, i32)) {
@@ -503,7 +511,7 @@ impl DiffView<'_> {
             spans: Arc::clone(spans),
             base: 0,
         });
-        painter.part(clip, |painter| {
+        painter.viewport(clip, |painter| {
             let line_top = top.min(0);
             for word in words.into_iter().flatten() {
                 for (from, to) in laid_line.char_ranges(word.start, word.end) {
