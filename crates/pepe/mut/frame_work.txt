@@ -19,11 +19,11 @@
 
 # frame_work.04 кадр окошка вопроса считает его раскладку трижды
 @ popup/mod.rs
--        let layout = view.layout((style, fonts), window(views));
+-        let layout = view.layout((style, fonts), views.window_area());
 -        view.with(|dialog| {
-+        view.layout((style, fonts), window(views));
-+        view.layout((style, fonts), window(views));
-+        let layout = view.layout((style, fonts), window(views));
++        view.layout((style, fonts), views.window_area());
++        view.layout((style, fonts), views.window_area());
++        let layout = view.layout((style, fonts), views.window_area());
 +        view.with(|dialog| {
 
 # frame_work.05 номера строк раскладываются заново от ширины текста

@@ -281,6 +281,10 @@ impl SettingsLayout {
         let row_height = scale.size(NAV_ROW);
         for (index, &name) in form.sections.iter().enumerate() {
             let row_top = (NAV_TOP * ui) as i32 + (index * row_height) as i32;
+            // В низком окне разделы, которым нет места, пропадают.
+            if row_top + row_height as i32 > height as i32 {
+                break;
+            }
             let row_edges = (padding - 6.0 * ui, frame.nav - padding + 6.0 * ui);
             let is_chosen = index == form.section;
             let fill = match () {

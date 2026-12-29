@@ -104,7 +104,7 @@ impl Painter<'_> {
         self.out
             .fill((0.0, rect.width as f32), 0, rect.height, theme.chrome);
         let mut shown_tab = None;
-        for tab in tabs {
+        for (index, tab) in tabs.iter().enumerate() {
             let Rect {
                 top,
                 height: tab_height,
@@ -132,6 +132,11 @@ impl Painter<'_> {
 
                 theme.text
             } else {
+                // Вкладки, которые меняются местами, проезжают друг над другом.
+                if tabs[..index].iter().any(|it| it.rect.intersects(&tab.rect)) {
+                    fill_tab(6.0, theme.chrome);
+                }
+
                 theme.muted
             };
             self.tab_label(*tab, color);

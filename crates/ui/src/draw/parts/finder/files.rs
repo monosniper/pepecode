@@ -20,6 +20,8 @@ pub struct NameFinderLayout {
     pub rect: Rect,
     field: (f32, f32),
     pub list: ListArea,
+    /// `None` - в низкой области места подвалу нет.
+    footer: Option<Rect>,
     area_width: usize,
 }
 
@@ -34,14 +36,14 @@ impl NameFinderLayout {
         let max_width = area.width.saturating_sub(2 * top) as f32;
         let width = painter.scaled(FILES_WIDTH).min(max_width);
         let padding = scale.size(LIST_PAD);
+        let footer_height = scale.size(LIST_FOOTER_HEIGHT);
+        let body_height = header_height + 2 * padding + visible_count * row_pitch;
+        let has_footer = top + body_height + footer_height <= area.height;
         let rect = Rect {
             left: ((area.width as f32 - width) / 2.0).max(0.0),
             top: top as i32,
             width,
-            height: header_height
-                + 2 * padding
-                + visible_count * row_pitch
-                + scale.size(LIST_FOOTER_HEIGHT),
+            height: body_height + if has_footer { footer_height } else { 0 },
         };
         let field_left = rect.left + painter.scaled(40.0);
 
@@ -56,6 +58,11 @@ impl NameFinderLayout {
                 row: row_pitch,
                 height: visible_count * row_pitch,
             },
+            footer: has_footer.then_some(Rect {
+                top: rect.top + body_height as i32,
+                height: footer_height,
+                ..rect
+            }),
             area_width: area.width,
         }
     }
@@ -141,17 +148,9 @@ impl NameFinderLayout {
                 }
             }
         });
-        let height = scale.size(LIST_FOOTER_HEIGHT);
-        let top = rect.top + (rect.height - height) as i32;
-        draw_footer(
-            painter,
-            Rect {
-                top,
-                height,
-                ..rect
-            },
-            view.total,
-        );
+        if let Some(footer) = self.footer {
+            draw_footer(painter, footer, view.total);
+        }
     }
 }
 

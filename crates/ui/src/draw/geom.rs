@@ -24,6 +24,14 @@ impl Rect {
             && y >= f64::from(self.top)
             && y < f64::from(self.top) + self.height as f64
     }
+
+    /// Есть ли у прямоугольников общая часть; касание краями ею не считается.
+    pub fn intersects(&self, other: &Rect) -> bool {
+        self.left < other.right()
+            && other.left < self.right()
+            && self.top < other.top + other.height as i32
+            && other.top < self.top + self.height as i32
+    }
 }
 
 /// Размер `pixels` при масштабе 1 в пикселях при масштабе `scale`, не меньше пикселя.
