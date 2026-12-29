@@ -39,6 +39,8 @@ use crate::system::System;
 use area_stack::AreaStack;
 use component::{Components, Delivery, Effects, InterruptedDelivery, Step};
 use input::{CompositionState, CursorIcon, HitInfo, Input, Mods, PointerState};
+#[cfg(test)]
+use pepe_ui::draw::label_check::check_labels;
 use pepe_ui::draw::{DrawList, FontDatabase, Fonts, FrameRaster, PixelRect};
 use view::{AreaKey, Point, PointerTargetView, Rect, WindowView};
 use work::{BackgroundMessage, FinishedWork, RunnableWork, WorkOp, Works};
@@ -928,7 +930,8 @@ pub fn place_of(exec: &Exec, area: &AreaKey) -> Option<Rect> {
 
 #[cfg(test)]
 impl Exec {
-    /// Показывает нарисованный кадр на экране в памяти: он сверит его с целым.
+    /// Показывает нарисованный кадр на экране в памяти: он сверит его с целым. Надписи кадра обязаны
+    /// помещаться в свои места и не лежать друг на друге.
     pub fn show_on_screen(&mut self) {
         let Some(window) = self.read::<view::Window>(&()) else {
             return;
@@ -937,6 +940,8 @@ impl Exec {
         let mut screen = std::mem::take(&mut self.screen);
         screen.show(self, size);
         self.screen = screen;
+        let faults = check_labels(self.frame(), size);
+        assert!(faults.is_empty(), "надписи кадра: {faults:#?}");
     }
 
     /// Рисует кадр заново и показывает его: если ничего не менялось, он прежний.
