@@ -65,11 +65,14 @@ const SERVER_KEYS: &[&str] = &[
     "name",
     "command",
     "install",
+    "package",
     "version",
     "builds",
     "review",
     "max_file_mb",
 ];
+/// Менеджеры пакетов, имена которых бывают в `package` сервера.
+const PACKAGE_KEYS: &[&str] = &["apt"];
 const BUILD_KEYS: &[&str] = &["system", "url", "sha256"];
 
 /// Язык: имя его директории и описание.
@@ -743,8 +746,22 @@ fn servers(modules: &[&Folder], by_name: &BTreeMap<&str, &Folder>) -> String {
                 )
             })
             .collect();
+            let packages = server.get("package").map(|names| {
+                let names = names.as_table();
+                let names =
+                    names.unwrap_or_else(|| panic!("{}: package - не таблица", folder.name));
+                folder.check_keys(names, PACKAGE_KEYS);
+                let names = (names.keys())
+                    .map(|manager| (manager.as_str(), required(&folder.name, names, manager)));
+
+                names.collect::<Vec<_>>()
+            });
             let install = match text(&folder.name, server, "install") {
+                Some(install) if install.starts_with("package ") => {
+                    panic!("{}: имя пакета - в поле package", folder.name)
+                }
                 Some(install) => format!("ServerInstall::Command({install:?})"),
+                None if let Some(names) = packages => format!("ServerInstall::Package(&{names:?})"),
                 None if builds.is_empty() => "ServerInstall::Nothing".into(),
                 None => format!(
                     "ServerInstall::Builds {{ version: {:?}, builds: &[{}] }}",

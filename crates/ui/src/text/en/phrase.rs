@@ -96,14 +96,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{count} {}", plural(count, "line", "lines"))
         }
         Phrase::SavedTo(path) => write!(f, "Saved · {path}"),
-        Phrase::NoSaveDialog(error) => write!(
-            f,
-            "The system save dialog did not open, xdg-desktop-portal is required: {error}"
-        ),
-        Phrase::NoFileDialog(error) => write!(
-            f,
-            "The system file dialog did not open, xdg-desktop-portal is required: {error}"
-        ),
+        Phrase::NoSaveDialog(error) => write!(f, "The system save dialog did not open, {error}"),
+        Phrase::NoFileDialog(error) => write!(f, "The system file dialog did not open, {error}"),
+        Phrase::NeedsService { service, error } => write!(f, "{service} is required: {error}"),
+        Phrase::ClipboardNeeds(system) => write!(f, "the clipboard works only on {system}"),
         Phrase::TargetIsEdited(path) => write!(
             f,
             "{path} is open with unsaved changes: save or close it first"
@@ -237,14 +233,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CheckCode(name) => write!(f, "Code of {name}"),
         Phrase::Missing(count) => write!(f, "Missing: {count}"),
         Phrase::NeedFor { purpose, subject } => write!(f, "{subject} is required for {purpose}"),
-        Phrase::GrammarOf(name) => write!(f, "{name}.so grammar"),
-        Phrase::AptPackage(package) => write!(f, "{package} package"),
+        Phrase::GrammarOf(name) => write!(f, "{name} grammar"),
+        Phrase::SystemPackage(package) => write!(f, "{package} package"),
         Phrase::ForArchives(extension) => write!(f, "{extension} archives"),
         Phrase::ForServer(title) => write!(f, "{title} code insight"),
         Phrase::ForHighlight(title) => write!(f, "{title} highlighting"),
         Phrase::NotInstalledBecause(error) => write!(f, "Not installed: {error}"),
-        Phrase::NeedProgram { program, package } => {
-            write!(f, "The {program} program is required ({package} package)")
+        Phrase::KeyringNeeds { program, install } => {
+            write!(f, "The keyring needs {program}: {install}")
         }
         Phrase::PackageNotInstalled { package, error } => match error.to_string().is_empty() {
             true => write!(f, "Could not install {package}"),
@@ -568,12 +564,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BadServerFolder(path) => {
             write!(f, "the server folder is outside the servers folder: {path}")
         }
-        Phrase::InstallPackage(package) => write!(f, "sudo apt install {package}"),
-        Phrase::InstallArchive { place, url, sum } => write!(
-            f,
-            "mkdir -p {place} && cd {place} && curl -sSfLo p.tar.gz {url} && \
-             echo {sum} | sha256sum -c && tar xzf p.tar.gz && rm p.tar.gz"
-        ),
+        Phrase::InstallProgram(program) => write!(f, "install {program}"),
         Phrase::InstallNpm { place, packages } => {
             write!(f, "npm install --prefix {place} {packages}")
         }

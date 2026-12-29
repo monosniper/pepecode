@@ -19,6 +19,7 @@ pub use install::find_or_install;
 use crate::infra::dirs::expand_home;
 use crate::lang::languages::{Language, SERVERS, ServerDescription, ServerInstall};
 use crate::lsp::Program;
+use crate::platform::PackageName;
 use crate::text::{self, Phrase, t};
 
 /// Как ставится сервер.
@@ -36,9 +37,9 @@ pub enum Install {
     /// Добавить компонент rustup. Своей версии у него нет: она та же, что у набора инструментов
     /// Rust.
     Rustup(String),
-    /// Системный пакет, который ставится из окошка "не хватает программы". Версию выбирает
-    /// дистрибутив.
-    Package(String),
+    /// Системный пакет, который ставится из окошка "не хватает программы": имена у разных
+    /// менеджеров пакетов. Версию выбирает система.
+    Package(Vec<PackageName>),
 }
 
 /// Пакет npm или крейт с точной версией; пишется `имя@версия`.
@@ -131,6 +132,14 @@ fn builtin() -> Vec<ServerEntry> {
             ServerInstall::Command(install) => {
                 Install::parse(install).expect("установка сервера в описании языка")
             }
+            ServerInstall::Package(names) => Install::Package(
+                (names.iter())
+                    .map(|&(manager, name)| PackageName {
+                        manager: manager.into(),
+                        name: name.into(),
+                    })
+                    .collect(),
+            ),
             ServerInstall::Builds { version, builds } => Install::Download {
                 version: version.into(),
                 builds: (builds.iter())
@@ -250,7 +259,7 @@ impl Install {
             }
             ["cargo", name] => Self::Cargo(versioned(name)?),
             ["rustup", name] => Self::Rustup(to_string(name)),
-            ["package", name] => Self::Package(to_string(name)),
+            ["package", name] => Self::Package(vec![PackageName::of_this_system(name)]),
             _ => return Err(Phrase::BadServerInstall(&text).to_string()),
         })
     }
@@ -309,6 +318,11 @@ impl ServerEntry {
             .collect();
 
         titles.join(", ")
+    }
+
+    /// Программа команды запуска, как она записана.
+    pub fn program_word(&self) -> &str {
+        self.command.split_whitespace().next().unwrap_or_default()
     }
 
     /// Готовая команда запуска, если программа и файлы в каталоге сервера `dir` на месте; иначе
@@ -372,6 +386,10 @@ fn expand_dir(word: &str, dir: &Path) -> OsString {
 
 #[cfg(test)]
 mod tests {
+    fn package(name: &str) -> Install {
+        Install::Package(vec![PackageName::of_this_system(name)])
+    }
+
     use std::fs;
 
     use super::*;
@@ -441,11 +459,11 @@ mod tests {
         let python = module("python").unwrap();
         custom[python] = ServerOverride {
             command: "pylsp".into(),
-            install: Some(Install::Package("python3-pylsp".into())),
+            install: Some(package("python3-pylsp")),
             name: "pylsp".into(),
         };
         let python = entry(python, &custom).unwrap();
-        assert_eq!(python.install, Install::Package("python3-pylsp".into()));
+        assert_eq!(python.install, package("python3-pylsp"));
         assert_eq!(python.name, "pylsp");
         // Одна установка без команды не даёт сервер языку, у которого нет встроенного.
         let go = module("go").unwrap();
@@ -468,10 +486,7 @@ mod tests {
             Ok(Install::Cargo(VersionedPackage::new("taplo-cli", "0.10.0")))
         );
         assert_eq!(parse("rustup ra"), Ok(Install::Rustup("ra".into())));
-        assert_eq!(
-            parse("package clangd"),
-            Ok(Install::Package("clangd".into()))
-        );
+        assert_eq!(parse("package clangd"), Ok(package("clangd")));
         let Ok(Install::Download { version, builds }) = parse("download https://x/a.tar.gz 00 2.0")
         else {
             panic!("download не разобран");

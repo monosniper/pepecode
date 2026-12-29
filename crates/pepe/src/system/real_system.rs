@@ -616,9 +616,9 @@ mod tests {
     use std::{fs, os::unix::process::CommandExt, path::Path, sync::Arc};
 
     use pepe_core::Buffer;
-    use pepe_lib::infra::{
-        process::quoted,
-        util::{TempDir, write_program},
+    use pepe_lib::{
+        infra::util::{TempDir, write_program},
+        platform::shell::quoted,
     };
 
     use super::*;

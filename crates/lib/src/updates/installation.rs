@@ -48,7 +48,7 @@ impl Installation {
     /// Установка, из которой запущена эта программа; `None` - программа собрана из исходников и
     /// лежит не в каталоге версий.
     pub fn of_running_program() -> Option<Self> {
-        let link = platform::home()?.join(".local/bin").join(PROGRAM);
+        let link = platform::user_programs()?.join(PROGRAM);
 
         Self::of_program(&std::env::current_exe().ok()?, link)
     }

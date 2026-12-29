@@ -6,7 +6,6 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     fs, io,
-    ops::RangeInclusive,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -21,17 +20,13 @@ use crate::{
         process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch},
         util::create_private,
     },
+    platform::shell,
     text::{Phrase, UiText, t},
     vcs::git,
 };
 
 /// Срок одной команды проверки.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// Коды, с которыми оболочка сообщает, что программу нельзя запустить или что её нет.
-const NOT_STARTED: RangeInclusive<i32> = 126..=127;
-/// Коды, с которыми оболочка сообщает, что программу прервал сигнал: 128 и номер сигнала.
-const KILLED: RangeInclusive<i32> = 129..=159;
 
 /// Сколько ждать после правки, прежде чем проверить файл.
 pub const EDIT_PAUSE: Duration = Duration::from_millis(800);
@@ -426,7 +421,7 @@ fn changed_lines(
 }
 
 /// Запускает проверку `check` по файлам `paths` и читает её замечания: файл, строка (от нуля) и
-/// сообщение. Команду выполняет `sh -c` с пониженным приоритетом в каталоге проекта. `Err` -
+/// сообщение. Команду выполняет оболочка системы с пониженным приоритетом в каталоге проекта. `Err` -
 /// проверка не выполнена.
 fn run_check(
     root: &Path,
@@ -438,10 +433,7 @@ fn run_check(
     if !is_needed() {
         return Err(stopped());
     }
-    let quoted_paths: Vec<OsString> = paths
-        .iter()
-        .map(|path| process::quoted_path(path))
-        .collect();
+    let quoted_paths: Vec<OsString> = paths.iter().map(|path| shell::quoted_path(path)).collect();
     let files = quoted_paths.join(OsStr::new(" "));
     let home = crate::platform::home().unwrap_or_default();
     let command = crate::infra::dirs::expand_home_in_shell(&check.command, &home);
@@ -454,7 +446,7 @@ fn run_check(
         false => [OsStr::new(&command), &files].join(OsStr::new(" ")),
     };
     // Зависшая проверка по истечении срока убивается вместе с запущенными ею процессами.
-    let words = crate::platform::low_priority(&["sh".as_ref(), "-c".as_ref(), &*command]);
+    let words = crate::platform::low_priority(&shell::command(&command)?);
     let mut command = Command::new(&words[0]);
     command.args(&words[1..]).current_dir(root);
     let watch = Watch {
@@ -496,7 +488,7 @@ fn failure(result: &ProcessOutput, remarks: &[(PathBuf, usize, String)]) -> Opti
     let is_failed = match result.code {
         Some(0) => false,
         None => true,
-        Some(code) if NOT_STARTED.contains(&code) || KILLED.contains(&code) => true,
+        Some(code) if shell::is_failure(code) => true,
         Some(_) => first_line.is_some() && !remarks.iter().any(|(path, ..)| path.is_file()),
     };
 

@@ -1054,7 +1054,7 @@ mod tests {
         let token = with_notice.token.as_mut().unwrap();
         token.notice = Some(TokenNotice {
             tone: ConnectionTone::Fails,
-            text: "Нужна программа secret-tool".into(),
+            text: "Связке ключей нужна программа".into(),
             button: Some("Установить".into()),
         });
         let notice_layout = ConnectionsLayout::new(frame, &with_notice, 1.0);

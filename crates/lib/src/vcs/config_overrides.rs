@@ -4,18 +4,20 @@
 
 use std::ffi::OsString;
 
-use crate::text::Phrase;
+use crate::{platform::NULL_FILE, text::Phrase};
 
 /// Перекрытия, которые нужны всегда: выключают хуки, слежку `core.fsmonitor`, адреса `ext::` с
 /// командой внутри, проверку подписей коммитов программой `gpg` и обход подмодулей, потому что у
 /// подмодулей свои настройки.
-const FIXED_SETTINGS: [&str; 5] = [
-    "core.hooksPath=/dev/null",
-    "core.fsmonitor=false",
-    "protocol.ext.allow=never",
-    "log.showSignature=false",
-    "submodule.recurse=false",
-];
+fn fixed_settings() -> [String; 5] {
+    [
+        format!("core.hooksPath={NULL_FILE}"),
+        "core.fsmonitor=false".into(),
+        "protocol.ext.allow=never".into(),
+        "log.showSignature=false".into(),
+        "submodule.recurse=false".into(),
+    ]
+}
 
 /// Чем перекрыть настройку, которая запускает программу.
 enum Override {
@@ -89,7 +91,7 @@ pub(super) fn arguments(config_list: &[u8]) -> Result<Vec<OsString>, String> {
             .rfind(is_user_entry)
             .map(|entry| entry.value.as_str())
     };
-    let mut settings: Vec<String> = FIXED_SETTINGS.map(str::to_owned).into();
+    let mut settings: Vec<String> = fixed_settings().into();
     let mut has_credentials = false;
     // Хуки не нужны служебным вызовам, откуда бы они ни взялись.
     let overrides = (entries.iter())
@@ -160,7 +162,7 @@ mod tests {
         let arguments = arguments(config_list.as_bytes()).unwrap();
         let settings = arguments.iter().filter(|argument| *argument != "-c");
 
-        (settings.skip(FIXED_SETTINGS.len()))
+        (settings.skip(fixed_settings().len()))
             .map(|argument| argument.to_str().unwrap().to_owned())
             .collect()
     }

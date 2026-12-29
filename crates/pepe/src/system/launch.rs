@@ -42,7 +42,9 @@ pub fn flag_answer(argument: Option<&OsStr>) -> Option<Result<String, LaunchErro
     let argument = argument?.to_string_lossy();
     match &*argument {
         "--version" => Some(Ok(format!("pepe {}", AppVersion::current()))),
-        "--help" => Some(Ok(t(UiText::CommandHelp).into())),
+        "--help" => Some(Ok(
+            t(UiText::CommandHelp).replace("{state}", platform::SHOWN_STATE)
+        )),
         EMPTY_WINDOW_FLAG => None,
         flag if flag.starts_with('-') => {
             let error = Phrase::UnknownFlag(&flag).to_string();
@@ -186,6 +188,8 @@ mod tests {
                 .iter()
                 .all(|flag| help.contains(flag))
         );
+        let log_path = format!("{}/pepe.log", platform::SHOWN_STATE);
+        assert!(help.contains(&log_path), "{help}");
         for flag in ["-", "-v", "--versions"] {
             let error = answer(flag).unwrap().unwrap_err();
             assert!(

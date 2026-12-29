@@ -48,6 +48,13 @@ pub enum Phrase<'a> {
     NoSaveDialog(&'a dyn Display),
     /// Системное окно выбора директории или программы не открылось.
     NoFileDialog(&'a dyn Display),
+    /// Не ответила служба системы, без которой действие невозможно.
+    NeedsService {
+        service: &'a dyn Display,
+        error: &'a dyn Display,
+    },
+    /// Буфер обмена есть только в этой оконной системе.
+    ClipboardNeeds(&'a dyn Display),
     /// Файл, поверх которого сохраняют, открыт в другой вкладке с правками.
     TargetIsEdited(&'a dyn Display),
     /// Итог форматирования; строк может быть и ноль.
@@ -178,16 +185,17 @@ pub enum Phrase<'a> {
         purpose: &'a dyn Display,
         subject: &'a dyn Display,
     },
+    /// Файл грамматики с этим именем.
     GrammarOf(&'a dyn Display),
-    AptPackage(&'a dyn Display),
+    SystemPackage(&'a dyn Display),
     ForArchives(&'a dyn Display),
     ForServer(&'a dyn Display),
     ForHighlight(&'a dyn Display),
     NotInstalledBecause(&'a dyn Display),
-    /// Программы нет: её имя и системный пакет с ней.
-    NeedProgram {
+    /// Нет программы, через которую доступна связка ключей: её имя и как её поставить.
+    KeyringNeeds {
         program: &'a dyn Display,
-        package: &'a dyn Display,
+        install: &'a dyn Display,
     },
     /// Пакет не установился; `error` бывает пустым.
     PackageNotInstalled {
@@ -418,12 +426,8 @@ pub enum Phrase<'a> {
     ServerNeeds(&'a dyn Display),
     DownloadFailed(&'a dyn Display),
     BadServerFolder(&'a dyn Display),
-    InstallPackage(&'a dyn Display),
-    InstallArchive {
-        place: &'a dyn Display,
-        url: &'a dyn Display,
-        sum: &'a dyn Display,
-    },
+    /// Подсказка, когда команды установки программы нет.
+    InstallProgram(&'a dyn Display),
     InstallNpm {
         place: &'a dyn Display,
         packages: &'a dyn Display,

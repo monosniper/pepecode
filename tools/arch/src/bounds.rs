@@ -3,7 +3,7 @@
 //! сообщений и чтений печатается для ревью и ошибок не даёт.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::ToTokens;
@@ -19,7 +19,7 @@ const SRC: &str = "crates/pepe/src";
 /// Ячейки, разрешённые в модуле компонента: файл, тип, причина.
 const ALLOWED_CELLS: &[(&str, &str, &str)] = &[];
 
-pub const RULES: [&str; 6] = ["Н1", "Н2", "Н3", "Н4", "Н5", "Н6"];
+pub const RULES: [&str; 7] = ["Н1", "Н2", "Н3", "Н4", "Н5", "Н6", "Н7"];
 
 pub struct Report {
     pub errors: Vec<Finding>,
@@ -55,7 +55,7 @@ impl Source {
 /// Тип каждого компонента по имени его каталога.
 type Components = BTreeMap<String, String>;
 
-/// Проверяет крейт `pepe` в дереве репозитория `root`.
+/// Проверяет границы крейта `pepe` и системные имена всех крейтов в дереве репозитория `root`.
 pub fn check(root: &Path) -> Result<Report, String> {
     let mut sources = Vec::new();
     load_sources(&root.join(SRC), "", &mut sources)?;
@@ -80,6 +80,7 @@ pub fn check(root: &Path) -> Result<Report, String> {
         check_imports(source, &components, &mut errors);
     }
     check_action_owners(&sources, &components, &mut errors);
+    crate::system_names::check(root, &mut errors)?;
     errors.sort_by(|a, b| (a.rule, &a.file, a.line).cmp(&(b.rule, &b.file, b.line)));
     let graph = graph(&sources, &components);
 
@@ -87,11 +88,7 @@ pub fn check(root: &Path) -> Result<Report, String> {
 }
 
 fn load_sources(directory: &Path, prefix: &str, out: &mut Vec<Source>) -> Result<(), String> {
-    let entries = std::fs::read_dir(directory)
-        .map_err(|error| format!("{}: {error}", directory.display()))?;
-    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
+    for path in sorted_entries(directory)? {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let relative_path = format!("{prefix}{name}");
         if path.is_dir() {
@@ -100,11 +97,8 @@ fn load_sources(directory: &Path, prefix: &str, out: &mut Vec<Source>) -> Result
                 load_sources(&path, &format!("{relative_path}/"), out)?;
             }
         } else if name.ends_with(".rs") {
-            let text = std::fs::read_to_string(&path)
-                .map_err(|error| format!("{relative_path}: {error}"))?;
-            let mut syntax =
-                syn::parse_file(&text).map_err(|error| format!("{relative_path}: {error}"))?;
-            strip_tests(&mut syntax.items);
+            let mut syntax = parse(&path, &relative_path)?;
+            strip_tests(&mut syntax.items, is_test);
             let mut tokens = Vec::new();
             flatten_tokens(syntax.to_token_stream(), &mut tokens);
             out.push(Source {
@@ -118,6 +112,42 @@ fn load_sources(directory: &Path, prefix: &str, out: &mut Vec<Source>) -> Result
     Ok(())
 }
 
+fn parse(path: &Path, relative_path: &str) -> Result<syn::File, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{relative_path}: {error}"))?;
+
+    syn::parse_file(&text).map_err(|error| format!("{relative_path}: {error}"))
+}
+
+/// Разбирает все файлы `.rs` каталога `directory`; к их путям спереди дописан `prefix`.
+pub(crate) fn read_sources(
+    directory: &Path,
+    prefix: &str,
+    out: &mut Vec<(String, syn::File)>,
+) -> Result<(), String> {
+    for path in sorted_entries(directory)? {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let relative_path = format!("{prefix}{name}");
+        if path.is_dir() {
+            read_sources(&path, &format!("{relative_path}/"), out)?;
+        } else if name.ends_with(".rs") {
+            let syntax = parse(&path, &relative_path)?;
+            out.push((relative_path, syntax));
+        }
+    }
+
+    Ok(())
+}
+
+fn sorted_entries(directory: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = std::fs::read_dir(directory)
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+
+    Ok(paths)
+}
+
 fn is_test(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         let text = attribute.to_token_stream().to_string().replace(' ', "");
@@ -126,11 +156,17 @@ fn is_test(attributes: &[Attribute]) -> bool {
     })
 }
 
-/// Убирает элементы и методы под `#[cfg(test)]`.
-fn strip_tests(items: &mut Vec<Item>) {
+/// Убирает элементы и методы, о чьих атрибутах `is_test` говорит, что они нужны только тестам.
+pub(crate) fn strip_tests(items: &mut Vec<Item>, is_test: fn(&[Attribute]) -> bool) {
     items.retain_mut(|item| {
         let attributes = match item {
-            Item::Mod(it) => &it.attrs,
+            Item::Mod(it) => {
+                if let Some((_, items)) = &mut it.content {
+                    strip_tests(items, is_test);
+                }
+
+                &it.attrs
+            }
             Item::Fn(it) => &it.attrs,
             Item::Struct(it) => &it.attrs,
             Item::Enum(it) => &it.attrs,
@@ -154,7 +190,7 @@ fn strip_tests(items: &mut Vec<Item>) {
 }
 
 /// Выписывает лексемы подряд с номерами их строк; скобки тоже становятся лексемами.
-fn flatten_tokens(stream: TokenStream, out: &mut Vec<(String, usize)>) {
+pub(crate) fn flatten_tokens(stream: TokenStream, out: &mut Vec<(String, usize)>) {
     for token in stream {
         let line = token.span().start().line;
         match token {
@@ -175,7 +211,7 @@ fn flatten_tokens(stream: TokenStream, out: &mut Vec<(String, usize)>) {
 }
 
 /// Номера лексем, с которых начинается последовательность `pattern`.
-fn token_positions<'a>(
+pub(crate) fn token_positions<'a>(
     tokens: &'a [(String, usize)],
     pattern: &'a [&str],
 ) -> impl Iterator<Item = usize> + 'a {

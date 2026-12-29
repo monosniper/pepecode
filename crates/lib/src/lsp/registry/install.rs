@@ -4,18 +4,19 @@
 
 use std::{
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fs::{self, File},
     io::{self, ErrorKind},
     path::{Component, Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 
 use super::{ANY_SYSTEM, Build, Install, ServerEntry, VersionedPackage};
-use crate::infra::process::{call, quoted};
+use crate::infra::process::{call, call_command};
 use crate::infra::util::unfinished_dir;
 use crate::lsp::Program;
-use crate::platform::environment;
+use crate::platform::{install_hint, shell, shell::quoted, system_package};
 use crate::text::{self, Phrase, t};
 
 /// Сколько ждать каждого шага установки языкового сервера.
@@ -215,22 +216,16 @@ fn install_files(
                     .into_iter()
                     .chain(env::split_paths(&old_path)),
             );
-            let mut path_variable = OsString::from("PATH=");
-            path_variable.push(new_path.map_err(|error| error.to_string())?);
-            let arguments: [&OsStr; 7] = [
-                path_variable.as_ref(),
-                npm.as_ref(),
-                "install".as_ref(),
-                "--no-audit".as_ref(),
-                "--no-fund".as_ref(),
-                "--prefix".as_ref(),
-                dir.as_ref(),
-            ];
-            let package_names: Vec<String> = packages.iter().map(ToString::to_string).collect();
-            let package_arguments = package_names.iter().map(OsStr::new);
-            let arguments: Vec<&OsStr> = arguments.into_iter().chain(package_arguments).collect();
+            let mut command = Command::new(npm);
+            command
+                .env("PATH", new_path.map_err(|error| error.to_string())?)
+                .args(["install", "--no-audit", "--no-fund", "--prefix"])
+                .arg(dir)
+                .args(packages.iter().map(ToString::to_string));
 
-            run(Path::new("env"), &arguments).map(drop)
+            call_command(command, SERVER_INSTALL_STEP_TIMEOUT)
+                .map(drop)
+                .map_err(|output| last_line(&output))
         }
         Install::Cargo(VersionedPackage { name, version }) => {
             let cargo = required_program("cargo")?;
@@ -291,30 +286,25 @@ fn last_line(output: &str) -> String {
 }
 
 impl ServerEntry {
-    /// Команда, которой сервер можно поставить из терминала; `servers` - каталог серверов. Файлы
-    /// собираются в соседнем каталоге: прерванная установка не сойдёт за готовую.
+    /// Команда, которой сервер можно поставить из терминала, а если её нет - подсказка; `servers` -
+    /// каталог серверов.
     pub fn install_command(&self, servers: &Path) -> String {
         let dir = self.dir(servers);
-        let part = quoted(&format!("{}.part", dir.to_string_lossy()));
-        let dir = quoted(&dir.to_string_lossy());
-        let full_command = |command: String| {
-            format!("rm -rf {part} && {command} && rm -rf {dir} && mv {part} {dir}")
-        };
+        let or_hint =
+            |command: Option<String>| command.unwrap_or_else(|| install_hint(&self.name, None));
         match &self.install {
             Install::Nothing => self.command.clone(),
-            Install::Package(package) => environment::apt(&quoted(package)),
+            Install::Package(names) => install_hint(self.program_word(), system_package(names)),
             Install::Download { builds, .. } => {
                 let Some(build) = build_for(builds, crate::platform::SYSTEM) else {
                     return t(text::UiText::NoBuildForSystem).into();
                 };
 
-                let install = Phrase::InstallArchive {
-                    place: &part,
-                    url: &quoted(&build.url),
-                    sum: &quoted(&format!("{}  p.tar.gz", build.sha256)),
-                };
-
-                full_command(install.to_string())
+                or_hint(shell::unpack_archive_command(
+                    &dir,
+                    &build.url,
+                    &build.sha256,
+                ))
             }
             Install::Npm(packages) => {
                 let packages: Vec<String> = packages
@@ -322,15 +312,16 @@ impl ServerEntry {
                     .map(|package| quoted(&package.to_string()))
                     .collect();
 
-                let install = Phrase::InstallNpm {
-                    place: &part,
-                    packages: &packages.join(" "),
-                };
-
-                full_command(install.to_string())
+                or_hint(shell::build_directory_command(&dir, |place| {
+                    Phrase::InstallNpm {
+                        place: &place,
+                        packages: &packages.join(" "),
+                    }
+                    .to_string()
+                }))
             }
             Install::Cargo(VersionedPackage { name, version }) => Phrase::InstallCargo {
-                place: &dir,
+                place: &quoted(&dir.to_string_lossy()),
                 name: &quoted(name),
                 version: &quoted(version),
             }
@@ -344,6 +335,7 @@ impl ServerEntry {
 mod tests {
     use super::*;
     use crate::infra::util::{TempDir, write_program};
+    use crate::platform::PackageName;
 
     /// Каталог для подставных программ и функция поиска, которая сначала находит их, а потом
     /// настоящие программы из PATH.
@@ -360,6 +352,10 @@ mod tests {
         };
 
         (dir, find_program)
+    }
+
+    fn package(name: &str) -> Install {
+        Install::Package(vec![PackageName::of_this_system(name)])
     }
 
     fn entry(command: &str, install: Install) -> ServerEntry {
@@ -862,7 +858,7 @@ mod tests {
     fn package_and_plain_command_install_nothing_and_name_the_missing_program() {
         let (dir, find_program) = bench("package");
         let servers = dir.join("servers");
-        let server = entry("own-absent-lsp", Install::Package("own-pkg".into()));
+        let server = entry("own-absent-lsp", package("own-pkg"));
         let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();
         assert_eq!(error, Phrase::NoProgram(&"own-absent-lsp").to_string());
         write_program(&dir.join("bin/own-absent-lsp"), "true");
@@ -892,7 +888,7 @@ mod tests {
                 own_crate.dir(servers).display()
             )
         );
-        let apt = entry("x", Install::Package("clangd".into()));
+        let apt = entry("x", package("clangd"));
         assert_eq!(apt.install_command(servers), "sudo apt install clangd");
         let php = super::super::entry(
             0,

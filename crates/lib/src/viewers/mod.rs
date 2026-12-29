@@ -14,18 +14,18 @@ pub mod zoom;
 use std::path::Path;
 
 use crate::infra::process;
+use crate::platform::package_of;
 use crate::text::Phrase;
 
-/// Ошибка запуска внешней программы `program`. Если программы нет, дополняется названием пакета,
-/// который её ставит.
-fn program_error(error: String, program: &str, package: &str) -> String {
-    if process::tool(program, Path::new("")).is_some() {
-        return error;
+/// Ошибка запуска внешней программы `program`. Если программы нет, дополняется названием системного
+/// пакета, который её ставит.
+fn program_error(error: String, program: &str) -> String {
+    match package_of(program) {
+        Some(package) if process::tool(program, Path::new("")).is_none() => Phrase::NeedPackage {
+            error: &error,
+            package,
+        }
+        .to_string(),
+        _ => error,
     }
-
-    Phrase::NeedPackage {
-        error: &error,
-        package,
-    }
-    .to_string()
 }
