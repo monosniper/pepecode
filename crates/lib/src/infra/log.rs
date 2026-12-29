@@ -1,12 +1,15 @@
-//! Журнал редактора: строки пишет в файл фоновый поток.
+//! Журнал редактора: строки пишет в файл фоновый поток. В режиме отладки сюда же идут подробности
+//! (`debug_log!`), которых обычно нет.
 
 use std::{
     fmt::Arguments,
     fs::{self, File, OpenOptions},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::Command,
     sync::{
         OnceLock,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Sender},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -15,8 +18,11 @@ use std::{
 /// Размер файла лога, после которого он начинается заново; прежний остаётся рядом как `.old`.
 const MAX_LOG_SIZE: u64 = 1 << 20;
 
+/// То же в режиме отладки: обмен с сервером языка заполнил бы обычный лог за секунды.
+const MAX_DEBUG_LOG_SIZE: u64 = 64 << 20;
+
 /// Предел строки лога в байтах: от более длинной остаются начало и пометка с полной длиной.
-const MAX_LOG_LINE: usize = 16 << 10;
+pub const MAX_LOG_LINE: usize = 16 << 10;
 
 enum Message {
     Line(String),
@@ -26,6 +32,44 @@ enum Message {
 
 static WRITER: OnceLock<Sender<Message>> = OnceLock::new();
 
+/// Файл лога и прежний лог рядом с ним: путь, с которым лог открыт, и он же без ссылок.
+static FILES: OnceLock<Vec<PathBuf>> = OnceLock::new();
+
+static IS_DEBUG: AtomicBool = AtomicBool::new(false);
+
+/// Переменная окружения, которая со значением `1` включает режим отладки.
+const DEBUG_VARIABLE: &str = "PEPE_DEBUG";
+
+/// Включает режим отладки, если о нём просит ключ (`is_asked`) или переменная окружения. Зовётся до
+/// `start`.
+pub fn set_debug(is_asked: bool) {
+    let is_in_environment = || std::env::var_os(DEBUG_VARIABLE).is_some_and(|value| value == "1");
+    IS_DEBUG.store(is_asked || is_in_environment(), Ordering::Relaxed);
+}
+
+pub fn is_debug() -> bool {
+    IS_DEBUG.load(Ordering::Relaxed)
+}
+
+/// Передаёт режим отладки редактору, который запустит `command`.
+pub fn pass_debug(command: &mut Command) {
+    if is_debug() {
+        command.env(DEBUG_VARIABLE, "1");
+    }
+}
+
+/// Файл ли это самого лога.
+pub fn is_own_file(path: &Path) -> bool {
+    (FILES.get()).is_some_and(|files| files.iter().any(|file| file == path))
+}
+
+fn max_size() -> u64 {
+    match is_debug() {
+        true => MAX_DEBUG_LOG_SIZE,
+        false => MAX_LOG_SIZE,
+    }
+}
+
 /// Запускает поток, который пишет лог в файл `pepe.log` каталога состояния `state`, чтобы UI-поток
 /// не ждал диска.
 pub fn start(state: Option<PathBuf>) {
@@ -33,9 +77,15 @@ pub fn start(state: Option<PathBuf>) {
     if WRITER.set(writer).is_err() {
         return;
     }
+    if is_debug() {
+        let real_state = state.as_deref().and_then(|state| state.canonicalize().ok());
+        let directories = state.iter().chain(&real_state);
+        let files = directories.flat_map(|it| [it.join("pepe.log"), it.join("pepe.log.old")]);
+        let _ = FILES.set(files.collect());
+    }
     crate::infra::panics::spawn(crate::infra::panics::LOG_THREAD, move || {
         let path = state.map(|state| state.join("pepe.log"));
-        let reopen = || path.as_deref().and_then(open);
+        let reopen = || path.as_deref().and_then(|path| open(path, max_size()));
         let mut file = reopen();
         for message in messages {
             match (message, &mut file) {
@@ -43,7 +93,7 @@ pub fn start(state: Option<PathBuf>) {
                     // Если строка не записалась, редактор работает дальше.
                     let _ = writeln!(log, "{line}");
                     *size += line.len() as u64 + 1;
-                    if *size > MAX_LOG_SIZE {
+                    if *size > max_size() {
                         file = reopen();
                     }
                 }
@@ -89,6 +139,26 @@ macro_rules! log {
     };
 }
 
+/// Пишет строку отладки с меткой части `part`: `lsp >`, `work`, `git`. Секреты вырезает, переводы
+/// строк записывает как `\n`. Зовётся через `debug_log!`.
+pub fn write_debug(part: &str, message: Arguments) {
+    let message = super::secrets::without_secrets(&message.to_string())
+        .replace('\n', "\\n")
+        .replace('\r', "\\r");
+    write(format_args!("{part} {message}"));
+}
+
+/// Пишет строку в лог только в режиме отладки: `debug_log!("git", "код {code}")`. В обычном режиме
+/// не вычисляет и аргументов.
+#[macro_export]
+macro_rules! debug_log {
+    ($part:expr, $($message:tt)*) => {
+        if $crate::infra::log::is_debug() {
+            $crate::infra::log::write_debug($part, format_args!($($message)*))
+        }
+    };
+}
+
 /// Укорачивает строку до `MAX_LOG_LINE` байт и дописывает её полную длину; короткую не меняет.
 fn cut(mut line: String) -> String {
     if line.len() <= MAX_LOG_LINE {
@@ -100,11 +170,11 @@ fn cut(mut line: String) -> String {
     format!("{line}… ({full_length} B)")
 }
 
-/// Открывает лог `path` на дописывание и возвращает файл и его размер. Переполненный лог сначала
+/// Открывает лог `path` на дописывание и возвращает файл и его размер. Лог больше `max_size` сначала
 /// переименовывает.
-fn open(path: &std::path::Path) -> Option<(File, u64)> {
+fn open(path: &Path, max_size: u64) -> Option<(File, u64)> {
     fs::create_dir_all(path.parent()?).ok()?;
-    if fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_SIZE) {
+    if fs::metadata(path).is_ok_and(|metadata| metadata.len() > max_size) {
         // Если переименовать старый лог не удалось, новые строки допишутся в его конец.
         let _ = fs::rename(path, path.with_extension("log.old"));
     }
@@ -117,7 +187,7 @@ fn open(path: &std::path::Path) -> Option<(File, u64)> {
     // У лога, который не удалось переименовать, размер считается с нуля, иначе переименование
     // повторялось бы на каждой строке.
     let size = (file.metadata()).map_or(0, |metadata| metadata.len());
-    let size = if size > MAX_LOG_SIZE { 0 } else { size };
+    let size = if size > max_size { 0 } else { size };
 
     Some((file, size))
 }
@@ -163,7 +233,7 @@ mod tests {
         let dir = crate::infra::util::TempDir::new("log");
         let path = dir.join("pepe.log");
         fs::write(&path, vec![b'x'; MAX_LOG_SIZE as usize + 1]).unwrap();
-        let (_, size) = open(&path).unwrap();
+        let (_, size) = open(&path, MAX_LOG_SIZE).unwrap();
 
         assert_eq!(size, 0);
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);

@@ -10,7 +10,10 @@ use std::{
 };
 
 use super::git;
-use crate::infra::process::{self, LOCAL_TIMEOUT};
+use crate::infra::{
+    process::{self, LOCAL_TIMEOUT},
+    process_log::ProcessLog,
+};
 
 /// Содержимое больше этого не читается: такой файл редактор не сравнивает.
 pub const MAX_OBJECT_SIZE: usize = 32 << 20;
@@ -30,6 +33,7 @@ type Reply = Result<Object, String>;
 /// Живой процесс `git cat-file --batch` одного репозитория.
 struct Reader {
     child: Option<Child>,
+    process_log: Option<ProcessLog>,
     input: ChildStdin,
     replies: mpsc::Receiver<Reply>,
 }
@@ -42,7 +46,9 @@ impl Reader {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        let process_log = ProcessLog::start(&command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
+        process_log.iter().for_each(ProcessLog::is_running);
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             process::end(child);
 
@@ -60,6 +66,7 @@ impl Reader {
 
         Ok(Reader {
             child: Some(child),
+            process_log,
             input,
             replies,
         })
@@ -77,6 +84,10 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         self.child.take().into_iter().for_each(process::end);
+        self.process_log
+            .take()
+            .into_iter()
+            .for_each(ProcessLog::stopped);
     }
 }
 

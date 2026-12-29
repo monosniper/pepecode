@@ -1867,6 +1867,7 @@ dependencies = [
  "pepe-ui",
  "png",
  "pollster",
+ "regex",
  "resvg",
  "rfd",
  "rustix 1.1.6",

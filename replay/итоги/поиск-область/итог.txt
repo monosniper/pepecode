@@ -90,6 +90,7 @@
 == клавиша Down
 == клавиша Down
 == клавиша Down
+== клавиша Down
 == клавиша Enter
   строка: Найти в проекте "id" "в app, *.twig" [false, false, false] замена в фокусе false
 == время 120

@@ -7,6 +7,8 @@ pub mod clipboard;
 pub mod dirs;
 pub mod panics;
 pub mod process;
+pub mod process_log;
 pub mod proxy;
+pub mod secrets;
 pub mod url;
 pub mod util;

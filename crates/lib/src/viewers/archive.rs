@@ -15,7 +15,7 @@ use std::{
 use flate2::bufread::GzDecoder;
 
 use super::program_error;
-use crate::infra::{process, util::unfinished_dir};
+use crate::infra::{process, process_log::ProcessLog, util::unfinished_dir};
 use crate::text::{Phrase, UiText, t};
 
 /// Срок распаковки системной программой.
@@ -197,21 +197,34 @@ impl<R: BufRead> Read for GzMembers<R> {
     }
 }
 
+/// Программа, которая разжимает архив.
+struct Unpacker {
+    process: Child,
+    process_log: Option<ProcessLog>,
+}
+
 /// Разжатый поток tar `path`. Сжатый xz, bzip2 или zstd разжимает системная программа: она
 /// возвращается вторым значением, и после чтения её итог узнаёт `finish_unpacker`.
-fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Child>), String> {
+fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Unpacker>), String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     match format {
         Format::TarGz => Ok((Box::new(GzMembers::new(BufReader::new(file))), None)),
         Format::TarOther => {
-            let mut unpacker = Command::new(unpack_program(path))
-                .arg("-dc")
+            let mut command = Command::new(unpack_program(path));
+            command.arg("-dc");
+            let process_log = ProcessLog::start(&command);
+            let mut process = command
                 .stdin(file)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .map_err(|error| format!("{}: {error}", unpack_program(path)))?;
-            match unpacker.stdout.take() {
+            let output = process.stdout.take();
+            let unpacker = Unpacker {
+                process,
+                process_log,
+            };
+            match output {
                 Some(output) => Ok((Box::new(output), Some(unpacker))),
                 None => {
                     stop_unpacker(Some(unpacker));
@@ -223,16 +236,17 @@ fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Chil
     }
 }
 
-fn stop_unpacker(unpacker: Option<Child>) {
+fn stop_unpacker(unpacker: Option<Unpacker>) {
     if let Some(mut unpacker) = unpacker {
-        let _ = unpacker.kill();
-        let _ = unpacker.wait();
+        let _ = unpacker.process.kill();
+        let _ = unpacker.process.wait();
+        (unpacker.process_log.into_iter()).for_each(ProcessLog::stopped);
     }
 }
 
 /// Дочитывает вывод `output` программы, разжимавшей `path`, и узнаёт её итог: у повреждённого
 /// архива tar бывает целым только до места обрыва. `Err` - программа сообщила об ошибке.
-fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Child) -> Result<(), String> {
+fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Unpacker) -> Result<(), String> {
     /// Столько байт после конца tar дочитывается; архив с большим хвостом считается целым.
     const MAX_TAIL: u64 = 64 << 20;
     /// Код `xz`: были предупреждения, но не ошибки.
@@ -244,12 +258,15 @@ fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Child) -> Resul
         return Ok(());
     }
     let mut error_output = String::new();
-    if let Some(stderr) = unpacker.stderr.take() {
+    if let Some(stderr) = unpacker.process.stderr.take() {
         let _ = stderr
             .take(MAX_HEADER_SIZE)
             .read_to_string(&mut error_output);
     }
-    let status = unpacker.wait().map_err(|error| error.to_string())?;
+    let status = (unpacker.process.wait()).map_err(|error| error.to_string())?;
+    if let Some(process_log) = unpacker.process_log {
+        process_log.exited(status);
+    }
     let program = unpack_program(path);
     let is_warning = program == "xz" && status.code() == Some(XZ_WARNING);
     match status.success() || is_warning {

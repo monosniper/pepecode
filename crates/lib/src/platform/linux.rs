@@ -54,9 +54,11 @@ pub const NULL_FILE: &str = "/dev/null";
 /// Файл, запись в который попадает в вывод ошибок самой программы.
 pub const ERROR_OUTPUT_FILE: Option<&str> = Some("/dev/stderr");
 
-/// Каталоги настроек и данных в том виде, в каком их показывает образец настроек.
+/// Каталоги настроек, данных и состояния в том виде, в каком их показывают образец настроек и справка
+/// команды.
 pub const SHOWN_CONFIG: &str = "~/.config/pepe";
 pub const SHOWN_DATA: &str = "~/.local/share/pepe";
+pub const SHOWN_STATE: &str = "~/.local/state/pepe";
 
 /// Домашний каталог из `HOME`; пустой и относительный путь не годится: он вёл бы в текущий каталог.
 pub fn home() -> Option<PathBuf> {

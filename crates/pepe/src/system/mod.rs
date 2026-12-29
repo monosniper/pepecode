@@ -76,7 +76,7 @@ pub use grammar_pool::GrammarPool;
 #[cfg(feature = "measure")]
 pub use headless::HeadlessWindow;
 pub(crate) use launch::EMPTY_WINDOW_FLAG;
-pub use launch::{Launch, dirs, flag_answer};
+pub use launch::{Launch, dirs, flag_answer, take_debug_flag};
 pub use project::{ProjectMatches, ProjectQuery, Replacement};
 #[cfg(test)]
 pub(crate) use project::{has_matches, replace_in_file, search_project};

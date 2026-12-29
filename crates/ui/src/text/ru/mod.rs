@@ -23,13 +23,16 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::ProjectReplace => "Замена по проекту",
         UiText::InDirectory => "Директория",
         UiText::WithNested => "с вложенными",
-        UiText::FileMask => "Маска файла",
+        UiText::Mask => "Маска",
+        UiText::AllFiles => "все файлы",
+        UiText::SearchInVendor => "Искать в vendor",
+        UiText::SearchInVendorNote => "Искать и в библиотеках, в собранном и в файлах из .gitignore",
         UiText::ChooseInProjectTree => "Выбрать в дереве проекта",
         UiText::RecentMasks => "Недавние маски",
         UiText::NoRecentMasks => "недавних масок нет",
         UiText::NoSubdirectories => "поддиректорий нет",
         UiText::NoSuchSubdirectories => "таких директорий нет",
-        UiText::ResetScope => "Сбросить: весь проект, все файлы",
+        UiText::ResetScope => "Сбросить: весь проект, маска *",
         UiText::ProjectRoot => "В корне проекта",
         UiText::CompletePath => "дополнить",
         UiText::WalkTheList => "по списку",
@@ -49,6 +52,8 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::NoMatchesTitle => "Нет совпадений",
         UiText::Open => "открыть",
         UiText::InOtherPane => "в соседней панели",
+        UiText::NextFile => "следующий файл",
+        UiText::ReplaceInProject => "Заменить в проекте",
         UiText::EditsSaveToFile => "правки сохраняются в файл",
         UiText::NothingFoundLooksLike => "ничего не найдено, похоже на ",
         UiText::SearchForIt => "искать его",
@@ -299,6 +304,8 @@ pub(super) const fn text(key: UiText) -> &'static str {
 
 ПУТЬ - файл или директория проекта; без него открывается последний проект.
 
+  --debug    писать подробности в журнал {state}/pepe.log
+             (то же - PEPE_DEBUG=1)
   --version  напечатать версию
   --help     напечатать эту справку",
         UiText::GrammarsOutdated => "грамматики устарели, пересобрать: tools/grammars.py",

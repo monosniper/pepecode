@@ -131,6 +131,7 @@ fn restart_command(arguments: Vec<OsString>) -> Command {
     };
     let mut command = Command::new(program);
     command.args(arguments);
+    log::pass_debug(&mut command);
 
     command
 }

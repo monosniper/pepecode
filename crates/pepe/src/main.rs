@@ -4,7 +4,7 @@
 #[macro_use]
 extern crate pepe_lib;
 
-use std::{env, process::ExitCode};
+use std::{env, ffi::OsString, process::ExitCode};
 
 use pepe::{
     config::msg::ConfigMsg,
@@ -79,7 +79,9 @@ fn main() -> ExitCode {
     text::set_language(system_language);
     // Ключи не трогают ни журнала, ни каталогов: `--version` спрашивают и у версии, которую ещё не
     // поставили.
-    if let Some(answer) = system::flag_answer(env::args_os().nth(1).as_deref()) {
+    let mut arguments: Vec<OsString> = env::args_os().skip(1).collect();
+    let is_debug = system::take_debug_flag(&mut arguments);
+    if let Some(answer) = system::flag_answer(arguments.first().map(OsString::as_os_str)) {
         return match answer {
             Ok(text) => {
                 println!("{text}");
@@ -92,9 +94,10 @@ fn main() -> ExitCode {
         };
     }
     let (config, state) = system::dirs();
+    log::set_debug(is_debug);
     log::start(state.clone());
     panics::install();
-    let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {
+    let launch = match Launch::parse(arguments, || projects::last(state.as_deref())) {
         Ok(launch) => launch,
         Err(error) => {
             eprintln!("{}", error.0);

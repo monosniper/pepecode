@@ -10,9 +10,9 @@ import re
 import sys
 
 CYRILLIC = re.compile('[А-Яа-яЁё]')
-# Вызовы, тексты которых попадают не в интерфейс, а в журнал pepe.log и в трассу: log!, имена
-# потоков, сообщения паник.
-JOURNAL_CALL = re.compile(r'(log!|panic!|unreachable!|assert!|assert_eq!|assert_ne!|debug_assert!|expect|spawn)\(')
+# Вызовы, тексты которых попадают не в интерфейс, а в журнал pepe.log и в трассу: log!,
+# debug_log!, имена потоков, сообщения паник.
+JOURNAL_CALL = re.compile(r'(log!|debug_log!|panic!|unreachable!|assert!|assert_eq!|assert_ne!|debug_assert!|expect|spawn)\(')
 # Имена потоков и сроков в постоянных `..._THREAD` и `..._DEADLINE` тоже видны только в журнале.
 JOURNAL_CONSTANT = re.compile(r'const \w*_(THREAD|DEADLINE): &str = "[^"]*";')
 # Пометки кода, который не входит в обычную сборку. Вторая стоит в pepe-lib у помощников, которые
@@ -56,7 +56,7 @@ LATIN_NAMES = set("""ABI GIF Git GitHub GitLab HEAD HOME JPEG JavaScript Linux M
 PepeCode RAR SSH SVG SesLoTe TTL TypeScript Wayland Alt Ctrl Delete Enter Esc Super bzip curl
 ffmpeg git npm cargo rustup package download component pdf pepe rar sh sha so tar xz zstd use origin
 merge pull request branch width height viewBox auto tab changed project check on off system ru en
-stash pop checkout gh rebase am LFS lfs Onest""".split())
+stash pop checkout gh rebase am LFS lfs Onest vendor gitignore""".split())
 # Куски литерала, которые не слова: подстановки, экранирование, пути, ключи программ, код.
 CODE_PIECE = re.compile(r'\{[^}]*\}|\\.|\S*\w[._/@$:=-]+[A-Za-z0-9*]\S*|\S*[$#]\S*|\w+::|--?\w+')
 SHELL_COMMAND = re.compile(r'(?:sudo|mkdir|npm install|cargo install|rustup) ')

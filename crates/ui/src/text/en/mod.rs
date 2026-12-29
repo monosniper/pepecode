@@ -23,13 +23,16 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::ProjectReplace => "Replace in Files",
         UiText::InDirectory => "Directory",
         UiText::WithNested => "with subdirectories",
-        UiText::FileMask => "File mask",
+        UiText::Mask => "Mask",
+        UiText::AllFiles => "all files",
+        UiText::SearchInVendor => "Search in vendor",
+        UiText::SearchInVendorNote => "Also Search Libraries, Build Output and Files in .gitignore",
         UiText::ChooseInProjectTree => "Choose in Project Tree",
         UiText::RecentMasks => "Recent Masks",
         UiText::NoRecentMasks => "no recent masks",
         UiText::NoSubdirectories => "no subdirectories",
         UiText::NoSuchSubdirectories => "no such directories",
-        UiText::ResetScope => "Reset: Whole Project, All Files",
+        UiText::ResetScope => "Reset: Whole Project, Mask *",
         UiText::ProjectRoot => "In the project root",
         UiText::CompletePath => "complete",
         UiText::WalkTheList => "move down",
@@ -49,6 +52,8 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::NoMatchesTitle => "No results",
         UiText::Open => "open",
         UiText::InOtherPane => "open to the side",
+        UiText::NextFile => "next file",
+        UiText::ReplaceInProject => "Replace in Files",
         UiText::EditsSaveToFile => "edits are saved to the file",
         UiText::NothingFoundLooksLike => "Nothing found, did you mean ",
         UiText::SearchForIt => "search for it",
@@ -299,6 +304,8 @@ Usage: pepe [PATH]
 
 PATH is a file or a project folder; without it, the last project opens.
 
+  --debug    write details to the log, {state}/pepe.log
+             (same as PEPE_DEBUG=1)
   --version  print the version
   --help     print this help",
         UiText::GrammarsOutdated => "Highlighting grammars are outdated, rebuild them: tools/grammars.py",

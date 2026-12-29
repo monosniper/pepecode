@@ -246,6 +246,13 @@ impl Search {
         let Some(line) = self.line.get(&()) else {
             return;
         };
+        // Файлы найденного есть только у поиска по проекту, в остальных строках это шаг по списку.
+        let action = match (action, &line.mode) {
+            (_, SearchMode::Grep(_)) => action,
+            (KeyAction::FindNextFile, _) => KeyAction::ListDown,
+            (KeyAction::FindPrevFile, _) => KeyAction::ListUp,
+            _ => action,
+        };
         let is_replace_focused = line.replace_focused;
         let (is_find, is_by_name) = (
             matches!(line.mode, SearchMode::Find(_)),
@@ -290,6 +297,9 @@ impl Search {
             KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound => {
                 self.accept_selected(is_aside, cx)
             }
+            KeyAction::FindOpen => self.open_selected(is_aside, cx),
+            KeyAction::FindNextFile => self.step_file(1, cx),
+            KeyAction::FindPrevFile => self.step_file(-1, cx),
             KeyAction::FindNext | KeyAction::ListDown if is_find => self.jump(1, cx),
             KeyAction::FindPrev | KeyAction::ListUp if is_find => self.jump(-1, cx),
             _ if self.handle_list_action(action, cx) => {}
@@ -463,6 +473,7 @@ impl Search {
                 cx.capture_pointer(PointerCapture::FieldSelection);
             }
             Some(FinderSpot::Scope(spot)) => self.press_scope(spot, cx),
+            Some(FinderSpot::Action(action)) => self.run_action(action, cx),
             Some(FinderSpot::Find(FindSpot::Switch(switch))) => self.toggle(switch, cx),
             Some(FinderSpot::Check(row)) => self.toggle_excluded(row, cx),
             Some(FinderSpot::Line(row)) if self.grep().is_some() => {

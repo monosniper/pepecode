@@ -17,6 +17,10 @@ use crate::{
 /// Пауза набора, после которой правка уходит серверу.
 pub(crate) const TYPING_DELAY: Duration = Duration::from_millis(300);
 
+/// За сколько сервер прочтёт отправленный текст. Пока это время не прошло, пустой ответ может быть
+/// преждевременным.
+pub(crate) const TEXT_READ_TIME: Duration = Duration::from_secs(2);
+
 /// Замечания одного сервера и их места в нынешнем тексте. Сами замечания не меняются, поэтому у
 /// копий вида они общие.
 #[derive(Clone, Debug)]
@@ -112,7 +116,7 @@ impl ViewType for LanguageServer {
 }
 
 /// Чем занят процесс сервера.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ServerActivityView {
     pub is_ready: bool,
     pub symbols: bool,
@@ -123,6 +127,8 @@ pub struct ServerActivityView {
     pub busy: Option<(Instant, bool)>,
     /// Доля сделанного в процентах, если сервер её назвал.
     pub percent: Option<u64>,
+    /// Идущие работы, как их назвал сервер, - для журнала; только в режиме отладки.
+    pub works: Option<Arc<str>>,
 }
 
 /// Процесс сервера по его команде: у модулей с одной командой процесс общий.

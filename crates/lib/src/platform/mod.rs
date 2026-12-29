@@ -34,7 +34,7 @@
 //!   `statvfs` (`free_space`);
 //! - каталоги дома, настроек, состояния, кэша и данных определяются по XDG (`home`, `config`,
 //!   `state`, `cache`, `data_home`, `data`), а в образце настроек показаны как `SHOWN_CONFIG` и
-//!   `SHOWN_DATA`;
+//!   `SHOWN_DATA`, в справке команды - как `SHOWN_STATE`;
 //! - команды программ, поставленных для одного пользователя, лежат в `user_programs`, а программы,
 //!   которых может не быть в `PATH`, ищутся в `program_directories`;
 //! - местное время печатает `date` (`local_time`);
@@ -82,7 +82,7 @@ pub use desktop::{open, restore, system_fonts, trash};
 pub use locale::ui_language;
 pub use packages::{PackageName, install_hint, system_package};
 pub use system::{
-    ERROR_OUTPUT_FILE, LIBRARY_EXTENSION, NULL_FILE, SHOWN_CONFIG, SHOWN_DATA, SYSTEM,
+    ERROR_OUTPUT_FILE, LIBRARY_EXTENSION, NULL_FILE, SHOWN_CONFIG, SHOWN_DATA, SHOWN_STATE, SYSTEM,
     SystemClipboard, Watcher, bytes, cache, choose_folder, choose_program, choose_save_path,
     config, copy_attributes, create_private_dir, data, data_home, ensure_private_dir, file_number,
     free_space, has_other_names, home, is_executable, is_process_alive, is_read_only, is_same_file,

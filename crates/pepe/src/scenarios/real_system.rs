@@ -12,7 +12,10 @@ use std::{
 
 use pepe_lib::{
     config::settings::{Check, Settings},
-    infra::util::{TempDir, write_program},
+    infra::{
+        log,
+        util::{TempDir, write_program},
+    },
     keymap::key_press::{KeyPress, press},
     platform::{mode, set_mode},
     session::rescue_files,
@@ -1019,6 +1022,149 @@ fn language_server_is_notified_asked_and_put_out() {
     while is_process_running(pid) {
         assert!(start.elapsed() < MAX_WAIT_TIME, "сервер пережил редактор");
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Сервер, который сообщает о работе, а в сообщениях окну и в ответах повторяет секреты.
+const PROGRESS_SERVER: &str = include_str!("progress_server.py");
+
+/// Тайна, которая стоит в открытом файле, в адресе и в сообщениях сервера.
+const SECRET: &str = "glpat-Zx81secret-0123456789";
+
+/// Журнал после работы с сервером, git и изменения на диске. Флаг и журнал - одни на процесс,
+/// поэтому сценарий `name` идёт в отдельном: запуск самого теста с каталогом в `PEPE_TEST_LOG`.
+fn log_of_a_session(name: &str, is_debug: bool) -> Option<String> {
+    const DIRECTORY: &str = "PEPE_TEST_LOG";
+    let Some(directory) = std::env::var_os(DIRECTORY) else {
+        let directory = TempDir::new("edge-log");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("system::scenarios::{name}")])
+            .env(DIRECTORY, &*directory)
+            .env("PEPE_DEBUG", if is_debug { "1" } else { "0" })
+            .env("GITLAB_TOKEN", "Zx81secret-из-окружения")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("1 passed"), "{stdout}");
+
+        return Some(fs::read_to_string(directory.join("pepe.log")).unwrap());
+    };
+    log::set_debug(false);
+    log::start(Some(directory.clone().into()));
+    log!("начало");
+    let mut project = open_project(
+        "edge-debug",
+        ("a.py", &format!("token = '{SECRET}'\n")),
+        |project| {
+            let settings = python_settings(project);
+            fs::write(project.temp_dir.join("server.py"), PROGRESS_SERVER).unwrap();
+
+            settings
+        },
+        |state, wake| {
+            make_hostile_repository(state.parent().unwrap());
+
+            Arc::new(RealSystem::new(Some(state), wake))
+        },
+    );
+    project.wait_until("проект прочитан", |exec| {
+        let server = exec.read::<LanguageServer>(&Language::Python.module());
+
+        server.is_some_and(|server| server.project_indexed)
+    });
+    // На первый вопрос о структуре сервер отвечает отказом, после правки - ответом.
+    project.wait_until_idle();
+    project.type_in("я");
+    let path = project.path("a.py");
+    project.wait_until("структура", |exec| {
+        exec.read::<Outline>(&path).is_some()
+    });
+    project.wait_until_idle();
+    fs::write(project.path("b.py"), "").unwrap();
+    let start = Instant::now();
+    while !project.path("told").exists() {
+        assert!(start.elapsed() < MAX_WAIT_TIME, "серверу не сказано");
+        project.turn(Duration::from_millis(50));
+    }
+    // Открытый журнал меняется от каждой записи, но писать о нём самом нечего: иначе записям не
+    // было бы конца.
+    let journal = PathBuf::from(directory).join("pepe.log");
+    let params = OpenParams {
+        show: true,
+        ..OpenParams::default()
+    };
+    project.window_loop.exec.send(TextsMsg::Open {
+        path: journal.clone(),
+        at: None,
+        params,
+    });
+    project.wait_until("журнал открыт", |exec| {
+        exec.read::<Text>(&journal).is_some()
+    });
+    project.turns(Duration::from_millis(300));
+    log!("после открытия");
+    project.wait_until_idle();
+    log::flush();
+
+    None
+}
+
+#[test]
+fn debug_log_tells_about_servers_work_git_and_the_disk() {
+    let name = "debug_log_tells_about_servers_work_git_and_the_disk";
+    let Some(log) = log_of_a_session(name, true) else {
+        return;
+    };
+    // После даты и времени стоит метка части.
+    let lines = |part: &str| -> Vec<&str> {
+        let texts = log.lines().filter_map(|line| line.splitn(3, ' ').nth(2));
+
+        texts.filter_map(|text| text.strip_prefix(part)).collect()
+    };
+    let has = |part: &str, words: &[&str]| {
+        let lines = lines(part);
+        let has_words = |line: &&str| words.iter().all(|word| line.contains(word));
+        assert!(lines.iter().any(has_words), "{part} {words:?}: {lines:#?}");
+    };
+    has("lsp > ", &["server.py initialize id 0", "capabilities"]);
+    has("lsp < ", &["ответ initialize id 0", " B, ", " мс: "]);
+    has("lsp > ", &["textDocument/didOpen", "/a.py v1"]);
+    has("lsp < ", &["window/workDoneProgress/create id 7", "scan"]);
+    has("lsp > ", &["ответ window/workDoneProgress/create id 7"]);
+    has("lsp < ", &["$/progress", "begin", "Indexing"]);
+    has("lsp < ", &["$/progress", "report", "3/10"]);
+    has("lsp < ", &["window/logMessage", "Authorization: ***"]);
+    has("lsp < ", &["ответ textDocument/", "нет такого"]);
+    let source = "Servers, server.py \"Indexing\"";
+    has("work ", &["начало ScanningProject", source]);
+    has(
+        "work ",
+        &["смена ScanningProject 30%", source, "3/10 (scan)"],
+    );
+    has("work ", &["конец ScanningProject", " мс", source]);
+    has("git ", &["config --list", "/p]", "код 0", " мс"]);
+    has("watch ", &["пришло", "/p/b.py"]);
+    has("watch ", &["отправлено server.py", "созданы [", "/p/b.py]"]);
+    assert!(log.contains("после открытия"));
+    assert!(!lines("watch ").iter().any(|line| line.contains("pepe.log")));
+    for secret in ["Zx81secret", "имя-и-пароль"] {
+        assert!(!log.contains(secret), "{log}");
+    }
+}
+
+#[test]
+fn ordinary_log_has_no_details() {
+    let Some(log) = log_of_a_session("ordinary_log_has_no_details", false) else {
+        return;
+    };
+    assert!(log.contains("начало"), "{log}");
+    for part in ["lsp >", "lsp <", "work", "git", "run", "watch"] {
+        let has_part = log.lines().any(|line| {
+            let text = line.splitn(3, ' ').nth(2);
+
+            text.is_some_and(|text| text.starts_with(&format!("{part} ")))
+        });
+        assert!(!has_part, "{part}: {log}");
     }
 }
 

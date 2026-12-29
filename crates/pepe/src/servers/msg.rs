@@ -109,6 +109,9 @@ pub enum ServerResponse {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextAnswer {
     pub revision: u64,
+    /// Текст ушёл серверу незадолго до вопроса, и он мог его ещё не прочесть: пустой ответ не
+    /// значит, что показывать нечего.
+    pub is_text_recent: bool,
     pub answer: Arc<ServerAnswer>,
 }
 

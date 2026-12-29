@@ -7,7 +7,7 @@ use pepe_lib::{
     infra::util::name,
     search::{
         directories::{ProjectDirectories, split_typed},
-        scope::SearchScope,
+        scope::{ANY_FILE, SearchScope},
     },
 };
 use pepe_ui::{
@@ -60,6 +60,8 @@ enum Row {
     },
     Mask {
         text: String,
+        /// Подпись справа.
+        aside: Option<UiText>,
         is_current: bool,
     },
     Node {
@@ -85,8 +87,13 @@ impl Row {
                 typed_length: *typed_length,
                 aside,
             },
-            Row::Mask { text, is_current } => ScopeRow::Mask {
+            Row::Mask {
                 text,
+                aside,
+                is_current,
+            } => ScopeRow::Mask {
+                text,
+                aside: aside.map_or("", t),
                 is_current: *is_current,
             },
             Row::Node {
@@ -206,14 +213,24 @@ fn directory_rows(
     rows
 }
 
-fn mask_rows(recent: &[String], current: &str) -> Vec<Row> {
-    let mut rows = vec![Row::Title(t(UiText::RecentMasks).into())];
+/// Маска всех файлов и под ней недавние. `current` - действующая; `None` - в набранной ошибка.
+fn mask_rows(recent: &[String], current: Option<&str>) -> Vec<Row> {
+    let mut rows = vec![
+        Row::Mask {
+            text: ANY_FILE.into(),
+            aside: Some(UiText::AllFiles),
+            is_current: current == Some(ANY_FILE),
+        },
+        Row::Separator,
+        Row::Title(t(UiText::RecentMasks).into()),
+    ];
     if recent.is_empty() {
         rows.push(Row::Note(UiText::NoRecentMasks));
     }
     rows.extend(recent.iter().map(|text| Row::Mask {
         text: text.clone(),
-        is_current: text == current,
+        aside: None,
+        is_current: current == Some(text),
     }));
     rows.push(Row::Separator);
 
@@ -313,8 +330,11 @@ impl Search {
             return;
         };
         let project_root = root.clone();
+        let scope = SearchScope {
+            has_vendor: self.scope_fields().is_some_and(|scope| scope.has_vendor),
+            ..SearchScope::default()
+        };
         let query = Query::cancellable(WorkQueue::Search, move |system, token| {
-            let scope = SearchScope::default();
             let files = system.list_project_files(&root, &scope, &|| token.is_needed())?;
             let paths = files.paths.iter().map(|path| path.as_path());
 
@@ -373,8 +393,9 @@ impl Search {
                 (rows, (has_name && is_completion).then_some(1))
             }
             ListKind::Masks => {
-                let current = scope.scope().ok().and_then(|scope| scope.mask);
-                let current = current.as_ref().map_or("", |mask| mask.text());
+                let scope = scope.scope().ok();
+                let mask = scope.as_ref().map(|scope| scope.mask.as_ref());
+                let current = mask.map(|mask| mask.map_or(ANY_FILE, |mask| mask.text()));
 
                 (mask_rows(&recent.masks, current), None)
             }

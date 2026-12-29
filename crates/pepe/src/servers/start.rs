@@ -178,6 +178,7 @@ impl Servers {
             indexing: ServerProgress::default(),
             busy: None,
             percent: None,
+            work_descriptions: BTreeMap::new(),
             sent_texts: BTreeMap::new(),
         };
         self.processes.insert(command, process, cx);
@@ -194,13 +195,18 @@ impl Servers {
         }
     }
 
-    /// Сменились включённые языки или команды: забывает команды, найденные по прежним настройкам, и
+    /// Если сменились включённые языки или команды, забывает команды, найденные по прежним настройкам, и
     /// останавливает процессы, которые включённым языкам не нужны.
     pub(super) fn settings_changed(&mut self, cx: &mut Cx<Self>) {
         let Some((languages, tools)) = cx.read::<Languages>(&()).zip(cx.read::<ToolCommands>(&()))
         else {
             return;
         };
+        let settings = (languages.clone(), Arc::clone(&tools.servers));
+        if self.applied_settings.as_ref() == Some(&settings) {
+            return;
+        }
+        self.applied_settings = Some(settings);
         for module in self.modules.ids() {
             let is_changed =
                 |language_module: &LanguageModule| language_module.config != tools.servers[module];
@@ -300,6 +306,20 @@ impl Servers {
             ServerEvent::Progress(kind, token, percent) => {
                 self.progress(&command, (kind, token, percent), cx);
             }
+            ServerEvent::WorkDescription {
+                token,
+                title,
+                message,
+            } => {
+                if let Some(process) = self.processes.get_mut(&command, cx) {
+                    let description = process.work_descriptions.entry(token).or_default();
+                    // Название приходит один раз, с началом работы.
+                    if let Some(title) = title {
+                        description.0 = title;
+                    }
+                    description.1 = message.unwrap_or_default();
+                }
+            }
             ServerEvent::Problems {
                 path,
                 revision,
@@ -342,6 +362,9 @@ impl Servers {
         };
         let was_indexing = process.is_indexing();
         let update = process.indexing.note(Some(progress));
+        if progress == Progress::End {
+            process.work_descriptions.remove(&token);
+        }
         process.indexing.note_share(Some(&progress), token, percent);
         let busy = process.indexing.busy();
         process.busy = busy.then(|| process.busy.unwrap_or(now));

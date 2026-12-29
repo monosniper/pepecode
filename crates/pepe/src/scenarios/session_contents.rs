@@ -35,7 +35,7 @@ const MENU: AreaKey = AreaKey {
 
 /// Записывает сеанс `text` для проекта ещё не открытого окна. На месте `<проект>` в тексте -
 /// корень.
-fn write_session(h: &Harness, text: &str) {
+pub(super) fn write_session(h: &Harness, text: &str) {
     let root = h.see::<Project>(&()).unwrap().clone();
     let text = text.replace("<проект>", root.to_str().unwrap());
     let session_file = h.state_file("sessions").join(session_name(&root));

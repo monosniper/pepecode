@@ -6,9 +6,13 @@ use std::borrow::Cow;
 use super::{
     super::{
         FieldState, FilledButton, FilledButtonKind, FindSpot, LIST_FOOTER_HEIGHT, Painter,
-        RowBackground, Surface, find::switch_rects, visible_rows,
+        RowBackground, Surface,
+        button::{QUIET, QuietButton},
+        find::switch_rects,
+        list::FOOT_PAD,
+        visible_rows,
     },
-    FinderSpot, ListArea, draw_footer, row_state,
+    FinderSpot, KEYS, ListArea, row_state,
     scope::{DIRECTORY_FIELD, MASK_FIELD, PILL, SCOPE_ROW, ScopeLayout, ScopeSpot, ScopeView},
 };
 use crate::{
@@ -36,9 +40,13 @@ pub struct GrepLayout {
     body: Rect,
     pub list: ListArea,
     preview_header: Rect,
+    /// Кнопка "Открыть" над предпросмотром; `None` - для неё нет места.
+    open_button: Option<Rect>,
     /// Область предпросмотра; пустая, если места под него нет.
     pub preview: PixelRect,
     footer: Rect,
+    /// Кнопка "Заменить в проекте" в подвале; `None` - окно уже открыто заменой или нет места.
+    replace_mode_button: Option<Rect>,
     area_width: usize,
 }
 
@@ -164,6 +172,26 @@ impl GrepLayout {
         };
         let has_preview = preview.height >= painter.style.line() && preview_header.width >= 1.0;
         let row_height = scale.size(ROW);
+        let footer = Rect {
+            top: rect.top + height.saturating_sub(footer_height) as i32,
+            height: footer_height,
+            ..rect
+        };
+        // Кнопка у правого края полосы: в узкой или низкой её нет.
+        let button_in = |bar: Rect, button: QuietButton, padding: f32| {
+            let (width, height) = (painter.quiet_width(button), scale.size(QUIET));
+            let has_room = bar.width >= width + 2.0 * padding && bar.height >= height;
+
+            has_room.then(|| Rect {
+                left: bar.right() - padding - width,
+                top: bar.top + (bar.height as i32 - height as i32) / 2,
+                width,
+                height,
+            })
+        };
+        let replace_mode_button =
+            button_in(footer, replace_mode_button(), painter.scaled(FOOT_PAD))
+                .filter(|_| !shape.has_replace);
 
         GrepLayout {
             rect,
@@ -182,16 +210,14 @@ impl GrepLayout {
                 height: fitting_rows(scale.ui, area.height) * row_height,
             },
             preview_header,
+            open_button: button_in(preview_header, open_button(), painter.scaled(6.0)),
             preview: if has_preview {
                 preview
             } else {
                 PixelRect::default()
             },
-            footer: Rect {
-                top: rect.top + height.saturating_sub(footer_height) as i32,
-                height: footer_height,
-                ..rect
-            },
+            footer,
+            replace_mode_button,
             area_width: area.width,
         }
     }
@@ -202,6 +228,14 @@ impl GrepLayout {
             DIRECTORY_FIELD | MASK_FIELD => self.scope.field(id),
             1 => self.replace.map(|(field, _)| field),
             _ => Some(self.query),
+        }
+    }
+
+    /// Видно ли поле `id`: полям строки параметров места в узком окне может не хватить.
+    pub fn is_field_shown(&self, id: usize) -> bool {
+        match id {
+            DIRECTORY_FIELD | MASK_FIELD => self.scope.has_field(id),
+            _ => self.field(id).is_some(),
         }
     }
 
@@ -254,14 +288,17 @@ impl GrepLayout {
             ]
         });
         let scope_part = |(rect, part)| match part {
-            Ok(MASK_FIELD) => find_part(FindSpot::Field(MASK_FIELD), rect, !view.scope.is_masked),
             Ok(id) => find_part(FindSpot::Field(id), rect, false),
-            Err(spot) => {
-                let is_disabled = spot == ScopeSpot::RecentMasks && !view.scope.is_masked;
-
-                (FinderSpot::Scope(spot), rect, is_disabled)
-            }
+            Err(spot) => (FinderSpot::Scope(spot), rect, false),
         };
+        let open_button = self.open_button.filter(|_| view.place.is_some());
+        let actions = [
+            (KeyAction::FindOpen, open_button),
+            (KeyAction::ReplaceProject, self.replace_mode_button),
+        ];
+        let actions = actions
+            .into_iter()
+            .filter_map(|(action, rect)| Some((FinderSpot::Action(action), rect?, false)));
         let pill = (self.pill).map(|rect| (FinderSpot::Scope(ScopeSpot::Reset), rect, false));
         let mut parts = (pill.into_iter())
             .chain([find_part(FindSpot::Field(0), self.query.rect, false)])
@@ -270,7 +307,8 @@ impl GrepLayout {
             .chain(
                 (self.switches.iter())
                     .map(|&(switch, rect)| find_part(FindSpot::Switch(switch), rect, false)),
-            );
+            )
+            .chain(actions);
         if let Some(part) = parts.find(|(_, rect, _)| rect.contains(at)) {
             return Some(part);
         }
@@ -333,7 +371,8 @@ impl GrepLayout {
             .out
             .fill(preview_edges, bottom, border, border_color);
         if let Some(preview_place) = view.place {
-            self.draw_preview_header(painter, preview_place);
+            let is_hovered = hovered == Some(FinderSpot::Action(KeyAction::FindOpen));
+            self.draw_preview_header(painter, preview_place, is_hovered);
         }
         if view.count == 0 {
             self.paint_empty(painter, view, hovered);
@@ -358,7 +397,39 @@ impl GrepLayout {
                 self.paint_row(painter, (index, row_top, number_width), view, hovered);
             }
         });
-        draw_footer(painter, self.footer, view.truncation_note);
+        self.paint_footer(painter, view, hovered);
+    }
+
+    /// Рисует подвал: подсказки, надпись о пределе и кнопку, которая открывает замену. Если места
+    /// мало, пропадают подсказки с конца.
+    fn paint_footer(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
+        let padding = painter.scaled(FOOT_PAD);
+        let note_right = match self.replace_mode_button {
+            Some(button) => button.left - padding,
+            None => self.footer.right() - padding,
+        };
+        let note_left = note_right - painter.width(Face::Caption, view.truncation_note);
+        let mut next_left = self.footer.left + padding;
+        let [open, open_aside] = KEYS;
+        let keys = [
+            open,
+            open_aside,
+            (KeyAction::FindNextFile, UiText::NextFile),
+        ];
+        let keys: Vec<_> = (keys.into_iter())
+            .map(|(action, label)| (action, t(label)))
+            .take_while(|key| {
+                next_left += painter.foot_key_width(*key);
+
+                next_left <= note_left
+            })
+            .collect();
+        painter.list_foot_before(self.footer, note_right, &keys, view.truncation_note);
+        if let Some(rect) = self.replace_mode_button {
+            let is_hovered = hovered == Some(FinderSpot::Action(KeyAction::ReplaceProject));
+            let surface = painter.style.theme.raised;
+            painter.quiet_button(replace_mode_button(), rect, (surface, is_hovered));
+        }
     }
 
     /// Рисует верх окна: название с клавишей, поле запроса со сводкой, переключатели, поле и кнопку
@@ -442,41 +513,53 @@ impl GrepLayout {
         }
     }
 
-    /// Рисует шапку предпросмотра: каталог, имя и номер строки.
-    fn draw_preview_header(&self, painter: &mut Painter, (dir, name, line): (&str, &str, usize)) {
+    /// Рисует шапку предпросмотра: каталог, имя и номер строки, кнопку "Открыть". В узкой шапке
+    /// пропадает надпись о правках, затем обрезается каталог.
+    fn draw_preview_header(
+        &self,
+        painter: &mut Painter,
+        (dir, name, line): (&str, &str, usize),
+        is_open_hovered: bool,
+    ) {
         let (theme, scale, header) = (
             &painter.style.theme,
             painter.style.scale,
             self.preview_header,
         );
         let text_top = |face| scale.centered(face, header.top, header.height);
+        let gap = painter.scaled(8.0);
+        let right = match self.open_button {
+            Some(button) => button.left - gap,
+            None => header.right() - painter.scaled(12.0),
+        };
+        let line = format!(":{line}");
+        let line_width = painter.scaled(4.0) + painter.width(Face::Small, &line);
         let mut next_left = header.left + painter.scaled(12.0);
-        next_left += painter.write(
-            Face::Mono,
-            dir,
-            (next_left, text_top(Face::Mono)),
-            theme.dim,
-        );
-        next_left += painter.write(
-            Face::Mono,
-            name,
-            (next_left, text_top(Face::Mono)),
-            theme.text,
-        ) + painter.scaled(4.0);
-        painter.write(
-            Face::Small,
-            &format!(":{line}"),
-            (next_left, text_top(Face::Small)),
-            theme.dim,
-        );
+        let name_room = right - next_left - line_width;
+        let name = (painter.fonts).fit(Face::Mono, name, name_room, scale);
+        let dir_room = name_room - name.width();
+        let dir = (painter.fonts).fit_start(Face::Mono, dir, dir_room, scale);
+        for (part, color) in [(dir, theme.dim), (name, theme.text)] {
+            painter
+                .out
+                .text(&part, (next_left, text_top(Face::Mono)), color);
+            next_left += part.width();
+        }
+        let line_left = next_left + painter.scaled(4.0);
+        next_left += line_width;
+        if next_left <= right {
+            let at = (line_left, text_top(Face::Small));
+            painter.write(Face::Small, &line, at, theme.dim);
+        }
         let note = t(UiText::EditsSaveToFile);
-        let next_left = header.right() - painter.scaled(12.0) - painter.width(Face::Caption, note);
-        painter.write(
-            Face::Caption,
-            note,
-            (next_left, text_top(Face::Caption)),
-            theme.dim,
-        );
+        let note_left = right - painter.width(Face::Caption, note);
+        if next_left + gap <= note_left {
+            let at = (note_left, text_top(Face::Caption));
+            painter.write(Face::Caption, note, at, theme.dim);
+        }
+        if let Some(rect) = self.open_button {
+            painter.quiet_button(open_button(), rect, (theme.inset, is_open_hovered));
+        }
     }
 
     /// Рисует пустой список: надпись, а если есть похожее имя - подсказку искать его.
@@ -596,6 +679,24 @@ impl GrepLayout {
                 painter.code_in_row((&text, &colors, match_range), text_place, right - text_left);
             }
         }
+    }
+}
+
+/// Кнопка "Открыть" над предпросмотром.
+fn open_button() -> QuietButton<'static> {
+    QuietButton {
+        icon: None,
+        label: t(UiText::OpenButton),
+        key: KeyAction::FindOpen,
+    }
+}
+
+/// Кнопка подвала, которая переключает окно в замену.
+fn replace_mode_button() -> QuietButton<'static> {
+    QuietButton {
+        icon: Some(Icon::Replace),
+        label: t(UiText::ReplaceInProject),
+        key: KeyAction::ReplaceProject,
     }
 }
 

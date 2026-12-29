@@ -34,7 +34,7 @@ use pepe_ui::{
 };
 
 use crate::{
-    config::view::{Language, Languages, ToolCommands},
+    config::view::{Language, Languages, LanguagesView, ToolCommands},
     disk::msg::DiskEvent,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, QuestionId, RedrawNeed, Reply,
@@ -67,7 +67,7 @@ use msg::{
 use text_info::{FileProblems, OutlineState, Tokens};
 use view::{
     LanguageServer, LanguageServerView, Outline, OutlineView, Problems, ServerActivity,
-    ServerActivityView, ServerState, TYPING_DELAY,
+    ServerActivityView, ServerState, TEXT_READ_TIME, TYPING_DELAY,
 };
 
 /// Сервер, проработавший меньше, считается упавшим при запуске: сам он не перезапускается.
@@ -106,12 +106,15 @@ struct RunningServer {
     /// С какого времени сервер занят без перерыва.
     busy: Option<Instant>,
     percent: Option<u64>,
+    /// Название и пояснение каждой идущей работы по её метке; пусто, если отладка выключена.
+    work_descriptions: BTreeMap<String, (String, String)>,
     sent_texts: BTreeMap<PathBuf, SentText>,
 }
 
 /// Текст, отправленный серверу.
 struct SentText {
     revision: u64,
+    sent_at: Instant,
     /// Текст с открытия у сервера не правился и на диске не менялся: при закрытии сохранённые
     /// ответы о нём остаются верны.
     unchanged: bool,
@@ -142,6 +145,8 @@ pub struct Servers {
     tokens: TrackedMap<Tokens>,
     /// Корень проекта запущенных серверов.
     root: Option<PathBuf>,
+    /// Включённые языки и команды, по которым серверы уже готовили.
+    applied_settings: Option<(LanguagesView, Arc<[ServerOverride]>)>,
     /// Окно открыто для просмотра чужого кода.
     review: bool,
 }
@@ -192,6 +197,7 @@ impl ComputeView<ServerActivity> for RunningServer {
             project_symbols: features.is_some_and(|it| it.project_symbols),
             busy: self.busy.map(|started_at| (started_at, self.is_indexing())),
             percent: self.percent,
+            works: self.works(),
         }
     }
 }
@@ -263,6 +269,7 @@ impl Default for Servers {
             outlines: TrackedMap::default(),
             tokens: TrackedMap::default(),
             root: None,
+            applied_settings: None,
             review: false,
         }
     }
@@ -279,6 +286,20 @@ impl SubscriptionSource for ServerSubscription {
 }
 
 impl RunningServer {
+    /// Идущие работы одной строкой: `"название" пояснение (метка)`.
+    fn works(&self) -> Option<Arc<str>> {
+        if self.work_descriptions.is_empty() {
+            return None;
+        }
+        let works = self.work_descriptions.iter();
+        let works = works.map(|(token, (title, message))| match message.as_str() {
+            "" => format!("\"{title}\" ({token})"),
+            _ => format!("\"{title}\" {message} ({token})"),
+        });
+
+        Some(works.collect::<Vec<_>>().join("; ").into())
+    }
+
     /// Идёт ли первое чтение проекта: до его конца вопросы обо всём проекте ждут.
     fn is_indexing(&self) -> bool {
         self.indexing.busy() && !self.indexing.project_indexed
@@ -369,9 +390,17 @@ impl RunningServer {
             path.clone(),
             SentText {
                 revision,
+                sent_at: cx.now,
                 unchanged: is_unchanged,
             },
         );
+    }
+
+    /// Отправлен ли текст так недавно, что сервер мог его ещё не прочесть.
+    fn is_text_recent(&self, path: &Path, now: Instant) -> bool {
+        self.sent_texts
+            .get(path)
+            .is_some_and(|it| now.saturating_duration_since(it.sent_at) < TEXT_READ_TIME)
     }
 
     fn knows_revision(&self, path: &Path, revision: u64) -> bool {

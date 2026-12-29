@@ -18,6 +18,7 @@ use std::{
 use pepe_core::{Query, Snapshot};
 
 use super::{CONTEXT_CHARS, FoundLine, MAX_LINES, MAX_SEARCHED_FILE_SIZE, MAX_SOURCE_LEN};
+use crate::infra::process_log::ProcessLog;
 use crate::search::{
     files::{ProjectFiles, project_files},
     scope::SearchScope,
@@ -219,6 +220,7 @@ pub(super) fn read_while_fresh(
     is_stale: &(dyn Fn() -> bool + Sync),
     read: impl FnOnce(ChildStdout),
 ) -> Option<()> {
+    let process_log = ProcessLog::start(command);
     let mut child = (crate::platform::own_group(command))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -242,6 +244,7 @@ pub(super) fn read_while_fresh(
         });
     }
     crate::infra::process::end(child);
+    process_log.into_iter().for_each(ProcessLog::stopped);
 
     Some(())
 }
@@ -477,9 +480,9 @@ mod tests {
         fs::write(root.join("src/bin.dat"), b"needle\0").unwrap();
         fs::write(root.join("target/c.rs"), "needle\n").unwrap();
         fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
-        let mut files = Vec::new();
-        let scope = SearchScope::default();
-        crate::search::files::walk((&root, &scope), Path::new(""), (&mut files, 9), &|| false);
+        let mut files = project_files(&root, &SearchScope::default(), &|| false)
+            .unwrap()
+            .paths;
         files.sort();
         let query = literal_query("needle");
         let found_lines: Vec<_> = files
@@ -569,6 +572,7 @@ mod tests {
                 is_nested: true,
             }),
             mask: FileMask::parse("*.txt").unwrap(),
+            ..SearchScope::default()
         };
         let query = literal_query("needle");
         let result = search((&root, &scope), &query, &OpenTexts::new(), &|| false);
@@ -593,6 +597,7 @@ mod tests {
                     is_nested: true,
                 }),
                 mask: FileMask::parse(mask).unwrap(),
+                ..SearchScope::default()
             };
 
             suggest_name((&root, &scope), "needlee", &|| false)

@@ -390,30 +390,7 @@ fn paint_switch(
     if is_selected {
         painter.focus_ring(rect, radius, theme.background);
     }
-    let (border_color, track_color, knob_color) = match (is_on, is_hovered) {
-        (true, true) => (theme.primary_hover, theme.primary_hover, theme.on_primary),
-        (true, false) => (theme.primary, theme.primary, theme.on_primary),
-        (false, true) => (theme.dim, theme.inset, theme.text),
-        (false, false) => (theme.control, theme.inset, theme.muted),
-    };
-    painter.bordered_rect(
-        (rect.left, rect.right()),
-        (rect.top, rect.height),
-        (radius, scale.size(1.0) as f32),
-        (border_color, track_color),
-    );
-    let knob = scale.size(KNOB);
-    let inset = (rect.height as i32 - knob as i32) / 2;
-    let knob_left = match is_on {
-        true => rect.right() - (inset as f32 + knob as f32),
-        false => rect.left + inset as f32,
-    };
-    painter.out.round(
-        (knob_left, knob_left + knob as f32),
-        (rect.top + inset, knob),
-        knob as f32 / 2.0,
-        knob_color,
-    );
+    painter.switch(rect, scale.size(KNOB), (is_on, is_hovered));
 }
 
 #[cfg(test)]

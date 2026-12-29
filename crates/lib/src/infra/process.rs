@@ -1,6 +1,7 @@
 //! Дочерние процессы: запуск с ограничением по времени, завершение вместе с группой, поиск
 //! программ.
 
+use super::process_log::ProcessLog;
 use crate::text::Phrase;
 use std::{
     env,
@@ -228,6 +229,26 @@ type RawOutput = (ExitStatus, Vec<u8>, Vec<u8>);
 
 /// Запускает готовую команду. `None` бывает только под наблюдением: программа стала не нужна.
 fn launch_command(
+    command: Command,
+    input: Option<&str>,
+    limits: (Duration, usize),
+    watch: Option<&Watch>,
+) -> Result<Option<RawOutput>, String> {
+    let process_log = ProcessLog::start(&command);
+    let result = launch_unlogged(command, input, limits, watch);
+    if let Some(process_log) = process_log {
+        match &result {
+            Ok(Some((status, ..))) => process_log.exited(*status),
+            Ok(None) => process_log.stopped(),
+            Err(error) => process_log.failed(error),
+        }
+    }
+
+    result
+}
+
+/// То же, что `launch_command`, без записи отладки.
+fn launch_unlogged(
     mut command: Command,
     input: Option<&str>,
     (timeout, max_output): (Duration, usize),

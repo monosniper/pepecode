@@ -272,8 +272,8 @@ impl Search {
         let mask = scope.mask.as_ref().map_or("", |mask| mask.text());
         let (root_name, flags) = (root.display(), line.flags);
         let cache_key = format!(
-            "{root_name} {flags:?} {:?} {mask:?} {text}",
-            scope.directory
+            "{root_name} {flags:?} {:?} {} {mask:?} {text}",
+            scope.directory, scope.has_vendor
         );
         let project_query = system::ProjectQuery {
             root: root.clone(),
@@ -544,7 +544,33 @@ impl Search {
         };
         match grep.lines.is_empty() {
             true => self.search_suggestion(cx),
-            false => self.open_match(grep.list.selected(), is_aside, cx),
+            false => self.open_selected(is_aside, cx),
+        }
+    }
+
+    /// Открывает выбранную строку; в пустом списке ничего не делает.
+    pub(super) fn open_selected(&mut self, is_aside: bool, cx: &mut Cx<Self>) {
+        if let Some(index) = self.grep().map(|(_, grep)| grep.list.selected()) {
+            self.open_match(index, is_aside, cx);
+        }
+    }
+
+    /// Выбирает первое найденное в следующем или предыдущем (`step`) файле списка. У крайнего файла
+    /// выбор остаётся на месте.
+    pub(super) fn step_file(&mut self, step: isize, cx: &mut Cx<Self>) {
+        let Some((_, grep)) = self.grep() else {
+            return;
+        };
+        let first_matches = grep.rows.iter().filter_map(|row| match row {
+            ResultRow::File(first, _) => Some(*first),
+            ResultRow::Hit(_) => None,
+        });
+        let first_matches: Vec<usize> = first_matches.collect();
+        let next_file = first_matches.partition_point(|first| *first <= grep.list.selected());
+        // `next_file` - номер файла за выбранным.
+        let target = next_file.checked_add_signed(step - 1);
+        if let Some(index) = target.and_then(|file| first_matches.get(file)) {
+            self.select_match(*index, cx);
         }
     }
 

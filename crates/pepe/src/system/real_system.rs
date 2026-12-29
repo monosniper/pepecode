@@ -17,7 +17,9 @@ use pepe_lib::{
     format,
     infra::{
         clipboard::ClipboardHandle,
+        log,
         process::{self, LOCAL_TIMEOUT},
+        process_log::ProcessLog,
     },
     lang::grammars,
     lsp::registry::{self, ServerEntry},
@@ -496,9 +498,19 @@ impl System for RealSystem {
         // Берём команду, которой запущено это окно: путь к собственному файлу после пересборки уже
         // не действует.
         let command = env::args_os().next().unwrap_or_default();
-        let window = Command::new(command).arg(root).spawn();
+        let mut command = Command::new(command);
+        command.arg(root);
+        log::pass_debug(&mut command);
+        let process_log = ProcessLog::start(&command);
+        let status = command.spawn().and_then(|mut window| window.wait());
+        if let Some(process_log) = process_log {
+            match &status {
+                Ok(status) => process_log.exited(*status),
+                Err(error) => process_log.failed(&error.to_string()),
+            }
+        }
 
-        match window.and_then(|mut window| window.wait()) {
+        match status {
             Ok(status) if status.success() => Ok(()),
             Ok(status) => Err(Phrase::SecondWindowFailed(&status).to_string()),
             Err(error) => Err(Phrase::WindowNotOpened(&error).to_string()),

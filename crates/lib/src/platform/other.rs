@@ -126,9 +126,11 @@ pub const NULL_FILE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 pub const ERROR_OUTPUT_FILE: Option<&str> = None;
 
-/// Каталогов настроек и данных здесь нет, поэтому в образце настроек стоит только имя.
+/// Каталогов настроек, данных и состояния здесь нет, поэтому в образце настроек и в справке команды
+/// стоит только имя.
 pub const SHOWN_CONFIG: &str = "pepe";
 pub const SHOWN_DATA: &str = "pepe";
+pub const SHOWN_STATE: &str = "pepe";
 
 /// Имя системы, по которому выбирается готовая сборка языкового сервера; для этой системы сборок
 /// нет.
