@@ -18,7 +18,7 @@ use crate::{
     },
     hints::view::{InlayHints, SignatureHint},
     popup::view::OpenMenu,
-    servers::view::{TEXT_READ_TIME, TYPING_DELAY},
+    servers::view::TYPING_DELAY,
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Row, Viewport},
@@ -745,8 +745,6 @@ fn hint_goes_when_the_fresh_answer_is_empty() {
             h.point("a.rs", 5, 0);
             h.settle();
             assert_eq!(h.hint(), None);
-            // Сервер уже прочёл текст, и пустой ответ окончательный.
-            h.advance_and_wake(TEXT_READ_TIME);
             h.answers("textDocument/hover", Ok(json!(null)));
             h.point("a.rs", 0, 0);
             assert_eq!(h.hint().is_some(), !has_code, "код ещё красится");
