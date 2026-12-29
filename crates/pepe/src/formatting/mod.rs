@@ -33,7 +33,10 @@ use view::{formats_ranges, selected_lines, server_name, source_name};
 
 use crate::{
     config::view::{FileFormat, FormatSettings, Language, Languages},
-    disk::msg::{DiskEvent, Overwrite},
+    disk::{
+        msg::{DiskEvent, Overwrite},
+        view::PendingWrite,
+    },
     exec::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, Reply, TrackedMap, ViewId,
         ViewReader, ViewTypeId,
@@ -535,6 +538,8 @@ impl Component for Formatting {
             self.save_moved(old, new, cx);
         }
         if let Event::Disk(DiskEvent::Written { path, failure }) = event
+            // Пока файл пишется снова, пояснение - о той записи, а не о кончившейся.
+            && (failure.is_some() || cx.read::<PendingWrite>(path).is_none())
             && let Some(note) = self.notes_after_save.remove(path)
             && failure.is_none()
         {

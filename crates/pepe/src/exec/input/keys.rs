@@ -1,7 +1,9 @@
 //! Клавиши: какие области и в каком порядке получают нажатие, что оно значит для каждой и как
 //! действие доходит до владельца.
 
-use pepe_lib::keymap::{Bindings, key_press::KeyPress, parent};
+use pepe_lib::keymap::{
+    ActiveBinding, Bindings, exact_in, find_in, key_press::KeyPress, parent, shortcuts_in,
+};
 use pepe_ui::{
     keys::{KeyName, Shortcut},
     text::UiText,
@@ -159,15 +161,17 @@ pub(super) enum Unhandled {
     Refuse(UiText),
 }
 
-pub(super) struct KeyLookup<'a> {
-    pub(super) bindings: &'a Bindings,
+#[derive(Default)]
+pub(super) struct KeyLookup {
+    /// Действующие сочетания: таблица одна на все поиски одного нажатия.
+    pub(super) table: Vec<ActiveBinding>,
     pub(super) shortcut: Option<Shortcut>,
 }
 
-impl KeyLookup<'_> {
+impl KeyLookup {
     /// Действие нажатия в первом из контекстов `chain`, где оно есть.
     fn find(&self, chain: &[Context]) -> Option<KeyAction> {
-        self.bindings.find(self.shortcut?, chain)
+        find_in(&self.table, self.shortcut?, chain)
     }
 
     fn are_modifiers_held(&self, mods: Mods) -> bool {
@@ -177,7 +181,7 @@ impl KeyLookup<'_> {
 
     /// Зажат ли лишний модификатор. У сочетания, назначенного действию, лишних нет.
     fn has_extra_modifier(&self, action: KeyAction, mods: Mods) -> bool {
-        let is_own = |shortcut| self.bindings.shortcuts(action).contains(&shortcut);
+        let is_own = |shortcut| shortcuts_in(&self.table, action).contains(&shortcut);
 
         has_extra_modifier(action, mods) && !self.shortcut.is_some_and(is_own)
     }
@@ -192,7 +196,7 @@ impl KeyLookup<'_> {
     /// Действие области, которому назначено ровно это сочетание. Оно важнее сочетания окна, и только
     /// в строке ввода раньше него действует то, которое такие строки открывает.
     fn own_action(&self, context: Context, actions: &[KeyAction]) -> Option<KeyAction> {
-        let find_exact = |context| self.bindings.find_exact(self.shortcut?, context);
+        let find_exact = |context| exact_in(&self.table, self.shortcut?, context);
         let is_input_line = matches!(
             context,
             Context::Prompt | Context::Message | Context::PromptList
@@ -246,7 +250,7 @@ impl KeyLookup<'_> {
             | Context::Tree
             | Context::Changes
             | Context::Viewer => {
-                let shortcuts_of = |action: &KeyAction| self.bindings.shortcuts(*action);
+                let shortcuts_of = |action: &KeyAction| shortcuts_in(&self.table, *action);
                 let has_ctrl_shortcut = |action: &KeyAction| {
                     shortcuts_of(action)
                         .iter()
@@ -528,10 +532,10 @@ impl Exec {
     }
 
     fn press_key(&mut self, press: &KeyPress) {
-        let default_bindings = Bindings::default();
         let views = self.views();
         let key_lookup = KeyLookup {
-            bindings: views.read::<Keymap>(&()).map_or(&default_bindings, |it| it),
+            table: (views.read::<Keymap>(&()))
+                .map_or_else(|| Bindings::default().table(), |it| it.table()),
             shortcut: press.shortcut(),
         };
         let handlers = key_handlers(&views);

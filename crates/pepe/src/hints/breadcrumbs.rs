@@ -21,7 +21,7 @@ use crate::{
     servers::view::{LanguageServer, Outline, OutlineView},
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
-        view::{Caret, CaretView, Journal, Text, TextView},
+        view::{Caret, CaretView, Journal, JournalView, Text, TextView},
     },
 };
 
@@ -35,15 +35,26 @@ pub(super) fn bar_area(path: PathBuf) -> AreaKey {
     }
 }
 
-/// Части структуры файла `outline`, в которых стоит курсор `caret`, начиная с внешней.
-fn breadcrumb_symbols(
-    (text, caret, outline): (Option<&TextView>, Option<&CaretView>, Option<&OutlineView>),
-) -> Vec<Symbol> {
+/// Текст, курсор, структура файла и правки, по которым составляются крошки.
+type BreadcrumbInputs<'a> = (
+    Option<&'a TextView>,
+    Option<&'a CaretView>,
+    Option<&'a OutlineView>,
+    Option<&'a JournalView>,
+);
+
+/// Части структуры файла, в которых стоит курсор, начиная с внешней. Структура могла отстать от
+/// текста: курсор ищется там, где он стоял бы в её тексте.
+fn breadcrumb_symbols((text, caret, outline, journal): BreadcrumbInputs) -> Vec<Symbol> {
     let (Some(_), Some(caret), Some(outline)) = (text, caret, outline) else {
         return Vec::new();
     };
 
-    enclosing_symbols(&outline.file_structure.symbols, caret.position)
+    let position = journal.map_or(caret.position, |journal| {
+        journal.position_before(caret.position, outline.revision)
+    });
+
+    enclosing_symbols(&outline.file_structure.symbols, position)
         .into_iter()
         .cloned()
         .collect()
@@ -55,6 +66,7 @@ impl ComputeView<Breadcrumbs> for BreadcrumbsBar {
             views.read::<Text>(path),
             views.read::<Caret>(path),
             views.read::<Outline>(path),
+            views.read::<Journal>(path),
         );
 
         breadcrumb_symbols(inputs)
@@ -147,6 +159,7 @@ impl Hints {
             views.read::<Text>(path),
             views.read::<Caret>(path),
             views.read::<Outline>(path),
+            views.read::<Journal>(path),
         );
         let Some(start) = breadcrumb_symbols(inputs)
             .get(index)
@@ -155,10 +168,9 @@ impl Hints {
             return;
         };
         // Структура могла отстать от текста: место сдвигается за правками после неё.
-        let start = inputs.2.map_or(start, |outline| {
-            let journal = views.read::<Journal>(path);
-
-            journal.map_or(start, |it| it.position_now(start, outline.revision))
+        let (.., outline, journal) = inputs;
+        let start = (outline.zip(journal)).map_or(start, |(outline, journal)| {
+            journal.position_now(start, outline.revision)
         });
         let target = JumpTarget {
             at: start,

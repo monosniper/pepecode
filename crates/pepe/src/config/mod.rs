@@ -501,8 +501,8 @@ impl Config {
         };
         let apply_count = self.apply_count;
         let query = Query::new(WorkQueue::Reads, move |system| {
-            match system.read(&file, None) {
-                Ok((buffer, _)) => Ok(buffer.snapshot().text()),
+            match system.read_settings(&file) {
+                Ok(text) => Ok(text),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
                 Err(error) => {
                     let (path, error) = (&file.display(), &error);
@@ -525,6 +525,7 @@ impl Component for Config {
 
     fn handle(&mut self, msg: ConfigMsg, cx: &mut Cx<Self>) {
         match msg {
+            #[cfg(test)]
             ConfigMsg::ToggleLanguage(language) => {
                 if let Some(enabled_languages) = self.enabled_languages.get_mut(&(), cx) {
                     enabled_languages.languages =

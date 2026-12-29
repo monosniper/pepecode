@@ -314,6 +314,25 @@ impl JournalView {
         TextPosition { line, column }
     }
 
+    /// Место `position` нынешнего текста в тексте `revision`: обратное к `position_now`. Место внутри
+    /// вставленного с тех пор переходит туда, где вставка кончается в прежнем тексте.
+    pub fn position_before(&self, position: TextPosition, revision: u64) -> TextPosition {
+        let changes = self.changes_since(revision).unwrap_or_default();
+        let undone_changes: Vec<TextChange> = (changes.into_iter().rev())
+            .map(|change| TextChange {
+                old_end: change.new_end,
+                new_end: change.old_end,
+                ..change
+            })
+            .collect();
+        let ((line, column), _) =
+            position_after_edit((position.line, position.column), &undone_changes, |place| {
+                place.chars
+            });
+
+        TextPosition { line, column }
+    }
+
     #[cfg(test)]
     pub fn remembered(&self) -> usize {
         self.0.remembered()

@@ -577,3 +577,15 @@ fn local_merge_is_never_refused_by_the_server() {
         assert!(!texts.contains(t(UiText::NoServerAccess)), "{texts}");
     });
 }
+
+/// Git не ответил, какой в ветке коммит: показан его отказ, а не "ветка не получена".
+#[test]
+fn refusal_to_name_the_commit_is_not_a_missing_branch() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "вторая"]);
+        refresh(h);
+        h.git(|git| git.failing = "rev-parse");
+        choose_in_menu(h, "вторая", t(UiText::CompareItem));
+        assert_eq!(h.notice(), Some(("нет ответа", Tone::Error)));
+    });
+}

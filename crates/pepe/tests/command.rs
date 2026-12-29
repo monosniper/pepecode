@@ -1,6 +1,10 @@
 //! Программа `pepe` как процесс: ключи, после которых она завершается без окна.
 
-#![expect(clippy::disallowed_types, reason = "тест запускает саму программу")]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "тест запускает саму программу и пишет её настройки"
+)]
 
 use std::process::{Command, Output};
 
@@ -29,4 +33,32 @@ fn flags_are_answered_in_the_language_of_the_system() {
         assert!(String::from_utf8_lossy(&refusal.stderr).contains("--x"));
     }
     assert_ne!(russian.stderr, english.stderr);
+}
+
+/// Отказ открыть то, о чём просят, - на языке из настроек, а не системы.
+#[test]
+fn refused_launch_speaks_the_language_of_the_settings() {
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("launch-language");
+    std::fs::create_dir_all(directory.join("pepe")).unwrap();
+    let refusal = |settings: &str| {
+        std::fs::write(directory.join("pepe/settings.conf"), settings).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_pepe"))
+            .args(["a", "b"])
+            .env("LC_ALL", "ru_RU.UTF-8")
+            .env("XDG_CONFIG_HOME", &directory)
+            .env("XDG_STATE_HOME", &directory)
+            .output()
+            .expect("программа не запустилась");
+        assert_eq!(output.status.code(), Some(2));
+
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let (of_system, chosen) = (refusal(""), refusal("ui_language = en\n"));
+    std::fs::remove_dir_all(&directory).unwrap();
+    assert!(of_system.starts_with("pepe: b: "), "{of_system}");
+    assert!(
+        chosen.starts_with("pepe: b: ") && chosen.is_ascii(),
+        "{chosen}"
+    );
+    assert_ne!(of_system, chosen);
 }

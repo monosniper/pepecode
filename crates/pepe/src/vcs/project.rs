@@ -486,12 +486,16 @@ impl Vcs {
         reply: Reply<RequirementAnswer>,
         cx: &mut Cx<Self>,
     ) {
-        if !matches!(reply, Reply::Answered(RequirementAnswer::Installed)) {
-            return;
+        match reply {
+            Reply::Answered(RequirementAnswer::Installed) => {
+                self.git_requirement_asked = false;
+                self.ask_local_branches(cx);
+                self.recheck_everything(cx);
+            }
+            // Ответа не было: спросить можно снова.
+            Reply::ServiceReset => self.git_requirement_asked = false,
+            _ => {}
         }
-        self.git_requirement_asked = false;
-        self.ask_local_branches(cx);
-        self.recheck_everything(cx);
     }
 
     /// На диске могло смениться всё: ответы git устарели, остальные компоненты проверяют своё сами.

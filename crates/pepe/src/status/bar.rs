@@ -521,7 +521,12 @@ impl<'a> Bar<'a> {
         let mut encoding_item = None;
         for (index, item) in summary.items.iter().enumerate().rev() {
             let width = text_width(item);
-            right -= Status::GAP * scale.ui + width;
+            let left = right - Status::GAP * scale.ui - width;
+            // В узком окне остаются сведения, которые поместились.
+            if left < Status::LEFT * scale.ui {
+                break;
+            }
+            right = left;
             let mut color = theme.muted;
             if summary.encoding == Some(index) {
                 let (padding, item_height) =

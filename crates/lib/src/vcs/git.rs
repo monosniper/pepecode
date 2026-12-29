@@ -133,10 +133,10 @@ pub fn is_in_working_copy(directory: &Path) -> bool {
     !is_service_directory && (directory.ancestors()).any(|it| it.join(".git").exists())
 }
 
-/// Отказ `error` команды `merge-base` значит, что общего предка нет: о нём git говорит только кодом
-/// выхода, а о настоящей ошибке - словами.
-pub fn has_no_ancestor(error: &str) -> bool {
-    error.trim_end() == "git merge-base:"
+/// Значит ли отказ `error` команды `command`, что искомого нет: у веток - общего предка, у имени -
+/// коммита. Об этом git говорит только кодом выхода, а о настоящей ошибке - словами.
+pub fn is_silent_refusal(command: &str, error: &str) -> bool {
+    error.trim_end() == format!("git {command}:")
 }
 
 /// Служебная команда git, которую запускает вызывающий, чтобы читать её вывод по мере поступления, и

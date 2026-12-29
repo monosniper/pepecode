@@ -43,6 +43,7 @@ impl LanguagesView {
     }
 
     /// То же, но модуль языка `language` переключён.
+    #[cfg(test)]
     pub(super) fn with_toggled(&self, language: Language) -> Self {
         let mut enabled = self.0.clone();
         if !enabled.remove(&language.module()) {

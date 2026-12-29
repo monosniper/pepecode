@@ -163,10 +163,8 @@
 
 # input.4.29 переопределённые клавиши не читаются
 @ exec/input/keys.rs
--            bindings: views.read::<Keymap>(&()).map_or(&default_bindings, |it| it),
-+            bindings: views
-+                .read::<Keymap>(&())
-+                .map_or(&default_bindings, |_| &default_bindings),
+-                .map_or_else(|| Bindings::default().table(), |it| it.table()),
++                .map_or_else(|| Bindings::default().table(), |_| Bindings::default().table()),
 
 # input.4.30 отказ под экраном молчит
 @ exec/input/keys.rs

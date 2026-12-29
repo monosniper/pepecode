@@ -764,3 +764,33 @@ fn long_message_gives_way_to_the_text_summary() {
         }
     });
 }
+
+/// В узком окне сведения о тексте, которым не хватило места, не рисуются, а не уходят за край.
+#[test]
+fn items_do_not_leave_a_narrow_window() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
+        h.open("a.txt", false);
+        let items = |h: &Harness| {
+            let draw_list = h.exec.drawn(&STATUS_AREA).next().unwrap();
+            let texts = draw_list.texts().into_iter();
+
+            texts
+                .filter(|it| !it.text.is_empty())
+                .map(|it| (it.left, it.text.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let all_items = items(h).len();
+        for width in [60.0, 90.0, 120.0] {
+            h.resize(width, HEIGHT);
+            let shown_items = items(h);
+            assert!(
+                shown_items.iter().all(|(left, _)| *left >= 0.0),
+                "{shown_items:?}"
+            );
+            assert!(
+                (1..all_items).contains(&shown_items.len()),
+                "{shown_items:?}"
+            );
+        }
+    });
+}

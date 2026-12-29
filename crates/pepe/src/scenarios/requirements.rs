@@ -4,8 +4,9 @@
 use pepe_lib::{lsp::registry::Install, platform::requirements::RUST_SETUP};
 
 use super::{
-    harness::{Harness, in_both_orders},
+    harness::{HEIGHT, Harness, WIDTH, in_both_orders, window},
     probes::{ObserverLog, ObserverProbeMsg},
+    vcs::{both_repo, refresh},
 };
 use crate::{
     config::view::Language,
@@ -489,5 +490,25 @@ fn changed_command_is_checked_before_the_answer() {
         assert_eq!(h.surveys(), surveys + 1);
         assert_eq!(requirement_answers(h), []);
         assert!(h.title().is_some(), "сервера нет, и об этом спрошено");
+    });
+}
+
+/// Окошко о git пропало вместе со сбросом `Requirements`: при следующем чтении веток о нём
+/// спрашивают снова.
+#[test]
+fn git_is_asked_about_again_after_the_reset() {
+    both_repo(&[("a.txt", "а\n")], |h| {
+        let mut second = Harness::with_project(h.path(""), window(WIDTH, HEIGHT), false);
+        second.set_missing_programs(&["git"]);
+        second.begin();
+        second.settle();
+        let asks = |h: &Harness| dialog_text(h).contains("git");
+        assert!(asks(&second));
+        second.exec.panic_component(ComponentId::Requirements);
+        second.settle();
+        assert!(!asks(&second));
+        refresh(&mut second);
+        assert!(asks(&second), "спрошено снова");
+        second.check();
     });
 }

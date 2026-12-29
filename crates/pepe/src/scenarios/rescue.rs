@@ -9,12 +9,16 @@ use super::harness::{
     HEIGHT, Harness, WIDTH, in_both_orders, in_both_orders_from, in_both_orders_not_started, window,
 };
 use crate::{
-    exec::{AfterExit, view::Project, work::WorkQueue},
+    exec::{
+        AfterExit,
+        view::Project,
+        work::{Answer, WorkQueue},
+    },
     session::{
         msg::SessionMsg,
         view::{COPY_DELAY, COPY_RETRY_DELAY},
     },
-    texts::msg::TextsMsg,
+    texts::{msg::TextsMsg, view::Text},
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
@@ -444,5 +448,38 @@ fn copy_does_not_wait_for_the_end_of_endless_typing() {
             h.settle();
         }
         assert!(h.rescued_text("a.rs").is_some());
+    });
+}
+
+/// Копия одного файла не пишется, а копии другого пишутся: о сбое говорят один раз, а не после
+/// каждой удачной записи.
+#[test]
+fn failure_of_one_copy_is_told_once_while_others_are_written() {
+    in_both_orders(FILES, |h| {
+        let notice = |h: &Harness| h.notice().map(|it| it.0.to_owned());
+        let write_ended = |h: &mut Harness, name: &str, is_written: bool| {
+            let path = h.path(name);
+            let revision = h.see::<Text>(&path).unwrap().revision();
+            h.exec.send(SessionMsg::CopyWritten {
+                path,
+                revision,
+                answer: Answer::Fresh(is_written),
+            });
+        };
+        for name in ["b.rs", "a.rs"] {
+            h.open(name, false);
+            h.key("x");
+        }
+        let message = Some(t(UiText::CopyNotWritten).to_owned());
+        write_ended(h, "b.rs", false);
+        assert_eq!(notice(h), message);
+        h.key("y");
+        assert_eq!(notice(h), None);
+        write_ended(h, "a.rs", true);
+        write_ended(h, "b.rs", false);
+        assert_eq!(notice(h), None);
+        write_ended(h, "b.rs", true);
+        write_ended(h, "b.rs", false);
+        assert_eq!(notice(h), message, "сбой после удачи - новый");
     });
 }

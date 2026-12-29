@@ -12,7 +12,8 @@ pub mod keys_page_view;
 
 use defaults::changeable;
 pub use defaults::{
-    ActiveBinding, BindError, Binding, Bindings, DEFAULTS, act, parent, parse, shortcuts_in, write,
+    ActiveBinding, BindError, Binding, Bindings, DEFAULTS, act, exact_in, find_in, parent, parse,
+    shortcuts_in, write,
 };
 pub use edit::{Gesture, edit};
 
@@ -129,7 +130,7 @@ mod tests {
         let bindings = Bindings::default();
         let shortcut = Shortcut::new(Mods::CTRL, KeyName::Up);
         let contexts = [Context::Completion, Context::Editor, Context::Global];
-        assert!((contexts.iter()).all(|&it| bindings.find_exact(shortcut, it).is_none()));
+        assert!((contexts.iter()).all(|&it| exact_in(&bindings.table(), shortcut, it).is_none()));
         assert_eq!(bindings.find(shortcut, &contexts), Some(KeyAction::ListUp));
     }
 }

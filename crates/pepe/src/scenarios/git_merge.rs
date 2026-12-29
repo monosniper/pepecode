@@ -443,3 +443,43 @@ fn tab_in_the_sides_is_as_wide_as_in_the_file() {
         assert!((width("\tих") - 5.0 * letter).abs() < 1.0, "{letter}");
     });
 }
+
+/// Удаление взяли, отменили и отказались от него: опустошённый руками файл остаётся пустым файлом.
+#[test]
+fn refused_deletion_does_not_delete_an_emptied_file() {
+    both_repo(&[("a.txt", "а\n"), ("b.txt", "б\n")], |h| {
+        begin_merge(h, &[("a.txt", Some("свой\n"), None)]);
+        h.exec.send(DiffsMsg::Merge(None));
+        h.settle();
+        press(h, "x");
+        click(h, MergeSpot::TakeAll(MergeSide::Theirs));
+        assert_eq!(h.text("a.txt"), "");
+        press(h, "Ctrl+Z");
+        assert_eq!(h.text("a.txt"), "xсвой\n");
+        click(h, MergeSpot::Refuse(MergeSide::Theirs, 0));
+        press(h, "Ctrl+A");
+        press(h, "Delete");
+        assert_eq!(h.text("a.txt"), "");
+        click(h, MergeSpot::Done);
+        refresh(h);
+        assert_eq!(h.on_disk("a.txt"), "");
+        assert_eq!(git_output(h, &["ls-files", "a.txt"]), "a.txt");
+    });
+}
+
+/// Пока спрашивали, прервать ли слияние, его прервали в терминале и начали перенос коммита: согласие
+/// к нему не относится.
+#[test]
+fn consent_to_abort_a_merge_does_not_abort_what_came_after() {
+    both_merging(|h| {
+        click(h, MergeSpot::Abort);
+        assert!(h.is_visible(&MODAL));
+        git(h, &["merge", "--abort"]);
+        git_refused(h, &["cherry-pick", "их"]);
+        refresh(h);
+        let button = h.label(&MODAL, t(UiText::AbortMerge));
+        h.click_at(button, Button::Left);
+        h.settle();
+        assert!(h.path(".git/CHERRY_PICK_HEAD").exists());
+    });
+}

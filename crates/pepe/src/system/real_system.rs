@@ -12,6 +12,7 @@ use std::{
 
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
+    config::settings,
     diag::checks,
     files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
     format,
@@ -205,6 +206,10 @@ impl System for RealSystem {
         let backups = self.backups_dir();
 
         save::write(snapshot, overwrite_read_only, expected, backups.as_deref())
+    }
+
+    fn read_settings(&self, file: &Path) -> io::Result<String> {
+        settings::read(file)
     }
 
     fn write_settings(

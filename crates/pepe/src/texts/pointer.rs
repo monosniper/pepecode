@@ -634,6 +634,7 @@ impl Texts {
         let Some((open_text, rect)) = self.open_texts.get_mut(path, cx).zip(rect) else {
             return;
         };
+        // Место берётся до прокрутки: после неё курсор у правого края вставал бы за край и пропадал.
         let caret_position =
             open_text.caret_position_at(clamp_to(at, rect), rect, cx.now, &cx.views());
         if let Some(seconds) = autoscroll_seconds {

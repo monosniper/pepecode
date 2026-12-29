@@ -332,6 +332,32 @@ fn another_branch_is_compared_with_the_current_one() {
     });
 }
 
+/// Обе версии из коммитов читаются в одной кодировке: в короткой прежней она угадалась бы неверно.
+#[test]
+fn versions_of_two_commits_are_read_in_one_encoding() {
+    both_repo(&[("a.txt", "а\n")], |h| {
+        h.resize(1200.0, 900.0);
+        let commit = |h: &Harness, bytes: &[u8]| {
+            std::fs::write(h.path("a.txt"), bytes).unwrap();
+            git(h, &["commit", "-q", "-am", "в windows-1251"]);
+        };
+        // "мир" и "это проверка" в windows-1251.
+        let short_text = b"\xec\xe8\xf0\n";
+        commit(h, short_text);
+        git(h, &["checkout", "-q", "-b", "другая"]);
+        let addition = b"\xfd\xf2\xee \xef\xf0\xee\xe2\xe5\xf0\xea\xe0\n";
+        commit(h, &[&short_text[..], addition].concat());
+        git(h, &["checkout", "-q", "trunk"]);
+        refresh(h);
+        press(h, "Ctrl+Shift+B");
+        press(h, "Right");
+        h.click_label(&MENU, t(UiText::CompareItem));
+        h.settle();
+        let is_shown = has(h, "мир") && has(h, "это проверка") && !has(h, "ìèð");
+        assert!(is_shown, "{:?}", page_words(h));
+    });
+}
+
 /// Вбок сравнение прокручивается до конца самой длинной строки и вместе с ней становится короче.
 #[test]
 fn comparison_rolls_sideways_by_the_width_of_its_lines() {

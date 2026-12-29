@@ -98,10 +98,7 @@ pub fn write_settings(
             })
             .ok()
     });
-    let file_bytes =
-        crate::infra::util::read_regular(path, crate::infra::util::MAX_STATE_FILE_SIZE);
-    let text = match file_bytes.and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other))
-    {
+    let text = match settings::read(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             Ok(settings::new_file_template(values).to_owned())
         }

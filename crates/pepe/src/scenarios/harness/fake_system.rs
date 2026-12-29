@@ -12,6 +12,7 @@ use std::{
 use lsp_types::request::{HoverRequest, Request as _};
 use pepe_core::{Buffer, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
+    config::settings,
     files::{RestoreError, Trash, disk::save, file_ops},
     lsp::registry::ServerEntry,
     platform::environment,
@@ -394,6 +395,14 @@ impl System for FakeSystem {
         drop(state);
 
         store::read(path, encoding)
+    }
+
+    fn read_settings(&self, file: &Path) -> io::Result<String> {
+        if self.state().reads_fail {
+            return Err(io::Error::other("нет прав"));
+        }
+
+        settings::read(file)
     }
 
     fn write_settings(

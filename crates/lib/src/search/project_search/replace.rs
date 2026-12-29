@@ -17,17 +17,9 @@ pub fn replaced_text(
     path: &Path,
     (query, template): (&Query, &str),
 ) -> Result<Option<(String, FileEncoding, usize)>, ReplaceError> {
-    let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE)
-        .map_err(ReplaceError::Failed)?;
-    if pepe_core::is_binary(&bytes) {
-        return Ok(None);
-    }
-    let Some((text, encoding)) = pepe_core::decode(&bytes, None) else {
+    let Some((text, encoding)) = searched_text(path, query).map_err(ReplaceError::Failed)? else {
         return Ok(None);
     };
-    if !query.may_be_in(&text) {
-        return Ok(None);
-    }
     let (text, count) = query.replace_text(&text, template);
     if count == 0 {
         return Ok(None);
@@ -36,6 +28,27 @@ pub fn replaced_text(
         Some(sign) => Err(ReplaceError::Unencodable(sign)),
         None => Ok(Some((text, encoding, count))),
     }
+}
+
+/// Есть ли в тексте файла `path` искомое. В файле, который не читается или велик, его нет.
+pub fn has_matches(path: &Path, query: &Query) -> bool {
+    let text = searched_text(path, query).ok().flatten();
+
+    text.is_some_and(|(text, _)| {
+        text.split(['\n', '\r'])
+            .any(|line| query.first(line).is_some())
+    })
+}
+
+/// Текст файла `path` и его кодировка; `None` - файл не похож на текст, или искомого в нём точно
+/// нет.
+fn searched_text(path: &Path, query: &Query) -> io::Result<Option<(String, FileEncoding)>> {
+    let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE)?;
+    if pepe_core::is_binary(&bytes) {
+        return Ok(None);
+    }
+
+    Ok(pepe_core::decode(&bytes, None).filter(|(text, _)| query.may_be_in(text)))
 }
 
 /// Готовая замена в файле, ещё не записанная на диск.
@@ -143,5 +156,38 @@ mod tests {
         assert_eq!(replacement.write(None).unwrap(), 1);
         let replaced_text = text.replace("булок", "пирожков");
         assert_eq!(fs::read(&path).unwrap(), encoded(&replaced_text, cp1251));
+    }
+
+    #[test]
+    fn only_a_file_with_matches_is_to_be_changed() {
+        let directory = TempDir::new("swap-matches");
+        let path = directory.join("a.txt");
+        let has = |content: &[u8], text: &str, flags: SearchFlags| {
+            fs::write(&path, content).unwrap();
+
+            has_matches(&path, &Query::new(text, flags).unwrap())
+        };
+        let plain = SearchFlags::default();
+        let whole_word = SearchFlags {
+            word: true,
+            ..plain
+        };
+        let regex = SearchFlags {
+            regex: true,
+            ..plain
+        };
+        assert!(has(b"x\r\nid", "id", plain));
+        assert!(!has(b"x\n", "id", plain));
+        assert!(has(b"idx\rid\n", "id", whole_word));
+        assert!(!has(b"idx\nxid\n", "id", whole_word));
+        assert!(
+            !has(b"a\nb\n", r"a\sb", regex),
+            "вхождение - в одной строке"
+        );
+        assert!(!has(b"\0id\n", "id", plain), "не текст");
+        assert!(!has_matches(
+            &directory.join("нет.txt"),
+            &Query::new("id", plain).unwrap()
+        ));
     }
 }

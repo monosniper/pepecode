@@ -408,11 +408,45 @@ pub(super) fn changeable(action: KeyAction) -> Option<&'static Binding> {
 }
 
 /// Действие, которому в таблице `table` назначено ровно это сочетание в контексте `context`.
-fn exact_in(table: &[ActiveBinding], shortcut: Shortcut, context: Context) -> Option<KeyAction> {
+pub fn exact_in(
+    table: &[ActiveBinding],
+    shortcut: Shortcut,
+    context: Context,
+) -> Option<KeyAction> {
     let binding =
         (table.iter()).find(|binding| binding.context == context && binding.shortcut == shortcut);
 
     binding.map(|binding| binding.act)
+}
+
+/// Действие для сочетания `shortcut` в таблице `table` и цепочке контекстов `contexts`, от ближнего к
+/// общему. Сначала ищется точное совпадение. Без него годится сочетание с той же клавишей, все
+/// модификаторы которого зажаты, а из нескольких таких - с наибольшим их числом, из равных -
+/// в ближнем контексте.
+pub fn find_in(
+    table: &[ActiveBinding],
+    shortcut: Shortcut,
+    contexts: &[Context],
+) -> Option<KeyAction> {
+    let exact_match = (contexts.iter()).find_map(|&it| exact_in(table, shortcut, it));
+    let find_loose_match = || {
+        let mut best: Option<(u32, KeyAction)> = None;
+        for &context in contexts {
+            for binding in table.iter().filter(|binding| {
+                binding.context == context
+                    && binding.shortcut.key == shortcut.key
+                    && shortcut.mods.has(binding.shortcut.mods)
+            }) {
+                let count = binding.shortcut.mods.count();
+                if best.is_none_or(|(best_count, _)| count > best_count) {
+                    best = Some((count, binding.act));
+                }
+            }
+        }
+        best.map(|(_, action)| action)
+    };
+
+    exact_match.or_else(find_loose_match)
 }
 
 impl Bindings {
@@ -510,36 +544,9 @@ impl Bindings {
         Ok(())
     }
 
-    /// Действие, которому в контексте назначено ровно это сочетание, без лишних модификаторов.
-    pub fn find_exact(&self, shortcut: Shortcut, context: Context) -> Option<KeyAction> {
-        exact_in(&self.table(), shortcut, context)
-    }
-
-    /// Действие для сочетания `shortcut` в цепочке контекстов `contexts`, от ближнего к общему.
-    /// Сначала ищется точное совпадение. Без него годится сочетание с той же клавишей, все
-    /// модификаторы которого зажаты, а из нескольких таких - с наибольшим их числом, из равных -
-    /// в ближнем контексте.
+    /// Действие для сочетания `shortcut` в цепочке контекстов `contexts`, см. `find_in`.
     pub fn find(&self, shortcut: Shortcut, contexts: &[Context]) -> Option<KeyAction> {
-        let table = self.table();
-        let exact_match = (contexts.iter()).find_map(|&it| exact_in(&table, shortcut, it));
-        let find_loose_match = || {
-            let mut best: Option<(u32, KeyAction)> = None;
-            for &context in contexts {
-                for binding in table.iter().filter(|binding| {
-                    binding.context == context
-                        && binding.shortcut.key == shortcut.key
-                        && shortcut.mods.has(binding.shortcut.mods)
-                }) {
-                    let count = binding.shortcut.mods.count();
-                    if best.is_none_or(|(best_count, _)| count > best_count) {
-                        best = Some((count, binding.act));
-                    }
-                }
-            }
-            best.map(|(_, action)| action)
-        };
-
-        exact_match.or_else(find_loose_match)
+        find_in(&self.table(), shortcut, contexts)
     }
 
     /// Действия с этим сочетанием во всех контекстах.

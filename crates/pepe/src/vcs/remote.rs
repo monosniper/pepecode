@@ -5,7 +5,8 @@
 use std::path::Path;
 
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{panics::internal_error, process::LOCAL_TIMEOUT},
+    log,
     vcs::{
         merge_requests::GIT_NETWORK_TIMEOUT,
         remote::{RemoteRefusal, new_request_link, refusal},
@@ -254,9 +255,7 @@ impl Vcs {
                 return cx.send(StatusMsg::Fail(error));
             }
             Answer::Failed => {
-                return cx.send(StatusMsg::Fail(
-                    pepe_lib::infra::panics::internal_error().into(),
-                ));
+                return cx.send(StatusMsg::Fail(internal_error().into()));
             }
         };
         if plan.target.name != self.local_branches.current_branch {
@@ -331,7 +330,7 @@ impl Vcs {
             (RemoteQuestion::Push(plan), ACCEPT) => self.push(plan, false, cx),
             (RemoteQuestion::Push(plan), REPLACE) => self.push(plan, true, cx),
             (RemoteQuestion::Merge(remote), ACCEPT) => self.merge_server(remote, false, cx),
-            (RemoteQuestion::Abort, ACCEPT) => self.abort(cx),
+            (RemoteQuestion::Abort(operation), ACCEPT) => self.abort(operation, cx),
             _ => {}
         }
     }
@@ -663,7 +662,15 @@ impl Vcs {
     }
 
     /// Ветку забрали или связи нет: тогда остаются коммиты, известные с прошлого раза.
-    pub(super) fn read_server_commits(&mut self, pair: RemoteBranch, cx: &mut Cx<Self>) {
+    pub(super) fn read_server_commits(
+        &mut self,
+        pair: RemoteBranch,
+        result: &WriteResult,
+        cx: &mut Cx<Self>,
+    ) {
+        if let Err(error) = result {
+            log!("ветка {pair} не загружена: {error}");
+        }
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let (_, behind) = distance(system, &root, &pair.to_string())?;
@@ -687,7 +694,7 @@ impl Vcs {
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
                 return cx.send(StatusMsg::Fail(error));
             }
-            Answer::Failed => return,
+            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
         };
         self.ask_local_branches(cx);
         let question = PopupQuestion {
@@ -717,13 +724,14 @@ impl Vcs {
             warning: true,
             ..PopupQuestion::default()
         };
-        self.ask_remote(RemoteQuestion::Abort, question, cx);
+        self.ask_remote(RemoteQuestion::Abort(operation), question, cx);
     }
 
-    fn abort(&mut self, cx: &mut Cx<Self>) {
-        let Some(operation) = self.local_branches.operation else {
+    /// Прерывает `operation`, если за время вопроса её не сменила другая.
+    fn abort(&mut self, operation: Operation, cx: &mut Cx<Self>) {
+        if self.local_branches.operation != Some(operation) {
             return;
-        };
+        }
         let Some(git_dir) = self.local_branches.git_dirs.first().cloned() else {
             return;
         };
@@ -777,7 +785,7 @@ pub(super) fn with_conflicts(system: &dyn System, root: &Path, result: UserResul
 
     UserResult::Refused {
         output: names.unwrap_or_else(|error| {
-            pepe_lib::log!("файлы с конфликтами неизвестны: {error}");
+            log!("файлы с конфликтами неизвестны: {error}");
 
             String::new()
         }),

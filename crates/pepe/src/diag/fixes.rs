@@ -167,15 +167,10 @@ impl Diag {
         if let Some(edit) = &action.edit {
             return Self::apply_fix(&request, request.revision, edit, cx);
         }
-        let Some(text) = cx
-            .read::<Text>(&request.path)
-            .filter(|text| text.served_as().is_some())
-        else {
-            return;
-        };
+        // Данные действия - о тексте, для которого его прислали: о другом сервер не спрашивают.
         let question = ServerQuestion {
             path: request.path.clone(),
-            revision: text.revision(),
+            revision: request.revision,
             kind: QuestionKind::Resolve(Box::new(action)),
         };
         cx.ask::<Servers>(question, RESOLVE, move |reply| {
@@ -189,9 +184,18 @@ impl Diag {
         reply: Reply<ServerResponse>,
         cx: &mut Cx<Self>,
     ) {
-        let Reply::Answered(ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)) = reply
-        else {
-            return;
+        let answer = match reply {
+            Reply::Answered(ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)) => {
+                answer
+            }
+            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Failed(error))) => {
+                return cx.send(StatusMsg::Fail(error));
+            }
+            Reply::Answered(ServerResponse::Refused(_))
+            | Reply::Withdrawn
+            | Reply::ServiceReset => {
+                return;
+            }
         };
         let edit = match &*answer.answer {
             ServerAnswer::ResolvedFix(Some(action)) => action.edit.as_ref(),

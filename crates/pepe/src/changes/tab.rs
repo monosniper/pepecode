@@ -167,12 +167,12 @@ impl Tab {
     /// Видимые строки: номер, строка и верх от верха списка.
     fn visible_rows(
         &self,
-        style: &UiStyle,
+        edges: &[(f64, f64)],
         list_height: usize,
         now: Instant,
     ) -> Vec<(usize, &Row, i32)> {
         let top = self.list.drawn_top(now);
-        let rows = self.rows.iter().zip(self.edges(style)).enumerate();
+        let rows = self.rows.iter().zip(edges.iter().copied()).enumerate();
 
         rows.filter(|(_, (_, (row_top, bottom)))| {
             *bottom > top && *row_top < top + list_height as f64
@@ -551,13 +551,13 @@ impl Changes {
     pub(super) fn tab_hit_test(&self, at: Point, now: Instant, views: &ViewReader) -> HitInfo {
         let hit = self.with_layout(views, |painter, layout, tab, rect| {
             let point = (at.x - rect.x, at.y - rect.y);
-            let rows = tab.visible_rows(painter.style, layout.list_height, now);
+            let edges = tab.edges(painter.style);
+            let rows = tab.visible_rows(&edges, layout.list_height, now);
             let row = (rows.iter().rev()).find(|(_, _, top)| f64::from(*top) <= point.1);
             let view = row.map(|(_, row, _)| row.view());
             let row = row.zip(view.as_ref());
             // Ниже последней строки списка пусто.
             let is_over_row = |index: usize| {
-                let edges = tab.edges(painter.style);
                 let bottom = edges.get(index).map_or(0.0, |edges| edges.1);
 
                 point.1 < bottom - tab.list.drawn_top(now)
@@ -664,7 +664,8 @@ impl Changes {
         let area = rect.area();
         painter.part(area, |painter| {
             let layout = self.layout(painter, area, tab.message.input().text);
-            let rows = tab.visible_rows(style, layout.list_height, now);
+            let edges = tab.edges(style);
+            let rows = tab.visible_rows(&edges, layout.list_height, now);
             let rows = rows
                 .into_iter()
                 .map(|(index, row, top)| (index, row.view(), top));

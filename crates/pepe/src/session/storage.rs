@@ -552,10 +552,12 @@ impl Session {
             return self.forget_copies(cx, |edited_path| edited_path == path);
         }
         let is_known = |edited_text: &EditedText| edited_text.revision == revision;
-        if !self.edited_texts.get(path).is_some_and(is_known) {
+        let edited_text = self.edited_texts.get(path);
+        if !edited_text.is_some_and(is_known) {
             let edited_text = EditedText {
                 revision,
                 is_copied: false,
+                is_copy_failed: edited_text.is_some_and(|it| it.is_copy_failed),
             };
             self.edited_texts.insert(path.clone(), edited_text);
             // Набор без остановок не откладывает копию без конца.
@@ -607,8 +609,13 @@ impl Session {
         answer: Answer<bool>,
         cx: &mut Cx<Self>,
     ) {
-        if let Answer::Fresh(true) = answer {
-            self.is_copy_failure_reported = false;
+        let is_copy_failed = !matches!(answer, Answer::Fresh(true));
+        if let Some(edited_text) = self.edited_texts.get_mut(path) {
+            edited_text.is_copy_failed = is_copy_failed;
+        }
+        if !is_copy_failed {
+            self.is_copy_failure_reported &=
+                (self.edited_texts.values()).any(|edited_text| edited_text.is_copy_failed);
             return;
         }
         let edited_text = self.edited_texts.get_mut(path);

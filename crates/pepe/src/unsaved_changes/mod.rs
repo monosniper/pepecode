@@ -517,8 +517,9 @@ impl Component for UnsavedChanges {
         }
     }
 
-    /// Любое действие пользователя отменяет отложенное закрытие окна и смену проекта. Отказ в окне
-    /// сохранения, неудачная запись и паника в `Disk` или `Texts` отменяют и отложенное закрытие вкладок.
+    /// Любое действие пользователя отменяет отложенное закрытие окна и смену проекта, как и неудачная
+    /// запись. Она же отменяет закрытие вкладки своего файла, а отказ в окне сохранения и паника в
+    /// `Disk` или `Texts` - закрытие всех вкладок.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::UserInput(_)) => {
@@ -526,14 +527,17 @@ impl Component for UnsavedChanges {
                 self.cancel_waiting_switch(cx);
             }
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Disk | ComponentId::Texts))
-            | Event::Disk(
-                DiskEvent::Written {
-                    failure: Some(_), ..
-                }
-                | DiskEvent::SaveAsCancelled,
-            ) => {
+            | Event::Disk(DiskEvent::SaveAsCancelled) => {
                 self.exit_wait.remove(&(), cx);
                 self.files_to_close.clear();
+                self.cancel_waiting_switch(cx);
+            }
+            Event::Disk(DiskEvent::Written {
+                path,
+                failure: Some(_),
+            }) => {
+                self.exit_wait.remove(&(), cx);
+                self.files_to_close.remove(path);
                 self.cancel_waiting_switch(cx);
             }
             Event::Disk(DiskEvent::Written { failure: None, .. }) => {

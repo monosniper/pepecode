@@ -264,3 +264,23 @@ fn check_without_a_settings_folder_is_refused_with_a_reason() {
         assert_eq!(h.notice(), Some((t(UiText::NoSettingsDir), Tone::Error)));
     });
 }
+
+/// После сброса файл настроек читается так же, как при запуске: файл не в UTF-8 - отказ, а не догадка
+/// о кодировке.
+#[test]
+fn file_in_another_encoding_is_refused_after_the_reset() {
+    in_both_orders(&[], |h| {
+        write_settings_file(h, "theme = forest\n");
+        h.exec.panic_component(ComponentId::Config);
+        h.settle();
+        assert_eq!(theme_name(h), "forest");
+        let in_cp1251 = b"theme = night\n# \xcf\xf0\xe8\xe2\xe5\xf2, \xec\xe8\xf0\n";
+        fs::write(h.settings_file(), in_cp1251).unwrap();
+        h.exec.panic_component(ComponentId::Config);
+        h.settle();
+        assert_eq!(theme_name(h), "forest");
+        let (notice, tone) = h.notice().expect("отказ чтения");
+        assert!(notice.contains("settings.conf"), "{notice}");
+        assert_eq!(tone, Tone::Error);
+    });
+}
