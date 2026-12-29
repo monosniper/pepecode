@@ -154,11 +154,8 @@ fn painted_bounds(item: &Item, style: &UiStyle) -> Option<(f32, f32, f32, f32)> 
                 bottom as f32,
             )
         }
-        Item::Text {
-            ref line,
-            at: (left, top),
-            ..
-        } => {
+        Item::Text(ref row) => {
+            let (line, (left, top)) = (row.line(), row.at());
             let (ink, baseline) = (line.layout.ink, top as f32 + line.baseline());
 
             (
@@ -329,16 +326,12 @@ impl PlacedItem<'_> {
                 floats(&[edges.0, edges.1]);
                 (bottom, color).hash(&mut out);
             }
-            Item::Text {
-                ref line,
-                at,
-                color,
-                font_style,
-                ref tint,
-            } => {
+            Item::Text(ref row) => {
+                let (line, at) = (row.line(), row.at());
                 floats(&[at.0]);
-                (Arc::as_ptr(line).addr(), at.1, color, font_style).hash(&mut out);
-                if let Some(tint) = tint {
+                let look = (row.color(), row.font_style());
+                (Arc::as_ptr(line).addr(), at.1, look).hash(&mut out);
+                if let Some(tint) = row.tint() {
                     tint.base.hash(&mut out);
                     // Только участки разложенного текста: строка файла бывает в сотни раз длиннее.
                     let end = tint.base + line.text().len();

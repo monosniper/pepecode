@@ -6,6 +6,7 @@ mod hover;
 
 use std::time::{Duration, Instant};
 
+use pepe_ui::draw::CutLabel;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -72,6 +73,8 @@ pub(in crate::exec) struct PointerState {
     captured: Option<CapturedPointer>,
     tooltip_timer: TooltipTimer,
     tooltip_at: Option<Instant>,
+    /// Область под указателем и надпись в ней, показанная не целиком.
+    cut_label: Option<(AreaKey, Option<CutLabel>)>,
 }
 
 impl PointerState {

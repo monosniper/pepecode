@@ -1,6 +1,17 @@
 //! Наведение: определяет, что под указателем, его вид и подсказку.
 
+use std::sync::Arc;
+
 use super::*;
+use crate::exec::input::{TooltipContent, TooltipText};
+
+/// Подсказка с полным текстом надписи `label`.
+fn full_text(label: &CutLabel) -> TooltipContent {
+    TooltipContent {
+        text: TooltipText::Text(Arc::clone(&label.text)),
+        anchor: label.place.into(),
+    }
+}
 
 impl Exec {
     /// Заново определяет, что под указателем, и обновляет подсветку, вид указателя и подсказку.
@@ -40,6 +51,15 @@ impl Exec {
             tooltip,
             ..
         } = hit_info;
+        // Подсказку места, о котором владелец ничего не сказал, даёт сама надпись под указателем.
+        let area = hovered.as_ref().map(|(area, _)| area.clone());
+        self.pointer.cut_label = area.map(|area| {
+            let cut_label = self.cut_label_in(&area);
+
+            (area, cut_label)
+        });
+        let cut_label = self.pointer.cut_label.as_ref();
+        let tooltip = tooltip.or_else(|| cut_label?.1.as_ref().map(full_text));
         let tooltip_target = hovered
             .clone()
             .zip(tooltip.as_ref().map(|tooltip| &tooltip.text));
@@ -80,6 +100,21 @@ impl Exec {
             }
         }
         self.run();
+    }
+
+    /// Другая ли надпись стала под указателем в нарисованном кадре.
+    pub(in crate::exec) fn is_cut_label_outdated(&self) -> bool {
+        let cut_label = self.pointer.cut_label.as_ref();
+
+        cut_label.is_some_and(|(area, cut_label)| self.cut_label_in(area) != *cut_label)
+    }
+
+    /// Надпись области `area` под указателем, если показана не целиком.
+    fn cut_label_in(&self, area: &AreaKey) -> Option<CutLabel> {
+        let at = self.pointer.position?;
+        let mut lists = self.frame.iter().rev().filter(|(it, _)| it == area);
+
+        lists.find_map(|(_, list)| list.cut_label_at((at.x, at.y)))
     }
 
     pub(super) fn is_on_screen(&self, area: &AreaKey) -> bool {

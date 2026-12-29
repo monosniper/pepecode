@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::{DrawList, Face, Fonts, PixelRect, UiStyle, parts::Painter};
+use super::{DrawList, Face, Fit, Fonts, PixelRect, UiStyle, parts::Painter};
 use crate::draw::{
     Rect,
     canvas::{Canvas, ShadowMask},
@@ -188,6 +188,41 @@ impl TooltipLabel<'_> {
     }
 }
 
+/// Рисует подсказку-строку `text` под местом `target` окна `window`, а если снизу не помещается - над
+/// строкой, низ которой совпадает с низом этого места. Длинный текст переносится, а не вошедший в
+/// окно по высоте кончается многоточием.
+pub fn text_tooltip(
+    out: &mut DrawList,
+    (style, fonts): (&UiStyle, &Fonts),
+    text: &str,
+    (target, window): (PixelRect, PixelRect),
+) {
+    let (scale, face) = (style.scale, Face::Caption);
+    let padding = TOOLTIP_PAD * scale.ui;
+    let vertical_padding = scale.size(TOOLTIP_HEIGHT).saturating_sub(scale.line(face));
+    let frame = Rect {
+        left: 0.0,
+        top: 0,
+        width: (window.width as f32 - 4.0 * padding).min(TOOLTIP_WIDTH * scale.ui),
+        height: (window.height).saturating_sub(vertical_padding + 2 * padding as usize),
+    };
+    let label = fonts.label(face, text, frame, Fit::Wrap, scale);
+    let size = (
+        (label.width() + 2.0 * padding).round(),
+        label.height() + vertical_padding,
+    );
+    let at = (target.left as f64, target.bottom() as f64);
+    let offset_and_margin = ((TOOLTIP_GAP * scale.ui) as i32, padding);
+    let rect = anchor_by(style.line(), at, size, window, offset_and_margin);
+    let rect = Rect {
+        left: rect.left.round(),
+        ..rect
+    };
+    Painter { out, style, fonts }.float(rect, FloatingShape::Pill);
+    let label = label.moved_to((rect.left + padding, rect.top + vertical_padding as i32 / 2));
+    out.label(&label, style.theme.text);
+}
+
 /// Рисует черту посередине зазора `gap` между частями окна, когда он под указателем или его тянут.
 /// Черта идёт вдоль длинной стороны зазора; за ней - подсказка `tooltip`, а у правого края окна
 /// шириной `window_width` - перед его краем.
@@ -245,6 +280,8 @@ pub fn divider(
 pub(crate) const TOOLTIP_HEIGHT: f32 = 24.0;
 pub(crate) const TOOLTIP_PAD: f32 = 8.0;
 pub(crate) const TOOLTIP_GAP: f32 = 6.0;
+/// Наибольшая ширина текста подсказки: длиннее он переносится.
+const TOOLTIP_WIDTH: f32 = 560.0;
 
 /// Вид окошка или картинки, приподнятых над фоном: от него зависят тень и скругление.
 #[derive(Clone, Copy, Debug, PartialEq)]

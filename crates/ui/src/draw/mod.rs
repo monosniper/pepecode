@@ -13,6 +13,7 @@ mod fonts;
 mod geom;
 pub mod hover_card;
 mod icons;
+mod label;
 #[cfg(any(test, feature = "drawn"))]
 pub mod label_check;
 pub mod layout;
@@ -42,7 +43,8 @@ pub use fonts::{
 };
 pub use geom::{PixelRect, Rect, scaled};
 pub use icons::{Icon, Size, file_icon};
-pub use overlays::{FloatingShape, Signature, TooltipLabel, divider};
+pub use label::{CutLabel, Fit, Label, LabelRow};
+pub use overlays::{FloatingShape, Signature, TooltipLabel, divider, text_tooltip};
 pub use parts::{ChipState, FieldLayout, InputView, NameColors, name_color};
 pub use raster::Raster;
 pub use redraw::FrameRaster;

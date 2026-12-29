@@ -157,11 +157,9 @@ fn closed_file_not_in_utf8_is_written_in_its_encoding_or_left_alone() {
 fn line_colored(h: &Harness, text: &str) -> Vec<bool> {
     let items = h.exec.drawn(&INPUT_LINE).next().unwrap().items();
     let is_colored = items.iter().filter_map(|item| match item {
-        Item::Text {
-            line,
-            tint: Some(tint),
-            ..
-        } if line.text() == text => Some(!tint.spans.is_empty()),
+        Item::Text(row) if row.line().text() == text => {
+            row.tint().map(|tint| !tint.spans.is_empty())
+        }
         _ => None,
     });
 
@@ -367,8 +365,10 @@ fn long_line_number_stays_inside_the_list() {
         for item in list.items() {
             match item {
                 Item::Round { edges, .. } => row_left = edges.0,
-                Item::Text { line, at, .. } if line.text() == "123456" => {
-                    return assert!(at.0 >= row_left, "{} {row_left}", at.0);
+                Item::Text(row) if row.line().text() == "123456" => {
+                    let left = row.at().0;
+
+                    return assert!(left >= row_left, "{left} {row_left}");
                 }
                 _ => {}
             }

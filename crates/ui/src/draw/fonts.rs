@@ -18,10 +18,9 @@ use cosmic_text::{FontSystem, LayoutGlyph};
 use pepe_core::{
     TAB_WIDTH,
     bidi::{Direction, LineOrder, line_direction},
-    cells,
 };
 
-use super::{Face, FontDatabase, Scale};
+use super::{Face, Fit, FontDatabase, Scale, label::LabelCache};
 use crate::draw::{
     fonts::{
         code_font::{CodeFace, CodeFontChoice, CodeFontSearch, CodeFontStatus},
@@ -51,6 +50,16 @@ impl Line {
 
     pub fn width(&self) -> f32 {
         self.layout.width
+    }
+
+    /// Сколько места занимают символы от `from` до `to`, где бы они в строке ни стояли.
+    pub(super) fn width_of(&self, from: usize, to: usize) -> f32 {
+        match self.is_reordered() {
+            true => (self.char_ranges(from, to).iter())
+                .map(|(left, right)| right - left)
+                .sum(),
+            false => self.stops()[to] - self.stops()[from],
+        }
     }
 
     /// Сколько в строке глифов: у лигатуры их бывает меньше, чем знаков.
@@ -221,13 +230,6 @@ impl Line {
     }
 }
 
-/// Байты, с которых начинаются графемы текста: резать его можно только там.
-fn grapheme_starts(text: &str) -> Vec<usize> {
-    let graphemes = cells::graphemes(text, 0, TAB_WIDTH);
-
-    graphemes.map(|grapheme| grapheme.byte).collect()
-}
-
 /// Первый символ графемы, в которой стоит символ `column`. У всех символов графемы левый край один
 /// и тот же.
 fn grapheme_start(char_edges: &[f32], column: usize) -> usize {
@@ -385,6 +387,8 @@ struct Inner {
     /// Раздвинутые строки по адресу исходной и раздвинутым местам. Кадры сравнивают строки по
     /// адресу, поэтому одинаковая строка должна быть одной и той же.
     spread_lines: HashMap<(usize, Gaps), SpreadLine>,
+    /// Раскладки надписей.
+    labels: LabelCache,
     /// Строки, разложенные по частям: по адресу порядка, масштабу интерфейса и размеру кода.
     ordered_lines: HashMap<(usize, u32, u32), OrderedLine>,
     frame: u64,
@@ -429,6 +433,7 @@ impl Fonts {
                 samples: HashMap::new(),
                 lines_by_style: HashMap::new(),
                 spread_lines: HashMap::new(),
+                labels: LabelCache::default(),
                 ordered_lines: HashMap::new(),
                 frame: 0,
             }),
@@ -561,6 +566,7 @@ impl Fonts {
         }
         let last_frame = inner.frame;
         inner.spread_lines.retain(|_, it| it.used_at >= last_frame);
+        inner.labels.retain_since(last_frame);
         (inner.samples).retain(|_, (_, used_at)| *used_at >= last_frame);
         inner.ordered_lines.retain(|_, line| {
             line.parts.retain(|(.., used_at)| *used_at >= last_frame);
@@ -728,60 +734,55 @@ impl Fonts {
         line
     }
 
+    /// Строка `text`, разложенная мимо кэша строк: её хранит раскладка надписи, а строки, которыми
+    /// текст только измеряли, не хранит никто.
+    pub(super) fn lay_apart(&self, face: Face, text: &str, scale: Scale) -> Arc<Line> {
+        let Inner {
+            system,
+            chosen_code_font,
+            code_face,
+            ..
+        } = &mut *self.inner.borrow_mut();
+        let tabs = Tabs {
+            width: TAB_WIDTH,
+            start_cell: 0,
+        };
+        count_laid_line();
+        let layout = shape_at(
+            system,
+            text,
+            (face, tabs, line_direction(text)),
+            (code_face, chosen_code_font.has_ligatures),
+            scale,
+        );
+
+        Arc::new(Line {
+            layout,
+            text: text.into(),
+        })
+    }
+
+    /// Даёт `work` кэш раскладок надписей и номер нынешнего кадра.
+    pub(super) fn with_labels<R>(&self, work: impl FnOnce(&mut LabelCache, u64) -> R) -> R {
+        let inner = &mut *self.inner.borrow_mut();
+
+        work(&mut inner.labels, inner.frame)
+    }
+
     pub fn width(&self, face: Face, text: &str, scale: Scale) -> f32 {
         self.lay(face, text, scale).width()
     }
 
     /// Строка `text`, укороченная с многоточием на конце до ширины `max_width`; пустая, если не
-    /// помещается и многоточие. Подходящая длина ищется делением пополам.
+    /// помещается и многоточие.
     pub fn fit(&self, face: Face, text: &str, max_width: f32, scale: Scale) -> Arc<Line> {
-        let full_line = self.lay(face, text, scale);
-        if full_line.width() <= max_width {
-            return full_line;
-        }
-        if self.width(face, "…", scale) > max_width {
-            return self.lay(face, "", scale);
-        }
-        let starts = grapheme_starts(text);
-        let shortened =
-            |count: usize| self.lay(face, &format!("{}…", &text[..starts[count]]), scale);
-        let (mut fitting_count, mut excess_count) = (0, starts.len());
-        while excess_count - fitting_count > 1 {
-            let middle = (fitting_count + excess_count) / 2;
-            match shortened(middle).width() <= max_width {
-                true => fitting_count = middle,
-                false => excess_count = middle,
-            }
-        }
-
-        shortened(fitting_count)
+        self.cut_line((face, text), max_width, Fit::CutEnd, scale)
     }
 
     /// Строка `text`, укороченная с начала до ширины `max_width`, с многоточием впереди: у пути
     /// важен конец. Пустая, если не помещается и многоточие.
     pub fn fit_start(&self, face: Face, text: &str, max_width: f32, scale: Scale) -> Arc<Line> {
-        let full_line = self.lay(face, text, scale);
-        if full_line.width() <= max_width {
-            return full_line;
-        }
-        if self.width(face, "…", scale) > max_width {
-            return self.lay(face, "", scale);
-        }
-        let starts = grapheme_starts(text);
-        let line_from = |from: usize| {
-            let rest = starts.get(from).map_or("", |&byte| &text[byte..]);
-            self.lay(face, &format!("…{rest}"), scale)
-        };
-        let (mut excess_start, mut fitting_start) = (0, starts.len());
-        while fitting_start - excess_start > 1 {
-            let middle = (fitting_start + excess_start) / 2;
-            match line_from(middle).width() <= max_width {
-                true => fitting_start = middle,
-                false => excess_start = middle,
-            }
-        }
-
-        line_from(fitting_start)
+        self.cut_line((face, text), max_width, Fit::CutStart, scale)
     }
 
     /// Ширина символа кода.

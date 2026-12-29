@@ -110,17 +110,12 @@ impl Raster {
                 bottom,
                 color,
             } => squiggle(canvas, edges.0, edges.1, bottom, style.scale.ui, color),
-            Item::Text {
-                ref line,
-                at,
-                color,
-                font_style,
-                ref tint,
-            } => {
-                let tint = tint.as_ref();
-                let tint = tint.map(|LineColors { spans, base }| (&spans[..], *base, &style.theme));
+            Item::Text(ref row) => {
+                let tint = (row.tint())
+                    .map(|LineColors { spans, base }| (&spans[..], *base, &style.theme));
                 let glyphs = (fonts, &mut self.glyphs);
-                draw_glyphs(canvas, glyphs, &line.layout, at, (color, font_style), tint);
+                let look = (row.color(), row.font_style());
+                draw_glyphs(canvas, glyphs, &row.line().layout, row.at(), look, tint);
             }
             Item::Icon {
                 icon,
@@ -279,13 +274,12 @@ mod tests {
         let text = |font_style, tint| {
             let line = fonts.lay(crate::draw::Face::Code, "код", crate::draw::Scale::DEFAULT);
             drawn_pixels(0, |out| {
-                out.push(Item::Text {
-                    line,
-                    at: (5.0, 5),
-                    color: 0xff_ffff,
-                    font_style,
-                    tint,
-                });
+                let mut list = DrawList::default();
+                list.code(&line, (5.0, 5), 0xff_ffff, tint);
+                let Item::Text(row) = list.items()[0].clone() else {
+                    unreachable!()
+                };
+                out.push(Item::Text(row.in_style(font_style)));
             })
         };
         let no_spans = || {
@@ -307,13 +301,7 @@ mod tests {
             let ink = |font_style| -> u64 {
                 let line = fonts.lay(crate::draw::Face::Code, "код", crate::draw::Scale::DEFAULT);
                 let pixels = drawn_pixels_with(&fonts, 0, |out| {
-                    out.push(Item::Text {
-                        line,
-                        at: (5.0, 5),
-                        color: 0xff,
-                        font_style,
-                        tint: None,
-                    });
+                    out.styled_text(&line, (5.0, 5), (0xff, font_style));
                 });
 
                 pixels.into_iter().map(u64::from).sum()

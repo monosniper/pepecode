@@ -16,7 +16,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     harness::{HEIGHT, Harness, TITLE_BUTTON_Y, WIDTH, in_both_orders, window},
-    probes::{ObserverLog, ObserverProbeMsg, TREE},
+    probes::{DRAWER, ObserverLog, ObserverProbeMsg, TREE},
 };
 use crate::{
     exec::{
@@ -1308,5 +1308,50 @@ fn text_glides_sideways_after_the_fingers_are_lifted() {
         assert!(h.exec.is_animating(), "движение продолжается");
         h.wait(3000);
         assert!(!h.exec.is_animating());
+    });
+}
+
+/// Полный текст надписи, которая не поместилась, показывает подсказка: владелец области о ней ничего
+/// не говорит.
+#[test]
+fn cut_label_is_told_whole_in_a_tooltip() {
+    const LABEL: &str = "очень длинная подпись в узкой области";
+    in_both_orders(FILES, |h| {
+        let tooltip = |h: &Harness| {
+            let tooltip = h.see::<Tooltip>(&()).unwrap().as_ref();
+
+            tooltip.map(|tooltip| (tooltip.text.clone(), tooltip.anchor))
+        };
+        let tooltip_area = AreaKey::new(ComponentId::Layout, AreaId::Tooltip);
+        h.exec.send(ObserverProbeMsg::LabeledDrawer(LABEL));
+        let place = place_of(&h.exec, &DRAWER).unwrap();
+        let on_label = Point {
+            x: place.x + 10.0,
+            y: place.y + 10.0,
+        };
+        h.exec.move_pointer(on_label);
+        assert_eq!(tooltip(h), None);
+        h.advance_and_wake(TOOLTIP_DELAY);
+        let expected = Some((
+            TooltipText::Text(LABEL.into()),
+            Rect::new(place.x, place.y, place.width, 20.0),
+        ));
+        assert_eq!(tooltip(h), expected);
+        let texts = h.rows(&tooltip_area).into_iter().map(|(_, text)| text);
+        assert_eq!(texts.collect::<Vec<_>>(), [LABEL]);
+        // Под надписью области пусто.
+        h.exec.move_pointer(Point {
+            y: place.y + 30.0,
+            ..on_label
+        });
+        assert_eq!(tooltip(h), None);
+        h.exec.move_pointer(on_label);
+        h.advance_and_wake(TOOLTIP_DELAY);
+        // Под неподвижным указателем надпись сменилась и стала видна целиком.
+        h.exec.send(ObserverProbeMsg::LabeledDrawer("имя"));
+        assert_eq!(tooltip(h), None);
+        h.exec.send(ObserverProbeMsg::LabeledDrawer(LABEL));
+        h.advance_and_wake(TOOLTIP_DELAY);
+        assert_eq!(tooltip(h), expected);
     });
 }

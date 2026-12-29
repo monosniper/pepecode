@@ -3,7 +3,10 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
 use lsp_types::{HoverContents, InlayHintLabel, MarkedString};
-use pepe_ui::{draw::TextDecorations, text::UiText};
+use pepe_ui::{
+    draw::{DrawList, Face, Fit, TextDecorations, UiStyle},
+    text::UiText,
+};
 
 use crate::{
     disk::{
@@ -211,6 +214,8 @@ pub enum ObserverProbeMsg {
     Line,
     /// Показать область, которая уходит вниз, когда меню закрывают.
     Drawer,
+    /// То же с надписью, которая в область не помещается.
+    LabeledDrawer(&'static str),
     /// Показать экран, который при появлении берёт фокус.
     Screen,
     /// Без конца посылать себе это же сообщение, а между ними - `Nothing`.
@@ -326,7 +331,7 @@ pub const LIST: AreaKey = AreaKey {
     area: AreaId::Menu,
 };
 struct Line;
-struct Drawer;
+struct Drawer(Option<&'static str>);
 struct Screen;
 struct ProbeDecorations(TextDecorations);
 struct ProbeActivity(ActivityView);
@@ -707,7 +712,10 @@ impl Component for ObserverProbe {
             }
             ObserverProbeMsg::CancelQuestion => cx.cancel(POPUP_SLOT),
             ObserverProbeMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
-            ObserverProbeMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
+            ObserverProbeMsg::Drawer => _ = self.drawer.insert((), Drawer(None), cx),
+            ObserverProbeMsg::LabeledDrawer(text) => {
+                _ = self.drawer.insert((), Drawer(Some(text)), cx)
+            }
             ObserverProbeMsg::Line => _ = self.input_line.insert((), Line, cx),
             ObserverProbeMsg::Screen => _ = self.screen.insert((), Screen, cx),
             ObserverProbeMsg::Decorate(path, decorations) => {
@@ -872,6 +880,27 @@ impl Component for ObserverProbe {
             cursor_icon: CursorIcon::Pointer,
             ..HitInfo::default()
         })
+    }
+
+    fn paint(
+        &self,
+        area: &AreaId,
+        rect: Rect,
+        _: Instant,
+        style: &UiStyle,
+        views: &ViewReader,
+        out: &mut DrawList,
+    ) {
+        let label = self.drawer.get(&()).and_then(|drawer| drawer.0);
+        if let Some(text) = label.filter(|_| *area == DRAWER.area) {
+            let place = rect.area();
+            let frame = pepe_ui::draw::Rect {
+                height: 20,
+                ..place.into()
+            };
+            let label = (views.fonts()).label(Face::Body, text, frame, Fit::CutEnd, style.scale);
+            out.label(&label, style.theme.text);
+        }
     }
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {

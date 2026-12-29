@@ -1,7 +1,10 @@
 //! Подписи поверх окна: размер у границы, которую тянут, и подсказка места под указателем.
 
 use pepe_ui::{
-    draw::{DrawList, Face, TooltipLabel, UiStyle, divider, layout::DividerState, parts::Painter},
+    draw::{
+        DrawList, Face, TooltipLabel, UiStyle, divider, layout::DividerState, parts::Painter,
+        text_tooltip,
+    },
     text::{Phrase, UiText, t},
 };
 
@@ -91,12 +94,8 @@ pub(super) fn paint_tooltip(style: &UiStyle, views: &ViewReader, out: &mut DrawL
             label.draw_beside(out, style, fonts, anchor, window.unwrap_or(anchor));
         }
         TooltipText::Text(text) => {
-            let label = TooltipLabel {
-                face,
-                text,
-                hint: "",
-            };
-            label.draw_below(out, style, fonts, anchor, window.unwrap_or(anchor));
+            let window = window.unwrap_or(anchor);
+            text_tooltip(out, (style, fonts), text, (anchor, window));
         }
         TooltipText::Card(card) => {
             let painter = &mut Painter { out, style, fonts };

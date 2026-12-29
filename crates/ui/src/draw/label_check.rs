@@ -1,6 +1,6 @@
 //! Проверка кадра: надписи помещаются в свои области и не лежат друг на друге.
 
-use super::{ClipKind, DrawList, Item, Line, PixelRect};
+use super::{ClipKind, DrawList, Fit, Item, LabelRow, Line, PixelRect};
 
 /// Подъём и спуск букв от базовой линии в долях кегля.
 const ASCENT: f32 = 0.8;
@@ -11,11 +11,23 @@ const ROUNDING: f32 = 0.5;
 /// Что не так с надписью кадра. Места - в пикселях окна.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LabelFault {
-    /// Буквы выходят за край части, в которой лежит надпись.
-    OutOfPart {
+    /// Буквы выходят за рамку надписи.
+    OutOfFrame {
         text: String,
         letters: Edges,
+        frame: Edges,
+    },
+    /// За край части, в которой лежит надпись, выходит её рамка, а у надписи без рамки - буквы.
+    OutOfPart {
+        text: String,
+        place: Edges,
         part: Edges,
+    },
+    /// Рамка надписи лежит мимо окна прокрутки, а у `Fit::Scroll` - не совпадает с ним.
+    OutOfViewport {
+        text: String,
+        frame: Edges,
+        viewport: Edges,
     },
     /// Буквы двух надписей лежат друг на друге, и между ними нет ничего непрозрачного.
     Overlap { texts: [String; 2], common: Edges },
@@ -66,24 +78,73 @@ impl Edges {
     }
 }
 
-/// Область, внутри которой рисуют: её угол в окне, видимая часть и часть, в которую обязаны
-/// поместиться надписи; у содержимого, которое сдвигается, такой части нет.
+/// Область, внутри которой рисуют: её угол в окне, видимая часть, вид и край, с которым сверяются
+/// места надписей. У части это она сама вместе с частями вокруг неё, у окна прокрутки - только оно.
 #[derive(Clone, Copy)]
 struct Area {
     corner: (f32, f32),
     visible: Edges,
-    part: Option<Edges>,
+    kind: ClipKind,
+    edges: Edges,
 }
 
 impl Area {
     fn nested(self, rect: PixelRect, kind: ClipKind) -> Area {
         let edges = Edges::placed(rect, self.corner);
-        let part = self.part.map_or(edges, |part| part.intersection(edges));
 
         Area {
             corner: (edges.left, edges.top),
             visible: self.visible.intersection(edges),
-            part: (kind == ClipKind::Part).then_some(part),
+            kind,
+            edges: match (self.kind, kind) {
+                (ClipKind::Part, ClipKind::Part) => self.edges.intersection(edges),
+                _ => edges,
+            },
+        }
+    }
+
+    /// Проверяет, на своём ли месте строка `row`, буквы которой занимают `letters`.
+    fn check(self, row: &LabelRow, letters: Edges) -> Option<LabelFault> {
+        let text = row.line().text().to_owned();
+        let frame = row.frame().map(|rect| Edges {
+            left: self.corner.0 + rect.left,
+            top: self.corner.1 + rect.top as f32,
+            right: self.corner.0 + rect.right(),
+            bottom: self.corner.1 + rect.top as f32 + rect.height as f32,
+        });
+        if let Some(frame) = frame.filter(|_| row.fit() != Fit::Scroll)
+            && !frame.holds(letters)
+        {
+            return Some(LabelFault::OutOfFrame {
+                text,
+                letters,
+                frame,
+            });
+        }
+        match (self.kind, frame) {
+            (ClipKind::Part, _) => {
+                let place = frame.unwrap_or(letters);
+
+                (!self.edges.holds(place)).then_some(LabelFault::OutOfPart {
+                    text,
+                    place,
+                    part: self.edges,
+                })
+            }
+            // Рамка надписи без рамки - видимая часть окна прокрутки.
+            (ClipKind::Viewport, None) => None,
+            (ClipKind::Viewport, Some(frame)) => {
+                let is_right = match row.fit() {
+                    Fit::Scroll => frame.holds(self.edges) && self.edges.holds(frame),
+                    _ => !self.edges.is_visible() || frame.intersection(self.edges).is_visible(),
+                };
+
+                (!is_right).then_some(LabelFault::OutOfViewport {
+                    text,
+                    frame,
+                    viewport: self.edges,
+                })
+            }
         }
     }
 }
@@ -137,9 +198,11 @@ impl PlacedLabel<'_> {
     }
 }
 
-/// Проверяет надписи кадра размера `size`, списки которого `lists` идут снизу вверх. Надпись обязана
-/// поместиться в часть, где лежит (`ClipKind::Part`; без неё - в окно), и не лежать на буквах другой,
-/// если между ними не нарисовано непрозрачное.
+/// Проверяет надписи кадра размера `size`, списки которого `lists` идут снизу вверх. Буквы обязаны
+/// поместиться в рамку надписи, рамка - в часть, где она лежит (`ClipKind::Part`; без неё - в окно),
+/// а буквы двух надписей - не лежать друг на друге, если между ними не нарисовано непрозрачное.
+/// Рамка строки, которая сдвигается (`Fit::Scroll`), - само окно прокрутки (`ClipKind::Viewport`),
+/// а прочие рамки в таком окне обязаны быть хоть немного видны.
 pub fn check_labels<'a>(
     lists: impl IntoIterator<Item = &'a DrawList>,
     size: (usize, usize),
@@ -185,7 +248,8 @@ fn frame_labels<'a>(
     let window = Area {
         corner: (0.0, 0.0),
         visible: window_edges,
-        part: Some(window_edges),
+        kind: ClipKind::Part,
+        edges: window_edges,
     };
     let (mut faults, mut labels, mut covers) = (Vec::new(), Vec::new(), Vec::new());
     let items = lists.into_iter().flat_map(DrawList::items);
@@ -195,17 +259,11 @@ fn frame_labels<'a>(
         match item {
             &Item::BeginClip(rect, kind) => areas.push(area.nested(rect, kind)),
             Item::EndClip => _ = areas.pop(),
-            Item::Text { line, at, .. } => {
-                let Some(label) = placed_label((line, *at), area, order) else {
+            Item::Text(row) => {
+                let Some(label) = placed_label((row.line(), row.at()), area, order) else {
                     continue;
                 };
-                if let Some(part) = area.part.filter(|part| !part.holds(label.letters)) {
-                    faults.push(LabelFault::OutOfPart {
-                        text: label.text(),
-                        letters: label.letters,
-                        part,
-                    });
-                }
+                faults.extend(area.check(row, label.letters));
                 if label.visible.is_visible() {
                     labels.push(label);
                 }
@@ -340,7 +398,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::draw::{Face, Fonts, Scale};
+    use crate::draw::{Face, Fonts, Label, Rect, Scale};
 
     const SIZE: (usize, usize) = (400, 200);
 
@@ -361,7 +419,9 @@ mod tests {
 
         faults
             .map(|fault| match fault {
-                LabelFault::OutOfPart { text, .. } => vec![text],
+                LabelFault::OutOfFrame { text, .. }
+                | LabelFault::OutOfPart { text, .. }
+                | LabelFault::OutOfViewport { text, .. } => vec![text],
                 LabelFault::Overlap { texts, .. } => texts.to_vec(),
             })
             .collect()
@@ -418,6 +478,80 @@ mod tests {
             });
         });
         assert!(scrolled.is_empty(), "{scrolled:?}");
+    }
+
+    fn frame(left: f32, top: i32, width: f32, height: usize) -> Rect {
+        Rect {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    /// Виды отказов о надписи `text` с рамкой `frame` по правилу `fit` в области 100 на 40.
+    fn framed(kind: ClipKind, frame: Rect, fit: Fit) -> Vec<&'static str> {
+        let (fonts, mut list) = (Fonts::new(), DrawList::default());
+        let label = fonts.label(Face::Code, "abcd efgh", frame, fit, Scale::DEFAULT);
+        let draw = |list: &mut DrawList| list.label(&label, 0);
+        match kind {
+            ClipKind::Part => list.part(rect(10, 10, 100, 40), draw),
+            ClipKind::Viewport => list.viewport(rect(10, 10, 100, 40), draw),
+        }
+        let faults = check_labels([&list], SIZE).into_iter();
+
+        faults
+            .map(|fault| match fault {
+                LabelFault::OutOfFrame { .. } => "рамка",
+                LabelFault::OutOfPart { .. } => "часть",
+                LabelFault::OutOfViewport { .. } => "окно",
+                LabelFault::Overlap { .. } => "наложение",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn frame_holds_the_letters_and_lies_in_its_part() {
+        for fit in [Fit::CutEnd, Fit::CutStart, Fit::Wrap] {
+            assert!(framed(ClipKind::Part, frame(0.0, 0, 50.0, 40), fit).is_empty());
+            // Рамка ниже строки букв не держит.
+            let low = framed(ClipKind::Part, frame(0.0, 0, 50.0, 3), fit);
+            assert_eq!(low.is_empty(), fit == Fit::Wrap, "{fit:?}: {low:?}");
+            // Рамка вышла за часть, хотя буквы ещё внутри.
+            let wide = framed(ClipKind::Part, frame(0.0, 0, 150.0, 40), fit);
+            assert_eq!(wide, ["часть"], "{fit:?}");
+        }
+        // Правило, которое ширину рамки не держит.
+        let whole = framed(ClipKind::Part, frame(0.0, 0, 20.0, 40), Fit::Unbounded);
+        assert_eq!(whole, ["рамка"]);
+    }
+
+    #[test]
+    fn frame_in_a_viewport_is_partly_seen() {
+        let row = |top| framed(ClipKind::Viewport, frame(0.0, top, 90.0, 20), Fit::CutEnd);
+        for top in [-15, 0, 30] {
+            assert!(row(top).is_empty(), "{top}");
+        }
+        for top in [-20, 40, 100] {
+            assert_eq!(row(top), ["окно"], "{top}");
+        }
+    }
+
+    #[test]
+    fn frame_of_a_scrolled_line_is_its_viewport() {
+        let scrolled = |size| {
+            let (fonts, mut list) = (Fonts::new(), DrawList::default());
+            let line = code(&fonts, &"long line ".repeat(9));
+            let label = Label::scrolled(&line, (-30.0, -5), size);
+            list.viewport(rect(10, 10, 100, 40), |list| {
+                list.code_label(&label, 0, None)
+            });
+
+            check_labels([&list], SIZE).len()
+        };
+        assert_eq!(scrolled((100, 40)), 0);
+        assert_eq!(scrolled((90, 40)), 1);
+        assert_eq!(scrolled((100, 50)), 1);
     }
 
     #[test]

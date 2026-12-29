@@ -21,11 +21,7 @@ fn capture_name(kind: HighlightKind) -> &'static str {
 fn line_colors(h: &Harness, text: &str) -> Option<Vec<(String, &'static str)>> {
     let draw_list = h.exec.drawn(&INPUT_LINE).next()?;
     let tint = draw_list.items().iter().find_map(|item| match item {
-        Item::Text {
-            line,
-            tint: Some(tint),
-            ..
-        } if line.text() == text => Some(tint.clone()),
+        Item::Text(row) if row.line().text() == text => row.tint().cloned(),
         _ => None,
     })?;
     let text_offset = |byte: u32| (byte as usize).checked_sub(tint.base);

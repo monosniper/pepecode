@@ -340,11 +340,9 @@ fn sides_of_a_renamed_file_have_their_own_languages() {
             let first_kind = |text: &str| {
                 let list = h.exec.drawn(&page(h)).next().unwrap();
                 let kind = list.items().iter().find_map(|item| match item {
-                    Item::Text {
-                        line,
-                        tint: Some(tint),
-                        ..
-                    } if line.text() == text => tint.spans.first().map(|&(.., kind)| kind),
+                    Item::Text(row) if row.line().text() == text => {
+                        row.tint()?.spans.first().map(|&(.., kind)| kind)
+                    }
                     _ => None,
                 });
 

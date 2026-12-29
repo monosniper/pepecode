@@ -4,7 +4,7 @@
 use pepe_core::Editor;
 use pepe_core::cells::column_at_cell;
 
-use super::{DrawList, Face, Fonts, Item, PixelRect, Rect, Scale, UiStyle};
+use super::{DrawList, Face, Fonts, PixelRect, Rect, Scale, UiStyle};
 use crate::{
     draw::{
         canvas::blend,
@@ -223,13 +223,8 @@ pub(crate) fn paint_run(
         );
         x += padding;
     }
-    out.push(Item::Text {
-        line: text,
-        at: (x, scale.centered(run.face, top, height)),
-        color,
-        font_style,
-        tint: None,
-    });
+    let at = (x, scale.centered(run.face, top, height));
+    out.styled_text(&text, at, (color, font_style));
     if let RunStyle::Link(_) = &run.style {
         let underline_top = top + height as i32 - scale.size(2.0) as i32;
         out.fill((x, x + width), underline_top, scale.size(1.0), theme.info);

@@ -398,10 +398,18 @@ fn join_parts(mut parts: Vec<PixelRect>) -> Vec<PixelRect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::{DEFAULT_STYLE, Face, FloatingShape, Icon, Rect, Size, parts::Painter};
+    use crate::draw::{DEFAULT_STYLE, Face, FloatingShape, Icon, Line, Rect, Size, parts::Painter};
 
     const SIZE: (usize, usize) = (160, 120);
     const FRAMES: usize = 400;
+
+    /// Строка `line` в точке `at` с цветом и начертанием `look`.
+    fn text_item(line: &Arc<Line>, at: (f32, i32), look: (u32, u8)) -> Item {
+        let mut list = DrawList::default();
+        list.styled_text(line, at, look);
+
+        list.items()[0].clone()
+    }
 
     /// Числа, одинаковые в каждом прогоне.
     struct Numbers(u64);
@@ -483,13 +491,10 @@ mod tests {
                     let text = ["qЙÅ|_", "g\u{301}\u{301}", "код {}"][self.number_below(3)];
                     let face = [Face::Code, Face::Title][self.number_below(2)];
 
-                    Item::Text {
-                        line: fonts.lay(face, text, Scale::DEFAULT),
-                        at: (left, top),
-                        color,
-                        font_style: self.number_below(3) as u8,
-                        tint: None,
-                    }
+                    let line = fonts.lay(face, text, Scale::DEFAULT);
+                    let look = (color, self.number_below(3) as u8);
+
+                    text_item(&line, (left, top), look)
                 }
                 9 => Item::Icon {
                     icon: Icon::Folder,
@@ -585,13 +590,8 @@ mod tests {
         for face in [Face::Code, Face::Title] {
             for left in -30..width as i32 {
                 let frame = |left: i32, width: usize| {
-                    let text = Item::Text {
-                        line: fonts.lay(face, marked_letter, Scale::DEFAULT),
-                        at: (left as f32, 8),
-                        color: 0xff_ffff,
-                        font_style: 0,
-                        tint: None,
-                    };
+                    let line = fonts.lay(face, marked_letter, Scale::DEFAULT);
+                    let text = text_item(&line, (left as f32, 8), (0xff_ffff, 0));
 
                     full_frame(&[list_of(&[text])], look, (width, height))
                 };
@@ -637,12 +637,12 @@ mod tests {
                 },
                 1.0,
             );
-            let texts = (0..height as i32 / 13).map(|row| Item::Text {
-                line: fonts.lay(Face::Code, &format!("{row} qЙ|_ код {{}}"), Scale::DEFAULT),
-                at: (90.0 + row as f32, top + row * 13),
-                color: 0xddeeff,
-                font_style: 0,
-                tint: None,
+            let texts = (0..height as i32 / 13).map(|row| {
+                let text = format!("{row} qЙ|_ код {{}}");
+                let line = fonts.lay(Face::Code, &text, Scale::DEFAULT);
+                let at = (90.0 + row as f32, top + row * 13);
+
+                text_item(&line, at, (0xddeeff, 0))
             });
             let surface = [
                 Item::Shadow {

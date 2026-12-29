@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use super::{FloatingShape, Icon, Line, PixelRect, Rect, Size};
-use crate::{draw::parts::viewer::image::ZoomState, picture::Picture, syntax::Span, theme::ROMAN};
+use super::{FloatingShape, Icon, Label, LabelRow, Line, PixelRect, Rect, Size};
+use crate::{draw::parts::viewer::image::ZoomState, picture::Picture, syntax::Span};
 
 /// Примитив. Места даны в пикселях от левого верхнего угла области, в которой он лежит.
 #[derive(Clone, Debug)]
@@ -66,14 +66,8 @@ pub enum Item {
         bottom: i32,
         color: u32,
     },
-    Text {
-        line: Arc<Line>,
-        at: (f32, i32),
-        color: u32,
-        /// Курсив или полужирный (`theme::{ROMAN, ITALIC, BOLD}`).
-        font_style: u8,
-        tint: Option<LineColors>,
-    },
+    /// Строка надписи; получить её можно только из `Label`.
+    Text(LabelRow),
     Icon {
         icon: Icon,
         size: Size,
@@ -201,20 +195,26 @@ impl DrawList {
         });
     }
 
-    /// Рисует строку от точки `at` одним цветом. Верх точки - это верх строки начертания.
+    /// Рисует строку без рамки (`Fit::Unbounded`) от точки `at` одним цветом. Верх точки - это верх
+    /// строки начертания.
     pub fn text(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32) {
-        self.code(line, at, color, None);
+        self.label(&Label::unbounded(line, at), color);
     }
 
-    /// Рисует строку кода: участки красятся цветами `tint`, остальное - `color`.
+    /// То же начертанием `font_style` (`theme::{ROMAN, ITALIC, BOLD}`).
+    pub fn styled_text(
+        &mut self,
+        line: &Arc<Line>,
+        at: (f32, i32),
+        (color, font_style): (u32, u8),
+    ) {
+        self.label_runs(&Label::unbounded(line, at), |_| (color, font_style));
+    }
+
+    /// Рисует строку кода без рамки (`Fit::Unbounded`): участки красятся цветами `tint`, остальное -
+    /// `color`.
     pub fn code(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32, tint: Option<LineColors>) {
-        self.push(Item::Text {
-            line: Arc::clone(line),
-            at,
-            color,
-            font_style: ROMAN,
-            tint,
-        });
+        self.code_label(&Label::unbounded(line, at), color, tint);
     }
 
     pub fn icon(&mut self, icon: Icon, size: Size, at: (f32, i32), color: u32) {
@@ -273,14 +273,12 @@ impl DrawList {
     /// Строки текста по порядку рисования.
     pub fn texts(&self) -> Vec<DrawnText<'_>> {
         let texts = self.placed().filter_map(|((x, y), item)| match item {
-            Item::Text {
-                line, at, color, ..
-            } => Some(DrawnText {
-                text: line.text(),
-                left: x as f32 + at.0,
-                top: y as i32 + at.1,
-                width: line.width(),
-                color: *color,
+            Item::Text(row) => Some(DrawnText {
+                text: row.line().text(),
+                left: x as f32 + row.at().0,
+                top: y as i32 + row.at().1,
+                width: row.line().width(),
+                color: row.color(),
             }),
             _ => None,
         });

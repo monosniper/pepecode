@@ -146,16 +146,11 @@ fn pieces(list: &DrawList, line_height: f64) -> Vec<Piece> {
                     *color,
                 );
             }
-            Item::Text {
-                line: text,
-                at,
-                color,
-                ..
-            } => push(
-                Mark::Text(text.text().to_owned()),
-                (at.0.into(), at.1.into()),
-                (text.width().into(), line_height),
-                *color,
+            Item::Text(row) => push(
+                Mark::Text(row.line().text().to_owned()),
+                (row.at().0.into(), row.at().1.into()),
+                (row.line().width().into(), line_height),
+                row.color(),
             ),
             _ => {}
         }

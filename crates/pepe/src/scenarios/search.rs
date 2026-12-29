@@ -1099,11 +1099,9 @@ fn found_lines_take_the_colours_of_their_files() {
         let is_colored = |h: &Harness| {
             let items = h.exec.drawn(&INPUT_LINE).next().unwrap().items();
             let is_colored = items.iter().filter_map(|item| match item {
-                Item::Text {
-                    line,
-                    tint: Some(tint),
-                    ..
-                } if line.text() == "fn foo() {}" => Some(!tint.spans.is_empty()),
+                Item::Text(row) if row.line().text() == "fn foo() {}" => {
+                    row.tint().map(|tint| !tint.spans.is_empty())
+                }
                 _ => None,
             });
 

@@ -480,7 +480,7 @@ mod tests {
             painter.list_foot(rect, &[(KeyAction::ListAccept, "открыть")], note);
             let texts: Vec<_> = (painter.out.items().iter())
                 .filter_map(|item| match item {
-                    Item::Text { line, at, .. } => Some((at.0, line.width())),
+                    Item::Text(row) => Some((row.at().0, row.line().width())),
                     _ => None,
                 })
                 .collect();

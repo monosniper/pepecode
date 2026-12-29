@@ -138,7 +138,15 @@ fn lines_of_a_list_window_fit_its_width() {
         let edges = (0.0, width as f32);
         let title = (Face::Title, "Поиск по проекту", KeyAction::FindProject);
         painter.window_title(title, (edges, 0, 30), 8.0);
-        painter.list_empty((edges, 30, 30), "ничего не найдено");
+        let list = PixelRect {
+            left: 0,
+            top: 30,
+            width,
+            height: 34,
+        };
+        painter.viewport(list, |painter| {
+            painter.list_empty((edges, 0, 30), "ничего не найдено")
+        });
         let foot = Rect {
             left: 0.0,
             top: 64,
@@ -199,7 +207,7 @@ fn size_of_a_dragged_divider_stays_in_the_window() {
             );
         });
         assert!(faults.is_empty(), "{left}: {faults:?}");
-        let has_surface = |item: &Item| matches!(item, Item::Text { .. });
+        let has_surface = |item: &Item| matches!(item, Item::Text(_));
         assert_eq!(
             list.items().iter().filter(|item| has_surface(item)).count(),
             2

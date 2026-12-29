@@ -260,13 +260,7 @@ impl Painter<'_> {
                 _ if style.emphasis => ITALIC,
                 _ => ROMAN,
             };
-            self.out.push(Item::Text {
-                line: Arc::clone(&laid_run),
-                at: (x, y),
-                color,
-                font_style,
-                tint: None,
-            });
+            (self.out).styled_text(&laid_run, (x, y), (color, font_style));
             if style.link || style.strike {
                 let rule_top = match style.link {
                     true => y + line_height as i32 - (4.0 * scale) as i32,

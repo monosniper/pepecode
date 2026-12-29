@@ -273,7 +273,7 @@ fn code_glyph_count(h: &Harness, name: &str) -> usize {
     let area = h.text_area(name);
     let items = h.exec.drawn(&area).flat_map(|list| list.items());
     let code_lines = items.filter_map(|item| match item {
-        Item::Text { line, .. } => Some(line),
+        Item::Text(row) => Some(row.line()),
         _ => None,
     });
 
