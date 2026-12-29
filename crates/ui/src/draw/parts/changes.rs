@@ -595,7 +595,7 @@ impl ChangesLayout {
         let dir_room = right - painter.scaled(DIR_GAP) - dir_left;
         let mut end = name_left + name.width();
         if !file.dir.is_empty() && dir_room > painter.scaled(LETTER) {
-            let dir = painter.fonts.fit(Face::Caption, file.dir, dir_room, scale);
+            let dir = (painter.fonts).fit_start(Face::Caption, file.dir, dir_room, scale);
             let dir_top = scale.centered(Face::Caption, top, height);
             painter
                 .out
