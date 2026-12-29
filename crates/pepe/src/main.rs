@@ -94,6 +94,12 @@ fn main() -> ExitCode {
     let (config, state) = system::dirs();
     log::start(state.clone());
     panics::install();
+    let settings_file = config.map(|config| config.join("settings.conf"));
+    let (mut settings, mut problems) = settings::load(settings_file.as_deref());
+    if text::set_language(settings.ui_language.resolve(system_language)) {
+        // Ошибки в файле говорят на его языке.
+        (settings, problems) = settings::load(settings_file.as_deref());
+    }
     let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {
         Ok(launch) => launch,
         Err(error) => {
@@ -103,12 +109,6 @@ fn main() -> ExitCode {
         }
     };
     log!("запуск {}: {launch:?}", AppVersion::current());
-    let settings_file = config.map(|config| config.join("settings.conf"));
-    let (mut settings, mut problems) = settings::load(settings_file.as_deref());
-    if text::set_language(settings.ui_language.resolve(system_language)) {
-        // Ошибки в файле говорят на его языке.
-        (settings, problems) = settings::load(settings_file.as_deref());
-    }
     for problem in problems.iter().chain(&settings.unknown_keys) {
         log!("{problem}");
     }

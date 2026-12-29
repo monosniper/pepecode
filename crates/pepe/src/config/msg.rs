@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use pepe_lib::config::settings::Settings;
 
+#[cfg(test)]
 use super::view::Language;
 use crate::{
     disk::msg::DiskReply,
@@ -10,6 +11,8 @@ use crate::{
 
 #[derive(Debug)]
 pub enum ConfigMsg {
+    /// Включить или выключить модуль языка мимо файла настроек: короткий путь для сценариев.
+    #[cfg(test)]
     ToggleLanguage(Language),
     /// Изменить размер кода на `step` пунктов; `None` - сделать как у интерфейса. Действует сразу,
     /// а потом пишется в файл.

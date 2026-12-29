@@ -251,6 +251,9 @@ impl System for PanickingSystem {
     ) -> Result<FileStamp, WriteError> {
         panic_always()
     }
+    fn read_settings(&self, _: &Path) -> io::Result<String> {
+        panic_always()
+    }
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
         panic_always()
     }

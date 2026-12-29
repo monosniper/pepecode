@@ -180,6 +180,8 @@ pub trait System: Trash + Send + Sync {
         overwrite_read_only: bool,
         expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError>;
+    /// Текст файла настроек `file`.
+    fn read_settings(&self, file: &Path) -> io::Result<String>;
     /// Записывает значения в файл настроек `file`; `None` удаляет строки ключа. Возвращает новый
     /// текст файла или текст отказа.
     fn write_settings(
