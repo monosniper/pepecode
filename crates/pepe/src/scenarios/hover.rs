@@ -1,7 +1,8 @@
 //! Наведение: когда подсказка спрашивается у сервера, как показывается сохранённый ответ, когда
 //! вопрос отменяется и когда ответ устаревает.
 
-use serde_json::json;
+use pepe_lib::hints::hover::HOVER_RETRY_DELAYS;
+use serde_json::{Value, json};
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
         work::WorkQueue,
     },
     layout::view::WINDOW_BACKGROUND,
-    servers::view::TYPING_DELAY,
+    servers::view::{TEXT_READ_TIME, TYPING_DELAY},
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -451,5 +452,102 @@ fn description_from_the_server_is_not_completed() {
         let hover = format!("{DECLARATION}\n\nОписание сервера.");
         assert_eq!(php_hint(h, &hover, false), hover);
         assert!(h.take_requests("textDocument/definition").is_empty());
+    });
+}
+
+/// Сервер отвечает о слове пустотой `empty_count` раз, а потом разметкой `alpha`.
+fn answer_after_empty(h: &Harness, empty_count: usize) {
+    let left = std::sync::atomic::AtomicUsize::new(empty_count);
+    h.answers_with("textDocument/hover", move |_| {
+        let order = std::sync::atomic::Ordering::Relaxed;
+        let is_empty = left
+            .try_update(order, order, |left| left.checked_sub(1))
+            .is_ok();
+
+        match is_empty {
+            true => Value::Null,
+            false => json!({"contents": {"kind": "markdown", "value": "alpha"}}),
+        }
+    });
+}
+
+/// Ставит указатель на первое слово сразу после правки и получает первый ответ.
+fn point_after_edit(h: &mut Harness) {
+    h.open("a.rs", false);
+    h.advance_and_wake(TEXT_READ_TIME);
+    h.key("x");
+    h.point("a.rs", 0, 0);
+    h.settle();
+}
+
+/// Сервер, который ещё читает правку, отвечает пустотой: вопрос повторяется, и подсказка
+/// появляется сама, а после ответа больше ничего не спрашивается.
+#[test]
+fn empty_answer_after_an_edit_is_asked_again() {
+    for empty_count in 1..=HOVER_RETRY_DELAYS.len() {
+        in_both_orders(FILES, |h| {
+            answer_after_empty(h, empty_count);
+            point_after_edit(h);
+            for (retries, delay) in HOVER_RETRY_DELAYS.iter().take(empty_count).enumerate() {
+                assert_eq!((h.hint(), h.hover_requests()), (None, retries + 1));
+                h.advance_and_wake(*delay);
+                h.settle();
+            }
+            assert_eq!(h.hint().as_deref(), Some("alpha"));
+            h.advance_and_wake(TEXT_READ_TIME);
+            h.settle();
+            assert_eq!(h.hover_requests(), empty_count + 1);
+        });
+    }
+}
+
+/// Показывать о слове нечего: повторов не больше предела, и окно снова ничего не ждёт.
+#[test]
+fn empty_answer_is_asked_again_only_a_few_times() {
+    in_both_orders(FILES, |h| {
+        answer_after_empty(h, usize::MAX);
+        point_after_edit(h);
+        for _ in 0..10 {
+            h.advance_and_wake(HOVER_RETRY_DELAYS[1]);
+            h.settle();
+        }
+        assert_eq!(h.hint(), None);
+        assert_eq!(h.hover_requests(), 1 + HOVER_RETRY_DELAYS.len());
+    });
+}
+
+/// Сервер прочёл текст давно, и пустой ответ окончательный.
+#[test]
+fn empty_answer_about_a_known_text_is_final() {
+    in_both_orders(FILES, |h| {
+        answer_after_empty(h, 1);
+        h.open("a.rs", false);
+        h.advance_and_wake(TEXT_READ_TIME);
+        h.point("a.rs", 0, 0);
+        h.settle();
+        h.advance_and_wake(HOVER_RETRY_DELAYS[0]);
+        h.settle();
+        assert_eq!((h.hint(), h.hover_requests()), (None, 1));
+    });
+}
+
+/// Указатель ушёл со слова до повтора: повторять нечего.
+#[test]
+fn retry_is_dropped_with_the_word() {
+    in_both_orders(FILES, |h| {
+        answer_after_empty(h, 1);
+        point_after_edit(h);
+        h.point("a.rs", 5, 0);
+        h.settle();
+        assert_eq!((h.hint(), h.hover_requests()), (None, 1));
+        // На новом слове повторы считаются заново.
+        answer_after_empty(h, HOVER_RETRY_DELAYS.len());
+        h.point("a.rs", 0, 0);
+        h.settle();
+        for delay in HOVER_RETRY_DELAYS {
+            h.advance_and_wake(delay);
+            h.settle();
+        }
+        assert_eq!(h.hint().as_deref(), Some("alpha"));
     });
 }

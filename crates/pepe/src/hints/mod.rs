@@ -18,7 +18,7 @@ use std::{
 };
 
 use pepe_lib::{
-    hints::hover::{HOVER_DELAY, InfoLine, lines, markdown},
+    hints::hover::{HOVER_DELAY, HOVER_RETRY_DELAYS, InfoLine, lines, markdown},
     lang::syntax::Language,
 };
 use pepe_ui::{
@@ -80,6 +80,8 @@ pub struct Hints {
     /// Слово под указателем и когда спросить о нём.
     word: Option<HoveredWord>,
     hover_deadline: Option<Instant>,
+    /// Сколько раз вопрос о слове уже повторяли.
+    hover_retries: usize,
     hover: TrackedMap<HoverState>,
     /// Описание над объявлением слова, если сервер его не прислал.
     declaration_doc: Option<DeclarationDoc>,
@@ -197,7 +199,7 @@ impl Hints {
         cx.cancel(HOVER_REQUEST);
         cx.cancel(HOVER_LINES_REQUEST);
         self.forget_declaration_doc(cx);
-        (self.word, self.hover_deadline) = (None, None);
+        (self.word, self.hover_deadline, self.hover_retries) = (None, None, 0);
         self.hover.remove(&(), cx);
         self.update_card(cx);
     }
@@ -244,7 +246,8 @@ impl Hints {
         });
     }
 
-    /// Показывает ответ о слове, если оно всё ещё под указателем.
+    /// Показывает ответ о слове, если оно всё ещё под указателем. На пустой ответ сервера, который
+    /// мог ещё не прочесть текст, вопрос повторяется, а показанное остаётся до следующего ответа.
     fn hover_answered(
         &mut self,
         word: HoveredWord,
@@ -262,6 +265,15 @@ impl Hints {
             return;
         }
         let markup = (hover.as_ref()).map_or_else(String::new, |it| markdown(it.contents.clone()));
+        let retry_delay = HOVER_RETRY_DELAYS.get(self.hover_retries);
+        let is_early = answer.is_text_recent && markup.trim().is_empty();
+        self.hover_deadline = retry_delay
+            .filter(|_| is_early)
+            .map(|delay| cx.now + *delay);
+        if self.hover_deadline.is_some() {
+            self.hover_retries += 1;
+            return;
+        }
         let markup = self.with_declaration_doc(&word, markup, cx);
         self.show_markup(word, markup, cx);
     }
