@@ -28,7 +28,10 @@ use crate::{
         view::{AreaId, AreaKey, Point, Rect},
     },
     hints::view::Breadcrumbs,
-    layout::view::WINDOW_BACKGROUND,
+    layout::{
+        msg::LayoutMsg,
+        view::{TitleIcon, WINDOW_BACKGROUND},
+    },
     panes::view::SplitLayout,
     status::view::STATUS_AREA,
     texts::view::{Decorations, Viewport},
@@ -376,6 +379,11 @@ fn check_contents(h: &Harness) {
     );
     let title_texts = words(h, &WINDOW_BACKGROUND);
     assert!(title_texts.iter().any(|it| it == BRANCH), "{title_texts:?}");
+    let logo = &h.see::<TitleIcon>(&()).expect("логотип").pixels;
+    let mut title_items = (h.exec.drawn(&WINDOW_BACKGROUND)).flat_map(|list| list.items());
+    let is_logo_drawn =
+        title_items.any(|item| matches!(item, Item::Picture { pixels, .. } if pixels == logo));
+    assert!(is_logo_drawn, "логотип у имени проекта");
     let status_texts = words(h, &STATUS_AREA);
     assert!(
         status_texts.iter().any(|it| it.starts_with("PHP")),
@@ -419,6 +427,10 @@ fn open_project(dir: PathBuf) -> Harness {
     let hover_reply = json!({"contents": {"kind": "markdown", "value": HOVER_REPLY}});
     h.answers("textDocument/hover", Ok(hover_reply));
     h.begin();
+    // При масштабе кадра 1 редактор берёт эту же картинку.
+    let logo = include_bytes!("../../../../assets/icons/pepe-256.png");
+    let logo = pepe_lib::viewers::picture::png(logo).expect("логотип");
+    h.exec.send(LayoutMsg::Favicon(logo));
     h.configure(|settings| {
         settings.languages[Language::Php.module()] = true;
         settings.theme = code_theme();
