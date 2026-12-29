@@ -8,7 +8,8 @@ use std::{
     time::Instant,
 };
 
-use super::{log::is_debug, process::quoted};
+use super::log::is_debug;
+use crate::platform::shell::quoted;
 
 /// Запущенная программа, об итоге которой напишет журнал.
 pub struct ProcessLog {

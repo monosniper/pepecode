@@ -2,6 +2,7 @@
 //! (`FileChooser`).
 
 use std::{
+    fmt::Display,
     fs,
     path::{Path, PathBuf},
 };
@@ -48,11 +49,21 @@ async fn ask_program(program: &str) -> Result<Option<PathBuf>, Error> {
     Ok(first_path(&request.send().await?.response()?))
 }
 
+/// Служба, которая открывает окна.
+const SERVICE: &str = "xdg-desktop-portal";
+
+/// Почему окно не открылось и что для него нужно.
+fn failure(error: &dyn Display) -> String {
+    let service = &SERVICE;
+
+    Phrase::NeedsService { service, error }.to_string()
+}
+
 /// Ответ окна: `None` - пользователь отказался; ошибка - окно не открылось.
 fn answer(result: Result<Option<PathBuf>, Error>) -> Result<Option<PathBuf>, String> {
     match result {
         Err(Error::Response(ResponseError::Cancelled)) => Ok(None),
-        result => result.map_err(|error| error.to_string()),
+        result => result.map_err(|error| failure(&error)),
     }
 }
 
@@ -96,6 +107,19 @@ fn canonical_target(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_portal_is_named() {
+        let reason = failure(&"нет службы");
+        assert_eq!(
+            Phrase::NoSaveDialog(&reason).to_string(),
+            "системное окно сохранения не открылось, нужен xdg-desktop-portal: нет службы"
+        );
+        assert_eq!(
+            Phrase::NoFileDialog(&reason).to_string(),
+            "системное окно выбора не открылось, нужен xdg-desktop-portal: нет службы"
+        );
+    }
 
     /// Тот же файл, выбранный через ссылку на его каталог, узнаётся.
     #[test]

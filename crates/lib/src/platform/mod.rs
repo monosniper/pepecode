@@ -1,12 +1,25 @@
-//! Всё, что зависит от операционной системы. Остальной код обращается только к этому модулю:
-//! `cfg(target_os)` и `std::os::*` встречаются, кроме тестов, лишь здесь. Поддерживается Linux
-//! (`linux.rs`), на других системах функции, для которых нет крейта, возвращают ошибку "не
-//! поддерживается" (`other.rs`).
+//! Всё, что зависит от операционной системы. Остальной код зовёт функции этого модуля и не знает,
+//! какая под ним система: её программы, пути, библиотеки, `cfg(target_os)` и `std::os::*` встречаются,
+//! кроме тестов, лишь здесь и в `crates/pepe/src/system`, а за этим следит `pepe-arch` (правило `Н7`).
+//! Поддерживается Linux (`linux.rs` и `linux/`), на других системах функции, для которых нет крейта,
+//! возвращают ошибку "не поддерживается" (`other.rs`). Чтобы поддержать ещё одну систему, достаточно
+//! написать для неё те же функции. Общие части слоя - проверка окружения (`environment`), установка
+//! недостающего (`requirements`) и выбор пакета (`packages.rs`) - систему тоже не знают.
 //!
 //! Что зависит от системы:
 //! - директорию и место для файла выбирают в системном окне: на Linux его открывает
 //!   xdg-desktop-portal через крейт `ashpd`, который отличает отказ пользователя от отсутствия
-//!   портала, на Windows и macOS - крейт `rfd` (`choose_folder`, `choose_save_path`);
+//!   портала, на Windows и macOS - крейт `rfd` (`choose_folder`, `choose_program`,
+//!   `choose_save_path`); чего системе для этого не хватает, говорит сама ошибка;
+//! - программы ставит менеджер пакетов: у каждой известной программы есть имя пакета (`package_of`),
+//!   а из имён в описании сервера выбирается своё (`system_package`). Слой даёт готовую команду для
+//!   показа или подсказку без команды (`install_hint`) и команду, которой пакет ставит сам редактор
+//!   (`package_installer`); на Linux это apt и pkexec (`linux/packages.rs`);
+//! - секреты хранит связка ключей (`secrets`): прочитать, записать, удалить, есть ли она и какая
+//!   программа ей нужна; на Linux это `secret-tool` (`linux/secrets.rs`);
+//! - команды пользователя выполняет командная оболочка (`shell`): запуск, запись слов, коды отказа,
+//!   образец своей проверки и команды установки для терминала; на Linux это `sh` (`linux/shell.rs`);
+//! - буфер обмена даёт дисплей окна (`SystemClipboard`), на Linux - Wayland;
 //! - файл или ссылку программой по умолчанию открывает крейт `open` (`open`);
 //! - в корзину убирает и из неё возвращает крейт `trash`: на Linux это корзина freedesktop, на
 //!   Windows - системная, а на macOS возврата нет (`trash`, `restore`);
@@ -20,7 +33,13 @@
 //! - программы процессов читаются из `/proc/*/exe` (`running_programs`), свободное место на диске -
 //!   `statvfs` (`free_space`);
 //! - каталоги дома, настроек, состояния, кэша и данных определяются по XDG (`home`, `config`,
-//!   `state`, `cache`, `data_home`, `data`);
+//!   `state`, `cache`, `data_home`, `data`), а в образце настроек показаны как `SHOWN_CONFIG` и
+//!   `SHOWN_DATA`, в справке команды - как `SHOWN_STATE`;
+//! - команды программ, поставленных для одного пользователя, лежат в `user_programs`, а программы,
+//!   которых может не быть в `PATH`, ищутся в `program_directories`;
+//! - местное время печатает `date` (`local_time`);
+//! - пустой файл и вывод ошибок названы путями (`NULL_FILE`, `ERROR_OUTPUT_FILE`), а библиотеки
+//!   грамматик кончаются на `LIBRARY_EXTENSION`;
 //! - язык интерфейса, если он не выбран в настройках, - по `LC_ALL`, `LC_MESSAGES` и `LANG`
 //!   (`ui_language`);
 //! - закрыт ли файл для записи и можно ли его запустить, проверяет `access` (`is_read_only`,
@@ -37,15 +56,16 @@
 //! Что из этого есть на машине и как поставить недостающее, определяет
 //! `environment::check_environment`.
 //!
-//! Вне модуля тоже есть код только для Linux: окно и буфер обмена работают через Wayland (`winit` с
-//! `WindowAttributesExtWayland`, `smithay-clipboard`, `softbuffer` с фичей `wayland`), а программы
-//! `git`, `sh`, `env`, `curl`, `tar`, `ffmpeg` вызываются по имени из `PATH`.
+//! Окно открывает `crates/pepe/src/system`: через Wayland (`winit` с `WindowAttributesExtWayland`,
+//! `softbuffer` с фичей `wayland`). Программы, одинаковые на всех системах (`git`, `ssh`, `curl`,
+//! `tar`, `ffmpeg`, `npm`, `cargo`), вызываются по имени из `PATH` где угодно.
 
 mod desktop;
 pub mod environment;
 #[cfg(target_os = "linux")]
 mod linux;
 mod locale;
+mod packages;
 pub mod requirements;
 #[cfg(target_os = "linux")]
 use linux as system;
@@ -56,15 +76,20 @@ use other as system;
 
 use std::path::{Path, PathBuf};
 
+use crate::text::UiText;
+
 pub use desktop::{open, restore, system_fonts, trash};
 pub use locale::ui_language;
+pub use packages::{PackageName, install_hint, system_package};
 pub use system::{
-    SYSTEM, Watcher, bytes, cache, choose_folder, choose_program, choose_save_path, config,
-    copy_attributes, create_private_dir, data, data_home, ensure_private_dir, file_number,
+    ERROR_OUTPUT_FILE, LIBRARY_EXTENSION, NULL_FILE, SHOWN_CONFIG, SHOWN_DATA, SHOWN_STATE, SYSTEM,
+    SystemClipboard, Watcher, bytes, cache, choose_folder, choose_program, choose_save_path,
+    config, copy_attributes, create_private_dir, data, data_home, ensure_private_dir, file_number,
     free_space, has_other_names, home, is_executable, is_process_alive, is_read_only, is_same_file,
-    kill_group, low_priority, mode, non_blocking, open_in_place, os_str, os_string, own_group,
-    owner_only, rename_new, replace_process, running_programs, set_mode, sha256, state, symlink,
-    sync_volume, terminate_group,
+    kill_group, local_time, low_priority, mode, non_blocking, open_in_place, os_str, os_string,
+    own_group, owner_only, package_installer, package_of, program_directories, rename_new,
+    replace_process, running_programs, secrets, set_mode, sha256, shell, state, symlink,
+    sync_volume, terminate_group, user_programs,
 };
 #[cfg(feature = "tests")]
 pub use system::{attribute_value, fifo, permissions_are_enforced, set_attribute, socket};
@@ -86,6 +111,18 @@ impl SaveDialog {
             name: crate::infra::util::name(path),
         }
     }
+}
+
+/// Образец своей проверки кода на языке командной оболочки.
+#[derive(Clone, Copy, Debug)]
+pub struct ScriptSample {
+    /// Расширение файла без точки.
+    pub extension: &'static str,
+    /// Программа, которая выполняет файл.
+    pub program: &'static str,
+    /// Текст файла и подпись к кнопке, которая его создаёт.
+    pub text: UiText,
+    pub note: UiText,
 }
 
 /// Изменение на диске.

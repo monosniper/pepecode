@@ -1,12 +1,9 @@
-//! Местное время по часам: его даёт программа `date`, она же знает пояс.
+//! Местное время по часам системы.
 
 use std::fmt;
 
 use super::changelog::{Date, parse_date};
-use crate::infra::process;
-
-/// Вид, в котором время печатает `date` и хранит файл состояния.
-const FORMAT: &str = "+%s %Y-%m-%d %H:%M";
+use crate::{infra::process, platform};
 
 const SECONDS_IN_DAY: u64 = 24 * 60 * 60;
 
@@ -20,11 +17,9 @@ pub struct LocalTime {
 }
 
 impl LocalTime {
-    /// Который час; `None` - `date` не ответила.
+    /// Который час; `None` - система не ответила.
     pub fn now() -> Option<Self> {
-        let output = process::call("date", &[FORMAT], None, None, process::LOCAL_TIMEOUT);
-
-        Self::parse(&output.ok()?)
+        Self::parse(&platform::local_time(process::LOCAL_TIMEOUT).ok()?)
     }
 
     /// Время вида `1797861720 2026-12-21 14:02`.

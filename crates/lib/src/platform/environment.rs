@@ -1,5 +1,5 @@
-//! Окружение редактора: внешние программы и файлы, без которых не работают его функции, и команды
-//! их установки в Ubuntu и Debian. Языковой сервер ставится способом из его записи в реестре,
+//! Окружение редактора: внешние программы и файлы, без которых не работают его функции, и как их
+//! поставить. Системный пакет программы называет реализация системы (`package_of`), языковой сервер ставится способом из его записи в реестре,
 //! грамматика - скриптом редактора.
 
 use std::{
@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::{install_hint, package_of, secrets};
 use crate::lang::syntax::Language;
 use crate::lsp::registry::ServerEntry;
 use crate::text::{Phrase, UiText, t};
@@ -31,7 +32,7 @@ pub struct Requirement {
     pub modules: Vec<usize>,
     /// Где найден; `None` - не найден.
     pub path: Option<PathBuf>,
-    /// Команда установки.
+    /// Команда установки, а если поставить программу нечем - подсказка (`install_hint`).
     pub install: String,
 }
 
@@ -55,43 +56,24 @@ impl fmt::Display for RequirementPurpose {
     }
 }
 
-/// Программы, которые ищутся в PATH: имя, функция, системный пакет.
-const PROGRAMS: [(&str, UiText, &str); 12] = [
-    ("git", UiText::UseGit, "git"),
-    (lfs::PROGRAM, UiText::UseLfs, "git-lfs"),
-    ("ffmpeg", UiText::UseVideo, "ffmpeg"),
-    ("ffprobe", UiText::UseVideo, "ffmpeg"),
-    ("tar", UiText::UseTar, "tar"),
-    ("xz", UiText::UseXz, "xz-utils"),
-    ("bzip2", UiText::UseBzip2, "bzip2"),
-    ("zstd", UiText::UseZstd, "zstd"),
-    ("7z", UiText::UseSevenZ, "p7zip-full"),
-    ("unrar", UiText::UseRar, "unrar"),
-    ("curl", UiText::UseCurl, "curl"),
-    (
-        crate::vcs::tokens::PROGRAM,
-        UiText::UseKeyring,
-        "libsecret-tools",
-    ),
+/// Программы, которые ищутся в PATH, и для чего они нужны.
+const PROGRAMS: [(&str, UiText); 11] = [
+    ("git", UiText::UseGit),
+    (lfs::PROGRAM, UiText::UseLfs),
+    ("ffmpeg", UiText::UseVideo),
+    ("ffprobe", UiText::UseVideo),
+    ("tar", UiText::UseTar),
+    ("xz", UiText::UseXz),
+    ("bzip2", UiText::UseBzip2),
+    ("zstd", UiText::UseZstd),
+    ("7z", UiText::UseSevenZ),
+    ("unrar", UiText::UseRar),
+    ("curl", UiText::UseCurl),
 ];
-/// node и npm ставятся одним системным пакетом.
+/// Программы, которыми ставятся серверы из npm.
 const NODE: [&str; 2] = ["node", "npm"];
-const NODE_PACKAGE: &str = "nodejs npm";
-/// Программы Rust: системного пакета, который подошёл бы, у них нет.
-const RUST: [&str; 2] = ["cargo", "rustup"];
-/// Системный пакет Ubuntu и Debian с программой `program`.
-pub fn package(program: &str) -> Option<&'static str> {
-    let row = PROGRAMS.iter().find(|(name, ..)| *name == program);
-
-    match row {
-        Some(&(.., package)) => Some(package),
-        None => NODE.contains(&program).then_some(NODE_PACKAGE),
-    }
-}
-
-pub fn apt(package: &str) -> String {
-    Phrase::InstallPackage(&package).to_string()
-}
+/// Программы Rust.
+pub(super) const RUST: [&str; 2] = ["cargo", "rustup"];
 
 /// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `git_lfs` - путь программы
 /// `git-lfs` из настроек (пустой - искать её), `servers` - записи реестра языковых серверов,
@@ -121,8 +103,10 @@ pub fn check_environment(
             path,
             install: install.to_owned(),
         };
-    let mut requirements: Vec<Requirement> = (PROGRAMS.iter())
-        .map(|&(name, purpose, package)| {
+    let hint = |name: &str| install_hint(name, package_of(name));
+    let keyring = secrets::PROGRAM.map(|name| (name, UiText::UseKeyring));
+    let mut requirements: Vec<Requirement> = (PROGRAMS.into_iter().chain(keyring))
+        .map(|(name, purpose)| {
             let path = match git_lfs {
                 path if name == lfs::PROGRAM && !path.is_empty() => {
                     Some(PathBuf::from(path)).filter(|path| is_executable(path))
@@ -130,7 +114,7 @@ pub fn check_environment(
                 _ => find_program(name),
             };
 
-            requirement(name, purpose, &[], path, &apt(package))
+            requirement(name, purpose, &[], path, &hint(name))
         })
         .collect();
     // node и npm нужны тем языкам, чьи серверы ставит npm.
@@ -141,13 +125,7 @@ pub fn check_environment(
     for name in NODE {
         requirements.push(Requirement {
             modules: npm_modules.clone(),
-            ..requirement(
-                name,
-                UiText::UseNode,
-                &[],
-                find_program(name),
-                &apt(NODE_PACKAGE),
-            )
+            ..requirement(name, UiText::UseNode, &[], find_program(name), &hint(name))
         });
     }
     // Программы Rust нужны только серверам, которые ими ставятся.
@@ -319,10 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn package_and_program_come_from_the_survey_tables() {
-        assert_eq!(package("ffprobe"), Some("ffmpeg"));
-        assert_eq!(package("npm"), Some("nodejs npm"));
-        assert_eq!(package("rust-analyzer"), None);
+    fn programs_of_one_package_have_one_command() {
         let requirements = listed(&[]);
         let ffprobe = requirements
             .iter()

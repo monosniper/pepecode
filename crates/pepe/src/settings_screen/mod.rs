@@ -22,11 +22,11 @@ use pepe_lib::{
     editor::list::nearest_selectable,
     infra::{panics::internal_error, process::LOCAL_TIMEOUT},
     keymap::keys_page::KeysPage,
-    platform::requirements::{self as installation, InstallResult},
-    vcs::{
-        remotes::{REMOTES_COMMAND, Remotes},
-        tokens,
+    platform::{
+        requirements::{self as installation, InstallResult},
+        secrets,
     },
+    vcs::remotes::{REMOTES_COMMAND, Remotes},
 };
 use pepe_ui::{
     draw::{
@@ -553,7 +553,7 @@ impl SettingsScreen {
 
     /// Ставит программу связки ключей той же установкой, что и `Requirements`.
     fn install_keyring(&mut self, cx: &mut Cx<Self>) {
-        let Some(installable) = installation::package_of(tokens::PROGRAM) else {
+        let Some(installable) = secrets::PROGRAM.map(installation::installable_program) else {
             return;
         };
         self.keyring_install = Some(KeyringInstall::Running);
@@ -574,7 +574,7 @@ impl SettingsScreen {
         };
         self.keyring_install = match result {
             InstallResult::Done => {
-                if let Some(installable) = installation::package_of(tokens::PROGRAM) {
+                if let Some(installable) = secrets::PROGRAM.map(installation::installable_program) {
                     cx.send(RequirementsMsg::MarkInstalled(installable));
                 }
                 self.token_error = None;

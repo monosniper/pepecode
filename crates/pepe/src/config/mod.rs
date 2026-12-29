@@ -18,6 +18,7 @@ use pepe_lib::{
         panics::internal_error,
     },
     keymap::Bindings,
+    platform::shell,
 };
 use pepe_ui::{
     draw::{CodeFontChoice, FONT_SIZE, Scale, UiStyle},
@@ -449,14 +450,17 @@ impl Config {
         else {
             return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
         };
-        let script = folder.join(format!("{name}.sh"));
+        let Some(sample) = shell::CHECK_SAMPLE else {
+            return cx.send(StatusMsg::Fail(t(UiText::Unsupported).into()));
+        };
+        let script = folder.join(format!("{name}.{}", sample.extension));
         let home = self.home.clone().unwrap_or_default();
         let display_path = shorten_home(&script, &home);
         self.save_values(
             vec![
                 (
                     format!("check.{name}"),
-                    Some(format!("sh {display_path} {{files}}")),
+                    Some(format!("{} {display_path} {{files}}", sample.program)),
                 ),
                 (format!("check.{name}.files"), Some("php".into())),
             ],
@@ -464,7 +468,7 @@ impl Config {
         );
         let params = OpenParams {
             show: true,
-            template: Some(t(UiText::CheckTemplate)),
+            template: Some(t(sample.text)),
             ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {

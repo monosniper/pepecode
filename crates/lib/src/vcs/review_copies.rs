@@ -16,7 +16,8 @@ use super::merge_requests::{
     lost_commit, remove_clean_worktree, request_name, safe_name,
 };
 use crate::{
-    infra::process::{LOCAL_TIMEOUT, quoted},
+    infra::process::LOCAL_TIMEOUT,
+    platform::shell::quoted,
     text::{Phrase, UiText, t},
     vcs::git,
 };
@@ -199,7 +200,7 @@ impl ReviewCopy {
     pub fn unlocked(worktree: PathBuf) -> Self {
         ReviewCopy {
             worktree,
-            lock: Mutex::new(File::open("/dev/null").unwrap()),
+            lock: Mutex::new(File::open(crate::platform::NULL_FILE).unwrap()),
         }
     }
 

@@ -23,7 +23,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::PixelRect,
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 use softbuffer::{Context, Surface};
 use winit::{
@@ -187,7 +187,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         let context = Context::new(event_loop.owned_display_handle())?;
         self.surface = Some(Surface::new(&context, window)?);
         let RawDisplayHandle::Wayland(display) = event_loop.display_handle()?.as_raw() else {
-            return Err(t(UiText::WaylandOnly).into());
+            return Err(Phrase::ClipboardNeeds(&"Wayland").to_string().into());
         };
         // SAFETY: соединение с дисплеем живёт до конца цикла событий, а поток буфера обмена
         // останавливается раньше, в `exiting`. Если он там не остановился, сразу завершается весь

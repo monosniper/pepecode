@@ -156,6 +156,8 @@ pub enum ServerInstall {
     Nothing,
     /// Способ теми же словами, что в настройках.
     Command(&'static str),
+    /// Системный пакет: менеджер и имя пакета у него.
+    Package(&'static [(&'static str, &'static str)]),
     /// Готовые сборки: система, адрес и SHA-256 архива.
     Builds {
         version: &'static str,
