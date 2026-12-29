@@ -280,7 +280,8 @@ pub enum RemoteQuestion {
     Push(PushPlan),
     /// Ветка разошлась со своей парой на сервере с этим именем: слить ли.
     Merge(String),
-    Abort,
+    /// Прервать ли это действие.
+    Abort(Operation),
     /// Коммиты сервера только показаны.
     ServerCommits,
 }

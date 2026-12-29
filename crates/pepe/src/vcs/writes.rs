@@ -220,7 +220,7 @@ impl Vcs {
             Purpose::Update(branch) => self.handle_update_result(branch, result, cx),
             Purpose::MergeServer { then_push_to } => self.server_merged(then_push_to, result, cx),
             Purpose::Apply(operation) => self.handle_merge_result((operation, false), result, cx),
-            Purpose::ShowServerCommits(pair) => self.read_server_commits(pair, cx),
+            Purpose::ShowServerCommits(pair) => self.read_server_commits(pair, &result, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),
             Purpose::Abort => self.aborted(result, cx),
             Purpose::Fetch(remote) => self.fetched(&remote, result, cx),

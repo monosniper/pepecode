@@ -6,7 +6,7 @@ use std::path::Path;
 use pepe_lib::{
     infra::{panics::internal_error, process::LOCAL_TIMEOUT},
     vcs::{
-        git::has_no_ancestor,
+        git::is_silent_refusal,
         remote::RemoteRefusal,
         remotes::RemoteBranch,
         repository::{Operation, is_protected},
@@ -422,7 +422,7 @@ impl Vcs {
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
                 return cx.send(StatusMsg::Fail(error));
             }
-            Answer::Failed => return,
+            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
         };
         if count == 0 {
             return self.delete_branch(name, hash, cx);
@@ -527,14 +527,18 @@ impl Vcs {
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let verify = ["rev-parse", "-q", "--verify", &reference];
-            let new = (system.git(&root, &verify, LOCAL_TIMEOUT))
-                .map_err(|_| Phrase::BranchNotFetched(&remote).to_string())?;
-            let new = new.trim().to_owned();
+            let new = match system.git(&root, &verify, LOCAL_TIMEOUT) {
+                Ok(commit) => commit.trim().to_owned(),
+                Err(error) if is_silent_refusal("rev-parse", &error) => {
+                    return Err(Phrase::BranchNotFetched(&remote).to_string());
+                }
+                Err(error) => return Err(error),
+            };
             // У веток без общего предка он пуст: тогда новым считается всё.
             let ancestor = system.git(&root, &["merge-base", "HEAD", &new], LOCAL_TIMEOUT);
             let ancestor = match ancestor {
                 Ok(ancestor) => Some(ancestor.trim().to_owned()),
-                Err(error) if has_no_ancestor(&error) => None,
+                Err(error) if is_silent_refusal("merge-base", &error) => None,
                 Err(error) => return Err(error),
             };
 

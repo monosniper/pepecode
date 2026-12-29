@@ -679,6 +679,7 @@ impl Diffs {
     pub(super) fn refuse(&mut self, side: MergeSide, block: usize, cx: &mut Cx<Self>) {
         if let Some(merge) = self.shown_merge_mut(cx) {
             merge.refused.insert((block, side == MergeSide::Theirs));
+            merge.takes_deletion &= merge.missing_side != Some(side);
             merge.is_chosen = true;
         }
         self.set_current(block, cx);
