@@ -397,6 +397,57 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "Action::Save]; const OTHER: &[Action] = &[Action::Undo]",
         "Н6:2",
     ),
+    // Правило 7: системное вне слоя платформы.
+    (
+        "src/texts/open.rs",
+        "go(&mut self) {}",
+        "go(&mut self) { run(\"pkexec\"); }",
+        "Н7:2",
+    ),
+    (
+        "src/texts/open.rs",
+        "go(&mut self) {}",
+        "go(&mut self) { log!(\"раз\n: sudo apt install x\"); }",
+        "Н7:3 Н7:3",
+    ),
+    (
+        "src/texts/open.rs",
+        "go(&mut self) {}",
+        "go(&mut self) { run(\"sh\", \"/proc/self\"); }",
+        "Н7:2 Н7:2",
+    ),
+    (
+        "src/texts/msg.rs",
+        "pub enum",
+        "use std::{fs, os::unix::fs::MetadataExt}; #[cfg(unix)] pub enum",
+        "Н7:1 Н7:1",
+    ),
+    // Похожее, комментарии, тесты и сам слой - не нарушения.
+    (
+        "src/texts/open.rs",
+        "go(&mut self) {}",
+        "go(&mut self) { run(\"adapt\", \"a.sh\", \"vendor/bin/x\", \"node/.bin/x\"); }",
+        "",
+    ),
+    (
+        "src/texts/open.rs",
+        "impl Open",
+        "/// Как `sudo apt install`, пишет в /proc.
+#[cfg(feature = \"tests\")] fn probe() { run(\"sh\") } impl Open",
+        "",
+    ),
+    (
+        "src/texts/mod.rs",
+        "use std::cell::RefCell;",
+        "const SHELL: &str = \"/bin/sh\";",
+        "",
+    ),
+    (
+        "src/system/mod.rs",
+        "pub trait System {}",
+        "pub trait System {} const SHELL: &str = \"/bin/sh\";",
+        "",
+    ),
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),
     (
         "src/registry.rs",

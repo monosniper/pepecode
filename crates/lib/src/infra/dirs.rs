@@ -18,11 +18,10 @@ pub fn expand_home(word: &str, home: &Path) -> OsString {
     }
 }
 
-/// Заменяет `~/` в начале слов команды оболочки `command` на домашний каталог `home`, взятый в
-/// кавычки, если они ему нужны. Путь не в UTF-8 в текст команды не ложится: его подставляет сама
-/// оболочка.
+/// Заменяет `~/` в начале слов команды оболочки `command` на домашний каталог `home`, записанный
+/// для неё (`shell::quoted_home`).
 pub fn expand_home_in_shell(command: &str, home: &Path) -> String {
-    let home = (home.to_str()).map_or("\"$HOME\"".into(), crate::infra::process::quoted);
+    let home = crate::platform::shell::quoted_home(home);
     let mut expanded_command = String::with_capacity(command.len());
     let mut is_word_start = true;
     let mut rest = command;

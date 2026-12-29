@@ -1,4 +1,4 @@
-//! Файл настроек `~/.config/pepe/settings.conf`: где он лежит, значения по умолчанию, разбор и
+//! Файл настроек `settings.conf`: где он лежит, значения по умолчанию, разбор и
 //! изменение строк.
 
 use std::{
@@ -12,8 +12,8 @@ use pepe_ui::draw::{BUILT_IN_CODE_FONT, FONT_SIZE};
 use crate::format::{FormatSetting, FormatSource};
 use crate::keymap;
 use crate::lsp::registry::{Install, ServerOverride};
-use crate::text::{self, LanguageChoice, Phrase, UiText, t};
-use crate::{lang::syntax::Language, theme::Theme};
+use crate::text::{self, LanguageChoice, Phrase, UiLanguage, UiText, t};
+use crate::{lang::syntax::Language, lsp::registry::interned, platform, theme::Theme};
 
 /// Пределы размера шрифта интерфейса и кода. Действуют в файле, на экране настроек и при
 /// Ctrl+колесе.
@@ -21,7 +21,16 @@ pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
 pub fn template() -> &'static str {
-    t(UiText::SettingsTemplate)
+    template_in(text::language())
+}
+
+/// Образец файла настроек на языке `language`: на месте `{config}` и `{data}` - каталоги этой
+/// системы.
+pub fn template_in(language: UiLanguage) -> &'static str {
+    let template = text::text_in(language, UiText::SettingsTemplate);
+    let template = template.replace("{config}", platform::SHOWN_CONFIG);
+
+    interned(&template.replace("{data}", platform::SHOWN_DATA))
 }
 
 /// То же для файла, который создаёт запись значений `values`: если среди них язык интерфейса,
@@ -35,7 +44,7 @@ pub fn new_file_template(values: &[(String, Option<String>)]) -> &'static str {
         Some(LanguageChoice::System) | None => text::language(),
     };
 
-    text::text_in(language, UiText::SettingsTemplate)
+    template_in(language)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -358,8 +367,6 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             }
             settings.gitlab = value.to_owned();
         }
-        // Колонка авторов строк включается на ходу: ключ принимается, но не действует.
-        "blame" => {}
         _ => return Err(LineError::UnknownKey(Phrase::NoSetting(&key).to_string())),
     }
 
@@ -651,14 +658,14 @@ fn comment_tail(line: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::PackageName;
     use crate::text::UiLanguage;
 
     #[test]
     fn plain_keys_are_known_and_applied() {
         let of = |text: &str| parse(text);
-        let (settings, errors) = of(
-            "checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\ngit_lfs = /o p/git-lfs\n",
-        );
+        let (settings, errors) =
+            of("checks.scope = project\ngitlab = git.x-y.z:80\ngit_lfs = /o p/git-lfs\n");
         assert!(errors.is_empty() && settings.unknown_keys.is_empty());
         assert!(settings.whole_project);
         assert_eq!(settings.gitlab, "git.x-y.z:80");
@@ -717,9 +724,9 @@ mod tests {
 
     #[test]
     fn new_value_wins_over_repeated_lines_and_keeps_the_comment() {
-        let text = "theme = dark  # вечером\nblame = on\n theme=light\ntheme = x";
+        let text = "theme = dark  # вечером\nwrap = on\n theme=light\ntheme = x";
         let changed = set(text, "theme", "forest");
-        assert_eq!(changed, "theme = forest  # вечером\nblame = on\n");
+        assert_eq!(changed, "theme = forest  # вечером\nwrap = on\n");
         assert_eq!(parse(&changed).0.theme_name, "forest");
         assert_eq!(
             set(
@@ -734,7 +741,7 @@ mod tests {
     #[test]
     fn template_is_the_default_settings() {
         for language in [UiLanguage::Russian, UiLanguage::English] {
-            let template = text::text_in(language, UiText::SettingsTemplate);
+            let template = template_in(language);
             assert_eq!(parse(template), (Settings::default(), Vec::new()));
         }
         assert_eq!(parse(""), (Settings::default(), Vec::new()));
@@ -744,7 +751,7 @@ mod tests {
     #[test]
     fn template_names_checks_hints_and_known_colors() {
         for language in [UiLanguage::Russian, UiLanguage::English] {
-            let template = text::text_in(language, UiText::SettingsTemplate);
+            let template = template_in(language);
             for key in [
                 "\ninlay_hints = on\n",
                 "\n# check.my-rule.files =",
@@ -891,7 +898,9 @@ mod tests {
         let python = &settings.servers[crate::lsp::registry::module("python").unwrap()];
         let expected = ServerOverride {
             command: "pylsp".into(),
-            install: Some(Install::Package("python3-pylsp".into())),
+            install: Some(Install::Package(vec![PackageName::of_this_system(
+                "python3-pylsp",
+            )])),
             name: "pylsp".into(),
         };
         assert_eq!(*python, expected);

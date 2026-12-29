@@ -21,10 +21,9 @@ use super::{
 use crate::{
     infra::{
         process,
-        process::quoted,
         util::{TempDir, write_program},
     },
-    platform,
+    platform::{self, shell::quoted},
 };
 
 /// Тестовая пара ключей: выпусков ею не подписывают.

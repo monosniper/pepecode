@@ -509,7 +509,7 @@ mod tests {
 
         /// Программа, следящая за своими запусками, словом для оболочки.
         fn program(&self) -> String {
-            process::quoted(&self.path("program"))
+            crate::platform::shell::quoted(&self.path("program"))
         }
 
         fn marker(&self) -> std::path::PathBuf {

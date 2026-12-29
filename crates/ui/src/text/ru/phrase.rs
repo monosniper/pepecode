@@ -124,14 +124,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             )
         }
         Phrase::SavedTo(path) => write!(f, "Сохранено · {path}"),
-        Phrase::NoSaveDialog(error) => write!(
-            f,
-            "системное окно сохранения не открылось, нужен xdg-desktop-portal: {error}"
-        ),
-        Phrase::NoFileDialog(error) => write!(
-            f,
-            "системное окно выбора не открылось, нужен xdg-desktop-portal: {error}"
-        ),
+        Phrase::NoSaveDialog(error) => write!(f, "системное окно сохранения не открылось, {error}"),
+        Phrase::NoFileDialog(error) => write!(f, "системное окно выбора не открылось, {error}"),
+        Phrase::NeedsService { service, error } => write!(f, "нужен {service}: {error}"),
+        Phrase::ClipboardNeeds(system) => write!(f, "буфер обмена работает только под {system}"),
         Phrase::TargetIsEdited(path) => write!(
             f,
             "{path} открыт с несохранёнными правками: сначала сохраните или закройте его"
@@ -272,14 +268,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CheckCode(name) => write!(f, "Код проверки {name}"),
         Phrase::Missing(count) => write!(f, "Не хватает для работы: {count}"),
         Phrase::NeedFor { purpose, subject } => write!(f, "Для {purpose} нужен {subject}"),
-        Phrase::GrammarOf(name) => write!(f, "файл грамматики {name}.so"),
-        Phrase::AptPackage(package) => write!(f, "пакет {package}"),
+        Phrase::GrammarOf(name) => write!(f, "файл грамматики {name}"),
+        Phrase::SystemPackage(package) => write!(f, "пакет {package}"),
         Phrase::ForArchives(extension) => write!(f, "архивов {extension}"),
         Phrase::ForServer(title) => write!(f, "подсказок {title}"),
         Phrase::ForHighlight(title) => write!(f, "подсветки {title}"),
         Phrase::NotInstalledBecause(error) => write!(f, "не установлено: {error}"),
-        Phrase::NeedProgram { program, package } => {
-            write!(f, "Нужна программа {program} (пакет {package})")
+        Phrase::KeyringNeeds { program, install } => {
+            write!(f, "Связке ключей нужна {program}: {install}")
         }
         Phrase::PackageNotInstalled { package, error } => match error.to_string().is_empty() {
             true => write!(f, "Не удалось установить {package}"),
@@ -591,6 +587,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BadServerFolder(path) => {
             write!(f, "директория сервера вне директории серверов: {path}")
         }
+        Phrase::InstallProgram(program) => write!(f, "установите {program}"),
         Phrase::BadServerInstall(value) => write!(
             f,
             "способ установки сервера \"{value}\" - не download адрес sha256 версия, npm пакет@версия, cargo крейт@версия, rustup компонент или package пакет"

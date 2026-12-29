@@ -1,7 +1,6 @@
 //! Собирает строки разделов для показа, определяет место экрана под указателем и прокручивает
 //! колонку раздела.
 
-use pepe_lib::{platform::requirements, vcs::tokens};
 use pepe_ui::draw::parts::{
     ConnectionsView, about_extent, about_span, connections_extent, connections_span, form_extent,
     keys_extent,
@@ -63,8 +62,11 @@ impl SettingsScreen {
         let host = stored_host.or_else(|| self.remote_host(inputs.views.read::<Project>(&())));
 
         let requirements = inputs.views.read::<Environment>(&());
-        let lacks_keyring = (requirements.and_then(Option::as_deref))
-            .is_some_and(|requirements| requirements::is_missing(requirements, tokens::PROGRAM));
+        let lacking_program = (requirements
+            .and_then(Option::as_deref)
+            .into_iter()
+            .flatten())
+        .find(|it| Some(it.name.as_str()) == secrets::PROGRAM && it.path.is_none());
         let error = self.token_error.as_ref();
 
         GitlabState {
@@ -76,7 +78,11 @@ impl SettingsScreen {
             unsaved_token: (self.unsaved_token.as_ref())
                 .filter(|token| Some(token.host.as_str()) == host)
                 .map(|token| &*token.typed_text),
-            notice: connections::token_notice(self.keyring_install.as_ref(), lacks_keyring, error),
+            notice: connections::token_notice(
+                self.keyring_install.as_ref(),
+                lacking_program,
+                error,
+            ),
         }
     }
 

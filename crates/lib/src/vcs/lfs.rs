@@ -135,7 +135,7 @@ pub fn pull_command(path: &str) -> String {
     let is_plain = |char: char| char.is_alphanumeric() || "/._-+@%:=".contains(char);
     let pattern = match pattern.chars().all(is_plain) {
         true => pattern,
-        false => format!("'{}'", pattern.replace('\'', r"'\''")),
+        false => crate::platform::shell::quoted(&pattern),
     };
 
     format!("git lfs pull --include {pattern}")

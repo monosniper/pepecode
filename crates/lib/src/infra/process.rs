@@ -5,8 +5,7 @@ use super::process_log::ProcessLog;
 use crate::text::Phrase;
 use std::{
     env,
-    ffi::{OsStr, OsString},
-    fs,
+    ffi::OsStr,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -76,15 +75,18 @@ pub fn run(
     input: Option<&str>,
     timeout: Duration,
 ) -> Result<ProcessOutput, String> {
-    let result = launch(
-        program.as_ref(),
-        arguments,
-        directory,
-        input,
-        timeout,
-        OUTPUT,
-    );
-    let (status, output, error_output) = result?;
+    let command = command_in(program.as_ref(), arguments, directory);
+
+    run_command(command, input, timeout)
+}
+
+/// То же, что `run`, для готовой команды.
+fn run_command(
+    command: Command,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Result<ProcessOutput, String> {
+    let (status, output, error_output) = launch(command, input, timeout, OUTPUT)?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
 
     Ok(ProcessOutput {
@@ -125,8 +127,8 @@ pub fn output(
     timeout: Duration,
 ) -> Result<Vec<u8>, OutputError> {
     let program = program.as_ref();
-    let (status, output, error_output) =
-        launch(program, arguments, directory, None, timeout, OUTPUT)?;
+    let command = command_in(program, arguments, directory);
+    let (status, output, error_output) = launch(command, None, timeout, OUTPUT)?;
     if status.success() {
         return Ok(output);
     }
@@ -196,21 +198,28 @@ pub fn never_ask(command: &mut Command) {
         .env("SSH_ASKPASS_REQUIRE", "never");
 }
 
-/// Общая часть `run` и `output`: возвращает код выхода, stdout и stderr байтами. Если канал даст
-/// больше `max_output` байт, возвращает ошибку.
-fn launch(
+fn command_in(
     program: &OsStr,
     arguments: &[impl AsRef<OsStr>],
     directory: Option<&Path>,
-    input: Option<&str>,
-    timeout: Duration,
-    max_output: usize,
-) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), String> {
+) -> Command {
     let mut command = Command::new(program);
     command.args(arguments);
     if let Some(directory) = directory {
         command.current_dir(directory);
     }
+
+    command
+}
+
+/// Общая часть `run` и `output`: возвращает код выхода, stdout и stderr байтами. Если канал даст
+/// больше `max_output` байт, возвращает ошибку.
+fn launch(
+    command: Command,
+    input: Option<&str>,
+    timeout: Duration,
+    max_output: usize,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), String> {
     let result = launch_command(command, input, (timeout, max_output), None)?;
 
     result.ok_or_else(|| Phrase::NoAnswerIn(&timeout.as_secs_f64()).to_string())
@@ -226,7 +235,7 @@ fn launch_command(
     watch: Option<&Watch>,
 ) -> Result<Option<RawOutput>, String> {
     let process_log = ProcessLog::start(&command);
-    let result = run_command(command, input, limits, watch);
+    let result = launch_unlogged(command, input, limits, watch);
     if let Some(process_log) = process_log {
         match &result {
             Ok(Some((status, ..))) => process_log.exited(*status),
@@ -238,7 +247,8 @@ fn launch_command(
     result
 }
 
-fn run_command(
+/// То же, что `launch_command`, без записи отладки.
+fn launch_unlogged(
     mut command: Command,
     input: Option<&str>,
     (timeout, max_output): (Duration, usize),
@@ -422,7 +432,15 @@ pub fn call(
     input: Option<&str>,
     timeout: Duration,
 ) -> Result<String, String> {
-    let result = run(program, arguments, directory, input, timeout)?;
+    output_or_message(run(program, arguments, directory, input, timeout)?)
+}
+
+/// То же, что `call`, для готовой команды.
+pub fn call_command(command: Command, timeout: Duration) -> Result<String, String> {
+    output_or_message(run_command(command, None, timeout)?)
+}
+
+fn output_or_message(result: ProcessOutput) -> Result<String, String> {
     if result.success {
         return Ok(result.output);
     }
@@ -435,72 +453,24 @@ pub fn call(
     Err(message.trim().to_owned())
 }
 
-/// Записывает слово для команды `sh`: слово с пробелами или знаками оболочки берётся в одинарные
-/// кавычки.
-pub fn quoted(word: &str) -> String {
-    let is_plain = |char: char| char.is_ascii_alphanumeric() || "-._/:@%+=,".contains(char);
-    match !word.is_empty() && word.chars().all(is_plain) {
-        true => word.to_owned(),
-        false => format!("'{}'", word.replace('\'', "'\\''")),
-    }
-}
-
-/// То же, что `quoted`, для пути: байты, которые не складываются в UTF-8, остаются прежними.
-pub fn quoted_path(path: &Path) -> OsString {
-    if let Some(path) = path.to_str() {
-        return quoted(path).into();
-    }
-    let mut quoted_bytes = vec![b'\''];
-    for &byte in crate::platform::bytes(path.as_os_str()) {
-        match byte {
-            b'\'' => quoted_bytes.extend(b"'\\''"),
-            _ => quoted_bytes.push(byte),
-        }
-    }
-    quoted_bytes.push(b'\'');
-
-    crate::platform::os_string(quoted_bytes)
-}
-
-/// Ищет программу `name` в PATH, в `~/.cargo/bin` и в каталогах node под nvm, начиная с самой новой
-/// версии. Редактор, запущенный из меню приложений, не получает каталоги nvm и cargo в PATH.
+/// Ищет программу `name` в PATH, а затем в каталогах `platform::program_directories`.
 pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
+
     // Пустой элемент PATH и `.` - текущий каталог, а он бывает и каталогом чужого проекта.
-    let dirs = env::split_paths(&path)
-        .chain([home.join(".cargo/bin")])
-        .filter(|directory| directory.is_absolute());
-    let version = |bin_dir: &PathBuf| {
-        let version_name = bin_dir
-            .parent()?
-            .file_name()?
-            .to_str()?
-            .trim_start_matches('v')
-            .to_owned();
-
-        Some(
-            version_name
-                .split('.')
-                .map(|part| part.parse().unwrap_or(0))
-                .collect::<Vec<u32>>(),
-        )
-    };
-    let mut nvm_dirs: Vec<PathBuf> = fs::read_dir(home.join(".nvm/versions/node"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path().join("bin"))
-        .collect();
-    nvm_dirs.sort_by_key(|bin_dir| std::cmp::Reverse(version(bin_dir)));
-
-    dirs.chain(nvm_dirs)
+    env::split_paths(&path)
+        .chain(crate::platform::program_directories(home))
+        .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join(name))
         .find(|file| crate::platform::is_executable(file))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+    use crate::platform::shell::quoted;
 
     #[test]
     fn git_speaks_english_and_other_programs_as_the_user() {
@@ -633,9 +603,7 @@ mod tests {
         let limit = 1000;
         // Сама программа уже вышла: ждут только канала, который держит потомок.
         let result = launch(
-            "sh".as_ref(),
-            &["-c", script],
-            Some(&directory),
+            command_in("sh".as_ref(), &["-c", script], Some(&directory)),
             None,
             Duration::from_millis(700),
             limit,
@@ -699,23 +667,6 @@ mod tests {
         assert!(started_at.elapsed() < PROBE);
     }
 
-    #[test]
-    fn quoted_words_reach_the_shell_intact() {
-        assert_eq!(quoted("/a/b-1.0@x"), "/a/b-1.0@x");
-        for word in [
-            "",
-            "мой проект",
-            "https://x/a?b=1&c=$d",
-            "it's",
-            "~",
-            "a\nb",
-        ] {
-            let command = format!("printf %s {}", quoted(word));
-            let output = call("sh", &["-c", &command], None, None, PROBE);
-            assert_eq!(output.as_deref(), Ok(word));
-        }
-    }
-
     /// Если программа запущена с отключённым `SIGCHLD`, это наследуют её потомки, и ядро не хранит
     /// их кодов выхода. Тест запускает себя в таком процессе.
     #[test]
@@ -732,7 +683,7 @@ mod tests {
     #[test]
     fn endless_output_is_cut_at_the_cap_and_the_program_killed() {
         let started_at = Instant::now();
-        let result = launch("yes".as_ref(), &[] as &[&str], None, None, PROBE, 1 << 20);
+        let result = launch(Command::new("yes"), None, PROBE, 1 << 20);
         assert_eq!(result.err(), Some("yes: вывод больше 1 МБ".into()));
         assert!(started_at.elapsed() < Duration::from_secs(5));
     }

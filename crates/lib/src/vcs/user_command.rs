@@ -13,7 +13,10 @@ use std::{
 };
 
 use super::lfs;
-use crate::infra::process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch};
+use crate::{
+    infra::process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch},
+    platform::ERROR_OUTPUT_FILE,
+};
 
 /// Срок команды пользователя. Хуки и отправка большой ветки длятся минутами, а зависшую команду
 /// останавливает пользователь.
@@ -155,17 +158,15 @@ fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
     // Настройки машины (подпись коммитов, свои хуки) тестам мешают.
     #[cfg(any(test, feature = "tests"))]
     command
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", crate::platform::NULL_FILE)
         .env("GIT_CONFIG_NOSYSTEM", "1");
     if let Some(ssh_command) = ssh_command(directory) {
         command.env("GIT_SSH_COMMAND", ssh_command);
     }
     // О ходе `git-lfs` говорит только терминалу и файлу; файлом служит тот же stderr.
-    if arguments
-        .iter()
-        .any(|argument| lfs::is_lfs(argument.as_ref()))
-    {
-        command.env("GIT_LFS_PROGRESS", "/dev/stderr");
+    let is_lfs = (arguments.iter()).any(|argument| lfs::is_lfs(argument.as_ref()));
+    if is_lfs && let Some(file) = ERROR_OUTPUT_FILE {
+        command.env("GIT_LFS_PROGRESS", file);
     }
 
     command

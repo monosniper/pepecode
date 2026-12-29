@@ -2,8 +2,8 @@
 //! него - из адреса удалённого проекта.
 
 use pepe_lib::{
-    platform::environment,
-    vcs::{git, tokens},
+    platform::{environment::Requirement, package_of},
+    vcs::git,
 };
 use pepe_ui::{
     draw::parts::{
@@ -49,46 +49,47 @@ pub(super) enum TokenError {
 }
 
 /// Строка под полем токена: идущая установка, её отказ или нехватка программы связки ключей
-/// (`lacks_keyring`) с кнопкой, а без них - отказ связки ключей (`error`).
+/// (`lacking_program`) с кнопкой, а без них - отказ связки ключей (`error`).
 pub(super) fn token_notice(
     install: Option<&KeyringInstall>,
-    lacks_keyring: bool,
+    lacking_program: Option<&Requirement>,
     error: Option<&TokenError>,
 ) -> Option<TokenNotice> {
-    let package = environment::package(tokens::PROGRAM).unwrap_or_default();
     let notice = |tone, text: String, button: Option<UiText>| TokenNotice {
         tone,
         text,
         button: button.map(|label| t(label).to_owned()),
     };
-    let fails = |text, button| notice(ConnectionTone::Fails, text, Some(button));
+    let package = lacking_program.and_then(|program| package_of(&program.name));
+    // Без пакета программу ставит сам пользователь.
+    let fails = |text, button| notice(ConnectionTone::Fails, text, package.map(|_| button));
 
-    Some(match (install, lacks_keyring) {
+    Some(match (install, lacking_program) {
         (Some(KeyringInstall::Running), _) => notice(
             ConnectionTone::Checking,
             t(UiText::InstallRunning).to_owned(),
             None,
         ),
-        (Some(KeyringInstall::Failed(error)), true) => fails(
+        (Some(KeyringInstall::Failed(error)), Some(program)) => fails(
             Phrase::PackageNotInstalled {
-                package: &package,
+                package: &package.unwrap_or(&program.name),
                 error,
             }
             .to_string(),
             UiText::Repeat,
         ),
-        (Some(KeyringInstall::InTerminal), true) => {
+        (Some(KeyringInstall::InTerminal), Some(_)) => {
             fails(t(UiText::RunInTerminal).to_owned(), UiText::Repeat)
         }
-        (_, true) => fails(
-            Phrase::NeedProgram {
-                program: &tokens::PROGRAM,
-                package: &package,
+        (_, Some(program)) => fails(
+            Phrase::KeyringNeeds {
+                program: &program.name,
+                install: &program.install,
             }
             .to_string(),
             UiText::Install,
         ),
-        (_, false) => notice(
+        (_, None) => notice(
             ConnectionTone::Fails,
             match error? {
                 TokenError::NotSaved(error) => Phrase::TokenNotSaved(error).to_string(),
