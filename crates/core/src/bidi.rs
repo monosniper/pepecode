@@ -118,7 +118,7 @@ impl PlacedGrapheme {
 /// Графемы текста `text`, которые стоят слева направо в порядке символов. Длинная строка
 /// раскладывается на каждую букву, поэтому буквы проходятся без разбора на графемы.
 fn logical_places(text: &str, tab_width: usize) -> Vec<PlacedGrapheme> {
-    let mut placed_graphemes: Vec<PlacedGrapheme> = Vec::with_capacity(text.len());
+    let mut placed_graphemes: Vec<PlacedGrapheme> = Vec::with_capacity(text.chars().count());
     let bytes = text.as_bytes();
     let (mut byte, mut column, mut cell) = (0, 0, 0);
     let mut push = |byte: usize, count: u32, width: u32| {
