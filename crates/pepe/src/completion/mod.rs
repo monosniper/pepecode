@@ -192,7 +192,7 @@ impl Completion {
         }
         let position = caret.position;
         let (text_before, _, prefix) = typing(&text.snapshot, position);
-        let is_dot_trigger = text.language != Some(Language::Php);
+        let is_dot_trigger = text.language() != Some(Language::Php);
         let is_triggered = typed_text
             .is_some_and(|typed_text| is_member_access(&text_before, typed_text, is_dot_trigger));
         if prefix.is_empty() && !is_triggered || typed_text.is_none() && open_list.is_none() {

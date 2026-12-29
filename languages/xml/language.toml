@@ -12,3 +12,6 @@ crate = "tree-sitter-xml"
 version = "0.7.0"
 source = "xml/src"
 highlights = ["queries/xml/highlights.scm"]
+
+[content]
+first_line = ['^<\?xml\b', '^</?[A-Za-z]']

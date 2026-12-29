@@ -76,14 +76,14 @@ impl GrammarPool {
             (state.free.pop().unwrap_or_default(), state.install_number)
         };
         let previous = request.previous.as_ref();
-        let parsed = parse_snapshot(&mut grammars, request.language, &request.text, previous);
+        let parsed = parse_snapshot(&mut grammars, &request.languages, &request.text, previous);
         let mut state = self.lock_state();
         if state.install_number != install_number {
             return parsed;
         }
         state.free.push(grammars);
 
-        state.pass_failure(request.language, parsed, is_background)
+        state.pass_failure(request.languages.main(), parsed, is_background)
     }
 
     /// Сколько наборов приготовлено с нуля с последней установки.
@@ -126,7 +126,7 @@ mod tests {
         grammar_pool.lock_state().free.push(grammars);
         let text = Buffer::without_text(Path::new("a.rs")).snapshot();
         let request = HighlightRequest {
-            language: Language::Rust,
+            languages: Language::Rust.into(),
             text,
             previous: None,
         };

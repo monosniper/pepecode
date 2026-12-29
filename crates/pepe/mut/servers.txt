@@ -160,14 +160,13 @@
 
 # servers.9.31 большой текст разбирается и уходит серверу
 @ texts/view.rs
--            .filter(|language| self.snapshot.len_bytes() <= language.limit())
+-            .filter(|languages| self.snapshot.len_bytes() <= languages.main().limit())
 +            .filter(|_| true)
 
 # servers.9.32 язык - по пути мимо настроек
 @ texts/view.rs
--        self.language
+-        self.languages.as_ref().map(LanguageChain::main)
 +        crate::config::view::Language::of(self.snapshot.path())
-             .filter(|language| self.snapshot.len_bytes() <= language.limit())
 
 # servers.9.33 вопрос у места заодно спрашивает цвета
 @ servers/questions.rs

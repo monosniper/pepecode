@@ -629,7 +629,7 @@ mod tests {
     fn real_systems_share_prepared_grammars() {
         let text = Buffer::without_text(Path::new("a.rs")).snapshot();
         let request = HighlightRequest {
-            language: Language::Rust,
+            languages: Language::Rust.into(),
             text,
             previous: None,
         };

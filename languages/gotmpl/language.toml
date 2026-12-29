@@ -1,0 +1,19 @@
+name = "Go Template"
+order = 31
+extensions = ["gotmpl", "tmpl"]
+icon = "logo-go"
+icon_color = "markup"
+block_comment = ["{{/*", "*/}}"]
+indent = 2
+
+[template]
+open = "{{"
+close = "}}"
+text = ["text", "yaml_no_injection_text"]
+order = 3
+extensions = ["tpl", "tmpl", "template"]
+
+# Отдельного крейта у грамматики нет: её исходники лежат в `grammar`.
+[grammar]
+version = "06b2fd2ac32a"
+source = "grammar"

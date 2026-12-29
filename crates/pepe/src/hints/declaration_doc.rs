@@ -52,7 +52,7 @@ impl Hints {
         markup: String,
         cx: &mut Cx<Self>,
     ) -> String {
-        let language = cx.read::<Text>(&word.path).and_then(|text| text.language);
+        let language = cx.read::<Text>(&word.path).and_then(|text| text.language());
         let needs_doc = language.is_some_and(has_doc_comments)
             && !markup.trim().is_empty()
             && !has_description(&markup);
@@ -118,9 +118,9 @@ impl Hints {
         };
         let open_text = cx.read::<Text>(&path);
         let languages = cx.read::<Languages>(&());
-        let language = (open_text.and_then(|text| text.language))
+        let language = (open_text.and_then(|text| text.language()))
             .or_else(|| languages?.language_of(&path))
-            .or_else(|| cx.read::<Text>(&word.path)?.language);
+            .or_else(|| cx.read::<Text>(&word.path)?.language());
         let Some(language) = language.filter(|language| has_doc_comments(*language)) else {
             return self.declaration_doc_read(word, Answer::Fresh(None), cx);
         };

@@ -200,10 +200,10 @@ impl TextSummary {
     }
 
     fn with_text(self, text: &TextView, caret: &CaretView, views: &ViewReader) -> TextSummary {
-        let server = text.language.map(Language::module);
+        let server = text.language().map(Language::module);
         let server = server.and_then(|it| views.read::<LanguageServer>(&it)?.name.as_ref());
         let language = text
-            .language
+            .language()
             .map(|language| language_label(language, server))
             .or_else(|| is_untitled(text.snapshot.path()).then(|| t(UiText::PlainText).to_owned()));
         let mut items: Vec<String> = selection_text(caret, views)

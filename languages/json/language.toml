@@ -12,3 +12,6 @@ crate = "tree-sitter-json"
 version = "0.24.8"
 source = "src"
 highlights = ["queries/highlights.scm"]
+
+[content]
+first_line = ['^\{', '^\[\s*($|//|[\[\]{"\d-]|(true|false|null)\b)']

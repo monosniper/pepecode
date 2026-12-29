@@ -13,3 +13,6 @@ crate = "tree-sitter-html"
 version = "0.23.2"
 source = "src"
 highlights = ["queries/highlights.scm"]
+
+[content]
+first_line = ['(?i)^<!(doctype\s+html|--)', '(?i)^</?(html|head|body|title|meta|link|script|style|div|span|p|a|ul|ol|li|table|tr|td|h[1-6]|form|input|img|br|section|main|nav|header|footer|article)\b']

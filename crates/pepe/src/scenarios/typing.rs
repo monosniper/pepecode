@@ -88,7 +88,7 @@ fn switching_a_language_changes_the_view_without_any_delivery_to_texts() {
     in_both_orders(&[("a.py", "a = 1\n"), ("b.rs", "b\n")], |h| {
         h.open("a.py", false);
         h.open("b.rs", false);
-        let language = |h: &Harness, name| h.see::<Text>(&h.path(name)).unwrap().language;
+        let language = |h: &Harness, name| h.see::<Text>(&h.path(name)).unwrap().language();
         assert_eq!(language(h, "a.py"), Some(Language::Python));
         assert_eq!(h.servers().len(), 2);
         h.exec.counts = Default::default();

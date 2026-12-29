@@ -37,7 +37,7 @@
 
 # lines.07 комментарий есть в меню файла любого языка
 @ texts/pointer.rs
--            (KeyAction::EditComment, comment_marks(path).is_some()),
+-            (KeyAction::EditComment, has_comments),
 +            (KeyAction::EditComment, true),
 
 # lines.08 блочный комментарий не закрыт

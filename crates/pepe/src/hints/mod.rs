@@ -278,7 +278,7 @@ impl Hints {
     /// Показывает разметку подсказки о слове. Код в ней красится долго, поэтому разметка с кодом
     /// сначала уходит на разбор.
     fn show_markup(&mut self, word: HoveredWord, markup: String, cx: &mut Cx<Self>) {
-        let language = cx.read::<Text>(&word.path).and_then(|text| text.language);
+        let language = cx.read::<Text>(&word.path).and_then(|text| text.language());
         // Раскраска сохранённого ответа не должна прийти после свежего.
         cx.cancel(HOVER_LINES_REQUEST);
         // Текст без кода раскраски не ждёт.

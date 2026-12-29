@@ -1,0 +1,28 @@
+# Шаблон ERB, внутри него шаблон Go, внутри него JSON; языки видны только по тексту. Комментарий ставит внешний язык.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл pools.tpl
+    // Серверы за балансировщиком
+    {
+      "pools": {
+        "servers": [
+          {{- range service "a@<%= @location -%>|passing" }}
+          "{{ .Node }}:5001",{{ end }}
+        ],
+        "limit": <%= @limit || 10 %>,
+        "on": {{ if and (eq .Env "prod") $.On }}true{{ else }}false{{ end }}
+      }
+    }
+сеанс
+    tab <проект>/pools.tpl
+---
+кадр начало
+работа
+клавиша Down
+клавиша Ctrl+/
+кадр за-правкой
+работа
+кадр снова

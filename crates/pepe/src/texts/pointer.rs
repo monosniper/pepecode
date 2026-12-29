@@ -561,6 +561,8 @@ impl Texts {
             .is_some_and(|text| text.served_as().is_some());
         let has_history = (cx.read::<ComparedCommit>(&()))
             .is_some_and(|repository| path.starts_with(&repository.toplevel));
+        let text = open_text.editor().buffer().snapshot();
+        let has_comments = comment_marks(path, &text).is_some();
         let actions = [
             (KeyAction::GitBlame, true),
             (KeyAction::GitFileHistory, has_history),
@@ -569,7 +571,7 @@ impl Texts {
             (KeyAction::EditCopy, has_selection),
             (KeyAction::EditPaste, true),
             (KeyAction::CodeFormat, true),
-            (KeyAction::EditComment, comment_marks(path).is_some()),
+            (KeyAction::EditComment, has_comments),
             (KeyAction::CodeRename, has_server),
             (KeyAction::EditMoveLineUp, true),
             (KeyAction::EditMoveLineDown, true),

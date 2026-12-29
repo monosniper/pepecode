@@ -1,0 +1,35 @@
+== начало
+  вкладки: pools.tpl*
+  текст pools.tpl: "// Серверы за балансировщиком\n{\n  \"pools\": {\n    \"servers\": [\n      {{- range service \"a@<%= @location -%>|passing\" }}\n      \"{{ .Node }}:5001\",{{ end }}\n    ],\n    \"limit\": <%= @limit || 10 %>,\n    \"on\": {{ if and (eq .Env \"prod\") $.On }}true{{ else }}false{{ end }}\n  }\n}\n"
+  курсоры pools.tpl: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл pools.tpl: "// Серверы за балансировщиком\n{\n  \"pools\": {\n    \"servers\": [\n      {{- range service \"a@<%= @location -%>|passing\" }}\n      \"{{ .Node }}:5001\",{{ end }}\n    ],\n    \"limit\": <%= @limit || 10 %>,\n    \"on\": {{ if and (eq .Env \"prod\") $.On }}true{{ else }}false{{ end }}\n  }\n}\n"
+== работа
+  окно: 
+== клавиша Down
+  курсоры pools.tpl: 1:0
+== клавиша Ctrl+/
+  вкладки: pools.tpl+*
+  текст pools.tpl: "// Серверы за балансировщиком\n<%# { %>\n  \"pools\": {\n    \"servers\": [\n      {{- range service \"a@<%= @location -%>|passing\" }}\n      \"{{ .Node }}:5001\",{{ end }}\n    ],\n    \"limit\": <%= @limit || 10 %>,\n    \"on\": {{ if and (eq .Env \"prod\") $.On }}true{{ else }}false{{ end }}\n  }\n}\n"
+  курсоры pools.tpl: 1:4
+  работы: подсветка
+== работа
+  работы: 

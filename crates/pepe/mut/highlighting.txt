@@ -58,8 +58,8 @@
 
 # highlighting.5.13 об отказе сказано на каждый разбор
 @ highlighting/mod.rs
--                if self.reported_failures.insert(request.language) {
-+                if self.reported_failures.insert(request.language) || true {
+-                if self.reported_failures.insert(request.languages.main()) {
++                if self.reported_failures.insert(request.languages.main()) || true {
 
 # highlighting.5.14 о запаниковавшем разборе не сказано
 @ highlighting/mod.rs
@@ -100,8 +100,8 @@
 
 # highlighting.5.22 цвета кусков без поставленных грамматик
 @ highlighting/mod.rs
--        let query_key = format!("{language:?} {grammar_generation}");
-+        let query_key = format!("{language:?}");
+-        let query_key = format!("{enabled_languages:?} {grammar_generation}");
++        let query_key = format!("{enabled_languages:?}");
 
 # highlighting.5.23 куски обгоняют показанный текст
 @ highlighting/mod.rs
@@ -141,7 +141,7 @@
 
 # highlighting.5.30 кусок велик, а разбирается
 @ highlighting/mod.rs
--        if stamp?.len > language.limit() as u64 {
+-        if stamp?.len > limit as u64 {
 +        if stamp?.len > u64::MAX - 1 {
 
 # highlighting.5.31 места свёртки не едут

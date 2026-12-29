@@ -23,7 +23,7 @@ use pepe_ui::{
 };
 
 use crate::{
-    config::view::{Language, Languages},
+    config::view::{Language, LanguageChain, Languages, LanguagesView},
     exec::{
         Component, ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackedMap,
         TrackingReader, ViewId, ViewTypeId, views_from_state,
@@ -59,7 +59,7 @@ struct ParsedText {
 /// Последний запрос разбора текста.
 struct ParseRequest {
     revision: u64,
-    language: Language,
+    languages: LanguageChain,
     is_pending: bool,
 }
 
@@ -131,7 +131,7 @@ fn request_slot(path: &Path) -> RequestSlot {
 fn file_colors(
     system: &dyn System,
     path: &Path,
-    (language, grammar_generation): (Language, u64),
+    (enabled_languages, grammar_generation): (&LanguagesView, u64),
     previous: Option<FileColors>,
 ) -> FileColors {
     let stamp = system.stamp(path).ok().flatten();
@@ -139,12 +139,14 @@ fn file_colors(
         return previous;
     }
     let read = || {
-        if stamp?.len > language.limit() as u64 {
+        let limit = enabled_languages.size_limit(path)?;
+        if stamp?.len > limit as u64 {
             return None;
         }
+        let text = system.read(path, None).ok()?.0.snapshot();
         let request = HighlightRequest {
-            language,
-            text: system.read(path, None).ok()?.0.snapshot(),
+            languages: enabled_languages.chain_of(path, &text)?,
+            text,
             previous: None,
         };
 
@@ -162,7 +164,7 @@ impl Highlighting {
     /// новый разбор.
     fn sync_with_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let text = cx.read::<Text>(path);
-        let Some((text, language)) = text.and_then(|text| Some((text, text.parsed_as()?))) else {
+        let Some((text, languages)) = text.and_then(|text| Some((text, text.parsed_as()?))) else {
             return self.forget(path, cx);
         };
         let revision = text.revision();
@@ -186,7 +188,7 @@ impl Highlighting {
         {
             let request = ParseRequest {
                 revision,
-                language,
+                languages: languages.clone(),
                 is_pending: true,
             };
             self.requests.insert(path.clone(), request);
@@ -213,7 +215,7 @@ impl Highlighting {
         };
         let (revision, grammar_generation) = (parse_request.revision, self.grammar_generation);
         let request = HighlightRequest {
-            language: parse_request.language,
+            languages: parse_request.languages.clone(),
             text: text.snapshot.clone(),
             previous: self.previous_parse(path, cx),
         };
@@ -298,7 +300,7 @@ impl Highlighting {
                 }
             }
             Err(error) => {
-                if self.reported_failures.insert(request.language) {
+                if self.reported_failures.insert(request.languages.main()) {
                     cx.emit(HighlightingEvent::Failed(error));
                 }
                 if self.trees.get(&path).is_none() {
@@ -337,23 +339,26 @@ impl Highlighting {
             from_tabs,
             text: other_text,
         } = question;
-        let language = cx
-            .read::<Languages>(&())
-            .and_then(|languages| languages.language_of(&path));
-        let Some(language) = language else {
+        let enabled_languages = cx.read::<Languages>(&());
+        let enabled_languages = enabled_languages.filter(|it| it.size_limit(&path).is_some());
+        let Some(enabled_languages) = enabled_languages.cloned() else {
             return cx.answer(responder, Reply::Answered(None));
         };
         let grammar_generation = self.grammar_generation;
         if let Some(text) = other_text {
+            let Some(languages) = enabled_languages.chain_of(&path, &text) else {
+                return cx.answer(responder, Reply::Answered(None));
+            };
+            let limit = languages.main().limit();
             let request = HighlightRequest {
-                language,
+                languages,
                 text,
                 previous: None,
             };
             // Сбой грамматики покажет вкладка: здесь его сказать некому.
             let is_background = true;
             let colors = Query::new(WorkQueue::Highlight, move |system| {
-                let is_small = request.text.len_bytes() <= language.limit();
+                let is_small = request.text.len_bytes() <= limit;
                 let parsed = is_small
                     .then(|| {
                         system
@@ -377,13 +382,18 @@ impl Highlighting {
         {
             return cx.answer(responder, Reply::Answered(Some(line_colors)));
         }
-        let query_key = format!("{language:?} {grammar_generation}");
+        let query_key = format!("{enabled_languages:?} {grammar_generation}");
         let dependency = DependsOn::File(path.clone());
         let colors = Query::revalidating(
             WorkQueue::Highlight,
             (dependency, query_key),
             move |system, previous| {
-                file_colors(system, &path, (language, grammar_generation), previous)
+                file_colors(
+                    system,
+                    &path,
+                    (&enabled_languages, grammar_generation),
+                    previous,
+                )
             },
         );
         cx.answer_with_query(responder, colors, |answer| match answer {

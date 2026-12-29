@@ -363,9 +363,10 @@ impl OpenText {
             editorconfig,
             detected_indentation,
         } = self.indentation;
+        let text = self.editor.buffer().snapshot();
         let setting = views.read::<IndentationSetting>(&());
-        let setting = setting.map_or_else(IndentationLayer::default, |it| it.of_file(path));
-        let language = IndentationSettingView::language_default(path);
+        let setting = setting.map_or_else(IndentationLayer::default, |it| it.of_file(path, &text));
+        let language = IndentationSettingView::language_default(path, &text);
         let indentation = editorconfig
             .or(setting)
             .or(detected_indentation)
@@ -799,9 +800,9 @@ impl ComputeView<Text> for OpenText {
             unsaved_edits: self.editor.unsaved_step_count(),
             history: is_untitled(path).then(|| self.editor.history()),
             disk: self.disk,
-            language: views
+            languages: views
                 .read::<Languages>(&())
-                .and_then(|languages| languages.language_of(path)),
+                .and_then(|enabled| enabled.chain_of(path, &snapshot)),
             is_supported: self.editor.buffer().is_supported(),
             line_break: self.editor.buffer().line_break(),
             indentation: self.editor.indentation(),

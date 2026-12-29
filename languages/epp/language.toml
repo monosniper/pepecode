@@ -1,0 +1,15 @@
+name = "EPP"
+order = 30
+extensions = ["epp"]
+icon = "code"
+icon_color = "markup"
+block_comment = ["<%#", "%>"]
+indent = 2
+nested = ["puppet"]
+grammar = "erb"
+
+[template]
+open = "<%"
+close = "%>"
+text = ["content"]
+order = 2

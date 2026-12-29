@@ -1043,7 +1043,7 @@
 @ texts/view.rs
                  it.temporary,
 -                it.disk,
-                 it.language,
+                 it.wraps,
 
 # exec_and_disk.5.13 снято открытое окошко - ждущее не показано
 @ popup/mod.rs

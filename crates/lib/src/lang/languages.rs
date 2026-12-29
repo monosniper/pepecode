@@ -27,6 +27,33 @@ struct Description {
     doc_line_comments: &'static [&'static str],
     nodes: NodeKinds,
     grammar: Option<GrammarRules>,
+    /// Теги, если это язык шаблонов.
+    template: Option<TemplateTags>,
+    content: ContentSigns,
+}
+
+/// Теги языка шаблонов: вне их - текст на другом языке.
+pub struct TemplateTags {
+    /// Начало любого тега.
+    pub open: &'static str,
+    /// Конец любого тега.
+    pub close: &'static str,
+    /// Виды узлов дерева разбора с текстом вне тегов.
+    pub text: &'static [&'static str],
+    /// Очередь обработки: шаблон с меньшим номером обрабатывают раньше, и он - внешний.
+    pub order: u32,
+    /// Расширения, общие для разных шаблонов: какой это, видно по тегам в тексте.
+    pub extensions: &'static [&'static str],
+}
+
+/// Признаки языка в тексте - регулярные выражения.
+pub struct ContentSigns {
+    /// Первая значимая строка без отступа.
+    pub first_line: &'static [&'static str],
+    /// Любая строка.
+    pub any_line: &'static [&'static str],
+    /// Расширения других языков, файлы которых с признаками этого - на этом языке.
+    pub extensions: &'static [&'static str],
 }
 
 /// Грамматика языка и правила для неё.
@@ -193,15 +220,17 @@ impl Language {
         &DESCRIPTIONS[self as usize]
     }
 
-    /// Язык файла по имени и расширению.
+    /// Язык файла по имени и расширению. У шаблона это язык шаблона, а все языки его текста знает
+    /// `LanguageChain`.
     pub fn of(path: &Path) -> Option<Self> {
         let by_name = Self::by_file_name(path.file_name()?.to_str()?);
+        let extension = extension_of(path);
+        let by_extension = extension.and_then(|extension| Self::by_extension(&extension));
 
-        by_name.or_else(|| {
-            let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-
-            Self::by_extension(&extension)
-        })
+        // `.env.erb` - шаблон, хотя начинается, как `.env.local`.
+        (by_extension.filter(|language| language.template().is_some()))
+            .or(by_name)
+            .or(by_extension)
     }
 
     /// Язык по имени, которым его называют в разметке: имя директории описания, имя для языковых
@@ -294,6 +323,16 @@ impl Language {
         nested.iter().map(|&(_, language)| language)
     }
 
+    /// Теги языка шаблонов; `None` - язык не для шаблонов.
+    pub fn template(self) -> Option<&'static TemplateTags> {
+        self.description().template.as_ref()
+    }
+
+    /// Признаки, по которым язык узнаётся в тексте.
+    pub fn content_signs(self) -> &'static ContentSigns {
+        &self.description().content
+    }
+
     pub fn custom_parser(self) -> Option<CustomParser> {
         self.description().parser
     }
@@ -348,6 +387,11 @@ impl Language {
 
         grammars
     }
+}
+
+/// Расширение файла в нижнем регистре.
+pub(super) fn extension_of(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_str()?.to_ascii_lowercase())
 }
 
 #[cfg(test)]

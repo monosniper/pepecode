@@ -524,7 +524,7 @@ impl System for FakeSystem {
         state.parsed_files.push(file_name.into_owned());
         state.partial_parse_count += usize::from(request.previous.is_some());
         if let Some((language, missing_since, is_told)) = &mut state.missing_grammar
-            && *language == request.language
+            && *language == request.languages.main()
             && *missing_since.get_or_insert(installation) == installation
         {
             if is_background || !std::mem::replace(is_told, true) {

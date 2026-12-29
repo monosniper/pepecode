@@ -340,3 +340,23 @@ fn tab_moves_the_selected_lines_and_undo_returns_them() {
         assert_eq!(h.text("four.rs"), FOUR);
     });
 }
+
+/// Пока текст об отступе не говорит, у шаблона он - языка результата.
+#[test]
+fn template_is_indented_like_its_result() {
+    let files = [
+        ("a.json.erb", "{}\n"),
+        ("b.erb", "{}\n"),
+        ("c.erb", "слова\n"),
+    ];
+    in_both_orders(&files, |h| {
+        for (name, size) in [("a.json.erb", 4), ("b.erb", 4), ("c.erb", 2)] {
+            h.open(name, false);
+            assert_eq!(
+                indentation(h, name),
+                (IndentStyle::Spaces, size, 4),
+                "{name}"
+            );
+        }
+    });
+}

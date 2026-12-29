@@ -12,3 +12,6 @@ crate = "tree-sitter-python"
 version = "0.25.0"
 source = "src"
 highlights = ["queries/highlights.scm"]
+
+[content]
+first_line = ['^#!.*\bpython']

@@ -13,3 +13,6 @@ crate = "tree-sitter-ini"
 version = "1.4.0"
 source = "src"
 highlights = ["queries/highlights.scm"]
+
+[content]
+first_line = ['^\[[^\]]+\]\s*([#;].*)?$', '^[\w.-]+\s*=']

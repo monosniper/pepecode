@@ -64,7 +64,7 @@ use pepe_lib::viewers::{
 pub use pepe_lib::{
     files::Trash,
     files::disk::save::{FileStamp, WriteError},
-    lang::syntax::{HighlightRequest, Language, ParseResult},
+    lang::syntax::{HighlightRequest, Language, LanguageChain, ParseResult},
 };
 use pepe_ui::{markdown::Block, picture::Picture, syntax::FileHighlight, text::UiLanguage};
 use serde_json::Value;

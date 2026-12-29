@@ -133,6 +133,32 @@ pub(super) fn touches(ranges: &[Range<usize>], range: &Range<usize>) -> bool {
         .is_some_and(|other| other.start <= range.end)
 }
 
+/// Участки, которые есть только среди `ranges` или только среди `others`. Внутри каждого списка они
+/// идут по порядку и не пересекаются.
+pub(super) fn differences(ranges: &[Range<usize>], others: &[Range<usize>]) -> Vec<Range<usize>> {
+    let edges = (ranges.iter().chain(others)).flat_map(|range| [range.start, range.end]);
+    let mut edges: Vec<usize> = edges.collect();
+    edges.sort_unstable();
+    // На каждом краю место либо выходит из одного списка, либо входит в него.
+    let (pairs, _) = edges.as_chunks::<2>();
+
+    (pairs.iter().map(|&[start, end]| start..end))
+        .filter(|range| !range.is_empty())
+        .collect()
+}
+
+/// Части участка `range`, которые лежат в участках `ranges`, идущих по порядку без пересечений.
+pub(super) fn clip(
+    range: Range<usize>,
+    ranges: &[Range<usize>],
+) -> impl Iterator<Item = Range<usize>> {
+    let first = ranges.partition_point(|other| other.end <= range.start);
+    let touched = ranges[first..].iter();
+
+    (touched.take_while(move |other| other.start < range.end))
+        .map(move |other| other.start.max(range.start)..other.end.min(range.end))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +235,24 @@ mod tests {
         assert_eq!(ranges, [1..5, 8..9]);
         assert!(touches(&ranges, &(5..6)) && touches(&ranges, &(0..1)));
         assert!(!touches(&ranges, &(6..7)) && !touches(&ranges, &(10..11)));
+    }
+
+    #[test]
+    fn differences_are_covered_by_one_of_the_lists() {
+        assert_eq!(differences(&[0..4, 6..9], &[2..7, 8..9]), [0..2, 4..6, 7..8]);
+        assert_eq!(
+            differences(&[0..4, 6..9], &[0..4, 6..9]),
+            [] as [Range<usize>; 0]
+        );
+        assert_eq!(differences(&[0..4, 6..9], &[]), [0..4, 6..9]);
+    }
+
+    #[test]
+    fn range_is_clipped_by_others() {
+        let clipped = |range| clip(range, &[2..4, 4..6, 9..12]).collect::<Vec<_>>();
+        assert_eq!(clipped(3..10), [3..4, 4..6, 9..10]);
+        assert_eq!(clipped(6..9), [] as [Range<usize>; 0]);
+        assert_eq!(clipped(0..2), [] as [Range<usize>; 0]);
+        assert_eq!(clipped(0..20), [2..4, 4..6, 9..12]);
     }
 }

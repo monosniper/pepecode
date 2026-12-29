@@ -217,7 +217,7 @@ impl Hints {
         let CommandKind::Typed(typed_text) = command_kind else {
             return;
         };
-        let language = cx.read::<Text>(path).and_then(|text| text.language);
+        let language = cx.read::<Text>(path).and_then(|text| text.language());
         match typed_text.chars().last().filter(|_| language.is_some()) {
             _ if is_shown => self.ask_signature(SignatureTrigger::Moved, cx),
             Some(last_char) => self.ask_signature(SignatureTrigger::Typed(last_char), cx),

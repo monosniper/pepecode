@@ -3,11 +3,12 @@
 
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
-use pepe_core::IndentationLayer;
+use pepe_core::{IndentationLayer, Snapshot};
 use pepe_lib::{
     config::settings::{Check, LanguageIndentation, Settings},
     format::{FormatSetting, FormatSource},
     keymap::Bindings,
+    lang::syntax::MAX_HIGHLIGHTED_SIZE,
     lsp::registry::{ServerOverride, has_server},
 };
 use pepe_ui::{
@@ -16,7 +17,7 @@ use pepe_ui::{
 };
 
 use crate::exec::{SinglePublisher, ViewType};
-pub use crate::system::Language;
+pub use crate::system::{Language, LanguageChain};
 
 /// Номера включённых модулей языков.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,7 +57,23 @@ impl LanguagesView {
         self.0.contains(&language.module())
     }
 
-    /// Язык файла `path`; `None` и тогда, когда модуль языка выключен.
+    /// Языки файла `path` с текстом `text`; `None` и тогда, когда модуль внешнего языка выключен.
+    #[expect(clippy::disallowed_methods, reason = "дом правила")]
+    pub fn chain_of(&self, path: &Path, text: &Snapshot) -> Option<LanguageChain> {
+        LanguageChain::of(path, text).filter(|languages| self.has(languages.main()))
+    }
+
+    /// Наибольший файл `path`, который подсвечивается; `None` - языка у файла нет, каким бы ни был
+    /// текст.
+    pub fn size_limit(&self, path: &Path) -> Option<usize> {
+        match LanguageChain::depends_on_text(path) {
+            true => Some(MAX_HIGHLIGHTED_SIZE),
+            false => self.language_of(path).map(Language::limit),
+        }
+    }
+
+    /// Язык файла `path`, насколько его видно без текста; `None` и тогда, когда модуль языка
+    /// выключен.
     #[expect(clippy::disallowed_methods, reason = "дом правила")]
     pub fn language_of(&self, path: &Path) -> Option<Language> {
         Language::of(path).filter(|&language| self.has(language))
@@ -117,11 +134,12 @@ pub struct IndentationSettingView {
 }
 
 impl IndentationSettingView {
-    /// Отступ файла `path`: заданный его языку поверх общего. Язык действует и выключенный: он
-    /// выключает подсветку и сервер, а не отступы.
+    /// Отступ файла `path` с текстом `text`: заданный его языку поверх общего. У шаблона это язык
+    /// результата. Язык действует и выключенный: он выключает подсветку и сервер, а не отступы.
     #[expect(clippy::disallowed_methods, reason = "дом правила")]
-    pub fn of_file(&self, path: &Path) -> IndentationLayer {
-        let of_language = Language::of(path).map(|language| self.by_module[language.module()]);
+    pub fn of_file(&self, path: &Path, text: &Snapshot) -> IndentationLayer {
+        let language = LanguageChain::of(path, text).map(|languages| languages.innermost());
+        let of_language = language.map(|language| self.by_module[language.module()]);
 
         of_language.unwrap_or_default().over(self.common)
     }
@@ -129,8 +147,10 @@ impl IndentationSettingView {
     /// Отступ, принятый в языке файла `path`: он действует, когда об отступе не говорит больше
     /// ничто.
     #[expect(clippy::disallowed_methods, reason = "дом правила")]
-    pub fn language_default(path: &Path) -> IndentationLayer {
-        Language::of(path).map_or_else(IndentationLayer::default, Language::indentation)
+    pub fn language_default(path: &Path, text: &Snapshot) -> IndentationLayer {
+        LanguageChain::of(path, text).map_or_else(IndentationLayer::default, |languages| {
+            languages.innermost().indentation()
+        })
     }
 }
 

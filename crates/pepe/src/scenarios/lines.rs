@@ -87,6 +87,9 @@ fn comment_follows_the_language_of_the_file() {
         ("a.sql", "select 1\n", "-- select 1\n"),
         ("a.pp", "include a\n", "# include a\n"),
         ("a.json", "{}\n", "{}\n"),
+        ("a.json.erb", "1\n", "<%# 1 %>\n"),
+        ("a.tpl", "{{ .a }}\n", "{{/* {{ .a }} */}}\n"),
+        ("b.tpl", "{}\n", "{}\n"),
         ("a.txt", "раз\n", "раз\n"),
     ];
     in_both_orders(&files.map(|(name, text, _)| (name, text)), |h| {

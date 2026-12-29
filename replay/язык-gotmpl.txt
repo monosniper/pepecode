@@ -1,0 +1,26 @@
+# Цвета языка gotmpl: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл values.yaml.tmpl
+    {{- /* Значения */ -}}
+    name: {{ .Values.name | default "a" | quote }}
+    ports:
+      {{- range $i, $p := .Values.ports }}
+      - port: {{ $p.number }}
+        name: "p-{{ $i }}"
+      {{- end }}
+    on: true
+сеанс
+    tab <проект>/values.yaml.tmpl
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

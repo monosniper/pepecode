@@ -1270,8 +1270,8 @@ fn renamed_file_is_the_same_text_in_the_same_tab() {
             assert_eq!(text_state(h, "d.py"), initial_state);
             assert_eq!(h.text("a.rs"), "<закрыт>");
             assert_ne!(
-                h.see::<Text>(&h.path("d.py")).unwrap().language,
-                h.see::<Text>(&h.path("b.rs")).unwrap().language,
+                h.see::<Text>(&h.path("d.py")).unwrap().language(),
+                h.see::<Text>(&h.path("b.rs")).unwrap().language(),
                 "язык - по новому имени"
             );
             assert_eq!(h.focus(), h.text_area("d.py"));

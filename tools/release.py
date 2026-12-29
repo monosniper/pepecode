@@ -116,6 +116,8 @@ def licenses(directory):
     for path in sorted((ROOT / "crates/ui/assets").glob("*")):
         if path.is_file() and re.search("licen|OFL", path.name, re.IGNORECASE):
             own[str(path.relative_to(ROOT))] = f"font-{path.name}"
+    for path in sorted(ROOT.glob("languages/*/*/LICENSE*")):
+        own[str(path.relative_to(ROOT))] = f"grammar-{path.parent.parent.name}.txt"
     for source, name in own.items():
         shutil.copyfile(ROOT / source, directory / name)
     metadata = json.loads(subprocess.run(

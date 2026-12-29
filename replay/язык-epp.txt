@@ -1,0 +1,32 @@
+# Цвета языка epp: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл app.conf.epp
+    <%- | String $name,
+          Integer $port = 80,
+    | -%>
+    # <%= $name %>
+    [main]
+    port = <%= $port %>
+    <% if $facts['os']['family'] == 'Debian' { -%>
+    user = www-data
+    <% } else { -%>
+    user = nginx
+    <% } -%>
+    <% $list.each |$x| { -%>
+    item = "<%= $x %>"
+    <% } -%>
+сеанс
+    tab <проект>/app.conf.epp
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

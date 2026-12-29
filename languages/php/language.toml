@@ -46,3 +46,6 @@ background_works = ["type_hierarchy_subtypes/"]
 system = "x86_64-linux"
 url = "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz"
 sha256 = "f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7"
+
+[content]
+first_line = ['^<\?(php\b|=)']

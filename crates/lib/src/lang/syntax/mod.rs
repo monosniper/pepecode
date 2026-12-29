@@ -18,7 +18,10 @@ mod structure;
 mod syntax_tree;
 
 use super::languages::CustomParser;
-pub use super::languages::{Language, MAX_HIGHLIGHTED_SIZE};
+pub use super::{
+    language_chain::LanguageChain,
+    languages::{Language, MAX_HIGHLIGHTED_SIZE},
+};
 use custom_parsers::gettext;
 pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
 pub use structure::Folds;
@@ -47,7 +50,7 @@ fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2
 }
 
 pub struct HighlightRequest {
-    pub language: Language,
+    pub languages: LanguageChain,
     pub text: Snapshot,
     /// `None` - текст разбирается целиком.
     pub previous: Option<PreviousParse>,
@@ -61,37 +64,58 @@ pub struct Grammar {
     injections: Option<Injections>,
 }
 
+/// Свойство правила, которое находит текст вне тегов шаблона.
+const TEMPLATE_TEXT: &str = "injection.template-text";
+
 /// Запрос, который находит в дереве текст на вложенных языках.
 struct Injections {
     query: Query,
-    /// Язык каждого образца запроса; `None` - языка нет среди вложенных.
-    languages: Vec<Option<Language>>,
+    /// Чей текст находит каждый образец запроса; `None` - языка нет среди вложенных.
+    kinds: Vec<Option<InjectionKind>>,
     /// Номер захвата с текстом.
     content: u32,
+}
+
+/// Чей текст лежит внутри текста на другом языке.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InjectionKind {
+    /// Вложенного языка, названного правилом.
+    Language(Language),
+    /// Вне тегов шаблона: его язык следующий в `LanguageChain`.
+    TemplateText,
 }
 
 impl Injections {
     /// Правила вставок языка `language`. `None` - вложенных языков нет или правила не подходят к
     /// версии грамматики: тогда вложенный текст остаётся как есть.
     fn new(language: Language, grammar: &tree_sitter::Language) -> Option<Self> {
-        let rules = language.grammar().filter(|it| !it.nested.is_empty())?;
-        let query = Query::new(grammar, rules.injections).ok()?;
+        let rules = language.grammar()?;
+        let template_rule = language.template().map(|tags| {
+            let nodes: String = tags.text.iter().map(|kind| format!("({kind})")).collect();
+
+            format!("([{nodes}] @injection.content (#set! {TEMPLATE_TEXT}))\n")
+        });
+        let source = template_rule.unwrap_or_default() + rules.injections;
+        let query = Query::new(grammar, &source).ok()?;
         let content = query.capture_index_for_name("injection.content")?;
-        let language_of = |pattern| {
-            let settings = query.property_settings(pattern).iter();
-            let name = settings
+        let kind_of = |pattern| {
+            let settings = query.property_settings(pattern);
+            if (settings.iter()).any(|it| &*it.key == TEMPLATE_TEXT) {
+                return Some(InjectionKind::TemplateText);
+            }
+            let name = (settings.iter())
                 .filter(|it| &*it.key == "injection.language")
                 .find_map(|it| it.value.as_deref())?;
 
             (rules.nested.iter())
                 .find(|(nested_name, _)| *nested_name == name)
-                .map(|&(_, language)| language)
+                .map(|&(_, language)| InjectionKind::Language(language))
         };
-        let languages = (0..query.pattern_count()).map(language_of).collect();
+        let kinds = (0..query.pattern_count()).map(kind_of).collect();
 
         Some(Self {
             query,
-            languages,
+            kinds,
             content,
         })
     }
@@ -140,15 +164,16 @@ pub struct ParseResult {
     pub syntax_tree: Option<Arc<SyntaxTree>>,
 }
 
-/// Цвета строк текста на языке `language` и вложенных в него.
+/// Цвета строк текста на языках `languages` и вложенных в них.
 pub fn parse(
     grammars: &mut Grammars,
-    language: Language,
+    languages: impl Into<LanguageChain>,
     text: &[u8],
 ) -> Result<ParseResult, String> {
-    match parse_without_grammar(language, text) {
+    let languages = languages.into();
+    match parse_without_grammar(languages.main(), text) {
         Some(result) => Ok(result),
-        None => syntax_tree::parse_whole(grammars, language, text),
+        None => syntax_tree::parse_whole(grammars, &languages, text),
     }
 }
 
@@ -229,8 +254,12 @@ mod tests {
     use super::*;
 
     /// Участки строки `line`: текст каждого и его класс.
-    fn colored(language: Language, text: &str, line: usize) -> Vec<(String, HighlightKind)> {
-        let colors = parse(&mut HashMap::new(), language, text.as_bytes())
+    fn colored(
+        languages: impl Into<LanguageChain>,
+        text: &str,
+        line: usize,
+    ) -> Vec<(String, HighlightKind)> {
+        let colors = parse(&mut HashMap::new(), languages, text.as_bytes())
             .unwrap()
             .colors;
         let source = text.split('\n').nth(line).unwrap();
@@ -272,12 +301,14 @@ mod tests {
     #[test]
     fn injection_rules_name_every_nested_language() {
         for language in Language::ALL {
-            let nested: Vec<Language> = language.nested().collect();
+            let template_text = language.template().map(|_| InjectionKind::TemplateText);
+            let nested = language.nested().map(InjectionKind::Language);
+            let nested: Vec<InjectionKind> = template_text.into_iter().chain(nested).collect();
             let injections = load_grammar(language)
                 .ok()
                 .and_then(|(grammar, _)| Injections::new(language, &grammar));
-            let named = injections.map_or(Vec::new(), |injections| injections.languages);
-            let named: Option<Vec<Language>> = named.into_iter().collect();
+            let named = injections.map_or(Vec::new(), |injections| injections.kinds);
+            let named: Option<Vec<InjectionKind>> = named.into_iter().collect();
             assert_eq!(named, Some(nested), "{language:?}");
         }
     }
@@ -507,6 +538,134 @@ mod tests {
         assert!(
             has_span(&sql, "SELECT", HighlightKind::Keyword)
                 && has_span(&sql, "'a'", HighlightKind::String)
+        );
+    }
+
+    /// Сверяет участки текста на языках `languages`: строка, текст участка и его класс.
+    fn assert_colored(languages: &[Language], text: &str, cases: &[(usize, &str, &str)]) {
+        for &(line, part, kind) in cases {
+            let line = colored(LanguageChain::new(languages), text, line);
+            let kind = HighlightKind::of(kind).unwrap();
+            assert!(has_span(&line, part, kind), "{part}: {line:?}");
+        }
+    }
+
+    #[test]
+    fn json_is_colored_around_two_template_languages() {
+        let text = "// заметка\n\
+            {\"pools\": {\"servers\": [ {{- range service \"a@<%= @location -%>|passing\" }} \
+            \"{{ .Node }}:5001\",{{ end }} ]}, \"last\": true}\n";
+        let languages = [Language::Erb, Language::Gotmpl, Language::Json];
+        assert_colored(
+            &languages,
+            text,
+            &[
+                (0, "// заметка", "comment"),
+                (1, "\"pools\"", "variable.other.member"),
+                (1, "\"servers\"", "variable.other.member"),
+                (1, "{{- ", "tag"),
+                (1, "range", "keyword"),
+                (1, "service", "function"),
+                (1, "\"a@", "string"),
+                (1, "<%=", "tag"),
+                (1, "@location", "variable.other.member"),
+                (1, "-%>", "tag"),
+                (1, "|passing\"", "string"),
+                (1, "\"", "string"),
+                (1, "Node", "variable.other.member"),
+                (1, ":5001\"", "string"),
+                (1, "end", "keyword"),
+                // Теги языку результата не видны: за ними JSON разобран дальше.
+                (1, "\"last\"", "variable.other.member"),
+                (1, "true", "constant.builtin.boolean"),
+            ],
+        );
+    }
+
+    #[test]
+    fn code_of_templates_is_colored_by_its_language() {
+        let erb = "<% if @on -%>\n<b id=\"<%= f(1) %>\">\n<% end %><%# к %>\n";
+        assert_colored(
+            &[Language::Erb, Language::Html],
+            erb,
+            &[
+                (0, "if", "keyword"),
+                (0, "-%>", "tag"),
+                (1, "b", "tag"),
+                (1, "id", "attribute"),
+                (1, "f", "function"),
+                (1, "1", "constant"),
+                (2, "end", "keyword"),
+                (2, "<%# к %>", "comment"),
+            ],
+        );
+        let epp =
+            "<%- | String $port | -%>\n[main]\n<% if $port { -%>\na = <%= $port %>\n<% } -%>\n";
+        assert_colored(
+            &[Language::Epp, Language::Ini],
+            epp,
+            &[
+                (1, "main", "type"),
+                (2, "if", "keyword"),
+                (2, "$port", "variable"),
+                (3, "a", "variable.other.member"),
+                (3, "$port", "variable"),
+            ],
+        );
+        let yaml =
+            "a:\n  {{- range .b }}\n  - c: {{ .d | default 1 }}\n  {{- end }}\ne: \"x\" # к\n";
+        assert_colored(
+            &[Language::Gotmpl, Language::Yaml],
+            yaml,
+            &[
+                (0, "a", "variable.other.member"),
+                (1, "range", "keyword"),
+                (2, "c", "variable.other.member"),
+                (2, "default", "function"),
+                (4, "e", "variable.other.member"),
+                (4, "\"x\"", "string"),
+                (4, "# к", "comment"),
+            ],
+        );
+    }
+
+    /// Язык результата бывает тем же, что язык кода: это два разных слоя.
+    #[test]
+    fn result_and_code_in_one_language_do_not_mix() {
+        let text = "def a\n  <% if b %>1<% end %>\nend\n";
+        assert_colored(
+            &[Language::Erb, Language::Ruby],
+            text,
+            &[
+                (0, "def", "keyword"),
+                (1, "if", "keyword"),
+                (1, "1", "constant"),
+                (2, "end", "keyword"),
+            ],
+        );
+    }
+
+    /// Без языка результата текст вне тегов остаётся без цвета, а сворачивается только код.
+    #[test]
+    fn text_of_unknown_language_has_neither_colors_nor_folds() {
+        let text = "слова\nслова\nслова\n<% if a %>\nслова\nслова\n<% end %>\n";
+        let parsed = parse(&mut HashMap::new(), Language::Erb, text.as_bytes()).unwrap();
+        assert!(parsed.colors[0].is_empty() && !parsed.colors[3].is_empty());
+        assert_eq!(parsed.folds, [(3, 5)]);
+    }
+
+    /// Код между кусками разметки её языку не виден.
+    #[test]
+    fn script_with_php_inside_is_colored_by_both() {
+        let text = "<script>let a = \"<?= $b ?>\", c = 1;</script>\n";
+        assert_colored(
+            &[Language::Php],
+            text,
+            &[
+                (0, "let", "keyword"),
+                (0, "$b", "variable"),
+                (0, "1", "constant"),
+            ],
         );
     }
 

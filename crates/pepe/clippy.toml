@@ -54,6 +54,7 @@ disallowed-methods = [
     { path = "pepe_lib::platform::config", reason = "каталог рабочего редактора: свой - у System" },
     { path = "pepe_lib::platform::state", reason = "каталог рабочего редактора: свой - у System" },
     { path = "pepe_lib::lang::syntax::Language::of", reason = "язык пути - Languages" },
+    { path = "pepe_lib::lang::syntax::LanguageChain::of", reason = "языки текста - Languages" },
 ]
 disallowed-types = [
     { path = "std::fs::File", reason = "диск - System" },

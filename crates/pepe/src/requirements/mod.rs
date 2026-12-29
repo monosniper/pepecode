@@ -408,7 +408,7 @@ impl Requirements {
 
     /// Ставит в очередь вопрос о грамматике языка текста `path`, если его ещё нет.
     fn queue_grammar(&mut self, path: &PathBuf, cx: &Cx<Self>) {
-        let Some(language) = cx.read::<Text>(path).and_then(|text| text.language) else {
+        let Some(language) = cx.read::<Text>(path).and_then(|text| text.language()) else {
             return;
         };
         let is_same_grammar = |question: &PendingQuestion| match question.subject {

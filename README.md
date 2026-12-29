@@ -67,7 +67,9 @@
 
 С языковым сервером - подсветка, переход к определению и реализации, использования, переименование, ошибки: PHP, JavaScript, TypeScript и TSX, Rust. Свой сервер любому языку задаёт файл настроек.
 
-Только подсветка: C, C++, CSS, Diff, gettext (PO), Go, GraphQL, HTML, INI, Java, JSON, Lua, Makefile, Markdown, Puppet, Python, Ruby, Shell, SQL, TOML, Twig, XML, YAML.
+Только подсветка: C, C++, CSS, Diff, EPP, ERB, gettext (PO), Go, Go Template, GraphQL, HTML, INI, Java, JSON, Lua, Makefile, Markdown, Puppet, Python, Ruby, Shell, SQL, TOML, Twig, XML, YAML.
+
+Шаблоны (ERB, EPP, Go Template) подсвечиваются слоями: теги, код в них и текст вокруг, каждый на своём языке, и одни шаблоны внутри других. Язык текста видно по имени (`config.json.erb`), а без него - по началу текста. У файлов `.tpl`, `.tmpl` и `.template` и сам шаблон узнаётся по тегам.
 
 Команда "Форматировать" и такой же пункт меню текста форматируют файл или выделенное, а по настройке языка файл форматируется и при сохранении. PHP - `php-cs-fixer`, Rust - `rustfmt`, JavaScript и TypeScript - языковой сервер, CSS, GraphQL, HTML, JSON, Markdown и YAML - `prettier`. Остальным языкам и вместо принятого - языковой сервер или своя команда в настройках.
 
@@ -153,6 +155,7 @@ python3 tools/texts.py .
 Сторонние части - под своими лицензиями:
 
 - правила подсветки `languages/*/highlights.scm` и стили подсветки из Helix в `crates/ui/styles/` (файлы с пометкой "Helix" в первой строке) - MPL-2.0, текст в `languages/LICENSE`; `languages/puppet/highlights.scm` - из tree-sitter-puppet, MIT, подробно в `languages/README.md`;
+- грамматика `languages/gotmpl/grammar` (tree-sitter-go-template) - MIT, текст рядом с ней;
 - шрифты JetBrains Mono и Onest в `crates/ui/assets/` - SIL Open Font License 1.1, тексты рядом со шрифтами;
 - шрифты тестов в `crates/ui/assets/test-fonts/` сделаны из DejaVu Sans Mono, лицензия рядом; в программу не входят;
 - логотипы языков в `crates/ui/assets/icons/` - CC0 1.0 и товарные знаки владельцев, подробно в `crates/ui/assets/icons/LICENSES.md`.

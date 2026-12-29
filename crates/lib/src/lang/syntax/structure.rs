@@ -6,7 +6,7 @@ use pepe_ui::syntax::CharPosition;
 use tree_sitter::{Node, Point, Range, Tree, TreeCursor};
 
 use super::{byte_edits::touches, lines};
-use crate::lang::languages::NodeKinds;
+use crate::lang::languages::{Language, NodeKinds};
 
 /// Начала строк текста в байтах. Строки делятся, как в `lines`: номера строк из дерева разбора
 /// считают только `\n` и годятся, если одиночных `\r` в тексте нет.
@@ -182,14 +182,17 @@ impl Block {
     }
 }
 
-/// Блоки дерева разбора, задевшие участки `ranges`: узлы длиной от трёх строк, кроме корня, и подряд
-/// идущие подключения - узлы видов `import_kinds`. Среди подключений могут быть и не задетые.
+/// Блоки дерева разбора на языке `language`, задевшие участки `ranges`: узлы длиной от трёх строк,
+/// кроме корня и текста вне тегов шаблона, и подряд идущие подключения. Среди подключений могут быть
+/// и не задетые.
 pub(super) fn find_blocks(
     tree: &Tree,
-    import_kinds: &[&str],
+    language: Language,
     line_starts: &LineStarts,
     ranges: &[ops::Range<usize>],
 ) -> Vec<Block> {
+    let import_kinds = language.node_kinds().imports;
+    let text_kinds = language.template().map_or(&[][..], |tags| tags.text);
     let mut blocks = Vec::new();
     // Подключения, идущие подряд на нынешней глубине и выше: глубина, первая и последняя строки, байты.
     let mut imports: Vec<(u32, (usize, usize), ops::Range<usize>)> = Vec::new();
@@ -221,7 +224,8 @@ pub(super) fn find_blocks(
             }
         }
         let is_touched = touches(ranges, &bytes);
-        if is_touched && node.is_named() && depth > 0 && end >= start + 2 {
+        let is_block = node.is_named() && depth > 0 && !text_kinds.contains(&node.kind());
+        if is_touched && is_block && end >= start + 2 {
             blocks.push(Block {
                 bytes,
                 is_imports: false,

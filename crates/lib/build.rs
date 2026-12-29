@@ -46,7 +46,11 @@ const KEYS: &[&str] = &[
     "formatter",
     "grammar",
     "server",
+    "template",
+    "content",
 ];
+const TEMPLATE_KEYS: &[&str] = &["open", "close", "text", "order", "extensions"];
+const CONTENT_KEYS: &[&str] = &["first_line", "any_line", "extensions"];
 const HOVER_KEYS: &[&str] = &["hidden", "wrapper"];
 const FORMATTER_KEYS: &[&str] = &[
     "name",
@@ -110,10 +114,14 @@ impl Folder {
         if let Some(server) = folder.server() {
             folder.check_keys(server, SERVER_KEYS);
         }
-        if let Some(hover) = folder.table.get("hover") {
-            let hover = hover.as_table();
-            let hover = hover.unwrap_or_else(|| panic!("{}: hover - не таблица", folder.name));
-            folder.check_keys(hover, HOVER_KEYS);
+        for (key, known_keys) in [
+            ("hover", HOVER_KEYS),
+            ("template", TEMPLATE_KEYS),
+            ("content", CONTENT_KEYS),
+        ] {
+            if let Some(table) = folder.subtable(key) {
+                folder.check_keys(table, known_keys);
+            }
         }
         if let Some(formatter) = folder.formatter() {
             folder.check_keys(formatter, FORMATTER_KEYS);
@@ -153,6 +161,15 @@ impl Folder {
         number(&self.name, &self.table, key)
     }
 
+    /// Таблица `key` описания, если она есть.
+    fn subtable(&self, key: &str) -> Option<&Table> {
+        self.table.get(key).map(|table| {
+            let table = table.as_table();
+
+            table.unwrap_or_else(|| panic!("{}: {key} - не таблица", self.name))
+        })
+    }
+
     /// Грамматика, описанная в этой директории.
     fn grammar(&self) -> Option<&Table> {
         self.table.get("grammar").and_then(Value::as_table)
@@ -177,12 +194,15 @@ impl Folder {
         variant(&self.name)
     }
 
-    /// Правила из файла `name` рядом с описанием; файла может и не быть.
-    fn rules(&self, name: &str) -> String {
-        let path = self.directory.join(name);
-        match path.exists() {
-            true => format!("include_str!({:?})", path.display().to_string()),
-            false => "\"\"".into(),
+    /// Правила из файла `name` рядом с описанием, а без него - из директории `owner`, чьей
+    /// грамматикой язык пользуется; файла может и не быть.
+    fn rules(&self, name: &str, owner: &Folder) -> String {
+        let mut paths = [self, owner]
+            .map(|folder| folder.directory.join(name))
+            .into_iter();
+        match paths.find(|path| path.exists()) {
+            Some(path) => format!("include_str!({:?})", path.display().to_string()),
+            None => "\"\"".into(),
         }
     }
 }
@@ -267,9 +287,14 @@ fn main() {
 fn grammar_versions(folders: &[Folder]) -> String {
     let versions: BTreeSet<String> = (folders.iter())
         .filter_map(|folder| {
-            let field = |key| Some(required(&folder.name, folder.grammar()?, key));
+            let grammar = folder.grammar()?;
+            // Без крейта исходники грамматики лежат рядом с описанием.
+            let source = text(&folder.name, grammar, "crate").unwrap_or(&folder.name);
 
-            Some(format!("{}@{}", field("crate")?, field("version")?))
+            Some(format!(
+                "{source}@{}",
+                required(&folder.name, grammar, "version")
+            ))
         })
         .collect();
 
@@ -365,7 +390,7 @@ fn generated(folders: &[Folder]) -> String {
     .unwrap();
     for folder in folders {
         let module = named(folder, folder.module());
-        // Язык с чужой грамматикой берёт у неё и правила, и вложенные языки.
+        // Язык с чужой грамматикой берёт у неё и правила, и вложенные языки, если нет своих.
         let grammar_folder = match folder.table.get("grammar") {
             None => None,
             Some(Value::String(name)) => {
@@ -384,17 +409,21 @@ fn generated(folders: &[Folder]) -> String {
                 .unwrap_or(&folder.name)
                 .to_owned()
         };
-        let grammar = grammar_folder.map(|folder| {
-            let nested: Vec<String> = (folder.texts("nested").iter())
+        let grammar = grammar_folder.map(|owner| {
+            let nested_owner = match folder.table.contains_key("nested") {
+                true => folder,
+                false => owner,
+            };
+            let nested: Vec<String> = (nested_owner.texts("nested").iter())
                 .map(|name| format!("({name:?}, Language::{})", named(folder, name)))
                 .collect();
 
             format!(
                 "GrammarRules {{ name: {:?}, highlights: {}, extra_highlights: {}, injections: {}, nested: &[{}] }}",
-                own_grammar(folder),
-                folder.rules("highlights.scm"),
-                folder.rules("highlights-extra.scm"),
-                folder.rules("injections.scm"),
+                own_grammar(owner),
+                folder.rules("highlights.scm", owner),
+                folder.rules("highlights-extra.scm", owner),
+                folder.rules("injections.scm", owner),
                 nested.join(", "),
             )
         });
@@ -403,7 +432,7 @@ fn generated(folders: &[Folder]) -> String {
             "    Description {{\n        title: {:?},\n        server_id: {:?},\n        \
              module: Language::{module},\n        comment: {},\n        indentation: {},\n        \
              parser: {},\n        format: {},\n        formatter: {},\n        has_range_format: {},\n        hover: {},\n        has_docblocks: {},\n        doc_line_comments: &{:?},\n        nodes: NodeKinds {{ imports: &{:?}, \
-             interfaces: &{:?}, methods: &{:?} }},\n        grammar: {},\n    }},",
+             interfaces: &{:?}, methods: &{:?} }},\n        grammar: {},\n        template: {},\n        content: {},\n    }},",
             required(&folder.name, &folder.table, "name"),
             folder.text("server_id").unwrap_or(&folder.name),
             comment(folder),
@@ -423,6 +452,8 @@ fn generated(folders: &[Folder]) -> String {
             folder.texts("interfaces"),
             folder.texts("methods"),
             option(grammar),
+            option(template(folder)),
+            content(folder),
         )
         .unwrap();
     }
@@ -493,8 +524,7 @@ fn build_dirs(folders: &[Folder]) -> BTreeSet<&str> {
 /// Что не показывать из кода в подсказке о слове.
 fn hover(folder: &Folder) -> String {
     let no_rules = Table::new();
-    let table = folder.table.get("hover").and_then(Value::as_table);
-    let table = table.unwrap_or(&no_rules);
+    let table = folder.subtable("hover").unwrap_or(&no_rules);
     // `*` на краю - любой текст; в середине строки он ничего не значит, и это скорее ошибка.
     let pattern = |text: &str| {
         let (kind, mark) = match (text.strip_prefix('*'), text.strip_suffix('*')) {
@@ -521,6 +551,47 @@ fn hover(folder: &Folder) -> String {
         "HoverRules {{ hidden: &[{}], wrapper: &[{}] }}",
         patterns("hidden"),
         patterns("wrapper")
+    )
+}
+
+/// Теги языка-шаблона.
+fn template(folder: &Folder) -> Option<String> {
+    let table = folder.subtable("template")?;
+    let sign = |key| {
+        let sign = required(&folder.name, table, key);
+        assert!(!sign.is_empty(), "{}: пустой {key}", folder.name);
+
+        sign
+    };
+    let order = number(&folder.name, table, "order");
+    let order = order.unwrap_or_else(|| panic!("{}: в template нет поля order", folder.name));
+
+    let text_nodes = texts(&folder.name, table, "text");
+    assert!(
+        !text_nodes.is_empty(),
+        "{}: в template нет поля text",
+        folder.name
+    );
+
+    Some(format!(
+        "TemplateTags {{ text: &{text_nodes:?}, open: {:?}, close: {:?}, order: {order}, extensions: &{:?} }}",
+        sign("open"),
+        sign("close"),
+        texts(&folder.name, table, "extensions"),
+    ))
+}
+
+/// Признаки, по которым язык узнаётся в тексте.
+fn content(folder: &Folder) -> String {
+    let no_signs = Table::new();
+    let table = folder.subtable("content").unwrap_or(&no_signs);
+    let list = |key| texts(&folder.name, table, key);
+
+    format!(
+        "ContentSigns {{ first_line: &{:?}, any_line: &{:?}, extensions: &{:?} }}",
+        list("first_line"),
+        list("any_line"),
+        list("extensions"),
     )
 }
 

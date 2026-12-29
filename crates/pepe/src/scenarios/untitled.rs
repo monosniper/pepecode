@@ -123,7 +123,10 @@ fn untitled_becomes_the_chosen_file() {
         assert!(!h.is_dirty("notes.rs"));
         assert_eq!(h.notice(), Some(("Сохранено · notes.rs", Tone::Done)));
         let path = h.path("notes.rs");
-        assert_eq!(h.see::<Text>(&path).unwrap().language, Some(Language::Rust));
+        assert_eq!(
+            h.see::<Text>(&path).unwrap().language(),
+            Some(Language::Rust)
+        );
         assert!(h.servers().contains(&Language::Rust), "сервер языка");
         assert_eq!(h.see::<Caret>(&path).unwrap().position.line, 1);
         assert!(h.tree().iter().any(|row| row.contains("notes.rs")));

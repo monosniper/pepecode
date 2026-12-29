@@ -1,0 +1,38 @@
+== начало
+  вкладки: app.conf.epp*
+  текст app.conf.epp: "<%- | String $name,\n      Integer $port = 80,\n| -%>\n# <%= $name %>\n[main]\nport = <%= $port %>\n<% if $facts['os']['family'] == 'Debian' { -%>\nuser = www-data\n<% } else { -%>\nuser = nginx\n<% } -%>\n<% $list.each |$x| { -%>\nitem = \"<%= $x %>\"\n<% } -%>\n"
+  курсоры app.conf.epp: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл app.conf.epp: "<%- | String $name,\n      Integer $port = 80,\n| -%>\n# <%= $name %>\n[main]\nport = <%= $port %>\n<% if $facts['os']['family'] == 'Debian' { -%>\nuser = www-data\n<% } else { -%>\nuser = nginx\n<% } -%>\n<% $list.each |$x| { -%>\nitem = \"<%= $x %>\"\n<% } -%>\n"
+== работа
+  окно: 
+== клавиша Down
+  курсоры app.conf.epp: 1:0
+== клавиша Enter
+  вкладки: app.conf.epp+*
+  текст app.conf.epp: "<%- | String $name,\n\n      Integer $port = 80,\n| -%>\n# <%= $name %>\n[main]\nport = <%= $port %>\n<% if $facts['os']['family'] == 'Debian' { -%>\nuser = www-data\n<% } else { -%>\nuser = nginx\n<% } -%>\n<% $list.each |$x| { -%>\nitem = \"<%= $x %>\"\n<% } -%>\n"
+  курсоры app.conf.epp: 2:0
+  работы: подсветка
+== набрать "x"
+  текст app.conf.epp: "<%- | String $name,\n\nx      Integer $port = 80,\n| -%>\n# <%= $name %>\n[main]\nport = <%= $port %>\n<% if $facts['os']['family'] == 'Debian' { -%>\nuser = www-data\n<% } else { -%>\nuser = nginx\n<% } -%>\n<% $list.each |$x| { -%>\nitem = \"<%= $x %>\"\n<% } -%>\n"
+  курсоры app.conf.epp: 2:1
+== работа
+  работы: 

@@ -150,7 +150,7 @@ pub(super) fn grammars() -> Vec<Measure> {
             window.frame();
         });
         let text = window.headless.exec.read::<Text>(&path);
-        let language = text.and_then(|text| text.language);
+        let language = text.and_then(|text| text.language());
         let Some(grammar) = language.and_then(|language| language.grammar()) else {
             continue;
         };

@@ -19,7 +19,7 @@ use pepe_ui::{
 
 use super::journal::EditJournal;
 use crate::{
-    config::view::Language,
+    config::view::{Language, LanguageChain},
     exec::{
         AnyPublisher, ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
         view::{AreaId, AreaKey, FileQuestion, MoveAnimationXY, Place, PlaceId, Point},
@@ -54,7 +54,8 @@ pub struct TextView {
     pub history: Option<EditHistory>,
     /// Отметка файла, при которой содержимое и диск совпадали; `None` - файла не было.
     pub disk: Option<FileStamp>,
-    pub language: Option<Language>,
+    /// Языки текста; `None` и тогда, когда модуль внешнего языка выключен.
+    pub languages: Option<LanguageChain>,
     /// Прочитан ли файл как текст.
     pub is_supported: bool,
     pub line_break: &'static str,
@@ -70,16 +71,21 @@ impl TextView {
         self.snapshot.revision()
     }
 
-    /// Язык, по которому текст разбирают. Файл больше порога своего языка не разбирается.
-    pub fn parsed_as(&self) -> Option<Language> {
-        self.language
-            .filter(|language| self.snapshot.len_bytes() <= language.limit())
+    /// Язык текста, у шаблона - внешний.
+    pub fn language(&self) -> Option<Language> {
+        self.languages.as_ref().map(LanguageChain::main)
+    }
+
+    /// Языки, по которым текст разбирают. Файл больше порога своего языка не разбирается.
+    pub fn parsed_as(&self) -> Option<&LanguageChain> {
+        (self.languages.as_ref())
+            .filter(|languages| self.snapshot.len_bytes() <= languages.main().limit())
     }
 
     /// Язык, по которому текстом занимаются сервер языка и подсказки. Файл больше порога им не
     /// показывается.
     pub fn served_as(&self) -> Option<Language> {
-        self.language
+        self.language()
             .filter(|language| self.snapshot.len_bytes() <= language.served_limit())
     }
 
@@ -89,7 +95,7 @@ impl TextView {
         if self.is_supported && self.served_as().is_some() {
             return None;
         }
-        let language = self.language.filter(|_| self.is_supported);
+        let language = self.language().filter(|_| self.is_supported);
 
         Some(match language {
             Some(language) => {
@@ -113,7 +119,6 @@ impl PartialEq for TextView {
                 it.is_dirty,
                 it.temporary,
                 it.disk,
-                it.language,
                 it.wraps,
                 it.indentation,
             )
@@ -121,6 +126,7 @@ impl PartialEq for TextView {
 
         content(self) == content(other)
             && other_fields(self) == other_fields(other)
+            && self.languages == other.languages
             && self.save_folder == other.save_folder
     }
 }

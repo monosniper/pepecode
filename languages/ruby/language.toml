@@ -11,3 +11,6 @@ crate = "tree-sitter-ruby"
 version = "0.23.1"
 source = "src"
 highlights = ["queries/highlights.scm"]
+
+[content]
+first_line = ['^#!.*\bruby\b']

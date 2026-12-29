@@ -3,7 +3,8 @@
 редактору. От каждой в каталоге появляются библиотека `<имя>.so` с символом `tree_sitter_<имя>`,
 правила подсветки `<имя>.scm` и `<имя>.version` - из чего она собрана: собранная из того же заново
 не собирается. В файле `versions` - версии всех крейтов: по ним редактор узнаёт, что грамматики
-устарели. Исходники берутся из крейтов тех версий, что названы в описаниях.
+устарели. Исходники берутся из крейтов тех версий, что названы в описаниях, а у грамматики без
+крейта - из директории языка.
 
 Запуск: tools/grammars.py [каталог], по умолчанию $XDG_DATA_HOME/pepe/grammars
 (~/.local/share/pepe/grammars). `tools/grammars.py --versions` только печатает версии. Нужны python
@@ -42,9 +43,11 @@ def read_grammars():
 
 
 def crate_versions(grammars):
-    """Версии крейтов грамматик по имени крейта."""
+    """Версии крейтов грамматик по имени крейта; грамматики без крейта в них не входят."""
     versions = {}
     for language, grammar in grammars.items():
+        if "crate" not in grammar:
+            continue
         version = versions.setdefault(grammar["crate"], grammar["version"])
         if version != grammar["version"]:
             sys.exit(f"{language}: у крейта {grammar['crate']} две версии: {version} и {grammar['version']}")
@@ -52,8 +55,12 @@ def crate_versions(grammars):
 
 
 def versions_label(grammars):
-    """Крейты грамматик с версиями через пробел. То же считает crates/lib/build.rs."""
-    return " ".join(sorted(f"{crate}@{version}" for crate, version in crate_versions(grammars).items()))
+    """Крейты грамматик, а без крейта - языки, с версиями через пробел. То же считает
+    crates/lib/build.rs."""
+    versions = crate_versions(grammars)
+    versions.update((language, grammar["version"]) for language, grammar in grammars.items()
+                    if "crate" not in grammar)
+    return " ".join(sorted(f"{source}@{version}" for source, version in versions.items()))
 
 
 def find_packages(grammars):
@@ -84,9 +91,13 @@ def decompress_brotli(compressed, target):
         subprocess.run(["brotli", "-d", "-f", "-o", str(target), str(compressed)], check=True)
 
 
-def build(grammar, crates, temporary):
+def directory_of(language, grammar, crates):
+    """Откуда грамматика: каталог её крейта, а без крейта - директория языка."""
+    return crates[grammar["crate"]] if "crate" in grammar else ROOT / "languages" / language
+
+
+def build(grammar, source_path, temporary):
     name = grammar["name"]
-    source_path = crates[grammar["crate"]] / grammar["source"]
     parser = source_path / "parser.c"
     if not parser.exists():
         parser = temporary / f"{name}.parser.c"
@@ -98,13 +109,13 @@ def build(grammar, crates, temporary):
     subprocess.run(["nice", "-n", "15", *command], check=True)
 
 
-def highlights(grammar, grammars, crates):
+def highlights(owner, grammars, crates):
     """Правила подсветки самой грамматики. `<язык>:<путь>` - файл из крейта другого языка."""
     texts = []
-    for path in grammar["highlights"]:
+    for path in grammars[owner].get("highlights", []):
         language, _, path = path.rpartition(":")
-        crate = grammars[language]["crate"] if language else grammar["crate"]
-        texts.append((crates[crate] / path).read_text(encoding="utf-8"))
+        language = language or owner
+        texts.append((directory_of(language, grammars[language], crates) / path).read_text(encoding="utf-8"))
     return "\n".join(texts)
 
 
@@ -123,14 +134,15 @@ def main():
     with tempfile.TemporaryDirectory(dir=directory) as temporary:
         temporary = pathlib.Path(temporary)
 
-        def install(grammar):
+        def install(language):
+            grammar = grammars[language]
             name = grammar["name"]
-            version = f"{grammar['crate']} {grammar['version']} {grammar['source']} {COMPILER_FLAGS}\n"
+            version = f"{grammar.get('crate', language)} {grammar['version']} {grammar['source']} {COMPILER_FLAGS}\n"
             stamp, library = directory / f"{name}.version", directory / f"{name}.so"
             is_built = library.exists() and stamp.exists() and stamp.read_text() == version
             if not is_built:
-                build(grammar, crates, temporary)
-            (temporary / f"{name}.scm").write_text(highlights(grammar, grammars, crates), encoding="utf-8")
+                build(grammar, directory_of(language, grammar, crates) / grammar["source"], temporary)
+            (temporary / f"{name}.scm").write_text(highlights(language, grammars, crates), encoding="utf-8")
             # Файл заменяется, а не перезаписывается: открытый редактор держит прежний отображённым в
             # память.
             os.replace(temporary / f"{name}.scm", directory / f"{name}.scm")
@@ -139,7 +151,7 @@ def main():
                 stamp.write_text(version)
 
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
-            list(pool.map(install, grammars.values()))
+            list(pool.map(install, grammars))
         (temporary / "versions").write_text(versions_label(grammars) + "\n")
         os.replace(temporary / "versions", directory / "versions")
     print(f"грамматик: {len(grammars)}, каталог: {directory}")

@@ -14,3 +14,6 @@ crate = "tree-sitter-bash"
 version = "0.25.1"
 source = "src"
 highlights = ["queries/highlights.scm"]
+
+[content]
+first_line = ['^#!.*\b(ba|da|k|z)?sh\b']

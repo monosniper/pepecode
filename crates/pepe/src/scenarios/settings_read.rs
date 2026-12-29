@@ -233,7 +233,7 @@ fn switching_off_a_language_without_a_server_is_ignored() {
         assert_eq!(h.notice(), None);
         h.open("a.go", false);
         h.open("b.rs", false);
-        let language = |h: &Harness, name| h.see::<Text>(&h.path(name)).unwrap().language;
+        let language = |h: &Harness, name| h.see::<Text>(&h.path(name)).unwrap().language();
         assert_eq!(language(h, "a.go"), Some(Language::Go));
         assert_eq!(language(h, "b.rs"), None);
     });

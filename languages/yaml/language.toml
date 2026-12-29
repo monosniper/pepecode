@@ -12,3 +12,6 @@ crate = "tree-sitter-yaml"
 version = "0.7.2"
 source = "src"
 highlights = ["queries/highlights.scm"]
+
+[content]
+first_line = ['^---(\s|$)', '^- \S', '''^("[^"]*"|'[^']*'|[\w./-]+):(\s|$)''']

@@ -605,6 +605,27 @@ fn answered_line_counts(h: &Harness) -> Vec<Option<usize>> {
     lines.collect()
 }
 
+/// Язык файла, которого не видно по имени, узнаётся по прочитанному, а чужой текст - по нему самому.
+#[test]
+fn pieces_are_colored_by_the_language_of_their_text() {
+    in_both_orders(&[("a.tpl", "{\"a\": 1}"), ("b.tpl", "слова")], |h| {
+        for name in ["a.tpl", "b.tpl"] {
+            ask_colors(h, name, false);
+            h.settle();
+        }
+        let path = h.path("b.tpl");
+        let text = pepe_core::Buffer::decoded(&path, b"{{ .a }}", None).snapshot();
+        h.exec
+            .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
+                path,
+                from_tabs: false,
+                text: Some(text),
+            }));
+        h.settle();
+        assert_eq!(answered_line_counts(h), [Some(1), None, Some(1)]);
+    });
+}
+
 #[test]
 fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
     let long = "// раз\n".repeat(Language::Rust.limit() / 10 + 1);

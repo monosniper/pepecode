@@ -1,0 +1,22 @@
+name = "ERB"
+order = 29
+extensions = ["erb"]
+icon = "logo-ruby"
+icon_color = "markup"
+block_comment = ["<%#", "%>"]
+indent = 2
+nested = ["ruby"]
+
+[template]
+open = "<%"
+close = "%>"
+text = ["content"]
+order = 1
+extensions = ["tpl", "tmpl", "template"]
+
+[grammar]
+name = "embedded_template"
+crate = "tree-sitter-embedded-template"
+version = "0.25.0"
+source = "src"
+highlights = ["queries/highlights.scm"]

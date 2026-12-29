@@ -178,7 +178,8 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, text).unwrap();
         let snapshot = pepe_core::Buffer::open(&path).unwrap().snapshot();
-        let parsed = parse_snapshot(&mut HashMap::new(), language, &snapshot, None).unwrap();
+        let parsed =
+            parse_snapshot(&mut HashMap::new(), &language.into(), &snapshot, None).unwrap();
         let symbols = parsed.syntax_tree.unwrap().declarations();
 
         (symbols.iter())
@@ -335,7 +336,8 @@ mod tests {
         let path = dir.join("a.rs");
         std::fs::write(&path, "// ы\n/* ы😀 */ fn run() {\n}\n").unwrap();
         let snapshot = pepe_core::Buffer::open(&path).unwrap().snapshot();
-        let parsed = parse_snapshot(&mut HashMap::new(), Language::Rust, &snapshot, None).unwrap();
+        let parsed =
+            parse_snapshot(&mut HashMap::new(), &Language::Rust.into(), &snapshot, None).unwrap();
         let [symbol] = &parsed.syntax_tree.unwrap().declarations()[..] else {
             panic!("символ один");
         };

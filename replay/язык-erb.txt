@@ -1,0 +1,25 @@
+# Цвета языка erb и языка результата под ним: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл site.html.erb
+    <%# Список %>
+    <ul class="<%= @kind %>">
+    <% @items.each do |item| -%>
+      <li id="i<%= item.id %>"><%= item.name.upcase %></li>
+    <% end -%>
+    </ul>
+    <% if @a && !b %><b><%= link_to "x", y, class: 1 %></b><% elsif c %>1<% else %>2<% end %>
+сеанс
+    tab <проект>/site.html.erb
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

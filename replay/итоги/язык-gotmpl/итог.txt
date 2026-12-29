@@ -1,0 +1,38 @@
+== начало
+  вкладки: values.yaml.tmpl*
+  текст values.yaml.tmpl: "{{- /* Значения */ -}}\nname: {{ .Values.name | default \"a\" | quote }}\nports:\n  {{- range $i, $p := .Values.ports }}\n  - port: {{ $p.number }}\n    name: \"p-{{ $i }}\"\n  {{- end }}\non: true\n"
+  курсоры values.yaml.tmpl: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл values.yaml.tmpl: "{{- /* Значения */ -}}\nname: {{ .Values.name | default \"a\" | quote }}\nports:\n  {{- range $i, $p := .Values.ports }}\n  - port: {{ $p.number }}\n    name: \"p-{{ $i }}\"\n  {{- end }}\non: true\n"
+== работа
+  окно: 
+== клавиша Down
+  курсоры values.yaml.tmpl: 1:0
+== клавиша Enter
+  вкладки: values.yaml.tmpl+*
+  текст values.yaml.tmpl: "{{- /* Значения */ -}}\n\nname: {{ .Values.name | default \"a\" | quote }}\nports:\n  {{- range $i, $p := .Values.ports }}\n  - port: {{ $p.number }}\n    name: \"p-{{ $i }}\"\n  {{- end }}\non: true\n"
+  курсоры values.yaml.tmpl: 2:0
+  работы: подсветка
+== набрать "x"
+  текст values.yaml.tmpl: "{{- /* Значения */ -}}\n\nxname: {{ .Values.name | default \"a\" | quote }}\nports:\n  {{- range $i, $p := .Values.ports }}\n  - port: {{ $p.number }}\n    name: \"p-{{ $i }}\"\n  {{- end }}\non: true\n"
+  курсоры values.yaml.tmpl: 2:1
+== работа
+  работы: 

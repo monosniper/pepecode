@@ -48,7 +48,7 @@ pub fn file_symbols<'a>(
     }
     let has_grammar = text
         .parsed_as()
-        .is_some_and(|language| language.grammar().is_some());
+        .is_some_and(|languages| languages.main().grammar().is_some());
     let is_parsed_without_tree = views
         .read::<ParsedTree>(path)
         .is_some_and(|tree| tree.0.is_none());
