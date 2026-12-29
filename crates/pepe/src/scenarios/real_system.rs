@@ -1206,8 +1206,9 @@ fn server_dead_at_once_is_not_raised_again() {
         project.turn(Duration::from_millis(50));
     }
     // Конец процесса и решение, запускать ли сервер снова, - одна обработка события.
+    // Остаётся слежка за каталогом проекта и за каталогом его настроек.
     project.wait_until("подписка мёртвого снята", |exec| {
-        exec.subscriptions().len() < 2
+        exec.subscriptions().len() == 2
     });
     assert_eq!(project.on_disk("starts").lines().count(), 1);
 }

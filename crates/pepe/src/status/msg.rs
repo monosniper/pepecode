@@ -1,10 +1,25 @@
 use std::path::PathBuf;
 
-use crate::exec::view::WorkId;
+use pepe_lib::{config::settings::SettingsScope, lang::file_languages::FileRule};
+
+use crate::{exec::view::WorkId, system::ClipboardRead};
+
+/// Правило, которое добавили для показанного файла.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddedRule {
+    pub scope: SettingsScope,
+    pub rule: FileRule,
+    /// Шаблон правила, под которое файл подходит раньше: действует оно, а не новое.
+    pub first_pattern: Option<String>,
+}
 
 /// Что показать в строке статуса. Сообщение исчезает при следующей команде тексту или его записи.
 #[derive(Debug)]
 pub enum StatusMsg {
+    /// Правило языка, добавленное из строки статуса, записано.
+    RuleAdded(AddedRule),
+    /// Содержимое буфера обмена для поиска в списке языков.
+    LanguagePasted(ClipboardRead),
     Show(String),
     /// Убрать сообщение.
     Clear,

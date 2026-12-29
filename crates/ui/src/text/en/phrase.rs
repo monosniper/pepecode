@@ -4,7 +4,7 @@ use std::fmt::{self, Display, Formatter};
 
 use super::text;
 use crate::text::{
-    CountNoun, LfsKind, Phrase, UiText,
+    CountNoun, LfsKind, Phrase, UiText, capitalized,
     phrase::{act_names, listed},
 };
 use pepe_core::PatternErrorKind;
@@ -185,6 +185,40 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoColor(name) => write!(f, "no color \"{name}\""),
         Phrase::BadColor(value) => write!(f, "color \"{value}\" isn't in the #rrggbb format"),
         Phrase::SettingsLine { line, problem } => write!(f, "Settings, line {line}: {problem}"),
+        Phrase::ProjectSettingsLine { line, problem } => {
+            write!(f, "Project settings, line {line}: {problem}")
+        }
+        Phrase::NoProjectSetting(key) => write!(f, "projects have no setting \"{key}\""),
+        Phrase::NoSuchLanguage(name) => write!(f, "no language \"{name}\""),
+        Phrase::ReversedPatternRange(start, end) => {
+            write!(f, "the range {start}-{end} is reversed")
+        }
+        Phrase::RuleSkipped(problem) => {
+            write!(
+                f,
+                "{} - the rule is skipped",
+                capitalized(&problem.to_string())
+            )
+        }
+        Phrase::EarlierRule(pattern) => {
+            write!(
+                f,
+                "The file matches an earlier rule, {pattern}, and that one applies"
+            )
+        }
+        Phrase::LanguageListNote {
+            accept,
+            close,
+            below,
+        } => {
+            write!(f, "{accept} to choose, {close} to close")?;
+            match below {
+                0 => Ok(()),
+                below => write!(f, " · {below} more below"),
+            }
+        }
+        Phrase::OnlyThisFile(name) => write!(f, "Only this file: {name}"),
+        Phrase::AlwaysOpen(pattern) => write!(f, "Always open {pattern} as…"),
         Phrase::NoTheme(value) => write!(f, "no theme \"{value}\""),
         Phrase::NoStyle(value) => write!(f, "no highlighting style \"{value}\""),
         Phrase::NoLanguage(value) => {
@@ -395,15 +429,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "the review copy has uncommitted changes; to set them aside: git -C {worktree} stash -u"
         ),
         Phrase::NotSaved(path) => write!(f, "Couldn't save {path}"),
-        Phrase::Capitalized(text) => {
-            let text = text.to_string();
-            let mut chars = text.chars();
-            if let Some(first) = chars.next() {
-                write!(f, "{}", first.to_uppercase())?;
-            }
-
-            f.write_str(chars.as_str())
-        }
+        Phrase::Capitalized(text) => f.write_str(&capitalized(&text.to_string())),
         Phrase::VersionIsOut(number) => write!(f, "Version {number} is available"),
         Phrase::YouHaveVersion(number) => write!(f, "You have {number}"),
         Phrase::DownloadOf(number) => write!(f, "Downloading {number}"),

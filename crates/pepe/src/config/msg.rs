@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
-use pepe_lib::{config::settings::Settings, infra::failure::Failure};
+use pepe_lib::{
+    config::settings::{Settings, SettingsScope},
+    infra::failure::Failure,
+    lang::file_languages::{AssignedLanguage, FileRule, RuleEdit},
+};
 
 #[cfg(test)]
 use super::view::Language;
@@ -29,16 +33,31 @@ pub enum ConfigMsg {
     },
     /// Записать значения в файл настроек; `None` удаляет строки ключа.
     Store(Vec<(String, Option<String>)>),
-    /// Чем кончилась запись значений: новый текст файла или текст отказа.
-    Stored(Reply<DiskReply>),
+    /// Чем кончилась запись значений в файл настроек: новый его текст или текст отказа.
+    Stored(SettingsScope, Reply<DiskReply>),
+    /// Изменить список правил "шаблон пути → язык" и записать его. Действует сразу.
+    EditFileRules(SettingsScope, RuleEdit),
+    /// Добавить правило, выбранное для файла `path`, и сообщить об этом, когда оно записано. Язык,
+    /// выбранный только для этого файла, забывается.
+    AddRuleForFile {
+        scope: SettingsScope,
+        rule: FileRule,
+        path: PathBuf,
+    },
+    /// Язык одного открытого файла, пока его не закроют.
+    ChooseLanguage(PathBuf, AssignedLanguage),
     /// Открыть вкладку файла настроек; если файла нет, она открывается с образцом.
     OpenFile,
+    /// Открыть вкладку файла настроек проекта. Пока он не появился, говорит об этом.
+    OpenProjectFile,
     /// Открыть код своей проверки: путь из её команды, от корня проекта или с `~`.
     OpenCheck(String),
     /// Добавить свою проверку: записать её строки в настройки и открыть образец её кода.
     AddCheck,
-    /// Файл настроек перечитан после сброса; число - `apply_count`, при котором чтение начато.
-    Reread(u64, Answer<Result<String, Failure>>),
+    /// Файл настроек прочитан: сменился проект или сам файл, `Config` сброшен. Число -
+    /// `apply_count`, при котором чтение начато; `None` вместо текста - файла нет, и настройки
+    /// остаются прежними.
+    Reread(SettingsScope, u64, Answer<Result<Option<String>, Failure>>),
     /// Язык интерфейса из применённого текста уже действует.
     LanguageChanged,
 }

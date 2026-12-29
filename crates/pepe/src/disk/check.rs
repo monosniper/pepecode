@@ -6,6 +6,7 @@ use super::{
     RECENT_WRITE, RELOAD, SavedContent, same_history,
 };
 use crate::{
+    config::view::SettingsFiles,
     exec::{
         Cx,
         view::Project,
@@ -176,13 +177,15 @@ impl Disk {
         }
     }
 
-    /// Следит за каждым каталогом, чьё содержимое показано или открыто. Слежка, которая ещё нужна,
+    /// Следит за каждым каталогом, чьё содержимое показано или открыто, и за каталогами файлов
+    /// настроек. Слежка, которая ещё нужна,
     /// не перезапускается: иначе потерялись бы её ещё не разобранные события.
     pub(super) fn update_watches(&mut self, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&());
         let folders = cx.read::<ExpandedFolders>(&()).into_iter().flatten();
         let files = cx.ids::<Text>().filter(|path| !is_untitled(path));
-        let parents = files.filter_map(|path| path.parent());
+        let settings_files = cx.read::<SettingsFiles>(&()).into_iter().flatten();
+        let parents = (files.chain(settings_files)).filter_map(|path| path.parent());
         let dirs = root.into_iter().chain(folders).map(PathBuf::as_path);
         let dirs = dirs
             .chain(parents)

@@ -183,8 +183,8 @@
 
 # servers.9.35 токены закрытого текста висят
 @ servers/follow.rs
+         self.outlines.remove(path, cx);
 -        self.tokens.remove(path, cx);
-         let reason = match is_open {
 
 # servers.9.36 замечания не едут за правкой
 @ servers/text_info.rs

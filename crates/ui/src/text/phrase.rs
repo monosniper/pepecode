@@ -139,6 +139,29 @@ pub enum Phrase {
         line: usize,
         problem: Arc<Wording>,
     },
+    /// То же о файле настроек проекта.
+    ProjectSettingsLine {
+        line: usize,
+        problem: Arc<Wording>,
+    },
+    NoProjectSetting(Arc<str>),
+    /// Нет языка с таким именем.
+    NoSuchLanguage(Arc<str>),
+    /// Отрезок набора `[z-a]` кончается раньше, чем начинается.
+    ReversedPatternRange(Arc<str>, Arc<str>),
+    /// Почему правило не действует; причина начинается со строчной буквы.
+    RuleSkipped(Arc<Wording>),
+    /// Файл раньше подходит под правило с этим шаблоном.
+    EarlierRule(Arc<str>),
+    /// Подвал списка языков: клавиши и сколько строк ниже видимых.
+    LanguageListNote {
+        accept: Arc<str>,
+        close: Arc<str>,
+        below: usize,
+    },
+    OnlyThisFile(Arc<str>),
+    /// Заголовок выбора языка для нового правила с этим шаблоном.
+    AlwaysOpen(Arc<str>),
     NoTheme(Arc<str>),
     NoStyle(Arc<str>),
     NoLanguage(Arc<str>),

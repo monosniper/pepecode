@@ -89,8 +89,8 @@ pub struct Requirements {
     /// Идущие установки по номеру.
     installations: BTreeMap<u64, (MissingRequirement, PendingQuestion)>,
     install_number: u64,
-    /// Номера открытий текстов, грамматика которых уже проверена.
-    checked_texts: BTreeMap<PathBuf, u64>,
+    /// Номер открытия и язык текста, грамматику которого уже проверили.
+    checked_texts: BTreeMap<PathBuf, (u64, Option<Language>)>,
 }
 
 views_from_state! { Requirements {
@@ -523,15 +523,15 @@ impl Component for Requirements {
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
             ViewId::Text(path) => {
-                let opening_id = cx.read::<Text>(path).map(|text| text.opening_id);
-                let Some(opening_id) = opening_id else {
+                let text = cx.read::<Text>(path);
+                let Some(opening) = text.map(|text| (text.opening_id, text.language())) else {
                     self.checked_texts.remove(path);
                     return;
                 };
-                if self.checked_texts.get(path) == Some(&opening_id) {
+                if self.checked_texts.get(path) == Some(&opening) {
                     return;
                 }
-                self.checked_texts.insert(path.clone(), opening_id);
+                self.checked_texts.insert(path.clone(), opening);
                 if self.requirements().is_some() {
                     self.queue_grammar(path, cx);
                     self.ask_next(cx);

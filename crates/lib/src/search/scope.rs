@@ -3,6 +3,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::files::path_pattern::{PathPattern, PatternSyntax, lowercase};
+
 /// Маска всех файлов: так поле маски показывает, что её нет.
 pub const ANY_FILE: &str = "*";
 
@@ -66,30 +68,14 @@ impl SearchScope {
 #[derive(Clone, Debug)]
 pub struct FileMask {
     text: String,
-    included: Vec<Pattern>,
-    excluded: Vec<Pattern>,
+    included: Vec<PathPattern>,
+    excluded: Vec<PathPattern>,
 }
 
 impl PartialEq for FileMask {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text
     }
-}
-
-#[derive(Clone, Debug)]
-enum Pattern {
-    /// `*.php`: имя кончается этими символами. Самый частый образец сверяется без перебора.
-    NameSuffix(String),
-    Name(Vec<Token>),
-    /// Части пути между `/`; `None` - `**`.
-    Path(Vec<Option<Vec<Token>>>),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Token {
-    Char(char),
-    AnyChar,
-    AnyChars,
 }
 
 /// В образце ошибка: после `!` ничего нет или под путь не подойдёт ни один файл.
@@ -100,13 +86,15 @@ impl FileMask {
     /// Разбирает набранное; `None` - маски нет: набрано `ANY_FILE` или только пробелы и запятые.
     pub fn parse(text: &str) -> Result<Option<Self>, InvalidMask> {
         let (mut included, mut excluded, mut parts) = (Vec::new(), Vec::new(), Vec::new());
+        let parse =
+            |text| PathPattern::parse(text, PatternSyntax::Wildcards).map_err(|_| InvalidMask);
         for part in text.split(',').map(str::trim) {
             if part.is_empty() {
                 continue;
             }
             match part.strip_prefix('!') {
-                Some(pattern) => excluded.push(Pattern::parse(pattern.trim_start())?),
-                None => included.push(Pattern::parse(part)?),
+                Some(pattern) => excluded.push(parse(pattern.trim_start())?),
+                None => included.push(parse(part)?),
             }
             parts.push(part);
         }
@@ -129,131 +117,13 @@ impl FileMask {
             return false;
         };
         let name = lowercase(&name.to_string_lossy());
-        let has_match = |patterns: &[Pattern]| {
+        let has_match = |patterns: &[PathPattern]| {
             let mut patterns = patterns.iter();
 
-            patterns.any(|pattern| pattern.matches(&name, path))
+            patterns.any(|pattern| pattern.matches(&name, Some(path)))
         };
 
         (self.included.is_empty() || has_match(&self.included)) && !has_match(&self.excluded)
-    }
-}
-
-/// Строчные буквы без ограничения ASCII; обычное имя - без перебора символов Юникода.
-fn lowercase(text: &str) -> String {
-    match text.is_ascii() {
-        true => text.to_ascii_lowercase(),
-        false => text.to_lowercase(),
-    }
-}
-
-impl Pattern {
-    fn parse(text: &str) -> Result<Self, InvalidMask> {
-        let text = lowercase(text);
-        if !text.contains('/') {
-            if text.is_empty() {
-                return Err(InvalidMask);
-            }
-            let suffix = text
-                .strip_prefix('*')
-                .filter(|suffix| !suffix.contains(['*', '?']));
-
-            return Ok(match suffix {
-                Some(suffix) => Pattern::NameSuffix(suffix.to_owned()),
-                None => Pattern::Name(tokens(&text)),
-            });
-        }
-        let path = text.strip_prefix('/').unwrap_or(&text);
-        let (path, is_directory) = match path.strip_suffix('/') {
-            Some(path) => (path, true),
-            None => (path, false),
-        };
-        let mut parts = Vec::new();
-        for part in path.split('/') {
-            parts.push(match part {
-                "" | "." | ".." => return Err(InvalidMask),
-                "**" => None,
-                part => Some(tokens(part)),
-            });
-        }
-        if is_directory {
-            parts.push(None);
-        }
-
-        Ok(Pattern::Path(parts))
-    }
-
-    /// `name` - имя файла `path` строчными буквами.
-    fn matches(&self, name: &str, path: &Path) -> bool {
-        match self {
-            Pattern::NameSuffix(suffix) => name.ends_with(suffix),
-            Pattern::Name(tokens) => is_match(tokens, name),
-            Pattern::Path(parts) => {
-                let names = path.iter().map(|name| lowercase(&name.to_string_lossy()));
-                let names: Vec<String> = names.collect();
-
-                is_path_match(parts, &names)
-            }
-        }
-    }
-}
-
-fn tokens(text: &str) -> Vec<Token> {
-    let mut tokens: Vec<Token> = (text.chars())
-        .map(|char| match char {
-            '*' => Token::AnyChars,
-            '?' => Token::AnyChar,
-            char => Token::Char(char),
-        })
-        .collect();
-    tokens.dedup_by(|next, token| *token == Token::AnyChars && next == token);
-
-    tokens
-}
-
-/// Подходит ли имя под образец целиком. Возврат только к последней `*`: времени уходит не больше
-/// произведения длин.
-fn is_match(tokens: &[Token], name: &str) -> bool {
-    let (mut token_index, mut rest) = (0, name.chars());
-    let mut last_star: Option<(usize, std::str::Chars)> = None;
-    loop {
-        match (tokens.get(token_index), rest.clone().next()) {
-            (Some(Token::AnyChars), _) => {
-                token_index += 1;
-                last_star = Some((token_index, rest.clone()));
-                continue;
-            }
-            (None, None) => return true,
-            (Some(Token::AnyChar), Some(_)) => {
-                (token_index, _) = (token_index + 1, rest.next());
-                continue;
-            }
-            (Some(Token::Char(expected)), Some(char)) if *expected == char => {
-                (token_index, _) = (token_index + 1, rest.next());
-                continue;
-            }
-            _ => {}
-        }
-        let Some((star_index, after_star)) = &mut last_star else {
-            return false;
-        };
-        if after_star.next().is_none() {
-            return false;
-        }
-        (token_index, rest) = (*star_index, after_star.clone());
-    }
-}
-
-/// То же для пути по частям: `**` (`None`) заменяет любое число директорий, а в конце - хотя бы одно
-/// имя.
-fn is_path_match(parts: &[Option<Vec<Token>>], names: &[String]) -> bool {
-    match parts.split_first() {
-        None => names.is_empty(),
-        Some((None, [])) => !names.is_empty(),
-        Some((None, rest)) => (0..names.len()).any(|start| is_path_match(rest, &names[start..])),
-        Some((Some(tokens), rest)) => names
-            .split_first()
-            .is_some_and(|(name, names)| is_match(tokens, name) && is_path_match(rest, names)),
     }
 }
 

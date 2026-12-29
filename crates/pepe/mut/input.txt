@@ -273,8 +273,8 @@
 
 # input.4.52 кодировка под указателем не подсвечена
 @ status/bar.rs
--                if self.hovered == Some(HitSpot::Encoding) {
-+                if self.hovered == Some(HitSpot::Unnamed) {
+-                if self.hovered == Some(spot) || is_open {
++                if is_open {
 
 # input.4.53 свёртка щелчком по значку прокручивает к курсору и молчит
 @ texts/pointer.rs

@@ -11,6 +11,15 @@ pub use language::{LanguageChoice, UiLanguage, language, set_language};
 pub use phrase::{CountNoun, LfsKind, Phrase, shown};
 pub use wording::Wording;
 
+/// Текст с заглавной первой буквой.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+
+    (chars.next()).map_or(String::new(), |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 /// Текст интерфейса без подстановок.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiText {
@@ -264,6 +273,42 @@ pub enum UiText {
     NoLigatures,
     FindFont,
     MonospacedFonts,
+    EmptyPattern,
+    BadPatternPart,
+    UnclosedPatternSet,
+    EmptyPatternSet,
+    RuleWithoutLanguage,
+    /// Группа правил "шаблон пути → язык".
+    FileRules,
+    FileRulesNote,
+    ForThisProject,
+    ForAllProjects,
+    PatternColumn,
+    RuleLanguage,
+    ResultLanguage,
+    ResultPlaceholder,
+    AddRule,
+    DeleteRule,
+    RulesOrderNote,
+    RulesPatternNote,
+    RulesStoredIn,
+    FindLanguage,
+    TemplateLanguages,
+    HasResultLanguage,
+    /// Язык результата не назван.
+    ResultByFile,
+    AlwaysOpenAs,
+    WhichFiles,
+    ByExtension,
+    ByFileName,
+    ByPath,
+    WhereToStoreRule,
+    ThenChooseLanguage,
+    RuleAdded,
+    OpenRules,
+    NoProjectForRules,
+    NoProjectSettingsYet,
+    ProjectSettingsTemplate,
     EditorGroup,
     InlayHints,
     InlayHintsNote,

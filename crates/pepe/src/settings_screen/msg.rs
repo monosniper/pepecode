@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_lib::infra::failure::Failure;
+use pepe_lib::{config::settings::SettingsScope, infra::failure::Failure};
 use pepe_ui::draw::CodeFontInfo;
 
 use crate::{
@@ -16,6 +16,8 @@ pub enum SettingsScreenMsg {
     Toggle { connections: bool },
     /// Открыть форматирование модуля языка с этим номером.
     ShowFormat(usize),
+    /// Открыть правила "шаблон пути → язык" проекта или общие.
+    ShowFileRules(SettingsScope),
     /// Браузер открыл ссылку или не смог.
     LinkOpened(Answer<Result<(), Failure>>),
     /// Узел GitLab из адреса удалённого этого проекта.
@@ -59,4 +61,8 @@ pub enum PasteField {
     Gitlab,
     KeySearch,
     FontSearch,
+    /// Шаблон пути в правиле языка.
+    RulePattern,
+    /// Поиск в списке языков правила.
+    LanguageSearch,
 }

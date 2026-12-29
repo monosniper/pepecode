@@ -203,7 +203,10 @@ impl Servers {
         else {
             return;
         };
-        let settings = (languages.clone(), Arc::clone(&tools.servers));
+        let settings = (
+            languages.enabled_modules().clone(),
+            Arc::clone(&tools.servers),
+        );
         if self.applied_settings.as_ref() == Some(&settings) {
             return;
         }

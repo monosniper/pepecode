@@ -1,10 +1,15 @@
 //! Собирает строки разделов для показа, определяет место экрана под указателем и прокручивает
 //! колонку раздела.
 
-use pepe_ui::draw::parts::{
-    ConnectionsView, about_extent, about_span, connections_extent, connections_span, form_extent,
-    keys_extent,
+use pepe_ui::{
+    draw::parts::{
+        ConnectionsView, about_extent, about_span, connections_extent, connections_span,
+        form_extent, keys_extent,
+    },
+    text::t,
 };
+
+use crate::widget::with_measuring_pen;
 
 use super::*;
 
@@ -48,12 +53,78 @@ impl SettingsScreen {
             .get(&())
             .and_then(|screen| screen.expanded_format);
 
-        rows::rows(
+        let mut rows = rows::rows(
             (section, expanded_format),
             (&inputs.settings, inputs.views.fonts().code_font_status()),
             self.cards.as_ref(),
             row_inputs,
-        )
+        );
+        if section == LANGUAGES {
+            rows.extend(self.rule_rows(inputs));
+        }
+
+        rows
+    }
+
+    /// Даёт `show` описание экрана с разделом из строк: с полем, которое правят, и раскрытым списком.
+    pub(super) fn with_rows_view<R>(
+        &self,
+        screen: &OpenScreen,
+        (inputs, now): (&ScreenInputs, Instant),
+        show: impl FnOnce(&Painter, &SettingsView<RowAction>) -> R,
+    ) -> R {
+        let rows = self.shown_rows(screen, inputs);
+        let gitlab_input = screen.gitlab.as_ref().map(Field::input);
+        let edited_input = gitlab_input.or_else(|| screen.rules.pattern_input());
+        let fonts = self.found_fonts(screen, &inputs.settings);
+        let languages = rules::found_languages(screen, inputs);
+        let mut settings_view =
+            self.settings_view(screen, (inputs, now), Body::Rows(&rows), edited_input);
+        settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
+        settings_view.languages = rules::list_view(screen, &rows, languages.as_ref(), now);
+
+        with_measuring_pen(inputs.style, inputs.views.fonts(), |painter| {
+            show(painter, &settings_view)
+        })
+    }
+
+    /// Высота точки `point` от верха колонки раздела вместе с прокрученным.
+    pub(super) fn column_y(
+        &self,
+        screen: &OpenScreen,
+        (inputs, now): (&ScreenInputs, Instant),
+        point: Point,
+    ) -> f64 {
+        let rect = self.screen_rect(&inputs.views);
+        let (_, visible_height, _) = self.column_extent(screen, inputs);
+        let body_top = (rect.top + rect.height) as f64 - visible_height;
+
+        point.y - body_top + screen.list_scroll.drawn_top(now)
+    }
+
+    /// Подсказка у кнопки удаления правила в строке `row`.
+    pub(super) fn delete_tooltip(
+        &self,
+        screen: &OpenScreen,
+        (inputs, now): (&ScreenInputs, Instant),
+        row: usize,
+    ) -> Option<TooltipContent> {
+        let rect = self.with_rows_view(screen, (inputs, now), |painter, view| {
+            (self.layout(&inputs.views)).rule_part(painter, view, (row, RowPart::Delete))
+        })?;
+
+        Some(TooltipContent {
+            text: TooltipText::Button {
+                name: t(UiText::DeleteRule),
+                action: None,
+            },
+            anchor: Rect::new(
+                rect.left.into(),
+                rect.top.into(),
+                rect.width.into(),
+                rect.height as f64,
+            ),
+        })
     }
 
     /// Что известно о подключении к GitLab узла из настроек или из адреса удалённого проекта.
@@ -142,6 +213,7 @@ impl SettingsScreen {
             file: &inputs.file,
             editing: edited_input,
             font_list: None,
+            languages: None,
         }
     }
 
@@ -182,15 +254,9 @@ impl SettingsScreen {
 
                 layout.under(&painter, &settings_view, point)
             }
-            _ => {
-                let rows = self.shown_rows(screen, inputs);
-                let fonts = self.found_fonts(screen, &inputs.settings);
-                let mut settings_view =
-                    self.settings_view(screen, (inputs, now), Body::Rows(&rows), None);
-                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
-
-                layout.under(&painter, &settings_view, point)
-            }
+            _ => self.with_rows_view(screen, (inputs, now), |painter, settings_view| {
+                layout.under(painter, settings_view, point)
+            }),
         }
     }
 
@@ -225,15 +291,9 @@ impl SettingsScreen {
 
                 layout.field(&painter, &settings_view, index)
             }
-            _ => {
-                let rows = self.shown_rows(screen, inputs);
-                let fonts = self.found_fonts(screen, &inputs.settings);
-                let mut settings_view =
-                    self.settings_view(screen, (inputs, now), Body::Rows(&rows), None);
-                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
-
-                layout.field(&painter, &settings_view, index)
-            }
+            _ => self.with_rows_view(screen, (inputs, now), |painter, settings_view| {
+                layout.field(painter, settings_view, index)
+            }),
         }
     }
 

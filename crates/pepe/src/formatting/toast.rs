@@ -10,13 +10,16 @@ use pepe_ui::{
     text::{Phrase, UiText, shown, t},
 };
 
-use super::{Formatting, view::TOAST_TIME};
+use super::{
+    Formatting,
+    view::{FORMAT_TOAST, TOAST_TIME},
+};
 use crate::{
     config::view::Style,
     exec::{
-        ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
+        ComputeView, Cx, TrackingReader, ViewReader,
         input::{Button, CursorIcon, HitInfo, HitSpot, Input},
-        view::{Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceView, Point, Rect, Window},
+        view::{Area, AreaKey, AreaKind, AreaView, Place, PlaceView, Point, Rect, Window},
     },
     settings_screen::msg::SettingsScreenMsg,
     status::view::STATUS_AREA,
@@ -27,11 +30,6 @@ use crate::{
         view::TOASTS_AREA,
     },
     widget::with_measuring_pen,
-};
-
-pub(super) const FORMAT_TOAST: AreaKey = AreaKey {
-    component: ComponentId::Formatting,
-    area: AreaId::Toasts,
 };
 
 /// Что делает кнопка уведомления.

@@ -229,6 +229,12 @@ impl SettingsScreen {
         if screen.font_list.is_some() {
             return self.font_list_action(action, cx);
         }
+        if screen.rules.is_list_open() {
+            return self.language_list_action(action, cx);
+        }
+        if screen.rules.is_pattern_edited() {
+            return self.pattern_action(action, cx);
+        }
         if screen.gitlab.is_some() {
             if matches!(action, KeyAction::ListAccept | KeyAction::CommonCancel) {
                 return self.submit_gitlab(cx);
@@ -335,7 +341,8 @@ impl SettingsScreen {
                 self.apply_keys_outcome(KeysOutcome::SearchChanged, cx);
             }
             Some(FocusedField::Fonts) => self.font_query_changed(cx),
-            Some(FocusedField::Gitlab) | None => {}
+            Some(FocusedField::Languages) => self.language_query_changed(cx),
+            Some(FocusedField::Gitlab | FocusedField::RulePattern) | None => {}
         }
     }
 
@@ -362,6 +369,8 @@ impl SettingsScreen {
             Some(FocusedField::Gitlab) => target == PasteField::Gitlab,
             Some(FocusedField::Keys { .. }) => target == PasteField::KeySearch,
             Some(FocusedField::Fonts) => target == PasteField::FontSearch,
+            Some(FocusedField::RulePattern) => target == PasteField::RulePattern,
+            Some(FocusedField::Languages) => target == PasteField::LanguageSearch,
             None => false,
         };
         if is_target {

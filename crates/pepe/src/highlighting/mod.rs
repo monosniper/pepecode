@@ -168,6 +168,10 @@ impl Highlighting {
         let Some((text, languages)) = text.and_then(|text| Some((text, text.parsed_as()?))) else {
             return self.forget(path, cx);
         };
+        let is_another_language = |request: &ParseRequest| request.languages != *languages;
+        if self.requests.get(path).is_some_and(is_another_language) {
+            self.forget_tree(path, cx);
+        }
         let revision = text.revision();
         if let Some(parsed_revision) = self
             .parsed_texts
@@ -198,6 +202,17 @@ impl Highlighting {
                 self.request_parse(path, cx);
             }
             self.prioritize_visible(cx);
+        }
+    }
+
+    /// Текст разбирается на другом языке: прежнее дерево не годится, а прежние цвета стоят, пока не
+    /// готовы новые.
+    fn forget_tree(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        self.requests.remove(path);
+        cx.cancel(request_slot(path));
+        self.trees.remove(path, cx);
+        if let Some(parsed_text) = self.parsed_texts.get_mut(path, cx) {
+            parsed_text.syntax_tree = None;
         }
     }
 

@@ -30,7 +30,7 @@ use pepe_ui::text::{self, UiLanguage};
 use crate::{
     config::{
         msg::ConfigMsg,
-        view::{Language, ToolCommands},
+        view::{Language, SettingsFiles, ToolCommands},
     },
     disk::view::PendingWrite,
     exec::{
@@ -320,7 +320,9 @@ impl Harness {
         let root = root.filter(|root| !root.as_os_str().is_empty());
         let expected_dirs = root.chain(views.read::<ExpandedFolders>(&()).unwrap());
         let expected_dirs = expected_dirs.map(PathBuf::as_path);
+        let settings_files = views.read::<SettingsFiles>(&()).unwrap().iter();
         let expected_dirs: BTreeSet<&Path> = expected_dirs
+            .chain(settings_files.filter_map(|file| file.parent()))
             .chain(
                 (texts.iter())
                     .filter(|path| !is_untitled(path))

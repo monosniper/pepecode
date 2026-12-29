@@ -249,10 +249,10 @@ fn settings_are_written_by_the_queue_of_the_texts() {
         h.settle();
         let file = h.path("settings.conf");
         let values = vec![("theme".to_owned(), Some("forest".to_owned()))];
-        h.exec.send(ObserverProbeMsg::StoreSettings(SettingsWrite {
-            file,
-            values,
-        }));
+        h.exec
+            .send(ObserverProbeMsg::StoreSettings(SettingsWrite::values(
+                file, values,
+            )));
         let works = h.exec.take_works();
         let queues: Vec<WorkQueue> = works.iter().map(|it| it.queue()).collect();
         assert_eq!(queues, [WorkQueue::Writes]);
@@ -280,10 +280,10 @@ fn settings_refused_are_reported() {
     in_both_orders(&[], |h| {
         h.no_writes(true);
         let (file, values) = (h.path("settings.conf"), vec![("theme".into(), None)]);
-        h.exec.send(ObserverProbeMsg::StoreSettings(SettingsWrite {
-            file,
-            values,
-        }));
+        h.exec
+            .send(ObserverProbeMsg::StoreSettings(SettingsWrite::values(
+                file, values,
+            )));
         h.settle();
         let replies = h.see::<ObserverLog>(&()).unwrap().write_answers.clone();
         assert!(
@@ -572,10 +572,10 @@ fn typing_survives_a_panic_of_unsaved_changes() {
 fn settings_write_panicked_is_a_refusal() {
     in_both_orders(&[], |h| {
         let (file, values) = (h.path("упадёт.conf"), vec![("theme".into(), None)]);
-        h.exec.send(ObserverProbeMsg::StoreSettings(SettingsWrite {
-            file,
-            values,
-        }));
+        h.exec
+            .send(ObserverProbeMsg::StoreSettings(SettingsWrite::values(
+                file, values,
+            )));
         h.settle();
         let replies = h.see::<ObserverLog>(&()).unwrap().write_answers.clone();
         assert!(

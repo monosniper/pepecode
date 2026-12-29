@@ -40,7 +40,7 @@ use crate::{
 use check::compare;
 use msg::{
     AskedFile, ClosedFileWrite, DiskEvent, DiskMsg, DiskReply, DiskRequest, DiskState, Overwrite,
-    ReplaceSummary, SaveFailure, SettingsWrite, WriteResult,
+    ReplaceSummary, SaveFailure, WriteResult,
 };
 use view::{OWN_CHANGE_PERIOD, PendingWrite};
 
@@ -471,6 +471,7 @@ impl Component for Disk {
         ViewTypeId::Project,
         ViewTypeId::ExpandedFolders,
         ViewTypeId::Text,
+        ViewTypeId::SettingsFiles,
     ];
     type Msg = DiskMsg;
     type Event = DiskEvent;
@@ -545,8 +546,8 @@ impl Component for Disk {
                 answer,
             } => self.reread_finished(path, revision, answer, cx),
             DiskMsg::Recheck(path) => self.check(&path, cx),
-            DiskMsg::Ask(DiskRequest::Settings(SettingsWrite { file, values }), responder) => {
-                let write = move |system: &dyn System| system.write_settings(&file, &values);
+            DiskMsg::Ask(DiskRequest::Settings(settings_write), responder) => {
+                let write = move |system: &dyn System| system.write_settings(&settings_write);
                 let query = Query::new(WorkQueue::Writes, write)
                     .shown(UiText::WorkSavingSettings, WorkRank::Requested);
                 cx.answer_with_query(responder, query, |answer| {
@@ -592,7 +593,9 @@ impl Component for Disk {
                     self.check_open_files(cx);
                 }
             }
-            ViewId::Project(()) | ViewId::ExpandedFolders(()) => self.update_watches(cx),
+            ViewId::Project(()) | ViewId::ExpandedFolders(()) | ViewId::SettingsFiles(()) => {
+                self.update_watches(cx);
+            }
             ViewId::Text(path) => {
                 let text = cx.read::<Text>(path);
                 let is_watched = path

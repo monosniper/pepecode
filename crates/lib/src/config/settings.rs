@@ -14,16 +14,99 @@ use crate::{
     format::{FormatSetting, FormatSource},
     infra::failure::Failure,
     keymap,
-    lang::syntax::Language,
+    lang::{
+        file_languages::{FileRule, RuleProblem},
+        syntax::Language,
+    },
     lsp::registry::{Install, ServerOverride, interned},
     platform,
-    text::{self, LanguageChoice, Phrase, UiLanguage, UiText, Wording, shown},
+    text::{self, LanguageChoice, Phrase, UiLanguage, UiText, Wording, shown, t},
     theme::Theme,
 };
 
 /// Пределы размера шрифта интерфейса и кода. Действуют в файле, на экране настроек и при
 /// Ctrl+колесе.
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
+
+/// Директория настроек в корне проекта.
+pub const PROJECT_DIRECTORY: &str = ".pepe";
+/// Имя файла настроек: и общих, и настроек проекта.
+pub const FILE_NAME: &str = "settings.conf";
+/// Ключ правила "шаблон пути → язык". Строк с ним столько, сколько правил, и порядок их важен.
+pub const FILE_LANGUAGE: &str = "file_language";
+
+/// Чей это файл настроек.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SettingsScope {
+    /// Настройки пользователя для всех проектов.
+    User,
+    /// Настройки одного проекта, которые лежат в нём самом.
+    Project,
+}
+
+/// Что записать в файл настроек.
+#[derive(Clone, Debug)]
+pub struct SettingsWrite {
+    pub file: PathBuf,
+    pub scope: SettingsScope,
+    /// Значения ключей; `None` удаляет строки ключа.
+    pub values: Vec<(String, Option<String>)>,
+    /// Ключи, у которых строк несколько, и все их значения по порядку.
+    pub lists: Vec<(String, Vec<String>)>,
+}
+
+impl SettingsWrite {
+    /// Значения `values` для файла настроек пользователя.
+    pub fn values(file: PathBuf, values: Vec<(String, Option<String>)>) -> Self {
+        SettingsWrite {
+            file,
+            scope: SettingsScope::User,
+            values,
+            lists: Vec::new(),
+        }
+    }
+
+    /// Останется ли в новом файле хоть одно значение.
+    pub fn has_values(&self) -> bool {
+        self.values.iter().any(|(_, value)| value.is_some())
+            || self.lists.iter().any(|(_, values)| !values.is_empty())
+    }
+
+    /// Текст файла, которого ещё нет, без самих значений.
+    pub fn new_file_template(&self) -> &'static str {
+        match self.scope {
+            SettingsScope::User => new_file_template(&self.values),
+            SettingsScope::Project => t(UiText::ProjectSettingsTemplate),
+        }
+    }
+
+    /// Текст `text` файла настроек с записанными значениями.
+    pub fn applied_to(&self, text: String) -> String {
+        let text = self
+            .values
+            .iter()
+            .fold(text, |text, (key, value)| match value {
+                Some(value) => set(&text, key, value),
+                None => unset(&text, key),
+            });
+
+        (self.lists.iter()).fold(text, |text, (key, values)| set_list(&text, key, values))
+    }
+}
+
+/// Файл настроек проекта `root`.
+pub fn project_file(root: &Path) -> PathBuf {
+    root.join(PROJECT_DIRECTORY).join(FILE_NAME)
+}
+
+/// Настройки, которые проект хранит в себе. Прочие ключи в его файле не действуют.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProjectSettings {
+    /// Языки файлов: проверяются раньше правил пользователя.
+    pub file_rules: Vec<FileRule>,
+    /// Строки с незнакомыми ключами, текстом для журнала.
+    pub unknown_keys: Vec<Wording>,
+}
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
 pub fn template() -> &'static str {
@@ -102,6 +185,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Ошибки в строках `key.*`: действие и текст ошибки с номером строки.
     pub key_problems: Vec<(pepe_ui::keys::KeyAction, Wording)>,
+    /// Языки файлов по шаблонам путей, в порядке проверки.
+    pub file_rules: Vec<FileRule>,
     /// Строки с незнакомыми ключами, текстом для журнала: их пишет другая версия редактора.
     pub unknown_keys: Vec<Wording>,
 }
@@ -172,6 +257,7 @@ impl Default for Settings {
             keymap: keymap::Bindings::default(),
             check_updates: true,
             key_problems: Vec::new(),
+            file_rules: Vec::new(),
             unknown_keys: Vec::new(),
         }
     }
@@ -183,7 +269,7 @@ pub fn code_size(size: f32, step: i32) -> f32 {
 }
 
 pub fn path() -> Option<PathBuf> {
-    Some(crate::platform::config()?.join("settings.conf"))
+    Some(crate::platform::config()?.join(FILE_NAME))
 }
 
 /// Текст файла настроек `path`. Файл не в UTF-8 - тоже ошибка.
@@ -206,6 +292,66 @@ pub fn load(path: Option<&Path>) -> (Settings, Vec<Wording>) {
     }
 }
 
+/// Строки текста настроек: номер от нуля, ключ и значение без комментария; `None` - в строке нет
+/// знака равенства. Пустых строк и комментариев среди них нет.
+fn entries(text: &str) -> impl Iterator<Item = (usize, Option<(&str, &str)>)> {
+    // Метка порядка байтов в начале файла не должна попасть в первый ключ.
+    let lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
+    let lines = (lines.enumerate()).filter(|(_, line)| !line.is_empty() && !line.starts_with('#'));
+
+    lines.map(|(number, line)| {
+        let entry = line.split_once('=');
+
+        (
+            number,
+            entry.map(|(key, value)| (key.trim(), strip_comment(value.trim()))),
+        )
+    })
+}
+
+/// Правило из значения ключа `FILE_LANGUAGE` и почему оно не действует. Оно остаётся в списке и с
+/// ошибкой: его показывает и правит экран настроек.
+fn file_rule(rules: &mut Vec<FileRule>, value: &str) -> Result<(), LineError> {
+    let rule = FileRule::parse(value);
+    let problem = rule.problem();
+    rules.push(rule);
+
+    match problem {
+        None => Ok(()),
+        Some(problem @ RuleProblem::UnknownLanguage(_)) => {
+            Err(LineError::UnknownKey(problem.wording()))
+        }
+        Some(problem) => Err(LineError::Invalid(problem.wording())),
+    }
+}
+
+/// Разбирает текст файла настроек проекта - так же, как `parse`.
+pub fn parse_project(text: &str) -> (ProjectSettings, Vec<Wording>) {
+    let mut settings = ProjectSettings::default();
+    let mut problems = Vec::new();
+    for (number, entry) in entries(text) {
+        let result = match entry {
+            None => Err(UiText::NoEquals.into()),
+            Some((FILE_LANGUAGE, value)) => file_rule(&mut settings.file_rules, value),
+            Some((key, _)) => Err(LineError::UnknownKey(
+                Phrase::NoProjectSetting(shown(key)).into(),
+            )),
+        };
+        let line = |problem: Wording| {
+            let (line, problem) = (number + 1, problem.into());
+
+            Phrase::ProjectSettingsLine { line, problem }.into()
+        };
+        match result {
+            Ok(()) => {}
+            Err(LineError::Invalid(problem)) => problems.push(line(problem)),
+            Err(LineError::UnknownKey(problem)) => settings.unknown_keys.push(line(problem)),
+        }
+    }
+
+    (settings, problems)
+}
+
 /// Разбирает текст файла настроек. Строка, которую не удалось понять, пропускается и попадает
 /// во второй элемент ответа с номером и причиной, а строка с незнакомым ключом - в
 /// `Settings::unknown_keys`.
@@ -213,17 +359,11 @@ pub fn parse(text: &str) -> (Settings, Vec<Wording>) {
     let mut settings = Settings::default();
     let mut colors = Vec::new();
     let (mut problems, mut unknown_keys) = (Vec::new(), Vec::new());
-    // Метка порядка байтов в начале файла не должна попасть в первый ключ.
-    for (number, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
+    for (number, entry) in entries(text) {
+        let Some((key, value)) = entry else {
             problems.push((number, UiText::NoEquals.into()));
             continue;
         };
-        let (key, value) = (key.trim(), strip_comment(value.trim()));
         let result = match key.split_once('.') {
             Some(("check", rest)) => check(&mut settings, rest, value),
             Some(("server" | "language", name)) => language(&mut settings, key, name, value),
@@ -370,6 +510,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             }
             settings.gitlab = value.to_owned();
         }
+        FILE_LANGUAGE => file_rule(&mut settings.file_rules, value)?,
         _ => return Err(LineError::UnknownKey(Phrase::NoSetting(key.into()).into())),
     }
 
@@ -583,6 +724,76 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
     }
     if !is_replaced {
         if !body.is_empty() && !body.ends_with('\n') {
+            out += newline;
+        }
+        out += &line;
+        out += newline;
+    }
+
+    out
+}
+
+/// Возвращает текст файла настроек, в котором у ключа `key` ровно строки со значениями `values`, в
+/// этом порядке. Они встают на места прежних строк ключа, а лишние - за последней из них; где
+/// прежних строк нет, дописываются в конец. Строка, значение которой не изменилось, переезжает
+/// вместе со своим комментарием; комментарий изменённой остаётся у новой на её месте.
+pub fn set_list(text: &str, key: &str, values: &[String]) -> String {
+    let value_of = |line: &str| -> Option<String> {
+        let (name, value) = line.trim_start_matches('\u{feff}').split_once('=')?;
+
+        (name.trim() == key).then(|| strip_comment(value.trim()).to_owned())
+    };
+    let body = text.trim_start_matches('\u{feff}');
+    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let content = |piece: &'_ str| piece.trim_end_matches(['\n', '\r']).len();
+    let mut old_lines: Vec<(String, &str, bool)> = (body.split_inclusive('\n'))
+        .map(|piece| &piece[..content(piece)])
+        .filter_map(|line| Some((value_of(line)?, comment_tail(line), false)))
+        .collect();
+    let is_kept: Vec<bool> = (old_lines.iter())
+        .map(|(value, ..)| values.contains(value))
+        .collect();
+    let mut new_lines = Vec::new();
+    for (index, value) in values.iter().enumerate() {
+        let same_line = old_lines
+            .iter()
+            .position(|line| line.0 == *value && !line.2);
+        let changed_line = || (index < old_lines.len() && !is_kept[index]).then_some(index);
+        let comment = match same_line.or_else(changed_line) {
+            Some(old) => {
+                old_lines[old].2 = true;
+                old_lines[old].1
+            }
+            None => "",
+        };
+        new_lines.push(format!("{key} = {value}{comment}"));
+    }
+
+    let mut out = String::new();
+    if body.len() < text.len() {
+        out.push('\u{feff}');
+    }
+    let (mut rest, mut slots_left) = (new_lines.into_iter(), old_lines.len());
+    for piece in body.split_inclusive('\n') {
+        let line_end = &piece[content(piece)..];
+        if value_of(&piece[..content(piece)]).is_none() {
+            out += piece;
+            continue;
+        }
+        slots_left -= 1;
+        let count = if slots_left == 0 { usize::MAX } else { 1 };
+        let lines: Vec<String> = rest.by_ref().take(count).collect();
+        for (index, line) in lines.iter().enumerate() {
+            out += line;
+            // Последняя строка файла бывает и без перевода строки.
+            out += match index + 1 < lines.len() {
+                true => newline,
+                false => line_end,
+            };
+        }
+    }
+    for line in rest {
+        if !out.is_empty() && !out.ends_with(['\n', '\u{feff}']) {
             out += newline;
         }
         out += &line;
@@ -985,6 +1196,73 @@ mod tests {
             texts(&settings.unknown_keys),
             ["настройки, строка 3: нет действия \"edit.nope\""]
         );
+    }
+
+    #[test]
+    fn list_keeps_its_place_and_the_comments_of_its_lines() {
+        let lines = |values: &[&str]| values.iter().map(|it| it.to_string()).collect::<Vec<_>>();
+        let set = |text: &str, values: &[&str]| set_list(text, "r", &lines(values));
+        let text = "# верх\nr = a # раз\nwrap = on\nr = b\nr = c # три\n# низ\n";
+        assert_eq!(set(text, &["a", "b", "c"]), text);
+        assert_eq!(
+            set(text, &["c", "a", "b"]),
+            "# верх\nr = c # три\nwrap = on\nr = a # раз\nr = b\n# низ\n"
+        );
+        assert_eq!(
+            set(text, &["x", "c"]),
+            "# верх\nr = x # раз\nwrap = on\nr = c # три\n# низ\n"
+        );
+        assert_eq!(
+            set(text, &["a", "b", "c", "d"]),
+            "# верх\nr = a # раз\nwrap = on\nr = b\nr = c # три\nr = d\n# низ\n"
+        );
+        assert_eq!(set(text, &[]), "# верх\nwrap = on\n# низ\n");
+        assert_eq!(set("wrap = on", &["a", "b"]), "wrap = on\nr = a\nr = b\n");
+        assert_eq!(
+            set("\u{feff}x = 1\r\nr = a", &["a", "b"]),
+            "\u{feff}x = 1\r\nr = a\r\nr = b"
+        );
+        assert_eq!(set("", &["a"]), "r = a\n");
+        // Одинаковые строки - тоже строки списка.
+        assert_eq!(
+            set("r = a # 1\nr = a # 2\n", &["a", "a"]),
+            "r = a # 1\nr = a # 2\n"
+        );
+    }
+
+    #[test]
+    fn file_rules_are_read_in_order_and_bad_ones_stay_in_the_list() {
+        let text = "file_language = a.x -> php # раз\nfile_language = [ -> php\n\
+                    file_language = b.x -> erb -> json\nfile_language = c.x -> cobol\n";
+        let (settings, problems) = parse(text);
+        let (project, project_problems) = parse_project(&format!("theme = dark\n{text}"));
+        assert_eq!(settings.file_rules, project.file_rules);
+        let patterns: Vec<&str> = (settings.file_rules.iter())
+            .map(|rule| &*rule.pattern)
+            .collect();
+        assert_eq!(patterns, ["a.x", "[", "b.x", "c.x"]);
+        assert_eq!(
+            texts(&problems),
+            ["настройки, строка 2: не закрыта скобка ["]
+        );
+        assert_eq!(
+            texts(&settings.unknown_keys),
+            ["настройки, строка 4: нет языка \"cobol\""]
+        );
+        assert_eq!(
+            texts(&project_problems),
+            ["настройки проекта, строка 3: не закрыта скобка ["]
+        );
+        assert_eq!(
+            texts(&project.unknown_keys),
+            [
+                "настройки проекта, строка 1: у проекта нет настройки \"theme\"",
+                "настройки проекта, строка 5: нет языка \"cobol\"",
+            ]
+        );
+        // Прочитанное записывается теми же строками.
+        let lines: Vec<String> = settings.file_rules.iter().map(FileRule::text).collect();
+        assert_eq!(set_list(text, FILE_LANGUAGE, &lines), text);
     }
 
     #[test]

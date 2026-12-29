@@ -4,6 +4,7 @@ use std::{
 };
 
 use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
+pub use pepe_lib::config::settings::SettingsWrite;
 use pepe_lib::infra::failure::Failure;
 use pepe_ui::text::{Phrase, UiText, shown};
 
@@ -125,13 +126,6 @@ pub struct ClosedFileWrite {
     pub snapshot: Snapshot,
     /// Файл, каким его прочитали: если на диске уже другой, запись отказывает.
     pub read_file: AskedFile,
-}
-
-/// Что записать в файл настроек `file`: `None` удаляет строки ключа.
-#[derive(Debug)]
-pub struct SettingsWrite {
-    pub file: PathBuf,
-    pub values: Vec<(String, Option<String>)>,
 }
 
 /// О чём спрашивает меню или окошко кодировки.

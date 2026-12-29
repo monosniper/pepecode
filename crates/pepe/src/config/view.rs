@@ -1,14 +1,18 @@
 //! Виды настроек: включённые языки, оформление, раскладка клавиш и остальное, что читают
 //! компоненты.
 
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_core::{IndentationLayer, Snapshot};
 use pepe_lib::{
-    config::settings::{Check, LanguageIndentation, Settings},
+    config::settings::{Check, LanguageIndentation, ProjectSettings, Settings},
     format::{FormatSetting, FormatSource},
     keymap::Bindings,
-    lang::syntax::MAX_HIGHLIGHTED_SIZE,
+    lang::{file_languages::FileLanguages, syntax::MAX_HIGHLIGHTED_SIZE},
     lsp::registry::{ServerOverride, has_server},
 };
 use pepe_ui::{
@@ -19,55 +23,73 @@ use pepe_ui::{
 use crate::exec::{SinglePublisher, ViewType};
 pub use crate::system::{Language, LanguageChain};
 
-/// Номера включённых модулей языков.
+/// Какие языки включены и на каких языках файлы.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LanguagesView(BTreeSet<usize>);
+pub struct LanguagesView {
+    /// Номера включённых модулей языков.
+    enabled: BTreeSet<usize>,
+    pub(super) files: FileLanguages,
+}
 
 impl LanguagesView {
     pub(super) fn of_modules(enabled: impl IntoIterator<Item = Language>) -> Self {
-        LanguagesView(enabled.into_iter().map(Language::module).collect())
+        LanguagesView {
+            enabled: enabled.into_iter().map(Language::module).collect(),
+            files: FileLanguages::default(),
+        }
     }
 
     /// Включённые модули настроек `settings`. Выключается только язык с сервером: модуль без
     /// сервера включён, что бы ни стояло у него в настройках.
-    pub(super) fn of_settings(settings: &Settings) -> Self {
+    pub(super) fn of_settings(settings: &Settings, files: FileLanguages) -> Self {
         let modules = settings.languages.iter().enumerate();
+        let enabled = modules
+            .filter(|&(module, &is_enabled)| is_enabled || !has_server(module, &settings.servers))
+            .map(|(module, _)| module);
 
-        LanguagesView(
-            modules
-                .filter(|&(module, &is_enabled)| {
-                    is_enabled || !has_server(module, &settings.servers)
-                })
-                .map(|(module, _)| module)
-                .collect(),
-        )
+        LanguagesView {
+            enabled: enabled.collect(),
+            files,
+        }
     }
 
     /// То же, но модуль языка `language` переключён.
     #[cfg(test)]
     pub(super) fn with_toggled(&self, language: Language) -> Self {
-        let mut enabled = self.0.clone();
+        let mut enabled = self.enabled.clone();
         if !enabled.remove(&language.module()) {
             enabled.insert(language.module());
         }
 
-        LanguagesView(enabled)
+        LanguagesView {
+            enabled,
+            files: self.files.clone(),
+        }
     }
 
     pub fn has(&self, language: Language) -> bool {
-        self.0.contains(&language.module())
+        self.enabled.contains(&language.module())
     }
 
     /// Языки файла `path` с текстом `text`; `None` и тогда, когда модуль внешнего языка выключен.
-    #[expect(clippy::disallowed_methods, reason = "дом правила")]
     pub fn chain_of(&self, path: &Path, text: &Snapshot) -> Option<LanguageChain> {
-        LanguageChain::of(path, text).filter(|languages| self.has(languages.main()))
+        (self.files.chain_of(path, text)).filter(|languages| self.has(languages.main()))
+    }
+
+    /// Номера включённых модулей.
+    pub fn enabled_modules(&self) -> &BTreeSet<usize> {
+        &self.enabled
+    }
+
+    /// Языки файлов без учёта того, какие модули включены.
+    pub fn files(&self) -> &FileLanguages {
+        &self.files
     }
 
     /// Наибольший файл `path`, который подсвечивается; `None` - языка у файла нет, каким бы ни был
     /// текст.
     pub fn size_limit(&self, path: &Path) -> Option<usize> {
-        match LanguageChain::depends_on_text(path) {
+        match self.files.depends_on_text(path) {
             true => Some(MAX_HIGHLIGHTED_SIZE),
             false => self.language_of(path).map(Language::limit),
         }
@@ -75,9 +97,8 @@ impl LanguagesView {
 
     /// Язык файла `path`, насколько его видно без текста; `None` и тогда, когда модуль языка
     /// выключен.
-    #[expect(clippy::disallowed_methods, reason = "дом правила")]
     pub fn language_of(&self, path: &Path) -> Option<Language> {
-        Language::of(path).filter(|&language| self.has(language))
+        (self.files.language_of(path)).filter(|&language| self.has(language))
     }
 }
 
@@ -132,14 +153,14 @@ impl ViewType for WrapSetting {
 pub struct IndentationSettingView {
     pub(super) common: IndentationLayer,
     pub(super) by_module: Arc<[LanguageIndentation]>,
+    pub(super) files: FileLanguages,
 }
 
 impl IndentationSettingView {
     /// Отступ файла `path` с текстом `text`: заданный его языку поверх общего. У шаблона это язык
     /// результата. Язык действует и выключенный: он выключает подсветку и сервер, а не отступы.
-    #[expect(clippy::disallowed_methods, reason = "дом правила")]
     pub fn of_file(&self, path: &Path, text: &Snapshot) -> IndentationLayer {
-        let language = LanguageChain::of(path, text).map(|languages| languages.innermost());
+        let language = (self.files.chain_of(path, text)).map(|languages| languages.innermost());
         let of_language = language.map(|language| self.by_module[language.module()]);
 
         of_language.unwrap_or_default().over(self.common)
@@ -147,9 +168,10 @@ impl IndentationSettingView {
 
     /// Отступ, принятый в языке файла `path`: он действует, когда об отступе не говорит больше
     /// ничто.
-    #[expect(clippy::disallowed_methods, reason = "дом правила")]
-    pub fn language_default(path: &Path, text: &Snapshot) -> IndentationLayer {
-        LanguageChain::of(path, text).map_or_else(IndentationLayer::default, |languages| {
+    pub fn language_default(&self, path: &Path, text: &Snapshot) -> IndentationLayer {
+        let languages = self.files.chain_of(path, text);
+
+        languages.map_or_else(IndentationLayer::default, |languages| {
             languages.innermost().indentation()
         })
     }
@@ -168,6 +190,7 @@ impl ViewType for IndentationSetting {
 pub struct FormatSettingsView {
     pub(super) by_module: Arc<[FormatSetting]>,
     pub(super) servers: Arc<[ServerOverride]>,
+    pub(super) files: FileLanguages,
 }
 
 /// Чем и когда форматируется файл.
@@ -181,9 +204,8 @@ pub struct FileFormat {
 
 impl FormatSettingsView {
     /// Форматирование файла `path`. Язык действует и выключенный: он выключает подсветку и сервер.
-    #[expect(clippy::disallowed_methods, reason = "дом правила")]
     pub fn of_file(&self, path: &Path) -> Option<FileFormat> {
-        Language::of(path).map(|language| self.of_language(language))
+        (self.files.language_of(path)).map(|language| self.of_language(language))
     }
 
     fn of_language(&self, language: Language) -> FileFormat {
@@ -248,12 +270,39 @@ impl ViewType for InlaySetting {
 pub struct CurrentSettingsView {
     pub settings: Arc<Settings>,
     pub file: Arc<str>,
+    /// Настройки открытого проекта; `None` - проекта нет.
+    pub project: Option<ProjectSettingsView>,
+}
+
+/// Настройки проекта и путь их файла для показа: от имени директории проекта.
+#[derive(Clone, Debug)]
+pub struct ProjectSettingsView {
+    pub settings: Arc<ProjectSettings>,
+    pub file: Arc<str>,
+}
+
+/// Как и настройки пользователя, сравниваются по адресу.
+impl PartialEq for ProjectSettingsView {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.settings, &other.settings) && self.file == other.file
+    }
+}
+
+/// Файлы настроек пользователя и проекта, есть они или нет: за их каталогами следит `Disk`.
+pub struct SettingsFiles;
+
+impl ViewType for SettingsFiles {
+    type Publisher = SinglePublisher<super::Config>;
+    type Id = ();
+    type Value = Vec<PathBuf>;
 }
 
 /// Настройки сравниваются по адресу: новые всегда считаются другими.
 impl PartialEq for CurrentSettingsView {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.settings, &other.settings) && self.file == other.file
+        Arc::ptr_eq(&self.settings, &other.settings)
+            && self.file == other.file
+            && self.project == other.project
     }
 }
 

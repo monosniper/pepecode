@@ -11,6 +11,7 @@ pub mod disk;
 pub mod file_moves;
 pub mod file_ops;
 pub mod file_undo;
+pub mod path_pattern;
 pub mod untitled;
 
 pub trait Trash {

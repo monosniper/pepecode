@@ -4,7 +4,10 @@
 use std::{collections::HashMap, path::Path, path::PathBuf};
 
 use pepe_core::{Buffer, Command, Editor, Snapshot, TextPosition};
-use pepe_lib::{diag::fixes::edits_from_end, infra::failure::Failure, lsp::rename::FileEdits};
+use pepe_lib::{
+    diag::fixes::edits_from_end, infra::failure::Failure, lang::file_languages::FileLanguages,
+    lsp::rename::FileEdits,
+};
 use pepe_ui::{
     syntax::FileHighlight,
     text::{Phrase, UiText, shown},
@@ -140,12 +143,14 @@ impl PlannedFile {
 
     /// Относит места в строках и комментариях, судя по цветам файла, к отдельной группе и снимает с
     /// них отметки. В тексте без кода к ней относится всё.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "текст остаётся текстом и при выключенном языке"
-    )]
-    pub(super) fn sort_places(&mut self, colors: Option<&FileHighlight>) {
-        let is_prose = matches!(Language::of(&self.path), None | Some(Language::Markdown));
+    /// Текстом файл остаётся и при выключенном языке, поэтому `languages` этого не учитывает.
+    pub(super) fn sort_places(
+        &mut self,
+        colors: Option<&FileHighlight>,
+        languages: &FileLanguages,
+    ) {
+        let language = languages.language_of(&self.path);
+        let is_prose = matches!(language, None | Some(Language::Markdown));
         for place in &mut self.places {
             let line = self.snapshot.line(place.start.line);
             if is_prose || colors.is_some_and(|colors| is_in_text(colors, &line, place.start)) {

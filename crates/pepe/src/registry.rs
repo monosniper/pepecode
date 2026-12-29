@@ -138,6 +138,7 @@ macro_rules! view_types {
             ChangedFoldersSetting: changed_folders_setting = crate::config::view::ChangedFoldersSetting;
             InlaySetting: inlay_setting = crate::config::view::InlaySetting;
             InvisiblesSetting: invisibles_setting = crate::config::view::InvisiblesSetting;
+            SettingsFiles: settings_files = crate::config::view::SettingsFiles;
             CurrentSettings: current_settings = crate::config::view::CurrentSettings;
             FilesPanelWidth: files_panel_width = crate::layout::view::FilesPanelWidth;
             WindowLayout: window_layout = crate::layout::view::WindowLayout;
@@ -264,6 +265,8 @@ pub enum AreaId {
     /// Экран вместо текста, пока файл открывается: клавиши правки не действуют.
     Opening,
     Status,
+    /// Список языков показанного файла над строкой статуса.
+    FileLanguages,
     FilesPanel,
     /// Дерево в панели файлов.
     Tree,

@@ -11,10 +11,19 @@ use pepe_ui::{
 
 use crate::{
     config::view::{FormatSettings, Language, ToolCommands},
-    exec::ViewReader,
+    exec::{
+        ComponentId, ViewReader,
+        view::{AreaId, AreaKey},
+    },
     popup::msg::MenuLabel,
     servers::view::LanguageServer,
     texts::view::{Caret, Text},
+};
+
+/// Уведомление о том, что текст не отформатирован.
+pub const FORMAT_TOAST: AreaKey = AreaKey {
+    component: ComponentId::Formatting,
+    area: AreaId::Toasts,
 };
 
 /// Сколько видно уведомление, что форматировать нечем.

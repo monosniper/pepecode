@@ -36,6 +36,9 @@ pub struct NoticeView {
 /// Сколько видно сообщение, которое не об ошибке.
 pub(crate) const NOTICE_LIFETIME: Duration = Duration::from_secs(5);
 
+/// Сколько видно уведомление о добавленном правиле языка.
+pub(crate) const RULE_TOAST_TIME: Duration = Duration::from_secs(8);
+
 /// Сообщение строки статуса; `None`, если его нет.
 pub struct Notice;
 

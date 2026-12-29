@@ -9,6 +9,8 @@ include!(concat!(env!("OUT_DIR"), "/languages.rs"));
 
 /// Описание языка из `language.toml` и правил рядом с ним.
 struct Description {
+    /// Имя директории описания.
+    name: &'static str,
     title: &'static str,
     server_id: &'static str,
     /// Язык, под именем которого этот стоит в настройках.
@@ -242,6 +244,16 @@ impl Language {
             .map(|&(language, _)| language);
 
         named.or_else(|| Self::by_extension(&name))
+    }
+
+    /// Язык по имени его описания - так его называют настройки.
+    pub fn named(name: &str) -> Option<Self> {
+        (Self::ALL.into_iter()).find(|language| language.name() == name)
+    }
+
+    /// Имя описания языка.
+    pub fn name(self) -> &'static str {
+        self.description().name
     }
 
     /// Название языка для строки статуса.
