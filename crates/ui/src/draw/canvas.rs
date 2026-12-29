@@ -530,23 +530,26 @@ impl Canvas<'_> {
         let columns = self.columns(0..self.rect.width);
         for y in self.rows(0..self.rect.height as i32) {
             let center_y = y as f32 + 0.5;
-            let hole_edges = hole.and_then(|hole| Some((hole, hole.edges_at(center_y)?)));
+            // Сглаживать нужно только точки не дальше половины пикселя от края выреза. У пологой
+            // части скругления таких в строке много.
+            let outer_edges =
+                hole.and_then(|hole| Some((hole, hole.grown(0.5).edges_at(center_y)?)));
             let row = self.row(y, columns.clone());
-            let Some((hole, (hole_left, hole_right))) = hole_edges else {
+            let Some((hole, (outer_left, outer_right))) = outer_edges else {
                 shade(row, color, alpha);
                 continue;
             };
-            let (inside, outside) = (
-                (
-                    (hole_left + 1.0).ceil().max(0.0) as usize,
-                    (hole_right - 1.0).floor().max(0.0) as usize,
-                ),
-                (
-                    (hole_left - 1.0).floor().max(0.0) as usize,
-                    (hole_right + 1.0).ceil().max(0.0) as usize,
-                ),
+            let outside = (
+                outer_left.floor().max(0.0) as usize,
+                outer_right.ceil().max(0.0) as usize,
             );
-            // Сглаживать нужно только точки у краёв выреза; дальше от него затемнение ровное.
+            let inner_edges = hole.grown(-0.5).edges_at(center_y);
+            let inside = inner_edges.map_or((outside.1, outside.1), |(left, right)| {
+                (
+                    left.ceil().max(0.0) as usize,
+                    right.floor().max(0.0) as usize,
+                )
+            });
             let in_row = |column: usize| column.clamp(columns.start, columns.end) - columns.start;
             let (outside_start, outside_end) = (in_row(outside.0), in_row(outside.1));
             let edges = [
@@ -581,6 +584,17 @@ impl RoundedRect {
             center: ((left + right) / 2.0, (top + bottom) / 2.0),
             radius: radius.min(half_size.0).min(half_size.1).max(0.0),
             half_size,
+        }
+    }
+
+    /// Прямоугольник, края которого отодвинуты наружу на `distance`, а при отрицательном - внутрь.
+    fn grown(self, distance: f32) -> Self {
+        let (half_width, half_height) = self.half_size;
+
+        Self {
+            half_size: (half_width + distance, half_height + distance),
+            radius: (self.radius + distance).max(0.0),
+            ..self
         }
     }
 
@@ -675,6 +689,7 @@ fn shade_by(pixels: &mut [u32], color: u32, alphas: &[u8]) {
 
 /// Смешивает цвета 0x00RRGGBB: при `alpha` 0 получается `background`, при 255 - `foreground`.
 pub fn blend(background: u32, foreground: u32, alpha: u32) -> u32 {
+    debug_assert!(alpha <= 255);
     // Вес переводится в 0..=256, чтобы делить сдвигом. Красный и синий считаются одним умножением.
     let alpha = alpha + (alpha >> 7);
     let mix_channels = |mask: u32| {
@@ -711,7 +726,8 @@ pub(crate) fn squiggle(
 ) {
     let (height, thickness) = squiggle_size(scale);
     let (left, right) = (left.round() as i32, right.round() as i32);
-    for x in left..right {
+    let columns = canvas.columns(left.max(0) as usize..right.max(0) as usize);
+    for x in columns.start as i32..columns.end as i32 {
         let phase = (x - left) % (2 * height);
         let offset = if phase < height {
             phase
@@ -805,6 +821,7 @@ pub(super) mod tests {
             ((15.0, 17.0), 5, 12, 1.0),
             ((15.3, 16.1), 5, 12, 0.4),
             ((50.0, 60.0), 5, 12, 4.0),
+            ((2.0, 38.0), 2, 26, 13.0),
         ] {
             let mut pixels = vec![0xc08040; width * height];
             whole_canvas(&mut pixels, width)
@@ -813,16 +830,7 @@ pub(super) mod tests {
                 RoundedRect::new(edges, (top as f32, top as f32 + rect_height as f32), radius);
             for (index, pixel) in pixels.into_iter().enumerate() {
                 let (x, center_y) = (index % width, (index / width) as f32 + 0.5);
-                let coverage = hole.edges_at(center_y).map_or(0.0, |(left, right)| {
-                    let column = x as f32;
-                    if column >= (left + 1.0).ceil() && column < (right - 1.0).floor() {
-                        1.0
-                    } else if column >= (left - 1.0).floor() && column < (right + 1.0).ceil() {
-                        (0.5 - hole.distance((column + 0.5, center_y))).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    }
-                });
+                let coverage = (0.5 - hole.distance((x as f32 + 0.5, center_y))).clamp(0.0, 1.0);
                 let expected = blend(0xc08040, 0, ((1.0 - coverage) * alpha as f32) as u32);
                 assert_eq!(pixel, expected, "{edges:?} {x} {center_y}");
             }

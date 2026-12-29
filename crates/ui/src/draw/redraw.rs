@@ -549,6 +549,62 @@ mod tests {
         pixels
     }
 
+    /// Места примитивов не меньше нарисованного: иначе кадр по частям терял бы их края.
+    #[test]
+    fn primitives_do_not_paint_outside_their_bounds() {
+        const UNPAINTED: u32 = 0x12_3456;
+        let (fonts, mut numbers) = (Fonts::new(), Numbers(11));
+        let mut raster = Raster::default();
+        for _ in 0..FRAMES {
+            let list = list_of(&[numbers.item(&fonts)]);
+            for PlacedItem { item, area, bounds } in placed_items([&*list], &DEFAULT_STYLE, SIZE) {
+                let mut pixels = vec![UNPAINTED; SIZE.0 * SIZE.1];
+                fonts.with_font_system(|system| {
+                    let system = &std::sync::Mutex::new(system);
+                    let mut canvas = Canvas::new(&mut pixels, SIZE.0, area);
+                    raster.draw_item(item, &mut canvas, &DEFAULT_STYLE, system);
+                });
+                for (index, pixel) in pixels.into_iter().enumerate() {
+                    let (x, y) = (index % SIZE.0, index / SIZE.0);
+                    let is_inside = (bounds.left..bounds.right()).contains(&x)
+                        && (bounds.top..bounds.bottom()).contains(&y);
+                    assert!(pixel == UNPAINTED || is_inside, "{item:?}: {x} {y}");
+                }
+            }
+        }
+    }
+
+    /// Текст, разрезанный краем кадра, виден у края так же, как в середине: вместе со знаками, которые
+    /// стоят над буквой и своей ширины не имеют.
+    #[test]
+    fn text_at_the_frame_edge_is_the_same_as_inside() {
+        let fonts = Fonts::new();
+        let look = (&DEFAULT_STYLE, &fonts);
+        let (width, height, margin) = (40, 40, 60);
+        let marked_letter = "g\u{301}\u{301}\u{301}";
+        for face in [Face::Code, Face::Title] {
+            for left in -30..width as i32 {
+                let frame = |left: i32, width: usize| {
+                    let text = Item::Text {
+                        line: fonts.lay(face, marked_letter, Scale::DEFAULT),
+                        at: (left as f32, 8),
+                        color: 0xff_ffff,
+                        font_style: 0,
+                        tint: None,
+                    };
+
+                    full_frame(&[list_of(&[text])], look, (width, height))
+                };
+                let edge_frame = frame(left, width);
+                let inner_frame = frame(left + margin as i32, width + 2 * margin);
+                let inner_rows = inner_frame.chunks(width + 2 * margin);
+                for (edge_row, inner_row) in edge_frame.chunks(width).zip(inner_rows) {
+                    assert!(edge_row == &inner_row[margin..][..width], "{left}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn window_without_points_has_nothing_to_paint() {
         let fonts = Fonts::new();
