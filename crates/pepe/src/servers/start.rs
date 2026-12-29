@@ -166,6 +166,7 @@ impl Servers {
             root,
             command: command.clone(),
             options: entry.and_then(|entry| entry.review),
+            background_works: Language::TABLE[module].0.background_works(),
         };
         let event_command = command.clone();
         let subscription = cx.subscribe(ServerSubscription(server_start), move |event| {
@@ -177,7 +178,6 @@ impl Servers {
             known_features: None,
             indexing: ServerProgress::default(),
             busy: None,
-            percent: None,
             work_descriptions: BTreeMap::new(),
             sent_texts: BTreeMap::new(),
         };
@@ -367,8 +367,6 @@ impl Servers {
         let update = process.indexing.note(progress, token, percent);
         let busy = process.indexing.busy();
         process.busy = busy.then(|| process.busy.unwrap_or(now));
-        let known_percent = process.indexing.share().or(process.percent);
-        process.percent = known_percent.filter(|_| busy);
         if update == ProgressUpdate::Changed && was_indexing && !process.is_indexing() {
             self.retry_waiting(cx);
         }

@@ -14,7 +14,7 @@ use pepe_core::{Buffer, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     config::settings,
     files::{RestoreError, Trash, disk::save, file_ops},
-    lsp::registry::ServerEntry,
+    lsp::{registry::ServerEntry, server_progress::WorkTokens},
     platform::environment,
     search::{
         files::{ProjectFiles, project_files},
@@ -669,6 +669,7 @@ impl System for FakeSystem {
             feed.send(ServerEvent::from_initialize(&mut capabilities));
         }
         let server = Server {
+            work_tokens: WorkTokens::new(start.background_works),
             start,
             started_at: self.now(),
             documents: BTreeMap::new(),

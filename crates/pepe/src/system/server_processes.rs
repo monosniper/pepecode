@@ -23,7 +23,7 @@ use lsp_types::{
 };
 use pepe_lib::{
     infra::{panics, panics::internal_error, process},
-    lsp::{self, initialize, traffic::TrafficLog},
+    lsp::{self, initialize, server_progress::WorkTokens, traffic::TrafficLog},
     platform,
 };
 use pepe_ui::text::{Phrase, UiText, t};
@@ -340,6 +340,7 @@ fn run_server(
             }
         }
     });
+    let mut work_tokens = WorkTokens::new(start.background_works);
     // Блокировка держится, только пока меняется связь: разбор большого сообщения и отправка событий
     // не задерживают остальные серверы.
     while let Some((mut message, size)) = lsp::read(&mut output) {
@@ -352,9 +353,8 @@ fn run_server(
             continue;
         }
         match (message.get("id"), message.get("method")) {
-            (Some(id), Some(_)) => {
-                let result = lsp::empty_reply(&message);
-                send_message(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+            (Some(_), Some(_)) => {
+                send_message(work_tokens.reply(&message));
             }
             (Some(id), None) if *id == json!(0) => {
                 send_message(notification::<Initialized>(&InitializedParams {}));
@@ -376,7 +376,7 @@ fn run_server(
                     wake();
                 }
             }
-            (None, _) => {
+            (None, _) if work_tokens.accepts(&message) => {
                 if traffic.is_some() {
                     let work = ServerEvent::work_description(&message);
                     work.into_iter().for_each(send_event);
@@ -389,6 +389,7 @@ fn run_server(
                 });
                 event.into_iter().for_each(send_event);
             }
+            (None, _) => {}
         }
     }
     if let Some(traffic) = &traffic {
@@ -416,6 +417,7 @@ mod tests {
                 command: vec![command, "--stdio".into()],
                 root: root.to_owned(),
                 options: None,
+                background_works: &[],
             };
             platform::set_mode(&program, 0o644).unwrap();
             let error = check_program(&start).unwrap_err();

@@ -39,6 +39,8 @@ highlights = ["queries/highlights.scm"]
 name = "PHPantom"
 command = "{dir}/phpantom_lsp"
 version = "1.1.0"
+# Наследников классов у экрана редактор спрашивает сам, ради значков у методов.
+background_works = ["type_hierarchy_subtypes/"]
 
 [[server.builds]]
 system = "x86_64-linux"

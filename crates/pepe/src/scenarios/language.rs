@@ -31,7 +31,7 @@ use crate::{
         ComponentCall, ComponentId,
         input::Button,
         place_of,
-        view::{AreaId, AreaKey, Point},
+        view::{Activity, AreaId, AreaKey, Point, WorkIndicator, WorkIndicators},
         work::WorkQueue,
     },
     hints::view::InlayHints,
@@ -986,6 +986,98 @@ fn signs_come_from_the_type_hierarchy_of_the_server() {
         );
         assert_eq!(icon_targets(h, 4), ["B.php:6", "I.php:3"]);
         assert_eq!(icon_targets(h, 5), ["D.php:4:4"]);
+    });
+}
+
+/// Сообщения сервера о работе `token`: запрос метки и начало.
+fn work_start(token: &str) -> [Value; 2] {
+    [
+        json!({"id": 1, "method": "window/workDoneProgress/create", "params": {"token": token}}),
+        work_progress(
+            token,
+            json!({"kind": "begin", "title": token, "percentage": 0}),
+        ),
+    ]
+}
+
+fn work_progress(token: &str, value: Value) -> Value {
+    json!({"method": "$/progress", "params": {"token": token, "value": value}})
+}
+
+/// Вопросы ради значков у методов хода не просят, а работы, которые сервер всё же завёл ради них,
+/// строка состояния не показывает: ни вместе с полным индексом, ни после него. Процент индекса
+/// растёт до конца. У вопроса пользователя свой значок.
+#[test]
+fn background_questions_do_not_disturb_the_progress_of_the_index() {
+    const INDEX: &str = "phpantom/full-index/2";
+    let activity = |h: &mut Harness| {
+        h.receive_all();
+        let activity = h.see::<Activity>(&ComponentId::Servers).cloned().flatten();
+
+        activity.map(|activity| (activity.indicator, activity.percent))
+    };
+    let is_querying = |h: &Harness| {
+        let indicators = h.see::<WorkIndicators>(&()).unwrap();
+        let mut indicators = indicators.iter();
+
+        indicators.any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer)
+    };
+    let report = |token: &str, percent: u64| {
+        work_progress(token, json!({"kind": "report", "percentage": percent}))
+    };
+    let end = |token: &str| work_progress(token, json!({"kind": "end"}));
+    in_both_orders(&[], |h| {
+        start_typed_server(h, TYPES, true);
+        for method in [
+            "textDocument/prepareTypeHierarchy",
+            "typeHierarchy/supertypes",
+            "typeHierarchy/subtypes",
+        ] {
+            let requests = h.take_requests(method);
+            assert!(!requests.is_empty(), "{method}");
+            for params in requests {
+                assert_eq!(params.get("workDoneToken"), None, "{method}");
+            }
+        }
+
+        h.send_work_messages(&work_start("phpantom/indexing/1"));
+        assert_eq!(activity(h), Some((WorkIndicator::ScanningProject, Some(0))));
+        // Работа ради фонового вопроса не кончает и первого чтения проекта.
+        h.send_work_messages(&work_start("type_hierarchy_subtypes/7"));
+        h.send_work_messages(&[end("type_hierarchy_subtypes/7")]);
+        assert_eq!(activity(h), Some((WorkIndicator::ScanningProject, Some(0))));
+        h.send_work_messages(&[end("phpantom/indexing/1")]);
+        assert_eq!(activity(h), None);
+
+        h.send_work_messages(&work_start(INDEX));
+        for (number, percent) in [(3, 40), (4, 84), (5, 100)] {
+            let background = format!("type_hierarchy_subtypes/{number}");
+            h.send_work_messages(&[report(INDEX, percent)]);
+            h.send_work_messages(&work_start(&background));
+            h.send_work_messages(&[report(&background, percent / 2)]);
+            assert_eq!(
+                activity(h),
+                Some((WorkIndicator::IndexingUsages, Some(percent)))
+            );
+        }
+        h.send_work_messages(&[end(INDEX)]);
+        assert_eq!(activity(h), None, "индекс кончился");
+        h.send_work_messages(&[
+            report("type_hierarchy_subtypes/5", 80),
+            end("type_hierarchy_subtypes/5"),
+        ]);
+        h.send_work_messages(&work_start("type_hierarchy_subtypes/6"));
+        assert_eq!(activity(h), None, "значок не возвращается");
+
+        assert!(!is_querying(h));
+        jump_to(h, "C.php", (3, 5));
+        h.settle();
+        h.key("Ctrl+Alt+B");
+        h.work();
+        assert_eq!(h.take_requests("textDocument/implementation").len(), 1);
+        assert!(is_querying(h), "вопрос пользователя у сервера");
+        h.settle();
+        assert!(!is_querying(h));
     });
 }
 

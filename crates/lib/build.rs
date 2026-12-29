@@ -70,6 +70,7 @@ const SERVER_KEYS: &[&str] = &[
     "builds",
     "review",
     "max_file_mb",
+    "background_works",
 ];
 /// Менеджеры пакетов, имена которых бывают в `package` сервера.
 const PACKAGE_KEYS: &[&str] = &["apt"];
@@ -781,12 +782,13 @@ fn servers(modules: &[&Folder], by_name: &BTreeMap<&str, &Folder>) -> String {
             format!(
                 "    ServerDescription {{\n        languages: &[{}],\n        name: {:?},\n        \
                  command: {:?},\n        install: {install},\n        review: {},\n        \
-                 max_file_size: {},\n    }},\n",
+                 max_file_size: {},\n        background_works: &{:?},\n    }},\n",
                 languages.join(", "),
                 required(&folder.name, server, "name"),
                 required(&folder.name, server, "command"),
                 option(review),
                 option(max_file_size),
+                texts(&folder.name, server, "background_works"),
             )
         })
         .collect();
