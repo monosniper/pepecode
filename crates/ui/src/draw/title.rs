@@ -63,6 +63,8 @@ pub enum MarkKind {
 pub struct Heading<'a> {
     pub project: &'a str,
     pub branch: &'a str,
+    /// На эту ветку идёт переключение: ветку и запрос не выбрать.
+    pub is_switching: bool,
     /// Метки после имени ветки: сколько не отправлено, сколько не забрано, идёт ли слияние.
     pub marks: &'a [HeadingMark],
     /// Открытый запрос на слияние: его плашка стоит вместо кнопки ветки.
@@ -223,6 +225,7 @@ mod tests {
             let heading = Heading {
                 project,
                 branch,
+                is_switching: false,
                 marks: &[],
                 request: None,
             };

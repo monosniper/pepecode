@@ -31,6 +31,7 @@ mod requests;
 pub(crate) mod runs;
 mod segments;
 pub(crate) mod settings;
+mod spinner;
 pub(crate) mod status;
 pub(crate) mod surface;
 pub(crate) mod table;
@@ -101,7 +102,10 @@ pub use rename_preview::{
     rename_row_edges,
 };
 pub use request_panel::{RequestPanelRow, request_filter, request_row_heights};
-pub use requests::{RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_height};
+pub use requests::{
+    RequestAside, RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_edges,
+    request_row_height,
+};
 pub use runs::Run;
 pub use settings::about::{
     AboutControl, AboutRow, AboutStatus, AboutView, about_extent, about_span,
@@ -122,6 +126,7 @@ pub use settings::view::{
     SettingsPart, SettingsView, form_extent, form_span,
 };
 pub use settings::{SettingsLayout, SettingsSpot};
+pub use spinner::{SPINNER_FRAMES, spinner};
 pub use status::{STATUS_BAR_HEIGHT, Status, Tone};
 pub use table::TableText;
 pub use tabs::{

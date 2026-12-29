@@ -5,6 +5,7 @@ use std::sync::Arc;
 use pepe_ui::draw::{
     DrawList, Face, Fonts, Icon, Item, PixelRect, Size, UiStyle,
     code::{FILL_ACTIVE, FILL_HOVER},
+    parts::spinner,
     title::{Heading, HeadingMark, MarkKind, RequestHeading, TitleBarLayout, TitleButton},
 };
 use pepe_ui::text::t;
@@ -66,11 +67,13 @@ impl TitleBar<'_> {
             .map(|(.., button)| button)
     }
 
-    /// Рисует заголовок; `hovered` - что в нём под указателем.
+    /// Рисует заголовок; `hovered` - что в нём под указателем, `spinner_frame` - кадр вращения
+    /// кольца у ветки, на которую идёт переключение.
     pub(super) fn paint(
         &self,
         icon: Option<&TitleIconView>,
         hovered: Option<HitSpot>,
+        spinner_frame: u32,
         out: &mut DrawList,
     ) {
         out.part(self.area, |out| {
@@ -86,11 +89,12 @@ impl TitleBar<'_> {
                 }
             };
             backdrop(project, hovered == Some(HitSpot::MenuButton));
-            backdrop(branch, hovered == Some(HitSpot::Branch));
+            let is_enabled = !self.heading.is_switching;
+            backdrop(branch, is_enabled && hovered == Some(HitSpot::Branch));
             let request_spots = [HitSpot::OpenRequest, HitSpot::CloseRequest];
             backdrop(
                 request,
-                hovered.is_some_and(|spot| request_spots.contains(&spot)),
+                is_enabled && hovered.is_some_and(|spot| request_spots.contains(&spot)),
             );
             if project.1 > project.0 {
                 self.project(project, icon, out);
@@ -98,7 +102,7 @@ impl TitleBar<'_> {
             if branch.1 > branch.0 {
                 match self.heading.request {
                     Some(heading) => self.request(branch, heading, out),
-                    None => self.branch(branch, out),
+                    None => self.branch(branch, spinner_frame, out),
                 }
             }
             if request.1 > request.0 {
@@ -138,17 +142,25 @@ impl TitleBar<'_> {
         );
     }
 
-    /// Кнопка ветки: значок, имя, стрелка.
-    fn branch(&self, (left, right): (f32, f32), out: &mut DrawList) {
+    /// Цвет кнопок ветки и запроса; пока ветка переключается, они неактивны.
+    fn button_color(&self) -> u32 {
+        match self.heading.is_switching {
+            true => self.style.theme.disabled,
+            false => self.style.theme.muted,
+        }
+    }
+
+    /// Кнопка ветки: значок, имя, стрелка, а пока идёт переключение - кольцо на её месте.
+    fn branch(&self, (left, right): (f32, f32), spinner_frame: u32, out: &mut DrawList) {
         let (style, height) = (self.style, self.area.height);
-        let (scale, gap, muted) = (
+        let (scale, gap, color) = (
             style.scale,
             TitleBarLayout::GAP * style.scale.ui,
-            style.theme.muted,
+            self.button_color(),
         );
         let icon_top = scale.icon_top(Size::S16, 0, height);
         let icon_left = left + TitleBarLayout::PAD * scale.ui;
-        out.icon(Icon::Branch, Size::S16, (icon_left, icon_top), muted);
+        out.icon(Icon::Branch, Size::S16, (icon_left, icon_top), color);
         let mark_width =
             |mark: &HeadingMark| self.fonts.width(Face::Caption, &mark.text, scale) + gap;
         let marks_width: f32 = self.heading.marks.iter().map(mark_width).sum();
@@ -160,7 +172,7 @@ impl TitleBar<'_> {
         out.text(
             &name,
             (name_left, scale.centered(Face::Body, 0, height)),
-            muted,
+            color,
         );
         let mut mark_left = name_left + name.width() + gap;
         for mark in self.heading.marks {
@@ -174,8 +186,13 @@ impl TitleBar<'_> {
             out.text(&text, (mark_left, top), color);
             mark_left += text.width() + gap;
         }
+        if self.heading.is_switching {
+            let colors = (style.on_chrome(FILL_ACTIVE), style.theme.muted);
+
+            return spinner(out, (mark_left, 0, height), spinner_frame, colors, scale);
+        }
         let arrow_position = (mark_left, icon_top);
-        out.icon(Icon::ChevronDown, Size::S16, arrow_position, muted);
+        out.icon(Icon::ChevronDown, Size::S16, arrow_position, color);
     }
 
     /// Плашка открытого запроса: номер, название и ветки.
@@ -220,7 +237,7 @@ impl TitleBar<'_> {
         };
         let icon_left = left + TitleBarLayout::PAD * scale.ui;
         let icon_top = scale.icon_top(Size::S16, 0, height);
-        let color = style.theme.muted;
+        let color = self.button_color();
         out.icon(icon, Size::S16, (icon_left, icon_top), color);
         let text_left = icon_left + scale.icon(Size::S16) + TitleBarLayout::GAP * scale.ui;
         let line = self.fonts.lay(Face::Body, t(label), scale);

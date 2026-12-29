@@ -14,7 +14,7 @@ use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Tone},
     text::{Phrase, UiText, t},
 };
-use view::{Notice, NoticeView, SPINNER_INTERVAL, STATUS_AREA, current_indicator};
+use view::{Notice, NoticeView, STATUS_AREA, current_indicator, next_spinner_frame, spinner_frame};
 use work_log::LoggedWork;
 
 use crate::{
@@ -143,15 +143,8 @@ impl Status {
         }
     }
 
-    /// Номер кадра вращения значка в момент `now`.
-    fn spinner_frame(&self, now: Instant) -> u32 {
-        let elapsed = now.saturating_duration_since(self.indicator_since.unwrap_or(now));
-
-        (elapsed.as_millis() / SPINNER_INTERVAL.as_millis()) as u32
-    }
-
     fn bar<'a>(&self, rect: Rect, now: Instant, views: &ViewReader<'a>) -> Bar<'a> {
-        let spinner_frame = self.spinner_frame(now) as usize;
+        let spinner_frame = spinner_frame(self.indicator_since.unwrap_or(now), now) as usize;
         let notice = views.read::<Notice>(&()).and_then(Option::as_ref);
 
         Bar::new(
@@ -313,7 +306,7 @@ impl Component for Status {
         current_indicator(views).filter(|indicator| indicator.percent.is_none())?;
 
         Some(Deadline {
-            at: self.indicator_since? + SPINNER_INTERVAL * (self.spinner_frame(now) + 1),
+            at: next_spinner_frame(self.indicator_since?, now),
             redraw: RedrawNeed::AtDeadline,
             name: SPINNER_DEADLINE,
         })

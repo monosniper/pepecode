@@ -9,16 +9,18 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, git_output, press, refresh, words},
+    vcs::{both_repo, git, git_output, press, refresh, spinner_turns, text_color, words},
 };
 use crate::{
     exec::{
-        ComponentId,
-        input::{Button, HitSpot},
-        view::{AreaId, AreaKey, Point, PointerTarget},
+        ComponentCall, ComponentId,
+        input::{Button, CursorIcon, HitSpot},
+        panic_injection,
+        view::{Activity, AreaId, AreaKey, Point, PointerTarget},
     },
     layout::view::WINDOW_BACKGROUND,
     popup::view::{Dialog, OpenMenu},
+    status::view::SPINNER_INTERVAL,
 };
 
 const BRANCHES: AreaKey = AreaKey {
@@ -274,6 +276,183 @@ fn refused_switch_keeps_everything() {
         choose(h, "trunk");
         assert_eq!(h.on_disk("a.txt"), "правка\n");
     });
+}
+
+const REQUESTS: AreaKey = AreaKey {
+    component: ComponentId::Vcs,
+    area: AreaId::Requests,
+};
+
+/// Заголовок говорит, что идёт переключение на `name`, и ни ветку, ни запрос выбрать нельзя.
+fn assert_switching(h: &mut Harness, name: &str) {
+    let title = words(h, &WINDOW_BACKGROUND);
+    assert!(title.contains(&name.into()), "{title:?}");
+    assert!(!title.contains(&"trunk".into()), "{title:?}");
+    let turns = spinner_turns(h, &WINDOW_BACKGROUND);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    for label in [name, t(UiText::OpenRequest)] {
+        assert_eq!(
+            text_color(h, &WINDOW_BACKGROUND, label),
+            Some(h.exec.views().style().theme.disabled),
+            "{label}"
+        );
+        h.exec.move_pointer(h.label(&WINDOW_BACKGROUND, label));
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default, "{label}");
+        h.click_label(&WINDOW_BACKGROUND, label);
+        assert!(!h.is_visible(&BRANCHES) && !h.is_visible(&REQUESTS));
+    }
+    for keys in ["Ctrl+Shift+B", "Ctrl+Shift+M"] {
+        h.key(keys);
+        assert!(!h.is_visible(&BRANCHES) && !h.is_visible(&REQUESTS));
+    }
+    h.advance_and_wake(SPINNER_INTERVAL);
+    assert_ne!(spinner_turns(h, &WINDOW_BACKGROUND), turns, "вращается");
+}
+
+/// Ветка открыта, и всё снова нажимается.
+fn assert_switched(h: &mut Harness, name: &str) {
+    let title = words(h, &WINDOW_BACKGROUND);
+    assert!(title.contains(&name.into()), "{title:?}");
+    assert!(spinner_turns(h, &WINDOW_BACKGROUND).is_empty());
+    for (label, area) in [(name, BRANCHES), (t(UiText::OpenRequest), REQUESTS)] {
+        assert_eq!(
+            text_color(h, &WINDOW_BACKGROUND, label),
+            Some(h.exec.views().style().theme.muted)
+        );
+        h.click_label(&WINDOW_BACKGROUND, label);
+        assert!(h.is_visible(&area), "{label}");
+        press(h, "Esc");
+    }
+}
+
+/// Доводит начатое до конца по одному кругу и проверяет, что прежней ветки в заголовке нет ни в
+/// одном из них.
+fn settle_without(h: &mut Harness, old_name: &str) {
+    while spinner_turns(h, &WINDOW_BACKGROUND).len() == 1 {
+        let finished_works = h.run_works();
+        assert!(!finished_works.is_empty(), "переключение не кончается");
+        h.finish(finished_works);
+        h.receive_all();
+        let title = words(h, &WINDOW_BACKGROUND);
+        assert!(!title.contains(&old_name.into()), "{title:?}");
+    }
+    h.settle();
+}
+
+/// Переключение видно в заголовке сразу после выбора ветки и до ответа git о том, какая открыта.
+#[test]
+fn switch_is_shown_in_the_title_at_once() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        refresh(h);
+        press(h, "Ctrl+Shift+B");
+        h.type_in("dev");
+        h.key("Enter");
+        assert_switching(h, "dev");
+        settle_without(h, "trunk");
+        assert_eq!(branch(h), "dev");
+        assert_switched(h, "dev");
+    });
+}
+
+/// То же, когда правки остаются на прежней ветке: до ответа на вопрос о них ветка прежняя.
+#[test]
+fn switch_with_left_edits_is_shown_until_the_end() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        assert!(words(h, &WINDOW_BACKGROUND).contains(&"trunk".into()));
+        assert!(spinner_turns(h, &WINDOW_BACKGROUND).is_empty());
+        h.click_label(&MODAL, t(UiText::LeaveOnBranch));
+        assert_switching(h, "dev");
+        settle_without(h, "trunk");
+        assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("dev", FILES[0].1));
+        assert_switched(h, "dev");
+    });
+}
+
+/// Git отказал: в заголовке снова прежняя ветка, и выбирать можно.
+#[test]
+fn refused_switch_returns_the_title() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "-b", "dev"]);
+        commit(h, "a.txt", "на dev\n", "dev");
+        git(h, &["checkout", "-q", "trunk"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        h.key("Enter");
+        assert_switching(h, "dev");
+        h.settle();
+        assert!(h.is_visible(&TOASTS));
+        assert_switched(h, "trunk");
+    });
+}
+
+/// Новая ветка, на которую сразу переключаются, видна так же.
+#[test]
+fn creation_with_a_switch_is_shown_in_the_title() {
+    both_repo(FILES, |h| {
+        choose(h, t(UiText::NewBranchItem));
+        h.type_in("fresh");
+        h.key("Enter");
+        assert_switching(h, "fresh");
+        h.settle();
+        assert_eq!(branch(h), "fresh");
+        assert_switched(h, "fresh");
+    });
+}
+
+/// Обновление ветки, начатое посреди переключения, перемотало бы другую ветку: его не будет.
+#[test]
+fn branch_is_not_updated_in_the_middle_of_a_switch() {
+    both_repo(FILES, |h| {
+        add_server(h);
+        git(h, &["branch", "dev"]);
+        refresh(h);
+        press(h, "Ctrl+Shift+B");
+        h.type_in("dev");
+        h.key("Enter");
+        h.git(|git| git.calls.clear());
+        h.exec.send(crate::vcs::msg::VcsMsg::Update);
+        h.settle();
+        assert_eq!(branch(h), "dev");
+        let calls = h.git(|git| git.calls.clone());
+        assert!(!calls.iter().any(|it| it.starts_with("fetch")), "{calls:?}");
+    });
+}
+
+/// Паника посреди переключения: команда доходит до конца, а заголовок называет открытую ветку.
+#[test]
+fn title_survives_a_panic_during_the_switch() {
+    let (mut checkpoint, mut checked_count) = (0, 0);
+    let mut has_panicked = true;
+    while has_panicked {
+        assert!(checkpoint < 100, "переключение не кончается");
+        both_repo(FILES, |h| {
+            git(h, &["branch", "dev"]);
+            refresh(h);
+            press(h, "Ctrl+Shift+B");
+            h.type_in("dev");
+            h.key("Enter");
+            h.panic_at(ComponentId::Vcs, ComponentCall::Handle, checkpoint);
+            let finished_works = h.run_works();
+            h.finish(finished_works);
+            has_panicked = panic_injection::pending().is_none();
+            panic_injection::inject(None);
+            h.settle();
+            assert_eq!(branch(h), "dev", "{checkpoint}");
+            // Сам итог команды потерян: для очереди она ещё идёт.
+            if h.see::<Activity>(&ComponentId::Vcs).is_none() {
+                assert_switched(h, "dev");
+                checked_count += 1;
+            }
+        });
+        checkpoint += 1;
+    }
+    assert!(checked_count > 10, "{checked_count} из {checkpoint}");
 }
 
 #[test]

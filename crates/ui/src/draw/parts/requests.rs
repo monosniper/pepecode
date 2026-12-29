@@ -1,7 +1,8 @@
 //! Окошко "Открыть MR" под кнопкой в заголовке: поле ссылки или номера, недавние запросы и отказ.
 
 use super::{
-    FieldState, LIST_FOOTER_HEIGHT, Painter, RowBackground, RowState, Surface, field::FieldBorder,
+    FieldState, LIST_FOOTER_HEIGHT, Painter, RowBackground, RowColors, RowState, Surface,
+    field::FieldBorder, spinner,
 };
 use crate::{
     draw::{
@@ -47,10 +48,21 @@ pub struct RequestRow<'a> {
     pub matched_length: usize,
     pub title: &'a str,
     pub link: &'a str,
-    /// Запрос ждут открыть, а он ещё скачивается.
-    pub is_loading: bool,
-    /// Уже скачан: на это указывает метка.
-    pub is_cached: bool,
+    /// Запрос по набранной ссылке: номер стоит в одной строке с названием, а не в колонке слева.
+    pub is_new: bool,
+    pub aside: RequestAside<'a>,
+}
+
+/// Что стоит у правого края строки.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RequestAside<'a> {
+    Nothing,
+    /// Название загружается: номер кадра вращения кольца.
+    Loading(u32),
+    /// Почему названия нет.
+    Refusal(Icon, &'a str),
+    /// Запрос уже скачан.
+    Cached,
 }
 
 pub struct RequestsView<'a> {
@@ -68,13 +80,28 @@ pub struct RequestsView<'a> {
 pub struct RequestsLayout {
     pub rect: Rect,
     pub list: PixelRect,
-    group_top: i32,
     error: Option<Rect>,
     connections: Option<Rect>,
 }
 
 pub fn request_row_height(painter: &Painter) -> usize {
     painter.style.scale.size(ROW)
+}
+
+/// Верх и низ каждой строки списка от его начала. Между запросом по новой ссылке и недавними стоит
+/// подпись группы, а без нового она выше всех строк.
+pub fn request_row_edges(painter: &Painter, view: &RequestsView) -> Vec<(f64, f64)> {
+    let height = request_row_height(painter);
+    let group_height = match view.group.0 {
+        "" => 0,
+        _ => painter.style.scale.size(GROUP),
+    };
+    let is_below_group = |index: usize| index > 0 || !view.rows[index].is_new;
+
+    (0..view.rows.len())
+        .map(|index| index * height + usize::from(is_below_group(index)) * group_height)
+        .map(|top| (top as f64, (top + height) as f64))
+        .collect()
 }
 
 impl RequestsLayout {
@@ -105,13 +132,10 @@ impl RequestsLayout {
                 ..rect
             }
         });
-        let group_top = top as i32;
-        if !view.group.0.is_empty() {
-            top += px(GROUP);
-        }
         let bottom_height = px(INSET) + px(LIST_FOOTER_HEIGHT);
         let room = area.height.saturating_sub(top + bottom_height + px(PAD));
-        let list_height = (view.rows.len() * px(ROW))
+        let rows_bottom = (request_row_edges(painter, view).last()).map_or(0.0, |edges| edges.1);
+        let list_height = (rows_bottom as usize)
             .min((MAX_ROWS * painter.scaled(ROW)) as usize)
             .min(room);
 
@@ -128,7 +152,6 @@ impl RequestsLayout {
                 width: area.width,
                 height: list_height,
             },
-            group_top,
             error,
             connections,
         }
@@ -169,12 +192,12 @@ impl RequestsLayout {
         }
     }
 
-    /// Рисует окошко; у видимых строк - номер и верх от верха списка.
+    /// Рисует окошко, список которого прокручен на `list_top`.
     pub fn paint(
         &self,
         painter: &mut Painter,
         view: &RequestsView,
-        visible: impl Iterator<Item = (usize, i32)>,
+        list_top: f64,
         hovered: Option<RequestsSpot>,
     ) {
         let scale = painter.style.scale;
@@ -183,27 +206,21 @@ impl RequestsLayout {
         if let (Some(rect), Some((icon, text))) = (self.error, view.error) {
             self.paint_error(painter, (rect, icon, text), hovered);
         }
-        let theme = painter.style.theme;
-        let left = self.rect.left + painter.scaled(INSET + PAD);
-        let group_height = scale.size(GROUP);
-        let at = (
-            left,
-            scale.centered(Face::Label, self.group_top, group_height),
-        );
-        let width = painter.write(Face::Label, view.group.0, at, theme.muted);
-        let at = (
-            left + width + painter.scaled(INSET),
-            scale.centered(Face::Small, self.group_top, group_height),
-        );
-        painter.write(Face::Small, view.group.1, at, theme.dim);
+        let edges = request_row_edges(painter, view);
+        let first_recent = usize::from(view.rows.first().is_some_and(|row| row.is_new));
+        let on_screen = |y: f64| (y - list_top).round() as i32;
         painter.part(self.list, |painter| {
-            for (index, top) in visible {
-                if let Some(row) = view.rows.get(index) {
+            if let Some((top, _)) = edges.get(first_recent) {
+                let group_top = on_screen(*top) - scale.size(GROUP) as i32;
+                self.paint_group(painter, view.group, group_top);
+            }
+            for (index, (row, (top, bottom))) in view.rows.iter().zip(&edges).enumerate() {
+                if on_screen(*bottom) > 0 && on_screen(*top) < self.list.height as i32 {
                     let marks = (
                         index == view.selected,
                         hovered == Some(RequestsSpot::Row(index)),
                     );
-                    self.paint_row(painter, row, top, marks);
+                    self.paint_row(painter, row, on_screen(*top), marks);
                 }
             }
         });
@@ -218,6 +235,20 @@ impl RequestsLayout {
             (KeyAction::CommonCancel, t(UiText::Close)),
         ];
         painter.list_foot(footer, &keys, "");
+    }
+
+    /// Рисует подпись группы и сколько в ней запросов.
+    fn paint_group(&self, painter: &mut Painter, (label, count): (&str, &str), top: i32) {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let left = self.rect.left + painter.scaled(INSET + PAD);
+        let height = scale.size(GROUP);
+        let at = (left, scale.centered(Face::Label, top, height));
+        let width = painter.write(Face::Label, label, at, theme.muted);
+        let at = (
+            left + width + painter.scaled(INSET),
+            scale.centered(Face::Small, top, height),
+        );
+        painter.write(Face::Small, count, at, theme.dim);
     }
 
     fn paint_field(&self, painter: &mut Painter, view: &RequestsView) {
@@ -290,7 +321,7 @@ impl RequestsLayout {
             width: self.rect.width - 2.0 * painter.scaled(INSET),
             height,
         };
-        painter.row(RowBackground {
+        let RowColors { faint, fill } = painter.row(RowBackground {
             rect,
             mark: match is_selected {
                 true => RowState::Selected,
@@ -299,10 +330,24 @@ impl RequestsLayout {
             hovered,
             surface: Surface::Raised,
         });
-        let mut left = rect.left + painter.scaled(PAD);
-        if row.is_loading {
-            painter.icon(Icon::Download, Size::S16, (left, top, height), theme.dim);
-            left += scale.icon(Size::S16) + painter.scaled(PAD);
+        let left = rect.left + painter.scaled(PAD);
+        let right = rect.right() - painter.scaled(PAD);
+        let right = Self::paint_aside(painter, row.aside, right, (top, height), (faint, fill));
+        let title_padding = scale.size(PAD) as i32;
+        let line = height / 2 - title_padding as usize;
+        let title_rows = (top + title_padding, line);
+        let link_rows = (top + (height / 2) as i32, line);
+        let number = format!("!{}", row.number);
+        if row.is_new {
+            let gap = painter.scaled(INSET);
+            let number_top = scale.centered(Face::Mono, title_rows.0, title_rows.1);
+            let width = painter.write(Face::Mono, &number, (left, number_top), faint);
+            let title_left = left + width + gap;
+            let title = (Face::Body, row.title, theme.text);
+            Self::write_fitted(painter, title, (title_left, right), title_rows);
+            let link = (Face::Caption, row.link, faint);
+
+            return Self::write_fitted(painter, link, (left, right), link_rows);
         }
         let number_top = scale.centered(Face::Small, top, height);
         let sign = painter.width(Face::Small, "!");
@@ -318,50 +363,80 @@ impl RequestsLayout {
                 theme.found,
             );
         }
-        let number = format!("!{}", row.number);
         painter.write(Face::Small, &number, (left, number_top), theme.dim);
         let text_left = left + painter.scaled(NUMBER);
-        let mut right = rect.right() - painter.scaled(PAD);
-        if row.is_cached {
-            let label = t(UiText::FromCache);
-            let icon = scale.icon(Size::S12);
-            let gap = painter.scaled(INSET);
-            let width = painter.width(Face::Label, label) + icon + 3.0 * gap;
-            let badge_height = scale.size(BADGE);
-            let badge_top = top + (height - badge_height) as i32 / 2;
-            let fill = blend(theme.raised, theme.text, FILL_ACTIVE);
-            let radius = painter.scaled(4.0);
-            right -= width;
-            let columns = (right, right + width);
-            (painter.out).round(columns, (badge_top, badge_height), radius, fill);
-            painter.icon(
-                Icon::Database,
-                Size::S12,
-                (right + gap, top, height),
-                theme.muted,
-            );
-            let at = (
-                right + 2.0 * gap + icon,
-                scale.centered(Face::Label, top, height),
-            );
-            painter.write(Face::Label, label, at, theme.muted);
-            right -= painter.scaled(PAD);
-        }
-        let title_padding = scale.size(PAD) as i32;
-        let line = height / 2 - title_padding as usize;
-        let lines = [
-            (Face::Body, row.title, top + title_padding, theme.text),
-            (
-                Face::Caption,
-                row.link,
-                top + (height / 2) as i32,
-                theme.dim,
-            ),
-        ];
-        for (face, text, line_top, color) in lines {
-            let text = painter.fonts.fit(face, text, right - text_left, scale);
-            let at = (text_left, scale.centered(face, line_top, line));
-            painter.out.text(&text, at, color);
-        }
+        let title = (Face::Body, row.title, theme.text);
+        Self::write_fitted(painter, title, (text_left, right), title_rows);
+        let link = (Face::Caption, row.link, theme.dim);
+        Self::write_fitted(painter, link, (text_left, right), link_rows);
+    }
+
+    /// Пишет текст между краями `left` и `right`, укорачивая с многоточием, посередине полосы с
+    /// верхом `top` и высотой `height`.
+    fn write_fitted(
+        painter: &mut Painter,
+        (face, text, color): (Face, &str, u32),
+        (left, right): (f32, f32),
+        (top, height): (i32, usize),
+    ) {
+        let scale = painter.style.scale;
+        let text = painter
+            .fonts
+            .fit(face, text, (right - left).max(0.0), scale);
+        let at = (left, scale.centered(face, top, height));
+        painter.out.text(&text, at, color);
+    }
+
+    /// Рисует у края `right` то, что стоит в строке справа, и возвращает правый край её текста.
+    fn paint_aside(
+        painter: &mut Painter,
+        aside: RequestAside,
+        right: f32,
+        (top, height): (i32, usize),
+        (faint, row_fill): (u32, u32),
+    ) -> f32 {
+        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let gap = painter.scaled(INSET);
+        let left = match aside {
+            RequestAside::Nothing => return right,
+            RequestAside::Loading(frame) => {
+                let left = right - scale.icon(Size::S16);
+                let colors = (blend(row_fill, theme.text, FILL_ACTIVE), theme.muted);
+                spinner(painter.out, (left, top, height), frame, colors, scale);
+
+                left
+            }
+            RequestAside::Refusal(icon, text) => {
+                let text_left = right - painter.width(Face::Caption, text);
+                let left = text_left - gap - scale.icon(Size::S16);
+                painter.icon(icon, Size::S16, (left, top, height), faint);
+                let at = (text_left, scale.centered(Face::Caption, top, height));
+                painter.write(Face::Caption, text, at, faint);
+
+                left
+            }
+            RequestAside::Cached => {
+                let label = t(UiText::FromCache);
+                let icon = scale.icon(Size::S12);
+                let width = painter.width(Face::Label, label) + icon + 3.0 * gap;
+                let badge_height = scale.size(BADGE);
+                let badge_top = top + (height - badge_height) as i32 / 2;
+                let fill = blend(theme.raised, theme.text, FILL_ACTIVE);
+                let radius = painter.scaled(4.0);
+                let left = right - width;
+                (painter.out).round((left, right), (badge_top, badge_height), radius, fill);
+                let icon_place = (left + gap, top, height);
+                painter.icon(Icon::Database, Size::S12, icon_place, theme.muted);
+                let at = (
+                    left + 2.0 * gap + icon,
+                    scale.centered(Face::Label, top, height),
+                );
+                painter.write(Face::Label, label, at, theme.muted);
+
+                left
+            }
+        };
+
+        left - painter.scaled(PAD)
     }
 }

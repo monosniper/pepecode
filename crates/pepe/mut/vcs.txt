@@ -274,3 +274,16 @@
 @ vcs/review.rs
 -        if !self.review().is_some_and(is_replaced) {
 +        if !self.review().is_some_and(is_replaced) || true {
+
+# vcs.19.01 переключение не видно в заголовке
+@ vcs/branch_actions.rs
+-        self.start_branch_switch(name.clone(), cx);
+         self.enqueue(write, Purpose::Switch(name), cx);
+
+# vcs.19.02 переключение не кончается
+@ vcs/writes.rs
+-                self.finish_branch_switch();
+
+# vcs.19.03 окошко веток открывается посреди переключения
+@ vcs/branches.rs
+-            || self.branch_switch.is_some()

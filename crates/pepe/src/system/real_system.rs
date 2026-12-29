@@ -58,12 +58,13 @@ use serde_json::Value;
 
 use super::{
     CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp, FormatError,
-    FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InstallResult,
-    Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches,
-    ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog,
-    SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn,
-    WatchEvent, WriteError, clipboard::SystemClipboard, folder_watcher::FolderWatcher,
-    is_web_address, project, server_processes::ServerProcesses, store,
+    FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InfoRefusal,
+    InstallResult, Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest,
+    ProjectMatches, ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy,
+    SaveDialog, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
+    UserResult, WakeFn, WatchEvent, WriteError, clipboard::SystemClipboard,
+    folder_watcher::FolderWatcher, is_web_address, project, server_processes::ServerProcesses,
+    store,
 };
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
@@ -457,12 +458,17 @@ impl System for RealSystem {
         &self,
         request: &MergeRequest,
         gitlab: &str,
-    ) -> Result<Option<RequestInfo>, String> {
+        on_asked: &dyn Fn(),
+    ) -> Result<Option<RequestInfo>, InfoRefusal> {
         // Открытый проект виден и без токена.
         let token = tokens::token(&request.host, request.host == gitlab)
             .inspect_err(|error| log!("токен узла {} не прочитан: {error}", request.host))
             .ok()
             .flatten();
+
+        if token.is_some() {
+            on_asked();
+        }
 
         merge_requests::ask_info(request, token.as_deref())
     }
