@@ -434,6 +434,22 @@ fn new_work_clears_the_message_about_the_past_one() {
     });
 }
 
+/// Клавиша, которая только закрыла вопрос, работы не начала, и сообщение остаётся.
+#[test]
+fn answer_without_a_work_keeps_the_message() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
+        h.open("a.txt", false);
+        h.key("x");
+        h.key("Ctrl+W");
+        assert!(h.title().is_some());
+        show_message(h, "сказано");
+        h.key("Esc");
+        h.settle();
+        assert_eq!(h.title(), None);
+        assert_eq!(h.notice(), Some(("сказано", Tone::Plain)));
+    });
+}
+
 #[test]
 fn message_lives_until_the_next_act() {
     let text = "строка\n".repeat(100);

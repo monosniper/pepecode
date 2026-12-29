@@ -83,10 +83,12 @@ fn typing_after_the_wheel_takes_the_scrollbar_off() {
     assert_eq!(frame.points[150 * frame.width + 885] & 0xffffff, 0xfbfbfa);
 }
 
+/// Клавиша выбирает в вопросе "Сохранить", и новая работа убирает прежнее сообщение. Что ответ без
+/// новой работы его не трогает, проверяет `status::answer_without_a_work_keeps_the_message`.
 #[test]
-fn question_answered_by_a_key_keeps_the_message() {
+fn saving_from_the_question_clears_the_message() {
     let state = accepted_state("вопрос-о-закрытии-и-статус");
-    assert_eq!(state["статус"], "размер шрифта кода: 12");
+    assert_eq!((&*state["окошко"], &*state["статус"]), ("", ""));
 }
 
 /// Нажатие вне списка дополнения закрывает его.
