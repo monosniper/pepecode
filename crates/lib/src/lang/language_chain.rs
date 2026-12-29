@@ -54,15 +54,56 @@ impl LanguageChain {
         if !Self::depends_on_text(path) {
             return Language::of(path).map(Self::from);
         }
-        let mut start = String::new();
-        for chunk in text.byte_chunks(0..text.len_bytes()) {
-            start.push_str(&chunk[..chunk.floor_char_boundary(EXAMINED_SIZE - start.len())]);
-            if start.len() + char::MAX_LEN_UTF8 > EXAMINED_SIZE {
-                break;
-            }
-        }
 
-        Self::of_text(path, &start)
+        Self::of_text(path, &start_of(text))
+    }
+
+    /// Языки файла `path`, внешний язык которого назвали прямо: `main`, а у шаблона - ещё, может
+    /// быть, язык результата `result`. Чего не назвали, ищется как у любого файла.
+    pub fn assigned(
+        path: &Path,
+        text: &Snapshot,
+        (main, result): (Language, Option<Language>),
+    ) -> Self {
+        match main.template() {
+            None => main.into(),
+            Some(_) => Self::assigned_to_text(path, &start_of(text), (main, result)),
+        }
+    }
+
+    fn assigned_to_text(
+        path: &Path,
+        text: &str,
+        (main, result): (Language, Option<Language>),
+    ) -> Self {
+        let order = |language: &Language| language.template().map(|tags| tags.order);
+        let (mut templates, result_path) = match is_template(path) {
+            true => templates_named_by(path),
+            // Расширение, которого не знает ни один язык, говорит о шаблоне, а не о результате.
+            false if Language::of(path).is_none() => (Vec::new(), path.with_extension("")),
+            false => (Vec::new(), path.to_owned()),
+        };
+        templates.retain(|language| order(language) > order(&main) && !has_same_tags(*language, main));
+        templates.insert(0, main);
+        add_templates_of_text(&mut templates, text);
+        // Назван внешний язык: что нашлось снаружи от него, не действует.
+        templates.retain(|language| order(language) >= order(&main));
+        templates.sort_by_key(order);
+        let result = result
+            .filter(|result| !templates.contains(result))
+            .or_else(|| {
+                let text = without_tags(text, &templates);
+
+                language_of_result(&result_path, &text)
+                    .or_else(|| languages_of_text(&text).first().copied())
+            });
+
+        LanguageChain {
+            main,
+            inner: (templates.into_iter().skip(1))
+                .chain(result.filter(|it| it.grammar().is_some()))
+                .collect(),
+        }
     }
 
     /// Мало ли имени файла `path`, чтобы назвать его языки.
@@ -80,13 +121,11 @@ impl LanguageChain {
     fn of_text(path: &Path, text: &str) -> Option<Self> {
         let (templates, result_path) = templates_of(path, text);
         let text = without_tags(text, &templates);
-        let result = language_by_shared_extension(&result_path, &text)
-            .or_else(|| Language::of(&result_path))
-            .or_else(|| {
-                let by_text = is_template(path).then(|| languages_of_text(&text));
+        let result = language_of_result(&result_path, &text).or_else(|| {
+            let by_text = is_template(path).then(|| languages_of_text(&text));
 
-                by_text?.first().copied()
-            });
+            by_text?.first().copied()
+        });
         // Язык без грамматики внутри шаблона не разобрать.
         let result = result.filter(|it| templates.is_empty() || it.grammar().is_some());
         let mut languages = templates.into_iter().chain(result);
@@ -130,42 +169,88 @@ fn is_template(path: &Path) -> bool {
         || extension_of(path).is_some_and(is_shared)
 }
 
-/// Языки шаблонов файла `path` от внешнего к внутреннему и путь без их расширений. Кроме языков,
-/// названных расширениями, это все, чьи теги есть в тексте.
-fn templates_of(path: &Path, text: &str) -> (Vec<Language>, PathBuf) {
-    let mut templates: Vec<Language> = Vec::new();
-    // Язык шаблона с общим расширением: он остаётся, если тегов в тексте нет.
-    let mut default_template = None;
-    let mut result_path = path.to_owned();
-    if !is_template(path) {
-        return (templates, result_path);
+/// Начало текста, по которому ищутся признаки языка.
+fn start_of(text: &Snapshot) -> String {
+    let mut start = String::new();
+    for chunk in text.byte_chunks(0..text.len_bytes()) {
+        start.push_str(&chunk[..chunk.floor_char_boundary(EXAMINED_SIZE - start.len())]);
+        if start.len() + char::MAX_LEN_UTF8 > EXAMINED_SIZE {
+            break;
+        }
     }
+
+    start
+}
+
+/// Язык по имени без расширений шаблонов и, если расширение общее, по тексту без тегов.
+fn language_of_result(path: &Path, text: &str) -> Option<Language> {
+    language_by_shared_extension(path, text).or_else(|| Language::of(path))
+}
+
+/// Языки шаблонов, названные своими расширениями пути `path`, и путь без расширений шаблонов.
+fn templates_named_by(path: &Path) -> (Vec<Language>, PathBuf) {
+    let (mut templates, mut result_path) = (Vec::new(), path.to_owned());
     while is_template(&result_path) {
-        let by_extension = Language::of(&result_path);
-        match extension_of(&result_path).is_some_and(|it| is_shared_template_extension(&it)) {
-            true => default_template = default_template.or(by_extension),
-            false => templates.extend(by_extension),
+        if !extension_of(&result_path).is_some_and(|it| is_shared_template_extension(&it)) {
+            templates.extend(Language::of(&result_path));
         }
         result_path.set_extension("");
     }
+
+    (templates, result_path)
+}
+
+fn has_same_tags(language: Language, other: Language) -> bool {
+    let open = |language: Language| language.template().map(|tags| tags.open);
+
+    open(language) == open(other)
+}
+
+/// Добавляет языки шаблонов, теги которых есть в тексте. Из языков с одинаковыми тегами остаётся
+/// уже названный.
+fn add_templates_of_text(templates: &mut Vec<Language>, text: &str) {
     let mut other_templates: Vec<(Language, &TemplateTags)> = (Language::ALL.iter())
         .filter_map(|&language| Some((language, language.template()?)))
         .collect();
     other_templates.sort_by_key(|(_, tags)| tags.order);
     for (language, tags) in other_templates {
-        let has_same_tags =
-            |other: &Language| other.template().is_some_and(|it| it.open == tags.open);
-        if text.contains(tags.open) && !templates.iter().any(has_same_tags) {
+        let is_named = templates.iter().any(|&other| has_same_tags(language, other));
+        if text.contains(tags.open) && !is_named {
             templates.push(language);
         }
     }
+}
+
+/// Языки шаблонов файла `path` от внешнего к внутреннему и путь без их расширений. Кроме языков,
+/// названных расширениями, это все, чьи теги есть в тексте.
+fn templates_of(path: &Path, text: &str) -> (Vec<Language>, PathBuf) {
+    if !is_template(path) {
+        return (Vec::new(), path.to_owned());
+    }
+    let (mut templates, result_path) = templates_named_by(path);
+    add_templates_of_text(&mut templates, text);
     if templates.is_empty() {
-        templates.extend(default_template);
+        // Язык шаблона с общим расширением: он остаётся, если тегов в тексте нет.
+        templates.extend(default_template(path));
     }
     templates.sort_by_key(|language| language.template().map(|tags| tags.order));
     templates.dedup();
 
     (templates, result_path)
+}
+
+/// Язык, который назвал общее для шаблонов расширение файла `path` и своим.
+fn default_template(path: &Path) -> Option<Language> {
+    let mut path = path.to_owned();
+    while is_template(&path) {
+        let by_extension = Language::of(&path);
+        if by_extension.is_some() {
+            return by_extension;
+        }
+        path.set_extension("");
+    }
+
+    None
 }
 
 /// Текст с `REMOVED_TAG` вместо тегов шаблонов `templates`.
@@ -336,6 +421,31 @@ mod tests {
             let expected: Vec<Language> = [Erb].into_iter().chain(result).collect();
             assert_eq!(chain("a.erb", text), expected, "{text}");
         }
+    }
+
+    /// Язык назван прямо: он внешний, что бы ни говорили имя и текст.
+    #[test]
+    fn assigned_language_wins_over_the_name_and_the_text() {
+        use Language::*;
+        let chain = |path: &str, text: &str, main, result| {
+            let chain = LanguageChain::assigned_to_text(Path::new(path), text, (main, result));
+
+            [&[chain.main], &chain.inner[..]].concat()
+        };
+        assert_eq!(chain("a.txt", "x", Erb, Some(Json)), [Erb, Json]);
+        assert_eq!(chain("a.yaml.erb", "<%= a %>", Erb, Some(Json)), [Erb, Json]);
+        assert_eq!(chain("a.yaml.erb", "<%= a %>", Epp, None), [Epp, Yaml]);
+        assert_eq!(chain("app.json.ctmpl", "{{ .a }}", Gotmpl, None), [Gotmpl, Json]);
+        assert_eq!(chain("a.ctmpl", "{\"a\": {{ .a }}}", Gotmpl, None), [Gotmpl, Json]);
+        assert_eq!(chain("a.json", "x", Gotmpl, None), [Gotmpl, Json]);
+        assert_eq!(chain("a.ctmpl", "слова", Gotmpl, None), [Gotmpl]);
+        // Внутри назван ещё один шаблон, снаружи его нет.
+        let both = "{{ .a }}<%= @b %>";
+        assert_eq!(chain("a.tpl", both, Erb, Some(Json)), [Erb, Gotmpl, Json]);
+        assert_eq!(chain("a.tpl", both, Gotmpl, Some(Json)), [Gotmpl, Json]);
+        assert_eq!(chain("a.gotmpl.erb", "", Erb, None), [Erb, Gotmpl]);
+        // Язык без грамматики под шаблоном не разобрать.
+        assert_eq!(chain("a.erb", "", Erb, Some(Markdown)), [Erb]);
     }
 
     #[test]

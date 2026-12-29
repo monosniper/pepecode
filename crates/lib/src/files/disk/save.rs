@@ -17,7 +17,7 @@ use std::{
 use pepe_core::{FileEncoding, Snapshot};
 
 use crate::{
-    config::settings,
+    config::settings::{self, SettingsScope, SettingsWrite},
     session::rescue_files::HeldCopy,
     text::{Phrase, UiText, t},
 };
@@ -83,13 +83,14 @@ fn locked_directory(directory: &Path) -> io::Result<File> {
     Ok(directory)
 }
 
-/// Записывает значения `values` в файл настроек `path` (`None` удаляет строки ключа) и возвращает
-/// новый текст файла.
-pub fn write_settings(
-    path: &Path,
-    values: &[(String, Option<String>)],
-    backups: Option<&Path>,
-) -> Result<String, String> {
+/// Записывает значения `write` в файл настроек и возвращает его новый текст. Файл настроек проекта
+/// появляется только вместе с первым значением.
+pub fn write_settings(write: &SettingsWrite, backups: Option<&Path>) -> Result<String, String> {
+    let path = &*write.file;
+    let is_empty_project = write.scope == SettingsScope::Project && !write.has_values();
+    if is_empty_project && !path.exists() {
+        return Ok(String::new());
+    }
     // Между чтением и записью файл не меняет другое окно.
     let _lock = path.parent().and_then(|directory| {
         locked_directory(directory)
@@ -100,15 +101,12 @@ pub fn write_settings(
     });
     let text = match settings::read(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Ok(settings::new_file_template(values).to_owned())
+            Ok(write.new_file_template().to_owned())
         }
         result => result,
     };
     let result = text.and_then(|text| {
-        let text = values.iter().fold(text, |text, (key, value)| match value {
-            Some(value) => settings::set(&text, key, value),
-            None => settings::unset(&text, key),
-        });
+        let text = write.applied_to(text);
         path.parent().map_or(Ok(()), fs::create_dir_all)?;
         replace(path, backups, |writer| writer.write_all(text.as_bytes()))?;
 
@@ -654,7 +652,7 @@ mod tests {
             ("theme".to_owned(), Some("forest".to_owned())),
             ("key.edit.duplicate".to_owned(), Some("Alt+D".to_owned())),
         ];
-        let new_text = write_settings(&path, &values, None).unwrap();
+        let new_text = write_settings(&SettingsWrite::values(path.clone(), values.into()), None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), new_text);
         let (settings, problems) = settings::parse(&new_text);
         assert_eq!(
@@ -667,9 +665,31 @@ mod tests {
                 .is_changed(pepe_ui::keys::KeyAction::EditDuplicate)
         );
         let reset_values = [("key.edit.duplicate".to_owned(), None)];
-        let new_text = write_settings(&path, &reset_values, None).unwrap();
+        let new_text = write_settings(&SettingsWrite::values(path.clone(), reset_values.into()), None).unwrap();
         assert!(!new_text.contains("key.edit.duplicate ="));
         assert_eq!(settings::parse(&new_text).0.theme_name, "forest");
+    }
+
+    #[test]
+    fn project_settings_file_appears_with_the_first_value() {
+        let dir = crate::infra::util::TempDir::new("project-settings");
+        let write = |rules: &[&str]| SettingsWrite {
+            file: settings::project_file(&dir),
+            scope: SettingsScope::Project,
+            values: Vec::new(),
+            lists: vec![(
+                settings::FILE_LANGUAGE.into(),
+                rules.iter().map(|rule| rule.to_string()).collect(),
+            )],
+        };
+        write_settings(&write(&[]), None).unwrap();
+        assert!(!dir.join(settings::PROJECT_DIRECTORY).exists());
+        let text = write_settings(&write(&["*.a -> php"]), None).unwrap();
+        assert_eq!(settings::read(&settings::project_file(&dir)).unwrap(), text);
+        let (project, problems) = settings::parse_project(&text);
+        assert_eq!((project.file_rules.len(), problems), (1, Vec::new()));
+        let text = write_settings(&write(&[]), None).unwrap();
+        assert_eq!(settings::parse_project(&text).0, Default::default());
     }
 
     #[test]
@@ -681,7 +701,7 @@ mod tests {
                 let path = &path;
                 scope.spawn(move || {
                     let values = [(format!("server.s{number}"), Some("x".to_owned()))];
-                    write_settings(path, &values, None).unwrap();
+                    write_settings(&SettingsWrite::values(path.clone(), values.into()), None).unwrap();
                 });
             }
         });

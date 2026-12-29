@@ -259,6 +259,45 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::NoLigatures => "no ligatures",
         UiText::FindFont => "Find a font by name",
         UiText::MonospacedFonts => "System monospaced fonts",
+        UiText::EmptyPattern => "empty pattern",
+        UiText::BadPatternPart => "the pattern path has an empty part, . or ..",
+        UiText::UnclosedPatternSet => "unclosed [",
+        UiText::EmptyPatternSet => "no characters inside []",
+        UiText::RuleWithoutLanguage => "no language chosen",
+        UiText::FileRules => "File Associations",
+        UiText::FileRulesNote => "path pattern → language",
+        UiText::ForThisProject => "For This Project",
+        UiText::ForAllProjects => "For All",
+        UiText::PatternColumn => "Path Pattern",
+        UiText::RuleLanguage => "Language",
+        UiText::ResultLanguage => "Result Language",
+        UiText::ResultPlaceholder => "Result",
+        UiText::AddRule => "Add Rule",
+        UiText::DeleteRule => "Delete Rule",
+        UiText::RulesOrderNote => "Rules are checked from top to bottom, the first match wins; project rules go before the common ones",
+        UiText::RulesPatternNote => "From the project root: `deploy/*.conf`, or a file name: `*.inc` · `*` - part of a name, `**` - any folders, `?` - one character",
+        UiText::RulesStoredIn => "Stored in",
+        UiText::FindLanguage => "Find a language",
+        UiText::TemplateLanguages => "Templates",
+        UiText::HasResultLanguage => "has a result",
+        UiText::ResultByFile => "Detect From the File",
+        UiText::AlwaysOpenAs => "Always Open Such Files As…",
+        UiText::WhichFiles => "Which Files",
+        UiText::ByExtension => "By Extension",
+        UiText::ByFileName => "By Name",
+        UiText::ByPath => "By Path",
+        UiText::WhereToStoreRule => "Where to Store the Rule",
+        UiText::ThenChooseLanguage => "Then choose the language in the same list",
+        UiText::RuleAdded => "Rule added",
+        UiText::OpenRules => "Open Rules",
+        UiText::NoProjectForRules => "There are no project rules without an open project",
+        UiText::ProjectSettingsTemplate => "\
+# PepeCode settings of this project: they override the user settings and apply to everyone who
+# opens the project. A line is `key = value`, a hash starts a comment.
+
+# Language of files by a path pattern: file_language = pattern -> language, and for a template
+# language also the result language. Rules are checked from top to bottom, the first match wins.
+",
         UiText::EditorGroup => "Editor",
         UiText::InlayHints => "Inlay hints",
         UiText::InlayHintsNote => "Parameter names, types and the like, from the language server",
@@ -436,6 +475,15 @@ language.rust = on
 # server.php.install = package system-package
 # Server name in the install dialog and in the environment check:
 # server.php.name = name
+
+# Language of files by a path pattern; it overrides the name and the contents of a file:
+# pattern -> language, and for a template language also the result language. The language is
+# written as in language.<name>. A pattern without / is a file name, with / a path from the
+# project root; * is part of a name, ** any folders, ? one character, [abc] one of the
+# characters. There may be several lines: they are checked from top to bottom, the first match
+# wins. Rules from .pepe/settings.conf in the project root are checked first.
+# file_language = deploy/*.conf -> nginx
+# file_language = config/*.json.erb -> erb -> json
 
 # GitLab host of the Connections section; without it the host of the project remote is used.
 # The token from the GITLAB_TOKEN environment variable is sent only to this host.

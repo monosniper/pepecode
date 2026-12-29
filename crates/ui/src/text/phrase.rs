@@ -146,6 +146,27 @@ pub enum Phrase<'a> {
         line: usize,
         problem: &'a dyn Display,
     },
+    /// То же о файле настроек проекта.
+    ProjectSettingsLine {
+        line: usize,
+        problem: &'a dyn Display,
+    },
+    NoProjectSetting(&'a dyn Display),
+    /// Нет языка с таким именем.
+    NoSuchLanguage(&'a dyn Display),
+    /// Отрезок набора `[z-a]` кончается раньше, чем начинается.
+    ReversedPatternRange(&'a dyn Display, &'a dyn Display),
+    /// Почему правило не действует; причина начинается со строчной буквы.
+    RuleSkipped(&'a str),
+    /// Подвал списка языков: клавиши и сколько строк ниже видимых.
+    LanguageListNote {
+        accept: &'a dyn Display,
+        close: &'a dyn Display,
+        below: usize,
+    },
+    OnlyThisFile(&'a dyn Display),
+    /// Заголовок выбора языка для нового правила с этим шаблоном.
+    AlwaysOpen(&'a dyn Display),
     NoTheme(&'a dyn Display),
     NoStyle(&'a dyn Display),
     NoLanguage(&'a dyn Display),

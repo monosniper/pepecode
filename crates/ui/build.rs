@@ -65,9 +65,11 @@ fn main() {
 
     let languages = languages();
     let owners = languages.iter().cloned().chain(other_files());
+    let file_icons = file_icons(owners, &names);
+    let language_icons = language_icons(&languages);
     fs::write(
         out_directory.join("file_icons.rs"),
-        file_icons(owners, &names),
+        format!("{file_icons}\n{language_icons}"),
     )
     .unwrap();
     let library_dirs: BTreeSet<String> = (languages.iter())
@@ -248,6 +250,19 @@ fn file_icons(owners: impl Iterator<Item = (String, Table)>, icons: &[&String]) 
          /// Значки по началу имени.\nconst BY_PREFIX: &[Entry] = &[\n{by_prefix}];\n\n\
          /// Значки по расширению.\nconst BY_EXTENSION: &[Entry] = &[\n{by_extension}];\n"
     )
+}
+
+/// Значки самих языков по имени директории описания; верны ли имена значков, проверил `file_icons`.
+fn language_icons(languages: &[(String, Table)]) -> String {
+    let mut out = String::from("/// Значки языков.\nconst BY_LANGUAGE: &[(&str, Icon)] = &[\n");
+    for (name, table) in languages {
+        if let Some(icon) = table.get("icon") {
+            let icon = camel_case(string(name, "icon", icon));
+            writeln!(out, "    ({name:?}, Icon::{icon}),").unwrap();
+        }
+    }
+
+    out + "];\n"
 }
 
 /// Значки каталога `folder` по имени файла. Каждый - список частей: залита ли часть и её путь.

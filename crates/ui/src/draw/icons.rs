@@ -160,6 +160,13 @@ pub fn file_icon(name: &str) -> Icon {
     file_look(name).0
 }
 
+/// Значок языка, описание которого лежит в директории `name`; у языка без своего значка - текст.
+pub fn language_icon(name: &str) -> Icon {
+    let icon = BY_LANGUAGE.iter().find(|(language, _)| *language == name);
+
+    icon.map_or(Icon::FileText, |&(_, icon)| icon)
+}
+
 /// Значок файла с именем `name` и тип, по которому выбирается цвет значка. Без типа значок цвета
 /// третичного текста.
 pub(crate) fn file_look(name: &str) -> (Icon, Option<FileKind>) {
