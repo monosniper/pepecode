@@ -1,10 +1,13 @@
 //! Сценарии прокрутки текста: колесо, тачпад, предел прокрутки, показ курсора, полоса прокрутки,
 //! меню рядом с текстом.
 
-use super::harness::{Harness, ROW_HEIGHT, in_both_orders};
+use super::{
+    harness::{Harness, ROW_HEIGHT, in_both_orders},
+    vcs::both_repo,
+};
 use crate::{
-    exec::view::Point,
-    texts::view::{Caret, Viewport},
+    exec::{ComponentId, view::Point},
+    texts::view::{Caret, LineGaps, Viewport},
 };
 use pepe_lib::editor::scroll::{
     BAR_FADE, BAR_VISIBLE_TIME, INERTIA_DECAY, NOTCH_DECAY, VELOCITY_DECAY,
@@ -290,6 +293,25 @@ fn reload_does_not_stop_the_animation() {
         assert_near(drawn_top(h, "a.rs"), top_before_reload);
         h.wait(1000);
         assert_near(drawn_top(h, "a.rs"), 30.0);
+    });
+}
+
+/// Повтор известия о прежних промежутках между строками не начинает плавную прокрутку заново.
+#[test]
+fn repeated_gaps_do_not_touch_the_animation() {
+    both_repo(&[("a.rs", &numbered_lines())], |h| {
+        h.open("a.rs", false);
+        h.settle();
+        assert!(
+            h.see::<LineGaps>(&(ComponentId::Changes, h.path("a.rs")))
+                .is_some()
+        );
+        h.wheel(pointer_over(h, "a.rs"), 10.0);
+        h.wait(16);
+        let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap().clone();
+        assert!(viewport.vertical_animation.is_some());
+        h.check();
+        assert_eq!(h.see::<Viewport>(&h.path("a.rs")), Some(&viewport));
     });
 }
 

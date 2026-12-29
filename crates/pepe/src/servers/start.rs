@@ -194,13 +194,18 @@ impl Servers {
         }
     }
 
-    /// Сменились включённые языки или команды: забывает команды, найденные по прежним настройкам, и
+    /// Если сменились включённые языки или команды, забывает команды, найденные по прежним настройкам, и
     /// останавливает процессы, которые включённым языкам не нужны.
     pub(super) fn settings_changed(&mut self, cx: &mut Cx<Self>) {
         let Some((languages, tools)) = cx.read::<Languages>(&()).zip(cx.read::<ToolCommands>(&()))
         else {
             return;
         };
+        let settings = (languages.clone(), Arc::clone(&tools.servers));
+        if self.applied_settings.as_ref() == Some(&settings) {
+            return;
+        }
+        self.applied_settings = Some(settings);
         for module in self.modules.ids() {
             let is_changed =
                 |language_module: &LanguageModule| language_module.config != tools.servers[module];

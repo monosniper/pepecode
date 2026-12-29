@@ -34,7 +34,7 @@ use pepe_ui::{
 };
 
 use crate::{
-    config::view::{Language, Languages, ToolCommands},
+    config::view::{Language, Languages, LanguagesView, ToolCommands},
     disk::msg::DiskEvent,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, QuestionId, RedrawNeed, Reply,
@@ -142,6 +142,8 @@ pub struct Servers {
     tokens: TrackedMap<Tokens>,
     /// Корень проекта запущенных серверов.
     root: Option<PathBuf>,
+    /// Включённые языки и команды, по которым серверы уже готовили.
+    applied_settings: Option<(LanguagesView, Arc<[ServerOverride]>)>,
     /// Окно открыто для просмотра чужого кода.
     review: bool,
 }
@@ -263,6 +265,7 @@ impl Default for Servers {
             outlines: TrackedMap::default(),
             tokens: TrackedMap::default(),
             root: None,
+            applied_settings: None,
             review: false,
         }
     }
