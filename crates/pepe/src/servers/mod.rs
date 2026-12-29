@@ -34,7 +34,7 @@ use pepe_ui::{
 };
 
 use crate::{
-    config::view::{Language, Languages, LanguagesView, ToolCommands},
+    config::view::{Language, Languages, ToolCommands},
     disk::msg::DiskEvent,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, QuestionId, RedrawNeed, Reply,
@@ -112,6 +112,8 @@ struct RunningServer {
 
 /// Текст, отправленный серверу.
 struct SentText {
+    /// Язык, на котором его открыли у сервера.
+    language: Language,
     revision: u64,
     sent_at: Instant,
     /// Текст с открытия у сервера не правился и на диске не менялся: при закрытии сохранённые
@@ -137,15 +139,15 @@ pub struct Servers {
     waiting_questions: TrackedMap<WaitingQuestions>,
     /// Для каждого текста с неотправленной правкой - когда кончится пауза набора.
     typing_deadlines: BTreeMap<PathBuf, Instant>,
-    /// Номера открытий текстов, для которых сервер уже готовили.
-    prepared_for: BTreeMap<PathBuf, u64>,
+    /// Номера открытий и языки текстов, для которых сервер уже готовили.
+    prepared_for: BTreeMap<PathBuf, (u64, Language)>,
     problems: TrackedMap<FileProblems>,
     outlines: TrackedMap<OutlineState>,
     tokens: TrackedMap<Tokens>,
     /// Корень проекта запущенных серверов.
     root: Option<PathBuf>,
-    /// Включённые языки и команды, по которым серверы уже готовили.
-    applied_settings: Option<(LanguagesView, Arc<[ServerOverride]>)>,
+    /// Включённые модули языков и команды, по которым серверы уже готовили.
+    applied_settings: Option<(BTreeSet<usize>, Arc<[ServerOverride]>)>,
     /// Окно открыто для просмотра чужого кода.
     review: bool,
 }
@@ -388,6 +390,7 @@ impl RunningServer {
         self.sent_texts.insert(
             path.clone(),
             SentText {
+                language,
                 revision,
                 sent_at: cx.now,
                 unchanged: is_unchanged,

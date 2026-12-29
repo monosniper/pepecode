@@ -74,10 +74,13 @@ impl SettingsWrite {
 
     /// Текст `text` файла настроек с записанными значениями.
     pub fn applied_to(&self, text: String) -> String {
-        let text = self.values.iter().fold(text, |text, (key, value)| match value {
-            Some(value) => set(&text, key, value),
-            None => unset(&text, key),
-        });
+        let text = self
+            .values
+            .iter()
+            .fold(text, |text, (key, value)| match value {
+                Some(value) => set(&text, key, value),
+                None => unset(&text, key),
+            });
 
         (self.lists.iter()).fold(text, |text, (key, values)| set_list(&text, key, values))
     }
@@ -751,7 +754,9 @@ pub fn set_list(text: &str, key: &str, values: &[String]) -> String {
         .collect();
     let mut new_lines = Vec::new();
     for (index, value) in values.iter().enumerate() {
-        let same_line = old_lines.iter().position(|line| line.0 == *value && !line.2);
+        let same_line = old_lines
+            .iter()
+            .position(|line| line.0 == *value && !line.2);
         let changed_line = || (index < old_lines.len() && !is_kept[index]).then_some(index);
         let comment = match same_line.or_else(changed_line) {
             Some(old) => {
@@ -1208,10 +1213,16 @@ mod tests {
         );
         assert_eq!(set(text, &[]), "# верх\nwrap = on\n# низ\n");
         assert_eq!(set("wrap = on", &["a", "b"]), "wrap = on\nr = a\nr = b\n");
-        assert_eq!(set("\u{feff}x = 1\r\nr = a", &["a", "b"]), "\u{feff}x = 1\r\nr = a\r\nr = b");
+        assert_eq!(
+            set("\u{feff}x = 1\r\nr = a", &["a", "b"]),
+            "\u{feff}x = 1\r\nr = a\r\nr = b"
+        );
         assert_eq!(set("", &["a"]), "r = a\n");
         // Одинаковые строки - тоже строки списка.
-        assert_eq!(set("r = a # 1\nr = a # 2\n", &["a", "a"]), "r = a # 1\nr = a # 2\n");
+        assert_eq!(
+            set("r = a # 1\nr = a # 2\n", &["a", "a"]),
+            "r = a # 1\nr = a # 2\n"
+        );
     }
 
     #[test]
@@ -1225,10 +1236,7 @@ mod tests {
             .map(|rule| &*rule.pattern)
             .collect();
         assert_eq!(patterns, ["a.x", "[", "b.x", "c.x"]);
-        assert_eq!(
-            problems,
-            ["настройки, строка 2: не закрыта скобка ["]
-        );
+        assert_eq!(problems, ["настройки, строка 2: не закрыта скобка ["]);
         assert_eq!(
             settings.unknown_keys,
             ["настройки, строка 4: нет языка \"cobol\""]

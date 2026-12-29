@@ -86,9 +86,8 @@ impl FileMask {
     /// Разбирает набранное; `None` - маски нет: набрано `ANY_FILE` или только пробелы и запятые.
     pub fn parse(text: &str) -> Result<Option<Self>, InvalidMask> {
         let (mut included, mut excluded, mut parts) = (Vec::new(), Vec::new(), Vec::new());
-        let parse = |text| {
-            PathPattern::parse(text, PatternSyntax::Wildcards).map_err(|_| InvalidMask)
-        };
+        let parse =
+            |text| PathPattern::parse(text, PatternSyntax::Wildcards).map_err(|_| InvalidMask);
         for part in text.split(',').map(str::trim) {
             if part.is_empty() {
                 continue;

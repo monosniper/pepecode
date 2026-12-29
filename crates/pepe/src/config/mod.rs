@@ -5,19 +5,24 @@ pub mod msg;
 pub mod view;
 
 use std::{
-    io,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use msg::ConfigMsg;
 use pepe_lib::{
-    config::settings::{self, Settings, code_size},
+    config::settings::{
+        self, FILE_LANGUAGE, FILE_NAME, PROJECT_DIRECTORY, ProjectSettings, Settings,
+        SettingsScope, SettingsWrite, code_size,
+    },
+    files::disk::save::is_not_found,
     infra::{
         dirs::{expand_home, shorten_home},
         panics::internal_error,
     },
     keymap::Bindings,
+    lang::file_languages::{AssignedLanguage, FileLanguages, FileRule, RuleEdit},
     platform::shell,
 };
 use pepe_ui::{
@@ -29,30 +34,43 @@ use view::{
     ChangedFoldersSetting, CheckSettings, CheckSettingsView, CodeFontSetting, CurrentSettings,
     CurrentSettingsView, FormatSettings, FormatSettingsView, IndentationSetting,
     IndentationSettingView, InlaySetting, InvisiblesSetting, Keymap, Language, Languages,
-    LanguagesView, Style, ToolCommands, ToolCommandsView, UiLanguageSetting, WrapSetting,
+    LanguagesView, ProjectSettingsView, SettingsFiles, Style, ToolCommands, ToolCommandsView,
+    UiLanguageSetting, WrapSetting,
 };
 
 use crate::{
     disk::{
         Disk,
-        msg::{DiskMsg, DiskReply, DiskRequest, SettingsWrite},
+        msg::{DiskEvent, DiskMsg, DiskReply, DiskRequest},
     },
     exec::{
-        Component, ComponentId, ComputeView, Cx, Reply, TrackedMap, TrackingReader, ViewId,
+        Component, ComponentId, ComputeView, Cx, Event, Reply, TrackedMap, TrackingReader, ViewId,
         ViewTypeId,
         view::{Project, Window},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    status::msg::StatusMsg,
+    status::msg::{AddedRule, StatusMsg},
     texts::{
         msg::{OpenParams, TextsMsg},
         view::Text,
     },
+    vcs::view::is_in_request,
 };
 
-const STORE: RequestSlot = RequestSlot::new("settings");
-const REREAD: RequestSlot = RequestSlot::new("reread settings");
+/// Запросы файла настроек `scope`: запись и чтение.
+fn slots(scope: SettingsScope) -> (RequestSlot, RequestSlot) {
+    match scope {
+        SettingsScope::User => (
+            RequestSlot::new("settings"),
+            RequestSlot::new("reread settings"),
+        ),
+        SettingsScope::Project => (
+            RequestSlot::new("project settings"),
+            RequestSlot::new("reread project settings"),
+        ),
+    }
+}
 
 struct EnabledLanguages {
     languages: LanguagesView,
@@ -64,15 +82,20 @@ struct AppliedSettings {
     key_labels: ShortcutLabels,
     /// Путь файла настроек для экрана настроек; домашний каталог показан как `~`.
     display_path: Arc<str>,
+    project: Option<ProjectSettingsView>,
+    files: FileLanguages,
 }
 
 impl AppliedSettings {
-    fn new(settings: Settings, display_path: Arc<str>) -> Self {
+    /// Настройки `settings` вместо прежних; остальное берётся у `previous`.
+    fn new(settings: Settings, previous: Option<&AppliedSettings>) -> Self {
         AppliedSettings {
             keymap: Arc::new(settings.keymap.clone()),
             key_labels: settings.keymap.labels(),
             settings: Arc::new(settings),
-            display_path,
+            display_path: previous.map_or("".into(), |it| Arc::clone(&it.display_path)),
+            project: previous.and_then(|it| it.project.clone()),
+            files: previous.map_or_else(FileLanguages::default, |it| it.files.clone()),
         }
     }
 }
@@ -111,6 +134,42 @@ impl AppliedSettings {
     }
 }
 
+/// Файлы настроек пользователя и проекта для слежки.
+#[derive(Default, PartialEq)]
+struct SettingsPaths(Vec<PathBuf>);
+
+/// Один из файлов настроек и что с ним сейчас делается.
+#[derive(Default)]
+struct SettingsFile {
+    /// `None` - файлу негде быть: нет каталога настроек или проекта.
+    path: Option<PathBuf>,
+    /// Текст файла, применённый последним: повторно он не применяется.
+    applied_text: Option<String>,
+    /// Сколько раз настройки сменились. По нему видно, что чтение устарело, пока шло.
+    apply_count: u64,
+    /// Сколько записей файла ещё идёт и его текст после последней удачной: он применяется, когда
+    /// кончатся все.
+    pending_saves: usize,
+    saved_text: Option<String>,
+    /// Правила действуют, но ещё не записаны.
+    has_unsaved_rules: bool,
+}
+
+impl SettingsFile {
+    fn at(path: Option<PathBuf>) -> Self {
+        SettingsFile {
+            path,
+            ..SettingsFile::default()
+        }
+    }
+}
+
+/// Язык, выбранный для одного открытого файла: он переезжает вместе с файлом.
+struct ChosenLanguage {
+    path: PathBuf,
+    language: AssignedLanguage,
+}
+
 /// Вкладка файла настроек, какой её видели последний раз: номер открытия, ревизия и есть ли
 /// несохранённые правки.
 #[derive(Clone, Copy, PartialEq)]
@@ -125,24 +184,24 @@ pub struct Config {
     check_settings: TrackedMap<CheckSettingsState>,
     enabled_languages: TrackedMap<EnabledLanguages>,
     applied_settings: TrackedMap<AppliedSettings>,
-    /// Файл настроек; `None` - каталога настроек нет.
-    file: Option<PathBuf>,
+    settings_paths: TrackedMap<SettingsPaths>,
+    user_file: SettingsFile,
+    project_file: SettingsFile,
     home: Option<PathBuf>,
-    /// Текст файла, применённый последним: повторно он не применяется.
-    applied_text: Option<String>,
-    /// Сколько раз настройки сменились. По нему видно, что чтение после сброса устарело, пока шло.
-    apply_count: u64,
-    /// Сколько записей файла ещё идёт и его текст после последней удачной: он применяется, когда
-    /// кончатся все.
-    pending_saves: usize,
-    saved_text: Option<String>,
+    /// Вкладка файла настроек пользователя.
     tab: Option<SettingsFileTab>,
+    project_settings: ProjectSettings,
+    /// По номеру открытия текста.
+    chosen_languages: BTreeMap<u64, ChosenLanguage>,
+    /// Правила, о записи которых надо сообщить.
+    added_rules: Vec<AddedRule>,
 }
 
 views_from_state! { Config {
     commands: ToolCommandsState[id: ()] => { ToolCommands(id) }
     check_settings: CheckSettingsState[id: ()] => { CheckSettings(id) }
     enabled_languages: EnabledLanguages[id: ()] => { Languages(id) }
+    settings_paths: SettingsPaths[id: ()] => { SettingsFiles(id) }
     applied_settings: AppliedSettings[id: ()] => {
         Style(id),
         UiLanguageSetting(id),
@@ -173,6 +232,12 @@ impl ComputeView<CheckSettings> for CheckSettingsState {
 impl ComputeView<Languages> for EnabledLanguages {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> LanguagesView {
         self.languages.clone()
+    }
+}
+
+impl ComputeView<SettingsFiles> for SettingsPaths {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Vec<PathBuf> {
+        self.0.clone()
     }
 }
 
@@ -220,6 +285,7 @@ impl ComputeView<IndentationSetting> for AppliedSettings {
         IndentationSettingView {
             common: self.settings.indentation,
             by_module: self.settings.language_indentation.into(),
+            files: self.files.clone(),
         }
     }
 }
@@ -229,6 +295,7 @@ impl ComputeView<FormatSettings> for AppliedSettings {
         FormatSettingsView {
             by_module: self.settings.formats.to_vec().into(),
             servers: self.settings.servers.to_vec().into(),
+            files: self.files.clone(),
         }
     }
 }
@@ -262,6 +329,7 @@ impl ComputeView<CurrentSettings> for AppliedSettings {
         CurrentSettingsView {
             settings: Arc::clone(&self.settings),
             file: Arc::clone(&self.display_path),
+            project: self.project.clone(),
         }
     }
 }
@@ -281,15 +349,16 @@ impl Default for Config {
             )]),
             applied_settings: TrackedMap::with_initial([(
                 (),
-                AppliedSettings::new(settings, "".into()),
+                AppliedSettings::new(settings, None),
             )]),
-            file: None,
+            settings_paths: TrackedMap::with_initial([((), SettingsPaths::default())]),
+            user_file: SettingsFile::default(),
+            project_file: SettingsFile::default(),
             home: None,
-            applied_text: None,
-            apply_count: 0,
-            pending_saves: 0,
-            saved_text: None,
             tab: None,
+            project_settings: ProjectSettings::default(),
+            chosen_languages: BTreeMap::new(),
+            added_rules: Vec::new(),
         }
     }
 }
@@ -299,9 +368,210 @@ impl Config {
         Some(&self.applied_settings.get(&())?.settings)
     }
 
+    fn file_mut(&mut self, scope: SettingsScope) -> &mut SettingsFile {
+        match scope {
+            SettingsScope::User => &mut self.user_file,
+            SettingsScope::Project => &mut self.project_file,
+        }
+    }
+
+    fn file(&self, scope: SettingsScope) -> &SettingsFile {
+        match scope {
+            SettingsScope::User => &self.user_file,
+            SettingsScope::Project => &self.project_file,
+        }
+    }
+
+    /// Сообщает, где лежат файлы настроек.
+    fn publish_paths(&mut self, cx: &mut Cx<Self>) {
+        let files = [&self.user_file, &self.project_file].into_iter();
+        let paths = SettingsPaths(files.filter_map(|file| file.path.clone()).collect());
+        if self.settings_paths.get(&()) != Some(&paths)
+            && let Some(settings_paths) = self.settings_paths.get_mut(&(), cx)
+        {
+            *settings_paths = paths;
+        }
+    }
+
+    /// Правила, которые проверяются до правил пользователя и вместе с ними.
+    fn languages_by_rules(&self, scope: SettingsScope, cx: &Cx<Self>) -> FileLanguages {
+        let user_rules = (self.settings())
+            .filter(|_| scope == SettingsScope::User)
+            .map_or(&[][..], |settings| &settings.file_rules);
+        let rules = self.project_settings.file_rules.iter().chain(user_rules);
+
+        FileLanguages::new(cx.views().project().cloned(), rules, BTreeMap::new())
+    }
+
+    /// Собирает языки файлов из правил и выбранного для отдельных файлов: правила проекта - раньше
+    /// общих.
+    fn update_file_languages(&mut self, cx: &mut Cx<Self>) {
+        let user_rules = self.settings().map(|settings| settings.file_rules.clone());
+        let rules = self.project_settings.file_rules.iter();
+        let files = FileLanguages::new(
+            cx.views().project().cloned(),
+            rules.chain(user_rules.iter().flatten()),
+            (self.chosen_languages.values())
+                .map(|chosen| (chosen.path.clone(), chosen.language))
+                .collect(),
+        );
+        let is_same = |languages: &EnabledLanguages| languages.languages.files == files;
+        if self.enabled_languages.get(&()).is_some_and(is_same) {
+            return;
+        }
+        if let Some(enabled_languages) = self.enabled_languages.get_mut(&(), cx) {
+            enabled_languages.languages.files = files.clone();
+        }
+        if let Some(applied_settings) = self.applied_settings.get_mut(&(), cx) {
+            applied_settings.files = files;
+        }
+    }
+
+    /// Делает настройки проекта действующими.
+    fn set_project_settings(&mut self, settings: ProjectSettings, cx: &mut Cx<Self>) {
+        self.project_file.apply_count += 1;
+        self.project_settings = settings;
+        let project = cx.views().project().map(|root| {
+            let root = root.file_name().map(|name| name.to_string_lossy());
+            let root = root.unwrap_or_default();
+
+            ProjectSettingsView {
+                settings: Arc::new(self.project_settings.clone()),
+                file: format!("{root}/{PROJECT_DIRECTORY}/{FILE_NAME}").into(),
+            }
+        });
+        if let Some(applied_settings) = self.applied_settings.get_mut(&(), cx) {
+            applied_settings.project = project;
+        }
+        self.update_file_languages(cx);
+    }
+
+    /// Открыт другой проект: его настройки читаются из него, а прежние больше не действуют.
+    fn project_changed(&mut self, cx: &mut Cx<Self>) {
+        let path = (cx.views().project()).map(|root| settings::project_file(root));
+        if self.project_file.path == path {
+            return;
+        }
+        let apply_count = self.project_file.apply_count;
+        self.project_file = SettingsFile {
+            // Ответы о прежнем проекте устарели.
+            apply_count,
+            ..SettingsFile::at(path)
+        };
+        self.added_rules.clear();
+        self.set_project_settings(ProjectSettings::default(), cx);
+        self.publish_paths(cx);
+        self.reread(SettingsScope::Project, Some(String::new()), cx);
+    }
+
+    /// Меняет список правил `scope`: он действует сразу, а потом пишется в файл.
+    fn edit_rules(&mut self, scope: SettingsScope, edit: RuleEdit, cx: &mut Cx<Self>) -> bool {
+        let Some(file) = self.file(scope).path.clone() else {
+            let reason = match scope {
+                SettingsScope::User => UiText::NoSettingsDir,
+                SettingsScope::Project => UiText::NoProjectForRules,
+            };
+            cx.send(StatusMsg::Fail(t(reason).into()));
+
+            return false;
+        };
+        if is_in_request(&file, &cx.views()) {
+            cx.refuse(UiText::RequestReadOnly);
+
+            return false;
+        }
+        let rules: Vec<String> = match scope {
+            SettingsScope::User => {
+                let Some(mut settings) = self.settings().map(|it| Settings::clone(it)) else {
+                    return false;
+                };
+                if !edit.apply(&mut settings.file_rules) {
+                    return false;
+                }
+                let rules = settings.file_rules.iter().map(FileRule::text).collect();
+                self.set_settings(settings, cx);
+
+                rules
+            }
+            SettingsScope::Project => {
+                let mut settings = self.project_settings.clone();
+                if !edit.apply(&mut settings.file_rules) {
+                    return false;
+                }
+                let rules = settings.file_rules.iter().map(FileRule::text).collect();
+                self.set_project_settings(settings, cx);
+
+                rules
+            }
+        };
+        self.file_mut(scope).has_unsaved_rules = true;
+        self.save(
+            SettingsWrite {
+                file,
+                scope,
+                values: Vec::new(),
+                lists: vec![(FILE_LANGUAGE.into(), rules)],
+            },
+            cx,
+        );
+
+        true
+    }
+
+    fn add_rule_for_file(
+        &mut self,
+        (scope, rule): (SettingsScope, FileRule),
+        path: PathBuf,
+        cx: &mut Cx<Self>,
+    ) {
+        // Правило встаёт в конец: если файл уже подошёл под другое, действует то.
+        let languages = self.languages_by_rules(scope, cx);
+        let added_rule = AddedRule {
+            scope,
+            rule: rule.clone(),
+            first_pattern: languages.matching_pattern(&path).map(str::to_owned),
+        };
+        if self.edit_rules(scope, RuleEdit::Add(rule), cx) {
+            self.added_rules.push(added_rule);
+            self.chosen_languages
+                .retain(|_, chosen| chosen.path != path);
+            self.update_file_languages(cx);
+        }
+    }
+
+    fn choose_language(&mut self, path: PathBuf, language: AssignedLanguage, cx: &mut Cx<Self>) {
+        let Some(opening_id) = cx.read::<Text>(&path).map(|text| text.opening_id) else {
+            return;
+        };
+        let chosen = ChosenLanguage { path, language };
+        self.chosen_languages.insert(opening_id, chosen);
+        self.update_file_languages(cx);
+    }
+
+    /// Выбранные языки следуют за своими текстами: переезжают вместе с ними и пропадают, когда их
+    /// закрывают.
+    fn sync_chosen_languages(&mut self, cx: &mut Cx<Self>) {
+        if self.chosen_languages.is_empty() {
+            return;
+        }
+        let texts = cx.ids::<Text>();
+        let mut paths: BTreeMap<u64, PathBuf> = texts
+            .filter_map(|path| Some((cx.read::<Text>(path)?.opening_id, path.clone())))
+            .collect();
+        self.chosen_languages.retain(|opening_id, chosen| {
+            let path = paths.remove(opening_id);
+            if let Some(path) = &path {
+                chosen.path.clone_from(path);
+            }
+
+            path.is_some()
+        });
+        self.update_file_languages(cx);
+    }
+
     /// Делает настройки `settings` действующими.
     fn set_settings(&mut self, settings: Settings, cx: &mut Cx<Self>) {
-        self.apply_count += 1;
+        self.user_file.apply_count += 1;
         if let Some(commands) = self.commands.get_mut(&(), cx) {
             *commands = ToolCommandsState::from(&settings);
         }
@@ -309,35 +579,47 @@ impl Config {
             *check_settings = CheckSettingsState::from(&settings);
         }
         if let Some(enabled_languages) = self.enabled_languages.get_mut(&(), cx) {
-            enabled_languages.languages = LanguagesView::of_settings(&settings);
+            let files = enabled_languages.languages.files.clone();
+            enabled_languages.languages = LanguagesView::of_settings(&settings, files);
         }
         if let Some(applied_settings) = self.applied_settings.get_mut(&(), cx) {
-            *applied_settings =
-                AppliedSettings::new(settings, Arc::clone(&applied_settings.display_path));
+            *applied_settings = AppliedSettings::new(settings, Some(applied_settings));
         }
+        self.update_file_languages(cx);
     }
 
     /// Применяет текст файла настроек, если он отличается от применённого последним.
-    fn apply_if_changed(&mut self, text: String, cx: &mut Cx<Self>) {
-        if self.applied_text.as_ref() != Some(&text) {
-            self.apply(text, cx);
+    fn apply_if_changed(&mut self, scope: SettingsScope, text: String, cx: &mut Cx<Self>) {
+        if self.file(scope).applied_text.as_ref() != Some(&text) {
+            self.apply(scope, text, true, cx);
         }
     }
 
-    /// Применяет настройки из текста `text`. Первая ошибка разбора показывается в строке статуса,
-    /// остальные и незнакомые ключи идут в журнал. Если сменился язык интерфейса, текст
-    /// разбирается ещё раз, уже на новом: ошибки говорят на нём.
-    fn apply(&mut self, text: String, cx: &mut Cx<Self>) {
-        let (settings, problems) = settings::parse(&text);
-        self.applied_text = Some(text);
-        let unknown_keys = settings.unknown_keys.clone();
-        let is_language_changed =
-            (self.settings()).is_some_and(|current| current.ui_language != settings.ui_language);
-        self.set_settings(settings, cx);
-        if is_language_changed {
-            return cx.send(ConfigMsg::LanguageChanged);
+    /// Применяет текст файла настроек; об ошибках в нём говорит, если `reports_problems`.
+    fn apply(
+        &mut self,
+        scope: SettingsScope,
+        text: String,
+        reports_problems: bool,
+        cx: &mut Cx<Self>,
+    ) {
+        match scope {
+            SettingsScope::User => self.apply_user_settings(text, reports_problems, cx),
+            SettingsScope::Project => {
+                let (settings, problems) = settings::parse_project(&text);
+                self.project_file.applied_text = Some(text);
+                if reports_problems {
+                    Self::report_problems(problems, &settings.unknown_keys, cx);
+                }
+                self.set_project_settings(settings, cx);
+            }
         }
-        for problem in problems.iter().skip(1).chain(&unknown_keys) {
+    }
+
+    /// Первую ошибку разбора показывает в строке статуса, остальные и незнакомые ключи пишет в
+    /// журнал.
+    fn report_problems(problems: Vec<String>, unknown_keys: &[String], cx: &mut Cx<Self>) {
+        for problem in problems.iter().skip(1).chain(unknown_keys) {
             log!("{problem}");
         }
         if let Some(problem) = problems.into_iter().next() {
@@ -345,37 +627,83 @@ impl Config {
         }
     }
 
-    /// Просит `Disk` записать значения в файл настроек.
+    /// Применяет настройки пользователя из текста `text`. Если сменился язык интерфейса, текст
+    /// разбирается ещё раз, уже на новом: ошибки говорят на нём.
+    fn apply_user_settings(&mut self, text: String, reports_problems: bool, cx: &mut Cx<Self>) {
+        let (settings, problems) = settings::parse(&text);
+        self.user_file.applied_text = Some(text);
+        let unknown_keys = settings.unknown_keys.clone();
+        let is_language_changed =
+            (self.settings()).is_some_and(|current| current.ui_language != settings.ui_language);
+        self.set_settings(settings, cx);
+        if is_language_changed {
+            return cx.send(ConfigMsg::LanguageChanged);
+        }
+        if reports_problems {
+            Self::report_problems(problems, &unknown_keys, cx);
+        }
+    }
+
+    /// Просит `Disk` записать значения в файл настроек пользователя.
     fn save_values(&mut self, values: Vec<(String, Option<String>)>, cx: &mut Cx<Self>) {
-        let Some(file) = self.file.clone() else {
+        let Some(file) = self.user_file.path.clone() else {
             return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
         };
+        self.save(SettingsWrite::values(file, values), cx);
+    }
+
+    fn save(&mut self, write: SettingsWrite, cx: &mut Cx<Self>) {
         // Записи идут по одной и всегда доводятся до конца: новый запрос на том же месте прежний не
         // отменяет. Ответы приходят по порядку, и текст более поздней записи содержит значения
         // более ранних.
-        let request = DiskRequest::Settings(SettingsWrite { file, values });
-        cx.ask::<Disk>(request, STORE, ConfigMsg::Stored);
-        self.pending_saves += 1;
+        let scope = write.scope;
+        let on_reply = match scope {
+            SettingsScope::User => |reply| ConfigMsg::Stored(SettingsScope::User, reply),
+            SettingsScope::Project => |reply| ConfigMsg::Stored(SettingsScope::Project, reply),
+        };
+        cx.ask::<Disk>(DiskRequest::Settings(write), slots(scope).0, on_reply);
+        self.file_mut(scope).pending_saves += 1;
     }
 
     /// Запись кончилась. Отказ показывает в строке статуса, а новый текст файла применяет, когда
     /// кончились все записи: в промежуточном нет значений следующих. Если файл открыт во вкладке,
-    /// просит `Disk` проверить его.
-    fn finish_save(&mut self, reply: Reply<DiskReply>, cx: &mut Cx<Self>) {
-        self.pending_saves = self.pending_saves.saturating_sub(1);
+    /// просит `Disk` проверить его. Правила, которые записать не удалось, больше не действуют.
+    fn finish_save(&mut self, scope: SettingsScope, reply: Reply<DiskReply>, cx: &mut Cx<Self>) {
+        let file = self.file_mut(scope);
+        file.pending_saves = file.pending_saves.saturating_sub(1);
         match reply {
-            Reply::Answered(DiskReply::Settings(Ok(text))) => self.saved_text = Some(text),
+            Reply::Answered(DiskReply::Settings(Ok(text))) => file.saved_text = Some(text),
             Reply::Answered(DiskReply::Settings(Err(error))) => cx.send(StatusMsg::Fail(error)),
             Reply::Answered(DiskReply::ClosedFile(_)) | Reply::Withdrawn | Reply::ServiceReset => {}
         }
-        if self.pending_saves > 0 {
+        if file.pending_saves > 0 {
             return;
         }
-        if let Some(text) = self.saved_text.take() {
-            self.apply(text, cx);
-            if let Some(file) = self.file.clone().filter(|_| self.tab.is_some()) {
-                cx.send(DiskMsg::Recheck(file));
+        let has_unsaved_rules = std::mem::take(&mut file.has_unsaved_rules);
+        let (added_rules, other_rules) = std::mem::take(&mut self.added_rules)
+            .into_iter()
+            .partition(|added_rule| added_rule.scope == scope);
+        self.added_rules = other_rules;
+        let Some(text) = self.file_mut(scope).saved_text.take() else {
+            if has_unsaved_rules {
+                self.file_mut(scope).applied_text = None;
+                self.reread(scope, Some(String::new()), cx);
             }
+            return;
+        };
+        // Ошибки в правилах видны рядом с ними, там, где их правят.
+        self.apply(scope, text, !has_unsaved_rules, cx);
+        let rules = match scope {
+            SettingsScope::User => self.settings().map(|settings| &settings.file_rules),
+            SettingsScope::Project => Some(&self.project_settings.file_rules),
+        };
+        let is_written = |added: &AddedRule| rules.is_some_and(|rules| rules.contains(&added.rule));
+        for added_rule in Vec::into_iter(added_rules).filter(is_written) {
+            cx.send(StatusMsg::RuleAdded(added_rule));
+        }
+        let file = self.file(scope).path.clone();
+        if let Some(file) = file.filter(|file| cx.read::<Text>(file).is_some()) {
+            cx.send(DiskMsg::Recheck(file));
         }
     }
 
@@ -399,12 +727,30 @@ impl Config {
     /// Открывает вкладку файла настроек; если файла нет - с образцом, а если нет каталога настроек,
     /// показывает отказ.
     fn open_file(&self, cx: &mut Cx<Self>) {
-        let Some(path) = self.file.clone() else {
+        let Some(path) = self.user_file.path.clone() else {
             return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
         };
         let params = OpenParams {
             show: true,
             template: Some(settings::template()),
+            ..OpenParams::default()
+        };
+        cx.send(TextsMsg::Open {
+            path,
+            at: None,
+            params,
+        });
+    }
+
+    /// Открывает вкладку файла настроек проекта. Сам по себе он не появляется, даже пустым.
+    fn open_project_file(&self, cx: &mut Cx<Self>) {
+        let applied_text = self.project_file.applied_text.as_deref();
+        let has_text = applied_text.is_some_and(|text| !text.is_empty());
+        let Some(path) = self.project_file.path.clone().filter(|_| has_text) else {
+            return cx.send(StatusMsg::Show(t(UiText::NoProjectSettingsYet).into()));
+        };
+        let params = OpenParams {
+            show: true,
             ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {
@@ -446,7 +792,7 @@ impl Config {
             .find(|name| !is_name_taken(name))
             .unwrap_or_default();
         let Some(folder) =
-            (self.file.as_deref()).and_then(|file| Some(file.parent()?.join("checks")))
+            (self.user_file.path.as_deref()).and_then(|file| Some(file.parent()?.join("checks")))
         else {
             return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
         };
@@ -494,20 +840,21 @@ impl Config {
         let is_just_opened =
             previous_tab.is_none_or(|previous_tab| previous_tab.opening_id != tab.opening_id);
         if !is_just_opened && !tab.is_dirty && previous_tab != Some(tab) {
-            self.apply_if_changed(text.snapshot.text(), cx);
+            self.apply_if_changed(SettingsScope::User, text.snapshot.text(), cx);
         }
     }
 
-    /// Перечитывает файл настроек после сброса.
-    fn reread(&self, cx: &mut Cx<Self>) {
-        let Some(file) = self.file.clone() else {
+    /// Перечитывает файл настроек. Если его нет, берёт `missing`: `None` - настройки остаются
+    /// прежними.
+    fn reread(&self, scope: SettingsScope, missing: Option<String>, cx: &mut Cx<Self>) {
+        let Some(file) = self.file(scope).path.clone() else {
             return;
         };
-        let apply_count = self.apply_count;
+        let apply_count = self.file(scope).apply_count;
         let query = Query::new(WorkQueue::Reads, move |system| {
             match system.read_settings(&file) {
-                Ok(text) => Ok(text),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+                Ok(text) => Ok(Some(text)),
+                Err(error) if is_not_found(&error) => Ok(missing.clone()),
                 Err(error) => {
                     let (path, error) = (&file.display(), &error);
 
@@ -515,15 +862,53 @@ impl Config {
                 }
             }
         });
-        cx.query(query.in_slot(REREAD), move |answer| {
-            ConfigMsg::Reread(apply_count, answer)
+        cx.query(query.in_slot(slots(scope).1), move |answer| {
+            ConfigMsg::Reread(scope, apply_count, answer)
         });
+    }
+
+    /// Файл настроек, прочитанный с диска. Пока идёт запись, он не нужен: её итог новее. То же, если
+    /// настройки сменили, пока он читался.
+    fn file_reread(
+        &mut self,
+        (scope, apply_count): (SettingsScope, u64),
+        answer: Answer<Result<Option<String>, String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let file = self.file(scope);
+        if file.pending_saves > 0 || file.apply_count != apply_count {
+            return;
+        }
+        match answer {
+            Answer::Fresh(Ok(Some(text))) | Answer::Cached(Ok(Some(text))) => {
+                self.apply_if_changed(scope, text, cx);
+            }
+            Answer::Fresh(Ok(None)) | Answer::Cached(Ok(None)) => {}
+            Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                cx.send(StatusMsg::Fail(error));
+            }
+            Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
+        }
+    }
+
+    /// Файлы на диске сменились; `None` - сменилось что угодно.
+    fn files_changed(&mut self, paths: Option<&[PathBuf]>, cx: &mut Cx<Self>) {
+        // Настройки пользователя без файла остаются, какими были: он бывает стёрт на время.
+        for (scope, missing) in [
+            (SettingsScope::User, None),
+            (SettingsScope::Project, Some(String::new())),
+        ] {
+            let path = self.file(scope).path.as_ref();
+            if path.is_some_and(|path| paths.is_none_or(|paths| paths.contains(path))) {
+                self.reread(scope, missing, cx);
+            }
+        }
     }
 }
 
 impl Component for Config {
     const ID: ComponentId = ComponentId::Config;
-    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text];
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text, ViewTypeId::Project];
     type Msg = ConfigMsg;
     type Event = crate::exec::Never;
 
@@ -543,57 +928,86 @@ impl Component for Config {
                 home,
                 display_path,
             } => {
-                (self.file, self.home) = (file, home);
+                (self.user_file.path, self.home) = (file, home);
+                self.publish_paths(cx);
                 if let Some(applied_settings) = self.applied_settings.get_mut(&(), cx) {
                     applied_settings.display_path = display_path.into();
                 }
             }
             ConfigMsg::Store(values) => self.save_values(values, cx),
-            ConfigMsg::Stored(reply) => self.finish_save(reply, cx),
+            ConfigMsg::Stored(scope, reply) => self.finish_save(scope, reply, cx),
+            ConfigMsg::EditFileRules(scope, edit) => _ = self.edit_rules(scope, edit, cx),
+            ConfigMsg::AddRuleForFile { scope, rule, path } => {
+                self.add_rule_for_file((scope, rule), path, cx);
+            }
+            ConfigMsg::ChooseLanguage(path, language) => self.choose_language(path, language, cx),
+            ConfigMsg::OpenProjectFile => self.open_project_file(cx),
             ConfigMsg::OpenFile => self.open_file(cx),
             ConfigMsg::OpenCheck(path) => self.open_check(&path, cx),
             ConfigMsg::AddCheck => self.add_check(cx),
-            // Настройки с тех пор применили: прочитанное устарело.
-            ConfigMsg::Reread(apply_count, _) if apply_count != self.apply_count => {}
-            ConfigMsg::Reread(_, Answer::Fresh(Ok(text)) | Answer::Cached(Ok(text))) => {
-                self.apply_if_changed(text, cx);
-            }
-            ConfigMsg::Reread(_, Answer::Fresh(Err(error)) | Answer::Cached(Err(error))) => {
-                cx.send(StatusMsg::Fail(error));
-            }
-            ConfigMsg::Reread(_, Answer::Failed) => {
-                cx.send(StatusMsg::Fail(internal_error().into()));
+            ConfigMsg::Reread(scope, apply_count, answer) => {
+                self.file_reread((scope, apply_count), answer, cx);
             }
             ConfigMsg::LanguageChanged => {
-                let text = self.applied_text.take().unwrap_or_default();
-                self.apply(text, cx);
+                let text = self.user_file.applied_text.take().unwrap_or_default();
+                self.apply(SettingsScope::User, text, true, cx);
             }
+        }
+    }
+
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        match event {
+            Event::Disk(DiskEvent::Changed { all: true, .. }) => self.files_changed(None, cx),
+            Event::Disk(DiskEvent::Changed { paths, .. }) => self.files_changed(Some(paths), cx),
+            // Вкладку файла настроек пользователя применяет `sync_settings_tab`.
+            Event::Disk(DiskEvent::Written {
+                path,
+                failure: None,
+            }) if self.project_file.path.as_ref() == Some(path) => {
+                self.reread(SettingsScope::Project, Some(String::new()), cx);
+            }
+            _ => {}
         }
     }
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
-        if let ViewId::Text(path) = view_id
-            && self.file.as_ref() == Some(path)
-        {
-            let path = path.clone();
-            self.sync_settings_tab(&path, cx);
+        match view_id {
+            ViewId::Text(path) => {
+                self.sync_chosen_languages(cx);
+                if self.user_file.path.as_ref() == Some(path) {
+                    self.sync_settings_tab(path, cx);
+                }
+            }
+            ViewId::Project(()) => self.project_changed(cx),
+            _ => {}
         }
     }
 
-    /// Настройки, файл и вкладка остаются. Применённый текст забывается, поэтому файл
-    /// перечитывается и применяется заново.
+    /// Настройки, файлы, вкладка и выбранные языки остаются. Применённый текст забывается, поэтому
+    /// файлы перечитываются и применяются заново.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Config {
             commands: std::mem::take(&mut self.commands),
             check_settings: std::mem::take(&mut self.check_settings),
             enabled_languages: std::mem::take(&mut self.enabled_languages),
             applied_settings: std::mem::take(&mut self.applied_settings),
-            file: self.file.take(),
+            settings_paths: std::mem::take(&mut self.settings_paths),
+            user_file: SettingsFile {
+                apply_count: self.user_file.apply_count,
+                ..SettingsFile::at(self.user_file.path.take())
+            },
+            project_file: SettingsFile {
+                apply_count: self.project_file.apply_count,
+                ..SettingsFile::at(self.project_file.path.take())
+            },
             home: self.home.take(),
-            apply_count: self.apply_count,
             tab: self.tab,
+            project_settings: std::mem::take(&mut self.project_settings),
+            chosen_languages: std::mem::take(&mut self.chosen_languages),
             ..Config::default()
         };
-        self.reread(cx);
+        for scope in [SettingsScope::User, SettingsScope::Project] {
+            self.reread(scope, Some(String::new()), cx);
+        }
     }
 }

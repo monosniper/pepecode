@@ -83,7 +83,8 @@ impl LanguageChain {
             false if Language::of(path).is_none() => (Vec::new(), path.with_extension("")),
             false => (Vec::new(), path.to_owned()),
         };
-        templates.retain(|language| order(language) > order(&main) && !has_same_tags(*language, main));
+        templates
+            .retain(|language| order(language) > order(&main) && !has_same_tags(*language, main));
         templates.insert(0, main);
         add_templates_of_text(&mut templates, text);
         // Назван внешний язык: что нашлось снаружи от него, не действует.
@@ -214,7 +215,9 @@ fn add_templates_of_text(templates: &mut Vec<Language>, text: &str) {
         .collect();
     other_templates.sort_by_key(|(_, tags)| tags.order);
     for (language, tags) in other_templates {
-        let is_named = templates.iter().any(|&other| has_same_tags(language, other));
+        let is_named = templates
+            .iter()
+            .any(|&other| has_same_tags(language, other));
         if text.contains(tags.open) && !is_named {
             templates.push(language);
         }
@@ -433,10 +436,19 @@ mod tests {
             [&[chain.main], &chain.inner[..]].concat()
         };
         assert_eq!(chain("a.txt", "x", Erb, Some(Json)), [Erb, Json]);
-        assert_eq!(chain("a.yaml.erb", "<%= a %>", Erb, Some(Json)), [Erb, Json]);
+        assert_eq!(
+            chain("a.yaml.erb", "<%= a %>", Erb, Some(Json)),
+            [Erb, Json]
+        );
         assert_eq!(chain("a.yaml.erb", "<%= a %>", Epp, None), [Epp, Yaml]);
-        assert_eq!(chain("app.json.ctmpl", "{{ .a }}", Gotmpl, None), [Gotmpl, Json]);
-        assert_eq!(chain("a.ctmpl", "{\"a\": {{ .a }}}", Gotmpl, None), [Gotmpl, Json]);
+        assert_eq!(
+            chain("app.json.ctmpl", "{{ .a }}", Gotmpl, None),
+            [Gotmpl, Json]
+        );
+        assert_eq!(
+            chain("a.ctmpl", "{\"a\": {{ .a }}}", Gotmpl, None),
+            [Gotmpl, Json]
+        );
         assert_eq!(chain("a.json", "x", Gotmpl, None), [Gotmpl, Json]);
         assert_eq!(chain("a.ctmpl", "слова", Gotmpl, None), [Gotmpl]);
         // Внутри назван ещё один шаблон, снаружи его нет.

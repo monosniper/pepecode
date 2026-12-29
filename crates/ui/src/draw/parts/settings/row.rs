@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use super::{BORDER_ALPHA, Rows, SettingsSpot, is_visible};
+use super::{
+    BORDER_ALPHA, Rows, SettingsSpot, is_visible,
+    rules::{self, RuleLayout, RuleLook, RuleSpot},
+};
 use crate::draw::{
     FILL_HOVER, Face, HAIRLINE_ALPHA, Icon, Line, Rect, Size,
     canvas::blend,
@@ -133,6 +136,21 @@ pub(super) fn control_rect<A>(
     })
 }
 
+/// Раскладка правила в строке `index`; `None` - в ней не правило.
+pub(super) fn rule_layout<A>(
+    painter: &Painter,
+    frame: SettingsColumns,
+    (rows, scroll_top): Rows<A>,
+    index: usize,
+) -> Option<RuleLayout> {
+    let (layouts, _) = setting_row_layouts(rows, frame.column, painter.style.scale.ui);
+    let (row, layout) = (rows.get(index)?, layouts.get(index)?);
+    let columns = (frame.left, layout.width);
+
+    matches!(row.control, Control::Rule(_))
+        .then(|| RuleLayout::new(painter, columns, (layout.top - scroll_top) as i32))
+}
+
 /// Что под точкой `at` колонки строк `rows`.
 pub(super) fn row_spot_at<A>(
     painter: &Painter,
@@ -147,7 +165,33 @@ pub(super) fn row_spot_at<A>(
     for (index, (row, layout)) in rows.iter().zip(&layouts).enumerate().rev() {
         let top = layout.top - scroll_top;
         match &row.control {
-            Control::Group | Control::Note | Control::LockedToggle(_) => {}
+            Control::Group | Control::Note | Control::LockedToggle(_) | Control::RuleHeads => {}
+            Control::RuleSwitch(switch) => {
+                let corner = (frame.left + layout.width, top as i32);
+                if let Some(part) = rules::switch_under(painter, switch, corner, at) {
+                    return row_spot(index, Some(part));
+                }
+            }
+            Control::Rule(rule) => {
+                let rule_layout = RuleLayout::new(painter, (frame.left, layout.width), top as i32);
+                match rules::rule_under(painter, &rule_layout, rule, at) {
+                    Some(RuleSpot::Field) => return Some(SettingsSpot::Field(index)),
+                    Some(RuleSpot::Part(part)) => return row_spot(index, Some(part)),
+                    None => {}
+                }
+            }
+            Control::AddRow => {
+                let corner = (frame.left, top as i32);
+                if rules::add_button(painter, &row.label, corner).contains(at) {
+                    return row_spot(index, None);
+                }
+            }
+            Control::FilePath(path) => {
+                let columns = (frame.left, layout.width);
+                if rules::file_link(painter, path, columns, top as i32).contains(at) {
+                    return row_spot(index, None);
+                }
+            }
             Control::Cards(cards, _) => {
                 let (per_row, (width, height)) = card_grid(cards, frame.column, ui);
                 let gap = CARD_GAP * ui;
@@ -259,6 +303,28 @@ pub(super) fn rows<A>(
         }
         let top = layout.top - scroll_top;
         let is_focused = form.focused() == Some(index);
+        if let Control::Rule(rule) = &row.control {
+            let rule_layout = RuleLayout::new(painter, (frame.left, layout.width), top as i32);
+            let look = RuleLook {
+                is_focused,
+                open_part: (form.languages.as_ref())
+                    .filter(|(open_row, ..)| *open_row == index)
+                    .map(|&(_, part, _)| part),
+                hovered: match hovered {
+                    Some(SettingsSpot::Field(it)) if it == index => Some(RuleSpot::Field),
+                    Some(SettingsSpot::Spot(SettingsPart::Row(it, Some(part)))) if it == index => {
+                        Some(RuleSpot::Part(part))
+                    }
+                    _ => None,
+                },
+                input: form.editing.filter(|_| form.selected == index),
+            };
+            rules::paint_rule(painter, &rule_layout, rule, look);
+            if let Some(is_below) = rule.drop_line {
+                rules::paint_drop_line(painter, &rule_layout, is_below);
+            }
+            continue;
+        }
         let hovered_part = match hovered {
             Some(SettingsSpot::Spot(SettingsPart::Row(hovered_index, hovered_part)))
                 if hovered_index == index =>
@@ -300,12 +366,41 @@ fn paint_row<A>(
             }
         }
         Control::Note => {
-            let at = (
-                frame.left,
-                scale.centered(Face::Caption, top as i32, layout.height as usize),
+            let edges = (frame.left, frame.left + frame.column);
+            paint_caption(
+                painter,
+                &row.label,
+                edges,
+                (top as i32, layout.height as usize),
             );
-            let note = (painter.fonts).fit(Face::Caption, &row.label, frame.column, scale);
-            painter.out.text(&note, at, theme.dim);
+        }
+        Control::RuleSwitch(switch) => {
+            let corner = (frame.left + layout.width, top as i32);
+            let part = (is_selected, hovered_part.flatten());
+            let switch_left = rules::paint_switch(painter, switch, corner, part);
+            // Подпись стоит посередине переключателя.
+            let height = scale.size(28.0);
+            let label_top = scale.centered(Face::Strong, corner.1, height);
+            let at = (frame.left, label_top);
+            let label_width = painter.write(Face::Strong, &row.label, at, theme.text);
+            let caption_left = frame.left + label_width + 8.0 * ui;
+            let edges = (caption_left, switch_left - 8.0 * ui);
+            paint_caption(painter, &row.caption, edges, (corner.1, height));
+        }
+        Control::RuleHeads => {
+            let rows = (top as i32, layout.height as usize);
+            let rule_layout = RuleLayout::new(painter, (frame.left, layout.width), rows.0);
+            rules::paint_heads(painter, &rule_layout, rows);
+        }
+        Control::AddRow => {
+            let rect = rules::add_button(painter, &row.label, (frame.left, top as i32));
+            rules::paint_add_button(painter, &row.label, rect, (is_selected, is_hovered));
+        }
+        Control::FilePath(path) => {
+            let columns = (frame.left, layout.width);
+            let rect = rules::file_link(painter, path, columns, top as i32);
+            let look = (is_selected, is_hovered);
+            rules::paint_file_link(painter, path, (frame.left, rect), look);
         }
         Control::Cards(cards, selected) => {
             let (per_row, (width, height)) = card_grid(cards, frame.column, ui);
@@ -475,10 +570,43 @@ fn paint_select(
     painter: &mut Painter,
     value: &SelectValue,
     rect: Rect,
-    (is_selected, is_open, is_hovered): (bool, bool, bool),
+    (is_focused, is_open, is_hovered): (bool, bool, bool),
+) {
+    let theme = painter.style.theme;
+    let (icon, color) = match value.is_warning {
+        true => (Some((Icon::Warning, theme.warning)), theme.muted),
+        false => (None, theme.text),
+    };
+    let look = SelectLook {
+        is_focused,
+        is_open,
+        is_hovered,
+    };
+    paint_select_value(painter, (icon, &value.text, color), rect, look);
+}
+
+/// Как выглядит выбор из списка: есть ли у него кольцо фокуса, раскрыт ли список, под указателем ли
+/// он.
+#[derive(Clone, Copy)]
+pub(super) struct SelectLook {
+    pub(super) is_focused: bool,
+    pub(super) is_open: bool,
+    pub(super) is_hovered: bool,
+}
+
+/// Рисует выбор из списка со значением: значок с его цветом, текст, цвет текста.
+pub(super) fn paint_select_value(
+    painter: &mut Painter,
+    (icon, text, color): (Option<(Icon, u32)>, &str, u32),
+    rect: Rect,
+    SelectLook {
+        is_focused,
+        is_open,
+        is_hovered,
+    }: SelectLook,
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    if is_selected || is_open {
+    if is_focused || is_open {
         painter.focus_ring(rect, painter.scaled(6.0), theme.background);
     }
     let fill = match is_hovered {
@@ -501,15 +629,13 @@ fn paint_select(
     let row = |left| (left, rect.top, rect.height);
     painter.icon(chevron, Size::S16, row(chevron_left), chevron_color);
     let mut text_left = rect.left + painter.scaled(CONTROL_PAD);
-    let mut color = theme.text;
-    if value.is_warning {
-        painter.icon(Icon::Warning, Size::S16, row(text_left), theme.warning);
+    if let Some((icon, icon_color)) = icon {
+        painter.icon(icon, Size::S16, row(text_left), icon_color);
         text_left += icon_width + painter.scaled(SELECT_GAP);
-        color = theme.muted;
     }
     // Ширина посчитана по тексту, и без запаса округление отрезало бы ему конец.
     let room = chevron_left - painter.scaled(SELECT_GAP) - text_left + 0.5;
-    let text = painter.fonts.fit(Face::Body, &value.text, room, scale);
+    let text = painter.fonts.fit(Face::Body, text, room, scale);
     let text_top = scale.centered(Face::Body, rect.top, rect.height);
     painter.out.text(&text, (text_left, text_top), color);
 }
@@ -730,7 +856,15 @@ pub(super) fn paint_control(
             };
             painter.icon(icon, Size::S16, (left, top, height), color);
         }
-        Control::Group | Control::Note | Control::Cards(..) | Control::Select(_) => {}
+        Control::Group
+        | Control::Note
+        | Control::Cards(..)
+        | Control::Select(_)
+        | Control::RuleSwitch(_)
+        | Control::RuleHeads
+        | Control::Rule(_)
+        | Control::AddRow
+        | Control::FilePath(_) => {}
     }
 }
 

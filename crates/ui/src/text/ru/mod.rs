@@ -291,6 +291,9 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::RuleAdded => "Правило добавлено",
         UiText::OpenRules => "Открыть правила",
         UiText::NoProjectForRules => "Без открытого проекта правил проекта нет",
+        UiText::NoProjectSettingsYet => {
+            "файл настроек проекта появится вместе с первым правилом проекта"
+        }
         UiText::ProjectSettingsTemplate => "\
 # Настройки этого проекта PepeCode: они важнее настроек пользователя и действуют у всех, кто
 # открыл проект. Строка - `ключ = значение`, решётка начинает комментарий.

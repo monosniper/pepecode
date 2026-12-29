@@ -2,7 +2,7 @@
 //! выбранная строка.
 
 use pepe_lib::{
-    config::settings::{self, Settings},
+    config::settings::{self, Settings, SettingsScope},
     format::FormatSource,
     keymap::Gesture,
     lang::languages::FORMATTERS,
@@ -19,6 +19,7 @@ use pepe_ui::{
     theme,
 };
 
+use super::rules::RuleId;
 use crate::{
     config::view::{Language, format_source},
     servers::view::{LanguageServerView, ServerState},
@@ -87,6 +88,13 @@ pub(super) enum RowAction {
     CheckUpdates,
     Changelog,
     SourceCode,
+    /// Показать правила "шаблон пути → язык" проекта или общие.
+    RuleScope,
+    /// Записанное правило с этим номером или новое: Enter правит его шаблон.
+    Rule(RuleId),
+    AddRule,
+    /// Открыть файл, где лежат показанные правила.
+    RulesFile,
     /// Строка раздела "Окружение": её действие выполняет `Requirements`.
     Requirement,
     /// Строка только сообщает.
@@ -111,6 +119,9 @@ impl RowAction {
                 | RowAction::Update
                 | RowAction::Changelog
                 | RowAction::SourceCode
+                | RowAction::Rule(_)
+                | RowAction::AddRule
+                | RowAction::RulesFile
                 | RowAction::Requirement
                 | RowAction::Nothing
         )
@@ -169,7 +180,7 @@ fn group(label: &str, caption: &str) -> SettingRow<RowAction> {
     row(label, caption, Control::Group, RowAction::Nothing)
 }
 
-fn note(text: &str) -> SettingRow<RowAction> {
+pub(super) fn note(text: &str) -> SettingRow<RowAction> {
     row(text, "", Control::Note, RowAction::Nothing)
 }
 
@@ -583,6 +594,11 @@ pub(super) enum RowEffect {
     Update,
     Changelog,
     SourceCode,
+    /// Показать правила проекта или общие; `None` - не те, что показаны.
+    SwitchRules(Option<SettingsScope>),
+    EditRule(RuleId),
+    AddRule,
+    OpenRulesFile,
     Nothing,
 }
 
@@ -736,6 +752,14 @@ pub(super) fn row_effect(
         RowAction::Update => return RowEffect::Update,
         RowAction::Changelog => return RowEffect::Changelog,
         RowAction::SourceCode => return RowEffect::SourceCode,
+        RowAction::RuleScope => {
+            let scopes = [SettingsScope::Project, SettingsScope::User];
+
+            return RowEffect::SwitchRules(card.map(|segment| scopes[segment]));
+        }
+        RowAction::Rule(id) => return RowEffect::EditRule(id),
+        RowAction::AddRule => return RowEffect::AddRule,
+        RowAction::RulesFile => return RowEffect::OpenRulesFile,
         RowAction::Requirement | RowAction::Nothing => return RowEffect::Nothing,
     };
 

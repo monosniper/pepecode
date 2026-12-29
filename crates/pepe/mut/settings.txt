@@ -29,7 +29,9 @@
 
 # settings.21.08 сброс Config не перечитывает файл
 @ config/mod.rs
--        self.reread(cx);
+         for scope in [SettingsScope::User, SettingsScope::Project] {
+-            self.reread(scope, Some(String::new()), cx);
++            _ = scope;
 
 # settings.21.09 экран закрывается любым changed о проекте, а не сменой проекта
 @ settings_screen/mod.rs

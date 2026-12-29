@@ -12,7 +12,7 @@ use std::{
 
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
-    config::settings,
+    config::settings::{self, SettingsWrite},
     diag::checks,
     files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
     format,
@@ -214,12 +214,8 @@ impl System for RealSystem {
         settings::read(file)
     }
 
-    fn write_settings(
-        &self,
-        file: &Path,
-        values: &[(String, Option<String>)],
-    ) -> Result<String, String> {
-        save::write_settings(file, values, self.backups_dir().as_deref())
+    fn write_settings(&self, write: &SettingsWrite) -> Result<String, String> {
+        save::write_settings(write, self.backups_dir().as_deref())
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot, history: Option<&EditHistory>) -> bool {

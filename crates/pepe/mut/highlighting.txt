@@ -180,7 +180,11 @@
 
 # highlighting.5.37 разбор с новыми грамматиками начат от прежнего дерева
 @ highlighting/mod.rs
--            parsed_text.syntax_tree = None;
+             // Деревья прежней грамматики новой не годятся.
+             self.trees.remove(&path, cx);
+             if let Some(parsed_text) = self.parsed_texts.get_mut(&path, cx) {
+-                parsed_text.syntax_tree = None;
++                _ = parsed_text;
 
 # highlighting.5.39 имя интерфейса на правленой строке не сдвигается
 @ highlighting/mod.rs

@@ -305,6 +305,7 @@ pub enum UiText {
     RuleAdded,
     OpenRules,
     NoProjectForRules,
+    NoProjectSettingsYet,
     ProjectSettingsTemplate,
     EditorGroup,
     InlayHints,

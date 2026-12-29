@@ -28,6 +28,7 @@ use pepe_ui::{
 };
 
 use crate::{
+    config::view::Languages,
     disk::msg::DiskEvent,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
@@ -188,11 +189,9 @@ impl Nav {
             let query = Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
             return cx.query(query, NavMsg::Browsed);
         }
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "пространство имён PHP - по имени файла и при выключенном языке"
-        )]
-        let php = Language::of(&path) == Some(Language::Php);
+        // Пространство имён понятно и при выключенном языке.
+        let languages = cx.read::<Languages>(&());
+        let php = languages.and_then(|it| it.files().language_of(&path)) == Some(Language::Php);
         let line = text.snapshot.line(position.line);
         let Some(namespace) = php.then(|| namespace_at(&line, position.column)).flatten() else {
             return self.find_locations(LocationKind::Definition, None, cx);

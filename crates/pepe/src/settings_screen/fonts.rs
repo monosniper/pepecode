@@ -162,22 +162,14 @@ impl SettingsScreen {
     fn font_rows(&self, cx: &Cx<Self>) -> Option<Rows<'static>> {
         let inputs = self.screen_inputs(&cx.views())?;
         let screen = self.screen.get(&())?;
-        let rows = self.shown_rows(screen, &inputs);
         let fonts = self.found_fonts(screen, &inputs.settings)?;
-        let mut settings_view =
-            self.settings_view(screen, (&inputs, cx.now), Body::Rows(&rows), None);
-        settings_view.font_list = list_view(screen, &rows, Some(&fonts), cx.now);
-        let painter = Painter {
-            out: &mut DrawList::default(),
-            style: inputs.style,
-            fonts: inputs.views.fonts(),
-        };
+        let page = self.with_rows_view(screen, (&inputs, cx.now), |painter, settings_view| {
+            (self.layout(&inputs.views)).font_page(painter, settings_view)
+        });
 
         Some(Rows::Even {
             count: fonts.len(),
-            page: self
-                .layout(&inputs.views)
-                .font_page(&painter, &settings_view),
+            page,
         })
     }
 

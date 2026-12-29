@@ -87,14 +87,20 @@ impl Servers {
         }
     }
 
-    /// Закрывает текст у всех процессов, кроме `kept_server`.
-    fn close(&mut self, path: &PathBuf, kept_server: Option<&Program>, cx: &mut Cx<Self>) {
+    /// Закрывает текст у всех процессов, кроме `kept_server`; у того - если текст открыт на другом
+    /// языке.
+    fn close(
+        &mut self,
+        path: &PathBuf,
+        kept_server: Option<(&Program, Language)>,
+        cx: &mut Cx<Self>,
+    ) {
         let has_pending_edit = self.typing_deadlines.contains_key(path);
         for command in self.processes.ids() {
+            let is_unneeded = |sent: &SentText| kept_server != Some((&command, sent.language));
             let process = self.processes.get(&command);
-            if Some(&command) == kept_server
-                || process.is_none_or(|process| !process.sent_texts.contains_key(path))
-            {
+            let sent = process.and_then(|process| process.sent_texts.get(path));
+            if !sent.is_some_and(is_unneeded) {
                 continue;
             }
             let Some(process) = self.processes.get_mut(&command, cx) else {
@@ -116,11 +122,17 @@ impl Servers {
         let text = cx.read::<Text>(path);
         let language = text.and_then(server_language);
         let current_server = language.and_then(|language| self.command(language.module()).cloned());
-        self.close(path, current_server.as_ref(), cx);
+        self.close(path, current_server.as_ref().zip(language), cx);
         let Some((text, language)) = text.zip(language) else {
             return self.forget(path, text.is_some(), cx);
         };
-        if self.prepared_for.insert(path.clone(), text.opening_id) != Some(text.opening_id) {
+        let opening = (text.opening_id, language);
+        let previous_opening = self.prepared_for.insert(path.clone(), opening);
+        if previous_opening != Some(opening) {
+            // Ответы сервера прежнего языка к тексту больше не относятся.
+            if previous_opening.is_some_and(|(_, previous)| previous != language) {
+                self.forget_answers(path, cx);
+            }
             self.prepare(language, cx);
         }
         self.follow(path, cx);
@@ -138,14 +150,8 @@ impl Servers {
 
     /// Текст закрыт или у него нет языка: забывает всё о нём и отказывает ждущим вопросам.
     fn forget(&mut self, path: &PathBuf, is_open: bool, cx: &mut Cx<Self>) {
-        self.typing_deadlines.remove(path);
         self.prepared_for.remove(path);
-        for name in ["tokens", "outline"] {
-            cx.cancel(RequestSlot::for_file(name, path));
-        }
-        self.problems.remove(path, cx);
-        self.outlines.remove(path, cx);
-        self.tokens.remove(path, cx);
+        self.forget_answers(path, cx);
         let reason = match is_open {
             true => NoAnswerReason::NoServer,
             false => NoAnswerReason::Stale,
@@ -155,6 +161,17 @@ impl Servers {
             &reason,
             cx,
         );
+    }
+
+    /// Забывает всё, что серверы сказали о тексте.
+    fn forget_answers(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        self.typing_deadlines.remove(path);
+        for name in ["tokens", "outline"] {
+            cx.cancel(RequestSlot::for_file(name, path));
+        }
+        self.problems.remove(path, cx);
+        self.outlines.remove(path, cx);
+        self.tokens.remove(path, cx);
     }
 
     /// Сдвигает места замечаний и токенов к нынешнему тексту.

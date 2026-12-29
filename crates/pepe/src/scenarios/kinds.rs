@@ -11,6 +11,7 @@ use std::{
 
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, Snapshot};
 use pepe_lib::{
+    config::settings::SettingsWrite,
     infra::util::size,
     lsp::registry::ServerEntry,
     search::{files::ProjectFiles, scope::SearchScope},
@@ -254,7 +255,7 @@ impl System for PanickingSystem {
     fn read_settings(&self, _: &Path) -> io::Result<String> {
         panic_always()
     }
-    fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
+    fn write_settings(&self, _: &SettingsWrite) -> Result<String, String> {
         panic_always()
     }
     fn rescue(&self, _: &Path, _: &Snapshot, _: Option<&EditHistory>) -> bool {

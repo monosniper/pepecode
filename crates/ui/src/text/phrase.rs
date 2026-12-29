@@ -158,6 +158,8 @@ pub enum Phrase<'a> {
     ReversedPatternRange(&'a dyn Display, &'a dyn Display),
     /// Почему правило не действует; причина начинается со строчной буквы.
     RuleSkipped(&'a str),
+    /// Файл раньше подходит под правило с этим шаблоном.
+    EarlierRule(&'a dyn Display),
     /// Подвал списка языков: клавиши и сколько строк ниже видимых.
     LanguageListNote {
         accept: &'a dyn Display,

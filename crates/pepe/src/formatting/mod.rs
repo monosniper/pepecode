@@ -28,8 +28,8 @@ use pepe_ui::{
     draw::{DrawList, UiStyle},
     text::{Phrase, UiText, t},
 };
-use toast::{FORMAT_TOAST, FormatToast, ToastAction, nothing_formats};
-use view::{formats_ranges, selected_lines, server_name, source_name};
+use toast::{FormatToast, ToastAction, nothing_formats};
+use view::{FORMAT_TOAST, formats_ranges, selected_lines, server_name, source_name};
 
 use crate::{
     config::view::{FileFormat, FormatSettings, Language, Languages},

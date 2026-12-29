@@ -4,9 +4,10 @@
 use crate::draw::{
     PixelRect,
     parts::settings::view::{
-        BODY_SIDE, BODY_TOP, CARD_GAP, COLUMN, Card, Control, GROUP_GAP, GROUP_HEAD, HEADER_HEIGHT,
-        MODAL, MODAL_MARGIN, NAV, NOTE, SELECT_ROW_HEIGHT, SETTING_ROW_HEIGHT, STYLE_CARD,
-        SettingRow, THEME_CARD, TILE, TILE_GAP, TILE_WIDTH, TILES,
+        ADD_ROW, BODY_SIDE, BODY_TOP, CARD_GAP, COLUMN, Card, Control, FILE_PATH, GROUP_GAP,
+        GROUP_HEAD, HEADER_HEIGHT, MODAL, MODAL_MARGIN, NAV, NOTE, RULE, RULE_GAP, RULE_HEADS,
+        RULE_PROBLEM, RULE_SWITCH, SELECT_ROW_HEIGHT, SETTING_ROW_HEIGHT, STYLE_CARD, SettingRow,
+        THEME_CARD, TILE, TILE_GAP, TILE_WIDTH, TILES,
     },
 };
 
@@ -66,7 +67,27 @@ pub(crate) fn settings_columns(width: usize, scale: f32) -> SettingsColumns {
 pub(crate) fn has_frame(control: &Control) -> bool {
     !matches!(
         control,
-        Control::Group | Control::Note | Control::Cards(..) | Control::Tile(_)
+        Control::Group
+            | Control::Note
+            | Control::Cards(..)
+            | Control::Tile(_)
+            | Control::RuleSwitch(_)
+            | Control::RuleHeads
+            | Control::Rule(_)
+            | Control::AddRow
+            | Control::FilePath(_)
+    )
+}
+
+/// Строка группы правил: по ширине она как строки в рамке.
+fn is_rule_group(control: &Control) -> bool {
+    matches!(
+        control,
+        Control::RuleSwitch(_)
+            | Control::RuleHeads
+            | Control::Rule(_)
+            | Control::AddRow
+            | Control::FilePath(_)
     )
 }
 
@@ -128,7 +149,7 @@ pub(crate) fn setting_row_layouts<A>(
             .checked_sub(1)
             .map(|previous| has_frame(&rows[previous].control));
         let is_next_framed = rows.get(index + 1).map(|next| has_frame(&next.control));
-        if matches!(row.control, Control::Group) && index > 0 {
+        if matches!(row.control, Control::Group | Control::RuleSwitch(_)) && index > 0 {
             top += GROUP_GAP * scale;
         }
         let height = match &row.control {
@@ -140,15 +161,28 @@ pub(crate) fn setting_row_layouts<A>(
                 card_rows as f32 * card_height + (card_rows - 1) as f32 * CARD_GAP * scale
             }
             Control::Select(_) => SELECT_ROW_HEIGHT * scale,
+            Control::RuleSwitch(_) => RULE_SWITCH * scale,
+            Control::RuleHeads => RULE_HEADS * scale,
+            Control::Rule(rule) => {
+                let problem = rule.problem.as_ref().map_or(0.0, |_| RULE_PROBLEM);
+
+                (RULE + problem + RULE_GAP) * scale
+            }
+            Control::AddRow => ADD_ROW * scale,
+            Control::FilePath(_) => FILE_PATH * scale,
             _ => SETTING_ROW_HEIGHT * scale,
         };
         // Пояснение, которое стоит под рамкой или сеткой плиток, отходит от неё.
         let is_after_tile = index > 0 && matches!(rows[index - 1].control, Control::Tile(_));
-        if matches!(row.control, Control::Note) && (was_framed == Some(true) || is_after_tile) {
+        let is_after_button = index > 0 && matches!(rows[index - 1].control, Control::AddRow);
+        if matches!(row.control, Control::Note)
+            && (was_framed == Some(true) || is_after_tile || is_after_button)
+        {
             top += 8.0 * scale;
         }
         let width = match is_framed {
             true => column.min(COLUMN * scale),
+            false if is_rule_group(&row.control) => column.min(COLUMN * scale),
             false => column,
         };
         layouts.push(SettingRowLayout {

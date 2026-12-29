@@ -225,6 +225,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RuleSkipped(problem) => {
             write!(f, "{} - правило пропускается", capitalized(problem))
         }
+        Phrase::EarlierRule(pattern) => {
+            write!(
+                f,
+                "Файл раньше подходит под правило {pattern}: действует оно"
+            )
+        }
         Phrase::LanguageListNote {
             accept,
             close,

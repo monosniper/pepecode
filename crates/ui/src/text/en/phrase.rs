@@ -197,6 +197,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RuleSkipped(problem) => {
             write!(f, "{} - the rule is skipped", capitalized(problem))
         }
+        Phrase::EarlierRule(pattern) => {
+            write!(
+                f,
+                "The file matches an earlier rule, {pattern}, and that one applies"
+            )
+        }
         Phrase::LanguageListNote {
             accept,
             close,

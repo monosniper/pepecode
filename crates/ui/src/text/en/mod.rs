@@ -291,6 +291,9 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::RuleAdded => "Rule added",
         UiText::OpenRules => "Open Rules",
         UiText::NoProjectForRules => "There are no project rules without an open project",
+        UiText::NoProjectSettingsYet => {
+            "The project settings file appears with the first project rule"
+        }
         UiText::ProjectSettingsTemplate => "\
 # PepeCode settings of this project: they override the user settings and apply to everyone who
 # opens the project. A line is `key = value`, a hash starts a comment.

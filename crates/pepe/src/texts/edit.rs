@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, CommentMarks, Motion, Snapshot, TextPosition};
-use pepe_lib::{keymap::edit, lang::syntax::LanguageChain};
+use pepe_lib::keymap::edit;
 use pepe_ui::text::UiText;
 
 use super::{
@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     changes::msg::ChangesMsg,
+    config::view::Languages,
     exec::{
         Cx, ViewReader,
         input::{HitSpot, KeyAction, Preedit},
@@ -82,13 +83,15 @@ pub(super) fn is_covered(views: &ViewReader) -> bool {
         && search_preview_text(views).is_none()
 }
 
-/// Знаки комментария в файле `path` с текстом `text`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "знаки комментария - по имени файла и при выключенном языке"
-)]
-pub(super) fn comment_marks(path: &Path, text: &Snapshot) -> Option<CommentMarks> {
-    LanguageChain::of(path, text)?.main().comment_marks()
+/// Знаки комментария в файле `path` с текстом `text`; они есть и при выключенном языке.
+pub(super) fn comment_marks(
+    path: &Path,
+    text: &Snapshot,
+    views: &ViewReader,
+) -> Option<CommentMarks> {
+    let languages = views.read::<Languages>(&())?.files().chain_of(path, text)?;
+
+    languages.main().comment_marks()
 }
 
 /// Команда тексту для действия и прокрутка после неё; `page` - рядов на странице.

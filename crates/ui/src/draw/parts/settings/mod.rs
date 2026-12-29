@@ -9,6 +9,7 @@ pub(crate) mod font_list;
 pub(crate) mod keys;
 pub(crate) mod layout;
 pub(crate) mod row;
+mod rules;
 pub(crate) mod view;
 
 use super::{GhostButton, Painter};
@@ -16,9 +17,11 @@ use crate::{
     draw::{
         FILL_HOVER, FILL_SELECTED, Face, FieldLayout, FloatingShape, Icon, Item, PixelRect, Rect,
         Size,
+        parts::language_list::{LanguageListLayout, LanguageListSpot, LanguageListView},
         parts::settings::{
             font_list::{FontListLayout, FontListView},
             layout::{SettingRowLayout, SettingsColumns, settings_columns},
+            rules::RuleLayout,
             view::{
                 Body, FOOTER_HEIGHT, NAV_PAD, NAV_ROW, NAV_TOP, RowPart, SettingRow, SettingsPart,
                 SettingsView,
@@ -92,6 +95,14 @@ impl SettingsLayout {
         {
             return Some(spot);
         }
+        if let Some((row, list, layout)) = self.language_list(painter, form)
+            && let Some(spot) = layout.under(painter, list, at)
+        {
+            return Some(match spot {
+                LanguageListSpot::Field => SettingsSpot::Field(row),
+                spot => SettingsSpot::Spot(SettingsPart::Languages(spot)),
+            });
+        }
         if self.close_button(painter).contains(at) {
             return Some(SettingsSpot::Spot(SettingsPart::Close));
         }
@@ -158,6 +169,54 @@ impl SettingsLayout {
             .map_or(1, |(_, layout)| layout.page)
     }
 
+    /// Список языков, раскрытый у правила: строка правила, сам список и его раскладка в точках экрана
+    /// настроек.
+    fn language_list<'a, 'b, A>(
+        &self,
+        painter: &Painter,
+        form: &'b SettingsView<'a, A>,
+    ) -> Option<(usize, &'b LanguageListView<'a>, LanguageListLayout)> {
+        let (row, part, list) = form.languages.as_ref()?;
+        let select = self.rule(painter, form, *row)?.part(*part)?;
+        let area = (self.rect.width as f32, self.rect.height);
+        let layout = LanguageListLayout::near(painter, select, area, list.rows.len());
+
+        Some((*row, list, layout))
+    }
+
+    /// Сколько строк списка языков видно сразу.
+    pub fn language_page<A>(&self, painter: &Painter, form: &SettingsView<A>) -> usize {
+        self.language_list(painter, form)
+            .map_or(1, |(.., layout)| layout.page)
+    }
+
+    /// Раскладка правила в строке `row`, в точках экрана настроек.
+    fn rule<A>(&self, painter: &Painter, form: &SettingsView<A>, row: usize) -> Option<RuleLayout> {
+        let Body::Rows(rows) = &form.body else {
+            return None;
+        };
+        let frame = self.columns(painter);
+        let scroll = form.scroll - frame.body.trunc();
+
+        row::rule_layout(painter, frame, (rows, scroll), row)
+    }
+
+    /// Место части `part` правила в строке `row`, в точках окна.
+    pub fn rule_part<A>(
+        &self,
+        painter: &Painter,
+        form: &SettingsView<A>,
+        (row, part): (usize, RowPart),
+    ) -> Option<Rect> {
+        let rect = self.rule(painter, form, row)?.part(part)?;
+
+        Some(Rect {
+            left: rect.left + self.rect.left as f32,
+            top: rect.top + self.rect.top as i32,
+            ..rect
+        })
+    }
+
     /// Место поля списка шрифтов, поля строки `index` раздела "Подключения" или поля поиска вкладки "Клавиши", в точках
     /// окна.
     pub fn field<A>(
@@ -168,7 +227,11 @@ impl SettingsLayout {
     ) -> Option<FieldLayout> {
         let frame = self.columns(painter);
         let layout = match form.body {
-            Body::Rows(_) => self.font_list(painter, form)?.1.field(painter),
+            Body::Rows(_) => match (self.font_list(painter, form), form.languages.is_some()) {
+                (Some((_, layout)), _) => layout.field(painter),
+                (None, true) => self.language_list(painter, form)?.2.field(painter),
+                (None, false) => self.rule(painter, form, index)?.field(painter),
+            },
             Body::About(_) => return None,
             Body::Connections(view) => {
                 connections::field(painter, frame, (view, form.scroll), index)?
@@ -393,6 +456,14 @@ impl SettingsLayout {
         painter.icon_button((Icon::X, theme.dim), ghost);
         if let Some((list, layout)) = self.font_list(painter, form) {
             layout.paint(painter, list, hovered_part);
+        }
+        if let Some((row, list, layout)) = self.language_list(painter, form) {
+            let spot = match hovered {
+                Some(SettingsSpot::Field(it)) if it == row => Some(LanguageListSpot::Field),
+                Some(SettingsSpot::Spot(SettingsPart::Languages(spot))) => Some(spot),
+                _ => None,
+            };
+            layout.paint(painter, list, spot);
         }
     }
 }

@@ -1,22 +1,30 @@
-//! Строка статуса: сообщение, значок идущей работы, сведения о показанном тексте.
+//! Строка статуса: сообщение, значок идущей работы, сведения о показанном тексте, список языков
+//! над ней и уведомление о правиле языка.
 
 mod bar;
+mod languages;
 pub mod msg;
+mod rule_toast;
 pub mod view;
 mod work_log;
 
 use std::{path::PathBuf, time::Instant};
 
 use bar::Bar;
+use languages::{FileLanguageList, LANGUAGES_AREA};
 use msg::StatusMsg;
 use pepe_lib::infra::{log, panics::internal_error};
 use pepe_ui::{
-    draw::{DrawList, UiStyle, parts::Tone},
+    draw::{
+        DrawList, UiStyle,
+        parts::{Painter, Tone},
+    },
     text::{Phrase, UiText, t},
 };
+use rule_toast::{RULE_TOAST, RuleToast};
 use view::{
-    NOTICE_LIFETIME, Notice, NoticeView, STATUS_AREA, current_indicator, next_spinner_frame,
-    spinner_frame, works,
+    NOTICE_LIFETIME, Notice, NoticeView, RULE_TOAST_TIME, STATUS_AREA, current_indicator,
+    next_spinner_frame, spinner_frame, works,
 };
 use work_log::LoggedWork;
 
@@ -28,8 +36,11 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input, TooltipContent, TooltipText},
-        view::{Area, AreaId, AreaKind, AreaView, Point, Rect, WorkIndicator},
+        input::{
+            Action, Button, CursorIcon, HitInfo, HitSpot, Input, PointerCapture, TooltipContent,
+            TooltipText,
+        },
+        view::{Area, AreaId, AreaKind, AreaView, Place, PlaceId, Point, Rect, WorkIndicator},
         views_from_state,
     },
     highlighting::msg::HighlightingEvent,
@@ -41,6 +52,8 @@ use crate::{
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
 const NOTICE_DEADLINE: &str = "конец сообщения";
+const TOAST_DEADLINE: &str = "конец уведомления о правиле";
+const LIST_DEADLINE: &str = "движение списка языков";
 
 /// Что показать: сообщение, а если его нет - неудавшуюся запись. Она видна, пока записи не
 /// удадутся.
@@ -55,6 +68,10 @@ struct StatusArea;
 pub struct Status {
     messages: TrackedMap<StatusMessages>,
     area: TrackedMap<StatusArea>,
+    /// Раскрытый список языков показанного файла.
+    languages: TrackedMap<FileLanguageList>,
+    /// Уведомление о добавленном правиле языка.
+    rule_toast: TrackedMap<RuleToast>,
     /// Ошибки записей, которые ещё идут.
     write_failures: Vec<(PathBuf, SaveFailure)>,
     /// С какого времени без перерыва показан значок работы: от него считаются кадры вращения.
@@ -77,6 +94,14 @@ pub struct Status {
 views_from_state! { Status {
     messages: StatusMessages[id: ()] => { Notice(id) }
     area: StatusArea[id: ()] => { Area(STATUS_AREA) }
+    languages: FileLanguageList[id: ()] => {
+        Area(LANGUAGES_AREA),
+        Place(PlaceId { area: LANGUAGES_AREA, .. }) = PlaceId::self_placed(LANGUAGES_AREA),
+    }
+    rule_toast: RuleToast[id: ()] => {
+        Area(RULE_TOAST),
+        Place(PlaceId { area: RULE_TOAST, .. }) = PlaceId::self_placed(RULE_TOAST),
+    }
 } }
 
 impl ComputeView<Notice> for StatusMessages {
@@ -122,6 +147,8 @@ impl Default for Status {
         Status {
             messages: TrackedMap::with_initial([((), StatusMessages::default())]),
             area: TrackedMap::with_initial([((), StatusArea)]),
+            languages: TrackedMap::default(),
+            rule_toast: TrackedMap::default(),
             write_failures: Vec::new(),
             indicator_since: None,
             journal: None,
@@ -198,6 +225,8 @@ impl Component for Status {
         ViewTypeId::PendingWrite,
         ViewTypeId::WorkIndicators,
         ViewTypeId::Activity,
+        ViewTypeId::ShownFiles,
+        ViewTypeId::Text,
     ];
     type Msg = StatusMsg;
     type Event = crate::exec::Never;
@@ -205,6 +234,8 @@ impl Component for Status {
     fn handle(&mut self, msg: StatusMsg, cx: &mut Cx<Self>) {
         match msg {
             StatusMsg::Clear => self.clear_notice(cx),
+            StatusMsg::RuleAdded(added_rule) => self.show_added_rule(added_rule, cx),
+            StatusMsg::LanguagePasted(clipboard) => self.language_pasted(clipboard, cx),
             StatusMsg::Show(text) => self.show_notice(text, Tone::Plain, cx),
             StatusMsg::Fail(text) => self.show_notice(text, Tone::Error, cx),
             StatusMsg::Done(text) => self.show_notice(text, Tone::Done, cx),
@@ -265,13 +296,19 @@ impl Component for Status {
                     self.log_work(cx.now, &cx.views());
                 }
             }
+            ViewId::ShownFiles(()) | ViewId::Text(_) => self.sync_languages(cx),
             _ => {}
         }
     }
 
-    /// Нажатие на сообщение о внутренней ошибке открывает журнал, на кодировку - её меню, на метку
-    /// об обновлении - его плашку.
-    fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
+    /// Нажатие на сообщение о внутренней ошибке открывает журнал, на язык - список языков, на
+    /// кодировку - её меню, на метку об обновлении - его плашку.
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        match area {
+            AreaId::FileLanguages => return self.languages_input(input, cx),
+            AreaId::Toasts => return self.rule_toast_input(input, cx),
+            _ => {}
+        }
         let Input::Pointer {
             button: Button::Left,
             spot,
@@ -280,6 +317,9 @@ impl Component for Status {
         else {
             return;
         };
+        if spot == HitSpot::Language {
+            return self.open_languages(cx);
+        }
         if spot == HitSpot::Encoding {
             let bar_rect = cx.views().place(&STATUS_AREA).map(|(_, place)| place.rect);
             let item_rect =
@@ -315,7 +355,18 @@ impl Component for Status {
         }
     }
 
-    fn hit_test(&self, _: &AreaId, at: Point, now: Instant, views: &ViewReader) -> Option<HitInfo> {
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
+        match area {
+            AreaId::FileLanguages => return self.languages_hit_test(at, now, views),
+            AreaId::Toasts => return self.rule_toast_hit_test(at, views),
+            _ => {}
+        }
         let bar_rect = views.place(&STATUS_AREA).map(|(_, place)| place.rect);
         let bar = bar_rect.map(|rect| self.bar(rect, now, views));
         let spot = bar.as_ref().and_then(|bar| bar.hit_spot(at));
@@ -338,9 +389,10 @@ impl Component for Status {
                     }),
                 ..HitInfo::default()
             },
-            // Если меню кодировки уже открыто, нажатие на неё закрывает его.
+            // Если список языков или меню кодировки уже открыты, нажатие туда же закрывает их.
             Some(spot) => HitInfo {
-                action: (spot == HitSpot::Encoding).then_some(Action::Menu),
+                action: matches!(spot, HitSpot::Language | HitSpot::Encoding)
+                    .then_some(Action::Menu),
                 cursor_icon: CursorIcon::Pointer,
                 spot,
                 ..HitInfo::default()
@@ -353,19 +405,27 @@ impl Component for Status {
 
     fn paint(
         &self,
-        _: &AreaId,
+        area: &AreaId,
         rect: Rect,
         now: Instant,
-        _: &UiStyle,
+        style: &UiStyle,
         views: &ViewReader,
         out: &mut DrawList,
     ) {
-        self.bar(rect, now, views).paint(out);
+        match area {
+            AreaId::FileLanguages => self.languages_paint(now, (style, views), out),
+            AreaId::Toasts => self.rule_toast_paint(rect, (style, views), out),
+            _ => self.bar(rect, now, views).paint(out),
+        }
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         if self.notice_ends_at.is_some_and(|at| at <= cx.now) {
             self.clear_notice(cx);
+        }
+        let is_over = |toast: &RuleToast| toast.closes_at <= cx.now;
+        if self.rule_toast.get(&()).is_some_and(is_over) {
+            self.rule_toast.remove(&(), cx);
         }
     }
 
@@ -383,7 +443,18 @@ impl Component for Status {
             name: NOTICE_DEADLINE,
         });
 
-        Deadline::nearest([spinner, notice])
+        let toast = self.rule_toast.get(&()).map(|toast| Deadline {
+            at: toast.closes_at,
+            redraw: RedrawNeed::Nothing,
+            name: TOAST_DEADLINE,
+        });
+        let list = self.languages_animation_end(now).map(|at| Deadline {
+            at,
+            redraw: RedrawNeed::UntilDeadline,
+            name: LIST_DEADLINE,
+        });
+
+        Deadline::nearest([spinner, notice, toast, list])
     }
 
     /// Убирает сообщение; ошибки записей остаются.

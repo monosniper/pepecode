@@ -26,7 +26,7 @@ use super::{
     },
 };
 use crate::{
-    config::view::{IndentationSetting, IndentationSettingView, Languages, WrapSetting},
+    config::view::{IndentationSetting, Languages, WrapSetting},
     disk::{
         msg::{DiskMsg, Overwrite},
         view::PendingWrite,
@@ -366,9 +366,9 @@ impl OpenText {
             detected_indentation,
         } = self.indentation;
         let text = self.editor.buffer().snapshot();
-        let setting = views.read::<IndentationSetting>(&());
-        let setting = setting.map_or_else(IndentationLayer::default, |it| it.of_file(path, &text));
-        let language = IndentationSettingView::language_default(path, &text);
+        let (setting, language) = (views.read::<IndentationSetting>(&()))
+            .map(|it| (it.of_file(path, &text), it.language_default(path, &text)))
+            .unwrap_or_default();
         let indentation = editorconfig
             .or(setting)
             .or(detected_indentation)

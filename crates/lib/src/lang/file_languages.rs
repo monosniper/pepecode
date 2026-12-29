@@ -116,9 +116,13 @@ impl FileRule {
         };
         let result = (self.result.iter()).map(|result| format!(" {ARROW} {result}"));
 
-        format!("{pattern} {ARROW} {}{}", self.language, result.collect::<String>())
-            .trim()
-            .to_owned()
+        format!(
+            "{pattern} {ARROW} {}{}",
+            self.language,
+            result.collect::<String>()
+        )
+        .trim()
+        .to_owned()
     }
 
     pub fn language(&self) -> Option<Language> {
@@ -147,6 +151,7 @@ impl FileRule {
 
     fn compiled(&self) -> Option<CompiledRule> {
         Some(CompiledRule {
+            text: self.pattern.clone(),
             pattern: PathPattern::parse(&self.pattern, PatternSyntax::WithSets).ok()?,
             language: self.language()?,
             result: self.result_language(),
@@ -163,6 +168,48 @@ fn unquoted(text: &str) -> &str {
     };
 
     inner('"').or_else(|| inner('\'')).unwrap_or(text)
+}
+
+/// Правка списка правил; правила названы номерами по порядку.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RuleEdit {
+    /// Добавить в конец.
+    Add(FileRule),
+    Replace(usize, FileRule),
+    /// Переставить правило `from` так, чтобы оно стало номером `to`.
+    Move {
+        from: usize,
+        to: usize,
+    },
+    Remove(usize),
+}
+
+impl RuleEdit {
+    /// Правит список; `false` - менять нечего.
+    pub fn apply(self, rules: &mut Vec<FileRule>) -> bool {
+        match self {
+            RuleEdit::Add(rule) => rules.push(rule),
+            RuleEdit::Replace(index, rule) => match rules.get_mut(index) {
+                Some(old) if *old != rule => *old = rule,
+                _ => return false,
+            },
+            RuleEdit::Move { from, to } => {
+                if from == to || from.max(to) >= rules.len() {
+                    return false;
+                }
+                let rule = rules.remove(from);
+                rules.insert(to, rule);
+            }
+            RuleEdit::Remove(index) => {
+                if index >= rules.len() {
+                    return false;
+                }
+                rules.remove(index);
+            }
+        }
+
+        true
+    }
 }
 
 /// Подходящий под файл шаблон для нового правила.
@@ -206,6 +253,8 @@ fn escaped(name: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq)]
 struct CompiledRule {
+    /// Шаблон, как он записан.
+    text: String,
     pattern: PathPattern,
     language: Language,
     result: Option<Language>,
@@ -249,15 +298,25 @@ impl FileLanguages {
         if let Some(chosen) = self.chosen.get(path) {
             return Some(*chosen);
         }
+        let rule = self.rule_of(path)?;
+
+        Some(AssignedLanguage::Language(rule.language, rule.result))
+    }
+
+    /// Шаблон правила, которое действует на файл `path`.
+    pub fn matching_pattern(&self, path: &Path) -> Option<&str> {
+        self.rule_of(path).map(|rule| &*rule.text)
+    }
+
+    fn rule_of(&self, path: &Path) -> Option<&CompiledRule> {
         // Имён у безымянных текстов и у страниц самого редактора нет: правила не о них.
         if self.rules.is_empty() || is_untitled(path) || is_own_page(path) {
             return None;
         }
         let name = lowercase(&path.file_name()?.to_string_lossy());
         let path_from_root = (self.root.as_ref()).and_then(|root| path.strip_prefix(root).ok());
-        let rule = (self.rules.iter()).find(|rule| rule.pattern.matches(&name, path_from_root))?;
 
-        Some(AssignedLanguage::Language(rule.language, rule.result))
+        (self.rules.iter()).find(|rule| rule.pattern.matches(&name, path_from_root))
     }
 
     /// Языки файла `path` с текстом `text`.
@@ -320,7 +379,12 @@ mod tests {
 
     #[test]
     fn bad_rule_is_skipped_and_the_rest_work() {
-        let rules = ["lib/[*.inc -> php", "*.inc -> cobol", "*.inc ->", "*.inc -> php"];
+        let rules = [
+            "lib/[*.inc -> php",
+            "*.inc -> cobol",
+            "*.inc ->",
+            "*.inc -> php",
+        ];
         assert_eq!(language(&rules, "/p/lib/a.inc"), Some(Language::Php));
         let problems = rules.map(|text| FileRule::parse(text).problem());
         assert_eq!(
@@ -353,10 +417,51 @@ mod tests {
         ] {
             assert_eq!(FileRule::parse(text), expected, "{text}");
         }
-        for pattern in ["*.inc", " a", "a #b", "\"a\"", "a \" #b", "x -> erb", "", "#a"] {
+        for pattern in [
+            "*.inc", " a", "a #b", "\"a\"", "a \" #b", "x -> erb", "", "#a",
+        ] {
             let rule = rule(pattern, "erb", Some("json"));
             assert_eq!(FileRule::parse(&rule.text()), rule, "{}", rule.text());
         }
+    }
+
+    #[test]
+    fn rules_are_added_moved_and_removed() {
+        let rule = |pattern: &str| FileRule::new(pattern, Language::Php, None);
+        let mut rules: Vec<FileRule> = ["a", "b", "c"].map(rule).into();
+        let mut apply = |edit: RuleEdit| {
+            let is_changed = edit.apply(&mut rules);
+            let patterns: String = rules.iter().map(|rule| &*rule.pattern).collect();
+
+            (is_changed, patterns)
+        };
+        assert_eq!(
+            apply(RuleEdit::Move { from: 0, to: 2 }),
+            (true, "bca".into())
+        );
+        assert_eq!(
+            apply(RuleEdit::Move { from: 2, to: 0 }),
+            (true, "abc".into())
+        );
+        assert_eq!(
+            apply(RuleEdit::Move { from: 1, to: 1 }),
+            (false, "abc".into())
+        );
+        assert_eq!(
+            apply(RuleEdit::Move { from: 1, to: 3 }),
+            (false, "abc".into())
+        );
+        assert_eq!(apply(RuleEdit::Add(rule("d"))), (true, "abcd".into()));
+        assert_eq!(
+            apply(RuleEdit::Replace(1, rule("b"))),
+            (false, "abcd".into())
+        );
+        assert_eq!(
+            apply(RuleEdit::Replace(1, rule("x"))),
+            (true, "axcd".into())
+        );
+        assert_eq!(apply(RuleEdit::Remove(0)), (true, "xcd".into()));
+        assert_eq!(apply(RuleEdit::Remove(3)), (false, "xcd".into()));
     }
 
     #[test]
@@ -396,7 +501,10 @@ mod tests {
         ] {
             let path = Path::new(path);
             let pattern = |scope| pattern_like(path, root, scope);
-            assert_eq!(pattern(PatternScope::Extension).as_deref(), Some(by_extension));
+            assert_eq!(
+                pattern(PatternScope::Extension).as_deref(),
+                Some(by_extension)
+            );
             assert_eq!(pattern(PatternScope::Directory).as_deref(), by_directory);
             for pattern in [Some(by_extension), by_directory].into_iter().flatten() {
                 let rules = [FileRule::new(pattern, Language::Erb, None)];

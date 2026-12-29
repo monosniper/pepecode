@@ -652,7 +652,8 @@ mod tests {
             ("theme".to_owned(), Some("forest".to_owned())),
             ("key.edit.duplicate".to_owned(), Some("Alt+D".to_owned())),
         ];
-        let new_text = write_settings(&SettingsWrite::values(path.clone(), values.into()), None).unwrap();
+        let new_text =
+            write_settings(&SettingsWrite::values(path.clone(), values.into()), None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), new_text);
         let (settings, problems) = settings::parse(&new_text);
         assert_eq!(
@@ -665,7 +666,11 @@ mod tests {
                 .is_changed(pepe_ui::keys::KeyAction::EditDuplicate)
         );
         let reset_values = [("key.edit.duplicate".to_owned(), None)];
-        let new_text = write_settings(&SettingsWrite::values(path.clone(), reset_values.into()), None).unwrap();
+        let new_text = write_settings(
+            &SettingsWrite::values(path.clone(), reset_values.into()),
+            None,
+        )
+        .unwrap();
         assert!(!new_text.contains("key.edit.duplicate ="));
         assert_eq!(settings::parse(&new_text).0.theme_name, "forest");
     }
@@ -701,7 +706,8 @@ mod tests {
                 let path = &path;
                 scope.spawn(move || {
                     let values = [(format!("server.s{number}"), Some("x".to_owned()))];
-                    write_settings(&SettingsWrite::values(path.clone(), values.into()), None).unwrap();
+                    write_settings(&SettingsWrite::values(path.clone(), values.into()), None)
+                        .unwrap();
                 });
             }
         });
