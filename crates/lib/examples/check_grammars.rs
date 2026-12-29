@@ -1,10 +1,13 @@
 //! Проверяет каталог грамматик: каждая грамматика редактора загружается из него так же, как в
-//! редакторе, и правила подсветки есть у каждого языка. Запуск: check_grammars <каталог>. Код
+//! редакторе, и у каждого языка есть правила подсветки, которые к ней подходят. Запуск: check_grammars <каталог>. Код
 //! выхода 1 - какая-то не загрузилась.
 
 use std::{path::Path, process::ExitCode};
 
-use pepe_lib::lang::{grammars, syntax::Language};
+use pepe_lib::lang::{
+    grammars,
+    syntax::{Language, check_highlights},
+};
 
 fn main() -> ExitCode {
     let Some(directory) = std::env::args_os().nth(1) else {
@@ -23,7 +26,18 @@ fn main() -> ExitCode {
                 eprintln!("{name}: нет правил подсветки {name}.scm");
                 failed_count += 1;
             }
-            Ok(_) => loaded_count += 1,
+            Ok((grammar, rules)) => {
+                let failures: Vec<_> = (languages.iter())
+                    .filter_map(|&it| Some((it, check_highlights(it, &grammar, &rules).err()?)))
+                    .collect();
+                for (language, error) in &failures {
+                    eprintln!("{name}: правила подсветки {language:?}: {error}");
+                }
+                match failures.is_empty() {
+                    true => loaded_count += 1,
+                    false => failed_count += 1,
+                }
+            }
             Err(error) => {
                 eprintln!("{name}: {error}");
                 failed_count += 1;

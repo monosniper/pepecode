@@ -260,12 +260,16 @@ impl Language {
         index.expect("модуль языка есть в таблице")
     }
 
-    /// Красят ли язык правила рядом с его грамматикой `grammar`: своих правил в описании нет или к
-    /// этой грамматике они не подходят.
+    /// Красят ли язык правила рядом с его грамматикой `grammar`: своих правил в описании нет или
+    /// вместе с добавкой к этой грамматике они не подходят.
     pub fn needs_grammar_highlights(self, grammar: &tree_sitter::Language) -> bool {
         self.grammar().is_none_or(|rules| {
             rules.highlights.is_empty()
-                || tree_sitter::Query::new(grammar, rules.highlights).is_err()
+                || tree_sitter::Query::new(
+                    grammar,
+                    &format!("{}\n{}", rules.highlights, rules.extra_highlights),
+                )
+                .is_err()
         })
     }
 
