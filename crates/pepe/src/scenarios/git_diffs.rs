@@ -63,7 +63,7 @@ fn both_compared(scenario: impl Fn(&mut Harness)) {
     });
 }
 
-fn compare(h: &mut Harness) {
+pub(super) fn compare(h: &mut Harness) {
     h.exec.send(DiffsMsg::Compare(CompareRequest {
         source: ComparedSource::WorkingCopy,
         file: None,
@@ -74,7 +74,7 @@ fn compare(h: &mut Harness) {
 }
 
 /// Область вкладки: она показана в активной панели.
-fn page(h: &Harness) -> AreaKey {
+pub(super) fn page(h: &Harness) -> AreaKey {
     let path = h.see::<ShownFiles>(&()).unwrap().active().cloned();
 
     diff_area(path.expect("вкладка показана"))
@@ -113,7 +113,7 @@ fn spot_point(h: &mut Harness, spot: DiffTabSpot) -> Point {
     panic!("места {spot:?} нет");
 }
 
-fn click(h: &mut Harness, spot: DiffTabSpot) {
+pub(super) fn click(h: &mut Harness, spot: DiffTabSpot) {
     let at = spot_point(h, spot);
     h.click_at(at, Button::Left);
     h.settle();

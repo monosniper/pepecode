@@ -17,6 +17,8 @@
 //! без-проекта                  окно открыто без проекта, а каталог проекта - в списке недавних
 //! точки                        суть записи - пиксели: у кадров сверяются места и отпечаток точек
 //! git                          каталог проекта - репозиторий с одним коммитом
+//! запрос src/a.txt             открыт запрос на слияние, в котором у файла такой текст; нужен `git`
+//!     beta
 //! программы git rg             есть только эти программы
 //! выпуск 1.0.0-beta.2          редактор установлен, а последней выпущена эта версия; её изменения
 //!     Одно                     - по строке. `выпуск нет` - нет связи, `выпуск исходники` -
@@ -109,6 +111,8 @@ pub struct Recording {
     /// Суть записи - пиксели: у кадров сверяются места нарисованного и точки.
     pub checks_points: bool,
     pub git: bool,
+    /// Файлы открытого запроса на слияние и их тексты в нём; пусто - запрос не открыт.
+    pub request_files: Vec<(String, String)>,
     /// `None` - окружение не проверено.
     pub programs: Option<Vec<String>>,
     pub clipboard: Option<String>,
@@ -277,6 +281,7 @@ pub fn parse(text: &str) -> Result<Recording, String> {
         has_project: true,
         checks_points: false,
         git: false,
+        request_files: Vec::new(),
         programs: None,
         clipboard: None,
         release: None,
@@ -302,6 +307,9 @@ pub fn parse(text: &str) -> Result<Recording, String> {
         }
     }
     match is_setup_done {
+        true if !recording.request_files.is_empty() && !recording.git => {
+            Err("для `запрос` нужен `git`".into())
+        }
         true => Ok(recording),
         false => Err("нет строки ---: шагов нет".into()),
     }
@@ -337,7 +345,7 @@ fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String
     let (command, rest) = split_word(line.text);
     let allows_body = matches!(
         command,
-        "настройки" | "файл" | "сеанс" | "сервер" | "выпуск"
+        "настройки" | "файл" | "запрос" | "сеанс" | "сервер" | "выпуск"
     );
     if !allows_body && !line.body.is_empty() {
         return Err(format!("у `{command}` нет текста"));
@@ -354,6 +362,7 @@ fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String
         }
         "настройки" => recording.settings = joined_body(line, ""),
         "файл" => recording.files.push(parse_file(line, rest)?),
+        "запрос" => recording.request_files.push(parse_file(line, rest)?),
         "сеанс" => recording.session = joined_body(line, ""),
         "без-проекта" => recording.has_project = false,
         "точки" => recording.checks_points = true,
@@ -939,6 +948,7 @@ mod tests {
             ("клавиша A\n", "строка 1: в обстановке нет"),
             ("---\nразмер окна 800\n", "строка 2: размер - 800x600"),
             ("git\n", "нет строки ---"),
+            ("запрос a.txt\n    б\n---\n", "для `запрос` нужен `git`"),
         ] {
             let message = parse(text).unwrap_err();
             assert!(message.starts_with(error), "{message}");

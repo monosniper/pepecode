@@ -1,0 +1,32 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: config.php*
+  текст config.php: "<?php\n\nreturn [\n    'name' => 'app',\n    'debug' => false,\n    'locale' => 'ru',\n    'timezone' => 'UTC',\n    'charset' => 'utf-8',\n    'url' => 'http://localhost',\n    'key' => null,\n    'cache' => [\n        'driver' => 'memcached',\n    ],\n    'security_cache' => [\n        'driver' => 'memcached',\n        'servers' => [\n            'host' => 'localhost',\n        ],\n    ],\n    'queue' => 'sync',\n    'mail' => 'smtp',\n];\n"
+  курсоры config.php: 11:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 2, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл config.php: "<?php\n\nreturn [\n    'name' => 'app',\n    'debug' => false,\n    'locale' => 'ru',\n    'timezone' => 'UTC',\n    'charset' => 'utf-8',\n    'url' => 'http://localhost',\n    'key' => null,\n    'cache' => [\n        'driver' => 'memcached',\n    ],\n    'security_cache' => [\n        'driver' => 'memcached',\n        'servers' => [\n            'host' => 'localhost',\n        ],\n    ],\n    'queue' => 'sync',\n    'mail' => 'smtp',\n];\n"
+== работа
+  окно: 
+  шрифты - нет
+== указатель значок ChevronDown №4
+  указатель: pointer
+== щелчок значок ChevronDown №4
+== время 200

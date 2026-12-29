@@ -17,7 +17,7 @@ use pepe_ui::{
     draw::{
         DrawList, Face, Icon, Item, LineColors, PixelRect, Size, TextDecorations, UiStyle, blend,
         code::{
-            CARET_WIDTH, CHANGE_MARK_ALPHA, FILL_ACTIVE, FILL_SELECTED, FOLD, FOLD_BADGE_PAD, GIT,
+            CARET_WIDTH, CHANGE_MARK_ALPHA, FILL_ACTIVE, FILL_SELECTED, FOLD, FOLD_BADGE_PAD,
             INLAY_MARGIN, INLAY_PAD, MARK, NUMBER_PAD, TEXT_PAD, folded_lines_label, folded_span,
             inlays_between,
         },
@@ -538,6 +538,7 @@ impl TextPainter<'_> {
             new: editor.buffer().snapshot(),
             place: InlinePlace {
                 width,
+                icons_left: self.layout.icons_left(),
                 gutter: grid.gutter,
                 shift: grid.shift,
                 tab_width: editor.indentation().tab_width,
@@ -604,7 +605,7 @@ impl TextPainter<'_> {
         if row.row_in_line > 0 {
             return;
         }
-        let icons_left = self.icons_left();
+        let icons_left = self.layout.icons_left();
         let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
         let left = icons_left - NUMBER_PAD * ui - number.width();
         out.text(&number, (left, row.top), color);
@@ -659,7 +660,7 @@ impl TextPainter<'_> {
             }
             None => return,
         };
-        let left = icons_left + (MARK + GIT) * ui;
+        let left = grid.gutter - (FOLD + TEXT_PAD) * ui;
         paint_icon(
             (icon, HitSpot::Fold(line)),
             Size::S12,
@@ -689,7 +690,7 @@ impl TextPainter<'_> {
             true => color,
             false => blend(theme.background, color, CHANGE_MARK_ALPHA),
         };
-        let left = self.icons_left() + (MARK + CHANGE_MARK_LEFT) * scale.ui;
+        let left = self.layout.icons_left() + (MARK + CHANGE_MARK_LEFT) * scale.ui;
         if change.kind() == ChangeKind::Deleted {
             let (width, height) = (6.0 * scale.ui, scale.size(8.0));
             // Удалено начало файла: строки до отметки нет, и она стоит у верхнего края.
@@ -715,11 +716,6 @@ impl TextPainter<'_> {
         out.fill((left, left + width * scale.ui), top, height, color);
     }
 
-    /// Левый край колонок значков.
-    fn icons_left(&self) -> f32 {
-        self.layout.grid.gutter - (MARK + GIT + FOLD + TEXT_PAD) * self.layout.style.scale.ui
-    }
-
     /// Рисует докблок, который начинается в этом ряду, и значок, переключающий его вид: у исходного
     /// текста это книга, у оформленного - код.
     fn paint_docblock(&self, row: &Row, rect: PixelRect, out: &mut DrawList) {
@@ -742,7 +738,7 @@ impl TextPainter<'_> {
             );
         }
         let (theme, ui) = (&style.theme, style.scale.ui);
-        let icons_left = self.icons_left();
+        let icons_left = self.layout.icons_left();
         let color = match is_hovered {
             true => {
                 let edges = (icons_left, icons_left + MARK * ui);

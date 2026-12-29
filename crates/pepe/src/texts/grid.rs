@@ -6,7 +6,10 @@ use std::{ops::Range, sync::Arc};
 use pepe_core::{Editor, Inlay, TextPosition, bidi::Direction};
 use pepe_ui::draw::{
     DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
-    code::{NOTE_MIN, folded_lines_label, gutter_width, inlays_between, note_left, seek_line},
+    code::{
+        NOTE_MIN, folded_lines_label, gutter_width, icons_width, inlays_between, note_left,
+        seek_line,
+    },
     work_counts::{CountedLayout, count_layout},
 };
 
@@ -82,6 +85,11 @@ impl<'a> RowLayout<'a> {
             width,
             preedit: preedit.map(|text| fonts.lay(Face::Code, text, style.scale)),
         }
+    }
+
+    /// Левый край колонок значков.
+    pub(super) fn icons_left(&self) -> f32 {
+        self.grid.gutter - icons_width(self.editor, self.style.scale.ui, self.grid.cell)
     }
 
     /// Место границы символа `column` ряда от левого края области.

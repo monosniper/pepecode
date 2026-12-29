@@ -12,7 +12,7 @@ use super::gutter::numbers_width;
 use crate::{
     draw::{
         DrawList, Face, Fonts, Icon, LineColors, PixelRect, Size, UiStyle,
-        code::{FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD},
+        code::{FOLD, MARK, NUMBER_PAD, TEXT_PAD},
         parts::diff::{MAX_LINE_LEN, shown_cells},
     },
     syntax::FileHighlight,
@@ -92,10 +92,12 @@ impl InlineDiff {
     }
 }
 
-/// Где рисуется текст: ширина области, начало текста и сдвиг вбок, ширина таба.
+/// Где рисуется текст: ширина области, начало колонок значков, начало текста и сдвиг вбок, ширина
+/// таба.
 #[derive(Clone, Copy)]
 pub struct InlinePlace {
     pub width: f32,
+    pub icons_left: f32,
     pub gutter: f32,
     pub shift: f32,
     pub tab_width: usize,
@@ -113,7 +115,7 @@ impl InlinePainter<'_> {
     /// Правые края колонок номеров: прежних и новых.
     fn number_edges(&self) -> (f32, f32) {
         let ui = self.style.scale.ui;
-        let new_right = self.place.gutter - (MARK + GIT + FOLD + TEXT_PAD + NUMBER_PAD) * ui;
+        let new_right = self.place.icons_left - NUMBER_PAD * ui;
         let digits = self.new.line_count().ilog10() as usize + 1;
         let cell = self.fonts.cell(self.style.scale);
 
@@ -126,11 +128,13 @@ impl InlinePainter<'_> {
         out.text(&label, (right - label.width(), top), self.style.theme.dim);
     }
 
+    /// Рисует знак посередине его колонки: между значком реализаций и значком свёртки.
     fn paint_sign(&self, sign: &str, color: u32, top: i32, out: &mut DrawList) {
         let ui = self.style.scale.ui;
         let label = self.fonts.lay(Face::Code, sign, self.style.scale);
-        let column = self.place.gutter - (GIT + FOLD + TEXT_PAD) * ui;
-        let left = column + ((GIT + FOLD) * ui - label.width()) / 2.0;
+        let column_left = self.place.icons_left + MARK * ui;
+        let column_right = self.place.gutter - (FOLD + TEXT_PAD) * ui;
+        let left = (column_left + column_right - label.width()) / 2.0;
         out.text(&label, (left, top), color);
     }
 
@@ -189,6 +193,7 @@ impl InlinePainter<'_> {
             gutter,
             shift,
             tab_width,
+            ..
         } = self.place;
         out.fill((0.0, width), top, line_height, theme.removed);
         self.paint_number(line, (self.number_edges().0, top), out);

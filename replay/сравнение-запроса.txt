@@ -1,0 +1,56 @@
+# Сравнение прямо в тексте запроса на слияние: у новых строк, с которых начинается сворачиваемый
+# блок, знак изменения и значок свёртки стоят рядом, а текст - на одном месте со строками без значков.
+окно 1000x700 масштаб 1.25
+точки
+настройки
+    theme = dark
+    inlay_hints = off
+git
+файл config.php
+    <?php
+
+    return [
+        'name' => 'app',
+        'debug' => false,
+        'locale' => 'ru',
+        'timezone' => 'UTC',
+        'charset' => 'utf-8',
+        'url' => 'http://localhost',
+        'key' => null,
+        'cache' => [
+            'driver' => 'file',
+        ],
+        'queue' => 'sync',
+        'mail' => 'smtp',
+    ];
+запрос config.php
+    <?php
+
+    return [
+        'name' => 'app',
+        'debug' => false,
+        'locale' => 'ru',
+        'timezone' => 'UTC',
+        'charset' => 'utf-8',
+        'url' => 'http://localhost',
+        'key' => null,
+        'cache' => [
+            'driver' => 'memcached',
+        ],
+        'security_cache' => [
+            'driver' => 'memcached',
+            'servers' => [
+                'host' => 'localhost',
+            ],
+        ],
+        'queue' => 'sync',
+        'mail' => 'smtp',
+    ];
+---
+работа
+кадр открыт
+указатель значок ChevronDown №4
+кадр указатель
+щелчок значок ChevronDown №4
+время 200
+кадр свёрнуто
