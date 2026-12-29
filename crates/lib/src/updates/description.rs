@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{
     UpdateError,
     changelog::{Release, parse_date},
-    download::{curl, host_of, refusal},
+    download::{TOO_LARGE, curl, refusal},
     public_key::PUBLIC_KEY,
 };
 use crate::infra::process;
@@ -107,10 +107,12 @@ fn fetch(curl: &Path, url: &str) -> Result<Vec<u8>, UpdateError> {
     let limit = Duration::from_secs(DESCRIPTION_TIMEOUT + 5);
     let output = process::run(curl, &arguments, None, None, limit)
         .inspect_err(|error| log!("загрузка {url}: {error}"))
-        .map_err(|_| UpdateError::NoConnection(host_of(url)))?;
-    match output.success {
-        true => Ok(output.output.into_bytes()),
-        false => Err(refusal(output.code, &output.error_output, url)),
+        .map_err(UpdateError::Other)?;
+    match (output.success, output.code) {
+        (true, _) => Ok(output.output.into_bytes()),
+        // Файл больше `MAX_DESCRIPTION_SIZE`.
+        (false, Some(TOO_LARGE)) => Err(UpdateError::BadDescription),
+        (false, code) => Err(refusal(code, &output.error_output, url)),
     }
 }
 
