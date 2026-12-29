@@ -111,3 +111,18 @@
 @ hints/mod.rs
 -        (self.word, self.hover_deadline, self.hover_retries) = (None, None, 0);
 +        (self.word, self.hover_deadline) = (None, None);
+
+# hints.16.23 докблоки не идут за правкой, пока текст перечитывается
+@ hints/docs.rs
+-                        let shifted_blocks = shifted_blocks(&docs.blocks, &changes);
++                        let shifted_blocks = shifted_blocks(&docs.blocks, &[]);
+
+# hints.16.24 после правки докблоки не перечитываются
+@ hints/docs.rs
+-                        Self::search_docblocks(path.clone(), snapshot, cx);
++                        let _ = (path.clone(), snapshot);
+
+# hints.16.25 поиск докблоков, прерванный паникой, не повторяется
+@ hints/mod.rs
+-        self.forget_searched_docs(cx);
++        let _ = cx;

@@ -396,6 +396,80 @@ fn jump_or_edit_inside_a_docblock_opens_it_and_it_stays_open() {
 
 const TWO_BLOCKS: &str = "<?php\nclass A\n{\n    /**\n     * Один.\n     */\n    function a() {}\n    /**\n     * Два.\n     */\n    function b() {}\n}\n";
 
+/// Первая и последняя строки докблоков файла `name` и их тексты.
+fn docblocks(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
+    let decorations = h.see::<Decorations>(&(ComponentId::Hints, h.path(name)));
+    let blocks = decorations.into_iter().flat_map(|it| it.docs.iter());
+
+    blocks
+        .map(|block| (block.head, block.last, block.text.clone()))
+        .collect()
+}
+
+/// После правки докблоки сразу стоят на новых строках, а сам текст перечитывается в фоне.
+#[test]
+fn docblocks_follow_the_edit_and_are_read_again_in_the_background() {
+    let name = "vendor/lib.php";
+    in_both_orders(&[(name, TWO_BLOCKS)], |h| {
+        enable_php(h);
+        h.open(name, false);
+        h.settle();
+        let [first, second] = &docblocks(h, name)[..] else {
+            panic!("{:?}", docblocks(h, name));
+        };
+        assert_eq!(((first.0, first.1), (second.0, second.1)), ((3, 5), (7, 9)));
+        let (first, second) = (first.2.clone(), second.2.clone());
+        assert!(first.contains("Один.") && second.contains("Два."));
+
+        jump_to(h, name, (1, 0));
+        h.key("Enter");
+        let shifted = vec![(4, 6, first.clone()), (8, 10, second.clone())];
+        assert_eq!(docblocks(h, name), shifted);
+        assert!(is_block_rendered(h, name, (4, 6)) && is_block_rendered(h, name, (8, 10)));
+        h.settle();
+        assert_eq!(docblocks(h, name), shifted);
+
+        // Правка внутри блока: до ответа у него прежний текст, но уже новые края.
+        jump_to(h, name, (5, 7));
+        h.key("Enter");
+        h.type_in("* Новый. ");
+        assert_eq!(docblocks(h, name)[0], (4, 7, first.clone()));
+        h.settle();
+        let blocks = docblocks(h, name);
+        assert_eq!((blocks[0].0, blocks[0].1), (4, 7));
+        assert!(blocks[0].2.contains("Новый."), "{}", blocks[0].2);
+        assert_eq!(blocks[1], (9, 11, second.clone()));
+        assert!(is_block_rendered(h, name, (9, 11)));
+
+        // Новый блок находит только чтение текста.
+        jump_to(h, name, (1, 0));
+        for line in ["/**", "* Три.", "*/"] {
+            h.type_in(line);
+            h.key("Enter");
+        }
+        assert_eq!(docblocks(h, name).len(), 2);
+        h.settle();
+        assert_eq!(docblocks(h, name).len(), 3);
+        assert_eq!(docblocks(h, name)[0].0, 1);
+    });
+}
+
+/// Паника между правкой и ответом: поиск прерван, но текст читается снова.
+#[test]
+fn interrupted_docblock_search_is_repeated() {
+    let name = "vendor/lib.php";
+    in_both_orders(&[(name, TWO_BLOCKS)], |h| {
+        enable_php(h);
+        h.open(name, false);
+        h.settle();
+        jump_to(h, name, (4, 7));
+        h.type_in("Ещё ");
+        h.exec.panic_component(ComponentId::Hints);
+        h.settle();
+        assert!(docblocks(h, name)[0].2.contains("Ещё"));
+    });
+}
+
 /// Щелчок по докблоку показывает его текстом, а нажатие его значка снова оформляет только его.
 #[test]
 fn sign_of_a_docblock_shown_as_text_renders_only_it_again() {

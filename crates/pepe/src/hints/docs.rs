@@ -1,13 +1,14 @@
 //! Находит докблоки в файлах чужих библиотек PHP, JavaScript и TypeScript и просит `Texts` показать
 //! их оформленными. Щелчок по блоку или его значку переключает вид блока, пункт меню - вид всех
-//! блоков файла; выбранное сохраняется до конца сеанса.
+//! блоков файла; выбранное сохраняется до конца сеанса. После правки прежние блоки сразу
+//! сдвигаются за ней, а сам текст перечитывается в фоне.
 
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use pepe_core::TextPosition;
+use pepe_core::{Snapshot, TextChange, TextPosition};
 use pepe_lib::{
     lang::{docblock::reference_at, docs::blocks, syntax::Language},
     lsp::LocationKind,
@@ -18,23 +19,29 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::Hints;
+use super::{Hints, msg::HintsMsg};
 use crate::system::is_web_address;
 use crate::{
-    exec::{ComputeView, Cx, TrackingReader, view::Project},
+    exec::{
+        ComputeView, Cx, TrackingReader,
+        view::Project,
+        work::{Answer, Query, RequestSlot, WorkQueue},
+    },
     nav::msg::NavMsg,
     panes::view::{ShownFiles, text_area},
     texts::{
         msg::{DocblockChange, TextsMsg},
-        view::{Decorations, Text, current_text},
+        view::{Decorations, Journal, Text, current_text},
     },
 };
 
 /// Докблоки файла и то, как они показаны.
 #[derive(Default)]
 pub(super) struct DocblocksState {
-    /// Ревизия текста, по которому найдены блоки.
+    /// Ревизия текста, на местах которой стоят блоки.
     revision: Option<u64>,
+    /// Блоки сдвинуты за правкой, а текст после неё ещё перечитывается.
+    is_searching: bool,
     blocks: Arc<Vec<DocBlock>>,
     /// Опубликованное оформление с этими же блоками.
     decorations: TextDecorations,
@@ -56,6 +63,47 @@ impl ComputeView<Decorations> for DocblocksState {
     }
 }
 
+impl DocblocksState {
+    fn set_blocks(&mut self, blocks: Arc<Vec<DocBlock>>) {
+        self.decorations = TextDecorations {
+            docs: Arc::clone(&blocks),
+            ..TextDecorations::default()
+        };
+        self.blocks = blocks;
+    }
+}
+
+/// Блоки на местах после правок `changes`. Правка внутри блока меняет его длину, а блок, край
+/// которого она задела, пропадает.
+fn shifted_blocks(blocks: &[DocBlock], changes: &[TextChange]) -> Vec<DocBlock> {
+    let shift = |block: &DocBlock| {
+        let (mut head, mut last) = (block.head, block.last);
+        for change in changes {
+            let (start, old_end, new_end) = (change.start, change.old_end, change.new_end);
+            if last < start.line {
+                continue;
+            }
+            let is_above = old_end.line < head || old_end.line == head && old_end.chars == 0;
+            if !is_above && (start.line < head || old_end.line > last) {
+                return None;
+            }
+            let shifted = |line: usize| line - old_end.line + new_end.line;
+            if is_above {
+                head = shifted(head);
+            }
+            last = shifted(last);
+        }
+
+        Some(DocBlock {
+            head,
+            last,
+            ..block.clone()
+        })
+    };
+
+    blocks.iter().filter_map(shift).collect()
+}
+
 fn docs_id(path: &Path) -> (crate::exec::ComponentId, PathBuf) {
     (crate::exec::ComponentId::Hints, path.to_owned())
 }
@@ -69,7 +117,8 @@ impl Hints {
         is_outside_project(path, &root) && language.is_some_and(Language::has_docblocks)
     }
 
-    /// Находит докблоки показанных текстов. Если сменились текст, ширина области, масштаб или
+    /// Находит докблоки показанных текстов: в открытом файле сразу, чтобы он не менял вид на глазах, а
+    /// после правки - в фоне. Если сменились текст, ширина области, масштаб или
     /// размер кода, просит `Texts` разложить блоки заново. Сразу после открытия файла оформляются
     /// все блоки, кроме того, где стоит курсор.
     pub(super) fn layout_docs(&mut self, cx: &mut Cx<Self>) {
@@ -110,16 +159,25 @@ impl Hints {
             if has_current_blocks && is_laid_out {
                 continue;
             }
+            let old_revision = docs.and_then(|docs| docs.revision);
+            let changes = old_revision
+                .and_then(|old_revision| cx.read::<Journal>(&path)?.changes_since(old_revision));
             let Some(docs) = self.docs.get_mut(&docs_id(&path), cx) else {
                 continue;
             };
             if !has_current_blocks {
-                docs.blocks = Arc::new(blocks(&snapshot));
-                docs.decorations = TextDecorations {
-                    docs: Arc::clone(&docs.blocks),
-                    ..TextDecorations::default()
-                };
                 docs.revision = Some(revision);
+                docs.is_searching = changes.is_some();
+                match changes {
+                    Some(changes) => {
+                        let shifted_blocks = shifted_blocks(&docs.blocks, &changes);
+                        if shifted_blocks != *docs.blocks {
+                            docs.set_blocks(Arc::new(shifted_blocks));
+                        }
+                        Self::search_docblocks(path.clone(), snapshot, cx);
+                    }
+                    None => docs.set_blocks(Arc::new(blocks(&snapshot))),
+                }
             }
             if is_laid_out {
                 continue;
@@ -136,6 +194,55 @@ impl Hints {
                 blocks,
                 change,
             });
+        }
+    }
+
+    /// Ищет докблоки правленого текста `path` вне потока окна.
+    fn search_docblocks(path: PathBuf, snapshot: Snapshot, cx: &mut Cx<Self>) {
+        let revision = snapshot.revision();
+        let query = Query::new(WorkQueue::Highlight, move |_| Arc::new(blocks(&snapshot)));
+        let query = query.in_slot(RequestSlot::for_file("docblocks", &path));
+        cx.query(query, move |answer| {
+            HintsMsg::DocblocksFound(path.clone(), revision, answer)
+        });
+    }
+
+    /// Ставит докблоки, найденные в тексте `revision`. Если их уже показывает сдвиг за правкой или
+    /// текст с тех пор правили снова, ничего не меняется.
+    pub(super) fn docblocks_found(
+        &mut self,
+        path: &Path,
+        revision: u64,
+        answer: Answer<Arc<Vec<DocBlock>>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let (Answer::Cached(blocks) | Answer::Fresh(blocks)) = answer else {
+            return;
+        };
+        let docs = self.docs.get(&docs_id(path));
+        let Some(docs) = docs.filter(|docs| docs.revision == Some(revision)) else {
+            return;
+        };
+        let are_same = docs.blocks == blocks;
+        let Some(docs) = self.docs.get_mut(&docs_id(path), cx) else {
+            return;
+        };
+        docs.is_searching = false;
+        if !are_same {
+            docs.set_blocks(blocks);
+            docs.layout_key = None;
+            self.layout_docs(cx);
+        }
+    }
+
+    /// Поиск докблоков прерван и ответа не будет: тексты прочтёт заново `layout_docs`.
+    pub(super) fn forget_searched_docs(&mut self, cx: &mut Cx<Self>) {
+        for id in self.docs.ids() {
+            if self.docs.get(&id).is_some_and(|docs| docs.is_searching)
+                && let Some(docs) = self.docs.get_mut(&id, cx)
+            {
+                (docs.is_searching, docs.revision) = (false, None);
+            }
         }
     }
 
