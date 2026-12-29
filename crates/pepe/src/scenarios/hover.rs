@@ -484,7 +484,7 @@ fn point_after_edit(h: &mut Harness) {
 /// появляется сама, а после ответа больше ничего не спрашивается.
 #[test]
 fn empty_answer_after_an_edit_is_asked_again() {
-    for empty_count in 1..=HOVER_RETRY_DELAYS.len() {
+    for empty_count in 0..=HOVER_RETRY_DELAYS.len() {
         in_both_orders(FILES, |h| {
             answer_after_empty(h, empty_count);
             point_after_edit(h);
