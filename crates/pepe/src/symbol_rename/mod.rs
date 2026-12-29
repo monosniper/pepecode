@@ -486,6 +486,11 @@ impl SymbolRename {
         if files.iter().any(is_outdated) {
             return self.show_error(t(UiText::FilesChangedMeanwhile).into(), cx);
         }
+        // Переименование, начатое в файле со стороны, дошло до файлов запроса на слияние.
+        let views = cx.views();
+        if files.iter().any(|file| is_in_request(&file.path, &views)) {
+            return self.show_error(t(UiText::RequestReadOnly).into(), cx);
+        }
         let open_texts = files.iter().filter_map(|file| {
             // Вкладка не с текстом не правится: о таком файле скажет план.
             let text = cx

@@ -673,6 +673,13 @@ fn request_is_not_changed_from_the_panels() {
         h.exec.send(StatusMsg::Clear);
         h.type_in("заметка");
         assert_eq!(h.notice(), None);
+        // Записать её можно, но не в файлы запроса; окно открывается на своём проекте.
+        h.answer_save_dialog(Ok(Some(h.path("z.txt"))));
+        press(h, "Ctrl+S");
+        assert_eq!(h.notice(), refusal);
+        assert_eq!(h.on_disk("z.txt"), "зет\n");
+        let folder = h.save_dialogs().pop().and_then(|(folder, _)| folder);
+        assert_eq!(folder, Some(h.state_file("дом")));
     });
 }
 

@@ -167,7 +167,11 @@ impl Changes {
         let caret = cx.read::<Caret>(path);
         let caret_line = caret.map_or(0, |caret| caret.position.line);
         let folds = unchanged_folds(&changes, line_count, CONTEXT);
+        // Развёрнутое помнится строками прежнего текста: в другом под их номерами другие строки.
         let mut expanded_lines = (known_text.inline.as_ref())
+            .filter(|inline| {
+                is_same(&inline.diff.old, &old) || inline.diff.old.text() == old.text()
+            })
             .map_or_else(ExpandedLines::default, |inline| {
                 inline.expanded_lines.clone()
             });
