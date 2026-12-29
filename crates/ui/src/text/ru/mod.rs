@@ -624,6 +624,7 @@ done
         UiText::OverwriteForeign => "Записать поверх",
         UiText::EditWhileOpening => "правка не сделана: файл ещё открывается",
         UiText::EditNotEditable => "правка не сделана: текст этой вкладки сейчас не правится",
+        UiText::RequestReadOnly => "MR открыт только для чтения",
         UiText::PasteDropped => "вставка отменена: текст или курсор изменились, пока она шла",
         UiText::PasteNotEditable => "вставить нельзя: текст этой вкладки сейчас не правится",
         UiText::CutNotEditable => "вырезать нельзя: текст этой вкладки сейчас не правится",

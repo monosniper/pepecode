@@ -223,6 +223,43 @@ fn change_under_the_pointer_is_reverted() {
     });
 }
 
+/// Подписи свёрнутых неизменённых строк, сверху вниз.
+fn folded(h: &Harness) -> Vec<String> {
+    let is_label = |text: &String| text.ends_with("без изменений");
+
+    page_words(h).into_iter().filter(is_label).collect()
+}
+
+/// Откат, его отмена и возврат не раскрывают свёрнутого, а раскрытое пользователем остаётся
+/// раскрытым, даже когда соседнее изменение исчезает.
+#[test]
+fn undo_leaves_the_unchanged_lines_folded() {
+    both_compared(|h| {
+        let before = folded(h);
+        assert_eq!(before.len(), 2, "{before:?}");
+        click(h, DiffTabSpot::Body(DiffSpot::Revert(0)));
+        let reverted = folded(h);
+        assert_eq!(reverted.len(), 2, "{reverted:?}");
+        press(h, "Ctrl+Z");
+        assert_eq!(folded(h), before);
+        press(h, "Ctrl+Shift+Z");
+        assert_eq!(folded(h), reverted);
+        press(h, "Ctrl+Z");
+        click(h, DiffTabSpot::Body(DiffSpot::Fold(9)));
+        assert!(has(h, "строка 20"));
+        let expanded = folded(h);
+        assert_eq!(expanded.len(), 1, "{expanded:?}");
+        for keys in ["", "Ctrl+Z", "Ctrl+Shift+Z"] {
+            match keys {
+                "" => click(h, DiffTabSpot::Body(DiffSpot::Revert(0))),
+                keys => press(h, keys),
+            }
+            assert!(has(h, "строка 20"), "{keys}: {:?}", page_words(h));
+            assert_eq!(folded(h), expanded, "{keys}");
+        }
+    });
+}
+
 #[test]
 fn comparison_follows_the_typing_and_the_disk() {
     both_compared(|h| {

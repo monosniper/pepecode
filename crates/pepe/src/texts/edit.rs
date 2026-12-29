@@ -133,8 +133,8 @@ impl Texts {
         (scroll_mode, is_jump): (ScrollMode, bool),
         cx: &mut Cx<Self>,
     ) {
-        if command.changes_text() && Self::is_read_only(path, cx) {
-            return cx.refuse(UiText::EditNotEditable);
+        if command.changes_text() && Self::refuse_edit(path, UiText::EditNotEditable, cx) {
+            return;
         }
         let is_redo = matches!(command, Command::Redo);
         if (is_redo || matches!(command, Command::Undo))

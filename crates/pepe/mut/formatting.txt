@@ -7,8 +7,8 @@
 
 # formatting.02 итог ложится на правленый без него текст
 @ formatting/mod.rs
--        if revision != Some(run.revision) || is_read_only(&path, &cx.views()) {
-+        if false && revision != Some(run.revision) || is_read_only(&path, &cx.views()) {
+-        if revision != Some(run.revision) || edit_refusal(&path, &cx.views()).is_some() {
++        if false && revision != Some(run.revision) || edit_refusal(&path, &cx.views()).is_some() {
 
 # formatting.03 при отказе перед записью файл не записан
 @ formatting/mod.rs

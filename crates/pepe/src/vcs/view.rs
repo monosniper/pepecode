@@ -134,6 +134,13 @@ impl ViewType for OpenedRequest {
     type Value = OpenedRequestView;
 }
 
+/// Лежит ли `path` в копии просмотра открытого запроса: её только читают.
+pub fn is_in_request(path: &Path, views: &ViewReader) -> bool {
+    let request = views.read::<OpenedRequest>(&());
+
+    request.is_some_and(|request| path.starts_with(&request.worktree))
+}
+
 /// С чем сравнивают открытые файлы: последний коммит, а у запроса на слияние - ревизия, от
 /// которой считают его изменения. Вида нет, если сравнивать не с чем.
 #[derive(Clone, Debug, PartialEq)]

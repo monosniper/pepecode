@@ -2,9 +2,14 @@
 //! остановка анимаций.
 
 use pepe_core::WrappedLines;
+use pepe_ui::text::{UiText, t};
 
+use super::view::edit_refusal;
 use super::*;
-use crate::exec::work::{Answer, Query, WorkQueue};
+use crate::{
+    exec::work::{Answer, Query, WorkQueue},
+    status::view::{Notice, NoticeView},
+};
 
 impl Texts {
     /// Виден ли в `now` курсор текста `open_text` и когда это сменится. В окне без фокуса он не
@@ -116,9 +121,28 @@ impl Texts {
         self.wrap_rest(path, cx);
     }
 
-    /// Нельзя ли править текст: о нём открыт вопрос о диске или его вкладка показывает не текст.
+    /// Нельзя ли править текст.
     pub(super) fn is_read_only(path: &Path, cx: &Cx<Self>) -> bool {
-        super::view::is_read_only(path, &cx.views())
+        edit_refusal(path, &cx.views()).is_some()
+    }
+
+    /// Если текст править нельзя, говорит почему и возвращает `true`. О файле запроса на слияние
+    /// сказано один раз, пока сообщение видно; у остальных причина называется словами `reason`.
+    pub(super) fn refuse_edit(path: &Path, reason: UiText, cx: &mut Cx<Self>) -> bool {
+        let Some(refusal) = edit_refusal(path, &cx.views()) else {
+            return false;
+        };
+        let is_told = |notice: &NoticeView| notice.text == t(UiText::RequestReadOnly);
+        match refusal {
+            UiText::RequestReadOnly => {
+                if !(cx.read::<Notice>(&()).and_then(Option::as_ref)).is_some_and(is_told) {
+                    cx.refuse(refusal);
+                }
+            }
+            _ => cx.refuse(reason),
+        }
+
+        true
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё.

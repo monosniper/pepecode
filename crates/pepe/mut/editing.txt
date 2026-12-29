@@ -41,7 +41,8 @@
 
 # editing.11.07 копия во время чтения отказывает
 @ texts/clip.rs
-             return cx.refuse(UiText::CutNotEditable);
+         if is_cut && Self::refuse_edit(path, UiText::CutNotEditable, cx) {
+             return;
          }
 +        if !self.pending_pastes.is_empty() {
 +            return cx.refuse(UiText::ClipboardBusy);
@@ -68,13 +69,13 @@
 
 # editing.11.12 вырезание под вопросом кладёт в буфер
 @ texts/clip.rs
--        if is_cut && Self::is_read_only(path, cx) {
-+        if is_cut && false && Self::is_read_only(path, cx) {
+-        if is_cut && Self::refuse_edit(path, UiText::CutNotEditable, cx) {
++        if is_cut && false && Self::refuse_edit(path, UiText::CutNotEditable, cx) {
 
 # editing.11.13 вставка под вопросом отказывает поздно
 @ texts/clip.rs
--            return cx.refuse(UiText::PasteNotEditable);
-+            return cx.refuse(UiText::PasteDropped);
+-        if Self::refuse_edit(path, UiText::PasteNotEditable, cx) {
++        if Self::refuse_edit(path, UiText::PasteDropped, cx) {
 
 # editing.11.14 скопированная строка не выделяется
 @ texts/clip.rs
@@ -123,13 +124,14 @@
 # editing.11.24 меню под вопросом о диске
 = нажатие в тексте под вопросом сперва делает его панель активной, вопрос встаёт над текстом и правая кнопка до меню не доходит; клавиши вопрос тоже не пропускает
 @ texts/pointer.rs
--        if !open_text.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
-+        if !open_text.editor().buffer().is_supported()  {
+-            || (Self::is_read_only(path, cx) && !is_in_request)
 
 # editing.11.25 меню у нетекста
 @ texts/pointer.rs
--        if !open_text.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
-+        if  Self::is_read_only(path, cx) {
+-        if !open_text.editor().buffer().is_supported()
+-            || (Self::is_read_only(path, cx) && !is_in_request)
+-        {
++        if Self::is_read_only(path, cx) && !is_in_request {
 
 # editing.11.26 меню не знает о включённом переносе
 @ texts/pointer.rs

@@ -618,6 +618,7 @@ done
         UiText::OverwriteForeign => "Overwrite",
         UiText::EditWhileOpening => "Not edited: the file is still opening",
         UiText::EditNotEditable => "Not edited: the text in this tab can't be edited right now",
+        UiText::RequestReadOnly => "The MR is open read-only",
         UiText::PasteDropped => "Paste canceled: the text or cursor changed in the meantime",
         UiText::PasteNotEditable => "Can't paste: the text in this tab can't be edited right now",
         UiText::CutNotEditable => "Can't cut: the text in this tab can't be edited right now",

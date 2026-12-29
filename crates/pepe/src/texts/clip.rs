@@ -39,8 +39,8 @@ impl Texts {
     /// убирает их из текста. Скопированная строка единственного курсора выделяется. Под экраном
     /// настроек она не выделяется: он не должен двигать курсоры текста.
     pub(super) fn copy(&mut self, path: &PathBuf, is_cut: bool, cx: &mut Cx<Self>) {
-        if is_cut && Self::is_read_only(path, cx) {
-            return cx.refuse(UiText::CutNotEditable);
+        if is_cut && Self::refuse_edit(path, UiText::CutNotEditable, cx) {
+            return;
         }
         let Some(editor) = self
             .open_texts
@@ -73,8 +73,8 @@ impl Texts {
 
     /// Просит буфер обмена; вставка ляжет туда, где курсор стоит сейчас.
     pub(super) fn paste(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        if Self::is_read_only(path, cx) {
-            return cx.refuse(UiText::PasteNotEditable);
+        if Self::refuse_edit(path, UiText::PasteNotEditable, cx) {
+            return;
         }
         if let Some(open_text) = self.open_texts.get(path) {
             self.pending_pastes

@@ -68,6 +68,7 @@ use crate::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Text, TextView, decorations},
     },
+    vcs::view::is_in_request,
     widget::field::FieldOutcome,
 };
 
@@ -225,6 +226,9 @@ impl SymbolRename {
         else {
             return;
         };
+        if is_in_request(&path, &cx.views()) {
+            return cx.refuse(UiText::RequestReadOnly);
+        }
         let (Some(text), Some(caret)) = (cx.read::<Text>(&path), cx.read::<Caret>(&path)) else {
             return;
         };

@@ -11,7 +11,7 @@ use std::{
 use ropey::Rope;
 
 use crate::{
-    buffer::{Buffer, Snapshot, TextPosition},
+    buffer::{Buffer, Snapshot, TextChange, TextPosition},
     encoding::FileEncoding,
     indentation::Indentation,
 };
@@ -235,6 +235,29 @@ impl Fold {
         self.head = self.head.saturating_add_signed(offset);
         self.last = self.last.saturating_add_signed(offset);
     }
+}
+
+/// Где теперь свёртка строк после `head` по `last`, если текст правили: `changes` - правки по
+/// порядку. `None` - правка задела её саму.
+pub fn shifted_fold<'a>(
+    (mut head, mut last): (usize, usize),
+    changes: impl IntoIterator<Item = &'a TextChange>,
+) -> Option<(usize, usize)> {
+    for change in changes {
+        let (start, old_end) = (change.start, change.old_end);
+        // Вставка в начале строки отодвигает её, а правка, которая кончается на первой строке
+        // свёртки, присоединяет её к строке выше.
+        let is_above = old_end.line < head
+            || (old_end.line == head && (start.line < head || old_end.chars == 0));
+        if is_above {
+            let shifted = |line: usize| line - old_end.line + change.new_end.line;
+            (head, last) = (shifted(head), shifted(last));
+        } else if last >= start.line {
+            return None;
+        }
+    }
+
+    Some((head, last))
 }
 
 impl PartialEq<(usize, usize)> for Fold {
@@ -645,11 +668,9 @@ impl Editor {
         self.is_typing = is_typed_text && is_changed && !is_paired;
         self.trim_history();
         if self.state() != old_state && shifts_folds {
-            // Команды из `edits_anywhere` могли править где угодно, поэтому разворачивают всё.
-            match edits_anywhere {
-                true => self.folds.clear(),
-                false => self.shift_folds(&old_blocks, old_revision, old_line_count),
-            }
+            // Где были курсоры до команды из `edits_anywhere`, о её правках не говорит.
+            let caret_blocks = (!edits_anywhere).then_some(&*old_blocks);
+            self.shift_folds(caret_blocks, old_revision, old_line_count);
         }
         // Курсор или край выделения не может остаться на скрытой строке: свёртка над ним
         // разворачивается.

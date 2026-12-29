@@ -2,7 +2,6 @@
 //! изменениям.
 
 use std::{
-    collections::BTreeSet,
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
@@ -10,7 +9,7 @@ use std::{
 
 use pepe_core::{
     Buffer, Command, Snapshot,
-    diff::{self, LineChange, Lines},
+    diff::{self, ExpandedLines, LineChange, Lines},
 };
 use pepe_lib::{
     infra::{panics::internal_error, process::LOCAL_TIMEOUT},
@@ -77,8 +76,8 @@ pub(super) struct Comparison {
     serial: u64,
     pub(super) content: Content,
     pub(super) is_split: bool,
-    /// Развёрнутые куски без изменений: их первые строки в прежней версии.
-    expanded_folds: BTreeSet<usize>,
+    /// Развёрнутые строки без изменений.
+    expanded_lines: ExpandedLines,
     pub(super) rows: Vec<DiffRow>,
     pub(super) edges: Vec<(f64, f64)>,
     /// Изменение, на котором стоят.
@@ -138,7 +137,7 @@ impl Comparison {
             serial: 0,
             content: Content::Loading,
             is_split: false,
-            expanded_folds: BTreeSet::new(),
+            expanded_lines: ExpandedLines::default(),
             rows: Vec::new(),
             edges: Vec::new(),
             current: 0,
@@ -156,7 +155,7 @@ impl Comparison {
     /// Прежнее содержимое не относится к новому файлу.
     pub(super) fn forget_texts(&mut self) {
         (self.content, self.left) = (Content::Loading, 0.0);
-        self.expanded_folds.clear();
+        self.expanded_lines.clear();
         (self.rows, self.edges) = (Vec::new(), Vec::new());
         self.shown_changes = 0..0;
     }
@@ -217,7 +216,7 @@ impl Comparison {
                 });
                 let line_filter = line_filter.filter(|(_, changes)| !changes.is_empty());
                 let is_expanded =
-                    |line| line_filter.is_some() || self.expanded_folds.contains(&line);
+                    |lines| line_filter.is_some() || self.expanded_lines.overlaps(&lines);
                 let counts = texts.line_counts();
                 let mut rows = diff_rows(&texts.changes, counts, self.is_split, is_expanded);
                 if let Some(((_, lines), changes)) = &line_filter {
@@ -834,7 +833,14 @@ impl Diffs {
     pub(super) fn expand(&mut self, page: &PathBuf, line: usize, cx: &mut Cx<Self>) {
         let style = cx.style();
         self.edit_comparison(page, cx, |comparison| {
-            comparison.expanded_folds.insert(line);
+            let hidden_lines = comparison.rows.iter().find_map(|row| match *row {
+                DiffRow::Fold { old, count, .. } if old == line => Some(old..old + count),
+                _ => None,
+            });
+            let Some(hidden_lines) = hidden_lines else {
+                return;
+            };
+            comparison.expanded_lines.insert(hidden_lines);
             comparison.update_rows(style);
         });
     }

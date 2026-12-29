@@ -52,10 +52,9 @@ use crate::{
     system::ServerAnswer,
     texts::{
         msg::TextsMsg,
-        view::{Caret, Text, is_read_only},
+        view::{Caret, Text, edit_refusal},
     },
     unsaved_changes::msg::UnsavedChangesMsg,
-    vcs::view::OpenedRequest,
 };
 
 const FORMAT: &str = "format";
@@ -142,12 +141,8 @@ impl Formatting {
         if is_saving {
             return;
         }
-        // Чужой код не запускает программ своего проекта.
-        let is_foreign = cx
-            .read::<OpenedRequest>(&())
-            .is_some_and(|request| path.starts_with(&request.worktree));
-        if is_foreign || is_read_only(&path, &cx.views()) {
-            return cx.refuse(UiText::EditNotEditable);
+        if let Some(refusal) = edit_refusal(&path, &cx.views()) {
+            return cx.refuse(refusal);
         }
         let selection = cx.read::<Caret>(&path).and_then(|caret| caret.selection);
         self.toast.remove(&(), cx);
@@ -363,7 +358,7 @@ impl Formatting {
         if revision.is_none() {
             return;
         }
-        if revision != Some(run.revision) || is_read_only(&path, &cx.views()) {
+        if revision != Some(run.revision) || edit_refusal(&path, &cx.views()).is_some() {
             return self.refuse(&path, &run, Refusal::TextChanged, cx);
         }
         let TextEdits { edits, line_count } = edits;
