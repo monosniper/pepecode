@@ -105,7 +105,6 @@ struct RunningServer {
     indexing: ServerProgress,
     /// С какого времени сервер занят без перерыва.
     busy: Option<Instant>,
-    percent: Option<u64>,
     /// Название и пояснение каждой идущей работы по её метке; пусто, если отладка выключена.
     work_descriptions: BTreeMap<String, (String, String)>,
     sent_texts: BTreeMap<PathBuf, SentText>,
@@ -196,7 +195,7 @@ impl ComputeView<ServerActivity> for RunningServer {
             formats_ranges: features.is_some_and(|it| it.formats_ranges),
             project_symbols: features.is_some_and(|it| it.project_symbols),
             busy: self.busy.map(|started_at| (started_at, self.is_indexing())),
-            percent: self.percent,
+            percent: self.indexing.share(),
             works: self.works(),
         }
     }

@@ -435,3 +435,13 @@
 @ servers/start.rs
 -        if self.applied_settings.as_ref() == Some(&settings) {
 +        if false && self.applied_settings.as_ref() == Some(&settings) {
+
+# servers.9.85 работе ради фонового вопроса не отказано
+@ servers/start.rs
+-            background_works: Language::TABLE[module].0.background_works(),
++            background_works: &[],
+
+# servers.9.86 учтён ход по метке, которую сервер не заводил
+@ system/server_processes.rs
+-            (None, _) if work_tokens.accepts(&message) => {
++            (None, _) if work_tokens.accepts(&message) || true => {

@@ -41,6 +41,8 @@ pub struct ServerStart {
     pub command: Vec<OsString>,
     /// Настройки, которые сервер получает в приветствии.
     pub options: Option<Value>,
+    /// Начала меток работ, которые сервер заводит ради фоновых вопросов редактора.
+    pub background_works: &'static [&'static str],
 }
 
 /// Уведомление серверу языка о тексте.
