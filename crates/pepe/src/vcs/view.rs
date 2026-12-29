@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use pepe_lib::vcs::{
@@ -48,6 +48,8 @@ pub(crate) const TOASTS_AREA: AreaKey = AreaKey {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BranchLabelView {
     pub branch: String,
+    /// С какого времени идёт переключение на эту ветку; `None` - она открыта.
+    pub switching_since: Option<Instant>,
     /// Метки после имени.
     pub marks: Vec<HeadingMark>,
 }

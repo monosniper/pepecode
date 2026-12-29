@@ -62,3 +62,23 @@
 @ vcs/requests.rs
 -            return self.update_requests(cx);
 +            return;
+
+# requests.14 Enter ждёт названия
+@ vcs/requests.rs
+-                            false => self.fetch_request(&link, None, cx),
++                            false => {}
+
+# requests.15 запрос, который уже скачивается, скачивается второй раз
+@ vcs/requests.rs
+-        download.request.is_none() && !std::mem::replace(&mut download.is_running, true)
++        download.request.is_none()
+
+# requests.16 изменения посчитаны не от той ветки
+@ vcs/requests.rs
+-                    if request.info.target != info.target {
++                    if false {
+
+# requests.17 кольцо у названия не вращается
+@ vcs/mod.rs
+-        Deadline::nearest([scroll, status, title])
++        Deadline::nearest([scroll, status])

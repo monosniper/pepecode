@@ -1,7 +1,7 @@
 //! Действия с ветками: меню ветки, переключение вместе с правками или без них, создание,
 //! переименование, удаление, слияние в текущую.
 
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 use pepe_lib::{
     infra::{panics::internal_error, process::LOCAL_TIMEOUT},
@@ -55,6 +55,25 @@ const DELETE_CHECK: RequestSlot = RequestSlot::new("branch-delete-check");
 /// Варианты окошка о правках.
 const CARRY: usize = 2;
 const LEAVE: usize = 1;
+
+/// Переключение на ветку `name`: с выбора ветки до ответа git о том, какая открыта. Пока оно идёт,
+/// другую ветку и запрос на слияние не выбрать.
+pub(super) struct BranchSwitch {
+    pub(super) name: String,
+    pub(super) started_at: Instant,
+    /// Команды кончились, а git ещё не ответил, какая ветка открыта.
+    is_finished: bool,
+}
+
+impl BranchSwitch {
+    pub(super) fn new(name: String, started_at: Instant) -> Self {
+        BranchSwitch {
+            name,
+            started_at,
+            is_finished: false,
+        }
+    }
+}
 
 fn done() -> UserResult {
     UserResult::Done {
@@ -133,6 +152,31 @@ fn switch(
 }
 
 impl Vcs {
+    /// Показывает в заголовке, что идёт переключение на ветку `name`.
+    fn start_branch_switch(&mut self, name: String, cx: &mut Cx<Self>) {
+        self.branch_switch = Some(BranchSwitch::new(name, cx.now));
+        self.publish_heading(cx);
+    }
+
+    /// Команды переключения кончились: заголовок ждёт ответа git о ветках.
+    pub(super) fn finish_branch_switch(&mut self) {
+        if let Some(branch_switch) = &mut self.branch_switch {
+            branch_switch.is_finished = true;
+        }
+    }
+
+    /// Git ответил о ветках: кончившееся переключение больше не показывается.
+    pub(super) fn forget_finished_switch(&mut self) {
+        self.branch_switch.take_if(|it| it.is_finished);
+    }
+
+    /// После сброса ждущие записи пропали, а о ветках, может быть, некому ответить.
+    pub(super) fn restore_branch_switch(&mut self, cx: &mut Cx<Self>) {
+        self.branch_switch = self.running_switch();
+        self.publish_heading(cx);
+        self.ask_local_branches(cx);
+    }
+
     /// Изменённые и новые файлы рабочей копии.
     fn changed_files(&self) -> impl Iterator<Item = &StatusEntry> {
         let entries = self.repository.get(&()).map(|it| &it.entries);
@@ -262,6 +306,7 @@ impl Vcs {
         let write = write
             .shown_as(WorkIndicator::SwitchingBranch)
             .changing_files();
+        self.start_branch_switch(name.clone(), cx);
         self.enqueue(write, Purpose::Switch(name), cx);
     }
 
@@ -352,7 +397,10 @@ impl Vcs {
         if changes_files {
             write = write.changing_files();
         }
-        self.enqueue(write, Purpose::Create(name), cx);
+        if switches {
+            self.start_branch_switch(name.clone(), cx);
+        }
+        self.enqueue(write, Purpose::Create { name, switches }, cx);
     }
 
     pub(super) fn handle_creation_result(

@@ -39,10 +39,10 @@ use crate::{
     preview::view::{PreviewPane, preview_area},
     system::{
         CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
-        FormatError, FormatJob, HighlightRequest, InstallResult, Installable, MergeRequest,
-        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestInfo,
-        Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent, ServerStart, System, Trash,
-        UnpackedArchive, WatchEvent, WriteError,
+        FormatError, FormatJob, HighlightRequest, InfoRefusal, InstallResult, Installable,
+        MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement,
+        RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent, ServerStart,
+        System, Trash, UnpackedArchive, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -409,7 +409,12 @@ impl System for PanickingSystem {
     fn checkout(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
         panic_always()
     }
-    fn request_info(&self, _: &MergeRequest, _: &str) -> Result<Option<RequestInfo>, String> {
+    fn request_info(
+        &self,
+        _: &MergeRequest,
+        _: &str,
+        _: &dyn Fn(),
+    ) -> Result<Option<RequestInfo>, InfoRefusal> {
         panic_always()
     }
     fn prepare_request(

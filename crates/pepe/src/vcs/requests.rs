@@ -5,14 +5,15 @@ use std::time::Instant;
 
 use pepe_lib::vcs::{
     git::parse_merge_request,
-    merge_requests::{PreparedRequest, plain_link},
+    merge_requests::{InfoRefusal, PreparedRequest, RequestInfo, plain_link},
     remote::{RemoteRefusal, refusal},
 };
 use pepe_ui::{
     draw::{
         DrawList, FieldLayout, Fonts, Icon, Scale, UiStyle,
         parts::{
-            Painter, RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_height,
+            Painter, RequestAside, RequestRow, RequestsLayout, RequestsSpot, RequestsView,
+            request_row_edges, request_row_height,
         },
     },
     keys::Mods,
@@ -23,7 +24,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use super::{
     Vcs,
     msg::VcsMsg,
-    review::{PREPARED, is_cached},
+    review::{PREPARED, REQUEST_INFO, is_cached},
     title_anchor::{TitleAnchor, title_anchor},
 };
 use crate::{
@@ -38,7 +39,10 @@ use crate::{
     },
     layout::view::WINDOW_BACKGROUND,
     settings_screen::msg::SettingsScreenMsg,
-    status::msg::StatusMsg,
+    status::{
+        msg::StatusMsg,
+        view::{next_spinner_frame, spinner_frame},
+    },
     system::ClipboardRead,
     widget::{
         concat_actions,
@@ -104,16 +108,73 @@ impl Refusal {
     }
 }
 
+/// Что известно о названии запроса.
+enum RequestTitle {
+    /// GitLab не спрошен, и без токена не будет.
+    Unknown,
+    /// С этого времени ждут ответа GitLab.
+    Loading(Instant),
+    Known(RequestInfo),
+    Refused(InfoRefusal),
+}
+
 /// Запрос по набранной ссылке.
 struct Download {
     link: String,
     number: u64,
-    /// Название от GitLab; пустое - его ещё нет или не будет.
-    title: String,
+    title: RequestTitle,
+    /// Git скачивает его прямо сейчас.
+    is_running: bool,
     /// Уже скачан.
     request: Option<PreparedRequest>,
     /// Нажали Enter: откроется, как только скачается.
     is_wanted: bool,
+}
+
+impl Download {
+    fn new(link: String, number: u64) -> Self {
+        Download {
+            link,
+            number,
+            title: RequestTitle::Unknown,
+            is_running: false,
+            request: None,
+            is_wanted: false,
+        }
+    }
+
+    /// Строка запроса, в которой `number` - его номер; `now` нужно кадру кольца.
+    fn row<'a>(&'a self, number: &'a str, now: Option<Instant>) -> RequestRow<'a> {
+        let title = match (&self.request, &self.title) {
+            (_, RequestTitle::Known(info)) => &*info.title,
+            (Some(request), _) => &*request.info.title,
+            _ => "",
+        };
+        let aside = match &self.title {
+            RequestTitle::Unknown | RequestTitle::Known(_) => RequestAside::Nothing,
+            RequestTitle::Loading(since) => {
+                RequestAside::Loading(now.map_or(0, |now| spinner_frame(*since, now)))
+            }
+            RequestTitle::Refused(refusal) => {
+                let (icon, text) = match refusal {
+                    InfoRefusal::NoAccess => (Icon::Lock, UiText::RequestNoAccess),
+                    InfoRefusal::NoConnection => (Icon::CloudOff, UiText::NetworkUnavailable),
+                    InfoRefusal::Other(_) => (Icon::Error, UiText::RequestTitleUnknown),
+                };
+
+                RequestAside::Refusal(icon, t(text))
+            }
+        };
+
+        RequestRow {
+            number,
+            matched_length: 0,
+            title,
+            link: &self.link,
+            is_new: true,
+            aside,
+        }
+    }
 }
 
 pub(super) struct Requests {
@@ -137,50 +198,37 @@ fn typed_number(text: &str) -> Option<&str> {
 }
 
 impl Requests {
-    fn row_count(&self) -> usize {
-        self.recent.len() + usize::from(self.download.is_some())
-    }
-
-    /// Вызывает `callback` с тем, что показывает окошко.
-    fn with_view<R>(&self, callback: impl FnOnce(&RequestsView) -> R) -> R {
+    /// Вызывает `callback` с тем, что показывает окошко. Места от времени `now`
+    /// не зависят: оно нужно только рисованию.
+    fn with_view<R>(&self, now: Option<Instant>, callback: impl FnOnce(&RequestsView) -> R) -> R {
         let typed_text = self.field.text().trim();
         let matched_length = typed_number(typed_text).map_or(0, str::len);
-        let number = |number: u64| number.to_string();
-        let numbers: Vec<String> = (self.download.iter().map(|it| number(it.number)))
-            .chain(self.recent.iter().map(|it| number(it.number)))
-            .collect();
+        let numbers: Vec<String> = (self.recent.iter().map(|it| it.number.to_string())).collect();
         let title = |request: &'_ PreparedRequest| match &*request.info.title {
             "" => format!("!{}", request.number),
             title => title.to_owned(),
         };
-        let download_title = |it: &Download| match (&it.request, &*it.title) {
-            (Some(request), _) => title(request),
-            (None, "") => format!("!{}", it.number),
-            (None, title) => title.to_owned(),
-        };
-        let titles: Vec<String> = (self.download.iter().map(download_title))
-            .chain(self.recent.iter().map(title))
-            .collect();
-        let downloads = self
-            .download
-            .iter()
-            .map(|it| (&it.link, it.is_wanted, false));
+        let titles: Vec<String> = self.recent.iter().map(title).collect();
         // Вставлена ссылка на скачанный раньше: он открывается из кэша.
         let is_cached = self.download.is_none() && parse_merge_request(typed_text).is_some();
-        let links = downloads.chain(self.recent.iter().map(|it| (&it.link, false, is_cached)));
-        let rows = numbers.iter().zip(&titles).zip(links);
-        let rows: Vec<RequestRow> = rows
-            .map(
-                |((number, title), (link, is_loading, is_cached))| RequestRow {
+        let recent_rows =
+            (self.recent.iter().zip(&numbers).zip(&titles)).map(|((request, number), title)| {
+                RequestRow {
                     number,
                     matched_length,
                     title,
-                    link,
-                    is_loading,
-                    is_cached,
-                },
-            )
-            .collect();
+                    link: &request.link,
+                    is_new: false,
+                    aside: match is_cached {
+                        true => RequestAside::Cached,
+                        false => RequestAside::Nothing,
+                    },
+                }
+            });
+        let new_number = (self.download.as_ref()).map(|it| it.number.to_string());
+        let new_row =
+            (self.download.iter().zip(&new_number)).map(|(it, number)| it.row(number, now));
+        let rows: Vec<RequestRow> = new_row.chain(recent_rows).collect();
         let count = match self.recent.len() == self.recent_count {
             true => self.recent_count.to_string(),
             false => Phrase::ShownBranches {
@@ -206,14 +254,14 @@ impl Requests {
     }
 
     fn layout(&self, painter: &Painter, anchor: TitleAnchor) -> RequestsLayout {
-        self.with_view(|view| RequestsLayout::new(painter, anchor.area, anchor.left, view))
+        self.with_view(None, |view| {
+            RequestsLayout::new(painter, anchor.area, anchor.left, view)
+        })
     }
 
-    fn rows(&self, painter: &Painter, layout: &RequestsLayout) -> Rows<'static> {
-        Rows::PartialLast {
-            count: self.row_count(),
-            page: layout.list.height as f64 / request_row_height(painter) as f64,
-        }
+    /// Верх и низ каждой строки списка от его начала.
+    fn edges(&self, painter: &Painter) -> Vec<(f64, f64)> {
+        self.with_view(None, |view| request_row_edges(painter, view))
     }
 }
 
@@ -267,9 +315,12 @@ impl ComputeView<Place> for Requests {
 
 impl Vcs {
     /// Открывает окошко, а открытое закрывает. Репозиторий проекту не нужен: запрос скачивается в
-    /// кэш. Без проекта ничего не делает.
+    /// кэш. Без проекта и пока переключается ветка, ничего не делает.
     pub(super) fn toggle_requests(&mut self, cx: &mut Cx<Self>) {
-        if self.requests.remove(&(), cx).is_some() || !self.has_project() {
+        if self.requests.remove(&(), cx).is_some()
+            || !self.has_project()
+            || self.branch_switch.is_some()
+        {
             return;
         }
         self.opened_count += 1;
@@ -329,13 +380,7 @@ impl Vcs {
         if let Some(request) = request {
             let is_new = !is_known && popup.download.is_none();
             if let Some(link) = link.filter(|_| is_new) {
-                popup.download = Some(Download {
-                    link,
-                    number: request.number,
-                    title: String::new(),
-                    request: None,
-                    is_wanted: false,
-                });
+                popup.download = Some(Download::new(link, request.number));
                 self.download_request(request, cx);
             }
         } else if popup.recent.is_empty() && !typed_text.is_empty() {
@@ -353,14 +398,47 @@ impl Vcs {
         download.is_some_and(|it| it.link == link && it.is_wanted)
     }
 
-    /// Строка скачиваемого запроса по ссылке `link` показывает его название.
-    pub(super) fn show_request_title(&mut self, link: &str, title: &str, cx: &mut Cx<Self>) {
-        let popup = self.requests.get_mut(&(), cx);
-        if let Some(download) = popup.and_then(|it| it.download.as_mut())
-            && download.link == link
+    /// Запрос по ссылке `link` в открытом окошке.
+    fn download(&mut self, link: &str, cx: &mut Cx<Self>) -> Option<&mut Download> {
+        let popup = self.requests.get_mut(&(), cx)?;
+
+        popup.download.as_mut().filter(|it| it.link == link)
+    }
+
+    /// GitLab спрошен о названии: в строке запроса видно, что оно загружается.
+    pub(super) fn request_info_asked(&mut self, link: &str, cx: &mut Cx<Self>) {
+        let now = cx.now;
+        if let Some(download) = self.download(link, cx)
+            && matches!(download.title, RequestTitle::Unknown)
         {
-            download.title = title.to_owned();
+            download.title = RequestTitle::Loading(now);
         }
+    }
+
+    /// Строка запроса по ссылке `link` показывает его название или отказ GitLab.
+    pub(super) fn show_request_title(
+        &mut self,
+        link: &str,
+        info: &Result<Option<RequestInfo>, InfoRefusal>,
+        cx: &mut Cx<Self>,
+    ) {
+        if let Some(download) = self.download(link, cx) {
+            download.title = match info {
+                Ok(Some(info)) => RequestTitle::Known(info.clone()),
+                Ok(None) => RequestTitle::Unknown,
+                Err(refusal) => RequestTitle::Refused(refusal.clone()),
+            };
+        }
+    }
+
+    /// Отмечает, что запрос по ссылке `link` скачивается; `false` - начинать нечего: он уже
+    /// скачивается или скачан. Если окошко закрыли, запрос скачивается в кэш.
+    pub(super) fn start_download(&mut self, link: &str, cx: &mut Cx<Self>) -> bool {
+        let Some(download) = self.download(link, cx) else {
+            return true;
+        };
+
+        download.request.is_none() && !std::mem::replace(&mut download.is_running, true)
     }
 
     pub(super) fn request_prepared(
@@ -373,21 +451,46 @@ impl Vcs {
             Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
         };
         let popup = self.requests.get_mut(&(), cx);
-        let download = popup.and_then(|popup| Some((popup.download.as_mut()?, &mut popup.refusal)));
-        let Some((download, refusal)) = download else {
+        let Some(download) = popup.and_then(|popup| popup.download.as_mut()) else {
             // Окошко закрыли: скачанное ждёт в кэше.
             return;
         };
         match result {
             Ok(request) if request.link != download.link => {}
-            Ok(request) if download.is_wanted => {
+            Ok(mut request) => {
+                download.is_running = false;
+                // Сведения GitLab пришли, когда запрос уже скачивался без них.
+                if let RequestTitle::Known(info) = &download.title
+                    && request.info != *info
+                {
+                    if request.info.target != info.target {
+                        // Изменения посчитаны не от той ветки.
+                        let info = info.clone();
+
+                        return self.fetch_request(&request.link, Some(info), cx);
+                    }
+                    request.info = info.clone();
+                }
+                if !download.is_wanted {
+                    download.request = Some(request);
+
+                    return;
+                }
                 self.requests.remove(&(), cx);
                 self.open_request(request, cx);
             }
-            Ok(request) => download.request = Some(request),
             Err(error) => {
-                *refusal = Some(Refusal::of(&error));
+                download.is_running = false;
+                let refusal = Refusal::of(&error);
+                let is_told = matches!(download.title, RequestTitle::Refused(_))
+                    && matches!(refusal, Refusal::NoAccess | Refusal::NoConnection);
+                // О той же беде уже сказано в строке; Enter скачивает снова.
+                if is_told && !download.is_wanted {
+                    return;
+                }
+                cx.cancel(REQUEST_INFO);
                 if let Some(popup) = self.requests.get_mut(&(), cx) {
+                    popup.refusal = Some(refusal);
                     // Набрана ссылка: недавние к ней не относятся, и Enter их не открывает.
                     popup.download = None;
                     popup.recent.clear();
@@ -412,7 +515,12 @@ impl Vcs {
                     }
                     None => {
                         download.is_wanted = true;
-                        cx.show_indicator(PREPARED, WorkIndicator::PreparingReview);
+                        let (link, is_running) = (download.link.clone(), download.is_running);
+                        match is_running {
+                            true => cx.show_indicator(PREPARED, WorkIndicator::PreparingReview),
+                            // Названия не ждут: открытый запрос узнает его сам.
+                            false => self.fetch_request(&link, None, cx),
+                        }
                     }
                 }
                 return;
@@ -443,20 +551,16 @@ impl Vcs {
 
             return self.open_request(request, cx);
         }
-        let Some(target) = parse_merge_request(&request.link) else {
-            return;
-        };
         if let Some(popup) = self.requests.get_mut(&(), cx) {
+            // Название помнится с прошлого раза, а свежее узнает открытый запрос.
             popup.download = Some(Download {
-                link: request.link.clone(),
-                number: request.number,
-                title: String::new(),
-                request: None,
+                title: RequestTitle::Known(request.info.clone()),
                 is_wanted: true,
+                ..Download::new(request.link.clone(), request.number)
             });
             popup.recent.retain(|it| it.link != request.link);
             popup.list = List::new(0);
-            self.download_request(target, cx);
+            self.fetch_request(&request.link, Some(request.info), cx);
         }
     }
 
@@ -469,11 +573,18 @@ impl Vcs {
         let Some((anchor, popup)) = anchor(&cx.views()).zip(self.requests.get(&())) else {
             return;
         };
-        let rows = with_measuring_pen(style, cx.fonts(), |painter| {
-            let layout = popup.layout(painter, anchor);
+        let (edges, view, row_height) = with_measuring_pen(style, cx.fonts(), |painter| {
+            let height = popup.layout(painter, anchor).list.height as f64;
 
-            popup.rows(painter, &layout)
+            (popup.edges(painter), height, request_row_height(painter))
         });
+        let bottom = edges.last().map_or(0.0, |edges| edges.1);
+        let rows = Rows::Uneven {
+            edges: &edges,
+            page: (view / row_height as f64).floor().max(1.0) as usize,
+            view,
+            max_top: (bottom - view).max(0.0),
+        };
         if let Some(popup) = self.requests.get_mut(&(), cx) {
             edit(&mut popup.list, rows, now);
         }
@@ -618,9 +729,9 @@ impl Vcs {
         let point = (at.x, at.y - anchor.top as f64);
         let spot = with_measuring_pen(views.style(), views.fonts(), |painter| {
             let layout = popup.layout(painter, anchor);
-            let size = (request_row_height(painter), layout.list.height);
-            let y = point.1 - layout.list.top as f64;
-            let row = popup.list.row_at(y, size, popup.row_count(), now);
+            let y = point.1 - layout.list.top as f64 + popup.list.drawn_top(now);
+            let edges = popup.edges(painter);
+            let row = (edges.iter()).position(|(top, bottom)| (*top..*bottom).contains(&y));
 
             layout.under(painter, point, row)
         });
@@ -664,13 +775,19 @@ impl Vcs {
             ..anchor.area
         };
         painter.part(area, |painter| {
-            popup.with_view(|view| {
+            popup.with_view(Some(now), |view| {
                 let layout = RequestsLayout::new(painter, anchor.area, anchor.left, view);
-                let size = (request_row_height(painter), layout.list.height);
-                let visible = popup.list.visible(size, popup.row_count(), now);
-                layout.paint(painter, view, visible, hovered);
+                layout.paint(painter, view, popup.list.drawn_top(now), hovered);
             });
         });
+    }
+
+    /// Когда показать следующий кадр кольца у загружаемого названия.
+    pub(super) fn request_title_deadline(&self, now: Instant) -> Option<Instant> {
+        match self.requests.get(&())?.download.as_ref()?.title {
+            RequestTitle::Loading(since) => Some(next_spinner_frame(since, now)),
+            _ => None,
+        }
     }
 
     pub(super) fn requests_deadline(&self, now: Instant) -> Option<Instant> {

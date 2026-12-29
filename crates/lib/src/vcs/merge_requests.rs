@@ -38,6 +38,39 @@ pub struct RequestInfo {
     pub target: String,
 }
 
+/// Почему название и ветки запроса неизвестны.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InfoRefusal {
+    /// Токен запроса не видит; о чужом проекте GitLab говорит, что его нет.
+    NoAccess,
+    /// До GitLab не дозвониться.
+    NoConnection,
+    Other(String),
+}
+
+impl InfoRefusal {
+    fn of_status(code: u16) -> Self {
+        match code {
+            401 | 403 | 404 => InfoRefusal::NoAccess,
+            code => InfoRefusal::Other(Phrase::HttpStatus(code).to_string()),
+        }
+    }
+
+    /// Причина по сообщению программы `curl`: код её отказа стоит в скобках.
+    fn of_error(error: String) -> Self {
+        // Узел не найден, связь не установлена или оборвалась, вышел срок.
+        const NETWORK_CODES: [&str; 8] = ["5", "6", "7", "28", "35", "52", "55", "56"];
+        let code = (error.split_once("curl: ("))
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .map(|(code, _)| code);
+
+        match code.is_some_and(|code| NETWORK_CODES.contains(&code)) {
+            true => InfoRefusal::NoConnection,
+            false => InfoRefusal::Other(error),
+        }
+    }
+}
+
 /// Скачанный запрос на слияние: его коммиты лежат в репозитории `repository`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedRequest {
@@ -150,7 +183,7 @@ fn info(answer: &str) -> Option<RequestInfo> {
 pub fn ask_info(
     request: &MergeRequest,
     token: Option<&str>,
-) -> Result<Option<RequestInfo>, String> {
+) -> Result<Option<RequestInfo>, InfoRefusal> {
     let Some(token) = token else {
         return Ok(None);
     };
@@ -161,12 +194,13 @@ pub fn ask_info(
     );
     // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.
     let header = format!("PRIVATE-TOKEN: {token}");
-    let (code, answer) = gitlab_answer(&address, &header, Duration::from_secs(6), INFO_TIMEOUT)?;
+    let (code, answer) = gitlab_answer(&address, &header, Duration::from_secs(6), INFO_TIMEOUT)
+        .map_err(InfoRefusal::of_error)?;
 
     info(&answer)
         .filter(|_| code == 200)
         .map(Some)
-        .ok_or_else(|| Phrase::HttpStatus(code).to_string())
+        .ok_or_else(|| InfoRefusal::of_status(code))
 }
 
 /// Ответ GitLab с адреса `address`: код HTTP и содержимое. Заголовок `header` с токеном передаётся
@@ -604,6 +638,27 @@ mod tests {
         assert_eq!(with_code("{\n}\n404"), Some((404, "{\n}".into())));
         assert_eq!(with_code("\n000"), Some((0, String::new())));
         assert_eq!(with_code("<html>"), None);
+    }
+
+    #[test]
+    fn refusals_of_gitlab_are_told_apart() {
+        for code in [401, 403, 404] {
+            assert_eq!(InfoRefusal::of_status(code), InfoRefusal::NoAccess);
+        }
+        assert!(matches!(InfoRefusal::of_status(500), InfoRefusal::Other(_)));
+        for error in [
+            "curl: (6) Could not resolve host: git.x",
+            "curl: (28) Operation timed out after 6000 milliseconds",
+        ] {
+            assert_eq!(
+                InfoRefusal::of_error(error.into()),
+                InfoRefusal::NoConnection
+            );
+        }
+        for error in ["curl: (60) SSL certificate problem", "curl: нет программы"] {
+            let refusal = InfoRefusal::of_error(error.into());
+            assert_eq!(refusal, InfoRefusal::Other(error.into()));
+        }
     }
 
     fn request(number: u64, title: &str) -> PreparedRequest {

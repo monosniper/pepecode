@@ -30,7 +30,9 @@ use crate::{
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     status::view::Notice,
-    system::{MergeRequest, Object, Observer, PreparedRequest, ReviewCopy, UserResult},
+    system::{
+        InfoRefusal, MergeRequest, Object, Observer, PreparedRequest, ReviewCopy, UserResult,
+    },
     texts::{
         msg::{OpenParams, TextsMsg},
         view::{Caret, Decorations},
@@ -52,7 +54,7 @@ pub struct Git {
     /// Каталог копии просмотра или отказ разложить в ней запрос.
     pub review: Result<PathBuf, String>,
     /// Ответ GitLab о запросе; `Ok(None)` - токена нет.
-    pub info: Result<Option<RequestInfo>, String>,
+    pub info: Result<Option<RequestInfo>, InfoRefusal>,
     /// Проекты запущенных окон.
     pub launches: Vec<PathBuf>,
     pub lfs: Lfs,
@@ -156,7 +158,7 @@ impl Git {
         result.map(drop)
     }
 
-    pub fn info(&mut self, request: &MergeRequest) -> Result<Option<RequestInfo>, String> {
+    pub fn info(&mut self, request: &MergeRequest) -> Result<Option<RequestInfo>, InfoRefusal> {
         self.calls.push(format!("info {}", request.number));
 
         self.info.clone()
@@ -276,7 +278,7 @@ pub fn repo(files: &[(&str, &str)], is_order_reversed: bool) -> Harness {
 }
 
 /// Исполняет сценарий в репозитории при обоих порядках доставки.
-pub(super) fn both_repo(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
+pub(super) fn both_repo(files: &[(&str, &str)], mut scenario: impl FnMut(&mut Harness)) {
     for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
         let mut h = repo(files, is_order_reversed);
@@ -291,6 +293,17 @@ pub fn text_color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
     let texts = draw_list.texts();
 
     texts.iter().find(|it| it.text == text).map(|it| it.color)
+}
+
+/// С какой доли оборота начинаются дуги колец хода, нарисованных в области.
+pub(super) fn spinner_turns(h: &Harness, area: &AreaKey) -> Vec<f32> {
+    let items = h.exec.drawn(area).flat_map(|list| list.items());
+    let turn = |item: &Item| match item {
+        Item::Ring { from, sweep, .. } if *sweep < 1.0 => Some(*from),
+        _ => None,
+    };
+
+    items.filter_map(turn).collect()
 }
 
 /// Все тексты, нарисованные в области.

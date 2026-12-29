@@ -127,8 +127,11 @@ fn reason(log: &str) -> String {
 
 impl Vcs {
     /// Можно ли сейчас менять ветку: правок в открытых текстах нет, слияние не начато. Если нельзя,
-    /// говорит об этом.
+    /// говорит об этом. Пока идёт переключение, тоже нельзя, но его видно и так.
     pub(super) fn is_ready_for_files_change(&self, cx: &mut Cx<Self>) -> bool {
+        if self.branch_switch.is_some() {
+            return false;
+        }
         if crate::registry::edited(&cx.views()).next().is_some() {
             let save = cx.style().keys.get(KeyAction::FileSave);
             let refusal = Phrase::SaveBeforeBranch(&save).to_string();

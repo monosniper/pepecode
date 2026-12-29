@@ -976,8 +976,14 @@ impl System for FakeSystem {
         &self,
         request: &crate::system::MergeRequest,
         _: &str,
-    ) -> Result<Option<crate::system::RequestInfo>, String> {
-        self.state().git.info(request)
+        on_asked: &dyn Fn(),
+    ) -> Result<Option<crate::system::RequestInfo>, crate::system::InfoRefusal> {
+        let info = self.state().git.info(request);
+        if info != Ok(None) {
+            on_asked();
+        }
+
+        info
     }
 
     fn prepare_request(

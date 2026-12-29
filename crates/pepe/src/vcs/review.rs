@@ -13,8 +13,8 @@ use pepe_lib::{
         git::{MergeRequest, statuses},
         history::{commits_after_command, commits_with_totals},
         merge_requests::{
-            GIT_NETWORK_TIMEOUT, PreparedRequest, RECENT_FILE, RequestInfo, plain_link, recent,
-            recent_text, with_recent,
+            GIT_NETWORK_TIMEOUT, InfoRefusal, PreparedRequest, RECENT_FILE, RequestInfo,
+            plain_link, recent, recent_text, with_recent,
         },
         status::{line_totals, of_letter},
     },
@@ -50,6 +50,7 @@ use crate::{
     unsaved_changes::{UnsavedChanges, msg::CanSwitchProject},
 };
 
+pub(super) const REQUEST_INFO: RequestSlot = RequestSlot::new("request info");
 pub(super) const PREPARED: RequestSlot = RequestSlot::new("prepared request");
 const REFRESHED: RequestSlot = RequestSlot::new("refreshed request");
 const LEFT: RequestSlot = RequestSlot::new("left request");
@@ -156,54 +157,68 @@ impl Vcs {
     /// Скачивает запрос: сначала название и ветки от GitLab, потом сам запрос. Токен отправляется
     /// только узлу, для которого записан.
     pub(super) fn download_request(&self, request: MergeRequest, cx: &mut Cx<Self>) {
+        // Запрос по прежней ссылке больше не нужен: его отказ не относится к новой.
+        cx.cancel(PREPARED);
         let link = plain_link(&request);
         let (_, gitlab) = self.request_place(cx);
-        let query = Query::new(WorkQueue::Programs, move |system| {
-            system.request_info(&request, &gitlab)
+        let query = Query::with_progress(WorkQueue::Programs, move |system, report, _| {
+            system.request_info(&request, &gitlab, &|| report(0))
         });
-        let query = self.with_wanted_indicator(&link, query);
-        cx.query(query.in_slot(PREPARED), move |answer| {
-            VcsMsg::RequestInfoReceived(link.clone(), answer)
-        });
+        let asked_link = link.clone();
+        cx.query_with_progress(
+            query.in_slot(REQUEST_INFO),
+            move |_| VcsMsg::RequestInfoAsked(asked_link.clone()),
+            move |answer| VcsMsg::RequestInfoReceived(link.clone(), answer),
+        );
     }
 
-    /// Пришли сведения GitLab: окошко показывает название, а запрос скачивается с ними. Без
-    /// сведений он скачивается всё равно.
+    /// Пришли сведения GitLab: окошко показывает название или отказ, а запрос скачивается с ними.
+    /// Без сведений он скачивается всё равно.
     pub(super) fn request_info_received(
         &mut self,
         link: String,
-        answer: Answer<Result<Option<RequestInfo>, String>>,
+        answer: Answer<Result<Option<RequestInfo>, InfoRefusal>>,
         cx: &mut Cx<Self>,
     ) {
         let info = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
-        };
-        let info = info.unwrap_or_else(|error| {
-            pepe_lib::log!("GitLab не ответил о запросе {link}: {error}");
+            Answer::Failed => {
+                let error = pepe_lib::infra::panics::internal_error().to_owned();
 
-            None
-        });
-        if let Some(info) = &info {
-            self.show_request_title(&link, &info.title, cx);
+                Err(InfoRefusal::Other(error))
+            }
+        };
+        if let Err(refusal) = &info {
+            pepe_lib::log!("GitLab не ответил о запросе {link}: {refusal:?}");
         }
-        let Some(request) = pepe_lib::vcs::git::parse_merge_request(&link) else {
+        self.show_request_title(&link, &info, cx);
+        self.fetch_request(&link, info.ok().flatten(), cx);
+    }
+
+    /// Скачивает запрос по ссылке `link` со сведениями GitLab `info`, если он ещё не скачивается.
+    /// Два скачивания одного запроса сразу мешали бы друг другу записать его ссылку.
+    pub(super) fn fetch_request(
+        &mut self,
+        link: &str,
+        info: Option<RequestInfo>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Some(request) = pepe_lib::vcs::git::parse_merge_request(link) else {
             return;
         };
+        if !self.start_download(link, cx) {
+            return;
+        }
         let (root, _) = self.request_place(cx);
         let query = Query::new(WorkQueue::Git, move |system| {
             system.prepare_request(Some(&root), &request, info)
         });
-        let query = self.with_wanted_indicator(&link, query);
-        cx.query(query.in_slot(PREPARED), VcsMsg::RequestPrepared);
-    }
-
-    /// Ход скачивания виден, только когда запрос ждут открыть.
-    fn with_wanted_indicator<V>(&self, link: &str, query: Query<V>) -> Query<V> {
-        match self.is_request_wanted(link) {
+        // Ход скачивания виден, только когда запрос ждут открыть.
+        let query = match self.is_request_wanted(link) {
             true => query.indicator(WorkIndicator::PreparingReview),
             false => query,
-        }
+        };
+        cx.query(query.in_slot(PREPARED), VcsMsg::RequestPrepared);
     }
 
     /// Проект, для которого скачивается запрос, и узел GitLab из настроек.
@@ -222,6 +237,8 @@ impl Vcs {
     /// Открывает скачанный запрос. Копия просмотра у репозитория одна: если в этом окне она уже
     /// показывает другой запрос, сначала спрашивают о правках в нём.
     pub(super) fn open_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
+        // Название спросит обновление открытого запроса.
+        cx.cancel(REQUEST_INFO);
         self.remember_request(&request, cx);
         let is_replaced = |review: &Review| {
             review.request.repository == request.repository && review.request.link != request.link
@@ -358,7 +375,8 @@ impl Vcs {
         if let Some(request) = pepe_lib::vcs::git::parse_merge_request(&review.request.link) {
             let (root, gitlab) = self.request_place(cx);
             let query = Query::new(WorkQueue::Git, move |system| {
-                let info = system.request_info(&request, &gitlab).ok().flatten();
+                let info = system.request_info(&request, &gitlab, &|| {});
+                let info = info.ok().flatten();
 
                 system.refresh_request(Some(&root), &request, info, &copy)
             });
