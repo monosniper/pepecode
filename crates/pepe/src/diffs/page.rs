@@ -8,11 +8,12 @@ use pepe_lib::{
     keymap::Gesture,
 };
 use pepe_ui::{
+    blame::Blame,
     draw::{
         DrawList, Face, Icon, PixelRect, UiStyle,
         parts::{
-            DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffSide, DiffSpot, DiffTabSpot,
-            DiffView, HistoryLayout, HistorySpot, Notice, Painter,
+            AuthorRow, DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffSide, DiffSpot,
+            DiffTabSpot, DiffView, HistoryLayout, HistorySpot, Notice, Painter, blame_time_range,
         },
     },
     text::{UiText, t},
@@ -22,6 +23,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use super::{
     Diffs,
     comparison::{Comparison, Content},
+    msg::Side,
     view::diff_area,
 };
 use crate::{
@@ -35,6 +37,7 @@ use crate::{
     },
     panes::view::page_rect,
     texts::view::Text,
+    vcs::view::{AuthorsColumn, blame_column_width},
     widget::{
         field::Field,
         scroll::{ScrollRange, ScrollbarGeometry, wheel_by_axis},
@@ -66,6 +69,8 @@ pub(super) struct Parts {
     pub(super) history: Option<(HistoryLayout, PixelRect)>,
     header: DiffHeaderLayout,
     page: PixelRect,
+    /// Колонка авторов слева от строк; без неё ширина нулевая.
+    authors: PixelRect,
     body: PixelRect,
 }
 
@@ -133,7 +138,7 @@ impl HeaderText {
 impl Comparison {
     fn view<'a>(
         &'a self,
-        hovered: Option<DiffSpot>,
+        (hovered, removed_note): (Option<DiffSpot>, Option<&'a str>),
         now: Instant,
         tab_width: usize,
     ) -> Option<DiffView<'a>> {
@@ -158,7 +163,72 @@ impl Comparison {
             tab_width,
             revert_label: is_editable.then(|| t(UiText::RevertChange)),
             hovered,
+            removed_note,
         })
+    }
+
+    /// Автор удалённой строки `line`.
+    fn old_blame(&self, line: usize) -> Option<&Blame> {
+        self.blames[Side::Old as usize]
+            .blames()?
+            .get(line)?
+            .as_deref()
+    }
+
+    /// Рисует колонку авторов в области `area`; под указателем - ряд `hovered_row`.
+    fn paint_authors(
+        &self,
+        painter: &mut Painter,
+        (area, hovered_row): (PixelRect, Option<usize>),
+        now: Instant,
+        tab_width: usize,
+    ) {
+        let view = self.view((None, None), now, tab_width);
+        let rows = view.iter().flat_map(|view| view.visible(area.height));
+        let rows = rows.filter_map(|(row, top)| {
+            Some(AuthorRow {
+                top,
+                blame: self.blame(row)?,
+                is_hovered: hovered_row == Some(row),
+            })
+        });
+        let blames = self.blames.iter().filter_map(|it| it.blames());
+        let time_range = blame_time_range(blames.map(|blames| &**blames));
+        let line_height = painter.style.line();
+        painter.part(area, |painter| {
+            painter.authors(area, line_height, time_range, rows)
+        });
+    }
+
+    /// Автор в точке `at` колонки `area`.
+    fn author_hit(&self, area: PixelRect, at: Point, now: Instant, views: &ViewReader) -> HitInfo {
+        let y = at.y - area.top as f64;
+        // Ширина таба на высоту рядов не влияет.
+        let view = self.view((None, None), now, pepe_core::TAB_WIDTH);
+        let rows = view.iter().flat_map(|view| view.visible(area.height));
+        let row = rows.take_while(|(_, top)| f64::from(*top) <= y).last();
+        let Some(((row, top), blame)) = row.and_then(|row| Some((row, self.blame(row.0)?))) else {
+            return HitInfo::default();
+        };
+        let line_height = views.style().line() as f64;
+        if y >= f64::from(top) + line_height {
+            return HitInfo::default();
+        }
+
+        HitInfo {
+            spot: HitSpot::Diff(DiffTabSpot::Author(row)),
+            cursor_icon: CursorIcon::Pointer,
+            tooltip: Some(TooltipContent {
+                text: TooltipText::Text(blame.note().into()),
+                anchor: Rect::new(
+                    area.left as f64,
+                    area.top as f64 + f64::from(top),
+                    area.width as f64,
+                    line_height,
+                ),
+            }),
+            ..HitInfo::default()
+        }
     }
 
     fn scrollbar(&self, body: PixelRect, scale: f32) -> ScrollbarGeometry {
@@ -202,16 +272,32 @@ impl Diffs {
         let header = with_measuring_pen(views.style(), views.fonts(), |pen| {
             DiffHeaderLayout::new(pen, &text.view(comparison), page.width as f32)
         });
-        let body = PixelRect {
+        let below_header = PixelRect {
             top: page.top + header.height,
             height: page.height.saturating_sub(header.height),
             ..page
+        };
+        // Рядом стоят две версии, и одна колонка авторов не сказала бы, о какой из них речь.
+        let column = views.read::<AuthorsColumn>(&());
+        let column = column.filter(|_| !comparison.is_split && comparison.history.is_none());
+        let authors_width = column.map_or(0, |column| {
+            blame_column_width(*column, views.style().scale.ui, page.width)
+        });
+        let authors = PixelRect {
+            width: authors_width,
+            ..below_header
+        };
+        let body = PixelRect {
+            left: page.left + authors_width,
+            width: page.width - authors_width,
+            ..below_header
         };
 
         Some(Parts {
             history,
             header,
             page,
+            authors,
             body,
         })
     }
@@ -247,7 +333,12 @@ impl Diffs {
         let (header_spot, body_spot) = match hovered {
             Some(DiffTabSpot::Header(spot)) => (Some(spot), None),
             Some(DiffTabSpot::Body(spot)) => (None, Some(spot)),
-            Some(DiffTabSpot::Scrollbar | DiffTabSpot::History(_)) | None => (None, None),
+            Some(DiffTabSpot::Author(_) | DiffTabSpot::Scrollbar | DiffTabSpot::History(_))
+            | None => (None, None),
+        };
+        let removed_note = match body_spot {
+            Some(DiffSpot::Removed { line, .. }) => comparison.old_blame(line).map(|it| it.note()),
+            _ => None,
         };
         let list_spot = match hovered {
             Some(DiffTabSpot::History(spot)) => Some(spot),
@@ -266,6 +357,14 @@ impl Diffs {
             let width = parts.page.width as f32;
             (parts.header).paint(painter, &header, (width, header_spot));
         });
+        if parts.authors.width > 0 {
+            let hovered_row = match hovered {
+                Some(DiffTabSpot::Author(row)) => Some(row),
+                _ => None,
+            };
+            let authors_place = (parts.authors, hovered_row);
+            comparison.paint_authors(&mut painter, authors_place, now, self.tab_width(views));
+        }
         let size = (parts.body.width, parts.body.height);
         painter.part(parts.body, |painter| {
             if let Content::Note(note) = &comparison.content {
@@ -280,7 +379,11 @@ impl Diffs {
 
                 return painter.notice(size, &notice);
             }
-            let Some(view) = comparison.view(body_spot, now, self.tab_width(views)) else {
+            let Some(view) = comparison.view(
+                (body_spot, removed_note.as_deref()),
+                now,
+                self.tab_width(views),
+            ) else {
                 let background = style.theme.background;
 
                 return painter
@@ -373,6 +476,9 @@ impl Diffs {
                 ..on_spot(DiffTabSpot::Header(spot))
             };
         }
+        if at.x < parts.body.left as f64 {
+            return comparison.author_hit(parts.authors, at, now, views);
+        }
         let point = (at.x - parts.body.left as f64, at.y - parts.body.top as f64);
         let size = (parts.body.width, parts.body.height);
         let scale = views.style().scale;
@@ -380,14 +486,14 @@ impl Diffs {
         if is_scrollable && point.0 >= scrollbar::left_edge(size.0, scale) as f64 {
             return on_spot(DiffTabSpot::Scrollbar);
         }
-        let Some(view) = comparison.view(None, now, self.tab_width(views)) else {
+        let Some(view) = comparison.view((None, None), now, self.tab_width(views)) else {
             return HitInfo::default();
         };
         let spot = with_measuring_pen(views.style(), views.fonts(), |pen| {
             view.under(pen, point, size)
         });
         match spot {
-            Some(spot @ DiffSpot::Change(_)) => HitInfo {
+            Some(spot @ (DiffSpot::Change(_) | DiffSpot::Removed { .. })) => HitInfo {
                 cursor_icon: CursorIcon::Default,
                 ..on_spot(DiffTabSpot::Body(spot))
             },
@@ -415,7 +521,10 @@ impl Diffs {
                     DiffTabSpot::History(spot) => self.history_press(path, (spot, at, clicks), cx),
                     DiffTabSpot::Body(DiffSpot::Fold(line)) => self.expand(path, line, cx),
                     DiffTabSpot::Body(DiffSpot::Revert(change)) => self.revert(change, cx),
-                    DiffTabSpot::Body(DiffSpot::Change(change)) => {
+                    DiffTabSpot::Author(row) => self.show_author_history(path, row, cx),
+                    DiffTabSpot::Body(
+                        DiffSpot::Change(change) | DiffSpot::Removed { change, .. },
+                    ) => {
                         self.edit_comparison(path, cx, |comparison| comparison.current = change);
                     }
                     DiffTabSpot::Scrollbar => {
@@ -459,6 +568,14 @@ impl Diffs {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Показывает историю строки, автор которой подписан в ряду `row`.
+    fn show_author_history(&mut self, path: &PathBuf, row: usize, cx: &mut Cx<Self>) {
+        let place = (self.comparison.get(path)).and_then(|it| it.committed_place(row));
+        if let Some((file, line)) = place {
+            self.show_committed_line(file, line, cx);
         }
     }
 
@@ -549,7 +666,7 @@ impl Diffs {
         else {
             return 0.0;
         };
-        let view = comparison.view(None, now, self.tab_width(views));
+        let view = comparison.view((None, None), now, self.tab_width(views));
 
         let longest_line = comparison.longest_line(self.tab_width(views));
 

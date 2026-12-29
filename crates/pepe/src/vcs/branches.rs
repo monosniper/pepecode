@@ -23,7 +23,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Vcs,
-    msg::{BranchBase, ListedBranch, RemoteAction, VcsMsg},
+    msg::{BranchBase, BranchChange, ListedBranch, RemoteAction, VcsMsg},
     output_or_none,
     view::{BranchLabel, OpenedRequest},
 };
@@ -382,8 +382,10 @@ impl Vcs {
             Some(Row::Branch(branch)) => {
                 self.branches.remove(&(), cx);
                 match purpose {
-                    Purpose::Switch => self.request_switch(branch.name, branch.remote, cx),
-                    Purpose::Merge => self.merge_branch(&branch, cx),
+                    Purpose::Switch => self.start_switch(branch.name, branch.remote, cx),
+                    Purpose::Merge => {
+                        self.start_branch_change(BranchChange::Merge(branch), cx);
+                    }
                 }
             }
             Some(Row::Separator | Row::Title(_) | Row::More(_)) | None => {}

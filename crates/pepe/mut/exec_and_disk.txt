@@ -207,8 +207,8 @@
 
 # exec_and_disk.1.36 под вопросом о диске текст правится
 @ texts/edit.rs
--        if command.changes_text() && Self::is_read_only(path, cx) {
-+        if command.changes_text() && Self::is_read_only(path, cx) && false {
+-        if command.changes_text() && Self::refuse_edit(path, UiText::EditNotEditable, cx) {
++        if false {
 
 # exec_and_disk.1.37 журнал режется на один кусок
 @ texts/journal.rs

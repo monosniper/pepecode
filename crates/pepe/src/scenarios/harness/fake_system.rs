@@ -954,6 +954,10 @@ impl System for FakeSystem {
         pepe_lib::vcs::points::write_working_tree(toplevel, git_dir)
     }
 
+    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), String> {
+        pepe_lib::vcs::unfinished_update::release_index(toplevel, git_dir)
+    }
+
     fn make_point(
         &self,
         toplevel: &Path,

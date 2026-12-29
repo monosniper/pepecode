@@ -1,24 +1,36 @@
 //! Сценарии режима MR: окошко "Открыть MR", вкладки панели, возврат в проект.
 
+use pepe_core::{Command, TextPosition};
 use pepe_lib::vcs::merge_requests::{InfoRefusal, PreparedRequest, RECENT_FILE, RequestInfo};
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{Phrase, UiText, t},
+};
 
 use super::{
     harness::Harness,
+    probes::{ObserverLog, ObserverProbeMsg},
     vcs::{REQUEST_LINK, git, head, press, review_window, spinner_turns, words},
 };
 use crate::{
     exec::{
-        ComponentCall, ComponentId, panic_injection, place_of,
+        ComponentCall, ComponentId,
+        input::{Button, KeyAction},
+        panic_injection, place_of,
         view::{AreaId, AreaKey, Point, WorkIndicator, WorkIndicators},
     },
+    file_ops::msg::FileOpsMsg,
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     panes::view::ShownFiles,
-    status::view::{SPINNER_INTERVAL, STATUS_AREA},
+    popup::view::OpenMenu,
+    status::{
+        msg::StatusMsg,
+        view::{SPINNER_INTERVAL, STATUS_AREA},
+    },
     texts::{
         msg::{JumpCause, TextsMsg},
-        view::{Caret, Viewport},
+        view::{Caret, Text, Viewport},
     },
     vcs::view::TOASTS_AREA,
 };
@@ -438,6 +450,241 @@ fn hidden_line_unfolds_when_it_is_visited() {
     });
 }
 
+/// Подписи свёрнутых неизменённых строк в тексте a.txt, сверху вниз.
+fn folded(h: &Harness) -> Vec<String> {
+    let is_label = |text: &String| text.ends_with("без изменений");
+
+    code(h).into_iter().filter(is_label).collect()
+}
+
+/// Правит a.txt в обход запрета, как команда другого компонента: заменяет в строке `line` символы
+/// до `end` на `text`.
+fn edit_line(h: &mut Harness, (line, end): (usize, usize), text: &str) {
+    let path = h.path("a.txt");
+    let revision = h.see::<Text>(&path).unwrap().revision();
+    let at = |column| TextPosition { line, column };
+    h.exec.send(TextsMsg::EditTogether {
+        path,
+        revision,
+        command: Command::Replace(vec![(at(0), at(end), text.into())]),
+        group: 0,
+    });
+}
+
+/// Правка и её отмена не раскрывают неизменённых строк: пересчитан только кусок рядом с ней, а
+/// раскрытое пользователем остаётся раскрытым.
+#[test]
+fn edits_leave_the_unchanged_lines_folded() {
+    both_long(|h| {
+        let labels = |counts: &[usize]| -> Vec<String> {
+            let label = |count: &usize| Phrase::UnchangedLines(*count).to_string();
+
+            counts.iter().map(label).collect()
+        };
+        h.resize(1200.0, 2000.0);
+        assert_eq!(folded(h), labels(&[16, 13, 16]));
+        let area = h.text_area("a.txt");
+        h.click_label(&area, &labels(&[13])[0]);
+        h.settle();
+        assert_eq!(folded(h), labels(&[16, 16]));
+        for (line, end, text, counts) in [
+            // Строка рядом с изменением: свёртки целы и до нового сравнения.
+            (22, 0, "x", [16, 16]),
+            (22, 1, "", [16, 16]),
+            // Новая строка сдвигает всё, что ниже.
+            (21, 0, "новая\n", [16, 16]),
+            // Посреди раскрытого: обе половины остаются раскрытыми.
+            (30, 0, "x", [16, 16]),
+            (30, 1, "", [16, 16]),
+            // Последняя видимая строка над свёрнутым.
+            (0, 1, "С", [13, 16]),
+            (0, 1, "с", [16, 16]),
+        ] {
+            edit_line(h, (line, end), text);
+            assert_eq!(folded(h).len(), 2, "{line} {text}: {:?}", folded(h));
+            h.settle();
+            assert_eq!(folded(h), labels(&counts), "{line} {text}");
+            assert!(code(h).contains(&"строка 30".into()), "{line} {text}");
+        }
+    });
+}
+
+/// Файл запроса сменился на диске: свёрнутое остаётся свёрнутым, раскрытое - раскрытым.
+#[test]
+fn reread_file_keeps_its_folds() {
+    both_long(|h| {
+        h.resize(1200.0, 2000.0);
+        let area = h.text_area("a.txt");
+        h.click_label(&area, &Phrase::UnchangedLines(13).to_string());
+        h.settle();
+        let new = h.text("a.txt").replace("строка 50\n", "линия 50\n");
+        h.change_on_disk("a.txt", &new);
+        h.settle();
+        assert!(code(h).contains(&"линия 50".into()), "{:?}", code(h));
+        assert!(code(h).contains(&"строка 30".into()));
+        assert_eq!(folded(h)[0], Phrase::UnchangedLines(16).to_string());
+        assert!(!code(h).contains(&"строка 10".into()));
+    });
+}
+
+fn refusals(h: &Harness) -> Vec<UiText> {
+    h.see::<ObserverLog>(&())
+        .map_or(Vec::new(), |log| log.refused.clone())
+}
+
+/// Файл запроса только читают: ни одна правка не проходит, а причина сказана один раз.
+#[test]
+fn files_of_the_request_are_not_edited() {
+    both_requests(|h| {
+        h.open("app/a.txt", false);
+        h.settle();
+        let text = h.text("app/a.txt");
+        let refusal = t(UiText::RequestReadOnly);
+        h.type_in("правка");
+        assert_eq!(h.notice(), Some((refusal, Tone::Plain)));
+        assert_eq!(refusals(h), [UiText::RequestReadOnly], "не на каждую букву");
+        assert_eq!(h.text("app/a.txt"), text);
+        h.key("Ctrl+C");
+        for keys in [
+            "Enter",
+            "Backspace",
+            "Delete",
+            "Tab",
+            "Shift+Tab",
+            "Ctrl+V",
+            "Ctrl+X",
+            "Ctrl+D",
+            "Alt+Down",
+            "Ctrl+Z",
+            "Ctrl+Shift+Z",
+            "Ctrl+Alt+L",
+            "Shift+F6",
+        ] {
+            // Движение курсора убирает прежнее сообщение.
+            h.key("Right");
+            assert_eq!(h.notice(), None, "{keys}");
+            press(h, keys);
+            assert_eq!(h.notice(), Some((refusal, Tone::Plain)), "{keys}");
+            assert_eq!(h.text("app/a.txt"), text, "{keys}");
+        }
+        assert!(!h.is_dirty("app/a.txt"));
+        h.key("Right");
+        h.compose("ё", 1);
+        h.commit("ё");
+        assert_eq!(h.text("app/a.txt"), text, "IME");
+        assert_eq!(h.notice(), Some((refusal, Tone::Plain)));
+    });
+}
+
+/// Курсор, выделение, копирование и поиск в файле запроса работают, а в меню нет правок.
+#[test]
+fn files_of_the_request_are_read_as_usual() {
+    both_requests(|h| {
+        h.open("app/a.txt", false);
+        h.settle();
+        h.key("Ctrl+Home");
+        h.key("Down");
+        h.key("Shift+End");
+        press(h, "Ctrl+C");
+        assert_eq!(h.copied_text().as_deref(), Some("два"));
+        press(h, "Ctrl+F");
+        press(h, "Ctrl+A");
+        h.type_in("четыре");
+        h.settle();
+        press(h, "Enter");
+        assert_eq!(h.notice(), None);
+        assert_eq!(caret_line(h, "app/a.txt"), 3);
+        press(h, "Esc");
+        h.click_at(h.code("app/a.txt", (3, 1)), Button::Right);
+        h.settle();
+        let menu = h.see::<OpenMenu>(&()).unwrap();
+        let texts = menu.texts();
+        let has = |action: KeyAction| texts.contains(&action.name());
+        assert!(has(KeyAction::GitFileHistory), "{texts:?}");
+        for edit in [KeyAction::EditPaste, KeyAction::EditMoveLineUp] {
+            assert!(!has(edit), "{texts:?}");
+        }
+    });
+}
+
+/// Замена и действия с файлами в дереве копию просмотра тоже не меняют.
+#[test]
+fn request_is_not_changed_from_the_panels() {
+    both_requests(|h| {
+        let refusal = Some((t(UiText::RequestReadOnly), Tone::Plain));
+        h.open("app/a.txt", false);
+        h.settle();
+        let text = h.text("app/a.txt");
+        let line = AreaKey {
+            component: ComponentId::Search,
+            area: AreaId::InputLine,
+        };
+        press(h, "Ctrl+R");
+        h.type_in("ноль");
+        h.key("Tab");
+        h.type_in("два");
+        h.settle();
+        h.click_label(&line, t(UiText::ReplaceAll));
+        h.settle();
+        assert_eq!(h.notice(), refusal);
+        press(h, "Esc");
+        press(h, "Esc");
+        press(h, "Ctrl+Shift+R");
+        h.type_in("ноль");
+        h.key("Shift+Tab");
+        h.type_in("зет");
+        h.wait(1000);
+        h.settle();
+        h.click_label(&line, t(UiText::ReplaceAll));
+        h.settle();
+        assert_eq!(h.notice(), refusal);
+        assert_eq!(h.on_disk("z.txt"), "зет\n");
+        assert_eq!(h.text("app/a.txt"), text);
+        press(h, "Esc");
+        h.exec.send(StatusMsg::Clear);
+        let path = h.path("z.txt");
+        for msg in [
+            FileOpsMsg::Rename {
+                path: path.clone(),
+                is_dir: false,
+            },
+            FileOpsMsg::CreateFolder { base: h.path("") },
+            FileOpsMsg::Trash(vec![(path.clone(), false)]),
+            FileOpsMsg::Transfer {
+                paths: vec![path],
+                dir: h.path("app"),
+                copy: true,
+            },
+            FileOpsMsg::Paste { dir: h.path("app") },
+        ] {
+            let shown_msg = format!("{msg:?}");
+            h.exec.send(StatusMsg::Clear);
+            h.exec.send(msg);
+            h.settle();
+            assert_eq!(h.notice(), refusal, "{shown_msg}");
+        }
+        let tabs = h.tabs();
+        h.exec.send(TextsMsg::New {
+            folder: Some(h.path("app")),
+        });
+        h.settle();
+        assert_eq!(h.tabs(), tabs);
+        // Безымянная вкладка к запросу не относится.
+        press(h, "Ctrl+N");
+        assert_ne!(h.tabs(), tabs);
+        h.exec.send(StatusMsg::Clear);
+        h.type_in("заметка");
+        assert_eq!(h.notice(), None);
+        // Записать её можно, но не в файлы запроса; окно открывается на своём проекте.
+        h.answer_save_dialog(Ok(Some(h.path("z.txt"))));
+        press(h, "Ctrl+S");
+        assert_eq!(h.notice(), refusal);
+        assert_eq!(h.on_disk("z.txt"), "зет\n");
+        let folder = h.save_dialogs().pop().and_then(|(folder, _)| folder);
+        assert_eq!(folder, Some(h.state_file("дом")));
+    });
+}
+
 /// Файл, который запрос не менял, открыт как обычно.
 #[test]
 fn untouched_file_has_no_diff() {
@@ -570,19 +817,19 @@ fn next_request_replaces_the_opened_one() {
     });
 }
 
-/// О правках в открытом запросе спрашивают до того, как сменятся файлы.
+/// О правках в безымянной вкладке спрашивают до того, как сменятся файлы запроса.
 #[test]
 fn edits_of_the_opened_request_are_asked_about() {
     both_requests(|h| {
         add_other_request(h);
-        h.open("app/a.txt", false);
-        h.settle();
+        press(h, "Ctrl+N");
         h.type_in("правка");
+        let tabs = h.tabs();
         open_other_request(h);
         assert_eq!(opened_number(h), Some(4812));
         press(h, "Esc");
         assert_eq!(opened_number(h), Some(4812));
-        assert!(h.text("app/a.txt").contains("правка"));
+        assert_eq!(h.tabs(), tabs);
         assert!(!h.git(|git| git.calls.contains(&"lay out 77".to_owned())));
         open_other_request(h);
         h.click_label(&QUESTION, t(UiText::DontSave));
@@ -889,6 +1136,27 @@ fn failed_download_is_not_told_twice() {
     });
 }
 
+/// Пока GitLab отвечает о новой ссылке, выбран недавний запрос: поздний ответ его не вытесняет.
+#[test]
+fn late_title_does_not_replace_the_chosen_request() {
+    both_requests(|h| {
+        let recent = h.git(|git| git.prepared.clone());
+        paste_new_link(h, Ok(Some(info("Кэш сессий", "trunk"))));
+        let title_works = h.run_works();
+        h.receive_all();
+        h.git(|git| (git.failing, git.prepared) = (Some("cat-file"), recent));
+        h.key("Down");
+        h.key("Enter");
+        work_once(h);
+        h.git(|git| git.failing = None);
+        h.finish(title_works);
+        h.receive_all();
+        h.settle();
+        assert_eq!(opened_number(h), Some(4812));
+        assert!(!is_download_started(h));
+    });
+}
+
 /// Недавнего запроса в кэше уже нет: Enter скачивает его снова, помня название.
 #[test]
 fn forgotten_recent_request_is_downloaded_again() {
@@ -904,5 +1172,29 @@ fn forgotten_recent_request_is_downloaded_again() {
         h.git(|git| git.failing = None);
         h.settle();
         assert_eq!(opened_number(h), Some(4812));
+    });
+}
+
+/// Открытый запрос стоит перед сообщением и ходом работы: они появляются и пропадают, а он на месте.
+#[test]
+fn number_of_the_request_stands_before_the_work() {
+    both_requests(|h| {
+        let left_of = |h: &Harness, text: &str| {
+            let texts = h.exec.drawn(&STATUS_AREA).next().unwrap().texts();
+            let found = texts.iter().find(|it| it.text == text);
+
+            found.map(|it| it.left).unwrap_or_else(|| panic!("{text}"))
+        };
+        let request = Phrase::RequestInStatus(4812).to_string();
+        let place = left_of(h, &request);
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.exec.send(ObserverProbeMsg::StartWork(
+            WorkIndicator::Searching,
+            "работа",
+        ));
+        assert_eq!(left_of(h, &request), place);
+        assert!(place < left_of(h, "сказано"));
+        assert!(left_of(h, "сказано") < left_of(h, t(UiText::WorkSearching)));
+        h.exec.send(ObserverProbeMsg::CancelWork("работа"));
     });
 }

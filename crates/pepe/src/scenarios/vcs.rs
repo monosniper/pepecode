@@ -61,19 +61,19 @@ pub struct Git {
     objects: Objects,
 }
 
-/// Поддельный `git lfs pull`.
+/// Поддельная программа `git lfs`: `fetch` сообщает ход или отказывает, `checkout` меняет файл.
 #[derive(Default)]
 pub struct Lfs {
-    /// Что он запишет на место указателя; `None` - ничего.
+    /// Что она запишет на место указателя; `None` - ничего.
     pub content: Option<Vec<u8>>,
     /// Отказ сервера; пустой - его нет.
     pub refusal: &'static str,
-    /// Ход, о котором он сообщит, в процентах.
+    /// Ход, о котором она сообщит, в процентах.
     pub percents: Vec<usize>,
 }
 
 impl Lfs {
-    fn pull(&self, dir: &Path, path: &str, observer: &Observer) -> UserResult {
+    fn fetch(&self, observer: &Observer) -> UserResult {
         for &percent in &self.percents {
             (observer.on_percent)(percent);
         }
@@ -84,11 +84,19 @@ impl Lfs {
         if !self.refusal.is_empty() {
             return UserResult::Refused { output, log };
         }
+
+        UserResult::Done { output, log }
+    }
+
+    fn checkout(&self, dir: &Path, path: &str) -> UserResult {
         if let Some(content) = &self.content {
             std::fs::write(dir.join(path), content).unwrap();
         }
 
-        UserResult::Done { output, log }
+        UserResult::Done {
+            output: String::new(),
+            log: String::new(),
+        }
     }
 }
 
@@ -127,8 +135,14 @@ impl Git {
         if self.is_failing(arguments) {
             return Err("нет ответа".into());
         }
-        if let [.., "lfs" | "chosen-lfs", "pull", "--include", path] = arguments {
-            return Ok(self.lfs.pull(dir, path, observer));
+        match arguments {
+            [.., "lfs" | "chosen-lfs", "fetch", "--include", _] => {
+                return Ok(self.lfs.fetch(observer));
+            }
+            [.., "lfs" | "chosen-lfs", "checkout", path] => {
+                return Ok(self.lfs.checkout(dir, path));
+            }
+            _ => {}
         }
         let author = ["-c", "user.name=Мария Котова", "-c", "user.email=m@k"];
         let arguments = [&author[..], arguments].concat();
@@ -942,8 +956,7 @@ fn changes_not_received_are_told_about_and_asked_again() {
         assert!(notice.contains("a.txt"), "{notice}");
         assert_eq!(tone, Tone::Error);
         h.git(|git| git.failing = None);
-        h.key("Ctrl+End");
-        h.key("x");
+        h.change_on_disk("a.txt", "1\n2\nтри\n4\n5\n6\nx");
         h.settle();
         assert_eq!(h.changed_lines("a.txt"), [2, 6]);
     });

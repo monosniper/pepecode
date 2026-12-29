@@ -24,6 +24,7 @@ use crate::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
+    vcs::view::OpenedRequest,
 };
 
 const REPLACE_PROJECT: RequestSlot = RequestSlot::new("swap");
@@ -85,6 +86,9 @@ impl Search {
         };
         if grep.is_searching || self.is_replacing || grep.lines.is_empty() {
             return;
+        }
+        if cx.read::<OpenedRequest>(&()).is_some() {
+            return cx.refuse(UiText::RequestReadOnly);
         }
         let (Some(query), Some(replacement_field), Some(root), Ok(scope)) = (
             &line.query,

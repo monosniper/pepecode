@@ -1,14 +1,20 @@
 //! Очередь команд git, которые меняют репозиторий. Идёт одна команда, остальные ждут; ход идущей
-//! виден в строке статуса, и нажатие на него её останавливает.
+//! виден в строке статуса, и пока она только загружает или отправляет, её можно остановить.
 
-use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Instant};
+use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
-use pepe_lib::vcs::{remotes::RemoteBranch, repository::Operation};
+use pepe_lib::vcs::{
+    remotes::RemoteBranch,
+    repository::Operation,
+    stop::{StopSwitch, stop_signal},
+};
+use pepe_ui::text::{UiText, t};
 
 use super::{
     Vcs,
     branch_actions::BranchSwitch,
-    msg::{GitWrite, PushPlan, VcsMsg, WriteResult},
+    msg::{CHANGE_STARTED, GitWrite, PushPlan, UnfinishedUpdate, VcsMsg, WriteResult},
+    view::{RunningGitWrite, RunningGitWriteView},
 };
 use crate::{
     exec::{
@@ -16,7 +22,8 @@ use crate::{
         view::{Activity, ActivityView, WorkIndicator},
         work::{Answer, Query, WorkQueue},
     },
-    system::Observer,
+    status::msg::StatusMsg,
+    system::UserResult,
 };
 
 /// Зачем нужна запись: кому и что сказать, когда она кончится.
@@ -27,6 +34,8 @@ pub(super) enum Purpose {
     Switch(String),
     /// Загрузка ветки с сервера и перемотка на неё.
     Update(RemoteBranch),
+    /// Конец прерванного обновления.
+    FinishUpdate(Box<UnfinishedUpdate>),
     /// Слияние с парой на сервере; с `then_push_to` - чтобы потом отправить этому удалённому.
     MergeServer {
         then_push_to: Option<String>,
@@ -67,11 +76,12 @@ pub(super) struct RunningWrite {
     purpose: Purpose,
     changes_files: bool,
     indicator: Option<WorkIndicator>,
+    /// Подпись после первого шага.
+    change_indicator: Option<WorkIndicator>,
     started_at: Instant,
     percent: Option<usize>,
-    can_stop: bool,
-    /// Живо, пока команду не попросили остановиться.
-    keep_going: Option<Arc<()>>,
+    /// Есть, пока команду можно остановить и об этом ещё не просили.
+    stop_switch: Option<StopSwitch>,
 }
 
 impl Purpose {
@@ -94,8 +104,16 @@ impl ComputeView<Activity> for RunningWrite {
             indicator: self.indicator?,
             since: self.started_at,
             percent: self.percent.map(|percent| percent as u64),
-            can_stop: self.can_stop && self.keep_going.is_some(),
+            can_stop: self.stop_switch.is_some(),
         })
+    }
+}
+
+impl ComputeView<RunningGitWrite> for RunningWrite {
+    fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> RunningGitWriteView {
+        RunningGitWriteView {
+            can_stop: self.stop_switch.is_some(),
+        }
     }
 }
 
@@ -147,33 +165,35 @@ impl Vcs {
         };
         self.write_count += 1;
         let number = self.write_count;
-        let keep_going = Arc::new(());
-        let is_needed = Arc::downgrade(&keep_going);
+        let (stop_switch, stop_signal) = stop_signal();
+        // Переключение ветки не останавливается, даже пока оно загружает её с сервера.
+        let can_stop = write.can_stop() && purpose.target_branch().is_none();
+        if !can_stop {
+            stop_signal.start_change();
+        }
         let running_write = RunningWrite {
             number,
             root: self.root.clone(),
             purpose,
             changes_files: write.changes_files,
-            indicator: write.indicator,
+            indicator: write.first_indicator.or(write.indicator),
+            change_indicator: write.indicator,
             started_at: cx.now,
             percent: None,
-            can_stop: write.can_stop,
-            keep_going: Some(keep_going),
+            stop_switch: can_stop.then_some(stop_switch),
         };
         let root = self.root.clone();
         self.running_write
             .insert(ComponentId::Vcs, running_write, cx);
         let query = Query::with_progress(WorkQueue::GitWrites, move |system, report, _| {
-            let observer = Observer {
-                on_percent: report,
-                is_needed: &|| is_needed.strong_count() > 0,
-            };
-
-            write.run(system, &root, &observer)
+            write.run(system, &root, &stop_signal, report)
         });
         cx.query_with_progress(
             query.must_finish(),
-            move |percent| VcsMsg::WriteProgress(number, percent),
+            move |percent| match percent {
+                CHANGE_STARTED => VcsMsg::ChangeStarted(number),
+                percent => VcsMsg::WriteProgress(number, percent),
+            },
             move |answer| VcsMsg::WriteFinished(number, answer),
         );
     }
@@ -205,12 +225,25 @@ impl Vcs {
         });
     }
 
-    /// Нажали на ход записи: останавливает её, если это не опасно.
-    pub(super) fn stop_write(&mut self, cx: &mut Cx<Self>) {
+    /// Работа начала менять репозиторий: остановить её больше нельзя.
+    pub(super) fn change_started(&mut self, number: u64, cx: &mut Cx<Self>) {
         if let Some(running_write) = self.running_write.get_mut(&ComponentId::Vcs, cx)
-            && running_write.can_stop
+            && running_write.number == number
         {
-            running_write.keep_going = None;
+            running_write.stop_switch = None;
+            if running_write.indicator != running_write.change_indicator {
+                running_write.indicator = running_write.change_indicator;
+                running_write.percent = None;
+            }
+        }
+    }
+
+    /// Просит остановиться идущую работу, если она ещё только загружает или отправляет.
+    pub(super) fn stop_write(&mut self, cx: &mut Cx<Self>) {
+        let stop_switch = (self.running_write.get_mut(&ComponentId::Vcs, cx))
+            .and_then(|running_write| running_write.stop_switch.take());
+        if let Some(stop_switch) = stop_switch {
+            stop_switch.stop();
         }
     }
 
@@ -250,8 +283,12 @@ impl Vcs {
             _ if !is_same_project => {}
             Purpose::Switch(name) => self.handle_switch_result(&name, result, cx),
             Purpose::Update(branch) => self.handle_update_result(branch, result, cx),
+            Purpose::FinishUpdate(update) => self.update_finished(*update, result, cx),
             Purpose::MergeServer { then_push_to } => self.server_merged(then_push_to, result, cx),
             Purpose::Apply(operation) => self.handle_merge_result((operation, false), result, cx),
+            Purpose::ShowServerCommits(_) if matches!(result, Ok(UserResult::Stopped)) => {
+                cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+            }
             Purpose::ShowServerCommits(pair) => self.read_server_commits(pair, &result, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),
             Purpose::Abort => self.aborted(result, cx),

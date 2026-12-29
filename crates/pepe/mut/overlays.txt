@@ -44,7 +44,7 @@
 
 # overlays.16 клавиша рвёт счёт нажатий и вне текста
 @ exec/input/pointer.rs
--        let has_key_between = std::mem::take(&mut self.key_since_click) && spot == HitSpot::Text;
+-        let has_key_between = std::mem::take(&mut self.key_since_click) && spot.is_text();
 +        let has_key_between = std::mem::take(&mut self.key_since_click);
 
 # overlays.17 окошко веток - под экраном настроек

@@ -244,8 +244,8 @@
 
 # input.4.47 полоса прокрутки под указателем останавливает выделение мышью
 @ texts/pointer.rs
--        if views.captured_source(&area) == Some(HitSpot::Text) {
-+        if views.captured_source(&area) == Some(HitSpot::Text) && !open_text.is_outside_text(at, rect, now, views) {
+-        if (views.captured_source(&area)).is_some_and(HitSpot::is_text) {
++        if (views.captured_source(&area)).is_some_and(HitSpot::is_text) && !open_text.is_outside_text(at, rect, now, views) {
 
 # input.4.48 после отпускания вид указателя - ещё захваченного
 @ exec/input/pointer/hover.rs
@@ -256,9 +256,8 @@
 
 # input.4.49 колесо убирает сообщение
 @ status/mod.rs
--            Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
 +            Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Wheel)) => self.clear_notice(cx),
-+Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
+             Event::Exec(ExecEvent::UserInput(_)) => {
 
 # input.4.50 размер кода меняется молча
 @ config/mod.rs

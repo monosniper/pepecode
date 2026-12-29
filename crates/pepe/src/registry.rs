@@ -194,8 +194,10 @@ macro_rules! view_types {
             ViewerContent: viewer_content = crate::viewers::view::ViewerContent;
             BranchLabel: branch_label = crate::vcs::view::BranchLabel;
             BlameColumn: blame_column = crate::vcs::view::BlameColumn;
+            AuthorsColumn: authors_column = crate::vcs::view::AuthorsColumn;
             OpenedRequest: opened_request = crate::vcs::view::OpenedRequest;
             Repository: repository = crate::vcs::view::Repository;
+            RunningGitWrite: running_git_write = crate::vcs::view::RunningGitWrite;
             LfsPointers: lfs_pointers = crate::vcs::view::LfsPointers;
             LfsPull: lfs_pull = crate::vcs::view::LfsPull;
             ChangedFiles: changed_files = crate::changes::view::ChangedFiles;

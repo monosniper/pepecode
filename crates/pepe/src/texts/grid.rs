@@ -3,12 +3,12 @@
 
 use std::{ops::Range, sync::Arc};
 
-use pepe_core::{Editor, Inlay, TextPosition, bidi::Direction};
+use pepe_core::{Editor, Gap, Inlay, TextPosition, bidi::Direction};
 use pepe_ui::draw::{
     DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
     code::{
-        NOTE_MIN, folded_lines_label, gutter_width, icons_width, inlays_between, note_left,
-        seek_line,
+        NOTE_MIN, folded_lines_label, folded_span, gutter_width, icons_width, inlays_between,
+        note_left, seek_line,
     },
     work_counts::{CountedLayout, count_layout},
 };
@@ -150,10 +150,40 @@ impl<'a> RowLayout<'a> {
         if !self.is_line_end(row) || self.rendered_docblock(decorations, row.line).is_some() {
             return None;
         }
-        let (style, grid) = (self.style, self.grid);
         let folded_label = folded_lines_label(self.editor, row.line);
         let text_end = self.text_right(row);
-        let left = note_left(text_end, grid.cell, folded_label.as_deref(), style.scale.ui);
+
+        self.fitted_note(text, (text_end, row.top), folded_label.as_deref(), width)
+    }
+
+    /// Подпись удалённой строки `line`, ряд которой начинается на высоте `top`: её автор. Вместе с
+    /// раскладкой возвращает и весь текст подписи.
+    pub(super) fn removed_note(
+        &self,
+        decorations: &TextDecorations,
+        (line, top): (usize, i32),
+        width: usize,
+    ) -> Option<(String, Arc<Line>, (f32, i32))> {
+        let diff = decorations.inline_diff.as_ref()?;
+        let text = diff.old_blame(line)?.note();
+        let tab_width = self.editor.indentation().tab_width;
+        let (_, laid_line) = diff.lay_old_line(line, tab_width, (self.fonts, self.style.scale));
+        let text_end = self.grid.gutter - self.grid.shift + laid_line.width();
+        let (laid_note, at) = self.fitted_note(&text, (text_end, top), None, width)?;
+
+        Some((text, laid_note, at))
+    }
+
+    /// Раскладывает подпись `text` ряда с верхом `top`, текст которого кончается в `text_end`.
+    fn fitted_note(
+        &self,
+        text: &str,
+        (text_end, top): (f32, i32),
+        folded_label: Option<&str>,
+        width: usize,
+    ) -> Option<(Arc<Line>, (f32, i32))> {
+        let (style, grid) = (self.style, self.grid);
+        let left = note_left(text_end, grid.cell, folded_label, style.scale.ui);
         let available_width = scrollbar::left_edge(width, style.scale) as f32 - left;
         if available_width < NOTE_MIN * grid.cell {
             return None;
@@ -161,17 +191,54 @@ impl<'a> RowLayout<'a> {
         let line = self
             .fonts
             .fit(Face::Caption, text, available_width, style.scale);
-        let top = style.scale.centered(Face::Caption, row.top, grid.line);
+        let top = style.scale.centered(Face::Caption, top, grid.line);
 
         Some((line, (left, top)))
+    }
+
+    /// Промежутки между строками, видимые в области высотой `height`, и верх каждого.
+    pub(super) fn visible_gaps(&self, height: usize) -> impl Iterator<Item = (Gap, i32)> {
+        let rows = self.visible_rows(height);
+        let last_row = rows.end.saturating_sub(1);
+        let (first_line, last_line) = (
+            self.editor.line_at(rows.start),
+            self.editor.line_at(last_row),
+        );
+        // Свёрнутое под последней видимой строкой кончается дальше неё.
+        let last_line = folded_span(self.editor, last_line).map_or(last_line, |(_, last)| last);
+        let gaps = self.editor.gaps_between(first_line, last_line).iter();
+
+        gaps.map(|gap| (*gap, self.row_top(self.editor.gap_row(gap.next_line))))
+            .filter(move |(gap, top)| {
+                *top < height as i32 && top + (gap.rows * self.grid.line) as i32 > 0
+            })
+    }
+
+    /// Удалённая строка на высоте `y` области: номер в прежнем тексте и верх её ряда.
+    pub(super) fn removed_line(
+        &self,
+        decorations: &TextDecorations,
+        y: f64,
+    ) -> Option<(usize, i32)> {
+        let diff = decorations.inline_diff.as_ref()?;
+        let y = y.floor() as i32;
+        let height = usize::try_from(y + 1).ok()?;
+        let line_height = self.grid.line as i32;
+
+        self.visible_gaps(height).find_map(|(gap, top)| {
+            let change = diff.removed_before(gap.next_line)?;
+            let line = change.old.start + usize::try_from((y - top) / line_height).ok()?;
+            let line_top = top + (y - top) / line_height * line_height;
+
+            change.old.contains(&line).then_some((line, line_top))
+        })
     }
 
     /// Ряды, видимые в области высотой `height`. Свёрнутые строки пропущены, а высокая строка даёт
     /// один ряд.
     pub(super) fn rows(&self, height: usize) -> Vec<Row> {
         let (first, hidden_height) = self.origin();
-        let last = first + (height + hidden_height).div_ceil(self.grid.line);
-        let last = last.min(self.editor.rows());
+        let last = self.visible_rows(height).end;
         let mut rows: Vec<Row> = Vec::with_capacity(last.saturating_sub(first));
         // Направление ищется по всей строке, а рядов в перенесённой бывает много.
         let mut last_direction = None;
@@ -189,6 +256,14 @@ impl<'a> RowLayout<'a> {
         }
 
         rows
+    }
+
+    /// Номера рядов, видимых в области высотой `height`.
+    fn visible_rows(&self, height: usize) -> Range<usize> {
+        let (first, hidden_height) = self.origin();
+        let last = first + (height + hidden_height).div_ceil(self.grid.line);
+
+        first..last.min(self.editor.rows())
     }
 
     /// Первый видимый ряд и сколько точек его высоты ушло за верхний край.

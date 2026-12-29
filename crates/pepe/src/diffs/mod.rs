@@ -107,6 +107,7 @@ impl Component for Diffs {
         ViewTypeId::ChangedFiles,
         ViewTypeId::FilesSincePoint,
         ViewTypeId::Repository,
+        ViewTypeId::AuthorsColumn,
         ViewTypeId::Style,
     ];
     type Msg = DiffsMsg;
@@ -135,7 +136,11 @@ impl Component for Diffs {
             DiffsMsg::FilesListed(page, source, answer) => {
                 self.files_listed(&page, source, answer, cx);
             }
+            DiffsMsg::Blamed(page, side, file, answer) => {
+                self.blames_received(&page, side, &file, answer, cx);
+            }
             DiffsMsg::ShowHistory(request) => self.show_history(request, cx),
+            DiffsMsg::ShowCommittedLine(file, line) => self.show_committed_line(file, line, cx),
             DiffsMsg::HistoryPage(answer) => self.history_page_ready(answer, cx),
             DiffsMsg::HistoryRead(page, answer) => self.history_read(&page, answer, cx),
             DiffsMsg::HistoryPasted(page, text) => self.history_pasted(&page, text, cx),
@@ -192,6 +197,11 @@ impl Component for Diffs {
             }
             ViewId::FilesSincePoint(_) => self.files_changed(cx),
             ViewId::Repository(()) => self.sync_merge_files(cx),
+            ViewId::AuthorsColumn(()) => {
+                if let Some(page) = self.open_comparison().map(|(page, _)| page.clone()) {
+                    self.ask_blames(&page, cx);
+                }
+            }
             ViewId::Style(()) => {
                 let style = cx.style();
                 let pages: Vec<PathBuf> = self.comparison.ids().into_iter().collect();
@@ -278,6 +288,7 @@ impl Component for Diffs {
             merge_text: std::mem::take(&mut self.merge_text),
             ..Diffs::default()
         };
+        self.ask_lost_blames(cx);
         self.refresh(cx);
         self.refresh_history(cx);
     }

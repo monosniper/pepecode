@@ -28,15 +28,19 @@ use crate::{
     },
     panes::view::ShownFiles,
     status::msg::StatusMsg,
+    system::GitOutput,
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
         view::{Caret, Decorations, Journal, LineGaps, LineGapsView, Text},
     },
-    vcs::view::{ComparedCommit, OpenedRequest, compared_commit_of},
+    vcs::view::{
+        CommittedBlames, CommittedFile, ComparedCommit, OpenedRequest, compared_commit_of,
+    },
 };
 
 const OLD_TEXT: &str = "old text";
 const COMPARISON: &str = "comparison";
+const OLD_BLAMES: &str = "old blame";
 
 /// Изменения одного открытого текста.
 pub(super) struct TextChanges {
@@ -58,6 +62,27 @@ pub(super) struct TextChanges {
     pub(super) card: Option<(usize, usize)>,
     /// Сравнение, показанное прямо в тексте: только у запроса на слияние.
     pub(super) inline: Option<Inline>,
+    /// Авторы строк прежнего текста: нужны только сравнению прямо в тексте.
+    pub(super) old_blames: CommittedBlames,
+}
+
+impl TextChanges {
+    /// Файл прежнего текста, с которым найдены изменения; `None` - прежний текст вот-вот сменится.
+    fn compared_file(&self, toplevel: PathBuf) -> Option<CommittedFile> {
+        let is_same_old = match (&self.old, &self.compared_old) {
+            (Some(OldText::Known(old)), Some(compared_old)) => {
+                old.revision() == compared_old.revision()
+            }
+            _ => false,
+        };
+        let (commit, name) = self.source.0.split_once(':').filter(|_| is_same_old)?;
+
+        Some(CommittedFile {
+            toplevel,
+            commit: commit.to_owned(),
+            name: name.to_owned(),
+        })
+    }
 }
 
 impl ComputeView<LineGaps> for TextChanges {
@@ -188,6 +213,7 @@ impl Changes {
                 is_first: true,
                 card: None,
                 inline: None,
+                old_blames: CommittedBlames::default(),
             };
             self.texts.insert(path.clone(), changes, cx);
 
@@ -319,6 +345,61 @@ impl Changes {
             old: compared_old.clone(),
             answer,
         });
+    }
+
+    /// Спрашивает авторов строк, которые удалил запрос на слияние: один раз на прежний текст.
+    pub(super) fn ask_old_blames(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let compared_commit = compared_commit_of(path, &cx.views()).filter(|it| it.is_review);
+        let Some((known_text, compared_commit)) = self.texts.get(path).zip(compared_commit) else {
+            return;
+        };
+        let has_removed_lines = known_text.changes.iter().any(|it| !it.old.is_empty());
+        let file = known_text.compared_file(compared_commit.toplevel);
+        let Some(file) = file.filter(|_| has_removed_lines) else {
+            return;
+        };
+        if known_text.old_blames.is_of(Some(&file)) {
+            return;
+        }
+        let old_blames = CommittedBlames::of(Some(file.clone()));
+        let query = old_blames.query();
+        if let Some(known_text) = self.texts.get_mut(path, cx) {
+            known_text.old_blames = old_blames;
+        }
+        if let Some(query) = query {
+            let slot = RequestSlot::for_file(OLD_BLAMES, path);
+            let path = path.clone();
+            cx.query(query.in_slot(slot), move |answer| {
+                ChangesMsg::OldBlamed(path.clone(), file.clone(), answer)
+            });
+        }
+    }
+
+    pub(super) fn old_blames_received(
+        &mut self,
+        path: &PathBuf,
+        file: &CommittedFile,
+        answer: Answer<GitOutput>,
+        cx: &mut Cx<Self>,
+    ) {
+        let known_text = self.texts.get(path);
+        let old_blames = known_text.and_then(|it| it.old_blames.answered(file, answer));
+        if let Some((known_text, old_blames)) = self.texts.get_mut(path, cx).zip(old_blames) {
+            known_text.old_blames = old_blames;
+            self.sync_inline(path, cx);
+        }
+    }
+
+    /// После сброса ответы, которых ждали, не придут: авторы спрашиваются заново.
+    pub(super) fn ask_lost_blames(&mut self, cx: &mut Cx<Self>) {
+        for path in self.texts.ids() {
+            if let Some(known_text) = self.texts.get_mut(&path, cx)
+                && known_text.old_blames.blames().is_none()
+            {
+                known_text.old_blames = CommittedBlames::default();
+            }
+            self.ask_old_blames(&path, cx);
+        }
     }
 
     fn nothing_to_compare(&self, path: &PathBuf, cx: &mut Cx<Self>) {

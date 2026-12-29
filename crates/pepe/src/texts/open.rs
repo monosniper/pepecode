@@ -5,7 +5,9 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Command, Editor, Gap, IndentationLayer, TextPosition, WrappedLines};
+use pepe_core::{
+    Buffer, Command, Editor, Gap, IndentationLayer, TextPosition, WrappedLines, shifted_fold,
+};
 use pepe_lib::{
     editor::scroll::WheelInput, files::untitled::is_untitled, keymap::Gesture,
     session::file_view_states::FileViewState, viewers::kind::ContentKind,
@@ -448,8 +450,18 @@ impl OpenText {
         if new_revision == old_revision {
             return;
         }
-        match buffer.changes_since(old_revision) {
-            Some(changes) => self.journal.push(changes.copied(), new_revision),
+        let changes: Option<Vec<_>> = (buffer.changes_since(old_revision)).map(|it| it.collect());
+        // Свёртки, о которых просили, уехали вместе со строками. Задетые правкой забываются:
+        // пользователь их не разворачивал, и просившие решат о них заново.
+        let new_place = |fold: &(usize, usize)| match &changes {
+            Some(changes) => shifted_fold(*fold, changes.iter().copied()),
+            None => None,
+        };
+        self.asked_folds = self.asked_folds.iter().filter_map(new_place).collect();
+        match changes {
+            Some(changes) => self
+                .journal
+                .push(changes.into_iter().copied(), new_revision),
             None => self.journal = EditJournal::new(new_revision),
         }
     }
@@ -834,6 +846,9 @@ impl ComputeView<Viewport> for OpenText {
             vertical_animation: self.vertical.animation(),
             horizontal_animation: self.horizontal.animation(),
             rows: layout.rows(area.height),
+            gaps: (layout.visible_gaps(area.height))
+                .map(|(gap, top)| (gap.next_line, top))
+                .collect(),
             grid: layout.grid,
             total: self.editor.rows(),
         }

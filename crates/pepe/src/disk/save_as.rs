@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use pepe_core::Snapshot;
 use pepe_lib::files::untitled::{is_untitled, suggested_name};
 use pepe_lib::infra::panics::internal_error;
-use pepe_ui::text::Phrase;
+use pepe_ui::text::{Phrase, UiText};
 
 use super::{
     Disk, LastWrite, PendingWriteState, SavedContent,
@@ -22,6 +22,7 @@ use crate::{
     status::msg::StatusMsg,
     system::SaveDialog,
     texts::{msg::TextsMsg, view::Text},
+    vcs::view::{OpenedRequest, is_in_request},
 };
 
 const SAVE_DIALOG: RequestSlot = RequestSlot::new("save dialog");
@@ -32,6 +33,14 @@ fn path_of(opening_id: u64, cx: &Cx<Disk>) -> Option<PathBuf> {
         |path: &&PathBuf| (cx.read::<Text>(path)).is_some_and(|text| text.opening_id == opening_id);
 
     cx.ids::<Text>().find(is_same).cloned()
+}
+
+/// Директория, с которой открывается окно: проект, а у открытого запроса на слияние - тот, из
+/// которого его открыли.
+fn project_folder(cx: &Cx<Disk>) -> Option<PathBuf> {
+    let home = cx.read::<OpenedRequest>(&()).map(|request| &request.home);
+
+    home.or_else(|| cx.read::<Project>(&())).cloned()
 }
 
 impl Disk {
@@ -62,7 +71,7 @@ impl Disk {
             let dialog = match is_untitled(path) {
                 true => SaveDialog {
                     folder: (text.save_folder.clone())
-                        .or_else(|| cx.read::<Project>(&()).cloned())
+                        .or_else(|| project_folder(cx))
                         .filter(|folder| !folder.as_os_str().is_empty()),
                     name: suggested_name(path, &text.snapshot.line(0)),
                 },
@@ -85,7 +94,8 @@ impl Disk {
         cx.emit(DiskEvent::SaveAsCancelled);
     }
 
-    /// Файл `target` поверх открытого в другой вкладке с правками не пишется: они бы пропали.
+    /// Файл `target` поверх открытого в другой вкладке с правками не пишется: они бы пропали. Не
+    /// пишется он и в копию просмотра запроса на слияние.
     pub(super) fn place_chosen(
         &mut self,
         answer: Answer<Result<Option<PathBuf>, String>>,
@@ -104,6 +114,11 @@ impl Disk {
                 return self.cancel_save_as(cx);
             }
         };
+        if is_in_request(&target, &cx.views()) {
+            cx.refuse(UiText::RequestReadOnly);
+
+            return self.cancel_save_as(cx);
+        }
         let source = self
             .texts_to_place
             .front()

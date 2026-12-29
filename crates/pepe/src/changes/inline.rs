@@ -2,7 +2,7 @@
 //! шапка с путём и переходом по изменениям, неизменённое свёрнуто.
 
 use std::{
-    collections::BTreeSet,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -10,7 +10,7 @@ use std::{
 
 use pepe_core::{
     Gap, Snapshot,
-    diff::{LineChange, line_totals, old_line, unchanged_folds},
+    diff::{ExpandedLines, LineChange, line_totals, old_line, unchanged_folds},
 };
 use pepe_ui::{
     draw::{
@@ -57,8 +57,8 @@ const OLD_COLORS: &str = "request colors";
 /// Сравнение, показанное в тексте файла.
 pub(super) struct Inline {
     pub(super) diff: Arc<InlineDiff>,
-    /// Прежние строки, с которых начинаются развёрнутые куски без изменений.
-    expanded_folds: BTreeSet<usize>,
+    /// Развёрнутые строки без изменений.
+    expanded_lines: ExpandedLines,
 }
 
 impl Inline {
@@ -77,9 +77,11 @@ impl Inline {
     }
 }
 
-/// Прежняя строка, с которой начинается свёрнутое под строкой `head`.
-fn fold_key(changes: &[LineChange], head: usize) -> usize {
-    old_line(changes, head + 1).unwrap_or(0)
+/// Номера в прежнем тексте у строк, свёрнутых под строкой `head` по `last`.
+fn hidden_old_lines(changes: &[LineChange], (head, last): (usize, usize)) -> Range<usize> {
+    let first = old_line(changes, head + 1).unwrap_or(0);
+
+    first..first + (last - head)
 }
 
 /// Шапка над текстом файла запроса.
@@ -141,6 +143,8 @@ impl HeaderText {
 impl Changes {
     /// Изменения текста запроса сменились: составляет то, что в нём вставлено и свёрнуто.
     pub(super) fn sync_inline(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        // До сравнения: авторы строк другого прежнего текста в него не попадут.
+        self.ask_old_blames(path, cx);
         let is_review = (cx.read::<ComparedCommit>(&())).is_some_and(|it| it.is_review);
         let text = cx.read::<Text>(path);
         let known_text = self
@@ -162,21 +166,28 @@ impl Changes {
         let line_count = text.snapshot.line_count();
         let changes = Arc::clone(&known_text.changes);
         let is_new = known_text.inline.is_none();
-        let caret = cx
-            .read::<Caret>(path)
-            .map_or(0, |caret| caret.position.line);
+        let caret = cx.read::<Caret>(path);
+        let caret_line = caret.map_or(0, |caret| caret.position.line);
         let folds = unchanged_folds(&changes, line_count, CONTEXT);
-        let mut expanded_folds = (known_text.inline.as_ref())
-            .map_or_else(BTreeSet::new, |inline| inline.expanded_folds.clone());
+        // Развёрнутое помнится строками прежнего текста: в другом под их номерами другие строки.
+        let mut expanded_lines = (known_text.inline.as_ref())
+            .filter(|inline| {
+                is_same(&inline.diff.old, &old) || inline.diff.old.text() == old.text()
+            })
+            .map_or_else(ExpandedLines::default, |inline| {
+                inline.expanded_lines.clone()
+            });
+        let hides_caret = |(head, last): &(usize, usize)| (head + 1..=*last).contains(&caret_line);
         if is_new {
             // Файл открыли на этом месте: оно остаётся видно.
-            let around = folds
-                .iter()
-                .find(|(head, last)| (head + 1..=*last).contains(&caret));
-            expanded_folds.extend(around.map(|(head, _)| fold_key(&changes, *head)));
+            if let Some(around) = folds.iter().find(|fold| hides_caret(fold)) {
+                expanded_lines.insert(hidden_old_lines(&changes, *around));
+            }
         }
-        let is_shown =
-            |(head, _): &(usize, usize)| !expanded_folds.contains(&fold_key(&changes, *head));
+        // Свёртка над курсором увела бы его со строки, где только что была правка.
+        let is_shown = |fold: &(usize, usize)| {
+            !hides_caret(fold) && !expanded_lines.overlaps(&hidden_old_lines(&changes, *fold))
+        };
         let folds = folds.into_iter().filter(is_shown).collect();
         let old_colors = (known_text.inline.as_ref())
             .and_then(|inline| inline.diff.old_colors.clone())
@@ -190,6 +201,7 @@ impl Changes {
         let diff = Arc::new(InlineDiff {
             old: old.clone(),
             old_colors,
+            old_blames: known_text.old_blames.blames().cloned(),
             changes,
             folds,
         });
@@ -198,7 +210,7 @@ impl Changes {
         {
             known_text.inline = Some(Inline {
                 diff,
-                expanded_folds,
+                expanded_lines,
             });
         }
         if self.headers.get(path).is_none() {
@@ -248,10 +260,12 @@ impl Changes {
     /// Текст развернул строки без изменений под строкой `head`.
     pub(super) fn handle_unfold(&mut self, path: &PathBuf, head: usize, cx: &mut Cx<Self>) {
         self.edit_inline(path, cx, |inline| {
-            let key = fold_key(&inline.diff.changes, head);
-            inline.expanded_folds.insert(key);
-            let folds = inline.diff.folds.iter().filter(|fold| fold.0 != head);
-            let folds = folds.copied().collect();
+            let (unfolded, folds): (Vec<_>, Vec<_>) =
+                (inline.diff.folds.iter()).partition(|fold| fold.0 == head);
+            for fold in unfolded {
+                let lines = hidden_old_lines(&inline.diff.changes, fold);
+                inline.expanded_lines.insert(lines);
+            }
             inline.diff = Arc::new(InlineDiff {
                 folds,
                 ..(*inline.diff).clone()

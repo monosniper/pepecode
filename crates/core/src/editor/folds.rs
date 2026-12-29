@@ -1,7 +1,7 @@
 //! Свёрнутые строки: свёртка и разворачивание, высокие строки, перевод строк файла в ряды экрана и
 //! обратно.
 
-use super::{Editor, Fold};
+use super::{Editor, Fold, shifted_fold};
 use crate::buffer::TextPosition;
 
 impl Editor {
@@ -131,15 +131,20 @@ impl Editor {
 
     /// Ведёт свёртки за правками, сделанными с номера текста `old_revision`: те, что ниже правки,
     /// сдвигаются, а задетые правкой или курсорами разворачиваются. `caret_blocks` - прежние строки
-    /// курсоров и выделений по порядку, `old_line_count` - прежнее число строк.
+    /// курсоров и выделений по порядку, а `None` - команда правит не у курсоров; `old_line_count` -
+    /// прежнее число строк.
     pub(super) fn shift_folds(
         &mut self,
-        caret_blocks: &[(usize, usize)],
+        caret_blocks: Option<&[(usize, usize)]>,
         old_revision: u64,
         old_line_count: usize,
     ) {
         let Some(changes) = self.buffer.changes_since(old_revision) else {
-            // Правок больше, чем помнит буфер: они считаются одной, от первого курсора до последнего.
+            // Правок больше, чем помнит буфер: они считаются одной, от первого курсора до последнего,
+            // а сделанные не у курсоров могли задеть любую свёртку.
+            let Some(caret_blocks) = caret_blocks else {
+                return self.folds.clear();
+            };
             let first = (caret_blocks.iter().chain(&self.caret_blocks()))
                 .map(|block| block.0)
                 .min();
@@ -156,27 +161,20 @@ impl Editor {
             });
             return;
         };
-        let changes: Vec<_> = changes
-            .map(|change| (change.start, change.old_end, change.new_end.line))
-            .collect();
+        let changes: Vec<_> = changes.collect();
+        let caret_blocks = caret_blocks.unwrap_or_default();
         self.folds.retain_mut(|fold| {
             let block = caret_blocks.partition_point(|block| block.1 < fold.head);
             if (caret_blocks.get(block)).is_some_and(|block| block.0 <= fold.last) {
                 return false;
             }
 
-            changes.iter().all(|&(start, old_end, new_end)| {
-                // Вставка в начале строки отодвигает её, а правка, которая кончается на первой
-                // строке свёртки, присоединяет её к строке выше.
-                let is_above = old_end.line < fold.head
-                    || (old_end.line == fold.head
-                        && (start.line < fold.head || old_end.chars == 0));
-                if is_above {
-                    fold.shift(new_end as isize - old_end.line as isize);
-                }
+            let lines = shifted_fold((fold.head, fold.last), changes.iter().copied());
+            if let Some(lines) = lines {
+                (fold.head, fold.last) = lines;
+            }
 
-                is_above || fold.last < start.line
-            })
+            lines.is_some()
         });
     }
 
@@ -336,10 +334,32 @@ mod tests {
         place(&mut editor, 5000, 1, true);
         editor.apply(Command::Indent);
         assert_eq!(editor.folds(), [(2, 3), (5500, 5501)]);
+        // Где правит отмена, курсоры не говорят, а правок буфер всех не помнит.
+        editor.apply(Command::Undo);
+        assert!(editor.folds().is_empty());
+    }
+
+    /// Замены могут стоять где угодно: разворачиваются только задетые свёртки.
+    #[test]
+    fn replacement_unfolds_only_what_it_touches() {
+        let text: String = (0..40).map(|line| format!("{line}\n")).collect();
+        let mut editor = Editor::new(buffer("fold-replace", &text));
+        for (head, last) in [(5, 6), (20, 25), (33, 34)] {
+            editor.apply(Command::Fold(head, last));
+        }
+        let at = |line| TextPosition { line, column: 0 };
+        let edits = vec![
+            (at(22), at(22), "x".to_owned()),
+            (at(10), at(10), "a\nb\n".to_owned()),
+        ];
+        editor.apply(Command::Replace(edits));
+        assert_eq!(editor.folds(), [(5, 6), (35, 36)]);
+        editor.apply(Command::Undo);
+        assert_eq!(editor.folds(), [(5, 6), (33, 34)]);
     }
 
     #[test]
-    fn folds_follow_deleted_lines_unfold_when_edited_and_on_undo() {
+    fn folds_follow_deleted_lines_and_unfold_when_edited() {
         let mut editor = Editor::new(buffer("fold-edit", "0\n1\n2\n3\n4\n5\n6\n7"));
         editor.apply(Command::Fold(3, 4));
         editor.apply(Command::Fold(6, 7));
@@ -352,8 +372,13 @@ mod tests {
         place(&mut editor, 2, 0, false);
         editor.apply(Command::Type("x".into()));
         assert_eq!(editor.folds(), [(5, 6)]);
-        // Отмена может править где угодно, поэтому разворачивает всё.
+        // Отмена и возврат тоже задевают только свёртку на месте правки.
+        editor.apply(Command::Fold(2, 3));
         editor.apply(Command::Undo);
-        assert!(editor.folds().is_empty());
+        assert_eq!(editor.folds(), [(5, 6)]);
+        editor.apply(Command::Undo);
+        assert_eq!(editor.folds(), [(6, 7)], "строка вернулась выше свёртки");
+        editor.apply(Command::Redo);
+        assert_eq!(editor.folds(), [(5, 6)]);
     }
 }

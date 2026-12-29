@@ -44,6 +44,8 @@ pub enum DiffHeaderSpot {
 pub enum DiffTabSpot {
     Header(DiffHeaderSpot),
     Body(DiffSpot),
+    /// Автор строки сравнения с этим номером в колонке авторов.
+    Author(usize),
     Scrollbar,
     /// Список коммитов вкладки "История".
     History(HistorySpot),

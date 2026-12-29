@@ -9,8 +9,8 @@ use crate::{
     exec::{Reply, work::Answer},
     highlighting::msg::FileLineColors,
     popup::msg::PopupAnswer,
-    system::ClipboardRead,
-    vcs::msg::WriteResult,
+    system::{ClipboardRead, GitOutput},
+    vcs::{msg::WriteResult, view::CommittedFile},
 };
 
 #[derive(Debug)]
@@ -75,6 +75,8 @@ pub enum ChangesMsg {
     Unfolded(PathBuf, usize),
     /// Пришли цвета прежнего текста файла запроса.
     RequestColors(PathBuf, Reply<FileLineColors>),
+    /// Пришли авторы строк прежнего текста файла запроса.
+    OldBlamed(PathBuf, CommittedFile, Answer<GitOutput>),
     /// Пришли точки, новые первыми.
     Points(Answer<Vec<SavedPoint>>),
     PointMade(PointPurpose, Reply<WriteResult>),

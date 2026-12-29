@@ -44,7 +44,7 @@ pub(crate) mod viewer;
 pub(crate) mod welcome;
 
 pub use crate::draw::overlays::anchor_by;
-pub use blame::time_range;
+pub use blame::{AuthorRow, blame_time_range};
 pub use branch_form::{BranchForm, BranchFormFocus, BranchFormLayout, BranchFormSpot};
 pub use branches::{
     BranchLine, BranchRow, BranchesLayout, BranchesSpot, BranchesView, branch_row_edges,

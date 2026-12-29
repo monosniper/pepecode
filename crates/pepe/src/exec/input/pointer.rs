@@ -78,7 +78,7 @@ impl PointerState {
     /// Которое это нажатие подряд в место `target`. Клавиша между нажатиями начинает счёт заново,
     /// но только в тексте.
     fn count_click(&mut self, now: Instant, target: ClickTarget, spot: HitSpot) -> usize {
-        let has_key_between = std::mem::take(&mut self.key_since_click) && spot == HitSpot::Text;
+        let has_key_between = std::mem::take(&mut self.key_since_click) && spot.is_text();
         let is_repeated = !has_key_between
             && (self.last_click.as_ref()).is_some_and(|(at, last_target)| {
                 *last_target == target && now - *at < DOUBLE_CLICK_TIME

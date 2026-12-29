@@ -275,12 +275,10 @@
 
 # popups.6.49 клавиша мимо текста снимает сообщение строки статуса
 @ status/mod.rs
--            Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
 +            Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Key)) => self.clear_notice(cx),
-+Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
+             Event::Exec(ExecEvent::UserInput(_)) => {
 
 # popups.6.50 нажатие в меню снимает сообщение строки статуса
 @ status/mod.rs
--            Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
 +            Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Press)) => self.clear_notice(cx),
-+Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
+             Event::Exec(ExecEvent::UserInput(_)) => {

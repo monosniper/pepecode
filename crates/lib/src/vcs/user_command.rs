@@ -1,7 +1,7 @@
 //! Команды git, о которых попросил пользователь: коммит, переключение ветки, отправка. Хуки,
 //! фильтры и программы доступа репозитория работают в них, как в терминале, но спросить ничего не
-//! могут: ни пароль, ни текст в редакторе. Идущую команду можно остановить, а её ход виден в
-//! процентах.
+//! могут: ни пароль, ни текст в редакторе. Идущую команду можно остановить (когда это безопасно,
+//! решает тот, кто её запускает), а её ход виден в процентах.
 
 use std::{
     cell::{Cell, RefCell},
@@ -18,8 +18,8 @@ use crate::{
     platform::ERROR_OUTPUT_FILE,
 };
 
-/// Срок команды пользователя. Хуки и отправка большой ветки длятся минутами, а зависшую команду
-/// останавливает пользователь.
+/// Срок команды пользователя. Хуки и отправка большой ветки длятся минутами, а прерывать запись
+/// рабочей копии раньше нельзя.
 pub const USER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 /// Чем кончилась команда пользователя.
@@ -252,10 +252,19 @@ const STAGES: [(&str, usize, usize); 4] = [
     ("Updating files:", 0, 100),
 ];
 
+/// Строка, которой git заканчивает отправку объектов: `Total 3 (delta 0), reused 0 (delta 0)`.
+fn is_sent_total(line: &str) -> bool {
+    line.starts_with("Total ") && line.contains("(delta ")
+}
+
 /// Ход всей команды по строке git `Writing objects:  45% (9/20)`; `None` - строка не о ходе.
 fn percent(line: &str) -> Option<usize> {
     if let Some(percent) = lfs::percent(line) {
         return Some(percent);
+    }
+    // Итог отправки: всё, что было отправить, ушло, даже если объектов не было и хода нет.
+    if is_sent_total(line) {
+        return Some(100);
     }
     let (rest, start, share) = STAGES
         .iter()
@@ -275,7 +284,7 @@ fn without_progress(error_output: &str) -> String {
             .unwrap_or(visible_line);
         let is_progress = message.contains("% (") && message.contains(": ")
             || message.starts_with("Enumerating objects:")
-            || message.starts_with("Total ") && message.contains("(delta ")
+            || is_sent_total(message)
             || message.starts_with("Delta compression using")
             || lfs::is_progress(message);
 
@@ -350,7 +359,7 @@ mod tests {
             echo \"download 1/1 $size/100 $3\" >> \"$GIT_LFS_PROGRESS\"\ndone\necho готово >&2\n";
         fs::write(&program, script).unwrap();
         crate::platform::set_mode(&program, 0o755).unwrap();
-        let arguments = lfs::pull_arguments("a b.png", &program.to_string_lossy());
+        let arguments = lfs::fetch_arguments("a b.png", &program.to_string_lossy());
         let percents = RefCell::new(Vec::new());
         let observer = Observer {
             on_percent: &|percent| percents.borrow_mut().push(percent),
@@ -427,6 +436,19 @@ mod tests {
             "{percents:?}"
         );
         assert!(!log.contains('%') && log.contains("main -> main"), "{log}");
+        // Все коммиты новой ветки на сервере уже есть: объектов нет, а отправка кончилась.
+        percents_of_empty_push(&root);
+    }
+
+    fn percents_of_empty_push(root: &Path) {
+        let percents = RefCell::new(Vec::new());
+        let observer = Observer {
+            on_percent: &|percent| percents.borrow_mut().push(percent),
+            is_needed: &|| true,
+        };
+        let push = ["push", "--progress", "origin", "main:copy"];
+        run_for_user(root, &push, None, LOCAL_TIMEOUT, &observer).unwrap();
+        assert_eq!(percents.into_inner(), [100]);
     }
 
     #[test]

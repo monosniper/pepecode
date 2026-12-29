@@ -11,8 +11,8 @@ use pepe_ui::git_status::GitStatus;
 use crate::{
     exec::{Reply, work::Answer},
     highlighting::msg::FileLineColors,
-    system::ClipboardRead,
-    vcs::msg::WriteResult,
+    system::{ClipboardRead, GitOutput},
+    vcs::{msg::WriteResult, view::CommittedFile},
 };
 
 #[derive(Debug)]
@@ -42,8 +42,12 @@ pub enum DiffsMsg {
         ComparedSource,
         Answer<Result<Vec<ComparedFile>, String>>,
     ),
+    /// Пришли авторы строк прежней версии или новой, записанной в этом коммите.
+    Blamed(PathBuf, Side, CommittedFile, Answer<GitOutput>),
     /// Показать историю файла или его строк.
     ShowHistory(HistoryRequest),
+    /// Показать историю строки файла, каким он записан в коммите.
+    ShowCommittedLine(CommittedFile, usize),
     /// Файл страницы вкладки "История" записан.
     HistoryPage(Answer<Result<PathBuf, String>>),
     /// Пришли коммиты истории.

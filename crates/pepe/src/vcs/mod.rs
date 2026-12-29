@@ -17,11 +17,12 @@ mod review;
 mod submodules;
 mod title_anchor;
 mod toasts;
+mod unfinished;
 pub mod view;
 mod writes;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -36,7 +37,10 @@ use pepe_lib::{
         repository::Operation,
     },
 };
-use pepe_ui::draw::{DrawList, UiStyle, parts::Painter};
+use pepe_ui::draw::{
+    DrawList, UiStyle,
+    parts::{AuthorRow, Painter},
+};
 
 use crate::{
     diffs::msg::{DiffsMsg, HistoryOf, HistoryRequest},
@@ -65,16 +69,17 @@ use branch_actions::BranchSwitch;
 use branch_form::{BranchFormState, FORM_AREA};
 use branches::{BRANCHES_AREA, Branches};
 use lfs::{FoundLfsPointers, Pull};
-use msg::{LocalBranches, RemoteAction, VcsMsg};
+use msg::{BranchChange, LocalBranches, RemoteAction, VcsMsg};
 use output::{OUTPUT_AREA, Output};
 use request_panel::RequestPanel;
 use requests::{REQUESTS_AREA, Requests};
 use review::Review;
 use toasts::Toasts;
 use view::{
-    AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, BlameColumn, BlameColumnView, BranchLabel,
-    BranchLabelView, ComparedCommit, ComparedCommitView, DIVIDER_GRAB_WIDTH, LfsPointers, LfsPull,
-    OpenedRequest, Repository, RepositoryView, STATUS_DELAY, TOASTS_AREA, blame_column_width,
+    AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, AuthorsColumn, BlameColumn, BlameColumnView,
+    BranchLabel, BranchLabelView, CommittedFile, ComparedCommit, ComparedCommitView,
+    DIVIDER_GRAB_WIDTH, LfsPointers, LfsPull, OpenedRequest, Repository, RepositoryView,
+    RunningGitWrite, STATUS_DELAY, TOASTS_AREA, blame_column_width, compared_commit_of,
 };
 
 use writes::{Purpose, RunningWrite, WaitingWrites};
@@ -141,6 +146,8 @@ pub struct Vcs {
     /// Скачивания файлов LFS: идущее и ждущие.
     lfs_pulls: TrackedMap<Pull>,
     blame_columns: TrackedMap<BlameColumnState>,
+    /// Включённая колонка авторов; пусто - выключена.
+    authors_column: TrackedMap<ShownAuthors>,
     branches: TrackedMap<Branches>,
     /// Ветки удалённого репозитория для окошка веток.
     remote_branches: Vec<RemoteBranch>,
@@ -177,6 +184,7 @@ views_from_state! { Vcs {
         Place(PlaceId { area: AreaKey { component: ComponentId::Vcs, area: AreaId::Blame(path) }, .. })
             = column_place(path),
     }
+    authors_column: ShownAuthors[id: ()] => { AuthorsColumn(id) }
     branches: Branches[id: ()] => {
         Area(BRANCHES_AREA),
         Place(PlaceId { area: BRANCHES_AREA, parent: BRANCHES_AREA }),
@@ -191,7 +199,10 @@ views_from_state! { Vcs {
         Area(REQUESTS_AREA),
         Place(PlaceId { area: REQUESTS_AREA, parent: REQUESTS_AREA }),
     }
-    running_write: RunningWrite[component: ComponentId] => { Activity(component) }
+    running_write: RunningWrite[component: ComponentId] => {
+        Activity(component),
+        RunningGitWrite(component),
+    }
     toasts: Toasts[id: ()] => {
         Area(TOASTS_AREA),
         Place(PlaceId { area: TOASTS_AREA, parent: TOASTS_AREA }),
@@ -243,6 +254,15 @@ impl ComputeView<PanelTab> for RequestTabs {
 impl ComputeView<FileDecorations> for FileDecorationsView {
     fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> FileDecorationsView {
         self.clone()
+    }
+}
+
+/// Ширина включённой колонки авторов при масштабе 1.
+struct ShownAuthors(f32);
+
+impl ComputeView<AuthorsColumn> for ShownAuthors {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> BlameColumnView {
+        BlameColumnView { width: self.0 }
     }
 }
 
@@ -320,6 +340,13 @@ impl Vcs {
     /// Оставляет колонку авторов одному тексту - показанному в активной панели, если колонка
     /// включена и авторы его строк известны.
     fn update_blame_columns(&mut self, cx: &mut Cx<Self>) {
+        let width = self.blame_enabled.then(|| self.column_width());
+        if self.authors_column.get(&()).map(|column| column.0) != width {
+            match width {
+                Some(width) => _ = self.authors_column.insert((), ShownAuthors(width), cx),
+                None => _ = self.authors_column.remove(&(), cx),
+            }
+        }
         let shown_path = Self::shown_path(cx).filter(|path| {
             let blame = self.lines.get(path).and_then(|it| it.blame.as_ref());
 
@@ -354,6 +381,7 @@ impl Vcs {
         if let Some(column) = self.blame_columns.get_mut(path, cx) {
             column.0 = width;
         }
+        self.authors_column.insert((), ShownAuthors(width), cx);
     }
 
     /// Полоса у правого края колонки, за которую её тянут.
@@ -369,16 +397,18 @@ impl Vcs {
                 }
             }
             Some((_, place)) => {
-                let line = self.blamed_line(path, at.y - place.rect.y, views);
+                let rows = self.author_rows(path, views);
+                let y = (at.y - place.rect.y).floor() as i32;
+                let line_height = views.style().line() as i32;
+                let row = rows
+                    .into_iter()
+                    .find(|(top, ..)| (*top..top + line_height).contains(&y));
 
-                line.map_or_else(HitInfo::default, |(line, row_top, blame)| HitInfo {
-                    spot: HitSpot::BlamedLine(line),
+                row.map_or_else(HitInfo::default, |(row_top, spot, blame)| HitInfo {
+                    spot,
                     cursor_icon: CursorIcon::Pointer,
                     tooltip: Some(TooltipContent {
-                        text: TooltipText::Text(
-                            format!("{}, {} · {}", blame.author, blame.date(), blame.summary)
-                                .into(),
-                        ),
+                        text: TooltipText::Text(blame.note().into()),
                         anchor: Rect::new(
                             place.rect.x,
                             place.rect.y + f64::from(row_top),
@@ -393,20 +423,57 @@ impl Vcs {
         }
     }
 
-    /// Строка колонки авторов на высоте `y`, у которой подписан автор, и верх её ряда.
-    fn blamed_line(
-        &self,
-        path: &PathBuf,
-        y: f64,
-        views: &ViewReader,
-    ) -> Option<(usize, i32, Arc<Blame>)> {
-        let line_height = views.style().line() as i32;
-        let rows = &views.read::<Viewport>(path)?.rows;
-        let row = (rows.iter())
-            .find(|row| (row.top..row.top + line_height).contains(&(y.floor() as i32)))?;
-        let blames = self.lines.get(path)?.blame.as_ref()?;
+    /// Видимые ряды колонки, у строк которых есть автор: верх, место и автор. Удалённые строки
+    /// стоят в промежутках текста.
+    fn author_rows(&self, path: &PathBuf, views: &ViewReader) -> Vec<(i32, HitSpot, Arc<Blame>)> {
+        let blames = self.lines.get(path).and_then(|it| it.blame.as_ref());
+        let (Some(blames), Some(viewport)) = (blames, views.read::<Viewport>(path)) else {
+            return Vec::new();
+        };
+        let rows = viewport.rows.iter().filter_map(|row| {
+            let blame = blames.get(row.line)?.clone()?;
 
-        Some((row.line, row.top, blames.get(row.line)?.clone()?))
+            Some((row.top, HitSpot::BlamedLine(row.line), blame))
+        });
+        let mut author_rows: Vec<_> = rows.collect();
+        let changes_decorations = (ComponentId::Changes, path.clone());
+        let decorations = views.read::<Decorations>(&changes_decorations);
+        let Some(diff) = decorations.and_then(|it| it.inline_diff.as_ref()) else {
+            return author_rows;
+        };
+        let bottom = views
+            .place(&column_area(path.clone()))
+            .map_or(0.0, |(_, place)| place.rect.height);
+        let line_height = views.style().line();
+        for (next_line, gap_top) in &viewport.gaps {
+            let removed_lines = diff.removed_before(*next_line).map(|it| it.old.clone());
+            for (offset, line) in removed_lines.into_iter().flatten().enumerate() {
+                let top = gap_top + (offset * line_height) as i32;
+                if f64::from(top) >= bottom {
+                    break;
+                }
+                let blame = diff
+                    .old_blame(line)
+                    .filter(|_| top + line_height as i32 > 0);
+                if let Some(blame) = blame {
+                    author_rows.push((top, HitSpot::BlamedOldLine(line), Arc::clone(blame)));
+                }
+            }
+        }
+
+        author_rows
+    }
+
+    /// Файл текста `path` в коммите, с которым его сравнивают.
+    fn compared_file(path: &Path, cx: &Cx<Self>) -> Option<CommittedFile> {
+        let compared_commit = compared_commit_of(path, &cx.views())?;
+        let name = path.strip_prefix(&compared_commit.toplevel).ok()?;
+
+        Some(CommittedFile {
+            name: name.to_str()?.to_owned(),
+            toplevel: compared_commit.toplevel,
+            commit: compared_commit.commit,
+        })
     }
 }
 
@@ -429,8 +496,12 @@ impl Component for Vcs {
                 self.blame_enabled = !self.blame_enabled;
                 self.ask_shown_blame(cx);
             }
-            VcsMsg::PickCommit(hash) => self.apply_commit(Operation::CherryPick, hash, cx),
-            VcsMsg::RevertCommit(hash) => self.apply_commit(Operation::Revert, hash, cx),
+            VcsMsg::PickCommit(hash) => {
+                self.start_branch_change(BranchChange::Apply(Operation::CherryPick, hash), cx);
+            }
+            VcsMsg::RevertCommit(hash) => {
+                self.start_branch_change(BranchChange::Apply(Operation::Revert, hash), cx);
+            }
             VcsMsg::LocalBranches(Answer::Cached(branches) | Answer::Fresh(branches)) => {
                 self.local_branches_received(branches, cx)
             }
@@ -500,6 +571,8 @@ impl Component for Vcs {
             VcsMsg::WriteWithdrawn(id) => self.write_withdrawn(id),
             VcsMsg::WriteProgress(number, percent) => self.write_progress(number, percent, cx),
             VcsMsg::WriteFinished(number, answer) => self.write_finished(number, answer, cx),
+            VcsMsg::ChangeStarted(number) => self.change_started(number, cx),
+            VcsMsg::UpdateChecked(action, answer) => self.update_checked(*action, answer, cx),
             VcsMsg::StopWrite => self.stop_write(cx),
             VcsMsg::ShowOutput(state) => self.show_output(state, cx),
             VcsMsg::Push => self.start_remote_action(RemoteAction::Push, cx),
@@ -567,6 +640,18 @@ impl Component for Vcs {
             })),
             (
                 AreaId::Blame(path),
+                Input::Pointer {
+                    button: Button::Left,
+                    spot: HitSpot::BlamedOldLine(line),
+                    ..
+                },
+            ) => {
+                if let Some(file) = Self::compared_file(path, cx) {
+                    cx.send(DiffsMsg::ShowCommittedLine(file, line));
+                }
+            }
+            (
+                AreaId::Blame(path),
                 Input::Drag {
                     at,
                     spot: HitSpot::BlameDivider,
@@ -618,30 +703,36 @@ impl Component for Vcs {
             return;
         };
         let lines = self.lines.get(path);
-        let blames = lines.and_then(|it| Some((it.blame.as_ref()?, it.time_range)));
-        let (Some((blames, time_range)), Some(viewport)) = (blames, views.read::<Viewport>(path))
-        else {
+        let time_range = (lines.filter(|it| it.blame.is_some())).map(|it| it.time_range);
+        let (Some(time_range), Some(viewport)) = (time_range, views.read::<Viewport>(path)) else {
             return;
         };
-        let rows = viewport
+        let hovered_spot = views.hovered_spot(&column_area(path.clone()));
+        let author_rows = self.author_rows(path, views);
+        // Подписаны первые ряды строк и самый верхний видимый.
+        let continued_rows = viewport
             .rows
             .iter()
-            .map(|row| (row.top, row.line, row.row_in_line == 0));
+            .skip(1)
+            .filter(|row| row.row_in_line > 0);
+        let continued_tops: BTreeSet<i32> = continued_rows.map(|row| row.top).collect();
+        let rows = (author_rows.iter())
+            .filter(|(top, ..)| !continued_tops.contains(top))
+            .map(|(top, spot, blame)| AuthorRow {
+                top: *top,
+                blame,
+                is_hovered: hovered_spot == Some(*spot),
+            });
         let mut painter = Painter {
             out,
             style,
             fonts: views.fonts(),
         };
-        let hovered_line = match views.hovered_spot(&column_area(path.clone())) {
-            Some(HitSpot::BlamedLine(line)) => Some(line),
-            _ => None,
-        };
         // Правее колонки, над текстом, лежит только полоса перетаскивания.
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
         let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
         painter.part(column_area, |painter| {
-            let authors = (&**blames, time_range, hovered_line);
-            painter.authors(column_area, style.line(), authors, rows)
+            painter.authors(column_area, style.line(), time_range, rows)
         });
     }
 
@@ -714,6 +805,7 @@ impl Component for Vcs {
             file_decorations: std::mem::take(&mut self.file_decorations),
             lines: std::mem::take(&mut self.lines),
             blame_columns: std::mem::take(&mut self.blame_columns),
+            authors_column: std::mem::take(&mut self.authors_column),
             blame_enabled: self.blame_enabled,
             status_request: self.status_request,
             git_requirement_asked: self.git_requirement_asked,

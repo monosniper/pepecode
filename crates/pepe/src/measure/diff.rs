@@ -69,6 +69,7 @@ pub(super) fn rows() -> Vec<Measure> {
                         tab_width: 4,
                         revert_label: Some("Откатить"),
                         hovered: Some(DiffSpot::Change(changes.len() / 2)),
+                        removed_note: None,
                     };
                     let mut list = DrawList::default();
                     let painter = &mut Painter {

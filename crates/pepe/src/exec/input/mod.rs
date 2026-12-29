@@ -71,6 +71,8 @@ pub enum HitSpot {
     DocblockLink(usize, usize),
     /// Подпись после конца строки.
     LineEndNote(usize),
+    /// Удалённая строка в сравнении прямо в тексте; число - её номер в прежнем тексте.
+    RemovedLine(usize),
     /// Поле редактора вокруг текста.
     EditorMargin,
     MenuButton,
@@ -94,6 +96,8 @@ pub enum HitSpot {
     BlameDivider,
     /// Автор строки с этим номером в колонке авторов.
     BlamedLine(usize),
+    /// То же, но строка удалена, а номер - в прежнем тексте.
+    BlamedOldLine(usize),
     /// Граница перед панелью редактора с этим номером.
     PaneDivider(PaneId),
     /// Вкладка панели; `cross` - её значок закрытия.
@@ -120,8 +124,10 @@ pub enum HitSpot {
     Notice,
     /// Кодировка в строке статуса.
     Encoding,
-    /// Ход работы в строке статуса, который останавливает нажатие.
+    /// Ход работы в строке статуса, которую можно остановить: под указателем у него виден крестик.
     WorkIndicator,
+    /// Крестик у хода работы, который её останавливает.
+    StopWork,
     /// Метка об обновлении в строке статуса.
     UpdateMark,
     /// Уведомление git по его номеру в стопке и место в нём.
@@ -167,6 +173,13 @@ pub enum HitSpot {
     /// Место предпросмотра справа.
     Preview(PreviewSpot),
     Settings(SettingsSpot),
+}
+
+impl HitSpot {
+    /// Нажатие сюда ставит курсор и начинает выделение, как нажатие в текст.
+    pub fn is_text(self) -> bool {
+        matches!(self, HitSpot::Text | HitSpot::RemovedLine(_))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
