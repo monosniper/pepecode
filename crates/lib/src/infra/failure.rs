@@ -99,7 +99,7 @@ impl From<io::Error> for Failure {
             ErrorKind::NotFound => UiText::PathNotFound,
             ErrorKind::PermissionDenied => UiText::NoPermission,
             ErrorKind::ReadOnlyFilesystem => UiText::DiskIsReadOnly,
-            ErrorKind::StorageFull => UiText::NoDiskSpace,
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => UiText::NoDiskSpace,
             _ => UiText::SystemError,
         };
 
