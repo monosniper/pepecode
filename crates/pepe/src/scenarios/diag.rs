@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use pepe_core::TextPosition;
+use pepe_core::{Command, TextPosition};
 use pepe_lib::{
     config::settings::Check,
     diag::{Problem, checks::EDIT_PAUSE},
@@ -586,6 +586,35 @@ fn selected_fix_refused_by_the_server_is_not_applied() {
         h.settle();
         assert_eq!(h.take_requests("codeAction/resolve").len(), 1);
         assert_eq!(h.text("a.rs"), "fn a() {\n    b();\n}\n");
+        assert!(h.notice().unwrap().0.contains("занят"));
+        assert!(caret_tip_lines(h).is_empty());
+    });
+}
+
+/// Пока список исправлений открыт, текст изменился: правки действия, присланного для прежнего
+/// текста, не спрашиваются.
+#[test]
+fn fix_selected_after_a_change_of_the_text_is_not_resolved() {
+    in_both_orders(FILES, |h| {
+        place_caret_at_fixable_problem(h);
+        h.answers(ACTION, Ok(json!([fix_json(h, "Объявить b", "", false)])));
+        h.key("Alt+Enter");
+        h.settle();
+        assert!(h.popup(AreaId::Menu));
+        let path = h.path("a.rs");
+        let revision = h.see::<Text>(&path).unwrap().revision();
+        let start = position(0, 0);
+        h.exec.send(TextsMsg::Edit {
+            path,
+            revision,
+            command: Command::ReplaceElsewhere(vec![(start, start, "// \n".into())]),
+            reveal: false,
+        });
+        h.settle();
+        h.key("Enter");
+        h.settle();
+        assert!(h.take_requests("codeAction/resolve").is_empty());
+        assert_eq!(h.text("a.rs"), "// \nfn a() {\n    b();\n}\n");
     });
 }
 

@@ -186,11 +186,19 @@ fn text_rolls_to_the_pointer_beyond_its_edge() {
         };
         h.exec.move_pointer(point_below);
         assert_eq!(text_top(h, "a.txt"), 0.0, "сразу не едет");
+        // Выделение кончается в последнем видимом ряду.
+        let assert_ends_at_the_edge = |h: &Harness| {
+            let (_, end) = selection(h, "a.txt").unwrap();
+            let rows = &h.see::<Viewport>(&h.path("a.txt")).unwrap().rows;
+            let last_row = rows.iter().rfind(|row| f64::from(row.top) < place.height);
+            assert_eq!(end.line, last_row.unwrap().line);
+        };
         let mut tops = vec![0.0];
         for _ in 0..5 {
             let step_time = h.exec.sleep_until().expect("шаг назначен");
             h.advance_and_wake(step_time - h.exec.now());
             tops.push(text_top(h, "a.txt"));
+            assert_ends_at_the_edge(h);
         }
         assert!(tops.is_sorted_by(|a, b| a < b), "{tops:?}");
         // Чем дальше указатель от края, тем быстрее прокрутка.
@@ -229,11 +237,7 @@ fn text_rolls_to_the_pointer_beyond_its_edge() {
         let stopped_top = text_top(h, "a.txt");
         h.advance_and_wake(AUTOSCROLL_INTERVAL);
         assert_eq!(text_top(h, "a.txt"), stopped_top);
-        // Выделение кончается у места отпускания - в последнем видимом ряду.
-        let (_, end) = selection(h, "a.txt").unwrap();
-        let rows = &h.see::<Viewport>(&h.path("a.txt")).unwrap().rows;
-        let last_row = rows.iter().rfind(|row| f64::from(row.top) < place.height);
-        assert_eq!(end.line, last_row.unwrap().line);
+        assert_ends_at_the_edge(h);
     });
 }
 

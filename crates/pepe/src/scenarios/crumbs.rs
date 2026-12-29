@@ -230,3 +230,25 @@ fn press_before_the_fresh_outline_leads_to_the_moved_start() {
         assert_eq!(caret(h, "a.rs"), TextPosition { line: 2, column: 0 });
     });
 }
+
+/// Структура отстала от текста: части называются по месту, где курсор стоял бы в её тексте.
+#[test]
+fn parts_are_found_before_the_fresh_outline() {
+    in_both_orders(FILES, |h| {
+        answer_outline(h);
+        h.open("a.rs", false);
+        h.settle();
+        let parts = |h: &Harness| h.see::<Breadcrumbs>(&h.path("a.rs")).cloned();
+        h.click(&h.text_area("a.rs"), 0, 0);
+        for _ in 0..3 {
+            h.key("Enter");
+        }
+        assert_eq!(parts(h), Some(Vec::new()));
+        h.click(&h.text_area("a.rs"), 6, 9);
+        assert_eq!(parts(h), Some(vec!["A".into(), "run".into()]));
+        h.key("x");
+        assert_eq!(parts(h), Some(vec!["A".into(), "run".into()]));
+        h.click(&h.text_area("a.rs"), 2, 0);
+        assert_eq!(parts(h), Some(Vec::new()));
+    });
+}
