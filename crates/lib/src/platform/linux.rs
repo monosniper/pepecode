@@ -506,7 +506,9 @@ mod tests {
         }
         save::replace(&path, None, |writer| writer.write_all(b"y")).unwrap();
         let file = File::open(&path).unwrap();
-        assert!(attribute(&file, ACCESS_ACL).is_err());
+        let no_attribute = io::Error::from(rustix::io::Errno::NODATA).raw_os_error();
+        let error = attribute(&file, ACCESS_ACL).unwrap_err();
+        assert_eq!(error.raw_os_error(), no_attribute, "{error}");
         assert_eq!(mode(&path).unwrap() & 0o777, 0o600);
         assert_eq!(fs::read_to_string(&path).unwrap(), "y");
     }
@@ -545,12 +547,16 @@ mod tests {
         let directory = TempDir::new("save-attributes");
         let path = directory.join("файл.txt");
         fs::write(&path, "текст").unwrap();
-        if set_attribute(&path, "v").is_err() {
+        let not_supported = io::Error::from(rustix::io::Errno::NOTSUP).raw_os_error();
+        match set_attribute(&path, "v") {
             // Файловая система каталога для временных файлов атрибутов не хранит.
-            return;
+            Err(error) if error.raw_os_error() == not_supported => return,
+            result => result.unwrap(),
         }
-        // Чужой файл может сделать только суперпользователь.
-        let _ = std::os::unix::fs::chown(&path, Some(12345), Some(12346));
+        // Чужой файл может сделать только суперпользователь, без его прав проверяется свой.
+        if rustix::process::geteuid().is_root() {
+            std::os::unix::fs::chown(&path, Some(12345), Some(12346)).unwrap();
+        }
         let owner = |path: &Path| {
             let metadata = fs::metadata(path).unwrap();
 

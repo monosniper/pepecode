@@ -78,7 +78,7 @@ const PROGRAMS: [(&str, UiText, &str); 12] = [
 const NODE: [&str; 2] = ["node", "npm"];
 const NODE_PACKAGE: &str = "nodejs npm";
 /// Программы Rust: системного пакета, который подошёл бы, у них нет.
-const RUST: [&str; 2] = ["cargo", "rustup"];
+pub(super) const RUST: [&str; 2] = ["cargo", "rustup"];
 /// Системный пакет Ubuntu и Debian с программой `program`.
 pub fn package(program: &str) -> Option<&'static str> {
     let row = PROGRAMS.iter().find(|(name, ..)| *name == program);
