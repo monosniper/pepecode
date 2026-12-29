@@ -103,6 +103,9 @@ impl GrepLayout {
             query.text.1 = (query.text.1 - cut_width).max(0.0);
             let label = (None, t(UiText::ReplaceAll), None);
             let width = painter.solid_width(full_field.height as f32, label);
+            // В узком окне кнопка, которой не хватило места, пропадает.
+            let has_button = width <= full_field.width;
+            let width = if has_button { width } else { 0.0 };
             let button = Rect {
                 left: full_field.right() - width,
                 width,
@@ -501,6 +504,9 @@ impl GrepLayout {
         self.scope.paint(painter, &scope, hovered_part);
         if let Some((input, (field, button))) = view.replace.zip(self.replace) {
             painter.field(field, input, field_state(1));
+            if button.width <= 0.0 {
+                return;
+            }
             let disabled = view.is_replace_disabled();
             painter.solid(FilledButton {
                 rect: button,

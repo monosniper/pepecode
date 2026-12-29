@@ -259,9 +259,16 @@ impl ScopeLayout {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let [project, directory] = self.segments;
         let inset = painter.scaled(SEGMENT_INSET);
+        let shown_segments = self
+            .segments
+            .into_iter()
+            .filter(|rect| self.is_shown(*rect));
+        let Some(last_segment) = shown_segments.last() else {
+            return;
+        };
         let frame = Rect {
             left: project.left - inset,
-            width: directory.right() - project.left + 2.0 * inset,
+            width: last_segment.right() - project.left + 2.0 * inset,
             ..self.row
         };
         painter.segments_frame(frame, theme.raised);
@@ -274,7 +281,9 @@ impl ScopeLayout {
         let project_state = state(ScopeSpot::Project, !is_directory);
         painter.segment(project, t(UiText::WholeProject), project_state);
         let directory_state = state(ScopeSpot::Directory, is_directory);
-        painter.segment(directory, t(UiText::InDirectory), directory_state);
+        if self.is_shown(directory) {
+            painter.segment(directory, t(UiText::InDirectory), directory_state);
+        }
 
         let shown_directory = (self.directory).filter(|(field, _)| self.is_shown(field.field.rect));
         if let Some(((field, nested), input)) = shown_directory.zip(view.directory) {

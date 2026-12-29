@@ -168,7 +168,7 @@ fn lines_of_a_list_window_fit_its_width() {
 fn error_of_a_search_fits_a_narrow_pane() {
     let view = FindView {
         input: EMPTY_INPUT,
-        replace: None,
+        replace: Some(EMPTY_INPUT),
         on_replace: false,
         focus: true,
         switches: [false; 3],

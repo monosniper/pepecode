@@ -557,7 +557,8 @@ impl Component for Popup {
         if *area == AreaId::Menu {
             self.with_menu_layout((rect, now), (style, views), |list, layout, available| {
                 let popup_spot = hovered_spot.and_then(highlighted_menu_spot);
-                painter.part(available, |painter| layout.paint(painter, list, popup_spot));
+                // Меню едет за своей строкой, когда текст прокручивается.
+                painter.viewport(available, |painter| layout.paint(painter, list, popup_spot));
             });
             return;
         }

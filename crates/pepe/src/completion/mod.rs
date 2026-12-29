@@ -572,7 +572,8 @@ impl Component for Completion {
         let fonts = views.fonts();
         let mut painter = Painter { out, style, fonts };
         self.with_drawn_list((rect, now), (style, views), |popup_view, layout, area| {
-            painter.part(area, |painter| layout.paint(painter, popup_view, hovered));
+            // Список едет за своей строкой, когда текст прокручивается.
+            painter.viewport(area, |painter| layout.paint(painter, popup_view, hovered));
         });
     }
 

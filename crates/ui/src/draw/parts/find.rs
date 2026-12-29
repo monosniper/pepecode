@@ -170,6 +170,12 @@ impl FindLayout {
                 };
                 right -= width + painter.scaled(GAP);
             }
+            // В узкой области кнопка, которой не хватило места, пропадает.
+            for button in &mut replace_buttons {
+                if button.left < expand.right() {
+                    (button.width, button.height) = (0.0, 0);
+                }
+            }
 
             (
                 (
@@ -325,6 +331,9 @@ impl FindLayout {
             (FindButton::Replace, UiText::Replace),
         ];
         for (rect, (button, label)) in replace_buttons.into_iter().zip(labels) {
+            if rect.height == 0 {
+                continue;
+            }
             painter.solid(FilledButton {
                 rect,
                 kind: FilledButtonKind::Secondary,

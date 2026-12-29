@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{
     draw::{
-        FILL_HOVER, Face, FloatingShape, Fonts, Icon, Item, PixelRect, Rect, Size, UiStyle,
+        FILL_HOVER, Face, Fit, FloatingShape, Fonts, Icon, Item, Label, PixelRect, Rect, Size,
+        UiStyle,
         canvas::blend,
         work_counts::{CountedLayout, count_layout},
     },
@@ -30,6 +31,8 @@ pub struct ModalLayout {
     pub rect: Rect,
     /// Сколько строк списка видно сразу: в низком окне меньше `VISIBLE_ROWS`.
     pub page: usize,
+    /// На сколько шапка выше обычной: заголовок бывает в несколько строк.
+    title_extra: usize,
     /// Строки пояснения; первая стоит после подписи имени.
     lines: Vec<String>,
     /// Ширина подписи имени; ноль, если её нет.
@@ -66,8 +69,11 @@ impl ModalLayout {
         if name_width == 0.0 && dialog.text.is_empty() {
             lines.clear();
         }
-        let mut height =
-            (PAD_TOP + HEADER_HEIGHT + HEAD_GAP) * ui + lines.len() as f32 * BODY_LINE * ui;
+        let title = title_label((style, fonts), dialog, (0.0, 0), width);
+        let title_extra = (title.height()).saturating_sub(scale.line(Face::Dialog));
+        let mut height = (PAD_TOP + HEADER_HEIGHT + HEAD_GAP) * ui
+            + title_extra as f32
+            + lines.len() as f32 * BODY_LINE * ui;
         let list_offset = height;
         // Место подписи под строками с флажками оставлено всегда: она появляется вместе с выбранной
         // строкой.
@@ -98,6 +104,7 @@ impl ModalLayout {
         ModalLayout {
             rect,
             page,
+            title_extra,
             lines,
             name_width,
             list_top: rect.top + (list_offset + LIST_GAP * ui) as i32,
@@ -106,6 +113,7 @@ impl ModalLayout {
         }
     }
 
+    /// Верх и высота первой строки шапки.
     fn header_rows(&self, painter: &Painter) -> (i32, usize) {
         (
             self.rect.top + painter.scaled(PAD_TOP) as i32,
@@ -171,7 +179,7 @@ impl ModalLayout {
         }
         let (top, height) = self.header_rows(painter);
         let header = Rect {
-            height: (top - self.rect.top) as usize + height,
+            height: (top - self.rect.top) as usize + height + self.title_extra,
             ..self.rect
         };
 
@@ -208,18 +216,14 @@ impl ModalLayout {
     fn paint_head(&self, painter: &mut Painter, dialog: &ModalDialog, hovered: bool) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let (top, height) = self.header_rows(painter);
-        let mut title_left = self.rect.left + painter.scaled(PAD_SIDE);
         if dialog.warning {
-            painter.icon(
-                Icon::Warning,
-                Size::S16,
-                (title_left, top, height),
-                theme.warning,
-            );
-            title_left += scale.icon(Size::S16) + painter.scaled(ICON_GAP);
+            let left = self.rect.left + painter.scaled(PAD_SIDE);
+            painter.icon(Icon::Warning, Size::S16, (left, top, height), theme.warning);
         }
-        let at = (title_left, scale.centered(Face::Dialog, top, height));
-        painter.write(Face::Dialog, dialog.title, at, theme.text);
+        let corner = (self.rect.left, scale.centered(Face::Dialog, top, height));
+        let look = (painter.style, painter.fonts);
+        let title = title_label(look, dialog, corner, self.rect.width);
+        painter.out.label(&title, theme.text);
         if dialog.close {
             let ghost = GhostButton {
                 rect: self.close_button(painter),
@@ -238,7 +242,8 @@ impl ModalLayout {
         let (top, height) = self.header_rows(painter);
         let left = self.rect.left + painter.scaled(PAD_SIDE);
         let line_height = scale.size(BODY_LINE);
-        let text_top = top + (height as f32 + painter.scaled(HEAD_GAP)) as i32;
+        let text_top =
+            top + self.title_extra as i32 + (height as f32 + painter.scaled(HEAD_GAP)) as i32;
         let mut first_left = left;
         if self.name_width > 0.0 {
             let name_height = scale.size(NAME_CHIP_HEIGHT);
@@ -447,6 +452,34 @@ fn enter_key(dialog: &ModalDialog, index: usize) -> Option<KeyAction> {
     let is_primary = dialog.buttons[index].1 == ButtonKind::Primary;
 
     (is_primary && dialog.focus == Focus::Button(index)).then_some(KeyAction::ListAccept)
+}
+
+/// Заголовок окошка шириной `width`, шапка которого начинается в точке `corner`: длинный переносится
+/// между значком предупреждения и крестиком.
+fn title_label(
+    (style, fonts): (&UiStyle, &Fonts),
+    dialog: &ModalDialog,
+    corner: (f32, i32),
+    width: f32,
+) -> Label {
+    let (scale, ui) = (style.scale, style.scale.ui);
+    let icon_room = match dialog.warning {
+        true => scale.icon(Size::S16) + ICON_GAP * ui,
+        false => 0.0,
+    };
+    let close_room = match dialog.close {
+        true => (HEADER_HEIGHT - 4.0 + ICON_GAP) * ui,
+        false => 0.0,
+    };
+    let frame = Rect {
+        left: corner.0 + PAD_SIDE * ui + icon_room,
+        top: corner.1,
+        width: width - 2.0 * PAD_SIDE * ui - icon_room - close_room,
+        height: usize::MAX,
+    };
+    let title = fonts.label(Face::Dialog, dialog.title, frame, Fit::Wrap, scale);
+
+    title.moved_to((frame.left, frame.top))
 }
 
 /// Переносит текст `text` начертания `face` на строки не шире `max_width`. В первой строке уже занято
@@ -709,7 +742,7 @@ pub fn clamp_shifted(
 mod tests {
     use super::super::tests::window_area;
     use super::*;
-    use crate::draw::{DEFAULT_STYLE, DrawList};
+    use crate::draw::{DEFAULT_STYLE, DrawList, label_check::check_labels};
 
     const TEXT: &str = "изменён на диске; во вкладке несохранённые правки, и их можно записать \
         поверх или взять текст с диска вместо них.";
@@ -730,6 +763,46 @@ mod tests {
             focus: Focus::Button(1),
             shift: (0.0, 0.0),
         }
+    }
+
+    /// Длинный заголовок продолжается на следующих строках, а пояснение и кнопки стоят ниже него.
+    #[test]
+    fn long_title_goes_to_the_next_line() {
+        let fonts = Fonts::new();
+        let long_title = "Для подсветки ERB нужен файл грамматики embedded_template.so";
+        let drawn = |title: &str, width: usize| {
+            let mut out = DrawList::default();
+            let buttons = [("Да", ButtonKind::Primary)];
+            let dialog = ModalDialog {
+                title,
+                ..warning_dialog(&buttons)
+            };
+            let area = PixelRect {
+                width,
+                height: 700,
+                ..window_area()
+            };
+            let layout = ModalLayout::new((&DEFAULT_STYLE, &fonts), &dialog, area);
+            let painter = &mut Painter {
+                out: &mut out,
+                style: &DEFAULT_STYLE,
+                fonts: &fonts,
+            };
+            layout.paint(painter, &dialog, None);
+            assert!(check_labels([&out], (width, 700)).is_empty(), "{out:?}");
+            let texts = out.texts().into_iter();
+            let title_rows = texts.take_while(|it| it.text != dialog.name).inspect(|it| {
+                let left = layout.rect.left;
+                assert!(it.left >= left && it.left + it.width <= layout.rect.right());
+            });
+
+            (title_rows.count(), layout.rect.height)
+        };
+        let (row_count, height) = drawn("Файл изменён", 1000);
+        assert_eq!(row_count, 1);
+        let line_height = DEFAULT_STYLE.scale.line(Face::Dialog);
+        assert_eq!(drawn(long_title, 1000), (2, height + line_height));
+        assert!(drawn(long_title, 260).0 > 2);
     }
 
     #[test]
