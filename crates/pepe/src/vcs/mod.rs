@@ -56,15 +56,15 @@ use crate::{
             TooltipText,
         },
         view::{
-            Activity, Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, PlaceView, Point,
-            Rect, Window,
+            Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Rect,
+            Window, Works,
         },
         views_from_state,
         work::{Answer, RequestSlot, Subscription},
     },
     files::view::{FileDecorations, FileDecorationsView, PanelList, PanelTab, PanelTabView},
     panes::view::{pane_rect, text_area},
-    status::msg::StatusMsg,
+    status::msg::{StatusEvent, StatusMsg},
     system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
 };
@@ -166,8 +166,6 @@ pub struct Vcs {
     /// Идущая запись и те, что её ждут.
     running_write: TrackedMap<RunningWrite>,
     waiting_writes: WaitingWrites,
-    /// Сколько записей началось: по этому числу они получают номера.
-    write_count: u64,
     toasts: TrackedMap<Toasts>,
     /// Окошко с именем новой или прежней ветки.
     branch_form: TrackedMap<BranchFormState>,
@@ -203,7 +201,7 @@ views_from_state! { Vcs {
         Place(PlaceId { area: REQUESTS_AREA, parent: REQUESTS_AREA }),
     }
     running_write: RunningWrite[component: ComponentId] => {
-        Activity(component),
+        Works(component),
         RunningGitWrite(component),
     }
     toasts: Toasts[id: ()] => {
@@ -607,6 +605,7 @@ impl Component for Vcs {
                 path,
                 failure: None,
             }) => self.text_written(path, cx),
+            Event::Status(StatusEvent::StopChosen(id)) => self.stop_work(*id, cx),
             _ => {}
         }
         self.update_blame_columns(cx);
@@ -818,7 +817,6 @@ impl Component for Vcs {
             opened_count: self.opened_count,
             authors_width: self.authors_width,
             running_write: std::mem::take(&mut self.running_write),
-            write_count: self.write_count,
             toasts: std::mem::take(&mut self.toasts),
             repository: std::mem::take(&mut self.repository),
             compared_commit: std::mem::take(&mut self.compared_commit),

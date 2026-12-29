@@ -25,7 +25,7 @@ use super::{
 use crate::{
     exec::{
         Cx,
-        view::{OpenCause, Project, WorkIndicator},
+        view::{OpenCause, Project, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     status::msg::StatusMsg,
@@ -156,7 +156,7 @@ impl Search {
         cx.query(
             query
                 .in_slot(SCAN_PROJECT)
-                .indicator(WorkIndicator::Searching),
+                .shown(UiText::WorkSearching, WorkRank::Requested),
             move |answer| SearchMsg::FilesListed {
                 root: project_root.clone(),
                 answer,

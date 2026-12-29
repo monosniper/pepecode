@@ -914,7 +914,7 @@ impl Player {
         fields.push(("дерево".into(), h.tree_words()));
         fields.push(("панель".into(), h.panel_words()));
         fields.push(("подсказка".into(), h.signature_hint()));
-        fields.push(("работа".into(), h.indicator_word()));
+        fields.push(("работа".into(), h.work_word()));
         let clipboard = h.copied_text().unwrap_or_default();
         fields.push(("буфер".into(), format!("{clipboard:?}")));
         // Распаковывается ли показанный архив.

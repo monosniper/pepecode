@@ -18,7 +18,7 @@ use crate::{
     exec::{
         ComponentId,
         input::{Button, CursorIcon, HitSpot},
-        view::{AreaId, AreaKey, PointerTarget, WorkIndicator, WorkIndicators},
+        view::{AreaId, AreaKey, PointerTarget},
     },
     files::view::TREE,
     popup::view::Dialog,
@@ -333,9 +333,7 @@ fn missing_program_is_installed_from_the_stub() {
         // Согласие уже дано кнопкой: окошка с вопросом нет.
         click(h, name, UiText::Install);
         assert_eq!(h.title(), None);
-        let indicators = h.see::<WorkIndicators>(&()).unwrap();
-        let mut indicators = indicators.iter().map(|(indicator, _)| *indicator);
-        assert!(indicators.any(|it| it == WorkIndicator::Installing));
+        assert!(h.query_works().contains(&UiText::WorkInstalling));
         assert!(shows(h, &area, t(UiText::InstallRunning)));
         h.set_missing_programs(&[]);
         h.settle();

@@ -8,10 +8,15 @@ use super::{
     read_result, read_slot,
 };
 use super::{msg, pdf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
 use crate::{
     exec::{
         Cx, ViewReader,
-        view::WorkIndicator,
+        view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     requirements::{
@@ -23,6 +28,7 @@ use crate::{
     texts::view::{Text, content_kind},
     widget::list::ListScroll,
 };
+
 use pepe_lib::{
     vcs::lfs::Pointer,
     viewers::{
@@ -30,11 +36,7 @@ use pepe_lib::{
         kind::ContentKind,
     },
 };
-use pepe_ui::picture::Picture;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use pepe_ui::{picture::Picture, text::UiText};
 
 /// Чтение содержимого.
 impl Viewers {
@@ -112,7 +114,7 @@ impl Viewers {
                 });
                 let query = query
                     .in_slot(slot)
-                    .indicator(WorkIndicator::ReadingVideoFrame);
+                    .shown(UiText::WorkReadingVideoFrame, WorkRank::Requested);
                 let path = path.to_owned();
                 cx.query(query, move |answer| ViewersMsg::VideoFrameReady {
                     path: path.clone(),

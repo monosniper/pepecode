@@ -13,10 +13,7 @@ use super::{
 };
 use crate::{
     config::view::Language,
-    exec::{
-        ComponentId, Reply,
-        view::{AreaId, WorkIndicator, WorkIndicators},
-    },
+    exec::{ComponentId, Reply, view::AreaId},
     popup::view::Dialog,
     requirements::{
         msg::{Purpose, RequirementAnswer, RequirementQuestion, RequirementsMsg},
@@ -66,12 +63,6 @@ fn dialog_text(h: &Harness) -> String {
             dialog_view.title, dialog_view.name, dialog_view.text
         )
     })
-}
-
-fn work_indicators(h: &Harness) -> Vec<WorkIndicator> {
-    let indicators = h.see::<WorkIndicators>(&()).unwrap();
-
-    indicators.iter().map(|(indicator, _)| *indicator).collect()
 }
 
 /// Проверяет окружение заново так, будто программ `names` нет.
@@ -129,12 +120,12 @@ fn allowed_server_is_installed_and_started() {
         h.open("a.php", false);
         h.key("Enter");
         assert_eq!(php_server_state(h), Some(ServerState::Preparing));
-        assert_eq!(work_indicators(h), [WorkIndicator::InstallingServer]);
+        assert_eq!(h.query_works(), [UiText::WorkProviding]);
         h.settle();
         assert_eq!(h.server_lookups(), ["PHPantom"]);
         assert_eq!(h.server_lookup_roots(), [h.starts()[0].root.clone()]);
         assert_eq!(
-            (php_server_state(h), work_indicators(h)),
+            (php_server_state(h), h.query_works()),
             (Some(ServerState::Running), vec![])
         );
         h.set_missing_programs(&[]);
@@ -155,7 +146,7 @@ fn tool_of_the_installation_is_asked_about_after_the_permission() {
         );
         h.set_missing_programs(NO_PHP);
         h.key("Enter");
-        assert_eq!(work_indicators(h), [WorkIndicator::Installing]);
+        assert_eq!(h.query_works(), [UiText::WorkInstalling]);
         h.settle();
         let curl_package = Installable::Package {
             program: "curl",
@@ -378,7 +369,7 @@ fn question_waits_for_the_survey() {
     for is_order_reversed in [false, true] {
         let mut h = Harness::not_started(FILES, is_order_reversed);
         h.exec.start();
-        assert!(work_indicators(&h).contains(&WorkIndicator::CheckingEnvironment));
+        assert!(h.query_works().contains(&UiText::WorkCheckingEnvironment));
         assert_eq!(h.see::<Environment>(&()), Some(&None));
         ask(&mut h, video_question());
         h.exec.send(RequirementsMsg::ShowReport);
@@ -386,7 +377,7 @@ fn question_waits_for_the_survey() {
         assert_eq!(requirement_answers(&h), []);
         h.settle();
         assert_eq!(
-            (requirement_answers(&h), work_indicators(&h), h.surveys()),
+            (requirement_answers(&h), h.query_works(), h.surveys()),
             (vec![PRESENT], vec![], 1)
         );
         h.exec.send(RequirementsMsg::ShowReport);

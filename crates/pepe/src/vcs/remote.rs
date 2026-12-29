@@ -30,7 +30,7 @@ use crate::{
     exec::{
         Cx, Reply,
         input::KeyAction,
-        view::{Point, WorkIndicator},
+        view::{Point, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
@@ -368,7 +368,7 @@ impl Vcs {
 
             system.git_for_user(root, &arguments, None, observer)
         });
-        let write = write.shown_as(WorkIndicator::Pushing);
+        let write = write.shown_as(UiText::WorkPushing);
         self.enqueue(write, Purpose::Push(plan), cx);
     }
 
@@ -470,9 +470,9 @@ impl Vcs {
             })
         });
         let write = write
-            .shown_as(WorkIndicator::Merging)
+            .shown_as(UiText::WorkMerging)
             .changing_files()
-            .after_download(WorkIndicator::Fetching, fetch_of(branch.remote.clone()));
+            .after_download(UiText::WorkFetching, fetch_of(branch.remote.clone()));
         self.enqueue(write, Purpose::Update(branch), cx);
     }
 
@@ -552,9 +552,9 @@ impl Vcs {
         let pair = RemoteBranch::new(remote, branch);
         let write = GitWrite::new(move |system, root, _| merge(system, root, &pair.to_string()));
         let write = write
-            .shown_as(WorkIndicator::Merging)
+            .shown_as(UiText::WorkMerging)
             .changing_files()
-            .after_download(WorkIndicator::Fetching, fetch);
+            .after_download(UiText::WorkFetching, fetch);
         self.enqueue(write, Purpose::MergeServer { then_push_to }, cx);
     }
 
@@ -594,7 +594,7 @@ impl Vcs {
 
             Ok(result)
         });
-        let write = write.shown_as(WorkIndicator::Merging).changing_files();
+        let write = write.shown_as(UiText::WorkMerging).changing_files();
         self.enqueue(write, Purpose::Apply(operation), cx);
     }
 
@@ -671,7 +671,7 @@ impl Vcs {
 
             system.git_for_user(root, &fetch, None, observer)
         });
-        let write = write.shown_as(WorkIndicator::Fetching);
+        let write = write.shown_as(UiText::WorkFetching);
         self.enqueue(write, Purpose::ShowServerCommits(pair), cx);
     }
 
@@ -693,7 +693,7 @@ impl Vcs {
             Ok((last_commits(system, &root, &[&range])?, behind))
         });
         let query = query
-            .indicator(WorkIndicator::Fetching)
+            .shown(UiText::WorkFetching, WorkRank::Requested)
             .in_slot(SERVER_COMMITS);
         cx.query(query, VcsMsg::ServerCommits);
     }

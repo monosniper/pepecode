@@ -38,7 +38,7 @@ use crate::{
     exec::{
         ComponentId, Exec,
         input::{CursorIcon, Input, Mods},
-        view::{Activity, ActivityView, FileQuestion, Point, Window, WindowView, WorkIndicator},
+        view::{FileQuestion, Point, Window, WindowView, WorkView, Works},
     },
     files::view::{FileDecorations, FileDecorationsView},
     hints::view::Hover,
@@ -738,7 +738,7 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
     let mut project = fake_system_project(&h, "a.txt");
     // Чтение каталога проекта начинается вместе с чтением файла и могло ещё не кончиться.
     project.wait_until("начатое кончено", |exec| {
-        crate::status::view::current_indicator(&exec.views()).is_none()
+        crate::status::view::shown_work(&exec.views()).is_none()
     });
     project.window_loop.frame();
     let requests = project.window_loop.prepare_sleep();
@@ -1141,12 +1141,9 @@ fn debug_log_tells_about_servers_work_git_and_the_disk() {
     has("lsp < ", &["window/logMessage", "Authorization: ***"]);
     has("lsp < ", &["ответ textDocument/", "нет такого"]);
     let source = "Servers, server.py \"Indexing\"";
-    has("work ", &["начало ScanningProject", source]);
-    has(
-        "work ",
-        &["смена ScanningProject 30%", source, "3/10 (scan)"],
-    );
-    has("work ", &["конец ScanningProject", " мс", source]);
+    has("work ", &["начало WorkIndexing", source]);
+    has("work ", &["смена WorkIndexing 30%", source, "3/10 (scan)"]);
+    has("work ", &["конец WorkIndexing", " мс", source]);
     has("lsp < ", &["$/progress", "Uncreated"]);
     assert!(!lines("work ").iter().any(|line| line.contains("Uncreated")));
     has("git ", &["config --list", "/p]", "код 0", " мс"]);
@@ -1311,8 +1308,8 @@ fn outdated_branch(name: &str, setup: impl FnOnce(&Path)) -> LoopFixture {
     project
 }
 
-fn git_activity(exec: &Exec) -> Option<ActivityView> {
-    exec.read::<Activity>(&ComponentId::Vcs).copied().flatten()
+fn git_work(exec: &Exec) -> Option<WorkView> {
+    exec.read::<Works>(&ComponentId::Vcs)?.first().copied()
 }
 
 fn head_subject(project: &LoopFixture) -> String {
@@ -1340,10 +1337,9 @@ fn merge_is_finished_whatever_is_asked() {
     project.window_loop.exec.send(VcsMsg::Update);
     let started = project.path(".git/started");
     project.wait_until("слияние пишет файлы", |exec| {
-        started.exists()
-            && git_activity(exec).is_some_and(|it| it.indicator == WorkIndicator::Merging)
+        started.exists() && git_work(exec).is_some_and(|it| it.label == UiText::WorkMerging)
     });
-    assert!(!git_activity(&project.window_loop.exec).unwrap().can_stop);
+    assert!(!git_work(&project.window_loop.exec).unwrap().can_stop);
     project.window_loop.exec.send(VcsMsg::StopWrite);
     project.event(WindowEvent::CloseRequested);
     // Прерванный git успел бы убрать замок индекса.
@@ -1369,7 +1365,7 @@ fn stopped_download_starts_no_merge() {
     });
     project.window_loop.exec.send(VcsMsg::Update);
     project.wait_until("идёт загрузка", |exec| {
-        git_activity(exec).is_some_and(|it| it.indicator == WorkIndicator::Fetching)
+        git_work(exec).is_some_and(|it| it.label == UiText::WorkFetching)
     });
     let started = [".git/started", ".git/server/started"].map(|name| project.path(name));
     project.wait_until("сервер отвечает", |_| {
@@ -1378,7 +1374,7 @@ fn stopped_download_starts_no_merge() {
     let asked_at = Instant::now();
     project.window_loop.exec.send(VcsMsg::StopWrite);
     project.wait_until("загрузка остановлена", |exec| {
-        git_activity(exec).is_none()
+        git_work(exec).is_none()
     });
     assert!(asked_at.elapsed() < Duration::from_secs(10), "git завершён");
     let notice = project.window_loop.exec.read::<Notice>(&()).unwrap();

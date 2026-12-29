@@ -18,7 +18,7 @@ use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
         ComponentId, Reply,
-        view::{Activity, WorkIndicator, WorkIndicators},
+        view::{WorkRank, WorkView},
     },
     servers::{
         msg::{
@@ -27,6 +27,7 @@ use crate::{
         },
         view::{LanguageServer, LanguageServerView, Problems, ServerState, TYPING_DELAY},
     },
+    status::view::shown_work,
     system::{ServerAnswer, ServerEvent},
     texts::{
         msg::TextsMsg,
@@ -83,19 +84,17 @@ fn rust_server_state(h: &Harness) -> Option<ServerState> {
     server_view(h, Language::Rust).map(|it| it.state)
 }
 
-fn activity(h: &Harness) -> Option<(WorkIndicator, Option<u64>)> {
-    let activity_view = (*h.see::<Activity>(&ComponentId::Servers)?)?;
-
-    Some((activity_view.indicator, activity_view.percent))
+/// Показанная работа: подпись и доля.
+fn labeled_work(h: &Harness) -> Option<(UiText, Option<u64>)> {
+    shown_work(&h.exec.views()).map(|work| (work.label, work.percent))
 }
 
 fn is_querying(h: &Harness) -> bool {
-    let indicators = h.see::<WorkIndicators>(&()).unwrap();
+    let is_waiting =
+        |work: &WorkView| work.label == UiText::WorkDefining && work.rank == WorkRank::Requested;
 
-    indicators
-        .iter()
-        .any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer)
-        || activity(h).is_some_and(|(indicator, _)| indicator == WorkIndicator::QueryingServer)
+    h.query_works().contains(&UiText::WorkDefining)
+        || h.works_of(ComponentId::Servers).iter().any(is_waiting)
 }
 
 fn send_progress(h: &mut Harness, kind: Progress, token: &str, percent: Option<u64>) {
@@ -537,10 +536,7 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
     in_both_orders(FILES, |h| {
         open_rust_file(h);
         send_progress(h, Progress::Begin, "чтение", Some(10));
-        assert_eq!(
-            activity(h),
-            Some((WorkIndicator::ScanningProject, Some(10)))
-        );
+        assert_eq!(labeled_work(h), Some((UiText::WorkIndexing, Some(10))));
         assert!(!server_view(h, Language::Rust).unwrap().project_indexed);
         for kind in [
             QuestionKind::Hover(text_position(0, 0)),
@@ -558,22 +554,19 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         h.settle();
         assert!(h.take_requests(DEFINITION).is_empty());
         assert_eq!(
-            activity(h),
-            Some((WorkIndicator::ScanningProject, Some(10))),
+            labeled_work(h),
+            Some((UiText::WorkIndexing, Some(10))),
             "чтение важнее"
         );
 
         send_progress(h, Progress::Begin, "ещё", Some(50));
         assert_eq!(
-            activity(h),
-            Some((WorkIndicator::ScanningProject, Some(10))),
+            labeled_work(h),
+            Some((UiText::WorkIndexing, Some(10))),
             "доля первой работы"
         );
         send_progress(h, Progress::Report, "чтение", None);
-        assert_eq!(
-            activity(h),
-            Some((WorkIndicator::ScanningProject, Some(10)))
-        );
+        assert_eq!(labeled_work(h), Some((UiText::WorkIndexing, Some(10))));
         send_progress(h, Progress::End, "чтение", None);
         h.work();
         assert_eq!(
@@ -585,13 +578,13 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         // Следующая индексация вопросов уже не задерживает, а значок вопроса к серверу показан
         // вместо её значка.
         assert!(is_querying(h));
-        assert_eq!(activity(h), None);
+        assert_eq!(labeled_work(h), Some((UiText::WorkDefining, None)));
         h.settle();
-        assert_eq!(activity(h), Some((WorkIndicator::IndexingUsages, Some(50))));
+        assert_eq!(labeled_work(h), Some((UiText::WorkReferencing, Some(50))));
         send_progress(h, Progress::Report, "ещё", Some(70));
-        assert_eq!(activity(h), Some((WorkIndicator::IndexingUsages, Some(70))));
+        assert_eq!(labeled_work(h), Some((UiText::WorkReferencing, Some(70))));
         send_progress(h, Progress::End, "ещё", None);
-        assert_eq!(activity(h), None);
+        assert_eq!(labeled_work(h), None);
         ask_server(h, "a.rs", QuestionKind::Hover(text_position(0, 0)));
         h.settle();
         assert_eq!(refusal_reason(h), None);

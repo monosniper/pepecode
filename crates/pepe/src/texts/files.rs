@@ -28,7 +28,7 @@ use crate::{
     },
     exec::{
         Cx,
-        view::{EDITOR, Place, PlaceId, Project, WorkIndicator},
+        view::{EDITOR, Place, PlaceId, Project, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     files::msg::FilesMsg,
@@ -301,7 +301,7 @@ impl Texts {
         });
         let query = query
             .in_slot(opening_slot(&path))
-            .indicator(WorkIndicator::Opening);
+            .shown(UiText::WorkOpening, WorkRank::Requested);
         cx.query(query, move |answer| {
             let path = path.clone();
 

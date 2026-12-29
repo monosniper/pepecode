@@ -1,15 +1,16 @@
 //! Общие помощники: пути для показа, путь после переименования директории, безопасное чтение чужих
 //! файлов, размер файла, временный каталог и подставные программы тестов.
 
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, BufRead, Read};
+use std::path::{Path, PathBuf};
+
 use crate::{
     files::untitled::untitled_title,
     infra::failure::Failure,
     text::{Phrase, UiText, t},
 };
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::io::{self, BufRead, Read};
-use std::path::{Path, PathBuf};
 
 /// Сколько байт чужого файла можно прочитать целиком: столько же, сколько у текста во вкладке.
 pub const MAX_FILE_SIZE: u64 = pepe_core::MAX_FILE_SIZE;

@@ -39,7 +39,7 @@ use crate::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, Reply, TrackedMap, ViewId,
         ViewReader, ViewTypeId,
         input::{HitInfo, Input},
-        view::{Area, AreaId, Place, PlaceId, Point, Rect, WorkIndicator},
+        view::{Area, AreaId, Place, PlaceId, Point, Rect, WorkRank},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -215,7 +215,9 @@ impl Formatting {
 
             Ok(text_edits(&job.text, &formatted))
         });
-        let query = query.in_slot(slot).indicator(WorkIndicator::Formatting);
+        let query = query
+            .in_slot(slot)
+            .shown(UiText::WorkFormatting, WorkRank::Requested);
         cx.query(query, move |answer| FormattingMsg::Finished {
             path: path.clone(),
             serial,

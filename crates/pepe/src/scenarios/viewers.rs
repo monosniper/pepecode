@@ -17,7 +17,7 @@ use crate::{
     exec::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon, DOUBLE_CLICK_TIME, HitSpot},
-        view::{Point, PointerTarget, WorkIndicator},
+        view::{Point, PointerTarget},
     },
     requirements::msg::RequirementsMsg,
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
@@ -185,17 +185,14 @@ fn video_frame_comes_from_ffmpeg_with_its_info() {
         let finished_works = works.into_iter().map(|work| work.run(&*h.system)).collect();
         let progress_note = (false, t(UiText::GettingFrame).to_owned(), String::new());
         assert_eq!(note_info(h, "clip.mp4"), Some(progress_note));
-        assert_eq!(
-            h.indicator(),
-            format!("{:?}", WorkIndicator::ReadingVideoFrame)
-        );
+        assert_eq!(h.shown_work(), Some(UiText::WorkReadingVideoFrame));
         h.finish(finished_works);
         h.settle();
         assert_eq!(
             picture_info(h, "clip.mp4"),
             Some(((2, 1), 0, Some("0:01 · h264".into())))
         );
-        assert_eq!(h.indicator(), "");
+        assert_eq!(h.shown_work(), None);
         h.open("broken.mp4", false);
         let (is_error, title, detail) = note_info(h, "broken.mp4").expect("надпись");
         assert_eq!((is_error, title), (true, t(UiText::FrameFailed).to_owned()));

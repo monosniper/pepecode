@@ -34,7 +34,7 @@ use crate::{
     diffs::msg::{CompareRequest, ComparedSource, DiffsMsg, StartAt},
     exec::{
         Cx, Reply,
-        view::{Point, WorkIndicator},
+        view::Point,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
@@ -328,15 +328,11 @@ impl Vcs {
 
             switch(system, root, observer, branches, leaves_edits)
         });
-        let mut write = write
-            .shown_as(WorkIndicator::SwitchingBranch)
-            .changing_files();
+        let mut write = write.shown_as(UiText::WorkSwitching).changing_files();
         if let Some(remote) = fetched_from {
             let branch = RemoteBranch::new(remote, name.clone());
-            write = write.after_download(
-                WorkIndicator::Fetching,
-                fetch_branch(branch, &["--no-tags"]),
-            );
+            write =
+                write.after_download(UiText::WorkFetching, fetch_branch(branch, &["--no-tags"]));
         }
         self.start_branch_switch(name.clone(), cx);
         self.enqueue(write, Purpose::Switch(name), cx);
@@ -435,12 +431,12 @@ impl Vcs {
 
             system.git_for_user(root, command, None, observer)
         });
-        let mut write = write.shown_as(WorkIndicator::SwitchingBranch);
+        let mut write = write.shown_as(UiText::WorkSwitching);
         if changes_files {
             write = write.changing_files();
         }
         if let Some(branch) = fetched_branch {
-            write = write.after_download(WorkIndicator::Fetching, fetch_branch(branch, &[]));
+            write = write.after_download(UiText::WorkFetching, fetch_branch(branch, &[]));
         }
         if switches {
             self.start_branch_switch(name.clone(), cx);
@@ -581,7 +577,7 @@ impl Vcs {
 
             system.git_for_user(root, &fetch, None, observer)
         });
-        let write = write.shown_as(WorkIndicator::Fetching);
+        let write = write.shown_as(UiText::WorkFetching);
         self.enqueue(write, Purpose::Fetch(remote), cx);
     }
 
@@ -610,7 +606,7 @@ impl Vcs {
             None => branch.name.clone(),
         };
         let write = GitWrite::new(move |system, root, _| merge(system, root, &source));
-        let write = write.shown_as(WorkIndicator::Merging).changing_files();
+        let write = write.shown_as(UiText::WorkMerging).changing_files();
         self.enqueue(write, Purpose::Apply(Operation::Merge), cx);
     }
 

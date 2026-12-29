@@ -23,7 +23,6 @@ use crate::{
     config::view::ToolCommands,
     exec::{
         ComputeView, Cx, TrackingReader,
-        view::WorkIndicator,
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     files::view::ExpandedFolders,
@@ -193,9 +192,10 @@ impl Vcs {
             replace_pointer(system, &file, &program, observer)
         });
         let write = write
-            .shown_as(WorkIndicator::PullingLfs)
+            .shown_as(UiText::WorkPullingLfs)
+            .drawn_as_download()
             .changing_files()
-            .after_download(WorkIndicator::PullingLfs, move |system, _, observer| {
+            .after_download(UiText::WorkPullingLfs, move |system, _, observer| {
                 let file = (&*fetched_file, &*fetch_program);
 
                 run(system, lfs::fetch_arguments, file, observer)

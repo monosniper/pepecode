@@ -4,18 +4,15 @@ use std::{sync::Arc, time::Instant};
 
 use pepe_lib::lsp::server_name;
 
-use super::{Status, view::current_indicator};
+use super::{Status, view::shown_work};
 use crate::{
-    exec::{
-        ComponentId, ViewReader,
-        view::{Activity, ActivityView},
-    },
+    exec::{ComponentId, ViewReader, view::WorkView},
     servers::view::ServerActivity,
 };
 
 /// Работа, о которой сказано в журнале.
 pub(super) struct LoggedWork {
-    activity: ActivityView,
+    work: WorkView,
     owner: WorkOwner,
     shown_at: Instant,
 }
@@ -23,25 +20,19 @@ pub(super) struct LoggedWork {
 /// Чья работа показана.
 #[derive(PartialEq)]
 struct WorkOwner {
-    /// Компонент, который следит за чужим процессом; `None` - работа самого редактора.
-    component: Option<ComponentId>,
+    component: ComponentId,
     /// Имена занятых ею серверов и их работы.
     servers: Vec<(String, Option<Arc<str>>)>,
 }
 
 impl WorkOwner {
-    fn of(activity: ActivityView, views: &ViewReader) -> Self {
-        let component = (views.ids::<Activity>())
-            .find(|id| views.read::<Activity>(id) == Some(&Some(activity)))
-            .copied();
-        // Сервер узнаётся по времени, с которого он занят: оно же стоит у показанной работы.
-        let is_of_servers = component == Some(ComponentId::Servers);
+    fn of(work: WorkView, views: &ViewReader) -> Self {
+        let component = work.id.component;
+        let is_of_servers = component == ComponentId::Servers;
         let servers = views.ids::<ServerActivity>().filter(|_| is_of_servers);
         let servers = servers.filter_map(|command| {
             let server = views.read::<ServerActivity>(command)?;
-            let is_shown = server
-                .busy
-                .is_some_and(|(since, _)| since == activity.since);
+            let is_shown = u64::from(server.process) == work.id.number;
 
             is_shown.then(|| {
                 (
@@ -58,30 +49,28 @@ impl WorkOwner {
     }
 
     fn text(&self) -> String {
-        let component = (self.component).map_or_else(|| "Exec".into(), |it| format!("{it:?}"));
         let servers = self.servers.iter().map(|(server, works)| {
             let works = works.as_deref().unwrap_or_default();
 
             format!(", {server} {works}")
         });
+        let servers: String = servers.collect();
 
-        [component].into_iter().chain(servers).collect()
+        format!("{:?}{servers}", self.component)
     }
 }
 
 impl Status {
     /// Пишет в журнал, чем показываемая работа отличается от записанной.
     pub(super) fn log_work(&mut self, now: Instant, views: &ViewReader) {
-        let shown =
-            current_indicator(views).map(|activity| (activity, WorkOwner::of(activity, views)));
-        let percent = |activity: ActivityView| {
-            (activity.percent).map_or_else(String::new, |percent| format!(" {percent}%"))
+        let shown = shown_work(views).map(|work| (work, WorkOwner::of(work, views)));
+        let percent = |work: WorkView| {
+            (work.percent).map_or_else(String::new, |percent| format!(" {percent}%"))
         };
         let logged = self.logged_work.take();
         let is_same_work = |logged: &LoggedWork| {
-            shown.as_ref().is_some_and(|(activity, _)| {
-                (activity.indicator, activity.since)
-                    == (logged.activity.indicator, logged.activity.since)
+            shown.as_ref().is_some_and(|(work, _)| {
+                (work.id, work.label) == (logged.work.id, logged.work.label)
             })
         };
         let continued = match logged {
@@ -89,8 +78,8 @@ impl Status {
                 debug_log!(
                     "work",
                     "конец {:?}{}, {} мс: {}",
-                    logged.activity.indicator,
-                    percent(logged.activity),
+                    logged.work.label,
+                    percent(logged.work),
                     now.saturating_duration_since(logged.shown_at).as_millis(),
                     logged.owner.text()
                 );
@@ -99,12 +88,12 @@ impl Status {
             }
             logged => logged,
         };
-        let Some((activity, owner)) = shown else {
+        let Some((work, owner)) = shown else {
             return;
         };
         let shown_at = continued.as_ref().map_or(now, |logged| logged.shown_at);
         let is_known = (continued.as_ref())
-            .is_some_and(|logged| (logged.activity, &logged.owner) == (activity, &owner));
+            .is_some_and(|logged| (logged.work, &logged.owner) == (work, &owner));
         if !is_known {
             debug_log!(
                 "work",
@@ -114,13 +103,13 @@ impl Status {
                 } else {
                     "начало"
                 },
-                activity.indicator,
-                percent(activity),
+                work.label,
+                percent(work),
                 owner.text()
             );
         }
         self.logged_work = Some(LoggedWork {
-            activity,
+            work,
             owner,
             shown_at,
         });

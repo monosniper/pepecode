@@ -2,9 +2,9 @@
 //! запись значений, карточки GitLab и GitHub раздела "Подключения", "Окружение", вкладка "Клавиши", паника
 //! `SettingsScreen`.
 
-use pepe_lib::{config::settings, infra::failure::Failure};
 use std::{fs, time::Duration};
 
+use pepe_lib::{config::settings, infra::failure::Failure};
 use pepe_ui::{
     draw::{
         Item, PixelRect,
@@ -283,7 +283,7 @@ fn reset_after_panic_of_settings_screen_closes_the_screen() {
         h.work();
         h.assert_panicked();
         assert_eq!(selected_row(h), None);
-        assert_eq!(h.indicator(), "");
+        assert_eq!(h.shown_work(), None);
     });
 }
 

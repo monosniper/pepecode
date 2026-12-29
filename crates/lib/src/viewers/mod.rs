@@ -11,12 +11,13 @@ pub mod preview_images;
 pub mod video;
 pub mod zoom;
 
+use std::path::Path;
+
 use crate::{
     infra::{failure::Failure, process},
     platform::package_of,
     text::{Phrase, Wording},
 };
-use std::path::Path;
 
 /// Неудача внешней программы `program`. Если программы нет, назван системный пакет, который её
 /// ставит.

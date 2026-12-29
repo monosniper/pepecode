@@ -2,13 +2,13 @@
 //! правок, а если текст с тех пор правили - обратная замена имени. Закрытые файлы читаются и
 //! пишутся; изменённый с тех пор файл без вопроса не трогается.
 
-use pepe_lib::infra::failure::Failure;
 use std::cmp::Reverse;
 
 use pepe_core::{
     Command, Snapshot, TextPosition,
     diff::{LineChange, line_changes},
 };
+use pepe_lib::infra::failure::Failure;
 use pepe_ui::text::{Phrase, UiText, shown};
 
 use super::{
@@ -20,7 +20,7 @@ use crate::{
     disk::msg::{AskedFile, ClosedFileWrite},
     exec::{
         Cx,
-        view::WorkIndicator,
+        view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     status::msg::StatusMsg,
@@ -226,7 +226,9 @@ impl SymbolRename {
 
             restored.collect::<Vec<_>>()
         });
-        let query = query.in_slot(RESTORE).indicator(WorkIndicator::Saving);
+        let query = query
+            .in_slot(RESTORE)
+            .shown(UiText::WorkSaving, WorkRank::Requested);
         cx.query(query, SymbolRenameMsg::Restored);
     }
 

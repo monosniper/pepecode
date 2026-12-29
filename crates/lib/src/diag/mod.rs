@@ -1,8 +1,9 @@
 //! Замечания к тексту от языкового сервера и от своих проверок, итог проверки; сами проверки
 //! запускает `checks`.
 
-use crate::infra::failure::Failure;
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
+
+use crate::infra::failure::Failure;
 
 use lsp_types::Diagnostic;
 use pepe_core::TextPosition;

@@ -4,13 +4,14 @@
 use std::{path::PathBuf, time::Instant};
 
 use pepe_lib::updates::app_version::AppVersion;
+use pepe_ui::text::UiText;
 
 use super::{
-    ComponentId,
+    ComponentId, ViewReader,
     input::{Action, Context, HitSpot, KeyAction, Mods, TooltipContent},
     published::{AnyPublisher, ExecPublisher, HasPublisher, ViewType},
 };
-pub use crate::registry::{AreaId, WorkIndicator};
+pub use crate::registry::AreaId;
 use crate::widget::scroll::MoveAnimation;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -388,33 +389,71 @@ impl ViewType for RunningVersion {
     type Value = AppVersion;
 }
 
-/// Значки идущих работ редактора и с какого времени каждый показан.
-pub struct WorkIndicators;
-
-impl ViewType for WorkIndicators {
-    type Publisher = ExecPublisher;
-    type Id = ();
-    type Value = Vec<(WorkIndicator, Instant)>;
+/// Идущая работа: компонент, который её начал, и её номер. Номера работ общие с номерами запросов
+/// исполнителю, поэтому не повторяются.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkId {
+    pub component: ComponentId,
+    pub number: u64,
 }
 
-/// Чем занят процесс, за которым следит компонент.
+/// Как строка состояния рисует ход работы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkLook {
+    /// Кольцо; пока доля неизвестна, оно вращается.
+    Ring,
+    /// Значок загрузки, полоса и проценты.
+    Download,
+}
+
+/// Важность работы, по убыванию: из идущих показана самая важная.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WorkRank {
+    /// Без неё не работают умные функции: сервер впервые читает проект.
+    Preparing,
+    /// Её попросил и ждёт пользователь.
+    Requested,
+    /// Идёт сама и ничему не мешает.
+    Background,
+}
+
+/// Идущая работа для строки состояния. Подпись, вид и важность даёт тот, кто её публикует.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ActivityView {
-    pub indicator: WorkIndicator,
+pub struct WorkView {
+    pub id: WorkId,
+    pub label: UiText,
+    pub look: WorkLook,
+    pub rank: WorkRank,
     pub since: Instant,
-    /// Выполненная доля в процентах, если процесс её сообщил.
+    /// Выполненная доля в процентах, если она известна.
     pub percent: Option<u64>,
     /// Можно ли остановить работу: тогда у её хода под указателем есть крестик.
     pub can_stop: bool,
 }
 
-/// Занятость процессов компонента; `None` - они простаивают.
-pub struct Activity;
+/// Запросы в очереди работ, которые просили показать (`Query::shown`), по порядку начала.
+pub struct QueryWorks;
 
-impl ViewType for Activity {
+impl ViewType for QueryWorks {
+    type Publisher = ExecPublisher;
+    type Id = ();
+    type Value = Vec<WorkView>;
+}
+
+/// Работы, за которыми компонент следит сам: чужие процессы, запись git.
+pub struct Works;
+
+impl ViewType for Works {
     type Publisher = AnyPublisher;
     type Id = ComponentId;
-    type Value = Option<ActivityView>;
+    type Value = Vec<WorkView>;
+}
+
+/// Идёт ли запрос компонента `component`, показанный с подписью `label`.
+pub fn is_query_shown(views: &ViewReader, component: ComponentId, label: UiText) -> bool {
+    let works = views.read::<QueryWorks>(&()).into_iter().flatten();
+
+    (works.into_iter()).any(|work| work.id.component == component && work.label == label)
 }
 
 impl HasPublisher for ComponentId {

@@ -34,7 +34,7 @@ use crate::{
         Component, ComponentId, ComputeView, Cx, Reply, TrackedMap, TrackingReader, ViewReader,
         ViewTypeId,
         input::{Button, HitInfo, Input, KeyAction, PointerCapture},
-        view::{Area, AreaId, AreaKey, HeldModifiers, Place, PlaceId, Point, WorkIndicator},
+        view::{Area, AreaId, AreaKey, HeldModifiers, Place, PlaceId, Point, WorkRank},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -327,16 +327,15 @@ impl FileOps {
         {
             return refuse_unsaved(&job.to, cx);
         }
-        let indicator = match transfer.copy {
-            true => WorkIndicator::Copying,
-            false => WorkIndicator::Moving,
+        let label = match transfer.copy {
+            true => UiText::WorkCopying,
+            false => UiText::WorkMoving,
         };
         let job = disk_job("transfer", move |system| {
             Ok(transfer_paths(transfer, system))
         });
-        cx.query(job.indicator(indicator), move |answer| FileOpsMsg::Done {
-            name,
-            answer,
+        cx.query(job.shown(label, WorkRank::Requested), move |answer| {
+            FileOpsMsg::Done { name, answer }
         });
     }
 

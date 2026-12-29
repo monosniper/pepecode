@@ -92,7 +92,7 @@ impl Servers {
         cx.query(
             query
                 .in_slot(request_slot(module))
-                .indicator(WorkIndicator::InstallingServer),
+                .shown(UiText::WorkProviding, WorkRank::Requested),
             move |command| ServersMsg::ProgramFound(module, command),
         );
     }

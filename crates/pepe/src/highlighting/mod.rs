@@ -4,7 +4,6 @@
 pub mod msg;
 pub mod view;
 
-use pepe_lib::infra::failure::Failure;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -12,6 +11,7 @@ use std::{
 };
 
 use pepe_core::TextChange;
+use pepe_lib::infra::failure::Failure;
 use pepe_lib::lang::syntax::{
     PreviousParse, SyntaxTree,
     edit_tracking::{

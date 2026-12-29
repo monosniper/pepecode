@@ -18,14 +18,12 @@ use crate::{
     exec::{
         ComponentCall, ComponentId, PANIC_WINDOW,
         input::{Button, CursorIcon, HitSpot, TooltipText},
-        view::{
-            ActivityView, Point, PointerTarget, Tooltip, Window, WorkIndicator, WorkIndicators,
-        },
+        view::{Point, PointerTarget, Tooltip, Window, WorkId, WorkLook, WorkRank, WorkView},
     },
     panes::view::ShownFiles,
     status::{
         msg::StatusMsg,
-        view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA, current_indicator, work_label},
+        view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA, shown_work},
     },
     texts::msg::{JumpCause, OpenParams, TextsMsg},
     unsaved_changes::view::ExitPending,
@@ -46,11 +44,20 @@ fn status_texts(h: &Harness) -> Vec<String> {
     texts.map(|it| it.text.to_owned()).collect()
 }
 
-/// Показанные значки работ, которые начал сам редактор.
-fn work_indicators(h: &Harness) -> Vec<WorkIndicator> {
-    let indicators = h.see::<WorkIndicators>(&()).unwrap().iter();
-
-    indicators.map(|(indicator, _)| *indicator).collect()
+/// Работа, за которой следит `ObserverProbe`: просьба пользователя, начатая сейчас.
+pub(super) fn own_work(h: &Harness, label: UiText) -> WorkView {
+    WorkView {
+        id: WorkId {
+            component: ComponentId::ObserverProbe,
+            number: 0,
+        },
+        label,
+        look: WorkLook::Ring,
+        rank: WorkRank::Requested,
+        since: h.exec.now(),
+        percent: None,
+        can_stop: false,
+    }
 }
 
 fn show_message(h: &mut Harness, text: &str) {
@@ -72,8 +79,8 @@ fn text_center(h: &Harness, text: &str) -> Point {
 
 /// Наводит указатель на ход показанной работы и возвращает место крестика; `None` - его нет.
 pub(super) fn stop_cross(h: &mut Harness) -> Option<Point> {
-    let activity = current_indicator(&h.exec.views())?;
-    let label = text_center(h, work_label(activity.indicator));
+    let work = shown_work(&h.exec.views())?;
+    let label = text_center(h, t(work.label));
     h.exec.move_pointer(label);
     let width = h.see::<Window>(&())?.width as i32;
     let points = (0..width).map(|x| Point {
@@ -118,25 +125,25 @@ fn message_goes_away_with_its_language() {
 fn sign_goes_out_at_every_end_of_the_work() {
     in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
         h.ask_open("a.txt", false);
-        assert_eq!(work_indicators(h), [WorkIndicator::Opening]);
+        assert_eq!(h.query_works(), [UiText::WorkOpening]);
         assert_eq!(status_texts(h), ["Открытие"]);
         h.work();
-        assert_eq!(work_indicators(h), [], "ответ");
+        assert_eq!(h.query_works(), [], "ответ");
         assert!(!status_texts(h).contains(&"Открытие".into()));
 
         h.ask_open("b.txt", false);
         let finished_reads = h.run_works();
-        assert_eq!(work_indicators(h), [WorkIndicator::Opening], "чтение идёт");
+        assert_eq!(h.query_works(), [UiText::WorkOpening], "чтение идёт");
         h.close("b.txt");
-        assert_eq!(work_indicators(h), [], "отмена");
+        assert_eq!(h.query_works(), [], "отмена");
         h.finish(finished_reads);
         assert_eq!(h.text("b.txt"), "<закрыт>");
 
         h.key("§");
         h.key("Ctrl+S");
-        assert_eq!(work_indicators(h), [WorkIndicator::Saving]);
+        assert_eq!(h.query_works(), [UiText::WorkSaving]);
         h.settle();
-        assert_eq!(work_indicators(h), [], "поток упал");
+        assert_eq!(h.query_works(), [], "поток упал");
         assert_eq!(h.notice(), Some((t(UiText::InternalError), Tone::Error)));
         h.key("Ctrl+Z");
 
@@ -144,13 +151,9 @@ fn sign_goes_out_at_every_end_of_the_work() {
         h.panic_at(ComponentId::Texts, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_panicked();
-        assert_eq!(
-            work_indicators(h),
-            [WorkIndicator::Opening],
-            "читается снова"
-        );
+        assert_eq!(h.query_works(), [UiText::WorkOpening], "читается снова");
         h.settle();
-        assert_eq!(work_indicators(h), [], "хозяин сброшен");
+        assert_eq!(h.query_works(), [], "хозяин сброшен");
         assert_eq!(h.text("b.txt"), "два\n");
     });
 }
@@ -163,11 +166,7 @@ fn sign_of_the_former_project_goes_out() {
         let root = h.path("другой");
         fs::create_dir_all(&root).unwrap();
         h.exec.set_project(root);
-        assert_eq!(
-            work_indicators(h),
-            [WorkIndicator::Listing],
-            "каталог нового"
-        );
+        assert_eq!(h.query_works(), [UiText::WorkListing], "каталог нового");
         h.settle();
         assert_eq!(h.text("a.txt"), "<закрыт>");
     });
@@ -178,14 +177,14 @@ fn colours_hover_and_checks_light_nothing() {
     in_both_orders(&[("a.rs", "let имя = 1;\n")], |h| {
         h.open("a.rs", false);
         h.key("x");
-        assert_eq!(work_indicators(h), [], "разбор, серверу - правка");
+        assert_eq!(h.query_works(), [], "разбор, серверу - правка");
         h.point("a.rs", 0, 1);
-        assert_eq!(work_indicators(h), [], "подсказка");
+        assert_eq!(h.query_works(), [], "подсказка");
         h.work();
-        assert_eq!(work_indicators(h), [], "ответ сервера держится");
+        assert_eq!(h.query_works(), [], "ответ сервера держится");
         h.watched(&["a.rs"]);
         h.receive_all();
-        assert_eq!(work_indicators(h), [], "сверка с диском");
+        assert_eq!(h.query_works(), [], "сверка с диском");
     });
 }
 
@@ -196,39 +195,32 @@ fn the_earliest_work_is_shown() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         let shown_work = |h: &Harness| status_texts(h)[1].clone();
-        h.exec.send(ObserverProbeMsg::StartWork(
-            WorkIndicator::Searching,
-            "первая",
-        ));
+        h.exec
+            .send(ObserverProbeMsg::StartWork(UiText::WorkSearching, "первая"));
         h.wait(10);
-        let activity = ActivityView {
-            indicator: WorkIndicator::ScanningProject,
+        let work = WorkView {
             since: h.exec.now(),
             percent: Some(42),
-            can_stop: false,
+            ..own_work(h, UiText::WorkIndexing)
         };
-        h.exec.send(ObserverProbeMsg::ShowActivity(Some(activity)));
+        h.exec.send(ObserverProbeMsg::ShowWorks(vec![work]));
         h.wait(10);
-        h.exec.send(ObserverProbeMsg::StartWork(
-            WorkIndicator::Copying,
-            "вторая",
-        ));
-        h.exec.send(ObserverProbeMsg::StartWork(
-            WorkIndicator::Searching,
-            "третья",
-        ));
+        h.exec
+            .send(ObserverProbeMsg::StartWork(UiText::WorkCopying, "вторая"));
+        h.exec
+            .send(ObserverProbeMsg::StartWork(UiText::WorkSearching, "третья"));
         assert_eq!(
-            work_indicators(h),
-            [WorkIndicator::Searching, WorkIndicator::Copying]
+            h.query_works(),
+            [UiText::WorkSearching, UiText::WorkCopying]
         );
         assert_eq!(shown_work(h), "Поиск");
         h.exec.send(ObserverProbeMsg::CancelWork("первая"));
         assert_eq!(
-            work_indicators(h),
-            [WorkIndicator::Copying, WorkIndicator::Searching]
+            h.query_works(),
+            [UiText::WorkCopying, UiText::WorkSearching]
         );
         assert_eq!(status_texts(h)[1..3], ["Индексация", "42%"]);
-        h.exec.send(ObserverProbeMsg::ShowActivity(None));
+        h.exec.send(ObserverProbeMsg::ShowWorks(Vec::new()));
         assert_eq!(shown_work(h), "Копирование");
         h.exec.send(ObserverProbeMsg::CancelWork("вторая"));
         assert_eq!(shown_work(h), "Поиск");
@@ -237,16 +229,49 @@ fn the_earliest_work_is_shown() {
     });
 }
 
+/// Чтение проекта сервером показано раньше просьбы пользователя, хотя начато позже, а она - раньше
+/// фоновой работы, начатой до неё.
 #[test]
-fn activity_of_a_panicked_owner_is_cleared() {
+fn important_work_is_shown_before_an_earlier_one() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
-        let activity = ActivityView {
-            indicator: WorkIndicator::ScanningProject,
+        let background = WorkView {
+            rank: WorkRank::Background,
+            percent: Some(7),
+            ..own_work(h, UiText::WorkReferencing)
+        };
+        h.exec.send(ObserverProbeMsg::ShowWorks(vec![background]));
+        assert_eq!(h.shown_work(), Some(UiText::WorkReferencing));
+        h.wait(10);
+        h.exec.send(ObserverProbeMsg::StartWork(
+            UiText::WorkSearching,
+            "просьба",
+        ));
+        assert_eq!(h.shown_work(), Some(UiText::WorkSearching));
+        h.wait(10);
+        let preparing = WorkView {
+            rank: WorkRank::Preparing,
+            percent: Some(42),
+            ..own_work(h, UiText::WorkIndexing)
+        };
+        h.exec
+            .send(ObserverProbeMsg::ShowWorks(vec![background, preparing]));
+        assert_eq!(status_texts(h), [t(UiText::WorkIndexing), "42%"]);
+        h.exec.send(ObserverProbeMsg::ShowWorks(vec![background]));
+        assert_eq!(h.shown_work(), Some(UiText::WorkSearching));
+        h.exec.send(ObserverProbeMsg::CancelWork("просьба"));
+        assert_eq!(status_texts(h), [t(UiText::WorkReferencing), "7%"]);
+    });
+}
+
+#[test]
+fn work_of_a_panicked_owner_is_cleared() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
+        let work = WorkView {
             since: h.exec.now(),
             percent: None,
-            can_stop: false,
+            ..own_work(h, UiText::WorkIndexing)
         };
-        h.exec.send(ObserverProbeMsg::ShowActivity(Some(activity)));
+        h.exec.send(ObserverProbeMsg::ShowWorks(vec![work]));
         assert_eq!(status_texts(h), ["Индексация"]);
         h.panic_at(ComponentId::ObserverProbe, ComponentCall::OnEvent, 0);
         h.key("Down");
@@ -262,10 +287,8 @@ fn sign_turns_by_a_frame_at_a_time() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.wait(3000);
         assert_eq!(h.exec.sleep_until(), None);
-        h.exec.send(ObserverProbeMsg::StartWork(
-            WorkIndicator::Searching,
-            "работа",
-        ));
+        h.exec
+            .send(ObserverProbeMsg::StartWork(UiText::WorkSearching, "работа"));
         let (started_at, initial_count) = (h.exec.now(), h.exec.frame_count());
         assert_eq!(h.exec.sleep_until(), Some(started_at + SPINNER_INTERVAL));
         h.advance_and_wake(SPINNER_INTERVAL);
@@ -274,10 +297,8 @@ fn sign_turns_by_a_frame_at_a_time() {
         h.advance_and_wake(SPINNER_INTERVAL / 2);
         assert_eq!(h.exec.frame_count(), initial_count + 2);
         // Одна работа сменила другую без перерыва, поэтому вращение продолжается.
-        h.exec.send(ObserverProbeMsg::StartWork(
-            WorkIndicator::Copying,
-            "другая",
-        ));
+        h.exec
+            .send(ObserverProbeMsg::StartWork(UiText::WorkCopying, "другая"));
         h.exec.send(ObserverProbeMsg::CancelWork("работа"));
         assert_eq!(
             h.exec.sleep_until(),
@@ -286,31 +307,29 @@ fn sign_turns_by_a_frame_at_a_time() {
         h.exec.send(ObserverProbeMsg::CancelWork("другая"));
         assert_eq!(h.exec.sleep_until(), None);
 
-        let mut activity = ActivityView {
-            indicator: WorkIndicator::ScanningProject,
+        let mut work = WorkView {
             since: h.exec.now(),
             percent: None,
-            can_stop: false,
+            ..own_work(h, UiText::WorkIndexing)
         };
-        h.exec.send(ObserverProbeMsg::ShowActivity(Some(activity)));
-        let activity_start = h.exec.now();
+        h.exec.send(ObserverProbeMsg::ShowWorks(vec![work]));
+        let work_start = h.exec.now();
         assert_eq!(
             h.exec.sleep_until(),
-            Some(activity_start + SPINNER_INTERVAL),
+            Some(work_start + SPINNER_INTERVAL),
             "вращение - заново"
         );
-        activity.percent = Some(0);
-        h.exec.send(ObserverProbeMsg::ShowActivity(Some(activity)));
+        work.percent = Some(0);
+        h.exec.send(ObserverProbeMsg::ShowWorks(vec![work]));
         assert_eq!(h.exec.sleep_until(), None);
     });
 }
 
-fn stoppable_work(h: &Harness, can_stop: bool) -> ActivityView {
-    ActivityView {
-        indicator: WorkIndicator::Fetching,
-        since: h.exec.now(),
+fn stoppable_work(h: &Harness, can_stop: bool) -> WorkView {
+    WorkView {
         percent: Some(36),
         can_stop,
+        ..own_work(h, UiText::WorkFetching)
     }
 }
 
@@ -330,17 +349,13 @@ fn cross_appears_beside_a_stoppable_work() {
         };
         let drawing = |h: &Harness| format!("{:?}", h.exec.drawn(&STATUS_AREA).next().unwrap());
         h.exec
-            .send(ObserverProbeMsg::ShowActivity(Some(stoppable_work(
-                h, false,
-            ))));
+            .send(ObserverProbeMsg::ShowWorks(vec![stoppable_work(h, false)]));
         let (resting_places, resting_drawing) = (places(h), drawing(h));
         assert_eq!(stop_cross(h), None);
         assert_eq!(drawing(h), resting_drawing, "остановить нельзя");
 
         h.exec
-            .send(ObserverProbeMsg::ShowActivity(Some(stoppable_work(
-                h, true,
-            ))));
+            .send(ObserverProbeMsg::ShowWorks(vec![stoppable_work(h, true)]));
         let cross = stop_cross(h).expect("крестик");
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Default, "подпись");
         assert_eq!(places(h), resting_places);
@@ -403,14 +418,12 @@ fn new_work_clears_the_message_about_the_past_one() {
         h.open("a.txt", false);
         for msg in [StatusMsg::Done as fn(String) -> StatusMsg, StatusMsg::Fail] {
             h.exec.send(ObserverProbeMsg::StartWork(
-                WorkIndicator::Searching,
+                UiText::WorkSearching,
                 "прежняя",
             ));
             h.exec.send(msg("сказано".into()));
-            h.exec.send(ObserverProbeMsg::StartWork(
-                WorkIndicator::Copying,
-                "следом",
-            ));
+            h.exec
+                .send(ObserverProbeMsg::StartWork(UiText::WorkCopying, "следом"));
             assert!(h.notice().is_some(), "начата не пользователем");
             h.click_at(
                 Point {
@@ -421,10 +434,8 @@ fn new_work_clears_the_message_about_the_past_one() {
             );
             h.exec.send(ObserverProbeMsg::CancelWork("прежняя"));
             assert!(h.notice().is_some(), "нажатие и конец работы");
-            h.exec.send(ObserverProbeMsg::StartWork(
-                WorkIndicator::Replacing,
-                "новая",
-            ));
+            h.exec
+                .send(ObserverProbeMsg::StartWork(UiText::WorkReplacing, "новая"));
             assert_eq!(h.notice(), None);
             for name in ["следом", "новая"] {
                 h.exec.send(ObserverProbeMsg::CancelWork(name));

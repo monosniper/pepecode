@@ -23,7 +23,7 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackedMap,
         TrackingReader, ViewId, ViewTypeId,
-        view::WorkIndicator,
+        view::WorkRank,
         views_from_state,
         work::{self, Query, RequestSlot, WorkQueue},
     },
@@ -307,9 +307,10 @@ impl Requirements {
         let query = Query::new(WorkQueue::Programs, move |system| {
             system.install(missing_requirement.installable)
         });
-        cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
-            RequirementsMsg::Installed(number, answer)
-        });
+        cx.query(
+            query.shown(UiText::WorkInstalling, WorkRank::Requested),
+            move |answer| RequirementsMsg::Installed(number, answer),
+        );
         self.installations
             .insert(number, (missing_requirement, question));
     }
@@ -377,7 +378,7 @@ impl Requirements {
         });
         let query = query
             .in_slot(ENVIRONMENT_CHECK)
-            .indicator(WorkIndicator::CheckingEnvironment);
+            .shown(UiText::WorkCheckingEnvironment, WorkRank::Requested);
         cx.query(query, RequirementsMsg::CheckResult);
     }
 

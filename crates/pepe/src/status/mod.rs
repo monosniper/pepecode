@@ -8,14 +8,14 @@ mod work_log;
 use std::{path::PathBuf, time::Instant};
 
 use bar::Bar;
-use msg::StatusMsg;
+use msg::{StatusEvent, StatusMsg};
 use pepe_lib::infra::{log, panics::internal_error};
 use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Tone},
     text::{Phrase, UiText, t},
 };
 use view::{
-    NOTICE_LIFETIME, Notice, NoticeView, STATUS_AREA, current_indicator, next_spinner_frame,
+    NOTICE_LIFETIME, Notice, NoticeView, STATUS_AREA, next_spinner_frame, shown_work,
     spinner_frame, works,
 };
 use work_log::LoggedWork;
@@ -29,14 +29,13 @@ use crate::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input, TooltipContent, TooltipText},
-        view::{Area, AreaId, AreaKind, AreaView, Point, Rect, WorkIndicator},
+        view::{Area, AreaId, AreaKind, AreaView, Point, Rect, WorkId},
         views_from_state,
     },
     highlighting::msg::HighlightingEvent,
     texts::msg::{OpenParams, TextsEvent, TextsMsg},
     unsaved_changes::view::{ExitPending, ExitPendingView},
     updates::msg::UpdatesMsg,
-    vcs::msg::VcsMsg,
 };
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
@@ -71,7 +70,7 @@ pub struct Status {
     /// уже о другом.
     is_notice_past: bool,
     /// Идущие работы: по ним узнаётся новая.
-    works: Vec<(WorkIndicator, Instant)>,
+    works: Vec<WorkId>,
 }
 
 views_from_state! { Status {
@@ -171,7 +170,7 @@ impl Status {
     /// пользователя: о только что сделанном оно видно и рядом с работой, которую сделанное вызвало.
     fn works_changed(&mut self, cx: &mut Cx<Self>) {
         let views = cx.views();
-        let works: Vec<_> = (works(&views).map(|work| (work.indicator, work.since))).collect();
+        let works: Vec<_> = works(&views).map(|work| work.id).collect();
         let has_started = works.iter().any(|work| !self.works.contains(work));
         self.works = works;
         if has_started && self.is_notice_past {
@@ -186,7 +185,7 @@ impl Status {
         Bar::new(
             rect.area(),
             notice,
-            current_indicator(views).map(|indicator| (indicator, spinner_frame)),
+            shown_work(views).map(|work| (work, spinner_frame)),
             views,
         )
     }
@@ -196,11 +195,11 @@ impl Component for Status {
     const ID: ComponentId = ComponentId::Status;
     const WATCHES: &'static [ViewTypeId] = &[
         ViewTypeId::PendingWrite,
-        ViewTypeId::WorkIndicators,
-        ViewTypeId::Activity,
+        ViewTypeId::QueryWorks,
+        ViewTypeId::Works,
     ];
     type Msg = StatusMsg;
-    type Event = crate::exec::Never;
+    type Event = StatusEvent;
 
     fn handle(&mut self, msg: StatusMsg, cx: &mut Cx<Self>) {
         match msg {
@@ -259,9 +258,9 @@ impl Component for Status {
                 self.write_failures
                     .retain(|(failed_path, _)| failed_path != path);
             }
-            ViewId::WorkIndicators(()) | ViewId::Activity(_) => {
+            ViewId::QueryWorks(()) | ViewId::Works(_) => {
                 self.works_changed(cx);
-                let shown_at = current_indicator(&cx.views()).map(|_| cx.now);
+                let shown_at = shown_work(&cx.views()).map(|_| cx.now);
                 self.indicator_since =
                     shown_at.map(|shown_at| self.indicator_since.unwrap_or(shown_at));
                 if log::is_debug() {
@@ -297,7 +296,10 @@ impl Component for Status {
             return;
         }
         if spot == HitSpot::StopWork {
-            return cx.send(VcsMsg::StopWrite);
+            if let Some(work) = shown_work(&cx.views()).filter(|work| work.can_stop) {
+                cx.emit(StatusEvent::StopChosen(work.id));
+            }
+            return;
         }
         if spot == HitSpot::UpdateMark {
             return cx.send(UpdatesMsg::ToggleCard);
@@ -374,7 +376,7 @@ impl Component for Status {
 
     /// Когда показать следующий кадр значка или убрать сообщение; значок с процентами не вращается.
     fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
-        let spins = current_indicator(views).is_some_and(|indicator| indicator.percent.is_none());
+        let spins = shown_work(views).is_some_and(|work| work.percent.is_none());
         let spinner = (self.indicator_since.filter(|_| spins)).map(|since| Deadline {
             at: next_spinner_frame(since, now),
             redraw: RedrawNeed::AtDeadline,

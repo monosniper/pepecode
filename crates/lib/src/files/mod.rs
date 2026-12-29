@@ -1,10 +1,11 @@
 //! Работа с файлами на диске: запись, перенос и копирование, отмена, создание, корзина.
 
-use crate::infra::failure::Failure;
 use std::{
     ffi::{OsStr, OsString},
     path::Path,
 };
+
+use crate::infra::failure::Failure;
 
 pub mod disk;
 pub mod file_moves;

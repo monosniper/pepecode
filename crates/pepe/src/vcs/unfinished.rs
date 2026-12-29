@@ -25,7 +25,6 @@ use super::{
 use crate::{
     exec::{
         Cx,
-        view::WorkIndicator,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::msg::{PopupQuestion, QuestionAside, QuestionOption, QuestionRow},
@@ -339,7 +338,7 @@ impl Vcs {
         let write = GitWrite::new(move |system, _, _| {
             finish(system, (&toplevel, &git_dir), &pair, &expected)
         });
-        let write = write.shown_as(WorkIndicator::Merging).changing_files();
+        let write = write.shown_as(UiText::WorkMerging).changing_files();
         self.enqueue(write, Purpose::FinishUpdate(Box::new(update)), cx);
     }
 

@@ -16,7 +16,6 @@ use super::{
 use crate::{
     exec::{
         Cx, Reply,
-        view::WorkIndicator,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
@@ -180,7 +179,7 @@ impl Changes {
                 result => result,
             })
         });
-        let write = write.shown_as(WorkIndicator::Committing);
+        let write = write.shown_as(UiText::WorkCommitting);
         cx.ask::<Vcs>(write, COMMIT, move |reply| {
             ChangesMsg::Committed(request.clone(), reply)
         });

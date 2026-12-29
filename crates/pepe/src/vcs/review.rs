@@ -36,7 +36,7 @@ use crate::{
     diffs::msg::ComparedFile,
     exec::{
         ComponentId, ComputeView, Cx, Reply, TrackingReader,
-        view::WorkIndicator,
+        view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     files::view::FileDecorationsView,
@@ -215,7 +215,7 @@ impl Vcs {
         });
         // Ход скачивания виден, только когда запрос ждут открыть.
         let query = match self.is_request_wanted(link) {
-            true => query.indicator(WorkIndicator::PreparingReview),
+            true => query.shown(UiText::WorkViewing, WorkRank::Requested),
             false => query,
         };
         cx.query(query.in_slot(PREPARED), VcsMsg::RequestPrepared);
@@ -280,7 +280,7 @@ impl Vcs {
         });
         let query = query
             .in_slot(LAID_OUT)
-            .indicator(WorkIndicator::PreparingReview);
+            .shown(UiText::WorkViewing, WorkRank::Requested);
         cx.query(query, move |answer| {
             VcsMsg::RequestLaidOut(laid_out.clone(), answer)
         });

@@ -1,6 +1,10 @@
 //! Методы `Cx`: чтение опубликованного, сообщения, управление вводом, работы и вопросы службам.
 
 use super::*;
+use crate::exec::{
+    view::{WorkId, WorkRank},
+    work::ShownQuery,
+};
 
 impl<'a, C: Component> Cx<'a, C> {
     pub(in crate::exec) fn new(
@@ -202,19 +206,19 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.works.push(WorkOp::Cancel { owner, slot });
     }
 
-    /// Показывает значок `indicator` у идущего запроса с местом `slot`, пока он не кончен.
-    pub fn show_indicator(
-        &mut self,
-        slot: RequestSlot,
-        indicator: crate::exec::view::WorkIndicator,
-    ) {
+    /// Показывает идущий запрос с местом `slot`, пока он не кончен, с подписью `label`.
+    pub fn show_query(&mut self, slot: RequestSlot, label: UiText, rank: WorkRank) {
         panic_injection::checkpoint();
-        let owner = C::ID;
-        self.effects.works.push(WorkOp::ShowIndicator {
-            owner,
-            slot,
-            indicator,
-        });
+        let (owner, shown) = (C::ID, ShownQuery { label, rank });
+        self.effects.works.push(WorkOp::Show { owner, slot, shown });
+    }
+
+    /// Номер новой работы, за которой компонент следит сам.
+    pub fn new_work(&mut self) -> WorkId {
+        WorkId {
+            component: C::ID,
+            number: self.effects.next_number(),
+        }
     }
 
     pub fn subscribe<S: SubscriptionSource>(

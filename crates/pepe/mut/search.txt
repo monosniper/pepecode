@@ -2,8 +2,8 @@
 
 # search.14.01 поиск в тексте: отменённый ответ не снят, прежний запрос показан
 @ search/find.rs
--            search.in_slot(FIND).indicator(WorkIndicator::Searching),
-+            search.indicator(WorkIndicator::Searching),
+-                .in_slot(FIND)
+                 .shown(UiText::WorkSearching, WorkRank::Requested),
 
 # search.14.02 по проекту: ответ прежнего запроса показан
 @ search/grep.rs

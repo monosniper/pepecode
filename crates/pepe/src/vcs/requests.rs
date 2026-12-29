@@ -33,7 +33,7 @@ use crate::{
         input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{
             Area, AreaId, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Place,
-            PlaceView, Point, Rect, WorkIndicator,
+            PlaceView, Point, Rect, WorkRank,
         },
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -523,7 +523,9 @@ impl Vcs {
                         download.is_wanted = true;
                         let (link, is_running) = (download.link.clone(), download.is_running);
                         match is_running {
-                            true => cx.show_indicator(PREPARED, WorkIndicator::PreparingReview),
+                            true => {
+                                cx.show_query(PREPARED, UiText::WorkViewing, WorkRank::Requested)
+                            }
                             // Названия не ждут: открытый запрос узнает его сам.
                             false => self.fetch_request(&link, None, cx),
                         }

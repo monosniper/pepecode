@@ -3,15 +3,16 @@
 //! собранной из исходников - в `grammars` каталога данных, куда их ставит `tools/grammars.py`.
 //! Для тестов они собраны туда же, где сам крейт (`build.rs`).
 
-use crate::{
-    infra::failure::Failure,
-    platform::LIBRARY_EXTENSION,
-    text::{Phrase, shown},
-};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
+};
+
+use crate::{
+    infra::failure::Failure,
+    platform::LIBRARY_EXTENSION,
+    text::{Phrase, shown},
 };
 
 /// Файл в каталоге грамматик: версии крейтов, из которых они собраны.

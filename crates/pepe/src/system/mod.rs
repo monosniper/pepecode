@@ -19,7 +19,6 @@ mod window;
 mod window_loop;
 mod worker_threads;
 
-use pepe_lib::infra::failure::Failure;
 use std::{
     ffi::OsString,
     io,
@@ -34,6 +33,7 @@ pub use pepe_lib::diag::{
     checks::{CheckJob, CheckTarget},
 };
 pub use pepe_lib::format::{FormatError, FormatJob};
+use pepe_lib::infra::failure::Failure;
 use pepe_lib::lsp::registry::ServerEntry;
 pub use pepe_lib::platform::{
     FileChange, SaveDialog,

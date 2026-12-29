@@ -3,12 +3,13 @@
 
 use super::harness::in_both_orders;
 use crate::{
-    exec::{ComponentCall, ComponentId, view::WorkIndicator},
+    exec::{ComponentCall, ComponentId},
     file_ops::view::NameField,
     requirements::msg::RequirementsMsg,
     texts::msg::TextsMsg,
     viewers::view::ViewerContent,
 };
+use pepe_ui::text::UiText;
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а"), ("b.txt", "б\nв\n")];
 
@@ -23,7 +24,7 @@ fn panicked_reading_opens_nothing() {
         let path = h.path("упадёт.txt").display().to_string();
         let (text, _) = h.notice().expect("поток чтения упал");
         assert!(text.contains(&path), "{text}");
-        assert_eq!(h.indicator(), "");
+        assert_eq!(h.shown_work(), None);
         h.check();
         h.open("b.txt", false);
         assert_eq!(h.text("b.txt"), "б\nв\n");
@@ -97,7 +98,7 @@ fn reading_finished_after_texts_panicked_is_dropped() {
     in_both_orders(FILES, |h| {
         h.ask_open("b.txt", false);
         let finished_works = h.run_works();
-        assert_eq!(h.indicator(), format!("{:?}", WorkIndicator::Opening));
+        assert_eq!(h.shown_work(), Some(UiText::WorkOpening));
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.ask_open("a.txt", false);
         h.assert_panicked();
@@ -108,7 +109,7 @@ fn reading_finished_after_texts_panicked_is_dropped() {
             ("<закрыт>".into(), "б\nв\n".into())
         );
         assert_eq!(h.tabs(), "!*b.txt|");
-        assert_eq!(h.indicator(), "");
+        assert_eq!(h.shown_work(), None);
         h.check();
     });
 }
@@ -155,15 +156,12 @@ fn frame_of_a_closed_video_is_dropped() {
             h.ask_open("clip.mp4", false);
             let read_results = h.run_works();
             h.finish(read_results);
-            assert_eq!(
-                h.indicator(),
-                format!("{:?}", WorkIndicator::ReadingVideoFrame)
-            );
+            assert_eq!(h.shown_work(), Some(UiText::WorkReadingVideoFrame));
             let frame_results = h.run_works();
             assert!(!frame_results.is_empty(), "кадр готовится");
             h.close("clip.mp4");
             h.settle();
-            assert_eq!(h.indicator(), "", "без ffmpeg {is_ffmpeg_missing}");
+            assert_eq!(h.shown_work(), None, "без ffmpeg {is_ffmpeg_missing}");
             h.finish(frame_results);
             h.settle();
             let path = h.path("clip.mp4");
@@ -174,7 +172,7 @@ fn frame_of_a_closed_video_is_dropped() {
             assert_eq!(h.text("clip.mp4"), "<закрыт>");
             assert_eq!(h.notice(), None, "без ffmpeg {is_ffmpeg_missing}");
             assert_eq!(h.title(), None, "без ffmpeg {is_ffmpeg_missing}");
-            assert_eq!(h.indicator(), "");
+            assert_eq!(h.shown_work(), None);
             assert_eq!(h.tabs(), "!*a.txt|");
         });
     }

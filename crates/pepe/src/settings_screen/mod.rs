@@ -56,7 +56,7 @@ use crate::{
         input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, PointerCapture},
         view::{
             Area, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Place, PlaceId,
-            PlaceView, Point, PointerTarget, Project, Rect, Window, WorkIndicator,
+            PlaceView, Point, PointerTarget, Project, Rect, Window, WorkRank,
         },
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -503,7 +503,7 @@ impl SettingsScreen {
         let query = Query::new(WorkQueue::Keyring, move |system| {
             system.save_token(&token.host, &token.typed_text)
         });
-        let query = query.indicator(WorkIndicator::SavingSettings);
+        let query = query.shown(UiText::WorkSavingSettings, WorkRank::Requested);
         cx.query(query, move |answer| {
             SettingsScreenMsg::TokenSaved(number, answer)
         });
@@ -563,7 +563,7 @@ impl SettingsScreen {
         });
         let query = query
             .in_slot(KEYRING_INSTALL)
-            .indicator(WorkIndicator::Installing);
+            .shown(UiText::WorkInstalling, WorkRank::Requested);
         cx.query(query, SettingsScreenMsg::KeyringInstalled);
     }
 
@@ -692,7 +692,9 @@ impl SettingsScreen {
             status: system.gitlab_status(&host, is_configured),
             time: system.local_time().map(|time| (time.hour, time.minute)),
         });
-        let query = query.in_slot(GITLAB).indicator(WorkIndicator::Connecting);
+        let query = query
+            .in_slot(GITLAB)
+            .shown(UiText::WorkConnecting, WorkRank::Requested);
         cx.query(query, move |answer| {
             SettingsScreenMsg::GitlabChecked(asked_host.clone(), answer)
         });
@@ -706,7 +708,9 @@ impl SettingsScreen {
             status: system.github_status(),
             time: system.local_time().map(|time| (time.hour, time.minute)),
         });
-        let query = query.in_slot(GITHUB).indicator(WorkIndicator::Connecting);
+        let query = query
+            .in_slot(GITHUB)
+            .shown(UiText::WorkConnecting, WorkRank::Requested);
         cx.query(query, SettingsScreenMsg::GithubChecked);
     }
 
@@ -756,7 +760,7 @@ impl SettingsScreen {
         let query = Query::new(WorkQueue::Keyring, move |system| {
             system.save_token(&host, "")
         });
-        let query = query.indicator(WorkIndicator::SavingSettings);
+        let query = query.shown(UiText::WorkSavingSettings, WorkRank::Requested);
         cx.query(query, move |answer| {
             SettingsScreenMsg::TokenForgotten(forgotten.clone(), answer)
         });

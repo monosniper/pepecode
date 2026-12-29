@@ -20,17 +20,18 @@ use crate::{
     },
 };
 use pepe_core::IndentationLayer;
+use std::{
+    collections::BTreeSet,
+    io,
+    path::{Path, PathBuf},
+};
+
 use pepe_lib::{
     diag::COPY_PREFIX,
     files::{disk::save::is_temporary, untitled::is_untitled},
     infra::{failure::Failure, panics::internal_error},
 };
 use pepe_ui::text::{Phrase, shown};
-use std::{
-    collections::BTreeSet,
-    io,
-    path::{Path, PathBuf},
-};
 
 /// Читает файл и сравнивает его с содержимым, которое писали мы: `contents`.
 pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent]) -> DiskState {

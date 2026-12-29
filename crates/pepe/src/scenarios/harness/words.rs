@@ -149,22 +149,11 @@ impl Harness {
         )
     }
 
-    /// Значок работы словом, которое стоит в принятых итогах.
-    pub fn indicator_word(&self) -> String {
-        let indicator = self.indicator();
-        let word = match indicator.as_str() {
-            "ChoosingFolder" => "Choosing",
-            "LoadingBranches" => "Branching",
-            "PreparingReview" => "Viewing",
-            "SwitchingBranch" => "Switching",
-            "QueryingServer" => "Defining",
-            "InstallingServer" => "Providing",
-            "ScanningProject" => "Indexing",
-            "IndexingUsages" => "Referencing",
-            other => other,
-        };
+    /// Подпись работы словом, которое стоит в принятых итогах.
+    pub fn work_word(&self) -> String {
+        let word = (self.shown_work()).map_or(String::new(), |label| format!("{label:?}"));
 
-        word.to_owned()
+        word.trim_start_matches("Work").to_owned()
     }
 
     /// Подсказка параметров у показанного текста: подпись и номер перегрузки.

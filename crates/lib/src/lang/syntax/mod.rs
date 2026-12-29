@@ -2,7 +2,6 @@
 //! строкам. После правки разбирается только изменённое (`syntax_tree`). UI-поток деревья хранит, но
 //! не читает.
 
-use crate::{infra::failure::Failure, text::UiText};
 use std::{collections::HashMap, sync::Arc};
 
 use pepe_core::Snapshot;
@@ -21,6 +20,7 @@ pub use super::{
     language_chain::LanguageChain,
     languages::{Language, MAX_HIGHLIGHTED_SIZE},
 };
+use crate::{infra::failure::Failure, text::UiText};
 use custom_parsers::gettext;
 pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
 pub use structure::Folds;

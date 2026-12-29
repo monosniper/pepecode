@@ -108,6 +108,7 @@ macro_rules! events {
             Disk = crate::disk::msg::DiskEvent;
             FileOps = crate::file_ops::msg::FileOpsEvent;
             Highlighting = crate::highlighting::msg::HighlightingEvent;
+            Status = crate::status::msg::StatusEvent;
         }
     };
 }
@@ -184,8 +185,8 @@ macro_rules! view_types {
             RecentScopes: recent_scopes = crate::search::view::RecentScopes;
             Dialog: dialog = crate::popup::view::Dialog;
             OpenMenu: open_menu = crate::popup::view::OpenMenu;
-            WorkIndicators: work_indicators = crate::exec::view::WorkIndicators;
-            Activity: activity = crate::exec::view::Activity;
+            QueryWorks: query_works = crate::exec::view::QueryWorks;
+            Works: works = crate::exec::view::Works;
             ExitPending: exit_pending = crate::unsaved_changes::view::ExitPending;
             LanguageServer: language_server = crate::servers::view::LanguageServer;
             ServerActivity: server_activity = crate::servers::view::ServerActivity;
@@ -287,39 +288,6 @@ pub enum AreaId {
     /// Полоса хлебных крошек под текстом.
     Breadcrumbs(PathBuf),
     Welcome,
-}
-
-/// Значок работы в строке статуса. Его показывает своя работа (`Query::indicator`) или вид
-/// `Activity` о чужом процессе.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkIndicator {
-    Opening,
-    Listing,
-    Saving,
-    Formatting,
-    ChoosingFolder,
-    ChoosingFile,
-    Searching,
-    Replacing,
-    SavingSettings,
-    LoadingBranches,
-    PreparingReview,
-    SwitchingBranch,
-    Pushing,
-    Fetching,
-    Merging,
-    Committing,
-    PullingLfs,
-    Connecting,
-    QueryingServer,
-    InstallingServer,
-    ScanningProject,
-    IndexingUsages,
-    ReadingVideoFrame,
-    Moving,
-    Copying,
-    CheckingEnvironment,
-    Installing,
 }
 
 /// Тексты с несохранёнными правками.

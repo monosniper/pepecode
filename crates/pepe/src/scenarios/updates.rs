@@ -1,16 +1,16 @@
 //! Обновление редактора: когда проверяется, что говорит о каждом исходе, загрузка с отменой,
 //! установка, перезапуск и поставленное другим окном.
 
-use pepe_ui::{
-    draw::parts::Tone,
-    text::{Phrase, UiText, Wording, t},
-};
 use std::{path::PathBuf, time::Duration};
 
 use pepe_core::local_revisions;
 use pepe_lib::{
     infra::{failure::Failure, panics::internal_error},
     updates::{UpdateError, Version},
+};
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{Phrase, UiText, Wording, t},
 };
 
 use super::harness::{Harness, in_both_orders, in_both_orders_from};

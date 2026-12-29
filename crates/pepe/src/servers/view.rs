@@ -10,7 +10,7 @@ use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{diag::Problem, lsp::Program};
 
 use crate::{
-    exec::{SinglePublisher, ViewReader, ViewType},
+    exec::{SinglePublisher, ViewReader, ViewType, work::SubscriptionId},
     system::FileStructure,
 };
 
@@ -118,6 +118,8 @@ impl ViewType for LanguageServer {
 /// Чем занят процесс сервера.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ServerActivityView {
+    /// Чей это ход: подписка на процесс.
+    pub process: SubscriptionId,
     pub is_ready: bool,
     pub symbols: bool,
     pub formats_ranges: bool,

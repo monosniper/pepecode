@@ -7,7 +7,6 @@ pub mod msg;
 mod save_as;
 pub mod view;
 
-use pepe_lib::infra::failure::Failure;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     path::PathBuf,
@@ -16,6 +15,7 @@ use std::{
 };
 
 use pepe_core::Snapshot;
+use pepe_lib::infra::failure::Failure;
 use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, QuestionId,
         RedrawNeed, Responder, Service, TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::Input,
-        view::{AreaId, FileQuestion, FileQuestionView, Point, Window, WorkIndicator},
+        view::{AreaId, FileQuestion, FileQuestionView, Point, Window, WorkRank},
         views_from_state,
         work::{
             Answer, Query, RequestSlot, Subscription, SubscriptionSender, SubscriptionSource,
@@ -292,14 +292,15 @@ impl Disk {
             };
             write_snapshot(system, &snapshot, overwrite, checked_file)
         });
-        cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
-            DiskMsg::Written {
+        cx.query(
+            query.shown(UiText::WorkSaving, WorkRank::Requested),
+            move |answer| DiskMsg::Written {
                 path: path.clone(),
                 revision,
                 state,
                 answer,
-            }
-        });
+            },
+        );
     }
 
     /// Запись кончилась: тексту достаётся новая отметка файла, остальным - событие. Файл считается
@@ -402,12 +403,13 @@ impl Disk {
             let query = Query::new(WorkQueue::Writes, move |system| {
                 system.replace_in_file(&file, &replacement)
             });
-            cx.query(query.indicator(WorkIndicator::Replacing), move |answer| {
-                DiskMsg::FileReplaced {
+            cx.query(
+                query.shown(UiText::WorkReplacing, WorkRank::Requested),
+                move |answer| DiskMsg::FileReplaced {
                     path: path.clone(),
                     answer,
-                }
-            });
+                },
+            );
         }
         self.finish_replace(cx);
     }
@@ -545,8 +547,8 @@ impl Component for Disk {
             DiskMsg::Recheck(path) => self.check(&path, cx),
             DiskMsg::Ask(DiskRequest::Settings(SettingsWrite { file, values }), responder) => {
                 let write = move |system: &dyn System| system.write_settings(&file, &values);
-                let query =
-                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
+                let query = Query::new(WorkQueue::Writes, write)
+                    .shown(UiText::WorkSavingSettings, WorkRank::Requested);
                 cx.answer_with_query(responder, query, |answer| {
                     DiskReply::Settings(match answer {
                         Answer::Fresh(write_result) => write_result,
@@ -558,7 +560,7 @@ impl Component for Disk {
                 let query = Query::new(WorkQueue::Writes, move |system| {
                     write_closed(system, &write)
                 });
-                let query = query.indicator(WorkIndicator::Replacing);
+                let query = query.shown(UiText::WorkReplacing, WorkRank::Requested);
                 cx.answer_with_query(responder, query, |answer| {
                     DiskReply::ClosedFile(match answer {
                         Answer::Fresh(result) => result,

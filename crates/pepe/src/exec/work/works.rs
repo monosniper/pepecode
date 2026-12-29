@@ -8,13 +8,14 @@ use std::{
 
 use super::{
     AnswerCaches, BackgroundMessage, OpenQuestion, PreparedQuery, ProcessQueue, RequestSlot, RunFn,
-    SubscriptionId, WorkIndicator, WorkOp, WorkOutcome, WorkQueue,
+    ShownQuery, SubscriptionId, WorkOp, WorkOutcome, WorkQueue,
 };
 use crate::{
     exec::{
         ComponentId, Msg,
         ask::QuestionId,
         component::{Step, withdrawn_msg},
+        view::{WorkId, WorkLook, WorkView},
         work::RequestId,
     },
     system::System,
@@ -29,8 +30,8 @@ struct Request {
     on_failure: Box<dyn FnOnce() -> Msg + Send>,
     must_finish: bool,
     stops_on_exit: bool,
-    /// Значок и с какого времени он показан.
-    indicator: Option<(WorkIndicator, Instant)>,
+    /// Подпись и с какого времени она показана.
+    shown: Option<(ShownQuery, Instant)>,
     is_running: bool,
     is_sent: bool,
 }
@@ -191,16 +192,12 @@ impl Works {
             WorkOp::Cancel { owner, slot } => {
                 self.cancel_slot(owner, &slot, |_| false, system, steps);
             }
-            WorkOp::ShowIndicator {
-                owner,
-                slot,
-                indicator,
-            } => {
+            WorkOp::Show { owner, slot, shown } => {
                 let requests = self.requests.values_mut();
-                let shown =
+                let of_slot =
                     requests.filter(|it| it.owner == owner && it.slot.as_ref() == Some(&slot));
-                for request in shown.filter(|it| it.indicator.is_none()) {
-                    request.indicator = Some((indicator, system.now()));
+                for request in of_slot.filter(|it| it.shown.is_none()) {
+                    request.shown = Some((shown, system.now()));
                 }
             }
             WorkOp::Subscribe(new_subscription) => {
@@ -235,7 +232,7 @@ impl Works {
             slot,
             must_finish,
             stops_on_exit,
-            indicator,
+            shown,
             begin,
             on_failure,
         } = query;
@@ -257,7 +254,7 @@ impl Works {
             on_failure,
             must_finish,
             stops_on_exit,
-            indicator: indicator.map(|indicator| (indicator, system.now())),
+            shown: shown.map(|shown| (shown, system.now())),
             is_running: false,
             is_sent: false,
         };
@@ -405,17 +402,26 @@ impl Works {
         runnable
     }
 
-    /// Значки идущих работ без повторов и с какого времени показан каждый: с появления первой его
-    /// работы.
-    pub(in crate::exec) fn indicators(&self) -> Vec<(WorkIndicator, Instant)> {
-        let mut indicators: Vec<(WorkIndicator, Instant)> = Vec::new();
-        for (indicator, since) in self.requests.values().filter_map(|it| it.indicator) {
-            if !indicators.iter().any(|(shown, _)| *shown == indicator) {
-                indicators.push((indicator, since));
-            }
-        }
+    /// Идущие запросы, которые просили показать.
+    pub(in crate::exec) fn shown_works(&self) -> Vec<WorkView> {
+        let works = self.requests.iter().filter_map(|(id, request)| {
+            let (ShownQuery { label, rank }, since) = request.shown?;
 
-        indicators
+            Some(WorkView {
+                id: WorkId {
+                    component: request.owner,
+                    number: id.0,
+                },
+                label,
+                look: WorkLook::Ring,
+                rank,
+                since,
+                percent: None,
+                can_stop: false,
+            })
+        });
+
+        works.collect()
     }
 
     /// Окно закрывается: работам, которые из-за этого прекращаются, говорит, что ответ не нужен.

@@ -16,7 +16,7 @@ use crate::{
     disk::msg::{DiskMsg, ReplaceSummary},
     exec::{
         ComponentId, Cx,
-        view::{FileQuestion, Project, WorkIndicator},
+        view::{FileQuestion, Project, WorkRank},
         work::{Answer, CancelToken, Query, RequestSlot, WorkQueue},
     },
     system::{Replacement, System},
@@ -122,7 +122,7 @@ impl Search {
         cx.query(
             query
                 .in_slot(REPLACE_PROJECT)
-                .indicator(WorkIndicator::Replacing),
+                .shown(UiText::WorkReplacing, WorkRank::Requested),
             SearchMsg::Planned,
         );
         self.is_replacing = true;

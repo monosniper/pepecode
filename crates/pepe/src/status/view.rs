@@ -1,13 +1,10 @@
 use std::time::{Duration, Instant};
 
-use pepe_ui::{
-    draw::parts::Tone,
-    text::{UiText, t},
-};
+use pepe_ui::draw::parts::Tone;
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewReader, ViewType,
-    view::{Activity, ActivityView, AreaId, AreaKey, WorkIndicator, WorkIndicators},
+    view::{AreaId, AreaKey, QueryWorks, WorkView, Works},
 };
 
 /// Сколько показывается один кадр вращающегося значка работы.
@@ -48,56 +45,18 @@ impl ViewType for Notice {
     type Value = Option<NoticeView>;
 }
 
-/// Идущие работы: редактора и чужих процессов.
-pub(super) fn works<'a>(views: &'a ViewReader) -> impl Iterator<Item = ActivityView> + 'a {
-    let own_works = views.read::<WorkIndicators>(&()).into_iter().flatten();
-    let own_works = own_works.map(|&(indicator, since)| ActivityView {
-        indicator,
-        since,
-        percent: None,
-        can_stop: false,
-    });
-    let other_activities = views.ids::<Activity>();
-    let other_activities =
-        other_activities.filter_map(|component| *views.read::<Activity>(component)?);
+/// Идущие работы: запросы редактора и то, за чем компоненты следят сами.
+pub(super) fn works<'a>(views: &'a ViewReader) -> impl Iterator<Item = &'a WorkView> + 'a {
+    let query_works = views.read::<QueryWorks>(&()).into_iter().flatten();
+    let own_works = views.ids::<Works>();
+    let own_works = own_works.filter_map(|component| views.read::<Works>(component));
 
-    own_works.chain(other_activities)
+    query_works.chain(own_works.flatten())
 }
 
-/// Какой значок работы показан: начавшейся раньше всех.
-pub(crate) fn current_indicator(views: &ViewReader) -> Option<ActivityView> {
-    works(views).min_by_key(|it| it.since)
-}
-
-/// Подпись идущей работы.
-pub(crate) fn work_label(indicator: WorkIndicator) -> &'static str {
-    t(match indicator {
-        WorkIndicator::Opening => UiText::WorkOpening,
-        WorkIndicator::Listing => UiText::WorkListing,
-        WorkIndicator::Saving => UiText::WorkSaving,
-        WorkIndicator::Formatting => UiText::WorkFormatting,
-        WorkIndicator::ChoosingFolder => UiText::WorkChoosing,
-        WorkIndicator::ChoosingFile => UiText::WorkChoosingFile,
-        WorkIndicator::Searching => UiText::WorkSearching,
-        WorkIndicator::Replacing => UiText::WorkReplacing,
-        WorkIndicator::SavingSettings => UiText::WorkSavingSettings,
-        WorkIndicator::LoadingBranches => UiText::WorkBranching,
-        WorkIndicator::PreparingReview => UiText::WorkViewing,
-        WorkIndicator::SwitchingBranch => UiText::WorkSwitching,
-        WorkIndicator::Pushing => UiText::WorkPushing,
-        WorkIndicator::Fetching => UiText::WorkFetching,
-        WorkIndicator::Merging => UiText::WorkMerging,
-        WorkIndicator::Committing => UiText::WorkCommitting,
-        WorkIndicator::PullingLfs => UiText::WorkPullingLfs,
-        WorkIndicator::Connecting => UiText::WorkConnecting,
-        WorkIndicator::QueryingServer => UiText::WorkDefining,
-        WorkIndicator::InstallingServer => UiText::WorkProviding,
-        WorkIndicator::ScanningProject => UiText::WorkIndexing,
-        WorkIndicator::IndexingUsages => UiText::WorkReferencing,
-        WorkIndicator::ReadingVideoFrame => UiText::WorkReadingVideoFrame,
-        WorkIndicator::Moving => UiText::WorkMoving,
-        WorkIndicator::Copying => UiText::WorkCopying,
-        WorkIndicator::CheckingEnvironment => UiText::WorkCheckingEnvironment,
-        WorkIndicator::Installing => UiText::WorkInstalling,
-    })
+/// Работа, которую показывает строка состояния: самая важная, а из равных - начавшаяся раньше.
+pub(crate) fn shown_work(views: &ViewReader) -> Option<WorkView> {
+    works(views)
+        .min_by_key(|work| (work.rank, work.since))
+        .copied()
 }

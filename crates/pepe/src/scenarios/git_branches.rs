@@ -17,7 +17,7 @@ use crate::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon, HitSpot},
         panic_injection,
-        view::{Activity, AreaId, AreaKey, Point, PointerTarget},
+        view::{AreaId, AreaKey, Point, PointerTarget},
     },
     layout::view::WINDOW_BACKGROUND,
     popup::view::{Dialog, OpenMenu},
@@ -450,10 +450,10 @@ fn switch_is_not_stopped_while_it_downloads() {
                 "far" => from_server(h),
                 _ => new_from_main(h),
             }
-            assert_eq!(h.indicator(), "Fetching");
+            assert_eq!(h.shown_work(), Some(UiText::WorkFetching));
             assert_switching(h, name);
-            let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
-            assert!(activity.is_some_and(|activity| !activity.can_stop));
+            let work = h.works_of(ComponentId::Vcs).first().copied();
+            assert!(work.is_some_and(|work| !work.can_stop));
             assert_eq!(stop_cross(h), None);
             h.exec.send(VcsMsg::StopWrite);
             h.exec.close_requested();
@@ -507,7 +507,7 @@ fn title_survives_a_panic_during_the_switch() {
             h.settle();
             assert_eq!(branch(h), "dev", "{checkpoint}");
             // Сам итог команды потерян: для очереди она ещё идёт.
-            if h.see::<Activity>(&ComponentId::Vcs).is_none() {
+            if h.works_of(ComponentId::Vcs).is_empty() {
                 assert_switched(h, "dev");
                 checked_count += 1;
             }

@@ -28,8 +28,8 @@ use super::{
 use crate::{
     config::{msg::ConfigMsg, view::ToolCommands},
     exec::{
-        Cx, ViewReader,
-        view::{WorkIndicator, WorkIndicators},
+        ComponentId, Cx, ViewReader,
+        view::{WorkRank, is_query_shown},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     requirements::{
@@ -163,9 +163,8 @@ pub(super) fn with_view<R>(
                 facts: shown(facts),
                 program: shown(program.map_or("", |tools| &tools.git_lfs)),
             };
-            let indicators = views.read::<WorkIndicators>(&()).into_iter().flatten();
-            let is_installing = (indicators.into_iter())
-                .any(|(indicator, _)| *indicator == WorkIndicator::Installing);
+            let is_installing =
+                is_query_shown(views, ComponentId::Requirements, UiText::WorkInstalling);
             let install = match is_installing {
                 true => (LfsButtonLook::Busy, t(UiText::InstallRunning)),
                 false => (LfsButtonLook::Primary, t(UiText::Install)),
@@ -229,7 +228,7 @@ impl Viewers {
                 });
                 let query = query
                     .in_slot(CHOOSE_PROGRAM)
-                    .indicator(WorkIndicator::ChoosingFile);
+                    .shown(UiText::WorkChoosingFile, WorkRank::Requested);
                 cx.query(query, ViewersMsg::ProgramChosen);
             }
         }

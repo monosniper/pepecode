@@ -33,7 +33,7 @@
 @ viewers/read.rs
                  let query = query
                      .in_slot(slot)
--                    .indicator(WorkIndicator::ReadingVideoFrame);
+-                    .shown(UiText::WorkReadingVideoFrame, WorkRank::Requested);
 +                    ;
 
 # viewers.19.05 без ffmpeg о нём не спрашивают

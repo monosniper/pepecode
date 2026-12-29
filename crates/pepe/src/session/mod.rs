@@ -53,8 +53,7 @@ use crate::{
         },
         view::{
             Area, AreaId, AreaKind, AreaView, KeyHandling, OpenCause, Place, PlaceId, PlaceView,
-            Point, Project, Rect, RunningVersion, Window, WindowView, WorkIndicator,
-            WorkIndicators,
+            Point, Project, Rect, RunningVersion, Window, WindowView,
         },
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},

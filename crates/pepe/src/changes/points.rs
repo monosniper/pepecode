@@ -28,7 +28,7 @@ use crate::{
     diffs::msg::ComparedFile,
     exec::{
         Cx, Reply,
-        view::{Point, WorkIndicator},
+        view::Point,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
@@ -195,7 +195,7 @@ impl Changes {
 
             Ok(point.map_or(UserResult::Stopped, done_result))
         });
-        let write = write.shown_as(WorkIndicator::Saving);
+        let write = write.shown_as(UiText::WorkSaving);
         cx.ask::<Vcs>(write, MAKE_POINT, move |reply| {
             ChangesMsg::PointMade(purpose, reply)
         });

@@ -45,7 +45,7 @@ use crate::{
         Component, ComponentId, Cx, Deadline, RedrawNeed, Reply, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
         input::{HitInfo, Input},
-        view::{Area, AreaId, AreaKey, FileQuestion, Place, PlaceId, Point, Rect, WorkIndicator},
+        view::{Area, AreaId, AreaKey, FileQuestion, Place, PlaceId, Point, Rect, WorkRank},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -509,7 +509,9 @@ impl SymbolRename {
         let query = Query::new(WorkQueue::Reads, move |system| {
             RenamePlan::new(system, files.clone(), &open_texts)
         });
-        let query = query.in_slot(PLAN).indicator(WorkIndicator::QueryingServer);
+        let query = query
+            .in_slot(PLAN)
+            .shown(UiText::WorkDefining, WorkRank::Requested);
         cx.query(query, move |answer| {
             SymbolRenameMsg::Planned(serial, answer)
         });
@@ -606,7 +608,9 @@ impl SymbolRename {
     fn prepare(&mut self, plan: RenamePlan, own_caret: (PathBuf, TextPosition), cx: &mut Cx<Self>) {
         let serial = self.serial;
         let query = Query::new(WorkQueue::Reads, move |_| plan.prepare_rename(&own_caret));
-        let query = query.in_slot(PLAN).indicator(WorkIndicator::Saving);
+        let query = query
+            .in_slot(PLAN)
+            .shown(UiText::WorkSaving, WorkRank::Requested);
         cx.query(query, move |answer| {
             SymbolRenameMsg::Prepared(serial, answer)
         });

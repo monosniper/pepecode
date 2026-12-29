@@ -8,9 +8,9 @@
 
 # saving_and_closing.13.02 настройки пишутся мимо очереди работ
 @ disk/mod.rs
-                 let query =
--                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
-+                    Query::new(WorkQueue::Reads, write).indicator(WorkIndicator::SavingSettings);
+-                let query = Query::new(WorkQueue::Writes, write)
++                let query = Query::new(WorkQueue::Reads, write)
+                     .shown(UiText::WorkSavingSettings, WorkRank::Requested);
 
 # saving_and_closing.13.04 символ вне кодировки не проверяется до записи
 @ disk/mod.rs
@@ -96,9 +96,9 @@
 
 # saving_and_closing.13.19 значок записи настроек не показан
 @ disk/mod.rs
-                 let query =
--                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
-+                    Query::new(WorkQueue::Writes, write);
+                 let query = Query::new(WorkQueue::Writes, write)
+-                    .shown(UiText::WorkSavingSettings, WorkRank::Requested);
++                    ;
 
 # saving_and_closing.13.20 отказ записи настроек не доходит
 @ disk/mod.rs

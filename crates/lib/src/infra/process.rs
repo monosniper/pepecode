@@ -5,7 +5,6 @@ use super::{
     failure::{Failure, not_started},
     process_log::ProcessLog,
 };
-use crate::text::{Phrase, shown};
 use std::{
     env,
     ffi::OsStr,
@@ -15,6 +14,8 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
+
+use crate::text::{Phrase, shown};
 
 /// Срок для git и других локальных программ.
 pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(20);

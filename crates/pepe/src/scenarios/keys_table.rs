@@ -348,7 +348,7 @@ fn observed(h: &Harness, previous_list: &str) -> Fields {
             h.notice()
                 .map_or(String::new(), |(text, _)| text.to_owned()),
         ),
-        ("работа".into(), h.indicator_word()),
+        ("работа".into(), h.work_word()),
         (
             "настройки".into(),
             format!("{:?}", h.see::<SettingsState>(&()).map(|it| it.selected)),

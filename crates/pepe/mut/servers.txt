@@ -114,17 +114,15 @@
 -        };
 +        let can_answer = |_: &RunningServer| true;
 
-# servers.9.22 значок индексации спорит со значком вопроса
+# servers.9.22 индексация спорит с вопросом
 @ servers/mod.rs
--        busy_activity(WorkIndicator::IndexingUsages, false).filter(|_| !is_query_shown)
-+        busy_activity(WorkIndicator::IndexingUsages, false).filter(|_| is_query_shown || !is_query_shown)
+-                    false => (UiText::WorkReferencing, WorkRank::Background),
++                    false => (UiText::WorkReferencing, WorkRank::Requested),
 
-# servers.9.23 ждущий вопрос без значка
+# servers.9.23 ждущий вопрос не показан
 @ servers/mod.rs
--        if let Some(activity) =
--            busy_activity(WorkIndicator::ScanningProject, true).or(location_query)
--        {
-+        if let Some(activity) = busy_activity(WorkIndicator::ScanningProject, true).or(location_query.filter(|_| false)) {
+-                works.push(work(number, label, rank, waiting_question.asked_at));
++                let _ = work(number, label, rank, waiting_question.asked_at);
 
 # servers.9.25 отказ приходит вслед за сохранённым ответом
 @ exec/work.rs
@@ -250,7 +248,7 @@
              subscription,
              (location_kind, position_params(text, position)),
          )
--        .indicator(WorkIndicator::QueryingServer),
+-        .shown(UiText::WorkDefining, WorkRank::Requested),
 +        ,
 
 # servers.9.47 место вопроса - в символах
@@ -358,13 +356,13 @@
 @ requirements/mod.rs
          let query = query
              .in_slot(ENVIRONMENT_CHECK)
--            .indicator(WorkIndicator::CheckingEnvironment);
+-            .shown(UiText::WorkCheckingEnvironment, WorkRank::Requested);
 +            ;
 
 # servers.9.71 значка установки нет
 @ requirements/mod.rs
--                cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
-+                cx.query(query, move |answer| {
+-            query.shown(UiText::WorkInstalling, WorkRank::Requested),
++            query,
 
 # servers.9.72 правка уходит целиком
 @ servers/mod.rs
