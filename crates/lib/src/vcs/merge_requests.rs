@@ -279,8 +279,13 @@ pub(super) fn fetch(
     let head = resolve(&head_reference)?;
     review_copies::mark_used(&review_copies::copies_directory(cache, repository), &name);
     let ancestor = ["merge-base", &head, &base_reference];
-    let base = git::run(repository, &ancestor, LOCAL_TIMEOUT)
-        .map_err(|_| t(UiText::NoCommonAncestor).to_owned())?;
+    let base =
+        git::run(repository, &ancestor, LOCAL_TIMEOUT).map_err(
+            |error| match git::has_no_ancestor(&error) {
+                true => t(UiText::NoCommonAncestor).to_owned(),
+                false => error,
+            },
+        )?;
     let target_name = target.map(|it| it.trim_start_matches("refs/heads/").to_owned());
 
     Ok(PreparedRequest {
@@ -515,7 +520,8 @@ fn is_clone_finished(directory: &Path) -> bool {
         && git::run(directory, &arguments, LOCAL_TIMEOUT).map_or(true, |refs| !refs.is_empty())
 }
 
-/// Клонирует репозиторий в `directory` с первого ответившего из адресов `addresses`. Клон делается
+/// Клонирует репозиторий в `directory` с первого ответившего из адресов `addresses`; ошибка - отказы
+/// всех. Срок `limit` у каждого адреса свой: молчание первого не отнимает его у второго. Клон делается
 /// в соседнем каталоге и переименовывается готовым: прерванный по сроку за готовый не сойдёт.
 fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), String> {
     let error_text = |error: std::io::Error| error.to_string();
@@ -524,7 +530,7 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
     let unfinished =
         crate::infra::util::unfinished_dir(directory, ".pepe-clone").map_err(error_text)?;
     let clone_path = unfinished.to_string_lossy();
-    let mut result = Err(String::new());
+    let (mut result, mut errors) = (Err(String::new()), Vec::new());
     for address in addresses {
         let _ = fs::remove_dir_all(&unfinished);
         let arguments = [
@@ -535,13 +541,19 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
             address,
             &clone_path,
         ];
-        result = git::run(parent, &arguments, limit);
-        match &result {
-            Ok(_) => break,
-            Err(error) => crate::log!("клонирование {address}: {error}"),
+        match git::run(parent, &arguments, limit) {
+            Ok(_) => {
+                result = Ok(());
+                break;
+            }
+            Err(error) => {
+                crate::log!("клонирование {address}: {error}");
+                errors.push(error);
+                result = Err(errors.join("\n"));
+            }
         }
     }
-    let result = result.and_then(|_| {
+    let result = result.and_then(|()| {
         // Такой же клон мог тем временем сделать другой процесс и уже в нём работать, поэтому
         // занятое место сначала сверяется, а не освобождается.
         fs::rename(&unfinished, directory).or_else(|_| {
@@ -681,6 +693,15 @@ mod tests {
             git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
         let error = fetch(&cache, (&project, "upstream"), &missing_request, None).unwrap_err();
         assert!(error.contains("couldn't find remote ref"), "{error}");
+        run(&server, &["checkout", "-q", "--orphan", "own"]);
+        run(&server, &["commit", "-q", "-m", "своя история"]);
+        run(
+            &server,
+            &["update-ref", "refs/merge-requests/8/head", "HEAD"],
+        );
+        run(&server, &["checkout", "-q", "main"]);
+        let error = fetch(&cache, (&project, "upstream"), &missing_request, None).unwrap_err();
+        assert_eq!(error, t(UiText::NoCommonAncestor));
     }
 
     /// Запрос берётся из открытого проекта, как бы ни звался удалённый с этим адресом и сколько бы их
@@ -843,6 +864,14 @@ mod tests {
         let error = clone(&clone_directory, &[&hanging], limit).unwrap_err();
         assert!(error.contains("нет ответа за 2 с"), "{error}");
         assert!(!is_clone_finished(&clone_directory));
+        // Отказали все адреса: названы причины каждого.
+        let missing = format!("file://{}", root.join("нет").display());
+        let error = clone(&clone_directory, &[&hanging, &missing], limit).unwrap_err();
+        assert!(error.contains("нет ответа за 2 с"), "{error}");
+        assert!(
+            error.contains("does not appear to be a git repository"),
+            "{error}"
+        );
         // По этому адресу отказывают сразу, поэтому срок здесь может быть большим.
         drop(silent_server);
         clone(&clone_directory, &[&hanging, &origin], LOCAL_TIMEOUT).unwrap();

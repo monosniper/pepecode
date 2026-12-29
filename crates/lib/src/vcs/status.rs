@@ -200,10 +200,11 @@ const MAX_COUNTED_SIZE: u64 = 4 << 20;
 pub fn line_counts(root: &Path, paths: &[PathBuf]) -> Vec<usize> {
     let count = |path: &PathBuf| {
         let path = root.join(path);
-        let is_small = (std::fs::symlink_metadata(&path))
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_COUNTED_SIZE);
-        let bytes = is_small.then(|| std::fs::read(&path).ok()).flatten();
-        let bytes = bytes
+        // Вместо ссылки git хранит её путь, и строк файла, на который она ведёт, у неё нет.
+        let is_link = std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink());
+        let bytes = (!is_link)
+            .then(|| crate::infra::util::read_regular(&path, MAX_COUNTED_SIZE).ok())
+            .flatten()
             .filter(|bytes| !bytes.contains(&0))
             .unwrap_or_default();
         let breaks = bytes.iter().filter(|&&byte| byte == b'\n').count();
