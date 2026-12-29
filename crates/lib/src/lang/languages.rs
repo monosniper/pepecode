@@ -146,6 +146,9 @@ pub struct ServerDescription {
     pub review: Option<&'static str>,
     /// Наибольший файл в байтах, с которым сервер справляется; `None` - `MAX_SERVED_SIZE`.
     pub max_file_size: Option<usize>,
+    /// Начала меток работ, которые сервер заводит ради вопросов, заданных редактором без просьбы
+    /// пользователя.
+    pub background_works: &'static [&'static str],
 }
 
 /// Как ставится встроенный сервер.
@@ -244,12 +247,21 @@ impl Language {
         match self.grammar() {
             None => CUSTOM_PARSER_LIMIT,
             Some(_) => {
-                let module = self.description().module;
-                let server = SERVERS.iter().find(|it| it.languages.contains(&module));
-
-                (server.and_then(|server| server.max_file_size)).unwrap_or(MAX_SERVED_SIZE)
+                (self.server().and_then(|server| server.max_file_size)).unwrap_or(MAX_SERVED_SIZE)
             }
         }
+    }
+
+    /// Встроенный сервер языка.
+    fn server(self) -> Option<&'static ServerDescription> {
+        let module = self.description().module;
+
+        SERVERS.iter().find(|it| it.languages.contains(&module))
+    }
+
+    /// Начала меток работ, которые сервер языка заводит ради фоновых вопросов редактора.
+    pub fn background_works(self) -> &'static [&'static str] {
+        self.server().map_or(&[], |server| server.background_works)
     }
 
     /// Номер модуля языка в `MODULES`.

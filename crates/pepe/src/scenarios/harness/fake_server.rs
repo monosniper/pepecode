@@ -15,7 +15,7 @@ use lsp_types::{
 use pepe_core::Snapshot;
 use pepe_lib::{
     diag::Problem,
-    lsp::{self},
+    lsp::{self, server_progress::WorkTokens},
 };
 use serde_json::{Value, json};
 
@@ -44,6 +44,7 @@ pub(super) struct Server {
     pub(super) started_at: Instant,
     pub(super) documents: BTreeMap<PathBuf, Snapshot>,
     pub(super) feed: SubscriptionSender<ServerEvent>,
+    pub(super) work_tokens: WorkTokens,
 }
 
 impl Server {
@@ -293,6 +294,24 @@ impl Harness {
             server
                 .feed
                 .send(event.expect("уведомление нужно редактору"));
+        }
+    }
+
+    /// Все серверы присылают сообщения о работах - запросы меток и уведомления `$/progress`, - и
+    /// метки сверяются, как у настоящего сервера.
+    pub fn send_work_messages(&self, messages: &[Value]) {
+        for server in self.system.state().servers.values_mut() {
+            for message in messages {
+                if message.get("id").is_some() {
+                    server.work_tokens.reply(message);
+                } else if server.work_tokens.accepts(message) {
+                    let (kind, percent) = lsp::progress(message).unwrap();
+                    let token = lsp::progress_token(message);
+                    server
+                        .feed
+                        .send(ServerEvent::Progress(kind, token, percent));
+                }
+            }
         }
     }
 
