@@ -9,7 +9,7 @@ use pepe_lib::{
     updates::{UpdateError, Version},
 };
 
-use super::harness::{Harness, in_both_orders};
+use super::harness::{Harness, in_both_orders, in_both_orders_from};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
@@ -751,26 +751,30 @@ fn restart_opens_the_same_window() {
         h.open("a.txt", false);
         assert_eq!(words(h), [path_text(h.path("a.txt"))]);
     });
-    for is_order_reversed in [false, true] {
-        let mut h = super::vcs::review_window(files, &[("a.txt", "y\n")], is_order_reversed);
-        assert_eq!(words(&h), [path_text(h.state_file("дом"))]);
-        h.check();
-    }
+    in_both_orders_from(
+        |is_order_reversed| {
+            super::vcs::review_window(files, &[("a.txt", "y\n")], is_order_reversed)
+        },
+        |h| {
+            assert_eq!(words(h), [path_text(h.state_file("дом"))]);
+        },
+    );
 }
 
 /// После нескольких паник подряд редактор закрывается насовсем.
 #[test]
 fn crashed_editor_is_not_restarted() {
-    for is_order_reversed in [false, true] {
-        let mut h = ready_harness(&[], is_order_reversed);
-        h.click_label(&UPDATE_CARD, "Перезапустить");
-        for _ in 0..3 {
-            h.exec.handle_internal_panic();
-        }
-        h.settle();
-        assert!(h.exec.should_close() && !h.exec.should_restart());
-        h.check();
-    }
+    in_both_orders_from(
+        |is_order_reversed| ready_harness(&[], is_order_reversed),
+        |h| {
+            h.click_label(&UPDATE_CARD, "Перезапустить");
+            for _ in 0..3 {
+                h.exec.handle_internal_panic();
+            }
+            h.settle();
+            assert!(h.exec.should_close() && !h.exec.should_restart());
+        },
+    );
 }
 
 /// Плашка не отнимает клавиш у текста, а меню, окошки и настройки ложатся поверх неё.
@@ -1129,17 +1133,18 @@ pub(super) fn switch_own_checks_twice(h: &mut Harness) {
 /// возвращать их некому.
 #[test]
 fn warning_about_tabs_follows_the_open_project() {
-    for is_order_reversed in [false, true] {
-        let mut h = ready_harness(&[("a.txt", "x\n")], is_order_reversed);
-        let root = h.path("");
-        h.exec.set_project(PathBuf::new());
-        h.settle();
-        assert_eq!(h.update_status(), ready(NEW, RestartWarning::Tabs));
-        h.exec.set_project(root);
-        h.settle();
-        assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
-        h.check();
-    }
+    in_both_orders_from(
+        |is_order_reversed| ready_harness(&[("a.txt", "x\n")], is_order_reversed),
+        |h| {
+            let root = h.path("");
+            h.exec.set_project(PathBuf::new());
+            h.settle();
+            assert_eq!(h.update_status(), ready(NEW, RestartWarning::Tabs));
+            h.exec.set_project(root);
+            h.settle();
+            assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
+        },
+    );
 }
 
 /// За каталогом версий следить не удалось: об этом сказано, а поставленную другим окном версию

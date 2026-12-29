@@ -37,7 +37,7 @@ use crate::{
         ComponentCall, ComponentId, Exec,
         panic_injection::{self, InjectedPanic},
         view::{AreaId, EDITOR, FileQuestion, Place, PlaceId, Point, Project, WindowView},
-        work::{FinishedWork, SubscriptionId},
+        work::{FinishedWork, RunnableWork, SubscriptionId},
     },
     files::view::ExpandedFolders,
     panes::view::{ShownFiles, text_area},
@@ -99,9 +99,25 @@ pub fn editor_components() -> impl Iterator<Item = ComponentId> {
 /// Играет сценарий дважды: получатели и итоги работ идут в прямом порядке, затем в обратном. После
 /// каждого раза проверяет `Harness::check`.
 pub fn in_both_orders(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
+    in_both_orders_from(
+        |is_order_reversed| Harness::new(files, is_order_reversed),
+        scenario,
+    );
+}
+
+/// То же для окна, которого ещё не открыли: его открывает `Harness::begin`.
+pub fn in_both_orders_not_started(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
+    in_both_orders_from(
+        |is_order_reversed| Harness::not_started(files, is_order_reversed),
+        scenario,
+    );
+}
+
+/// То же для окна, которое создаёт `create`: она получает, обратный ли порядок.
+pub fn in_both_orders_from(create: impl Fn(bool) -> Harness, scenario: impl Fn(&mut Harness)) {
     for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = Harness::new(files, is_order_reversed);
+        let mut h = create(is_order_reversed);
         scenario(&mut h);
         h.check();
     }
@@ -134,7 +150,8 @@ impl Harness {
         self.send_settings();
     }
 
-    fn send_settings(&mut self) {
+    /// Настройки и путь их файла приходят в уже открытое окно.
+    pub fn send_settings(&mut self) {
         self.exec
             .send(ConfigMsg::Settings(scenario_settings("pylsp")));
         let settings_file = self.settings_file();
@@ -320,9 +337,14 @@ impl Harness {
         let count = languages.len();
         languages.dedup();
         assert_eq!(languages.len(), count, "серверов языка больше одного");
+        // Без проекта серверы не запускаются.
+        let has_project = views.project().is_some();
+        assert!(has_project || languages.is_empty(), "{languages:?}");
         for path in texts {
             let language = views.read::<Text>(path).and_then(|text| text.served_as());
-            let Some(language) = language.filter(|_| state.server_lookup_error.is_none()) else {
+            let Some(language) =
+                language.filter(|_| has_project && state.server_lookup_error.is_none())
+            else {
                 continue;
             };
             let custom_servers = &views.read::<ToolCommands>(&()).unwrap().servers;
@@ -351,13 +373,18 @@ impl Harness {
     /// сервера ждут `work_on_replies`. Паникует, если за `MAX_WORK_ROUNDS` кругов работа не
     /// кончилась.
     pub fn work(&mut self) {
+        self.work_with(|system, work| work.run(system));
+    }
+
+    /// То же, но каждую работу исполняет `run`.
+    pub fn work_with(&mut self, mut run: impl FnMut(&FakeSystem, RunnableWork) -> FinishedWork) {
         let mut last_works = Vec::new();
         for _ in 0..MAX_WORK_ROUNDS {
             let works = self.exec.take_works();
             let work_names: Vec<_> = works.iter().map(|it| (it.queue(), it.name())).collect();
             let finished_works: Vec<_> = works
                 .into_iter()
-                .map(|work| work.run(&*self.system))
+                .map(|work| run(&self.system, work))
                 .collect();
             let is_idle = finished_works.is_empty();
             self.finish(finished_works);
