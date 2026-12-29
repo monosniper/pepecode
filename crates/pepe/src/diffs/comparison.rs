@@ -320,6 +320,17 @@ fn readable(buffer: Buffer) -> Version {
     }
 }
 
+impl Version {
+    /// Кодировка новой версии: с ней читается прежняя, потому что по нескольким буквам кодировка
+    /// угадывается неверно.
+    fn encoding(&self) -> Option<pepe_core::FileEncoding> {
+        match self {
+            Version::Text(text) => Some(text.encoding()),
+            Version::Missing | Version::Unreadable => None,
+        }
+    }
+}
+
 /// Файл рабочей копии, который не открыт.
 fn on_disk(system: &dyn System, path: &Path) -> Result<Version, String> {
     match system.read(path, None) {
@@ -526,11 +537,13 @@ impl Diffs {
         let old_name = file.original.clone().unwrap_or_else(|| file.path.clone());
         let query = match comparison.source.clone() {
             ComparedSource::Commits { old, new } => Query::new(WorkQueue::Git, move |system| {
+                let new = committed_version(system, &root, (&new, &file.path), None)?;
                 let old = match &old {
-                    Some(old) => committed_version(system, &root, (old, &old_name), None)?,
+                    Some(old) => {
+                        committed_version(system, &root, (old, &old_name), new.encoding())?
+                    }
                     None => Version::Missing,
                 };
-                let new = committed_version(system, &root, (&new, &file.path), None)?;
 
                 Ok(Versions { old, new })
             }),
@@ -559,11 +572,8 @@ impl Diffs {
                         Some(text) => Version::Text(text),
                         None => on_disk(system, &path)?,
                     };
-                    let encoding = match &new {
-                        Version::Text(text) => Some(text.encoding()),
-                        Version::Missing | Version::Unreadable => None,
-                    };
-                    let old = committed_version(system, &root, (&commit, &old_name), encoding)?;
+                    let old =
+                        committed_version(system, &root, (&commit, &old_name), new.encoding())?;
 
                     Ok(Versions { old, new })
                 })
