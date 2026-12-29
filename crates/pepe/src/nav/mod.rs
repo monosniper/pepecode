@@ -24,7 +24,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{DrawList, Face, TooltipLabel, UiStyle},
-    text::{Phrase, t},
+    text::{Phrase, shown, t},
 };
 
 use crate::{
@@ -184,7 +184,9 @@ impl Nav {
             return;
         };
         if let Some((_, address)) = link_at(&text.snapshot, position) {
-            cx.send(StatusMsg::Show(Phrase::Opening(&address).to_string()));
+            cx.send(StatusMsg::Show(
+                Phrase::Opening(shown(&address)).to_string(),
+            ));
             let query = Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
             return cx.query(query, NavMsg::Browsed);
         }
@@ -418,7 +420,7 @@ impl Component for Nav {
             NavMsg::ColorsReceived { id, path, reply } => self.apply_colors((id, path), reply, cx),
             NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.send(FilesMsg::Reveal(dir)),
             NavMsg::Namespace(Answer::Fresh(None)) => self.show_hint(t(NOTHING_FOUND).into(), cx),
-            NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.send(StatusMsg::Fail(error)),
+            NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.send(StatusMsg::Fail(error.into())),
             NavMsg::Namespace(_) | NavMsg::Browsed(_) => {}
         }
     }

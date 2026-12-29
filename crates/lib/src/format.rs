@@ -13,10 +13,13 @@ use std::{
 use pepe_core::{Snapshot, TextPosition};
 
 use crate::{
-    infra::process::{self, LOCAL_TIMEOUT, ProcessOutput},
+    infra::{
+        failure::Failure,
+        process::{self, LOCAL_TIMEOUT, ProcessOutput},
+    },
     lang::languages::{FORMATTERS, Formatter, FormatterInput, Language, ProjectValue},
     platform::shell,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording},
 };
 
 /// Чем форматируется язык.
@@ -94,17 +97,17 @@ pub struct FormatJob {
 /// Почему текст не отформатирован.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormatError {
-    pub message: String,
+    pub failure: Failure,
     /// Строка текста, на которую указала программа.
     pub line: Option<usize>,
     /// Весь вывод программы.
     pub output: String,
 }
 
-impl From<String> for FormatError {
-    fn from(message: String) -> Self {
+impl<T: Into<Failure>> From<T> for FormatError {
+    fn from(failure: T) -> Self {
         FormatError {
-            message,
+            failure: failure.into(),
             line: None,
             output: String::new(),
         }
@@ -162,14 +165,13 @@ fn error_of(output: &ProcessOutput) -> FormatError {
         true => &output.output,
         false => &output.error_output,
     };
-    let message = match (message_of(text), output.code) {
-        ("", Some(code)) => Phrase::ExitCode(code).to_string(),
-        ("", None) => t(UiText::ProcessKilled).to_owned(),
-        (message, _) => message.to_owned(),
+    let reason: Wording = match output.code {
+        Some(code) => Phrase::ExitCode(code).into(),
+        None => UiText::ProcessKilled.into(),
     };
 
     FormatError {
-        message,
+        failure: Failure::new(reason, message_of(text)),
         line: line_of(text),
         output: text.trim_end().to_owned(),
     }
@@ -199,7 +201,7 @@ fn located(program: &Formatter, job: &FormatJob, home: &Path) -> Result<PathBuf,
 
     in_project
         .or_else(|| process::tool(program.name, home))
-        .ok_or_else(|| Phrase::NoProgram(&program.name).to_string().into())
+        .ok_or_else(|| Phrase::NoProgram(program.name.into()).into())
 }
 
 /// Значение `value` из ближайшего к тексту файла проекта, который его называет.
@@ -299,7 +301,6 @@ fn run_formatter(
     job: &FormatJob,
     text: &str,
 ) -> Result<String, FormatError> {
-    let to_format_error = |error: std::io::Error| FormatError::from(error.to_string());
     let path = job.text.path();
     let run = |file: &Path, input: Option<&str>| {
         let arguments = arguments(program, job, file);
@@ -315,13 +316,13 @@ fn run_formatter(
     match program.input {
         FormatterInput::Stdin => run(path, Some(text)),
         FormatterInput::Copy => {
-            let directory = CopyDirectory::create().map_err(to_format_error)?;
+            let directory = CopyDirectory::create()?;
             // Имя у копии прежнее: на него смотрят правила программы.
             let copy = directory.0.join(path.file_name().unwrap_or_default());
-            fs::write(&copy, text).map_err(to_format_error)?;
+            fs::write(&copy, text)?;
             run(&copy, None)?;
 
-            fs::read_to_string(&copy).map_err(to_format_error)
+            Ok(fs::read_to_string(&copy)?)
         }
     }
 }
@@ -536,7 +537,10 @@ mod tests {
             "echo 'Files that were not fixed due to errors' >&2\necho 'Parse error: x on line 3.' >&2",
         );
         let error = format(&job, &root).unwrap_err();
-        assert_eq!((&*error.message, error.line), ("x", Some(2)));
+        assert_eq!(
+            (error.failure.detail.as_deref(), error.line),
+            (Some("x"), Some(2))
+        );
         assert!(error.output.starts_with("Files that"));
     }
 
@@ -552,9 +556,12 @@ mod tests {
         let path = root.join("имя с пробелом.sql").display().to_string();
         assert_eq!(command("printf %s {file}"), Ok(path));
         let error = command("echo плохо >&2; exit 3").unwrap_err();
-        assert_eq!((&*error.message, &*error.output), ("плохо", "плохо"));
+        assert_eq!(
+            (error.failure.detail.as_deref(), &*error.output),
+            (Some("плохо"), "плохо")
+        );
         let silent = command("exit 3").unwrap_err();
-        assert_eq!(silent.message, Phrase::ExitCode(3).to_string());
+        assert_eq!(silent.failure, Phrase::ExitCode(3).into());
     }
 
     #[test]

@@ -17,7 +17,7 @@ use pepe_ui::{
         },
     },
     keys::Mods,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -99,9 +99,10 @@ impl Refusal {
             Refusal::NoAccess => (Icon::Lock, t(UiText::NoSshAccess).into()),
             Refusal::NoConnection => (Icon::CloudOff, t(UiText::NoServerConnection).into()),
             Refusal::NotFound => (Icon::Error, t(UiText::RequestNotFound).into()),
-            Refusal::UnknownNumber(number) => {
-                (Icon::Error, Phrase::NoRecentRequest(number).to_string())
-            }
+            Refusal::UnknownNumber(number) => (
+                Icon::Error,
+                Phrase::NoRecentRequest(shown(number)).to_string(),
+            ),
             Refusal::NotALink => (Icon::Error, t(UiText::PasteRequestLink).into()),
             Refusal::Other(error) => (Icon::Error, error.clone()),
         }
@@ -628,7 +629,7 @@ impl Vcs {
                 });
             }
             Ok(_) => {}
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
         }
     }
 

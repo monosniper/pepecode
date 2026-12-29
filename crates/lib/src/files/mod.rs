@@ -1,5 +1,6 @@
 //! Работа с файлами на диске: запись, перенос и копирование, отмена, создание, корзина.
 
+use crate::infra::failure::Failure;
 use std::{
     ffi::{OsStr, OsString},
     path::Path,
@@ -13,7 +14,7 @@ pub mod untitled;
 
 pub trait Trash {
     /// Убирает `path` в корзину. Возвращает метку для `restore`, если корзина её даёт.
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, String>;
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure>;
     /// Возвращает убранное с меткой `id` на прежнее место.
     fn restore(&self, id: &OsStr) -> Result<(), RestoreError>;
 }
@@ -23,14 +24,14 @@ pub trait Trash {
 pub enum RestoreError {
     /// Записи с такой меткой в корзине нет.
     Missing,
-    Failed(String),
+    Failed(Failure),
 }
 
 #[derive(Debug)]
 pub struct SystemTrash;
 
 impl Trash for SystemTrash {
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
         crate::platform::trash(path)
     }
 
@@ -47,7 +48,7 @@ pub(crate) mod tests {
     pub struct NoTrash;
 
     impl Trash for NoTrash {
-        fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+        fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
             panic!("в корзину: {}", path.display())
         }
 

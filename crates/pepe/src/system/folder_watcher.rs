@@ -13,11 +13,13 @@ use std::{
 use pepe_lib::{
     files::disk::save::is_temporary,
     infra::{
+        failure::Failure,
         log,
         proxy::{EventLoopClosed, Proxy},
     },
     platform::{FileChange, WatchScope, Watcher},
 };
+use pepe_ui::text::UiText;
 
 use super::{WakeFn, WatchEvent};
 use crate::exec::work::{SubscriptionId, SubscriptionSender};
@@ -47,7 +49,7 @@ pub(super) struct FolderWatcher {
 }
 
 /// События от ядра: изменения и потеряна ли их часть. Ошибка - слежка остановилась.
-type Batch = Result<(Vec<FileChange>, bool), String>;
+type Batch = Result<(Vec<FileChange>, bool), Failure>;
 
 /// Получила ли события хоть одна подписка.
 #[derive(PartialEq)]
@@ -141,13 +143,13 @@ impl WatcherState {
         let Err(error) = update_watched_dirs(watched, &roots, rewatch_all, is_dir) else {
             return DispatchOutcome::NothingSent;
         };
-        let error = error.to_string();
+        let error = Failure::new(UiText::NotWatched, error);
 
         self.report_refusal(error)
     }
 
     /// Сообщает одной из подписок, что изменения больше не видны, если об этом ещё не сказано.
-    fn report_refusal(&mut self, error: String) -> DispatchOutcome {
+    fn report_refusal(&mut self, error: Failure) -> DispatchOutcome {
         match self.watches.values().next() {
             Some(watch) if !std::mem::replace(&mut self.is_refusal_reported, true) => {
                 watch.sender.send(WatchEvent::Refused(error));
@@ -279,7 +281,7 @@ impl FolderWatcher {
                 Ok(watcher) => state.watcher = Some(watcher),
                 Err(error) => {
                     log!("слежка за диском не запущена: {error}");
-                    refusal = Some(error.to_string());
+                    refusal = Some(Failure::new(UiText::NotWatched, error));
                 }
             }
         }
@@ -462,13 +464,14 @@ mod tests {
             ..WatcherState::default()
         };
         add_watch(&mut state, home.to_path_buf(), &received_events);
-        assert!(state.dispatch(Err("поток упал".into())) == DispatchOutcome::Sent);
+        let failure = Failure::new(UiText::WatchStopped, "поток упал");
+        assert!(state.dispatch(Err(failure.clone())) == DispatchOutcome::Sent);
         assert!(state.watcher.is_none());
         let received_events = received_events.lock().unwrap();
         let [WatchEvent::Refused(error), WatchEvent::EventsLost] = &received_events[..] else {
             panic!("{received_events:?}");
         };
-        assert_eq!(error, "поток упал");
+        assert_eq!(error, &failure);
     }
 
     /// Каталог, за которым ядро следить отказалось, не считается слушаемым, и следующая перемена

@@ -13,7 +13,7 @@ use pepe_core::{
 use pepe_lib::vcs::{objects::Object, submodules};
 use pepe_ui::{
     draw::{LineFill, TextDecorations, parts::ChangeCardLayout},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -316,7 +316,7 @@ impl Changes {
                 self.texts.remove(&path, cx);
                 self.sync_inline(&path, cx);
                 self.sync_card(&path, cx);
-                let message = Phrase::ChangedLinesUnknown(&path.display()).to_string();
+                let message = Phrase::ChangedLinesUnknown(shown(path.display())).to_string();
                 cx.send(StatusMsg::Fail(message));
             }
         }

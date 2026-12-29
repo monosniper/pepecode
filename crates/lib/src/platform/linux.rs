@@ -36,7 +36,7 @@ use rustix::{
 };
 pub use watch::Watcher;
 
-use crate::infra::process;
+use crate::infra::{failure::Failure, process};
 
 /// Имя системы, по которому выбирается готовая сборка языкового сервера
 /// (`registry::Build::system`).
@@ -234,8 +234,10 @@ pub fn local_time(timeout: Duration) -> Result<String, String> {
 }
 
 /// SHA-256 файла `file` шестнадцатеричной строкой; `timeout` ограничивает работу `sha256sum`.
-pub fn sha256(file: &Path, timeout: Duration) -> Result<String, String> {
-    let output = process::call("sha256sum", &[file], None, None, timeout)?;
+pub fn sha256(file: &Path, timeout: Duration) -> Result<String, Failure> {
+    let mut command = std::process::Command::new("sha256sum");
+    command.arg(file);
+    let output = process::output_of(command, None, timeout)?;
     let sum = output.split_whitespace().next().unwrap_or_default();
 
     // С `\` начинается строка файла, в пути которого есть `\` или перевод строки.

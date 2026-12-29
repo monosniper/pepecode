@@ -2,7 +2,7 @@
 //! реализация системы (`PACKAGE_MANAGER`, `package_of`, `install_command`).
 
 use super::system;
-use crate::text::Phrase;
+use crate::text::{Phrase, shown};
 
 /// Имя пакета у менеджера `manager`: у каждого оно своё.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,7 +41,7 @@ fn package_for<'a>(names: &'a [PackageName], manager: Option<&str>) -> Option<&'
 pub fn install_hint(program: &str, package: Option<&str>) -> String {
     let command = package.and_then(system::install_command);
 
-    command.unwrap_or_else(|| Phrase::InstallProgram(&program).to_string())
+    command.unwrap_or_else(|| Phrase::InstallProgram(shown(program)).to_string())
 }
 
 #[cfg(test)]
@@ -71,6 +71,6 @@ mod tests {
     #[test]
     fn program_without_a_package_is_hinted_without_a_command() {
         let hint = install_hint("x", None);
-        assert_eq!(hint, Phrase::InstallProgram(&"x").to_string());
+        assert_eq!(hint, Phrase::InstallProgram("x".into()).to_string());
     }
 }

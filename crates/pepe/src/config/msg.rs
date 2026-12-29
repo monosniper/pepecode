@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_lib::config::settings::Settings;
+use pepe_lib::{config::settings::Settings, infra::failure::Failure};
 
 #[cfg(test)]
 use super::view::Language;
@@ -38,7 +38,7 @@ pub enum ConfigMsg {
     /// Добавить свою проверку: записать её строки в настройки и открыть образец её кода.
     AddCheck,
     /// Файл настроек перечитан после сброса; число - `apply_count`, при котором чтение начато.
-    Reread(u64, Answer<Result<String, String>>),
+    Reread(u64, Answer<Result<String, Failure>>),
     /// Язык интерфейса из применённого текста уже действует.
     LanguageChanged,
 }

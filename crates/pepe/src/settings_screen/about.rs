@@ -7,7 +7,7 @@ use pepe_ui::{
         AboutControl, AboutRow, AboutStatus, AboutView, Control, SettingRow, UpdateButton,
         UpdateTone,
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::{
@@ -107,7 +107,7 @@ fn status(update: &UpdateStatusView) -> AboutStatus {
     let (tone, text, button) = match update {
         UpdateStatusView::NotConfigured => (
             UpdateTone::Idle,
-            Phrase::Capitalized(t(UiText::UpdatesNotConfigured)).to_string(),
+            Phrase::Capitalized(UiText::UpdatesNotConfigured.into()).to_string(),
             None,
         ),
         UpdateStatusView::FromSources => {
@@ -126,12 +126,14 @@ fn status(update: &UpdateStatusView) -> AboutStatus {
         UpdateStatusView::Latest(checked) => (UpdateTone::Done, check_time(checked), Some(check)),
         UpdateStatusView::CheckFailed(reason) => (
             UpdateTone::Failure,
-            Phrase::CheckFailed(reason).to_string(),
+            Wording::from(UiText::UpdateCheckFailed)
+                .because(reason.clone())
+                .to_string(),
             Some(UpdateButton::secondary(t(UiText::Repeat))),
         ),
         UpdateStatusView::Available { number, .. } => (
             UpdateTone::News,
-            Phrase::VersionIsOut(number).to_string(),
+            Phrase::VersionIsOut(shown(number)).to_string(),
             Some(UpdateButton::primary(t(UiText::Update))),
         ),
         UpdateStatusView::Downloading {
@@ -143,23 +145,25 @@ fn status(update: &UpdateStatusView) -> AboutStatus {
                 done: megabytes(*downloaded_size),
                 total: megabytes(*size),
             };
-            let text = format!("{}: {progress}", Phrase::DownloadOf(number));
+            let text = format!("{}: {progress}", Phrase::DownloadOf(shown(number)));
 
             (UpdateTone::News, text, Some(cancel))
         }
         UpdateStatusView::Installing(number) => (
             UpdateTone::News,
-            Phrase::InstallationOf(number).to_string(),
+            Phrase::InstallationOf(shown(number)).to_string(),
             Some(disabled(cancel)),
         ),
         UpdateStatusView::Ready { number, .. } => (
             UpdateTone::Done,
-            Phrase::VersionInstalled(number).to_string(),
+            Phrase::VersionInstalled(shown(number)).to_string(),
             Some(UpdateButton::primary(t(UiText::Restart))),
         ),
         UpdateStatusView::UpdateFailed(reason) => (
             UpdateTone::Failure,
-            Phrase::UpdateFailedBecause(reason).to_string(),
+            Wording::from(UiText::UpdateFailed)
+                .because(reason.clone())
+                .to_string(),
             Some(UpdateButton::primary(t(UiText::Repeat))),
         ),
     };
@@ -180,9 +184,9 @@ fn version_line(version: &AppVersion, is_from_sources: bool) -> String {
         false => version.number.clone(),
     };
     match (version.release_date, &version.commit) {
-        (Some(date), _) if !is_from_sources => Phrase::VersionOf(&number, date).to_string(),
-        (_, Some(commit)) => Phrase::VersionOfCommit(&number, commit).to_string(),
-        (_, None) => Phrase::Capitalized(&Phrase::Version(&number).to_string()).to_string(),
+        (Some(date), _) if !is_from_sources => Phrase::VersionOf(shown(number), date).to_string(),
+        (_, Some(commit)) => Phrase::VersionOfCommit(shown(number), shown(commit)).to_string(),
+        (_, None) => Phrase::Capitalized(Phrase::Version(shown(number)).into()).to_string(),
     }
 }
 

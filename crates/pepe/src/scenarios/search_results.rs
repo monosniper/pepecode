@@ -328,8 +328,8 @@ fn replacement_in_a_truncated_project_says_so() {
     in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "раз\n")], |h| {
         h.truncate_scans();
         replace_in_project(h, "раз", "два");
-        let done = Phrase::Replaced { count: 2, files: 2 }.to_string();
-        let expected = Phrase::ReplaceTruncated(&done).to_string();
+        let done = Phrase::Replaced { count: 2, files: 2 };
+        let expected = Phrase::ReplaceTruncated(done.into()).to_string();
         assert_eq!(h.notice(), Some((expected.as_str(), Tone::Plain)));
         assert_eq!(h.on_disk("b.txt"), "два\n");
     });

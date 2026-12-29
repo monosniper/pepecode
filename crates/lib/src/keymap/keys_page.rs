@@ -4,12 +4,16 @@
 
 use std::sync::LazyLock;
 
-use pepe_ui::keys::{Context, Group, KeyAction, KeyName, Mods, Shortcut};
-use pepe_ui::text::Phrase;
+use pepe_ui::{
+    keys::{Context, Group, KeyAction, KeyName, Mods, Shortcut},
+    text::{Phrase, Wording, shown},
+};
 
-use crate::editor::input_field;
-use crate::keymap::{self, Bindings, changeable};
-use crate::search::fuzzy;
+use crate::{
+    editor::input_field,
+    keymap::{self, Bindings, changeable},
+    search::fuzzy,
+};
 
 mod shortcut_check;
 pub use shortcut_check::verdict;
@@ -29,7 +33,7 @@ pub const ENTER: Shortcut = Shortcut::new(Mods::NONE, KeyName::Enter);
 #[derive(Clone, Copy)]
 pub struct KeymapInfo<'a> {
     pub keymap: &'a Bindings,
-    pub problems: &'a [(KeyAction, String)],
+    pub problems: &'a [(KeyAction, Wording)],
 }
 
 /// Строка списка: группа или действие. У действия хранятся номера букв имени, совпавших с поиском.
@@ -124,15 +128,6 @@ impl SearchInput for input_field::Field {
     }
 }
 
-/// Названия действий `actions` через запятую; кавычки вокруг всего списка ставит фраза.
-pub(super) fn names(actions: &[KeyAction]) -> String {
-    let names: Vec<String> = (actions.iter())
-        .map(|action| action.name().to_string())
-        .collect();
-
-    names.join("\", \"")
-}
-
 /// Состояние вкладки "Клавиши"; `F` - поле поиска.
 #[derive(Debug)]
 pub struct KeysPage<F = input_field::Field> {
@@ -210,14 +205,13 @@ impl<'a> ChipData<'a> {
                         && binding.act != action
                         && contexts.contains(&binding.context)
                 });
-                return taker_binding
-                    .map(|binding| Phrase::TakenBy(&binding.act.name()).to_string());
+                return taker_binding.map(|binding| Phrase::TakenBy(binding.act).to_string());
             }
             let (context, _, inner_action, _) = (self.overlaps.iter())
                 .find(|overlap| overlap.3 == action && overlap.1 == shortcut)?;
             let note = Phrase::OverlappedBy {
-                context: &context.name(),
-                act: &inner_action.name(),
+                context: *context,
+                act: *inner_action,
             };
 
             Some(note.to_string())
@@ -496,8 +490,8 @@ impl<F: SearchInput> KeysPage<F> {
                 let shortcuts: Vec<String> =
                     freed_shortcuts.iter().map(ToString::to_string).collect();
                 let notice_text = Phrase::TakenFrom {
-                    shortcut: &shortcuts.join(", "),
-                    act: &names(&conflicting_actions),
+                    shortcut: shown(shortcuts.join(", ")),
+                    acts: conflicting_actions.into(),
                 };
                 notice = Some(notice_text.to_string());
             }
@@ -602,7 +596,7 @@ mod tests {
     fn acts(
         page: &KeysPage,
         keymap: &Bindings,
-        problems: &[(KeyAction, String)],
+        problems: &[(KeyAction, Wording)],
     ) -> Vec<KeyAction> {
         let info = KeymapInfo { keymap, problems };
 
@@ -724,7 +718,7 @@ mod tests {
             .map(|conflicting_action| line(value(conflicting_action, &[taken_shortcut])))
             .concat();
         let (settings, problems) = parse(&text);
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, Vec::<Wording>::new());
         let mut page: KeysPage = KeysPage::default();
         page.open(KeyAction::FindNext, None, None);
         page.record_at(9);
@@ -745,7 +739,7 @@ mod tests {
                 None => crate::config::settings::unset(&text, &key),
             });
         let (settings, problems) = parse(&replaced);
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, Vec::<Wording>::new());
         assert!(
             settings
                 .keymap

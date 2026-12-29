@@ -13,11 +13,12 @@ use std::{
 };
 
 use super::{ANY_SYSTEM, Build, Install, ServerEntry, VersionedPackage};
-use crate::infra::process::{call, call_command};
-use crate::infra::util::unfinished_dir;
-use crate::lsp::Program;
-use crate::platform::{install_hint, shell, shell::quoted, system_package};
-use crate::text::{self, Phrase, t};
+use crate::{
+    infra::{failure::Failure, process::output_of, util::unfinished_dir},
+    lsp::Program,
+    platform::{install_hint, shell, shell::quoted, system_package},
+    text::{self, Phrase, shown, t},
+};
 
 /// Сколько ждать каждого шага установки языкового сервера.
 const SERVER_INSTALL_STEP_TIMEOUT: Duration = Duration::from_secs(600);
@@ -28,9 +29,9 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Возвращает команду запуска сервера `entry`, а если его нет - сначала ставит в каталог серверов.
 /// `root` - корень проекта, для которого нужен сервер. Вызывать только из фонового потока.
-pub fn find_or_install(entry: &ServerEntry, root: &Path) -> Result<Program, String> {
-    let home = crate::platform::home().ok_or(t(text::UiText::NoHome))?;
-    let data = crate::platform::data().ok_or(t(text::UiText::NoHome))?;
+pub fn find_or_install(entry: &ServerEntry, root: &Path) -> Result<Program, Failure> {
+    let home = crate::platform::home().ok_or(text::UiText::NoHome)?;
+    let data = crate::platform::data().ok_or(text::UiText::NoHome)?;
     let find_program = |name: &str| crate::infra::process::tool(name, &home);
 
     prepare(entry, root, &home, &data.join("servers"), &find_program)
@@ -44,7 +45,7 @@ fn prepare(
     home: &Path,
     servers: &Path,
     find_program: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<Program, String> {
+) -> Result<Program, Failure> {
     let dir = entry.dir(servers);
     let locate = || {
         let is_executable = &crate::platform::is_executable;
@@ -60,13 +61,8 @@ fn prepare(
         let _lock = lock_server(servers, &entry.name)
             .inspect_err(|error| log!("{}: установка без блокировки: {error}", entry.name));
         if locate().is_err() || always_installs {
-            install(&entry.install, root, servers, &dir, find_program).map_err(|reason| {
-                Phrase::ServerNotInstalled {
-                    name: &entry.name,
-                    reason: &reason,
-                }
-                .to_string()
-            })?;
+            install(&entry.install, root, servers, &dir, find_program)
+                .map_err(|failure| failure.of(Phrase::ServerNotInstalled(shown(&entry.name))))?;
         }
     }
 
@@ -90,20 +86,23 @@ fn lock_server(servers: &Path, name: &str) -> io::Result<File> {
 /// Конец имени каталога, в котором готовятся файлы сервера.
 const UNFINISHED: &str = ".pepe-install";
 
-/// Запускает шаг установки; ошибка - последняя строка его вывода.
-fn run(program: &Path, arguments: &[&OsStr]) -> Result<String, String> {
+/// Запускает шаг установки.
+fn run(program: &Path, arguments: &[&OsStr]) -> Result<String, Failure> {
     run_within(SERVER_INSTALL_STEP_TIMEOUT, program, arguments)
 }
 
-fn run_within(timeout: Duration, program: &Path, arguments: &[&OsStr]) -> Result<String, String> {
-    call(program, arguments, None, None, timeout).map_err(|output| last_line(&output))
+fn run_within(timeout: Duration, program: &Path, arguments: &[&OsStr]) -> Result<String, Failure> {
+    let mut command = Command::new(program);
+    command.args(arguments);
+
+    output_of(command, None, timeout)
 }
 
 fn required_program(
     name: &str,
     find_program: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<PathBuf, String> {
-    find_program(name).ok_or_else(|| Phrase::ServerNeeds(&name).to_string())
+) -> Result<PathBuf, Failure> {
+    find_program(name).ok_or_else(|| Phrase::ServerNeeds(name.into()).into())
 }
 
 /// Ставит сервер способом `install` в каталог `dir` внутри каталога серверов `servers`. Файлы
@@ -115,7 +114,7 @@ fn install(
     servers: &Path,
     dir: &Path,
     find_program: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     match install {
         Install::Nothing | Install::Package(_) => return Ok(()),
         Install::Rustup(component) => return add_component(component, root, find_program),
@@ -132,9 +131,8 @@ fn install(
             dir.strip_prefix(servers)
                 .is_ok_and(|relative| relative != Path::new(""))
         })
-        .ok_or_else(|| Phrase::BadServerFolder(&dir.display()).to_string())?;
-    let unfinished =
-        unfinished_dir(&dir.with_file_name(name), UNFINISHED).map_err(|error| error.to_string())?;
+        .ok_or_else(|| Phrase::BadServerFolder(shown(dir.display())))?;
+    let unfinished = unfinished_dir(&dir.with_file_name(name), UNFINISHED)?;
     let result = install_files(install, &unfinished, find_program).and_then(|()| {
         fs::rename(&unfinished, dir)
             .or_else(|error| match error.kind() {
@@ -144,7 +142,7 @@ fn install(
                 }
                 _ => Err(error),
             })
-            .map_err(|error| error.to_string())
+            .map_err(Failure::from)
     });
     if result.is_err() {
         let _ = fs::remove_dir_all(&unfinished);
@@ -165,14 +163,14 @@ fn install_files(
     install: &Install,
     dir: &Path,
     find_program: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let required_program = |name: &str| required_program(name, find_program);
-    let create_dir = |dir: &Path| fs::create_dir_all(dir).map_err(|error| error.to_string());
+    let create_dir = |dir: &Path| fs::create_dir_all(dir).map_err(Failure::from);
     match install {
         Install::Nothing | Install::Package(_) | Install::Rustup(_) => Ok(()),
         Install::Download { builds, .. } => {
-            let build = build_for(builds, crate::platform::SYSTEM)
-                .ok_or(t(text::UiText::NoBuildForSystem))?;
+            let build =
+                build_for(builds, crate::platform::SYSTEM).ok_or(text::UiText::NoBuildForSystem)?;
             let (curl, tar) = (required_program("curl")?, required_program("tar")?);
             create_dir(dir)?;
             let archive = dir.join("server.tar.gz");
@@ -189,10 +187,10 @@ fn install_files(
                 build.url.as_ref(),
             ];
             run_within(DOWNLOAD_TIMEOUT, &curl, &download)
-                .map_err(|reason| Phrase::DownloadFailed(&reason).to_string())?;
+                .map_err(|failure| failure.of(text::UiText::ArchiveNotDownloaded))?;
             let sum = crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT)?;
             if !sum.eq_ignore_ascii_case(&build.sha256) {
-                return Err(t(text::UiText::ChecksumMismatch).into());
+                return Err(text::UiText::ChecksumMismatch.into());
             }
             let unpack = [
                 "xzf".as_ref(),
@@ -202,7 +200,7 @@ fn install_files(
             ];
             run(&tar, &unpack)?;
 
-            fs::remove_file(&archive).map_err(|error| error.to_string())
+            fs::remove_file(&archive).map_err(Failure::from)
         }
         Install::Npm(packages) => {
             let node = required_program("node")?;
@@ -218,14 +216,15 @@ fn install_files(
             );
             let mut command = Command::new(npm);
             command
-                .env("PATH", new_path.map_err(|error| error.to_string())?)
+                .env(
+                    "PATH",
+                    new_path.map_err(|error| Failure::new(text::UiText::SystemError, error))?,
+                )
                 .args(["install", "--no-audit", "--no-fund", "--prefix"])
                 .arg(dir)
                 .args(packages.iter().map(ToString::to_string));
 
-            call_command(command, SERVER_INSTALL_STEP_TIMEOUT)
-                .map(drop)
-                .map_err(|output| last_line(&output))
+            output_of(command, None, SERVER_INSTALL_STEP_TIMEOUT).map(drop)
         }
         Install::Cargo(VersionedPackage { name, version }) => {
             let cargo = required_program("cargo")?;
@@ -250,17 +249,13 @@ fn add_component(
     component: &str,
     root: &Path,
     find_program: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let rustup = required_program("rustup", find_program)?;
     let run = |arguments: &[&str]| {
-        call(
-            &rustup,
-            arguments,
-            Some(root),
-            None,
-            SERVER_INSTALL_STEP_TIMEOUT,
-        )
-        .map_err(|output| last_line(&output))
+        let mut command = Command::new(&rustup);
+        command.args(arguments).current_dir(root);
+
+        output_of(command, None, SERVER_INSTALL_STEP_TIMEOUT)
     };
     let installed = run(&["component", "list", "--installed"])?;
     // В списке за именем компонента стоит система: `rust-analyzer-x86_64-unknown-linux-gnu`.
@@ -276,13 +271,6 @@ fn add_component(
     }
 
     run(&["component", "add", component]).map(drop)
-}
-
-/// Последняя строка вывода неудавшейся установки: обычно в ней причина.
-fn last_line(output: &str) -> String {
-    let last = output.trim().lines().last();
-
-    last.unwrap_or(t(text::UiText::NoExplanation)).to_owned()
 }
 
 impl ServerEntry {
@@ -330,6 +318,7 @@ impl ServerEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infra::process::call;
     use crate::infra::util::{TempDir, write_program};
     use crate::platform::PackageName;
 
@@ -423,7 +412,11 @@ mod tests {
         let servers = dir.join("servers");
         let with_wrong_sum = entry("{dir}/own-lsp --stdio", build("00"));
         let error = prepare(&with_wrong_sum, &dir, &dir, &servers, &find_program).unwrap_err();
-        assert!(error.contains(t(text::UiText::ChecksumMismatch)));
+        assert!(
+            error
+                .full_text()
+                .contains(t(text::UiText::ChecksumMismatch))
+        );
         let with_right_sum = entry("{dir}/own-lsp --stdio", build(&sum));
         let command = prepare(&with_right_sum, &dir, &dir, &servers, &find_program).unwrap();
         let binary = with_right_sum.dir(&servers).join("own-lsp");
@@ -537,7 +530,7 @@ mod tests {
         fs::write(&old_file, "").unwrap();
         let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();
         let reason = fs::File::create(&servers).unwrap_err().to_string();
-        assert!(error.contains(&reason), "{error}");
+        assert!(error.full_text().contains(&reason), "{error}");
         assert!(old_file.exists());
     }
 
@@ -555,8 +548,8 @@ mod tests {
             let mut server = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
             server.name = name.into();
             let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();
-            let reason = Phrase::BadServerFolder(&server.dir(&servers).display()).to_string();
-            assert!(error.contains(&reason), "{error}");
+            let reason = Phrase::BadServerFolder(shown(server.dir(&servers).display())).to_string();
+            assert!(error.full_text().contains(&reason), "{error}");
         }
         let mut names: Vec<_> = (fs::read_dir(&dir).unwrap())
             .map(|entry| entry.unwrap().file_name())
@@ -632,9 +625,11 @@ mod tests {
         let absent_url = crate::lsp::uri(&dir.join("absent.tar.gz"));
         let server = entry("{dir}/own-lsp", download(absent_url.as_str(), "00"));
         let error = prepare(&server, &dir, &dir, &dir.join("servers"), &find_program).unwrap_err();
-        assert!(error.contains("curl: (37)"), "{error}");
+        assert!(error.full_text().contains("curl: (37)"), "{error}");
         assert!(
-            error.contains(&Phrase::DownloadFailed(&"").to_string()),
+            error
+                .full_text()
+                .contains(t(text::UiText::ArchiveNotDownloaded)),
             "{error}"
         );
     }
@@ -856,12 +851,16 @@ mod tests {
         let servers = dir.join("servers");
         let server = entry("own-absent-lsp", package("own-pkg"));
         let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();
-        assert_eq!(error, Phrase::NoProgram(&"own-absent-lsp").to_string());
+        assert_eq!(error, Phrase::NoProgram("own-absent-lsp".into()).into());
         write_program(&dir.join("bin/own-absent-lsp"), "true");
         assert!(prepare(&server, &dir, &dir, &servers, &find_program).is_ok());
         let without_tools = entry("{dir}/x", cargo_install("x@1.0.0"));
         let tool_error = prepare(&without_tools, &dir, &dir, &servers, &|_| None).unwrap_err();
-        assert!(tool_error.contains(&Phrase::ServerNeeds(&"cargo").to_string()));
+        assert!(
+            tool_error
+                .full_text()
+                .contains(&Phrase::ServerNeeds("cargo".into()).to_string())
+        );
     }
 
     #[test]

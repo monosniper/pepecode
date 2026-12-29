@@ -241,7 +241,7 @@ fn commit_takes_only_the_index_and_clears_the_message() {
             "Тема\n\nподробности"
         );
         assert_eq!(status(h), [" M b.txt"]);
-        let done = Phrase::Committed(&"Тема").to_string();
+        let done = Phrase::Committed("Тема".into()).to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         assert!(!message(h).contains("подробности"));
         // В индексе пусто: второй раз коммитить нечего.

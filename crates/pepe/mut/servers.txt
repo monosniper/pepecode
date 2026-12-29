@@ -323,8 +323,8 @@
 
 # servers.9.61 отказ установки молчит
 @ requirements/mod.rs
--                cx.send(StatusMsg::Fail(message));
-+                let _ = message;
+-                cx.send(StatusMsg::Fail(error.of(UiText::NotInstalled).into()));
++                let _ = error;
 
 # servers.9.62 вторая проверка рядом с первой
 @ requirements/mod.rs
@@ -411,8 +411,8 @@
 
 # servers.9.80 rustup запускается не из корня проекта
 @ ../../lib/src/lsp/registry/install.rs
--            Some(root),
-+            Some(root).filter(|_| false),
+-        command.args(arguments).current_dir(root);
++        command.args(arguments);
 
 # servers.9.81 сервер ищется не для открытого проекта
 @ servers/start.rs

@@ -18,8 +18,9 @@ use pepe_core::{FileEncoding, Snapshot};
 
 use crate::{
     config::settings,
+    infra::failure::Failure,
     session::rescue_files::HeldCopy,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown},
 };
 
 /// Отметка файла на диске. По ней видно, что файл изменила другая программа.
@@ -89,7 +90,7 @@ pub fn write_settings(
     path: &Path,
     values: &[(String, Option<String>)],
     backups: Option<&Path>,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     // Между чтением и записью файл не меняет другое окно.
     let _lock = path.parent().and_then(|directory| {
         locked_directory(directory)
@@ -115,7 +116,7 @@ pub fn write_settings(
         Ok(text)
     });
 
-    result.map_err(|error| Phrase::SettingsNotWritten(&error).to_string())
+    result.map_err(|error| Failure::from(error).of(UiText::SettingsNotWritten))
 }
 
 /// Номер записи в имени временного файла.
@@ -159,10 +160,11 @@ impl From<io::Error> for WriteError {
 impl From<WriteError> for io::Error {
     fn from(error: WriteError) -> Self {
         match error {
-            WriteError::ReadOnly => {
-                io::Error::new(io::ErrorKind::PermissionDenied, t(UiText::FileIsReadOnly))
-            }
-            WriteError::Changed => io::Error::other(t(UiText::ChangedMeanwhile)),
+            WriteError::ReadOnly => io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                Failure::from(UiText::ReadOnlyFile),
+            ),
+            WriteError::Changed => io::Error::other(Failure::from(UiText::ChangedMeanwhile)),
             WriteError::Io(error) => error,
         }
     }
@@ -510,7 +512,7 @@ fn rewrite(
 ) -> Result<(), RewriteError> {
     let mut prepare = || {
         let (old_content, new_content) = (file.content()?, fs::read(temporary)?);
-        let backups = (options.backups).ok_or(io::Error::other(t(UiText::NoHome)))?;
+        let backups = (options.backups).ok_or(io::Error::other(Failure::from(UiText::NoHome)))?;
         // Прежнее содержимое бывает и в другой кодировке, если её только что сменили: UTF-8 видно
         // по самим байтам.
         let is_utf8 = !old_content.contains(&0) && std::str::from_utf8(&old_content).is_ok();
@@ -539,13 +541,14 @@ fn rewrite(
             Ok(()) => &kept_text,
             Err(_) => temporary,
         };
-        let message = Phrase::FileSpoiled {
-            error: &error,
-            old_text: &backup.path().display(),
-            new_text: &new_text.display(),
+        let text = Phrase::FileSpoiled {
+            old_text: shown(backup.path().display()),
+            new_text: shown(new_text.display()),
         };
 
-        return Err(RewriteError::Spoiled(io::Error::other(message.to_string())));
+        return Err(RewriteError::Spoiled(io::Error::other(Failure::new(
+            text, error,
+        ))));
     }
     backup.remove();
 
@@ -560,6 +563,7 @@ mod tests {
 
     use super::*;
     use crate::session::rescue_files;
+    use crate::text::t;
 
     const OPTIONS: ReplaceOptions = ReplaceOptions {
         overwrite_read_only: false,
@@ -828,7 +832,7 @@ mod tests {
             Err(WriteError::ReadOnly)
         ));
         let error = replace(&link, None, |writer| writer.write_all(b"new")).unwrap_err();
-        assert_eq!(error.to_string(), t(UiText::FileIsReadOnly));
+        assert_eq!(error.to_string(), t(UiText::ReadOnlyFile));
         assert_eq!(fs::read_to_string(&path).unwrap(), "текст");
         write(&snapshot, true, None, None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "!текст");

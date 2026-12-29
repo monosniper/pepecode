@@ -261,8 +261,8 @@
 
 # input.4.50 размер кода меняется молча
 @ config/mod.rs
--        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
-+        let _ = (StatusMsg::Show(String::new()), Phrase::CodeSizeIs(&size));
+-        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(shown(size)).to_string()));
++        let _ = (StatusMsg::Show(String::new()), Phrase::CodeSizeIs(shown(size)));
 
 # input.4.51 причина отказа не говорится
 @ status/mod.rs

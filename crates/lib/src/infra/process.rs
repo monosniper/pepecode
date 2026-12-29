@@ -1,8 +1,11 @@
 //! Дочерние процессы: запуск с ограничением по времени, завершение вместе с группой, поиск
 //! программ.
 
-use super::process_log::ProcessLog;
-use crate::text::Phrase;
+use super::{
+    failure::{Failure, not_started},
+    process_log::ProcessLog,
+};
+use crate::text::{Phrase, shown};
 use std::{
     env,
     ffi::OsStr,
@@ -74,7 +77,7 @@ pub fn run(
     directory: Option<&Path>,
     input: Option<&str>,
     timeout: Duration,
-) -> Result<ProcessOutput, String> {
+) -> Result<ProcessOutput, Failure> {
     let command = command_in(program.as_ref(), arguments, directory);
 
     run_command(command, input, timeout)
@@ -85,7 +88,7 @@ fn run_command(
     command: Command,
     input: Option<&str>,
     timeout: Duration,
-) -> Result<ProcessOutput, String> {
+) -> Result<ProcessOutput, Failure> {
     let (status, output, error_output) = launch(command, input, timeout, OUTPUT)?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
 
@@ -99,23 +102,29 @@ fn run_command(
 
 /// Почему нет вывода программы.
 pub enum OutputError {
-    /// Программа сама завершилась с ошибкой: внутри её сообщение.
-    Refused(String),
+    /// Программа сама завершилась с ошибкой: её сообщение - в подробностях.
+    Refused(Failure),
     /// Программа не запустилась, не уложилась в срок, вывела слишком много или прервана сигналом.
-    Failed(String),
+    Failed(Failure),
 }
 
-impl From<String> for OutputError {
-    fn from(error: String) -> Self {
-        Self::Failed(error)
+impl From<Failure> for OutputError {
+    fn from(failure: Failure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+impl From<OutputError> for Failure {
+    fn from(error: OutputError) -> Self {
+        match error {
+            OutputError::Refused(failure) | OutputError::Failed(failure) => failure,
+        }
     }
 }
 
 impl From<OutputError> for String {
     fn from(error: OutputError) -> Self {
-        match error {
-            OutputError::Refused(error) | OutputError::Failed(error) => error,
-        }
+        Failure::from(error).into()
     }
 }
 
@@ -133,11 +142,14 @@ pub fn output(
         return Ok(output);
     }
     let error_text = String::from_utf8_lossy(&error_output);
-    let error = format!("{}: {}", program.display(), error_text.trim());
+    let failure = Failure::new(
+        Phrase::ProgramFailed(shown(program.display())),
+        error_text.trim(),
+    );
 
     Err(match status.code() {
-        Some(_) => OutputError::Refused(error),
-        None => OutputError::Failed(error),
+        Some(_) => OutputError::Refused(failure),
+        None => OutputError::Failed(failure),
     })
 }
 
@@ -163,7 +175,7 @@ pub fn run_watched(
     input: Option<&str>,
     timeout: Duration,
     watch: &Watch,
-) -> Result<Option<ProcessOutput>, String> {
+) -> Result<Option<ProcessOutput>, Failure> {
     let result = launch_command(command, input, (timeout, OUTPUT), Some(watch))?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
 
@@ -219,10 +231,10 @@ fn launch(
     input: Option<&str>,
     timeout: Duration,
     max_output: usize,
-) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), String> {
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), Failure> {
     let result = launch_command(command, input, (timeout, max_output), None)?;
 
-    result.ok_or_else(|| Phrase::NoAnswerIn(&timeout.as_secs_f64()).to_string())
+    result.ok_or_else(|| Phrase::NoAnswerIn(shown(timeout.as_secs_f64())).into())
 }
 
 type RawOutput = (ExitStatus, Vec<u8>, Vec<u8>);
@@ -233,14 +245,14 @@ fn launch_command(
     input: Option<&str>,
     limits: (Duration, usize),
     watch: Option<&Watch>,
-) -> Result<Option<RawOutput>, String> {
+) -> Result<Option<RawOutput>, Failure> {
     let process_log = ProcessLog::start(&command);
     let result = launch_unlogged(command, input, limits, watch);
     if let Some(process_log) = process_log {
         match &result {
             Ok(Some((status, ..))) => process_log.exited(*status),
             Ok(None) => process_log.stopped(),
-            Err(error) => process_log.failed(error),
+            Err(error) => process_log.failed(&error.full_text()),
         }
     }
 
@@ -253,7 +265,7 @@ fn launch_unlogged(
     input: Option<&str>,
     (timeout, max_output): (Duration, usize),
     watch: Option<&Watch>,
-) -> Result<Option<RawOutput>, String> {
+) -> Result<Option<RawOutput>, Failure> {
     let program = command.get_program().to_owned();
     crate::platform::own_group(&mut command)
         .stdin(if input.is_some() {
@@ -264,13 +276,9 @@ fn launch_unlogged(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     never_ask(&mut command);
-    let mut child = command.spawn().map_err(|error| {
-        Phrase::NotStarted {
-            program: &program.display(),
-            error: &error,
-        }
-        .to_string()
-    })?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| not_started(program.display(), error))?;
     // О завершении программы и о конце каждого канала вывода сообщают в один канал событий.
     let (end_sender, end_receiver) = mpsc::channel();
     // Вывод читают отдельные потоки, иначе заполненный канал остановил бы программу. Прочитанное
@@ -392,27 +400,25 @@ fn launch_unlogged(
     let (output, error_output) = (take_bytes(output), take_bytes(error_output));
     if is_overflow {
         return Err(Phrase::OutputOverMb {
-            program: &program.display(),
+            program: shown(program.display()),
             megabytes: max_output >> 20,
         }
-        .to_string());
+        .into());
     }
     if is_stopped && !status.is_some_and(|status| status.success()) {
         return Ok(None);
     }
     if let Some(error) = wait_error {
-        return Err(Phrase::ExitUnknown {
-            program: &program.display(),
-            error: &error,
-        }
-        .to_string());
+        let program = shown(program.display());
+
+        return Err(Failure::from(error).of(Phrase::ExitUnknown(program)));
     }
     // Срок бывает остатком от целого числа секунд: доли при нём - шум.
     let shown_timeout = match timeout.as_secs_f64() {
         seconds if seconds > 1.0 => seconds.ceil(),
         seconds => seconds,
     };
-    let status = status.ok_or_else(|| Phrase::NoAnswerIn(&shown_timeout).to_string())?;
+    let status = status.ok_or_else(|| Phrase::NoAnswerIn(shown(shown_timeout)))?;
 
     Ok(Some((status, output, error_output)))
 }
@@ -433,6 +439,19 @@ pub fn call(
     timeout: Duration,
 ) -> Result<String, String> {
     output_or_message(run(program, arguments, directory, input, timeout)?)
+}
+
+/// Выполняет готовую команду и возвращает её вывод, а при отказе - неудачу: сообщение программы лежит
+/// в подробностях.
+pub fn output_of(
+    command: Command,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Result<String, Failure> {
+    let program = shown(command.get_program().display());
+
+    output_or_message(run_command(command, input, timeout)?)
+        .map_err(|message| Failure::new(Phrase::ProgramFailed(program), message))
 }
 
 /// То же, что `call`, для готовой команды.
@@ -502,7 +521,7 @@ mod tests {
     fn watch_script(
         script: &str,
         is_needed: &dyn Fn() -> bool,
-    ) -> (Result<Option<ProcessOutput>, String>, String) {
+    ) -> (Result<Option<ProcessOutput>, Failure>, String) {
         let error_output = std::cell::RefCell::new(Vec::new());
         let watch = Watch {
             on_error_output: &|bytes| error_output.borrow_mut().extend_from_slice(bytes),
@@ -684,7 +703,7 @@ mod tests {
     fn endless_output_is_cut_at_the_cap_and_the_program_killed() {
         let started_at = Instant::now();
         let result = launch(Command::new("yes"), None, PROBE, 1 << 20);
-        assert_eq!(result.err(), Some("yes: вывод больше 1 МБ".into()));
+        assert_eq!(result.unwrap_err().to_string(), "yes: вывод больше 1 МБ");
         assert!(started_at.elapsed() < Duration::from_secs(5));
     }
 }

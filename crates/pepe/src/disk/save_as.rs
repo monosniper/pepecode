@@ -4,9 +4,11 @@
 use std::path::PathBuf;
 
 use pepe_core::Snapshot;
-use pepe_lib::files::untitled::{is_untitled, suggested_name};
-use pepe_lib::infra::panics::internal_error;
-use pepe_ui::text::{Phrase, UiText};
+use pepe_lib::{
+    files::untitled::{is_untitled, suggested_name},
+    infra::failure::Failure,
+};
+use pepe_ui::text::{Phrase, UiText, shown};
 
 use super::{
     Disk, LastWrite, PendingWriteState, SavedContent,
@@ -98,18 +100,18 @@ impl Disk {
     /// пишется он и в копию просмотра запроса на слияние.
     pub(super) fn place_chosen(
         &mut self,
-        answer: Answer<Result<Option<PathBuf>, String>>,
+        answer: Answer<Result<Option<PathBuf>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let dialog_answer = match answer {
             Answer::Fresh(dialog_answer) | Answer::Cached(dialog_answer) => dialog_answer,
-            Answer::Failed => Err(internal_error().into()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         let target = match dialog_answer {
             Ok(Some(target)) => target,
             Ok(None) => return self.cancel_save_as(cx),
             Err(error) => {
-                cx.send(StatusMsg::Fail(Phrase::NoSaveDialog(&error).to_string()));
+                cx.send(StatusMsg::Fail(error.of(UiText::NoSaveDialog).into()));
 
                 return self.cancel_save_as(cx);
             }
@@ -130,7 +132,7 @@ impl Disk {
         };
         let is_edited = cx.read::<Text>(&target).is_some_and(|text| text.is_dirty);
         if target != source && is_edited {
-            let message = Phrase::TargetIsEdited(&target.display()).to_string();
+            let message = Phrase::TargetIsEdited(shown(target.display())).to_string();
             cx.send(StatusMsg::Fail(message));
 
             return self.cancel_save_as(cx);

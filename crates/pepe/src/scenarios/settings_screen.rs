@@ -2,16 +2,16 @@
 //! запись значений, карточки GitLab и GitHub раздела "Подключения", "Окружение", вкладка "Клавиши", паника
 //! `SettingsScreen`.
 
+use pepe_lib::{config::settings, infra::failure::Failure};
 use std::{fs, time::Duration};
 
-use pepe_lib::config::settings;
 use pepe_ui::{
     draw::{
         Item, PixelRect,
         parts::{KeySpot, RowPart, SETTINGS_MIN_SIZE, SettingsPart, SettingsSpot, settings_area},
     },
     keys::{KeyAction, KeyName, Mods, Shortcut},
-    text::{self, LanguageChoice, Phrase, UiLanguage, UiText, t, text_in},
+    text::{self, LanguageChoice, Phrase, UiLanguage, UiText, Wording, t, text_in},
 };
 
 use super::{
@@ -847,7 +847,14 @@ fn refusal_of_the_clipboard_is_named() {
         h.key("Ctrl+V");
         h.settle();
         let notice = h.notice().map(|it| it.0.to_owned());
-        assert_eq!(notice, Some(Phrase::Clipboard(&"сломан").to_string()));
+        assert_eq!(
+            notice,
+            Some(
+                Wording::from(UiText::Clipboard)
+                    .because(UiText::SystemError)
+                    .to_string()
+            )
+        );
     });
 }
 
@@ -889,7 +896,7 @@ fn gitlab_host_comes_from_the_remote() {
             "{texts:?}"
         );
         assert!(texts.contains(&"git.example.org".into()), "{texts:?}");
-        assert!(texts.contains(&Phrase::SshWorks(&"d.belov").to_string()));
+        assert!(texts.contains(&Phrase::SshWorks("d.belov".into()).to_string()));
         assert!(texts.contains(&t(UiText::Connected).into()), "{texts:?}");
         assert!(!texts.contains(&t(UiText::NotSet).into()), "{texts:?}");
         assert!(
@@ -983,8 +990,8 @@ fn type_token(h: &mut Harness) {
 
 fn keyring_missing() -> String {
     Phrase::KeyringNeeds {
-        program: &"secret-tool",
-        install: &"sudo apt install libsecret-tools",
+        program: "secret-tool".into(),
+        install: "sudo apt install libsecret-tools".into(),
     }
     .to_string()
 }
@@ -997,7 +1004,9 @@ fn refused_token_stays_in_the_field_with_the_reason() {
         type_token(h);
         let texts = connection_texts(h);
         assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
-        let reason = Phrase::TokenNotSaved(&"связка ключей заперта").to_string();
+        let reason = Wording::from(UiText::TokenNotSaved)
+            .because(UiText::KeyringRefused)
+            .to_string();
         assert!(texts.contains(&reason), "{texts:?}");
         assert!(!texts.contains(&t(UiText::Install).into()), "{texts:?}");
         h.refuse_keyring(None);
@@ -1050,14 +1059,15 @@ fn refused_installation_of_secret_tool_can_be_repeated() {
     in_both_orders(&[], |h| {
         h.set_missing_programs(&["secret-tool"]);
         type_token(h);
-        h.install_ends(InstallResult::Failed("Request dismissed".into()));
+        h.install_ends(InstallResult::Failed(Failure::new(
+            Phrase::ExitCode(126),
+            "Request dismissed",
+        )));
         h.click_label(&SCREEN, t(UiText::Install));
         h.settle();
         let texts = connection_texts(h);
-        let refused = Phrase::PackageNotInstalled {
-            package: &"libsecret-tools",
-            error: &"Request dismissed",
-        };
+        let refused = Wording::from(Phrase::PackageNotInstalled("libsecret-tools".into()))
+            .because(Phrase::ExitCode(126));
         assert!(texts.contains(&refused.to_string()), "{texts:?}");
         assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
         h.set_missing_programs(&[]);
@@ -1174,7 +1184,7 @@ fn another_gitlab_host_is_checked_at_once() {
             texts.contains(&"GitLab · git.example.ru".into()),
             "{texts:?}"
         );
-        assert!(texts.contains(&Phrase::SshWorks(&"d.belov").to_string()));
+        assert!(texts.contains(&Phrase::SshWorks("d.belov".into()).to_string()));
     });
 }
 
@@ -1224,7 +1234,9 @@ fn refused_disconnect_keeps_the_host() {
         h.click_label(&SCREEN, t(UiText::Disconnect));
         h.settle();
         let texts = connection_texts(h);
-        let reason = Phrase::TokenNotForgotten(&"связка ключей заперта").to_string();
+        let reason = Wording::from(UiText::TokenNotForgotten)
+            .because(UiText::KeyringRefused)
+            .to_string();
         assert!(texts.contains(&reason), "{texts:?}");
         assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
         assert!(texts.contains(&"GitLab · git.example.ru".into()));
@@ -1257,9 +1269,9 @@ fn github_key_works_under_the_login_from_ssh() {
         h.settle();
         let texts = connection_texts(h);
         assert!(texts.contains(&t(UiText::GithubGroup).into()), "{texts:?}");
-        assert!(texts.contains(&Phrase::SshWorks(&"monosniper").to_string()));
+        assert!(texts.contains(&Phrase::SshWorks("monosniper".into()).to_string()));
         assert!(texts.contains(&t(UiText::Connected).into()), "{texts:?}");
-        assert!(texts.contains(&Phrase::GhSignedIn(&"monosniper").to_string()));
+        assert!(texts.contains(&Phrase::GhSignedIn("monosniper".into()).to_string()));
         let checked = texts
             .iter()
             .any(|it| it.starts_with("ssh -T git@github.com · "));
@@ -1302,7 +1314,7 @@ fn github_without_gh_says_it_is_not_installed() {
             texts.contains(&t(UiText::GhNotInstalled).into()),
             "{texts:?}"
         );
-        assert!(texts.contains(&Phrase::SshWorks(&"monosniper").to_string()));
+        assert!(texts.contains(&Phrase::SshWorks("monosniper".into()).to_string()));
     });
 }
 
@@ -1334,10 +1346,10 @@ fn github_is_checked_again_on_request() {
         h.settle();
         let texts = connection_texts(h);
         assert!(
-            texts.contains(&Phrase::SshWorks(&"monosniper").to_string()),
+            texts.contains(&Phrase::SshWorks("monosniper".into()).to_string()),
             "{texts:?}"
         );
-        assert!(texts.contains(&Phrase::GhSignedIn(&"monosniper").to_string()));
+        assert!(texts.contains(&Phrase::GhSignedIn("monosniper".into()).to_string()));
     });
 }
 
@@ -1449,7 +1461,7 @@ fn pasted_address_becomes_the_host() {
         h.key("Enter");
         h.settle();
         assert_eq!(saved_gitlab(h), "git.example.ru", "в файл не попало");
-        let expected = Phrase::BadGitlabHost(&"git example").to_string();
+        let expected = Phrase::BadGitlabHost("git example".into()).to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*expected));
         assert!(connection_texts(h).contains(&"git example".into()));
     });

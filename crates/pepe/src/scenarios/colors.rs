@@ -4,7 +4,11 @@
 use std::{path::Path, sync::Arc};
 
 use pepe_lib::{config::settings, lang::syntax::parse};
-use pepe_ui::{draw::TextDecorations, syntax::FileHighlight};
+use pepe_ui::{
+    draw::TextDecorations,
+    syntax::FileHighlight,
+    text::{UiText, t},
+};
 
 use super::{
     harness::{HEIGHT, Harness, WIDTH, in_both_orders},
@@ -388,7 +392,7 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
             assert!(decorations(h, name).is_none() || spans(h, name, 1).is_empty());
         }
         let failures = || h.see::<ObserverLog>(&()).unwrap().failures.clone();
-        assert_eq!(failures(), ["грамматики нет"], "сказано один раз");
+        assert_eq!(failures(), [t(UiText::NoGrammar)], "сказано один раз");
         h.exec.send(HighlightingMsg::Restart);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
@@ -414,7 +418,7 @@ fn missing_grammar_is_reported_after_a_foreign_text_too() {
         assert!(failures(h).is_empty());
         h.open("a.rs", false);
         h.settle();
-        assert_eq!(failures(h), ["грамматики нет"]);
+        assert_eq!(failures(h), [t(UiText::NoGrammar)]);
     });
 }
 

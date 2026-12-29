@@ -18,6 +18,7 @@ use pepe_lib::{
     format,
     infra::{
         clipboard::ClipboardHandle,
+        failure::Failure,
         log,
         process::{self, LOCAL_TIMEOUT},
         process_log::ProcessLog,
@@ -52,7 +53,7 @@ use pepe_lib::{
 use pepe_ui::{
     markdown::Block,
     picture::Picture,
-    text::{Phrase, UiLanguage},
+    text::{Phrase, UiLanguage, UiText, shown},
 };
 use serde_json::Value;
 
@@ -146,7 +147,7 @@ impl RealSystem {
 }
 
 impl Trash for RealSystem {
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
         SystemTrash.trash(path)
     }
 
@@ -218,7 +219,7 @@ impl System for RealSystem {
         &self,
         file: &Path,
         values: &[(String, Option<String>)],
-    ) -> Result<String, String> {
+    ) -> Result<String, Failure> {
         save::write_settings(file, values, self.backups_dir().as_deref())
     }
 
@@ -258,15 +259,15 @@ impl System for RealSystem {
         platform::home()
     }
 
-    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
+    fn choose_folder(&self) -> Result<Option<PathBuf>, Failure> {
         platform::choose_folder()
     }
 
-    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
+    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, Failure> {
         platform::choose_save_path(dialog)
     }
 
-    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, String> {
+    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, Failure> {
         platform::choose_program(program)
     }
 
@@ -275,7 +276,7 @@ impl System for RealSystem {
         request: &HighlightRequest,
         install_number: u64,
         is_background: bool,
-    ) -> Result<ParseResult, String> {
+    ) -> Result<ParseResult, Failure> {
         GRAMMAR_POOL.parse(request, install_number, is_background)
     }
 
@@ -308,7 +309,7 @@ impl System for RealSystem {
         project::has_matches(path, replacement)
     }
 
-    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, String> {
+    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, Failure> {
         project::replace_in_file(path, replacement, self.backups_dir().as_deref(), || {})
     }
 
@@ -329,7 +330,7 @@ impl System for RealSystem {
         server: SubscriptionId,
         method: &'static str,
         params: Value,
-        reply: PendingReply<Result<Value, String>>,
+        reply: PendingReply<Result<Value, Failure>>,
     ) {
         self.servers.ask(server, (method, params), reply);
     }
@@ -342,7 +343,7 @@ impl System for RealSystem {
         &self,
         entry: &ServerEntry,
         root: &Path,
-    ) -> Result<Vec<OsString>, String> {
+    ) -> Result<Vec<OsString>, Failure> {
         registry::find_or_install(entry, root)
     }
 
@@ -364,9 +365,9 @@ impl System for RealSystem {
         requirements::install(installable)
     }
 
-    fn open_url(&self, address: &str) -> Result<(), String> {
+    fn open_url(&self, address: &str) -> Result<(), Failure> {
         if !is_web_address(address) {
-            return Err(Phrase::LinkRefused(&address).to_string());
+            return Err(Phrase::LinkRefused(shown(address)).into());
         }
 
         platform::open(OsStr::new(address))
@@ -377,14 +378,17 @@ impl System for RealSystem {
     }
 
     fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
-        viewers::video::open(path)
+        Ok(viewers::video::open(path)?)
     }
 
     fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String) {
-        (archive::list(path, format), archive::target_name(path))
+        (
+            archive::list(path, format).map_err(String::from),
+            archive::target_name(path),
+        )
     }
 
-    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String) {
+    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String) {
         let target = archive::target(path);
         let result = archive::extract(path, format, &target);
         let result = result.map(|skipped_count| UnpackedArchive {
@@ -395,7 +399,7 @@ impl System for RealSystem {
         (result, archive::target_name(path))
     }
 
-    fn open_externally(&self, path: &Path) -> Result<(), String> {
+    fn open_externally(&self, path: &Path) -> Result<(), Failure> {
         platform::open(path.as_os_str())
     }
 
@@ -469,7 +473,13 @@ impl System for RealSystem {
     ) -> Result<Option<RequestInfo>, InfoRefusal> {
         // Открытый проект виден и без токена.
         let token = tokens::token(&request.host, request.host == gitlab)
-            .inspect_err(|error| log!("токен узла {} не прочитан: {error}", request.host))
+            .inspect_err(|error| {
+                log!(
+                    "токен узла {} не прочитан: {}",
+                    request.host,
+                    error.full_text()
+                )
+            })
             .ok()
             .flatten();
 
@@ -507,7 +517,7 @@ impl System for RealSystem {
         review_copies::lay_out(request, current)
     }
 
-    fn open_window(&self, root: &Path) -> Result<(), String> {
+    fn open_window(&self, root: &Path) -> Result<(), Failure> {
         // Берём команду, которой запущено это окно: путь к собственному файлу после пересборки уже
         // не действует.
         let command = env::args_os().next().unwrap_or_default();
@@ -525,8 +535,8 @@ impl System for RealSystem {
 
         match status {
             Ok(status) if status.success() => Ok(()),
-            Ok(status) => Err(Phrase::SecondWindowFailed(&status).to_string()),
-            Err(error) => Err(Phrase::WindowNotOpened(&error).to_string()),
+            Ok(status) => Err(Failure::new(UiText::SecondWindowFailed, status)),
+            Err(error) => Err(Failure::from(error).of(UiText::WindowNotOpened)),
         }
     }
 
@@ -564,7 +574,7 @@ impl System for RealSystem {
         connections::gitlab_status(host, is_configured)
     }
 
-    fn save_token(&self, host: &str, token: &str) -> Result<(), String> {
+    fn save_token(&self, host: &str, token: &str) -> Result<(), Failure> {
         tokens::save_token(host, token)
     }
 
@@ -745,7 +755,7 @@ mod tests {
             "",
         ] {
             let error = system.open_url(address).unwrap_err();
-            assert!(error.contains(address), "{error}");
+            assert!(error.to_string().contains(address), "{error}");
         }
     }
 
@@ -784,6 +794,6 @@ mod tests {
         assert_eq!(open(), (Ok(()), "/проект|".into()));
         write_command(3);
         let error = open().0.unwrap_err();
-        assert!(error.contains('3'), "{error}");
+        assert!(error.full_text().contains('3'), "{error:?}");
     }
 }

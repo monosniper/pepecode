@@ -9,7 +9,7 @@ use pepe_ui::{
         parts::{BranchLine, BranchRow, BranchesLayout, Painter, branch_row_edges},
     },
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{Branches, Purpose, Row};
@@ -63,7 +63,7 @@ impl BranchAction {
             BranchAction::New => t(UiText::NewBranchItem).to_owned(),
             BranchAction::Update => t(UiText::UpdateItem).to_owned(),
             BranchAction::Push => t(UiText::PushItem).to_owned(),
-            BranchAction::Fetch => Phrase::FetchFrom(&remote).to_string(),
+            BranchAction::Fetch => Phrase::FetchFrom(shown(remote)).to_string(),
             BranchAction::Merge => t(UiText::MergeItem).to_owned(),
         }
     }

@@ -22,6 +22,7 @@ use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{
     diag::Problem,
     hints::breadcrumbs::Symbol,
+    infra::failure::Failure,
     lang::{completion::Candidate, semantic_tokens::FileTokens, syntax::HighlightKind},
     lsp::{
         self, Progress,
@@ -31,7 +32,7 @@ use pepe_lib::{
     },
     nav::{hierarchy::Type, symbols::ProjectSymbol},
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::UiText;
 use serde_json::{Value, json};
 
 /// Как запустить сервер языка.
@@ -175,9 +176,9 @@ impl PartialEq for Inlays {
     }
 }
 
-/// Ответ сервера языка или его текст отказа. Очередь работ сохраняет только ответы.
+/// Ответ сервера языка или его отказ. Очередь работ сохраняет только ответы.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ServerReply(pub Result<Arc<ServerAnswer>, String>);
+pub struct ServerReply(pub Result<Arc<ServerAnswer>, Failure>);
 
 /// Возможности, которые объявил сервер.
 #[derive(Debug, Default)]
@@ -193,8 +194,8 @@ pub enum ServerEvent {
     /// Сервер ответил на приветствие и готов к вопросам.
     Ready(Box<KnownServerFeatures>),
     /// Сервер ответил на приветствие отказом.
-    InitializeFailed(String),
-    NotStarted(String),
+    InitializeFailed(Failure),
+    NotStarted(Failure),
     /// Ход работы, её метка и выполненная доля в процентах.
     Progress(Progress, String, Option<u64>),
     /// Чем занята работа с меткой `token`: приходит перед `Progress` и только в режиме отладки.
@@ -212,11 +213,14 @@ pub enum ServerEvent {
     Exited,
 }
 
-/// Текст отказа из ответа `message`.
-pub fn refusal(message: &Value) -> Option<String> {
+/// Отказ из ответа `message`.
+pub fn refusal(message: &Value) -> Option<Failure> {
     let reason = message.get("error")?.get("message").and_then(Value::as_str);
 
-    Some(Phrase::ServerSays(&reason.unwrap_or(t(UiText::NoExplanation))).to_string())
+    Some(Failure::new(
+        UiText::ServerRefused,
+        reason.unwrap_or_default(),
+    ))
 }
 
 impl ServerEvent {

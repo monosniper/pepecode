@@ -2,10 +2,13 @@
 //! курсора, уведомления, форматирование при сохранении.
 
 use pepe_core::TextPosition;
-use pepe_lib::format::{FormatError, FormatSource};
+use pepe_lib::{
+    format::{FormatError, FormatSource},
+    infra::failure::Failure,
+};
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 use serde_json::{Value, json};
 
@@ -70,7 +73,7 @@ fn place(line: usize, column: usize) -> TextPosition {
 
 fn formatted(source: &str, lines: usize) -> String {
     Phrase::Formatted {
-        source: &source,
+        source: shown(source),
         lines,
     }
     .to_string()
@@ -100,7 +103,7 @@ fn menu_item(h: &mut Harness, name: &str, at: (usize, usize)) -> (String, String
 
 fn syntax_error() -> FormatError {
     FormatError {
-        message: "нет скобки".into(),
+        failure: Failure::new(Phrase::ExitCode(1), "нет скобки"),
         line: Some(1),
         output: "error: нет скобки\n --> <stdin>:2:1".into(),
     }
@@ -213,7 +216,7 @@ fn selected_lines_go_to_a_program_that_formats_a_part() {
         h.key("Shift+Down");
         assert_eq!(
             menu_item(h, "a.rs", (0, 0)).1,
-            Phrase::WholeFile(&"rustfmt").to_string()
+            Phrase::WholeFile("rustfmt".into()).to_string()
         );
         format_shown(h);
         assert_eq!(h.format_jobs()[1].lines, None);
@@ -269,7 +272,7 @@ fn nothing_to_format_with_leads_to_the_settings() {
         h.configure(|settings| settings.formats[Language::Sql.module()].source = off);
         assert_eq!(menu_item(h, "b.sql", (0, 0)).1, t(UiText::NoFormat));
         format_shown(h);
-        let title = Phrase::NothingFormats(&"SQL").to_string();
+        let title = Phrase::NothingFormats("SQL".into()).to_string();
         assert!(toast(h).contains(&title), "{:?}", toast(h));
         assert_eq!(h.text("b.sql"), FILES[1].1);
         h.advance_and_wake(TOAST_TIME);
@@ -281,7 +284,7 @@ fn nothing_to_format_with_leads_to_the_settings() {
         assert_eq!(toast(h), [""; 0]);
 
         format_shown(h);
-        let button = Phrase::SetUpFormatting(&"SQL").to_string();
+        let button = Phrase::SetUpFormatting("SQL".into()).to_string();
         let point = h.label(&TOAST, &button);
         h.exec.move_pointer(point);
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
@@ -299,7 +302,7 @@ fn file_without_a_language_has_no_settings_button() {
         h.open("d.txt", false);
         format_shown(h);
         let toast = toast(h);
-        assert!(toast.contains(&Phrase::NothingFormats(&"d.txt").to_string()));
+        assert!(toast.contains(&Phrase::NothingFormats("d.txt".into()).to_string()));
         assert!(toast.contains(&t(UiText::CloseToast).to_owned()));
         assert!(!toast.iter().any(|text| text.contains("Настроить")));
     });
@@ -315,7 +318,7 @@ fn program_error_names_the_line_and_shows_the_output() {
         format_shown(h);
         assert_eq!(h.text("a.rs"), FILES[0].1);
         assert!(!h.is_dirty("a.rs"));
-        let title = Phrase::NotFormatted(&"rustfmt").to_string();
+        let title = Phrase::NotFormatted("rustfmt".into()).to_string();
         assert!(toast(h).contains(&title), "{:?}", toast(h));
         h.advance_and_wake(TOAST_TIME * 2);
         assert!(toast(h).contains(&title), "ошибка ждёт решения");
@@ -352,7 +355,9 @@ fn edits_made_meanwhile_win() {
         h.finish(finished_works);
         h.settle();
         assert_eq!(h.text("a.rs"), format!("x{}", FILES[0].1));
-        let message = Phrase::NotFormatted(&t(UiText::TextChangedMeanwhile)).to_string();
+        let message = Wording::from(UiText::NotFormatted)
+            .because(UiText::TextChangedMeanwhile)
+            .to_string();
         assert_eq!(h.notice(), Some((&*message, Tone::Error)));
     });
 }
@@ -403,8 +408,8 @@ fn save_goes_on_when_formatting_fails() {
             assert_eq!(toast(h), [""; 0]);
             let (text, tone) = h.notice().expect("сказано почему");
             assert_eq!(tone, Tone::Error);
-            let start = Phrase::SavedNotFormatted(&"").to_string();
-            assert!(text.starts_with(start.trim_end()), "{text}");
+            let start = t(UiText::SavedNotFormatted);
+            assert!(text.starts_with(start), "{text}");
         });
     }
 }
@@ -510,7 +515,10 @@ pub(super) fn wait_for_toast(h: &mut Harness) {
 
 /// Нажимает в уведомлении кнопку настройки форматирования языка `language`.
 pub(super) fn set_up_from_the_toast(h: &mut Harness, language: &str) {
-    h.click_label(&TOAST, &Phrase::SetUpFormatting(&language).to_string());
+    h.click_label(
+        &TOAST,
+        &Phrase::SetUpFormatting(shown(language)).to_string(),
+    );
     h.settle();
 }
 
@@ -536,8 +544,8 @@ fn save_does_not_wait_forever_for_the_server() {
         assert!(!h.is_dirty("c.py"));
         let (text, tone) = h.notice().expect("сказано почему");
         assert_eq!(tone, Tone::Error);
-        let start = Phrase::SavedNotFormatted(&"").to_string();
-        assert!(text.starts_with(start.trim_end()), "{text}");
+        let start = t(UiText::SavedNotFormatted);
+        assert!(text.starts_with(start), "{text}");
     });
 }
 

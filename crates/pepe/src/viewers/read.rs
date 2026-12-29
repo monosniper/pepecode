@@ -4,7 +4,7 @@
 use super::msg::{AfterInstall, ViewersMsg};
 use super::pdf::{PdfTab, frame_in};
 use super::{
-    ArchiveTab, PictureTab, TabContent, ViewerTab, Viewers, content_rect, failure_text,
+    ArchiveTab, PictureTab, TabContent, ViewerTab, Viewers, content_rect, read_failure,
     read_result, read_slot,
 };
 use super::{msg, pdf};
@@ -311,7 +311,7 @@ impl Viewers {
         };
         let (listing, target) = match answer {
             Answer::Fresh(it) | Answer::Cached(it) => it,
-            Answer::Failed => (Err(failure_text(path)), String::new()),
+            Answer::Failed => (Err(read_failure(path).into()), String::new()),
         };
         let is_failed = listing.is_err();
         archive_tab.listing = Some(listing.map(Arc::new));

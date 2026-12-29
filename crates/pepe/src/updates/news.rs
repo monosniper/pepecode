@@ -1,14 +1,14 @@
 //! Список изменений версий текстом Markdown - для вкладки.
 
 use pepe_lib::updates::changelog::Release;
-use pepe_ui::text::Phrase;
+use pepe_ui::text::{Phrase, shown};
 
 /// Заголовок `title`, а под ним версии `releases` с их изменениями.
 pub(super) fn markdown(title: &str, releases: &[Release]) -> String {
     let mut text = format!("# {title}\n");
     for release in releases {
         let heading = match release.date {
-            Some(date) => Phrase::VersionOf(&release.number, date).to_string(),
+            Some(date) => Phrase::VersionOf(shown(&release.number), date).to_string(),
             None => release.number.clone(),
         };
         text += &format!("\n## {heading}\n\n");

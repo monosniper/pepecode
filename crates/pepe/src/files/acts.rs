@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use pepe_lib::{editor::tabs::PathForm, infra::util::relative};
 use pepe_ui::{
     draw::parts::FilesHeaderSpot,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::panel;
@@ -71,7 +71,7 @@ impl Files {
                 title: t(title).into(),
                 detail,
             };
-            let place = Phrase::DirectoryWithNested(&path).to_string();
+            let place = Phrase::DirectoryWithNested(shown(path)).to_string();
 
             vec![
                 label(KeyAction::FindProject, UiText::FindInFolder, place),
@@ -261,7 +261,7 @@ impl Files {
                         .map(|path| form.format(path, root))
                         .collect();
                     if !lines.is_empty() {
-                        let report = Phrase::CopiedText(&lines.join(", ")).to_string();
+                        let report = Phrase::CopiedText(shown(lines.join(", "))).to_string();
                         cx.send(StatusMsg::Done(report));
                         cx.copy(lines.join("\n"));
                     }

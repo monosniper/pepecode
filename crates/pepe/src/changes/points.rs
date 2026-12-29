@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
         git::statuses,
         points::{POINT_LIFETIME_DAYS, POINTS_COMMAND, SavedPoint, points},
@@ -15,7 +15,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::Icon,
     git_status::GitStatus,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -210,7 +210,9 @@ impl Changes {
         let commit = match reply {
             Reply::Answered(Ok(UserResult::Done { output, .. })) => output,
             Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
-                return cx.send(StatusMsg::Fail(Phrase::PointFailed(&log).to_string()));
+                return cx.send(StatusMsg::Fail(
+                    Failure::new(UiText::PointNotMade, log).into(),
+                ));
             }
             _ => return,
         };
@@ -237,7 +239,7 @@ impl Changes {
         };
         let points: Vec<SavedPoint> = self.points.iter().take(SHOWN_POINTS).cloned().collect();
         let items = points.iter().map(|point| Item {
-            text: Phrase::SincePoint(&point.shown_time).to_string(),
+            text: Phrase::SincePoint(shown(&point.shown_time)).to_string(),
             detail: point.reason.clone(),
             icon: Some(ItemIcon::Action(Icon::Commit)),
             ..Item::default()
@@ -351,7 +353,7 @@ impl Changes {
             title: t(UiText::RevertAllTitle).into(),
             text: Phrase::RevertAllNote {
                 files: since_point.files.len(),
-                time: &since_point.point.shown_time,
+                time: shown(&since_point.point.shown_time),
             }
             .to_string(),
             options: vec![
@@ -402,7 +404,9 @@ impl Changes {
                 cx.send(StatusMsg::Done(t(UiText::RevertedAll).into()));
             }
             Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
-                cx.send(StatusMsg::Fail(Phrase::NotReverted(&log).to_string()));
+                cx.send(StatusMsg::Fail(
+                    Failure::new(UiText::FileNotReverted, log).into(),
+                ));
             }
             _ => return,
         }
@@ -413,7 +417,9 @@ impl Changes {
     /// Надпись кнопки под списком.
     pub(super) fn source_label(&self) -> String {
         match &self.since_point {
-            Some(since_point) => Phrase::SincePoint(&since_point.point.shown_time).to_string(),
+            Some(since_point) => {
+                Phrase::SincePoint(shown(&since_point.point.shown_time)).to_string()
+            }
             None => t(UiText::SinceCommit).to_owned(),
         }
     }

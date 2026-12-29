@@ -102,8 +102,8 @@
 
 # status_bar.7.19 отказ - последнего файла, без счёта
 @ status/mod.rs
--                1 => first,
-+                _ if !first.is_empty() => first,
+-                1 => first.to_string(),
++                1.. => first.to_string(),
 
 # status_bar.7.20 отказ записи важнее сообщения
 @ status/mod.rs
@@ -148,7 +148,7 @@
 
 # status_bar.7.28 упавшее чтение файла молчит
 @ texts/files.rs
--                Err(Phrase::ReadFailed(&path.display()).to_string())
+-                Err(Phrase::ReadFailed(shown(path.display())).to_string())
 +                return
 
 # status_bar.7.29 нечитаемый файл назван при каждой проверке файлов на диске
@@ -160,8 +160,9 @@
 
 # status_bar.7.30 отказ взять с диска молчит
 @ disk/check.rs
--            cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
-+            let _ = error;
+             let failure = error.clone().of(Phrase::OfFile(shown(path.display())));
+-            cx.send(StatusMsg::Fail(failure.into()));
++            let _ = failure;
 
 # status_bar.7.32 изменение снаружи на диске: отказ записи без причины
 @ disk/mod.rs

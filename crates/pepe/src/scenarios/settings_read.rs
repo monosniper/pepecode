@@ -411,8 +411,8 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
         let new_chip = screen_piece(h, "Ctrl+W").expect("плашка записи");
         assert_eq!(new_chip.color, theme.dim);
         let verdict = Phrase::WorksHere {
-            context: &Context::Editor.name(),
-            act: &KeyAction::TabsClose.name(),
+            context: Context::Editor,
+            act: KeyAction::TabsClose,
         }
         .to_string();
         let pieces = appearance::drawn_pieces(h, &SCREEN);

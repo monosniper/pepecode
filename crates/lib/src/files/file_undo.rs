@@ -7,12 +7,14 @@ use std::{
     time::SystemTime,
 };
 
-use crate::files::{
-    RestoreError, Trash,
-    file_moves::{MoveError, is_taken, move_one},
+use crate::{
+    files::{
+        RestoreError, Trash,
+        file_moves::{MoveError, is_taken, move_one},
+    },
+    infra::{failure::Failure, panics, util::name},
+    text::{Phrase, UiText, Wording},
 };
-use crate::infra::{panics, util::name};
-use crate::text::{Phrase, UiText};
 
 /// Что сделано с файлом или каталогом на диске.
 #[derive(Debug)]
@@ -65,18 +67,18 @@ pub enum UndoStep {
 /// и ошибка.
 #[derive(Debug)]
 pub struct UndoOutcome {
-    pub operation_name: String,
+    pub operation_name: Wording,
     pub is_undo: bool,
     pub effects: Vec<FileOpResult>,
     pub inverse_steps: Vec<UndoStep>,
     pub remaining_steps: Vec<UndoStep>,
-    pub error: Option<String>,
+    pub error: Option<Failure>,
 }
 
 /// Действие, которое можно отменить: его название и шаги отмены по порядку.
 #[derive(Clone, Debug)]
 pub struct UndoRecord {
-    pub operation_name: String,
+    pub operation_name: Wording,
     pub steps: Vec<UndoStep>,
 }
 
@@ -92,7 +94,7 @@ pub struct FileUndoHistory {
 impl FileUndoHistory {
     /// Записывает новое действие `operation_name` с шагами отмены `steps`. Прежние отменённые
     /// действия повторить уже нельзя.
-    pub fn record(&mut self, operation_name: String, steps: Vec<UndoStep>) {
+    pub fn record(&mut self, operation_name: Wording, steps: Vec<UndoStep>) {
         if steps.is_empty() {
             return;
         }
@@ -132,7 +134,7 @@ fn run_with(
     for step in steps.by_ref() {
         // Паника одного шага не теряет сделанного до него.
         let result = panics::catch(|| run_step(&step, trash, move_path));
-        match result.unwrap_or_else(|| Err(StepRefusal::for_now(panics::internal_error()))) {
+        match result.unwrap_or_else(|| Err(StepRefusal::for_now(UiText::InternalError))) {
             Ok(result) => {
                 outcome.effects.push(result.effect);
                 outcome.inverse_steps.splice(0..0, result.inverse_step);
@@ -160,27 +162,27 @@ struct StepResult {
     effect: FileOpResult,
     inverse_step: Option<UndoStep>,
     /// Что в шаге не удалось.
-    error: Option<String>,
+    error: Option<Failure>,
 }
 
 /// Почему шаг не выполнен; на диске ничего не изменилось.
 struct StepRefusal {
-    reason: String,
+    reason: Failure,
     /// Шаг не выполнить и позже: держать его в истории незачем.
     is_final: bool,
 }
 
 impl StepRefusal {
-    fn for_now(reason: impl ToString) -> Self {
+    fn for_now(reason: impl Into<Failure>) -> Self {
         StepRefusal {
-            reason: reason.to_string(),
+            reason: reason.into(),
             is_final: false,
         }
     }
 
-    fn forever(reason: impl ToString) -> Self {
+    fn forever(reason: impl Into<Failure>) -> Self {
         StepRefusal {
-            reason: reason.to_string(),
+            reason: reason.into(),
             is_final: true,
         }
     }
@@ -197,15 +199,15 @@ fn run_step(
     match step {
         UndoStep::Move { from, to } => {
             if !exists(from) {
-                return Err(StepRefusal::for_now(Phrase::NotInPlace(&name(from))));
+                return Err(StepRefusal::for_now(Phrase::NotInPlace(name(from).into())));
             }
             if is_taken(from, to) {
-                return Err(StepRefusal::for_now(Phrase::PlaceTaken(&name(to))));
+                return Err(StepRefusal::for_now(Phrase::PlaceTaken(name(to).into())));
             }
             let error = match move_path(from, to) {
                 Ok(()) => None,
-                Err(error @ MoveError::SourceRemains(_)) => Some(error.message(from)),
-                Err(error) => return Err(StepRefusal::for_now(error.message(from))),
+                Err(error @ MoveError::SourceRemains(_)) => Some(error.failure(from)),
+                Err(error) => return Err(StepRefusal::for_now(error.failure(from))),
             };
             let effect = FileOpResult::Transferred {
                 copy: false,
@@ -236,10 +238,12 @@ fn run_step(
             mark: saved_mark,
         } => {
             if !exists(path) {
-                return Err(StepRefusal::forever(Phrase::Gone(&name(path))));
+                return Err(StepRefusal::forever(Phrase::Gone(name(path).into())));
             }
             if saved_mark.is_none() || fingerprint(path) != *saved_mark {
-                return Err(StepRefusal::forever(Phrase::ChangedSince(&name(path))));
+                return Err(StepRefusal::forever(Phrase::ChangedSince(
+                    name(path).into(),
+                )));
             }
             let id = trash.trash(path).map_err(StepRefusal::for_now)?;
             let inverse_step = id.map(|id| UndoStep::Restore {
@@ -260,12 +264,14 @@ fn run_step(
         }
         UndoStep::Restore { path, id } => {
             if exists(path) {
-                return Err(StepRefusal::for_now(Phrase::PlaceTaken(&name(path))));
+                return Err(StepRefusal::for_now(Phrase::PlaceTaken(name(path).into())));
             }
             trash.restore(id).map_err(|error| match error {
-                RestoreError::Missing => StepRefusal::forever(Phrase::NotInTrash(&name(path))),
+                RestoreError::Missing => {
+                    StepRefusal::forever(Phrase::NotInTrash(name(path).into()))
+                }
                 RestoreError::Failed(reason) => {
-                    StepRefusal::for_now(format!("{}: {reason}", name(path)))
+                    StepRefusal::for_now(reason.of(Phrase::NotRestored(name(path).into())))
                 }
             })?;
             let inverse_step = UndoStep::Trash {
@@ -297,18 +303,18 @@ pub fn fingerprint(path: &Path) -> Option<Fingerprint> {
 }
 
 /// Название действия над парами путей для строки статуса.
-pub fn describe(action: UiText, pairs: &[(PathBuf, PathBuf)]) -> String {
+pub fn describe(action: UiText, pairs: &[(PathBuf, PathBuf)]) -> Wording {
     match pairs {
         [(old_path, _)] => Phrase::Act {
             act: action,
-            name: &name(old_path),
+            name: name(old_path).into(),
         }
-        .to_string(),
+        .into(),
         _ => Phrase::ActCount {
             act: action,
             count: pairs.len(),
         }
-        .to_string(),
+        .into(),
     }
 }
 
@@ -326,7 +332,7 @@ mod tests {
             to: dir.join(to),
         };
         let record = UndoRecord {
-            operation_name: "перенос".into(),
+            operation_name: UiText::ActMoving.into(),
             steps: vec![step("a", "b"), step("x", "y"), step("b", "c")],
         };
         let outcome = run(record, true, &NoTrash);
@@ -336,7 +342,7 @@ mod tests {
             outcome.remaining_steps,
             vec![step("x", "y"), step("b", "c")]
         );
-        assert_eq!(outcome.error.as_deref(), Some("x уже не на месте"));
+        assert_eq!(outcome.error.unwrap().to_string(), "x уже не на месте");
     }
 
     /// Перенос между дисками: копия уже на прежнем месте, а новое удалено не до конца.
@@ -345,7 +351,7 @@ mod tests {
         let dir = TempDir::new("undo-remains");
         fs::write(dir.join("b"), "x").unwrap();
         let record = UndoRecord {
-            operation_name: "перенос".into(),
+            operation_name: UiText::ActMoving.into(),
             steps: vec![UndoStep::Move {
                 from: dir.join("b"),
                 to: dir.join("a"),
@@ -356,7 +362,7 @@ mod tests {
 
             Err(MoveError::SourceRemains(std::io::Error::other("занят")))
         });
-        assert!(outcome.error.unwrap().contains("занят"));
+        assert!(outcome.error.unwrap().full_text().contains("занят"));
         assert_eq!(outcome.remaining_steps, []);
         assert!(matches!(
             &outcome.effects[..],
@@ -384,14 +390,17 @@ mod tests {
         fs::rename(dir.join("rest"), deep_path("closed").join("rest")).unwrap();
         assert_eq!(fingerprint(&dir.join("closed")), None);
         let record = UndoRecord {
-            operation_name: "копирование".into(),
+            operation_name: UiText::ActCopying.into(),
             steps: vec![UndoStep::Trash {
                 path: dir.join("closed"),
                 mark: None,
             }],
         };
         let outcome = run(record, true, &NoTrash);
-        assert_eq!(outcome.error.as_deref(), Some("closed изменён с тех пор"));
+        assert_eq!(
+            outcome.error.unwrap().to_string(),
+            "closed изменён с тех пор"
+        );
         assert_eq!(outcome.remaining_steps, [], "отпечаток уже не совпадёт");
     }
 
@@ -409,11 +418,11 @@ mod tests {
         let rest = steps[1].clone();
         fs::write(dir.join("a"), "изменён").unwrap();
         let record = |steps| UndoRecord {
-            operation_name: "копирование".into(),
+            operation_name: UiText::ActCopying.into(),
             steps,
         };
         let outcome = run(record(steps.clone()), true, &NoTrash);
-        assert_eq!(outcome.error.as_deref(), Some("a изменён с тех пор"));
+        assert_eq!(outcome.error.unwrap().to_string(), "a изменён с тех пор");
         assert_eq!(outcome.remaining_steps, std::slice::from_ref(&rest));
         fs::remove_file(dir.join("a")).unwrap();
         let outcome = run(record(steps), true, &NoTrash);
@@ -425,7 +434,7 @@ mod tests {
         struct BrokenTrash(RestoreError);
 
         impl Trash for BrokenTrash {
-            fn trash(&self, _: &Path) -> Result<Option<std::ffi::OsString>, String> {
+            fn trash(&self, _: &Path) -> Result<Option<std::ffi::OsString>, Failure> {
                 Ok(None)
             }
 
@@ -436,17 +445,20 @@ mod tests {
 
         for (error, message) in [
             (RestoreError::Missing, "a в корзине уже нет"),
-            (RestoreError::Failed("диск полон".into()), "a: диск полон"),
+            (
+                RestoreError::Failed(UiText::NoDiskSpace.into()),
+                "a не вернулся из корзины: нет места на диске",
+            ),
         ] {
             let record = UndoRecord {
-                operation_name: "удаление".into(),
+                operation_name: UiText::ActDeleting.into(),
                 steps: vec![UndoStep::Restore {
                     path: "/нет такого каталога/a".into(),
                     id: "1".into(),
                 }],
             };
             let outcome = run(record, true, &BrokenTrash(error));
-            assert_eq!(outcome.error.as_deref(), Some(message));
+            assert_eq!(outcome.error.unwrap().to_string(), message);
             let is_hopeless = message.ends_with("уже нет");
             assert_eq!(outcome.remaining_steps.is_empty(), is_hopeless, "{message}");
         }
@@ -463,7 +475,7 @@ mod tests {
             to: dir.join(to),
         };
         let record = UndoRecord {
-            operation_name: "перенос".into(),
+            operation_name: UiText::ActMoving.into(),
             steps: vec![step("a", "b"), step("x", "y")],
         };
         let outcome = run_with(record, true, &NoTrash, &|from, to| {

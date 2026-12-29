@@ -14,6 +14,7 @@ use std::{
 
 use msg::{CheckResult, UpdatesMsg};
 use pepe_lib::{
+    infra::failure::Failure,
     infra::panics::internal_error,
     updates::{
         Description, UpdateError, Version,
@@ -23,7 +24,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},
-    text::{Phrase, UiText, t},
+    text::{UiText, t},
 };
 use view::{
     CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning, UPDATE_CARD,
@@ -153,7 +154,9 @@ impl UpdateState {
             Some(_) => return UpdateStatusView::NotConfigured,
             None => {
                 return match &self.last_check {
-                    LastCheck::Failed(error) => UpdateStatusView::CheckFailed(error.to_string()),
+                    LastCheck::Failed(error) => {
+                        UpdateStatusView::CheckFailed(Failure::from(error.clone()).text)
+                    }
                     _ => UpdateStatusView::NotConfigured,
                 };
             }
@@ -164,7 +167,7 @@ impl UpdateState {
             (Stage::Nothing, LastCheck::Running) => UpdateStatusView::Checking,
             (Stage::Nothing, LastCheck::Done(time)) => UpdateStatusView::Latest(*time),
             (Stage::Nothing, LastCheck::Failed(error)) => {
-                UpdateStatusView::CheckFailed(error.to_string())
+                UpdateStatusView::CheckFailed(Failure::from(error.clone()).text)
             }
             (Stage::Available(description), _) => {
                 let running_version = running_version(&views.views());
@@ -209,7 +212,9 @@ impl UpdateState {
                     warning,
                 }
             }
-            (Stage::Failed(_, error), _) => UpdateStatusView::UpdateFailed(error.to_string()),
+            (Stage::Failed(_, error), _) => {
+                UpdateStatusView::UpdateFailed(Failure::from(error.clone()).text)
+            }
         }
     }
 }
@@ -308,7 +313,7 @@ fn checks_by_itself(cx: &Cx<Updates>) -> bool {
 
 /// Отказ из-за ошибки в самом редакторе.
 fn internal_failure() -> UpdateError {
-    UpdateError::Other(internal_error().into())
+    UpdateError::Other(UiText::InternalError.into())
 }
 
 impl Updates {
@@ -394,7 +399,10 @@ impl Updates {
         let check = match result {
             Ok(check) => *check,
             Err(error) => {
-                log!("проверка обновлений: {error}");
+                log!(
+                    "проверка обновлений: {}",
+                    Failure::from(error.clone()).full_text()
+                );
                 self.schedule_check(MIN_CHECK_INTERVAL, cx);
                 if is_requested {
                     self.set_last_check(LastCheck::Failed(error), cx);
@@ -508,7 +516,11 @@ impl Updates {
     }
 
     fn fail(&mut self, description: Description, error: UpdateError, cx: &mut Cx<Self>) {
-        log!("обновление до {}: {error}", description.version);
+        log!(
+            "обновление до {}: {}",
+            description.version,
+            Failure::from(error.clone()).full_text()
+        );
         self.set_stage(Stage::Failed(description, error), true, cx);
     }
 
@@ -521,7 +533,10 @@ impl Updates {
             // Поставленное видно по ссылке: после сброса стадия уже другая.
             (result, _) => {
                 if let Err(error) = result {
-                    log!("обновление не поставлено: {error}");
+                    log!(
+                        "обновление не поставлено: {}",
+                        Failure::from(error.clone()).full_text()
+                    );
                 }
                 self.awaits_link = true;
                 self.read_linked(cx);
@@ -699,7 +714,7 @@ impl Component for Updates {
             }
             // Без слежки поставленную другим окном версию найдёт возврат в окно.
             UpdatesMsg::VersionsChanged(WatchEvent::Refused(error)) => {
-                cx.send(StatusMsg::Fail(Phrase::NotWatched(&error).to_string()));
+                cx.send(StatusMsg::Fail(error.into()));
             }
             UpdatesMsg::VersionsChanged(WatchEvent::Paths(_) | WatchEvent::EventsLost) => {
                 self.read_linked(cx)

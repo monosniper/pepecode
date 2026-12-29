@@ -351,7 +351,7 @@ impl SettingsScreen {
             Ok(Some(content)) => content.text,
             Ok(None) => return,
             Err(error) => {
-                return cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string()));
+                return cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into()));
             }
         };
         let Some(screen) = self.screen.get_mut(&(), cx) else {

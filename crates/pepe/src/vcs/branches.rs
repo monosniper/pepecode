@@ -354,7 +354,7 @@ impl Vcs {
             }
             Ok(Some(clip)) => self.form_pasted(number, &clip.text, cx),
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
         }
     }
 

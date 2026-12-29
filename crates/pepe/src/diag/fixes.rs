@@ -107,7 +107,7 @@ impl Diag {
                 }
             }
             Reply::Answered(ServerResponse::Refused(NoAnswerReason::Failed(error))) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.send(StatusMsg::Fail(error.into()));
             }
             Reply::Answered(ServerResponse::Refused(_)) => Vec::new(),
             Reply::Withdrawn | Reply::ServiceReset => return,
@@ -189,7 +189,7 @@ impl Diag {
                 answer
             }
             Reply::Answered(ServerResponse::Refused(NoAnswerReason::Failed(error))) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.send(StatusMsg::Fail(error.into()));
             }
             Reply::Answered(ServerResponse::Refused(_))
             | Reply::Withdrawn

@@ -1008,7 +1008,7 @@ fn refused_trash_leaves_everything() {
         h.no_bin(true);
         h.key("Delete");
         press_key(h, "Enter");
-        assert_eq!(notice_text(h), Some("корзина отказала"));
+        assert!(notice_text(h).unwrap().ends_with("не попал в корзину"));
         assert!(exists(h, "a.txt"));
         assert_eq!(h.text("a.txt"), "а");
         press_key(h, "Ctrl+Z");

@@ -37,9 +37,12 @@ use pepe_lib::{
         repository::Operation,
     },
 };
-use pepe_ui::draw::{
-    DrawList, UiStyle,
-    parts::{AuthorRow, Painter},
+use pepe_ui::{
+    draw::{
+        DrawList, UiStyle,
+        parts::{AuthorRow, Painter},
+    },
+    text::UiText,
 };
 
 use crate::{
@@ -543,9 +546,7 @@ impl Component for Vcs {
             VcsMsg::FilterPasted(clipboard) => match clipboard {
                 Ok(Some(clip)) => self.filter_pasted(&clip.text, cx),
                 Ok(None) => {}
-                Err(error) => cx.send(StatusMsg::Fail(
-                    pepe_ui::text::Phrase::Clipboard(&error).to_string(),
-                )),
+                Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
             },
             VcsMsg::OpenBranches(cause) => self.toggle_branches(cause, cx),
             VcsMsg::BranchMenuChosen(branch, chosen_item) => {
@@ -581,7 +582,7 @@ impl Component for Vcs {
             VcsMsg::RemoteAnswered(subject, reply) => self.remote_answered(subject, reply, cx),
             VcsMsg::ServerCommits(answer) => self.server_commits_received(answer, cx),
             VcsMsg::LinkOpened(Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
-                cx.send(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error.into()));
             }
             VcsMsg::LinkOpened(_) => {}
             VcsMsg::Pasted(number, clipboard) => self.text_pasted(number, clipboard, cx),

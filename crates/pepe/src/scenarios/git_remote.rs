@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use pepe_lib::infra::util::write_program;
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -138,7 +138,11 @@ fn push_shows_the_commits_and_sends_them() {
         press(h, "Enter");
         assert_eq!(server_subject(h), "вторая правка");
         let branch = &"trunk";
-        let done = Phrase::Pushed { branch, count: 2 }.to_string();
+        let done = Phrase::Pushed {
+            branch: shown(branch),
+            count: 2,
+        }
+        .to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         press(h, "Ctrl+Shift+K");
         assert_eq!(dialog(h), None);
@@ -170,8 +174,8 @@ fn new_branch_goes_to_the_server_under_its_own_name() {
         press(h, "Ctrl+Shift+K");
         let view = dialog(h).expect("окошко отправки");
         let new = Phrase::PushNew {
-            branch: &"feature",
-            remote: "",
+            branch: "feature".into(),
+            remote: "".into(),
         };
         assert_eq!(view.text, new.to_string());
         press(h, "Enter");
@@ -189,7 +193,11 @@ fn update_moves_the_branch_and_the_open_text() {
         press(h, "Ctrl+Alt+U");
         assert_eq!(h.text("a.txt"), "свежее\n");
         let branch = &"trunk";
-        let done = Phrase::Updated { branch, count: 1 }.to_string();
+        let done = Phrase::Updated {
+            branch: shown(branch),
+            count: 1,
+        }
+        .to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         press(h, "Ctrl+Alt+U");
         assert_eq!(h.notice(), Some((t(UiText::NothingToUpdate), Tone::Plain)));
@@ -489,7 +497,7 @@ fn running_command_outlives_a_panic() {
         h.settle();
         assert_eq!(server_subject(h), "правка");
         let done = Phrase::Pushed {
-            branch: &"trunk",
+            branch: "trunk".into(),
             count: 1,
         };
         assert_eq!(h.notice(), Some((&*done.to_string(), Tone::Done)));
@@ -572,11 +580,11 @@ fn one_of_several_remotes_is_chosen_by_the_user() {
         refresh(h);
         press(h, "Ctrl+Shift+K");
         assert_eq!(dialog(h), None);
-        h.click_label(&MENU, &Phrase::PushToRemote(&"fork").to_string());
+        h.click_label(&MENU, &Phrase::PushToRemote("fork".into()).to_string());
         h.settle();
         let new = Phrase::PushNew {
-            branch: &"feature",
-            remote: "fork",
+            branch: "feature".into(),
+            remote: "fork".into(),
         };
         assert_eq!(dialog(h).unwrap().text, new.to_string());
         press(h, "Enter");
@@ -591,9 +599,9 @@ fn one_of_several_remotes_is_chosen_by_the_user() {
         git(h, &["checkout", "-q", "-b", "other"]);
         refresh(h);
         press(h, "Ctrl+Alt+U");
-        h.click_label(&MENU, &Phrase::UpdateFrom(&"upstream").to_string());
+        h.click_label(&MENU, &Phrase::UpdateFrom("upstream".into()).to_string());
         h.settle();
-        let missing = Phrase::BranchNotOnServer("upstream").to_string();
+        let missing = Phrase::BranchNotOnServer("upstream".into()).to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*missing));
     });
 }

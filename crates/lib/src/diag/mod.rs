@@ -1,6 +1,7 @@
 //! Замечания к тексту от языкового сервера и от своих проверок, итог проверки; сами проверки
 //! запускает `checks`.
 
+use crate::infra::failure::Failure;
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use lsp_types::Diagnostic;
@@ -62,7 +63,7 @@ pub struct CheckProblem {
 pub struct CheckRun {
     pub check: String,
     /// Почему проверка не выполнена; `None` - выполнена по всем файлам.
-    pub failure: Option<String>,
+    pub failure: Option<Failure>,
     /// Файлы, о которых проверка из-за сбоя ничего не сказала.
     pub unchecked: HashSet<PathBuf>,
 }

@@ -19,6 +19,7 @@ mod window;
 mod window_loop;
 mod worker_threads;
 
+use pepe_lib::infra::failure::Failure;
 use std::{
     ffi::OsString,
     io,
@@ -149,7 +150,7 @@ pub enum WatchEvent {
     /// поэтому приходит только в одну подписку.
     EventsLost,
     /// За каталогом следить не удалось. Приходит только в одну подписку: причина у всех одна.
-    Refused(String),
+    Refused(Failure),
 }
 
 /// Операционная система. В ней же и корзина (`Trash`).
@@ -188,7 +189,7 @@ pub trait System: Trash + Send + Sync {
         &self,
         file: &Path,
         values: &[(String, Option<String>)],
-    ) -> Result<String, String>;
+    ) -> Result<String, Failure>;
     /// Пишет аварийную копию правленого текста и истории его правок в каталог восстановления проекта
     /// `root` взамен прежней копии этого окна; `false` - не записана, о чём сказано в журнале.
     fn rescue(&self, root: &Path, text: &Snapshot, history: Option<&EditHistory>) -> bool;
@@ -213,13 +214,13 @@ pub trait System: Trash + Send + Sync {
     fn is_dir(&self, path: &Path) -> bool;
     fn home(&self) -> Option<PathBuf>;
     /// Каталог, который пользователь выбрал в окошке системы; `None` - передумал.
-    fn choose_folder(&self) -> Result<Option<PathBuf>, String>;
+    fn choose_folder(&self) -> Result<Option<PathBuf>, Failure>;
     /// Файл, который пользователь выбрал в системном окне сохранения; `None` - передумал. Ошибка -
     /// окно не открылось. О замене существующего файла спрашивает само окно.
-    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String>;
+    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, Failure>;
     /// Показывает системное окно выбора файла программы `program`; `None` - он не выбран. Ошибка -
     /// окно не открылось.
-    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, String>;
+    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, Failure>;
     /// Разбирает текст. Если `install_number` - номер установки грамматик - больше прежнего,
     /// грамматики готовятся заново. Если грамматику языка не подготовить, первый разбор вернёт
     /// ошибку, а следующие - текст без цветов. Ошибка разбора `is_background`, о котором
@@ -229,7 +230,7 @@ pub trait System: Trash + Send + Sync {
         request: &HighlightRequest,
         install_number: u64,
         is_background: bool,
-    ) -> Result<ParseResult, String>;
+    ) -> Result<ParseResult, Failure>;
     /// Кладёт текст в буфер обмена и не ждёт конца. Просьбы к буферу исполняются по порядку.
     fn copy(&self, text: ClipboardText);
     /// Просит прочитать буфер обмена. Просьба встаёт в очередь сразу, а ответа ждёт возвращённая
@@ -252,7 +253,7 @@ pub trait System: Trash + Send + Sync {
     fn has_matches(&self, path: &Path, replacement: &Replacement) -> bool;
     /// Заменяет найденное в файле `path` и возвращает число замен или текст отказа. Если файл за
     /// это время сменился, он не пишется.
-    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, String>;
+    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, Failure>;
     /// Следит за тем, что лежит прямо в каталоге `dir`.
     fn watch(&self, dir: PathBuf, sender: SubscriptionSender<WatchEvent>);
 
@@ -265,7 +266,7 @@ pub trait System: Trash + Send + Sync {
         server: SubscriptionId,
         method: &'static str,
         params: Value,
-        reply: PendingReply<Result<Value, String>>,
+        reply: PendingReply<Result<Value, Failure>>,
     );
     /// Сообщает серверу, что ответ на вопрос не нужен. Он мог уже и прийти.
     fn cancel_request(&self, server: SubscriptionId, request: RequestId);
@@ -275,14 +276,14 @@ pub trait System: Trash + Send + Sync {
         &self,
         entry: &ServerEntry,
         root: &Path,
-    ) -> Result<Vec<OsString>, String>;
+    ) -> Result<Vec<OsString>, Failure>;
     /// Проверяет, что из нужного редактору есть на машине; `git_lfs` - путь программы из настроек.
     fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, installable: Installable) -> InstallResult;
     /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает
     /// (`is_web_address`).
-    fn open_url(&self, address: &str) -> Result<(), String>;
+    fn open_url(&self, address: &str) -> Result<(), Failure>;
     /// Форматирует текст программой задания и возвращает новый текст целиком.
     fn format(&self, job: &FormatJob) -> Result<String, FormatError>;
     /// Запускает для файлов задания команды проверки кода из настроек, пока `is_needed`.
@@ -294,9 +295,9 @@ pub trait System: Trash + Send + Sync {
     /// Содержимое архива и имя каталога, в который он распакуется.
     fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String);
     /// Распаковывает архив рядом с ним. Возвращает итог и имя каталога для следующей распаковки.
-    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String);
+    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String);
     /// Открывает файл программой, которую для него выбрала система.
-    fn open_externally(&self, path: &Path) -> Result<(), String>;
+    fn open_externally(&self, path: &Path) -> Result<(), Failure>;
     /// Выполняет служебную команду git в каталоге `dir` не дольше `limit`. Программы, которые
     /// задаёт репозиторий, не запускаются. Возвращает вывод или текст отказа.
     fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String>;
@@ -363,7 +364,7 @@ pub trait System: Trash + Send + Sync {
         current: Option<Arc<ReviewCopy>>,
     ) -> Result<Arc<ReviewCopy>, String>;
     /// Открывает ещё одно окно редактора с проектом `root` и ждёт, пока его закроют.
-    fn open_window(&self, root: &Path) -> Result<(), String>;
+    fn open_window(&self, root: &Path) -> Result<(), Failure>;
     /// Разбирает текст `text` файла `path` для предпросмотра. Картинки Markdown читает с диска
     /// через кэш `images` и возвращает его для следующего разбора.
     fn preview(&self, path: &Path, text: &str, images: Images) -> (PreviewContent, Images);
@@ -378,7 +379,7 @@ pub trait System: Trash + Send + Sync {
     /// Проверяет ключ SSH и токен узла GitLab; `is_configured` - узел назван в настройках.
     fn gitlab_status(&self, host: &str, is_configured: bool) -> GitlabStatus;
     /// Запоминает токен узла в связке ключей системы, а пустой - забывает.
-    fn save_token(&self, host: &str, token: &str) -> Result<(), String>;
+    fn save_token(&self, host: &str, token: &str) -> Result<(), Failure>;
 
     /// Список изменений запущенной версии и всех прежних, как в `CHANGELOG.md`.
     fn changelog(&self) -> &'static str;

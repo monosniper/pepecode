@@ -1,7 +1,10 @@
 //! Сценарии нехватки программ: вопросы об установке по одному, сама установка, команда для
 //! терминала, проверка окружения.
 
-use pepe_lib::{lsp::registry::Install, platform::requirements::RUST_SETUP};
+use pepe_lib::{
+    infra::failure::Failure, lsp::registry::Install, platform::requirements::RUST_SETUP,
+};
+use pepe_ui::text::UiText;
 
 use super::{
     harness::{HEIGHT, Harness, WIDTH, in_both_orders, window},
@@ -267,11 +270,14 @@ fn command_for_the_terminal_is_copied_and_reported() {
 fn failed_installation_tells_why_and_asks_again_next_time() {
     in_both_orders(FILES, |h| {
         recheck_without(h, &["ffmpeg"]);
-        h.install_ends(InstallResult::Failed("нет сети".into()));
+        h.install_ends(InstallResult::Failed(Failure::new(
+            UiText::SystemError,
+            "нет сети",
+        )));
         ask(h, video_question());
         h.key("Enter");
         h.settle();
-        assert_eq!(h.notice().unwrap().0, "не установлено: нет сети");
+        assert_eq!(h.notice().unwrap().0, "не установлено: ошибка системы");
         assert_eq!(requirement_answers(h), [DECLINED]);
         ask(h, video_question());
         assert!(h.title().is_some());

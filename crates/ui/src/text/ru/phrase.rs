@@ -3,7 +3,10 @@
 use std::fmt::{self, Display, Formatter};
 
 use super::text;
-use crate::text::{CountNoun, LfsKind, Phrase, UiText};
+use crate::text::{
+    CountNoun, LfsKind, Phrase, UiText,
+    phrase::{act_names, listed},
+};
 use pepe_core::PatternErrorKind;
 
 /// Форма слова для числа `count`. В `forms` стоят формы для 1, для 2-4 и для 5: "метод", "метода",
@@ -54,6 +57,7 @@ fn save_first(f: &mut Formatter, save: &dyn Display, before: &str) -> fmt::Resul
 
 pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
     match phrase {
+        Phrase::Because { text, reason } => write!(f, "{text}: {reason}"),
         Phrase::AndMore(count) => write!(f, "и ещё {count}"),
         Phrase::Version(version) => write!(f, "версия {version}"),
         Phrase::OfTotal { at, total } => write!(f, "{at} из {total}"),
@@ -70,9 +74,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::InsideDirectory(path) => write!(f, "В {path}/"),
         Phrase::SearchScope { directory, mask } => {
-            if let Some((path, is_nested)) = directory {
+            if let Some((path, is_nested)) = &directory {
                 let path = if path.is_empty() { "корне" } else { path };
-                let nested = if is_nested {
+                let nested = if *is_nested {
                     ""
                 } else {
                     " без вложенных"
@@ -124,9 +128,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             )
         }
         Phrase::SavedTo(path) => write!(f, "Сохранено · {path}"),
-        Phrase::NoSaveDialog(error) => write!(f, "системное окно сохранения не открылось, {error}"),
-        Phrase::NoFileDialog(error) => write!(f, "системное окно выбора не открылось, {error}"),
-        Phrase::NeedsService { service, error } => write!(f, "нужен {service}: {error}"),
+        Phrase::NeedsService(service) => write!(f, "нужен {service}"),
         Phrase::ClipboardNeeds(system) => write!(f, "буфер обмена работает только под {system}"),
         Phrase::TargetIsEdited(path) => write!(
             f,
@@ -145,13 +147,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             Phrase::FormatLines(lines)
         ),
         Phrase::NotFormatted(source) => write!(f, "Не отформатировано: {source}"),
-        Phrase::SavedNotFormatted(reason) => {
-            write!(f, "Сохранено, не отформатировано: {reason}")
-        }
         Phrase::NothingFormats(what) => write!(f, "Нечем форматировать {what}"),
         Phrase::SetUpFormatting(language) => write!(f, "Настроить форматирование {language}"),
         Phrase::ToLine(line) => write!(f, "К строке {line}"),
-        Phrase::ErrorAtLine { line, error } => write!(f, "строка {line}: {error}"),
+        Phrase::ErrorAtLine(line) => write!(f, "ошибка в строке {line}"),
         Phrase::ServerIsOff(name) => write!(f, "языковой сервер {name} выключен"),
         Phrase::FormatLines(count) => {
             write!(
@@ -159,6 +158,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 "{count} {}",
                 plural(count, ["строка", "строки", "строк"])
             )
+        }
+        Phrase::NoProgramEither(server) => {
+            write!(f, "{server}, {}", text(UiText::NoFormatProgram))
         }
         Phrase::WholeFile(source) => write!(f, "весь файл: {source} не форматирует часть"),
         Phrase::FormatBy(source) => write!(f, "формат: {source}"),
@@ -202,15 +204,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RescueUnreadable(paths) => {
             write!(f, "несохранённые правки после сбоя не прочитались: {paths}")
         }
-        Phrase::FileSpoiled {
-            error,
-            old_text,
-            new_text,
-        } => write!(
+        Phrase::FileSpoiled { old_text, new_text } => write!(
             f,
-            "{error}; файл испорчен, прежний текст - в {old_text}, новый - в {new_text}"
+            "файл испорчен, прежний текст - в {old_text}, новый - в {new_text}"
         ),
-        Phrase::SettingsUnreadable(error) => write!(f, "настройки: {error}"),
         Phrase::NoColor(name) => write!(f, "нет цвета \"{name}\""),
         Phrase::BadColor(value) => write!(f, "цвет \"{value}\" не в виде #rrggbb"),
         Phrase::SettingsLine { line, problem } => write!(f, "настройки, строка {line}: {problem}"),
@@ -260,6 +257,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{shortcut} у двух действий {context}: \"{first}\" и \"{second}\", работает \"{first}\""
         ),
         Phrase::OnOff { subject, value } => {
+            let subject = text(subject);
             write!(
                 f,
                 "{subject} включается словом on или off, а не \"{value}\""
@@ -273,26 +271,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ForArchives(extension) => write!(f, "архивов {extension}"),
         Phrase::ForServer(title) => write!(f, "подсказок {title}"),
         Phrase::ForHighlight(title) => write!(f, "подсветки {title}"),
-        Phrase::NotInstalledBecause(error) => write!(f, "не установлено: {error}"),
         Phrase::KeyringNeeds { program, install } => {
             write!(f, "Связке ключей нужна {program}: {install}")
         }
-        Phrase::PackageNotInstalled { package, error } => match error.to_string().is_empty() {
-            true => write!(f, "Не удалось установить {package}"),
-            false => write!(f, "Не удалось установить {package}: {error}"),
-        },
+        Phrase::PackageNotInstalled(package) => write!(f, "Не удалось установить {package}"),
         Phrase::ServerFor(language) => write!(f, "языковой сервер {language}"),
         Phrase::HighlightFor(language) => write!(f, "подсветка {language}"),
         Phrase::CopiedText(text) => write!(f, "скопировано: {text}"),
         Phrase::CodeSizeIs(size) => write!(f, "размер шрифта кода: {size}"),
-        Phrase::NotWatched(error) => write!(
+        Phrase::CheckNotRun(check) => write!(
             f,
-            "нет слежки за директорией: {error}; изменения на диске видны при возврате в окно"
-        ),
-        Phrase::SettingsNotWritten(error) => write!(f, "настройки не записаны: {error}"),
-        Phrase::CheckNotRun { check, reason } => write!(
-            f,
-            "проверка \"{check}\" не выполнена, прежние замечания оставлены: {reason}"
+            "проверка \"{check}\" не выполнена, прежние замечания оставлены"
         ),
         Phrase::ExitCode(code) => write!(f, "код выхода {code}"),
         Phrase::Seconds(seconds) => write!(f, "{seconds} с"),
@@ -324,7 +313,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::Renamed { files, undo } => {
             write!(f, "Переименовано в {}", in_files(files))?;
-            match undo {
+            match &*undo {
                 "" => Ok(()),
                 undo => write!(f, " · {undo} отменит везде"),
             }
@@ -366,9 +355,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NamesEdited { path, count } => {
             write!(f, "{path}: имя с тех пор изменено, {}", places(count))
         }
-        Phrase::NotRenamed(reason) => write!(f, "символ не переименован: {reason}"),
-        Phrase::NotReplaced { done, failed } => write!(f, "{done}; не записано: {failed}"),
-        Phrase::NotRead { path, error } => write!(f, "{path}: не прочитан: {error}"),
+        Phrase::NotReplaced { done, failures } => {
+            write!(f, "{done}; не записано: {}", listed(&failures))
+        }
+        Phrase::NotRead(path) => write!(f, "{path}: не прочитан"),
         Phrase::CopyName(1) => write!(f, " копия"),
         Phrase::CopyName(number) => write!(f, " копия {number}"),
         Phrase::Exists(name) => write!(f, "{name} уже есть в этой директории"),
@@ -407,27 +397,23 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             true => write!(f, "отменено: {operation}"),
             false => write!(f, "повторено: {operation}"),
         },
-        Phrase::NotDone {
-            is_undo,
-            operation,
-            reason,
-        } => match is_undo {
-            true => write!(f, "не отменено: {operation}: {reason}"),
-            false => write!(f, "не повторено: {operation}: {reason}"),
+        Phrase::NotDone { is_undo, operation } => match is_undo {
+            true => write!(f, "не отменено: {operation}"),
+            false => write!(f, "не повторено: {operation}"),
         },
         Phrase::NotInPlace(name) => write!(f, "{name} уже не на месте"),
         Phrase::PlaceTaken(name) => write!(f, "место {name} уже занято"),
         Phrase::Gone(name) => write!(f, "{name} уже нет"),
         Phrase::ChangedSince(name) => write!(f, "{name} изменён с тех пор"),
+        Phrase::NotRestored(name) => write!(f, "{name} не вернулся из корзины"),
+        Phrase::OfFile(name) => f.write_str(&name),
         Phrase::NotInTrash(name) => write!(f, "{name} в корзине уже нет"),
-        Phrase::SourceRemains { name, error } => write!(
+        Phrase::SourceRemains(name) => write!(
             f,
-            "{name}: копия полная, но прежнее место очищено не до конца: {error}"
+            "{name}: копия полная, но прежнее место очищено не до конца"
         ),
-        Phrase::NotCopied { name, reason } => write!(f, "{name}: {reason}"),
-        Phrase::CheckCopyFailed { name, error } => {
-            write!(f, "{name}: копия для проверки не записана: {error}")
-        }
+        Phrase::NotRegularFile(name) => write!(f, "{name}: {}", text(UiText::NotRegularFile)),
+        Phrase::CheckCopyFailed(name) => write!(f, "{name}: копия для проверки не записана"),
         Phrase::LostCommits { commit, worktree } => write!(
             f,
             "в просмотре есть коммиты, которых нет ни в одной ветке; сохранить их веткой: git -C \
@@ -437,8 +423,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "в копии просмотра есть незакоммиченные правки; отложить их: git -C {worktree} stash -u"
         ),
-        Phrase::NotSaved { path, error } => write!(f, "не удалось сохранить {path}: {error}"),
+        Phrase::NotSaved(path) => write!(f, "не удалось сохранить {path}"),
         Phrase::Capitalized(text) => {
+            let text = text.to_string();
             let mut chars = text.chars();
             if let Some(first) = chars.next() {
                 write!(f, "{}", first.to_uppercase())?;
@@ -452,9 +439,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::InstallationOf(number) => write!(f, "Установка {number}"),
         Phrase::VersionInstalled(number) => write!(f, "Версия {number} установлена"),
         Phrase::MegabytesOf { done, total } => write!(f, "{done} из {total} МБ"),
-        Phrase::OldVersionWorks { reason, version } => {
-            write!(f, "{reason}. Работает прежняя версия, {version}.")
-        }
+        Phrase::OldVersionWorks { failure, version } => write!(
+            f,
+            "{}. Работает прежняя версия, {version}.",
+            Phrase::Capitalized(failure)
+        ),
         Phrase::More(count) => write!(f, "Ещё {count}"),
         Phrase::VersionOf(number, (year, month, day)) => {
             write!(f, "Версия {number} от {day} {} {year}", month_name(month))
@@ -479,38 +468,26 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             text(UiText::LatestVersion),
             month_name(month)
         ),
-        Phrase::CheckFailed(reason) => write!(f, "Не удалось проверить: {reason}"),
-        Phrase::UpdateFailedBecause(reason) => {
-            write!(f, "{}: {reason}", text(UiText::UpdateFailed))
-        }
         Phrase::NoConnectionTo(host) => write!(f, "нет связи с {host}"),
-        Phrase::VersionsNotWritable(error) => {
-            write!(f, "директория версий закрыта для записи: {error}")
-        }
-        Phrase::VersionDoesNotStart(error) => {
-            write!(f, "новая версия не запустилась на этой системе: {error}")
-        }
         Phrase::UnknownFlag(flag) => {
             write!(
                 f,
                 "pepe: незнакомый ключ {flag}, список ключей: pepe --help"
             )
         }
-        Phrase::TrashFailed { path, reason } => write!(f, "корзина: {path}: {reason}"),
-        Phrase::NotStarted { program, error } => {
-            write!(f, "не удалось запустить \"{program}\": {error}")
-        }
+        Phrase::NotTrashed(path) => write!(f, "{path}: не попал в корзину"),
+        Phrase::NotStarted(program) => write!(f, "не удалось запустить \"{program}\""),
         Phrase::GitSettingRefused(setting) => write!(
             f,
             "настройка репозитория запускает программу, и отключить её нельзя: {setting}"
         ),
-        Phrase::ExitUnknown { program, error } => {
-            write!(f, "неизвестно, чем кончилась \"{program}\": {error}")
+        Phrase::ProgramFailed(program) => {
+            write!(f, "программа \"{program}\" завершилась с ошибкой")
         }
+        Phrase::ExitUnknown(program) => write!(f, "неизвестно, чем кончилась \"{program}\""),
         Phrase::NoAnswerIn(seconds) => write!(f, "нет ответа за {seconds} с"),
         Phrase::NoProgram(program) => write!(f, "нет программы {program}"),
         Phrase::FileOverMb(megabytes) => write!(f, "файл больше {megabytes} МБ"),
-        Phrase::ServerSays(reason) => write!(f, "языковой сервер: {reason}"),
         Phrase::ServerRestartsBy { failure, key } => match key.to_string().as_str() {
             "" => write!(f, "{failure}: переход к определению запустит его заново"),
             key => write!(f, "{failure}: {key} запустит его заново"),
@@ -559,9 +536,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(
                 f,
                 "Сервер даёт переход к определению{}, к реализации{} и использования{}.",
-                in_brackets(definition),
-                in_brackets(implementation),
-                in_brackets(usages)
+                in_brackets(&definition),
+                in_brackets(&implementation),
+                in_brackets(&usages)
             )
         }
         Phrase::NothingToPaste { copy, cut_shortcut } => {
@@ -575,15 +552,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 (copy, cut) => write!(f, "вставлять нечего: сначала {copy} или {cut} в дереве"),
             }
         }
-        Phrase::SaveBeforeBranch(save) => save_first(f, save, "перед сменой ветки"),
-        Phrase::SaveBeforeProject(save) => save_first(f, save, "перед сменой проекта"),
-        Phrase::ServerNotInstalled { name, reason } => {
-            write!(f, "языковой сервер {name} не установлен: {reason}")
-        }
+        Phrase::SaveBeforeBranch(save) => save_first(f, &save, "перед сменой ветки"),
+        Phrase::SaveBeforeProject(save) => save_first(f, &save, "перед сменой проекта"),
+        Phrase::ServerNotInstalled(name) => write!(f, "языковой сервер {name} не установлен"),
         Phrase::ServerNeeds(program) => {
             write!(f, "для установки языкового сервера нужен {program}")
         }
-        Phrase::DownloadFailed(reason) => write!(f, "архив не скачан: {reason}"),
         Phrase::BadServerFolder(path) => {
             write!(f, "директория сервера вне директории серверов: {path}")
         }
@@ -613,10 +587,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BranchIs(name) => write!(f, "ветка: {name}"),
         Phrase::Locals(count) => write!(f, "Локальные · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" не годится как имя ветки"),
-        Phrase::WatchStopped(error) => write!(
-            f,
-            "слежка за диском остановлена: {error}; изменения на диске видны при возврате в окно"
-        ),
         Phrase::InstallMayGoOn(error) => {
             write!(f, "{error}; установка могла продолжиться без редактора")
         }
@@ -624,7 +594,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{name} в корзине, но отмена вернуть его не сможет")
         }
         Phrase::FileTooLargeForServer(megabytes) => write!(f, "файл больше {megabytes} МБ"),
-        Phrase::ServerNotAsked(reason) => write!(f, "языковой сервер не спрошен: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "у языка {language} нет языкового сервера"),
         Phrase::Opening(url) => write!(f, "открытие {url}"),
         Phrase::OnlyInLibraries(hidden_count) => {
@@ -641,7 +610,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ChangedActs(count) => write!(f, "Изменённые · {count}"),
         Phrase::KeyErrors(count) => write!(f, "Ошибки · {count}"),
         Phrase::NothingOn(shortcut) => write!(f, "На {shortcut} ничего нет"),
-        Phrase::ShortcutTakenBy(act) => write!(f, "Уже у \"{act}\""),
+        Phrase::ShortcutTakenBy(acts) => write!(f, "Уже у \"{}\"", act_names(&acts)),
         Phrase::WorksHere { context, act } => {
             write!(f, "{context} работает это, в остальных местах - \"{act}\"")
         }
@@ -651,7 +620,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OverlappedBy { context, act } => write!(f, "{context} перекрыто: \"{act}\""),
         Phrase::TakenBy(act) => write!(f, "занято: \"{act}\""),
         Phrase::NeighborHas { context, act } => write!(f, "{context}: \"{act}\""),
-        Phrase::TakenFrom { shortcut, act } => write!(f, "{shortcut} снято с \"{act}\""),
+        Phrase::TakenFrom { shortcut, acts } => {
+            write!(f, "{shortcut} снято с \"{}\"", act_names(&acts))
+        }
         Phrase::ChangedCount(count) => write!(f, "Изменено: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Устарело.** {text}"),
         Phrase::NoGrammarFile(name) => {
@@ -661,7 +632,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 text(UiText::InstallGrammars)
             )
         }
-        Phrase::GrammarFailed { name, error } => write!(f, "грамматика {name}: {error}"),
+        Phrase::GrammarFailed(name) => write!(f, "грамматика {name} не загружена"),
         Phrase::GrammarAbi {
             name,
             abi,
@@ -673,8 +644,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             text(UiText::InstallGrammars)
         ),
         Phrase::Package(name) => write!(f, "пакет: {name}"),
-        Phrase::HighlightFailed { language, error } => write!(f, "подсветка {language}: {error}"),
-        Phrase::NeedPackage { error, package } => write!(f, "{error} (пакет {package})"),
+        Phrase::HighlightFailed(language) => write!(f, "нет подсветки {language}"),
+        Phrase::NeedPackage { program, package } => {
+            write!(f, "нет программы {program} (пакет {package})")
+        }
         Phrase::UnpackToFile(name) => write!(f, "Распаковать в файл {name}"),
         Phrase::UnpackToFolder(name) => write!(f, "Распаковать в директорию {name}/"),
         Phrase::AfterUnpack(size) => write!(f, "{size} после распаковки"),
@@ -686,7 +659,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "распаковано: {target}; пропущено записей с путями вне директории: {skipped_count}"
         ),
-        Phrase::NotUnpacked(error) => write!(f, "не распаковано: {error}"),
         Phrase::ArchiveOver(limit) => {
             write!(f, "после распаковки больше {limit}: похоже на архив-бомбу")
         }
@@ -702,14 +674,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::SplitTo(width) => write!(f, "· двойной щелчок - {width}"),
         Phrase::ShownFirst(count) => write!(f, "показаны первые {count}"),
-        Phrase::Clipboard(error) => write!(f, "буфер обмена: {error}"),
         Phrase::ReadFailed(path) => {
             write!(f, "{path}: файл не прочитан, чтение остановилось с ошибкой")
         }
-        Phrase::SecondWindowFailed(status) => {
-            write!(f, "второе окно завершилось с ошибкой: {status}")
-        }
-        Phrase::WindowNotOpened(error) => write!(f, "не удалось открыть окно: {error}"),
         Phrase::Unencodable(path, sign) => {
             write!(
                 f,
@@ -723,14 +690,18 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} не читается в {encoding}"),
         Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
         Phrase::PushNew { branch, remote } => {
-            write!(f, "{branch} - новая ветка на {}", server(remote, "сервере"))
+            write!(
+                f,
+                "{branch} - новая ветка на {}",
+                server(&remote, "сервере")
+            )
         }
         Phrase::PushToRemote(remote) => write!(f, "Отправить в {remote}"),
         Phrase::UpdateFrom(remote) => write!(f, "Обновить ветку из {remote}"),
         Phrase::FetchFrom(remote) => write!(f, "Получить из {remote}"),
-        Phrase::Fetched(remote) => write!(f, "ветки с {} получены", server(remote, "сервера")),
+        Phrase::Fetched(remote) => write!(f, "ветки с {} получены", server(&remote, "сервера")),
         Phrase::BranchNotOnServer(remote) => {
-            write!(f, "этой ветки на {} нет", server(remote, "сервере"))
+            write!(f, "этой ветки на {} нет", server(&remote, "сервере"))
         }
         Phrase::BranchNotFetched(remote) => write!(
             f,
@@ -800,8 +771,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::Lasted(value) => {
             write!(f, "{} с", format!("{value:.1}").replace('.', ","))
         }
-        Phrase::IndexRefused(value) => write!(f, "индекс не изменён: {value}"),
-        Phrase::NotReverted(value) => write!(f, "файл не откачен: {value}"),
         Phrase::MergeInto(value) => write!(f, "Слить {value} в текущую"),
         Phrase::NewBranchFrom(value) => write!(f, "Новая ветка от {value}…"),
         Phrase::SwitchTitle(value) => write!(f, "Переключиться на {value}?"),
@@ -881,7 +850,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Точка поставлена: к ней можно вернуться в течение {days} {}",
             plural(days, ["дня", "дней", "дней"])
         ),
-        Phrase::PointFailed(value) => write!(f, "точка не поставлена: {value}"),
         Phrase::SincePoint(value) => write!(f, "С точки {value}"),
         Phrase::BeforeFileRevert(value) => write!(f, "перед откатом файла {value}"),
         Phrase::RevertAllNote { files, time } => write!(
@@ -924,9 +892,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "Токен действует до {day} {} {year}", month_name(month))
         }
         Phrase::CheckedAt { hour, minute } => write!(f, "проверено в {hour}:{minute:02}"),
-        Phrase::TokenNotSaved(value) => write!(f, "Токен не записан: {value}"),
-        Phrase::TokenNotForgotten(value) => write!(f, "Токен не удалён: {value}"),
-        Phrase::TokenNotChecked(value) => write!(f, "Токен не проверен: {value}"),
         Phrase::EditsInStash(stash) => write!(
             f,
             "они ждут в git stash: верните их командой git stash pop --index '{stash}'"
@@ -960,7 +925,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 f,
                 "файл под LFS: на диске указатель, {kind} {facts} - на сервере. "
             )?;
-            match program {
+            match &*program {
                 "" => write!(f, "git-lfs не найдена в PATH"),
                 program => write!(f, "git-lfs не запускается: {program}"),
             }
@@ -1066,14 +1031,14 @@ mod tests {
     #[test]
     fn words_agree_with_their_numbers() {
         let pushed = |count| {
-            let branch = &"main";
+            let branch = "main".into();
 
             Phrase::Pushed { branch, count }.to_string()
         };
         assert_eq!(pushed(1), "main: отправлен 1 коммит");
         assert_eq!(pushed(3), "main: отправлено 3 коммита");
         assert_eq!(pushed(21), "main: отправлен 21 коммит");
-        let (branch, count) = (&"main", 21);
+        let (branch, count) = ("main".into(), 21);
         let updated = Phrase::Updated { branch, count }.to_string();
         assert_eq!(updated, "main: забран 21 коммит");
         let diverged = Phrase::Diverged {
@@ -1084,14 +1049,20 @@ mod tests {
             diverged.to_string(),
             "Не отправлен 1 коммит, на сервере новых - 2"
         );
-        let only_here = |count| Phrase::OnlyHere { name: &"x", count }.to_string();
+        let only_here = |count| {
+            Phrase::OnlyHere {
+                name: "x".into(),
+                count,
+            }
+            .to_string()
+        };
         assert_eq!(only_here(1), "1 коммит есть только на ней и пропадёт: x");
         assert_eq!(only_here(5), "5 коммитов есть только на ней и пропадут: x");
         let left = |conflicts| Phrase::ConflictsInFile { conflicts }.to_string();
         assert_eq!(left(21), "остался 21 конфликт в этом файле");
         assert_eq!(left(2), "осталось 2 конфликта в этом файле");
         let reverted = |files| {
-            let time = &"вчера";
+            let time = "вчера".into();
 
             Phrase::RevertAllNote { files, time }.to_string()
         };

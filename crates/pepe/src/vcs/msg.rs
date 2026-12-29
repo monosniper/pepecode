@@ -4,12 +4,15 @@ use std::{
     sync::Arc,
 };
 
-use pepe_lib::vcs::{
-    merge_requests::{InfoRefusal, PreparedRequest, RequestInfo},
-    remotes::{RemoteBranch, Remotes},
-    repository::{Commit, LocalBranch, Operation},
-    stop::StopSignal,
-    unfinished_update::UpdateProgress,
+use pepe_lib::{
+    infra::failure::Failure,
+    vcs::{
+        merge_requests::{InfoRefusal, PreparedRequest, RequestInfo},
+        remotes::{RemoteBranch, Remotes},
+        repository::{Commit, LocalBranch, Operation},
+        stop::StopSignal,
+        unfinished_update::UpdateProgress,
+    },
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -136,7 +139,7 @@ pub enum VcsMsg {
     /// Пришли коммиты сервера, которых нет в ветке, и сколько их всего.
     ServerCommits(Answer<Result<(Vec<Commit>, usize), String>>),
     /// Страница открыта программой системы или не открылась.
-    LinkOpened(Answer<Result<(), String>>),
+    LinkOpened(Answer<Result<(), Failure>>),
     /// Прочитанное из буфера обмена - окошку с этим номером.
     Pasted(u64, ClipboardRead),
     /// Колесо над шапкой или подвалом панели файлов: прокручивает список запроса.

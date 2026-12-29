@@ -5,6 +5,7 @@ use std::{
     fs::{self, File, TryLockError},
     io,
     path::{Component, Path, PathBuf},
+    process::Command,
     sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
@@ -14,7 +15,11 @@ use flate2::read::GzDecoder;
 use semver::Version;
 
 use super::{Description, UpdateError, download::download};
-use crate::{infra::process, platform};
+use crate::{
+    infra::{failure::Failure, process},
+    platform,
+    text::{Phrase, shown},
+};
 
 /// Файл в каталоге версий: пока он заперт, другая установка ждёт. Замок пропадает вместе с
 /// процессом.
@@ -256,7 +261,12 @@ fn sync_directory(directory: &Path) -> io::Result<()> {
 /// Запускает программу из каталога версии `version`: она обязана назвать этот номер.
 fn try_program(directory: &Path, version: &Version) -> Result<(), UpdateError> {
     let program = directory.join(PROGRAM);
-    let run = || process::call(&program, &["--version"], None, None, TRIAL_TIMEOUT);
+    let run = || {
+        let mut command = Command::new(&program);
+        command.arg("--version");
+
+        process::output_of(command, None, TRIAL_TIMEOUT)
+    };
     let mut result = run();
     for _ in 1..TRIAL_COUNT {
         if result.is_ok() || !program.is_file() {
@@ -270,7 +280,14 @@ fn try_program(directory: &Path, version: &Version) -> Result<(), UpdateError> {
 
     match number {
         Some(Ok(number)) if number == *version => Ok(()),
-        _ => Err(UpdateError::DoesNotStart(output.trim().into())),
+        _ => {
+            let program = Phrase::ProgramFailed(shown(program.display()));
+
+            Err(UpdateError::DoesNotStart(Failure::new(
+                program,
+                output.trim(),
+            )))
+        }
     }
 }
 

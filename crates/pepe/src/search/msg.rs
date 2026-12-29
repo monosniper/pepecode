@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
-use pepe_lib::{lsp::Program, search::directories::ProjectDirectories};
+use pepe_lib::{infra::failure::Failure, lsp::Program, search::directories::ProjectDirectories};
 
 use crate::{
     exec::{Reply, view::OpenCause, work::Answer},
@@ -81,7 +81,7 @@ pub enum SearchMsg {
         reply: Reply<FileLineColors>,
     },
     /// Готов план замены по проекту.
-    Planned(Answer<Result<ReplacePlan, String>>),
+    Planned(Answer<Result<ReplacePlan, Failure>>),
     /// Прочитан буфер обмена для строки поиска с этим номером.
     Pasted(u64, ClipboardRead),
 }

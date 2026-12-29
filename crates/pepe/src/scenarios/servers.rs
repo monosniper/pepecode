@@ -4,9 +4,10 @@
 use pepe_core::TextPosition;
 use pepe_lib::{
     diag::Problem,
+    infra::failure::Failure,
     lsp::{LocationKind, Progress, SignatureTrigger},
 };
-use pepe_ui::text::Phrase;
+use pepe_ui::text::{Phrase, UiText, Wording};
 use serde_json::{Value, json};
 
 use super::{
@@ -254,12 +255,15 @@ fn only_the_signs_of_the_server_ask_for_the_parameters() {
 fn error_of_the_server_is_not_remembered_and_does_not_follow_the_saved_answer() {
     in_both_orders(FILES, |h| {
         open_rust_file(h);
-        h.answers(DEFINITION, Err("языковой сервер: занят"));
+        h.answers(DEFINITION, Err("занят"));
         ask_server(h, "a.rs", DEFINITION_QUESTION());
         h.settle();
         assert_eq!(
             refusal_reason(h),
-            Some(NoAnswerReason::Failed("языковой сервер: занят".into()))
+            Some(NoAnswerReason::Failed(Failure::new(
+                UiText::ServerRefused,
+                "занят"
+            )))
         );
         h.answers(DEFINITION, Ok(json!([])));
         let reply_count = received_replies(h).len();
@@ -822,9 +826,9 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
     for (initialize_result, expected_message) in [
         (
             Some(refusal),
-            "языковой сервер: нет лицензии: Ctrl+B запустит его заново",
+            "языковой сервер ответил отказом: Ctrl+B запустит его заново",
         ),
-        (None, "не удалось запустить"),
+        (None, "не удалось запустить \"x\""),
     ] {
         in_both_orders(FILES, |h| {
             h.set_initialize_result(None);
@@ -834,7 +838,7 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
                 Some(refusal_result) => {
                     h.signal(|| ServerEvent::from_initialize(&mut refusal_result.clone()))
                 }
-                None => h.signal(|| ServerEvent::NotStarted("не удалось запустить".into())),
+                None => h.signal(|| ServerEvent::NotStarted(Phrase::NotStarted("x".into()).into())),
             }
             h.receive_all();
             h.fail_server_start(Language::Rust);
@@ -871,7 +875,7 @@ fn command_not_found_waits_for_the_request() {
     in_both_orders(FILES, |h| {
         h.no_server(Some("нет сети"));
         open_rust_file(h);
-        assert_eq!(h.notice().unwrap().0, "нет сети");
+        assert_eq!(h.notice().unwrap().0, "языковой сервер не готов");
         assert_eq!(
             (h.server_start_count(), rust_server_state(h)),
             (0, Some(ServerState::Waits))
@@ -920,8 +924,10 @@ fn server_is_not_shown_large_and_binary_files() {
         h.key("Ctrl+B");
         h.settle();
         let megabytes = Language::Rust.served_limit() >> 20;
-        let reason = Phrase::FileTooLargeForServer(megabytes).to_string();
-        let refusal = Phrase::ServerNotAsked(&reason).to_string();
+        let reason = Phrase::FileTooLargeForServer(megabytes);
+        let refusal = Wording::from(UiText::ServerNotAsked)
+            .because(reason)
+            .to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(refusal.as_str()));
         std::fs::write(h.path("c.rs"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.open("c.rs", false);

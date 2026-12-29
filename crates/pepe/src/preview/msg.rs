@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use pepe_lib::viewers::{preview::PreviewContent, preview_images::Images};
+use pepe_lib::{
+    infra::failure::Failure,
+    viewers::{preview::PreviewContent, preview_images::Images},
+};
 
 use crate::exec::work::Answer;
 
@@ -18,6 +21,6 @@ pub enum PreviewMsg {
     /// Браузер открыл ссылку `url` или не смог.
     Browsed {
         url: String,
-        answer: Answer<Result<(), String>>,
+        answer: Answer<Result<(), Failure>>,
     },
 }

@@ -91,11 +91,11 @@ impl ComputeView<Notice> for StatusMessages {
         });
         let write_failure = || {
             let (path, failure) = self.save_failures.first()?;
-            let first = failure.text(path);
+            let first = failure.of(path).text;
             let text = match self.save_failures.len() {
-                1 => first,
+                1 => first.to_string(),
                 count => {
-                    let first = &first;
+                    let first = first.into();
 
                     Phrase::NotWrittenFiles { first, count }.to_string()
                 }
@@ -241,7 +241,10 @@ impl Component for Status {
             Event::Disk(DiskEvent::Written {
                 path,
                 failure: Some(failure),
-            }) => self.write_failures.push((path.clone(), failure.clone())),
+            }) => {
+                failure.of(path).log_detail();
+                self.write_failures.push((path.clone(), failure.clone()));
+            }
             _ => {}
         }
     }

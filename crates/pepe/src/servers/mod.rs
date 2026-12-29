@@ -20,7 +20,7 @@ use std::{
 use lsp_types::FileChangeType;
 use pepe_core::merge_changes;
 use pepe_lib::{
-    infra::panics::internal_error,
+    infra::failure::Failure,
     lsp::{
         self, Program, Progress,
         registry::{self, Install, ServerOverride},
@@ -30,7 +30,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use crate::{
@@ -437,14 +437,16 @@ fn refuse(responder: Responder<Servers>, reason: NoAnswerReason, cx: &mut Cx<Ser
 }
 
 /// Сообщение об отказе сервера с сочетанием клавиш, которое его запустит.
-fn restart_hint(failure: &str, cx: &Cx<Servers>) -> String {
-    let key = &cx.style().keys.get(KeyAction::CodeDefinition);
+fn restart_hint(failure: Failure, cx: &Cx<Servers>) -> Failure {
+    let text = Phrase::ServerRestartsBy {
+        failure: failure.text.into(),
+        key: shown(cx.style().keys.get(KeyAction::CodeDefinition)),
+    };
 
-    Phrase::ServerRestartsBy {
-        failure: &failure,
-        key,
+    Failure {
+        text: text.into(),
+        detail: failure.detail,
     }
-    .to_string()
 }
 
 /// Открытые тексты, которые показывают серверам, и их языки.

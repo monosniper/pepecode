@@ -5,9 +5,11 @@ mod en;
 mod language;
 mod phrase;
 mod ru;
+mod wording;
 
 pub use language::{LanguageChoice, UiLanguage, language, set_language};
-pub use phrase::{CountNoun, LfsKind, Phrase};
+pub use phrase::{CountNoun, LfsKind, Phrase, shown};
+pub use wording::Wording;
 
 /// Текст интерфейса без подстановок.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -396,7 +398,6 @@ pub enum UiText {
     UnitGb,
     UnitTb,
     NotRegularFile,
-    NoExplanation,
     DownloadKilled,
     ServerRestarted,
     EmptyServerCommand,
@@ -776,6 +777,44 @@ pub enum UiText {
     StopDownload,
     ForLfs,
     UseLfs,
+    NoSaveDialog,
+    NoFileDialog,
+    NotFormatted,
+    SavedNotFormatted,
+    SettingsNotRead,
+    SettingsNotWritten,
+    NotInstalled,
+    NotWatched,
+    WatchStopped,
+    SymbolNotRenamed,
+    UpdateCheckFailed,
+    VersionsNotWritable,
+    VersionDoesNotStart,
+    ServerRefused,
+    ArchiveNotDownloaded,
+    ServerNotAsked,
+    ArchiveNotUnpacked,
+    Clipboard,
+    SecondWindowFailed,
+    WindowNotOpened,
+    IndexNotChanged,
+    FileNotReverted,
+    PointNotMade,
+    TokenNotSaved,
+    TokenNotForgotten,
+    TokenNotChecked,
+    KeyringRefused,
+    ReadOnlyFile,
+    LinkNotOpened,
+    HighlightRulesRefused,
+    GrammarRefused,
+    GitlabNoAnswer,
+    ChangedOnDisk,
+    FilesNotListed,
+    PathNotFound,
+    NoPermission,
+    DiskIsReadOnly,
+    SystemError,
     WorkPullingLfs,
 }
 

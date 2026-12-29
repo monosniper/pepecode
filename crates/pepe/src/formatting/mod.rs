@@ -19,14 +19,12 @@ use pepe_core::{
 };
 use pepe_lib::{
     format::{self, FormatError, FormatJob, FormatSource},
-    infra::{
-        panics::internal_error,
-        util::{name, path_after_move},
-    },
+    infra::failure::Failure,
+    infra::util::{name, path_after_move},
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 use toast::{FORMAT_TOAST, FormatToast, ToastAction, nothing_formats};
 use view::{formats_ranges, selected_lines, server_name, source_name};
@@ -91,7 +89,7 @@ enum Refusal {
     /// Нечем: причина словами и модуль языка, который можно настроить.
     Nothing {
         subject: String,
-        reason: String,
+        reason: Wording,
         module: Option<usize>,
     },
     Failed(FormatError),
@@ -115,7 +113,7 @@ views_from_state! { Formatting {
 } }
 
 /// Почему сервер не отформатировал, словами.
-fn server_refusal(reason: NoAnswerReason) -> Result<UiText, String> {
+fn server_refusal(reason: NoAnswerReason) -> Result<UiText, Failure> {
     Ok(match reason {
         NoAnswerReason::NoServer => UiText::NoLanguageServer,
         NoAnswerReason::NoProject => UiText::ServerNoProject,
@@ -238,22 +236,22 @@ impl Formatting {
         else {
             return Err(Refusal::Nothing {
                 subject: name(path),
-                reason: t(UiText::FileHasNoLanguage).into(),
+                reason: UiText::FileHasNoLanguage.into(),
                 module: None,
             });
         };
         let is_enabled =
             (cx.read::<Languages>(&())).is_some_and(|languages| languages.has(language));
         let no_server = || match server_name(language, &cx.views()) {
-            Some(server) => Phrase::ServerIsOff(&server).to_string(),
-            None => t(UiText::NoLanguageServer).to_owned(),
+            Some(server) => Phrase::ServerIsOff(shown(server)).into(),
+            None => UiText::NoLanguageServer.into(),
         };
         let reason = match source {
-            Some(FormatSource::Off) => t(UiText::FormatIsOff).to_owned(),
+            Some(FormatSource::Off) => UiText::FormatIsOff.into(),
             Some(FormatSource::Server) if !is_enabled => {
-                format!("{}, {}", no_server(), t(UiText::NoFormatProgram))
+                Phrase::NoProgramEither(no_server()).into()
             }
-            None => format!("{}, {}", no_server(), t(UiText::NoFormatProgram)),
+            None => Phrase::NoProgramEither(no_server()).into(),
             Some(source) => return Ok((source, language)),
         };
 
@@ -268,13 +266,13 @@ impl Formatting {
     /// запишется.
     fn refuse(&mut self, path: &Path, run: &Run, refusal: Refusal, cx: &mut Cx<Self>) {
         if let Purpose::Save(overwrite) = run.purpose {
-            let reason = match refusal {
-                Refusal::Nothing { reason, .. } => reason,
-                Refusal::Failed(error) => error.message,
-                Refusal::TextChanged => t(UiText::TextChangedMeanwhile).into(),
+            let failure = match refusal {
+                Refusal::Nothing { reason, .. } => reason.into(),
+                Refusal::Failed(error) => error.failure,
+                Refusal::TextChanged => UiText::TextChangedMeanwhile.into(),
             };
-            let note = Phrase::SavedNotFormatted(&reason).to_string();
-            self.notes_after_save.insert(path.to_owned(), note);
+            let note = failure.of(UiText::SavedNotFormatted);
+            self.notes_after_save.insert(path.to_owned(), note.into());
 
             return cx.send(TextsMsg::SaveFormatted {
                 path: path.to_owned(),
@@ -284,25 +282,22 @@ impl Formatting {
         let source = &run.source;
         let toast = match refusal {
             Refusal::TextChanged => {
-                let reason = t(UiText::TextChangedMeanwhile);
+                let reason = Failure::from(UiText::TextChangedMeanwhile);
 
-                return cx.send(StatusMsg::Fail(Phrase::NotFormatted(&reason).to_string()));
+                return cx.send(StatusMsg::Fail(reason.of(UiText::NotFormatted).into()));
             }
             Refusal::Nothing {
                 subject,
                 reason,
                 module,
-            } => nothing_formats(&subject, &reason, module, cx.now),
+            } => nothing_formats(&subject, &reason.to_string(), module, cx.now),
             Refusal::Failed(error) => {
-                let title = Phrase::NotFormatted(source).to_string();
+                let title = Phrase::NotFormatted(shown(source)).to_string();
                 let line = error.line.map(|line| line + 1);
                 let note = match line {
-                    Some(line) => Phrase::ErrorAtLine {
-                        line,
-                        error: &error.message,
-                    }
-                    .to_string(),
-                    None => error.message,
+                    // Что сказала программа, показывает кнопка с её выводом.
+                    Some(line) => Phrase::ErrorAtLine(line).to_string(),
+                    None => error.failure.into(),
                 };
                 let to_line = line.map(|line| {
                     (
@@ -351,7 +346,7 @@ impl Formatting {
         };
         let result = match answer {
             Answer::Fresh(result) | Answer::Cached(result) => result,
-            Answer::Failed => Err(internal_error().to_owned().into()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         let edits = match result {
             Ok(edits) => edits,
@@ -377,7 +372,7 @@ impl Formatting {
             });
         }
         let message = Phrase::Formatted {
-            source: &run.source,
+            source: shown(run.source),
             lines: line_count,
         };
         match run.purpose {
@@ -422,10 +417,10 @@ impl Formatting {
                 let refusal = match (reason, format) {
                     (Ok(reason), Some(format)) => Refusal::Nothing {
                         subject: format.language.title().into(),
-                        reason: t(reason).into(),
+                        reason: reason.into(),
                         module: Some(format.language.module()),
                     },
-                    (Ok(reason), None) => Refusal::Failed(t(reason).to_owned().into()),
+                    (Ok(reason), None) => Refusal::Failed(reason.into()),
                     (Err(error), _) => Refusal::Failed(error.into()),
                 };
 
@@ -459,8 +454,8 @@ impl Formatting {
         for path in overdue_paths {
             cx.cancel(RequestSlot::for_file(FORMAT, &path));
             if let Some(run) = self.runs.remove(&path) {
-                let reason = t(UiText::ServerNotReady).to_owned();
-                self.refuse(&path, &run, Refusal::Failed(reason.into()), cx);
+                let reason = Refusal::Failed(UiText::ServerNotReady.into());
+                self.refuse(&path, &run, reason, cx);
             }
         }
     }

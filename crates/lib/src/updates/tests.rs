@@ -20,10 +20,12 @@ use super::{
 };
 use crate::{
     infra::{
+        failure::Failure,
         process,
         util::{TempDir, write_program},
     },
     platform::{self, shell::quoted},
+    text::Phrase,
 };
 
 /// Тестовая пара ключей: выпусков ею не подписывают.
@@ -266,7 +268,7 @@ fn missing_connection_names_the_host() {
     };
     let error = source.latest(&find_program).unwrap_err();
     assert_eq!(error, UpdateError::NoConnection("127.0.0.1:1".into()));
-    assert_eq!(error.to_string(), "нет связи с 127.0.0.1:1");
+    assert_eq!(Failure::from(error).to_string(), "нет связи с 127.0.0.1:1");
 }
 
 #[test]
@@ -388,6 +390,10 @@ fn answer_larger_than_described_is_cut_off() {
     }
 }
 
+fn curl_failure(message: &str) -> Failure {
+    Failure::new(Phrase::ProgramFailed("curl".into()), message)
+}
+
 #[test]
 fn interrupted_download_can_be_repeated() {
     let home = Home::new("update-interrupted");
@@ -397,8 +403,8 @@ fn interrupted_download_can_be_repeated() {
     for (code, error) in [
         (28, UpdateError::NoConnection(String::new())),
         (56, UpdateError::NoConnection(String::new())),
-        (23, UpdateError::Other("404".into())),
-        (22, UpdateError::Other("404".into())),
+        (23, UpdateError::Other(curl_failure("404"))),
+        (22, UpdateError::Other(curl_failure("404"))),
     ] {
         write_program(&curl, &format!("echo 404 >&2; exit {code}"));
         let find_curl = |_: &str| Some(curl.clone());
@@ -584,7 +590,7 @@ fn archive_with_a_link_is_refused() {
 #[test]
 fn refusal_of_curl_is_a_missing_connection_only_without_one() {
     let refusal = |code| refusal(code, "шаг\ncurl: причина\n", "https://узел/a");
-    let reason = || UpdateError::Other("curl: причина".into());
+    let reason = || UpdateError::Other(curl_failure("curl: причина"));
     for code in [3, 22, 23, 35, 37, 51, 58, 60, 77] {
         assert_eq!(refusal(Some(code)), reason(), "{code}");
     }
@@ -595,7 +601,7 @@ fn refusal_of_curl_is_a_missing_connection_only_without_one() {
         );
     }
     assert_eq!(refusal(Some(63)), UpdateError::BadArchive);
-    let killed = refusal(None).to_string();
+    let killed = Failure::from(refusal(None)).to_string();
     assert!(killed.contains("прервана"), "{killed}");
 }
 

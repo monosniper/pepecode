@@ -205,7 +205,7 @@ fn recent_requests_are_found_by_number() {
         assert!(texts.contains(&REQUEST_LINK.into()));
         h.type_in("99");
         h.settle();
-        let refusal = Phrase::NoRecentRequest(&"99").to_string();
+        let refusal = Phrase::NoRecentRequest("99".into()).to_string();
         assert!(
             words(h, &POPUP).contains(&refusal),
             "{:?}",
@@ -893,7 +893,7 @@ fn refusal_to_switch_the_copy_is_explained() {
     both_requests(|h| {
         add_other_request(h);
         let refusal = Phrase::EditedReview {
-            worktree: &"/копия",
+            worktree: "/копия".into(),
         }
         .to_string();
         h.git(|git| git.review = Err(refusal.clone()));

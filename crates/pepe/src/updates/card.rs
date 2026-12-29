@@ -9,7 +9,7 @@ use pepe_ui::{
             VISIBLE_CHANGES,
         },
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -51,8 +51,8 @@ fn texts(status: &UpdateStatusView, running_version: &str) -> CardTexts {
             let hidden_count = change_count.saturating_sub(changes.len().min(VISIBLE_CHANGES));
 
             CardTexts {
-                title: Phrase::VersionIsOut(number).to_string(),
-                note: Phrase::YouHaveVersion(&running_version).to_string(),
+                title: Phrase::VersionIsOut(shown(number)).to_string(),
+                note: Phrase::YouHaveVersion(shown(running_version)).to_string(),
                 link: match hidden_count {
                     0 => t(UiText::WhatsNew).into(),
                     _ => Phrase::More(hidden_count).to_string(),
@@ -64,7 +64,7 @@ fn texts(status: &UpdateStatusView, running_version: &str) -> CardTexts {
             downloaded_size,
             size,
         } => CardTexts {
-            title: Phrase::DownloadOf(number).to_string(),
+            title: Phrase::DownloadOf(shown(number)).to_string(),
             note: Phrase::MegabytesOf {
                 done: megabytes(*downloaded_size),
                 total: megabytes(*size),
@@ -73,20 +73,20 @@ fn texts(status: &UpdateStatusView, running_version: &str) -> CardTexts {
             ..CardTexts::default()
         },
         UpdateStatusView::Installing(number) => CardTexts {
-            title: Phrase::InstallationOf(number).to_string(),
+            title: Phrase::InstallationOf(shown(number)).to_string(),
             note: t(UiText::UnpackingVersion).into(),
             ..CardTexts::default()
         },
         UpdateStatusView::Ready { number, warning } => CardTexts {
-            title: Phrase::VersionInstalled(number).to_string(),
+            title: Phrase::VersionInstalled(shown(number)).to_string(),
             note: restart_note(*warning).into(),
             ..CardTexts::default()
         },
         UpdateStatusView::UpdateFailed(reason) => CardTexts {
             title: t(UiText::UpdateFailed).into(),
             note: Phrase::OldVersionWorks {
-                reason: &Phrase::Capitalized(reason),
-                version: &running_version,
+                failure: reason.clone().into(),
+                version: shown(running_version),
             }
             .to_string(),
             ..CardTexts::default()
@@ -281,7 +281,7 @@ mod tests {
         };
         let warning = t(UiText::RestartLosesTabs);
         assert_eq!(of(ready), ["Версия 1.0.1 установлена", warning, ""]);
-        let [title, note, link] = of(UpdateStatusView::UpdateFailed("нет места".into()));
+        let [title, note, link] = of(UpdateStatusView::UpdateFailed(UiText::NoDiskSpace.into()));
         assert_eq!(title, "Не удалось обновить");
         assert!(note.starts_with("Нет места") && note.contains("1.0.0"));
         assert_eq!(link, "");

@@ -7,15 +7,17 @@ use std::{
 
 use pepe_core::{Query, SearchFlags};
 use pepe_lib::{
-    infra::util::relative,
-    search::project_search::{
-        FoundLine,
-        replace::{self, ReplaceError, prepare_replacement},
-        scan::{self, FoundLines, OpenTexts},
+    infra::{failure::Failure, util::relative},
+    search::{
+        project_search::{
+            FoundLine,
+            replace::{self, ReplaceError, prepare_replacement},
+            scan::{self, FoundLines, OpenTexts},
+        },
+        scope::SearchScope,
     },
-    search::scope::SearchScope,
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown};
 
 /// Что искать по проекту.
 pub struct ProjectQuery {
@@ -87,8 +89,11 @@ impl Replacement {
         (&self.query, &self.new_text)
     }
 
-    pub fn failure_message(&self, path: &Path, reason: &str) -> String {
-        format!("{}: {reason}", relative(path, &self.root).display())
+    /// Неудача `reason` с именем файла `path`.
+    pub fn failure(&self, path: &Path, reason: Failure) -> Failure {
+        let name = shown(relative(path, &self.root).display());
+
+        reason.of(Phrase::OfFile(name))
     }
 }
 
@@ -106,7 +111,7 @@ pub fn replace_in_file(
     replacement: &Replacement,
     backups: Option<&Path>,
     before_write: impl FnOnce(),
-) -> Result<usize, String> {
+) -> Result<usize, Failure> {
     let result =
         prepare_replacement(path, replacement.query_and_replacement()).and_then(|prepared| {
             before_write();
@@ -115,12 +120,12 @@ pub fn replace_in_file(
         });
 
     result.map_err(|error| match error {
-        ReplaceError::Changed => replacement.failure_message(path, t(UiText::ChangedMeanwhile)),
+        ReplaceError::Changed => replacement.failure(path, UiText::ChangedMeanwhile.into()),
         ReplaceError::Unencodable(unencodable) => {
             let name = relative(path, &replacement.root).display();
 
-            Phrase::Unencodable(&name, unencodable).to_string()
+            Phrase::Unencodable(shown(name), unencodable).into()
         }
-        ReplaceError::Failed(error) => replacement.failure_message(path, &error.to_string()),
+        ReplaceError::Failed(error) => replacement.failure(path, error.into()),
     })
 }

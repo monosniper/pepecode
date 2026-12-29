@@ -4,7 +4,7 @@
 use pepe_lib::{infra::util::size, platform::requirements::Installable};
 use pepe_ui::{
     draw::parts::{LfsButton, Tone, ViewerSpot},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::{
@@ -163,7 +163,7 @@ fn downloaded_picture_replaces_the_stub() {
             "{:?}",
             content(h, name)
         );
-        let done = Phrase::LfsPulled(&name).to_string();
+        let done = Phrase::LfsPulled(shown(name)).to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         h.choose("a.txt");
         h.settle();
@@ -387,7 +387,9 @@ fn program_can_be_chosen_by_its_path() {
         h.fail_file_dialog(Some("нет портала"));
         click(h, name, UiText::ChooseProgramPath);
         h.settle();
-        let message = Phrase::NoFileDialog(&"нет портала").to_string();
+        let message = Wording::from(UiText::NoFileDialog)
+            .because(Phrase::NeedsService("служба окон".into()))
+            .to_string();
         assert_eq!(h.notice().map(|it| it.0), Some(&*message));
         h.fail_file_dialog(None);
         h.choose_program(Some("/opt/lfs/tool".into()));

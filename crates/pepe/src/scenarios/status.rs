@@ -541,7 +541,7 @@ fn refused_highlighting_is_reported() {
     in_both_orders(&[("a.rs", "let a = 1;\n")], |h| {
         h.no_grammar(Language::Rust);
         h.open("a.rs", false);
-        assert_eq!(h.notice(), Some(("грамматики нет", Tone::Error)));
+        assert_eq!(h.notice(), Some((t(UiText::NoGrammar), Tone::Error)));
     });
 }
 

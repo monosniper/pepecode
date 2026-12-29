@@ -17,7 +17,7 @@ use pepe_ui::{
     draw::Icon,
     git_status::GitStatus,
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -247,7 +247,7 @@ impl Vcs {
             options.remove(LEAVE);
         }
         let question = PopupQuestion {
-            title: Phrase::SwitchTitle(&name).to_string(),
+            title: Phrase::SwitchTitle(shown(&name)).to_string(),
             name: current.clone(),
             text: Phrase::UncommittedFiles(count).to_string(),
             rows: self.changed_files().map(row).collect(),
@@ -316,7 +316,9 @@ impl Vcs {
             return;
         }
         if !pepe_lib::vcs::git::is_branch(&name) {
-            return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
+            return cx.send(StatusMsg::Show(
+                Phrase::BadBranchName(shown(name)).to_string(),
+            ));
         }
         self.close_toasts(ToastTopic::Branch, cx);
         let (from, to) = (self.local_branches.current_branch.clone(), name.clone());
@@ -352,16 +354,18 @@ impl Vcs {
         };
         match (&*outcome, outcome.strip_prefix(EDITS_WAIT)) {
             (EDITS_BACK, _) => {
-                cx.send(StatusMsg::Done(Phrase::BranchWithEdits(&name).to_string()));
+                cx.send(StatusMsg::Done(
+                    Phrase::BranchWithEdits(shown(name)).to_string(),
+                ));
             }
             (_, Some(stash)) => {
                 let toast = ToastState {
-                    note: ToastNote::Text(Phrase::EditsInStash(&stash).to_string()),
+                    note: ToastNote::Text(Phrase::EditsInStash(shown(stash)).to_string()),
                     ..ToastState::failure(ToastTopic::Branch, UiText::EditsNotReturned)
                 };
                 self.show_toast(toast, cx);
             }
-            _ => cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
+            _ => cx.send(StatusMsg::Done(Phrase::BranchIs(shown(name)).to_string())),
         }
     }
 
@@ -451,7 +455,7 @@ impl Vcs {
         cx: &mut Cx<Self>,
     ) {
         if (self.branch_changed(UiText::BranchFailed, result, cx)).is_some() {
-            cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string()));
+            cx.send(StatusMsg::Done(Phrase::BranchIs(shown(name)).to_string()));
         }
     }
 
@@ -468,7 +472,7 @@ impl Vcs {
 
     pub(super) fn renamed(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
         if (self.branch_changed(UiText::RenameFailed, result, cx)).is_some() {
-            cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string()));
+            cx.send(StatusMsg::Done(Phrase::BranchIs(shown(name)).to_string()));
         }
     }
 
@@ -518,7 +522,11 @@ impl Vcs {
         }
         let question = PopupQuestion {
             title: t(UiText::DeleteBranchTitle).into(),
-            text: Phrase::OnlyHere { name: &name, count }.to_string(),
+            text: Phrase::OnlyHere {
+                name: shown(&name),
+                count,
+            }
+            .to_string(),
             options: vec![
                 QuestionOption::new(t(UiText::Dismiss)),
                 QuestionOption::danger(t(UiText::Delete)),
@@ -557,8 +565,8 @@ impl Vcs {
     ) {
         if (self.branch_changed(UiText::DeleteFailed, result, cx)).is_some() {
             let message = Phrase::BranchDeleted {
-                name: &name,
-                hash: &hash,
+                name: shown(name),
+                hash: shown(hash),
             };
             cx.send(StatusMsg::Done(message.to_string()));
         }
@@ -580,7 +588,7 @@ impl Vcs {
     pub(super) fn fetched(&mut self, remote: &str, result: WriteResult, cx: &mut Cx<Self>) {
         let log = match result {
             Ok(UserResult::Done { .. }) => {
-                let done = Phrase::Fetched(self.named_remote(remote)).to_string();
+                let done = Phrase::Fetched(shown(self.named_remote(remote))).to_string();
 
                 return cx.send(StatusMsg::Done(done));
             }
@@ -620,7 +628,7 @@ impl Vcs {
             let new = match system.git(&root, &verify, LOCAL_TIMEOUT) {
                 Ok(commit) => commit.trim().to_owned(),
                 Err(error) if is_silent_refusal("rev-parse", &error) => {
-                    return Err(Phrase::BranchNotFetched(&remote).to_string());
+                    return Err(Phrase::BranchNotFetched(shown(remote)).to_string());
                 }
                 Err(error) => return Err(error),
             };
@@ -671,13 +679,13 @@ impl Vcs {
             (
                 BranchMenuItem::NewFrom,
                 Icon::Plus,
-                Phrase::NewBranchFrom(&branch.name).to_string(),
+                Phrase::NewBranchFrom(shown(&branch.name)).to_string(),
                 true,
             ),
             (
                 BranchMenuItem::Merge,
                 Icon::Merge,
-                Phrase::MergeInto(&branch.name).to_string(),
+                Phrase::MergeInto(shown(&branch.name)).to_string(),
                 !branch.is_current,
             ),
             (

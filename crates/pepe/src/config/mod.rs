@@ -13,6 +13,7 @@ use std::{
 use msg::ConfigMsg;
 use pepe_lib::{
     config::settings::{self, Settings, code_size},
+    infra::failure::Failure,
     infra::{
         dirs::{expand_home, shorten_home},
         panics::internal_error,
@@ -23,7 +24,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{CodeFontChoice, FONT_SIZE, Scale, UiStyle},
     keys::ShortcutLabels,
-    text::{LanguageChoice, Phrase, UiText, t},
+    text::{LanguageChoice, Phrase, UiText, shown, t},
 };
 use view::{
     ChangedFoldersSetting, CheckSettings, CheckSettingsView, CodeFontSetting, CurrentSettings,
@@ -341,7 +342,7 @@ impl Config {
             log!("{problem}");
         }
         if let Some(problem) = problems.into_iter().next() {
-            cx.send(StatusMsg::Show(problem));
+            cx.send(StatusMsg::Show(problem.to_string()));
         }
     }
 
@@ -365,7 +366,9 @@ impl Config {
         self.pending_saves = self.pending_saves.saturating_sub(1);
         match reply {
             Reply::Answered(DiskReply::Settings(Ok(text))) => self.saved_text = Some(text),
-            Reply::Answered(DiskReply::Settings(Err(error))) => cx.send(StatusMsg::Fail(error)),
+            Reply::Answered(DiskReply::Settings(Err(error))) => {
+                cx.send(StatusMsg::Fail(error.into()));
+            }
             Reply::Answered(DiskReply::ClosedFile(_)) | Reply::Withdrawn | Reply::ServiceReset => {}
         }
         if self.pending_saves > 0 {
@@ -392,7 +395,7 @@ impl Config {
         };
         settings.code_size = Some(size);
         self.set_settings(settings, cx);
-        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
+        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(shown(size)).to_string()));
         self.save_values(vec![("code_size".into(), Some(size.to_string()))], cx);
     }
 
@@ -508,11 +511,7 @@ impl Config {
             match system.read_settings(&file) {
                 Ok(text) => Ok(text),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-                Err(error) => {
-                    let (path, error) = (&file.display(), &error);
-
-                    Err(Phrase::NotRead { path, error }.to_string())
-                }
+                Err(error) => Err(Failure::from(error).of(Phrase::NotRead(shown(file.display())))),
             }
         });
         cx.query(query.in_slot(REREAD), move |answer| {
@@ -559,7 +558,7 @@ impl Component for Config {
                 self.apply_if_changed(text, cx);
             }
             ConfigMsg::Reread(_, Answer::Fresh(Err(error)) | Answer::Cached(Err(error))) => {
-                cx.send(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error.into()));
             }
             ConfigMsg::Reread(_, Answer::Failed) => {
                 cx.send(StatusMsg::Fail(internal_error().into()));

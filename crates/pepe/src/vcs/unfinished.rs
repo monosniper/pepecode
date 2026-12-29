@@ -14,7 +14,7 @@ use pepe_lib::{
         unfinished_update::{TreeChanges, progress, tree_changes, tree_changes_command},
     },
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use super::{
     Vcs,
@@ -268,7 +268,7 @@ impl Vcs {
         };
         let progress = &update.progress;
         let start = Phrase::UnfinishedUpdate {
-            branch: &update.branch,
+            branch: shown(&update.branch),
             written: progress.written.len(),
             total: progress.total,
         };
@@ -352,7 +352,7 @@ impl Vcs {
         let log = match result {
             Ok(UserResult::Done { .. }) => {
                 let done = Phrase::Updated {
-                    branch: &update.branch,
+                    branch: shown(&update.branch),
                     count: update.commit_count,
                 };
 

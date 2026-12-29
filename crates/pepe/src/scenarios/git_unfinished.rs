@@ -9,7 +9,7 @@ use std::{
 use pepe_lib::{infra::util::write_program, platform::kill_group};
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -105,7 +105,7 @@ fn killed_update_is_finished_on_request() {
         let view = dialog(h).expect("окошко о прерванном обновлении");
         assert_eq!(view.title, t(UiText::UnfinishedUpdateTitle));
         let start = Phrase::UnfinishedUpdate {
-            branch: &"trunk",
+            branch: "trunk".into(),
             written: 2,
             total: 4,
         };
@@ -118,7 +118,11 @@ fn killed_update_is_finished_on_request() {
         press(h, "Ctrl+Alt+U");
         press(h, "Enter");
         let branch = &"trunk";
-        let done = Phrase::Updated { branch, count: 1 }.to_string();
+        let done = Phrase::Updated {
+            branch: shown(branch),
+            count: 1,
+        }
+        .to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         assert_eq!(subject(h), "обновление");
         for (name, text) in NEW {
@@ -227,7 +231,7 @@ fn other_action_can_go_on_without_the_update() {
         h.click_label(&MODAL, t(UiText::ContinueAsIs));
         h.settle();
         let view = dialog(h).expect("вопрос о правках при переходе");
-        assert_eq!(view.title, Phrase::SwitchTitle(&"другая").to_string());
+        assert_eq!(view.title, Phrase::SwitchTitle("другая".into()).to_string());
     });
 }
 

@@ -15,7 +15,10 @@ use super::{
     parse_without_grammar, spans,
     structure::{Block, LineStarts, find_blocks, find_interface_names, visible_folds},
 };
-use crate::{hints::breadcrumbs::Symbol, lang::languages::CustomParser, text::Phrase};
+use crate::{
+    hints::breadcrumbs::Symbol, infra::failure::Failure, lang::languages::CustomParser,
+    text::Phrase,
+};
 
 /// Разобранный текст с деревьями: от него считается следующий разбор.
 pub struct SyntaxTree {
@@ -153,7 +156,7 @@ pub fn parse_snapshot(
     languages: &LanguageChain,
     snapshot: &Snapshot,
     previous: Option<&PreviousParse>,
-) -> Result<ParseResult, String> {
+) -> Result<ParseResult, Failure> {
     let text = snapshot.text();
     if let Some(result) = parse_without_grammar(languages.main(), text.as_bytes()) {
         return Ok(result);
@@ -184,7 +187,7 @@ pub(super) fn parse_whole(
     grammars: &mut Grammars,
     languages: &LanguageChain,
     text: &[u8],
-) -> Result<ParseResult, String> {
+) -> Result<ParseResult, Failure> {
     let lines = LineStarts::new(text);
     let document = parse_document(grammars, languages, (text, &lines), None)?;
 
@@ -196,7 +199,7 @@ fn parse_document(
     languages: &LanguageChain,
     (text, lines): (&[u8], &LineStarts),
     previous: Option<&PreviousParse>,
-) -> Result<Document, String> {
+) -> Result<Document, Failure> {
     let previous = previous.map(|previous| Previous {
         document: &previous.syntax_tree.document,
         text: &previous.syntax_tree.text,
@@ -358,17 +361,15 @@ impl Parse<'_> {
         grammars: &mut Grammars,
         key: LayerKey,
         ranges: Vec<Range<usize>>,
-    ) -> Result<Option<ParsedLayer>, String> {
+    ) -> Result<Option<ParsedLayer>, Failure> {
         let language = key.language;
         let is_first_use = !grammars.contains_key(&language);
         let grammar = match (grammars.entry(language)).or_insert_with(|| Grammar::new(language)) {
             Ok(grammar) => grammar,
             Err(error) if is_first_use => {
-                return Err(Phrase::HighlightFailed {
-                    language: &language.title(),
-                    error: &error,
-                }
-                .to_string());
+                let highlighting = Phrase::HighlightFailed(language.title().into());
+
+                return Err(error.clone().of(highlighting));
             }
             Err(_) => return Ok(None),
         };

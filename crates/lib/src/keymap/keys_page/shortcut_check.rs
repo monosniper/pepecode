@@ -1,8 +1,10 @@
 //! Проверка сочетания, которое пользователь записал для действия: оно свободно, занято, перекрыто
 //! или запрещено.
 
-use pepe_ui::keys::{Context, KeyAction, Shortcut};
-use pepe_ui::text::Phrase;
+use pepe_ui::{
+    keys::{Context, KeyAction, Shortcut},
+    text::{Phrase, shown},
+};
 
 use super::ShortcutCheck;
 use crate::keymap::{self, BindError, Bindings, changeable};
@@ -28,7 +30,7 @@ pub fn verdict(
     shortcut: Shortcut,
 ) -> ShortcutCheck {
     let not_changeable =
-        |action: KeyAction| ShortcutCheck::Forbidden(Phrase::FixedAct(&action.name()).to_string());
+        |action: KeyAction| ShortcutCheck::Forbidden(Phrase::FixedAct(action).to_string());
     let Some(row) = changeable(action) else {
         return not_changeable(action);
     };
@@ -43,15 +45,15 @@ pub fn verdict(
     match keymap.clone().set(action, shortcuts) {
         Err(BindError::TakenByFixed(taken_shortcut, context)) => {
             let reason = Phrase::LockedShortcut {
-                shortcut: &taken_shortcut,
-                context: &context.name(),
+                shortcut: shown(taken_shortcut),
+                context,
             };
             return ShortcutCheck::Forbidden(reason.to_string());
         }
         Err(BindError::TypesText(typed_shortcut, context)) => {
             let reason = Phrase::TypingShortcut {
-                shortcut: &typed_shortcut,
-                context: &context.name(),
+                shortcut: shown(typed_shortcut),
+                context,
             };
             return ShortcutCheck::Forbidden(reason.to_string());
         }
@@ -74,18 +76,18 @@ pub fn verdict(
     }
     for binding in &others {
         for &context in row.contexts {
-            let (context_name, other_name) = (context.name(), binding.act.name());
+            let (context_name, other_name) = (context, binding.act);
             if is_outer_context(context, binding.context, shortcut) {
                 let inner_note = Phrase::WorksHere {
-                    context: &context_name,
-                    act: &other_name,
+                    context: context_name,
+                    act: other_name,
                 };
                 return ShortcutCheck::Overlap(inner_note.to_string());
             }
             if is_outer_context(binding.context, context, shortcut) {
                 let outer_note = Phrase::WorksThere {
-                    context: &binding.context.name(),
-                    act: &other_name,
+                    context: binding.context,
+                    act: other_name,
                 };
                 return ShortcutCheck::Overlap(outer_note.to_string());
             }
@@ -93,8 +95,8 @@ pub fn verdict(
     }
     let neighbor = others.first().map(|binding| {
         Phrase::NeighborHas {
-            context: &binding.context.name(),
-            act: &binding.act.name(),
+            context: binding.context,
+            act: binding.act,
         }
         .to_string()
     });

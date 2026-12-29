@@ -18,7 +18,7 @@ use super::merge_requests::{
 use crate::{
     infra::process::LOCAL_TIMEOUT,
     platform::shell::quoted,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
     vcs::git,
 };
 
@@ -276,7 +276,11 @@ impl ReviewCopy {
             let worktree = &quoted(&worktree.to_string_lossy());
             let commit = &commit;
 
-            return Err(Phrase::LostCommits { commit, worktree }.to_string());
+            return Err(Phrase::LostCommits {
+                commit: shown(commit),
+                worktree: shown(worktree),
+            }
+            .to_string());
         }
         let Some(links) = dependency_links(&request.repository, worktree)? else {
             // Правки в том же запросе git сохраняет сам или отказывается переключать.
@@ -287,7 +291,7 @@ impl ReviewCopy {
             }
 
             return Err(Phrase::EditedReview {
-                worktree: &quoted(&worktree.to_string_lossy()),
+                worktree: shown(quoted(&worktree.to_string_lossy())),
             }
             .to_string());
         };

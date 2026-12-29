@@ -10,8 +10,9 @@
 
 # editing.11.02 ошибка буфера заменена "занят"
 @ texts/clip.rs
--                let error = Phrase::Clipboard(&error).to_string();
-+                let error = pepe_ui::text::t(UiText::ClipboardBusy).to_owned() + &error[..0];
+-                return cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into()));
++                let _ = error;
++                return cx.send(StatusMsg::Fail(pepe_ui::text::t(UiText::ClipboardBusy).into()));
 
 # editing.11.03 метка строк переживает чужую копию
 @ system/clipboard.rs
@@ -172,7 +173,7 @@
 
 # editing.11.33 запаниковавшее чтение молчит
 @ exec/component/context.rs
--                Answer::Failed => Err(t(UiText::ClipboardStopped).into()),
+-                Answer::Failed => Err(UiText::ClipboardStopped.into()),
 +                Answer::Failed => Ok(None),
 
 # editing.11.34 ждущие вставки переживают сброс

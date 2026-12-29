@@ -7,6 +7,7 @@ pub mod msg;
 mod save_as;
 pub mod view;
 
+use pepe_lib::infra::failure::Failure;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     path::PathBuf,
@@ -15,8 +16,7 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use pepe_lib::infra::panics::internal_error;
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use crate::{
     exec::{
@@ -225,14 +225,14 @@ fn write_snapshot(
             overwrite,
         },
         Err(WriteError::Changed) => WriteResult::Refused(current_stamp()),
-        Err(WriteError::Io(error)) => WriteResult::Failed(error.to_string()),
+        Err(WriteError::Io(error)) => WriteResult::Failed(error.into()),
     }
 }
 
 /// Пишет файл, который не открыт, если с чтения он на диске не изменился.
 fn write_closed(system: &dyn System, write: &ClosedFileWrite) -> WriteResult {
     match system.stamp(write.snapshot.path()) {
-        Err(error) => WriteResult::Failed(error.to_string()),
+        Err(error) => WriteResult::Failed(error.into()),
         Ok(stamp) if AskedFile(stamp) != write.read_file => WriteResult::Refused(stamp),
         Ok(_) => write_snapshot(
             system,
@@ -279,7 +279,7 @@ impl Disk {
             };
             let is_checked = known_stamp.is_some() || asked_file.is_some();
             let checked_file = match is_checked.then(|| system.stamp(&file)) {
-                Some(Err(error)) => return WriteResult::Failed(error.to_string()),
+                Some(Err(error)) => return WriteResult::Failed(error.into()),
                 Some(Ok(Some(stamp))) if !is_known(stamp) => {
                     match compare(system, &file, previous_content.as_slice()) {
                         DiskState::OurContent { .. } => Some(AskedFile(Some(stamp))),
@@ -391,10 +391,10 @@ impl Disk {
         summary.is_truncated |= text_summary.is_truncated;
         for path in files {
             if cx.read::<Text>(&path).is_some_and(|text| text.is_dirty) {
-                let reason = t(UiText::ChangedMeanwhile);
+                let reason = UiText::ChangedMeanwhile;
                 summary
                     .errors
-                    .push(replacement.failure_message(&path, reason));
+                    .push(replacement.failure(&path, reason.into()));
                 continue;
             }
             *files_left += 1;
@@ -417,7 +417,7 @@ impl Disk {
     fn file_replaced(
         &mut self,
         path: &PathBuf,
-        answer: Answer<Result<usize, String>>,
+        answer: Answer<Result<usize, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         if let Some((files_left, summary)) = &mut self.project_replace {
@@ -430,9 +430,9 @@ impl Disk {
                 }
                 Answer::Fresh(Err(error)) => summary.errors.push(error),
                 Answer::Cached(_) | Answer::Failed => {
-                    summary
-                        .errors
-                        .push(format!("{}: {}", path.display(), internal_error()));
+                    let file = Phrase::OfFile(shown(path.display()));
+                    let failure = Failure::from(UiText::InternalError).of(file);
+                    summary.errors.push(failure);
                 }
             }
         }
@@ -482,7 +482,7 @@ impl Component for Disk {
                 self.check_everything(cx)
             }
             DiskMsg::WatchEvent(WatchEvent::Refused(error)) => {
-                cx.send(StatusMsg::Fail(Phrase::NotWatched(&error).to_string()));
+                cx.send(StatusMsg::Fail(error.into()));
             }
             DiskMsg::RecentWriteChecked(answer) => self.recent_write_checked(answer, cx),
             DiskMsg::Checked {
@@ -550,7 +550,7 @@ impl Component for Disk {
                 cx.answer_with_query(responder, query, |answer| {
                     DiskReply::Settings(match answer {
                         Answer::Fresh(write_result) => write_result,
-                        Answer::Cached(_) | Answer::Failed => Err(internal_error().into()),
+                        Answer::Cached(_) | Answer::Failed => Err(UiText::InternalError.into()),
                     })
                 });
             }
@@ -563,7 +563,7 @@ impl Component for Disk {
                     DiskReply::ClosedFile(match answer {
                         Answer::Fresh(result) => result,
                         Answer::Cached(_) | Answer::Failed => {
-                            WriteResult::Failed(internal_error().into())
+                            WriteResult::Failed(UiText::InternalError.into())
                         }
                     })
                 });

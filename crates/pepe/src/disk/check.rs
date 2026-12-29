@@ -23,9 +23,9 @@ use pepe_core::IndentationLayer;
 use pepe_lib::{
     diag::COPY_PREFIX,
     files::{disk::save::is_temporary, untitled::is_untitled},
-    infra::panics::internal_error,
+    infra::{failure::Failure, panics::internal_error},
 };
-use pepe_ui::text::Phrase;
+use pepe_ui::text::{Phrase, shown};
 use std::{
     collections::BTreeSet,
     io,
@@ -44,7 +44,7 @@ pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent
         Ok(content) => content,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return DiskState::Gone,
         Err(error) => {
-            let error = Some(error.to_string());
+            let error = Some(Failure::from(error));
 
             return DiskState::Unreadable { stamp, error };
         }
@@ -271,8 +271,8 @@ impl Disk {
                 }
                 self.conflicts.remove(&path, cx);
                 if let Some(error) = error {
-                    let (path, error) = (&path.display(), &error);
-                    cx.send(StatusMsg::Fail(Phrase::NotRead { path, error }.to_string()));
+                    let failure = error.of(Phrase::NotRead(shown(path.display())));
+                    cx.send(StatusMsg::Fail(failure.into()));
                 }
             }
         }
@@ -306,7 +306,7 @@ impl Disk {
             DiskState::ForeignContent { buffer, stamp, .. }
                 if text.is_supported && !buffer.is_supported() && !buffer.is_pointer() =>
             {
-                let message = Phrase::NoLongerText(&path.display()).to_string();
+                let message = Phrase::NoLongerText(shown(path.display())).to_string();
                 self.unreadable.insert(path, stamp);
                 cx.send(StatusMsg::Show(message));
             }
@@ -388,7 +388,8 @@ impl Disk {
             error: Some(error), ..
         } = &disk_state
         {
-            cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
+            let failure = error.clone().of(Phrase::OfFile(shown(path.display())));
+            cx.send(StatusMsg::Fail(failure.into()));
         }
         self.apply_disk_state(path, revision, disk_state, cx);
     }

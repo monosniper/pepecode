@@ -1,14 +1,29 @@
 //! Ключи фраз интерфейса с подстановками и числом. Сами фразы лежат в файле языка.
 
-use std::fmt::{self, Display};
+use std::{
+    fmt::{self, Display},
+    sync::Arc,
+};
 
-use super::{UiLanguage, UiText, en, language, ru};
+use super::{UiLanguage, UiText, Wording, en, language, ru};
+use crate::keys::{Context, KeyAction};
 
-/// Фраза интерфейса с подстановками. Показывается через `Display` (`format!`, `to_string`).
-#[derive(Clone, Copy)]
-pub enum Phrase<'a> {
+/// Фраза интерфейса с подстановками. Хранит сами подстановки, а текст составляет при показе
+/// (`Display`), поэтому на другом языке та же фраза читается сразу. Подстановка - имя, число или
+/// другие слова интерфейса (`Wording`): сырому тексту ошибки места в ней нет, он идёт рядом
+/// подробностями.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Phrase {
+    /// Что не вышло и почему: обе части - слова интерфейса.
+    Because {
+        text: Arc<Wording>,
+        reason: Arc<Wording>,
+    },
+    ErrorAtLine(usize),
+    /// Канал, сокет или устройство: копировать нечего.
+    NotRegularFile(Arc<str>),
     AndMore(usize),
-    Version(&'a str),
+    Version(Arc<str>),
     OfTotal {
         at: usize,
         total: usize,
@@ -19,14 +34,14 @@ pub enum Phrase<'a> {
         files: usize,
     },
     /// Директория, поддиректории которой перечислены.
-    InsideDirectory(&'a str),
+    InsideDirectory(Arc<str>),
     /// Область поиска в плашке: директория (пустая - корень проекта), с вложенными ли, и маска.
     SearchScope {
-        directory: Option<(&'a str, bool)>,
-        mask: &'a str,
+        directory: Option<(Arc<str>, bool)>,
+        mask: Arc<str>,
     },
     /// Директория, в которой откроется поиск.
-    DirectoryWithNested(&'a str),
+    DirectoryWithNested(Arc<str>),
     Page(usize),
     FoldedLines(usize),
     Count(CountNoun, usize),
@@ -37,45 +52,35 @@ pub enum Phrase<'a> {
     },
     /// Название вкладки без файла.
     Untitled(usize),
-    SaveUntitledQuestion(&'a dyn Display),
+    SaveUntitledQuestion(Arc<str>),
     UntitledWillBeLost {
         lines: usize,
     },
     EditCount(usize),
     LineCount(usize),
-    SavedTo(&'a dyn Display),
-    /// Системное окно сохранения не открылось.
-    NoSaveDialog(&'a dyn Display),
-    /// Системное окно выбора директории или программы не открылось.
-    NoFileDialog(&'a dyn Display),
+    SavedTo(Arc<str>),
     /// Не ответила служба системы, без которой действие невозможно.
-    NeedsService {
-        service: &'a dyn Display,
-        error: &'a dyn Display,
-    },
+    NeedsService(Arc<str>),
     /// Буфер обмена есть только в этой оконной системе.
-    ClipboardNeeds(&'a dyn Display),
+    ClipboardNeeds(Arc<str>),
     /// Файл, поверх которого сохраняют, открыт в другой вкладке с правками.
-    TargetIsEdited(&'a dyn Display),
+    TargetIsEdited(Arc<str>),
     /// Итог форматирования; строк может быть и ноль.
     Formatted {
-        source: &'a dyn Display,
+        source: Arc<str>,
         lines: usize,
     },
-    NotFormatted(&'a dyn Display),
-    SavedNotFormatted(&'a dyn Display),
-    NothingFormats(&'a dyn Display),
-    SetUpFormatting(&'a dyn Display),
+    NotFormatted(Arc<str>),
+    NothingFormats(Arc<str>),
+    SetUpFormatting(Arc<str>),
     ToLine(usize),
-    ErrorAtLine {
-        line: usize,
-        error: &'a dyn Display,
-    },
-    ServerIsOff(&'a dyn Display),
+    ServerIsOff(Arc<str>),
     FormatLines(usize),
+    /// Нет ни сервера, как сказано в этих словах, ни программы форматирования.
+    NoProgramEither(Arc<Wording>),
     /// Выделение расширено до файла: программа не форматирует часть.
-    WholeFile(&'a dyn Display),
-    FormatBy(&'a dyn Display),
+    WholeFile(Arc<str>),
+    FormatBy(Arc<str>),
     SaveAnd {
         count: usize,
         exit: bool,
@@ -87,7 +92,7 @@ pub enum Phrase<'a> {
     },
     SaveWithout {
         count: usize,
-        skipped_note: &'a dyn Display,
+        skipped_note: Arc<str>,
     },
     SaveOf {
         count: usize,
@@ -96,126 +101,103 @@ pub enum Phrase<'a> {
     ForAllTaken(usize),
     /// Архив распакован, кроме записей, пути которых выходят за директорию.
     UnpackedPartly {
-        target: &'a dyn Display,
+        target: Arc<str>,
         skipped_count: usize,
     },
     /// Перенос между файловыми системами: копия готова, а источник удалён не до конца.
-    SourceRemains {
-        name: &'a str,
-        error: &'a dyn Display,
-    },
-    NotCopied {
-        name: &'a str,
-        reason: &'a str,
-    },
-    CheckCopyFailed {
-        name: &'a str,
-        error: &'a dyn Display,
-    },
+    SourceRemains(Arc<str>),
+    CheckCopyFailed(Arc<str>),
     /// Коммиты рабочего каталога просмотра, на которые не указывает ни одна ссылка.
     LostCommits {
-        commit: &'a str,
-        worktree: &'a dyn Display,
+        commit: Arc<str>,
+        worktree: Arc<str>,
     },
     /// Незакоммиченные правки в копии просмотра `worktree`, которую просят переключить.
     EditedReview {
-        worktree: &'a dyn Display,
+        worktree: Arc<str>,
     },
     RescueFound(usize),
     /// Копии несохранённых правок, которые не прочитались: их пути.
-    RescueUnreadable(&'a dyn Display),
+    RescueUnreadable(Arc<str>),
     /// Файл больше не текст, и его несохранённые правки не вернуть: копия осталась.
     /// Ссылка не на сайт и не на почту.
-    LinkRefused(&'a dyn Display),
+    LinkRefused(Arc<str>),
     /// Git не сказал, какие строки файла изменены.
-    ChangedLinesUnknown(&'a dyn Display),
+    ChangedLinesUnknown(Arc<str>),
     /// Итог замены по проекту, в котором файлов больше предела обхода.
-    ReplaceTruncated(&'a dyn Display),
-    RescueNotText(&'a dyn Display),
+    ReplaceTruncated(Arc<Wording>),
+    RescueNotText(Arc<str>),
     /// Файл записан не до конца, и прежний текст в него не вернулся. `old_text` и `new_text` - файлы
     /// с прежним и новым текстом.
     FileSpoiled {
-        error: &'a dyn Display,
-        old_text: &'a dyn Display,
-        new_text: &'a dyn Display,
+        old_text: Arc<str>,
+        new_text: Arc<str>,
     },
-    SettingsUnreadable(&'a dyn Display),
-    NoColor(&'a dyn Display),
-    BadColor(&'a dyn Display),
+    NoColor(Arc<str>),
+    BadColor(Arc<str>),
     SettingsLine {
         line: usize,
-        problem: &'a dyn Display,
+        problem: Arc<Wording>,
     },
-    NoTheme(&'a dyn Display),
-    NoStyle(&'a dyn Display),
-    NoLanguage(&'a dyn Display),
-    BadScope(&'a dyn Display),
-    BadFontSize(&'a dyn Display),
-    BadCodeSize(&'a dyn Display),
-    BadIndent(&'a dyn Display),
-    BadTabWidth(&'a dyn Display),
-    BadGitlabHost(&'a dyn Display),
-    NoSetting(&'a dyn Display),
-    NoCheckSetting(&'a dyn Display),
-    UnknownModule(&'a dyn Display),
-    NoAct(&'a dyn Display),
-    BadShortcut(&'a dyn Display),
-    FixedAct(&'a dyn Display),
+    NoTheme(Arc<str>),
+    NoStyle(Arc<str>),
+    NoLanguage(Arc<str>),
+    BadScope(Arc<str>),
+    BadFontSize(Arc<str>),
+    BadCodeSize(Arc<str>),
+    BadIndent(Arc<str>),
+    BadTabWidth(Arc<str>),
+    BadGitlabHost(Arc<str>),
+    NoSetting(Arc<str>),
+    NoCheckSetting(Arc<str>),
+    UnknownModule(Arc<str>),
+    NoAct(Arc<str>),
+    BadShortcut(Arc<str>),
+    FixedAct(KeyAction),
     LockedShortcut {
-        shortcut: &'a dyn Display,
-        context: &'a dyn Display,
+        shortcut: Arc<str>,
+        context: Context,
     },
     TypingShortcut {
-        shortcut: &'a dyn Display,
-        context: &'a dyn Display,
+        shortcut: Arc<str>,
+        context: Context,
     },
     ShortcutCollision {
-        shortcut: &'a dyn Display,
-        context: &'a dyn Display,
-        first: &'a dyn Display,
-        second: &'a dyn Display,
+        shortcut: Arc<str>,
+        context: Context,
+        first: KeyAction,
+        second: KeyAction,
     },
     OnOff {
-        subject: &'a dyn Display,
-        value: &'a dyn Display,
+        subject: UiText,
+        value: Arc<str>,
     },
-    CheckCode(&'a dyn Display),
+    CheckCode(Arc<str>),
     Missing(usize),
     NeedFor {
-        purpose: &'a dyn Display,
-        subject: &'a dyn Display,
+        purpose: Arc<Wording>,
+        subject: Arc<str>,
     },
     /// Файл грамматики с этим именем.
-    GrammarOf(&'a dyn Display),
-    SystemPackage(&'a dyn Display),
-    ForArchives(&'a dyn Display),
-    ForServer(&'a dyn Display),
-    ForHighlight(&'a dyn Display),
-    NotInstalledBecause(&'a dyn Display),
+    GrammarOf(Arc<str>),
+    SystemPackage(Arc<str>),
+    ForArchives(Arc<str>),
+    ForServer(Arc<str>),
+    ForHighlight(Arc<str>),
     /// Нет программы, через которую доступна связка ключей: её имя и как её поставить.
     KeyringNeeds {
-        program: &'a dyn Display,
-        install: &'a dyn Display,
+        program: Arc<str>,
+        install: Arc<str>,
     },
-    /// Пакет не установился; `error` бывает пустым.
-    PackageNotInstalled {
-        package: &'a dyn Display,
-        error: &'a dyn Display,
-    },
-    ServerFor(&'a dyn Display),
-    HighlightFor(&'a dyn Display),
-    CopiedText(&'a dyn Display),
-    CodeSizeIs(&'a dyn Display),
-    SettingsNotWritten(&'a dyn Display),
-    /// Ядро отказалось следить за каталогом.
-    NotWatched(&'a dyn Display),
+    PackageNotInstalled(Arc<str>),
+    ServerFor(Arc<str>),
+    HighlightFor(Arc<str>),
+    CopiedText(Arc<str>),
+    CodeSizeIs(Arc<str>),
     /// Своя проверка не выполнена: её прежние замечания остаются.
-    CheckNotRun {
-        check: &'a dyn Display,
-        reason: &'a dyn Display,
-    },
+    CheckNotRun(Arc<str>),
     ExitCode(i32),
-    Seconds(&'a dyn Display),
+    Seconds(Arc<str>),
     PageOf {
         page: usize,
         pages: usize,
@@ -224,9 +206,9 @@ pub enum Phrase<'a> {
         chars: usize,
         lines: usize,
     },
-    ChangedOutside(&'a dyn Display),
+    ChangedOutside(Arc<str>),
     NotWrittenFiles {
-        first: &'a dyn Display,
+        first: Arc<Wording>,
         count: usize,
     },
     PatternError {
@@ -241,7 +223,7 @@ pub enum Phrase<'a> {
     /// `undo` - сочетание, которое отменит переименование во всех файлах; пустое - не называть.
     Renamed {
         files: usize,
-        undo: &'a str,
+        undo: Arc<str>,
     },
     RenameUndone(usize),
     RenameRedone(usize),
@@ -263,37 +245,33 @@ pub enum Phrase<'a> {
     PlacesInThisFile(usize),
     /// Номер строки после имени файла.
     AtLine(usize),
-    NextPlace(&'a str),
+    NextPlace(Arc<str>),
     /// Имена в файле с тех пор изменены, и вернуть можно не все.
     NamesEdited {
-        path: &'a dyn Display,
+        path: Arc<str>,
         count: usize,
     },
-    NotRenamed(&'a dyn Display),
     NotReplaced {
-        done: &'a dyn Display,
-        failed: &'a dyn Display,
+        done: Arc<Wording>,
+        failures: Arc<[Wording]>,
     },
-    NotRead {
-        path: &'a dyn Display,
-        error: &'a dyn Display,
-    },
+    NotRead(Arc<str>),
     /// Что добавляется к имени копии с этим номером, перед расширением.
     CopyName(usize),
-    Exists(&'a dyn Display),
-    NoRights(&'a dyn Display),
+    Exists(Arc<str>),
+    NoRights(Arc<str>),
     /// Файлы, взятые в дереве для вставки: вырезаны ли, сколько их и сочетание вставки.
     Clipped {
         is_cut: bool,
         count: usize,
-        paste: &'a dyn Display,
+        paste: Arc<str>,
     },
-    NoLongerText(&'a dyn Display),
-    BadName(&'a dyn Display),
-    UnsavedIn(&'a dyn Display),
+    NoLongerText(Arc<str>),
+    BadName(Arc<str>),
+    UnsavedIn(Arc<str>),
     Act {
         act: UiText,
-        name: &'a dyn Display,
+        name: Arc<str>,
     },
     ActCount {
         act: UiText,
@@ -301,46 +279,45 @@ pub enum Phrase<'a> {
     },
     Done {
         is_undo: bool,
-        operation: &'a dyn Display,
+        operation: Arc<Wording>,
     },
     NotDone {
         is_undo: bool,
-        operation: &'a dyn Display,
-        reason: &'a dyn Display,
+        operation: Arc<Wording>,
     },
-    NotInPlace(&'a dyn Display),
-    PlaceTaken(&'a dyn Display),
-    Gone(&'a dyn Display),
-    ChangedSince(&'a dyn Display),
-    NotInTrash(&'a dyn Display),
-    NotSaved {
-        path: &'a dyn Display,
-        error: &'a dyn Display,
-    },
+    NotInPlace(Arc<str>),
+    PlaceTaken(Arc<str>),
+    Gone(Arc<str>),
+    ChangedSince(Arc<str>),
+    NotInTrash(Arc<str>),
+    NotRestored(Arc<str>),
+    /// Имя файла, о котором сказано дальше: "a.rs: нет прав".
+    OfFile(Arc<str>),
+    NotSaved(Arc<str>),
     /// Текст с большой буквы.
-    Capitalized(&'a str),
-    VersionIsOut(&'a dyn Display),
-    YouHaveVersion(&'a dyn Display),
-    DownloadOf(&'a dyn Display),
-    InstallationOf(&'a dyn Display),
+    Capitalized(Arc<Wording>),
+    VersionIsOut(Arc<str>),
+    YouHaveVersion(Arc<str>),
+    DownloadOf(Arc<str>),
+    InstallationOf(Arc<str>),
     /// Версия установлена и ждёт перезапуска.
-    VersionInstalled(&'a dyn Display),
+    VersionInstalled(Arc<str>),
     /// Сколько мегабайт скачано.
     MegabytesOf {
         done: usize,
         total: usize,
     },
-    /// Обновить не удалось: причина с большой буквы и версия, которая работает.
+    /// Обновить не удалось: почему и какая версия работает.
     OldVersionWorks {
-        reason: &'a dyn Display,
-        version: &'a dyn Display,
+        failure: Arc<Wording>,
+        version: Arc<str>,
     },
     /// Сколько изменений не поместилось.
     More(usize),
     /// Версия и день её выпуска: год, месяц, день.
-    VersionOf(&'a dyn Display, (u16, u8, u8)),
+    VersionOf(Arc<str>, (u16, u8, u8)),
     /// Версия и коммит её сборки.
-    VersionOfCommit(&'a dyn Display, &'a dyn Display),
+    VersionOfCommit(Arc<str>, Arc<str>),
     /// Дата в колонке и подписи авторов строк.
     Date {
         year: u64,
@@ -356,137 +333,110 @@ pub enum Phrase<'a> {
         hour: u8,
         minute: u8,
     },
-    CheckFailed(&'a dyn Display),
-    UpdateFailedBecause(&'a dyn Display),
     /// Нет связи с узлом.
-    NoConnectionTo(&'a dyn Display),
-    /// Каталог версий закрыт для записи; с причиной от системы.
-    VersionsNotWritable(&'a dyn Display),
-    /// Скачанная версия не запустилась; с её сообщением.
-    VersionDoesNotStart(&'a dyn Display),
+    NoConnectionTo(Arc<str>),
     /// Ключ командной строки, которого редактор не знает.
-    UnknownFlag(&'a dyn Display),
-    TrashFailed {
-        path: &'a dyn Display,
-        reason: &'a dyn Display,
-    },
-    NotStarted {
-        program: &'a dyn Display,
-        error: &'a dyn Display,
-    },
-    ExitUnknown {
-        program: &'a dyn Display,
-        error: &'a dyn Display,
-    },
-    NoAnswerIn(&'a dyn Display),
-    GitSettingRefused(&'a dyn Display),
-    NoProgram(&'a dyn Display),
+    UnknownFlag(Arc<str>),
+    NotTrashed(Arc<str>),
+    NotStarted(Arc<str>),
+    ProgramFailed(Arc<str>),
+    ExitUnknown(Arc<str>),
+    NoAnswerIn(Arc<str>),
+    GitSettingRefused(Arc<str>),
+    NoProgram(Arc<str>),
     FileOverMb(u64),
-    ServerSays(&'a dyn Display),
     /// Сервер остановлен: что случилось и какое сочетание запустит его заново.
     ServerRestartsBy {
-        failure: &'a dyn Display,
-        key: &'a dyn Display,
+        failure: Arc<Wording>,
+        key: Arc<str>,
     },
-    OpenBy(&'a dyn Display),
+    OpenBy(Arc<str>),
     RowNotButton {
-        enter: &'a dyn Display,
-        tab: &'a dyn Display,
+        enter: Arc<str>,
+        tab: Arc<str>,
     },
     CodeSizeNote {
-        wheel: &'a dyn Display,
-        reset: &'a dyn Display,
+        wheel: Arc<str>,
+        reset: Arc<str>,
     },
     /// Встроенный шрифт в списке шрифтов.
-    BuiltInFont(&'a dyn Display),
+    BuiltInFont(Arc<str>),
     /// Выбранного шрифта кода в системе нет.
-    CodeFontMissing(&'a dyn Display),
+    CodeFontMissing(Arc<str>),
     /// Подвал списка шрифтов: клавиши выбора и закрытия.
     FontListNote {
-        accept: &'a dyn Display,
-        close: &'a dyn Display,
+        accept: Arc<str>,
+        close: Arc<str>,
     },
-    WrapNote(&'a dyn Display),
+    WrapNote(Arc<str>),
     ServerGives {
-        definition: &'a dyn Display,
-        implementation: &'a dyn Display,
-        usages: &'a dyn Display,
+        definition: Arc<str>,
+        implementation: Arc<str>,
+        usages: Arc<str>,
     },
     NothingToPaste {
-        copy: &'a dyn Display,
-        cut_shortcut: &'a dyn Display,
+        copy: Arc<str>,
+        cut_shortcut: Arc<str>,
     },
-    SaveBeforeProject(&'a dyn Display),
+    SaveBeforeProject(Arc<str>),
     /// Отказ сменить ветку: сочетание сохранения; пустое, если его нет.
-    SaveBeforeBranch(&'a dyn Display),
-    ServerNotInstalled {
-        name: &'a dyn Display,
-        reason: &'a dyn Display,
-    },
-    ServerNeeds(&'a dyn Display),
-    DownloadFailed(&'a dyn Display),
-    BadServerFolder(&'a dyn Display),
+    SaveBeforeBranch(Arc<str>),
+    ServerNotInstalled(Arc<str>),
+    ServerNeeds(Arc<str>),
+    BadServerFolder(Arc<str>),
     /// Подсказка, когда команды установки программы нет.
-    InstallProgram(&'a dyn Display),
-    BadServerInstall(&'a dyn Display),
-    ServerPackageNeedsVersion(&'a dyn Display),
+    InstallProgram(Arc<str>),
+    BadServerInstall(Arc<str>),
+    ServerPackageNeedsVersion(Arc<str>),
     WalkLimit(usize),
     OfFiles {
         found_count: usize,
         files: usize,
     },
     Symbols(usize),
-    BranchIs(&'a dyn Display),
+    BranchIs(Arc<str>),
     Locals(usize),
-    BadBranchName(&'a dyn Display),
-    NoTrashUndo(&'a dyn Display),
-    InstallMayGoOn(&'a dyn Display),
-    WatchStopped(&'a dyn Display),
+    BadBranchName(Arc<str>),
+    NoTrashUndo(Arc<str>),
+    InstallMayGoOn(Arc<Wording>),
     /// Файл больше предела сервера языка, в мегабайтах.
     FileTooLargeForServer(usize),
-    ServerNotAsked(&'a dyn Display),
-    NoServerFor(&'a dyn Display),
-    Opening(&'a dyn Display),
+    NoServerFor(Arc<str>),
+    Opening(Arc<str>),
     OnlyInLibraries(usize),
     Overrides {
-        owner: &'a str,
-        method: &'a str,
+        owner: Arc<str>,
+        method: Arc<str>,
     },
     Implements {
-        owner: &'a str,
-        method: &'a str,
+        owner: Arc<str>,
+        method: Arc<str>,
     },
     OverriddenIn(usize),
-    Deprecated(&'a dyn Display),
-    NoGrammarFile(&'a dyn Display),
-    GrammarFailed {
-        name: &'a dyn Display,
-        error: &'a dyn Display,
-    },
+    Deprecated(Arc<str>),
+    NoGrammarFile(Arc<str>),
+    GrammarFailed(Arc<str>),
     GrammarAbi {
-        name: &'a dyn Display,
+        name: Arc<str>,
         abi: usize,
         min: usize,
         max: usize,
     },
-    Package(&'a dyn Display),
-    HighlightFailed {
-        language: &'a dyn Display,
-        error: &'a dyn Display,
-    },
+    Package(Arc<str>),
+    HighlightFailed(Arc<str>),
+    /// Нет программы, которую ставит этот системный пакет.
     NeedPackage {
-        error: &'a dyn Display,
-        package: &'a str,
+        program: Arc<str>,
+        package: Arc<str>,
     },
-    UnpackToFile(&'a dyn Display),
-    UnpackToFolder(&'a dyn Display),
-    AfterUnpack(&'a dyn Display),
-    Unpacked(&'a dyn Display),
-    NotUnpacked(&'a dyn Display),
-    ArchiveOver(&'a dyn Display),
+    UnpackToFile(Arc<str>),
+    UnpackToFolder(Arc<str>),
+    AfterUnpack(Arc<str>),
+    Unpacked(Arc<str>),
+    ArchiveOver(Arc<str>),
     ArchiveFiles(usize),
     OutputOverMb {
-        program: &'a dyn Display,
+        program: Arc<str>,
         megabytes: usize,
     },
     PictureTooBig {
@@ -496,19 +446,16 @@ pub enum Phrase<'a> {
     PreviewTooBig(usize),
     SplitTo(f32),
     ShownFirst(usize),
-    Clipboard(&'a dyn Display),
-    ReadFailed(&'a dyn Display),
-    SecondWindowFailed(&'a dyn Display),
-    WindowNotOpened(&'a dyn Display),
-    Unencodable(&'a dyn Display, char),
+    ReadFailed(Arc<str>),
+    Unencodable(Arc<str>, char),
     NotInEncoding {
         sign: char,
-        encoding: &'a dyn Display,
+        encoding: Arc<str>,
     },
-    RereadIn(&'a dyn Display),
+    RereadIn(Arc<str>),
     NotReadIn {
-        path: &'a dyn Display,
-        encoding: &'a dyn Display,
+        path: Arc<str>,
+        encoding: Arc<str>,
     },
     /// Номер перегрузки в подсказке параметров и их число.
     Overload {
@@ -520,65 +467,65 @@ pub enum Phrase<'a> {
     /// Сегмент действий с ошибками в файле настроек и их число.
     KeyErrors(usize),
     /// Поиск по нажатию ничего не нашёл для этого сочетания.
-    NothingOn(&'a dyn Display),
+    NothingOn(Arc<str>),
     /// Сочетание уже назначено другому действию того же места.
-    ShortcutTakenBy(&'a dyn Display),
+    ShortcutTakenBy(Arc<[KeyAction]>),
     /// Сочетание назначается действию вложенного места: там сработает оно, а выше - `act`.
     WorksHere {
-        context: &'a dyn Display,
-        act: &'a dyn Display,
+        context: Context,
+        act: KeyAction,
     },
     /// Сочетание назначается действию внешнего места, но во вложенном сработает `act`.
     WorksThere {
-        context: &'a dyn Display,
-        act: &'a dyn Display,
+        context: Context,
+        act: KeyAction,
     },
     /// Во вложенном месте это сочетание отдано другому действию.
     OverlappedBy {
-        context: &'a dyn Display,
-        act: &'a dyn Display,
+        context: Context,
+        act: KeyAction,
     },
     /// Сочетание по умолчанию пользователь отдал другому действию.
-    TakenBy(&'a dyn Display),
+    TakenBy(KeyAction),
     /// Сочетание есть и у действия соседнего места: они друг другу не мешают.
     NeighborHas {
-        context: &'a dyn Display,
-        act: &'a dyn Display,
+        context: Context,
+        act: KeyAction,
     },
     /// Сочетание снято с другого действия и назначено этому.
     TakenFrom {
-        shortcut: &'a dyn Display,
-        act: &'a dyn Display,
+        shortcut: Arc<str>,
+        acts: Arc<[KeyAction]>,
     },
     /// Сколько действий изменено.
     ChangedCount(usize),
     PushTo {
-        branch: &'a dyn Display,
-        upstream: &'a dyn Display,
+        branch: Arc<str>,
+        upstream: Arc<str>,
     },
     /// `remote` - имя удалённого, если его надо назвать, иначе пусто; у `Fetched` и
     /// `BranchNotOnServer` так же.
     PushNew {
-        branch: &'a dyn Display,
-        remote: &'a str,
+        branch: Arc<str>,
+        remote: Arc<str>,
     },
-    PushToRemote(&'a dyn Display),
-    UpdateFrom(&'a dyn Display),
-    FetchFrom(&'a dyn Display),
-    Fetched(&'a str),
-    BranchNotOnServer(&'a str),
-    BranchNotFetched(&'a dyn Display),
+    PushToRemote(Arc<str>),
+    UpdateFrom(Arc<str>),
+    FetchFrom(Arc<str>),
+    Fetched(Arc<str>),
+    BranchNotOnServer(Arc<str>),
+    BranchNotFetched(Arc<str>),
     Pushed {
-        branch: &'a dyn Display,
+        branch: Arc<str>,
         count: usize,
     },
     Updated {
-        branch: &'a dyn Display,
+        branch: Arc<str>,
         count: usize,
     },
     /// Обновление ветки `branch` прервано, когда из `total` файлов записано `written`.
     UnfinishedUpdate {
-        branch: &'a dyn Display,
+        branch: Arc<str>,
         written: usize,
         total: usize,
     },
@@ -594,13 +541,11 @@ pub enum Phrase<'a> {
     MergeStopped(usize),
     MoreCommits(usize),
     CommitFiles(usize),
-    Committed(&'a dyn Display),
+    Committed(Arc<str>),
     Lasted(f64),
-    IndexRefused(&'a dyn Display),
-    NotReverted(&'a dyn Display),
-    MergeInto(&'a dyn Display),
-    NewBranchFrom(&'a dyn Display),
-    SwitchTitle(&'a dyn Display),
+    MergeInto(Arc<str>),
+    NewBranchFrom(Arc<str>),
+    SwitchTitle(Arc<str>),
     UncommittedFiles(usize),
     EditsStay(usize),
     ShownBranches {
@@ -608,13 +553,13 @@ pub enum Phrase<'a> {
         total: usize,
     },
     MoreBranches(usize),
-    BranchWithEdits(&'a dyn Display),
+    BranchWithEdits(Arc<str>),
     BranchDeleted {
-        name: &'a dyn Display,
-        hash: &'a dyn Display,
+        name: Arc<str>,
+        hash: Arc<str>,
     },
     OnlyHere {
-        name: &'a dyn Display,
+        name: Arc<str>,
         count: usize,
     },
     ChangeNumber {
@@ -647,65 +592,80 @@ pub enum Phrase<'a> {
     PointMade {
         days: usize,
     },
-    PointFailed(&'a dyn Display),
-    SincePoint(&'a dyn Display),
-    BeforeFileRevert(&'a dyn Display),
+    SincePoint(Arc<str>),
+    BeforeFileRevert(Arc<str>),
     RevertAllNote {
         files: usize,
-        time: &'a dyn Display,
+        time: Arc<str>,
     },
     LineHistory(usize),
     LinesHistory {
         first: usize,
         last: usize,
     },
-    HistoryOf(&'a dyn Display),
+    HistoryOf(Arc<str>),
     PickStopped(usize),
     RevertStopped(usize),
     CommitCount(usize),
-    NoRecentRequest(&'a dyn Display),
+    NoRecentRequest(Arc<str>),
     FilesIn(usize),
     RequestInStatus(u64),
     UntouchedInRequest(u64),
-    SshWorks(&'a dyn Display),
-    GhSignedIn(&'a dyn Display),
+    SshWorks(Arc<str>),
+    GhSignedIn(Arc<str>),
     /// Последний день токена: год, месяц, день.
     TokenUntil((u16, u8, u8)),
     CheckedAt {
         hour: u8,
         minute: u8,
     },
-    TokenNotSaved(&'a dyn Display),
-    TokenNotForgotten(&'a dyn Display),
-    TokenNotChecked(&'a dyn Display),
     /// Правки ветки лежат в этой записи `git stash`.
-    EditsInStash(&'a dyn Display),
+    EditsInStash(Arc<str>),
     HttpStatus(u16),
     /// Сдвиг подмодуля: записанный и текущий коммит.
     SubmoduleShift {
-        old: &'a str,
-        new: &'a str,
+        old: Arc<str>,
+        new: Arc<str>,
     },
     /// Первый коммит нового подмодуля или последний убранного.
-    SubmoduleCommit(&'a str),
+    SubmoduleCommit(Arc<str>),
     /// Содержимое файла лежит на сервере: что это, формат и размер.
     LfsOnServer {
         kind: LfsKind,
-        facts: &'a str,
+        facts: Arc<str>,
     },
     LfsNeedsProgram {
         kind: LfsKind,
-        facts: &'a str,
+        facts: Arc<str>,
         /// Путь программы из настроек; пустой - её искали в `PATH`.
-        program: &'a str,
+        program: Arc<str>,
     },
     LfsProgress {
-        done: &'a str,
-        total: &'a str,
-        remote: &'a str,
+        done: Arc<str>,
+        total: Arc<str>,
+        remote: Arc<str>,
     },
-    LfsPulled(&'a dyn Display),
-    ChooseProgram(&'a dyn Display),
+    LfsPulled(Arc<str>),
+    ChooseProgram(Arc<str>),
+}
+
+/// Подстановка фразы из того, что показывается: имени, пути, числа.
+pub fn shown(value: impl Display) -> Arc<str> {
+    value.to_string().into()
+}
+
+/// Названия действий через запятую; кавычки вокруг всего списка ставит фраза.
+pub(super) fn act_names(acts: &[KeyAction]) -> String {
+    let names: Vec<_> = acts.iter().map(|act| act.name()).collect();
+
+    names.join("\", \"")
+}
+
+/// Перечень через запятую.
+pub(super) fn listed(items: &[Wording]) -> String {
+    let items: Vec<_> = items.iter().map(Wording::to_string).collect();
+
+    items.join(", ")
 }
 
 /// Что лежит под LFS.
@@ -736,11 +696,11 @@ pub enum CountNoun {
     Commits,
 }
 
-impl fmt::Display for Phrase<'_> {
+impl Display for Phrase {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match language() {
-            UiLanguage::Russian => ru::phrase(*self, f),
-            UiLanguage::English => en::phrase(*self, f),
+            UiLanguage::Russian => ru::phrase(self.clone(), f),
+            UiLanguage::English => en::phrase(self.clone(), f),
         }
     }
 }

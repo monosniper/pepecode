@@ -11,7 +11,7 @@ use pepe_lib::{
     infra::{process::LOCAL_TIMEOUT, util::relative},
     vcs::lfs,
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use super::{
     Vcs,
@@ -234,7 +234,7 @@ impl Vcs {
             Ok(UserResult::Done { .. }) => {
                 let path = relative(path, &self.root).display();
 
-                return cx.send(StatusMsg::Done(Phrase::LfsPulled(&path).to_string()));
+                return cx.send(StatusMsg::Done(Phrase::LfsPulled(shown(path)).to_string()));
             }
             Ok(UserResult::Stopped) => {
                 return cx.send(StatusMsg::Show(t(UiText::LfsCanceled).into()));

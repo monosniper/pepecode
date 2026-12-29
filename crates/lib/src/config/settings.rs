@@ -4,16 +4,22 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use pepe_core::{INDENT_SIZES, IndentStyle, IndentationLayer};
 use pepe_ui::draw::{BUILT_IN_CODE_FONT, FONT_SIZE};
 
-use crate::format::{FormatSetting, FormatSource};
-use crate::keymap;
-use crate::lsp::registry::{Install, ServerOverride};
-use crate::text::{self, LanguageChoice, Phrase, UiLanguage, UiText, t};
-use crate::{lang::syntax::Language, lsp::registry::interned, platform, theme::Theme};
+use crate::{
+    format::{FormatSetting, FormatSource},
+    infra::failure::Failure,
+    keymap,
+    lang::syntax::Language,
+    lsp::registry::{Install, ServerOverride, interned},
+    platform,
+    text::{self, LanguageChoice, Phrase, UiLanguage, UiText, Wording, shown},
+    theme::Theme,
+};
 
 /// Пределы размера шрифта интерфейса и кода. Действуют в файле, на экране настроек и при
 /// Ctrl+колесе.
@@ -95,22 +101,22 @@ pub struct Settings {
     /// Редактор сам проверяет, не вышла ли новая версия.
     pub check_updates: bool,
     /// Ошибки в строках `key.*`: действие и текст ошибки с номером строки.
-    pub key_problems: Vec<(pepe_ui::keys::KeyAction, String)>,
+    pub key_problems: Vec<(pepe_ui::keys::KeyAction, Wording)>,
     /// Строки с незнакомыми ключами, текстом для журнала: их пишет другая версия редактора.
-    pub unknown_keys: Vec<String>,
+    pub unknown_keys: Vec<Wording>,
 }
 
 /// Почему строка файла настроек не действует.
 enum LineError {
     /// Такого ключа у этой версии нет.
-    UnknownKey(String),
+    UnknownKey(Wording),
     /// У знакомого ключа неверное значение, или строка не разобрана.
-    Invalid(String),
+    Invalid(Wording),
 }
 
-impl From<String> for LineError {
-    fn from(error: String) -> Self {
-        LineError::Invalid(error)
+impl<T: Into<Wording>> From<T> for LineError {
+    fn from(problem: T) -> Self {
+        LineError::Invalid(problem.into())
     }
 }
 
@@ -189,13 +195,13 @@ pub fn read(path: &Path) -> io::Result<String> {
 
 /// Читает файл настроек `path`. Если файла нет, возвращает настройки по умолчанию. Если файл не
 /// читается или он не в UTF-8, возвращает их же и строку с причиной.
-pub fn load(path: Option<&Path>) -> (Settings, Vec<String>) {
+pub fn load(path: Option<&Path>) -> (Settings, Vec<Wording>) {
     match path.map_or(Ok(String::new()), read) {
         Ok(text) => parse(&text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => parse(""),
         Err(error) => (
             Settings::default(),
-            vec![Phrase::SettingsUnreadable(&error).to_string()],
+            vec![Failure::from(error).of(UiText::SettingsNotRead).text],
         ),
     }
 }
@@ -203,7 +209,7 @@ pub fn load(path: Option<&Path>) -> (Settings, Vec<String>) {
 /// Разбирает текст файла настроек. Строка, которую не удалось понять, пропускается и попадает
 /// во второй элемент ответа с номером и причиной, а строка с незнакомым ключом - в
 /// `Settings::unknown_keys`.
-pub fn parse(text: &str) -> (Settings, Vec<String>) {
+pub fn parse(text: &str) -> (Settings, Vec<Wording>) {
     let mut settings = Settings::default();
     let mut colors = Vec::new();
     let (mut problems, mut unknown_keys) = (Vec::new(), Vec::new());
@@ -214,7 +220,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
-            problems.push((number, t(UiText::NoEquals).into()));
+            problems.push((number, UiText::NoEquals.into()));
             continue;
         };
         let (key, value) = (key.trim(), strip_comment(value.trim()));
@@ -238,7 +244,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                 settings.formats[module].source = source;
             }),
             Some(("format_on_save", name)) => language_module(name).and_then(|module| {
-                settings.formats[module].on_save = switch(t(UiText::FormatOnSave), value)?;
+                settings.formats[module].on_save = switch(UiText::FormatOnSave, value)?;
 
                 Ok(())
             }),
@@ -249,11 +255,11 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             }
             _ => plain(&mut settings, key, value),
         };
-        let problem = match result {
+        let problem: Option<Arc<Wording>> = match result {
             Ok(()) => None,
-            Err(LineError::Invalid(problem)) => Some(problem),
+            Err(LineError::Invalid(problem)) => Some(problem.into()),
             Err(LineError::UnknownKey(problem)) => {
-                unknown_keys.push((number, problem));
+                unknown_keys.push((number, problem.into()));
                 None
             }
         };
@@ -261,9 +267,9 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         if let (Some(action), Some(problem)) = (action, &problem) {
             let line = Phrase::SettingsLine {
                 line: number + 1,
-                problem,
+                problem: Arc::clone(problem),
             };
-            settings.key_problems.push((action, line.to_string()));
+            settings.key_problems.push((action, line.into()));
         }
         problems.extend(problem.map(|problem| (number, problem)));
     }
@@ -287,26 +293,23 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             None => settings.theme.color(name).is_some(),
         };
         match color {
-            _ if !is_known => unknown_keys.push((number, Phrase::NoColor(&name).to_string())),
+            _ if !is_known => unknown_keys.push((number, Phrase::NoColor(name.into()).into())),
             Some(_) => {}
-            None => problems.push((number, Phrase::BadColor(&value).to_string())),
+            None => problems.push((number, Phrase::BadColor(value.into()).into())),
         }
     }
     // Проверку без команды запустить нельзя.
     settings.checks.retain(|check| !check.command.is_empty());
-    let in_order = |mut problems: Vec<(usize, String)>| -> Vec<String> {
-        problems.sort();
-        let text = |(number, problem): (usize, String)| {
-            let problem = &problem;
+    let in_order = |mut problems: Vec<(usize, Arc<Wording>)>| -> Vec<Wording> {
+        // Порядок строк с одним номером - тот, в котором они разобраны.
+        problems.sort_by_key(|(number, _)| *number);
+        let line = |(number, problem)| {
+            let line = number + 1;
 
-            Phrase::SettingsLine {
-                line: number + 1,
-                problem,
-            }
-            .to_string()
+            Phrase::SettingsLine { line, problem }.into()
         };
 
-        problems.into_iter().map(text).collect()
+        problems.into_iter().map(line).collect()
     };
     settings.unknown_keys = in_order(unknown_keys);
 
@@ -318,28 +321,28 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
 fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineError> {
     match key {
         "theme" => {
-            settings.theme = Theme::named(value).ok_or(Phrase::NoTheme(&value).to_string())?;
+            settings.theme = Theme::named(value).ok_or(Phrase::NoTheme(shown(value)))?;
             settings.theme_name = value.to_owned();
         }
         "syntax" => match crate::theme::STYLES.iter().any(|(name, _)| *name == value) {
             true => settings.syntax_name = value.to_owned(),
-            false => return Err(Phrase::NoStyle(&value).to_string().into()),
+            false => return Err(Phrase::NoStyle(shown(value)).into()),
         },
         "ui_language" => {
             settings.ui_language =
-                LanguageChoice::from_id(value).ok_or(Phrase::NoLanguage(&value).to_string())?;
+                LanguageChoice::from_id(value).ok_or(Phrase::NoLanguage(shown(value)))?;
         }
         "checks.scope" => match value {
             "changed" | "project" => settings.whole_project = value == "project",
-            other => return Err(Phrase::BadScope(&other).to_string().into()),
+            other => return Err(Phrase::BadScope(shown(other)).into()),
         },
         "font_size" => match value.parse::<f32>() {
             Ok(size) if FONT_SIZES.contains(&size) => settings.zoom = size / FONT_SIZE,
-            _ => return Err(Phrase::BadFontSize(&value).to_string().into()),
+            _ => return Err(Phrase::BadFontSize(shown(value)).into()),
         },
         "code_size" => match value.parse::<f32>() {
             Ok(size) if FONT_SIZES.contains(&size) => settings.code_size = Some(size),
-            _ => return Err(Phrase::BadCodeSize(&value).to_string().into()),
+            _ => return Err(Phrase::BadCodeSize(shown(value)).into()),
         },
         "code_font" => {
             settings.code_font = match value {
@@ -347,27 +350,27 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
                 family => family.to_owned(),
             };
         }
-        "ligatures" => settings.ligatures = switch(t(UiText::Ligatures), value)?,
+        "ligatures" => settings.ligatures = switch(UiText::Ligatures, value)?,
         "git_lfs" => settings.git_lfs = value.to_owned(),
-        "wrap" => settings.wrap = switch(t(UiText::WrapSetting), value)?,
+        "wrap" => settings.wrap = switch(UiText::WrapSetting, value)?,
         "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
-        "inlay_hints" => settings.inlays = switch(t(UiText::InlayHints), value)?,
+        "inlay_hints" => settings.inlays = switch(UiText::InlayHints, value)?,
         "invisible_characters" => {
-            settings.invisibles = switch(t(UiText::InvisibleCharacters), value)?;
+            settings.invisibles = switch(UiText::InvisibleCharacters, value)?;
         }
         "changed_folders" => {
-            settings.changed_folders = switch(t(UiText::ChangedFolders), value)?;
+            settings.changed_folders = switch(UiText::ChangedFolders, value)?;
         }
         "check_updates" => {
-            settings.check_updates = switch(t(UiText::CheckUpdates), value)?;
+            settings.check_updates = switch(UiText::CheckUpdates, value)?;
         }
         "gitlab" => {
             if !is_host(value) {
-                return Err(Phrase::BadGitlabHost(&value).to_string().into());
+                return Err(Phrase::BadGitlabHost(shown(value)).into());
             }
             settings.gitlab = value.to_owned();
         }
-        _ => return Err(LineError::UnknownKey(Phrase::NoSetting(&key).to_string())),
+        _ => return Err(LineError::UnknownKey(Phrase::NoSetting(key.into()).into())),
     }
 
     Ok(())
@@ -397,15 +400,15 @@ impl LanguageIndentation {
 }
 
 /// Применяет ключ отступа: `indent` - `auto`, `tab` или число пробелов, `tab_width` - ширина таба.
-fn indent(layer: &mut IndentationLayer, key: &str, value: &str) -> Result<(), String> {
+fn indent(layer: &mut IndentationLayer, key: &str, value: &str) -> Result<(), Wording> {
     let size = (value.parse().ok()).filter(|size| INDENT_SIZES.contains(size));
     match (key, value, size) {
         ("tab_width", _, Some(_)) => layer.tab_width = size,
-        ("tab_width", ..) => return Err(Phrase::BadTabWidth(&value).to_string()),
+        ("tab_width", ..) => return Err(Phrase::BadTabWidth(shown(value)).into()),
         (_, "auto", _) => (layer.style, layer.size) = (None, None),
         (_, "tab", _) => (layer.style, layer.size) = (Some(IndentStyle::Tabs), None),
         (_, _, Some(_)) => (layer.style, layer.size) = (Some(IndentStyle::Spaces), size),
-        _ => return Err(Phrase::BadIndent(&value).to_string()),
+        _ => return Err(Phrase::BadIndent(shown(value)).into()),
     }
 
     Ok(())
@@ -413,7 +416,7 @@ fn indent(layer: &mut IndentationLayer, key: &str, value: &str) -> Result<(), St
 
 /// Номер модуля языка с именем `name`.
 fn language_module(name: &str) -> Result<usize, LineError> {
-    let error = || LineError::UnknownKey(Phrase::UnknownModule(&name).to_string());
+    let error = || LineError::UnknownKey(Phrase::UnknownModule(shown(name)).into());
 
     crate::lsp::registry::module(name).ok_or_else(error)
 }
@@ -445,10 +448,10 @@ fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), LineE
                 .map(str::to_owned)
                 .collect();
         }
-        "enabled" => check.enabled = switch(t(UiText::CheckSubject), value)?,
+        "enabled" => check.enabled = switch(UiText::CheckSubject, value)?,
         other => {
             return Err(LineError::UnknownKey(
-                Phrase::NoCheckSetting(&other).to_string(),
+                Phrase::NoCheckSetting(shown(other)).into(),
             ));
         }
     }
@@ -472,8 +475,8 @@ fn language(
         (true, "") => server.command = value.to_owned(),
         (true, "install") => server.install = Some(Install::parse(value)?),
         (true, "name") => server.name = value.to_owned(),
-        (false, "") => settings.languages[module] = switch(t(UiText::ModuleSubject), value)?,
-        _ => return Err(LineError::UnknownKey(Phrase::NoSetting(&key).to_string())),
+        (false, "") => settings.languages[module] = switch(UiText::ModuleSubject, value)?,
+        _ => return Err(LineError::UnknownKey(Phrase::NoSetting(key.into()).into())),
     }
 
     Ok(())
@@ -483,37 +486,33 @@ fn language(
 /// отдал сочетание другому действию выше по файлу, строка считается ошибочной и работает первое
 /// назначение.
 fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), LineError> {
-    let unknown_action = || LineError::UnknownKey(Phrase::NoAct(&id).to_string());
+    let unknown_action = || LineError::UnknownKey(Phrase::NoAct(shown(id)).into());
     let action = keymap::act(id).ok_or_else(unknown_action)?;
-    let shortcuts =
-        keymap::parse(value).map_err(|piece| Phrase::BadShortcut(&piece).to_string())?;
+    let shortcuts = keymap::parse(value).map_err(|piece| Phrase::BadShortcut(shown(piece)))?;
     let error = match settings.keymap.set(action, shortcuts) {
         Ok(()) => return Ok(()),
         Err(error) => error,
     };
     let problem = match error {
-        keymap::BindError::NotChangeable(action) => Phrase::FixedAct(&action.name()).to_string(),
+        keymap::BindError::NotChangeable(action) => Phrase::FixedAct(action),
         keymap::BindError::TakenByFixed(shortcut, context) => Phrase::LockedShortcut {
-            shortcut: &shortcut,
-            context: &context.name(),
-        }
-        .to_string(),
+            shortcut: shown(shortcut),
+            context,
+        },
         keymap::BindError::TypesText(shortcut, context) => Phrase::TypingShortcut {
-            shortcut: &shortcut,
-            context: &context.name(),
-        }
-        .to_string(),
+            shortcut: shown(shortcut),
+            context,
+        },
         keymap::BindError::Collision {
             shortcut,
             context,
             first,
         } => Phrase::ShortcutCollision {
-            shortcut: &shortcut,
-            context: &context.name(),
-            first: &first.name(),
-            second: &action.name(),
-        }
-        .to_string(),
+            shortcut: shown(shortcut),
+            context,
+            first,
+            second: action,
+        },
     };
 
     Err(problem.into())
@@ -536,15 +535,15 @@ pub fn typed_host(typed_text: &str) -> Option<&str> {
 }
 
 /// Читает значение переключателя `subject`: `on` или `off`, иначе ошибка.
-fn switch(subject: &str, value: &str) -> Result<bool, String> {
+fn switch(subject: UiText, value: &str) -> Result<bool, Wording> {
     match value {
         "on" => Ok(true),
         "off" => Ok(false),
         other => Err(Phrase::OnOff {
-            subject: &subject,
-            value: &other,
+            subject,
+            value: shown(other),
         }
-        .to_string()),
+        .into()),
     }
 }
 
@@ -661,6 +660,10 @@ mod tests {
     use crate::platform::PackageName;
     use crate::text::UiLanguage;
 
+    fn texts(problems: &[Wording]) -> Vec<String> {
+        problems.iter().map(ToString::to_string).collect()
+    }
+
     #[test]
     fn plain_keys_are_known_and_applied() {
         let of = |text: &str| parse(text);
@@ -684,7 +687,7 @@ mod tests {
             (BUILT_IN_CODE_FONT, false)
         );
         let (settings, problems) = parse("code_font = Fira Code # любимый\nligatures = on\n");
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, Vec::<Wording>::new());
         assert_eq!(
             (&*settings.code_font, settings.ligatures),
             ("Fira Code", true)
@@ -776,7 +779,7 @@ mod tests {
         let (settings, problems) =
             parse("color.cursor = #ff0000  # красный\ntheme=light\n  font_size = 19.5 # крупнее\n");
 
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, Vec::<Wording>::new());
         assert_eq!((settings.zoom, settings.code_size), (1.5, None));
         let code = parse("font_size = 16\ncode_size = 20\n").0;
         assert_eq!(code.code_size, Some(20.0));
@@ -833,14 +836,14 @@ mod tests {
         assert_eq!(of_file(Language::Rust), layer(None, None, Some(8)));
         assert_eq!(of_file(Language::Php), settings.indentation);
         assert_eq!(
-            problems,
+            texts(&problems),
             [
                 "настройки, строка 6: отступ \"0\" - не auto, tab или число от 1 до 16",
                 "настройки, строка 7: ширина таба \"x\" не число от 1 до 16",
             ]
         );
         assert_eq!(
-            settings.unknown_keys,
+            texts(&settings.unknown_keys),
             ["настройки, строка 8: нет модуля языка \"cobol\""]
         );
     }
@@ -854,11 +857,11 @@ mod tests {
         assert!(!settings.languages[0]);
         assert!(settings.languages[1..].iter().all(|&is_on| is_on));
         assert_eq!(
-            problems,
+            texts(&problems),
             ["настройки, строка 4: модуль языка включается словом on или off, а не \"maybe\""]
         );
         assert_eq!(
-            settings.unknown_keys,
+            texts(&settings.unknown_keys),
             ["настройки, строка 3: нет модуля языка \"cobol\""]
         );
     }
@@ -870,7 +873,7 @@ mod tests {
 
         assert!(settings.checks[0].enabled && !settings.checks[1].enabled);
         assert_eq!(
-            problems,
+            texts(&problems),
             ["настройки, строка 2: проверка включается словом on или off, а не \"of\""]
         );
     }
@@ -883,9 +886,9 @@ mod tests {
         assert_eq!(settings.servers[0].command, "node /x/i.js --stdio");
         assert_eq!(settings.servers[3], ServerOverride::default());
         assert_eq!(settings.servers[1], ServerOverride::default());
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, Vec::<Wording>::new());
         assert_eq!(
-            settings.unknown_keys,
+            texts(&settings.unknown_keys),
             ["настройки, строка 3: нет модуля языка \"cobol\""]
         );
     }
@@ -908,17 +911,17 @@ mod tests {
             problems,
             [Phrase::SettingsLine {
                 line: 4,
-                problem: &Phrase::BadServerInstall(&"npm"),
+                problem: Phrase::BadServerInstall("npm".into()).into(),
             }
-            .to_string()]
+            .into()]
         );
         assert_eq!(
             settings.unknown_keys,
             [Phrase::SettingsLine {
                 line: 5,
-                problem: &Phrase::NoSetting(&"server.go.port"),
+                problem: Phrase::NoSetting("server.go.port".into()).into(),
             }
-            .to_string()]
+            .into()]
         );
     }
 
@@ -967,7 +970,7 @@ mod tests {
         assert_eq!(keymap.shortcuts(KeyAction::CodeSignature), []);
         assert!(!keymap.is_changed(KeyAction::ViewWrap) && !keymap.is_changed(KeyAction::FindFile));
         assert_eq!(
-            problems,
+            texts(&problems),
             [
                 "настройки, строка 4: сочетание \"Ctrl+Д\" не распознано: знаки - именами, буквы - латиницей",
                 "настройки, строка 5: сочетание \"Ctrl+\" не распознано: знаки - именами, буквы - латиницей",
@@ -979,7 +982,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            settings.unknown_keys,
+            texts(&settings.unknown_keys),
             ["настройки, строка 3: нет действия \"edit.nope\""]
         );
     }
@@ -994,7 +997,7 @@ mod tests {
         assert_eq!(unset("theme = dark\nkey.a = 1", "key.a"), "theme = dark\n");
         assert_eq!(unset("theme = dark\n", "key.a"), "theme = dark\n");
         let new_text = set(&unset(template(), "theme"), "key.edit.duplicate", "Alt+D");
-        assert_eq!(parse(&new_text).1, Vec::<String>::new());
+        assert_eq!(parse(&new_text).1, Vec::<Wording>::new());
     }
 
     #[test]
@@ -1007,7 +1010,7 @@ mod tests {
         assert_eq!(settings.theme, Theme::DARK);
         assert_eq!(settings.zoom, 16.0 / FONT_SIZE);
         assert_eq!(
-            problems,
+            texts(&problems),
             [
                 "настройки, строка 1: нет темы \"neon\"",
                 &format!(
@@ -1021,7 +1024,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            settings.unknown_keys,
+            texts(&settings.unknown_keys),
             [
                 "настройки, строка 3: нет настройки \"wat\"",
                 "настройки, строка 5: нет цвета \"nose\"",

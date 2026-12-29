@@ -3,6 +3,7 @@
 
 use crate::{
     files::untitled::untitled_title,
+    infra::failure::Failure,
     text::{Phrase, UiText, t},
 };
 use std::ffi::{OsStr, OsString};
@@ -117,12 +118,12 @@ pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
 
 fn check_regular(metadata: &fs::Metadata, limit: u64) -> io::Result<()> {
     if !metadata.is_file() {
-        return Err(io::Error::other(t(UiText::NotRegularFile)));
+        return Err(io::Error::other(Failure::from(UiText::NotRegularFile)));
     }
     if metadata.len() > limit {
-        return Err(io::Error::other(
-            Phrase::FileOverMb(limit >> 20).to_string(),
-        ));
+        return Err(io::Error::other(Failure::from(Phrase::FileOverMb(
+            limit >> 20,
+        ))));
     }
 
     Ok(())
@@ -140,9 +141,9 @@ pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Err(io::Error::other(
-            Phrase::FileOverMb(limit >> 20).to_string(),
-        ));
+        return Err(io::Error::other(Failure::from(Phrase::FileOverMb(
+            limit >> 20,
+        ))));
     }
 
     Ok(bytes)

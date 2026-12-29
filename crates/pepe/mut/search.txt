@@ -322,8 +322,8 @@
 
 # search.15.1 замена берёт файлы всего проекта, а не области
 @ search/replace.rs
--        system.list_project_files(&replacement.root, &replacement.scope, &|| token.is_needed())?;
-+        system.list_project_files(&replacement.root, &Default::default(), &|| token.is_needed())?;
+-        .list_project_files(&replacement.root, &replacement.scope, &|| token.is_needed())
++        .list_project_files(&replacement.root, &Default::default(), &|| token.is_needed())
 
 # search.15.2 ответ из кэша не различает маски
 @ search/grep.rs

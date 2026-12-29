@@ -21,6 +21,7 @@ use lsp_types::{
 use pepe_core::{IndentStyle, Indentation, Snapshot, TextPosition};
 use pepe_lib::{
     hints::breadcrumbs,
+    infra::failure::Failure,
     lang::{completion, semantic_tokens::decode, syntax::HighlightKind},
     lsp::{
         self, LocationKind, SignatureTrigger,
@@ -134,7 +135,7 @@ fn uncached_request<R: Request>(
     let server = subscription.id();
 
     Query::to_process(subscription, move |system, reply_sender| {
-        let reply_sender = reply_sender.map(|reply: Result<Value, String>| {
+        let reply_sender = reply_sender.map(|reply: Result<Value, Failure>| {
             ServerReply(reply.map(|result| Arc::new(parse_answer(result))))
         });
         system.ask_server(server, R::METHOD, json_params, reply_sender);

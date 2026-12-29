@@ -1,6 +1,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::Snapshot;
+use pepe_lib::infra::failure::Failure;
 use pepe_ui::syntax::FileHighlight;
 
 use crate::{
@@ -28,7 +29,7 @@ pub enum HighlightingMsg {
     Parsed {
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<ParseResult, String>>,
+        answer: Answer<Result<ParseResult, Failure>>,
     },
     /// Установлены грамматики: все тексты нужно разобрать заново.
     Restart,

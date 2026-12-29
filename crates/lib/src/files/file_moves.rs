@@ -7,13 +7,17 @@ use std::{
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use crate::files::{
-    Trash,
-    file_undo::{UndoStep, fingerprint},
+use crate::{
+    files::{
+        Trash,
+        file_undo::{UndoStep, fingerprint},
+    },
+    infra::failure::Failure,
+    text::{Phrase, UiText, shown, t},
 };
-use crate::text::{Phrase, UiText, t};
 
 /// Что делать с занятым или свободным местом назначения.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -216,11 +220,10 @@ fn copy_contents(
     }
     if !file_type.is_dir() && !file_type.is_file() {
         // Канал, сокет или устройство: чтение канала могло бы не кончиться.
-        let (name, reason) = (&crate::infra::util::name(from), t(UiText::NotRegularFile));
+        let name = crate::infra::util::name(from);
+        let failure = Failure::from(Phrase::NotRegularFile(name.into()));
 
-        return Err(io::Error::other(
-            Phrase::NotCopied { name, reason }.to_string(),
-        ));
+        return Err(io::Error::other(failure));
     }
     if !file_type.is_dir() {
         // Занятое место не затирается: удалить при ошибке можно только созданное здесь.
@@ -285,15 +288,15 @@ pub(crate) enum MoveError {
 }
 
 impl MoveError {
-    /// Текст ошибки переноса пути `from`.
-    pub(crate) fn message(&self, from: &Path) -> String {
-        let name = &crate::infra::util::name(from);
+    /// Неудача переноса пути `from`.
+    pub(crate) fn failure(self, from: &Path) -> Failure {
+        let name: Arc<str> = crate::infra::util::name(from).into();
         match self {
             Self::NotMoved(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                Phrase::NoRights(name).to_string()
+                Failure::new(Phrase::NoRights(name), error)
             }
-            Self::NotMoved(error) => format!("{name}: {error}"),
-            Self::SourceRemains(error) => Phrase::SourceRemains { name, error }.to_string(),
+            Self::NotMoved(error) => Failure::from(error).of(Phrase::OfFile(name)),
+            Self::SourceRemains(error) => Failure::from(error).of(Phrase::SourceRemains(name)),
         }
     }
 }
@@ -379,7 +382,7 @@ fn transfer_with(
             .zip(real_to)
             .is_some_and(|(from, to)| from.starts_with(to));
     if job.policy == CollisionPolicy::Replace && is_inside_taken {
-        return Err(Phrase::Exists(&crate::infra::util::name(&job.to)).to_string());
+        return Err(Phrase::Exists(shown(crate::infra::util::name(&job.to))).to_string());
     }
     let mut replaced_id = None;
     let destination = match job.policy {
@@ -399,7 +402,7 @@ fn transfer_with(
     };
     // Место могли занять уже после проверки: затирать его нельзя.
     if is_taken(&job.from, &destination) {
-        return Err(Phrase::Exists(&crate::infra::util::name(&destination)).to_string());
+        return Err(Phrase::Exists(shown(crate::infra::util::name(&destination))).to_string());
     }
     let result = place(&job.from, &destination);
     match (&result, copy) {
@@ -425,9 +428,9 @@ fn transfer_with(
     match result {
         Ok(()) => Ok(Some(destination)),
         Err(MoveError::NotMoved(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
-            Err(Phrase::Exists(&crate::infra::util::name(&destination)).to_string())
+            Err(Phrase::Exists(shown(crate::infra::util::name(&destination))).to_string())
         }
-        Err(error) => Err(error.message(&job.from)),
+        Err(error) => Err(error.failure(&job.from).into()),
     }
 }
 
@@ -547,7 +550,7 @@ mod tests {
     }
 
     impl Trash for FolderTrash {
-        fn trash(&self, path: &Path) -> Result<Option<std::ffi::OsString>, String> {
+        fn trash(&self, path: &Path) -> Result<Option<std::ffi::OsString>, Failure> {
             let name = path.file_name().unwrap().to_owned();
             fs::rename(path, self.folder.join(&name)).unwrap();
 
@@ -556,7 +559,7 @@ mod tests {
 
         fn restore(&self, id: &std::ffi::OsStr) -> Result<(), RestoreError> {
             fs::rename(self.folder.join(id), &self.place)
-                .map_err(|error| RestoreError::Failed(error.to_string()))
+                .map_err(|error| RestoreError::Failed(error.into()))
         }
     }
 
@@ -583,7 +586,7 @@ mod tests {
     /// Выполняет шаги отмены в том порядке, в каком их выполняет история.
     fn undo(mut steps: Vec<UndoStep>, trash: &FolderTrash) {
         steps.reverse();
-        let operation_name = "перенос".into();
+        let operation_name = UiText::ActMoving.into();
         let record = crate::files::file_undo::UndoRecord {
             operation_name,
             steps,
@@ -600,7 +603,7 @@ mod tests {
             copy_and_remove(from, to, |_| Err(io::Error::other("источник занят")))
         };
         let error = transfer_with(&job, false, (&mut steps, &trash), place).unwrap_err();
-        assert!(error.contains("источник занят"), "{error}");
+        assert!(error.contains("не до конца"), "{error}");
         assert!(job.to.join("inner/a.rs").exists(), "копия полная");
         // Корзина хранит убранное по имени: копия ложится рядом с прежним файлом.
         fs::rename(trash.folder.join("dst"), trash.folder.join("old")).unwrap();
@@ -815,7 +818,7 @@ mod tests {
 
             move_one(from, to)
         });
-        assert_eq!(result, Err(Phrase::Exists(&"b").to_string()));
+        assert_eq!(result, Err(Phrase::Exists("b".into()).to_string()));
         assert_eq!(undo, []);
         assert_eq!(fs::read_to_string(&to).unwrap(), "чужой");
         assert_eq!(fs::read_to_string(&from).unwrap(), "свой");

@@ -26,7 +26,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     keys::Mods,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use crate::{
@@ -164,7 +164,7 @@ fn has_unsaved_edits(path: &Path, cx: &Cx<FileOps>) -> bool {
 
 /// Сообщает, что действие отменено: под `path` есть несохранённые правки.
 fn refuse_unsaved(path: &Path, cx: &mut Cx<FileOps>) {
-    let message = Phrase::UnsavedIn(&name(path)).to_string();
+    let message = Phrase::UnsavedIn(shown(name(path))).to_string();
     cx.send(StatusMsg::Show(message));
 }
 
@@ -250,7 +250,7 @@ impl FileOps {
         let message = Phrase::Clipped {
             is_cut,
             count: paths.len(),
-            paste: &cx.style().keys.get(KeyAction::EditPaste),
+            paste: shown(cx.style().keys.get(KeyAction::EditPaste)),
         };
         cx.send(StatusMsg::Show(message.to_string()));
         self.clipboard.insert(
@@ -267,8 +267,8 @@ impl FileOps {
         else {
             let keys = &cx.style().keys;
             let message = Phrase::NothingToPaste {
-                copy: &keys.get(KeyAction::EditCopy),
-                cut_shortcut: &keys.get(KeyAction::EditCut),
+                copy: shown(keys.get(KeyAction::EditCopy)),
+                cut_shortcut: shown(keys.get(KeyAction::EditCut)),
             };
             return cx.send(StatusMsg::Show(message.to_string()));
         };
@@ -414,7 +414,7 @@ impl FileOps {
                     effects: Vec::new(),
                     inverse_steps: Vec::new(),
                     remaining_steps: steps,
-                    error: Some(internal_error().into()),
+                    error: Some(UiText::InternalError.into()),
                 }
             }
         };
@@ -439,27 +439,14 @@ impl FileOps {
         for effect in outcome.effects {
             self.apply_result(None, effect, cx);
         }
-        let operation_name = &operation_name;
+        let operation = operation_name.into();
         cx.send(match outcome.error {
             Some(reason) => {
-                let reason = &reason;
+                let text = Phrase::NotDone { is_undo, operation };
 
-                StatusMsg::Fail(
-                    Phrase::NotDone {
-                        is_undo,
-                        operation: operation_name,
-                        reason,
-                    }
-                    .to_string(),
-                )
+                StatusMsg::Fail(reason.of(text).into())
             }
-            None => StatusMsg::Show(
-                Phrase::Done {
-                    is_undo,
-                    operation: operation_name,
-                }
-                .to_string(),
-            ),
+            None => StatusMsg::Show(Phrase::Done { is_undo, operation }.to_string()),
         });
     }
 

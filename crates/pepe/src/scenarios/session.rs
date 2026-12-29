@@ -894,7 +894,7 @@ fn selected_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
         h.settle();
         assert!(
             h.notice()
-                .is_some_and(|(text, _)| text.contains("портала нет"))
+                .is_some_and(|(text, _)| text.contains("служба окон"))
         );
     });
 }

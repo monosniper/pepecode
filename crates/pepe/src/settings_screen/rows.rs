@@ -15,7 +15,7 @@ use pepe_ui::{
         parts::{Card, Control, SelectValue, SettingRow, theme_cards},
     },
     keys::KeyAction,
-    text::{LanguageChoice, Phrase, UiText, t},
+    text::{LanguageChoice, Phrase, UiText, shown, t},
     theme,
 };
 
@@ -199,7 +199,7 @@ fn language_index(settings: &Settings) -> usize {
 /// Имя шрифта кода для показа: у встроенного - с пометкой.
 pub(super) fn font_label(family: &str) -> String {
     match family {
-        BUILT_IN_CODE_FONT => Phrase::BuiltInFont(&family).to_string(),
+        BUILT_IN_CODE_FONT => Phrase::BuiltInFont(shown(family)).to_string(),
         family => family.to_owned(),
     }
 }
@@ -209,7 +209,7 @@ fn code_font_rows(settings: &Settings, code_font: CodeFontStatus) -> [SettingRow
     let family = &settings.code_font;
     let select = SelectValue {
         text: match code_font.is_missing {
-            true => Phrase::CodeFontMissing(family).to_string(),
+            true => Phrase::CodeFontMissing(shown(family)).to_string(),
             false => font_label(family),
         },
         is_warning: code_font.is_missing,
@@ -288,8 +288,8 @@ fn view(
         row(
             t(UiText::CodeSize),
             &Phrase::CodeSizeNote {
-                wheel: &Gesture::CodeSize.mods(),
-                reset: &key_label(KeyAction::CodeSizeReset),
+                wheel: shown(Gesture::CodeSize.mods()),
+                reset: shown(key_label(KeyAction::CodeSizeReset)),
             }
             .to_string(),
             Control::Stepper(
@@ -309,7 +309,7 @@ fn view(
         group(t(UiText::EditorGroup), ""),
         row(
             t(UiText::WrapSetting),
-            &Phrase::WrapNote(&key_label(KeyAction::ViewWrap)).to_string(),
+            &Phrase::WrapNote(shown(key_label(KeyAction::ViewWrap))).to_string(),
             Control::Toggle(settings.wrap),
             RowAction::Wrap,
         ),
@@ -366,9 +366,9 @@ fn languages(
     let mut rows = vec![group(t(UiText::WithServer), t(UiText::WithServerNote))];
     rows.extend(served_modules.map(language_row));
     let description = Phrase::ServerGives {
-        definition: &key_label(KeyAction::CodeDefinition),
-        implementation: &key_label(KeyAction::CodeImplementation),
-        usages: &key_label(KeyAction::CodeUsages),
+        definition: shown(key_label(KeyAction::CodeDefinition)),
+        implementation: shown(key_label(KeyAction::CodeImplementation)),
+        usages: shown(key_label(KeyAction::CodeUsages)),
     };
     rows.push(note(&description.to_string()));
     rows.push(note(t(UiText::ServerInstalled)));
@@ -419,7 +419,7 @@ fn formats(settings: &Settings, expanded_module: Option<usize>) -> Vec<SettingRo
             Some(source) => {
                 let server = || registry::entry(module, &settings.servers).map(|it| it.name);
                 let program = source.program_name().map(str::to_owned).or_else(server);
-                let by = Phrase::FormatBy(&program.unwrap_or_default()).to_string();
+                let by = Phrase::FormatBy(shown(program.unwrap_or_default())).to_string();
 
                 match on_save {
                     true => format!("{by} · {}", t(UiText::OnSave)),
@@ -537,7 +537,7 @@ fn checks(settings: &Settings) -> Vec<SettingRow<RowAction>> {
             RowAction::CheckSwitch(number),
         ));
         rows.push(row(
-            &Phrase::CheckCode(&check.name).to_string(),
+            &Phrase::CheckCode(shown(&check.name)).to_string(),
             &code,
             Control::Button(t(UiText::OpenButton).into()),
             RowAction::CheckCode(number),

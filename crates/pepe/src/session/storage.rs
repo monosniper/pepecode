@@ -6,6 +6,8 @@ use pepe_lib::{
     viewers::markdown_page::is_own_page,
 };
 
+use pepe_ui::text::shown;
+
 use super::*;
 use crate::{
     exec::AfterExit,
@@ -464,7 +466,7 @@ impl Session {
         if !unreadable.is_empty() {
             let paths: Vec<String> =
                 (unreadable.iter().map(|copy| copy.display().to_string())).collect();
-            let message = Phrase::RescueUnreadable(&paths.join(", ")).to_string();
+            let message = Phrase::RescueUnreadable(shown(paths.join(", "))).to_string();
             cx.send(StatusMsg::Fail(message));
         }
         let (untitled, files): (Vec<_>, Vec<_>) =

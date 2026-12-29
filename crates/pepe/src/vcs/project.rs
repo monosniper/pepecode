@@ -18,7 +18,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::title::{HeadingMark, MarkKind},
-    text::{Phrase, UiText, t},
+    text::{UiText, t},
 };
 
 use super::{
@@ -538,7 +538,7 @@ impl Vcs {
                 self.ask_local_branches(cx);
             }
             WatchEvent::Refused(error) => {
-                cx.send(StatusMsg::Fail(Phrase::NotWatched(&error).to_string()));
+                cx.send(StatusMsg::Fail(error.into()));
             }
         }
     }

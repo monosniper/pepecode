@@ -3,12 +3,12 @@
 
 use std::env;
 
-use crate::platform::secrets;
+use crate::{infra::failure::Failure, platform::secrets};
 
 /// Токен узла `host`; `None` - его нет, а ошибка - связка его не отдала. `is_configured` - узел
 /// назван в настройках: только ему достаётся токен из переменной окружения, потому что в ней не
 /// сказано, чей он.
-pub fn token(host: &str, is_configured: bool) -> Result<Option<String>, String> {
+pub fn token(host: &str, is_configured: bool) -> Result<Option<String>, Failure> {
     if host.is_empty() {
         return Ok(None);
     }
@@ -31,7 +31,7 @@ fn choose(
 }
 
 /// Запоминает токен узла `host`, а пустой - забывает.
-pub fn save_token(host: &str, token: &str) -> Result<(), String> {
+pub fn save_token(host: &str, token: &str) -> Result<(), Failure> {
     match token {
         // Без связки записывать токены было некуда, поэтому и забывать нечего.
         "" if !secrets::is_available() => Ok(()),

@@ -5,6 +5,7 @@
 pub mod log;
 pub mod clipboard;
 pub mod dirs;
+pub mod failure;
 pub mod panics;
 pub mod process;
 pub mod process_log;

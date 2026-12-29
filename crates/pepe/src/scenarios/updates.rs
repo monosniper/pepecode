@@ -1,11 +1,15 @@
 //! Обновление редактора: когда проверяется, что говорит о каждом исходе, загрузка с отменой,
 //! установка, перезапуск и поставленное другим окном.
 
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{Phrase, UiText, Wording, t},
+};
 use std::{path::PathBuf, time::Duration};
 
 use pepe_core::local_revisions;
 use pepe_lib::{
-    infra::panics::internal_error,
+    infra::{failure::Failure, panics::internal_error},
     updates::{UpdateError, Version},
 };
 
@@ -360,11 +364,11 @@ fn only_a_requested_check_tells_its_failure() {
         assert_eq!(h.update_status(), UpdateStatusView::Checking);
         h.settle();
         h.key("Esc");
-        let reason = "нет связи с github.com".to_owned();
+        let reason = Phrase::NoConnectionTo("github.com".into()).into();
         assert_eq!(h.update_status(), UpdateStatusView::CheckFailed(reason));
         h.updates(|updates| updates.latest = "{}".into());
         h.check_by_button();
-        let reason = "описание версии не разобрано".to_owned();
+        let reason = UiText::BadUpdateDescription.into();
         assert_eq!(h.update_status(), UpdateStatusView::CheckFailed(reason));
         h.updates(|updates| updates.latest = description(NEW, &["Одно"]));
         h.check_by_button();
@@ -467,16 +471,16 @@ fn failed_update_tells_why_and_is_repeated() {
         h.start_updates();
         h.updates(|updates| updates.download_error = Some(UpdateError::NoSpace));
         h.press_update();
-        let failed = |reason: &str| UpdateStatusView::UpdateFailed(reason.into());
-        assert_eq!(h.update_status(), failed("нет места на диске"));
+        let failed = UpdateStatusView::UpdateFailed;
+        assert_eq!(h.update_status(), failed(UiText::NoDiskSpace.into()));
         assert!(h.is_card_open());
         h.press_cross();
         let mark = Some(UpdateMark::Version(NEW.into()));
         assert_eq!((h.is_card_open(), h.update_mark()), (false, mark));
-        let error = UpdateError::DoesNotStart("нет glibc".into());
+        let error = UpdateError::DoesNotStart(Failure::new(Phrase::ExitCode(1), "нет glibc"));
         h.updates(|updates| updates.install_error = Some(error));
         h.press_update();
-        let reason = "новая версия не запустилась на этой системе: нет glibc";
+        let reason = Wording::from(UiText::VersionDoesNotStart).because(Phrase::ExitCode(1));
         assert_eq!(h.update_status(), failed(reason));
         h.press_update();
         assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
@@ -555,7 +559,7 @@ fn older_version_from_another_window_does_not_stop_the_update() {
         h.exec
             .send(UpdatesMsg::Linked(Answer::Fresh(Version::parse(NEW).ok())));
         h.settle();
-        let failed = UpdateStatusView::UpdateFailed("нет места на диске".into());
+        let failed = UpdateStatusView::UpdateFailed(UiText::NoDiskSpace.into());
         assert_eq!(h.update_status(), failed);
         h.link_from_outside(NEXT);
         assert_eq!(h.update_status(), ready(NEXT, RestartWarning::Nothing));
@@ -1064,13 +1068,13 @@ fn panicked_work_is_a_refusal() {
         h.install_running(&description(NEW, &["Одно"]));
         h.make_state_panic(true, false);
         h.start_updates();
-        let not_prepared = UpdateStatusView::CheckFailed(internal_error().into());
+        let not_prepared = UpdateStatusView::CheckFailed(UiText::InternalError.into());
         assert_eq!(h.update_status(), not_prepared);
         h.make_state_panic(false, false);
         h.start_updates();
         assert!(h.is_card_open());
 
-        let failed = UpdateStatusView::UpdateFailed(internal_error().into());
+        let failed = UpdateStatusView::UpdateFailed(UiText::InternalError.into());
         h.click_label(&UPDATE_CARD, "Обновить");
         h.exec.send(UpdatesMsg::Downloaded(Answer::Failed));
         assert_eq!(h.update_status(), failed);
@@ -1154,9 +1158,9 @@ fn installed_version_is_noticed_on_return_without_a_watch() {
     in_both_orders(&[], |h| {
         h.install_running(&description(RUNNING, &[]));
         h.start_updates();
-        let refusal = crate::system::WatchEvent::Refused("предел".into());
+        let refusal = crate::system::WatchEvent::Refused(UiText::NotWatched.into());
         h.send(UpdatesMsg::VersionsChanged(refusal));
-        assert!(h.notice().is_some_and(|(text, _)| text.contains("предел")));
+        assert_eq!(h.notice(), Some((t(UiText::NotWatched), Tone::Error)));
         h.updates(|updates| updates.linked_version = Version::parse(NEW).ok());
         h.return_to_window();
         h.settle();

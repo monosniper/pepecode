@@ -4,7 +4,7 @@
 use pepe_ui::{
     draw::parts::{Tone, VISIBLE_ROWS},
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, t},
 };
 use serde_json::{Value, json};
 
@@ -205,7 +205,7 @@ fn disk_text(h: &Harness, name: &str) -> String {
 fn renamed_message(files: usize) -> String {
     Phrase::Renamed {
         files,
-        undo: "Ctrl+Z",
+        undo: "Ctrl+Z".into(),
     }
     .to_string()
 }
@@ -399,7 +399,11 @@ fn name_used_in_one_file_is_replaced_at_once() {
         submit(h, "beta");
         assert!(!is_previewed(h));
         assert_eq!(h.text("a.rs"), "fn beta() {}\nbeta();\n");
-        let message = Phrase::Renamed { files: 1, undo: "" }.to_string();
+        let message = Phrase::Renamed {
+            files: 1,
+            undo: "".into(),
+        }
+        .to_string();
         assert_eq!(h.notice(), Some((&*message, Tone::Done)));
         h.key("Ctrl+Z");
         h.settle();
@@ -700,33 +704,37 @@ fn field_covers_the_name_and_grows() {
 
 #[test]
 fn refusals_are_told() {
-    let server_error = "сервер занят";
     in_both_orders(FILES, |h| {
         // Язык без сервера.
         h.open("d.txt", false);
         h.key("Shift+F6");
         h.settle();
-        let not_asked = Phrase::ServerNotAsked(&t(UiText::NoLanguageForFile)).to_string();
+        let not_asked = Wording::from(UiText::ServerNotAsked)
+            .because(UiText::NoLanguageForFile)
+            .to_string();
         assert_eq!(h.notice().map(|it| it.0), Some(&*not_asked));
         assert_eq!(field_text(h), None);
-        let not_renamed = |reason: &str| Phrase::NotRenamed(&reason).to_string();
+        let not_renamed = |reason: UiText| {
+            Wording::from(UiText::SymbolNotRenamed)
+                .because(reason)
+                .to_string()
+        };
         prepare_server(h);
         h.answers("textDocument/prepareRename", Ok(Value::Null));
         open_field(h);
-        let expected = not_renamed(t(UiText::NothingToRename));
+        let expected = not_renamed(UiText::NothingToRename);
         assert_eq!(h.notice(), Some((&*expected, Tone::Error)));
         assert_eq!(field_text(h), None);
-        h.answers("textDocument/prepareRename", Err(server_error));
+        h.answers("textDocument/prepareRename", Err("сервер занят"));
         open_field(h);
-        let (text, tone) = h.notice().unwrap();
-        assert!(text.contains(server_error), "{text}");
-        assert_eq!(tone, Tone::Error);
+        let expected = not_renamed(UiText::ServerRefused);
+        assert_eq!(h.notice(), Some((&*expected, Tone::Error)));
         // Отказ на само имя виден под полем и пропадает, когда имя правят.
         h.answers("textDocument/prepareRename", Ok(range(0, 3, 8)));
         h.answers("textDocument/rename", Err("имя занято"));
         open_field(h);
         submit(h, "beta");
-        assert!(field_error(h).unwrap().contains("имя занято"));
+        assert_eq!(field_error(h).as_deref(), Some(t(UiText::ServerRefused)));
         assert_eq!(field_text(h).as_deref(), Some("beta"));
         h.type_in("2");
         assert_eq!(field_error(h), None);
@@ -791,7 +799,9 @@ fn file_that_is_not_text_stops_the_whole_rename() {
 fn server_without_rename_says_so() {
     in_both_orders(FILES, |h| {
         open_field(h);
-        let expected = Phrase::NotRenamed(&t(UiText::ServerCannotRename)).to_string();
+        let expected = Wording::from(UiText::SymbolNotRenamed)
+            .because(UiText::ServerCannotRename)
+            .to_string();
         assert_eq!(h.notice(), Some((&*expected, Tone::Error)));
         assert_eq!(field_text(h), None);
     });
@@ -933,7 +943,9 @@ fn text_reloaded_meanwhile_stops_the_whole_rename() {
         assert_eq!(h.text("a.rs"), "// новое\nfn alpha() {}\n");
         h.key("Enter");
         h.settle();
-        let expected = Phrase::NotRenamed(&t(UiText::FilesChangedMeanwhile)).to_string();
+        let expected = Wording::from(UiText::SymbolNotRenamed)
+            .because(UiText::FilesChangedMeanwhile)
+            .to_string();
         assert_eq!(h.notice(), Some((&*expected, Tone::Error)));
         assert_eq!(h.text("a.rs"), "// новое\nfn alpha() {}\n");
         assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);

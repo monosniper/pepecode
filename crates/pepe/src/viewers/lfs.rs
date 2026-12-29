@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use pepe_lib::{
-    infra::util::{part_of_size, size},
+    infra::{
+        failure::Failure,
+        util::{part_of_size, size},
+    },
     platform::requirements::is_missing,
     vcs::lfs::{self, Pointer},
     viewers::kind::{ContentKind, format_of},
@@ -14,7 +17,7 @@ use pepe_ui::{
         Face, Icon, file_icon,
         parts::{LfsButton, LfsButtonLook, LfsView, Run},
     },
-    text::{LfsKind, Phrase, UiText, t},
+    text::{LfsKind, Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -119,7 +122,7 @@ pub(super) fn with_view<R>(
         LfsStateView::Missing => {
             let detail = Phrase::LfsOnServer {
                 kind,
-                facts: &facts,
+                facts: shown(facts),
             };
             let label = t(UiText::LfsDownload);
 
@@ -133,9 +136,9 @@ pub(super) fn with_view<R>(
             let (done, total) = part_of_size(done as u64, pointer.size);
             let pull = views.read::<LfsPull>(&path.to_owned());
             let detail = Phrase::LfsProgress {
-                done: &done,
-                total: &total,
-                remote: pull.map_or("", |pull| &pull.remote),
+                done: shown(done),
+                total: shown(total),
+                remote: shown(pull.map_or("", |pull| &pull.remote)),
             };
             let running = t(UiText::LfsDownloadRunning);
             let buttons = [
@@ -157,8 +160,8 @@ pub(super) fn with_view<R>(
             let program = views.read::<ToolCommands>(&());
             let detail = Phrase::LfsNeedsProgram {
                 kind,
-                facts: &facts,
-                program: program.map_or("", |tools| &tools.git_lfs),
+                facts: shown(facts),
+                program: shown(program.map_or("", |tools| &tools.git_lfs)),
             };
             let indicators = views.read::<WorkIndicators>(&()).into_iter().flatten();
             let is_installing = (indicators.into_iter())
@@ -235,7 +238,7 @@ impl Viewers {
     /// Выбран файл программы `git-lfs`: путь уходит в настройки, а `Requirements` его проверит.
     pub(super) fn program_chosen(
         &self,
-        answer: Answer<Result<Option<PathBuf>, String>>,
+        answer: Answer<Result<Option<PathBuf>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         match answer {
@@ -244,7 +247,7 @@ impl Viewers {
                 cx.send(ConfigMsg::Store(vec![(PROGRAM_SETTING.into(), Some(path))]));
             }
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                cx.send(StatusMsg::Fail(Phrase::NoFileDialog(&error).to_string()));
+                cx.send(StatusMsg::Fail(error.of(UiText::NoFileDialog).into()));
             }
             Answer::Fresh(Ok(None)) | Answer::Cached(Ok(None)) | Answer::Failed => {}
         }

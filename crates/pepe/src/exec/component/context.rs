@@ -98,7 +98,7 @@ impl<'a, C: Component> Cx<'a, C> {
         self.query(Query::paste(), move |answer| {
             reply(match answer {
                 Answer::Fresh(pasted) | Answer::Cached(pasted) => pasted,
-                Answer::Failed => Err(t(UiText::ClipboardStopped).into()),
+                Answer::Failed => Err(UiText::ClipboardStopped.into()),
             })
         });
     }

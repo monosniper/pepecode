@@ -4,7 +4,11 @@
 
 use std::ffi::OsString;
 
-use crate::{platform::NULL_FILE, text::Phrase};
+use crate::{
+    infra::failure::Failure,
+    platform::NULL_FILE,
+    text::{Phrase, shown},
+};
 
 /// Перекрытия, которые нужны всегда: выключают хуки, слежку `core.fsmonitor`, адреса `ext::` с
 /// командой внутри, проверку подписей коммитов программой `gpg` и обход подмодулей, потому что у
@@ -81,7 +85,7 @@ fn entries(config_list: &str) -> Vec<Entry> {
 /// Аргументы `-c`, которые не дают настройкам репозитория запустить программы. `config_list` -
 /// вывод `git config --list --show-scope -z`. `Err` - какую-то настройку перекрыть нельзя: её имя
 /// не в UTF-8 или содержит `=`, а `-c` отделяет имя от значения по первому `=`.
-pub(super) fn arguments(config_list: &[u8]) -> Result<Vec<OsString>, String> {
+pub(super) fn arguments(config_list: &[u8]) -> Result<Vec<OsString>, Failure> {
     let entries = entries(&String::from_utf8_lossy(config_list));
     let user_value = |key: &str| {
         let is_user_entry = |entry: &&Entry| !entry.from_repository && entry.key == key;
@@ -99,7 +103,7 @@ pub(super) fn arguments(config_list: &[u8]) -> Result<Vec<OsString>, String> {
         .filter_map(|entry| Some((&entry.key, override_for(&entry.key)?)));
     for (key, override_kind) in overrides {
         if key.contains(['=', char::REPLACEMENT_CHARACTER]) {
-            return Err(Phrase::GitSettingRefused(key).to_string());
+            return Err(Phrase::GitSettingRefused(shown(key)).into());
         }
         let setting = match override_kind {
             Override::Value(default_value) => {

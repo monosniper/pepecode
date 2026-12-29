@@ -1,6 +1,9 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_lib::viewers::{archive::ArchiveContents, pdf::Document};
+use pepe_lib::{
+    infra::failure::Failure,
+    viewers::{archive::ArchiveContents, pdf::Document},
+};
 use pepe_ui::{markdown::Block, picture::Picture};
 
 use crate::{
@@ -39,12 +42,12 @@ pub enum ViewersMsg {
     /// Распаковка кончилась: куда распаковано и под каким именем распакуется следующий раз.
     Unpacked {
         path: PathBuf,
-        answer: Answer<(Result<UnpackedArchive, String>, String)>,
+        answer: Answer<(Result<UnpackedArchive, Failure>, String)>,
     },
     /// Программа системы открыла файл или не смогла.
     Played {
         path: PathBuf,
-        answer: Answer<Result<(), String>>,
+        answer: Answer<Result<(), Failure>>,
     },
     /// Страница прочитана и разобрана.
     MarkdownRead {
@@ -52,7 +55,7 @@ pub enum ViewersMsg {
         answer: Answer<Result<Arc<Vec<Block>>, String>>,
     },
     /// Браузер открыл ссылку страницы или не смог.
-    LinkOpened(Answer<Result<(), String>>),
+    LinkOpened(Answer<Result<(), Failure>>),
     /// PDF разобран.
     PdfParsed {
         path: PathBuf,
@@ -66,7 +69,7 @@ pub enum ViewersMsg {
         answer: Answer<Option<Picture>>,
     },
     /// Выбран файл программы `git-lfs`; `None` - не выбран.
-    ProgramChosen(Answer<Result<Option<PathBuf>, String>>),
+    ProgramChosen(Answer<Result<Option<PathBuf>, Failure>>),
     /// Ответ `Requirements` о недостающей программе.
     RequirementAnswered {
         path: PathBuf,
