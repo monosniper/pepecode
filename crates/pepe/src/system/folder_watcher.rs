@@ -12,7 +12,10 @@ use std::{
 
 use pepe_lib::{
     files::disk::save::is_temporary,
-    infra::proxy::{EventLoopClosed, Proxy},
+    infra::{
+        log,
+        proxy::{EventLoopClosed, Proxy},
+    },
     platform::{FileChange, WatchScope, Watcher},
 };
 
@@ -210,12 +213,45 @@ impl WatcherState {
     }
 }
 
+/// Пишет, что пришло от ядра, и убирает из `batch` сам журнал: запись о нём сменила бы его снова.
+fn log_batch(batch: &mut Batch) {
+    let Ok((changes, has_lost_events)) = batch else {
+        return;
+    };
+    let count = changes.len();
+    changes.retain(|change| !log::is_own_file(&change.path));
+    if changes.is_empty() && (count > 0 || !*has_lost_events) {
+        return;
+    }
+    let names = |existence_changed| {
+        let changes = changes.iter();
+        let changes = changes.filter(|change| change.existence_changed == existence_changed);
+        let names: Vec<String> = changes.map(|it| it.path.display().to_string()).collect();
+
+        names.join(", ")
+    };
+    debug_log!(
+        "watch",
+        "пришло: изменены [{}], появились или пропали [{}]{}",
+        names(false),
+        names(true),
+        if *has_lost_events {
+            ", часть событий потеряна"
+        } else {
+            ""
+        }
+    );
+}
+
 /// Принимает события от ядра. Ошибка значит, что системы уже нет.
 fn receive(
     state: &Weak<Mutex<WatcherState>>,
     wake: &WakeFn,
-    batch: Batch,
+    mut batch: Batch,
 ) -> Result<(), EventLoopClosed> {
+    if log::is_debug() {
+        log_batch(&mut batch);
+    }
     let state = state.upgrade().ok_or(EventLoopClosed)?;
     let outcome = lock(&state).dispatch(batch);
     if outcome == DispatchOutcome::Sent {

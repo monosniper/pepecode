@@ -116,7 +116,7 @@ impl ViewType for LanguageServer {
 }
 
 /// Чем занят процесс сервера.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ServerActivityView {
     pub is_ready: bool,
     pub symbols: bool,
@@ -127,6 +127,8 @@ pub struct ServerActivityView {
     pub busy: Option<(Instant, bool)>,
     /// Доля сделанного в процентах, если сервер её назвал.
     pub percent: Option<u64>,
+    /// Идущие работы, как их назвал сервер, - для журнала; только в режиме отладки.
+    pub works: Option<Arc<str>>,
 }
 
 /// Процесс сервера по его команде: у модулей с одной командой процесс общий.

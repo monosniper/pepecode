@@ -271,6 +271,9 @@ pub const DEFAULTS: &[Binding] = &[
     binding(FindRegex, PROMPT, &[alt(letter(b'R'))]),
     binding(FindDirectory, PROMPT, &[alt(letter(b'D'))]),
     binding(FindMask, PROMPT, &[alt(letter(b'K'))]),
+    binding(FindNextFile, PROMPT, &[alt(Down)]),
+    binding(FindPrevFile, PROMPT, &[alt(Up)]),
+    binding(FindOpen, &[Prompt, Peek], &[plain(F(4))]),
     binding(FindSelectFound, PROMPT, &[alt(Enter)]),
     binding(
         ListOpenAside,

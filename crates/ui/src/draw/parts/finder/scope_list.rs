@@ -20,9 +20,10 @@ pub enum ScopeRow<'a> {
         typed_length: usize,
         aside: &'a str,
     },
-    /// Недавняя маска и нынешняя ли она.
+    /// Маска, подпись справа и нынешняя ли она.
     Mask {
         text: &'a str,
+        aside: &'a str,
         is_current: bool,
     },
     /// Строка дерева: имя, уровень и раскрыта ли; `None` - поддиректорий в ней нет.
@@ -345,14 +346,18 @@ fn paint_row(
             let letters: Vec<usize> = (0..typed_length).collect();
             painter.underline(Face::Mono, (text.text(), path, &letters), at);
         }
-        ScopeRow::Mask { text, is_current } => {
+        ScopeRow::Mask {
+            text,
+            aside,
+            is_current,
+        } => {
             if is_current {
                 painter.icon(Icon::Check, Size::S16, (left, top, height), theme.text);
             }
             let text_left = left + painter.scaled(ROW_ICON_ROOM);
-            let text = painter
-                .fonts
-                .fit(Face::Mono, text, right - text_left, scale);
+            let aside_left = painter.row_aside((Face::Small, aside), (right, top, height), faint);
+            let max_width = aside_left - text_left;
+            let text = painter.fonts.fit(Face::Mono, text, max_width, scale);
             let at = (text_left, scale.centered(Face::Mono, top, height));
             painter.out.text(&text, at, theme.text);
         }

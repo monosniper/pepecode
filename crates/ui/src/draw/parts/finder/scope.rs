@@ -1,5 +1,5 @@
-//! Строка параметров поиска по проекту: весь проект или директория, вложенные, маска файла. И плашка
-//! у счётчика, которая говорит, что поиск сужен.
+//! Строка параметров поиска по проекту: весь проект или директория, вложенные, маска файла,
+//! библиотеки. И плашка у счётчика, которая говорит, что поиск сужен.
 
 use super::super::{
     FieldState, GhostButton, Painter,
@@ -16,8 +16,8 @@ use crate::{
     text::{UiText, t},
 };
 
-/// Маска в пустом поле.
-const MASK_EXAMPLE: &str = "*.php";
+/// Маска всех файлов: она действует и в пустом поле.
+const ANY_FILE: &str = "*";
 
 /// Номера полей директории и маски среди полей окошка: до них идут искомое и замена.
 pub const DIRECTORY_FIELD: usize = 2;
@@ -33,10 +33,10 @@ pub enum ScopeSpot {
     DirectoryTree,
     /// Флажок "с вложенными".
     Nested,
-    /// Флажок "Маска файла".
-    Mask,
-    /// Стрелка недавних масок в поле.
+    /// Стрелка списка масок в поле.
     RecentMasks,
+    /// Переключатель "Искать в vendor".
+    Vendor,
     /// Плашка у счётчика.
     Reset,
     /// Строка списка под полем.
@@ -51,9 +51,9 @@ impl ScopeSpot {
         let act = |action: KeyAction| Some((action.name(), Some(action)));
         match self {
             ScopeSpot::Directory => act(KeyAction::FindDirectory),
-            ScopeSpot::Mask => act(KeyAction::FindMask),
             ScopeSpot::DirectoryTree => Some((t(UiText::ChooseInProjectTree), None)),
             ScopeSpot::RecentMasks => Some((t(UiText::RecentMasks), None)),
+            ScopeSpot::Vendor => Some((t(UiText::SearchInVendorNote), None)),
             ScopeSpot::Reset => Some((t(UiText::ResetScope), None)),
             ScopeSpot::Nested if !has_label => Some((t(UiText::WithNested), None)),
             ScopeSpot::Project | ScopeSpot::Nested | ScopeSpot::Row(_) | ScopeSpot::RowArrow(_) => {
@@ -72,8 +72,9 @@ pub struct ScopeView<'a> {
     pub is_directory_wrong: bool,
     pub is_nested: bool,
     pub mask: InputView<'a>,
-    pub is_masked: bool,
     pub is_mask_wrong: bool,
+    /// Ищут и в библиотеках.
+    pub has_vendor: bool,
     /// Номер поля с фокусом: `DIRECTORY_FIELD` или `MASK_FIELD`.
     pub focus: Option<usize>,
 }
@@ -91,13 +92,17 @@ pub(super) struct ScopeLayout {
     segments: [Rect; 2],
     directory: Option<(ButtonField, Rect)>,
     divider: f32,
-    mask_check: Rect,
+    /// Надпись перед полем маски: левый край.
+    mask_label: Option<f32>,
     mask: ButtonField,
+    /// Переключатель с надписью у правого края строки.
+    vendor: Rect,
 }
 
 impl ScopeLayout {
-    /// Раскладывает строку `row`. Если места мало, поля сужаются, затем пропадают надписи флажков:
-    /// сначала у маски, которую видно и по значку в поле. Что не поместилось и так, не показано.
+    /// Раскладывает строку `row`. Если места мало, поля сужаются, затем пропадают надписи: сначала у
+    /// маски, которую видно и по значку в поле, за ней у библиотек и у вложенных. Что не поместилось
+    /// и так, не показано.
     pub(super) fn new(painter: &Painter, row: Rect, has_directory: bool) -> Self {
         let scale = painter.style.scale;
         let (gap, inset) = (painter.scaled(GAP), painter.scaled(SEGMENT_INSET));
@@ -113,12 +118,11 @@ impl ScopeLayout {
         let second = segment(first.right() + inset, widths[1]);
         let controls_left = second.right() + inset + gap;
 
-        let bare_check = scale.size(CHECK) as f32;
-        let check_width = |label| bare_check + gap + painter.width(Face::Caption, label);
-        let (nested_width, mask_width) = (
-            check_width(t(UiText::WithNested)),
-            check_width(t(UiText::FileMask)),
-        );
+        let label_width = |label| gap + painter.width(Face::Caption, t(label));
+        let (bare_check, bare_switch) = (scale.size(CHECK) as f32, scale.size(SWITCH.0) as f32);
+        let nested_width = bare_check + label_width(UiText::WithNested);
+        let mask_width = label_width(UiText::Mask);
+        let vendor_width = bare_switch + label_width(UiText::SearchInVendor);
         let divider_room = scale.size(1.0) as f32 + 2.0 * painter.scaled(DIVIDER_MARGIN) + gap;
         let directory_room = |nested_width: f32| match has_directory {
             true => nested_width + 2.0 * gap,
@@ -129,20 +133,22 @@ impl ScopeLayout {
             painter.scaled(MASK_WIDTH),
         ];
         let room = row.right() - controls_left - divider_room - gap;
-        // Какую долю своей ширины получают поля при таких флажках.
-        let share = |(nested_width, mask_width): (f32, f32)| {
-            let checks_width = directory_room(nested_width) + mask_width;
+        // Какую долю своей ширины получают поля при таких ширинах вложенных, надписи маски и библиотек.
+        let share = |[nested_width, mask_width, vendor_width]: [f32; 3]| {
+            let others_width = directory_room(nested_width) + mask_width + vendor_width;
 
-            ((room - checks_width) / (field_widths[0] + field_widths[1])).min(1.0)
+            ((room - others_width) / (field_widths[0] + field_widths[1])).min(1.0)
         };
         let variants = [
-            (nested_width, mask_width),
-            (nested_width, bare_check),
-            (bare_check, bare_check),
+            [nested_width, mask_width, vendor_width],
+            [nested_width, 0.0, vendor_width],
+            [nested_width, 0.0, bare_switch],
+            [bare_check, 0.0, bare_switch],
         ];
-        let is_roomy = |checks: &&(f32, f32)| share(**checks) >= MIN_SHARE;
-        let checks = (variants.iter().find(is_roomy)).unwrap_or(&variants[2]);
-        let share = share(*checks).max(MIN_FIELD_SHARE);
+        let is_roomy = |widths: &&[f32; 3]| share(**widths) >= MIN_SHARE;
+        let widths = *(variants.iter().find(is_roomy)).unwrap_or(&variants[3]);
+        let share = share(widths).max(MIN_FIELD_SHARE);
+        let [nested_width, mask_width, vendor_width] = widths;
         let check = |left: f32, width: f32| Rect { left, width, ..row };
         let field = |left: f32, width: f32, text_offset: f32| {
             let button_side = scale.size(BUTTON);
@@ -172,27 +178,29 @@ impl ScopeLayout {
         let mut left = controls_left;
         let directory = has_directory.then(|| {
             let field = field(left, field_widths[0] * share, painter.scaled(FIELD_PAD));
-            let nested = check(field.field.rect.right() + gap, checks.0);
+            let nested = check(field.field.rect.right() + gap, nested_width);
             left = nested.right() + gap;
 
             (field, nested)
         });
         let divider = left + painter.scaled(DIVIDER_MARGIN);
-        let mask_check = check(left + divider_room, checks.1);
+        let label_left = left + divider_room;
         let icon_room = scale.icon(Size::S16) + painter.scaled(TEXT_GAP);
         let mask = field(
-            mask_check.right() + gap,
+            label_left + mask_width,
             field_widths[1] * share,
             painter.scaled(FIELD_PAD) + icon_room,
         );
+        let vendor_left = (row.right() - vendor_width).max(mask.field.rect.right() + gap);
 
         ScopeLayout {
             row,
             segments: [first, second],
             directory,
             divider,
-            mask_check,
+            mask_label: (mask_width > 0.0).then_some(label_left),
             mask,
+            vendor: check(vendor_left, vendor_width),
         }
     }
 
@@ -202,6 +210,11 @@ impl ScopeLayout {
             DIRECTORY_FIELD => self.directory.map(|(directory, _)| directory.field),
             _ => Some(self.mask.field),
         }
+    }
+
+    /// Есть ли для поля `id` место.
+    pub(super) fn has_field(&self, id: usize) -> bool {
+        (self.field(id)).is_some_and(|field| self.is_shown(field.rect))
     }
 
     fn is_shown(&self, rect: Rect) -> bool {
@@ -222,9 +235,9 @@ impl ScopeLayout {
         let parts = [
             (project, Err(ScopeSpot::Project)),
             (directory, Err(ScopeSpot::Directory)),
-            (self.mask_check, Err(ScopeSpot::Mask)),
             (self.mask.button, Err(ScopeSpot::RecentMasks)),
             (self.mask.field.rect, Ok(MASK_FIELD)),
+            (self.vendor, Err(ScopeSpot::Vendor)),
         ];
 
         (directory_parts.into_iter().flatten().chain(parts))
@@ -274,7 +287,7 @@ impl ScopeLayout {
                 painter.labeled_check(nested, t(UiText::WithNested), state);
             }
         }
-        if !self.is_shown(self.mask_check) {
+        if !self.is_shown(self.mask.field.rect) {
             return;
         }
         let border = scale.size(1.0);
@@ -286,14 +299,18 @@ impl ScopeLayout {
             self.row.height - 2 * margin,
             border_color,
         );
-        let is_hovered = hovered == Some(Err(ScopeSpot::Mask));
-        painter.labeled_check(
-            self.mask_check,
-            t(UiText::FileMask),
-            (view.is_masked, is_hovered),
-        );
-        if self.is_shown(self.mask.field.rect) {
-            self.paint_mask(painter, view, hovered);
+        if let Some(left) = self.mask_label {
+            let text_top = scale.centered(Face::Caption, self.row.top, self.row.height);
+            painter.write(Face::Caption, t(UiText::Mask), (left, text_top), theme.text);
+        }
+        self.paint_mask(painter, view, hovered);
+        if self.is_shown(self.vendor) {
+            let is_hovered = hovered == Some(Err(ScopeSpot::Vendor));
+            painter.labeled_switch(
+                self.vendor,
+                t(UiText::SearchInVendor),
+                (view.has_vendor, is_hovered),
+            );
         }
     }
 
@@ -308,28 +325,6 @@ impl ScopeLayout {
         let rect = field.rect;
         let icon_place = (rect.left + painter.scaled(FIELD_PAD), rect.top, rect.height);
         let text_top = scale.centered(field.face, rect.top, rect.height);
-        if !view.is_masked {
-            painter.bordered_rect(
-                (rect.left, rect.right()),
-                (rect.top, rect.height),
-                (painter.scaled(6.0), scale.size(1.0) as f32),
-                (painter.raised_hair(), painter.raised_hover()),
-            );
-            let text = if view.mask.text.is_empty() {
-                MASK_EXAMPLE
-            } else {
-                view.mask.text
-            };
-            let text = painter.fonts.fit(field.face, text, field.text.1, scale);
-            painter
-                .out
-                .text(&text, (field.text.0, text_top), theme.disabled);
-            painter.icon(Icon::Filter, Size::S16, icon_place, theme.disabled);
-            let icon_left = button.left + (button.width - scale.icon(Size::S16)) / 2.0;
-            let icon_place = (icon_left, button.top, button.height);
-            painter.icon(Icon::ChevronDown, Size::S16, icon_place, theme.disabled);
-            return;
-        }
         let field_state = FieldState {
             focus: view.focus == Some(MASK_FIELD),
             hovered: hovered == Some(Ok(MASK_FIELD)),
@@ -337,9 +332,7 @@ impl ScopeLayout {
         };
         painter.field(field, view.mask, field_state);
         if view.mask.text.is_empty() {
-            let text = painter
-                .fonts
-                .fit(field.face, MASK_EXAMPLE, field.text.1, scale);
+            let text = painter.fonts.fit(field.face, ANY_FILE, field.text.1, scale);
             painter.out.text(&text, (field.text.0, text_top), theme.dim);
         }
         painter.icon(Icon::Filter, Size::S16, icon_place, theme.dim);
@@ -368,10 +361,30 @@ impl Painter<'_> {
         let side = scale.size(CHECK);
         let top = rect.top + (rect.height as i32 - side as i32) / 2;
         self.check_box((rect.left, top), (is_checked, hovered), theme.inset);
-        if rect.width > side as f32 {
-            let label_left = rect.left + side as f32 + self.scaled(GAP);
-            let label_top = scale.centered(Face::Caption, rect.top, rect.height);
-            self.write(Face::Caption, label, (label_left, label_top), theme.text);
+        self.option_label(rect, side as f32, label);
+    }
+
+    /// То же для переключателя.
+    fn labeled_switch(&mut self, rect: Rect, label: &str, state: (bool, bool)) {
+        let scale = self.style.scale;
+        let (width, height) = (scale.size(SWITCH.0) as f32, scale.size(SWITCH.1));
+        let switch = Rect {
+            top: rect.top + (rect.height as i32 - height as i32) / 2,
+            width,
+            height,
+            ..rect
+        };
+        self.switch(switch, scale.size(KNOB), state);
+        self.option_label(rect, width, label);
+    }
+
+    /// Надпись за флажком или переключателем шириной `width` у левого края `rect`.
+    fn option_label(&mut self, rect: Rect, width: f32, label: &str) {
+        if rect.width > width {
+            let label_left = rect.left + width + self.scaled(GAP);
+            let label_top = (self.style.scale).centered(Face::Caption, rect.top, rect.height);
+            let color = self.style.theme.text;
+            self.write(Face::Caption, label, (label_left, label_top), color);
         }
     }
 
@@ -412,7 +425,7 @@ pub(crate) const SCOPE_ROW: f32 = 28.0;
 const GAP: f32 = 8.0;
 const DIRECTORY_WIDTH: f32 = 200.0;
 const MASK_WIDTH: f32 = 168.0;
-/// Меньшей доли своей ширины поля не получают, пока можно убрать надпись флажка, и вовсе.
+/// Меньшей доли своей ширины поля не получают, пока можно убрать надпись, и вовсе.
 const MIN_SHARE: f32 = 0.6;
 const MIN_FIELD_SHARE: f32 = 0.45;
 const FIELD_PAD: f32 = 12.0;
@@ -420,6 +433,9 @@ const TEXT_GAP: f32 = 6.0;
 const BUTTON: f32 = 24.0;
 const DIVIDER_MARGIN: f32 = 2.0;
 const DIVIDER_INSET: f32 = 6.0;
+/// Переключатель (`pc-switch`) и его круг.
+const SWITCH: (f32, f32) = (28.0, 16.0);
+const KNOB: f32 = 10.0;
 /// Плашка (`pc-pill`): высота, поле до надписи и поле после крестика.
 pub(super) const PILL: f32 = 24.0;
 const PILL_PAD: f32 = 6.0;
@@ -476,16 +492,24 @@ mod tests {
             let widths =
                 [DIRECTORY_FIELD, MASK_FIELD].map(|id| layout.field(id).unwrap().rect.width);
             assert_eq!(widths, [DIRECTORY_WIDTH, MASK_WIDTH]);
-            assert!(layout.mask_check.width > CHECK);
+            assert!(layout.mask_label.is_some() && layout.vendor.width > SWITCH.0);
+            assert_eq!(layout.vendor.right(), layout.row.right());
         });
-        // Первой пропадает надпись маски: у её поля есть значок.
-        with_layout(622.0, true, |layout| {
-            assert_eq!(layout.mask_check.width, CHECK);
-            assert!(layout.directory.unwrap().1.width > CHECK);
-        });
-        with_layout(500.0, true, |layout| {
-            assert_eq!(layout.mask_check.width, CHECK)
-        });
+        // Первой пропадает надпись маски: у её поля есть значок. За ней - библиотек и вложенных.
+        let mut label_counts = Vec::new();
+        for width in (400..=1136).rev() {
+            with_layout(width as f32, true, |layout| {
+                let labels = [
+                    layout.directory.unwrap().1.width > CHECK,
+                    layout.vendor.width > SWITCH.0,
+                    layout.mask_label.is_some(),
+                ];
+                assert!(labels.is_sorted_by(|a, b| a >= b), "{width}: {labels:?}");
+                label_counts.push(labels.iter().filter(|has_label| **has_label).count());
+            });
+        }
+        label_counts.dedup();
+        assert_eq!(label_counts, [3, 2, 1, 0]);
         with_layout(1136.0, false, |layout| {
             assert!(layout.field(DIRECTORY_FIELD).is_none())
         });

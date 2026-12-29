@@ -17,7 +17,10 @@ use super::{
     search::{highlighted_matches, panel_texts, shows_text},
 };
 use crate::{
-    exec::{input::Button, view::Project},
+    exec::{
+        input::{Button, CursorIcon},
+        view::Project,
+    },
     search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
 };
 
@@ -106,7 +109,7 @@ fn replace_in_project(h: &mut Harness, pattern: &str, replacement: &str) {
     h.key("Ctrl+Shift+R");
     h.key("Ctrl+A");
     h.type_in(replacement);
-    h.key("Tab");
+    h.key("Shift+Tab");
     h.key("Ctrl+A");
     h.type_in(pattern);
     h.advance_and_wake(TYPING_DELAY);
@@ -370,5 +373,136 @@ fn long_line_number_stays_inside_the_list() {
             }
         }
         panic!("номера нет: {:?}", panel_texts(h));
+    });
+}
+
+/// Файлы, под которыми стоит по нескольку найденных.
+const SEVERAL_FILES: &[(&str, &str)] = &[
+    ("a.txt", "id\nid\n"),
+    ("b.txt", "\nid\nid\n"),
+    ("c.txt", "id\n"),
+];
+
+fn search_several(h: &mut Harness) {
+    h.resize(1300.0, 800.0);
+    h.key("Ctrl+Shift+F");
+    h.key("Ctrl+A");
+    h.type_in("id");
+    h.advance_and_wake(TYPING_DELAY);
+    h.settle();
+}
+
+fn selected_match(h: &Harness) -> usize {
+    h.prompt().unwrap().rows.unwrap().selected
+}
+
+#[test]
+fn f4_opens_the_found_place_like_enter() {
+    in_both_orders(SEVERAL_FILES, |h| {
+        for key in ["Enter", "F4"] {
+            search_several(h);
+            h.key("Alt+Down");
+            h.settle();
+            h.key(key);
+            h.settle();
+            assert!(h.prompt().is_none(), "{key}");
+            assert_eq!(h.tabs(), "!*b.txt|", "{key}");
+            assert_eq!(h.caret_line_column("b.txt"), (1, 0), "{key}");
+            h.key("Ctrl+W");
+            h.settle();
+        }
+        // Фокус в предпросмотре клавишу не отнимает, а её удержание ничего не открывает.
+        search_several(h);
+        let place = h.code("a.txt", (0, 0));
+        h.click_at(place, Button::Left);
+        h.repeat("F4");
+        h.settle();
+        assert!(h.prompt().is_some());
+        h.key("F4");
+        h.settle();
+        assert!(h.prompt().is_none());
+        assert_eq!(h.tabs(), "!*a.txt|");
+    });
+}
+
+#[test]
+fn button_over_the_preview_opens_the_found_place() {
+    in_both_orders(SEVERAL_FILES, |h| {
+        search_several(h);
+        h.key("Down");
+        h.settle();
+        let button = h.label(&INPUT_LINE, t(UiText::OpenButton));
+        h.exec.move_pointer(button);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.click_at(button, Button::Left);
+        h.settle();
+        assert!(h.prompt().is_none());
+        assert_eq!(h.caret_line_column("a.txt"), (1, 0));
+        // Без найденного нет ни кнопки, ни действия клавиши.
+        h.key("Ctrl+Shift+F");
+        h.key("Ctrl+A");
+        h.type_in("нет такого");
+        h.advance_and_wake(TYPING_DELAY);
+        h.settle();
+        assert!(!shows_text(h, t(UiText::OpenButton)));
+        h.key("F4");
+        h.settle();
+        assert!(h.prompt().is_some());
+    });
+}
+
+/// Шаг по файлам ведёт к первому найденному в соседнем файле, а у крайнего остаётся на месте.
+#[test]
+fn alt_arrows_step_over_the_files() {
+    in_both_orders(SEVERAL_FILES, |h| {
+        search_several(h);
+        h.key("Down");
+        let mut steps = Vec::new();
+        for key in [
+            "Alt+Down", "Down", "Alt+Down", "Alt+Down", "Alt+Up", "Alt+Up", "Alt+Up",
+        ] {
+            h.key(key);
+            h.settle();
+            steps.push(selected_match(h));
+        }
+        assert_eq!(steps, [2, 3, 4, 4, 2, 0, 0]);
+        assert_eq!(h.prompt().unwrap().text, "id");
+    });
+}
+
+/// Кнопка подвала и Ctrl+Shift+R открывают замену тому же запросу в той же области.
+#[test]
+fn search_turns_into_a_replacement_of_the_same() {
+    in_both_orders(SEVERAL_FILES, |h| {
+        search_several(h);
+        h.key("Alt+K");
+        h.type_in("b.*");
+        h.advance_and_wake(TYPING_DELAY);
+        h.settle();
+        let button = h.label(&INPUT_LINE, t(UiText::ReplaceInProject));
+        h.exec.move_pointer(button);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        // Фокус из предпросмотра уходит в поле замены.
+        h.click_at(h.code("b.txt", (1, 0)), Button::Left);
+        h.click_at(button, Button::Left);
+        h.settle();
+        let is_replace = |h: &Harness| {
+            let prompt = h.prompt().unwrap();
+            let shown = (prompt.text.as_str(), prompt.scope.as_str());
+            assert_eq!((shown, prompt.rows.unwrap().count), (("id", "b.*"), 2));
+
+            prompt.replacement.is_some()
+        };
+        assert!(is_replace(h) && h.prompt().unwrap().focused_field == 1);
+        assert_eq!(h.focus(), INPUT_LINE);
+        assert!(
+            !shows_text(h, t(UiText::ReplaceInProject)),
+            "замена уже открыта"
+        );
+        h.type_in("key");
+        h.key("Ctrl+Shift+R");
+        assert!(!is_replace(h));
+        h.key("Ctrl+Shift+R");
+        assert!(is_replace(h));
     });
 }

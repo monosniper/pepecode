@@ -178,6 +178,7 @@ impl Servers {
             indexing: ServerProgress::default(),
             busy: None,
             percent: None,
+            work_descriptions: BTreeMap::new(),
             sent_texts: BTreeMap::new(),
         };
         self.processes.insert(command, process, cx);
@@ -305,6 +306,20 @@ impl Servers {
             ServerEvent::Progress(kind, token, percent) => {
                 self.progress(&command, (kind, token, percent), cx);
             }
+            ServerEvent::WorkDescription {
+                token,
+                title,
+                message,
+            } => {
+                if let Some(process) = self.processes.get_mut(&command, cx) {
+                    let description = process.work_descriptions.entry(token).or_default();
+                    // Название приходит один раз, с началом работы.
+                    if let Some(title) = title {
+                        description.0 = title;
+                    }
+                    description.1 = message.unwrap_or_default();
+                }
+            }
             ServerEvent::Problems {
                 path,
                 revision,
@@ -346,6 +361,9 @@ impl Servers {
             return;
         };
         let was_indexing = process.is_indexing();
+        if progress == Progress::End {
+            process.work_descriptions.remove(&token);
+        }
         let update = process.indexing.note(progress, token, percent);
         let busy = process.indexing.busy();
         process.busy = busy.then(|| process.busy.unwrap_or(now));

@@ -1,5 +1,5 @@
-//! Сценарии области поиска по проекту: директория с вложенными и без них, маска, недавние маски и
-//! директории, плашка, меню дерева, замена в директории.
+//! Сценарии области поиска по проекту: директория с вложенными и без них, маска и её список,
+//! библиотеки, недавние маски и директории, плашка, меню дерева, замена в директории.
 
 use pepe_lib::search::project_search::MAX_LINES;
 use pepe_ui::{
@@ -12,7 +12,7 @@ use super::{
     harness::{Harness, in_both_orders},
     panics::panic_at_every_point_in,
     search::{button_point, panel_texts, shows_text},
-    session::{pass_save_deadline, read_session},
+    session::{pass_save_deadline, read_session, write_session},
 };
 use crate::{
     exec::{
@@ -169,14 +169,60 @@ fn mask_narrows_the_search_and_its_exclusion_too() {
         choose_directory(h, "app");
         assert_eq!(found_files(h), ["app/User.php"]);
         assert_eq!(scope(h), "в app, *.php, !*Test.php");
-        // Снятый флажок выключает маску, а поле её помнит.
-        h.click_label(&INPUT_LINE, t(UiText::FileMask));
+        // Второе Alt+K сбрасывает маску, а её помнят недавние.
+        h.key("Alt+K");
+        h.key("Alt+K");
         search(h);
         assert_eq!((found_files(h).len(), scope(h)), (3, "в app"));
-        h.click_label(&INPUT_LINE, t(UiText::FileMask));
-        search(h);
-        assert_eq!(found_files(h), ["app/User.php"]);
+        assert_eq!(h.prompt().unwrap().focused_field, 0);
+        assert!(shows_text(h, "*"), "{:?}", panel_texts(h));
+        let masks = &h.see::<RecentScopes>(&()).unwrap().masks;
+        assert_eq!(*masks, ["*.php, !*Test.php"]);
     });
+}
+
+/// Без маски в поле стоит `*`, и о сужении плашка не говорит. Стёртая маска - тоже все файлы.
+#[test]
+fn star_is_the_mask_of_all_files() {
+    in_both_orders(FILES, |h| {
+        open_search(h);
+        assert!(shows_text(h, t(UiText::Mask)) && shows_text(h, "*"));
+        assert_eq!((found_files(h).len(), scope(h)), (5, ""));
+        set_mask(h, "*.md");
+        assert_eq!((found_files(h), scope(h)), (vec!["readme.md"], "*.md"));
+        h.key("Enter");
+        h.key("Alt+K");
+        h.key("Backspace");
+        search(h);
+        assert_eq!((found_files(h).len(), scope(h)), (5, ""));
+        h.key("Enter");
+        h.key("Alt+K");
+        assert_eq!(
+            h.prompt().unwrap().selection,
+            Some((0, 1)),
+            "в поле снова *"
+        );
+        h.type_in(" *, ");
+        search(h);
+        assert_eq!((found_files(h).len(), scope(h)), (5, ""));
+        h.key("Esc");
+        assert_eq!(h.see::<RecentScopes>(&()).unwrap().masks, ["*.md"]);
+    });
+}
+
+/// Сеанс прежнего вида помнил маску и при снятом флажке: ищут всё равно во всех файлах, а она -
+/// среди недавних. `*` из недавних уходит: в списке она и так первая.
+#[test]
+fn masks_of_an_old_session_are_only_recent() {
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
+        write_session(&h, "search-mask *.md\nsearch-mask *\nsearch-dir app\n");
+        h.exec.start();
+        h.settle();
+        open_search(&mut h);
+        assert_eq!((found_files(&h).len(), scope(&h)), (5, ""));
+        assert_eq!(h.see::<RecentScopes>(&()).unwrap().masks, ["*.md"]);
+    }
 }
 
 /// Файлы вне области не занимают места в пределе показанных строк.
@@ -206,6 +252,7 @@ fn wrong_mask_is_refused_and_nothing_is_searched() {
         h.type_in(", !");
         search(h);
         assert!(shows_text(h, t(UiText::WrongMask)), "{:?}", panel_texts(h));
+        assert_eq!(scope(h), "", "плашка о неверной маске не говорит");
         assert_eq!(h.walks(), (0, 0));
         assert_eq!(found_files(h), ["readme.md"], "найденное прежнее");
         h.key("Backspace");
@@ -231,6 +278,74 @@ fn missing_directory_is_refused_and_the_former_one_stays() {
         h.work();
         assert!(!shows_text(h, t(UiText::NoSuchDirectory)));
         assert!(shows_text(h, "app"), "в поле снова выбранная");
+    });
+}
+
+/// Переключатель добавляет к своим файлам библиотеки, стоит и в следующем окне, а плашка его не
+/// трогает.
+#[test]
+fn libraries_are_searched_when_it_is_asked() {
+    in_both_orders(FILES, |h| {
+        let vendor = h.path("vendor/pkg");
+        std::fs::create_dir_all(&vendor).unwrap();
+        std::fs::write(vendor.join("lib.php"), "id\n").unwrap();
+        let label = t(UiText::SearchInVendor);
+        open_search(h);
+        assert!(!shows_text(h, "lib.php"));
+        h.click_label(&INPUT_LINE, label);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.advance_and_wake(TYPING_DELAY);
+        assert!(
+            found_files(h).is_empty(),
+            "ответ прошлого поиска не подходит"
+        );
+        h.work();
+        assert!(shows_text(h, "lib.php"), "{:?}", panel_texts(h));
+        assert_eq!((found_files(h).len(), scope(h)), (5, ""));
+        // Маска и сброс плашки действуют вместе с библиотеками.
+        set_mask(h, "*.php");
+        assert!(shows_text(h, "lib.php") && !shows_text(h, "readme.md"));
+        h.key("Esc");
+        h.key("Ctrl+Shift+F");
+        search(h);
+        assert!(shows_text(h, "lib.php") && !shows_text(h, "readme.md"));
+        let status = "5 совпадений в 4 файлах";
+        let badge = right_of(h, status, 24.0);
+        h.click_at(badge, Button::Left);
+        search(h);
+        assert!(shows_text(h, "lib.php") && shows_text(h, "readme.md"));
+        h.click_label(&INPUT_LINE, label);
+        search(h);
+        assert!(!shows_text(h, "lib.php"));
+        assert_eq!(found_files(h).len(), 5);
+    });
+}
+
+/// Замена берёт тот же список файлов: библиотеки - только с переключателем.
+#[test]
+fn replace_reaches_the_libraries_only_when_they_are_searched() {
+    in_both_orders(&[("a.php", "id\n")], |h| {
+        std::fs::create_dir_all(h.path("vendor")).unwrap();
+        // Первый файл открывает предпросмотр, поэтому на диске видна замена во втором.
+        for file in ["vendor/first.php", "vendor/lib.php"] {
+            std::fs::write(h.path(file), "id\n").unwrap();
+        }
+        for (is_vendor, replaced) in [(false, "id\n"), (true, "key\n")] {
+            h.resize(1300.0, 800.0);
+            h.key("Ctrl+Shift+R");
+            h.type_in("key");
+            h.key("Shift+Tab");
+            h.key("Ctrl+A");
+            h.type_in("id");
+            if is_vendor {
+                h.click_label(&INPUT_LINE, t(UiText::SearchInVendor));
+            }
+            search(h);
+            h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
+            h.settle();
+            h.key("Esc");
+            assert_eq!(h.on_disk("vendor/lib.php"), replaced, "{is_vendor}");
+        }
     });
 }
 
@@ -281,15 +396,17 @@ fn field_with_new_focus_is_typed_over() {
     });
 }
 
-/// Флажок пустой маски уводит фокус из поля директории, и набранное в нём принимается.
+/// Стрелка маски уводит фокус из поля директории, и набранное в нём принимается.
 #[test]
-fn empty_mask_takes_the_focus_and_the_typed_directory_is_accepted() {
+fn mask_takes_the_focus_and_the_typed_directory_is_accepted() {
     in_both_orders(FILES, |h| {
         open_search(h);
         h.key("Alt+D");
         h.work();
+        h.key("Esc");
+        let arrow = button_point(h, t(UiText::RecentMasks));
         h.type_in("app");
-        h.click_label(&INPUT_LINE, t(UiText::FileMask));
+        h.click_at(arrow, Button::Left);
         assert_eq!(h.prompt().unwrap().focused_field, 3);
         search(h);
         assert_eq!((scope(h), found_files(h).len()), ("в app", 3));
@@ -333,10 +450,8 @@ fn recent_masks_are_listed_newest_first_and_chosen() {
         assert_eq!((&*masks[0], &*masks[1]), ("*.md", "*.9"));
         let arrow = button_point(h, t(UiText::RecentMasks));
         h.click_at(arrow, Button::Left);
-        assert_eq!(
-            list_texts(h)[..2],
-            [t(UiText::RecentMasks).into(), "*.md".to_owned()]
-        );
+        let first_texts = [t(UiText::AllFiles), "*", t(UiText::RecentMasks), "*.md"];
+        assert_eq!(list_texts(h)[..4], first_texts.map(str::to_owned));
         h.click_at(arrow, Button::Left);
         assert!(!h.is_visible(&SCOPE_LIST), "второе нажатие закрывает");
         h.click_at(arrow, Button::Left);
@@ -345,12 +460,18 @@ fn recent_masks_are_listed_newest_first_and_chosen() {
         assert_eq!((scope(h), found_files(h).len()), ("*.9", 0));
         // Клавишами: первая стрелка открывает список, следующая выбирает строку.
         h.key("Alt+K");
-        for _ in 0..3 {
+        for _ in 0..4 {
             h.key("Down");
         }
         h.key("Enter");
         search(h);
         assert_eq!(scope(h), "*.md");
+        // Первой стоит маска всех файлов.
+        h.click_at(arrow, Button::Left);
+        h.click_label(&SCOPE_LIST, t(UiText::AllFiles));
+        search(h);
+        assert_eq!((scope(h), found_files(h).len()), ("", 5));
+        assert_eq!(h.see::<RecentScopes>(&()).unwrap().masks[0], "*.md");
     });
 }
 
@@ -587,11 +708,26 @@ fn nothing_is_replaced_while_the_typed_directory_is_wrong() {
     });
 }
 
+/// В узком окне поля маски нет, и Tab в него не ведёт.
+#[test]
+fn tab_skips_the_field_without_a_place() {
+    in_both_orders(FILES, |h| {
+        open_search(h);
+        for (width, field) in [(620.0, 0), (1300.0, 3)] {
+            h.resize(width, 700.0);
+            h.key("Tab");
+            assert_eq!(h.prompt().unwrap().focused_field, field, "{width}");
+        }
+    });
+}
+
 #[test]
 fn tab_goes_round_the_shown_fields() {
     in_both_orders(FILES, |h| {
         open_search(h);
         let focused_field = |h: &Harness| h.prompt().unwrap().focused_field;
+        h.key("Tab");
+        assert_eq!(focused_field(h), 3);
         h.key("Tab");
         assert_eq!(focused_field(h), 0, "других полей нет");
         choose_directory(h, "app");

@@ -141,6 +141,28 @@ impl Painter<'_> {
 
     /// Рисует подвал списка: сверху черта, слева клавиши с подписями, справа `note`.
     pub fn list_foot(&mut self, rect: Rect, keys: &[(KeyAction, &str)], note: &str) {
+        let note_right = rect.right() - self.scaled(FOOT_PAD);
+        self.list_foot_before(rect, note_right, keys, note);
+    }
+
+    /// Ширина подсказки подвала вместе с промежутком за ней; без сочетания подсказки нет.
+    pub(super) fn foot_key_width(&self, (key, text): (KeyAction, &str)) -> f32 {
+        match self.kbd_width(key) {
+            0.0 => 0.0,
+            width => {
+                width + self.scaled(4.0) + self.width(Face::Caption, text) + self.scaled(FOOT_GAP)
+            }
+        }
+    }
+
+    /// То же, что `list_foot`, но надпись кончается у `note_right`: дальше стоит кнопка.
+    pub(super) fn list_foot_before(
+        &mut self,
+        rect: Rect,
+        note_right: f32,
+        keys: &[(KeyAction, &str)],
+        note: &str,
+    ) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let border_color = self.raised_hair();
         let edges = (rect.left, rect.right());
@@ -157,7 +179,6 @@ impl Painter<'_> {
             next_left += self.write(Face::Caption, text, (next_left, top), theme.dim)
                 + self.scaled(FOOT_GAP);
         }
-        let note_right = rect.right() - self.scaled(FOOT_PAD);
         let note = self
             .fonts
             .fit(Face::Caption, note, note_right - next_left, scale);

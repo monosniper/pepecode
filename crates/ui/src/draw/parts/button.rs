@@ -1,4 +1,4 @@
-//! Кнопки без рамки и с заливкой, флажок и подпись сочетания клавиш.
+//! Кнопки без рамки и с заливкой, флажок, переключатель и подпись сочетания клавиш.
 
 use super::Painter;
 use crate::{
@@ -33,6 +33,15 @@ pub struct FilledButton<'a> {
     pub icon: Option<Icon>,
     pub label: &'a str,
     pub key: Option<KeyAction>,
+}
+
+/// Небольшая кнопка без рамки (`pc-btn-quiet`, `pc-btn-sm`): значок, надпись и подпись сочетания
+/// действия `key`.
+#[derive(Clone, Copy)]
+pub(super) struct QuietButton<'a> {
+    pub icon: Option<Icon>,
+    pub label: &'a str,
+    pub key: KeyAction,
 }
 
 impl Painter<'_> {
@@ -161,6 +170,77 @@ impl Painter<'_> {
         }
     }
 
+    /// Ширина кнопки `button`.
+    pub(super) fn quiet_width(&self, button: QuietButton) -> f32 {
+        let icon_width = (button.icon).map_or(0.0, |_| self.style.scale.icon(Size::S16));
+        let key_width = self.kbd_width(button.key);
+        let gaps = [icon_width, key_width].map(|width| match width > 0.0 {
+            true => width + self.scaled(QUIET_GAP),
+            false => 0.0,
+        });
+
+        self.scaled(2.0 * LABELED_PAD)
+            + self.width(Face::Label, button.label)
+            + gaps.iter().sum::<f32>()
+    }
+
+    /// Рисует кнопку `button` на поверхности цвета `surface`.
+    pub(super) fn quiet_button(
+        &mut self,
+        button: QuietButton,
+        rect: Rect,
+        (surface, hovered): (u32, bool),
+    ) {
+        let (text, scale) = (self.style.theme.text, self.style.scale);
+        let ghost = GhostButton {
+            rect,
+            radius: 4.0,
+            surface,
+            hovered,
+            is_on: false,
+            disabled: false,
+        };
+        self.ghost(ghost, text);
+        let mut left = rect.left + self.scaled(LABELED_PAD);
+        if let Some(icon) = button.icon {
+            self.icon(icon, Size::S16, (left, rect.top, rect.height), text);
+            left += scale.icon(Size::S16) + self.scaled(QUIET_GAP);
+        }
+        let text_top = scale.centered(Face::Label, rect.top, rect.height);
+        left += self.write(Face::Label, button.label, (left, text_top), text);
+        let key_left = left + self.scaled(QUIET_GAP);
+        self.kbd(button.key, (key_left, rect.top, rect.height), None);
+    }
+
+    /// Рисует переключатель `rect` с кругом стороной `knob`.
+    pub(super) fn switch(&mut self, rect: Rect, knob: usize, (is_on, hovered): (bool, bool)) {
+        let theme = &self.style.theme;
+        let (border_color, track_color, knob_color) = match (is_on, hovered) {
+            (true, true) => (theme.primary_hover, theme.primary_hover, theme.on_primary),
+            (true, false) => (theme.primary, theme.primary, theme.on_primary),
+            (false, true) => (theme.dim, theme.inset, theme.text),
+            (false, false) => (theme.control, theme.inset, theme.muted),
+        };
+        let border = self.style.scale.size(1.0) as f32;
+        self.bordered_rect(
+            (rect.left, rect.right()),
+            (rect.top, rect.height),
+            (rect.height as f32 / 2.0, border),
+            (border_color, track_color),
+        );
+        let inset = (rect.height as i32 - knob as i32) / 2;
+        let knob_left = match is_on {
+            true => rect.right() - (inset as f32 + knob as f32),
+            false => rect.left + inset as f32,
+        };
+        self.out.round(
+            (knob_left, knob_left + knob as f32),
+            (rect.top + inset, knob),
+            knob as f32 / 2.0,
+            knob_color,
+        );
+    }
+
     /// Рисует флажок с левым верхним углом (`left`, `top`) на подложке цвета `surface`.
     pub fn check_box(
         &mut self,
@@ -255,6 +335,9 @@ impl Painter<'_> {
 
 /// Промежуток между значком, надписью и клавишей на кнопке (`space-1-5`).
 pub(crate) const GAP: f32 = 6.0;
+/// То же на небольшой кнопке (`space-1`) и её высота.
+const QUIET_GAP: f32 = 4.0;
+pub(super) const QUIET: f32 = 24.0;
 /// Поля кнопки "значок и подпись".
 pub(crate) const LABELED_PAD: f32 = 8.0;
 /// Размеры кнопки с заливкой: скругление (`radius-md`), с какой высоты она считается большой

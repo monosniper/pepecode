@@ -1,7 +1,10 @@
-//! Область поиска по проекту: директория, с вложенными или без них, и маска имени файла. Маски
-//! разбираются один раз, а файлы отбираются до чтения.
+//! Область поиска по проекту: директория, с вложенными или без них, маска имени файла, библиотеки.
+//! Маски разбираются один раз, а файлы отбираются до чтения.
 
 use std::path::{Component, Path, PathBuf};
+
+/// Маска всех файлов: так поле маски показывает, что её нет.
+pub const ANY_FILE: &str = "*";
 
 /// Где искать и заменять. По умолчанию - во всём проекте.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -9,6 +12,9 @@ pub struct SearchScope {
     /// `None` - весь проект.
     pub directory: Option<ScopeDirectory>,
     pub mask: Option<FileMask>,
+    /// Искать и в том, что обычно пропущено: в директориях с библиотеками и собранным, в файлах,
+    /// которые прячет `.gitignore`.
+    pub has_vendor: bool,
 }
 
 /// Директория, в которой ищут.
@@ -91,7 +97,7 @@ enum Token {
 pub struct InvalidMask;
 
 impl FileMask {
-    /// Разбирает набранное; `None` - маски нет: набраны только пробелы и запятые.
+    /// Разбирает набранное; `None` - маски нет: набрано `ANY_FILE` или только пробелы и запятые.
     pub fn parse(text: &str) -> Result<Option<Self>, InvalidMask> {
         let (mut included, mut excluded, mut parts) = (Vec::new(), Vec::new(), Vec::new());
         for part in text.split(',').map(str::trim) {
@@ -105,7 +111,7 @@ impl FileMask {
             parts.push(part);
         }
 
-        Ok((!parts.is_empty()).then(|| FileMask {
+        Ok((!matches!(parts[..], [] | [ANY_FILE])).then(|| FileMask {
             text: parts.join(", "),
             included,
             excluded,
@@ -359,7 +365,7 @@ mod tests {
         let is_name_match = |mask_text: &str, name: &str| mask(mask_text).matches(Path::new(name));
         assert!(is_name_match("*aab*c", "aaaabxc"));
         assert!(is_name_match("a**b", "ab"));
-        assert!(is_name_match("*", "любое.имя"));
+        assert!(is_name_match("*, *", "любое.имя"));
         assert!(is_name_match("*.ТХТ", "письмо.тхт"));
         assert!(!is_name_match("a*b*c", "a-b-d"));
         assert!(is_name_match("[id]*.tsx", "[id].page.tsx"), "скобки - сами");
@@ -374,7 +380,10 @@ mod tests {
     #[test]
     fn typed_mask_is_tidied_or_refused() {
         assert_eq!(mask(" *.php,*.twig , ").text(), "*.php, *.twig");
-        assert_eq!(FileMask::parse(" , "), Ok(None));
+        for text in ["", " , ", "*", " *, "] {
+            assert_eq!(FileMask::parse(text), Ok(None), "{text}");
+        }
+        assert_eq!(mask("*, !*.md").text(), "*, !*.md");
         for text in ["!", "*.php, !", "a//b", "../a", "a/./b", "/"] {
             assert_eq!(FileMask::parse(text), Err(InvalidMask), "{text}");
         }
@@ -388,6 +397,7 @@ mod tests {
                 is_nested,
             }),
             mask: FileMask::parse("*.php").unwrap(),
+            ..SearchScope::default()
         };
         let scoped = |scope: SearchScope| -> Vec<&str> {
             let paths = PATHS.into_iter();

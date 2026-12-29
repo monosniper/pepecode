@@ -350,10 +350,35 @@
 
 # search.15.7 предел обхода расходуют и файлы не под маской
 @ ../../lib/src/search/files.rs
--            Ok(kind) if kind.is_file() && scope.has_masked(&path) => files.push(path),
-+            Ok(kind) if kind.is_file() => files.push(path),
+-                Ok(kind) if kind.is_file() && self.scope.has_masked(&path) => self.files.push(path),
++                Ok(kind) if kind.is_file() => self.files.push(path),
 
 # search.15.8 на файле дерева поиск идёт там же, где в прошлый раз
 @ files/acts.rs
 -            start: node.map_or(GrepStart::WholeProject, GrepStart::Directory),
 +            start: node.map_or(GrepStart::Remembered, GrepStart::Directory),
+
+# search.15.9 ответ из кэша не различает поиск в библиотеках
+@ search/grep.rs
+-            scope.directory, scope.has_vendor
++            scope.directory, false
+
+# search.15.10 маска всех файлов из старого сеанса стоит среди недавних
+@ search/scope.rs
+-            saved.masks.into_iter().filter(is_mask).collect(),
++            saved.masks.into_iter().filter(|text| is_mask(text) || true).collect(),
+
+# search.15.11 удержание F4 открывает найденное
+@ search/line.rs
+     KeyAction::FindSelectFound,
+-    KeyAction::FindOpen,
+ ];
+
+# search.15.12 стёртая маска оставляет поле пустым
+@ search/scope.rs
+-                    scope.settle_mask();
+
+# search.15.13 с библиотеками свои файлы расходуют предел после них
+@ ../../lib/src/search/files.rs
+-        self.visit(self.scope.base(), false);
++        self.visit(self.scope.base(), self.scope.has_vendor);

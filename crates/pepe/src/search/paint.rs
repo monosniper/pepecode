@@ -317,7 +317,7 @@ fn hit_info(spot: FinderSpot, rect: Rect, is_disabled: bool) -> HitInfo {
                 ..hit_info
             }
         }
-        FinderSpot::Line(_) => HitInfo {
+        FinderSpot::Line(_) | FinderSpot::Action(_) => HitInfo {
             keeps_focus: false,
             ..hit_info
         },
