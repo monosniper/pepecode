@@ -599,7 +599,7 @@ done
         UiText::PlacesInText => "In strings and comments",
         UiText::SpaceTogglesMark => "Space - select or deselect",
         UiText::OnlyHere => "Only here",
-        UiText::RenameEverywhere => "Replace everywhere",
+        UiText::RenameEverywhere => "Rename everywhere",
         UiText::RenameCancelButton => "Cancel",
         UiText::RenameHere => "rename",
         UiText::RenameCancel => "cancel",

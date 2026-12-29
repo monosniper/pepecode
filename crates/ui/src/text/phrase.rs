@@ -418,22 +418,6 @@ pub enum Phrase<'a> {
     ServerNeeds(&'a dyn Display),
     DownloadFailed(&'a dyn Display),
     BadServerFolder(&'a dyn Display),
-    InstallPackage(&'a dyn Display),
-    InstallArchive {
-        place: &'a dyn Display,
-        url: &'a dyn Display,
-        sum: &'a dyn Display,
-    },
-    InstallNpm {
-        place: &'a dyn Display,
-        packages: &'a dyn Display,
-    },
-    InstallCargo {
-        place: &'a dyn Display,
-        name: &'a dyn Display,
-        version: &'a dyn Display,
-    },
-    InstallRustup(&'a dyn Display),
     BadServerInstall(&'a dyn Display),
     ServerPackageNeedsVersion(&'a dyn Display),
     WalkLimit(usize),

@@ -1,6 +1,6 @@
 //! Фразы с подстановками и числом на английском.
 
-use std::fmt::{self, Formatter};
+use std::fmt::{self, Display, Formatter};
 
 use super::text;
 use crate::text::{CountNoun, LfsKind, Phrase, UiText};
@@ -28,6 +28,16 @@ const fn plural(count: usize, one: &'static str, many: &'static str) -> &'static
 
 const fn files_word(count: usize) -> &'static str {
     plural(count, "file", "files")
+}
+
+/// Просьба сохранить файлы сочетанием `save` (пустое - без него) до действия `before`.
+fn save_first(f: &mut Formatter, save: &dyn Display, before: &str) -> fmt::Result {
+    let shortcut = match save.to_string().as_str() {
+        "" => String::new(),
+        save => format!(" ({save})"),
+    };
+
+    write!(f, "There are unsaved files: save them{shortcut} {before}")
 }
 
 pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
@@ -541,23 +551,8 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 ),
             }
         }
-        Phrase::SaveBeforeBranch(save) => {
-            write!(f, "There are unsaved files: save them")?;
-            match save.to_string() {
-                save if save.is_empty() => {}
-                save => write!(f, " ({save})")?,
-            }
-
-            write!(f, " before switching branches")
-        }
-        Phrase::SaveBeforeProject(key) => {
-            write!(f, "There are unsaved files: save them")?;
-            match key.to_string().as_str() {
-                "" => {}
-                key => write!(f, " ({key})")?,
-            }
-            write!(f, " before switching projects")
-        }
+        Phrase::SaveBeforeBranch(save) => save_first(f, save, "before switching branches"),
+        Phrase::SaveBeforeProject(save) => save_first(f, save, "before switching projects"),
         Phrase::ServerNotInstalled { name, reason } => {
             write!(f, "Language server {name} not installed: {reason}")
         }
@@ -568,24 +563,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BadServerFolder(path) => {
             write!(f, "the server folder is outside the servers folder: {path}")
         }
-        Phrase::InstallPackage(package) => write!(f, "sudo apt install {package}"),
-        Phrase::InstallArchive { place, url, sum } => write!(
-            f,
-            "mkdir -p {place} && cd {place} && curl -sSfLo p.tar.gz {url} && \
-             echo {sum} | sha256sum -c && tar xzf p.tar.gz && rm p.tar.gz"
-        ),
-        Phrase::InstallNpm { place, packages } => {
-            write!(f, "npm install --prefix {place} {packages}")
-        }
-        Phrase::InstallCargo {
-            place,
-            name,
-            version,
-        } => write!(
-            f,
-            "cargo install --root {place} --version {version} {name} --locked"
-        ),
-        Phrase::InstallRustup(component) => write!(f, "rustup component add {component}"),
         Phrase::BadServerInstall(value) => write!(
             f,
             "server install method \"{value}\" isn't one of: download <url> <sha256> <version>, \
@@ -792,11 +769,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ConflictsLeft { conflicts, files } => write!(
             f,
             "{conflicts} {} in {files} {}",
-            if conflicts == 1 {
-                "conflict"
-            } else {
-                "conflicts"
-            },
+            plural(conflicts, "conflict", "conflicts"),
             files_word(files)
         ),
         Phrase::ConflictsInFile { conflicts } => write!(

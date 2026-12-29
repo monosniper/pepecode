@@ -603,7 +603,7 @@ done
         UiText::PlacesInText => "В строках и комментариях",
         UiText::SpaceTogglesMark => "Пробел - снять или поставить отметку",
         UiText::OnlyHere => "Только здесь",
-        UiText::RenameEverywhere => "Заменить везде",
+        UiText::RenameEverywhere => "Переименовать везде",
         UiText::RenameCancelButton => "Отмена",
         UiText::RenameHere => "переименовать",
         UiText::RenameCancel => "отмена",
