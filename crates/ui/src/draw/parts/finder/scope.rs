@@ -263,7 +263,7 @@ impl ScopeLayout {
             .segments
             .into_iter()
             .filter(|rect| self.is_shown(*rect));
-        let Some(last_segment) = shown_segments.last() else {
+        let Some(last_segment) = shown_segments.next_back() else {
             return;
         };
         let frame = Rect {
