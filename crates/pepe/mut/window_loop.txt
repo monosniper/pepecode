@@ -40,12 +40,12 @@
 -            if !rewatch_all && watched_dirs.get(dir) == Some(&scope) {
 +            if watched_dirs.get(dir) == Some(&scope) {
 
-# window_loop.3c.16 переезд предков выше ближайшего не слышен
+# window_loop.3c.30 переезд предков выше ближайшего не слышен
 @ system/folder_watcher.rs
 -            ancestors.filter(|dir| dir.parent().is_some())
 +            ancestors.filter(|_| false)
 
-# window_loop.3c.17 содержимое всех предков будит поток слежки
+# window_loop.3c.31 содержимое всех предков будит поток слежки
 @ system/folder_watcher.rs
 -            dirs.entry(dir.to_owned()).or_insert(WatchScope::Location);
 +            dirs.entry(dir.to_owned()).or_insert(WatchScope::Contents);
