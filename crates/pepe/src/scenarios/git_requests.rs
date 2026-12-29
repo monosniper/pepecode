@@ -1127,6 +1127,27 @@ fn failed_download_is_not_told_twice() {
     });
 }
 
+/// Пока GitLab отвечает о новой ссылке, выбран недавний запрос: поздний ответ его не вытесняет.
+#[test]
+fn late_title_does_not_replace_the_chosen_request() {
+    both_requests(|h| {
+        let recent = h.git(|git| git.prepared.clone());
+        paste_new_link(h, Ok(Some(info("Кэш сессий", "trunk"))));
+        let title_works = h.run_works();
+        h.receive_all();
+        h.git(|git| (git.failing, git.prepared) = ("cat-file", recent));
+        h.key("Down");
+        h.key("Enter");
+        work_once(h);
+        h.git(|git| git.failing = "");
+        h.finish(title_works);
+        h.receive_all();
+        h.settle();
+        assert_eq!(opened_number(h), Some(4812));
+        assert!(!is_download_started(h));
+    });
+}
+
 /// Недавнего запроса в кэше уже нет: Enter скачивает его снова, помня название.
 #[test]
 fn forgotten_recent_request_is_downloaded_again() {

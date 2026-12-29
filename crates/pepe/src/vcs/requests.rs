@@ -432,11 +432,16 @@ impl Vcs {
     }
 
     /// Отмечает, что запрос по ссылке `link` скачивается; `false` - начинать нечего: он уже
-    /// скачивается или скачан. Если окошко закрыли, запрос скачивается в кэш.
+    /// скачивается или скачан, или в окошке теперь другой. Если окошко закрыли, запрос скачивается
+    /// в кэш.
     pub(super) fn start_download(&mut self, link: &str, cx: &mut Cx<Self>) -> bool {
-        let Some(download) = self.download(link, cx) else {
+        let popup = self.requests.get_mut(&(), cx);
+        let Some(download) = popup.and_then(|popup| popup.download.as_mut()) else {
             return true;
         };
+        if download.link != link {
+            return false;
+        }
 
         download.request.is_none() && !std::mem::replace(&mut download.is_running, true)
     }
@@ -551,6 +556,8 @@ impl Vcs {
 
             return self.open_request(request, cx);
         }
+        // Ответ о запросе по прежней ссылке начал бы его скачивание вместо этого.
+        cx.cancel(REQUEST_INFO);
         if let Some(popup) = self.requests.get_mut(&(), cx) {
             // Название помнится с прошлого раза, а свежее узнает открытый запрос.
             popup.download = Some(Download {
