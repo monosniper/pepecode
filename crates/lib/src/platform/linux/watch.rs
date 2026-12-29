@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     io::{
         self,
-        ErrorKind::{NotADirectory, NotFound},
+        ErrorKind::{AlreadyExists, NotADirectory, NotFound, PermissionDenied},
     },
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -15,7 +15,11 @@ use std::{
 
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 
-use crate::{infra::proxy::Proxy, platform::FileChange, text::Phrase};
+use crate::{
+    infra::proxy::Proxy,
+    platform::{FileChange, WatchScope},
+    text::Phrase,
+};
 
 /// Сколько поток ждёт продолжения пачки событий. `git checkout` и запись через временный файл дают
 /// сразу много событий, и редактор получает их одним сообщением.
@@ -118,22 +122,30 @@ impl Watcher {
     }
 
     /// Подписывается на каталог `dir`. На повторную подписку ядро отвечает прежним номером, и путь
-    /// у него обновляется. Ошибка - ядро отказало: например, кончился предел подписок
+    /// у него обновляется. Подписка `WatchScope::Location` прежнюю не заменяет: по другому пути за
+    /// тем же каталогом могут следить целиком; если каталог закрыт для чтения, её нет. Ошибка - ядро отказало: например, кончился предел подписок
     /// `fs.inotify.max_user_watches`.
-    pub fn watch(&mut self, dir: &Path) -> io::Result<()> {
+    pub fn watch(&mut self, dir: &Path, scope: WatchScope) -> io::Result<()> {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
-        let mask = WatchMask::CREATE
-            | WatchMask::DELETE
-            | WatchMask::MOVED_FROM
-            | WatchMask::MOVED_TO
-            | WatchMask::CLOSE_WRITE
-            | WatchMask::DELETE_SELF
-            | WatchMask::MOVE_SELF
-            | WatchMask::ONLYDIR;
-        match self.watches.add(dir, mask) {
+        let mask = match scope {
+            WatchScope::Location => WatchMask::MOVE_SELF | WatchMask::MASK_CREATE,
+            WatchScope::Contents => {
+                WatchMask::CREATE
+                    | WatchMask::DELETE
+                    | WatchMask::MOVED_FROM
+                    | WatchMask::MOVED_TO
+                    | WatchMask::CLOSE_WRITE
+                    | WatchMask::DELETE_SELF
+                    | WatchMask::MOVE_SELF
+            }
+        };
+        match self.watches.add(dir, mask | WatchMask::ONLYDIR) {
             Ok(descriptor) => _ = watched.insert(descriptor, dir.to_owned()),
             // Каталог успел пропасть: из дерева его уберёт проверка каталога над ним.
             Err(error) if matches!(error.kind(), NotFound | NotADirectory) => {}
+            Err(error)
+                if scope == WatchScope::Location
+                    && matches!(error.kind(), AlreadyExists | PermissionDenied) => {}
             Err(error) => {
                 log!("слежка за {}: {error}", dir.display());
 
@@ -179,14 +191,54 @@ mod tests {
         let home = TempDir::new("watch-refused");
         log::start(Some(home.to_path_buf()));
         let mut watcher = Watcher::start(Proxy::new(|_| Ok(()))).unwrap();
-        assert!(watcher.watch(&home).is_ok());
-        assert!(watcher.watch(&home.join("нет")).is_ok());
+        assert!(watcher.watch(&home, WatchScope::Contents).is_ok());
+        let missing_dir = home.join("нет");
+        assert!(watcher.watch(&missing_dir, WatchScope::Contents).is_ok());
         let refused_dir = home.join("n".repeat(300));
-        let error = watcher.watch(&refused_dir).unwrap_err();
+        let error = (watcher.watch(&refused_dir, WatchScope::Contents)).unwrap_err();
         log::flush();
         let text = fs::read_to_string(home.join("pepe.log")).unwrap();
         assert_eq!(text.lines().count(), 1, "{text}");
         let line = format!("слежка за {}: {error}", refused_dir.display());
         assert!(text.trim_end().ends_with(&line), "{text}");
+    }
+
+    /// Каталог, у которого важен только переезд, молчит о записи и новых файлах внутри, а о своём
+    /// переименовании сообщает. Слежку за всем, что в нём лежит, такая подписка не отменяет.
+    #[test]
+    fn location_watch_tells_only_about_the_move() {
+        let home = TempDir::new("watch-location");
+        let (dir, link) = (home.join("dir"), home.join("link"));
+        fs::create_dir(&dir).unwrap();
+        crate::platform::symlink(&dir, &link).unwrap();
+        let (sender, batches) = std::sync::mpsc::channel();
+        let mut watcher = Watcher::start(Proxy::new(move |batch| {
+            let _ = sender.send(batch);
+
+            Ok(())
+        }))
+        .unwrap();
+        watcher.watch(&dir, WatchScope::Location).unwrap();
+        fs::write(dir.join("a"), "a").unwrap();
+        fs::remove_file(dir.join("a")).unwrap();
+        fs::rename(&dir, home.join("moved")).unwrap();
+        let batch = batches.recv_timeout(Duration::from_secs(10)).unwrap();
+        let moved = FileChange {
+            path: dir.clone(),
+            existence_changed: true,
+        };
+        assert_eq!(batch.unwrap(), (vec![moved], false));
+
+        fs::rename(home.join("moved"), &dir).unwrap();
+        watcher.unwatch(&dir);
+        watcher.watch(&dir, WatchScope::Contents).unwrap();
+        watcher.watch(&link, WatchScope::Location).unwrap();
+        fs::write(dir.join("b"), "b").unwrap();
+        let written = dir.join("b");
+        let is_written = |batch: Result<(Vec<FileChange>, bool), String>| {
+            (batch.unwrap().0.iter()).any(|change| change.path == written)
+        };
+        let wait = || batches.recv_timeout(Duration::from_secs(10)).unwrap();
+        while !is_written(wait()) {}
     }
 }

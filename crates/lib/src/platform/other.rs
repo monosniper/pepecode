@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use super::{FileChange, SaveDialog};
+use super::{FileChange, SaveDialog, WatchScope};
 use crate::infra::proxy::Proxy;
 use crate::text::{Phrase, UiText, t};
 
@@ -60,7 +60,7 @@ impl Watcher {
         Err(unsupported())
     }
 
-    pub fn watch(&mut self, _: &Path) -> io::Result<()> {
+    pub fn watch(&mut self, _: &Path, _: WatchScope) -> io::Result<()> {
         Err(unsupported())
     }
 

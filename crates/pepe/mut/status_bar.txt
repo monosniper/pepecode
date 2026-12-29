@@ -188,7 +188,7 @@
 
 # status_bar.7.39 каталог, появившийся при подписке на предка, не слушается
 @ system/folder_watcher.rs
-         *watched_dirs = needed_dirs.difference(&refused_dirs).cloned().collect();
+         *watched_dirs = needed_dirs;
 -        rewatch_all = false;
 +        return result;
 

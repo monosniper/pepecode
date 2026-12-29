@@ -1,8 +1,10 @@
 //! Слежка за каталогами. Вместе с каждым слушается и его предок: по нему видно, что каталог
-//! появился заново.
+//! появился заново. От предков выше нужно одно: не переименовали ли их самих - тогда у каталога уже
+//! другой путь. О том, что лежит в них, ядро не сообщает, поэтому записи в домашнем каталоге никого
+//! не будят.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
@@ -11,7 +13,7 @@ use std::{
 use pepe_lib::{
     files::disk::save::is_temporary,
     infra::proxy::{EventLoopClosed, Proxy},
-    platform::{FileChange, Watcher},
+    platform::{FileChange, WatchScope, Watcher},
 };
 
 use super::{WakeFn, WatchEvent};
@@ -23,13 +25,15 @@ struct Watch {
     sender: SubscriptionSender<WatchEvent>,
 }
 
+/// Каталоги, которые слушает ядро, и о чём оно сообщает.
+type WatchedDirs = BTreeMap<PathBuf, WatchScope>;
+
 #[derive(Default)]
 struct WatcherState {
     /// `None` - слежка ещё не нужна или остановилась.
     watcher: Option<Watcher>,
     watches: BTreeMap<SubscriptionId, Watch>,
-    /// Каталоги, которые сейчас слушает ядро.
-    watched_dirs: BTreeSet<PathBuf>,
+    watched_dirs: WatchedDirs,
     /// Об отказе ядра уже сказано: следующие причины те же.
     is_refusal_reported: bool,
 }
@@ -53,19 +57,24 @@ fn lock(state: &Mutex<WatcherState>) -> MutexGuard<'_, WatcherState> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Что надо слушать, чтобы следить за каталогами `roots`: каждый из них и его ближайшего предка,
-/// который есть.
-fn dirs_to_watch(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> BTreeSet<PathBuf> {
-    let mut dirs = BTreeSet::new();
+/// Что надо слушать, чтобы следить за каталогами `roots`: каждый из них, его ближайшего предка,
+/// который есть, и переезд предков выше. Корень диска переехать не может.
+fn dirs_to_watch(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> WatchedDirs {
+    let mut dirs = WatchedDirs::new();
     for root in roots.iter().filter(|root| root.is_absolute()) {
         let existing_ancestor = root.ancestors().skip(1).find(|dir| is_dir(dir));
         let existing_root = Some(&**root).filter(|dir| is_dir(dir));
-        dirs.extend(
-            [existing_root, existing_ancestor]
-                .into_iter()
-                .flatten()
-                .map(Path::to_owned),
-        );
+        let higher_ancestors = existing_ancestor.into_iter().flat_map(|dir| {
+            let ancestors = dir.ancestors().skip(1);
+
+            ancestors.filter(|dir| dir.parent().is_some())
+        });
+        for dir in higher_ancestors {
+            dirs.entry(dir.to_owned()).or_insert(WatchScope::Location);
+        }
+        for dir in [existing_root, existing_ancestor].into_iter().flatten() {
+            dirs.insert(dir.to_owned(), WatchScope::Contents);
+        }
     }
 
     dirs
@@ -75,38 +84,40 @@ fn dirs_to_watch(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> BTreeSet
 /// подписывается заново и на те, что уже слушает: по их путям могли появиться другие каталоги.
 /// Каталог может появиться, пока идёт подписка на его предка, и событий о нём не будет. Поэтому
 /// проверка повторяется, пока список не сойдётся. Каталоги, на которые ядро не подписало, в список
-/// не входят: следующий вызов попробует снова. Возвращает первый отказ ядра.
+/// не входят: следующий вызов попробует снова. Возвращает первый отказ ядра следить за тем, что лежит
+/// в каталоге; без переезда предков слежка неполна, но сами файлы видны.
 fn update_watched_dirs(
-    (watcher, watched_dirs): (&mut Watcher, &mut BTreeSet<PathBuf>),
+    (watcher, watched_dirs): (&mut Watcher, &mut WatchedDirs),
     roots: &[PathBuf],
     mut rewatch_all: bool,
     is_dir: impl Fn(&Path) -> bool,
 ) -> io::Result<()> {
     let mut result = Ok(());
-    let mut refused_dirs = BTreeSet::new();
+    let mut refused_dirs = WatchedDirs::new();
     loop {
-        let needed_dirs: BTreeSet<PathBuf> = (dirs_to_watch(roots, &is_dir)
-            .difference(&refused_dirs)
-            .cloned())
-        .collect();
+        let mut needed_dirs = dirs_to_watch(roots, &is_dir);
+        needed_dirs.retain(|dir, _| !refused_dirs.contains_key(dir));
         if !rewatch_all && needed_dirs == *watched_dirs {
             return result;
         }
-        for dir in watched_dirs.iter() {
-            if rewatch_all || !needed_dirs.contains(dir) {
+        for (dir, scope) in watched_dirs.iter() {
+            if rewatch_all || needed_dirs.get(dir) != Some(scope) {
                 watcher.unwatch(dir);
             }
         }
-        for dir in &needed_dirs {
-            if !rewatch_all && watched_dirs.contains(dir) {
+        for (dir, &scope) in &needed_dirs {
+            if !rewatch_all && watched_dirs.get(dir) == Some(&scope) {
                 continue;
             }
-            if let Err(error) = watcher.watch(dir) {
-                result = result.and(Err(error));
-                refused_dirs.insert(dir.clone());
+            if let Err(error) = watcher.watch(dir, scope) {
+                if scope == WatchScope::Contents {
+                    result = result.and(Err(error));
+                }
+                refused_dirs.insert(dir.clone(), scope);
             }
         }
-        *watched_dirs = needed_dirs.difference(&refused_dirs).cloned().collect();
+        needed_dirs.retain(|dir, _| !refused_dirs.contains_key(dir));
+        *watched_dirs = needed_dirs;
         rewatch_all = false;
     }
 }
@@ -264,11 +275,77 @@ impl FolderWatcher {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, fs};
+    use std::{cell::Cell, fs, time::Duration};
 
     use pepe_lib::infra::util::TempDir;
 
     use super::*;
+
+    fn contents(dir: &Path) -> (PathBuf, WatchScope) {
+        (dir.to_owned(), WatchScope::Contents)
+    }
+
+    /// Каталоги, о содержимом которых сообщает ядро.
+    fn contents_dirs(watched_dirs: &WatchedDirs) -> Vec<PathBuf> {
+        let contents_dirs = watched_dirs
+            .iter()
+            .filter(|(_, scope)| **scope == WatchScope::Contents);
+
+        contents_dirs.map(|(dir, _)| dir.clone()).collect()
+    }
+
+    /// Содержимое слушается у самого каталога и ближайшего предка, а у предков выше - только переезд.
+    #[test]
+    fn only_the_move_of_higher_ancestors_is_watched() {
+        let roots = [PathBuf::from("/home/u/work/p"), "/home/u/work/p/src".into()];
+        let location = |dir: &str| (PathBuf::from(dir), WatchScope::Location);
+        let existing = |dir: &str| contents(Path::new(dir));
+        let expected = [
+            location("/home"),
+            location("/home/u"),
+            existing("/home/u/work"),
+            existing("/home/u/work/p"),
+            existing("/home/u/work/p/src"),
+        ];
+        assert_eq!(dirs_to_watch(&roots, &|_| true), expected.into());
+        // Проекта нет: его появление видно в ближайшем каталоге, который есть.
+        let is_dir = |dir: &Path| !dir.starts_with("/home/u/work");
+        let expected = [location("/home"), existing("/home/u")];
+        assert_eq!(dirs_to_watch(&roots, &is_dir), expected.into());
+    }
+
+    /// Переименован каталог далеко над корнем: подписчик об этом узнаёт, а когда каталог вернулся,
+    /// снова видит его файлы.
+    #[test]
+    fn move_of_a_distant_ancestor_is_told_about() {
+        let home = TempDir::new("watch-ancestor");
+        let (ancestor, moved) = (home.join("a"), home.join("другое"));
+        let root = ancestor.join("b/c/p");
+        fs::create_dir_all(&root).unwrap();
+        let (events_sender, events) = std::sync::mpsc::channel();
+        let watcher = FolderWatcher::new(Arc::new(|| {}));
+        let sender = SubscriptionSender::new(1, move |event| {
+            let _ = events_sender.send(event);
+        });
+        watcher.watch(root.clone(), sender);
+        let next = || {
+            events
+                .recv_timeout(Duration::from_secs(10))
+                .expect("событие")
+        };
+        fs::write(ancestor.join("чужой"), "").unwrap();
+        fs::rename(&ancestor, &moved).unwrap();
+        assert!(matches!(next(), WatchEvent::EventsLost));
+        fs::rename(&moved, &ancestor).unwrap();
+        assert!(matches!(next(), WatchEvent::EventsLost));
+        fs::write(root.join("свой"), "").unwrap();
+        let expected = root.join("свой");
+        let is_own_file = |event| match event {
+            WatchEvent::Paths(changes) => changes.iter().any(|change| change.path == expected),
+            _ => false,
+        };
+        while !is_own_file(next()) {}
+    }
 
     /// Каталог появляется между проверкой каталогов и подпиской на предка: событий о нём не будет.
     #[test]
@@ -277,7 +354,7 @@ mod tests {
         let root = home.join("p");
         let mut watcher = Watcher::start(Proxy::new(|_| Ok(()))).unwrap();
         let (mut watched_dirs, is_created) =
-            (BTreeSet::from([home.to_path_buf()]), Cell::new(false));
+            (WatchedDirs::from([contents(&home)]), Cell::new(false));
         let is_dir = |dir: &Path| {
             let exists = dir.is_dir();
             if dir == root && !is_created.replace(true) {
@@ -293,7 +370,7 @@ mod tests {
             is_dir,
         )
         .unwrap();
-        assert_eq!(watched_dirs, BTreeSet::from([home.to_path_buf(), root]));
+        assert_eq!(contents_dirs(&watched_dirs), [home.to_path_buf(), root]);
     }
 
     /// Об отказе ядра узнаёт одна подписка и один раз. Отказ вызывает имя длиннее предела файловой
@@ -365,11 +442,11 @@ mod tests {
         let home = TempDir::new("watch-retry");
         let roots = [home.join("n".repeat(300))];
         let mut watcher = Watcher::start(Proxy::new(|_| Ok(()))).unwrap();
-        let mut watched_dirs = BTreeSet::new();
+        let mut watched_dirs = WatchedDirs::new();
         for _ in 0..2 {
             let watched = (&mut watcher, &mut watched_dirs);
             assert!(update_watched_dirs(watched, &roots, false, |_| true).is_err());
-            assert_eq!(watched_dirs, BTreeSet::from([home.to_path_buf()]));
+            assert_eq!(contents_dirs(&watched_dirs), [home.to_path_buf()]);
         }
     }
 
