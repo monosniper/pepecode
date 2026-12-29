@@ -68,8 +68,8 @@
 
 # redraw.13 цвет строки не входит в отпечаток
 @ ../../ui/src/draw/placed.rs
--                (Arc::as_ptr(line).addr(), at.1, color, font_style).hash(&mut out);
-+                (Arc::as_ptr(line).addr(), at.1, font_style).hash(&mut out);
+-                let look = (row.color(), row.font_style());
++                let look = row.font_style();
 
 # redraw.14 подсветка строки не входит в отпечаток
 @ ../../ui/src/draw/placed.rs
