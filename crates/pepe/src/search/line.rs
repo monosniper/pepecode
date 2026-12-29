@@ -7,7 +7,7 @@ use pepe_ui::{
     draw::{
         InputView,
         buttons::SearchToggle,
-        parts::{DIRECTORY_FIELD, MASK_FIELD},
+        parts::{DIRECTORY_FIELD, MASK_FIELD, switch_states},
     },
     text::Phrase,
 };
@@ -259,8 +259,13 @@ impl SearchLine {
         *flag = !*flag;
     }
 
+    /// Какие переключатели включены, в порядке их кнопок.
     pub(super) fn switches(&self) -> [bool; 3] {
-        [self.flags.case, self.flags.word, self.flags.regex]
+        switch_states(|switch| match switch {
+            SearchToggle::Case => self.flags.case,
+            SearchToggle::Word => self.flags.word,
+            SearchToggle::Regex => self.flags.regex,
+        })
     }
 
     /// Описание ошибки в регулярном выражении.

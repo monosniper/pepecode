@@ -241,8 +241,7 @@ impl SettingsScreen {
         if screen.section == KEYS {
             let view = keys::view(screen, inputs);
             let (total_height, visible_height) = keys_extent(ui, &view, area);
-            let row_edges = (0..view.lines.len())
-                .map(|line| pepe_ui::draw::parts::keys_span(ui, &view, line).unwrap_or_default())
+            let row_edges = pepe_ui::draw::parts::keys_spans(ui, &view)
                 .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
                 .collect();
 
@@ -282,8 +281,7 @@ impl SettingsScreen {
             );
         }
         let (total_height, visible_height) = form_extent(ui, &rows, area);
-        let row_edges = (0..rows.len())
-            .map(|row| pepe_ui::draw::parts::form_span(ui, (&rows, row), area).unwrap_or_default())
+        let row_edges = pepe_ui::draw::parts::form_spans(ui, &rows, area)
             .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
             .collect();
 

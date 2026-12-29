@@ -198,20 +198,22 @@ pub fn form_extent<A>(scale: f32, rows: &[SettingRow<A>], rect: PixelRect) -> (f
     )
 }
 
-/// Какой отрезок колонки должен быть виден, чтобы строка `selected` была видна целиком, с полями 8.
-pub fn form_span<A>(
+/// Для каждой строки - какой отрезок колонки должен быть виден, чтобы она была видна целиком, с
+/// полями 8.
+pub fn form_spans<A>(
     scale: f32,
-    (rows, selected): (&[SettingRow<A>], usize),
+    rows: &[SettingRow<A>],
     rect: PixelRect,
-) -> Option<(f32, f32)> {
+) -> impl Iterator<Item = (f32, f32)> {
     let frame = settings_columns(rect.width, scale);
     let (layouts, _) = setting_row_layouts(rows, frame.column, scale);
-    let layout = layouts.get(selected)?;
 
-    Some((
-        layout.top - 8.0 * scale,
-        layout.top + layout.height + 8.0 * scale,
-    ))
+    layouts.into_iter().map(move |layout| {
+        (
+            layout.top - 8.0 * scale,
+            layout.top + layout.height + 8.0 * scale,
+        )
+    })
 }
 
 #[cfg(test)]
@@ -257,7 +259,7 @@ pub(super) mod tests {
         };
         let (_, visible_height) = form_extent(1.0, &rows, rect);
         assert_eq!(visible_height, 400.0 - HEADER_HEIGHT);
-        let row_span = |selected| form_span(1.0, (&rows, selected), rect).unwrap();
+        let row_span = |selected| form_spans(1.0, &rows, rect).nth(selected).unwrap();
         assert_eq!(row_span(0).0, BODY_TOP - 8.0);
         assert_eq!(
             row_span(10),
