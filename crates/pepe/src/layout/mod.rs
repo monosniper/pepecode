@@ -126,14 +126,10 @@ impl ComputeView<WindowLayout> for Sizes {
             return WindowLayoutView::default();
         };
         let layout = pepe_ui::draw::layout::layout(
-            window.width as usize,
-            window.height as usize,
+            (window.width as usize, window.height as usize),
             views.style().scale.ui,
             *panel_width,
             has_project(views.read::<Project>(&())),
-            1,
-            0.0,
-            0.0,
         );
         let panel_gap = pepe_ui::draw::layout::panel_gap(&layout);
 

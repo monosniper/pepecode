@@ -579,7 +579,19 @@ fn paint_location_text(
         Face::Body
     };
     let max_width = right - left - painter.scaled(GAP);
-    let path_max_width = aside_width(max_width, painter.width(face, row.text));
+    let text_width = match row.code {
+        // Строка кода бывает очень длинной, а дальше места под неё ширина ничего не меняет.
+        Some(_) => {
+            let max_chars = (max_width / painter.width(face, "0").max(1.0)).max(0.0) as usize;
+
+            painter
+                .lay_within(row.text, (max_chars, max_width))
+                .0
+                .width()
+        }
+        None => painter.width(face, row.text),
+    };
+    let path_max_width = aside_width(max_width, text_width);
     let path = painter
         .fonts
         .fit_start(Face::Small, row.sub, path_max_width, scale);

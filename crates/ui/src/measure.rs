@@ -241,6 +241,7 @@ pub struct Measure {
 impl Measure {
     /// Собирает замер из времён `times` в мс.
     pub fn of(name: String, mut times: Vec<f64>, limit: f64, by: Percentile) -> Self {
+        assert!(!times.is_empty(), "{name}: ничего не замерено");
         times.sort_by(f64::total_cmp);
         let count = times.len();
         let (p50, p99) = (times[count / 2], times[count * 99 / 100]);
@@ -442,9 +443,9 @@ pub fn launch() -> Sample {
 
 /// Замер дополнения: класс PHP в 50 тыс. строк или свой файл из `PEPE_COMPLETE_FILE`.
 pub fn completion() -> Sample {
-    let text = match std::env::var("PEPE_COMPLETE_FILE") {
-        Ok(file) => std::fs::read_to_string(file).expect("PEPE_COMPLETE_FILE"),
-        Err(_) => php_class(50_000),
+    let text = match std::env::var_os("PEPE_COMPLETE_FILE") {
+        Some(file) => std::fs::read_to_string(file).expect("PEPE_COMPLETE_FILE"),
+        None => php_class(50_000),
     };
 
     Sample::new("completion", "complete.php", &text, BUDGET)

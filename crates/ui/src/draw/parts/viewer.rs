@@ -535,6 +535,32 @@ mod tests {
         );
     }
 
+    /// В полосе любой ширины сведения и подпись справа не заходят на имя, друг на друга и на кнопку.
+    #[test]
+    fn bar_texts_do_not_overlap_at_any_width() {
+        let bar = ViewerBar {
+            name: "картинка.png",
+            details: &["640 x 480", "10 КБ"],
+            aside: "подпись",
+            actions: &[(BarButton::Player, Icon::Play, "Открыть")],
+        };
+        let mut counts = Vec::new();
+        for width in (100..600).step_by(10) {
+            with_texts(
+                |painter| painter.view_bar((width, 36), &bar, None),
+                |texts| {
+                    let right = |text: &DrawnText| text.left + text.width;
+                    for pair in texts.windows(2) {
+                        assert!(right(&pair[0]) <= pair[1].left, "{width}: {}", pair[1].text);
+                    }
+                    counts.push(texts.len());
+                },
+            );
+        }
+        assert_eq!(counts.first(), Some(&2), "в узкой - имя и кнопка");
+        assert_eq!(counts.last(), Some(&7), "в широкой - всё");
+    }
+
     #[test]
     fn long_explanation_of_a_notice_is_wrapped() {
         let detail = "очень длинная ошибка разбора ".repeat(10);

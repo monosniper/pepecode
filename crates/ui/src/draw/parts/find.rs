@@ -333,7 +333,7 @@ impl FindLayout {
 }
 
 impl Painter<'_> {
-    /// Рисует переключатели поиска; `states` - какие включены.
+    /// Рисует переключатели поиска; `states` - какие включены (`switch_states`).
     pub(super) fn switches(
         &mut self,
         rects: &[(SearchToggle, Rect); 3],

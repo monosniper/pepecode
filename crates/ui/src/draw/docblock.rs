@@ -30,7 +30,7 @@ fn lay_out_block(
     let (indent, text_width) =
         indent_and_width(editor, block.head, width, (scale.ui, fonts.cell(scale)));
     let line_heights = (scale.line(Face::Doc), scale.line(Face::DocCode));
-    let mut measure = |face, text: &str, _| fonts.width(face, text, scale);
+    let mut measure = |face, text: &str| fonts.width(face, text, scale);
     let layout = BlockLayout::new(
         &mut TextSetter(&mut measure),
         block,

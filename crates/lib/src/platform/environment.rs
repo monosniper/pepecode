@@ -89,8 +89,9 @@ pub fn package(program: &str) -> Option<&'static str> {
     }
 }
 
+/// Команда, которая ставит пакет системы `package`.
 pub fn apt(package: &str) -> String {
-    Phrase::InstallPackage(&package).to_string()
+    format!("sudo apt install {package}")
 }
 
 /// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `git_lfs` - путь программы

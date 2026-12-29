@@ -308,13 +308,13 @@ impl ServerEntry {
                     return t(text::UiText::NoBuildForSystem).into();
                 };
 
-                let install = Phrase::InstallArchive {
-                    place: &part,
-                    url: &quoted(&build.url),
-                    sum: &quoted(&format!("{}  p.tar.gz", build.sha256)),
-                };
+                let url = quoted(&build.url);
+                let sum = quoted(&format!("{}  p.tar.gz", build.sha256));
 
-                full_command(install.to_string())
+                full_command(format!(
+                    "mkdir -p {part} && cd {part} && curl -sSfLo p.tar.gz {url} && \
+                     echo {sum} | sha256sum -c && tar xzf p.tar.gz && rm p.tar.gz"
+                ))
             }
             Install::Npm(packages) => {
                 let packages: Vec<String> = packages
@@ -322,20 +322,17 @@ impl ServerEntry {
                     .map(|package| quoted(&package.to_string()))
                     .collect();
 
-                let install = Phrase::InstallNpm {
-                    place: &part,
-                    packages: &packages.join(" "),
-                };
-
-                full_command(install.to_string())
+                full_command(format!(
+                    "npm install --prefix {part} {}",
+                    packages.join(" ")
+                ))
             }
-            Install::Cargo(VersionedPackage { name, version }) => Phrase::InstallCargo {
-                place: &dir,
-                name: &quoted(name),
-                version: &quoted(version),
-            }
-            .to_string(),
-            Install::Rustup(component) => Phrase::InstallRustup(&quoted(component)).to_string(),
+            Install::Cargo(VersionedPackage { name, version }) => format!(
+                "cargo install --root {dir} --version {} {} --locked",
+                quoted(version),
+                quoted(name)
+            ),
+            Install::Rustup(component) => format!("rustup component add {}", quoted(component)),
         }
     }
 }

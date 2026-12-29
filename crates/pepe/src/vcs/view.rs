@@ -60,7 +60,7 @@ impl ViewType for BranchLabel {
     type Value = BranchLabelView;
 }
 
-/// Корень проекта, состояния его файлов и красить ли директории; `None`, если состояний нет.
+/// По чему красятся имена файлов; `None`, если состояний нет.
 pub fn names<'a>(views: &ViewReader<'a>) -> Option<NameColors<'a>> {
     let decorations = views
         .ids::<FileDecorations>()
@@ -77,7 +77,11 @@ pub fn names<'a>(views: &ViewReader<'a>) -> Option<NameColors<'a>> {
         .copied()
         .unwrap_or(true);
 
-    Some((root.as_path(), &**statuses, colors_folders))
+    Some(NameColors {
+        root,
+        statuses,
+        colors_folders,
+    })
 }
 
 /// Ширина колонки авторов строк у показанного текста, при масштабе 1.

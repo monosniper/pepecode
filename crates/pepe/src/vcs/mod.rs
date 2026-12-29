@@ -95,6 +95,9 @@ struct LineInfo {
     loaded_revision: u64,
     /// `None` - git ещё не спрошен; пустой список - авторов у строк нет.
     blame: Option<Arc<Blames>>,
+    /// Время самой старой и самой новой правки в ответе git: по ним красится колонка авторов. От
+    /// правок текста цвета не меняются.
+    time_range: (u64, u64),
 }
 
 #[derive(Default)]
@@ -606,8 +609,10 @@ impl Component for Vcs {
             }
             return;
         };
-        let blames = self.lines.get(path).and_then(|it| it.blame.as_ref());
-        let (Some(blames), Some(viewport)) = (blames, views.read::<Viewport>(path)) else {
+        let lines = self.lines.get(path);
+        let blames = lines.and_then(|it| Some((it.blame.as_ref()?, it.time_range)));
+        let (Some((blames, time_range)), Some(viewport)) = (blames, views.read::<Viewport>(path))
+        else {
             return;
         };
         let rows = viewport
@@ -627,7 +632,8 @@ impl Component for Vcs {
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
         let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
         painter.part(column_area, |painter| {
-            painter.authors(column_area, style.line(), (blames, hovered_line), rows)
+            let authors = (&**blames, time_range, hovered_line);
+            painter.authors(column_area, style.line(), authors, rows)
         });
     }
 
