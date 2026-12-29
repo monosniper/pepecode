@@ -1572,23 +1572,20 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
             component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.txt")),
         };
-        // Строки текста, у которых в колонке авторов есть подпись.
-        let signed_lines = |h: &Harness| {
+        // Ряды, у которых в колонке авторов есть подпись. Над изменённой строкой стоит её прежний
+        // вид: он занимает ряд, и автор у него свой.
+        let signed_rows = |h: &Harness| {
             let top = place_of(&h.exec, &authors_area).unwrap().y;
             let line_height = h.exec.views().style().line() as f64;
-            let mut lines: Vec<usize> = (h.rows(&authors_area).iter())
-                .map(|(rect, _)| ((rect.y - top) / line_height) as usize)
-                .collect();
-            lines.dedup();
+            let rows = h.rows(&authors_area);
+            let rows = rows
+                .iter()
+                .map(|(rect, _)| ((rect.y - top) / line_height) as usize);
 
-            // Над изменённой строкой стоит её прежний вид: он занимает ряд.
-            let changed = h.changed_lines("a.txt").last().copied().unwrap_or(0);
-            (lines.into_iter())
-                .map(|row| if row > changed { row - 1 } else { row })
-                .collect::<Vec<usize>>()
+            rows.collect::<std::collections::BTreeSet<usize>>()
         };
         assert_eq!(h.changed_lines("a.txt"), [3]);
-        assert_eq!(signed_lines(&h), [0, 1, 2, 3, 4]);
+        assert_eq!(signed_rows(&h), (0..=5).collect());
         h.key("Ctrl+Home");
         h.key("Enter");
         h.work();
@@ -1598,8 +1595,8 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
             "отметка уехала, новая строка отмечена"
         );
         assert_eq!(
-            signed_lines(&h),
-            [1, 2, 3, 4, 5],
+            signed_rows(&h),
+            (1..=6).collect(),
             "у новой строки автора нет"
         );
         h.check();

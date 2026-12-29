@@ -27,15 +27,8 @@ impl ComputeView<Decorations> for LineInfo {
         }
         let caret_line = views.read::<Caret>(path).map(|caret| caret.position.line);
         let line_blames = self.blame.as_ref().zip(caret_line);
-        let note = line_blames.and_then(|(blames, line)| {
-            let blame = blames.get(line)?.as_ref()?;
-            let date = blame.date();
-
-            Some((
-                line,
-                format!("{}, {date} · {}", blame.author, blame.summary),
-            ))
-        });
+        let note =
+            line_blames.and_then(|(blames, line)| Some((line, blames.get(line)?.as_ref()?.note())));
 
         TextDecorations {
             line_end_note: note,
@@ -134,7 +127,7 @@ impl Vcs {
         let mut lines = LineInfo {
             revision: current_revision,
             loaded_revision,
-            time_range: pepe_ui::draw::parts::time_range(&blames),
+            time_range: pepe_ui::draw::parts::blame_time_range([&blames]),
             blame: Some(Arc::new(blames)),
         };
         git::shift(&mut lines.blame, &edits, line_count);

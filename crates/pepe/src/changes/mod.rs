@@ -420,6 +420,9 @@ impl Component for Changes {
             ChangesMsg::RequestColors(path, reply) => {
                 self.request_colors_received(&path, reply, cx);
             }
+            ChangesMsg::OldBlamed(path, file, answer) => {
+                self.old_blames_received(&path, &file, answer, cx);
+            }
             ChangesMsg::Points(answer) => self.points_received(answer, cx),
             ChangesMsg::PointMade(purpose, reply) => self.point_made(purpose, reply, cx),
             ChangesMsg::SourceChosen(points, reply) => self.source_chosen(points, reply, cx),
@@ -530,5 +533,6 @@ impl Component for Changes {
             ..Changes::default()
         };
         self.repository_changed(cx);
+        self.ask_lost_blames(cx);
     }
 }

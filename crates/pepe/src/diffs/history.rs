@@ -54,7 +54,10 @@ use crate::{
         msg::{JumpCause, OpenParams, TextsMsg},
         view::{Caret, Text},
     },
-    vcs::{msg::VcsMsg, view::ComparedCommit},
+    vcs::{
+        msg::VcsMsg,
+        view::{CommittedFile, ComparedCommit},
+    },
     widget::{
         concat_actions,
         field::{self, Field, FieldOutcome},
@@ -88,8 +91,16 @@ pub(super) struct Subject {
     file: PathBuf,
     /// Имя в последнем коммите, если с тех пор файл переименован.
     original: Option<String>,
-    /// Строки и текст, в котором они стоят.
-    lines: Option<(Range<usize>, Snapshot)>,
+    lines: Option<(Range<usize>, LinesOf)>,
+}
+
+/// Где стоят строки, чью историю показывают.
+#[derive(Clone, Debug)]
+enum LinesOf {
+    /// В нынешнем тексте.
+    Text(Snapshot),
+    /// В файле из этого коммита: в нынешнем тексте их может уже не быть.
+    Commit(CommittedFile),
 }
 
 /// Список коммитов слева от сравнения.
@@ -232,8 +243,14 @@ fn read(
 
         system.git(root, &arguments, LOCAL_TIMEOUT)
     };
-    let Some((lines, text)) = subject.lines.as_ref().filter(|_| is_of_lines) else {
+    let Some((lines, lines_of)) = subject.lines.as_ref().filter(|_| is_of_lines) else {
         return Ok(file_commits(&call(file_command(name))?, name));
+    };
+    let text = match lines_of {
+        LinesOf::Text(text) => text,
+        LinesOf::Commit(CommittedFile { commit, name, .. }) => {
+            return Ok(line_commits(&call(lines_command(commit, name, lines))?));
+        }
     };
     let committed_text = match system.git_object(root, &format!("HEAD:{name}"))? {
         Object::Bytes(bytes) => Buffer::decoded(Path::new(name), &bytes, Some(text.encoding())),
@@ -242,7 +259,7 @@ fn read(
     // Git считает строки последнего коммита, а не текста с правками.
     let changes = line_changes(&committed_text.snapshot(), text);
     match old_lines(&changes, lines) {
-        Some(lines) => Ok(line_commits(&call(lines_command(name, &lines))?)),
+        Some(lines) => Ok(line_commits(&call(lines_command("HEAD", name, &lines))?)),
         None => Err(t(UiText::LinesNotCommitted).to_owned()),
     }
 }
@@ -281,8 +298,42 @@ impl Diffs {
             original: changed_file.and_then(|file| file.original.clone()),
             name,
             file: path,
-            lines: lines.zip(text.map(|text| text.snapshot.clone())),
+            lines: lines.zip(text.map(|text| LinesOf::Text(text.snapshot.clone()))),
         };
+        self.open_history(subject, cx);
+    }
+
+    /// Показывает историю строки `line` файла `file`, каким он записан в коммите.
+    pub(super) fn show_committed_line(
+        &mut self,
+        file: CommittedFile,
+        line: usize,
+        cx: &mut Cx<Self>,
+    ) {
+        let toplevel = cx.read::<ComparedCommit>(&()).map(|it| &it.toplevel);
+        if toplevel != Some(&file.toplevel) {
+            return cx.refuse(UiText::NoHistory);
+        }
+        // Файл, переименованный после коммита, открывают и называют по-новому.
+        let files = cx
+            .read::<ChangedFiles>(&())
+            .into_iter()
+            .flat_map(|files| files.iter());
+        let renamed_file = files
+            .into_iter()
+            .find(|it| it.original.as_ref() == Some(&file.name));
+        let name = renamed_file.map_or_else(|| file.name.clone(), |it| it.path.clone());
+        let subject = Subject {
+            file: file.toplevel.join(&name),
+            name,
+            original: renamed_file.map(|_| file.name.clone()),
+            lines: Some((line..line + 1, LinesOf::Commit(file))),
+        };
+        self.open_history(subject, cx);
+    }
+
+    /// Открывает вкладку "История": сначала записывается файл её страницы.
+    fn open_history(&mut self, subject: Subject, cx: &mut Cx<Self>) {
         self.pending_history = Some(subject);
         let query = Query::new(WorkQueue::Reads, |system| {
             system.write_markdown_page(GitPage::History.file_name(), "")

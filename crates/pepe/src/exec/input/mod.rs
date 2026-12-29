@@ -71,6 +71,8 @@ pub enum HitSpot {
     DocblockLink(usize, usize),
     /// Подпись после конца строки.
     LineEndNote(usize),
+    /// Удалённая строка в сравнении прямо в тексте; число - её номер в прежнем тексте.
+    RemovedLine(usize),
     /// Поле редактора вокруг текста.
     EditorMargin,
     MenuButton,
@@ -94,6 +96,8 @@ pub enum HitSpot {
     BlameDivider,
     /// Автор строки с этим номером в колонке авторов.
     BlamedLine(usize),
+    /// То же, но строка удалена, а номер - в прежнем тексте.
+    BlamedOldLine(usize),
     /// Граница перед панелью редактора с этим номером.
     PaneDivider(PaneId),
     /// Вкладка панели; `cross` - её значок закрытия.
@@ -167,6 +171,13 @@ pub enum HitSpot {
     /// Место предпросмотра справа.
     Preview(PreviewSpot),
     Settings(SettingsSpot),
+}
+
+impl HitSpot {
+    /// Нажатие сюда ставит курсор и начинает выделение, как нажатие в текст.
+    pub fn is_text(self) -> bool {
+        matches!(self, HitSpot::Text | HitSpot::RemovedLine(_))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

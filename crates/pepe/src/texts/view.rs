@@ -181,6 +181,8 @@ pub struct ViewportView {
     pub horizontal_animation: Option<MoveAnimation>,
     /// Видимые ряды, начиная с `top`; у скрытого текста их нет.
     pub rows: Vec<Row>,
+    /// Видимые промежутки между строками: строка за промежутком и верх его первого ряда.
+    pub gaps: Vec<(usize, i32)>,
     /// Рядов во всём тексте.
     pub total: usize,
 }

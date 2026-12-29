@@ -833,6 +833,9 @@ impl ComputeView<Viewport> for OpenText {
             vertical_animation: self.vertical.animation(),
             horizontal_animation: self.horizontal.animation(),
             rows: layout.rows(area.height),
+            gaps: (layout.visible_gaps(area.height))
+                .map(|(gap, top)| (gap.next_line, top))
+                .collect(),
             grid: layout.grid,
             total: self.editor.rows(),
         }

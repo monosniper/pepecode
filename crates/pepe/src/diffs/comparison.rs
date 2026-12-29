@@ -18,6 +18,7 @@ use pepe_lib::{
     viewers::markdown_page::GitPage,
 };
 use pepe_ui::{
+    blame::Blame,
     draw::{
         UiStyle,
         parts::{DiffRow, diff_row_edges, diff_rows, shown_cells},
@@ -45,12 +46,14 @@ use crate::{
         msg::{FileColorsRequest, FileLineColors},
     },
     status::msg::StatusMsg,
-    system::System,
+    system::{GitOutput, System},
     texts::{
         msg::{OpenParams, TextsMsg},
         view::Text,
     },
-    vcs::view::{ComparedCommit, compared_commit_of},
+    vcs::view::{
+        AuthorsColumn, CommittedBlames, CommittedFile, ComparedCommit, compared_commit_of,
+    },
     widget::scroll::Scroll,
 };
 
@@ -60,6 +63,8 @@ const VERSIONS: &str = "versions";
 const COMPARISON: &str = "comparison";
 const OLD_COLORS: &str = "old colors";
 const NEW_COLORS: &str = "new colors";
+const OLD_BLAMES: &str = "old blame";
+const NEW_BLAMES: &str = "new blame";
 const FILES: RequestSlot = RequestSlot::new("compared files");
 
 /// Сколько строк видно вокруг строк, чью историю показывают.
@@ -91,6 +96,10 @@ pub(super) struct Comparison {
     pub(super) vertical: Scroll,
     /// Версии, которые сейчас сопоставляются.
     pending_versions: Option<(Snapshot, Snapshot)>,
+    /// Где записаны версии: прежняя и новая. `None` - такой версии нет или она не в коммите.
+    committed_files: [Option<CommittedFile>; 2],
+    /// Авторы строк обеих версий.
+    pub(super) blames: [CommittedBlames; 2],
     /// Показать только эти строки прежней версии и новой.
     pub(super) shown_lines: Option<(Range<usize>, Range<usize>)>,
     /// Номера показанных изменений.
@@ -147,10 +156,36 @@ impl Comparison {
             left: 0.0,
             vertical: Scroll::default(),
             pending_versions: None,
+            committed_files: [None, None],
+            blames: Default::default(),
             shown_lines: None,
             shown_changes: 0..0,
             history: None,
         }
+    }
+
+    /// Автор строки ряда `row`: у добавленной - из новой версии, у остальных - из прежней.
+    /// Незаписанная строка - без автора.
+    pub(super) fn blame(&self, row: usize) -> Option<&Arc<Blame>> {
+        let (side, line) = self.committed_line(row)?;
+
+        self.blames[side as usize].blames()?.get(line)?.as_ref()
+    }
+
+    /// Версия и номер строки ряда `row`.
+    fn committed_line(&self, row: usize) -> Option<(Side, usize)> {
+        match *self.rows.get(row)? {
+            DiffRow::Old { line, .. } | DiffRow::Same { old: line, .. } => Some((Side::Old, line)),
+            DiffRow::New { line, .. } => Some((Side::New, line)),
+            DiffRow::Pair { .. } | DiffRow::Fold { .. } => None,
+        }
+    }
+
+    /// Файл в коммите и номер в нём для строки ряда `row`.
+    pub(super) fn committed_place(&self, row: usize) -> Option<(CommittedFile, usize)> {
+        let (side, line) = self.committed_line(row)?;
+
+        Some((self.committed_files[side as usize].clone()?, line))
     }
 
     /// Прежнее содержимое не относится к новому файлу.
@@ -535,18 +570,31 @@ impl Diffs {
         }
         let (root, file) = (compared_commit.toplevel.clone(), comparison.file.clone());
         let old_name = file.original.clone().unwrap_or_else(|| file.path.clone());
-        let query = match comparison.source.clone() {
-            ComparedSource::Commits { old, new } => Query::new(WorkQueue::Git, move |system| {
-                let new = committed_version(system, &root, (&new, &file.path), None)?;
-                let old = match &old {
-                    Some(old) => {
-                        committed_version(system, &root, (old, &old_name), new.encoding())?
-                    }
-                    None => Version::Missing,
-                };
+        let committed_file = |toplevel: &Path, commit: &str, name: &str| CommittedFile {
+            toplevel: toplevel.to_owned(),
+            commit: commit.to_owned(),
+            name: name.to_owned(),
+        };
+        let (query, committed_files) = match comparison.source.clone() {
+            ComparedSource::Commits { old, new } => {
+                let committed_files = [
+                    (old.as_ref()).map(|old| committed_file(&root, old, &old_name)),
+                    Some(committed_file(&root, &new, &file.path)),
+                ];
+                let query = Query::new(WorkQueue::Git, move |system| {
+                    let new = committed_version(system, &root, (&new, &file.path), None)?;
+                    let old = match &old {
+                        Some(old) => {
+                            committed_version(system, &root, (old, &old_name), new.encoding())?
+                        }
+                        None => Version::Missing,
+                    };
 
-                Ok(Versions { old, new })
-            }),
+                    Ok(Versions { old, new })
+                });
+
+                (query, committed_files)
+            }
             source @ (ComparedSource::WorkingCopy | ComparedSource::SincePoint(_)) => {
                 let commit = match source {
                     ComparedSource::SincePoint(commit) => commit,
@@ -566,8 +614,8 @@ impl Diffs {
                 };
                 let text = cx.read::<Text>(&path).filter(|text| text.is_supported);
                 let text = text.map(|text| text.snapshot.clone());
-
-                Query::new(WorkQueue::Git, move |system| {
+                let committed_files = [Some(committed_file(&root, &commit, &old_name)), None];
+                let query = Query::new(WorkQueue::Git, move |system| {
                     let new = match text {
                         Some(text) => Version::Text(text),
                         None => on_disk(system, &path)?,
@@ -576,9 +624,14 @@ impl Diffs {
                         committed_version(system, &root, (&commit, &old_name), new.encoding())?;
 
                     Ok(Versions { old, new })
-                })
+                });
+
+                (query, committed_files)
             }
         };
+        self.edit_comparison(page, cx, |comparison| {
+            comparison.committed_files = committed_files;
+        });
         let slot = RequestSlot::for_file(VERSIONS, page);
         let page = page.clone();
         cx.query(query.in_slot(slot), move |answer| {
@@ -620,6 +673,12 @@ impl Diffs {
         };
         let file = PathBuf::from(&comparison.file.path);
         let empty = || Buffer::empty(&file).snapshot();
+        let is_missing = [&versions.old, &versions.new].map(|it| matches!(it, Version::Missing));
+        self.edit_comparison(page, cx, |comparison| {
+            for (file, is_missing) in comparison.committed_files.iter_mut().zip(is_missing) {
+                file.take_if(|_| is_missing);
+            }
+        });
         let (old, new) = match (versions.old, versions.new) {
             (Version::Unreadable, _) | (_, Version::Unreadable) => {
                 return self.show_note(page, t(UiText::NotComparable).into(), cx);
@@ -706,6 +765,7 @@ impl Diffs {
                 comparison.show_change(change, view_height);
             }
         });
+        self.ask_blames(page, cx);
         let max_left = self.max_left(page, cx.now, &cx.views());
         self.edit_comparison(page, cx, |comparison| {
             comparison.left = comparison.left.min(max_left);
@@ -732,6 +792,79 @@ impl Diffs {
                 DiffsMsg::Colored(page.clone(), serial, side, reply)
             });
         }
+    }
+
+    /// Спрашивает авторов строк показанных версий, если о них ещё не спрашивали: прежней - когда
+    /// есть удалённые строки или включена колонка авторов, новой - только для колонки. Вкладка
+    /// "История" сама показывает авторов коммитов.
+    pub(super) fn ask_blames(&mut self, page: &PathBuf, cx: &mut Cx<Self>) {
+        let has_column = cx.read::<AuthorsColumn>(&()).is_some();
+        let comparison = self.comparison.get(page).filter(|it| it.history.is_none());
+        let Some((comparison, texts)) = comparison.and_then(|it| Some((it, it.texts()?))) else {
+            return;
+        };
+        let has_removed_lines = texts.changes.iter().any(|change| !change.old.is_empty());
+        let [old_file, new_file] = comparison.committed_files.clone();
+        let sides = [
+            (
+                Side::Old,
+                OLD_BLAMES,
+                old_file,
+                has_column || has_removed_lines,
+            ),
+            (Side::New, NEW_BLAMES, new_file, has_column),
+        ];
+        for (side, slot, file, is_needed) in sides {
+            let blames = (self.comparison.get(page)).map(|it| &it.blames[side as usize]);
+            if blames.is_none_or(|it| it.is_of(file.as_ref())) {
+                continue;
+            }
+            let file = file.filter(|_| is_needed);
+            let blames = CommittedBlames::of(file.clone());
+            let query = blames.query();
+            self.edit_comparison(page, cx, |comparison| {
+                comparison.blames[side as usize] = blames;
+            });
+            if let Some((query, file)) = query.zip(file) {
+                let slot = RequestSlot::for_file(slot, page);
+                let page = page.clone();
+                cx.query(query.in_slot(slot), move |answer| {
+                    DiffsMsg::Blamed(page.clone(), side, file.clone(), answer)
+                });
+            }
+        }
+    }
+
+    pub(super) fn blames_received(
+        &mut self,
+        page: &PathBuf,
+        side: Side,
+        file: &CommittedFile,
+        answer: Answer<GitOutput>,
+        cx: &mut Cx<Self>,
+    ) {
+        let comparison = self.comparison.get(page);
+        let blames = comparison.and_then(|it| it.blames[side as usize].answered(file, answer));
+        if let Some(blames) = blames {
+            self.edit_comparison(page, cx, |comparison| {
+                comparison.blames[side as usize] = blames;
+            });
+        }
+    }
+
+    /// После сброса ответы, которых ждали, не придут: авторы спрашиваются заново.
+    pub(super) fn ask_lost_blames(&mut self, cx: &mut Cx<Self>) {
+        let Some(page) = self.open_comparison().map(|(page, _)| page.clone()) else {
+            return;
+        };
+        self.edit_comparison(&page, cx, |comparison| {
+            for blames in &mut comparison.blames {
+                if blames.blames().is_none() {
+                    *blames = CommittedBlames::default();
+                }
+            }
+        });
+        self.ask_blames(&page, cx);
     }
 
     pub(super) fn colored(

@@ -244,8 +244,8 @@
 
 # input.4.47 полоса прокрутки под указателем останавливает выделение мышью
 @ texts/pointer.rs
--        if views.captured_source(&area) == Some(HitSpot::Text) {
-+        if views.captured_source(&area) == Some(HitSpot::Text) && !open_text.is_outside_text(at, rect, now, views) {
+-        if (views.captured_source(&area)).is_some_and(HitSpot::is_text) {
++        if (views.captured_source(&area)).is_some_and(HitSpot::is_text) && !open_text.is_outside_text(at, rect, now, views) {
 
 # input.4.48 после отпускания вид указателя - ещё захваченного
 @ exec/input/pointer/hover.rs

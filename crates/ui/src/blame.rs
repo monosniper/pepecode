@@ -26,6 +26,11 @@ impl Blame {
     pub fn date(&self) -> String {
         date(self.time.saturating_add_signed(self.utc_offset))
     }
+
+    /// Подпись строки: автор, дата и сообщение коммита.
+    pub fn note(&self) -> String {
+        format!("{}, {} · {}", self.author, self.date(), self.summary)
+    }
 }
 
 /// Дата (UTC) по числу секунд с начала 1970 года.
