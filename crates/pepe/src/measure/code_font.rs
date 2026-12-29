@@ -53,7 +53,7 @@ pub(super) fn rows() -> Vec<Measure> {
     set_font(&mut window, BUILT_IN_CODE_FONT, false);
     window.open(&path);
     if !window.run_until(|window| window.is_shown(&path)) {
-        println!("шрифт кода: файл не показан");
+        super::report_incomplete(format_args!("шрифт кода: файл не показан"));
         return Vec::new();
     }
     let mut out = Vec::new();

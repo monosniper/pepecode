@@ -78,7 +78,7 @@ fn open_request() -> Option<MeasuredWindow> {
         gaps.is_some_and(|gaps| gaps.old_line_count.is_some())
     };
     if !window.run_until(is_compared) {
-        println!("запрос на слияние не показан");
+        super::report_incomplete(format_args!("запрос на слияние не показан"));
         return None;
     }
     window.run_until_idle();

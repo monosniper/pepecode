@@ -55,7 +55,9 @@ pub(super) fn rows() -> Vec<Measure> {
         let name = format!("typing-{line_count}");
         let (root, state) = measure::create_project(&name, &[("a.rs", &text)]);
         if commit_all(&root).is_none() {
-            println!("набор, {line_count} строк: нет репозитория git");
+            super::report_incomplete(format_args!(
+                "набор, {line_count} строк: нет репозитория git"
+            ));
             continue;
         }
         let path = root.join("a.rs");
@@ -64,16 +66,16 @@ pub(super) fn rows() -> Vec<Measure> {
         (window.headless.exec).send(ConfigMsg::Settings(Box::new(settings)));
         window.open(&path);
         if !window.run_until(|window| window.is_shown(&path)) {
-            println!("набор, {line_count} строк: не показан");
+            super::report_incomplete(format_args!("набор, {line_count} строк: не показан"));
             continue;
         }
         window.run_until_idle();
         let decorations =
             (window.headless.exec).read::<Decorations>(&(ComponentId::Highlighting, path.clone()));
         if decorations.is_none_or(|it| it.syntax_colors.is_none()) {
-            println!(
+            super::report_incomplete(format_args!(
                 "набор, {line_count} строк: нет подсветки, грамматики ставит tools/grammars.py"
-            );
+            ));
             continue;
         }
         for (place, position) in [("середина", middle), ("конец", Some(end))] {
@@ -143,7 +145,9 @@ impl MeasuredWindow {
         self.headless.start_works();
         while self.headless.pending_count() > 0 {
             let Some(finished_work) = self.headless.wait_finished(MAX_WAIT) else {
-                println!("работы набора не кончились за {MAX_WAIT:?}");
+                super::report_incomplete(format_args!(
+                    "работы набора не кончились за {MAX_WAIT:?}"
+                ));
                 break;
             };
             times.push(self.timed(|window| {

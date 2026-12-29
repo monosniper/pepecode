@@ -28,7 +28,7 @@ pub(super) fn rows() -> Vec<Measure> {
     let mut window = MeasuredWindow::with_scale(&root, &state, SIZE, SCALE);
     window.open(&path);
     if !window.run_until(|window| window.is_shown(&path)) {
-        println!("строка справа налево: файл не показан");
+        super::report_incomplete(format_args!("строка справа налево: файл не показан"));
         return Vec::new();
     }
     let mut out = Vec::new();
