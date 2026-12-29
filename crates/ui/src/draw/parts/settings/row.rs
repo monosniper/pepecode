@@ -381,10 +381,13 @@ fn paint_row<A>(
             // Подпись стоит посередине переключателя.
             let height = scale.size(28.0);
             let label_top = scale.centered(Face::Strong, corner.1, height);
-            let at = (frame.left, label_top);
-            let label_width = painter.write(Face::Strong, &row.label, at, theme.text);
-            let caption_left = frame.left + label_width + 8.0 * ui;
-            let edges = (caption_left, switch_left - 8.0 * ui);
+            let label_right = switch_left - 8.0 * ui;
+            let max_width = label_right - frame.left;
+            let label = (painter.fonts).fit(Face::Strong, &row.label, max_width, scale);
+            painter
+                .out
+                .text(&label, (frame.left, label_top), theme.text);
+            let edges = (frame.left + label.width() + 8.0 * ui, label_right);
             paint_caption(painter, &row.caption, edges, (corner.1, height));
         }
         Control::RuleHeads => {

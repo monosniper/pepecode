@@ -427,7 +427,8 @@ fn paint_header(
             text_left,
             scale.centered(Face::Body, field_top, field_height),
         );
-        painter.write(Face::Body, placeholder, at, theme.dim);
+        let placeholder = (painter.fonts).fit(Face::Body, placeholder, field.text.1, scale);
+        painter.out.text(&placeholder, at, theme.dim);
     }
     if let KeySearch::Press(Some(label)) = &view.search {
         let chip_top = field_top + (field_height as i32 - scale.size(KEY_CHIP_HEIGHT) as i32) / 2;

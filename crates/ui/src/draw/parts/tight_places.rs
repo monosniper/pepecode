@@ -2,8 +2,8 @@
 //! низким место ни было.
 
 use super::{
-    DiffHeader, DiffHeaderLayout, HistoryLayout, HistoryView, InputView, LfsButton, LfsButtonLook,
-    LfsLayout, LfsView, NoFilesLayout, Painter, Run,
+    DiffHeader, DiffHeaderLayout, FindLayout, FindView, HistoryLayout, HistoryView, InputView,
+    LfsButton, LfsButtonLook, LfsLayout, LfsView, NoFilesLayout, Painter, Run,
 };
 use crate::{
     draw::{
@@ -18,6 +18,13 @@ use crate::{
 
 /// Размеры места: от одного пикселя до просторного.
 const LENGTHS: [usize; 9] = [1, 20, 60, 90, 130, 200, 300, 450, 800];
+
+const EMPTY_INPUT: InputView = InputView {
+    text: "",
+    caret: None,
+    selection: None,
+    preedit: None,
+};
 
 fn area((width, height): (usize, usize)) -> PixelRect {
     PixelRect {
@@ -158,23 +165,40 @@ fn lines_of_a_list_window_fit_its_width() {
 }
 
 #[test]
-fn choice_of_a_history_fits_a_narrow_pane() {
+fn error_of_a_search_fits_a_narrow_pane() {
+    let view = FindView {
+        input: EMPTY_INPUT,
+        replace: None,
+        on_replace: false,
+        focus: true,
+        switches: [false; 3],
+        counter: None,
+        bad: Some("знак 3: ошибка в выражении"),
+    };
+    let sizes = LENGTHS[3..].iter().map(|&width| (width, 100));
+    fits_everywhere(
+        sizes,
+        &["знак 3: ошибка в выражении"],
+        |painter, size| {
+            FindLayout::new(painter, &view, area(size)).paint(painter, &view, None);
+        },
+    );
+}
+
+#[test]
+fn history_fits_a_small_pane() {
     let view = HistoryView {
         title: "История",
         counter: "2",
-        input: InputView {
-            text: "",
-            caret: None,
-            selection: None,
-            preedit: None,
-        },
+        input: EMPTY_INPUT,
         is_of_lines: false,
         has_lines: true,
         note: "",
         footer: "все ветки",
     };
     let texts = [UiText::WholeFile, UiText::SelectedLines, UiText::FindCommit].map(t);
-    let sizes = LENGTHS[3..].iter().map(|&width| (width, 400));
+    let sizes = (LENGTHS[2..].iter())
+        .flat_map(|&height| LENGTHS[3..].iter().map(move |&width| (width, height)));
     fits_everywhere(sizes, &texts, |painter, size| {
         let layout = HistoryLayout::new(painter, size);
         layout.paint(painter, &view, std::iter::empty(), (0, None));

@@ -136,13 +136,20 @@ impl FindLayout {
             *button = button_at(right);
             right -= painter.scaled(GAP);
         }
-        let min_counter_width = painter.width(Face::Small, t(MIN_COUNTER_TEXT));
-        let counter_width =
-            min_counter_width.max(painter.width(Face::Small, &text)) + painter.scaled(12.0);
-        let counter = (right - counter_width, counter_width);
-        let switches_left = counter.0 - painter.scaled(GAP) - switches_width(scale);
         let expand = button_at(left + painter.scaled(LEFT));
         let field_left = expand.right() + painter.scaled(8.0);
+        let counter_padding = painter.scaled(12.0);
+        let min_counter_width = painter.width(Face::Small, t(MIN_COUNTER_TEXT)) + counter_padding;
+        let text_width = painter.width(Face::Small, &text) + counter_padding;
+        // Ошибка длиннее обычного счётчика уступает место полю и переключателям.
+        let fixed_width = painter.scaled(MIN_FIELD + 8.0 + GAP) + switches_width(scale);
+        let max_counter_width = (right - field_left - fixed_width).max(min_counter_width);
+        let counter_width = (min_counter_width.max(text_width))
+            .min(max_counter_width)
+            .min(right - expand.right())
+            .max(0.0);
+        let counter = (right - counter_width, counter_width);
+        let switches_left = counter.0 - painter.scaled(GAP) - switches_width(scale);
         let field = (
             field_left,
             (switches_left - painter.scaled(8.0) - field_left).max(0.0),
@@ -276,10 +283,11 @@ impl FindLayout {
         }
         painter.switches(&self.switches, view.switches, hovered);
         let (counter_left, counter_width) = self.counter;
+        // Полпикселя - погрешность суммы, из которой сложена ширина счётчика.
+        let max_width = counter_width - painter.scaled(12.0) + 0.5;
+        let text = (painter.fonts).fit(Face::Small, &self.text, max_width, scale);
         let at = (
-            counter_left + counter_width
-                - painter.scaled(6.0)
-                - painter.width(Face::Small, &self.text),
+            counter_left + counter_width - painter.scaled(6.0) - text.width(),
             scale.centered(Face::Small, rect.top, row_height),
         );
         let color = if self.has_error {
@@ -287,7 +295,7 @@ impl FindLayout {
         } else {
             theme.dim
         };
-        painter.write(Face::Small, &self.text, at, color);
+        painter.out.text(&text, at, color);
         let border = scale.size(1.0);
         let divider_left = counter_left + counter_width + painter.scaled(2.0);
         let divider_height = scale.size(24.0);
@@ -365,6 +373,8 @@ pub(crate) const TOP: f32 = 8.0;
 pub(crate) const EDGE_GAP: f32 = 22.0;
 pub(crate) const BUTTON: f32 = 24.0;
 pub(crate) const GAP: f32 = 4.0;
+/// Ширина поля, которую в узкой области не занимает счётчик.
+const MIN_FIELD: f32 = 60.0;
 /// Надпись, по которой меряется наименьшее место счётчика: от числа найденного оно почти не
 /// меняется.
 pub(crate) const MIN_COUNTER_TEXT: UiText = UiText::NoMatchesTitle;

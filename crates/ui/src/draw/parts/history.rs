@@ -63,13 +63,15 @@ pub fn commit_row_height(painter: &Painter) -> usize {
     painter.style.scale.size(ROW) + painter.style.scale.size(ROW_GAP)
 }
 
-/// Раскладка списка в области; места отсчитываются от её угла.
+/// Раскладка списка в области; места отсчитываются от её угла. В низкой области пропадает подвал, а
+/// если мало и этого - поле и выбор, которые ниже её края.
 pub struct HistoryLayout {
     pub width: usize,
     height: usize,
     segments: [Rect; 2],
     field: Rect,
     pub list: PixelRect,
+    has_footer: bool,
 }
 
 impl HistoryLayout {
@@ -86,6 +88,8 @@ impl HistoryLayout {
         let choice = row(px(TITLE));
         let field_top = px(TITLE) + px(CONTROL) + px(MARGIN);
         let list_top = field_top + px(CONTROL) + px(MARGIN);
+        let has_footer = list_top + px(FOOTER) <= height;
+        let footer_height = if has_footer { px(FOOTER) } else { 0 };
         let inset = painter.scaled(SEGMENT_INSET);
         let half = |index: f32| Rect {
             left: choice.left + inset + index * (choice.width - inset) / 2.0,
@@ -103,8 +107,9 @@ impl HistoryLayout {
                 left: 0,
                 top: list_top,
                 width,
-                height: height.saturating_sub(list_top + px(FOOTER)),
+                height: height.saturating_sub(list_top + footer_height),
             },
+            has_footer,
         }
     }
 
@@ -138,6 +143,7 @@ impl HistoryLayout {
         let is_in_list = (list.top as f64..(list.top + list.height) as f64).contains(&at.1);
 
         match () {
+            () if at.1 >= self.height as f64 => None,
             () if file.contains(at) => Some(HistorySpot::File),
             () if lines.contains(at) && has_lines => Some(HistorySpot::Lines),
             () if self.field.contains(at) => Some(HistorySpot::Field),
@@ -169,8 +175,13 @@ impl HistoryLayout {
         let room = counter_left - painter.scaled(MARGIN) - left;
         let title = painter.fonts.fit(Face::Strong, view.title, room, scale);
         painter.out.text(&title, (left, title_top), theme.text);
-        self.paint_choice(painter, view, hovered);
-        self.paint_field(painter, view.input);
+        let is_visible = |rect: Rect| rect.top + rect.height as i32 <= self.height as i32;
+        if is_visible(self.segments[0]) {
+            self.paint_choice(painter, view, hovered);
+        }
+        if is_visible(self.field) {
+            self.paint_field(painter, view.input);
+        }
         let row_height = scale.size(ROW);
         painter.viewport(self.list, |painter| {
             for (index, row, top) in rows {
@@ -183,6 +194,9 @@ impl HistoryLayout {
             let at = (left, scale.centered(Face::Body, 0, row_height));
             painter.write(Face::Body, view.note, at, theme.dim);
         });
+        if !self.has_footer {
+            return;
+        }
         let footer_height = scale.size(FOOTER);
         let footer_top = self.height.saturating_sub(footer_height) as i32;
         let hair = blend(theme.chrome, theme.text, HAIRLINE_ALPHA);
