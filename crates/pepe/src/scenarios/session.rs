@@ -1500,6 +1500,7 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
             h.settle();
             assert_eq!(h.on_disk("a.rs"), "xправка\n");
             assert_eq!(h.rescued_text("a.rs"), None, "паника {has_panic}");
+            h.check();
         }
     }
 }
