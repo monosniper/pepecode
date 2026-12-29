@@ -149,7 +149,7 @@ fn record_popup_layout(
     let mut chips = Vec::new();
     for (index, chip) in popup.chips.iter().enumerate() {
         let state = chip_state(popup, index, chip.state);
-        let is_editable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        let is_editable = state != ChipState::Recording;
         let key_chip = KeyChip {
             label: &chip.label,
             state,
@@ -166,7 +166,7 @@ fn record_popup_layout(
             width,
             height: scale.size(KEY_CHIP_HEIGHT),
         };
-        let is_pressable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        let is_pressable = state != ChipState::Recording;
         chips.push((chip_rect, key_chip.remove_button(painter), is_pressable));
         chip_left += width + CHIP_GAP * ui;
     }
@@ -225,15 +225,14 @@ fn chip_state(popup: &RecordPopup, index: usize, state: ChipState) -> ChipState 
     }
 }
 
-/// Что в окошке записи под точкой `at` экрана настроек. `None` - точка мимо окошка, `Some(None)` -
-/// пустое место окошка: нажатия оно дальше не пропускает.
+/// Что в окошке записи под точкой `at` экрана настроек. `None` - точка мимо окошка.
 pub(in super::super) fn popup_under(
     painter: &Painter,
     (frame, width, height): (SettingsColumns, f32, usize),
     view: &KeysView,
     scroll: f32,
     at: (f64, f64),
-) -> Option<Option<KeySpot>> {
+) -> Option<KeySpot> {
     let popup = view.popup.as_ref()?;
     let body = frame.body as usize;
     let anchor = anchor(painter, frame, (view, scroll), body)?;
@@ -243,24 +242,24 @@ pub(in super::super) fn popup_under(
     }
     let layout = record_popup_layout(painter, popup, rect, lines.len());
     if layout.confirm.is_some_and(|rect| rect.contains(at)) {
-        return Some(Some(KeySpot::Confirm));
+        return Some(KeySpot::Confirm);
     }
     if layout.cancel.is_some_and(|rect| rect.contains(at)) {
-        return Some(Some(KeySpot::Cancel));
+        return Some(KeySpot::Cancel);
     }
     if layout.add.contains(at) {
-        return Some(Some(KeySpot::PopupAdd));
+        return Some(KeySpot::PopupAdd);
     }
     for (index, (chip_rect, remove_button, is_pressable)) in layout.chips.iter().enumerate().rev() {
         if remove_button.is_some_and(|rect| rect.contains(at)) {
-            return Some(Some(KeySpot::PopupRemove(index)));
+            return Some(KeySpot::PopupRemove(index));
         }
         if *is_pressable && chip_rect.contains(at) {
-            return Some(Some(KeySpot::PopupChip(index)));
+            return Some(KeySpot::PopupChip(index));
         }
     }
 
-    Some(None)
+    Some(KeySpot::PopupBody)
 }
 
 pub(super) fn paint_popup(
@@ -288,7 +287,7 @@ pub(super) fn paint_popup(
     next_top += scale.size(NAME) as i32;
     for (index, (chip, (chip_rect, ..))) in popup.chips.iter().zip(&layout.chips).enumerate() {
         let state = chip_state(popup, index, chip.state);
-        let is_removable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        let is_removable = state != ChipState::Recording;
         let key_chip = KeyChip {
             label: &chip.label,
             state,

@@ -486,6 +486,7 @@ impl Component for Panes {
                     self.saved_tabs = None;
                 }
             }
+            PanesMsg::RestoreDone => self.saved_tabs = None,
             PanesMsg::RestoreOrder(order) => {
                 let state = self.state.get_mut(&(), cx);
                 self.saved_tabs = state.map(|state| state.number_saved_panes(order));

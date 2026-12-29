@@ -194,7 +194,7 @@ pub enum ObserverProbeMsg {
     /// Открыть окошко вопроса и в том же сообщении сменить свой вид.
     AskQuestion,
     Chosen(Reply<PopupAnswer>),
-    /// Открыть вопрос или меню; ответы попадают в `ObserverLogView::chosen`.
+    /// Открыть вопрос или меню; ответы попадают в `ObserverLogView::popup_answers`.
     AskPopup(Box<PopupRequest>),
     /// Сменить строки открытого меню.
     ReplaceMenuItems(Vec<Item>),

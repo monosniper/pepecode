@@ -136,7 +136,7 @@ impl FindLayout {
             *button = button_at(right);
             right -= painter.scaled(GAP);
         }
-        let min_counter_width = painter.width(Face::Small, t(WIDEST_COUNTER));
+        let min_counter_width = painter.width(Face::Small, t(MIN_COUNTER_TEXT));
         let counter_width =
             min_counter_width.max(painter.width(Face::Small, &text)) + painter.scaled(12.0);
         let counter = (right - counter_width, counter_width);
@@ -365,8 +365,9 @@ pub(crate) const TOP: f32 = 8.0;
 pub(crate) const EDGE_GAP: f32 = 22.0;
 pub(crate) const BUTTON: f32 = 24.0;
 pub(crate) const GAP: f32 = 4.0;
-/// Самая широкая надпись на месте счётчика: место под него не меняется от числа найденного.
-pub(crate) const WIDEST_COUNTER: UiText = UiText::NoMatchesTitle;
+/// Надпись, по которой меряется наименьшее место счётчика: от числа найденного оно почти не
+/// меняется.
+pub(crate) const MIN_COUNTER_TEXT: UiText = UiText::NoMatchesTitle;
 
 /// Кнопки окошка по порядку и их действия.
 pub(crate) const BUTTONS: [(FindButton, Icon, KeyAction); 3] = [

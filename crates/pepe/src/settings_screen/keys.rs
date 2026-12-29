@@ -441,7 +441,8 @@ impl SettingsScreen {
         };
         let keeps_popup = matches!(
             spot,
-            KeySpot::PopupChip(_)
+            KeySpot::PopupBody
+                | KeySpot::PopupChip(_)
                 | KeySpot::PopupRemove(_)
                 | KeySpot::PopupAdd
                 | KeySpot::Cancel
@@ -507,6 +508,7 @@ impl SettingsScreen {
                     None => KeysOutcome::Nothing,
                 }
             }
+            KeySpot::PopupBody => KeysOutcome::Nothing,
             KeySpot::PopupChip(chip) => {
                 keys.record_at(chip);
                 KeysOutcome::Nothing

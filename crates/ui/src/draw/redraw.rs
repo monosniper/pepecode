@@ -648,7 +648,8 @@ mod tests {
                     2 => items.swap(index, 0),
                     // Окошко с затемнением под ним - то есть, то нет.
                     3 => match items.iter().position(|it| matches!(it, Item::Scrim(None))) {
-                        Some(scrim) => _ = items.remove(scrim),
+                        Some(scrim) if items.len() > 4 => _ = items.remove(scrim),
+                        Some(_) => {}
                         None => items.insert(index, Item::Scrim(None)),
                     },
                     _ => items[index] = numbers.item(&fonts),

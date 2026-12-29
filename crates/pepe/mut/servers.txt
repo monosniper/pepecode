@@ -33,11 +33,8 @@
 
 # servers.9.08 изменение снаружи не двигает версию
 @ servers/mod.rs
--                cx.invalidate_answers(
--                    process.subscription.queue(),
--                    Invalidation::File(path.clone()),
--                );
-+                let _ = path;
+-                    cx.invalidate_answers(queue, Invalidation::File(path.clone()))
++                    let _ = path;
 
 # servers.9.09 изменение снаружи не помечает текст у сервера
 @ servers/mod.rs
@@ -340,8 +337,8 @@
 
 # servers.9.63 проверка о прежних командах
 @ requirements/mod.rs
--                if self.is_check_running || self.requirements().is_some() && has_other_lfs {
-+                if self.requirements().is_some() && has_other_lfs {
+-            ViewId::ToolCommands(()) if self.is_check_outdated(cx) => {
++            ViewId::ToolCommands(()) if self.is_check_outdated(cx) && self.install_number > 99 => {
 
 # servers.9.64 грамматику открытого файла не спрашивают
 @ requirements/mod.rs

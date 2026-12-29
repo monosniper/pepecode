@@ -67,7 +67,7 @@ fn find_prepared(query: &FuzzyQuery, text: &str) -> Option<Match> {
     let query_letters = &query.typed_letters;
     // Дешёвый отсев: если буквы набранного не идут в строке по порядку, не подойдёт ни один вид
     // совпадения.
-    if !is_subsequence(query_letters, text) {
+    if !is_subsequence(query_letters.iter().copied(), text, false) {
         return None;
     }
     let text_letters = lower(text);
@@ -102,13 +102,28 @@ fn find_prepared(query: &FuzzyQuery, text: &str) -> Option<Match> {
     match_with(3000 + letters_score, marks)
 }
 
-/// Идут ли символы `query_letters` по порядку в `text`, приведённом к строчным. Памяти не выделяет.
-fn is_subsequence(query_letters: &[char], text: &str) -> bool {
-    let mut text_letters = text.chars().map(lowercase);
+/// Идут ли буквы `typed_text` по порядку в `text`, а при `from_start` - с первой его буквы. Регистр
+/// не учитывается.
+pub fn is_in_order(typed_text: &str, text: &str, from_start: bool) -> bool {
+    is_subsequence(typed_text.chars().map(lowercase), text, from_start)
+}
 
-    query_letters
-        .iter()
-        .all(|sign| text_letters.any(|letter| letter == *sign))
+/// Идут ли строчные символы `query_letters` по порядку в `text`, приведённом к строчным, а при
+/// `from_start` - с первого. Памяти не выделяет.
+fn is_subsequence(
+    mut query_letters: impl Iterator<Item = char>,
+    text: &str,
+    from_start: bool,
+) -> bool {
+    let mut text_letters = text.chars().map(lowercase);
+    if from_start
+        && let Some(first) = query_letters.next()
+        && text_letters.next() != Some(first)
+    {
+        return false;
+    }
+
+    query_letters.all(|sign| text_letters.any(|letter| letter == sign))
 }
 
 fn lowercase(sign: char) -> char {

@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     exec::{
-        ComponentCall, ComponentId, panic_injection,
-        view::{AreaId, AreaKey, WorkIndicator, WorkIndicators},
+        ComponentCall, ComponentId, panic_injection, place_of,
+        view::{AreaId, AreaKey, Point, WorkIndicator, WorkIndicators},
     },
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
@@ -18,7 +18,7 @@ use crate::{
     status::view::STATUS_AREA,
     texts::{
         msg::{JumpCause, TextsMsg},
-        view::Caret,
+        view::{Caret, Viewport},
     },
     vcs::view::TOASTS_AREA,
 };
@@ -93,6 +93,34 @@ fn opened_request_takes_the_place_of_the_project() {
         assert!(title.contains(&t(UiText::OpenRequest).into()), "{title:?}");
         assert!(!h.is_visible(&LIST) && h.is_visible(&TREE));
     });
+}
+
+/// Удалённая строка длиннее строк нового текста прокручивается вбок до конца.
+#[test]
+fn text_rolls_sideways_to_the_end_of_a_removed_line() {
+    let long_line = format!("{}\n", "ш".repeat(400));
+    for is_order_reversed in [false, true] {
+        let mut h = review_window(
+            &[("a.txt", &long_line)],
+            &[("a.txt", "1\n")],
+            is_order_reversed,
+        );
+        let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
+        let inside = Point {
+            x: place.x + 200.0,
+            y: place.y + 10.0,
+        };
+        h.wheel_sideways(inside, 1000.0);
+        h.wait(1000);
+        let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+        let columns =
+            (place.width - f64::from(viewport.grid.gutter)) / f64::from(viewport.grid.cell);
+        assert!(
+            (viewport.left - (401.0 - columns)).abs() < 0.1,
+            "{}",
+            viewport.left
+        );
+    }
 }
 
 /// Дерево изменений: директории сжаты в путь и сворачиваются; файл не из запроса возвращает "Файлы".
@@ -648,7 +676,7 @@ fn work_once(h: &mut Harness) {
     h.receive_all();
 }
 
-fn is_downloaded(h: &Harness) -> bool {
+fn is_download_started(h: &Harness) -> bool {
     h.git(|git| git.calls.contains(&"prepare 9999".to_owned()))
 }
 
@@ -678,7 +706,7 @@ fn request_without_token_is_named_by_number() {
         paste_new_link(h, Ok(None));
         assert_eq!(numbers_in_popup(h), 2, "номер и название");
         h.settle();
-        assert!(is_downloaded(h));
+        assert!(is_download_started(h));
         assert_eq!(numbers_in_popup(h), 2);
     });
 }
@@ -693,26 +721,26 @@ fn title_comes_before_the_download() {
         };
         paste_new_link(h, Ok(Some(info)));
         work_once(h);
-        assert!(!is_downloaded(h));
+        assert!(!is_download_started(h));
         let texts = words(h, &POPUP);
         assert!(texts.contains(&"Кэш сессий".into()), "{texts:?}");
         assert!(!is_download_shown(h));
         h.settle();
-        assert!(is_downloaded(h));
+        assert!(is_download_started(h));
         assert!(words(h, &POPUP).contains(&"Кэш сессий".into()));
     });
 }
 
 /// Enter до конца скачивания показывает его ход, а скачанный запрос открывается сам.
 #[test]
-fn request_opens_when_it_is_downloaded() {
+fn request_opens_when_it_is_download_started() {
     both_requests(|h| {
         paste_new_link(h, Ok(None));
         assert!(!is_download_shown(h));
         h.key("Enter");
         assert!(is_download_shown(h));
         work_once(h);
-        assert!(!is_downloaded(h));
+        assert!(!is_download_started(h));
         assert!(is_download_shown(h), "скачивание после сведений GitLab");
         assert!(h.is_visible(&POPUP));
         h.settle();
@@ -728,9 +756,10 @@ fn refused_info_leaves_the_number() {
     both_requests(|h| {
         paste_new_link(h, Err("curl: (6) Could not resolve host".into()));
         work_once(h);
+        assert!(!is_download_started(h));
         assert_eq!(numbers_in_popup(h), 2);
         h.settle();
-        assert!(is_downloaded(h));
+        assert!(is_download_started(h));
         assert_eq!(numbers_in_popup(h), 2);
         let texts = words(h, &POPUP);
         assert!(!texts.iter().any(|it| it.contains("curl")), "{texts:?}");

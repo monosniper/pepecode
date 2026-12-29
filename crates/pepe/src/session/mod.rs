@@ -38,8 +38,8 @@ use pepe_ui::{
 };
 use storage::AfterSave;
 use view::{
-    COPY_DELAY, COPY_RETRY_DELAY, ClosedFileState, MAX_REMEMBERED_FILES, RecentProjects,
-    RecentProjectsView, SAVE_INTERVAL, WELCOME,
+    COPY_DELAY, COPY_RETRY_DELAY, ClosedFileState, MAX_COPY_DELAY, MAX_REMEMBERED_FILES,
+    RecentProjects, RecentProjectsView, SAVE_INTERVAL, WELCOME,
 };
 
 use crate::{
@@ -84,6 +84,7 @@ use crate::{
         view::{Text, TextViewState},
     },
     unsaved_changes::{UnsavedChanges, msg::CanSwitchProject},
+    widget::to_window_rect,
 };
 
 const SWITCH_PROJECT: RequestSlot = RequestSlot::new("leave");
@@ -94,7 +95,6 @@ const RECENT_LIST: RequestSlot = RequestSlot::new("recent");
 const SAVE_RECENT: RequestSlot = RequestSlot::new("recent-kept");
 const SAVE_SESSION: RequestSlot = RequestSlot::new("kept");
 const FORGET_RESCUED: RequestSlot = RequestSlot::new("forget");
-const OPEN_WINDOW: RequestSlot = RequestSlot::new("launch-window");
 const RESCUE_QUESTION: RequestSlot = RequestSlot::new("asked");
 const PROJECT_MENU: RequestSlot = RequestSlot::new("projects");
 const RECENT_MENU: RequestSlot = RequestSlot::new("recalled");
@@ -158,6 +158,8 @@ pub struct Session {
     edited_texts: BTreeMap<PathBuf, EditedText>,
     /// Когда писать аварийные копии: правки к этому времени затихли.
     copy_at: Option<Instant>,
+    /// Крайний срок копии: он отсчитан от первой правки, которой в ней нет.
+    copy_by: Option<Instant>,
     /// О том, что копии не пишутся, уже сказано; после удачной записи скажут снова.
     is_copy_failure_reported: bool,
     /// Каталог запроса на слияние: пока открыт он, сеанс не читается и не пишется.
@@ -211,6 +213,7 @@ impl Default for Session {
             unavailable_tabs: Vec::new(),
             edited_texts: BTreeMap::new(),
             copy_at: None,
+            copy_by: None,
             is_copy_failure_reported: false,
             review_root: None,
         }
@@ -317,16 +320,23 @@ impl Component for Session {
             }
             SessionMsg::Choose => self.choose_folder(cx),
             SessionMsg::FolderChosen(answer) => {
-                let (Answer::Fresh(Some(root)) | Answer::Cached(Some(root))) = answer else {
-                    return;
+                let root = match answer {
+                    Answer::Fresh(Ok(Some(root))) | Answer::Cached(Ok(Some(root))) => root,
+                    Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                        let message = Phrase::NoFileDialog(&error).to_string();
+
+                        return cx.send(StatusMsg::Fail(message));
+                    }
+                    _ => return,
                 };
                 match self.project() {
                     // В открытом проекте директория открывается в новом окне.
                     Some(_) => {
-                        let query = Query::new(WorkQueue::Programs, move |system| {
-                            system.open_window(&root)
-                        });
-                        cx.query(query.in_slot(OPEN_WINDOW), SessionMsg::LaunchFinished);
+                        // О падении одного окна сообщают, даже если уже открыто следующее.
+                        let slot = RequestSlot::for_file("launch-window", &root);
+                        let query =
+                            Query::new(WorkQueue::Windows, move |system| system.open_window(&root));
+                        cx.query(query.in_slot(slot), SessionMsg::LaunchFinished);
                     }
                     None => self.open(root, cx),
                 }
@@ -350,6 +360,11 @@ impl Component for Session {
             SessionMsg::Rescued { root, answer } => self.rescued_files_found(root, answer, cx),
             SessionMsg::RescueAnswered(reply) => self.rescue_answered(reply, cx),
             SessionMsg::StateWritten => {}
+            SessionMsg::RecentForgotten(is_saved) => {
+                if !is_saved {
+                    cx.send(StatusMsg::Fail(t(UiText::RecentNotSaved).into()));
+                }
+            }
             SessionMsg::SessionWritten(answer) => {
                 // Незаписанный сеанс пишется при следующем сохранении, даже если не менялся.
                 if !matches!(answer, Answer::Cached(true) | Answer::Fresh(true)) {
@@ -510,7 +525,7 @@ impl Component for Session {
                             name: t(UiText::ForgetRecent),
                             action: Some(KeyAction::RecentForget),
                         },
-                        anchor: rect,
+                        anchor: to_window_rect(rect, layout.forget_rect(&painter, index)),
                     }),
                     ..button_hit(KeyAction::RecentForget, HitSpot::RemoveRow(index))
                 },

@@ -5,6 +5,7 @@ use std::{ops::Range, sync::Arc};
 
 use pepe_core::{
     Snapshot, bidi,
+    cells::advance,
     diff::{LineChange, Lines, word_changes},
 };
 
@@ -219,6 +220,16 @@ fn number_width(painter: &Painter, line_count: usize) -> f32 {
         .max(digits * digit_width + painter.scaled(2.0 * NUMBER_PAD))
 }
 
+/// Сколько ячеек занимает показанная часть строки `line`.
+pub fn shown_cells(line: &str, tab_width: usize) -> usize {
+    let end = line
+        .char_indices()
+        .nth(MAX_LINE_LEN)
+        .map_or(line.len(), |(end, _)| end);
+
+    advance(&line[..end], 0, tab_width)
+}
+
 impl DiffView<'_> {
     /// Ширина номеров и знака перед текстом.
     fn text_left(&self, painter: &Painter) -> f32 {
@@ -230,11 +241,12 @@ impl DiffView<'_> {
         number * number_columns + painter.scaled(SIGN)
     }
 
-    /// На сколько текст можно прокрутить вбок в области шириной `width`.
+    /// На сколько текст можно прокрутить вбок в области шириной `width`; самая длинная строка
+    /// занимает `longest_line` ячеек.
     pub fn max_left(&self, painter: &Painter, width: f32, longest_line: usize) -> f64 {
         let column = if self.is_split { width / 2.0 } else { width };
         let cell = painter.fonts.cell(painter.style.scale);
-        let text_width = longest_line.min(MAX_LINE_LEN) as f32 * cell;
+        let text_width = longest_line as f32 * cell;
 
         f64::from((self.text_left(painter) + text_width + 2.0 * cell - column).max(0.0))
     }

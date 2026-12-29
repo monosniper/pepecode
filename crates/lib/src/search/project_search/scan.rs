@@ -293,6 +293,7 @@ pub fn found_line(
         line,
         column,
         length,
+        is_source_known: text == source || source.len() <= MAX_SOURCE_LEN,
         source: (text != source && source.len() <= MAX_SOURCE_LEN).then(|| source.into()),
         text,
         match_range: (start, start + shown_length),
@@ -308,7 +309,7 @@ pub fn found_line(
 /// Текст файла `path` на диске; `None` - он не читается, велик или не похож на текст.
 fn text_on_disk(path: &Path) -> Option<String> {
     let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE).ok()?;
-    if bytes.contains(&0) {
+    if pepe_core::is_binary(&bytes) {
         return None;
     }
 
@@ -527,13 +528,8 @@ mod tests {
                 &|| false,
             )
         };
-        assert_eq!(
-            (
-                search_result(true).lines.len(),
-                search_result(true).is_incomplete
-            ),
-            (1, true)
-        );
+        let result = search_result(true);
+        assert_eq!((result.lines.len(), result.is_incomplete), (1, true));
         assert!(!search_result(false).is_incomplete);
     }
 
@@ -652,5 +648,25 @@ mod tests {
         let is_alone = thread::available_parallelism().map_or(1, |count| count.get()) == 1;
         assert_eq!(lines.len(), usize::from(!is_alone));
         assert!(lines.iter().all(|line| line.path == Path::new("a")));
+    }
+
+    /// В UTF-16 половина байтов - нули, но с меткой порядка байтов это текст.
+    #[test]
+    fn utf16_file_is_searched_and_replaced() {
+        let root = crate::infra::util::TempDir::new("search-utf16");
+        let bytes: Vec<u8> = ("\u{feff}один\nдва\n".encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        std::fs::write(root.join("a.txt"), bytes).unwrap();
+        std::fs::write(root.join("b.bin"), "\0два").unwrap();
+        let query = literal_query("два");
+        let lines = |name: &str| {
+            let found = search_file(&root, Path::new(name), &query, &OpenTexts::default());
+
+            found.iter().map(|line| line.line).collect::<Vec<_>>()
+        };
+        assert_eq!((lines("a.txt"), lines("b.bin")), (vec![1], vec![]));
+        let replaced = super::super::replace::replaced_text(&root.join("a.txt"), (&query, "три"));
+        assert_eq!(replaced.unwrap().unwrap().0, "один\nтри\n");
     }
 }

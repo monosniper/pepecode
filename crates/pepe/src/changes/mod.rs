@@ -46,7 +46,7 @@ use card::{CARD, ShownChange};
 use guard::{GUARD, Guard};
 use inline::Header;
 use lines::TextChanges;
-use msg::{ChangeTotals, ChangesMsg, CommitRequest};
+use msg::{ChangeTotals, ChangesMsg, CommitRequest, LastCommitPurpose};
 use pepe_lib::vcs::points::SavedPoint;
 use pepe_ui::draw::parts::DiffTabSpot;
 use points::SincePoint;
@@ -254,8 +254,9 @@ impl Changes {
     /// Строки изменений с последнего коммита.
     fn commit_rows(&self, repository: &RepositoryView) -> Vec<Row> {
         let submodules = (&*repository.toplevel, &repository.submodules[..]);
+        let files = files(&repository.entries, &self.totals, submodules);
 
-        rows(files(&repository.entries, &self.totals, submodules))
+        rows(files, self.totals.is_untracked_cut)
     }
 
     fn update_rows(&mut self, cx: &mut Cx<Self>) {
@@ -276,7 +277,7 @@ impl Changes {
             self.files.insert((), ComparedFiles(Arc::new(files)), cx);
         }
         let rows = match &self.since_point {
-            Some(since_point) => rows(since_point.files.clone()),
+            Some(since_point) => rows(since_point.files.clone(), false),
             None => commit_rows,
         };
         self.publish_since_files(&rows, cx);
@@ -328,7 +329,7 @@ impl Changes {
             return cx.focus(tab::TAB);
         }
         let rows = match &self.since_point {
-            Some(since_point) => rows(since_point.files.clone()),
+            Some(since_point) => rows(since_point.files.clone(), false),
             None => self.commit_rows(repository),
         };
         let first_file = rows.iter().position(|row| row.file().is_some());
@@ -376,7 +377,10 @@ impl Component for Changes {
                 None => self.toggle(cx),
             },
             ChangesMsg::CommitAndPush => self.commit(true, cx),
-            ChangesMsg::AskLastCommit(purpose) => self.ask_last_commit(purpose, cx),
+            ChangesMsg::AskLastCommit(purpose) => self.ask_last_commit(purpose, None, cx),
+            ChangesMsg::UndoLastCommit(hash) => {
+                self.ask_last_commit(LastCommitPurpose::Undo, Some(hash), cx)
+            }
             ChangesMsg::Totals(serial, answer) => self.totals_received(serial, answer, cx),
             ChangesMsg::IndexChanged(reply) => self.index_changed(reply, cx),
             ChangesMsg::SubmodulesUnstaged(reply) => self.submodules_unstaged(reply, cx),

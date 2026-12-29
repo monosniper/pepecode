@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Проверяет разбор литералов в texts.py на образцах."""
+import re
 import sys
 import unittest
 
@@ -18,6 +19,10 @@ class Literals(unittest.TestCase):
 
     def test_line_after_a_long_literal_is_right(self):
         self.check('let a = "раз\nдва";\nlet b = "три";', (1, 'раз\nдва'), (3, 'три'))
+
+    def test_literals_are_found_by_another_pattern(self):
+        source = 'let a = "one";\nlet b = "два";'
+        self.assertEqual(texts.find_literals(source, re.compile('[a-z]')), [(1, 'one')])
 
     def test_comments_are_skipped(self):
         self.check('// "да"\n/* "да"\n"да" */ let a = "нет";', (3, 'нет'))

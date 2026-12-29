@@ -86,7 +86,13 @@ fn check_time(checked: &CheckTime) -> String {
         Some(time) => {
             let (_, month, day) = time.date;
 
-            Phrase::CheckedOn((month, day), (time.hour, time.minute)).to_string()
+            Phrase::CheckedOn {
+                month,
+                day,
+                hour: time.hour,
+                minute: time.minute,
+            }
+            .to_string()
         }
     }
 }
@@ -217,7 +223,13 @@ mod tests {
         assert_eq!(line(time, true), Phrase::CheckedToday(14, 2).to_string());
         assert_eq!(
             line(time, false),
-            Phrase::CheckedOn((12, 21), (14, 2)).to_string()
+            Phrase::CheckedOn {
+                month: 12,
+                day: 21,
+                hour: 14,
+                minute: 2,
+            }
+            .to_string()
         );
         assert_ne!(line(time, true), line(time, false));
         assert_eq!(line(None, true), t(UiText::LatestVersion));

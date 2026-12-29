@@ -230,6 +230,10 @@ pub(super) struct FakeState {
     pub(super) partial_parse_count: usize,
     /// Каталог, который пользователь выберет в окошке системы.
     pub(super) chosen_folder: Option<PathBuf>,
+    /// Что другая программа запишет в файл перед самой записью редактора.
+    pub(super) change_before_write: Option<String>,
+    /// Почему не открываются окна выбора директории и программы.
+    pub(super) file_dialog_error: Option<String>,
     /// Файл, который выберут в окне выбора программы.
     pub(super) chosen_program: Option<PathBuf>,
     /// Ответы системного окна сохранения по порядку; без них пользователь отказывается.
@@ -431,9 +435,10 @@ impl System for FakeSystem {
         store::write_state(Some(&self.state_dir), files)
     }
 
-    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) -> bool {
         assert!(!self.state().write_state_panics, "запись состояния упала");
-        store::update_state(Some(&self.state_dir), name, change);
+
+        store::update_state(Some(&self.state_dir), name, change)
     }
 
     /// Принятые итоги сценариев сняты на русском.
@@ -449,8 +454,13 @@ impl System for FakeSystem {
         None
     }
 
-    fn choose_folder(&self) -> Option<PathBuf> {
-        self.state().chosen_folder.clone()
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
+        let state = self.state();
+
+        match &state.file_dialog_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(state.chosen_folder.clone()),
+        }
     }
 
     fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
@@ -460,8 +470,13 @@ impl System for FakeSystem {
         state.save_dialog_answers.pop_front().unwrap_or(Ok(None))
     }
 
-    fn choose_program(&self, _: &str) -> Option<PathBuf> {
-        self.state().chosen_program.clone()
+    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, String> {
+        let state = self.state();
+
+        match &state.file_dialog_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(state.chosen_program.clone()),
+        }
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {
@@ -475,6 +490,7 @@ impl System for FakeSystem {
         &self,
         snapshot: &Snapshot,
         overwrite_read_only: bool,
+        expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError> {
         assert!(!snapshot.text().contains('§'), "запись упала");
         // Файл с "нельзя" в имени не пишется даже у root, которому права не помеха.
@@ -484,7 +500,12 @@ impl System for FakeSystem {
             return Err(failure.error().into());
         }
 
-        save::write(snapshot, overwrite_read_only, self.backups_dir().as_deref())
+        if let Some(text) = self.state().change_before_write.take() {
+            fs::write(snapshot.path(), text).unwrap();
+        }
+        let backups = self.backups_dir();
+
+        save::write(snapshot, overwrite_read_only, expected, backups.as_deref())
     }
 
     /// Набор грамматик один на все сценарии: готовить его долго.
@@ -909,8 +930,9 @@ impl System for FakeSystem {
         toplevel: &Path,
         git_dir: &Path,
         reason: &str,
-    ) -> Result<SavedPoint, String> {
-        pepe_lib::vcs::points::make(toplevel, git_dir, reason)
+        observer: &Observer,
+    ) -> Result<Option<SavedPoint>, String> {
+        pepe_lib::vcs::points::make(toplevel, git_dir, reason, observer.is_needed)
     }
 
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {

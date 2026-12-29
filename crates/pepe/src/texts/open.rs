@@ -71,6 +71,8 @@ pub(super) struct OpenText {
     pub(super) save_folder: Option<PathBuf>,
     /// Общие с другими файлами правки: номер и состояние текста после каждой.
     pub(super) shared_edits: Vec<(u64, u64)>,
+    /// Ширина в ячейках самой длинной строки кода, нарисованной в промежутках между строками.
+    pub(super) gap_columns: usize,
 }
 
 /// Сколько текста помещается на экране: ячеек по ширине, целых рядов по высоте и ширина переноса.
@@ -147,6 +149,7 @@ impl OpenText {
             asked_folds: Vec::new(),
             save_folder: None,
             shared_edits: Vec::new(),
+            gap_columns: 0,
         }
     }
 
@@ -187,7 +190,8 @@ impl OpenText {
         }
         let last_column = (position + distance.abs() + columns).ceil() as usize;
         let longest = (self.editor.buffer().longest_line())
-            .max(self.longest_visible_line(page_rows, last_column) + 1);
+            .max(self.longest_visible_line(page_rows, last_column) + 1)
+            .max(self.gap_columns + 1);
 
         ScrollRange {
             position,

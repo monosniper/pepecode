@@ -508,9 +508,13 @@ fn paint_list(
         match line {
             KeyLineView::Group { name, context } if is_visible => {
                 let line_y = line_y as i32;
-                let name_width = painter.write(Face::Strong, name, (left, line_y), theme.text);
-                let at = (left + name_width + 8.0 * ui, line_y + ui as i32);
-                painter.write(Face::Caption, context, at, theme.dim);
+                let name = painter.fonts.fit(Face::Strong, name, width, scale);
+                painter.out.text(&name, (left, line_y), theme.text);
+                let context_offset = name.width() + 8.0 * ui;
+                let room = width - context_offset;
+                let context = painter.fonts.fit(Face::Caption, context, room, scale);
+                let at = (left + context_offset, line_y + ui as i32);
+                painter.out.text(&context, at, theme.dim);
             }
             KeyLineView::Group { .. } => {}
             KeyLineView::Act(row) if is_visible => {

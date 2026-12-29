@@ -39,7 +39,7 @@ use undo::RenameRecord;
 use crate::{
     disk::{
         Disk,
-        msg::{ClosedFileWrite, DiskReply, DiskRequest, WriteResult},
+        msg::{AskedFile, ClosedFileWrite, DiskReply, DiskRequest, WriteResult},
     },
     exec::{
         Component, ComponentId, Cx, Deadline, RedrawNeed, Reply, TrackedMap, ViewId, ViewReader,
@@ -131,6 +131,8 @@ pub struct SymbolRename {
     records: BTreeMap<u64, RenameRecord>,
     /// Просьба отменить переименование, файлы которого ещё пишутся.
     waiting_restore: Option<RestoreRequest>,
+    /// Готовое переименование с этим номером ждёт, пока запишутся файлы прошлого.
+    waiting_rename: Option<(u64, Answer<PreparedRename>)>,
 }
 
 views_from_state! { SymbolRename {
@@ -601,7 +603,12 @@ impl SymbolRename {
         if serial != self.serial {
             return;
         }
-        let (Answer::Fresh(rename) | Answer::Cached(rename)) = answer else {
+        // У каждой записи файлов свой итог и своя запись отмены.
+        if self.writes.is_some() {
+            self.waiting_rename = Some((serial, answer));
+            return;
+        }
+        let Answer::Fresh(rename) = answer else {
             return fail(internal_error(), cx);
         };
         let is_text_ready = |file: &RecordedFile| {
@@ -617,10 +624,11 @@ impl SymbolRename {
             return fail(t(UiText::FilesChangedMeanwhile), cx);
         }
         let is_shared = rename.texts.len() + rename.closed.len() > 1;
-        // Файлы прошлого переименования могут ещё писаться: итог у них будет общий.
-        let writes = self.writes.get_or_insert_default();
-        writes.group = serial;
-        writes.files += rename.texts.len();
+        self.writes = Some(PendingWrites {
+            group: serial,
+            files: rename.texts.len(),
+            ..PendingWrites::default()
+        });
         for text in &rename.texts {
             let (path, revision) = (text.path.clone(), text.old_snapshot.revision());
             let edits = text.changes.iter().rev();
@@ -697,7 +705,7 @@ impl SymbolRename {
                     // Согласие будет на эту версию файла, а не на любую следующую.
                     WritesPurpose::Rename => writes.changed_files.push(ClosedFile {
                         write: ClosedFileWrite {
-                            read_stamp: stamp,
+                            read_file: AskedFile(stamp),
                             ..file.write
                         },
                         ..file
@@ -787,6 +795,9 @@ impl SymbolRename {
         });
         if let Some(request) = self.waiting_restore.take() {
             self.restore(request, cx);
+        }
+        if let Some((serial, answer)) = self.waiting_rename.take() {
+            self.apply(serial, answer, cx);
         }
     }
 
@@ -880,6 +891,7 @@ impl Component for SymbolRename {
         if let ViewId::Project(()) = view_id {
             self.records.clear();
             self.waiting_restore = None;
+            self.waiting_rename = None;
         }
         let is_preview_lost = (self.preview.get(&()))
             .is_some_and(|preview| cx.read::<Text>(preview.own_path()).is_none());

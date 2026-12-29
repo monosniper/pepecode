@@ -75,6 +75,7 @@ pub use clipboard::{ClipboardRead, ClipboardReadFn, ClipboardText};
 pub use grammar_pool::GrammarPool;
 #[cfg(feature = "measure")]
 pub use headless::HeadlessWindow;
+pub(crate) use launch::EMPTY_WINDOW_FLAG;
 pub use launch::{Launch, dirs, flag_answer};
 pub use project::{ProjectMatches, ProjectQuery, Replacement};
 #[cfg(test)]
@@ -171,11 +172,13 @@ pub trait System: Trash + Send + Sync {
     /// Создаёт файл с текстом `text`. Файл, который уже есть, не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Пишет файл или создаёт его. Файл только для чтения пишет, только если `overwrite_read_only`.
+    /// Если к самой записи отметка файла уже не `expected`, он остаётся как есть.
     /// Возвращает отметку записанного.
     fn write(
         &self,
         snapshot: &Snapshot,
         overwrite_read_only: bool,
+        expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError>;
     /// Записывает значения в файл настроек `file`; `None` удаляет строки ключа. Возвращает новый
     /// текст файла или текст отказа.
@@ -203,16 +206,18 @@ pub trait System: Trash + Send + Sync {
     /// Заменяет файл каталога состояния на то, что `change` делает из прежнего содержимого; если
     /// файла нет, оно пустое. Другое окно в это время файл не меняет. Файл, который не прочитан,
     /// остаётся прежним; об ошибке сообщает только журналу.
-    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>);
+    /// `false` - файл не прочитан или не записан.
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) -> bool;
     fn is_dir(&self, path: &Path) -> bool;
     fn home(&self) -> Option<PathBuf>;
     /// Каталог, который пользователь выбрал в окошке системы; `None` - передумал.
-    fn choose_folder(&self) -> Option<PathBuf>;
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String>;
     /// Файл, который пользователь выбрал в системном окне сохранения; `None` - передумал. Ошибка -
     /// окно не открылось. О замене существующего файла спрашивает само окно.
     fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String>;
-    /// Показывает системное окно выбора файла программы `program`; `None` - он не выбран.
-    fn choose_program(&self, program: &str) -> Option<PathBuf>;
+    /// Показывает системное окно выбора файла программы `program`; `None` - он не выбран. Ошибка -
+    /// окно не открылось.
+    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, String>;
     /// Разбирает текст. Если `install_number` - номер установки грамматик - больше прежнего,
     /// грамматики готовятся заново. Если грамматику языка не подготовить, первый разбор вернёт
     /// ошибку, а следующие - текст без цветов. Ошибка разбора `is_background`, о котором
@@ -316,7 +321,8 @@ pub trait System: Trash + Send + Sync {
         toplevel: &Path,
         git_dir: &Path,
         reason: &str,
-    ) -> Result<SavedPoint, String>;
+        observer: &Observer,
+    ) -> Result<Option<SavedPoint>, String>;
     /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
     /// Переключает проект `root` на ветку `name`. С `remote` сначала забирает её с этого

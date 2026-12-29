@@ -1,5 +1,6 @@
 //! Раскрытая и свёрнутая панель файлов: шапка, подвал и место для дерева или списка между ними.
 
+use crate::widget::to_window_rect;
 use pepe_ui::{
     draw::{
         self,
@@ -195,15 +196,6 @@ impl Panel {
             }
         });
     }
-}
-
-fn to_window_rect(area: Rect, rect: draw::Rect) -> Rect {
-    Rect::new(
-        area.x + f64::from(rect.left),
-        area.y + f64::from(rect.top),
-        rect.width.into(),
-        rect.height as f64,
-    )
 }
 
 fn button_hit(action: Option<Action>, spot: HitSpot) -> HitInfo {

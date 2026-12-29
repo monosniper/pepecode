@@ -4,6 +4,7 @@
 //! файлов и сжатия отсекают архив-бомбу до записи на диск.
 
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Component, Path, PathBuf},
@@ -14,7 +15,7 @@ use std::{
 use flate2::bufread::GzDecoder;
 
 use super::program_error;
-use crate::infra::process;
+use crate::infra::{process, util::unfinished_dir};
 use crate::text::{Phrase, UiText, t};
 
 /// Срок распаковки системной программой.
@@ -478,23 +479,35 @@ pub fn target_name(path: &Path) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
-/// Распаковывает архив в директорию `target` (у `.gz` - в файл), которую создаёт сама. При ошибке
-/// `target` удаляется со всем распакованным, чтобы следующая попытка заняла то же имя. Вызывать
-/// не из UI-потока. Возвращает, сколько записей архива пропущено: их пути выходят за директорию.
+/// Конец имени, под которым архив распаковывается.
+const UNFINISHED: &str = ".pepe-unpack";
+
+/// Распаковывает архив в директорию `target` (у `.gz` - в файл), которую создаёт сама. Готовится
+/// она под соседним именем, поэтому оборванная распаковка за готовую не сойдёт. Вызывать не из
+/// UI-потока. Возвращает, сколько записей архива пропущено: их пути выходят за директорию.
 pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
+    let error_text = |error: std::io::Error| error.to_string();
+    let unfinished = unfinished_dir(target, UNFINISHED).map_err(error_text)?;
     let creation = match format {
-        Format::Gz => File::create_new(target).map(drop),
-        _ => fs::create_dir(target),
+        Format::Gz => File::create_new(&unfinished).map(drop),
+        _ => fs::create_dir(&unfinished),
     };
-    creation.map_err(|error| error.to_string())?;
-    let result = unpack(path, format, target);
+    creation.map_err(error_text)?;
+    let result = unpack(path, format, &unfinished).and_then(|skipped_count| {
+        crate::platform::rename_new(&unfinished, target).map_err(error_text)?;
+
+        Ok(skipped_count)
+    });
     if result.is_err() {
         let removal = match format {
-            Format::Gz => fs::remove_file(target),
-            _ => fs::remove_dir_all(target),
+            Format::Gz => fs::remove_file(&unfinished),
+            _ => fs::remove_dir_all(&unfinished),
         };
         if let Err(error) = removal {
-            crate::log!("распакованное в {} не удалено: {error}", target.display());
+            crate::log!(
+                "распакованное в {} не удалено: {error}",
+                unfinished.display()
+            );
         }
     }
 
@@ -543,19 +556,26 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
         Format::Tar | Format::TarGz | Format::TarOther => {
             check_tar_limits(path, format)?;
             let target = target.canonicalize().map_err(error_text)?;
-            let mut closed_directories = Vec::new();
+            // Права каталогов, открытых на время распаковки. Вложенный каталог больше внешнего.
+            let mut closed_directories = BTreeMap::new();
             walk_tar(path, format, false, |mut entry| {
                 counts.add(entry.size())?;
                 let is_unpacked = entry.unpack_in(&target).map_err(error_text)?;
                 skipped_count += usize::from(!is_unpacked);
                 if is_unpacked && entry.header().entry_type().is_dir() {
                     let name = entry.path().map_err(error_text)?.into_owned();
-                    closed_directories.extend(open_directory(&target, &name).map_err(error_text)?);
+                    let (directory, closed_mode) =
+                        open_directory(&target, &name).map_err(error_text)?;
+                    // Каталог бывает записан дважды: действуют права последней записи.
+                    match closed_mode {
+                        Some(mode) => _ = closed_directories.insert(directory, mode),
+                        None => _ = closed_directories.remove(&directory),
+                    }
                 }
 
                 Ok(())
             })?;
-            // Вложенный каталог в архиве идёт после внешнего, а закрыть его надо раньше.
+            // Вложенный каталог закрывается раньше внешнего.
             for (directory, mode) in closed_directories.iter().rev() {
                 crate::platform::set_mode(directory, *mode).map_err(error_text)?;
             }
@@ -593,22 +613,22 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
 }
 
 /// Разрешает владельцу писать в распакованный каталог `name` директории `target`, иначе вложенные
-/// в него записи не создать. Возвращает путь каталога и его права из архива; `None` - писать в него
-/// можно и так.
-fn open_directory(target: &Path, name: &Path) -> std::io::Result<Option<(PathBuf, u32)>> {
+/// в него записи не создать. Возвращает путь каталога и его права из архива, если писать в него
+/// они не дают.
+fn open_directory(target: &Path, name: &Path) -> std::io::Result<(PathBuf, Option<u32>)> {
     const OWNER: u32 = 0o700;
     let inside = (name.components()).filter(|part| matches!(part, Component::Normal(_)));
     let directory = target.join(inside.collect::<PathBuf>());
     if !fs::symlink_metadata(&directory)?.is_dir() {
-        return Ok(None);
+        return Ok((directory, None));
     }
     let mode = crate::platform::mode(&directory)? & 0o7777;
     if mode & OWNER == OWNER {
-        return Ok(None);
+        return Ok((directory, None));
     }
     crate::platform::set_mode(&directory, mode | OWNER)?;
 
-    Ok(Some((directory, mode)))
+    Ok((directory, Some(mode)))
 }
 
 /// Разжимает `.gz` в файл `target` и останавливается, если вышло больше предела `counts`.
@@ -674,17 +694,26 @@ mod tests {
 
     /// Собирает tar из записей: имя, вид, заявленный размер и настоящая длина данных из нулей.
     fn tar_of(entries: &[(&str, tar::EntryType, u64, usize)]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for &(name, kind, size, data_size) in entries {
-            let mut header = tar::Header::new_gnu();
-            header.set_path(name).unwrap();
-            header.set_entry_type(kind);
-            header.set_size(size);
-            header.set_mode(0o644);
-            header.set_cksum();
-            bytes.extend_from_slice(header.as_bytes());
-            bytes.resize(bytes.len() + data_size.div_ceil(512) * 512, 0);
-        }
+        entries
+            .iter()
+            .flat_map(|&entry| tar_entry(entry, 0o644))
+            .collect()
+    }
+
+    /// Запись tar: имя, вид, заявленный размер и сколько байтов лежит за заголовком; `mode` -
+    /// права.
+    fn tar_entry(
+        (name, kind, size, data_size): (&str, tar::EntryType, u64, usize),
+        mode: u32,
+    ) -> Vec<u8> {
+        let mut header = tar::Header::new_gnu();
+        header.set_path(name).unwrap();
+        header.set_entry_type(kind);
+        header.set_size(size);
+        header.set_mode(mode);
+        header.set_cksum();
+        let mut bytes = header.as_bytes().to_vec();
+        bytes.resize(bytes.len() + data_size.div_ceil(512) * 512, 0);
 
         bytes
     }
@@ -1058,5 +1087,54 @@ mod tests {
         let target = directory.join(crate::platform::os_str(b"\xff"));
         extract(&archive, Format::SevenZ, &target).unwrap();
         assert!(target.join("готово").exists());
+    }
+
+    /// Каталог записан дважды, как в дописанном архиве: права у него от последней записи.
+    #[test]
+    fn repeated_folder_takes_the_mode_of_its_last_entry() {
+        let directory = crate::infra::util::TempDir::new("tar-repeated");
+        let folder_with_modes = |modes: [u32; 2]| {
+            let archive = directory.join("a.tar");
+            let folder = tar::EntryType::Directory;
+            let bytes = modes
+                .map(|mode| tar_entry(("d", folder, 0, 0), mode))
+                .concat();
+            fs::write(&archive, bytes).unwrap();
+            let target = directory.join(format!("{:o}", modes[1]));
+            assert_eq!(extract(&archive, Format::Tar, &target), Ok(0));
+            let mode = crate::platform::mode(&target.join("d")).unwrap() & 0o777;
+            // Закрытый каталог не удалить вместе с временным.
+            crate::platform::set_mode(&target.join("d"), 0o700).unwrap();
+
+            mode
+        };
+        assert_eq!(folder_with_modes([0o555, 0o755]), 0o755);
+        assert_eq!(folder_with_modes([0o755, 0o500]), 0o500);
+    }
+
+    /// Пока архив распаковывается, под именем итога ничего нет: оборванная распаковка его не
+    /// займёт.
+    #[test]
+    fn target_appears_only_when_it_is_whole() {
+        let name = "viewers::archive::tests::target_appears_only_when_it_is_whole";
+        let programs = crate::infra::util::TempDir::new("unpack-whole-programs");
+        // Программа распаковки отказывает, если место итога уже занято.
+        let script = "[ \"$1\" = x ] || exit 0\n\
+            [ ! -e \"$(dirname \"$3\")/итог\" ] && : > \"${4#-o}/готово\"";
+        write_program(&programs.join("7z"), script);
+        if !crate::infra::util::is_rerun(&format!("PATH={}:$PATH", programs.display()), name) {
+            return;
+        }
+        let directory = crate::infra::util::TempDir::new("unpack-whole");
+        let archive = directory.join("a.7z");
+        fs::write(&archive, "архив").unwrap();
+        let target = directory.join("итог");
+        assert_eq!(extract(&archive, Format::SevenZ, &target), Ok(0));
+        assert!(target.join("готово").exists());
+        assert_eq!(
+            fs::read_dir(&*directory).unwrap().count(),
+            2,
+            "остатков нет"
+        );
     }
 }

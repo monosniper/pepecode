@@ -267,7 +267,8 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.steps.push(Step::FinalReply { id, msg });
     }
 
-    /// Даёт ответ, за которым будут ещё: вопрос остаётся открытым.
+    /// Даёт ответ, за которым будут ещё: вопрос остаётся открытым. В одном вызове с
+    /// `answer_with_query` ответ пропадёт: запрос занимает место вопроса раньше.
     pub fn answer_partially(&mut self, responder: &Responder<C>, reply: C::Reply)
     where
         C: Service,

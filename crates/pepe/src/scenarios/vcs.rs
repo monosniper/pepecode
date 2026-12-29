@@ -237,6 +237,8 @@ pub fn git_refused(h: &Harness, arguments: &[&str]) {
 /// Вывод команды git без перевода строки в конце.
 pub fn git_output(h: &Harness, arguments: &[&str]) -> String {
     let output = git_command(&h.path(""), arguments).output().expect("git");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{arguments:?}: {error}");
     let output = String::from_utf8(output.stdout).unwrap();
 
     output.trim_end().to_owned()
@@ -609,8 +611,9 @@ fn both_reviews(changed: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
 }
 
 fn caret_line(h: &Harness, name: &str) -> usize {
-    h.see::<Caret>(&h.path(name))
-        .map_or(0, |caret| caret.position.line)
+    let caret = h.see::<Caret>(&h.path(name)).expect("курсор");
+
+    caret.position.line
 }
 
 #[test]
@@ -763,11 +766,12 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             ..divider_point
         };
         h.exec.press(text_point, Button::Left);
-        h.exec.move_pointer(Point {
+        let end = Point {
             x: text_point.x + 50.0,
             ..text_point
-        });
-        h.exec.release(text_point, Button::Left);
+        };
+        h.exec.move_pointer(end);
+        h.exec.release(end, Button::Left);
         assert_eq!(
             text_left(h).unwrap() - initial_left,
             expected_width,

@@ -137,19 +137,49 @@ pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<Transfer, Str
     Ok(Transfer { copy: false, jobs })
 }
 
-/// Убирает `path` в корзину. Если вернуть его оттуда редактор не сможет, итог говорит об этом.
-pub fn trash(path: PathBuf, trash: &dyn Trash) -> Result<FileOpResult, String> {
-    trash.trash(&path).map(|id| {
-        let notice = (id.is_none()).then(|| Phrase::NoTrashUndo(&name(&path)).to_string());
-        let undo_step = id.map(|id| UndoStep::Restore {
-            path: path.clone(),
-            id,
-        });
-        FileOpResult::Trashed {
-            path,
-            undo: undo_step.into_iter().collect(),
-            notice,
+/// Название удаления путей `paths`.
+pub fn trashed_what(paths: &[PathBuf]) -> String {
+    match paths {
+        [path] => act(UiText::ActDeleting, path),
+        _ => Phrase::ActCount {
+            act: UiText::ActDeleting,
+            count: paths.len(),
         }
+        .to_string(),
+    }
+}
+
+/// Убирает `paths` в корзину. Если вернуть какой-то оттуда редактор не сможет, итог говорит об
+/// этом. Ошибка - не убран ни один.
+pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, String> {
+    let (mut trashed_paths, mut errors, mut undo) = (Vec::new(), Vec::new(), Vec::new());
+    let mut notice = None;
+    for path in paths {
+        match trash.trash(&path) {
+            Ok(Some(id)) => undo.push(UndoStep::Restore {
+                path: path.clone(),
+                id,
+            }),
+            Ok(None) => {
+                let message = || Phrase::NoTrashUndo(&name(&path)).to_string();
+                notice.get_or_insert_with(message);
+            }
+            Err(error) => {
+                errors.push(error);
+                continue;
+            }
+        }
+        trashed_paths.push(path);
+    }
+    if trashed_paths.is_empty() {
+        return Err(errors.join("; "));
+    }
+
+    Ok(FileOpResult::Trashed {
+        paths: trashed_paths,
+        errors,
+        undo,
+        notice,
     })
 }
 

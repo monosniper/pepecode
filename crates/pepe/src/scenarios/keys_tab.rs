@@ -473,3 +473,34 @@ fn shortcut_recorded_for_the_tree_works_in_it() {
         }
     });
 }
+
+/// В узком окне заголовок группы не вылезает за край списка.
+#[test]
+fn title_of_a_group_stays_in_the_list() {
+    in_both_orders(FILES, |h| {
+        h.resize(560.0, 700.0);
+        open_keys_tab(h);
+        h.type_in(KeyAction::CodeSignature.name());
+        let rows = h.rows(&SCREEN);
+        let is_context = |text: &str| text.starts_with("в редакторе") && text.ends_with('…');
+        assert!(rows.iter().any(|(_, text)| is_context(text)), "{rows:?}");
+    });
+}
+
+/// Нажатие в пустое место окошка записи его не закрывает: набранное ждёт согласия.
+#[test]
+fn press_between_the_chips_keeps_the_record() {
+    in_both_orders(FILES, |h| {
+        open_keys_tab(h);
+        h.type_in(KeyAction::CodeSignature.name());
+        let (_, add_button) = spot_in_row(h, KeyAction::CodeSignature, |it| {
+            matches!(it, KeySpot::Add(_))
+        });
+        click(h, add_button);
+        h.key("Ctrl+B");
+        let taken_message = Phrase::ShortcutTakenBy(&KeyAction::CodeDefinition.name()).to_string();
+        let message_point = h.label(&SCREEN, &taken_message);
+        click(h, message_point);
+        assert!(is_drawn(h, &taken_message), "{:?}", screen_texts(h));
+    });
+}

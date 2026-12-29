@@ -268,7 +268,7 @@ impl Changes {
         with_measuring_pen(style, fonts, |painter| {
             let layout = shape.layout(painter, area, tab.message.text());
             edit(&mut tab.message, painter, &layout.message, cx);
-            let layout = shape.layout(painter, area, tab.message.text());
+            let layout = shape.layout(painter, area, tab.message.input().text);
             tab.message.show_caret(&layout.message);
         });
     }
@@ -338,10 +338,10 @@ impl Changes {
             (KeyAction::GitCommit, _) => self.commit(false, cx),
             (KeyAction::GitCommitAndPush, _) => self.commit(true, cx),
             (KeyAction::GitAmend, _) => {
-                self.ask_last_commit(super::msg::LastCommitPurpose::Amend, cx)
+                self.ask_last_commit(super::msg::LastCommitPurpose::Amend, None, cx)
             }
             (KeyAction::GitUndoCommit, _) => {
-                self.ask_last_commit(super::msg::LastCommitPurpose::Undo, cx);
+                self.ask_last_commit(super::msg::LastCommitPurpose::Undo, None, cx);
             }
             // У изменений с точки сообщения нет.
             (KeyAction::FocusNext, _) if self.since_point.is_some() => {}
@@ -608,7 +608,7 @@ impl Changes {
     fn tooltip(&self, spot: ChangesSpot) -> Option<(UiText, Option<KeyAction>)> {
         match spot {
             ChangesSpot::RowButton(row) => Some(match self.tab.get(&())?.rows.get(row)? {
-                Row::Group(group, _) => (group.button_name(true), None),
+                Row::Group(group, ..) => (group.button_name(true), None),
                 Row::File(file) => (file.group.button_name(false), Some(KeyAction::GitStage)),
             }),
             ChangesSpot::CommitMenu => Some((UiText::MoreCommitActions, None)),

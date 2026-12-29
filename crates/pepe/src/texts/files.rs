@@ -318,6 +318,13 @@ impl Texts {
         self.handle_load(path, Answer::Fresh(Ok(file)), cx);
     }
 
+    /// Читать больше нечего, а показывать не вышло: порядок вкладок сеанса панелям уже не нужен.
+    fn finish_restore(&self, cx: &mut Cx<Self>) {
+        if self.pending_openings.is_empty() {
+            cx.send(PanesMsg::RestoreDone);
+        }
+    }
+
     /// Заводит текст из прочитанного файла. Если файла больше не ждут, прочитанное отбрасывается.
     /// Спасённый после сбоя текст открывается, даже когда сам файл не прочитан.
     pub(super) fn handle_load(&mut self, path: PathBuf, answer: Answer<Loaded>, cx: &mut Cx<Self>) {
@@ -336,7 +343,7 @@ impl Texts {
             Err(error) => {
                 cx.send(StatusMsg::Fail(error));
                 if pending_opening.rescued_text.is_none() {
-                    return;
+                    return self.finish_restore(cx);
                 }
                 // Файл может быть на месте и не читаться: о нём спросит `Disk`.
                 cx.send(DiskMsg::Recheck(path.clone()));
@@ -556,6 +563,15 @@ impl Texts {
     /// уже открыт текст с правками, он не замещается: остаются оба, и об изменении на диске каждого
     /// спросит `Disk`.
     pub(super) fn rename_texts(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
+        self.move_unread(old, new, cx);
+        let closed_paths: Vec<PathBuf> = self.wraps.keys().cloned().collect();
+        for path in closed_paths {
+            if let Some(new_path) = path_after_move(&path, old, new)
+                && let Some(wraps) = self.wraps.remove(&path)
+            {
+                self.wraps.insert(new_path, wraps);
+            }
+        }
         let new_path =
             |(path, _): (&PathBuf, _)| Some((path.clone(), path_after_move(path, old, new)?));
         let is_kept = |to: &PathBuf| {
@@ -570,6 +586,7 @@ impl Texts {
             self.remove_places(&from, cx);
             // Под новым путём вид докблоков выбирается заново.
             self.raw_docblocks.remove(&from);
+            self.raw_docblocks.remove(&to);
             if let Some(open_text) = self.open_texts.rename(&from, to.clone(), cx) {
                 open_text.apply(Command::SetPath(to.clone()));
                 has_moved = true;
@@ -579,6 +596,25 @@ impl Texts {
         if has_moved {
             self.read_editorconfig(cx);
         }
+    }
+
+    /// Файлы, которые переехали, пока открывались, читаются по новому пути.
+    fn move_unread(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
+        let moved_paths: Vec<(PathBuf, PathBuf)> = (self.pending_openings.keys())
+            .filter_map(|path| Some((path.clone(), path_after_move(path, old, new)?)))
+            .collect();
+        for (from, to) in moved_paths {
+            cx.cancel(opening_slot(&from));
+            let Some(opening) = self.pending_openings.remove(&from) else {
+                continue;
+            };
+            if self.open_texts.get(&to).is_some() || self.pending_openings.contains_key(&to) {
+                continue;
+            }
+            self.pending_openings.insert(to.clone(), opening);
+            self.read_opening(to, cx);
+        }
+        self.update_opening_layer(cx);
     }
 
     pub(super) fn close(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
@@ -598,6 +634,7 @@ impl Texts {
         for path in paths {
             if self.pending_openings.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
+                self.finish_restore(cx);
             }
             self.remove_places(path, cx);
             let Some(open_text) = self.open_texts.remove(path, cx) else {

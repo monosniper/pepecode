@@ -1,6 +1,9 @@
 use std::{ffi::OsString, time::Duration};
 
-use pepe_lib::updates::{changelog::Release, local_time::LocalTime};
+use pepe_lib::{
+    files::untitled::is_untitled,
+    updates::{changelog::Release, local_time::LocalTime},
+};
 
 use crate::{
     exec::{
@@ -8,6 +11,7 @@ use crate::{
         view::{AreaId, AreaKey},
     },
     panes::view::ShownFiles,
+    system::EMPTY_WINDOW_FLAG,
     vcs::view::OpenedRequest,
 };
 
@@ -121,7 +125,8 @@ impl ViewType for NewReleases {
     type Value = Vec<Release>;
 }
 
-/// С чем открыть это окно снова; у окна без проекта - показанный файл.
+/// С чем открыть это окно снова; у окна без проекта - показанный файл, а без файла - просьба
+/// открыть пустое окно.
 pub fn restart_arguments(views: &ViewReader) -> Vec<OsString> {
     // Вместо запроса на слияние откроется проект, из которого его открыли.
     let request = views
@@ -130,11 +135,11 @@ pub fn restart_arguments(views: &ViewReader) -> Vec<OsString> {
     let Some(root) = request.or_else(|| views.project()) else {
         let shown_files = views.read::<ShownFiles>(&());
 
-        return shown_files
+        let file = shown_files
             .and_then(|shown_files| shown_files.active())
-            .map(|path| path.into())
-            .into_iter()
-            .collect();
+            .filter(|path| !is_untitled(path));
+
+        return vec![file.map_or(EMPTY_WINDOW_FLAG.into(), |path| path.into())];
     };
 
     vec![root.into()]

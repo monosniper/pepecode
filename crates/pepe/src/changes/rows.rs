@@ -127,7 +127,8 @@ impl ChangedFile {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Row {
-    Group(Group, usize),
+    /// Группа, сколько в ней файлов и не все ли из них перечислены.
+    Group(Group, usize, bool),
     File(ChangedFile),
 }
 
@@ -149,8 +150,11 @@ impl Row {
 
     pub(super) fn view(&self) -> ChangeRow<'_> {
         match self {
-            Row::Group(group, count) => ChangeRow::Group {
-                label: t(group.label()),
+            Row::Group(group, count, is_cut) => ChangeRow::Group {
+                label: t(match is_cut {
+                    true => UiText::GroupUntrackedCut,
+                    false => group.label(),
+                }),
                 count: *count,
                 button: group.button(),
             },
@@ -191,8 +195,7 @@ pub(super) fn files(
             status,
             lines: lines.copied().unwrap_or_default(),
             is_partial: entry.is_partial(),
-            is_new: entry.staged == Some(GitStatus::Added)
-                || entry.unstaged == Some(GitStatus::Untracked),
+            is_new: entry.is_new(),
             submodule: None,
             note: String::new(),
         };
@@ -253,8 +256,9 @@ pub(super) fn files(
     files
 }
 
-/// Строки списка: шапка перед каждой непустой группой.
-pub(super) fn rows(files: Vec<ChangedFile>) -> Vec<Row> {
+/// Строки списка: шапка перед каждой непустой группой. `is_untracked_cut` - новые файлы перечислены
+/// не все.
+pub(super) fn rows(files: Vec<ChangedFile>, is_untracked_cut: bool) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut last_group = None;
     for (index, file) in files.iter().enumerate() {
@@ -264,7 +268,8 @@ pub(super) fn rows(files: Vec<ChangedFile>) -> Vec<Row> {
                 .iter()
                 .take_while(|it| it.group == file.group)
                 .count();
-            rows.push(Row::Group(file.group, count));
+            let is_cut = is_untracked_cut && file.group == Group::Untracked;
+            rows.push(Row::Group(file.group, count, is_cut));
         }
         rows.push(Row::File(file.clone()));
     }
@@ -317,7 +322,7 @@ mod tests {
 
     fn row_labels(rows: &[Row]) -> Vec<String> {
         let label = |row: &Row| match row {
-            Row::Group(group, count) => format!("{group:?} {count}"),
+            Row::Group(group, count, _) => format!("{group:?} {count}"),
             Row::File(file) => file.path.clone(),
         };
 
@@ -338,7 +343,7 @@ mod tests {
             untracked: [("новое/x".into(), 3), ("новое/y".into(), 1)].into(),
             ..ChangeTotals::default()
         };
-        let rows = rows(files(&entries, &totals, no_submodules()));
+        let rows = rows(files(&entries, &totals, no_submodules()), false);
         assert_eq!(
             row_labels(&rows),
             [
@@ -367,7 +372,7 @@ mod tests {
         let list = |entries: &[StatusEntry]| {
             let totals = ChangeTotals::default();
 
-            rows(files(entries, &totals, no_submodules()))
+            rows(files(entries, &totals, no_submodules()), false)
         };
         let old_rows = list(&before);
         let mut after = before.clone();

@@ -14,7 +14,11 @@ use super::msg::{
     ClosedFile, PlaceChange, PlaceKind, PlannedFile, PlannedPlace, PreparedRename, RecordedFile,
     RenamePlan,
 };
-use crate::{config::view::Language, disk::msg::ClosedFileWrite, system::System};
+use crate::{
+    config::view::Language,
+    disk::msg::{AskedFile, ClosedFileWrite},
+    system::System,
+};
 
 /// Правка: место в тексте и новый текст.
 pub(super) type Edit = (TextPosition, TextPosition, String);
@@ -120,7 +124,7 @@ impl RenamePlan {
                 Some(_) => prepared_rename.closed.push(ClosedFile {
                     write: ClosedFileWrite {
                         snapshot: new_snapshot,
-                        read_stamp: file.stamp,
+                        read_file: AskedFile(file.stamp),
                     },
                     record,
                 }),

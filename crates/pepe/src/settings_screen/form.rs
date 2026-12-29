@@ -73,7 +73,9 @@ impl SettingsScreen {
             check: (self.gitlab_status.as_ref())
                 .filter(|(checked_host, _)| Some(checked_host.as_str()) == host)
                 .map(|(_, check)| check),
-            unsaved_token: self.unsaved_token.as_deref(),
+            unsaved_token: (self.unsaved_token.as_ref())
+                .filter(|token| Some(token.host.as_str()) == host)
+                .map(|token| &*token.typed_text),
             notice: connections::token_notice(self.keyring_install.as_ref(), lacks_keyring, error),
         }
     }

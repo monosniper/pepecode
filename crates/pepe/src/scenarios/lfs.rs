@@ -384,6 +384,12 @@ fn program_can_be_chosen_by_its_path() {
         click(h, name, UiText::ChooseProgramPath);
         h.settle();
         assert_eq!(state(h, name), Some(LfsStateView::NoProgram));
+        h.fail_file_dialog(Some("нет портала"));
+        click(h, name, UiText::ChooseProgramPath);
+        h.settle();
+        let message = Phrase::NoFileDialog(&"нет портала").to_string();
+        assert_eq!(h.notice().map(|it| it.0), Some(&*message));
+        h.fail_file_dialog(None);
         h.choose_program(Some("/opt/lfs/tool".into()));
         click(h, name, UiText::ChooseProgramPath);
         h.settle();

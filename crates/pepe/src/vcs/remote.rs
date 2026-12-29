@@ -7,6 +7,7 @@ use std::path::Path;
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
+        merge_requests::GIT_NETWORK_TIMEOUT,
         remote::{RemoteRefusal, new_request_link, refusal},
         remotes::RemoteBranch,
         repository::{COMMIT_FORMAT, Commit, Operation, commits, is_protected},
@@ -555,7 +556,7 @@ impl Vcs {
         {
             return self.plan_push(remote, cx);
         }
-        self.handle_merge_result(Operation::Merge, result, cx);
+        self.handle_merge_result((Operation::Merge, true), result, cx);
     }
 
     /// Повторяет коммит `hash` в текущей ветке или отменяет его новым коммитом.
@@ -587,10 +588,11 @@ impl Vcs {
         self.enqueue(write, Purpose::Apply(operation), cx);
     }
 
-    /// Слияние кончилось: удалось, остановилось на конфликте или не началось.
+    /// Слияние кончилось: удалось, остановилось на конфликте или не началось. При `asks_server`
+    /// перед ним забирали ветку, и отказать мог сервер.
     pub(super) fn handle_merge_result(
         &mut self,
-        operation: Operation,
+        (operation, asks_server): (Operation, bool),
         result: WriteResult,
         cx: &mut Cx<Self>,
     ) {
@@ -632,25 +634,38 @@ impl Vcs {
             Ok(UserResult::Refused { log, .. }) => log,
             Err(error) => error,
         };
-        let refusal = (failed_title, refusal(&log));
-        self.show_refusal(ToastTopic::Merge, refusal, log, cx);
+        let refusal = match asks_server {
+            true => refusal(&log),
+            false => RemoteRefusal::Other,
+        };
+        self.show_refusal(ToastTopic::Merge, (failed_title, refusal), log, cx);
     }
 
-    /// Показывает коммиты сервера `remote`, которых нет в ветке.
+    /// Показывает коммиты сервера `remote`, которых нет в ветке. Сначала забирает её: ссылку меняет
+    /// и отправка, поэтому это запись в общей очереди.
     pub(super) fn ask_server_commits(&mut self, remote: String, cx: &mut Cx<Self>) {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
-        let root = self.root.clone();
         let pair = RemoteBranch::new(remote, branch);
+        let fetched = pair.clone();
+        let write = GitWrite::new(move |system, root, _| {
+            let fetch = ["fetch", "--no-tags", &fetched.remote, &fetched.refspec()];
+            let result = system.git(root, &fetch, GIT_NETWORK_TIMEOUT);
+
+            result.map(|output| UserResult::Done {
+                output,
+                log: String::new(),
+            })
+        });
+        let write = write.shown_as(WorkIndicator::Fetching);
+        self.enqueue(write, Purpose::ShowServerCommits(pair), cx);
+    }
+
+    /// Ветку забрали или связи нет: тогда остаются коммиты, известные с прошлого раза.
+    pub(super) fn read_server_commits(&mut self, pair: RemoteBranch, cx: &mut Cx<Self>) {
+        let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            // Без связи остаются коммиты, известные с прошлого раза.
-            let fetch = ["fetch", "--no-tags", &pair.remote, &pair.refspec()];
-            let _ = system.git(
-                &root,
-                &fetch,
-                pepe_lib::vcs::merge_requests::GIT_NETWORK_TIMEOUT,
-            );
             let (_, behind) = distance(system, &root, &pair.to_string())?;
             let range = format!("HEAD..{pair}");
 
@@ -709,13 +724,16 @@ impl Vcs {
         let Some(operation) = self.local_branches.operation else {
             return;
         };
-        self.close_toasts(ToastTopic::Merge, cx);
         let Some(git_dir) = self.local_branches.git_dirs.first().cloned() else {
             return;
         };
+        self.close_toasts(ToastTopic::Merge, cx);
         let toplevel = self.local_branches.toplevel.clone();
         let write = GitWrite::new(move |system, root, observer| {
-            system.make_point(&toplevel, &git_dir, t(UiText::BeforeAbort))?;
+            let point = system.make_point(&toplevel, &git_dir, t(UiText::BeforeAbort), observer)?;
+            if point.is_none() {
+                return Ok(UserResult::Stopped);
+            }
 
             system.git_for_user(root, &operation.abort_command(), None, observer)
         });
@@ -725,8 +743,11 @@ impl Vcs {
 
     pub(super) fn aborted(&mut self, result: WriteResult, cx: &mut Cx<Self>) {
         let log = match result {
-            Ok(UserResult::Done { .. } | UserResult::Stopped) => {
+            Ok(UserResult::Done { .. }) => {
                 return cx.send(StatusMsg::Done(t(UiText::OperationAborted).into()));
+            }
+            Ok(UserResult::Stopped) => {
+                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
             }
             Ok(UserResult::Refused { log, .. }) => log,
             Err(error) => error,

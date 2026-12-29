@@ -42,6 +42,10 @@ pub enum WorkQueue {
     Git,
     /// Команды git, которые меняют репозиторий, по одной за раз.
     GitWrites,
+    /// Обращения к связке ключей, по одному за раз: иначе в ней остался бы не последний токен.
+    Keyring,
+    /// Окна, которые открыло это окно: работа ждёт, пока окно закроют.
+    Windows,
     /// Рисование страниц PDF: новые просьбы идут первыми и не ждут чтения файлов.
     PdfPages,
 }
@@ -63,7 +67,9 @@ impl WorkQueue {
             | WorkQueue::GitWrites
             | WorkQueue::Rescue
             | WorkQueue::Clipboard
+            | WorkQueue::Keyring
             | WorkQueue::Process(_) => 1,
+            WorkQueue::Windows => usize::MAX,
         }
     }
 

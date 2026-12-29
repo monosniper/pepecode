@@ -461,13 +461,14 @@ fn repository(
     review: &MergeRequest,
     cache: &Path,
 ) -> Result<(PathBuf, String), String> {
-    let host = review.host.split(':').next().unwrap_or_default();
+    let (host, review_port) = (review.host.split_once(':')).unwrap_or((&review.host, ""));
     let same_remote = |root: &Path| {
         let is_same = |remote: &&String| {
             let arguments = ["remote", "get-url", remote.as_str()];
             let address = git::run(root, &arguments, LOCAL_TIMEOUT).unwrap_or_default();
 
             git::host_and_path(&address) == Some((host, review.repository.as_str()))
+                && web_port(&address).is_none_or(|port| port == review_port)
         };
 
         Remotes::read(root).names().iter().find(is_same).cloned()
@@ -475,16 +476,33 @@ fn repository(
     if let Some((root, remote)) = root.and_then(|root| Some((root, same_remote(root)?))) {
         return Ok((root.to_owned(), remote));
     }
-    let clone_directory = cache.join("repos").join(host).join(&review.repository);
+    // На разных портах одного узла бывают разные серверы.
+    let clone_directory = (cache.join("repos"))
+        .join(review.host.replace(':', "_"))
+        .join(&review.repository);
     if !is_clone_finished(&clone_directory) {
         let ssh = format!("git@{host}:{}.git", review.repository);
         let https = format!("https://{}/{}.git", review.host, review.repository);
-        clone(&clone_directory, &[&ssh, &https], GIT_NETWORK_TIMEOUT)?;
+        // По ssh порт сервера не узнать, поэтому узел с портом сначала спрашивается по https.
+        let addresses = match review_port {
+            "" => [&*ssh, &https],
+            _ => [&*https, &ssh],
+        };
+        clone(&clone_directory, &addresses, GIT_NETWORK_TIMEOUT)?;
     }
     // Имя удалённому в клоне дают настройки git пользователя (`clone.defaultRemoteName`).
     let remote = Remotes::read(&clone_directory).of("").to_owned();
 
     Ok((clone_directory, remote))
+}
+
+/// Порт адреса `address`, если это https: пустой, когда он не назван. Порт ssh к серверу запросов
+/// не относится.
+fn web_port(address: &str) -> Option<&str> {
+    let (scheme, rest) = address.trim().split_once("://")?;
+    let host = rest.split('/').next()?.rsplit('@').next()?;
+
+    (scheme.starts_with("http")).then(|| host.split_once(':').map_or("", |(_, port)| port))
 }
 
 /// Кончился ли клон `directory`: ссылки git пишет последними, когда всё загружено. Если git не
@@ -530,9 +548,17 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
             if is_clone_finished(directory) {
                 return Ok(());
             }
-            fs::remove_dir_all(directory).map_err(error_text)?;
+            // Готовый клон мог встать на это место и после сверки: убранное сверяется ещё раз.
+            let removed = crate::infra::util::unfinished_dir(directory, ".pepe-removed")
+                .map_err(error_text)?;
+            fs::rename(directory, &removed).map_err(error_text)?;
+            let result = match is_clone_finished(&removed) {
+                true => fs::rename(&removed, directory),
+                false => fs::rename(&unfinished, directory),
+            };
+            let _ = fs::remove_dir_all(&removed);
 
-            fs::rename(&unfinished, directory).map_err(error_text)
+            result.map_err(error_text)
         })
     });
     let _ = fs::remove_dir_all(&unfinished);
@@ -823,6 +849,31 @@ mod tests {
         assert!(is_clone_finished(&clone_directory));
         let entries = fs::read_dir(root.join("repos")).unwrap().count();
         assert_eq!(entries, 1, "остатков нет");
+    }
+
+    /// На разных портах узла стоят разные серверы: проект одного не годится для запроса другого.
+    #[test]
+    fn server_on_another_port_is_another_server() {
+        let root = crate::infra::util::TempDir::new("review-port");
+        let run = repository_with_a_commit(&root);
+        let origin = "https://git.invalid:8443/a/b.git";
+        run(&root, &["remote", "add", "origin", origin]);
+        let review = |host: &str| MergeRequest {
+            host: host.into(),
+            repository: "a/b".into(),
+            ..git::parse_merge_request("https://git.invalid/a/b/-/merge_requests/1").unwrap()
+        };
+        let cache = root.join("cache");
+        let own = repository(Some(&root), &review("git.invalid:8443"), &cache);
+        assert_eq!(own, Ok((root.to_path_buf(), "origin".to_owned())));
+        assert!(repository(Some(&root), &review("git.invalid:9443"), &cache).is_err());
+        assert!(repository(Some(&root), &review("git.invalid"), &cache).is_err());
+        run(
+            &root,
+            &["remote", "set-url", "origin", "git@git.invalid:a/b.git"],
+        );
+        let by_ssh = repository(Some(&root), &review("git.invalid:8443"), &cache);
+        assert_eq!(by_ssh, Ok((root.to_path_buf(), "origin".to_owned())));
     }
 
     #[test]

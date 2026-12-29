@@ -83,7 +83,7 @@ impl Search {
         let Some((line, grep)) = self.grep() else {
             return;
         };
-        if grep.is_searching || grep.is_replacing || grep.lines.is_empty() {
+        if grep.is_searching || self.is_replacing || grep.lines.is_empty() {
             return;
         }
         let (Some(query), Some(replacement_field), Some(root), Ok(scope)) = (
@@ -120,9 +120,7 @@ impl Search {
                 .indicator(WorkIndicator::Replacing),
             SearchMsg::Planned,
         );
-        if let Some(grep) = self.grep_mut(cx) {
-            grep.is_replacing = true;
-        }
+        self.is_replacing = true;
     }
 
     /// План готов. Тексты правятся, если не сменились с тех пор, файлы пишет `Disk`: он же сообщит
@@ -194,9 +192,9 @@ impl Search {
 
     /// Замена кончилась: найденное устарело, и открытое окошко ищет заново.
     pub(super) fn replace_finished(&mut self, cx: &mut Cx<Self>) {
+        self.is_replacing = false;
         self.mark_outdated(cx);
-        if let Some(grep) = self.grep_mut(cx) {
-            grep.is_replacing = false;
+        if self.grep().is_some() {
             self.schedule_project_search(cx);
         }
     }

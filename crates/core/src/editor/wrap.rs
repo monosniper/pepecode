@@ -624,8 +624,8 @@ impl Editor {
         };
         let row_cells = self.row_cells();
         let lines = &mut self.wraps.breaks_by_line;
-        // Первая и последняя задетая строка, в номерах после всех правок.
-        let mut edited_lines: Option<(usize, usize)> = None;
+        // Первая и последняя строка каждого задетого куска, в номерах после всех правок.
+        let mut edited_ranges: Vec<(usize, usize)> = Vec::new();
         for change in changes {
             let (start, old_end, new_end) =
                 (change.start.line, change.old_end.line, change.new_end.line);
@@ -636,13 +636,13 @@ impl Editor {
                 _ if to_end => new_end,
                 _ => start,
             };
-            edited_lines = Some(match edited_lines {
-                None => (start, new_end),
-                Some((first, last)) => (
-                    shift_line(first, false).min(start),
-                    shift_line(last, true).max(new_end),
-                ),
-            });
+            for (first, last) in &mut edited_ranges {
+                (*first, *last) = (shift_line(*first, false), shift_line(*last, true));
+            }
+            // Правки одной строки идут подряд: новый кусок для каждой не нужен.
+            if edited_ranges.last() != Some(&(start, new_end)) {
+                edited_ranges.push((start, new_end));
+            }
             lines.retain_mut(|(line, _)| {
                 let is_untouched = *line < start || *line > old_end;
                 *line = shift_line(*line, false);
@@ -650,15 +650,13 @@ impl Editor {
                 is_untouched
             });
         }
-        let Some((first, last)) = edited_lines else {
-            return;
-        };
-        let last = last.min(self.buffer.line_count() - 1);
-        let start = lines.partition_point(|entry| entry.0 < first);
-        let end = lines.partition_point(|entry| entry.0 <= last);
-        let mut new_breaks = Vec::new();
+        let last_line = self.buffer.line_count() - 1;
+        let edited_lines: BTreeSet<usize> = (edited_ranges.into_iter())
+            .flat_map(|(first, last)| first..=last.min(last_line))
+            .collect();
+        lines.retain(|(line, _)| !edited_lines.contains(line));
         let mut starts = Vec::new();
-        for index in first..=last {
+        for index in edited_lines {
             let line_inlays = inlays_on_line(&self.inlays, index);
             push_breaks(
                 &Cow::from(self.buffer.content(index)),
@@ -667,10 +665,10 @@ impl Editor {
                 &mut starts,
             );
             if !starts.is_empty() {
-                new_breaks.push((index, std::mem::take(&mut starts).into_boxed_slice()));
+                lines.push((index, std::mem::take(&mut starts).into_boxed_slice()));
             }
         }
-        lines.splice(start..end, new_breaks);
+        lines.sort_by_key(|(line, _)| *line);
         self.wraps.recount();
     }
 

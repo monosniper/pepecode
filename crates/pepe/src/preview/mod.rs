@@ -18,6 +18,7 @@ use std::{
 use msg::PreviewMsg;
 use pepe_lib::{
     editor::scroll::wheel_of,
+    infra::panics::internal_error,
     platform,
     viewers::{
         kind::ContentKind,
@@ -514,7 +515,7 @@ impl Component for Preview {
                 Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
                     cx.send(StatusMsg::Fail(error));
                 }
-                Answer::Failed => {}
+                Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
             },
         }
     }

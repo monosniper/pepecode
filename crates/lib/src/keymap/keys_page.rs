@@ -458,6 +458,12 @@ impl<F: SearchInput> KeysPage<F> {
             return None;
         };
         let verdict = self.verdict(keymap)?;
+        let action = popup.act;
+        // Сброс возвращает все сочетания по умолчанию, поэтому снимает их разом.
+        let freed_shortcuts = match record.reset {
+            true => taken_defaults(keymap, action),
+            false => vec![shortcut],
+        };
         let mut values = Vec::new();
         let mut notice = None;
         match verdict {
@@ -469,22 +475,27 @@ impl<F: SearchInput> KeysPage<F> {
                 return None;
             }
             ShortcutCheck::Collision(conflicting_actions) => {
+                let conflicting_actions = match record.reset {
+                    true => holders(keymap, action, &freed_shortcuts),
+                    false => conflicting_actions,
+                };
                 for &conflicting_action in &conflicting_actions {
                     let remaining_shortcuts: Vec<Shortcut> =
                         (keymap.shortcuts(conflicting_action).into_iter())
-                            .filter(|&other_shortcut| other_shortcut != shortcut)
+                            .filter(|other_shortcut| !freed_shortcuts.contains(other_shortcut))
                             .collect();
                     values.push(value(conflicting_action, &remaining_shortcuts));
                 }
+                let shortcuts: Vec<String> =
+                    freed_shortcuts.iter().map(ToString::to_string).collect();
                 let notice_text = Phrase::TakenFrom {
-                    shortcut: &shortcut,
+                    shortcut: &shortcuts.join(", "),
                     act: &names(&conflicting_actions),
                 };
                 notice = Some(notice_text.to_string());
             }
             ShortcutCheck::Overlap(_) | ShortcutCheck::Free(_) => {}
         }
-        let action = popup.act;
         values.push(match record.reset {
             true => (format!("key.{}", action.id()), None),
             false => {
@@ -515,22 +526,39 @@ pub fn without(keymap: &Bindings, action: KeyAction, slot: usize) -> Values {
 /// Значения для файла настроек, которые сбрасывают действие `action`. Если его сочетание по
 /// умолчанию отдано другому изменённому действию, возвращает `Err` с этим сочетанием.
 pub fn reset(keymap: &Bindings, action: KeyAction) -> Result<Values, Shortcut> {
-    let Some(row) = changeable(action) else {
+    if changeable(action).is_none() {
         return Ok(Vec::new());
-    };
-    let table = keymap.table();
-    let taken_shortcut = row.shortcuts.iter().find(|&&shortcut| {
-        (table.iter()).any(|binding| {
-            binding.shortcut == shortcut
-                && binding.act != action
-                && keymap.is_changed(binding.act)
-                && row.contexts.contains(&binding.context)
-        })
-    });
-    match taken_shortcut {
+    }
+    match taken_defaults(keymap, action).first() {
         Some(&shortcut) => Err(shortcut),
         None => Ok(vec![(format!("key.{}", action.id()), None)]),
     }
+}
+
+/// Сочетания действия `action` по умолчанию, которые отданы другим изменённым действиям.
+fn taken_defaults(keymap: &Bindings, action: KeyAction) -> Vec<Shortcut> {
+    let shortcuts = changeable(action).map_or(&[][..], |row| row.shortcuts);
+    let is_taken = |shortcut: &Shortcut| !holders(keymap, action, &[*shortcut]).is_empty();
+
+    shortcuts.iter().copied().filter(is_taken).collect()
+}
+
+/// Изменённые действия, которым в контекстах действия `action` назначены сочетания `shortcuts`.
+fn holders(keymap: &Bindings, action: KeyAction, shortcuts: &[Shortcut]) -> Vec<KeyAction> {
+    let contexts = changeable(action).map_or(&[][..], |row| row.contexts);
+    let mut actions = Vec::new();
+    for binding in keymap.table() {
+        if shortcuts.contains(&binding.shortcut)
+            && binding.act != action
+            && keymap.is_changed(binding.act)
+            && contexts.contains(&binding.context)
+            && !actions.contains(&binding.act)
+        {
+            actions.push(binding.act);
+        }
+    }
+
+    actions
 }
 
 /// Значения для файла настроек, которые сбрасывают все изменённые действия и действия с ошибками.
@@ -757,5 +785,32 @@ mod tests {
             problems: &[],
         };
         assert_eq!(reset_all(info).len(), 2);
+    }
+
+    /// Оба сочетания по умолчанию отданы другим действиям: одно согласие возвращает оба.
+    #[test]
+    fn reset_takes_back_every_default_shortcut() {
+        let mut keymap = Bindings::default();
+        let action = KeyAction::EditRedo;
+        let defaults = keymap.shortcuts(action);
+        assert_eq!(defaults.len(), 2);
+        let others = [KeyAction::EditDuplicate, KeyAction::CodeFormat];
+        keymap.set(action, Vec::new()).unwrap();
+        for (other, shortcut) in others.into_iter().zip(&defaults) {
+            keymap.set(other, vec![*shortcut]).unwrap();
+        }
+        let collision = reset(&keymap, action).unwrap_err();
+        let mut page: KeysPage = KeysPage::default();
+        page.reset_collides(action, 0, collision);
+        let (values, notice) = page.confirm(&keymap).unwrap();
+        for other in others {
+            let cleared = (format!("key.{}", other.id()), Some("none".to_owned()));
+            assert!(values.contains(&cleared), "{values:?}");
+        }
+        assert!(values.contains(&(format!("key.{}", action.id()), None)));
+        let notice = notice.unwrap();
+        for shortcut in defaults {
+            assert!(notice.contains(&shortcut.to_string()), "{notice}");
+        }
     }
 }

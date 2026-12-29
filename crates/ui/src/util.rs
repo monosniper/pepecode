@@ -1,4 +1,4 @@
-//! Помощники для подписей: дата, форма слова для числа, байт символа строки.
+//! Помощники для подписей: дата, байт символа строки.
 
 /// Год, месяц и день (UTC) по числу секунд с начала 1970 года.
 pub fn date(seconds: u64) -> (u64, u64, u64) {
@@ -20,16 +20,6 @@ pub fn date(seconds: u64) -> (u64, u64, u64) {
     (year_of_era + era * 400 + carry, month, day)
 }
 
-/// Форма слова для числа `count`. В `forms` стоят формы для 1, для 2-4 и для 5: "метод", "метода",
-/// "методов".
-pub fn plural(count: usize, forms: [&'static str; 3]) -> &'static str {
-    match (count % 10, count % 100) {
-        (1, last_two) if last_two != 11 => forms[0],
-        (2..=4, last_two) if !(12..=14).contains(&last_two) => forms[1],
-        _ => forms[2],
-    }
-}
-
 /// Байт, с которого начинается символ номер `index` строки `text`. За концом строки - её длина.
 pub fn byte(text: &str, index: usize) -> usize {
     text.char_indices()
@@ -45,5 +35,10 @@ mod tests {
     fn date_counts_leap_years() {
         assert_eq!(date(0), (1970, 1, 1));
         assert_eq!(date(951_782_400), (2000, 2, 29));
+    }
+
+    #[test]
+    fn byte_of_a_char_ends_with_the_text() {
+        assert_eq!([0, 1, 2, 9].map(|index| byte("аб", index)), [0, 2, 4, 4]);
     }
 }

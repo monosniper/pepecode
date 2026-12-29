@@ -235,15 +235,13 @@
 
 # scrolling.b.42 предел прокрутки вбок считает символы, а не ячейки
 @ texts/open.rs
--        let longest = (self.editor.buffer().longest_line())
--            .max(self.longest_visible_line(page_rows, last_column) + 1);
-+        let _ = (page_rows, last_column);
-+        let longest = self.editor.buffer().longest_line();
+-            .max(self.longest_visible_line(page_rows, last_column) + 1)
++            .max((page_rows as usize).min(last_column).min(0))
 
 # scrolling.b.43 у конца видимой строки нет места курсору
 @ texts/open.rs
--            .max(self.longest_visible_line(page_rows, last_column) + 1);
-+            .max(self.longest_visible_line(page_rows, last_column));
+-            .max(self.longest_visible_line(page_rows, last_column) + 1)
++            .max(self.longest_visible_line(page_rows, last_column))
 
 # scrolling.b.44 строки меряются только в пределах видимого
 @ texts/open.rs

@@ -509,6 +509,7 @@ impl Exec {
             return;
         }
         self.begin();
+        // Щелчки до и после клавиши, даже одного модификатора, - не двойной щелчок.
         self.pointer.note_key();
         self.announce_user_input(UserInputKind::Key);
         self.press_key(press);
@@ -645,8 +646,8 @@ impl Exec {
         focused_area.clone()
     }
 
-    pub(super) fn announce_user_input(&mut self, action: UserInputKind) {
-        self.push(Step::Event(Event::Exec(ExecEvent::UserInput(action))));
+    pub(super) fn announce_user_input(&mut self, kind: UserInputKind) {
+        self.push(Step::Event(Event::Exec(ExecEvent::UserInput(kind))));
         self.run();
     }
 

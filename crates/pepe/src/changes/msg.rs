@@ -24,6 +24,8 @@ pub enum ChangesMsg {
     CommitAndPush,
     /// Узнать о последнем коммите, чтобы дополнить его или отменить.
     AskLastCommit(LastCommitPurpose),
+    /// Отменить коммит с этим хешем, если он всё ещё последний.
+    UndoLastCommit(String),
     /// Пришло, сколько строк изменено; число - номер состояния репозитория, о котором спросили.
     Totals(u64, Answer<Option<ChangeTotals>>),
     /// Файлы добавлены в индекс или убраны из него.
@@ -37,7 +39,7 @@ pub enum ChangesMsg {
         without_hooks: bool,
     },
     /// Пришло, каков последний коммит.
-    LastCommit(LastCommitPurpose, Answer<Result<LastCommit, String>>),
+    LastCommit(LastCommitRequest, Answer<Result<LastCommit, String>>),
     AmendAnswered(LastCommit, Reply<PopupAnswer>),
     Undone(String, Reply<WriteResult>),
     /// Пришли сообщения последних коммитов, новые первыми.
@@ -102,8 +104,10 @@ pub enum OldText {
 pub struct ChangeTotals {
     pub staged: BTreeMap<String, (usize, usize)>,
     pub unstaged: BTreeMap<String, (usize, usize)>,
-    /// Все новые файлы: `git status` называет новую директорию целиком.
+    /// Новые файлы: `git status` называет новую директорию целиком.
     pub untracked: BTreeMap<String, usize>,
+    /// Новых файлов больше, чем в `untracked`.
+    pub is_untracked_cut: bool,
 }
 
 /// Файл, который изменился с точки, и сколько в нём добавлено и удалено строк.
@@ -138,8 +142,16 @@ pub enum LastCommitPurpose {
     Undo,
 }
 
+/// Просьба о последнем коммите: `expected_hash` - каким он был, когда о нём попросили.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LastCommitRequest {
+    pub purpose: LastCommitPurpose,
+    pub expected_hash: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LastCommit {
+    pub hash: String,
     pub message: String,
     pub is_pushed: bool,
     /// Есть ли коммит до него.

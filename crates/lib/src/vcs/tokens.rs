@@ -4,7 +4,7 @@
 
 use std::{env, path::Path, time::Duration};
 
-use crate::infra::process::{self, call};
+use crate::infra::process;
 
 /// Связка может быть заперта: тогда программа ждёт пароль в своём окошке.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -15,18 +15,36 @@ fn attributes(host: &str) -> [&str; 4] {
     ["service", "pepecode", "host", host]
 }
 
-/// Токен узла `host`; `None` - его нет. `is_configured` - узел назван в настройках: только ему
-/// достаётся токен из переменной окружения, потому что в ней не сказано, чей он.
-pub fn token(host: &str, is_configured: bool) -> Option<String> {
+/// Токен узла `host`; `None` - его нет, а ошибка - связка его не отдала. `is_configured` - узел
+/// назван в настройках: только ему достаётся токен из переменной окружения, потому что в ней не
+/// сказано, чей он.
+pub fn token(host: &str, is_configured: bool) -> Result<Option<String>, String> {
     if host.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let arguments = [&["lookup"][..], &attributes(host)].concat();
-    let stored_token = call(PROGRAM, &arguments, None, None, TIMEOUT).ok();
+    let stored_token = match process::tool(PROGRAM, Path::new("")) {
+        Some(program) => {
+            let arguments = [&["lookup"][..], &attributes(host)].concat();
+            let output = process::run(program, &arguments, None, None, TIMEOUT)?;
 
-    choose(stored_token, is_configured, || {
+            stored(output.success, output.output, output.error_output.trim())?
+        }
+        None => None,
+    };
+
+    Ok(choose(stored_token, is_configured, || {
         env::var("GITLAB_TOKEN").ok()
-    })
+    }))
+}
+
+/// Что ответила связка. `lookup` отказывает и тогда, когда токена нет, но причины при этом не
+/// называет.
+fn stored(is_success: bool, output: String, error: &str) -> Result<Option<String>, String> {
+    match (is_success, error) {
+        (true, _) => Ok(Some(output)),
+        (false, "") => Ok(None),
+        (false, error) => Err(error.to_owned()),
+    }
 }
 
 /// Токен из связки, а для узла из настроек без него - из окружения.
@@ -83,6 +101,13 @@ mod tests {
             );
         }
         assert_eq!(choose(Some("\n".into()), false, environment), None);
+    }
+
+    #[test]
+    fn locked_keyring_differs_from_a_missing_token() {
+        assert_eq!(stored(true, "x".into(), ""), Ok(Some("x".into())));
+        assert_eq!(stored(false, String::new(), ""), Ok(None));
+        assert_eq!(stored(false, String::new(), "locked"), Err("locked".into()));
     }
 
     #[test]

@@ -18,10 +18,10 @@ fn flags_are_answered_in_the_language_of_the_system() {
     let version = answer("--version", "ru_RU.UTF-8");
     assert!(version.status.success());
     let version = String::from_utf8(version.stdout).unwrap();
-    assert!(
-        version.starts_with(concat!("pepe ", env!("CARGO_PKG_VERSION"))),
-        "{version}"
-    );
+    let number = version
+        .strip_prefix("pepe ")
+        .and_then(|it| it.split_whitespace().next());
+    assert_eq!(number, Some(env!("CARGO_PKG_VERSION")), "{version}");
     let (russian, english) = (answer("--x", "ru_RU.UTF-8"), answer("--x", "en_US.UTF-8"));
     for refusal in [&russian, &english] {
         assert_eq!(refusal.status.code(), Some(2));

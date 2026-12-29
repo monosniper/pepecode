@@ -485,18 +485,19 @@ impl Diffs {
     }
 
     fn drag_bar(&mut self, path: &PathBuf, at: Option<Point>, cx: &mut Cx<Self>) {
+        let Some(at) = at else {
+            // Полосу отпускают и тогда, когда страница уже не видна.
+            return self.edit_comparison(path, cx, |comparison| comparison.vertical.release_bar());
+        };
         let Some(parts) = self.parts(path, &cx.views()) else {
             return;
         };
         let (scale, now) = (cx.style().scale.ui, cx.now);
-        self.edit_comparison(path, cx, |comparison| match at {
-            Some(at) => {
-                let geometry = comparison.scrollbar(parts.body, scale);
-                let y = at.y - parts.body.top as f64;
-                comparison.top += (comparison.vertical).drag_bar(y, geometry, comparison.top, now);
-                comparison.follow_scroll(parts.body.height as f64);
-            }
-            None => comparison.vertical.release_bar(),
+        self.edit_comparison(path, cx, |comparison| {
+            let geometry = comparison.scrollbar(parts.body, scale);
+            let y = at.y - parts.body.top as f64;
+            comparison.top += (comparison.vertical).drag_bar(y, geometry, comparison.top, now);
+            comparison.follow_scroll(parts.body.height as f64);
         });
     }
 
@@ -543,16 +544,18 @@ impl Diffs {
         }
     }
 
-    fn max_left(&self, path: &PathBuf, now: Instant, views: &ViewReader) -> f64 {
+    pub(super) fn max_left(&self, path: &PathBuf, now: Instant, views: &ViewReader) -> f64 {
         let (Some(comparison), Some(parts)) = (self.comparison.get(path), self.parts(path, views))
         else {
             return 0.0;
         };
         let view = comparison.view(None, now, self.tab_width(views));
 
+        let longest_line = comparison.longest_line(self.tab_width(views));
+
         view.map_or(0.0, |view| {
             with_measuring_pen(views.style(), views.fonts(), |pen| {
-                view.max_left(pen, parts.body.width as f32, comparison.longest_line())
+                view.max_left(pen, parts.body.width as f32, longest_line)
             })
         })
     }

@@ -264,7 +264,7 @@ impl Session {
         }
         let promoted_root = root.clone();
         let job = move |system: &dyn crate::system::System| {
-            system.update_state(Path::new(RECENT_FILE), &|recent_list| {
+            _ = system.update_state(Path::new(RECENT_FILE), &|recent_list| {
                 promote(&promoted_root, recent_list)
             });
         };
@@ -558,13 +558,15 @@ impl Session {
                 is_copied: false,
             };
             self.edited_texts.insert(path.clone(), edited_text);
-            self.copy_at = Some(cx.now + COPY_DELAY);
+            // Набор без остановок не откладывает копию без конца.
+            let copy_by = *(self.copy_by).get_or_insert(cx.now + MAX_COPY_DELAY);
+            self.copy_at = Some(copy_by.min(cx.now + COPY_DELAY));
         }
     }
 
     /// Пишет аварийные копии правленых текстов, у которых их ещё нет.
     pub(super) fn copy_edited_texts(&mut self, cx: &mut Cx<Self>) {
-        self.copy_at = None;
+        (self.copy_at, self.copy_by) = (None, None);
         let Some(root) = self.root.clone() else {
             return;
         };
@@ -685,14 +687,18 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
     let mut unavailable_tabs = Vec::new();
     let mut existing_files = |index: usize, kind: &str| -> Vec<PathBuf> {
         let mut paths = paths_of(kind);
-        paths.retain(|path| match system.stamp(path) {
-            _ if is_untitled(path) => true,
-            Ok(None) => false,
-            Ok(Some(_)) => !system.is_dir(path),
-            Err(_) => {
-                unavailable_tabs.push((index, path.clone()));
+        paths.retain(|path| {
+            if is_untitled(path) {
+                return true;
+            }
+            match system.stamp(path) {
+                Ok(None) => false,
+                Ok(Some(_)) => !system.is_dir(path),
+                Err(_) => {
+                    unavailable_tabs.push((index, path.clone()));
 
-                true
+                    true
+                }
             }
         });
 

@@ -101,17 +101,12 @@ pub fn is_member_access(line_before_caret: &str, typed_text: &str, allows_dot: b
         && (is_arrow_or_colons || is_dot_access)
 }
 
-/// Подходит ли вариант к набранному (общий нечёткий поиск), если совпадение начинается
-/// с первой буквы варианта.
+/// Подходит ли вариант к набранному: буквы набранного идут в нём по порядку, начиная с первой буквы
+/// варианта. Регистр не учитывается.
 pub fn matches(filter: &str, prefix: &str) -> bool {
     let filter = filter.trim_start_matches('$');
 
-    crate::search::fuzzy::find(prefix, filter).is_some_and(|fuzzy_match| {
-        fuzzy_match
-            .marks
-            .first()
-            .is_none_or(|&(start, _)| start == 0)
-    })
+    crate::search::fuzzy::is_in_order(prefix, filter, true)
 }
 
 #[cfg(test)]
@@ -124,6 +119,8 @@ mod tests {
         assert!(matches("public", "pub"));
         assert!(matches("CollectionsService", "colser"));
         assert!(!matches("ReturnTag", "tag"));
+        // Подряд буквы стоят и дальше, но вариант подходит с первой.
+        assert!(matches("setTest", "st"));
         assert!(matches("anything", ""));
     }
 

@@ -8,7 +8,10 @@ use std::{
 };
 
 use pepe_core::{CaretRange, EditHistory, Gap, Indentation, Snapshot, TextChange, TextPosition};
-use pepe_lib::{session::file_view_states::FileViewState, viewers::kind::ContentKind};
+use pepe_lib::{
+    lang::syntax::edit_tracking::position_after_edit, session::file_view_states::FileViewState,
+    viewers::kind::ContentKind,
+};
 use pepe_ui::{
     draw::{Line, TextDecorations},
     text::{Phrase, UiText, t},
@@ -299,6 +302,18 @@ impl JournalView {
         self.0.changes_since(revision)
     }
 
+    /// Место `position` текста `revision` в нынешнем тексте. Если журнал эту ревизию не помнит,
+    /// место остаётся прежним.
+    pub fn position_now(&self, position: TextPosition, revision: u64) -> TextPosition {
+        let changes = self.changes_since(revision).unwrap_or_default();
+        let ((line, column), _) =
+            position_after_edit((position.line, position.column), &changes, |place| {
+                place.chars
+            });
+
+        TextPosition { line, column }
+    }
+
     #[cfg(test)]
     pub fn remembered(&self) -> usize {
         self.0.remembered()
@@ -368,6 +383,8 @@ pub struct LineGapsView {
     pub folds: Vec<(usize, usize)>,
     /// Сколько строк в прежнем тексте, чьи номера нужны слева.
     pub old_line_count: Option<usize>,
+    /// Ширина в ячейках самой длинной строки кода в промежутках.
+    pub columns: usize,
 }
 
 pub struct LineGaps;

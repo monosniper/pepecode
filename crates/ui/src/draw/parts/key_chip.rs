@@ -29,7 +29,7 @@ impl KeyChip<'_> {
     }
 
     fn has_remove_button(&self) -> bool {
-        self.removable && self.state != ChipState::Fixed
+        self.removable && self.state != ChipState::Recording
     }
 
     pub fn width(&self, painter: &Painter) -> f32 {
@@ -68,8 +68,7 @@ impl KeyChip<'_> {
             height: scale.size(KEY_CHIP_HEIGHT),
         };
         let radius = painter.scaled(RADIUS);
-        let is_hovered =
-            self.hovered && !matches!(self.state, ChipState::Fixed | ChipState::Recording);
+        let is_hovered = self.hovered && self.state != ChipState::Recording;
         if self.state == ChipState::Focus {
             painter.focus_ring(rect, radius, self.surface);
         }
@@ -100,7 +99,6 @@ impl KeyChip<'_> {
         let color = match self.state {
             ChipState::Normal | ChipState::Focus => theme.text,
             ChipState::Recording | ChipState::Conflicting => theme.dim,
-            ChipState::Fixed => theme.disabled,
         };
         let at = (
             icon_left + self.warning_width(painter),
@@ -143,8 +141,6 @@ pub enum ChipState {
     Focus,
     /// Идёт запись: рамка `accent`, подпись `dim`.
     Recording,
-    /// Неизменяемая: подпись `disabled`, нажать нельзя.
-    Fixed,
     /// Перекрыта или занята: подпись `dim`, слева значок `warning`, причина - в подсказке.
     Conflicting,
 }

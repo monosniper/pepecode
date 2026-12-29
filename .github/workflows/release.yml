@@ -36,6 +36,7 @@ jobs:
       - run: cargo clippy -p pepe --locked -- -D warnings
       - run: cargo run --locked -p pepe-arch
       - run: python3 tools/texts.py .
+      - run: python3 tools/texts_test.py
       - run: python3 tools/release_test.py
       - run: cargo test --workspace --locked
 

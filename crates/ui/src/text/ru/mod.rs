@@ -121,6 +121,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::TrashQuestion => "Убрать в корзину?",
         UiText::TrashGoesWithContents => "уберётся в корзину со всем содержимым",
         UiText::TrashGoes => "уберётся в корзину",
+        UiText::TrashAllGo => "уберутся в корзину, директории - со всем содержимым",
         UiText::ToTrash => "В корзину",
         UiText::NameTaken => "Имя уже занято",
         UiText::TakenWhereCopied => "уже есть в директории, куда копируется",
@@ -195,7 +196,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Programs => "Программы",
         UiText::LanguageServers => "Языковые серверы",
         UiText::Grammars => "Грамматики подсветки",
-        UiText::GrammarsNote => "tools/grammars.py запускается в каталоге исходников PepeCode",
+        UiText::GrammarsNote => "tools/grammars.py запускается в директории исходников PepeCode",
         UiText::EnvironmentNote => "Щелчок по строке копирует команду установки или найденный путь",
         UiText::WorkCheckingEnvironment => "Окружение",
         UiText::UseGit => "авторы строк, ветки, просмотр изменений",
@@ -254,7 +255,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::MonospacedFonts => "Моноширинные шрифты системы",
         UiText::EditorGroup => "Редактор",
         UiText::InlayHints => "Подсказки в коде",
-        UiText::InlayHintsNote => "Имена параметров у аргументов вызова - от языкового сервера",
+        UiText::InlayHintsNote => "Имена параметров, типы и другое - от языкового сервера",
         UiText::InvisibleCharacters => "Невидимые символы",
         UiText::InvisibleCharactersNote => "Пробелы нулевой ширины и знаки направления",
         UiText::ChangedFolders => "Подсвечивать директории с изменениями",
@@ -280,7 +281,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Add => "Добавить",
         UiText::ChecksMarks => "Замечания - жёлтая волна, отметки у полосы прокрутки и подсказка.",
         UiText::ChecksInSettings => "В файле настроек: check.имя = команда {files}.",
-        UiText::NoSettingsDir => "не найден каталог настроек: не задан HOME",
+        UiText::NoSettingsDir => "не найдена директория настроек: не задан HOME",
         UiText::LanguageOff => "выключен",
         UiText::PreparingServer => "подготовка сервера…",
         UiText::HighlightOnlyState => "только подсветка",
@@ -420,7 +421,7 @@ language.rust = on
 # typescript-language-server, rust - rust-analyzer. Свой сервер любому языку или вместо
 # встроенного:
 # server.php = программа аргументы
-# Программа ищется в PATH или по полному пути (можно от ~/); {dir} - каталог сервера
+# Программа ищется в PATH или по полному пути (можно от ~/); {dir} - директория сервера
 # в ~/.local/share/pepe/servers, программа {dir}/путь берётся из PATH по имени файла, если она
 # там есть. Своя команда ничего не ставит, пока не задан способ установки:
 # server.php.install = download адрес-архива-tar.gz sha256 версия
@@ -507,12 +508,14 @@ done
         UiText::SymbolNameHint => "имя класса, функции или метода или его части: SesLoTe",
         UiText::AllReviewsBusy => "Все копии просмотра заняты другими окнами: закройте один из запросов",
         UiText::RequestNotOpened => "Запрос не открыт",
-        UiText::NoCacheDir => "не найден каталог кэша: не задан HOME",
+        UiText::NoCacheDir => "не найдена директория кэша: не задан HOME",
         UiText::ProcessKilled => "программу прервал сигнал",
         UiText::NoProject => "директория не открыта",
-        UiText::CacheNoParent => "у каталога кэша нет родителя",
+        UiText::CacheNoParent => "у директории кэша нет родителя",
         UiText::GhNotInstalled => "gh не установлен",
         UiText::Recent => "Недавние",
+        UiText::RecentNotSaved => "список недавних проектов не записан: проект вернётся в него при следующем запуске",
+        UiText::OnePathOnly => "открывается только один путь, а этот лишний",
         UiText::NoChangedLines => "в этом файле нет изменённых строк",
         UiText::NoHome => "не задан HOME",
         UiText::InternalError => "Внутренняя ошибка - подробности в журнале",
@@ -552,7 +555,7 @@ done
         UiText::GettingFrame => "получение кадра…",
         UiText::FrameFailed => "кадр не получен",
         UiText::MarkdownUnreadable => "Страница не прочитана",
-        UiText::PdfUnreadable => "pdf не читается",
+        UiText::PdfUnreadable => "PDF не читается",
         UiText::PictureUnreadable => "картинка не читается",
         UiText::BinaryFile => "двоичный файл",
         UiText::OpenInPlayer => "Открыть в плеере",
@@ -678,7 +681,7 @@ done
         UiText::WorkPushing => "Отправка",
         UiText::WorkFetching => "Загрузка с сервера",
         UiText::WorkMerging => "Слияние",
-        UiText::FinishOperation => "сначала закончите или прервите начатое слияние",
+        UiText::FinishOperation => "сначала закончите или прервите начатую операцию git",
         UiText::ServerCommitsTitle => "Новые коммиты на сервере",
         UiText::Dismiss => "Отмена",
         UiText::MergeDone => "слияние выполнено",
@@ -690,6 +693,8 @@ done
         UiText::GroupStaged => "В индексе",
         UiText::GroupModified => "Изменены",
         UiText::GroupUntracked => "Новые",
+        UiText::GroupUntrackedCut => "Новые, показаны не все",
+        UiText::NotLastCommit => "это уже не последний коммит",
         UiText::StageAll => "Добавить все в индекс",
         UiText::StageAllNew => "Добавить все новые в индекс",
         UiText::UnstageAll => "Убрать все из индекса",

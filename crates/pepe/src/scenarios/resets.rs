@@ -182,7 +182,7 @@ fn work_indicators(h: &Harness) -> Vec<WorkIndicator> {
 }
 
 /// `Requirements` запаниковал во время проверки окружения: её значок работы исчез, поздний итог
-/// отброшен, вторая проверка не начата.
+/// отброшен, а прерванная проверка начата заново.
 #[test]
 fn survey_answered_after_the_reset_of_requirements_is_dropped() {
     in_both_orders(FILES, |h| {
@@ -205,7 +205,9 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
         h.panic_at(ComponentId::Requirements, ComponentCall::Handle, 0);
         h.key("Enter");
         h.assert_panicked();
+        h.set_missing_programs(&[]);
         h.settle();
+        assert_eq!(h.surveys(), surveys + 2);
         assert!(
             !work_indicators(h).contains(&WorkIndicator::CheckingEnvironment),
             "знак горит"
@@ -217,8 +219,7 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
             initial_environment,
             "поздний итог принят"
         );
-        assert_eq!(h.surveys(), surveys + 1);
-        h.set_missing_programs(&[]);
+        assert_eq!(h.surveys(), surveys + 2);
     });
 }
 

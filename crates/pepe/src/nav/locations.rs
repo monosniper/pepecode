@@ -9,7 +9,7 @@ use std::{
 use pepe_core::TextPosition;
 use pepe_lib::{
     infra::util,
-    lang::syntax::{edit_tracking, snippets},
+    lang::syntax::{edit_tracking::position_after_edit, snippets},
     lsp::LocationKind,
     nav::{
         NOTHING_FOUND, is_after_new, is_own_definition,
@@ -90,6 +90,15 @@ fn menu_items(locations: &[(PathBuf, TextPosition, Option<u64>)], root: &Path) -
     locations.iter().map(item).collect()
 }
 
+/// Место вопроса `request` в нынешнем тексте.
+fn position_now(request: &LocationsRequest, cx: &Cx<Nav>) -> TextPosition {
+    let journal = cx.read::<Journal>(&request.path);
+
+    journal.map_or(request.position, |it| {
+        it.position_now(request.position, request.revision)
+    })
+}
+
 impl Nav {
     /// Спрашивает серверы о местах `kind` для имени в месте `position` показанного текста, а при
     /// `None` - у курсора. Прежний вопрос о местах отменяется.
@@ -102,6 +111,7 @@ impl Nav {
         let Some(path) = Self::shown_path(cx) else {
             return;
         };
+        let is_at_caret = position.is_none();
         let Some(position) = position.or_else(|| Self::caret_position(&path, cx)) else {
             return;
         };
@@ -117,6 +127,7 @@ impl Nav {
             serial: self.serial,
             kind,
             position,
+            is_at_caret,
             path: path.clone(),
             revision: text.revision(),
         };
@@ -171,7 +182,7 @@ impl Nav {
     }
 
     /// Показывает ошибку сервера в строке статуса, а если текст сменился, пока сервер готовился,
-    /// спрашивает заново у курсора.
+    /// спрашивает заново: у курсора или о том же месте, сдвинутом за правками.
     fn handle_refusal(
         &mut self,
         request: LocationsRequest,
@@ -183,7 +194,11 @@ impl Nav {
             NoAnswerReason::Stale
                 if Self::shown_path(cx).is_some_and(|path| path == request.path) =>
             {
-                self.find_locations(request.kind, None, cx);
+                let position = match request.is_at_caret {
+                    true => None,
+                    false => Some(position_now(&request, cx)),
+                };
+                self.find_locations(request.kind, position, cx);
             }
             _ => {}
         }
@@ -280,11 +295,10 @@ impl Nav {
             revision.and_then(|revision| cx.read::<Journal>(&path)?.changes_since(revision));
         let position = match edits {
             Some(edits) => {
-                let ((line, column), _) = edit_tracking::position_after_edit(
-                    (position.line, position.column),
-                    &edits,
-                    |position| position.utf16,
-                );
+                let ((line, column), _) =
+                    position_after_edit((position.line, position.column), &edits, |position| {
+                        position.utf16
+                    });
                 TextPosition { line, column }
             }
             None => position,
@@ -548,7 +562,9 @@ impl Nav {
                     Self::jump(location, in_other_pane, cx);
                 }
             }
-            _ => {
+            Reply::Answered(PopupAnswer::Button { .. } | PopupAnswer::RemoveItem(_))
+            | Reply::Withdrawn
+            | Reply::ServiceReset => {
                 self.locations_menu = None;
                 self.forget_list(cx);
             }

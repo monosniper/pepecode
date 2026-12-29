@@ -448,3 +448,21 @@ fn question_outlives_the_panicked_popup() {
         assert_eq!(requirement_answers(h), [DECLINED]);
     });
 }
+
+/// Команда сервера сменилась после проверки: ответ на вопрос о нём ждёт новой.
+#[test]
+fn changed_command_is_checked_before_the_answer() {
+    in_both_orders(FILES, |h| {
+        let surveys = h.surveys();
+        h.set_missing_programs(&["нет-такого", "rust-analyzer"]);
+        h.configure(|it| {
+            let server = &mut it.servers[Language::Rust.module()];
+            server.command = "нет-такого --stdio".into();
+            server.install = Install::parse("cargo own@1.0.0").ok();
+        });
+        ask(h, RequirementQuestion::Server(Language::Rust));
+        assert_eq!(h.surveys(), surveys + 1);
+        assert_eq!(requirement_answers(h), []);
+        assert!(h.title().is_some(), "сервера нет, и об этом спрошено");
+    });
+}

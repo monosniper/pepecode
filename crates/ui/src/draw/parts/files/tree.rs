@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    draw::{InputView, canvas::blend},
+    draw::{InputView, canvas::blend, parts::changes::status_color},
     git_status::{GitStatus, GitStatuses, SubmoduleState},
     text::UiText,
     theme::Theme,
@@ -171,15 +171,11 @@ pub fn name_color(
     base_color: u32,
 ) -> u32 {
     match statuses.of(path) {
-        Some(GitStatus::Modified | GitStatus::Renamed) => theme.modified,
-        Some(GitStatus::Added) => theme.added,
-        Some(GitStatus::Untracked) => theme.untracked,
-        Some(GitStatus::Deleted) => theme.deleted,
-        Some(GitStatus::Conflict) => theme.conflict,
+        Some(status) if status != GitStatus::Ignored => status_color(theme, status),
         _ if crate::project_files::is_outside_project(path, root) => {
             foreign_color(theme, base_color)
         }
-        Some(GitStatus::Ignored) => theme.dim,
+        Some(_) => theme.dim,
         None if is_dir && colors_folders && statuses.changed_inside(path) => theme.modified,
         None => base_color,
     }

@@ -55,7 +55,7 @@ pub use changes::{
     CommitView, FooterContent, change_row_edges, status_letter,
 };
 pub use commit_guard::{CommitGuard, CommitGuardButton, CommitGuardLayout, shown_shift_count};
-pub use diff::{DiffRow, DiffSide, DiffSpot, DiffView, diff_row_edges, diff_rows};
+pub use diff::{DiffRow, DiffSide, DiffSpot, DiffView, diff_row_edges, diff_rows, shown_cells};
 pub use diff_header::{DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffTabSpot};
 pub use empty::NoFilesLayout;
 pub use field::{

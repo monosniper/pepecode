@@ -1651,6 +1651,7 @@ fn save_in_progress_does_not_lose_the_edits_of_a_moved_file() {
         select_row(h, "a.txt");
         h.key("Shift+F6");
         h.type_in("z");
+        assert!(h.see::<PendingWrite>(&h.path("a.txt")).is_some());
         h.key("Enter");
         h.settle();
         assert_eq!(h.on_disk("z.txt"), "xа");
@@ -1784,5 +1785,64 @@ fn folder_read_during_a_panic_is_read_again() {
             "{:?}",
             h.tree()
         );
+    });
+}
+
+/// Отмечено несколько файлов: один вопрос, в корзину уходят все, и возвращает их одна отмена.
+#[test]
+fn marked_files_go_to_the_trash_together() {
+    in_both_orders(FILES, |h| {
+        h.open("a.txt", false);
+        expand_folder(h, "src");
+        h.settle();
+        select_row(h, "src/c.txt");
+        h.key("Shift+Down");
+        h.key("Shift+Down");
+        press_key(h, "Delete");
+        assert!(h.title().is_some());
+        press_key(h, "Enter");
+        assert!(h.title().is_none(), "вопрос один");
+        assert!(exists(h, "src"));
+        for name in ["src/c.txt", "a.txt", "b.txt"] {
+            assert!(!exists(h, name), "{name}");
+        }
+        press_key(h, "Ctrl+Z");
+        for (name, text) in [("src/c.txt", "в"), ("a.txt", "а"), ("b.txt", "б")] {
+            assert_eq!(h.on_disk(name), text);
+        }
+        // Каталог, отмеченный вместе со своим содержимым, убирается один раз.
+        select_row(h, "src");
+        h.key("Shift+Down");
+        h.key("Shift+Down");
+        h.key("Shift+Down");
+        press_key(h, "Delete");
+        press_key(h, "Enter");
+        assert!(!exists(h, "src"));
+        press_key(h, "Ctrl+Z");
+        assert_eq!(h.on_disk("src/in/d.txt"), "г");
+    });
+}
+
+/// Вставить вырезанное не вышло: оно остаётся вырезанным и вставляется в другое место.
+#[test]
+fn refused_paste_keeps_what_was_cut() {
+    in_both_orders(FILES, |h| {
+        select_row(h, "src");
+        press_key(h, "Ctrl+X");
+        press_key(h, "Ctrl+V");
+        assert!(
+            notice_text(h).is_some(),
+            "директорию нельзя вставить в неё саму"
+        );
+        assert!(h.see::<FileClipboard>(&()).is_some());
+        paste_over_same_names(h);
+        press_key(h, "Esc");
+        let clipboard = h.see::<FileClipboard>(&()).unwrap();
+        assert_eq!(clipboard.paths, [h.path("a.txt"), h.path("b.txt")]);
+        press_key(h, "Ctrl+V");
+        press_key(h, "Enter");
+        press_key(h, "Enter");
+        assert!(exists(h, "src/a копия.txt") && !exists(h, "a.txt"));
+        assert!(h.see::<FileClipboard>(&()).is_none());
     });
 }

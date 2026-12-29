@@ -4,7 +4,8 @@ use super::*;
 
 impl SettingsScreen {
     /// Выполняет действие вне поля: Esc закрывает экран, Tab переключает разделы, стрелки и
-    /// страницы выбирают строку, влево, вправо, Enter и пробел меняют значение или нажимают строку.
+    /// страницы выбирают строку, влево и вправо меняют значение, Enter и пробел - ещё и нажимают
+    /// кнопку.
     pub(super) fn screen_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let Some((section, row)) = self
             .screen
@@ -49,8 +50,11 @@ impl SettingsScreen {
             }
             None if section == KEYS => {}
             None => match action {
+                KeyAction::ChoicePrev | KeyAction::ChoiceNext if !rows[row].action.has_value() => {}
                 KeyAction::ChoicePrev => self.apply_row((section, row), (-1, None), cx),
-                KeyAction::ChoiceNext => self.apply_row((section, row), (1, None), cx),
+                KeyAction::ChoiceNext | KeyAction::ButtonPress => {
+                    self.apply_row((section, row), (1, None), cx)
+                }
                 _ => {}
             },
         }
@@ -87,7 +91,11 @@ impl SettingsScreen {
                 self.sync_field(cx);
             }
             RowEffect::EditToken => {
-                let typed_text = self.unsaved_token.clone().unwrap_or_default();
+                let host = self.gitlab_host(cx);
+                let typed_text = (self.unsaved_token.as_ref())
+                    .filter(|token| Some(&token.host) == host.as_ref())
+                    .map(|token| token.typed_text.clone())
+                    .unwrap_or_default();
                 if let Some(screen) = self.screen.get_mut(&(), cx) {
                     (screen.gitlab, screen.edits_token) = (Some(Field::new(typed_text)), true);
                 }

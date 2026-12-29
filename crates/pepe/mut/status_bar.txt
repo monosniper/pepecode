@@ -21,6 +21,7 @@
 @ texts/files.rs
              if self.pending_openings.remove(path).is_some() {
 -                cx.cancel(opening_slot(path));
+                 self.finish_restore(cx);
              }
 
 # status_bar.7.05 чтение файлов прежнего проекта не отменяется

@@ -730,7 +730,7 @@ pub(super) fn paint_control(
             };
             painter.icon(icon, Size::S16, (left, top, height), color);
         }
-        _ => {}
+        Control::Group | Control::Note | Control::Cards(..) | Control::Select(_) => {}
     }
 }
 

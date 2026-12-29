@@ -27,6 +27,7 @@ impl Status {
     pub const GAP: f32 = 12.0;
     /// Поле подложки нажимаемого пункта справа от его текста.
     pub const ITEM_PAD: f32 = 6.0;
+    pub const ITEM_RADIUS: f32 = 4.0;
     /// Высота подложки нажимаемого пункта.
     pub const ITEM: f32 = INLINE_FIELD_HEIGHT;
 }

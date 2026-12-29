@@ -736,6 +736,7 @@ fn link_of_a_document_opens_a_neighbour_and_no_foreign_scheme() {
         let (notice, tone) = h.notice().expect("отказ");
         assert!(notice.contains("file:///tmp/x.desktop"), "{notice}");
         assert_eq!(tone, Tone::Error);
+        assert!(h.externally_opened().is_empty());
         press(h, "глава");
         assert_eq!(h.browsed_links(), [] as [String; 0]);
         assert_eq!(h.tabs(), "!*a.md а b.rs|");

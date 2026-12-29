@@ -162,11 +162,11 @@ impl Session {
         let job = move |system: &dyn crate::system::System| {
             system.update_state(Path::new(RECENT_FILE), &|recent_list| {
                 without(&root, recent_list)
-            });
+            })
         };
         cx.query(
             Query::new(WorkQueue::Writes, job).in_slot(SAVE_RECENT),
-            |_| SessionMsg::StateWritten,
+            |answer| SessionMsg::RecentForgotten(matches!(answer, Answer::Fresh(true))),
         );
     }
 

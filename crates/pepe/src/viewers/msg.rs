@@ -66,7 +66,7 @@ pub enum ViewersMsg {
         answer: Answer<Option<Picture>>,
     },
     /// Выбран файл программы `git-lfs`; `None` - не выбран.
-    ProgramChosen(Answer<Option<PathBuf>>),
+    ProgramChosen(Answer<Result<Option<PathBuf>, String>>),
     /// Ответ `Requirements` о недостающей программе.
     RequirementAnswered {
         path: PathBuf,

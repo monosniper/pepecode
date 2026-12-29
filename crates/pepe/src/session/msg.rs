@@ -44,6 +44,8 @@ pub enum SessionMsg {
     RescueAnswered(Reply<PopupAnswer>),
     /// Запись в каталог состояния кончилась.
     StateWritten,
+    /// Проект убран из файла недавних; `false` - файл не записан.
+    RecentForgotten(bool),
     /// Записан ли сеанс.
     SessionWritten(Answer<bool>),
     /// Кончилась запись аварийной копии текста `path` ревизии `revision`; `false` - не удалась.
@@ -56,8 +58,8 @@ pub enum SessionMsg {
     SaveQueued,
     /// Выбрать директорию в окошке системы.
     Choose,
-    /// Директория выбрана; `None` - выбор отменён.
-    FolderChosen(Answer<Option<PathBuf>>),
+    /// Директория выбрана; `None` - выбор отменён, ошибка - окно не открылось.
+    FolderChosen(Answer<Result<Option<PathBuf>, String>>),
     /// Процесс второго окна завершился.
     LaunchFinished(Answer<Result<(), String>>),
     /// Открыть меню проекта: недавние проекты и выбор директории; `at` - точка нажатия кнопки.

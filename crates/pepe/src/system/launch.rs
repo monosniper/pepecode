@@ -32,6 +32,7 @@ pub fn flag_answer(argument: Option<&OsStr>) -> Option<Result<String, LaunchErro
     match &*argument {
         "--version" => Some(Ok(format!("pepe {}", AppVersion::current()))),
         "--help" => Some(Ok(t(UiText::CommandHelp).into())),
+        EMPTY_WINDOW_FLAG => None,
         flag if flag.starts_with('-') => {
             let error = Phrase::UnknownFlag(&flag).to_string();
 
@@ -48,16 +49,33 @@ fn repository_root(file: &Path) -> Option<&Path> {
         .find(|folder| folder.join(".git").exists())
 }
 
+/// Просьба открыть окно без проекта: с ней перезапускается пустое окно.
+pub(crate) const EMPTY_WINDOW_FLAG: &str = "--empty-window";
+
 impl Launch {
     /// Разбирает аргументы. Путь - каталог проекта или файл, тогда
     /// проект - его репозиторий git, а без репозитория файл открывается без проекта. Без пути
-    /// открывается проект `last_project`.
+    /// открывается проект `last_project`, а с `EMPTY_WINDOW_FLAG` - пустое окно.
     pub fn parse(
         arguments: impl IntoIterator<Item = OsString>,
         last_project: impl FnOnce() -> Option<PathBuf>,
     ) -> Result<Launch, LaunchError> {
         let mut arguments = arguments.into_iter();
         let path = arguments.next().map(PathBuf::from);
+        if let Some(extra) = arguments.next() {
+            let message = t(UiText::OnePathOnly);
+
+            return Err(LaunchError(
+                format!("pepe: {}: {message}", extra.display()),
+                2,
+            ));
+        }
+        if path.as_deref() == Some(Path::new(EMPTY_WINDOW_FLAG)) {
+            return Ok(Launch {
+                root: PathBuf::new(),
+                file: None,
+            });
+        }
         let Some(path) = path else {
             let root = last_project().unwrap_or_default();
 
@@ -165,5 +183,22 @@ mod tests {
         assert_eq!(answer("проект"), None);
         assert_eq!(answer("./-v"), None);
         assert_eq!(flag_answer(None), None);
+    }
+
+    #[test]
+    fn second_path_is_refused_and_not_ignored() {
+        let dir = TempDir::new("launch-many");
+        let path = dir.to_str().unwrap();
+        let error = parse(&[path, "лишний.rs"]).unwrap_err();
+        assert!(error.0.contains("лишний.rs"), "{}", error.0);
+        assert_eq!(error.1, 2);
+    }
+
+    /// Окно без проекта перезапускается таким же, а не открывает последний проект.
+    #[test]
+    fn empty_window_stays_empty() {
+        let launch = parse(&[EMPTY_WINDOW_FLAG]).unwrap();
+        assert_eq!((launch.root, launch.file), (PathBuf::new(), None));
+        assert!(flag_answer(Some(EMPTY_WINDOW_FLAG.as_ref())).is_none());
     }
 }

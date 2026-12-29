@@ -731,6 +731,11 @@ mod tests {
         // Ссылку на директорию можно положить в саму директорию: копируется ссылка, а не содержимое.
         let jobs = check(plan(std::slice::from_ref(&link), &source, true).unwrap());
         assert!(transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash).is_ok());
+        assert!(
+            fs::symlink_metadata(source.join("link"))
+                .unwrap()
+                .is_symlink()
+        );
         // Файл, который занимает своё же место под другим именем, в корзину не уходит.
         crate::platform::symlink(&source, dir.join("alias")).unwrap();
         let itself = TransferItem {

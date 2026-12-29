@@ -205,34 +205,42 @@ fn same_history(text: &TextView) -> impl Fn(&SavedContent) -> bool {
     move |content| content.snapshot.revision() >= loaded_revision
 }
 
-/// Пишет снимок в его файл.
-fn write_snapshot(system: &dyn System, snapshot: &Snapshot, overwrite: Overwrite) -> WriteResult {
+/// Пишет снимок в его файл. Если к самой записи файл уже не `expected`, запись отказывает; без
+/// `expected` он не сверяется.
+fn write_snapshot(
+    system: &dyn System,
+    snapshot: &Snapshot,
+    overwrite: Overwrite,
+    expected: Option<AskedFile>,
+) -> WriteResult {
     if let Some(character) = snapshot.unencodable() {
         return WriteResult::Unencodable(character);
     }
-    match system.write(snapshot, overwrite.read_only) {
+    let expected = expected.map(|AskedFile(stamp)| stamp);
+    let current_stamp = || system.stamp(snapshot.path()).ok().flatten();
+    match system.write(snapshot, overwrite.read_only, expected) {
         Ok(stamp) => WriteResult::Done(stamp),
         Err(WriteError::ReadOnly) => WriteResult::ReadOnly {
-            stamp: system.stamp(snapshot.path()).ok().flatten(),
+            stamp: current_stamp(),
             overwrite,
         },
-        Err(error @ (WriteError::Changed | WriteError::Io(_))) => {
-            WriteResult::Failed(std::io::Error::from(error).to_string())
-        }
+        Err(WriteError::Changed) => WriteResult::Refused(current_stamp()),
+        Err(WriteError::Io(error)) => WriteResult::Failed(error.to_string()),
     }
 }
 
 /// Пишет файл, который не открыт, если с чтения он на диске не изменился.
 fn write_closed(system: &dyn System, write: &ClosedFileWrite) -> WriteResult {
-    if let Some(read_stamp) = write.read_stamp {
-        match system.stamp(write.snapshot.path()) {
-            Err(error) => return WriteResult::Failed(error.to_string()),
-            Ok(stamp) if stamp != Some(read_stamp) => return WriteResult::Refused(stamp),
-            Ok(_) => {}
-        }
+    match system.stamp(write.snapshot.path()) {
+        Err(error) => WriteResult::Failed(error.to_string()),
+        Ok(stamp) if AskedFile(stamp) != write.read_file => WriteResult::Refused(stamp),
+        Ok(_) => write_snapshot(
+            system,
+            &write.snapshot,
+            Overwrite::default(),
+            Some(write.read_file),
+        ),
     }
-
-    write_snapshot(system, &write.snapshot, Overwrite::default())
 }
 
 const CHECK: &str = "check";
@@ -266,23 +274,23 @@ impl Disk {
         let asked_file = overwrite.foreign_change;
         let file = path.clone();
         let query = Query::new(WorkQueue::Writes, move |system| {
-            let is_own_content = || {
-                let disk_state = compare(system, &file, previous_content.as_slice());
-
-                matches!(disk_state, DiskState::OurContent { .. } | DiskState::Gone)
-            };
             let is_known = |stamp: FileStamp| {
                 known_stamp == Some(stamp) || asked_file == Some(AskedFile(Some(stamp)))
             };
             let is_checked = known_stamp.is_some() || asked_file.is_some();
-            match is_checked.then(|| system.stamp(&file)) {
+            let checked_file = match is_checked.then(|| system.stamp(&file)) {
                 Some(Err(error)) => return WriteResult::Failed(error.to_string()),
-                Some(Ok(Some(stamp))) if !is_known(stamp) && !is_own_content() => {
-                    return WriteResult::Refused(Some(stamp));
+                Some(Ok(Some(stamp))) if !is_known(stamp) => {
+                    match compare(system, &file, previous_content.as_slice()) {
+                        DiskState::OurContent { .. } => Some(AskedFile(Some(stamp))),
+                        DiskState::Gone => Some(AskedFile(None)),
+                        _ => return WriteResult::Refused(Some(stamp)),
+                    }
                 }
-                _ => {}
-            }
-            write_snapshot(system, &snapshot, overwrite)
+                Some(Ok(stamp)) => Some(AskedFile(stamp)),
+                None => None,
+            };
+            write_snapshot(system, &snapshot, overwrite, checked_file)
         });
         cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
             DiskMsg::Written {

@@ -13,7 +13,7 @@ use crate::{
     draw::{
         DrawList, Face, Fonts, Icon, LineColors, PixelRect, Size, UiStyle,
         code::{FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD},
-        parts::diff::MAX_LINE_LEN,
+        parts::diff::{MAX_LINE_LEN, shown_cells},
     },
     syntax::FileHighlight,
     text::Phrase,
@@ -76,6 +76,14 @@ impl InlineDiff {
 
     pub fn is_folded_after(&self, head: usize) -> bool {
         self.folds.iter().any(|fold| fold.0 == head)
+    }
+
+    /// Ширина в ячейках самой длинной удалённой строки.
+    pub fn removed_columns(&self, tab_width: usize) -> usize {
+        let removed_lines = self.changes.iter().flat_map(|change| change.old.clone());
+        let widths = removed_lines.map(|line| shown_cells(&Lines::get(&self.old, line), tab_width));
+
+        widths.max().unwrap_or(0)
     }
 
     /// Номер строки `line` в прежнем тексте; `None` - она новая.

@@ -1,5 +1,6 @@
 import json, os, sys, time
-open('starts', 'a').write(str(os.getpid()) + '\n')
+with open('starts', 'a') as starts:
+    starts.write(str(os.getpid()) + '\n')
 def send(message):
     body = json.dumps(dict(message, jsonrpc='2.0')).encode()
     sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(body) + body)

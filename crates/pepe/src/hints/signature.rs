@@ -260,7 +260,15 @@ pub(super) fn signature_hint_view(signature: &SignatureState) -> SignatureHintVi
     let (label, active) = signature.signatures.chosen_label();
     let count = signature.signatures.list.len();
     let hint = match count > 1 {
-        true => Phrase::Overload(signature.signatures.chosen_index + 1, count).to_string(),
+        true => {
+            let number = signature.signatures.chosen_index + 1;
+
+            Phrase::Overload {
+                number,
+                total: count,
+            }
+            .to_string()
+        }
         false => String::new(),
     };
 

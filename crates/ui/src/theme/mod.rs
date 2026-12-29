@@ -306,9 +306,17 @@ impl Theme {
         true
     }
 
+    /// Полное имя цвета `name`: `property` - короткое имя вида подсветки.
+    pub fn full_color_name(name: &str) -> &str {
+        match name {
+            "property" => SCOPES[crate::syntax::HighlightKind::Property.index()].0,
+            _ => name,
+        }
+    }
+
     /// Цвет темы по имени поля: через него настройки заменяют отдельный цвет.
     pub fn color(&mut self, name: &str) -> Option<&mut u32> {
-        Some(match name {
+        Some(match Self::full_color_name(name) {
             "background" => &mut self.background,
             "chrome" => &mut self.chrome,
             "inset" => &mut self.inset,
@@ -347,12 +355,11 @@ impl Theme {
             "untracked" => &mut self.untracked,
             "conflict" => &mut self.conflict,
             "foreign" => &mut self.foreign,
-            "property" => &mut self.syntax[crate::syntax::HighlightKind::Property.index()],
             _ if let Some(kind) = name.strip_prefix("file.") => {
                 &mut self.files[FILE_KINDS.iter().position(|file_kind| *file_kind == kind)?]
             }
             // Остальные имена - это виды подсветки: `keyword.control`, `variable` и другие.
-            _ => &mut self.syntax[SCOPES.iter().position(|(scope, _)| *scope == name)?],
+            name => &mut self.syntax[SCOPES.iter().position(|(scope, _)| *scope == name)?],
         })
     }
 

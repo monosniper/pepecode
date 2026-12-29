@@ -19,7 +19,7 @@ pub fn replaced_text(
 ) -> Result<Option<(String, FileEncoding, usize)>, ReplaceError> {
     let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE)
         .map_err(ReplaceError::Failed)?;
-    if bytes.contains(&0) {
+    if pepe_core::is_binary(&bytes) {
         return Ok(None);
     }
     let Some((text, encoding)) = pepe_core::decode(&bytes, None) else {

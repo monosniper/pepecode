@@ -513,10 +513,12 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
     let line = line.trim();
     let (file, rest) = line.split_once(':')?;
     let (line_number, rest) = rest.split_once(':')?;
-    let line_number = line_number.trim().parse::<usize>().ok()?.checked_sub(1)?;
-    // Столбец не нужен: замечание относится ко всей строке.
+    let line_number = line_number.trim().parse::<usize>().ok()?;
+    // Нулевую строку проверка называет, когда замечание - ко всему файлу.
+    let line_number = line_number.saturating_sub(1);
+    // Столбец не нужен: замечание относится ко всей строке. Число после пробела - уже сообщение.
     let rest = match rest.split_once(':') {
-        Some((column, message)) if column.trim().parse::<usize>().is_ok() => message,
+        Some((column, message)) if column.parse::<usize>().is_ok() => message,
         _ => rest,
     };
     let path = Path::new(file);
@@ -622,7 +624,19 @@ mod tests {
             parse(root, "src/b.php:3:7: SELECT без LIMIT"),
             Some((PathBuf::from("/p/src/b.php"), 2, "SELECT без LIMIT".into()))
         );
+        assert_eq!(
+            parse(root, "src/b.php:0:1: файл не читается"),
+            Some((PathBuf::from("/p/src/b.php"), 0, "файл не читается".into()))
+        );
         assert_eq!(parse(root, "PHP-стиль (правила):"), None);
+        assert_eq!(
+            parse(root, "src/b.php:3: 2024: год в сообщении"),
+            Some((
+                PathBuf::from("/p/src/b.php"),
+                2,
+                "2024: год в сообщении".into()
+            ))
+        );
     }
 
     /// Проверка `.php` командой `command`.
@@ -722,7 +736,7 @@ mod tests {
     #[test]
     fn copies_of_another_window_are_left_alone() {
         let (root, target) = edited_file("check-windows", "<?php\n");
-        let foreign_copy = root.join(format!("{COPY_PREFIX}1-0-a.php"));
+        let foreign_copy = root.join(format!("{COPY_PREFIX}1-1-0-a.php"));
         fs::write(&foreign_copy, "чужая").unwrap();
         let checks = [php_check("grep -n x")];
         let CheckResults { checked_files, .. } =

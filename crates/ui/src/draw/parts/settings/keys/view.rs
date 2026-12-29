@@ -114,6 +114,8 @@ pub enum KeySpot {
     PopupChip(usize),
     PopupRemove(usize),
     PopupAdd,
+    /// Пустое место окошка записи: нажатия оно дальше не пропускает.
+    PopupBody,
     Cancel,
     Confirm,
 }

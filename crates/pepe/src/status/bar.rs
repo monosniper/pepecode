@@ -529,7 +529,7 @@ impl<'a> Bar<'a> {
                 let top = (height as i32 - item_height as i32) / 2;
                 let edges = (right - padding, right + width + padding);
                 if self.hovered == Some(HitSpot::Encoding) {
-                    let radius = 4.0 * scale.ui;
+                    let radius = Status::ITEM_RADIUS * scale.ui;
                     out.round(
                         edges,
                         (top, item_height),

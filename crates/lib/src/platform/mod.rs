@@ -1,14 +1,12 @@
 //! Всё, что зависит от операционной системы. Остальной код обращается только к этому модулю:
-//! `cfg(target_os)` и `std::os::*` встречаются лишь здесь. Поддерживается Linux (`linux.rs`), на
-//! других системах функции, для которых нет крейта, возвращают ошибку "не поддерживается"
-//! (`other.rs`).
+//! `cfg(target_os)` и `std::os::*` встречаются, кроме тестов, лишь здесь. Поддерживается Linux
+//! (`linux.rs`), на других системах функции, для которых нет крейта, возвращают ошибку "не
+//! поддерживается" (`other.rs`).
 //!
 //! Что зависит от системы:
-//! - директорию выбирают в системном диалоге крейта `rfd`: на Linux это xdg-desktop-portal, на Windows и
-//!   macOS - родной диалог (`choose_folder`, `desktop.rs`);
-//! - место для файла выбирают в системном окне сохранения: на Linux его открывает
+//! - директорию и место для файла выбирают в системном окне: на Linux его открывает
 //!   xdg-desktop-portal через крейт `ashpd`, который отличает отказ пользователя от отсутствия
-//!   портала (`choose_save_path`);
+//!   портала, на Windows и macOS - крейт `rfd` (`choose_folder`, `choose_save_path`);
 //! - файл или ссылку программой по умолчанию открывает крейт `open` (`open`);
 //! - в корзину убирает и из неё возвращает крейт `trash`: на Linux это корзина freedesktop, на
 //!   Windows - системная, а на macOS возврата нет (`trash`, `restore`);
@@ -58,15 +56,15 @@ use other as system;
 
 use std::path::{Path, PathBuf};
 
-pub use desktop::{choose_folder, choose_program, open, restore, system_fonts, trash};
+pub use desktop::{open, restore, system_fonts, trash};
 pub use locale::ui_language;
 pub use system::{
-    SYSTEM, Watcher, bytes, cache, choose_save_path, config, copy_attributes, create_private_dir,
-    data, data_home, ensure_private_dir, file_number, free_space, has_other_names, home,
-    is_executable, is_process_alive, is_read_only, is_same_file, kill_group, low_priority, mode,
-    non_blocking, open_in_place, os_str, os_string, own_group, owner_only, rename_new,
-    replace_process, running_programs, set_mode, sha256, state, symlink, sync_volume,
-    terminate_group,
+    SYSTEM, Watcher, bytes, cache, choose_folder, choose_program, choose_save_path, config,
+    copy_attributes, create_private_dir, data, data_home, ensure_private_dir, file_number,
+    free_space, has_other_names, home, is_executable, is_process_alive, is_read_only, is_same_file,
+    kill_group, low_priority, mode, non_blocking, open_in_place, os_str, os_string, own_group,
+    owner_only, rename_new, replace_process, running_programs, set_mode, sha256, state, symlink,
+    sync_volume, terminate_group,
 };
 #[cfg(feature = "tests")]
 pub use system::{attribute_value, fifo, permissions_are_enforced, set_attribute, socket};

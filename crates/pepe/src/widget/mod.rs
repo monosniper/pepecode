@@ -10,9 +10,11 @@ pub mod text_box;
 pub mod zoom;
 
 use pepe_ui::{
-    draw::{DrawList, Fonts, UiStyle, parts::Painter},
+    draw::{self, DrawList, Fonts, UiStyle, parts::Painter},
     keys::KeyAction,
 };
+
+use crate::exec::view::Rect;
 
 /// Даёт `measure` рисовальщик для измерений: нарисованное им выбрасывается.
 pub fn with_measuring_pen<R>(
@@ -41,4 +43,14 @@ pub const fn concat_actions<const N: usize>(parts: &[&[KeyAction]]) -> [KeyActio
     assert!(count == N, "N - длина частей вместе");
 
     actions
+}
+
+/// Место `rect` области `area` в координатах окна.
+pub(crate) fn to_window_rect(area: Rect, rect: draw::Rect) -> Rect {
+    Rect::new(
+        area.x + f64::from(rect.left),
+        area.y + f64::from(rect.top),
+        rect.width.into(),
+        rect.height as f64,
+    )
 }

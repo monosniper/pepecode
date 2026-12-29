@@ -96,8 +96,9 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         // Страницы PDF рисует тот же поток, который его читает: для итогов это не отдельная работа.
         (WorkQueue::Process(_) | WorkQueue::PdfPages, _) => None,
         (WorkQueue::Programs, Some("server")) => Some("сервер языка"),
-        // Новое окно просмотра открывает система: для итогов это не работа.
-        (WorkQueue::Programs, Some("launch")) => None,
+        // Новое окно открывает система: для итогов это не работа.
+        (WorkQueue::Windows, _) => None,
+        (WorkQueue::Keyring, _) => Some("связка ключей"),
         (WorkQueue::Programs, Some("code fonts")) => Some("поиск шрифтов"),
         (WorkQueue::Programs, Some("format")) => Some("форматирование"),
         (WorkQueue::Programs, Some("checks")) => Some("проверки"),
@@ -779,9 +780,12 @@ impl Player {
     /// Доводит начатое до конца и проверяет, что компоненты согласны между собой.
     pub(super) fn settle_and_check(&mut self) {
         self.work();
+        let mut round = 0;
         while self.harness.deliver_replies() > 0 {
             self.take_works();
             self.work();
+            round += 1;
+            assert!(round < MAX_WORK_ROUNDS, "ответы не стихают");
         }
         self.check_frame();
         self.harness.check();

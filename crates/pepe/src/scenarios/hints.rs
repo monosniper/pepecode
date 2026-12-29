@@ -794,6 +794,7 @@ fn docblock_items_follow_the_renamed_file() {
         h.click_at(point, Button::Right);
         let raw_label = menu_label(h, KeyAction::DocsRaw).unwrap();
         h.click_label(&menu, &raw_label);
+        assert!(!is_docblock_rendered(h, "vendor/lib.php"));
         for (from, to) in [("lib", "new"), ("new", "lib")] {
             let (from, to) = (format!("vendor/{from}.php"), format!("vendor/{to}.php"));
             h.rename(&from, &to);
@@ -802,7 +803,7 @@ fn docblock_items_follow_the_renamed_file() {
             h.click_at(point, Button::Right);
             let says_rendered = menu_label(h, KeyAction::DocsRaw).is_some();
             h.key("Esc");
-            assert_eq!(says_rendered, is_docblock_rendered(h, &to), "{to}");
+            assert!(says_rendered && is_docblock_rendered(h, &to), "{to}");
         }
     });
 }

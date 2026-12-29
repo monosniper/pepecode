@@ -428,6 +428,22 @@ fn declaration_docblock_completes_the_hint_without_a_description() {
     }
 }
 
+/// Сервер больше не знает, где объявление: описание прежнего к подсказке не относится.
+#[test]
+fn description_of_a_former_declaration_is_taken_away() {
+    let files: &[(&str, &str)] = &[("a.php", "<?php\necho Lead::ID;\n"), ("lead.php", LEAD)];
+    in_both_orders(files, |h| {
+        let hint = php_hint(h, DECLARATION, false);
+        assert!(hint.contains("Название колонки."), "{hint}");
+        h.answers("textDocument/definition", Ok(json!([])));
+        h.point("a.php", 0, 1);
+        h.settle();
+        h.point("a.php", 1, 11);
+        h.settle();
+        assert_eq!(h.hint().as_deref(), Some(DECLARATION));
+    });
+}
+
 #[test]
 fn description_from_the_server_is_not_completed() {
     let files: &[(&str, &str)] = &[("a.php", "<?php\necho Lead::ID;\n"), ("lead.php", LEAD)];

@@ -65,7 +65,6 @@ pub fn row<'a>(
             let (directory, file) = name.rsplit_once('/').unwrap_or(("", name));
 
             GrepRow::File {
-                path: &line.path,
                 name: file,
                 dir: directory,
                 count,
@@ -81,9 +80,10 @@ pub fn row<'a>(
 }
 
 /// Найденная строка `line` в списке. При замене на месте найденного показывается подставленный
-/// шаблон, и отмечен он же; подсветка до него остаётся на месте, после него - сдвигается.
+/// шаблон, и отмечен он же; если строка целиком не известна, показано найденное. Подсветка до него
+/// остаётся на месте, после него - сдвигается.
 fn hit_row<'a>(line: &'a FoundLine, query_and_template: Option<(&Query, &str)>) -> GrepRow<'a> {
-    let Some((query, template)) = query_and_template else {
+    let Some((query, template)) = query_and_template.filter(|_| line.is_source_known) else {
         return GrepRow::Hit {
             line: line.line,
             text: Cow::Borrowed(&line.text),
@@ -195,6 +195,7 @@ mod tests {
             length: 4,
             text: "let x = run(1);".into(),
             source: None,
+            is_source_known: true,
             match_range: (8, 12),
             colors: vec![(0, 3, HighlightKind(1)), (12, 13, HighlightKind(2))],
             spot: Default::default(),
@@ -233,5 +234,24 @@ mod tests {
         };
         let (written, _) = query.replace_text(&source, "[$1|$2]");
         assert!(text.starts_with(&written), "{text}");
+    }
+
+    /// Длинная строка не хранится целиком, а замену определяет и её невидимая часть: вместо
+    /// неверной замены показано найденное.
+    #[test]
+    fn swap_in_a_very_long_line_is_not_guessed() {
+        let flags = SearchFlags {
+            regex: true,
+            ..SearchFlags::default()
+        };
+        let query = Query::new("foo(x*)", flags).unwrap();
+        let source = format!("foo{}", "x".repeat(20_000));
+        let (start, end) = query.first(&source).unwrap();
+        let found = super::super::scan::found_line;
+        let line = found("a".into(), "a".into(), 0, &source, start, end - start);
+        let GrepRow::Hit { text, .. } = hit_row(&line, Some((&query, "[$1]"))) else {
+            panic!("строка найденного");
+        };
+        assert_eq!(text, line.text);
     }
 }

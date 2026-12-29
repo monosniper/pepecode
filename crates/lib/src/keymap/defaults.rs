@@ -306,14 +306,11 @@ pub const DEFAULTS: &[Binding] = &[
     fixed(TreeCollapse, &[Tree], &[plain(Left)]),
     fixed(TreeExpand, &[Tree], &[plain(Right)]),
     fixed(ButtonPress, BUTTONS, &[plain(Space)]),
+    fixed(ButtonPress, &[Settings], &[plain(Enter), plain(Space)]),
     fixed(FocusNext, FOCUS, &[plain(Tab)]),
     fixed(FocusPrev, FOCUS, &[shift(Tab)]),
     fixed(ChoicePrev, &[Settings, Modal, Question], &[plain(Left)]),
-    fixed(
-        ChoiceNext,
-        &[Settings],
-        &[plain(Right), plain(Enter), plain(Space)],
-    ),
+    fixed(ChoiceNext, &[Settings], &[plain(Right)]),
     fixed(ChoiceNext, BUTTONS, &[plain(Right)]),
     fixed(
         UsagesFilter,
@@ -408,6 +405,14 @@ fn types_in(context: Context) -> bool {
 /// Перенастраиваемые сочетания действия по умолчанию; `None` - их у него нет.
 pub(super) fn changeable(action: KeyAction) -> Option<&'static Binding> {
     DEFAULTS.iter().find(|row| row.act == action && !row.fixed)
+}
+
+/// Действие, которому в таблице `table` назначено ровно это сочетание в контексте `context`.
+fn exact_in(table: &[ActiveBinding], shortcut: Shortcut, context: Context) -> Option<KeyAction> {
+    let binding =
+        (table.iter()).find(|binding| binding.context == context && binding.shortcut == shortcut);
+
+    binding.map(|binding| binding.act)
 }
 
 impl Bindings {
@@ -507,31 +512,28 @@ impl Bindings {
 
     /// Действие, которому в контексте назначено ровно это сочетание, без лишних модификаторов.
     pub fn find_exact(&self, shortcut: Shortcut, context: Context) -> Option<KeyAction> {
-        let table = self.table();
-        let binding = (table.iter())
-            .find(|binding| binding.context == context && binding.shortcut == shortcut);
-
-        binding.map(|binding| binding.act)
+        exact_in(&self.table(), shortcut, context)
     }
 
     /// Действие для сочетания `shortcut` в цепочке контекстов `contexts`, от ближнего к общему.
     /// Сначала ищется точное совпадение. Без него годится сочетание с той же клавишей, все
-    /// модификаторы которого зажаты, а из нескольких таких - с наибольшим их числом.
+    /// модификаторы которого зажаты, а из нескольких таких - с наибольшим их числом, из равных -
+    /// в ближнем контексте.
     pub fn find(&self, shortcut: Shortcut, contexts: &[Context]) -> Option<KeyAction> {
         let table = self.table();
-        let exact_match = (contexts.iter()).find_map(|&it| self.find_exact(shortcut, it));
-        // Из одинаково подходящих берётся первое по таблице умолчаний, в каком бы контексте оно ни
-        // было.
+        let exact_match = (contexts.iter()).find_map(|&it| exact_in(&table, shortcut, it));
         let find_loose_match = || {
             let mut best: Option<(u32, KeyAction)> = None;
-            for binding in table.iter().filter(|binding| {
-                contexts.contains(&binding.context)
-                    && binding.shortcut.key == shortcut.key
-                    && shortcut.mods.has(binding.shortcut.mods)
-            }) {
-                let count = binding.shortcut.mods.count();
-                if best.is_none_or(|(best_count, _)| count > best_count) {
-                    best = Some((count, binding.act));
+            for &context in contexts {
+                for binding in table.iter().filter(|binding| {
+                    binding.context == context
+                        && binding.shortcut.key == shortcut.key
+                        && shortcut.mods.has(binding.shortcut.mods)
+                }) {
+                    let count = binding.shortcut.mods.count();
+                    if best.is_none_or(|(best_count, _)| count > best_count) {
+                        best = Some((count, binding.act));
+                    }
                 }
             }
             best.map(|(_, action)| action)
@@ -632,8 +634,8 @@ pub fn write(shortcuts: &[Shortcut]) -> String {
 }
 
 /// Разбирает значение `key.*`. Регистр и порядок модификаторов не важны, клавиша названа именем или
-/// подписью из интерфейса (`Comma` или `,`). Лишние запятые пропускаются. Ошибка - часть, которую
-/// не удалось понять.
+/// подписью из интерфейса; `,` - клавиша только после модификаторов, без них она `Comma`. Лишние
+/// запятые пропускаются. Ошибка - часть, которую не удалось понять.
 pub fn parse(value: &str) -> Result<Vec<Shortcut>, String> {
     if value.trim().eq_ignore_ascii_case(NONE) {
         return Ok(Vec::new());

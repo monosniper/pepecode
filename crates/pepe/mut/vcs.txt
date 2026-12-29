@@ -222,8 +222,8 @@
 
 # vcs.22.02 чужая запись stash с похожей подписью принимается за свою
 @ vcs/branch_actions.rs
--        .find(|(_, message)| *message == expected)
-+        .find(|(_, message)| message.contains(&*stash_message(branch)))
+-        .find(|(_, title)| titles.iter().any(|it| it == title))
++        .find(|(_, title)| titles.iter().any(|_| title.contains(&*message)))
 
 # vcs.22.03 новые файлы не уходят вместе с правками
 @ vcs/branch_actions.rs
