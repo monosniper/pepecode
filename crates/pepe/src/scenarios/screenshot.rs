@@ -11,7 +11,7 @@ use std::{
 use pepe_lib::{hints::hover::HOVER_DELAY, infra::util::TempDir, lsp};
 use pepe_ui::{
     draw::{DrawList, Item},
-    theme::Theme,
+    theme::{STYLES, Theme},
 };
 use serde_json::{Value, json};
 
@@ -25,10 +25,11 @@ use crate::{
         ComponentId,
         input::Button,
         place_of,
-        view::{AreaId, AreaKey, Rect},
+        view::{AreaId, AreaKey, Point, Rect},
     },
     hints::view::Breadcrumbs,
     layout::view::WINDOW_BACKGROUND,
+    panes::view::SplitLayout,
     status::view::STATUS_AREA,
     texts::view::{Decorations, Viewport},
 };
@@ -39,16 +40,23 @@ const SIZE: (usize, usize) = (1600, 1000);
 const PROJECT: &str = "shop";
 const BRANCH: &str = "feature/coupons";
 
-/// Показанный файл: у него видны авторы строк и правки.
+/// Стиль подсветки кода.
+const SYNTAX_STYLE: &str = "onedark";
+
+/// Файл левой панели: у него видны авторы строк и правки.
 const SHOWN_FILE: &str = "app/Services/OrderService.php";
-/// Вкладки слева от показанной.
-const OTHER_TABS: [&str; 3] = [
+/// Вкладки левой панели до показанной.
+const LEFT_TABS: [&str; 3] = [
     "app/Http/Controllers/OrderController.php",
     "app/Models/Order.php",
     "app/Services/DiscountCalculator.php",
 ];
-/// Новый файл, которого нет в коммитах.
-const UNTRACKED_FILE: &str = "tests/Feature/DeliveryCostTest.php";
+/// Файл правой панели: он вызывает метод `place` из левой, и в коммитах его ещё нет.
+const UNTRACKED_FILE: &str = "tests/Feature/OrderTest.php";
+/// Вкладки правой панели до показанной.
+const RIGHT_TABS: [&str; 3] = ["composer.json", "routes/api.php", "app/Models/Coupon.php"];
+/// Где кончается левая панель: в ней ещё колонка авторов, и она шире правой.
+const DIVIDER_X: f64 = 1032.0;
 
 /// Каталоги, раскрытые в дереве.
 const OPEN_DIRS: [&str; 5] = [
@@ -60,7 +68,7 @@ const OPEN_DIRS: [&str; 5] = [
 ];
 
 /// Метод, на котором стоит курсор, файл с его объявлением и ответ сервера о нём.
-const HOVERED_METHOD: &str = "calculate";
+const HOVERED_METHOD: &str = "amount";
 const DECLARATION_FILE: &str = "app/Services/DiscountCalculator.php";
 const HOVER_REPLY: &str = include_str!("screenshot/hover.md");
 
@@ -89,25 +97,25 @@ const LATER_COMMITS: [SampleCommit; 3] = [
         author: ILYA,
         date: "2026-06-24T16:05:00+0300",
         summary: "Стоимость доставки",
-        lines: &[11..=12, 22..=22, 30..=41],
+        lines: &[10..=10, 17..=17, 20..=24],
     },
     SampleCommit {
         author: ANNA,
         date: "2026-08-30T12:40:00+0300",
         summary: "Скидка по купону",
-        lines: &[5..=5, 13..=18, 21..=21, 25..=26, 34..=35],
+        lines: &[5..=5, 11..=14, 16..=17, 19..=19, 27..=27, 29..=33],
     },
     SampleCommit {
         author: MARIA,
         date: "2026-12-07T10:15:00+0300",
-        summary: "Заказ сохраняется в транзакции",
-        lines: &[7..=7, 20..=20, 28..=28],
+        summary: "Статус заказа",
+        lines: &[25..=25, 26..=26],
     },
 ];
 
 /// Строка, которой ещё нет в коммитах, и строка, которая в них другая, с прежним текстом.
-const ADDED_LINE: usize = 38;
-const MODIFIED_LINE: (usize, &str) = (11, "    private const int FREE_DELIVERY_FROM = 3000;");
+const ADDED_LINE: usize = 22;
+const MODIFIED_LINE: (usize, &str) = (10, "    private const int FREE_DELIVERY = 3000;");
 
 /// Какая доля высоты над базовой линией нужна буквам под ней.
 const DESCENT: f32 = 0.3;
@@ -205,7 +213,7 @@ fn create_project(dir: &Path) {
     fs::write(&untracked_path, untracked_text).unwrap();
 }
 
-/// Структура файла, о котором спросили: класс и его метод `place`.
+/// Структура файла, о котором спросили: класс и его метод `quote`.
 fn document_symbols(params: &Value) -> Value {
     let path = lsp::path(params["textDocument"]["uri"].as_str().unwrap()).unwrap();
     let text = fs::read_to_string(path).unwrap();
@@ -226,7 +234,7 @@ fn document_symbols(params: &Value) -> Value {
     let Some(mut class) = symbol("class OrderService", "OrderService", 5) else {
         return json!([]);
     };
-    class["children"] = json!([symbol("function place(", "place", 6)]);
+    class["children"] = json!([symbol("function quote(", "quote", 6)]);
 
     json!([class])
 }
@@ -329,18 +337,27 @@ fn check_contents(h: &Harness) {
     let path = h.path(SHOWN_FILE);
     assert_eq!(
         h.tabs(),
-        "!OrderController.php Order.php DiscountCalculator.php *OrderService.php|"
+        "!OrderController.php Order.php DiscountCalculator.php *OrderService.php\
+         |composer.json api.php Coupon.php *OrderTest.php"
     );
+    for index in 0..2 {
+        let tab_rows = h.rows(&h.tab_bar(index));
+        let is_one_row = tab_rows.iter().all(|(rect, _)| rect.y == tab_rows[0].0.y);
+        assert!(is_one_row, "вкладки в один ряд: {tab_rows:?}");
+    }
     assert_eq!(
         h.changed_lines(SHOWN_FILE),
         [MODIFIED_LINE.0 - 1, ADDED_LINE - 1]
     );
-    let colors = h.see::<Decorations>(&(ComponentId::Highlighting, path.clone()));
-    assert!(colors.is_some_and(|it| it.syntax_colors.is_some()));
-    let line_count = h.text(SHOWN_FILE).lines().count();
-    let rows = &h.see::<Viewport>(&path).unwrap().rows;
-    let shown_lines = rows.iter().filter(|row| row.line < line_count).count();
-    assert_eq!(shown_lines, line_count, "файл виден целиком");
+    for name in [SHOWN_FILE, UNTRACKED_FILE] {
+        let path = h.path(name);
+        let colors = h.see::<Decorations>(&(ComponentId::Highlighting, path.clone()));
+        assert!(colors.is_some_and(|it| it.syntax_colors.is_some()));
+        let line_count = h.text(name).lines().count();
+        let rows = &h.see::<Viewport>(&path).unwrap().rows;
+        let shown_lines = rows.iter().filter(|row| row.line < line_count).count();
+        assert_eq!(shown_lines, line_count, "{name} виден целиком");
+    }
 
     let blame_area = AreaKey::new(ComponentId::Vcs, AreaId::Blame(path.clone()));
     let blame_texts = words(h, &blame_area);
@@ -355,7 +372,7 @@ fn check_contents(h: &Harness) {
     assert!(card_text.contains(HOVERED_METHOD) && card_text.contains(last_word));
     assert_eq!(
         h.see::<Breadcrumbs>(&path).unwrap(),
-        &["OrderService", "place"]
+        &["OrderService", "quote"]
     );
     let title_texts = words(h, &WINDOW_BACKGROUND);
     assert!(title_texts.iter().any(|it| it == BRANCH), "{title_texts:?}");
@@ -368,10 +385,33 @@ fn check_contents(h: &Harness) {
     assert_eq!((h.notice(), h.title()), (None, None));
     assert!(h.problem_messages(SHOWN_FILE).is_empty());
     assert_eq!(h.indicator(), "");
-    assert_eq!(h.exec.views().style().theme, Theme::DARK);
+    assert_eq!(h.exec.views().style().theme, code_theme());
 }
 
-/// Открывает образец: дерево, вкладки, авторов строк и подсказку о методе у курсора.
+/// Тёмная тема со стилем подсветки снимка.
+fn code_theme() -> Theme {
+    let style = STYLES.iter().find(|(it, _)| *it == SYNTAX_STYLE);
+
+    Theme::DARK.styled(style.expect("стиль подсветки").1)
+}
+
+/// Перетаскивает границу панелей в `DIVIDER_X`.
+fn move_divider(h: &mut Harness) {
+    let gap = h.see::<SplitLayout>(&()).unwrap().dividers[0].gap;
+    let y = SIZE.1 as f64 / 2.0;
+    let start = Point {
+        x: gap.left as f64 + gap.width as f64 / 2.0,
+        y,
+    };
+    h.exec.move_pointer(start);
+    h.exec.press(start, Button::Left);
+    let end = Point { x: DIVIDER_X, y };
+    h.exec.move_pointer(end);
+    h.exec.release(end, Button::Left);
+    h.settle();
+}
+
+/// Открывает образец: дерево, две панели вкладок, авторов строк и подсказку о методе у курсора.
 fn open_project(dir: PathBuf) -> Harness {
     let mut h = Harness::with_project(dir, window(SIZE.0 as f64, SIZE.1 as f64), false);
     h.name_server_program("phpantom_lsp");
@@ -379,10 +419,18 @@ fn open_project(dir: PathBuf) -> Harness {
     let hover_reply = json!({"contents": {"kind": "markdown", "value": HOVER_REPLY}});
     h.answers("textDocument/hover", Ok(hover_reply));
     h.begin();
-    h.configure(|settings| settings.languages[Language::Php.module()] = true);
-    for name in OTHER_TABS.iter().chain([&SHOWN_FILE]) {
+    h.configure(|settings| {
+        settings.languages[Language::Php.module()] = true;
+        settings.theme = code_theme();
+    });
+    for name in LEFT_TABS.iter().chain([&SHOWN_FILE]) {
         h.open(name, false);
     }
+    for (index, name) in RIGHT_TABS.iter().chain([&UNTRACKED_FILE]).enumerate() {
+        h.open(name, index == 0);
+    }
+    move_divider(&mut h);
+    h.click_at(h.tab("OrderService.php"), Button::Left);
     for dir in OPEN_DIRS {
         h.click_row(dir);
     }

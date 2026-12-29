@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * @property int $discount_amount
+ * @property int $discount
  * @property int $delivery_cost
  * @property bool $is_express
  * @property string $status

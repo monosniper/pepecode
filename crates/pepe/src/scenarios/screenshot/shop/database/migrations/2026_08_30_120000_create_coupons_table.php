@@ -12,7 +12,7 @@ return new class extends Migration
             $table->id();
             $table->string('code')->unique();
             $table->unsignedTinyInteger('percent');
-            $table->unsignedInteger('used_count')->default(0);
+            $table->unsignedInteger('uses')->default(0);
             $table->timestamp('expires_at');
             $table->timestamps();
         });

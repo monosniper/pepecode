@@ -8,7 +8,7 @@ use Illuminate\Support\Carbon;
 /**
  * @property string $code
  * @property int $percent
- * @property int $used_count
+ * @property int $uses
  * @property Carbon $expires_at
  */
 class Coupon extends Model

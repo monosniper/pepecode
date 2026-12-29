@@ -15,6 +15,8 @@ final class OrderController
         $data = $request->validate(['coupon' => ['nullable', 'string', 'exists:coupons,code']]);
         $coupon = Coupon::query()->firstWhere('code', $data['coupon'] ?? null);
 
-        return response()->json($orders->place($order, $coupon));
+        $orders->place($order, $coupon);
+
+        return response()->json($order);
     }
 }

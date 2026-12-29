@@ -1,14 +1,12 @@
 ```php
 <?php
-public function calculate(Order $order, ?Coupon $coupon): int
+public function amount(Order $order, ?Coupon $coupon): int
 ```
 
-Считает скидку на заказ в рублях.
-
-Процент купона не больше предельного, а истёкший купон скидки не даёт.
+Считает скидку на заказ, истёкший купон её не даёт.
 
 **$order** `Order` заказ с загруженными позициями
 
 **$coupon** `Coupon|null` купон покупателя, если он есть
 
-**Возвращает** `int` сумма скидки
+**Возвращает** `int` сумма скидки в рублях
