@@ -2,6 +2,8 @@
 //! сочетания, проверка записанного и значения `key.*` для файла настроек. Неизменяемые действия и
 //! жесты мыши не показываются. Вид для отрисовки собирает `keys_page_view`.
 
+use std::sync::LazyLock;
+
 use pepe_ui::keys::{Context, Group, KeyAction, KeyName, Mods, Shortcut};
 use pepe_ui::text::Phrase;
 
@@ -165,19 +167,23 @@ pub fn value(action: KeyAction, shortcuts: &[Shortcut]) -> (String, Option<Strin
     )
 }
 
+/// Перекрытие, как его отдаёт `Bindings::overlaps`.
+type Overlap = (Context, Shortcut, KeyAction, KeyAction);
+
 /// Данные для плашек, которые собираются один раз на весь список: таблица раскладки и перекрытия,
 /// которых нет в раскладке по умолчанию.
 pub struct ChipData<'a> {
     keymap: &'a Bindings,
     table: Vec<keymap::ActiveBinding>,
-    overlaps: Vec<(Context, Shortcut, KeyAction, KeyAction)>,
+    overlaps: Vec<Overlap>,
 }
 
 impl<'a> ChipData<'a> {
     pub fn new(keymap: &'a Bindings) -> Self {
-        let default_overlaps = Bindings::default().overlaps();
+        static DEFAULT_OVERLAPS: LazyLock<Vec<Overlap>> =
+            LazyLock::new(|| Bindings::default().overlaps());
         let overlaps = (keymap.overlaps().into_iter())
-            .filter(|overlap| !default_overlaps.contains(overlap))
+            .filter(|overlap| !DEFAULT_OVERLAPS.contains(overlap))
             .collect();
 
         Self {
@@ -255,7 +261,8 @@ impl<F: SearchInput> KeysPage<F> {
     pub fn lines(&self, info: KeymapInfo) -> Vec<KeyLine> {
         let search_text = self.field.input().text.trim();
         let query = fuzzy::FuzzyQuery::new(search_text);
-        let searches_labels = search_text.contains('+');
+        // Таблица раскладки нужна, только когда ищут по подписям сочетаний.
+        let table = search_text.contains('+').then(|| info.keymap.table());
         let search_text = search_text.to_lowercase();
         let pressed_actions = self
             .by_press
@@ -287,13 +294,13 @@ impl<F: SearchInput> KeysPage<F> {
                     .map(|name_match| name_match.letters()),
             };
             let matches_label = || {
-                searches_labels
-                    && (info.keymap.shortcuts(action).iter()).any(|shortcut| {
-                        shortcut
-                            .to_string()
-                            .to_lowercase()
-                            .starts_with(&search_text)
+                table.as_ref().is_some_and(|table| {
+                    (keymap::shortcuts_in(table, action).iter()).any(|shortcut| {
+                        let label = shortcut.to_string().to_lowercase();
+
+                        label.starts_with(&search_text)
                     })
+                })
             };
             let letters = name_letters.or_else(|| matches_label().then(Vec::new));
             let (true, true, Some(letters)) = (is_in_segment, is_pressed_match, letters) else {
@@ -693,7 +700,9 @@ mod tests {
                 KeyAction::FindFile,
                 Shortcut::new(Mods::SHIFT, Letter(b'Q'))
             ),
-            ShortcutCheck::Forbidden("Без Ctrl или Alt клавиша набирает текст".into())
+            ShortcutCheck::Forbidden(
+                "Shift+Q набирает текст везде: нужен Ctrl, Alt или Super".into()
+            )
         );
         assert_eq!(
             verdict(KeyAction::FindCase, Shortcut::new(Mods::CTRL, Left)),

@@ -511,7 +511,6 @@ pub enum UiText {
     Assign,
     RecordAgain,
     ResetAllQuestion,
-    TypesText,
     SystemTakes,
     UnknownKey,
     PushTitle,
