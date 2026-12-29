@@ -259,7 +259,7 @@ impl ScopeLayout {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let [project, directory] = self.segments;
         let inset = painter.scaled(SEGMENT_INSET);
-        let shown_segments = self
+        let mut shown_segments = self
             .segments
             .into_iter()
             .filter(|rect| self.is_shown(*rect));
