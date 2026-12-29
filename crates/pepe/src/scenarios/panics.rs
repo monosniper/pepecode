@@ -1354,6 +1354,9 @@ fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
     });
 }
 
+/// Каталоги, за которыми следят в только что открытом окне: проект и его настройки.
+const WATCHED_DIR_COUNT: usize = 2;
+
 /// Паника случилась, когда слежка за каталогом начата, но ещё не записана в поле `Disk`: система о
 /// такой слежке не узнаёт.
 #[test]
@@ -1365,12 +1368,12 @@ fn watch_ordered_and_not_retained_is_never_opened() {
         h.assert_panicked();
         h.settle();
         h.check();
-        assert_eq!(h.watches_opened_total(), 1);
+        assert_eq!(h.watches_opened_total(), WATCHED_DIR_COUNT);
     }
 }
 
 /// Паника прерывает доставку, которая начинает слежку, до, во время и после записи в поле: слежка
-/// открывается ровно одна.
+/// за каждым каталогом открывается ровно одна.
 #[test]
 fn watch_ordered_by_a_panicked_delivery_is_opened_once() {
     for is_order_reversed in [false, true] {
@@ -1390,7 +1393,7 @@ fn watch_ordered_by_a_panicked_delivery_is_opened_once() {
             assert_eq!(h.text("a.rs"), "один\n", "точка {checkpoint}");
             assert_eq!(
                 h.watches_opened_total(),
-                1,
+                WATCHED_DIR_COUNT,
                 "край не знал о заказанной и брошенной"
             );
             checkpoint += 1;
