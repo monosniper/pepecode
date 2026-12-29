@@ -770,6 +770,23 @@ mod tests {
         assert_eq!(row.places(place, LIMITS, pane(0)), old_places);
     }
 
+    /// Доли, принятые в тесном окне, сеанс читает обратно.
+    #[test]
+    fn shares_adopted_in_a_cramped_window_are_read_back() {
+        let parts = " 0.03125 *".repeat(16);
+        let texts = [
+            format!("(right 0.5 *{parts})"),
+            "(down 0.001 * 0.999 (right 0.999 * 0.001 (down 0.5 * 0.5 *)))".to_owned(),
+        ];
+        for text in texts {
+            for size in [(1, 1), (40, 40), (97, 53), (641, 211)] {
+                let mut tree = SplitTree::parse(&text).unwrap();
+                tree.adopt_sizes(size, LIMITS);
+                assert_eq!(SplitTree::parse(&tree.to_text()), Some(tree), "{size:?}");
+            }
+        }
+    }
+
     #[test]
     fn text_is_read_back_and_a_broken_one_is_refused() {
         let mut tree = nested();

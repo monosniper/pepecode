@@ -130,7 +130,18 @@ const TEMPORARY: &str = ".pepe-save";
 /// Принадлежит ли имя `name` временному файлу записи: такой файл живёт до переименования поверх
 /// исходного.
 pub fn is_temporary(name: &OsStr) -> bool {
-    name.as_encoded_bytes().ends_with(TEMPORARY.as_bytes())
+    writer_of(name).is_some()
+}
+
+/// Номер процесса, который пишет временный файл `name`; `None` - имя не из `temporary_path`.
+fn writer_of(name: &OsStr) -> Option<u32> {
+    let name = (name.as_encoded_bytes().strip_prefix(b"."))?.strip_suffix(TEMPORARY.as_bytes())?;
+    let mut parts = name.rsplitn(3, |&byte| byte == b'.');
+    let mut number = || std::str::from_utf8(parts.next()?).ok()?.parse::<u64>().ok();
+    let (_serial, process) = (number()?, number()?);
+    parts.next()?;
+
+    process.try_into().ok()
 }
 
 /// Почему файл не записан.
@@ -282,17 +293,9 @@ fn remove_abandoned(directory: &Path) {
         return;
     }
     drop(checked_directories);
-    let process_of = |name: &OsStr| -> Option<u32> {
-        let name = name.to_str()?.strip_prefix('.')?.strip_suffix(TEMPORARY)?;
-        let mut parts = name.rsplitn(3, '.');
-        parts.next()?.parse::<u64>().ok()?;
-        let process = parts.next()?.parse().ok()?;
-
-        parts.next().map(|_| process)
-    };
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
         let is_abandoned = |process| !crate::platform::is_process_alive(process);
-        if process_of(&entry.file_name()).is_some_and(is_abandoned) {
+        if writer_of(&entry.file_name()).is_some_and(is_abandoned) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -760,6 +763,11 @@ mod tests {
         write(&snapshot, false, None, None).unwrap();
         assert!(!abandoned.exists());
         assert!(others.iter().all(|file| file.exists()));
+        // Свой файл пользователя с таким окончанием временным не считается.
+        let is_temporary = others.map(|file| is_temporary(file.file_name().unwrap()));
+        assert_eq!(is_temporary, [true, false, false]);
+        let name = crate::platform::os_string(b".\xff.1.2.pepe-save".into());
+        assert!(super::is_temporary(&name));
     }
 
     #[test]

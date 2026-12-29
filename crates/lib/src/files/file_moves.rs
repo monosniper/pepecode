@@ -624,15 +624,17 @@ mod tests {
         for (name, mode) in modes.iter().rev() {
             crate::platform::set_mode(&source.join(name), *mode).unwrap();
         }
-        copy_all(&source, &copy, false).unwrap();
+        let result = copy_all(&source, &copy, false);
         let copied = modes.map(|(name, _)| {
-            let mode = crate::platform::mode(&copy.join(name)).unwrap();
+            let mode = crate::platform::mode(&copy.join(name));
 
-            (name, mode & 0o777)
+            (name, mode.unwrap_or_default() & 0o777)
         });
+        // Иначе временный каталог не удалить. У неудавшейся копии директории может и не быть.
         for directory in [&source, &copy] {
-            crate::platform::set_mode(&directory.join("inner"), 0o755).unwrap();
+            let _ = crate::platform::set_mode(&directory.join("inner"), 0o755);
         }
+        result.unwrap();
         assert_eq!(copied, modes);
     }
 
