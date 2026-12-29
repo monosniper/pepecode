@@ -247,7 +247,7 @@ impl Hints {
     }
 
     /// Показывает ответ о слове, если оно всё ещё под указателем. На пустой ответ сервера, который
-    /// мог ещё не прочесть текст, вопрос повторяется, а показанное остаётся до следующего ответа.
+    /// мог ещё не прочесть текст, вопрос повторяется.
     fn hover_answered(
         &mut self,
         word: HoveredWord,
@@ -270,10 +270,7 @@ impl Hints {
         self.hover_deadline = retry_delay
             .filter(|_| is_early)
             .map(|delay| cx.now + *delay);
-        if self.hover_deadline.is_some() {
-            self.hover_retries += 1;
-            return;
-        }
+        self.hover_retries += usize::from(self.hover_deadline.is_some());
         let markup = self.with_declaration_doc(&word, markup, cx);
         self.show_markup(word, markup, cx);
     }
