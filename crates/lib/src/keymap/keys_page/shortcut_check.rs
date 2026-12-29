@@ -2,7 +2,7 @@
 //! или запрещено.
 
 use pepe_ui::keys::{Context, KeyAction, Shortcut};
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::Phrase;
 
 use super::ShortcutCheck;
 use crate::keymap::{self, BindError, Bindings, changeable};
@@ -48,8 +48,12 @@ pub fn verdict(
             };
             return ShortcutCheck::Forbidden(reason.to_string());
         }
-        Err(BindError::TypesText(..)) => {
-            return ShortcutCheck::Forbidden(t(UiText::TypesText).into());
+        Err(BindError::TypesText(typed_shortcut, context)) => {
+            let reason = Phrase::TypingShortcut {
+                shortcut: &typed_shortcut,
+                context: &context.name(),
+            };
+            return ShortcutCheck::Forbidden(reason.to_string());
         }
         Err(BindError::NotChangeable(action)) => return not_changeable(action),
         // Соперников бывает несколько, по одному в каждом контексте действия: они собраны ниже.

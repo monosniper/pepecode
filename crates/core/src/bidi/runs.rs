@@ -63,18 +63,50 @@ const MAX_OPEN_BRACKETS: usize = 63;
 /// Участки текста, в котором нет знаков, задающих направление; `None` - такие знаки есть. Названия
 /// в скобках - правила UAX #9; `classes` - классы кусков (`Pieces`).
 fn simple_runs(text: &str, direction: Direction) -> Option<Vec<Run>> {
+    let base = match direction {
+        Direction::LeftToRight => BidiClass::L,
+        Direction::RightToLeft => BidiClass::R,
+    };
+    let pieces = pieces(text)?;
+    let original = &pieces.classes;
+    let mut classes = match original.contains(&BidiClass::BN) {
+        true => {
+            let mut kept_classes = resolved_classes(&pieces.without_invisible(), base).into_iter();
+            let mut previous = base;
+            // Невидимый знак идёт с тем, что перед ним, а таб - всегда в направлении строки.
+            let with_invisible = original.iter().map(|&class| {
+                if class != BidiClass::BN {
+                    let kept_class = kept_classes.next().unwrap_or(base);
+                    previous = match class {
+                        BidiClass::S => base,
+                        _ => kept_class,
+                    };
+                }
+
+                previous
+            });
+
+            with_invisible.collect()
+        }
+        false => resolved_classes(&pieces, base),
+    };
+    // Пробелы перед табом и в конце строки идут в её направлении (L1).
+    let tabs = (0..original.len()).filter(|&index| original[index] == BidiClass::S);
+    for end in tabs.chain([original.len()]) {
+        let spaces = (original[..end].iter().rev())
+            .take_while(|&&class| matches!(class, BidiClass::WS | BidiClass::BN));
+        let start = end - spaces.count();
+        classes[start..(end + 1).min(original.len())].fill(base);
+    }
+
+    Some(in_visual_order(&pieces.ends, &classes, direction))
+}
+
+/// Классы кусков `pieces` без невидимых знаков после правил W, N0-N2: остаются буквы и числа.
+fn resolved_classes(pieces: &Pieces, base: BidiClass) -> Vec<BidiClass> {
     use BidiClass::{AL, AN, EN, L, NSM, R};
 
-    let base = match direction {
-        Direction::LeftToRight => L,
-        Direction::RightToLeft => R,
-    };
-    let Pieces {
-        ends,
-        classes: original,
-        brackets,
-    } = pieces(text)?;
-    let mut classes = original.clone();
+    let mut classes = pieces.classes.clone();
     let (mut previous, mut strong) = (base, base);
     for class in &mut classes {
         // Знак над буквой ведёт себя, как она (W1).
@@ -93,18 +125,11 @@ fn simple_runs(text: &str, direction: Direction) -> Option<Vec<Run>> {
             *class = R;
         }
     }
-    resolve_numbers(&ends, &mut classes, base);
-    resolve_brackets(&brackets, &original, &mut classes, base);
+    resolve_numbers(&pieces.ends, &mut classes, base);
+    resolve_brackets(&pieces.brackets, &pieces.classes, &mut classes, base);
     resolve_neutrals(&mut classes, base);
-    // Пробелы перед табом и в конце строки идут в её направлении (L1).
-    let tabs = (0..original.len()).filter(|&index| original[index] == BidiClass::S);
-    for end in tabs.chain([original.len()]) {
-        let spaces = (original[..end].iter().rev()).take_while(|&&class| class == BidiClass::WS);
-        let start = end - spaces.count();
-        classes[start..(end + 1).min(original.len())].fill(base);
-    }
 
-    Some(in_visual_order(&ends, &classes, direction))
+    classes
 }
 
 /// Текст, поделённый на куски из символов одного класса. Скобка - всегда отдельный кусок. Правила
@@ -115,6 +140,33 @@ struct Pieces {
     classes: Vec<BidiClass>,
     /// Скобки и номера их кусков.
     brackets: Vec<(usize, BidiMatchedOpeningBracket)>,
+}
+
+impl Pieces {
+    /// Куски без невидимых знаков (BN): для правил их в тексте нет (X9). Номера символов - в тексте,
+    /// который остаётся.
+    fn without_invisible(&self) -> Pieces {
+        let mut kept = Pieces {
+            ends: Vec::with_capacity(self.ends.len()),
+            classes: Vec::with_capacity(self.classes.len()),
+            brackets: Vec::with_capacity(self.brackets.len()),
+        };
+        let mut brackets = self.brackets.iter().peekable();
+        let (mut start, mut count) = (0, 0);
+        for (index, (&end, &class)) in self.ends.iter().zip(&self.classes).enumerate() {
+            if class != BidiClass::BN {
+                if let Some((_, bracket)) = brackets.next_if(|(piece, _)| *piece == index) {
+                    kept.brackets.push((kept.classes.len(), *bracket));
+                }
+                count += end - start;
+                kept.ends.push(count);
+                kept.classes.push(class);
+            }
+            start = end;
+        }
+
+        kept
+    }
 }
 
 /// Куски текста; `None` - в нём есть знаки, задающие направление.
@@ -154,11 +206,11 @@ fn pieces(text: &str) -> Option<Pieces> {
 
 /// Годится ли класс символа для `simple_runs`.
 fn is_simple(class: BidiClass) -> bool {
-    use BidiClass::{AL, AN, CS, EN, ES, ET, L, NSM, ON, R, S, WS};
+    use BidiClass::{AL, AN, BN, CS, EN, ES, ET, L, NSM, ON, R, S, WS};
 
     matches!(
         class,
-        L | R | AL | EN | AN | ES | ET | CS | NSM | ON | S | WS
+        L | R | AL | EN | AN | ES | ET | CS | NSM | ON | S | WS | BN
     )
 }
 
@@ -334,10 +386,10 @@ fn in_visual_order(ends: &[usize], classes: &[BidiClass], direction: Direction) 
 mod tests {
     use super::*;
 
-    const SIGNS: [&str; 34] = [
+    const SIGNS: [&str; 36] = [
         "a", "ж", "1", "2", "٣", "א", "ב", "ب", "م", " ", " ", "\t", "(", ")", "[", "]", "{", "}",
         "〈", "〉", "-", "+", ".", ",", ":", "$", "%", "!", "漢", "👩", "\u{5c1}", "\u{64b}",
-        "\u{301}", "\u{200f}",
+        "\u{301}", "\u{200f}", "\u{200c}", "\u{200d}",
     ];
 
     #[test]
@@ -350,7 +402,9 @@ mod tests {
         };
         for round in 0..40_000 {
             // В наборе из нескольких знаков чаще встречаются их сочетания.
-            let signs: Vec<&str> = (0..2 + round % 8).map(|_| SIGNS[next(34)]).collect();
+            let signs: Vec<&str> = (0..2 + round % 8)
+                .map(|_| SIGNS[next(SIGNS.len())])
+                .collect();
             let text: String = (0..next(24)).map(|_| signs[next(signs.len())]).collect();
             for direction in [Direction::LeftToRight, Direction::RightToLeft] {
                 let runs = simple_runs(&text, direction).unwrap();
@@ -372,7 +426,7 @@ mod tests {
 
     #[test]
     fn signs_that_set_the_direction_are_left_to_the_whole_algorithm() {
-        for text in ["a\u{202b}ב", "\u{2067}ב\u{2069}", "ב\u{2029}a", "ב\u{200d}"] {
+        for text in ["a\u{202b}ב", "\u{2067}ב\u{2069}", "ב\u{2029}a"] {
             assert_eq!(simple_runs(text, Direction::LeftToRight), None);
         }
     }

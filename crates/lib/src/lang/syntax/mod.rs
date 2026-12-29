@@ -17,7 +17,7 @@ pub mod snippets;
 mod structure;
 mod syntax_tree;
 
-use super::languages::CustomParser;
+use super::languages::{CustomParser, GrammarRules};
 pub use super::languages::{Language, MAX_HIGHLIGHTED_SIZE};
 use custom_parsers::gettext;
 pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
@@ -30,20 +30,50 @@ pub use syntax_tree::{PreviousParse, SyntaxTree, parse_snapshot};
 fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2]), String> {
     let rules = language.grammar().ok_or(t(UiText::NoGrammar))?;
     let (grammar, grammar_highlights) = crate::lang::grammars::load(rules.name)?;
+
+    Ok((grammar, highlight_sources(rules, &grammar_highlights)))
+}
+
+/// Запросы подсветки по порядку предпочтения; `grammar_highlights` - правила самой грамматики.
+fn highlight_sources(rules: &GrammarRules, grammar_highlights: &str) -> [String; 2] {
     let extra_highlights = rules.extra_highlights;
     // Языку без своих правил хватает правил грамматики.
     let highlights = match rules.highlights {
-        "" => &grammar_highlights,
+        "" => grammar_highlights,
         highlights => highlights,
     };
 
-    Ok((
-        grammar,
-        [
-            format!("{highlights}\n{extra_highlights}"),
-            format!("{grammar_highlights}\n{extra_highlights}"),
-        ],
-    ))
+    [
+        format!("{highlights}\n{extra_highlights}"),
+        format!("{grammar_highlights}\n{extra_highlights}"),
+    ]
+}
+
+/// Первый из запросов `sources`, который собирается к этой версии грамматики.
+fn highlight_query(
+    grammar: &tree_sitter::Language,
+    sources: &[String; 2],
+) -> Result<Query, String> {
+    let mut failure = String::new();
+    let query = sources.iter().find_map(|source| {
+        Query::new(grammar, source)
+            .map_err(|error| failure = error.to_string())
+            .ok()
+    });
+
+    query.ok_or(failure)
+}
+
+/// Проверяет, что из правил языка `language` и правил `grammar_highlights` рядом с грамматикой
+/// `grammar` собирается запрос подсветки. Ошибка - почему его нет.
+pub fn check_highlights(
+    language: Language,
+    grammar: &tree_sitter::Language,
+    grammar_highlights: &str,
+) -> Result<(), String> {
+    let rules = language.grammar().ok_or(t(UiText::NoGrammar))?;
+
+    highlight_query(grammar, &highlight_sources(rules, grammar_highlights)).map(drop)
 }
 
 pub struct HighlightRequest {
@@ -104,14 +134,7 @@ impl Grammar {
         parser
             .set_language(&grammar)
             .map_err(|error| error.to_string())?;
-        // Берётся первый запрос, который собирается к этой версии грамматики.
-        let mut failure = String::new();
-        let query = sources.iter().find_map(|source| {
-            Query::new(&grammar, source)
-                .map_err(|error| failure = error.to_string())
-                .ok()
-        });
-        let query = query.ok_or(failure)?;
+        let query = highlight_query(&grammar, &sources)?;
         let classes = query
             .capture_names()
             .iter()

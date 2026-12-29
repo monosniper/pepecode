@@ -568,24 +568,23 @@ mod tests {
     #[test]
     fn late_program_is_asked_to_end_before_it_is_killed() {
         let directory = crate::infra::util::TempDir::new("process-term");
-        let run_script = |script: &str| {
-            let arguments = ["-c", script];
-
-            run(
-                "sh",
-                &arguments,
-                Some(&directory),
-                None,
-                Duration::from_millis(300),
-            )
-            .map(|_| ())
+        // Срок растёт, пока сценарий не успеет поставить `trap` до его конца.
+        let run_script = |trap: &str| {
+            let script = format!("trap {trap} TERM; touch готов; while :; do sleep 0.05; done");
+            let ready = directory.join("готов");
+            let mut limit = Duration::from_millis(300);
+            while !ready.exists() {
+                assert!(limit < PROBE, "сценарий не запустился");
+                assert!(run("sh", &["-c", &script], Some(&directory), None, limit).is_err());
+                limit *= 2;
+            }
+            fs::remove_file(ready).unwrap();
         };
-        let waiting = "while :; do sleep 0.05; done";
-        assert!(run_script(&format!("trap 'touch убрано; exit' TERM; {waiting}")).is_err());
+        run_script("'touch убрано; exit'");
         assert!(directory.join("убрано").exists());
         // Кто просьбы не слышит, того убивают.
         let started_at = Instant::now();
-        assert!(run_script(&format!("trap '' TERM; {waiting}")).is_err());
+        run_script("''");
         assert!(started_at.elapsed() < TERMINATION_GRACE + PROBE);
     }
 
@@ -674,10 +673,10 @@ mod tests {
             &["-c", "echo готово; sleep 30 &"],
             None,
             None,
-            Duration::from_millis(200),
+            Duration::from_secs(2),
         );
         assert_eq!(output, Ok("готово\n".into()));
-        assert!(started_at.elapsed() < Duration::from_secs(2));
+        assert!(started_at.elapsed() < PROBE);
     }
 
     #[test]

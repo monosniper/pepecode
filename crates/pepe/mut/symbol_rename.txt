@@ -2,8 +2,8 @@
 
 # symbol_rename.1 правки повторяются
 @ ../../lib/src/lsp/rename.rs
--            if edit.0 == edit.1 || !edits.contains(&edit) {
-+            if edit.0 == edit.1 || !edits.contains(&edit) || true {
+-            .filter(|edit| edit.0 == edit.1 || replacements.insert(edit.clone()))
++            .filter(|edit| edit.0 == edit.1 || replacements.insert(edit.clone()) || true)
 
 # symbol_rename.2 файловые операции сервера пропускаются молча
 @ servers/ask.rs

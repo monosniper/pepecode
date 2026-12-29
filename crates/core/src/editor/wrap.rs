@@ -32,6 +32,8 @@ pub(super) struct LineWraps {
     /// По ширине `width` перенесены только строки у области просмотра и правленые, а остальные - по
     /// прежней: их считает `WrapWork`.
     is_partial: bool,
+    /// Рядов в области просмотра при последней команде `WrapVisible`.
+    visible_rows: usize,
     /// Растёт с каждой сменой разрывов: по нему видно, что итог `WrapWork` устарел.
     version: u64,
 }
@@ -476,13 +478,27 @@ impl Editor {
     /// делается на каждый кадр. Остальные до `FinishWrap` стоят по прежней ширине. Возвращает,
     /// сменилась ли ширина.
     pub(super) fn wrap_visible(&mut self, width: usize, row_count: usize) -> bool {
-        let is_small = self.buffer.text.len_bytes() < LARGE_TEXT_SIZE;
-        if is_small || width == 0 || self.wraps.width == 0 || width == self.wraps.width {
+        self.wraps.visible_rows = row_count;
+        if self.is_wrapped_at_once() || width == 0 || width == self.wraps.width {
             return self.wrap(width);
         }
+        self.relayout_visible(|editor| editor.wraps.width = width);
+
+        true
+    }
+
+    /// Дешевле ли перенести весь текст сразу: он невелик или ещё не перенесён.
+    fn is_wrapped_at_once(&self) -> bool {
+        self.wraps.width == 0 || self.buffer.text.len_bytes() < LARGE_TEXT_SIZE
+    }
+
+    /// Меняет то, от чего зависят разрывы, и считает их заново только у области просмотра и у
+    /// курсоров: остальные до `FinishWrap` прежние.
+    fn relayout_visible(&mut self, change: impl FnOnce(&mut Self)) {
         self.keep_top(|editor| {
-            (editor.wraps.width, editor.wraps.is_partial) = (width, true);
-            let mut breaks = editor.breaks_around_top(row_count);
+            change(editor);
+            editor.wraps.is_partial = true;
+            let mut breaks = editor.breaks_around_top(editor.wraps.visible_rows);
             // Место курсора в ряду считается и тогда, когда его не видно.
             let caret_lines: BTreeSet<usize> =
                 editor.carets().map(|caret| caret.position.line).collect();
@@ -493,8 +509,6 @@ impl Editor {
             }
             editor.replace_breaks(breaks);
         });
-
-        true
     }
 
     /// Разрывы строк на экране в `row_count` рядов, а с ними строк на экран выше и на экран ниже: их
@@ -561,11 +575,16 @@ impl Editor {
         true
     }
 
-    /// Задаёт отступ файла. От ширины таба зависят разрывы строк. Возвращает, сменился ли отступ.
+    /// Задаёт отступ файла. От ширины таба зависят разрывы строк: в большом тексте сразу считаются
+    /// только видимые, как в `wrap_visible`. Возвращает, сменился ли отступ.
     pub(super) fn set_indentation(&mut self, indentation: Indentation) -> bool {
         let old_indentation = self.indentation;
         if old_indentation.tab_width != indentation.tab_width {
-            self.relayout(|editor| editor.indentation = indentation);
+            let change = |editor: &mut Self| editor.indentation = indentation;
+            match self.is_wrapped_at_once() {
+                true => self.relayout(change),
+                false => self.relayout_visible(change),
+            }
         }
         self.indentation = indentation;
 
@@ -643,12 +662,17 @@ impl Editor {
             if edited_ranges.last() != Some(&(start, new_end)) {
                 edited_ranges.push((start, new_end));
             }
-            lines.retain_mut(|(line, _)| {
-                let is_untouched = *line < start || *line > old_end;
-                *line = shift_line(*line, false);
-
-                is_untouched
-            });
+            // Строки идут по порядку, поэтому задетые правкой лежат подряд.
+            let first = lines.partition_point(|(line, _)| *line < start);
+            let end = first + lines[first..].partition_point(|(line, _)| *line <= old_end);
+            if first < end {
+                lines.drain(first..end);
+            }
+            if line_offset != 0 {
+                for (line, _) in &mut lines[first..] {
+                    *line = line.saturating_add_signed(line_offset);
+                }
+            }
         }
         let last_line = self.buffer.line_count() - 1;
         let edited_lines: BTreeSet<usize> = (edited_ranges.into_iter())
@@ -1073,6 +1097,62 @@ mod tests {
             assert_eq!(all_line_breaks(&editor), all_line_breaks(&expected));
             assert_eq!(editor.rows(), expected.rows());
             assert_eq!(editor.top_position(), top_position);
+        }
+    }
+
+    /// Новая ширина таба в большом тексте - как новая ширина места: сначала строки на экране, а
+    /// остальные считает `WrapWork`.
+    #[test]
+    fn new_tab_width_wraps_a_large_text_on_the_screen_first() {
+        const ROWS: usize = 40;
+        let text = large_text();
+        let indentation = Indentation {
+            tab_width: 7,
+            ..Indentation::default()
+        };
+        let mut expected = Editor::new(buffer("wrap", &text));
+        expected.apply(Command::SetIndentation(indentation));
+        expected.apply(Command::Wrap(12));
+        let mut editor = wrapped(&text, 20);
+        editor.apply(Command::WrapVisible {
+            width: 12,
+            rows: ROWS,
+        });
+        assert!(finish(&mut editor));
+        editor.apply(Command::Scroll(editor.row_of(30_000) as f64));
+        assert!(editor.apply(Command::SetIndentation(indentation)));
+        let top = editor.top() as usize;
+        for row in top..top + ROWS {
+            let line = editor.line_at(row);
+            assert_eq!(editor.breaks(line), expected.breaks(line), "{line}");
+        }
+        assert_ne!(all_line_breaks(&editor), all_line_breaks(&expected));
+        assert!(finish(&mut editor));
+        assert_eq!(all_line_breaks(&editor), all_line_breaks(&expected));
+    }
+
+    /// Правки многих курсоров сдвигают и пересчитывают те же строки, что и перенос всего текста.
+    #[test]
+    fn edits_of_many_carets_keep_the_breaks_of_every_line() {
+        let mut editor = wrapped(&"aaaa bbbb\nc\ndddd eeee\n".repeat(10), 6);
+        for line in [0, 1, 4, 5, 14, 29] {
+            let position = TextPosition { line, column: 1 };
+            editor.apply(Command::ToggleCaret(position));
+        }
+        for command in [
+            Command::Insert("xx yy zz".into()),
+            Command::Insert("\n".into()),
+            Command::Delete(Motion::Left),
+            Command::Insert("q\nww ee rr\n".into()),
+            Command::Delete(Motion::WordLeft),
+            Command::Delete(Motion::Lines(1)),
+            Command::Undo,
+        ] {
+            assert!(editor.apply(command));
+            let text = editor.buffer().text.to_string();
+            let expected = wrapped(&text, 6);
+            assert_eq!(all_line_breaks(&editor), all_line_breaks(&expected));
+            assert_eq!(editor.rows(), expected.rows());
         }
     }
 

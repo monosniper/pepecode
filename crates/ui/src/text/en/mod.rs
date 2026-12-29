@@ -643,7 +643,6 @@ done
         UiText::Assign => "Assign",
         UiText::RecordAgain => "Record Again",
         UiText::ResetAllQuestion => "Reset all shortcuts?",
-        UiText::TypesText => "Without Ctrl or Alt, this key types text",
         UiText::SystemTakes => "No key press received: the system intercepts it",
         UiText::UnknownKey => "Unknown key",
         UiText::FileNotOpen => "no file is open",

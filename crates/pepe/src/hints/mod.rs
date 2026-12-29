@@ -18,7 +18,7 @@ use std::{
 };
 
 use pepe_lib::{
-    hints::hover::{HOVER_DELAY, HOVER_RETRY_DELAYS, InfoLine, lines, markdown},
+    hints::hover::{HOVER_DELAY, HOVER_RETRY_DELAYS, InfoLine, lines, markdown, may_have_code},
     lang::syntax::Language,
 };
 use pepe_ui::{
@@ -282,7 +282,7 @@ impl Hints {
         // Раскраска сохранённого ответа не должна прийти после свежего.
         cx.cancel(HOVER_LINES_REQUEST);
         // Текст без кода раскраски не ждёт.
-        if !markup.contains("```") {
+        if !may_have_code(&markup) {
             let lines = Answer::Fresh(lines(&markup, None).into());
 
             return self.hover_lines_ready(word, markup, lines, cx);

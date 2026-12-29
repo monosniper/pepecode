@@ -649,7 +649,6 @@ done
         UiText::Assign => "Назначить",
         UiText::RecordAgain => "Записать заново",
         UiText::ResetAllQuestion => "Сбросить все сочетания?",
-        UiText::TypesText => "Без Ctrl или Alt клавиша набирает текст",
         UiText::SystemTakes => "Нажатие не появилось - его перехватывает система",
         UiText::UnknownKey => "Клавиша не опознана",
         UiText::PushTitle => "Отправить ветку",

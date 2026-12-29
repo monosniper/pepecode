@@ -146,7 +146,11 @@ pub fn first_missing(
     purpose: Purpose,
 ) -> Option<MissingRequirement> {
     programs.iter().find_map(|&program| {
-        let installable = package_of(program).unwrap_or(Installable::Rust(program));
+        let installable = package_of(program).unwrap_or_else(|| {
+            debug_assert!(environment::RUST.contains(&program), "{program}");
+
+            Installable::Rust(program)
+        });
 
         is_missing(requirements, program).then_some(MissingRequirement {
             installable,

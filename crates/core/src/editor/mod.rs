@@ -653,13 +653,14 @@ impl Editor {
         }
         // Курсор или край выделения не может остаться на скрытой строке: свёртка над ним
         // разворачивается.
-        let caret_lines: Vec<usize> = (self.carets())
+        let mut caret_lines: Vec<usize> = (self.carets())
             .flat_map(|caret| [caret.position.line, caret.anchor.line])
             .collect();
+        caret_lines.sort_unstable();
         self.folds.retain(|fold| {
-            !caret_lines
-                .iter()
-                .any(|&line| fold.head < line && line <= fold.last)
+            let next = caret_lines.partition_point(|&line| line <= fold.head);
+
+            caret_lines.get(next).is_none_or(|&line| line > fold.last)
         });
         self.shift_gaps(old_revision);
         self.rewrap();

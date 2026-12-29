@@ -316,8 +316,8 @@ fn text_on_disk(path: &Path) -> Option<String> {
     pepe_core::decode(&bytes, None).map(|(text, _)| text)
 }
 
-/// Строки файла `file` проекта `root`, где есть искомое. Если файл открыт, ищется в его тексте из
-/// `open_texts`, иначе - на диске.
+/// Строки файла `file` проекта `root`, где есть искомое, не больше `MAX_LINES + 1`: по лишней видно,
+/// что найденное обрезано. Если файл открыт, ищется в его тексте из `open_texts`, иначе - на диске.
 pub fn search_file(
     root: &Path,
     file: &Path,
@@ -349,6 +349,7 @@ pub fn search_file(
                 end - start,
             ))
         })
+        .take(MAX_LINES + 1)
         .collect()
 }
 
@@ -574,6 +575,13 @@ mod tests {
         let result = search((&root, &scope), &query, &OpenTexts::new(), &|| false);
         let names: Vec<_> = result.lines.iter().map(|line| line.name.as_str()).collect();
         assert_eq!((names, result.is_truncated), (vec!["app/b.txt"], false));
+        // Один файл отдаёт не больше строк, чем нужно, чтобы увидеть, что найденное обрезано.
+        fs::write(root.join("a.txt"), "needle\n".repeat(MAX_LINES + 2)).unwrap();
+        let lines = search_file(&root, Path::new("a.txt"), &query, &OpenTexts::new());
+        assert_eq!(lines.len(), MAX_LINES + 1);
+        let everywhere = SearchScope::default();
+        let result = search((&root, &everywhere), &query, &OpenTexts::new(), &|| false);
+        assert_eq!((result.lines.len(), result.is_truncated), (MAX_LINES, true));
     }
 
     #[test]
@@ -605,7 +613,9 @@ mod tests {
     #[test]
     fn untracked_files_stop_being_read_once_enough_is_found() {
         let root = crate::infra::util::TempDir::new("look");
-        let files: Vec<PathBuf> = (0..100)
+        // Файлов на поток вчетверо больше, чем нужно строк: лишнее чтение видно при любом их числе.
+        let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
+        let files: Vec<PathBuf> = (0..20 * thread_count)
             .map(|index| PathBuf::from(format!("{index}.txt")))
             .collect();
         for file in &files {
@@ -616,7 +626,6 @@ mod tests {
         let search = |file: &Path| search_file(&root, file, &query, &open_texts);
         let (found_lines, is_incomplete) = search_files(&files, (5, &|| false), search);
         assert!(!is_incomplete);
-        let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
             found_lines.len() >= 5 && found_lines.len() <= 5 * thread_count,
             "{}",
