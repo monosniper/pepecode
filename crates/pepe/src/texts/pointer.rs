@@ -93,7 +93,7 @@ impl RowLayout<'_> {
         let (ui, gutter, line) = (self.style.scale.ui, self.grid.gutter, row.line);
         let is_first_row = row.row_in_line == 0;
         let gutter_right = gutter - TEXT_PAD * ui;
-        let icons_left = gutter - (MARK + GIT + FOLD + TEXT_PAD) * ui;
+        let icons_left = self.icons_left();
         let interfaces = &decorations.interface_names;
         let has_interface = || {
             interfaces

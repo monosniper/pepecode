@@ -29,6 +29,7 @@ use super::{
     harness::{Harness, MAX_WORK_ROUNDS, RecordedMachine, mods},
     probes::ObserverProbeMsg,
     updates::description,
+    vcs::{head, open_review},
     windows,
 };
 use crate::{
@@ -272,6 +273,18 @@ fn play(name: &str, recording: &Recording, run_dir: &Path, outcome_dir: &Path) {
     outcome.finish().expect("итог записан");
 }
 
+/// Записывает `files` вторым коммитом проекта и открывает его как запрос на слияние.
+fn open_request(harness: &mut Harness, files: &[(String, String)]) {
+    let (root, base) = (harness.path(""), head(harness));
+    for (name, text) in files {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().expect("каталог")).expect("каталог");
+        fs::write(file, text).expect("файл запроса");
+    }
+    pepe_replay::commit(&root, "запрос");
+    open_review(harness, &base);
+}
+
 impl Player {
     pub(super) fn new(recording: &Recording, run_dir: &Path) -> Player {
         let root = run_dir.join("scene");
@@ -389,6 +402,11 @@ impl Player {
         player.harness.deliver_replies();
         player.take_works();
         player.work();
+        if !recording.request_files.is_empty() {
+            open_request(&mut player.harness, &recording.request_files);
+            player.take_works();
+            player.work();
+        }
 
         player
     }

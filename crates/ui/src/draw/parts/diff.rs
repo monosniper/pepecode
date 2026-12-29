@@ -11,7 +11,9 @@ use pepe_core::{
 
 use super::{GhostButton, Painter};
 use crate::{
-    draw::{Face, HAIRLINE_ALPHA, Icon, LineColors, PixelRect, Rect, Size, UiStyle},
+    draw::{
+        Face, HAIRLINE_ALPHA, Icon, LineColors, PixelRect, Rect, Size, UiStyle, code::sign_width,
+    },
     syntax::FileHighlight,
     text::Phrase,
 };
@@ -220,6 +222,13 @@ fn number_width(painter: &Painter, line_count: usize) -> f32 {
         .max(digits * digit_width + painter.scaled(2.0 * NUMBER_PAD))
 }
 
+/// Ширина колонки знаков.
+fn sign_column(painter: &Painter) -> f32 {
+    let scale = painter.style.scale;
+
+    sign_width(SIGN, scale.ui, painter.fonts.cell(scale))
+}
+
 /// Сколько ячеек занимает показанная часть строки `line`.
 pub fn shown_cells(line: &str, tab_width: usize) -> usize {
     let end = line
@@ -238,7 +247,7 @@ impl DiffView<'_> {
         let number = number_width(painter, line_count);
         let number_columns = if self.is_split { 1.0 } else { 2.0 };
 
-        number * number_columns + painter.scaled(SIGN)
+        number * number_columns + sign_column(painter)
     }
 
     /// На сколько текст можно прокрутить вбок в области шириной `width`; самая длинная строка
@@ -435,10 +444,10 @@ impl DiffView<'_> {
             }
         }
         if let Some((sign, color)) = sign {
-            let sign_left = left + (painter.scaled(SIGN) - painter.width(Face::Code, sign)) / 2.0;
+            let sign_left = left + (sign_column(painter) - painter.width(Face::Code, sign)) / 2.0;
             painter.write(Face::Code, sign, (sign_left, top), color);
         }
-        left += painter.scaled(SIGN);
+        left += sign_column(painter);
         let Some(line) = numbers.iter().rev().flatten().next().copied() else {
             return;
         };
