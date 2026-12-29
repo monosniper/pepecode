@@ -1147,6 +1147,8 @@ fn debug_log_tells_about_servers_work_git_and_the_disk() {
         &["смена ScanningProject 30%", source, "3/10 (scan)"],
     );
     has("work ", &["конец ScanningProject", " мс", source]);
+    has("lsp < ", &["$/progress", "Uncreated"]);
+    assert!(!lines("work ").iter().any(|line| line.contains("Uncreated")));
     has("git ", &["config --list", "/p]", "код 0", " мс"]);
     has("watch ", &["пришло", "/p/b.py"]);
     has("watch ", &["отправлено server.py", "созданы [", "/p/b.py]"]);

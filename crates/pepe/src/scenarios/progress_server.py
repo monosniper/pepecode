@@ -24,6 +24,8 @@ while True:
         send({'method': 'window/logMessage', 'params': {'type': 3, 'message': 'Authorization: Bearer Zx81secret'}})
         send({'method': 'window/logMessage', 'params': {'type': 3, 'message': text + ' Zx81secret-из-окружения'}})
         send({'method': 'window/logMessage', 'params': {'type': 1, 'message': 'https://имя-и-пароль:x@host/a.git'}})
+        # Метку этой работы сервер не завёл, и показывать её нельзя.
+        send({'method': '$/progress', 'params': {'token': 'own', 'value': {'kind': 'begin', 'title': 'Uncreated'}}})
         send({'id': 7, 'method': 'window/workDoneProgress/create', 'params': {'token': 'scan'}})
         progress(kind='begin', title='Indexing', percentage=0)
         progress(kind='report', message='3/10', percentage=30)

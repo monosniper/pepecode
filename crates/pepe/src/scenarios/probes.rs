@@ -307,6 +307,7 @@ impl SubscriptionSource for ProbeProcess {
             root: PathBuf::new(),
             command: vec!["python".into()],
             options: None,
+            background_works: &[],
         };
         system.start_server(start, feed);
     }

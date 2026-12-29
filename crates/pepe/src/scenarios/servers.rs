@@ -562,13 +562,13 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         send_progress(h, Progress::Begin, "ещё", Some(50));
         assert_eq!(
             activity(h),
-            Some((WorkIndicator::ScanningProject, Some(30))),
-            "среднее"
+            Some((WorkIndicator::ScanningProject, Some(10))),
+            "доля первой работы"
         );
         send_progress(h, Progress::Report, "чтение", None);
         assert_eq!(
             activity(h),
-            Some((WorkIndicator::ScanningProject, Some(30)))
+            Some((WorkIndicator::ScanningProject, Some(10)))
         );
         send_progress(h, Progress::End, "чтение", None);
         h.work();

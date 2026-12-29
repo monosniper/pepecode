@@ -163,6 +163,8 @@ fn position_params(text: &Snapshot, position: TextPosition) -> TextDocumentPosit
     )
 }
 
+/// Метка хода (`workDoneToken`) не передаётся: ход вопроса пользователя показывает его значок
+/// (`Query::indicator`), а фоновый вопрос хода не показывает вовсе.
 fn work_done_params() -> WorkDoneProgressParams {
     WorkDoneProgressParams::default()
 }
