@@ -3,7 +3,10 @@
 
 use std::fs;
 
-use pepe_lib::config::settings::{self, SettingsScope};
+use pepe_lib::{
+    config::settings::{self, SettingsScope},
+    lang::file_languages::{FileRule, RuleEdit},
+};
 use pepe_ui::{
     draw::parts::{LanguageListSpot, RowPart, SettingsPart, SettingsSpot, Tone},
     text::{Phrase, UiText, t},
@@ -11,7 +14,10 @@ use pepe_ui::{
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
-    config::view::{CurrentSettings, Language},
+    config::{
+        msg::ConfigMsg,
+        view::{CurrentSettings, Language},
+    },
     exec::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon, HitSpot},
@@ -505,6 +511,34 @@ fn refused_rule_is_taken_back() {
         assert_eq!(patterns(h, SettingsScope::Project), Vec::<String>::new());
         assert_eq!(languages(h, "a.tpl"), []);
         assert!(!h.is_visible(&TOAST));
+    });
+}
+
+/// Файл проекта ещё не прочитан: правило не добавляется, иначе запись стёрла бы то, что в нём есть.
+#[test]
+fn unread_project_file_is_not_overwritten() {
+    in_both_orders(&[("a.tpl", "слова\n")], |h| {
+        write_project_rules(h, &["*.md -> json"]);
+        h.no_reads(true);
+        h.exec.panic_component(ComponentId::Config);
+        h.settle();
+        h.work();
+        let add = |h: &mut Harness| {
+            let rule = FileRule::new("*.tpl", Language::Rust, None);
+            let edit = RuleEdit::Add(rule);
+            h.exec
+                .send(ConfigMsg::EditFileRules(SettingsScope::Project, edit));
+            h.work();
+        };
+        add(h);
+        assert_eq!(h.notice().map(|(_, tone)| tone), Some(Tone::Error));
+        assert_eq!(h.on_disk(PROJECT_FILE), "file_language = *.md -> json\n");
+        h.no_reads(false);
+        h.watched(&[PROJECT_FILE]);
+        h.work();
+        add(h);
+        assert_eq!(patterns(h, SettingsScope::Project), ["*.md", "*.tpl"]);
+        assert!(h.on_disk(PROJECT_FILE).contains("*.md -> json"));
     });
 }
 

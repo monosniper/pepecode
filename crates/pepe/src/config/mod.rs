@@ -480,6 +480,14 @@ impl Config {
 
             return false;
         }
+        // Список пишется целиком: пока файл проекта не прочитан, запись стёрла бы его правила.
+        let is_unread = self.project_file.applied_text.is_none();
+        if scope == SettingsScope::Project && is_unread && self.project_file.pending_saves == 0 {
+            self.reread(scope, Some(String::new()), cx);
+            cx.refuse(UiText::NotNow);
+
+            return false;
+        }
         let rules: Vec<String> = match scope {
             SettingsScope::User => {
                 let Some(mut settings) = self.settings().map(|it| Settings::clone(it)) else {
