@@ -35,7 +35,7 @@ fn open_sample_file(
     let mut window = MeasuredWindow::new(&root, &state, size);
     window.open(&path);
     if !window.run_until(|window| window.is_shown(&path)) {
-        println!("{file}: не показан");
+        super::report_incomplete(format_args!("{file}: не показан"));
         return None;
     }
     window.run_until_idle();
@@ -166,7 +166,9 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
         .frame()
         .find(|list| (list.items().iter()).any(|item| matches!(item, Item::Scrim(_))));
     let (Some((rect, shape)), Some(backdrop)) = (shadow, backdrop.cloned()) else {
-        println!("окно поиска по проекту: нет тени или затемнения");
+        super::report_incomplete(format_args!(
+            "окно поиска по проекту: нет тени или затемнения"
+        ));
         return Vec::new();
     };
     let views = window.headless.exec.views();
@@ -243,7 +245,7 @@ pub(super) fn wrap() -> Vec<Measure> {
         window.headless.start_works();
         while window.headless.pending_count() > 0 {
             let Some(finished_work) = window.headless.wait_finished(MAX_WAIT) else {
-                println!("перенос невидимых строк не кончился");
+                super::report_incomplete(format_args!("перенос невидимых строк не кончился"));
                 return Vec::new();
             };
             rest_times.push(window.timed(|window| window.headless.deliver(finished_work)));

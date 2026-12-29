@@ -1,9 +1,9 @@
 //! Дерево файлов и действия с файлами: раскрытие, выбор, прокрутка, создание, переименование,
 //! перенос, удаление, отмена и то, как за ними следуют открытые вкладки.
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, path::Path};
 
-use pepe_lib::editor::blink::BLINK_INTERVAL;
+use pepe_lib::{editor::blink::BLINK_INTERVAL, platform};
 use pepe_ui::text::{UiText, t};
 
 use super::{
@@ -142,11 +142,11 @@ fn late_listing_of_a_folded_folder_changes_nothing() {
 #[test]
 fn unreadable_folder_is_reported_only_when_asked_for() {
     in_both_orders(FILES, |h| {
-        let no_access = fs::Permissions::from_mode(0o000);
-        let initial_permissions = fs::metadata(h.path("src")).unwrap().permissions();
-        fs::set_permissions(h.path("src"), no_access).unwrap();
+        let folder = h.path("src");
+        let initial_mode = platform::mode(&folder).unwrap();
+        platform::set_mode(&folder, 0o000).unwrap();
         h.click_row("src");
-        fs::set_permissions(h.path("src"), initial_permissions).unwrap();
+        platform::set_mode(&folder, initial_mode).unwrap();
         // root читает каталог и без прав.
         if notice_text(h).is_some() {
             assert!(

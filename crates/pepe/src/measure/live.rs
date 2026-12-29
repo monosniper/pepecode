@@ -28,7 +28,7 @@ fn open_sample(sample: &Sample) -> Option<MeasuredWindow> {
     let mut window = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
     window.open(&sample.file);
     if !window.run_until(|window| window.is_shown(&sample.file)) {
-        println!("{}: не показан", sample.file.display());
+        super::report_incomplete(format_args!("{}: не показан", sample.file.display()));
         return None;
     }
     window.run_until_idle();
@@ -49,7 +49,7 @@ fn launch() -> Option<Measure> {
             window.frame();
         }));
         if !is_shown {
-            println!("запуск: файл не показан");
+            super::report_incomplete(format_args!("запуск: файл не показан"));
             return None;
         }
     }

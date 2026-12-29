@@ -62,6 +62,13 @@ pub enum FormatterReply {
     Panics,
 }
 
+/// Чем отказывает чтение буфера обмена.
+#[derive(Clone, Debug)]
+pub enum ClipboardFailure {
+    Error(&'static str),
+    Panic,
+}
+
 /// Чем отказывает запись файла. Прежний файл при любом отказе цел: неполную запись проверяют тесты
 /// `files::disk::save`.
 #[derive(Clone, Copy, Debug)]
@@ -194,8 +201,8 @@ pub(super) struct FakeState {
     /// Приписка к ответам сервера: сменив её, сценарий отличает новый ответ от прежнего.
     pub(super) reply_mark: &'static str,
     pub(super) clipboard: SystemClipboard,
-    /// Отказ чтения буфера обмена.
-    pub(super) clipboard_error: Option<String>,
+    /// Чем отказывает чтение буфера обмена; `None` - удаётся.
+    pub(super) clipboard_failure: Option<ClipboardFailure>,
     /// Файл, который изменят снаружи между чтением и записью замены, и его новый текст.
     pub(super) changed_during_replace: Option<(PathBuf, String)>,
     /// Сколько раз обходили проект и сколько раз искали по нему.
@@ -556,9 +563,9 @@ impl System for FakeSystem {
 
     fn paste(&self) -> ClipboardReadFn {
         let state = self.state();
-        match state.clipboard_error.clone() {
-            Some(error) if error.is_empty() => Box::new(|| panic!("чтение буфера упало")),
-            Some(error) => Box::new(|| Err(error)),
+        match state.clipboard_failure {
+            Some(ClipboardFailure::Panic) => Box::new(|| panic!("чтение буфера упало")),
+            Some(ClipboardFailure::Error(error)) => Box::new(|| Err(error.into())),
             None => state.clipboard.paste(),
         }
     }
@@ -622,13 +629,16 @@ impl System for FakeSystem {
         })
     }
 
+    /// Об отказе, как и в настоящей системе, узнаёт первая из подписок, а не обязательно новая.
     fn watch(&self, root: PathBuf, feed: SubscriptionSender<WatchEvent>) {
         let mut state = self.state();
         state.watches_opened_total += 1;
-        if let Some(error) = state.watch_refusal.take() {
-            feed.send(WatchEvent::Refused(error));
-        }
         state.watches.insert(feed.id(), (root, feed));
+        if let Some(error) = state.watch_refusal.take()
+            && let Some((_, first_feed)) = state.watches.values().next()
+        {
+            first_feed.send(WatchEvent::Refused(error));
+        }
     }
 
     fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>) {
@@ -656,7 +666,7 @@ impl System for FakeSystem {
         state.servers.insert(feed.id(), server);
     }
 
-    /// Текст после правки диапазоном обязан совпасть с целым текстом, присланным вместе с ней.
+    /// Текст после правки обязан совпасть с целым текстом, присланным вместе с ней.
     fn notify_server(&self, server_id: SubscriptionId, notice: DocumentNotice) {
         let mut state = self.state();
         if !state.servers.contains_key(&server_id) {
@@ -680,7 +690,8 @@ impl System for FakeSystem {
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
         state.notices.push(format!("{notice_kind} {file_name}"));
         if let DocumentNotice::Change { part, .. } = &notice {
-            state.changes_by_range.push(part.is_some());
+            let is_by_range = part.as_ref().is_some_and(|part| part.range.is_some());
+            state.changes_by_range.push(is_by_range);
         }
         let Some(server) = state.servers.get_mut(&server_id) else {
             return;
@@ -695,11 +706,13 @@ impl System for FakeSystem {
             DocumentNotice::Change { text, part } => {
                 let old_snapshot = server.documents.insert(path, text.clone());
                 let old_text = old_snapshot.expect("didChange закрытого").text();
-                if let Some((part, range)) = part.and_then(|it| Some((it.clone(), it.range?))) {
-                    let (start, end) =
-                        (offset(&old_text, range.start), offset(&old_text, range.end));
+                if let Some(part) = part {
+                    // Правка без диапазона заменяет весь текст.
+                    let (start, end) = part.range.map_or((0, old_text.len()), |range| {
+                        (offset(&old_text, range.start), offset(&old_text, range.end))
+                    });
                     let edited = [&old_text[..start], &part.text, &old_text[end..]].concat();
-                    assert_eq!(edited, text.text(), "правка диапазоном");
+                    assert_eq!(edited, text.text(), "правка {:?}", part.range);
                 }
             }
             DocumentNotice::Close(_) => {

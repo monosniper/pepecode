@@ -417,12 +417,18 @@ fn random_input() {
             failures.lock().expect("ошибки").push((kind(&error), seed));
         }
     };
-    std::thread::scope(|scope| {
-        for thread in 0..std::thread::available_parallelism().map_or(1, usize::from) {
-            scope.spawn(move || play_seeds(thread));
-        }
-    });
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        std::thread::scope(|scope| {
+            for thread in 0..std::thread::available_parallelism().map_or(1, usize::from) {
+                scope.spawn(move || play_seeds(thread));
+            }
+        });
+    }));
+    // Обработчик у процесса один: прежний возвращается, даже если сам прогон запаниковал.
     std::panic::set_hook(default_hook);
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
     let mut failures = failures.into_inner().expect("ошибки");
     failures.sort();
     let seeds: Vec<u64> = failures.iter().map(|(_, seed)| *seed).collect();

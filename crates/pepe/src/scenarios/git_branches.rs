@@ -375,11 +375,11 @@ fn unknown_ancestor_is_not_a_missing_one() {
         git(h, &["checkout", "-q", "trunk"]);
         refresh(h);
         let tabs = h.tabs();
-        h.git(|git| git.failing = "merge-base");
+        h.git(|git| git.failing = Some("merge-base"));
         choose_in_menu(h, "чужая", t(UiText::CompareItem));
         assert_eq!(h.notice().map(|(_, tone)| tone), Some(Tone::Error));
         assert_eq!(h.tabs(), tabs);
-        h.git(|git| git.failing = "");
+        h.git(|git| git.failing = None);
         choose_in_menu(h, "чужая", t(UiText::CompareItem));
         assert_ne!(h.tabs(), tabs, "общего предка нет: сравнение показано");
     });

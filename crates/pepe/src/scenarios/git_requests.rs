@@ -733,7 +733,7 @@ fn title_comes_before_the_download() {
 
 /// Enter до конца скачивания показывает его ход, а скачанный запрос открывается сам.
 #[test]
-fn request_opens_when_it_is_download_started() {
+fn request_opens_when_it_is_downloaded() {
     both_requests(|h| {
         paste_new_link(h, Ok(None));
         assert!(!is_download_shown(h));

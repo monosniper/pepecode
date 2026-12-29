@@ -22,7 +22,7 @@ pub(super) fn rows() -> Vec<Measure> {
         let mut window = MeasuredWindow::new(&root, &state, SIZE);
         window.open(&path);
         if !window.run_until(|window| window.is_shown(&path)) {
-            println!("{kind}: не показан");
+            super::report_incomplete(format_args!("{kind}: не показан"));
             continue;
         }
         window.run_until_idle();

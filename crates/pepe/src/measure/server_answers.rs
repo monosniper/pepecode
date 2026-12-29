@@ -48,7 +48,7 @@ pub(super) fn rows() -> Vec<Measure> {
     (window.headless.exec).send(ConfigMsg::Settings(Box::new(settings)));
     window.open(&path);
     if !window.run_until(|window| window.is_shown(&path)) {
-        println!("ответы сервера: файл не показан");
+        super::report_incomplete(format_args!("ответы сервера: файл не показан"));
         return Vec::new();
     }
     window.run_until_idle();
@@ -82,7 +82,7 @@ pub(super) fn rows() -> Vec<Measure> {
     }
     let decorations = (window.headless.exec).read::<Decorations>(&(ComponentId::Servers, path));
     if decorations.is_none_or(|it| it.tokens.is_none()) {
-        println!("ответы сервера: токены не приняты");
+        super::report_incomplete(format_args!("ответы сервера: токены не приняты"));
         return Vec::new();
     }
     let mut key_times = Vec::new();

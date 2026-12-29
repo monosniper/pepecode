@@ -343,9 +343,9 @@ fn conflict_is_told_even_without_its_files() {
         colleague.push("a.txt", "чужое\n");
         commit(h, "a.txt", "своё\n", "своя правка");
         press(h, "Ctrl+Alt+U");
-        h.git(|git| git.failing = "--diff-filter=U");
+        h.git(|git| git.failing = Some("--diff-filter=U"));
         press(h, "Enter");
-        h.git(|git| git.failing = "");
+        h.git(|git| git.failing = None);
         let texts = words(h, &TOASTS).join(" ");
         assert!(texts.contains("Automatic merge failed"), "{texts}");
     });
