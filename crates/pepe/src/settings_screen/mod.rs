@@ -10,6 +10,7 @@ mod input;
 mod keys;
 pub mod msg;
 mod rows;
+mod rules;
 pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -32,8 +33,9 @@ use pepe_ui::{
     draw::{
         self, DrawList, FieldLayout, InputView, PixelRect, UiStyle,
         parts::{
-            Body, Card, KeysView, Painter, RowPart, SETTINGS_MIN_SIZE, SettingRow, SettingsLayout,
-            SettingsPart, SettingsSpot, SettingsView, settings_area, style_cards,
+            Body, Card, KeysView, LanguageListSpot, LanguageListView, Painter, RowPart,
+            SETTINGS_MIN_SIZE, SettingRow, SettingsLayout, SettingsPart, SettingsSpot,
+            SettingsView, settings_area, style_cards,
         },
     },
     keys::KeyAction,
@@ -44,15 +46,22 @@ use rows::{
     ABOUT, CONNECTIONS, EMPTY_INPUTS, ENVIRONMENT, KEYS, LANGUAGES, RowAction, RowEffect,
     RowInputs, SECTIONS, row_effect,
 };
+use rules::RulesPage;
 use view::{SCREEN, SettingsKeys, SettingsState, SettingsStateView, SettingsWindow};
 
 use crate::registry::AreaId;
 use crate::{
-    config::{msg::ConfigMsg, view::CurrentSettings},
+    config::{
+        msg::ConfigMsg,
+        view::{CurrentSettings, ProjectSettingsView},
+    },
     exec::{
         Component, ComponentId, ComputeView, Cx, Event, ExecEvent, TrackedMap, TrackingReader,
         ViewId, ViewReader, ViewTypeId,
-        input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, PointerCapture},
+        input::{
+            Button, Context, CursorIcon, HitInfo, HitSpot, Input, PointerCapture, TooltipContent,
+            TooltipText,
+        },
         view::{
             Area, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Place, PlaceId,
             PlaceView, Point, PointerTarget, Project, Rect, Window, WorkIndicator,
@@ -116,6 +125,10 @@ enum FocusedField {
     Gitlab,
     /// Поиск в списке шрифтов кода.
     Fonts,
+    /// Шаблон пути в правиле языка.
+    RulePattern,
+    /// Поиск в списке языков правила.
+    Languages,
 }
 
 impl ComputeView<Area> for FocusedField {
@@ -123,7 +136,9 @@ impl ComputeView<Area> for FocusedField {
         let (actions, captures_shortcuts) = match *self {
             FocusedField::Keys { captures_shortcuts } => (keys::ACTS, captures_shortcuts),
             FocusedField::Gitlab => (keys::GITLAB_ACTS, false),
-            FocusedField::Fonts => (keys::ACTS, false),
+            FocusedField::Fonts | FocusedField::RulePattern | FocusedField::Languages => {
+                (keys::ACTS, false)
+            }
         };
 
         AreaView {
@@ -160,6 +175,8 @@ struct OpenScreen {
     edits_token: bool,
     /// Раскрытый список шрифтов кода.
     font_list: Option<FontList>,
+    /// Правила "шаблон пути → язык" раздела "Языки".
+    rules: RulesPage,
     /// Поле, в котором зажат указатель.
     pressed_field: Option<FieldLayout>,
     /// Текст, показанный при открытии экрана: показ другого текста закрывает экран.
@@ -176,6 +193,12 @@ impl OpenScreen {
         if self.font_list.is_some() {
             return Some(FocusedField::Fonts);
         }
+        if self.rules.is_list_open() {
+            return Some(FocusedField::Languages);
+        }
+        if self.rules.is_pattern_edited() {
+            return Some(FocusedField::RulePattern);
+        }
         (self.section == KEYS).then(|| {
             let keys = &self.keys;
             let captures_shortcuts =
@@ -190,7 +213,10 @@ impl OpenScreen {
         match (&mut self.gitlab, &mut self.font_list) {
             (Some(field), _) => field,
             (None, Some(list)) => list.field_mut(),
-            (None, None) => self.keys.field_mut(),
+            (None, None) => match self.rules.field_mut() {
+                Some(field) => field,
+                None => self.keys.field_mut(),
+            },
         }
     }
 }
@@ -271,6 +297,7 @@ struct ScreenInputs<'a> {
     style: &'a UiStyle,
     settings: Arc<Settings>,
     file: Arc<str>,
+    project: Option<ProjectSettingsView>,
 }
 
 /// Набранный токен и узел, для которого его набрали.
@@ -348,6 +375,7 @@ impl SettingsScreen {
             style: views.style(),
             settings: Arc::clone(&current_settings.settings),
             file: Arc::clone(&current_settings.file),
+            project: current_settings.project.clone(),
         })
     }
 
@@ -367,6 +395,7 @@ impl SettingsScreen {
     /// Показывает раздел `section` с начала и выбирает его первую доступную строку. Для
     /// "Подключений" читает адрес удалённого проекта, для "Окружения" просит проверку требований.
     fn show(&mut self, section: usize, cx: &mut Cx<Self>) {
+        self.submit_pattern(cx);
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
@@ -389,6 +418,7 @@ impl SettingsScreen {
                 screen.list_scroll = ListScroll::default();
                 screen.keys = KeysPage::default();
                 screen.font_list = None;
+                screen.rules = RulesPage::default();
             }
             None => {
                 let screen = OpenScreen {
@@ -401,6 +431,7 @@ impl SettingsScreen {
                     gitlab: None,
                     edits_token: false,
                     font_list: None,
+                    rules: RulesPage::default(),
                     pressed_field: None,
                     text_below,
                     project,
@@ -427,9 +458,10 @@ impl SettingsScreen {
         self.sync_field(cx);
     }
 
-    /// Закрывает экран и записывает набранное в поле узла GitLab.
+    /// Закрывает экран и записывает набранное: узел GitLab, шаблон правила.
     fn close(&mut self, cx: &mut Cx<Self>) {
         self.submit_gitlab(cx);
+        self.submit_pattern(cx);
         self.screen.remove(&(), cx);
         self.sync_field(cx);
     }
@@ -774,6 +806,7 @@ impl Component for SettingsScreen {
                 self.show(LANGUAGES, cx);
                 self.toggle_format(module, cx);
             }
+            SettingsScreenMsg::ShowFileRules(scope) => self.show_rules(scope, cx),
             SettingsScreenMsg::LinkOpened(answer) => {
                 if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
                     cx.send(StatusMsg::Fail(error));
@@ -823,6 +856,7 @@ impl Component for SettingsScreen {
                 {
                     self.update_cards(&settings);
                 }
+                self.sync_rules(cx);
                 self.sync_gitlab(cx);
             }
             // Могли прийти шрифты системы.
@@ -924,6 +958,7 @@ impl Component for SettingsScreen {
             }
             Input::Drag { at: point, .. } => self.drag(point, cx),
             Input::Release { .. } | Input::Cancel(_) => {
+                self.drop_rule(matches!(input, Input::Cancel(_)), cx);
                 if let Some(window) = self.window.get_mut(&(), cx) {
                     window.release();
                 }
@@ -972,12 +1007,27 @@ impl Component for SettingsScreen {
         let cursor_icon = match spot {
             None | Some(SettingsSpot::Spot(SettingsPart::Outside)) => CursorIcon::Default,
             Some(SettingsSpot::Spot(SettingsPart::FontList)) => CursorIcon::Default,
-            Some(SettingsSpot::Spot(SettingsPart::Head)) => CursorIcon::Grab,
+            Some(SettingsSpot::Spot(
+                SettingsPart::Languages(LanguageListSpot::Inside)
+                | SettingsPart::Row(_, Some(RowPart::Blank)),
+            )) => CursorIcon::Default,
+            Some(SettingsSpot::Spot(
+                SettingsPart::Head | SettingsPart::Row(_, Some(RowPart::Grip)),
+            )) => CursorIcon::Grab,
+            Some(SettingsSpot::Field(_)) if screen.section == LANGUAGES => CursorIcon::Text,
             Some(SettingsSpot::Field(_)) if screen.focused_field().is_some() => CursorIcon::Text,
             Some(_) => CursorIcon::Pointer,
         };
 
+        let tooltip = match spot {
+            Some(SettingsSpot::Spot(SettingsPart::Row(row, Some(RowPart::Delete)))) => {
+                self.delete_tooltip(screen, (&inputs, now), row)
+            }
+            _ => None,
+        };
+
         Some(HitInfo {
+            tooltip,
             spot: spot.map_or(HitSpot::Unnamed, HitSpot::Settings),
             cursor_icon,
             // Повторные нажатия считаются отдельно для шапки, для краёв и для каждого поля.
@@ -1040,13 +1090,9 @@ impl Component for SettingsScreen {
                 layout.paint(&mut painter, &settings_view, hovered_spot);
             }
             _ => {
-                let rows = self.shown_rows(screen, &inputs);
-                let edited_input = screen.gitlab.as_ref().map(Field::input);
-                let fonts = self.found_fonts(screen, &inputs.settings);
-                let mut settings_view =
-                    self.settings_view(screen, (&inputs, now), Body::Rows(&rows), edited_input);
-                settings_view.font_list = fonts::list_view(screen, &rows, fonts.as_deref(), now);
-                layout.paint(&mut painter, &settings_view, hovered_spot);
+                self.with_rows_view(screen, (&inputs, now), |_, settings_view| {
+                    layout.paint(&mut painter, settings_view, hovered_spot);
+                });
             }
         }
     }
@@ -1054,6 +1100,7 @@ impl Component for SettingsScreen {
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<crate::exec::Deadline> {
         let screen = self.screen.get(&())?;
         let list_end = (screen.font_list.as_ref()).and_then(|list| list.animation_end(now));
+        let list_end = list_end.max(screen.rules.animation_end(now));
         let deadline = screen.list_scroll.animation_end(now).max(list_end)?;
 
         Some(crate::exec::Deadline {

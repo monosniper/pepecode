@@ -466,7 +466,7 @@ impl Component for Texts {
             Input::Action(KeyAction::EditPaste, _) => self.paste(path, cx),
             Input::Action(KeyAction::EditComment, _) => {
                 let text = (self.open_texts.get(path)).map(|it| it.editor().buffer().snapshot());
-                if let Some(marks) = text.and_then(|text| comment_marks(path, &text)) {
+                if let Some(marks) = text.and_then(|text| comment_marks(path, &text, &cx.views())) {
                     let command = Command::ToggleComment(marks);
                     self.run_key_command(path, command, ScrollMode::Reveal, cx);
                 }

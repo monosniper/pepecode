@@ -94,6 +94,8 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
     match (work.queue(), work.name()) {
         // Страницы PDF рисует тот же поток, который его читает: для итогов это не отдельная работа.
         (WorkQueue::Process(_) | WorkQueue::PdfPages, _) => None,
+        // Файл настроек проекта читается при каждом запуске: о записи это ничего не говорит.
+        (WorkQueue::Reads, Some("reread project settings")) => None,
         (WorkQueue::Programs, Some("server")) => Some("сервер языка"),
         // Новое окно открывает система: для итогов это не работа.
         (WorkQueue::Windows, _) => None,

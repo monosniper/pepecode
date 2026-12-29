@@ -600,7 +600,7 @@ impl Texts {
         let has_history = (cx.read::<ComparedCommit>(&()))
             .is_some_and(|repository| path.starts_with(&repository.toplevel));
         let text = open_text.editor().buffer().snapshot();
-        let has_comments = comment_marks(path, &text).is_some();
+        let has_comments = comment_marks(path, &text, &cx.views()).is_some();
         let actions = [
             (KeyAction::GitBlame, true),
             (KeyAction::GitFileHistory, has_history),

@@ -233,7 +233,7 @@ fn the_earliest_work_is_shown() {
         h.exec.send(ObserverProbeMsg::CancelWork("вторая"));
         assert_eq!(shown_work(h), "Поиск");
         h.exec.send(ObserverProbeMsg::CancelWork("третья"));
-        assert_eq!(shown_work(h), "UTF-8");
+        assert_eq!(shown_work(h), "Текст");
     });
 }
 
@@ -824,7 +824,7 @@ fn line_tells_about_the_shown_text() {
         };
         finish_server_start(h);
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
-        assert_eq!(status_texts(h)[1], "UTF-8", "язык выключен");
+        assert_eq!(status_texts(h)[1], "Текст", "язык выключен");
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         assert_eq!(status_texts(h)[1], "Rust", "новый сервер ещё не готов");
         finish_server_start(h);
@@ -845,7 +845,10 @@ fn line_tells_about_the_shown_text() {
             .send(ObserverProbeMsg::Decorate(path, Box::new(decorations)));
         assert_eq!(status_texts(h)[1..4], ["1", "2", "Rust"]);
         h.open("b.txt", false);
-        assert_eq!(status_texts(h), ["b.txt", "UTF-8", "LF · 4", "1:1"]);
+        assert_eq!(
+            status_texts(h),
+            ["b.txt", "Текст", "UTF-8", "LF · 4", "1:1"]
+        );
     });
 }
 
@@ -857,7 +860,7 @@ fn line_counts_carets_and_the_selected() {
         assert_eq!(status_texts(h)[1], "выделено: 3");
         h.key("Ctrl+F");
         h.work();
-        assert_eq!(status_texts(h)[1], "UTF-8", "при строке ввода - нет");
+        assert_eq!(status_texts(h)[1], "Текст", "при строке ввода - нет");
         h.key("Esc");
         assert_eq!(status_texts(h)[1], "выделено: 3");
         h.key("Alt+j");

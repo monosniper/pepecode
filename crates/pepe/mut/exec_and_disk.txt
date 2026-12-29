@@ -232,8 +232,8 @@
 
 # exec_and_disk.1.43 слежка не меняется с корнем
 @ disk/mod.rs
--            ViewId::Project(()) | ViewId::ExpandedFolders(()) => self.update_watches(cx),
-+            ViewId::Project(()) if self.folder_watches.is_empty() => self.update_watches(cx),
+-            ViewId::Project(()) | ViewId::ExpandedFolders(()) | ViewId::SettingsFiles(()) => {
++            ViewId::Project(()) if self.folder_watches.is_empty() => {
 
 # exec_and_disk.1.44 проверка файлов на диске не сравнивается с нынешней отметкой
 @ disk/check.rs

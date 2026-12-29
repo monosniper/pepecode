@@ -3,7 +3,7 @@
 use std::fmt::{self, Display, Formatter};
 
 use super::text;
-use crate::text::{CountNoun, LfsKind, Phrase, UiText};
+use crate::text::{CountNoun, LfsKind, Phrase, UiText, capitalized};
 use pepe_core::PatternErrorKind;
 
 /// Месяц `month` сокращённо: "Dec 21".
@@ -186,6 +186,36 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoColor(name) => write!(f, "no color \"{name}\""),
         Phrase::BadColor(value) => write!(f, "color \"{value}\" isn't in the #rrggbb format"),
         Phrase::SettingsLine { line, problem } => write!(f, "Settings, line {line}: {problem}"),
+        Phrase::ProjectSettingsLine { line, problem } => {
+            write!(f, "Project settings, line {line}: {problem}")
+        }
+        Phrase::NoProjectSetting(key) => write!(f, "projects have no setting \"{key}\""),
+        Phrase::NoSuchLanguage(name) => write!(f, "no language \"{name}\""),
+        Phrase::ReversedPatternRange(start, end) => {
+            write!(f, "the range {start}-{end} is reversed")
+        }
+        Phrase::RuleSkipped(problem) => {
+            write!(f, "{} - the rule is skipped", capitalized(problem))
+        }
+        Phrase::EarlierRule(pattern) => {
+            write!(
+                f,
+                "The file matches an earlier rule, {pattern}, and that one applies"
+            )
+        }
+        Phrase::LanguageListNote {
+            accept,
+            close,
+            below,
+        } => {
+            write!(f, "{accept} to choose, {close} to close")?;
+            match below {
+                0 => Ok(()),
+                below => write!(f, " · {below} more below"),
+            }
+        }
+        Phrase::OnlyThisFile(name) => write!(f, "Only this file: {name}"),
+        Phrase::AlwaysOpen(pattern) => write!(f, "Always open {pattern} as…"),
         Phrase::NoTheme(value) => write!(f, "no theme \"{value}\""),
         Phrase::NoStyle(value) => write!(f, "no highlighting style \"{value}\""),
         Phrase::NoLanguage(value) => {

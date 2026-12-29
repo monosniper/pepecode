@@ -1,0 +1,37 @@
+## Правила "шаблон пути → язык" и язык, выбранный для одного файла
+
+# file_languages.01 общие правила проверяются раньше правил проекта
+@ config/mod.rs
+-            rules.chain(user_rules.iter().flatten()),
++            user_rules.iter().flatten().chain(rules),
+
+# file_languages.02 правило действует, но не пишется
+@ config/mod.rs
+-        self.file_mut(scope).has_unsaved_rules = true;
++        if scope == SettingsScope::Project { return true; }
+
+# file_languages.03 незаписанные правила остаются
+@ config/mod.rs
+                 self.file_mut(scope).applied_text = None;
+-                self.reread(scope, Some(String::new()), cx);
++                _ = scope;
+
+# file_languages.04 выбранный язык переживает закрытие файла
+@ config/mod.rs
+-            path.is_some()
++            true
+
+# file_languages.05 текст остаётся у сервера прежнего языка
+@ servers/follow.rs
+-            let is_unneeded = |sent: &SentText| kept_server != Some((&command, sent.language));
++            let is_unneeded = |_: &SentText| kept_server.is_some_and(|(kept, _)| *kept != command);
+
+# file_languages.06 отменённое перетаскивание переставляет правило
+@ settings_screen/rules.rs
+-            && !is_cancelled
++            && (is_cancelled || !is_cancelled)
+
+# file_languages.07 внешнее изменение файла проекта не замечено
+@ config/mod.rs
+-            Event::Disk(DiskEvent::Changed { paths, .. }) => self.files_changed(Some(paths), cx),
++            Event::Disk(DiskEvent::Changed { .. }) => {}

@@ -3,7 +3,7 @@
 use std::fmt::{self, Display, Formatter};
 
 use super::text;
-use crate::text::{CountNoun, LfsKind, Phrase, UiText};
+use crate::text::{CountNoun, LfsKind, Phrase, UiText, capitalized};
 use pepe_core::PatternErrorKind;
 
 /// Форма слова для числа `count`. В `forms` стоят формы для 1, для 2-4 и для 5: "метод", "метода",
@@ -214,6 +214,36 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoColor(name) => write!(f, "нет цвета \"{name}\""),
         Phrase::BadColor(value) => write!(f, "цвет \"{value}\" не в виде #rrggbb"),
         Phrase::SettingsLine { line, problem } => write!(f, "настройки, строка {line}: {problem}"),
+        Phrase::ProjectSettingsLine { line, problem } => {
+            write!(f, "настройки проекта, строка {line}: {problem}")
+        }
+        Phrase::NoProjectSetting(key) => write!(f, "у проекта нет настройки \"{key}\""),
+        Phrase::NoSuchLanguage(name) => write!(f, "нет языка \"{name}\""),
+        Phrase::ReversedPatternRange(start, end) => {
+            write!(f, "отрезок {start}-{end} записан наоборот")
+        }
+        Phrase::RuleSkipped(problem) => {
+            write!(f, "{} - правило пропускается", capitalized(problem))
+        }
+        Phrase::EarlierRule(pattern) => {
+            write!(
+                f,
+                "Файл раньше подходит под правило {pattern}: действует оно"
+            )
+        }
+        Phrase::LanguageListNote {
+            accept,
+            close,
+            below,
+        } => {
+            write!(f, "{accept} - выбрать, {close} - закрыть")?;
+            match below {
+                0 => Ok(()),
+                below => write!(f, " · ещё {below} ниже"),
+            }
+        }
+        Phrase::OnlyThisFile(name) => write!(f, "Только этот файл: {name}"),
+        Phrase::AlwaysOpen(pattern) => write!(f, "Всегда открывать {pattern} как…"),
         Phrase::NoTheme(value) => write!(f, "нет темы \"{value}\""),
         Phrase::NoStyle(value) => write!(f, "нет стиля подсветки \"{value}\""),
         Phrase::NoLanguage(value) => {

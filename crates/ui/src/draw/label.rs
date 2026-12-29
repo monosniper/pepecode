@@ -108,8 +108,9 @@ impl Label {
     }
 
     /// Та же надпись в рамке по её тексту с левым верхним углом `corner`: так ставят надпись, по
-    /// размеру которой подобрали место.
+    /// размеру которой подобрали место. У `Fit::Scroll` рамка другой не бывает.
     pub fn moved_to(self, corner: (f32, i32)) -> Self {
+        debug_assert_ne!(self.fit, Fit::Scroll);
         let frame = Rect {
             left: corner.0,
             top: corner.1,

@@ -12,7 +12,7 @@ use std::{
 use lsp_types::request::{HoverRequest, Request as _};
 use pepe_core::{Buffer, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
-    config::settings,
+    config::settings::{self, SettingsWrite},
     files::{RestoreError, Trash, disk::save, file_ops},
     lsp::{registry::ServerEntry, server_progress::WorkTokens},
     platform::environment,
@@ -407,17 +407,16 @@ impl System for FakeSystem {
         settings::read(file)
     }
 
-    fn write_settings(
-        &self,
-        file: &Path,
-        values: &[(String, Option<String>)],
-    ) -> Result<String, String> {
-        assert!(!file.ends_with("упадёт.conf"), "запись настроек упала");
+    fn write_settings(&self, write: &SettingsWrite) -> Result<String, String> {
+        assert!(
+            !write.file.ends_with("упадёт.conf"),
+            "запись настроек упала"
+        );
         if let Some(failure) = self.state().write_failure {
             return Err(failure.error().to_string());
         }
 
-        save::write_settings(file, values, self.backups_dir().as_deref())
+        save::write_settings(write, self.backups_dir().as_deref())
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot, history: Option<&EditHistory>) -> bool {

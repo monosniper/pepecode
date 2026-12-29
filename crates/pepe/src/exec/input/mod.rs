@@ -10,12 +10,12 @@ use std::sync::Arc;
 
 pub use pepe_lib::editor::input_field::{Preedit, TextInput};
 use pepe_lib::editor::split_tree::PaneId;
-use pepe_ui::draw::parts::FilesHeaderSpot;
 use pepe_ui::draw::parts::{
     BranchFormSpot, BranchesSpot, ChangeCardSpot, ChangesSpot, CommitGuardButton, DiffTabSpot,
     FinderSpot, MergeSpot, OutputSpot, PreviewSpot, RenamePreviewSpot, RequestsSpot, SettingsSpot,
     ToastSpot, TooltipCard, UpdateCardSpot, ViewerSpot,
 };
+use pepe_ui::draw::parts::{FilesHeaderSpot, LanguageListSpot, RuleMenuSpot};
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon, ResizeDirection};
@@ -122,6 +122,12 @@ pub enum HitSpot {
     DialogEdge(ResizeDirection),
     /// Сообщение строки статуса, которое открывает журнал.
     Notice,
+    /// Название языка в строке статуса.
+    Language,
+    /// Место списка языков показанного файла.
+    LanguageList(LanguageListSpot),
+    /// Место меню правила для файлов, похожих на показанный.
+    RuleMenu(RuleMenuSpot),
     /// Кодировка в строке статуса.
     Encoding,
     /// Ход работы в строке статуса, которую можно остановить: под указателем у него виден крестик.

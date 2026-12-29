@@ -429,10 +429,11 @@ fn generated(folders: &[Folder]) -> String {
         });
         writeln!(
             out,
-            "    Description {{\n        title: {:?},\n        server_id: {:?},\n        \
+            "    Description {{\n        name: {:?},\n        title: {:?},\n        server_id: {:?},\n        \
              module: Language::{module},\n        comment: {},\n        indentation: {},\n        \
              parser: {},\n        format: {},\n        formatter: {},\n        has_range_format: {},\n        hover: {},\n        has_docblocks: {},\n        doc_line_comments: &{:?},\n        nodes: NodeKinds {{ imports: &{:?}, \
              interfaces: &{:?}, methods: &{:?} }},\n        grammar: {},\n        template: {},\n        content: {},\n    }},",
+            folder.name,
             required(&folder.name, &folder.table, "name"),
             folder.text("server_id").unwrap_or(&folder.name),
             comment(folder),

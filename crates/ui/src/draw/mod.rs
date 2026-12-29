@@ -42,7 +42,7 @@ pub use fonts::{
     face::{FONT_SIZE, Face},
 };
 pub use geom::{PixelRect, Rect, scaled};
-pub use icons::{Icon, Size, file_icon};
+pub use icons::{Icon, Size, file_icon, language_icon};
 pub use label::{CutLabel, Fit, Label, LabelRow};
 pub use overlays::{FloatingShape, Signature, TooltipLabel, divider, text_tooltip};
 pub use parts::{ChipState, FieldLayout, InputView, NameColors, name_color};

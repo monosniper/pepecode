@@ -2,7 +2,7 @@
 
 use pepe_core::{IndentStyle, Indentation};
 use pepe_lib::{
-    files::untitled::{is_untitled, untitled_title},
+    files::untitled::untitled_title,
     infra::{panics::internal_error, util::relative},
     viewers::{kind::media_type, markdown_page::is_own_page},
 };
@@ -15,13 +15,16 @@ use pepe_ui::{
     text::{CountNoun, Phrase, UiText, t},
 };
 
-use super::view::{NoticeView, STATUS_AREA, work_label};
+use super::{
+    languages::LANGUAGES_AREA,
+    view::{NoticeView, STATUS_AREA, work_label},
+};
 use crate::{
     config::view::Language,
     exec::{
         ViewReader,
         input::HitSpot,
-        view::{ActivityView, Point, Project, Rect, WorkIndicator},
+        view::{ActivityView, Area, Point, Project, Rect, WorkIndicator},
     },
     panes::view::ShownFiles,
     search::view::Prompt,
@@ -51,9 +54,11 @@ struct TextSummary {
     /// Ошибки и предупреждения.
     problems: (usize, usize),
     items: Vec<String>,
+    /// Номер языка среди `items`; `None` - выбирать его не для чего.
+    language: Option<usize>,
     /// Номер кодировки среди `items`.
     encoding: Option<usize>,
-    /// Работает ли сервер языка: тогда перед первым из `items` стоит точка.
+    /// Работает ли сервер языка: тогда перед его названием стоит точка.
     has_server: bool,
     position: String,
 }
@@ -68,6 +73,8 @@ pub(super) struct Bar<'a> {
     update_mark: Option<&'a UpdateMark>,
     /// Что под указателем.
     hovered: Option<HitSpot>,
+    /// Раскрыт ли список языков: тогда название языка подсвечено, как под указателем.
+    is_language_open: bool,
     /// Открытый запрос на слияние и меняет ли он показанный файл.
     request: Option<String>,
     style: &'a UiStyle,
@@ -173,11 +180,15 @@ impl TextSummary {
         let language = text
             .language()
             .map(|language| language_label(language, server))
-            .or_else(|| is_untitled(text.snapshot.path()).then(|| t(UiText::PlainText).to_owned()));
-        let mut items: Vec<String> = selection_text(caret, views)
-            .into_iter()
-            .chain(language)
-            .collect();
+            // Язык страницы самого редактора не выбирают.
+            .or_else(|| {
+                let is_own_page = is_own_page(text.snapshot.path());
+
+                (!is_own_page).then(|| t(UiText::PlainText).to_owned())
+            });
+        let mut items: Vec<String> = selection_text(caret, views).into_iter().collect();
+        let language_index = language.as_ref().map(|_| items.len());
+        items.extend(language);
         let line_break = match text.line_break {
             "\r\n" => "CRLF",
             "\r" => "CR",
@@ -200,6 +211,7 @@ impl TextSummary {
 
         TextSummary {
             items,
+            language: language_index,
             encoding,
             has_server: server.is_some(),
             position: format!("{}:{}", caret.position.line + 1, caret.cell + 1),
@@ -245,6 +257,7 @@ impl<'a> Bar<'a> {
                 .read::<UpdateNotice>(&())
                 .and_then(|notice| notice.mark.as_ref()),
             hovered: views.hovered_spot(&STATUS_AREA),
+            is_language_open: views.read::<Area>(&LANGUAGES_AREA).is_some(),
             style: views.style(),
             fonts: views.fonts(),
         }
@@ -321,7 +334,7 @@ impl<'a> Bar<'a> {
     /// соседей. В тесной строке укорачиваются путь, запрос и сообщение, а если мало и этого,
     /// пропадают сведения о тексте, начиная с левых: место есть всегда у счётчиков, хода работы и
     /// курсора. Возвращает нажимаемые участки; крестик раньше хода, в участке которого лежит.
-    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 5] {
+    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 6] {
         let (theme, ui) = (&self.style.theme, self.style.scale.ui);
         let PixelRect { width, height, .. } = self.area;
         let gap = Status::GAP * ui;
@@ -338,7 +351,7 @@ impl<'a> Bar<'a> {
                 self.paint_work_indicator(measured, activity, spinner_frame, edges) + gap
             });
         let mut right_part = DrawList::default();
-        let (encoding_item, items_left) =
+        let ([language_item, encoding_item], items_left) =
             self.paint_items(&mut right_part, left + counters_width + work_width);
         let mark_item = self.paint_update_mark(&mut right_part, items_left);
         // Левая часть кончается перед правой, а сообщение - перед ходом работы.
@@ -393,7 +406,14 @@ impl<'a> Bar<'a> {
             self.paint_stop(out, stop);
         }
 
-        [notice_item, stop_item, work_item, encoding_item, mark_item]
+        [
+            notice_item,
+            stop_item,
+            work_item,
+            language_item,
+            encoding_item,
+            mark_item,
+        ]
     }
 
     /// Рисует счётчики замечаний от левого края `left`; возвращает левый край того, что за ними.
@@ -553,8 +573,8 @@ impl<'a> Bar<'a> {
     }
 
     /// Рисует справа сведения о тексте, которые помещаются правее `min_left`, и место курсора;
-    /// возвращает участок кодировки и левый край сведений.
-    fn paint_items(&self, out: &mut DrawList, min_left: f32) -> (Option<ClickableItem>, f32) {
+    /// возвращает участки языка и кодировки и левый край сведений.
+    fn paint_items(&self, out: &mut DrawList, min_left: f32) -> ([Option<ClickableItem>; 2], f32) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let (height, summary) = (self.area.height, &self.text_summary);
         let text_width = |text: &str| self.fonts.width(Face::Caption, text, scale);
@@ -564,29 +584,37 @@ impl<'a> Bar<'a> {
             true => -Status::GAP * scale.ui,
             false => text_width(&summary.position),
         };
-        let dot_width = match summary.has_server {
-            true => scale.size(SERVER_DOT) as f32 + SERVER_DOT_GAP * scale.ui,
-            false => 0.0,
-        };
         let mut items_left = right;
         self.write(out, Face::Caption, &summary.position, right, theme.accent);
-        let mut encoding_item = None;
+        let (mut language_item, mut encoding_item) = (None, None);
+        let dot_size = scale.size(SERVER_DOT);
+        let dot_room = |index: usize| match summary.has_server && summary.language == Some(index) {
+            true => dot_size as f32 + SERVER_DOT_GAP * scale.ui,
+            false => 0.0,
+        };
         for (index, item) in summary.items.iter().enumerate().rev() {
             let width = text_width(item);
             let left = right - Status::GAP * scale.ui - width;
-            let item_left = left - if index == 0 { dot_width } else { 0.0 };
+            let dot_room = dot_room(index);
+            let item_left = left - dot_room;
             // В узком окне остаются сведения, которые поместились.
             if item_left < min_left {
                 break;
             }
             (right, items_left) = (left, item_left);
             let mut color = theme.muted;
-            if summary.encoding == Some(index) {
+            let clickable = match Some(index) {
+                index if index == summary.language => Some((HitSpot::Language, &mut language_item)),
+                index if index == summary.encoding => Some((HitSpot::Encoding, &mut encoding_item)),
+                _ => None,
+            };
+            if let Some((spot, item)) = clickable {
                 let (padding, item_height) =
                     (Status::ITEM_PAD * scale.ui, scale.size(Status::ITEM));
                 let top = (height as i32 - item_height as i32) / 2;
-                let edges = (right - padding, right + width + padding);
-                if self.hovered == Some(HitSpot::Encoding) {
+                let edges = (right - dot_room - padding, right + width + padding);
+                let is_open = spot == HitSpot::Language && self.is_language_open;
+                if self.hovered == Some(spot) || is_open {
                     let radius = Status::ITEM_RADIUS * scale.ui;
                     out.round(
                         edges,
@@ -596,18 +624,18 @@ impl<'a> Bar<'a> {
                     );
                     color = theme.text;
                 }
-                encoding_item = Some((HitSpot::Encoding, edges, (top, item_height)));
+                *item = Some((spot, edges, (top, item_height)));
             }
             self.write(out, Face::Caption, item, right, color);
-            if index == 0 && summary.has_server {
-                let dot_size = scale.size(SERVER_DOT);
-                let dot_left = right - SERVER_DOT_GAP * scale.ui - dot_size as f32;
+            if dot_room > 0.0 {
+                let dot_left = right - dot_room;
                 let top = (height as i32 - dot_size as i32) / 2;
                 let edges = (dot_left, dot_left + dot_size as f32);
                 out.round(edges, (top, dot_size), dot_size as f32, theme.success);
+                right -= dot_room;
             }
         }
 
-        (encoding_item, items_left)
+        ([language_item, encoding_item], items_left)
     }
 }

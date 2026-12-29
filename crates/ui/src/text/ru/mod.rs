@@ -259,6 +259,48 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::NoLigatures => "без лигатур",
         UiText::FindFont => "Найти шрифт по имени",
         UiText::MonospacedFonts => "Моноширинные шрифты системы",
+        UiText::EmptyPattern => "пустой шаблон",
+        UiText::BadPatternPart => "в пути шаблона пустая часть, . или ..",
+        UiText::UnclosedPatternSet => "не закрыта скобка [",
+        UiText::EmptyPatternSet => "в скобках [] нет символов",
+        UiText::RuleWithoutLanguage => "не выбран язык",
+        UiText::FileRules => "Привязка файлов",
+        UiText::FileRulesNote => "шаблон пути → язык",
+        UiText::ForThisProject => "Для этого проекта",
+        UiText::ForAllProjects => "Для всех",
+        UiText::PatternColumn => "Шаблон пути",
+        UiText::RuleLanguage => "Язык",
+        UiText::ResultLanguage => "Язык результата",
+        UiText::ResultPlaceholder => "Результат",
+        UiText::AddRule => "Добавить правило",
+        UiText::DeleteRule => "Удалить правило",
+        UiText::RulesOrderNote => "Правила проверяются сверху вниз, первое совпавшее побеждает; правила проекта - раньше общих",
+        UiText::RulesPatternNote => "От корня проекта: `deploy/*.conf`, или имя файла: `*.inc` · `*` - часть имени, `**` - любые директории, `?` - один символ",
+        UiText::RulesStoredIn => "Хранятся в",
+        UiText::FindLanguage => "Найти язык",
+        UiText::TemplateLanguages => "Шаблоны",
+        UiText::HasResultLanguage => "есть результат",
+        UiText::ResultByFile => "Определять по файлу",
+        UiText::AlwaysOpenAs => "Всегда открывать такие файлы как…",
+        UiText::WhichFiles => "Какие файлы",
+        UiText::ByExtension => "По расширению",
+        UiText::ByFileName => "По имени",
+        UiText::ByPath => "По пути",
+        UiText::WhereToStoreRule => "Где хранить правило",
+        UiText::ThenChooseLanguage => "Затем выбор языка в этом же списке",
+        UiText::RuleAdded => "Правило добавлено",
+        UiText::OpenRules => "Открыть правила",
+        UiText::NoProjectForRules => "Без открытого проекта правил проекта нет",
+        UiText::NoProjectSettingsYet => {
+            "файл настроек проекта появится вместе с первым правилом проекта"
+        }
+        UiText::ProjectSettingsTemplate => "\
+# Настройки этого проекта PepeCode: они важнее настроек пользователя и действуют у всех, кто
+# открыл проект. Строка - `ключ = значение`, решётка начинает комментарий.
+
+# Язык файлов по шаблону пути: file_language = шаблон -> язык, у языка шаблонов ещё и
+# язык результата. Правила проверяются сверху вниз, первое совпавшее побеждает.
+",
         UiText::EditorGroup => "Редактор",
         UiText::InlayHints => "Подсказки в коде",
         UiText::InlayHintsNote => "Имена параметров, типы и другое - от языкового сервера",
@@ -439,6 +481,14 @@ language.rust = on
 # server.php.install = package системный-пакет
 # Имя сервера в окошке установки и проверке окружения:
 # server.php.name = имя
+
+# Язык файлов по шаблону пути - важнее имени и содержимого файла: шаблон -> язык, у языка
+# шаблонов ещё и язык результата. Язык - именем, как в language.<язык>. Шаблон без / - имя
+# файла, с / - путь от корня проекта; * - часть имени, ** - любые директории, ? - один символ,
+# [abc] - один из символов. Строк бывает несколько: проверяются сверху вниз, первая совпавшая
+# побеждает. Правила из .pepe/settings.conf в корне проекта проверяются раньше.
+# file_language = deploy/*.conf -> nginx
+# file_language = config/*.json.erb -> erb -> json
 
 # Узел GitLab раздела Подключения; без него берётся узел удалённого репозитория проекта. Токен из
 # переменной окружения GITLAB_TOKEN отправляется только на этот узел.

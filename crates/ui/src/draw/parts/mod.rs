@@ -19,6 +19,7 @@ pub(crate) mod find;
 pub(crate) mod finder;
 mod history;
 pub(crate) mod key_chip;
+pub(crate) mod language_list;
 pub(crate) mod list;
 pub(crate) mod markdown;
 pub(crate) mod merge;
@@ -85,6 +86,10 @@ pub use finder::{
 };
 pub use history::{CommitRow, HistoryLayout, HistorySpot, HistoryView, commit_row_height};
 pub use key_chip::{ChipState, KEY_CHIP_HEIGHT, KeyChip};
+pub use language_list::{
+    LanguageListFoot, LanguageListLayout, LanguageListSpot, LanguageListView, LanguageOption,
+    LanguageRow, RuleMenuLayout, RuleMenuSpot, RuleMenuView, RulePattern,
+};
 pub use list::{
     EMPTY_LIST_TEXT, LIST_FOOTER_HEIGHT, ROW_BUTTON_ROOM, RowBackground, RowColors, RowState,
     Surface, visible_rows,
@@ -125,8 +130,9 @@ pub use settings::keys::view::{
 };
 pub use settings::layout::settings_area;
 pub use settings::view::{
-    Body, Card, Control, RowPart, SETTING_ROW_HEIGHT, SETTINGS_MIN_SIZE, SelectValue, SettingRow,
-    SettingsPart, SettingsView, form_extent, form_spans,
+    Body, Card, Control, RowPart, RuleSelect, RuleSwitch, RuleView, SETTING_ROW_HEIGHT,
+    SETTINGS_MIN_SIZE, SelectValue, SettingRow, SettingsPart, SettingsView, form_extent,
+    form_spans,
 };
 pub use settings::{SettingsLayout, SettingsSpot};
 pub use spinner::{SPINNER_FRAMES, spinner};

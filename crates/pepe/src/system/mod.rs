@@ -28,6 +28,7 @@ use std::{
 };
 
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
+use pepe_lib::config::settings::SettingsWrite;
 pub use pepe_lib::diag::{
     CheckResults,
     checks::{CheckJob, CheckTarget},
@@ -182,13 +183,8 @@ pub trait System: Trash + Send + Sync {
     ) -> Result<FileStamp, WriteError>;
     /// Текст файла настроек `file`.
     fn read_settings(&self, file: &Path) -> io::Result<String>;
-    /// Записывает значения в файл настроек `file`; `None` удаляет строки ключа. Возвращает новый
-    /// текст файла или текст отказа.
-    fn write_settings(
-        &self,
-        file: &Path,
-        values: &[(String, Option<String>)],
-    ) -> Result<String, String>;
+    /// Записывает значения в файл настроек. Возвращает новый текст файла или текст отказа.
+    fn write_settings(&self, write: &SettingsWrite) -> Result<String, String>;
     /// Пишет аварийную копию правленого текста и истории его правок в каталог восстановления проекта
     /// `root` взамен прежней копии этого окна; `false` - не записана, о чём сказано в журнале.
     fn rescue(&self, root: &Path, text: &Snapshot, history: Option<&EditHistory>) -> bool;

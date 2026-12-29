@@ -135,8 +135,68 @@ impl SettingsScreen {
                 });
                 cx.query(query, SettingsScreenMsg::LinkOpened);
             }
+            RowEffect::SwitchRules(scope) => self.switch_rules(scope, cx),
+            RowEffect::EditRule(id) => self.edit_pattern(id, cx),
+            RowEffect::AddRule => self.add_rule(cx),
+            RowEffect::OpenRulesFile => cx.send(match self.shows_project_rules(cx) {
+                true => ConfigMsg::OpenProjectFile,
+                false => ConfigMsg::OpenFile,
+            }),
             RowEffect::Nothing => {}
         }
+    }
+
+    /// Действие строки `row` раздела "Языки".
+    fn language_action_at(&self, row: usize, cx: &Cx<Self>) -> Option<RowAction> {
+        let inputs = self.screen_inputs(&cx.views())?;
+        let rows = self.rows(LANGUAGES, &inputs, &EMPTY_INPUTS);
+
+        rows.get(row).map(|row| row.action)
+    }
+
+    /// Щелчок в разделе "Языки" кончает правку шаблона, если он не в том же поле. Строки от этого
+    /// сдвигаются, поэтому возвращает место, где теперь то, по чему щёлкнули.
+    fn leave_pattern(
+        &mut self,
+        spot: Option<SettingsSpot>,
+        cx: &mut Cx<Self>,
+    ) -> Option<SettingsSpot> {
+        let row = match spot {
+            Some(SettingsSpot::Field(row) | SettingsSpot::Spot(SettingsPart::Row(row, _))) => row,
+            _ => {
+                self.submit_pattern(cx);
+                self.drop_empty_rule(cx);
+
+                return spot;
+            }
+        };
+        let action = self.language_action_at(row, cx);
+        let active_row = (self.screen.get(&()))
+            .filter(|screen| screen.rules.is_pattern_edited())
+            .map(|screen| screen.row);
+        match spot {
+            Some(SettingsSpot::Field(_)) if active_row == Some(row) => return spot,
+            // Стираемое правило не записывают.
+            Some(SettingsSpot::Spot(SettingsPart::Row(_, Some(RowPart::Delete))))
+                if active_row == Some(row) =>
+            {
+                return spot;
+            }
+            _ => self.submit_pattern(cx),
+        }
+        if action != Some(RowAction::Rule(None)) {
+            self.drop_empty_rule(cx);
+        }
+        let inputs = self.screen_inputs(&cx.views())?;
+        let rows = self.rows(LANGUAGES, &inputs, &EMPTY_INPUTS);
+        let row = rows.iter().position(|row| Some(row.action) == action)?;
+
+        spot.map(|spot| match spot {
+            SettingsSpot::Spot(SettingsPart::Row(_, part)) => {
+                SettingsSpot::Spot(SettingsPart::Row(row, part))
+            }
+            _ => SettingsSpot::Field(row),
+        })
     }
 
     /// Закрывает экран и просит `Updates` показать вкладку со списком изменений.
@@ -159,6 +219,16 @@ impl SettingsScreen {
         if screen.font_list.is_some() {
             return self.click_with_font_list((spot, point, clicks), cx);
         }
+        if screen.rules.is_list_open() {
+            return self.click_with_language_list((spot, point, clicks), cx);
+        }
+        let spot = match section {
+            LANGUAGES => self.leave_pattern(spot, cx),
+            _ => spot,
+        };
+        let Some(screen) = self.screen.get(&()) else {
+            return;
+        };
         let is_edited_field = screen.gitlab.is_some()
             && matches!(spot, Some(SettingsSpot::Field(index)) if index == screen.row);
         if !is_edited_field {
@@ -175,12 +245,28 @@ impl SettingsScreen {
                 if let Some(screen) = self.screen.get_mut(&(), cx) {
                     screen.row = row;
                 }
+                if section == LANGUAGES
+                    && let Some(part) = part
+                    && let Some(RowAction::Rule(id)) = self.language_action_at(row, cx)
+                {
+                    self.press_rule((id, part), cx);
+                    return self.sync_field(cx);
+                }
                 if part == Some(RowPart::Link) {
                     return self.open_page(UpdatesMsg::OpenNews, cx);
                 }
                 let change = match part {
                     Some(RowPart::Less) => (-1, None),
-                    Some(RowPart::More | RowPart::Link) | None => (1, None),
+                    Some(
+                        RowPart::More
+                        | RowPart::Link
+                        | RowPart::Grip
+                        | RowPart::Language
+                        | RowPart::Result
+                        | RowPart::Delete
+                        | RowPart::Blank,
+                    )
+                    | None => (1, None),
                     Some(RowPart::Pick(card)) => (1, Some(card)),
                 };
                 self.apply_row((section, row), change, cx);
@@ -194,7 +280,10 @@ impl SettingsScreen {
                     cx.capture_pointer(capture);
                 }
             }
-            Some(SettingsSpot::Spot(SettingsPart::Font(_) | SettingsPart::FontList)) | None => {}
+            Some(SettingsSpot::Spot(
+                SettingsPart::Font(_) | SettingsPart::FontList | SettingsPart::Languages(_),
+            ))
+            | None => {}
         }
         self.sync_field(cx);
     }
@@ -217,8 +306,15 @@ impl SettingsScreen {
             if let Some(screen) = self.screen.get_mut(&(), cx) {
                 screen.row = index;
             }
-            return self.apply_row((section, index), (1, None), cx);
+            self.apply_row((section, index), (1, None), cx);
+            // Поле шаблона стоит на месте: курсор сразу встаёт туда, куда щёлкнули.
+            if section != LANGUAGES {
+                return;
+            }
         }
+        let Some(screen) = self.screen.get(&()) else {
+            return;
+        };
         let Some(field_layout) = self.field_layout(screen, &inputs, index, cx.now) else {
             return;
         };
@@ -250,6 +346,13 @@ impl SettingsScreen {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
+        if self
+            .screen
+            .get(&())
+            .is_some_and(|it| it.rules.is_dragging())
+        {
+            return self.drag_rule(point, cx);
+        }
         let fonts_and_scale = (inputs.views.fonts(), inputs.style.scale);
         if let Some(field_layout) = self.pressed_field()
             && let Some(screen) = self.screen.get_mut(&(), cx)
@@ -280,6 +383,9 @@ impl SettingsScreen {
         };
         if screen.font_list.is_some() {
             return self.scroll_font_list(wheel, cx);
+        }
+        if screen.rules.is_list_open() {
+            return self.scroll_language_list(wheel, cx);
         }
         let (total_height, visible_height, row_edges) = self.column_extent(screen, &inputs);
         let line_height = inputs.style.line() as f64;

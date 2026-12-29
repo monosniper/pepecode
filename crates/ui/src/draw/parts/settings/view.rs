@@ -4,7 +4,8 @@
 //! строки высотой 32 в рамке колонкой не шире 760. У раздела "Клавиши" свой вид (`keys`).
 
 use crate::draw::{
-    InputView, PixelRect,
+    Icon, InputView, PixelRect,
+    parts::language_list::{LanguageListSpot, LanguageListView},
     parts::settings::{
         about::AboutView,
         connections::ConnectionsView,
@@ -38,6 +39,49 @@ pub enum Control {
     StatusIcon(bool),
     /// Карточки тем или стилей и номер выбранной.
     Cards(Vec<Card>, usize),
+    /// Заголовок группы с переключателем справа: чьи правила показаны.
+    RuleSwitch(RuleSwitch),
+    /// Подписи колонок над правилами.
+    RuleHeads,
+    /// Правило "шаблон пути → язык".
+    Rule(RuleView),
+    /// Кнопка без рамки под списком: добавить строку.
+    AddRow,
+    /// Путь файла, где лежат правила: он открывает файл.
+    FilePath(String),
+}
+
+/// Переключатель "для этого проекта / для всех".
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleSwitch {
+    /// Сколько правил у проекта и сколько общих.
+    pub counts: [usize; 2],
+    pub chosen: usize,
+    pub has_project: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleView {
+    pub pattern: String,
+    /// Почему правило не действует: строка под ним и красная рамка у шаблона.
+    pub problem: Option<String>,
+    pub language: RuleSelect,
+    /// Язык результата; он есть только у языка шаблонов.
+    pub result: Option<RuleSelect>,
+    /// Правило можно перетащить: оно уже записано.
+    pub is_movable: bool,
+    pub is_dragged: bool,
+    /// Черта, куда встанет перетаскиваемое: под этой строкой (`true`) или над ней.
+    pub drop_line: Option<bool>,
+}
+
+/// Значение выбора языка в правиле.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleSelect {
+    pub icon: Option<Icon>,
+    pub text: String,
+    /// Язык не выбран: `text` - подсказка.
+    pub is_empty: bool,
 }
 
 /// Значение строки с выбором из списка.
@@ -95,6 +139,8 @@ pub enum SettingsPart {
     Font(usize),
     /// Место списка шрифтов между строками и полем.
     FontList,
+    /// Место списка языков, раскрытого у правила.
+    Languages(LanguageListSpot),
 }
 
 /// Часть строки раздела.
@@ -108,6 +154,13 @@ pub enum RowPart {
     More,
     /// Ссылка в строке обновления раздела "О программе".
     Link,
+    /// Части правила: ручка, выбор языка и языка результата, кнопка удаления.
+    Grip,
+    Language,
+    Result,
+    Delete,
+    /// Место строки, где нечего нажать.
+    Blank,
 }
 
 /// Содержимое раздела: строки, вкладка "Клавиши", раздел "Подключения" или "О программе".
@@ -134,6 +187,8 @@ pub struct SettingsView<'a, A> {
     pub editing: Option<InputView<'a>>,
     /// Раскрытый список шрифтов кода.
     pub font_list: Option<FontListView<'a>>,
+    /// Список языков, раскрытый у правила: строка, её часть и сам список.
+    pub languages: Option<(usize, RowPart, LanguageListView<'a>)>,
 }
 
 impl<A> SettingsView<'_, A> {
@@ -181,6 +236,15 @@ pub(crate) const NOTE: f32 = 20.0;
 pub(crate) const THEME_CARD: (f32, f32) = (134.0, 158.0);
 pub(crate) const STYLE_CARD: (f32, f32) = (181.0, 148.0);
 pub(crate) const CARD_GAP: f32 = 12.0;
+/// Группа правил: заголовок с переключателем, подписи колонок, строка правила с промежутком после
+/// неё, добавка с причиной ошибки, кнопка под списком, строка с путём файла.
+pub(crate) const RULE_SWITCH: f32 = 36.0;
+pub(crate) const RULE_HEADS: f32 = 26.0;
+pub(crate) const RULE: f32 = 36.0;
+pub(crate) const RULE_GAP: f32 = 2.0;
+pub(crate) const RULE_PROBLEM: f32 = 18.0;
+pub(crate) const ADD_ROW: f32 = 28.0;
+pub(crate) const FILE_PATH: f32 = 24.0;
 /// Размеры управления в строке: высота (`control-sm`), переключатель, ширина значения с кнопками,
 /// поля.
 pub(crate) const CONTROL: f32 = 24.0;
