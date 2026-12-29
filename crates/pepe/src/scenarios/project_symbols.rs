@@ -539,6 +539,7 @@ fn symbol_of_the_former_project_is_not_opened() {
         h.settle();
         h.key("Enter");
         let finished_works = h.run_works();
+        assert!(!finished_works.is_empty(), "файл читается");
         let root = h.path("другой");
         std::fs::create_dir_all(&root).unwrap();
         h.exec.set_project(root);

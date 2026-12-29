@@ -68,6 +68,39 @@ fn button_names(dialog: &DialogView) -> Vec<&str> {
         .collect()
 }
 
+/// Файл переехал, пока читался: он открывается по новому пути.
+#[test]
+fn file_moved_while_it_is_read_opens_at_its_new_path() {
+    in_both_orders(&[("a.txt", "а\n")], |h| {
+        h.ask_open("a.txt", false);
+        let finished_reads = h.run_works();
+        h.rename("a.txt", "b.txt");
+        h.finish(finished_reads);
+        h.settle();
+        assert_eq!(h.tabs(), "!*b.txt|");
+        assert_eq!(h.text("b.txt"), "а\n");
+    });
+}
+
+/// Перенос строк, выбранный для закрытого файла, переезжает вместе с ним.
+#[test]
+fn wrap_of_a_closed_file_moves_with_it() {
+    in_both_orders(&[("a.txt", &"слово ".repeat(200))], |h| {
+        h.open("a.txt", false);
+        let row_count = |h: &Harness, name: &str| h.rows(&h.text_area(name)).len();
+        let unwrapped_count = row_count(h, "a.txt");
+        h.key("Alt+Z");
+        h.settle();
+        let wrapped_count = row_count(h, "a.txt");
+        assert!(wrapped_count > unwrapped_count);
+        h.close("a.txt");
+        h.rename("a.txt", "b.txt");
+        h.settle();
+        h.open("b.txt", false);
+        assert_eq!(row_count(h, "b.txt"), wrapped_count);
+    });
+}
+
 /// Изменённый на диске файл не читается: без правок об этом один раз сказано в строке статуса, а
 /// при правках появляется вопрос.
 #[test]

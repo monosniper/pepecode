@@ -14,7 +14,11 @@ use pepe_lib::{
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
-    exec::{ComponentId, view::Project},
+    exec::{
+        ComponentId,
+        input::HitSpot,
+        view::{Point, Project},
+    },
     panes::{msg::TabOrder, view::PaneTabs},
     session::{
         msg::SessionMsg,
@@ -784,6 +788,50 @@ fn welcome_keys_pick_open_and_forget() {
     }
 }
 
+/// Список недавних не записан: проект вернётся в него при следующем запуске, и об этом сказано.
+#[test]
+fn unsaved_list_of_projects_is_told_about() {
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(is_order_reversed);
+        h.key("Down");
+        // На месте файла каталог: ни прочесть, ни записать.
+        let file = h.state_file("recent");
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        h.key("Delete");
+        h.settle();
+        assert_eq!(
+            h.notice().map(|it| it.1),
+            Some(pepe_ui::draw::parts::Tone::Error)
+        );
+    }
+}
+
+/// Подсказка крестика стоит у него, а не посередине экрана.
+#[test]
+fn tooltip_of_the_cross_is_next_to_it() {
+    for is_order_reversed in [false, true] {
+        let mut h = window_without_project(is_order_reversed);
+        let row = h.label(&WELCOME, "p1");
+        let cross = (0..800)
+            .map(|x| Point {
+                x: f64::from(x),
+                y: row.y,
+            })
+            .find(|&at| {
+                h.exec.move_pointer(at);
+                let target = h.see::<crate::exec::view::PointerTarget>(&()).unwrap();
+
+                matches!(target.hovered, Some((_, HitSpot::RemoveRow(_))))
+            });
+        let cross = cross.expect("крестик найден");
+        h.wait(3000);
+        let tooltip = h.see::<crate::exec::view::Tooltip>(&()).unwrap();
+        let anchor = tooltip.as_ref().expect("подсказка показана").anchor;
+        assert!(anchor.contains(cross) && anchor.width < 60.0, "{anchor:?}");
+    }
+}
+
 #[test]
 fn held_delete_forgets_one_project() {
     for is_order_reversed in [false, true] {
@@ -832,6 +880,14 @@ fn selected_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
         h.key("Ctrl+O");
         h.settle();
         assert!(h.launched().is_empty(), "передумал - ничего");
+        assert_eq!(h.notice(), None);
+        h.fail_file_dialog(Some("портала нет"));
+        h.key("Ctrl+O");
+        h.settle();
+        assert!(
+            h.notice()
+                .is_some_and(|(text, _)| text.contains("портала нет"))
+        );
     }
 }
 
@@ -1658,6 +1714,30 @@ fn tab_of_an_unavailable_file_stays_in_the_session() {
         h.key("Right");
         pass_save_deadline(&mut h);
         assert!(!read_session(&h).unwrap().contains(&unavailable));
+    }
+}
+
+/// Последний файл сеанса не открылся: порядок вкладок прошлого сеанса больше ни на что не влияет.
+#[test]
+fn order_of_the_session_ends_with_its_last_unread_file() {
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let session_file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(h.path("петля.rs"), h.path("петля.rs")).unwrap();
+        let tab = |name: &str| format!("tab {}\n", h.path(name).display());
+        fs::write(
+            &session_file,
+            [tab("a.rs"), tab("b.rs"), tab("петля.rs")].concat(),
+        )
+        .unwrap();
+        h.begin();
+        h.close("a.rs");
+        assert_eq!(h.tabs().matches(".rs").count(), 1);
+        h.open("a.rs", false);
+        let tabs = h.tabs();
+        assert!(tabs.find("b.rs") < tabs.find("a.rs"), "{tabs}");
     }
 }
 

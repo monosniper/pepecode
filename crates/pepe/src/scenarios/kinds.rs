@@ -38,11 +38,11 @@ use crate::{
     },
     preview::view::{PreviewPane, preview_area},
     system::{
-        ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, FormatError, FormatJob, HighlightRequest, InstallResult,
-        Installable, MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
-        Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent,
-        ServerStart, System, Trash, UnpackedArchive, WatchEvent, WriteError,
+        CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
+        FormatError, FormatJob, HighlightRequest, InstallResult, Installable, MergeRequest,
+        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestInfo,
+        Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent, ServerStart, System, Trash,
+        UnpackedArchive, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -243,7 +243,12 @@ impl System for PanickingSystem {
     fn create(&self, _: &Path, _: &str) -> io::Result<()> {
         panic_always()
     }
-    fn write(&self, _: &Snapshot, _: bool) -> Result<FileStamp, WriteError> {
+    fn write(
+        &self,
+        _: &Snapshot,
+        _: bool,
+        _: Option<Option<FileStamp>>,
+    ) -> Result<FileStamp, WriteError> {
         panic_always()
     }
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
@@ -267,7 +272,7 @@ impl System for PanickingSystem {
     fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) -> bool {
         panic_always()
     }
-    fn update_state(&self, _: &Path, _: &dyn Fn(&[u8]) -> Vec<u8>) {
+    fn update_state(&self, _: &Path, _: &dyn Fn(&[u8]) -> Vec<u8>) -> bool {
         panic_always()
     }
     fn is_dir(&self, _: &Path) -> bool {
@@ -276,13 +281,13 @@ impl System for PanickingSystem {
     fn home(&self) -> Option<PathBuf> {
         panic_always()
     }
-    fn choose_folder(&self) -> Option<PathBuf> {
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
         panic_always()
     }
     fn choose_save_path(&self, _: &SaveDialog) -> Result<Option<PathBuf>, String> {
         panic_always()
     }
-    fn choose_program(&self, _: &str) -> Option<PathBuf> {
+    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, String> {
         panic_always()
     }
     fn lfs_pointers(&self, _: &Path) -> Vec<PathBuf> {
@@ -335,25 +340,10 @@ impl System for PanickingSystem {
     fn cancel_request(&self, _: SubscriptionId, _: RequestId) {
         panic_always()
     }
-    fn create_transcript(&self, _: &Path, _: &str) -> Result<PathBuf, String> {
-        panic_always()
-    }
-    fn start_chat(&self, _: ChatStart, _: SubscriptionSender<ChatEvent>) {
-        panic_always()
-    }
-    fn send_to_chat(&self, _: SubscriptionId, _: &str) {
-        panic_always()
-    }
-    fn answer_permission(&self, _: SubscriptionId, _: &str, _: Option<Value>) {
-        panic_always()
-    }
-    fn saved_chats(&self, _: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-        panic_always()
-    }
     fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, String> {
         panic_always()
     }
-    fn check_environment(&self, _: (&str, &str), _: &[ServerEntry]) -> Vec<Requirement> {
+    fn check_environment(&self, _: &str, _: &[ServerEntry]) -> Vec<Requirement> {
         panic_always()
     }
     fn install(&self, _: Installable) -> InstallResult {
@@ -401,7 +391,13 @@ impl System for PanickingSystem {
     fn working_tree(&self, _: &Path, _: &Path) -> Result<String, String> {
         panic_always()
     }
-    fn make_point(&self, _: &Path, _: &Path, _: &str) -> Result<crate::system::SavedPoint, String> {
+    fn make_point(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &str,
+        _: &crate::system::Observer,
+    ) -> Result<Option<crate::system::SavedPoint>, String> {
         panic_always()
     }
     fn line_counts(&self, _: &Path, _: &[PathBuf]) -> Vec<usize> {
@@ -470,7 +466,7 @@ impl System for PanickingSystem {
 /// случилось.
 fn work_losing_thread(h: &mut Harness, lost_work: &str) -> usize {
     let mut lost_count = 0;
-    loop {
+    for _ in 0..MAX_WORK_ROUNDS {
         let works = h.exec.take_works();
         let is_idle = works.is_empty();
         let finished_works = works
@@ -488,6 +484,7 @@ fn work_losing_thread(h: &mut Harness, lost_work: &str) -> usize {
             return lost_count;
         }
     }
+    panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов");
 }
 
 /// Если поток кадра видео потерян, вкладка сообщает "кадр не получен" и больше ничего не ждёт.

@@ -46,6 +46,8 @@ pub enum Phrase<'a> {
     SavedTo(&'a dyn Display),
     /// Системное окно сохранения не открылось.
     NoSaveDialog(&'a dyn Display),
+    /// Системное окно выбора директории или программы не открылось.
+    NoFileDialog(&'a dyn Display),
     /// Не ответила служба системы, без которой действие невозможно.
     NeedsService {
         service: &'a dyn Display,
@@ -214,7 +216,6 @@ pub enum Phrase<'a> {
     },
     ExitCode(i32),
     Seconds(&'a dyn Display),
-    ClaudeAsks(&'a dyn Display),
     PageOf {
         page: usize,
         pages: usize,
@@ -349,7 +350,12 @@ pub enum Phrase<'a> {
     /// Проверено сегодня в это время.
     CheckedToday(u8, u8),
     /// Проверено в этот день: месяц и день, час и минута.
-    CheckedOn((u8, u8), (u8, u8)),
+    CheckedOn {
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+    },
     CheckFailed(&'a dyn Display),
     UpdateFailedBecause(&'a dyn Display),
     /// Нет связи с узлом.
@@ -443,21 +449,9 @@ pub enum Phrase<'a> {
     BranchIs(&'a dyn Display),
     Locals(usize),
     BadBranchName(&'a dyn Display),
-    ChatRefusal(&'a dyn Display),
-    ChatHook {
-        hook: &'a dyn Display,
-        code: i64,
-        output: &'a dyn Display,
-    },
     NoTrashUndo(&'a dyn Display),
     InstallMayGoOn(&'a dyn Display),
     WatchStopped(&'a dyn Display),
-    ChatPermission(&'a dyn Display),
-    HiddenLines {
-        text: &'a dyn Display,
-        lines: usize,
-    },
-    ChatError(&'a dyn Display),
     /// Файл больше предела сервера языка, в мегабайтах.
     FileTooLargeForServer(usize),
     ServerNotAsked(&'a dyn Display),
@@ -505,7 +499,6 @@ pub enum Phrase<'a> {
         program: &'a dyn Display,
         megabytes: usize,
     },
-    LineSkipped(u64),
     PictureTooBig {
         width: usize,
         height: usize,
@@ -528,7 +521,10 @@ pub enum Phrase<'a> {
         encoding: &'a dyn Display,
     },
     /// Номер перегрузки в подсказке параметров и их число.
-    Overload(usize, usize),
+    Overload {
+        number: usize,
+        total: usize,
+    },
     /// Сегмент изменённых действий вкладки "Клавиши" и их число.
     ChangedActs(usize),
     /// Сегмент действий с ошибками в файле настроек и их число.
@@ -644,7 +640,7 @@ pub enum Phrase<'a> {
         files: usize,
     },
     ConflictsInFile {
-        value: usize,
+        conflicts: usize,
     },
     /// Точка поставлена; сколько дней она хранится.
     PointMade {

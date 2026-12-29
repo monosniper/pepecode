@@ -1,7 +1,6 @@
 //! Всё, чем редактор обращается к машине: типаж `System`, его настоящая реализация, окно и потоки
 //! работ.
 
-mod chat_processes;
 mod clipboard;
 mod folder_watcher;
 mod grammar_pool;
@@ -29,7 +28,6 @@ use std::{
 };
 
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
-pub use pepe_lib::chat::ChatUpdate;
 pub use pepe_lib::diag::{
     CheckResults,
     checks::{CheckJob, CheckTarget},
@@ -72,13 +70,12 @@ use pepe_ui::{markdown::Block, picture::Picture, syntax::FileHighlight, text::Ui
 use serde_json::Value;
 
 #[cfg(test)]
-pub(crate) use chat_processes::saved_chats;
-#[cfg(test)]
 pub(crate) use clipboard::SystemClipboard;
 pub use clipboard::{ClipboardRead, ClipboardReadFn, ClipboardText};
 pub use grammar_pool::GrammarPool;
 #[cfg(feature = "measure")]
 pub use headless::HeadlessWindow;
+pub(crate) use launch::EMPTY_WINDOW_FLAG;
 pub use launch::{Launch, dirs, flag_answer};
 pub use project::{ProjectMatches, ProjectQuery, Replacement};
 #[cfg(test)]
@@ -155,24 +152,6 @@ pub enum WatchEvent {
     Refused(String),
 }
 
-/// Как запустить чат: команда из настроек, рабочий каталог, номер сессии и файл стенограммы, в
-/// который дописываются ответы.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ChatStart {
-    pub command: String,
-    pub root: PathBuf,
-    pub session: String,
-    pub transcript: PathBuf,
-}
-
-/// Что пришло от процесса чата. Последним приходит `Update(ChatUpdate::Ended)`.
-#[derive(Debug)]
-pub enum ChatEvent {
-    /// Процесс запущен или не запустился.
-    Launched(Result<(), String>),
-    Update(ChatUpdate),
-}
-
 /// Операционная система. В ней же и корзина (`Trash`).
 pub trait System: Trash + Send + Sync {
     fn now(&self) -> Instant;
@@ -193,11 +172,13 @@ pub trait System: Trash + Send + Sync {
     /// Создаёт файл с текстом `text`. Файл, который уже есть, не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Пишет файл или создаёт его. Файл только для чтения пишет, только если `overwrite_read_only`.
+    /// Если к самой записи отметка файла уже не `expected`, он остаётся как есть.
     /// Возвращает отметку записанного.
     fn write(
         &self,
         snapshot: &Snapshot,
         overwrite_read_only: bool,
+        expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError>;
     /// Записывает значения в файл настроек `file`; `None` удаляет строки ключа. Возвращает новый
     /// текст файла или текст отказа.
@@ -225,16 +206,18 @@ pub trait System: Trash + Send + Sync {
     /// Заменяет файл каталога состояния на то, что `change` делает из прежнего содержимого; если
     /// файла нет, оно пустое. Другое окно в это время файл не меняет. Файл, который не прочитан,
     /// остаётся прежним; об ошибке сообщает только журналу.
-    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>);
+    /// `false` - файл не прочитан или не записан.
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) -> bool;
     fn is_dir(&self, path: &Path) -> bool;
     fn home(&self) -> Option<PathBuf>;
     /// Каталог, который пользователь выбрал в окошке системы; `None` - передумал.
-    fn choose_folder(&self) -> Option<PathBuf>;
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String>;
     /// Файл, который пользователь выбрал в системном окне сохранения; `None` - передумал. Ошибка -
     /// окно не открылось. О замене существующего файла спрашивает само окно.
     fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String>;
-    /// Показывает системное окно выбора файла программы `program`; `None` - он не выбран.
-    fn choose_program(&self, program: &str) -> Option<PathBuf>;
+    /// Показывает системное окно выбора файла программы `program`; `None` - он не выбран. Ошибка -
+    /// окно не открылось.
+    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, String>;
     /// Разбирает текст. Если `install_number` - номер установки грамматик - больше прежнего,
     /// грамматики готовятся заново. Если грамматику языка не подготовить, первый разбор вернёт
     /// ошибку, а следующие - текст без цветов. Ошибка разбора `is_background`, о котором
@@ -285,30 +268,14 @@ pub trait System: Trash + Send + Sync {
     /// Сообщает серверу, что ответ на вопрос не нужен. Он мог уже и прийти.
     fn cancel_request(&self, server: SubscriptionId, request: RequestId);
 
-    /// Создаёт стенограмму нового чата в каталоге `home`: имя файла - номер новой сессии; первая
-    /// строка - `title`.
-    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
-    /// Запускает процесс чата. Его ответы дописываются и в файл стенограммы.
-    fn start_chat(&self, start: ChatStart, sender: SubscriptionSender<ChatEvent>);
-    fn send_to_chat(&self, chat: SubscriptionId, text: &str);
-    /// Отвечает на запрос разрешения `id`; `input` - входные данные вызова, `None` - отказ.
-    fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>);
-    /// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху.
-    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String>;
-
     /// Команда запуска сервера `entry` для проекта `root`. Если его нет, сначала ставит его.
     fn find_or_install_server(
         &self,
         entry: &ServerEntry,
         root: &Path,
     ) -> Result<Vec<OsString>, String>;
-    /// Проверяет, что из нужного редактору есть на машине; `claude` - команда чата.
-    /// `programs` - команда чата и путь `git-lfs` из настроек.
-    fn check_environment(
-        &self,
-        programs: (&str, &str),
-        servers: &[ServerEntry],
-    ) -> Vec<Requirement>;
+    /// Проверяет, что из нужного редактору есть на машине; `git_lfs` - путь программы из настроек.
+    fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, installable: Installable) -> InstallResult;
     /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает
@@ -354,7 +321,8 @@ pub trait System: Trash + Send + Sync {
         toplevel: &Path,
         git_dir: &Path,
         reason: &str,
-    ) -> Result<SavedPoint, String>;
+        observer: &Observer,
+    ) -> Result<Option<SavedPoint>, String>;
     /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
     /// Переключает проект `root` на ветку `name`. С `remote` сначала забирает её с этого

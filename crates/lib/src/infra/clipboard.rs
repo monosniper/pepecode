@@ -114,6 +114,7 @@ impl Drop for Clipboard {
     fn drop(&mut self) {
         if stop(&self.requests) == StopOutcome::TimedOut {
             crate::log!("поток буфера обмена не остановился в срок");
+            crate::infra::log::flush();
             std::process::abort();
         }
     }

@@ -93,6 +93,30 @@ pub(super) enum RowAction {
     Nothing,
 }
 
+impl RowAction {
+    /// Есть ли у строки значение, которое меняют стрелками; у прочих строк - кнопка.
+    pub(super) fn has_value(self) -> bool {
+        !matches!(
+            self,
+            RowAction::OpenSettings
+                | RowAction::Gitlab
+                | RowAction::GitlabToken
+                | RowAction::Disconnect
+                | RowAction::CheckGitlab
+                | RowAction::CheckGithub
+                | RowAction::CreateToken
+                | RowAction::InstallKeyring
+                | RowAction::CheckCode(_)
+                | RowAction::AddCheck
+                | RowAction::Update
+                | RowAction::Changelog
+                | RowAction::SourceCode
+                | RowAction::Requirement
+                | RowAction::Nothing
+        )
+    }
+}
+
 /// Данные, которых нет в настройках: подписи клавиш, состояние серверов по модулям. Действия строк
 /// от них не зависят.
 pub(super) struct RowInputs<'a> {
@@ -450,14 +474,34 @@ fn formats(settings: &Settings, expanded_module: Option<usize>) -> Vec<SettingRo
     rows
 }
 
+/// Слова команды, как их поделила бы оболочка: кавычки и `\\` убраны.
+fn shell_words(command: &str) -> Vec<String> {
+    let (mut words, mut word) = (Vec::new(), None::<String>);
+    let mut quote = None;
+    let mut chars = command.chars();
+    while let Some(char) = chars.next() {
+        match (quote, char) {
+            (Some(open), _) if char == open => quote = None,
+            (None, '"' | '\'') => {
+                quote = Some(char);
+                word.get_or_insert_default();
+            }
+            (None | Some('"'), '\\') => word.get_or_insert_default().extend(chars.next()),
+            (None, _) if char.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(char),
+        }
+    }
+    words.extend(word);
+
+    words
+}
+
 /// Путь к скрипту проверки в её команде - первое слово с расширением скрипта.
 pub(super) fn script(command: &str) -> Option<String> {
     let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
 
-    command
-        .split_whitespace()
+    (shell_words(command).into_iter())
         .find(|word| scripts.iter().any(|extension| word.ends_with(extension)))
-        .map(str::to_owned)
 }
 
 fn checks(settings: &Settings) -> Vec<SettingRow<RowAction>> {
@@ -614,7 +658,12 @@ pub(super) fn row_effect(
         RowAction::Format(module) => return RowEffect::ToggleFormat(module),
         RowAction::FormatSource(module) => {
             let current = source_segment(source_of(module, settings).as_ref());
-            let next = (current as isize + step).rem_euclid(3) as usize;
+            let has_program = module_language(module).formatter().is_some();
+            let mut next = (current as isize + step).rem_euclid(3) as usize;
+            // Без своей программы перебирать нечего: её команду пишут в файле, и выбирают щелчком.
+            if next == 1 && !has_program {
+                next = (next as isize + step).rem_euclid(3) as usize;
+            }
             let value = match card.unwrap_or(next) {
                 segment if segment == current => return RowEffect::Nothing,
                 0 => "server",
@@ -634,8 +683,13 @@ pub(super) fn row_effect(
         RowAction::Formatter(module) => {
             let current =
                 source_of(module, settings).map_or(0, |source| formatter_segment(&source));
-            let count = FORMATTERS.len() + 1;
-            let next = (current as isize + step).rem_euclid(count as isize) as usize;
+            // Своя команда стоит за последней программой: её выбирают щелчком.
+            let count = FORMATTERS.len();
+            let next = match current < count {
+                true => (current as isize + step).rem_euclid(count as isize) as usize,
+                false if step < 0 => count - 1,
+                false => 0,
+            };
             let Some(program) = FORMATTERS.get(card.unwrap_or(next)) else {
                 return RowEffect::OpenSettings;
             };
@@ -749,5 +803,49 @@ mod tests {
         );
         assert_eq!(script("./lint.sh"), Some("./lint.sh".into()));
         assert_eq!(script("phpcs --standard=x"), None);
+    }
+
+    /// Стрелка проходит только по значениям: "своя команда" открывает файл настроек, и её выбирают
+    /// щелчком.
+    #[test]
+    fn arrows_pass_over_the_own_command() {
+        let settings = Settings::default();
+        let module = Language::Typescript.module();
+        let opens = |action, step, settings: &Settings| {
+            row_effect(action, step, None, settings) == RowEffect::OpenSettings
+        };
+        for step in [-1, 1] {
+            let mut settings = settings.clone();
+            for formatter in &FORMATTERS {
+                settings.formats[module].source = Some(FormatSource::Program(formatter));
+                assert!(!opens(RowAction::Formatter(module), step, &settings));
+            }
+            for module in 0..Language::MODULES.len() {
+                assert!(
+                    !opens(RowAction::FormatSource(module), step, &settings),
+                    "{module}"
+                );
+            }
+        }
+        let own_command = Some(FORMATTERS.len());
+        let effect = row_effect(RowAction::Formatter(module), 1, own_command, &settings);
+        assert_eq!(effect, RowEffect::OpenSettings);
+    }
+
+    #[test]
+    fn script_of_a_check_is_found_in_quotes() {
+        assert_eq!(
+            script(r#"bash "./check.sh" {files}"#).as_deref(),
+            Some("./check.sh")
+        );
+        assert_eq!(
+            script("sh '/мой путь/a.sh'").as_deref(),
+            Some("/мой путь/a.sh")
+        );
+        assert_eq!(
+            script(r"sh /мой\ путь/a.sh").as_deref(),
+            Some("/мой путь/a.sh")
+        );
+        assert_eq!(script("php -l {files}"), None);
     }
 }

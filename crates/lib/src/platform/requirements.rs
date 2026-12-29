@@ -2,7 +2,12 @@
 //! ставит недостающее: системный пакет - командой, которую даёт реализация системы (`package_installer`), грамматики - через
 //! `tools/grammars.py`.
 
-use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use super::{
     environment::{self, Kind, Requirement},
@@ -14,9 +19,6 @@ use crate::{
     lsp::registry::{self, Install, ServerOverride},
     text::{Phrase, UiText, t},
 };
-
-/// Страница установки Claude Code.
-pub const CLAUDE_SETUP: &str = "https://docs.claude.com/en/docs/claude-code/setup";
 
 /// Страница установки cargo и rustup.
 pub const RUST_SETUP: &str = "https://rustup.rs";
@@ -34,7 +36,6 @@ pub enum Purpose {
     /// Запустить языковой сервер языка с этим названием.
     Server(&'static str),
     Highlight(&'static str),
-    Chat,
 }
 
 #[derive(Debug, PartialEq)]
@@ -59,9 +60,7 @@ pub enum Installable {
     Server(&'static str),
     /// Грамматика подсветки `<имя>.so`: ставит `tools/grammars.py`.
     Grammar(&'static str),
-    /// Claude Code: редактор только показывает ссылку на инструкцию.
-    Claude,
-    /// `cargo` или `rustup`: тоже только ссылка.
+    /// `cargo` или `rustup`: редактор только показывает ссылку на инструкцию.
     Rust(&'static str),
 }
 
@@ -69,7 +68,6 @@ impl Installable {
     /// Страница с инструкцией, если редактор поставить это не может.
     pub fn setup_page(self) -> Option<&'static str> {
         match self {
-            Installable::Claude => Some(CLAUDE_SETUP),
             Installable::Rust(_) => Some(RUST_SETUP),
             Installable::Package { .. }
             | Installable::Program(_)
@@ -102,7 +100,6 @@ impl MissingRequirement {
             Installable::Package { program, .. } => program.to_owned(),
             Installable::Server(name) => name.into(),
             Installable::Grammar(name) => Phrase::GrammarOf(&grammars::file_name(name)).to_string(),
-            Installable::Claude => "Claude Code".into(),
             Installable::Program(program) | Installable::Rust(program) => program.into(),
         };
 
@@ -127,7 +124,6 @@ impl MissingRequirement {
             (None, Installable::Program(program)) => {
                 (install_hint(program, None), t(UiText::ManualInstallNote))
             }
-            (None, Installable::Claude) => (CLAUDE_SETUP.into(), t(UiText::ClaudeSetupNote)),
             (None, Installable::Rust(_)) => (RUST_SETUP.into(), t(UiText::RustSetupNote)),
             (None, _) => (String::new(), t(UiText::OwnInstallNote)),
         }
@@ -161,24 +157,12 @@ pub fn lacking_grammar(requirements: &[Requirement], language: Language) -> Opti
         .find(|name| *name == missing_requirement.name)
 }
 
-/// Первая программа из `programs`, которой не хватает для `purpose`; для чата проверяется команда
-/// Claude из настроек.
+/// Первая программа из `programs`, которой не хватает для `purpose`.
 pub fn first_missing(
     requirements: &[Requirement],
     programs: &[&'static str],
     purpose: Purpose,
-    claude: &str,
 ) -> Option<MissingRequirement> {
-    if matches!(purpose, Purpose::Chat) {
-        let command = claude.split_whitespace().next();
-        let installable = Installable::Claude;
-        return is_missing(requirements, command.unwrap_or("claude")).then_some(
-            MissingRequirement {
-                installable,
-                purpose,
-            },
-        );
-    }
     programs.iter().find_map(|&program| {
         let installable = installable_program(program);
 
@@ -242,7 +226,7 @@ pub fn lacking_server(
         _ => purpose,
     };
 
-    first_missing(requirements, entry.install.tools(), purpose, "")
+    first_missing(requirements, entry.install.tools(), purpose)
 }
 
 /// Отмечает `installable` найденным в `requirements` сразу после установки, не дожидаясь следующей
@@ -255,7 +239,7 @@ pub fn mark_installed(requirements: &mut [Requirement], installable: Installable
             }
             Installable::Grammar(_) => requirement.kind == Kind::Grammar,
             Installable::Server(name) => requirement.name == name,
-            Installable::Program(_) | Installable::Claude | Installable::Rust(_) => false,
+            Installable::Program(_) | Installable::Rust(_) => false,
         };
         if installed {
             requirement
@@ -274,7 +258,6 @@ fn purpose_text(purpose: Purpose) -> String {
         Purpose::Download => t(UiText::ForDownload).into(),
         Purpose::Server(title) => Phrase::ForServer(&title).to_string(),
         Purpose::Highlight(title) => Phrase::ForHighlight(&title).to_string(),
-        Purpose::Chat => t(UiText::ForChat).into(),
     }
 }
 
@@ -295,7 +278,7 @@ pub fn install(installable: Installable) -> InstallResult {
                 .map(|(python, script)| vec![python.into(), script.into()]);
             (command, "tools/grammars.py".into())
         }
-        Installable::Server(_) | Installable::Claude | Installable::Rust(_) => {
+        Installable::Server(_) | Installable::Rust(_) => {
             return InstallResult::Done;
         }
     };
@@ -329,11 +312,16 @@ fn install_result(outcome: Result<ProcessOutput, String>, is_package: bool) -> I
     }
 }
 
-/// Путь к `tools/grammars.py` в исходниках, из которых собран редактор: он запущен как
-/// `<исходники>/target/<сборка>/pepe`.
+/// Путь к `tools/grammars.py` в исходниках, из которых собран редактор.
 fn grammars_script() -> Option<PathBuf> {
-    let binary = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let script = binary.ancestors().nth(3)?.join("tools/grammars.py");
+    script_above(&std::env::current_exe().ok()?.canonicalize().ok()?)
+}
+
+/// Скрипт грамматик исходников, внутри которых собрана программа `binary`: каталог сборки бывает
+/// вложен в `target` глубже обычного.
+fn script_above(binary: &Path) -> Option<PathBuf> {
+    let is_source = |directory: &&Path| directory.join("languages/rust/language.toml").is_file();
+    let script = (binary.ancestors().find(is_source))?.join("tools/grammars.py");
 
     script.is_file().then_some(script)
 }
@@ -358,6 +346,23 @@ mod tests {
             (hint.clone(), t(UiText::ManualInstallNote))
         );
         assert_eq!(install(program), InstallResult::Failed(hint));
+    }
+
+    /// `target/release/pepe` и `target/<система>/release/pepe` собраны из одних исходников.
+    #[test]
+    fn script_of_grammars_is_found_from_any_depth() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let script = Some(source.join("tools/grammars.py"));
+        for binary in [
+            "target/release/pepe",
+            "target/x86_64-unknown-linux-gnu/release/pepe",
+        ] {
+            assert_eq!(script_above(&source.join(binary)), script, "{binary}");
+        }
+        assert_eq!(script_above(Path::new("/usr/bin/pepe")), None);
     }
 
     #[test]
@@ -407,13 +412,12 @@ mod tests {
         }];
         let purpose = Purpose::Server("Rust");
         let install = Install::parse("cargo own@1.0.0").unwrap();
-        let missing_requirement =
-            first_missing(&requirements, install.tools(), purpose, "").unwrap();
+        let missing_requirement = first_missing(&requirements, install.tools(), purpose).unwrap();
         assert_eq!(missing_requirement.installable, Installable::Rust("cargo"));
         assert_eq!(
             missing_requirement.installable.setup_page(),
             Some(RUST_SETUP)
         );
-        assert_eq!(first_missing(&[], install.tools(), purpose, ""), None);
+        assert_eq!(first_missing(&[], install.tools(), purpose), None);
     }
 }

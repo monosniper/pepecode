@@ -529,15 +529,12 @@ impl Exec {
             .any(closes_menu_only)
     }
 
-    /// Остаётся ли фокус у строки ввода, если нажать мимо неё в `area`. Строки ссылки и сообщения
-    /// не отдают его никому, строка поиска в тексте отдаёт только тексту.
+    /// Остаётся ли фокус у строки ввода, если нажать мимо неё в `area`. Строка поиска в тексте
+    /// отдаёт его только тексту.
     fn input_keeps_focus(&self, area: &AreaKey) -> bool {
         let views = self.views();
         let is_text = matches!(area.area, AreaId::Text(_));
         let keeps_focus = |it: &AreaKey| match views.read::<Area>(it).map(|view| view.kind) {
-            Some(AreaKind::InputLine {
-                keeps_focus: true, ..
-            }) => true,
             Some(AreaKind::InputLine {
                 closes_on_outside_click: false,
                 ..

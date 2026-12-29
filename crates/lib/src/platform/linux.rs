@@ -1,8 +1,8 @@
 //! Реализация зависимых от системы функций для Linux.
 
 mod clipboard;
+mod file_dialogs;
 mod packages;
-mod save_dialog;
 pub mod secrets;
 pub mod shell;
 mod watch;
@@ -23,6 +23,7 @@ use std::{
 };
 
 pub use clipboard::SystemClipboard;
+pub use file_dialogs::{choose_folder, choose_program, choose_save_path};
 pub use packages::{PACKAGE_MANAGER, install_command, package_installer, package_of};
 use rustix::{
     fs::{
@@ -33,7 +34,6 @@ use rustix::{
     io::Errno,
     process::{Pid, Signal, kill_process_group, test_kill_process},
 };
-pub use save_dialog::choose_save_path;
 pub use watch::Watcher;
 
 use crate::infra::process;
@@ -78,7 +78,7 @@ fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
     Some(xdg_base(variable, fallback)?.join("pepe"))
 }
 
-/// Каталог состояния, где хранятся сеансы, недавние проекты, окно, чаты и лог.
+/// Каталог состояния, где хранятся сеансы, недавние проекты, окно и лог.
 pub fn state() -> Option<PathBuf> {
     let base = xdg_base("XDG_STATE_HOME", ".local/state")?;
 
@@ -203,14 +203,6 @@ pub fn free_space(directory: &Path) -> io::Result<u64> {
 /// Можно ли запустить файл `path`.
 pub fn is_executable(path: &Path) -> bool {
     path.is_file() && access(path, Access::EXEC_OK).is_ok()
-}
-
-/// Случайный UUID от ядра.
-pub fn uuid() -> Result<String, String> {
-    let text =
-        fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|error| error.to_string())?;
-
-    Ok(text.trim().to_owned())
 }
 
 /// Местное время вида `1797861720 2026-12-21 14:02`: секунды с начала 1970 года, дата, часы и

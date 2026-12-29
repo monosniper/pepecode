@@ -109,10 +109,14 @@ pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Result<Option<Vec
 
 /// Заменяет файл каталога состояния на то, что `change` делает из прежнего содержимого. Прочесть и
 /// записать его другому окну мешает замок на соседнем файле. Файл, который не прочитан, остаётся
-/// прежним.
-pub(crate) fn update_state(state: Option<&Path>, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
+/// прежним. Возвращает, записан ли он.
+pub(crate) fn update_state(
+    state: Option<&Path>,
+    name: &Path,
+    change: &dyn Fn(&[u8]) -> Vec<u8>,
+) -> bool {
     let Some(directory) = state else {
-        return;
+        return true;
     };
     let lock_path = directory.join(name).with_extension("lock");
     let lock_file = fs::create_dir_all(directory).and_then(|()| {
@@ -128,14 +132,17 @@ pub(crate) fn update_state(state: Option<&Path>, name: &Path, change: &dyn Fn(&[
     if let Err(error) = &lock_file {
         log!("не заперт {}: {error}", lock_path.display());
     }
-    if let Ok(content) = read_state(state, name) {
+    let is_written = read_state(state, name).is_ok_and(|content| {
         let new_content = change(&content.unwrap_or_default());
-        write_state(state, &[(name.to_owned(), new_content)]);
-    }
+
+        write_state(state, &[(name.to_owned(), new_content)])
+    });
     if let Ok(file) = lock_file {
         // Замок снимается сразу: файл мог унаследовать запускаемый процесс.
         let _ = file.unlock();
     }
+
+    is_written
 }
 
 /// Заменяет файлы каталога состояния и создаёт каталоги на пути к ним; об ошибке сообщает журналу.
@@ -250,7 +257,7 @@ mod tests {
         fs::write(&path, "раз").unwrap();
         let mut editor = Editor::new(read(&path, None).unwrap().0);
         editor.apply(Command::Type("!".into()));
-        let written = save::write(&editor.take_snapshot(), false, None).unwrap();
+        let written = save::write(&editor.take_snapshot(), false, None, None).unwrap();
         assert_eq!(stamp(&path).unwrap(), Some(written));
     }
 

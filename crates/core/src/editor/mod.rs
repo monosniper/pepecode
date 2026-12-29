@@ -66,9 +66,6 @@ pub enum Command {
         text: String,
         history: EditHistory,
     },
-    /// Дописывает текст в конец файла, как прочитанный с диска. История правок, признак
-    /// несохранённых правок, курсор, выделение и область просмотра остаются.
-    Append(String),
     /// Сворачивает строки после `head` по `last` включительно, а если в строке `head` уже что-то
     /// свёрнуто, разворачивает.
     Fold(usize, usize),
@@ -455,6 +452,8 @@ impl Editor {
                 | Command::ReplaceElsewhere(_)
         );
         let mut is_paired = false;
+        // Символ, который остаётся вверху экрана, и доля его ряда.
+        let mut kept_top = None;
         // Отмена, возврат и замены могут править где угодно.
         let edits_anywhere = matches!(
             command,
@@ -524,9 +523,10 @@ impl Editor {
                 return std::mem::replace(&mut self.old_line_count, lines) != lines;
             }
             Command::SetPath(path) => {
+                let has_changed = self.buffer.path != path;
                 self.buffer.path = path;
 
-                return true;
+                return has_changed;
             }
             Command::RelabelEncoding(encoding) => return self.set_encoding(encoding),
             Command::Encode(encoding) => {
@@ -540,13 +540,6 @@ impl Editor {
                 self.rewrap();
 
                 return true;
-            }
-            Command::Append(text) => {
-                let is_changed = self.append(&text);
-                self.shift_gaps(old_revision);
-                self.rewrap();
-
-                return is_changed;
             }
             // Файл могли закрыть и открыть заново, пока он писался: состояние прежнего редактора
             // не помечает этот ни сохранённым, ни изменённым.
@@ -603,7 +596,11 @@ impl Editor {
                 })
             }
             Command::Replace(edits) => self.replace(edits),
-            Command::ReplaceElsewhere(edits) => self.replace_elsewhere(edits),
+            Command::ReplaceElsewhere(edits) => {
+                kept_top = self.replace_elsewhere(edits);
+
+                kept_top.is_some()
+            }
             Command::NewLine => self.for_each_caret(|editor, _| editor.new_line()),
             Command::Indent if self.selects_several_lines() => self.indent_lines(),
             Command::Indent => self.for_each_caret(|editor, _| {
@@ -666,6 +663,9 @@ impl Editor {
         });
         self.shift_gaps(old_revision);
         self.rewrap();
+        if let Some((index, row_part)) = kept_top {
+            self.top = self.row_at(self.buffer.position(index)) as f64 + row_part;
+        }
         if !keeps_goal_column {
             self.refresh_goal_columns();
         }

@@ -16,7 +16,6 @@ open = { version = "5.4", default-features = false }
 pepe-core = { path = "../core" }
 pepe-ui = { path = "../ui" }
 png = { version = "0.18", default-features = false }
-rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 semver = { version = "1", default-features = false, features = ["std"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
@@ -38,6 +37,9 @@ smithay-clipboard = { version = "=0.7.2", default-features = false, features = [
 # В Windows корзина - служба COM, и способ её запуска выбирает вызывающий.
 [target.'cfg(windows)'.dependencies]
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = { version = "0.18", default-features = false }
 
 [dev-dependencies]
 minisign = "0.11"

@@ -3,11 +3,7 @@
 
 use std::path::PathBuf;
 
-use pepe_core::TextPosition;
-use pepe_lib::{
-    hints::breadcrumbs::{Symbol, enclosing_symbols},
-    lang::syntax::edit_tracking::position_after_edit,
-};
+use pepe_lib::hints::breadcrumbs::{Symbol, enclosing_symbols};
 use pepe_ui::draw::{
     DrawList, UiStyle,
     parts::{BREADCRUMBS_HEIGHT, Painter, crumb_rects},
@@ -159,15 +155,11 @@ impl Hints {
             return;
         };
         // Структура могла отстать от текста: место сдвигается за правками после неё.
-        let edits = inputs
-            .2
-            .and_then(|outline| views.read::<Journal>(path)?.changes_since(outline.revision));
-        let ((line, column), _) = position_after_edit(
-            (start.line, start.column),
-            &edits.unwrap_or_default(),
-            |place| place.chars,
-        );
-        let start = TextPosition { line, column };
+        let start = inputs.2.map_or(start, |outline| {
+            let journal = views.read::<Journal>(path);
+
+            journal.map_or(start, |it| it.position_now(start, outline.revision))
+        });
         let target = JumpTarget {
             at: start,
             end: None,

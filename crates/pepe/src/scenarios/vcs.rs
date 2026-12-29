@@ -9,10 +9,7 @@ use std::{
 };
 
 use pepe_lib::vcs::merge_requests::RequestInfo;
-use pepe_lib::{
-    chat,
-    vcs::{objects::Objects, user_command::run_for_user},
-};
+use pepe_lib::vcs::{objects::Objects, user_command::run_for_user};
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item, parts::Tone},
     text::{UiText, t},
@@ -20,10 +17,10 @@ use pepe_ui::{
 
 use super::{
     harness::{HEIGHT, Harness, WIDTH, in_both_orders},
+    probes::ObserverProbeMsg,
     resets::open_and_hold,
 };
 use crate::{
-    claude_chats::msg::ClaudeChatsMsg,
     exec::{
         ComponentId,
         input::{Button, CursorIcon, HitSpot},
@@ -240,6 +237,8 @@ pub fn git_refused(h: &Harness, arguments: &[&str]) {
 /// Вывод команды git без перевода строки в конце.
 pub fn git_output(h: &Harness, arguments: &[&str]) -> String {
     let output = git_command(&h.path(""), arguments).output().expect("git");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{arguments:?}: {error}");
     let output = String::from_utf8(output.stdout).unwrap();
 
     output.trim_end().to_owned()
@@ -612,8 +611,9 @@ fn both_reviews(changed: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
 }
 
 fn caret_line(h: &Harness, name: &str) -> usize {
-    h.see::<Caret>(&h.path(name))
-        .map_or(0, |caret| caret.position.line)
+    let caret = h.see::<Caret>(&h.path(name)).expect("курсор");
+
+    caret.position.line
 }
 
 #[test]
@@ -766,11 +766,12 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             ..divider_point
         };
         h.exec.press(text_point, Button::Left);
-        h.exec.move_pointer(Point {
+        let end = Point {
             x: text_point.x + 50.0,
             ..text_point
-        });
-        h.exec.release(text_point, Button::Left);
+        };
+        h.exec.move_pointer(end);
+        h.exec.release(end, Button::Left);
         assert_eq!(
             text_left(h).unwrap() - initial_left,
             expected_width,
@@ -840,24 +841,22 @@ fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
     }
 }
 
-/// Список изменений открывается и поверх списка чатов, а сегмент "Файлы" закрывает оба.
+/// Список изменений открывается и поверх чужого списка, а сегмент "Файлы" закрывает оба.
 #[test]
 fn files_segment_closes_the_lists_opened_over_each_other() {
     both_reviews(&[("b.txt", "в\n")], |h| {
         let changes = panel_list_area(ComponentId::Vcs);
-        let chats = panel_list_area(ComponentId::ClaudeChats);
-        let chats_dir = chat::transcripts_dir().unwrap();
-        std::fs::create_dir_all(&chats_dir).unwrap();
-        std::fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
-        h.exec.send(ClaudeChatsMsg::List);
+        let other_list = panel_list_area(ComponentId::ObserverProbe);
+        h.exec
+            .send(ObserverProbeMsg::ShowFileList(vec!["a.txt".into()]));
         h.settle();
-        assert!(h.is_visible(&chats));
+        assert!(h.is_visible(&other_list));
         h.key("Ctrl+K");
         h.work();
-        assert!(h.is_visible(&changes) && !h.is_visible(&chats));
+        assert!(h.is_visible(&changes) && !h.is_visible(&other_list));
         h.click_label(&PANEL, t(UiText::Files));
         assert!(h.is_visible(&TREE));
-        assert!(!h.is_visible(&changes) && !h.is_visible(&chats));
+        assert!(!h.is_visible(&changes) && !h.is_visible(&other_list));
     });
 }
 

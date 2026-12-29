@@ -658,11 +658,8 @@ mod tests {
             doc_above(text, 4, Language::Rust).as_deref(),
             Some("Первая **строка**.\n\n    код")
         );
-        let inner = "//! Модуль.\n//!\n//! Второй абзац.\nuse a;\n";
-        assert_eq!(
-            doc_above(inner, 3, Language::Rust).as_deref(),
-            Some("Модуль.\n\nВторой абзац.")
-        );
+        // Описание модуля к первому объявлению в нём не относится.
+        assert_eq!(doc_above("//! Модуль.\nuse a;\n", 1, Language::Rust), None);
         assert_eq!(doc_above("//// рамка\nfn f() {}", 1, Language::Rust), None);
     }
 

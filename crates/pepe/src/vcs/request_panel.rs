@@ -122,7 +122,6 @@ impl ComputeView<PanelList> for RequestPanel {
                 PanelView::Commits => UiText::RequestCommits,
             },
             count: self.count,
-            is_tab: true,
         }
     }
 }

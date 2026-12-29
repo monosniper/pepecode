@@ -69,7 +69,16 @@ impl TextBoxLayout {
             .fonts
             .lay(FACE, &chars(text, range.clone()), painter.style.scale);
 
-        (range.start + line.caret_at(x)).min(range.end)
+        (range.start + line.caret_at(x)).min(self.last_caret(row))
+    }
+
+    /// Последнее место курсора в ряду `row`. За последним символом перенесённого ряда начинается
+    /// уже следующий ряд.
+    pub fn last_caret(&self, row: usize) -> usize {
+        let range = &self.rows[row];
+        let is_wrapped = (self.rows.get(row + 1)).is_some_and(|next| next.start == range.end);
+
+        range.end - usize::from(is_wrapped)
     }
 
     /// Место курсора от начала его ряда.
@@ -218,6 +227,17 @@ mod tests {
         let layout = TextBoxLayout::new(&painter, rect, text);
 
         callback(&painter, layout)
+    }
+
+    /// Щелчок правее перенесённого ряда оставляет курсор в этом ряду.
+    #[test]
+    fn point_after_a_wrapped_row_stays_in_it() {
+        let text = "слово за словом\nконец";
+        with_layout(text, 90.0, |painter, layout| {
+            let row_at = |row| layout.row_of(layout.char_in_row(painter, row, 1000.0, text));
+            assert_eq!([row_at(0), row_at(1), row_at(2)], [0, 1, 2]);
+            assert_eq!(layout.char_in_row(painter, 1, 1000.0, text), 15);
+        });
     }
 
     #[test]

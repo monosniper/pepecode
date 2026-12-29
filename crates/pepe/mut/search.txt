@@ -223,8 +223,9 @@
 
 # search.14.41 после замены окошко показывает прежнее
 @ search/replace.rs
--            grep.is_replacing = false;
-+            grep.is_replacing = false; return;
+         self.is_replacing = false;
+-        self.mark_outdated(cx);
++        return;
 
 # search.14.42 выбор файла не стоит на месте при новом обходе
 @ search/files.rs

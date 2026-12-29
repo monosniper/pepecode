@@ -1,8 +1,7 @@
-//! Поддельные серверы языков и чаты: что им послали и что они отвечают.
+//! Поддельные серверы языков: что им послали и что они отвечают.
 
 use std::{
     collections::BTreeMap,
-    fs,
     ops::ControlFlow,
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,9 +23,7 @@ use super::*;
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::work::{RequestId, SubscriptionId, SubscriptionSender},
-    system::{
-        ChatEvent, ChatStart, ChatUpdate, ServerEvent, ServerNotification, ServerStart, System,
-    },
+    system::{ServerEvent, ServerNotification, ServerStart, System},
     texts::view::Text,
 };
 
@@ -73,14 +70,6 @@ pub(super) type ComputeReply = Box<dyn Fn(&Value) -> Value + Send>;
 pub(super) struct DelayedReply {
     pub(super) id: RequestId,
     pub(super) send: Box<dyn FnOnce() + Send>,
-}
-
-/// Процесс чата: с чем он запущен, что ему сказали и как ответили на его запросы разрешений.
-pub(super) struct Chat {
-    pub(super) start: ChatStart,
-    pub(super) feed: SubscriptionSender<ChatEvent>,
-    pub(super) messages: Vec<String>,
-    pub(super) permission_answers: Vec<(String, bool)>,
 }
 
 /// Замечание `message` в том виде, в котором его прислал бы сервер.
@@ -283,67 +272,6 @@ impl Harness {
         self.system.state().failed_servers.remove(&Language::Python);
         self.exec
             .send(ConfigMsg::Settings(scenario_settings(command)));
-    }
-
-    /// С чем запускали чаты, по порядку.
-    pub fn started_chats(&self) -> Vec<ChatStart> {
-        self.system.state().started_chats.clone()
-    }
-
-    /// Стенограммы идущих чатов.
-    pub fn chats(&self) -> Vec<PathBuf> {
-        let state = self.system.state();
-
-        state
-            .chats
-            .values()
-            .map(|it| it.start.transcript.clone())
-            .collect()
-    }
-
-    /// Что сказали чату стенограммы `transcript` и как ответили на его запросы разрешений.
-    pub fn chat_messages(&self, transcript: &Path) -> (Vec<String>, Vec<(String, bool)>) {
-        let state = self.system.state();
-        let chat = state
-            .chats
-            .values()
-            .find(|it| it.start.transcript == transcript);
-
-        chat.map_or_else(Default::default, |it| {
-            (it.messages.clone(), it.permission_answers.clone())
-        })
-    }
-
-    /// Процесс чата стенограммы `transcript` посылает событие. Дописанный текст сначала попадает в
-    /// файл, как у настоящей системы.
-    pub fn claude(&mut self, transcript: &Path, event: ChatEvent) {
-        if let ChatEvent::Update(ChatUpdate::Appended(text)) = &event {
-            self.claude_wrote(transcript, text);
-        }
-        self.claude_said(transcript, event);
-    }
-
-    /// Процесс чата дописал `text` в файл стенограммы, но сообщить об этом ещё не успел.
-    pub fn claude_wrote(&self, transcript: &Path, text: &str) {
-        let mut file = fs::OpenOptions::new()
-            .append(true)
-            .open(transcript)
-            .unwrap();
-        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
-    }
-
-    /// Процесс чата стенограммы `transcript` посылает событие, и оно доставляется.
-    pub fn claude_said(&mut self, transcript: &Path, event: ChatEvent) {
-        let feed = {
-            let state = self.system.state();
-            let chat = state
-                .chats
-                .values()
-                .find(|it| it.start.transcript == transcript);
-            chat.expect("чат идёт").feed.clone()
-        };
-        feed.send(event);
-        self.settle();
     }
 
     /// Все серверы посылают событие, о котором их не спрашивали.

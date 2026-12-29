@@ -85,7 +85,7 @@ impl SettingsLayout {
             && let Some(spot) =
                 keys::popup::popup_under(painter, (frame, width, height), view, form.scroll, at)
         {
-            return spot.map(|spot| SettingsSpot::Spot(SettingsPart::Keys(spot)));
+            return Some(SettingsSpot::Spot(SettingsPart::Keys(spot)));
         }
         if let Some((list, layout)) = self.font_list(painter, form)
             && let Some(spot) = layout.under(painter, list, at)

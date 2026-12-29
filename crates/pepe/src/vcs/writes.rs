@@ -30,8 +30,10 @@ pub(super) enum Purpose {
     MergeServer {
         then_push_to: Option<String>,
     },
-    /// Перенос или отмена коммита.
+    /// Слияние своей ветки, перенос или отмена коммита.
     Apply(Operation),
+    /// Загрузка ветки, чтобы показать её коммиты.
+    ShowServerCommits(RemoteBranch),
     Push(PushPlan),
     /// Прерывает начатое слияние.
     Abort,
@@ -217,7 +219,8 @@ impl Vcs {
             Purpose::Switch(name) => self.handle_switch_result(&name, result, cx),
             Purpose::Update(branch) => self.handle_update_result(branch, result, cx),
             Purpose::MergeServer { then_push_to } => self.server_merged(then_push_to, result, cx),
-            Purpose::Apply(operation) => self.handle_merge_result(operation, result, cx),
+            Purpose::Apply(operation) => self.handle_merge_result((operation, false), result, cx),
+            Purpose::ShowServerCommits(pair) => self.read_server_commits(pair, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),
             Purpose::Abort => self.aborted(result, cx),
             Purpose::Fetch(remote) => self.fetched(&remote, result, cx),

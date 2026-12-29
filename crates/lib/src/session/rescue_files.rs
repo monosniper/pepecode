@@ -214,7 +214,11 @@ pub fn write_abandoned(directory: &Path, source: &Path, text: &str) -> io::Resul
 /// Удаляет файл копии и опустевший каталог.
 pub fn remove_copy(copy: &Path) {
     // Файл мог уже удалить другой редактор, а непустой каталог система не удалит.
-    let _ = fs::remove_file(copy);
+    if let Err(error) = fs::remove_file(copy)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        crate::log!("копия {} не удалена: {error}", copy.display());
+    }
     if let Some(directory) = copy.parent() {
         let _ = fs::remove_dir(directory);
     }

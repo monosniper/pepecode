@@ -90,13 +90,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             Phrase::LineCount(lines)
         ),
         Phrase::EditCount(count) => {
-            write!(f, "{count} {}", if count == 1 { "edit" } else { "edits" })
+            write!(f, "{count} {}", plural(count, "edit", "edits"))
         }
         Phrase::LineCount(count) => {
-            write!(f, "{count} {}", if count == 1 { "line" } else { "lines" })
+            write!(f, "{count} {}", plural(count, "line", "lines"))
         }
         Phrase::SavedTo(path) => write!(f, "Saved · {path}"),
         Phrase::NoSaveDialog(error) => write!(f, "The system save dialog did not open, {error}"),
+        Phrase::NoFileDialog(error) => write!(f, "The system file dialog did not open, {error}"),
         Phrase::NeedsService { service, error } => write!(f, "{service} is required: {error}"),
         Phrase::ClipboardNeeds(system) => write!(f, "the clipboard works only on {system}"),
         Phrase::TargetIsEdited(path) => write!(
@@ -119,7 +120,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ErrorAtLine { line, error } => write!(f, "line {line}: {error}"),
         Phrase::ServerIsOff(name) => write!(f, "the {name} language server is off"),
         Phrase::FormatLines(count) => {
-            write!(f, "{count} {}", if count == 1 { "line" } else { "lines" })
+            write!(f, "{count} {}", plural(count, "line", "lines"))
         }
         Phrase::WholeFile(source) => write!(f, "whole file: {source} can't format a part"),
         Phrase::FormatBy(source) => write!(f, "format: {source}"),
@@ -260,7 +261,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::ExitCode(code) => write!(f, "exit code {code}"),
         Phrase::Seconds(seconds) => write!(f, "{seconds}s"),
-        Phrase::ClaudeAsks(about) => write!(f, "Claude asks for permission: {about}"),
         Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
         Phrase::Selected { chars, lines } => match lines {
             1 => write!(f, "{chars} selected"),
@@ -432,7 +432,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{}. Checked today at {hour}:{minute:02}",
             text(UiText::LatestVersion)
         ),
-        Phrase::CheckedOn((month, day), (hour, minute)) => write!(
+        Phrase::CheckedOn {
+            month,
+            day,
+            hour,
+            minute,
+        } => write!(
             f,
             "{}. Checked {} {day} at {hour}:{minute:02}",
             text(UiText::LatestVersion),
@@ -574,8 +579,8 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::InstallRustup(component) => write!(f, "rustup component add {component}"),
         Phrase::BadServerInstall(value) => write!(
             f,
-            "server install method \"{value}\" isn't download url sha256 version, npm package@version, \
-             cargo crate@version, rustup component, or package name"
+            "server install method \"{value}\" isn't one of: download <url> <sha256> <version>, \
+             npm <name@version>, cargo <crate@version>, rustup <component>, package <name>"
         ),
         Phrase::ServerPackageNeedsVersion(package) => write!(
             f,
@@ -593,14 +598,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BranchIs(name) => write!(f, "Branch: {name}"),
         Phrase::Locals(count) => write!(f, "Local · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" isn't a valid branch name"),
-        Phrase::ChatRefusal(output) => write!(f, "[denied] {output}"),
-        Phrase::ChatHook { hook, code, output } => write!(f, "[hook {hook}, code {code}] {output}"),
-        Phrase::ChatPermission(about) => write!(f, "[permission required] {about}"),
-        Phrase::HiddenLines { text, lines } => write!(
-            f,
-            "{text}… ({lines} more {})",
-            plural(lines, "line", "lines")
-        ),
         Phrase::WatchStopped(error) => write!(
             f,
             "watching for file changes stopped: {error}; changes on disk are noticed when you return to the window"
@@ -611,7 +608,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoTrashUndo(name) => {
             write!(f, "{name} is in the trash, but undo can't restore it")
         }
-        Phrase::ChatError(cause) => write!(f, "[error] {cause}"),
         Phrase::FileTooLargeForServer(megabytes) => write!(f, "it's over {megabytes} MB"),
         Phrase::ServerNotAsked(reason) => write!(f, "No language server for this file: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "No language server for {language}"),
@@ -626,7 +622,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Overridden in {classes} {}",
             count_noun(CountNoun::Classes, classes)
         ),
-        Phrase::Overload(at, of) => write!(f, "{at} of {of}"),
+        Phrase::Overload { number, total } => write!(f, "{number} of {total}"),
         Phrase::ChangedActs(count) => write!(f, "Changed · {count}"),
         Phrase::KeyErrors(count) => write!(f, "Errors · {count}"),
         Phrase::NothingOn(shortcut) => write!(f, "{shortcut} isn't assigned"),
@@ -681,11 +677,8 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OutputOverMb { program, megabytes } => {
             write!(f, "{program}: output is over {megabytes} MB")
         }
-        Phrase::LineSkipped(megabytes) => {
-            write!(f, "an output line over {megabytes} MB was skipped")
-        }
         Phrase::PictureTooBig { width, height } => {
-            write!(f, "a {width}x{height} image is too large")
+            write!(f, "image {width}x{height} is too large")
         }
         Phrase::PreviewTooBig(kilobytes) => {
             write!(f, "The file is over {kilobytes} KB: no preview available.")
@@ -748,7 +741,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::CommitFiles(value) => write!(f, "Commit {value} {}", files_word(value)),
         Phrase::Committed(value) => write!(f, "committed: {value}"),
-        Phrase::Lasted(value) => write!(f, "{value:.1} s"),
+        Phrase::Lasted(value) => write!(f, "{value:.1}s"),
         Phrase::IndexRefused(value) => write!(f, "the index was not changed: {value}"),
         Phrase::NotReverted(value) => write!(f, "the file was not reverted: {value}"),
         Phrase::MergeInto(value) => write!(f, "Merge {value} into Current"),
@@ -762,7 +755,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::ShownBranches { shown_count, total } => write!(f, "{shown_count} of {total}"),
         Phrase::MoreBranches(value) => write!(f, "{value} more - filter by name"),
-        Phrase::BranchWithEdits(value) => write!(f, "branch: {value}, its edits are back"),
+        Phrase::BranchWithEdits(value) => write!(f, "Branch: {value}, its edits are back"),
         Phrase::BranchDeleted { name, hash } => {
             write!(f, "branch {name} deleted, its last commit is {hash}")
         }
@@ -797,10 +790,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             },
             files_word(files)
         ),
-        Phrase::ConflictsInFile { value } => write!(
+        Phrase::ConflictsInFile { conflicts } => write!(
             f,
-            "{value} {} left in this file",
-            if value == 1 { "conflict" } else { "conflicts" }
+            "{conflicts} {} left in this file",
+            plural(conflicts, "conflict", "conflicts")
         ),
         Phrase::PointMade { days } => write!(
             f,
@@ -933,7 +926,7 @@ fn change_extent(
         (first, last) if last == first => write!(f, "· line {first}")?,
         _ => write!(f, "· lines {first}-{last}")?,
     }
-    let noun = |count| if count == 1 { "line" } else { "lines" };
+    let noun = |count| plural(count, "line", "lines");
     match (old, new) {
         (0, new) => write!(f, " · {new} {} added", noun(new)),
         (old, 0) => write!(f, " · {old} {} deleted", noun(old)),

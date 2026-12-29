@@ -56,8 +56,8 @@
 
 # submodules_lfs.12 новый путь git-lfs не проверяется
 @ requirements/mod.rs
--                if self.is_check_running || self.requirements().is_some() && has_other_lfs {
-+                if self.is_check_running {
+-            tools.is_none_or(|tools| tools.servers != *servers || tools.git_lfs != *git_lfs)
++            tools.is_none_or(|tools| tools.servers != *servers || git_lfs.is_empty() && false)
 
 # submodules_lfs.13 после отказа команду для терминала больше не показывают
 @ requirements/mod.rs

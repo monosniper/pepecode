@@ -71,6 +71,8 @@ pub(super) struct OpenText {
     pub(super) save_folder: Option<PathBuf>,
     /// Общие с другими файлами правки: номер и состояние текста после каждой.
     pub(super) shared_edits: Vec<(u64, u64)>,
+    /// Ширина в ячейках самой длинной строки кода, нарисованной в промежутках между строками.
+    pub(super) gap_columns: usize,
 }
 
 /// Сколько текста помещается на экране: ячеек по ширине, целых рядов по высоте и ширина переноса.
@@ -147,6 +149,7 @@ impl OpenText {
             asked_folds: Vec::new(),
             save_folder: None,
             shared_edits: Vec::new(),
+            gap_columns: 0,
         }
     }
 
@@ -187,7 +190,8 @@ impl OpenText {
         }
         let last_column = (position + distance.abs() + columns).ceil() as usize;
         let longest = (self.editor.buffer().longest_line())
-            .max(self.longest_visible_line(page_rows, last_column) + 1);
+            .max(self.longest_visible_line(page_rows, last_column) + 1)
+            .max(self.gap_columns + 1);
 
         ScrollRange {
             position,
@@ -254,19 +258,6 @@ impl OpenText {
             .vertical
             .resume(paused_animation, self.row_range(), now);
         self.shift((0.0, resume_shift));
-    }
-
-    /// Дописывает `text` в конец. Если конец текста был виден, он остаётся на экране. Плавная
-    /// прокрутка не прерывается.
-    pub(super) fn append(&mut self, text: String, visible_size: Option<VisibleSize>, now: Instant) {
-        let (last_row, top) = (self.row_range().max, self.editor.top());
-        self.run_keeping_scroll(Command::Append(text), now);
-        if let Some(VisibleSize { page_rows, .. }) = visible_size
-            && last_row < top + page_rows
-        {
-            let new_last_row = self.row_range().max;
-            self.shift((0.0, (new_last_row + 1.0 - page_rows - top).max(0.0)));
-        }
     }
 
     /// Подгоняет перенос строк под размер места и показывает курсор, если показ был отложен или

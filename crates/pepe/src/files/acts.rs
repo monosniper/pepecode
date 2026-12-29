@@ -11,7 +11,7 @@ use pepe_ui::{
 
 use super::panel;
 use super::tree::TreeState;
-use super::view::{PANEL, PanelList, TREE, is_covered_by_list, panel_list_area};
+use super::view::{PANEL, TREE, panel_list_area};
 use super::{Files, PATH_ACTIONS, ROW_MENU, has_project};
 use crate::{
     exec::{
@@ -139,24 +139,6 @@ impl Files {
         }
     }
 
-    /// Если открыта строка со своим списком, просит владельцев закрыть списки на месте дерева.
-    pub(super) fn close_covered_lists(&self, cx: &mut Cx<Self>) {
-        if !is_covered_by_list(&cx.views()) {
-            return;
-        }
-        let views = cx.views();
-        let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
-        for &component in lists.iter().filter(|component| {
-            (views.read::<PanelList>(component)).is_some_and(|list| !list.is_tab)
-        }) {
-            cx.act(
-                Action::Key(KeyAction::CommonCancel),
-                HitSpot::Unnamed,
-                panel_list_area(component),
-            );
-        }
-    }
-
     /// Каталог, в котором создают новое и в который вставляют: выбранный, каталог выбранного файла
     /// или корень проекта.
     fn target_folder(&self) -> Option<PathBuf> {
@@ -247,14 +229,18 @@ impl Files {
                 folder: self.target_folder(),
             }),
             KeyAction::TreeNewFolder => self.start_creating_folder(cx),
-            KeyAction::TreeRename | KeyAction::TreeDelete => {
+            KeyAction::TreeRename => {
                 if let Some(node) = tree_state.selected_node() {
                     let (path, is_dir) = (node.path.clone(), node.dir);
-                    cx.send(match action {
-                        KeyAction::TreeRename => FileOpsMsg::Rename { path, dir: is_dir },
-                        _ => FileOpsMsg::Trash { path, dir: is_dir },
-                    });
+                    cx.send(FileOpsMsg::Rename { path, is_dir });
                 }
+            }
+            KeyAction::TreeDelete => {
+                let marked_nodes = tree_state.tree.marked_nodes();
+                let paths = marked_nodes
+                    .iter()
+                    .map(|node| (node.path.clone(), node.dir));
+                cx.send(FileOpsMsg::Trash(paths.collect()));
             }
             KeyAction::EditUndo => cx.send(FileOpsMsg::Undo),
             KeyAction::EditRedo => cx.send(FileOpsMsg::Redo),

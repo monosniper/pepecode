@@ -5,16 +5,17 @@ use std::env;
 
 use crate::platform::secrets;
 
-/// Токен узла `host`; `None` - его нет. `is_configured` - узел назван в настройках: только ему
-/// достаётся токен из переменной окружения, потому что в ней не сказано, чей он.
-pub fn token(host: &str, is_configured: bool) -> Option<String> {
+/// Токен узла `host`; `None` - его нет, а ошибка - связка его не отдала. `is_configured` - узел
+/// назван в настройках: только ему достаётся токен из переменной окружения, потому что в ней не
+/// сказано, чей он.
+pub fn token(host: &str, is_configured: bool) -> Result<Option<String>, String> {
     if host.is_empty() {
-        return None;
+        return Ok(None);
     }
 
-    choose(secrets::read(host).ok(), is_configured, || {
+    Ok(choose(secrets::read(host)?, is_configured, || {
         env::var("GITLAB_TOKEN").ok()
-    })
+    }))
 }
 
 /// Токен из связки, а для узла из настроек без него - из окружения.

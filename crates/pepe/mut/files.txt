@@ -24,9 +24,8 @@
 
 # files.8.05 в корзину - и файл с правками
 @ file_ops/mod.rs
-     fn ask_trash(&mut self, path: PathBuf, is_dir: bool, cx: &mut Cx<Self>) {
--        if has_unsaved_edits(&path, cx) {
-+        if false {
+-        if let Some((path, _)) = paths.iter().find(|(path, _)| has_unsaved_edits(path, cx)) {
++        if let Some((path, _)) = paths.iter().find(|_| false) {
 
 # files.8.06 перенос поверх правленого
 @ file_ops/mod.rs
@@ -73,11 +72,11 @@
 
 # files.8.15 в корзину закрываются и правленые
 @ file_ops/mod.rs
--                    file.starts_with(&path) && cx.read::<Text>(file).is_some_and(|it| !it.is_dirty)
-+                    file.starts_with(&path) 
+-                        && cx.read::<Text>(file).is_some_and(|it| !it.is_dirty)
++                        && cx.read::<Text>(file).is_some()
 @ file_ops/mod.rs
--                    cx.send(TextsMsg::Close { paths });
-+                    cx.send(TextsMsg::CloseDiscarding { paths });
+-                    cx.send(TextsMsg::Close {
++                    cx.send(TextsMsg::CloseDiscarding {
 
 # files.8.17 запись отмены запаниковавшей работы потеряна
 @ file_ops/mod.rs
@@ -95,9 +94,8 @@
 
 # files.8.22 вырезанное после вставки не забыто
 @ file_ops/mod.rs
--        if is_cut {
--            self.clipboard.remove(&(), cx);
--        }
+-            .filter(|path| !is_moved(path))
++            .filter(|path| !is_moved(path) || true)
 
 # files.8.23 Esc в вопросе о месте - не отмена, а пропуск
 @ file_ops/mod.rs

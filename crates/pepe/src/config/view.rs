@@ -248,8 +248,6 @@ impl ViewType for CurrentSettings {
 pub struct ToolCommandsView {
     /// Серверы языков из настроек пользователя по номерам модулей языков.
     pub servers: Arc<[ServerOverride]>,
-    /// Команда, которой запускается чат.
-    pub claude: String,
     /// Путь программы `git-lfs`; пустой - она ищется в `PATH`.
     pub git_lfs: String,
 }

@@ -215,6 +215,11 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
         );
         push_text(current, "", Style::default(), &None);
     };
+    // Пробел в начале блока остаётся только от картинки, стоявшей перед текстом.
+    let starts_block = |current: &Option<Block>| {
+        (current.as_ref())
+            .is_some_and(|block| block.runs.is_empty() && block.kind != BlockKind::Code)
+    };
     let is_row = |current: &Option<Block>| {
         matches!(
             current,
@@ -353,7 +358,13 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
             }
             Event::Text(text) => {
                 cell_image = None;
-                push_text(&mut current, &text, style, &link_url);
+                let text = match starts_block(&current) {
+                    true => text.trim_start_matches(' '),
+                    false => &text,
+                };
+                if !text.is_empty() {
+                    push_text(&mut current, text, style, &link_url);
+                }
             }
             Event::Code(text) => {
                 cell_image = None;
@@ -363,6 +374,7 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                 };
                 push_text(&mut current, &text, code_style, &link_url);
             }
+            Event::SoftBreak | Event::HardBreak if starts_block(&current) => {}
             Event::SoftBreak => push_text(&mut current, " ", style, &link_url),
             Event::HardBreak => push_text(&mut current, "\n", style, &link_url),
             Event::Html(text) | Event::InlineHtml(text) => {
@@ -526,7 +538,7 @@ mod tests {
         );
         // Текст абзаца до и после картинки становится отдельными абзацами.
         assert_eq!(alt_text(&blocks[0]), "до ");
-        assert_eq!(alt_text(&blocks[2]), " после");
+        assert_eq!(alt_text(&blocks[2]), "после");
         assert_eq!(
             attribute("src=a.png alt=x", "src").as_deref(),
             Some("a.png")
@@ -566,7 +578,7 @@ mod tests {
         let list = kinds_and_texts("3. ![x](a.png) текст\n4. далее\n\nабзац\n");
         assert_eq!(list[0], (item("3."), String::new()));
         assert!(is_image(&list[1].0));
-        assert_eq!(list[2], (item(""), " текст".into()));
+        assert_eq!(list[2], (item(""), "текст".into()));
         assert_eq!(list[3], (item("4."), "далее".into()));
         assert_eq!(list[4], (BlockKind::Paragraph, "абзац".into()));
         let list = kinds_and_texts("- ![x](a.png)\n\nабзац\n");
@@ -574,7 +586,7 @@ mod tests {
         assert_eq!(list[2], (BlockKind::Paragraph, "абзац".into()));
         let heading = kinds_and_texts("## ![x](a.png) имя\n\n# <img src=\"b.png\">\n\n<b>\n");
         assert!(is_image(&heading[0].0));
-        assert_eq!(heading[1], (BlockKind::Heading(2), " имя".into()));
+        assert_eq!(heading[1], (BlockKind::Heading(2), "имя".into()));
         assert!(is_image(&heading[2].0));
         assert_eq!(heading[3].0, BlockKind::Paragraph);
     }

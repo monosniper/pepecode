@@ -182,7 +182,8 @@ impl KeyPress {
 
     /// Сочетание нажатия. Именованная клавиша определяется по имени (цифровой блок без NumLock
     /// остаётся стрелками), латинская буква - по символу (AZERTY, Dvorak), всё остальное - по месту
-    /// на раскладке US (кириллица, цифры, символы, цифровой блок). Для одних модификаторов и
+    /// на раскладке US (кириллица, цифры, символы, цифровой блок). Знак на месте буквы (запятая
+    /// Dvorak) - тоже по символу: иначе его не отличить от самой буквы. Для одних модификаторов и
     /// неопознанной клавиши - `None`.
     pub fn shortcut(&self) -> Option<Shortcut> {
         let key = match &self.logical {
@@ -197,12 +198,41 @@ impl KeyPress {
             Key::Character(text) if text.len() == 1 && text.as_bytes()[0].is_ascii_alphabetic() => {
                 KeyName::Letter(text.as_bytes()[0].to_ascii_uppercase())
             }
-            Key::Character(_) => by_physical_position(self.physical)?,
+            Key::Character(text) => match by_physical_position(self.physical)? {
+                KeyName::Letter(letter) => sign(text, letter).unwrap_or(KeyName::Letter(letter)),
+                key => key,
+            },
             _ => return None,
         };
 
         Some(Shortcut::new(self.mods, key))
     }
+}
+
+/// Клавиша US со знаком `text`, набранным на месте буквы `letter`. Греческая и ивритская раскладки
+/// держат на местах Q и W знаки, а буквами считаются их места.
+fn sign(text: &str, letter: u8) -> Option<KeyName> {
+    if matches!(
+        (letter, text),
+        (b'Q', ";" | ":" | "/" | "?") | (b'W', "'" | "\"")
+    ) {
+        return None;
+    }
+
+    Some(match text {
+        "," | "<" => KeyName::Comma,
+        "." | ">" => KeyName::Period,
+        "/" | "?" => KeyName::Slash,
+        ";" | ":" => KeyName::Semicolon,
+        "'" | "\"" => KeyName::Quote,
+        "[" | "{" => KeyName::BracketLeft,
+        "]" | "}" => KeyName::BracketRight,
+        "\\" | "|" => KeyName::Backslash,
+        "-" | "_" => KeyName::Minus,
+        "=" | "+" => KeyName::Equal,
+        "`" | "~" => KeyName::Backquote,
+        _ => return None,
+    })
 }
 
 /// Клавиша по месту на раскладке US.
@@ -559,10 +589,11 @@ mod tests {
         // Ctrl+;.
         assert_eq!(shortcut("б", KeyCode::Comma), ctrl(KeyName::Comma));
         assert_eq!(shortcut("ö", KeyCode::Semicolon), ctrl(KeyName::Semicolon));
-        // На Dvorak символы определяются по месту QWERTY: клавиша с запятой стоит на месте W, и это
-        // Ctrl+W.
-        assert_eq!(shortcut(",", KeyCode::KeyW), ctrl(KeyName::Letter(b'W')));
-        assert_eq!(shortcut(";", KeyCode::KeyZ), ctrl(KeyName::Letter(b'Z')));
+        // На Dvorak клавиша с запятой стоит на месте W: это Ctrl+запятая, а не Ctrl+W.
+        assert_eq!(shortcut(",", KeyCode::KeyW), ctrl(KeyName::Comma));
+        assert_eq!(shortcut(";", KeyCode::KeyZ), ctrl(KeyName::Semicolon));
+        // Знаки русской раскладки стоят на местах знаков и означают их: точка - Ctrl+/.
+        assert_eq!(shortcut(".", KeyCode::Slash), ctrl(KeyName::Slash));
         // Цифровой блок с NumLock даёт свои клавиши, без NumLock - стрелки; его Enter - обычный
         // Enter.
         assert_eq!(shortcut("1", KeyCode::Numpad1), ctrl(KeyName::Num(1)));

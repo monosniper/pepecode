@@ -44,12 +44,11 @@ use crate::{
     config::view::Language,
     exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
     system::{
-        self, ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
-        DocumentNotice, FileStamp, FormatError, FormatJob, GrammarPool, HighlightRequest,
-        InstallResult, Installable, Object, Observer, ParseResult, ProjectMatches, ProjectQuery,
-        Replacement, Requirement, RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart,
-        System, SystemClipboard, UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError,
-        store,
+        self, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
+        FormatError, FormatJob, GrammarPool, HighlightRequest, InstallResult, Installable, Object,
+        Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement,
+        RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart, System, SystemClipboard,
+        UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
     },
 };
 
@@ -132,11 +131,6 @@ pub(super) struct FakeState {
     pub github: Option<crate::system::GithubStatus>,
     pub(super) updates: FakeUpdates,
     pub(super) watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
-    pub(super) chats: BTreeMap<SubscriptionId, Chat>,
-    /// Номер последней сессии чата.
-    pub(super) last_session: u64,
-    /// С чем запускали чаты, по порядку.
-    pub(super) started_chats: Vec<ChatStart>,
     pub(super) servers: BTreeMap<SubscriptionId, Server>,
     pub(super) delayed_replies: Vec<DelayedReply>,
     /// Сколько вопросов отменили, пока сервер держал ответ на них.
@@ -236,6 +230,10 @@ pub(super) struct FakeState {
     pub(super) partial_parse_count: usize,
     /// Каталог, который пользователь выберет в окошке системы.
     pub(super) chosen_folder: Option<PathBuf>,
+    /// Что другая программа запишет в файл перед самой записью редактора.
+    pub(super) change_before_write: Option<String>,
+    /// Почему не открываются окна выбора директории и программы.
+    pub(super) file_dialog_error: Option<String>,
     /// Файл, который выберут в окне выбора программы.
     pub(super) chosen_program: Option<PathBuf>,
     /// Ответы системного окна сохранения по порядку; без них пользователь отказывается.
@@ -437,9 +435,10 @@ impl System for FakeSystem {
         store::write_state(Some(&self.state_dir), files)
     }
 
-    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) -> bool {
         assert!(!self.state().write_state_panics, "запись состояния упала");
-        store::update_state(Some(&self.state_dir), name, change);
+
+        store::update_state(Some(&self.state_dir), name, change)
     }
 
     /// Принятые итоги сценариев сняты на русском.
@@ -455,8 +454,13 @@ impl System for FakeSystem {
         None
     }
 
-    fn choose_folder(&self) -> Option<PathBuf> {
-        self.state().chosen_folder.clone()
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
+        let state = self.state();
+
+        match &state.file_dialog_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(state.chosen_folder.clone()),
+        }
     }
 
     fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
@@ -466,8 +470,13 @@ impl System for FakeSystem {
         state.save_dialog_answers.pop_front().unwrap_or(Ok(None))
     }
 
-    fn choose_program(&self, _: &str) -> Option<PathBuf> {
-        self.state().chosen_program.clone()
+    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, String> {
+        let state = self.state();
+
+        match &state.file_dialog_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(state.chosen_program.clone()),
+        }
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {
@@ -481,6 +490,7 @@ impl System for FakeSystem {
         &self,
         snapshot: &Snapshot,
         overwrite_read_only: bool,
+        expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError> {
         assert!(!snapshot.text().contains('§'), "запись упала");
         // Файл с "нельзя" в имени не пишется даже у root, которому права не помеха.
@@ -490,7 +500,12 @@ impl System for FakeSystem {
             return Err(failure.error().into());
         }
 
-        save::write(snapshot, overwrite_read_only, self.backups_dir().as_deref())
+        if let Some(text) = self.state().change_before_write.take() {
+            fs::write(snapshot.path(), text).unwrap();
+        }
+        let backups = self.backups_dir();
+
+        save::write(snapshot, overwrite_read_only, expected, backups.as_deref())
     }
 
     /// Набор грамматик один на все сценарии: готовить его долго.
@@ -764,11 +779,7 @@ impl System for FakeSystem {
         }
     }
 
-    fn check_environment(
-        &self,
-        programs: (&str, &str),
-        servers: &[ServerEntry],
-    ) -> Vec<Requirement> {
+    fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let mut state = self.state();
         state.environment_check_count += 1;
         if let Some(recording) = &state.recording {
@@ -780,7 +791,7 @@ impl System for FakeSystem {
                 |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
 
             return environment::check_environment(
-                programs,
+                git_lfs,
                 servers,
                 find_program,
                 file_exists,
@@ -799,7 +810,7 @@ impl System for FakeSystem {
         };
 
         environment::check_environment(
-            programs,
+            git_lfs,
             servers,
             find_program,
             file_exists,
@@ -919,8 +930,9 @@ impl System for FakeSystem {
         toplevel: &Path,
         git_dir: &Path,
         reason: &str,
-    ) -> Result<SavedPoint, String> {
-        pepe_lib::vcs::points::make(toplevel, git_dir, reason)
+        observer: &Observer,
+    ) -> Result<Option<SavedPoint>, String> {
+        pepe_lib::vcs::points::make(toplevel, git_dir, reason, observer.is_needed)
     }
 
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {
@@ -1088,48 +1100,6 @@ impl System for FakeSystem {
         state.cancelled_requests += count_before - state.delayed_replies.len();
     }
 
-    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
-        let mut state = self.state();
-        state.last_session += 1;
-        let transcript = home.join(format!("{}.md", state.last_session));
-        fs::create_dir_all(home).unwrap();
-        if !transcript.exists() {
-            let session = pepe_lib::chat::session_line(&state.last_session.to_string());
-            fs::write(&transcript, format!("{title}\n{session}")).unwrap();
-        }
-
-        Ok(transcript)
-    }
-
-    fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
-        let mut state = self.state();
-        state.started_chats.push(start.clone());
-        let chat = Chat {
-            start,
-            feed,
-            messages: Vec::new(),
-            permission_answers: Vec::new(),
-        };
-        state.chats.insert(chat.feed.id(), chat);
-    }
-
-    fn send_to_chat(&self, chat_id: SubscriptionId, text: &str) {
-        if let Some(chat) = self.state().chats.get_mut(&chat_id) {
-            chat.messages.push(text.to_owned());
-        }
-    }
-
-    fn answer_permission(&self, chat_id: SubscriptionId, id: &str, input: Option<Value>) {
-        if let Some(chat) = self.state().chats.get_mut(&chat_id) {
-            chat.permission_answers
-                .push((id.to_owned(), input.is_some()));
-        }
-    }
-
-    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-        system::saved_chats(home)
-    }
-
     /// Список не зависит от настоящего: каждый выпуск менял бы итоги записей.
     fn changelog(&self) -> &'static str {
         "# Список изменений\n\n## 1.0.0-beta.1 - 2026-12-21\n\n- Первая бета\n\
@@ -1223,9 +1193,7 @@ impl System for FakeSystem {
     fn stop_subscription(&self, id: SubscriptionId) {
         let mut state = self.state();
         assert!(
-            state.servers.remove(&id).is_some()
-                | state.watches.remove(&id).is_some()
-                | state.chats.remove(&id).is_some(),
+            state.servers.remove(&id).is_some() | state.watches.remove(&id).is_some(),
             "погашено неоткрытое"
         );
     }

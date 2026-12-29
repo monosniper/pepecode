@@ -18,6 +18,7 @@ use crate::{
         input::{Button, CursorIcon},
         place_of,
         view::{AreaId, AreaKey, Point},
+        work::FinishedWork,
     },
     popup::view::{Dialog, DialogView, OpenMenu},
     texts::{
@@ -639,13 +640,13 @@ fn escape_and_an_outside_press_leave_everything_as_it_was() {
         assert_eq!(field_text(h), None);
         assert!(h.take_requests("textDocument/rename").is_empty());
         // Отказ в предпросмотре: клавишей и кнопкой.
-        for cancels in [0, 1] {
+        for is_cancelled_by_key in [true, false] {
             open_field(h);
             submit(h, "beta");
             assert!(is_previewed(h));
-            match cancels {
-                0 => h.key("Esc"),
-                _ => h.click_label(&PREVIEW, t(UiText::RenameCancelButton)),
+            match is_cancelled_by_key {
+                true => h.key("Esc"),
+                false => h.click_label(&PREVIEW, t(UiText::RenameCancelButton)),
             }
             h.settle();
             assert!(!is_previewed(h));
@@ -699,13 +700,14 @@ fn field_covers_the_name_and_grows() {
 
 #[test]
 fn refusals_are_told() {
-    let changed = "сервер занят";
+    let server_error = "сервер занят";
     in_both_orders(FILES, |h| {
         // Язык без сервера.
         h.open("d.txt", false);
         h.key("Shift+F6");
         h.settle();
-        assert!(h.notice().is_some_and(|(text, _)| !text.is_empty()));
+        let not_asked = Phrase::ServerNotAsked(&t(UiText::NoLanguageForFile)).to_string();
+        assert_eq!(h.notice().map(|it| it.0), Some(&*not_asked));
         assert_eq!(field_text(h), None);
         let not_renamed = |reason: &str| Phrase::NotRenamed(&reason).to_string();
         prepare_server(h);
@@ -714,10 +716,10 @@ fn refusals_are_told() {
         let expected = not_renamed(t(UiText::NothingToRename));
         assert_eq!(h.notice(), Some((&*expected, Tone::Error)));
         assert_eq!(field_text(h), None);
-        h.answers("textDocument/prepareRename", Err(changed));
+        h.answers("textDocument/prepareRename", Err(server_error));
         open_field(h);
         let (text, tone) = h.notice().unwrap();
-        assert!(text.contains(changed), "{text}");
+        assert!(text.contains(server_error), "{text}");
         assert_eq!(tone, Tone::Error);
         // Отказ на само имя виден под полем и пропадает, когда имя правят.
         h.answers("textDocument/prepareRename", Ok(range(0, 3, 8)));
@@ -990,6 +992,19 @@ static LONG_LIST: [(&str, &str); 30] = {
     texts
 };
 
+/// Директория файла в предпросмотре видна, даже если её имя - один символ.
+#[test]
+fn folder_of_one_letter_is_shown() {
+    const FILES: [(&str, &str); 2] = [("a.rs", "fn alpha() {}\n"), ("d/b.rs", "fn alpha() {}\n")];
+    in_both_orders(&FILES, |h| {
+        prepare_server_with(h, json!({"prepareProvider": true}), &FILES);
+        open_field(h);
+        submit(h, "beta");
+        assert_shown(h, "b.rs");
+        assert_shown(h, "d");
+    });
+}
+
 /// Длинный список файлов в предпросмотре листают колесо и клавиши.
 #[test]
 fn long_preview_scrolls() {
@@ -1117,4 +1132,81 @@ fn assert_files_are_whole_after_a_panic(
         },
     );
     assert!(panic_count > 0);
+}
+
+/// Исполняет работы по кругу, пока не наступит `is_done`; итоги последнего круга ещё не доставлены.
+fn works_until(h: &mut Harness, is_done: impl Fn(&Harness) -> bool) -> Vec<FinishedWork> {
+    for _ in 0..20 {
+        let finished_works = h.run_works();
+        if is_done(h) {
+            return finished_works;
+        }
+        h.finish(finished_works);
+    }
+    panic!("не дождались");
+}
+
+/// Второе переименование подтвердили, пока пишутся файлы первого: каждое отменяется целиком.
+#[test]
+fn rename_confirmed_during_the_writes_of_another_keeps_both_undoable() {
+    let files = [FILES, &[("z.rs", "omega\n")]].concat();
+    in_both_orders(&files, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        h.key("Enter");
+        let first_writes = works_until(h, |h| disk_text(h, "b.rs") == "ы beta();\n");
+        let root = h.path("").display().to_string();
+        h.answers("textDocument/prepareRename", Ok(range(1, 0, 4)));
+        let edits = json!({"changes": {
+            format!("file://{root}a.rs"): [{"range": range(1, 0, 4), "newText": "psi"}],
+            format!("file://{root}z.rs"): [{"range": range(0, 0, 5), "newText": "psi"}],
+        }});
+        h.answers("textDocument/rename", Ok(edits));
+        move_caret(h, "a.rs", (1, 1));
+        h.key("Shift+F6");
+        h.settle();
+        submit(h, "psi");
+        h.key("Enter");
+        h.settle();
+        h.finish(first_writes);
+        h.settle();
+        assert_eq!(h.text("a.rs"), "fn beta() {}\npsi(); beta();\n");
+        assert_eq!(disk_text(h, "z.rs"), "psi\n");
+        h.focus_text_below("a.rs");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(disk_text(h, "z.rs"), "omega\n");
+        assert_eq!(disk_text(h, "b.rs"), "ы beta();\n", "первое в силе");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(disk_text(h, "b.rs"), FILES[1].1);
+        assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);
+        h.check();
+    });
+}
+
+/// Файл удалили, а пока спрашивали о записи поверх, он появился снова: о новом спрашивают ещё раз.
+#[test]
+fn file_that_came_back_is_asked_about_again() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        std::fs::remove_file(h.path("src/c.rs")).unwrap();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(dialog(h).unwrap().title, t(UiText::FileChangedOnDisk));
+        std::fs::write(h.path("src/c.rs"), "новое\n").unwrap();
+        h.key("Right");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(disk_text(h, "src/c.rs"), "новое\n");
+        assert_eq!(dialog(h).unwrap().title, t(UiText::FileChangedOnDisk));
+        h.key("Right");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
+    });
 }

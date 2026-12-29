@@ -70,17 +70,18 @@ const PROGRAMS: [(&str, UiText); 11] = [
     ("unrar", UiText::UseRar),
     ("curl", UiText::UseCurl),
 ];
-const CLAUDE: &str = "npm install -g @anthropic-ai/claude-code";
+/// Программы, которыми ставятся серверы из npm.
 const NODE: [&str; 2] = ["node", "npm"];
 /// Программы Rust.
 pub(super) const RUST: [&str; 2] = ["cargo", "rustup"];
 
-/// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `claude` - команда чата из
-/// настроек, `git_lfs` - путь программы `git-lfs` из настроек (пустой - искать её), `servers` - записи реестра языковых серверов, `find_program` ищет программу, а
-/// `find_grammar` - грамматику по имени, `is_executable` проверяет, можно ли запустить файл,
-/// `file_exists` - есть ли он, `data` - каталог данных редактора с серверами и грамматиками.
+/// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `git_lfs` - путь программы
+/// `git-lfs` из настроек (пустой - искать её), `servers` - записи реестра языковых серверов,
+/// `find_program` ищет программу, а `find_grammar` - грамматику по имени, `is_executable`
+/// проверяет, можно ли запустить файл, `file_exists` - есть ли он, `data` - каталог данных
+/// редактора с серверами и грамматиками.
 pub fn check_environment(
-    (claude, git_lfs): (&str, &str),
+    git_lfs: &str,
     servers: &[ServerEntry],
     find_program: impl Fn(&str) -> Option<PathBuf>,
     is_executable: impl Fn(&Path) -> bool,
@@ -116,18 +117,6 @@ pub fn check_environment(
             requirement(name, purpose, &[], path, &hint(name))
         })
         .collect();
-    let chat_program = claude.split_whitespace().next().unwrap_or("claude");
-    let chat_path = match chat_program.contains('/') {
-        true => Some(PathBuf::from(chat_program)).filter(|path| is_executable(path)),
-        false => find_program(chat_program),
-    };
-    requirements.push(requirement(
-        chat_program,
-        UiText::UseClaude,
-        &[],
-        chat_path,
-        CLAUDE,
-    ));
     // node и npm нужны тем языкам, чьи серверы ставит npm.
     let npm_modules: Vec<usize> = (servers.iter())
         .filter(|entry| entry.install.tools().contains(&NODE[0]))
@@ -217,7 +206,7 @@ mod tests {
             crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
 
         check_environment(
-            ("claude --x", ""),
+            "",
             &servers,
             find_program,
             file_exists,
@@ -252,7 +241,6 @@ mod tests {
         assert_eq!(requirement("git").path, Some(PathBuf::from("/usr/bin/git")));
         assert_eq!(requirement("ffmpeg").path, None);
         assert_eq!(requirement("ffmpeg").install, "sudo apt install ffmpeg");
-        assert_eq!(requirement("claude").path, None);
         assert!(requirement("PHPantom").install.contains("sha256sum -c"));
         assert!(
             requirement("PHPantom")
@@ -289,7 +277,6 @@ mod tests {
             "unrar",
             "curl",
             "secret-tool",
-            "claude",
             "node",
             "npm",
             "rustup",
@@ -322,7 +309,7 @@ mod tests {
     fn program_from_the_settings_must_be_executable() {
         let path_of = |git_lfs: &str| {
             let requirements = check_environment(
-                ("claude", git_lfs),
+                git_lfs,
                 &[],
                 |name| Some(Path::new("/usr/bin").join(name)),
                 |path| path == Path::new("/opt/git-lfs"),

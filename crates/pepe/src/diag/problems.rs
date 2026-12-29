@@ -69,7 +69,7 @@ pub(super) fn problems_at(
     let (problems, _) = shown_problems(path, views)?;
     let covering_problems: Vec<&Problem> = problems
         .iter()
-        .filter(|problem| covers(problem, position))
+        .filter(|problem| covers(problem, position, text.snapshot.line_count() - 1))
         .collect();
     let texts: Vec<&str> = covering_problems
         .iter()

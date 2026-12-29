@@ -100,8 +100,14 @@ fn ask_ssh(host: &str) -> String {
 }
 
 fn token_status(host: &str, is_configured: bool) -> TokenStatus {
-    let Some(token) = token(host, is_configured) else {
-        return TokenStatus::Missing;
+    let token = match token(host, is_configured) {
+        Ok(Some(token)) => token,
+        Ok(None) => return TokenStatus::Missing,
+        Err(error) => {
+            let mask = "…".to_owned();
+
+            return TokenStatus::Unchecked { mask, error };
+        }
     };
     let mask = masked(&token);
     // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.

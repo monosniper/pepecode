@@ -22,11 +22,11 @@ pub struct InfoLine {
 }
 
 /// Текст ответа на `textDocument/hover`. Сервер присылает разметку (`MarkupContent`), строку
-/// (`MarkedString`) или список строк; у строки с указанным языком берётся её текст.
+/// (`MarkedString`) или список строк; строка с указанным языком - блок кода.
 pub fn markdown(contents: HoverContents) -> String {
     let marked_text = |marked_string: MarkedString| match marked_string {
         MarkedString::String(text) => text,
-        MarkedString::LanguageString(code) => code.value,
+        MarkedString::LanguageString(code) => format!("```{}\n{}\n```", code.language, code.value),
     };
 
     match contents {
@@ -55,20 +55,33 @@ pub fn has_description(markup: &str) -> bool {
     })
 }
 
-/// Разбивает разметку на строки подсказки. Код из блоков ``` раскрашивается по языку файла,
-/// остальной текст остаётся разметкой Markdown, а несколько пустых строк подряд сливаются в одну.
+/// Язык блока кода, который открывает строка `fence`: ` ```rust,no_run `. Без имени это язык файла
+/// `file_language`, а у незнакомого имени языка нет.
+fn block_language(fence: &str, file_language: Option<Language>) -> Option<Language> {
+    let name = fence.trim().trim_start_matches('`').trim_start();
+    let name = name.split([',', ' ', '{']).next().unwrap_or_default();
+
+    match name.is_empty() {
+        true => file_language,
+        false => Language::by_name(name),
+    }
+}
+
+/// Разбивает разметку на строки подсказки. Код из блоков ``` раскрашивается по языку блока, а если
+/// он не назван, - по языку файла, остальной текст остаётся разметкой Markdown, а несколько пустых
+/// строк подряд сливаются в одну.
 pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     let mut lines: Vec<InfoLine> = Vec::new();
-    let mut open_block: Option<Vec<String>> = None;
+    let mut open_block: Option<(Vec<String>, Option<Language>)> = None;
     for source_line in text.lines() {
         if source_line.trim_start().starts_with("```") {
             match open_block.take() {
-                Some(block) => lines.extend(highlight_block(&block, language)),
-                None => open_block = Some(Vec::new()),
+                Some((block, language)) => lines.extend(highlight_block(&block, language)),
+                None => open_block = Some((Vec::new(), block_language(source_line, language))),
             }
             continue;
         }
-        if let Some(block) = &mut open_block {
+        if let Some((block, _)) = &mut open_block {
             block.push(source_line.to_owned());
             continue;
         }
@@ -97,7 +110,7 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             code: false,
         });
     }
-    if let Some(block) = open_block {
+    if let Some((block, language)) = open_block {
         lines.extend(highlight_block(&block, language));
     }
     while lines.last().is_some_and(|line| line.text.is_empty()) {
@@ -261,11 +274,11 @@ mod tests {
         assert_eq!(text(json!("Находит")), "Находит");
         assert_eq!(
             text(json!({"language": "php", "value": "function find(): ?Model"})),
-            "function find(): ?Model"
+            "```php\nfunction find(): ?Model\n```"
         );
         assert_eq!(
             text(json!(["a", {"language": "php", "value": "b"}])),
-            "a\n\nb"
+            "a\n\n```php\nb\n```"
         );
         assert_eq!(text(json!({"kind": "plaintext", "value": "c"})), "c");
         let ranged = json!({"contents": "d", "range": {"start": {"line": 0, "character": 1},
@@ -344,6 +357,25 @@ mod tests {
             "{declaration}\n\nНазвание колонки."
         )));
         assert!(has_description("Находит **сущность**."));
+    }
+
+    /// Пример в документации раскрашивается по своему языку, а не по языку файла.
+    #[test]
+    fn block_is_coloured_in_its_own_language() {
+        let has_colors = |fence: &str, code: &str| {
+            let lines = lines(&format!("```{fence}\n{code}\n```"), Some(Language::Rust));
+
+            !lines[0].colors.is_empty()
+        };
+        assert!(has_colors("", "let x = 1;"));
+        assert!(has_colors("rust", "let x = 1;"));
+        assert!(has_colors("rust,no_run", "let x = 1;"));
+        assert!(has_colors("json", "{\"a\": 1}"));
+        assert!(!has_colors("text", "let x = 1;"));
+        assert_eq!(
+            lines("```php\n<?php\nnamespace A;\nfn();\n```", None)[0].text,
+            "fn();"
+        );
     }
 
     #[test]

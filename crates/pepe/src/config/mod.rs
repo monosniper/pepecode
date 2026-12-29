@@ -83,7 +83,6 @@ impl From<&Settings> for ToolCommandsState {
     fn from(settings: &Settings) -> Self {
         ToolCommandsState(ToolCommandsView {
             servers: settings.servers.to_vec().into(),
-            claude: settings.claude.clone(),
             git_lfs: settings.git_lfs.clone(),
         })
     }
@@ -130,7 +129,7 @@ pub struct Config {
     file: Option<PathBuf>,
     home: Option<PathBuf>,
     /// Текст файла, применённый последним: повторно он не применяется.
-    applied_text: String,
+    applied_text: Option<String>,
     /// Сколько раз настройки сменились. По нему видно, что чтение после сброса устарело, пока шло.
     apply_count: u64,
     /// Сколько записей файла ещё идёт и его текст после последней удачной: он применяется, когда
@@ -286,7 +285,7 @@ impl Default for Config {
             )]),
             file: None,
             home: None,
-            applied_text: String::new(),
+            applied_text: None,
             apply_count: 0,
             pending_saves: 0,
             saved_text: None,
@@ -320,7 +319,7 @@ impl Config {
 
     /// Применяет текст файла настроек, если он отличается от применённого последним.
     fn apply_if_changed(&mut self, text: String, cx: &mut Cx<Self>) {
-        if text != self.applied_text {
+        if self.applied_text.as_ref() != Some(&text) {
             self.apply(text, cx);
         }
     }
@@ -330,7 +329,7 @@ impl Config {
     /// разбирается ещё раз, уже на новом: ошибки говорят на нём.
     fn apply(&mut self, text: String, cx: &mut Cx<Self>) {
         let (settings, problems) = settings::parse(&text);
-        self.applied_text = text;
+        self.applied_text = Some(text);
         let unknown_keys = settings.unknown_keys.clone();
         let is_language_changed =
             (self.settings()).is_some_and(|current| current.ui_language != settings.ui_language);
@@ -565,7 +564,7 @@ impl Component for Config {
                 cx.send(StatusMsg::Fail(internal_error().into()));
             }
             ConfigMsg::LanguageChanged => {
-                let text = std::mem::take(&mut self.applied_text);
+                let text = self.applied_text.take().unwrap_or_default();
                 self.apply(text, cx);
             }
         }

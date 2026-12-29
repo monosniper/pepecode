@@ -1,5 +1,6 @@
 //! Раскрытая и свёрнутая панель файлов: шапка, подвал и место для дерева или списка между ними.
 
+use crate::widget::to_window_rect;
 use pepe_ui::{
     draw::{
         self,
@@ -63,10 +64,9 @@ impl ComputeView<Place> for ContentPlace {
             .and_then(|it| it.focused_child.as_ref());
         let panel_place = views.place(&PANEL).filter(|_| active == Some(area));
         let header_height = footer_height(views.style().scale.ui) as f64;
-        let list = views.read::<PanelList>(&area.component);
-        let footer_height = match list.is_some_and(|list| list.is_tab) {
-            true => 0.0,
-            false => header_height,
+        let footer_height = match *area == TREE {
+            true => header_height,
+            false => 0.0,
         };
 
         panel_place.map_or(PlaceView::default(), |(_, place)| {
@@ -110,12 +110,12 @@ fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> (Vec<(String, Optio
     let tabs = panel_tabs(lists, views);
     let shown_index = list.and_then(|list| tabs.iter().position(|tab| tab.label == list.label));
     let tabs = tabs.iter().map(|tab| (tab.label, tab.count));
-    // Список на время стоит вместо вкладок.
+    // Список, у которого нет вкладки, стоит вместо них.
     let list = list
         .filter(|_| shown_index.is_none())
         .map(|it| (it.label, it.count));
-    let is_temporary = list.is_some();
-    let segments = tabs.filter(|_| !is_temporary).chain(list);
+    let has_no_tab = list.is_some();
+    let segments = tabs.filter(|_| !has_no_tab).chain(list);
     let segments =
         segments.map(|(label, count)| (t(label).to_owned(), (count > 0).then_some(count)));
     let segments = [(t(UiText::Files).to_owned(), None)]
@@ -132,11 +132,9 @@ fn header_tabs(lists: &[ComponentId], views: &ViewReader) -> (Vec<(String, Optio
 }
 
 impl Panel {
-    /// Есть ли у панели подвал: место показанной вкладки доходит до самого низа.
-    fn has_footer(&self, views: &ViewReader) -> bool {
-        let list = (self.lists.last()).and_then(|component| views.read::<PanelList>(component));
-
-        !list.is_some_and(|list| list.is_tab)
+    /// Есть ли у панели подвал: место показанного списка доходит до самого низа.
+    fn has_footer(&self) -> bool {
+        self.lists.is_empty()
     }
 
     /// Вызывает `use_header` с шапкой панели. Кнопка нового файла в ней есть, только пока видно
@@ -167,7 +165,7 @@ impl Panel {
         let style_and_fonts = (views.style(), views.fonts());
         let point = (at.x - panel.x, at.y - panel.y);
         let button = settings_button_rect(style_and_fonts, panel.area());
-        if self.has_footer(views) && button.contains(point) {
+        if self.has_footer() && button.contains(point) {
             return Some(settings_button_hit(None));
         }
         let layout = self.with_header(views, |header| {
@@ -193,20 +191,11 @@ impl Panel {
             self.with_header(views, |header| {
                 painter.files_head(panel.width, header, hovered)
             });
-            if self.has_footer(views) {
+            if self.has_footer() {
                 painter.files_footer(panel, hovered_spot == Some(HitSpot::SettingsButton));
             }
         });
     }
-}
-
-fn to_window_rect(area: Rect, rect: draw::Rect) -> Rect {
-    Rect::new(
-        area.x + f64::from(rect.left),
-        area.y + f64::from(rect.top),
-        rect.width.into(),
-        rect.height as f64,
-    )
 }
 
 fn button_hit(action: Option<Action>, spot: HitSpot) -> HitInfo {

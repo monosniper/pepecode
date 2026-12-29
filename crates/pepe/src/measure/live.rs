@@ -14,7 +14,6 @@ const KEYS: usize = 300;
 const WHEEL_STEPS: usize = 30;
 /// Сколько после шага колеса рисуются кадры и с каким промежутком.
 const ANIMATION_DURATION: Duration = Duration::from_millis(250);
-const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 
 pub(super) fn rows() -> Vec<Measure> {
     [launch(), scroll(), typing()]

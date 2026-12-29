@@ -2,10 +2,7 @@
 //! указателем.
 
 use super::Painter;
-use crate::draw::{
-    Face, Fonts, Icon, PixelRect, Rect, Scale, Size, UiStyle,
-    parts::status::{STATUS_BAR_HEIGHT, Status},
-};
+use crate::draw::{Face, Fonts, Icon, PixelRect, Rect, Scale, Size};
 
 /// Состояние поля.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -42,39 +39,6 @@ pub fn char_at_x(
     (0..=input.text.chars().count())
         .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
         .unwrap_or(0)
-}
-
-/// Место поля ввода, которое открывается вместо строки статуса шириной `width`. Поле начинается
-/// после подписи `label` и тянется до правого края: пункты справа в это время не показываются.
-pub fn status_field((style, fonts): (&UiStyle, &Fonts), width: usize, label: &str) -> FieldLayout {
-    let scale = style.scale;
-    let (gap, padding, margin) = (
-        Status::GAP * scale.ui,
-        FIELD_PAD * scale.ui,
-        Status::LEFT * scale.ui,
-    );
-    let left = margin + fonts.width(Face::Caption, label, scale) + 2.0 * padding;
-    let right = width as f32 - margin - gap - padding;
-    let text_width = (right - left).max(1.0);
-    let (bar_height, field_height) = (
-        scale.size(STATUS_BAR_HEIGHT),
-        scale.size(INLINE_FIELD_HEIGHT),
-    );
-
-    FieldLayout {
-        rect: Rect {
-            left: left - padding,
-            top: (bar_height as i32 - field_height as i32) / 2,
-            width: text_width + 2.0 * padding,
-            height: field_height,
-        },
-        text: (left, text_width),
-        face: Face::Mono,
-        frame: Some(FieldBorder {
-            radius: 4.0,
-            surface_color: style.theme.chrome,
-        }),
-    }
 }
 
 impl Painter<'_> {

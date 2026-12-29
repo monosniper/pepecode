@@ -269,7 +269,7 @@ fn panic_of_the_disk_during_the_write_then_save_again() {
         let first_write = h.run_works();
         h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
         let path = h.path("ro/b.rs");
-        h.exec.send(DiskMsg::ChatTranscript { path, live: false });
+        h.exec.send(DiskMsg::Recheck(path));
         h.assert_panicked();
         h.key("y");
         h.key("Ctrl+S");
@@ -294,7 +294,7 @@ fn panic_of_the_disk_during_the_write_then_close() {
             let first_write = h.run_works();
             h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
             let path = h.path("ro/b.rs");
-            h.exec.send(DiskMsg::ChatTranscript { path, live: false });
+            h.exec.send(DiskMsg::Recheck(path));
             h.assert_panicked();
             h.key("y");
             match is_quit {

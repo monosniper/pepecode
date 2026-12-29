@@ -28,16 +28,6 @@
 -    let facts = [format_of(path), bytes.map(size).unwrap_or_default()];
 +    let facts = [format_of(path), String::new()];
 
-# mixed_bugs.06 строка со своим списком списки панели не закрывает
-@ files/acts.rs
--        if !is_covered_by_list(&cx.views()) {
-+        if true {
-
-# mixed_bugs.07 закрытие просят и у уже убранного списка
-@ files/acts.rs
--                (views.read::<PanelList>(component)).is_some_and(|list| !list.is_tab)
-+                (views.read::<PanelList>(component)).is_none_or(|list| !list.is_tab)
-
 # mixed_bugs.08 найденное по проекту не переезжает с директорией
 @ search/grep.rs
 -                if let Some(path) = path_after_move(&line.path, old, new) {

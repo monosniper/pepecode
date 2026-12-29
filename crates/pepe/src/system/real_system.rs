@@ -55,18 +55,13 @@ use pepe_ui::{
 use serde_json::Value;
 
 use super::{
-    ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
-    FileStamp, FormatError, FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest,
-    InstallResult, Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest,
-    ProjectMatches, ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy,
-    SaveDialog, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
-    UserResult, WakeFn, WatchEvent, WriteError,
-    chat_processes::{self, ChatProcesses},
-    clipboard::SystemClipboard,
-    folder_watcher::FolderWatcher,
-    is_web_address, project,
-    server_processes::ServerProcesses,
-    store,
+    CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp, FormatError,
+    FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InstallResult,
+    Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest, ProjectMatches,
+    ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog,
+    SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn,
+    WatchEvent, WriteError, clipboard::SystemClipboard, folder_watcher::FolderWatcher,
+    is_web_address, project, server_processes::ServerProcesses, store,
 };
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
@@ -83,7 +78,6 @@ pub struct RealSystem {
     state: Option<PathBuf>,
     watcher: FolderWatcher,
     servers: ServerProcesses,
-    chats: ChatProcesses,
     system_clipboard: Mutex<SystemClipboard>,
     /// Аварийные копии этого окна.
     copies: Mutex<WindowCopies>,
@@ -99,8 +93,7 @@ impl RealSystem {
         RealSystem {
             state,
             watcher: FolderWatcher::new(wake.clone()),
-            servers: ServerProcesses::new(wake.clone()),
-            chats: ChatProcesses::new(wake),
+            servers: ServerProcesses::new(wake),
             system_clipboard: Mutex::default(),
             copies: Mutex::default(),
             git_objects: Objects::default(),
@@ -146,7 +139,6 @@ impl RealSystem {
     /// Окно закрыто: останавливает процессы редактора.
     pub fn close(&self) {
         self.servers.close();
-        self.chats.close();
     }
 }
 
@@ -208,8 +200,11 @@ impl System for RealSystem {
         &self,
         snapshot: &Snapshot,
         overwrite_read_only: bool,
+        expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError> {
-        save::write(snapshot, overwrite_read_only, self.backups_dir().as_deref())
+        let backups = self.backups_dir();
+
+        save::write(snapshot, overwrite_read_only, expected, backups.as_deref())
     }
 
     fn write_settings(
@@ -244,8 +239,8 @@ impl System for RealSystem {
         store::write_state(self.state.as_deref(), files)
     }
 
-    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) {
-        store::update_state(self.state.as_deref(), name, change);
+    fn update_state(&self, name: &Path, change: &dyn Fn(&[u8]) -> Vec<u8>) -> bool {
+        store::update_state(self.state.as_deref(), name, change)
     }
 
     fn is_dir(&self, path: &Path) -> bool {
@@ -256,7 +251,7 @@ impl System for RealSystem {
         platform::home()
     }
 
-    fn choose_folder(&self) -> Option<PathBuf> {
+    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
         platform::choose_folder()
     }
 
@@ -264,7 +259,7 @@ impl System for RealSystem {
         platform::choose_save_path(dialog)
     }
 
-    fn choose_program(&self, program: &str) -> Option<PathBuf> {
+    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, String> {
         platform::choose_program(program)
     }
 
@@ -336,26 +331,6 @@ impl System for RealSystem {
         self.servers.cancel_request(server, request);
     }
 
-    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
-        chat_processes::create_transcript(home, title)
-    }
-
-    fn start_chat(&self, start: ChatStart, sender: SubscriptionSender<ChatEvent>) {
-        self.chats.start_chat(start, sender);
-    }
-
-    fn send_to_chat(&self, chat: SubscriptionId, text: &str) {
-        self.chats.say(chat, text);
-    }
-
-    fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
-        self.chats.permit(chat, id, input);
-    }
-
-    fn saved_chats(&self, home: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-        chat_processes::saved_chats(home)
-    }
-
     fn find_or_install_server(
         &self,
         entry: &ServerEntry,
@@ -364,15 +339,11 @@ impl System for RealSystem {
         registry::find_or_install(entry, root)
     }
 
-    fn check_environment(
-        &self,
-        programs: (&str, &str),
-        servers: &[ServerEntry],
-    ) -> Vec<Requirement> {
+    fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let data = platform::data().unwrap_or_default();
 
         environment::check_environment(
-            programs,
+            git_lfs,
             servers,
             find_program,
             platform::is_executable,
@@ -454,8 +425,9 @@ impl System for RealSystem {
         toplevel: &Path,
         git_dir: &Path,
         reason: &str,
-    ) -> Result<SavedPoint, String> {
-        pepe_lib::vcs::points::make(toplevel, git_dir, reason)
+        observer: &Observer,
+    ) -> Result<Option<SavedPoint>, String> {
+        pepe_lib::vcs::points::make(toplevel, git_dir, reason, observer.is_needed)
     }
 
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {
@@ -484,7 +456,11 @@ impl System for RealSystem {
         request: &MergeRequest,
         gitlab: &str,
     ) -> Result<Option<RequestInfo>, String> {
-        let token = tokens::token(&request.host, request.host == gitlab);
+        // Открытый проект виден и без токена.
+        let token = tokens::token(&request.host, request.host == gitlab)
+            .inspect_err(|error| log!("токен узла {} не прочитан: {error}", request.host))
+            .ok()
+            .flatten();
 
         merge_requests::ask_info(request, token.as_deref())
     }
@@ -620,7 +596,6 @@ impl System for RealSystem {
     fn stop_subscription(&self, id: SubscriptionId) {
         self.watcher.stop(id);
         self.servers.stop(id);
-        self.chats.stop(id);
     }
 }
 

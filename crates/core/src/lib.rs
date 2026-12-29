@@ -23,7 +23,7 @@ pub use editor::{
     CaretRange, Command, CommentMarks, EditHistory, Editor, Fold, Gap, INLAY_SIZE, Inlay, Motion,
     WrapWork, WrappedLines,
 };
-pub use encoding::{FileEncoding, decode};
+pub use encoding::{FileEncoding, decode, is_binary};
 pub use indentation::{INDENT_SIZES, IndentStyle, Indentation, IndentationLayer};
 pub use search::{PatternError, PatternErrorKind, Query, SearchFlags};
 pub use tree::{DiskEntry, Node, Tree};

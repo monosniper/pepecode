@@ -144,7 +144,7 @@ impl Vcs {
         self.recent_requests = with_recent(&self.recent_requests, request);
         let request = request.clone();
         let query = Query::new(WorkQueue::Writes, move |system| {
-            system.update_state(Path::new(RECENT_FILE), &|content| {
+            _ = system.update_state(Path::new(RECENT_FILE), &|content| {
                 let known = recent(&String::from_utf8_lossy(content));
 
                 recent_text(&with_recent(&known, &request)).into_bytes()

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Stdio},
     sync::{Mutex, MutexGuard, PoisonError, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::git;
@@ -122,6 +122,7 @@ const MAX_READERS: usize = 2;
 
 impl Objects {
     /// Содержимое `name` (`HEAD:путь`, `:0:путь`, хеш) из репозитория с каталогом `repository`.
+    /// Ответа ждёт не дольше `limit`.
     pub fn read(&self, repository: &Path, name: &str, limit: Duration) -> Reply {
         // Имена разделяет перевод строки, поэтому о таком файле процесс не спросить.
         if name.contains('\n') {
@@ -133,16 +134,21 @@ impl Objects {
                 },
             );
         }
-        if let Some(mut reader) = self.take(repository)
-            && let Ok(object) = reader.read(name, limit)
-        {
-            self.put_back(repository, reader);
+        let started_at = Instant::now();
+        if let Some(mut reader) = self.take(repository) {
+            match reader.read(name, limit) {
+                Ok(object) => {
+                    self.put_back(repository, reader);
 
-            return Ok(object);
+                    return Ok(object);
+                }
+                Err(error) if started_at.elapsed() >= limit => return Err(error),
+                Err(_) => {}
+            }
         }
         // Свободного процесса нет, или он кончился: его могли убить.
         let mut reader = Reader::start(repository)?;
-        let object = reader.read(name, limit)?;
+        let object = reader.read(name, limit.saturating_sub(started_at.elapsed()))?;
         self.put_back(repository, reader);
 
         Ok(object)
@@ -257,5 +263,19 @@ mod tests {
         let objects = Objects::default();
         assert!(objects.read(&root, "HEAD:a", LOCAL_TIMEOUT).is_err());
         assert!(objects.0.lock().unwrap().is_empty());
+    }
+
+    /// Живой процесс молчит весь срок: новый не запускается, и ждать дольше срока не приходится.
+    #[test]
+    fn silence_is_not_waited_out_twice() {
+        let root = repository("objects-silent");
+        let objects = Objects::default();
+        let mut reader = Reader::start(&root).unwrap();
+        let (_sender, replies) = mpsc::channel();
+        reader.replies = replies;
+        objects.put_back(&root, reader);
+        let limit = Duration::from_millis(300);
+        assert!(objects.read(&root, "HEAD:пусто", limit).is_err());
+        assert!(objects.readers().is_empty(), "молчавший процесс завершён");
     }
 }

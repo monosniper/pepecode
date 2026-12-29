@@ -25,15 +25,11 @@ pub(super) struct TitleBar<'a> {
 
 impl TitleBar<'_> {
     /// Левый и правый край кнопок проекта и ветки, считая от левого края заголовка.
-    fn button_edges(&self) -> [(f32, f32); 3] {
+    pub(super) fn button_edges(&self) -> [(f32, f32); 3] {
         let scale = self.style.scale;
         let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
 
         TitleBarLayout::button_edges(&mut measure, (self.area.width, scale.ui), self.heading)
-    }
-
-    pub(super) fn project_button_edges(&self) -> [(f32, f32); 3] {
-        self.button_edges()
     }
 
     pub(super) fn button_at(&self, (x, y): (f32, f32)) -> Option<TitleButton> {

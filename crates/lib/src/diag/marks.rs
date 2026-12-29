@@ -57,9 +57,14 @@ pub fn starts(problems: &[Problem], last: usize) -> ProblemLines {
     Arc::new(problem_lines.collect())
 }
 
-/// Стоит ли `position` под подчёркиванием замечания; правило то же, что в `underlines`.
-pub fn covers(problem: &Problem, position: TextPosition) -> bool {
-    let (start, end) = (problem.start, problem.end);
+/// Стоит ли `position` под подчёркиванием замечания; правило и последняя строка `last` те же, что в
+/// `underlines`.
+pub fn covers(problem: &Problem, position: TextPosition, last: usize) -> bool {
+    let on_line = |at: TextPosition| TextPosition {
+        line: at.line.min(last),
+        ..at
+    };
+    let (start, end) = (on_line(problem.start), on_line(problem.end));
     let start_column = if position.line == start.line {
         start.column
     } else {
@@ -115,11 +120,17 @@ mod tests {
     #[test]
     fn tip_covers_only_the_underlined_cells() {
         let position = |line, column| TextPosition { line, column };
+        let covers = |problem: &Problem, at| covers(problem, at, 9);
         let problem = |start, end| Problem {
             start,
             end,
             ..error(0)
         };
+        // Строк в тексте стало меньше: подчёркнута последняя.
+        let beyond_the_end = problem(position(12, 1), position(12, 4));
+        assert_eq!(underlines(std::slice::from_ref(&beyond_the_end), 9)[0].0, 9);
+        assert!(covers(&beyond_the_end, position(9, 2)));
+        assert!(!covers(&beyond_the_end, position(9, 4)));
         let multiline = problem(position(1, 40), position(3, 2));
         assert!(covers(&multiline, position(1, 40)));
         assert!(!covers(&multiline, position(1, 39)));

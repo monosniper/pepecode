@@ -2,11 +2,15 @@
 //! изменений, запись значений в файл настроек.
 
 use std::{
+    collections::BTreeSet,
     ffi::{OsStr, OsString},
     fs::{self, File},
     io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -160,11 +164,13 @@ impl From<WriteError> for io::Error {
 /// посреди записи исходный файл остаётся целым. Файл только для чтения заменяется лишь с
 /// `overwrite_read_only`; права, владелец и расширенные атрибуты сохраняются. Файл с жёсткими
 /// ссылками, файл, чьи атрибуты новому не передать, и файл в каталоге, закрытом для записи,
-/// переписываются на месте: на это время их прежнее содержимое лежит в каталоге `backups`. Возвращает
-/// отметку записанного файла.
+/// переписываются на месте: на это время их прежнее содержимое лежит в каталоге `backups`. Если к
+/// самой замене отметка файла уже не `expected`, он остаётся как есть. Возвращает отметку
+/// записанного файла.
 pub fn write(
     snapshot: &Snapshot,
     overwrite_read_only: bool,
+    expected: Option<Option<FileStamp>>,
     backups: Option<&Path>,
 ) -> Result<FileStamp, WriteError> {
     let options = ReplaceOptions {
@@ -172,7 +178,7 @@ pub fn write(
         is_public: true,
         backups,
         encoding: Some(snapshot.encoding()),
-        expected: None,
+        expected,
     };
 
     replace_numbered(snapshot.path(), next_serial(), options, |writer| {
@@ -267,9 +273,37 @@ fn temporary_path(target: &Path, serial: u64) -> io::Result<PathBuf> {
     Ok(target.with_file_name(name))
 }
 
+/// Удаляет из каталога `directory` временные файлы процессов, которые оборвались посреди записи.
+/// Каталог просматривается раз за запуск.
+fn remove_abandoned(directory: &Path) {
+    static CHECKED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    let mut checked_directories = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !checked_directories.insert(directory.to_owned()) {
+        return;
+    }
+    drop(checked_directories);
+    let process_of = |name: &OsStr| -> Option<u32> {
+        let name = name.to_str()?.strip_prefix('.')?.strip_suffix(TEMPORARY)?;
+        let mut parts = name.rsplitn(3, '.');
+        parts.next()?.parse::<u64>().ok()?;
+        let process = parts.next()?.parse().ok()?;
+
+        parts.next().map(|_| process)
+    };
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        let is_abandoned = |process| !crate::platform::is_process_alive(process);
+        if process_of(&entry.file_name()).is_some_and(is_abandoned) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Создаёт временный файл: с обычными правами, если `is_public`, иначе только для владельца. Чужой
 /// файл с таким именем не затирается.
 fn create_temporary(temporary: &Path, is_public: bool) -> io::Result<File> {
+    if let Some(directory) = temporary.parent() {
+        remove_abandoned(directory);
+    }
     let result = match is_public {
         true => File::create_new(temporary),
         false => crate::infra::util::create_private(temporary),
@@ -499,10 +533,16 @@ fn rewrite(
             "прежнее содержимое {} не возвращено: {restore_error}",
             target.display()
         );
+        // Имя временного файла сделало бы его брошенным, когда процесс кончится.
+        let kept_text = temporary.with_extension("pepe-new");
+        let new_text = match fs::rename(temporary, &kept_text) {
+            Ok(()) => &kept_text,
+            Err(_) => temporary,
+        };
         let message = Phrase::FileSpoiled {
             error: &error,
             old_text: &backup.path().display(),
-            new_text: &temporary.display(),
+            new_text: &new_text.display(),
         };
 
         return Err(RewriteError::Spoiled(io::Error::other(message.to_string())));
@@ -657,13 +697,13 @@ mod tests {
         let (target, link) = (directory.join("цель.txt"), directory.join("ссылка.txt"));
         fs::write(&target, "текст").unwrap();
         crate::platform::symlink(&target, &link).unwrap();
-        write(&edited(&link), false, None).unwrap();
+        write(&edited(&link), false, None, None).unwrap();
         let target_text = fs::read_to_string(&target).unwrap();
         let is_link = fs::symlink_metadata(&link).unwrap().is_symlink();
         let snapshot = edited(&target);
         fs::remove_file(&link).unwrap();
         fs::remove_file(&target).unwrap();
-        write(&snapshot, false, None).unwrap();
+        write(&snapshot, false, None, None).unwrap();
         let recreated = fs::read_to_string(&target).unwrap();
 
         assert_eq!((target_text.as_str(), is_link), ("!текст", true));
@@ -704,6 +744,22 @@ mod tests {
         crate::platform::symlink("г", link("к")).unwrap();
         assert!(replace(&link("г"), None, |output| output.write_all(b"x")).is_err());
         assert_eq!((is_link("г"), is_link("к")), (true, true));
+    }
+
+    /// Запись прежнего процесса оборвалась: следующая запись в каталог убирает её временный файл.
+    #[test]
+    fn temporary_file_of_a_dead_process_is_removed() {
+        let dir = crate::infra::util::TempDir::new("save-abandoned");
+        let temporary = |process| dir.join(format!(".a.txt.{process}.7{TEMPORARY}"));
+        let (abandoned, living) = (temporary(i32::MAX as u32), temporary(std::process::id()));
+        let others = [living, dir.join(".pepe-save"), dir.join("свой.pepe-save")];
+        for file in others.iter().chain([&abandoned]) {
+            fs::write(file, "").unwrap();
+        }
+        let snapshot = Buffer::decoded(&dir.join("a.txt"), b"x", None).snapshot();
+        write(&snapshot, false, None, None).unwrap();
+        assert!(!abandoned.exists());
+        assert!(others.iter().all(|file| file.exists()));
     }
 
     #[test]
@@ -763,13 +819,13 @@ mod tests {
         let snapshot = edited(&link);
         crate::platform::set_mode(&path, 0o400).unwrap();
         assert!(matches!(
-            write(&snapshot, false, None),
+            write(&snapshot, false, None, None),
             Err(WriteError::ReadOnly)
         ));
         let error = replace(&link, None, |writer| writer.write_all(b"new")).unwrap_err();
         assert_eq!(error.to_string(), t(UiText::FileIsReadOnly));
         assert_eq!(fs::read_to_string(&path).unwrap(), "текст");
-        write(&snapshot, true, None).unwrap();
+        write(&snapshot, true, None, None).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "!текст");
         assert_eq!(crate::platform::mode(&path).unwrap() & 0o777, 0o400);
         assert_eq!(names(&directory), ["ссылка.txt", "файл.txt"]);
@@ -785,15 +841,18 @@ mod tests {
         crate::platform::set_mode(&path, 0o400).unwrap();
         let snapshot = edited(&path);
         assert!(matches!(
-            write(&snapshot, false, None),
+            write(&snapshot, false, None, None),
             Err(WriteError::ReadOnly)
         ));
-        assert!(write(&snapshot, true, None).is_err(), "копии негде лежать");
+        assert!(
+            write(&snapshot, true, None, None).is_err(),
+            "копии негде лежать"
+        );
         assert_eq!(
             fs::read_to_string(&hard_link).unwrap(),
             "длинный прежний текст"
         );
-        let new_stamp = write(&snapshot, true, Some(&backups)).unwrap();
+        let new_stamp = write(&snapshot, true, None, Some(&backups)).unwrap();
         assert_eq!(
             fs::read_to_string(&hard_link).unwrap(),
             "!длинный прежний текст"
@@ -901,8 +960,10 @@ mod tests {
             panic!("{rescued_files:?}");
         };
         assert_eq!((&backup.path, &*backup.text), (&path, "прежний"));
-        assert!(temporary.exists());
-        for copy_path in [&backup.copy, &temporary] {
+        // Имя уже не временное: новый текст не уберут вместе с файлами кончившегося процесса.
+        let new_text = directory.join("новый.pepe-new");
+        assert!(new_text.exists() && !is_temporary(new_text.file_name().unwrap()));
+        for copy_path in [&backup.copy, &new_text] {
             let path_text = copy_path.display().to_string();
             assert!(error.to_string().contains(&path_text), "{error}");
         }
@@ -923,9 +984,9 @@ mod tests {
         crate::platform::set_mode(&path, 0o644).unwrap();
         let snapshot = edited(&path);
         crate::platform::set_mode(&closed, 0o555).unwrap();
-        let without_backups = write(&snapshot, false, None);
+        let without_backups = write(&snapshot, false, None, None);
         let old_text = fs::read_to_string(&path).unwrap();
-        let write_result = write(&snapshot, false, Some(&backups));
+        let write_result = write(&snapshot, false, None, Some(&backups));
         let new_text = fs::read_to_string(&path).unwrap();
         let file_names = (names(&closed), names(&backups));
         let missing_result = replace(&closed.join("новый"), Some(&backups), |_| Ok(()));
@@ -950,7 +1011,7 @@ mod tests {
         let usual_mode = crate::platform::mode(&path).unwrap();
         let snapshot = edited(&path);
         fs::remove_file(&path).unwrap();
-        write(&snapshot, false, None).unwrap();
+        write(&snapshot, false, None, None).unwrap();
         assert_eq!(crate::platform::mode(&path).unwrap(), usual_mode);
         fs::remove_file(&path).unwrap();
         replace(&path, None, |writer| writer.write_all(b"new")).unwrap();

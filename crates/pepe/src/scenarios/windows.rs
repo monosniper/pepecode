@@ -98,12 +98,12 @@ pub fn window(name: &str, root: &Path) -> PopupQuestion {
         "сброс-сочетаний" => settings_screen::reset_question(3),
         "пакет" => requirements::question_about(archive_program(), None),
         "ссылка" => {
-            let claude = MissingRequirement {
-                installable: Installable::Claude,
-                purpose: Purpose::Chat,
+            let cargo = MissingRequirement {
+                installable: Installable::Rust("cargo"),
+                purpose: Purpose::Server("Rust"),
             };
 
-            requirements::question_about(claude, None)
+            requirements::question_about(cargo, None)
         }
         "терминал" => {
             let command = "sudo apt install p7zip-full";

@@ -188,7 +188,7 @@ pub fn create_private(path: &Path) -> io::Result<fs::File> {
     crate::platform::owner_only(fs::File::options().write(true).create_new(true)).open(path)
 }
 
-/// Соседний с `target` каталог, в котором он готовится: `.<имя>.<процесс><ending>`. Каталоги,
+/// Соседнее с `target` место, в котором он готовится: `.<имя>.<процесс><ending>`. Каталоги и файлы,
 /// которые остались от оборванной подготовки, удаляются: их процессов уже нет.
 pub fn unfinished_dir(target: &Path, ending: &str) -> io::Result<PathBuf> {
     let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
@@ -208,7 +208,7 @@ pub fn unfinished_dir(target: &Path, ending: &str) -> io::Result<PathBuf> {
     for entry in siblings.into_iter().flatten().flatten() {
         let is_abandoned = |process| !crate::platform::is_process_alive(process);
         if process_of(&entry.file_name()).is_some_and(is_abandoned) {
-            let _ = fs::remove_dir_all(entry.path());
+            let _ = fs::remove_dir_all(entry.path()).or_else(|_| fs::remove_file(entry.path()));
         }
     }
     let mut own_name = prefix.clone();

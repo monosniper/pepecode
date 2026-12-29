@@ -2,15 +2,24 @@
 
 # points.01 перед "Откатить всё" точка не ставится
 @ changes/points.rs
--            system.make_point(&root, &git_dir, t(UiText::BeforeRevertAll))?;
+-            let point = system.make_point(&root, &git_dir, t(UiText::BeforeRevertAll), observer)?;
+-            if point.is_none() {
+-                return Ok(UserResult::Stopped);
+-            }
 
 # points.02 перед откатом файла точка не ставится
 @ changes/index.rs
--            system.make_point(&root, &git_dir, &reason)?;
+-            let point = system.make_point(&root, &git_dir, &reason, observer)?;
+-            if point.is_none() {
+-                return Ok(UserResult::Stopped);
+-            }
 
 # points.03 перед прерыванием слияния точка не ставится
 @ vcs/remote.rs
--            system.make_point(&toplevel, &git_dir, t(UiText::BeforeAbort))?;
+-            let point = system.make_point(&toplevel, &git_dir, t(UiText::BeforeAbort), observer)?;
+-            if point.is_none() {
+-                return Ok(UserResult::Stopped);
+-            }
 
 # points.04 новые с точки файлы при откате остаются
 @ changes/points.rs

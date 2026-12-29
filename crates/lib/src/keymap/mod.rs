@@ -122,4 +122,14 @@ mod tests {
                 .contains(&(KeyAction::ListAccept, Context::Tree))
         );
     }
+
+    /// Лишний модификатор: из одинаково подходящих действует сочетание ближнего контекста.
+    #[test]
+    fn loose_match_prefers_the_nearest_context() {
+        let bindings = Bindings::default();
+        let shortcut = Shortcut::new(Mods::CTRL, KeyName::Up);
+        let contexts = [Context::Completion, Context::Editor, Context::Global];
+        assert!((contexts.iter()).all(|&it| bindings.find_exact(shortcut, it).is_none()));
+        assert_eq!(bindings.find(shortcut, &contexts), Some(KeyAction::ListUp));
+    }
 }

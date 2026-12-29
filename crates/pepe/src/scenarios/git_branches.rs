@@ -1,6 +1,7 @@
 //! Сценарии действий с ветками: новая ветка, переключение с правками, переименование, удаление,
 //! слияние, меню ветки и метки на кнопке.
 
+use pepe_lib::infra::util::write_program;
 use pepe_ui::{
     draw::parts::{BranchFormSpot, Tone},
     text::{Phrase, UiText, t},
@@ -174,7 +175,10 @@ fn new_branch_from_main_takes_it_fresh_from_the_server() {
         press(h, "Enter");
         assert_eq!(branch(h), "fresh");
         assert_eq!(h.on_disk("b.txt"), "свежее\n");
-        let upstream = git_output(h, &["config", "--get", "branch.fresh.merge"]);
+        let upstream = git_output(
+            h,
+            &["config", "--default", "", "--get", "branch.fresh.merge"],
+        );
         assert_eq!(upstream, "", "за основной веткой новая не следит");
     });
 }
@@ -531,5 +535,45 @@ fn branch_is_clicked_under_the_disk_question() {
         assert_eq!(branch(h), "trunk");
         let save = Phrase::SaveBeforeBranch(&"Ctrl+S").to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*save));
+    });
+}
+
+/// Прежние версии git называли в подписи записи только последнюю часть имени ветки.
+#[test]
+fn edits_of_a_branch_with_a_folder_are_found_under_an_old_title() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "feature/x"]);
+        for (text, message) in [
+            ("правка\n", "On x: pepe: feature/x"),
+            ("чужое\n", "On x: pepe: other/x"),
+        ] {
+            std::fs::write(h.path("a.txt"), text).unwrap();
+            let stash = git_output(h, &["stash", "create"]);
+            git(h, &["stash", "store", "-m", message, &stash]);
+            git(h, &["checkout", "-q", "a.txt"]);
+        }
+        refresh(h);
+        choose(h, "feature/x");
+        assert_eq!(branch(h), "feature/x");
+        assert_eq!(h.on_disk("a.txt"), "правка\n");
+        assert_eq!(git_output(h, &["stash", "list"]).lines().count(), 1);
+    });
+}
+
+/// Слияние своих веток к серверу не обращается: слова хука о правах - не отказ сервера.
+#[test]
+fn local_merge_is_never_refused_by_the_server() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "-b", "dev"]);
+        commit(h, "a.txt", "другое\n", "другое");
+        git(h, &["checkout", "-q", "trunk"]);
+        commit(h, "b.txt", "своё\n", "своё");
+        let hook = h.path(".git/hooks/pre-merge-commit");
+        write_program(&hook, "echo 'log.txt: Permission denied' >&2\nexit 1");
+        refresh(h);
+        choose_in_menu(h, "dev", &Phrase::MergeInto(&"dev").to_string());
+        let texts = words(h, &TOASTS).join(" ");
+        assert!(texts.contains(t(UiText::MergeFailed)), "{texts}");
+        assert!(!texts.contains(t(UiText::NoServerAccess)), "{texts}");
     });
 }

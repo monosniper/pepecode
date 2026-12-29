@@ -562,12 +562,7 @@ fn paint_github(
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
     let card = shifted_rect(layout.github_card, shift);
-    painter.bordered_rect(
-        (card.left, card.right()),
-        (card.top, card.height),
-        (painter.scaled(BOX_RADIUS), scale.size(1.0) as f32),
-        (theme.strong, theme.background),
-    );
+    paint_card_frame(painter, card);
     let head = Head {
         icon: Icon::Globe,
         title: &github.title,
@@ -620,12 +615,7 @@ fn paint_card(
     let intro = (painter.fonts).fit(Face::Body, &view.intro, layout.card.width, scale);
     painter.out.text(&intro, at, theme.muted);
     let card = shifted_rect(layout.card, shift);
-    painter.bordered_rect(
-        (card.left, card.right()),
-        (card.top, card.height),
-        (painter.scaled(BOX_RADIUS), scale.size(1.0) as f32),
-        (theme.strong, theme.background),
-    );
+    paint_card_frame(painter, card);
     let head = Head {
         icon: Icon::Merge,
         title: &view.title,
@@ -711,6 +701,17 @@ fn tone_icon(painter: &Painter, tone: ConnectionTone, is_small: bool) -> Option<
         ConnectionTone::Checking => (Icon::RotateCcw, theme.dim),
         ConnectionTone::Quiet => (Icon::Info, theme.dim),
     })
+}
+
+/// Рисует рамку карточки `card`.
+fn paint_card_frame(painter: &mut Painter, card: Rect) {
+    let (theme, border) = (painter.style.theme, painter.style.scale.size(1.0) as f32);
+    painter.bordered_rect(
+        (card.left, card.right()),
+        (card.top, card.height),
+        (painter.scaled(BOX_RADIUS), border),
+        (theme.strong, theme.background),
+    );
 }
 
 /// Рисует плашку результата проверки в месте `rect`; текст её не правее `text_right`, если он

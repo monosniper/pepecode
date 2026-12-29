@@ -1,17 +1,16 @@
 //! Всё, что зависит от операционной системы. Остальной код зовёт функции этого модуля и не знает,
-//! какая под ним система: её программы, пути, библиотеки, `cfg(target_os)` и `std::os::*` встречаются
-//! лишь здесь и в `crates/pepe/src/system`, а за этим следит `pepe-arch` (правило `Н7`).
+//! какая под ним система: её программы, пути, библиотеки, `cfg(target_os)` и `std::os::*` встречаются,
+//! кроме тестов, лишь здесь и в `crates/pepe/src/system`, а за этим следит `pepe-arch` (правило `Н7`).
 //! Поддерживается Linux (`linux.rs` и `linux/`), на других системах функции, для которых нет крейта,
 //! возвращают ошибку "не поддерживается" (`other.rs`). Чтобы поддержать ещё одну систему, достаточно
 //! написать для неё те же функции. Общие части слоя - проверка окружения (`environment`), установка
 //! недостающего (`requirements`) и выбор пакета (`packages.rs`) - систему тоже не знают.
 //!
 //! Что зависит от системы:
-//! - директорию выбирают в системном диалоге крейта `rfd`: на Linux это xdg-desktop-portal, на Windows и
-//!   macOS - родной диалог (`choose_folder`, `desktop.rs`);
-//! - место для файла выбирают в системном окне сохранения: на Linux его открывает
+//! - директорию и место для файла выбирают в системном окне: на Linux его открывает
 //!   xdg-desktop-portal через крейт `ashpd`, который отличает отказ пользователя от отсутствия
-//!   портала; чего системе для этого не хватает, говорит сама ошибка (`choose_save_path`);
+//!   портала, на Windows и macOS - крейт `rfd` (`choose_folder`, `choose_program`,
+//!   `choose_save_path`); чего системе для этого не хватает, говорит сама ошибка;
 //! - программы ставит менеджер пакетов: у каждой известной программы есть имя пакета (`package_of`),
 //!   а из имён в описании сервера выбирается своё (`system_package`). Слой даёт готовую команду для
 //!   показа или подсказку без команды (`install_hint`) и команду, которой пакет ставит сам редактор
@@ -43,7 +42,6 @@
 //!   грамматик кончаются на `LIBRARY_EXTENSION`;
 //! - язык интерфейса, если он не выбран в настройках, - по `LC_ALL`, `LC_MESSAGES` и `LANG`
 //!   (`ui_language`);
-//! - случайный UUID даёт ядро через `/proc/sys/kernel/random/uuid` (`uuid`);
 //! - закрыт ли файл для записи и можно ли его запустить, проверяет `access` (`is_read_only`,
 //!   `is_executable`);
 //! - права файлов и каталогов и символьные ссылки задаются средствами Unix (`mode`, `set_mode`,
@@ -80,18 +78,18 @@ use std::path::{Path, PathBuf};
 
 use crate::text::UiText;
 
-pub use desktop::{choose_folder, choose_program, open, restore, system_fonts, trash};
+pub use desktop::{open, restore, system_fonts, trash};
 pub use locale::ui_language;
 pub use packages::{PackageName, install_hint, system_package};
 pub use system::{
     ERROR_OUTPUT_FILE, LIBRARY_EXTENSION, NULL_FILE, SHOWN_CONFIG, SHOWN_DATA, SYSTEM,
-    SystemClipboard, Watcher, bytes, cache, choose_save_path, config, copy_attributes,
-    create_private_dir, data, data_home, ensure_private_dir, file_number, free_space,
-    has_other_names, home, is_executable, is_process_alive, is_read_only, is_same_file, kill_group,
-    local_time, low_priority, mode, non_blocking, open_in_place, os_str, os_string, own_group,
-    owner_only, package_installer, package_of, program_directories, rename_new, replace_process,
-    running_programs, secrets, set_mode, sha256, shell, state, symlink, sync_volume,
-    terminate_group, user_programs, uuid,
+    SystemClipboard, Watcher, bytes, cache, choose_folder, choose_program, choose_save_path,
+    config, copy_attributes, create_private_dir, data, data_home, ensure_private_dir, file_number,
+    free_space, has_other_names, home, is_executable, is_process_alive, is_read_only, is_same_file,
+    kill_group, local_time, low_priority, mode, non_blocking, open_in_place, os_str, os_string,
+    own_group, owner_only, package_installer, package_of, program_directories, rename_new,
+    replace_process, running_programs, secrets, set_mode, sha256, shell, state, symlink,
+    sync_volume, terminate_group, user_programs,
 };
 #[cfg(feature = "tests")]
 pub use system::{attribute_value, fifo, permissions_are_enforced, set_attribute, socket};

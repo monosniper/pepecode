@@ -55,12 +55,11 @@ pub use changes::{
     CommitView, FooterContent, change_row_edges, status_letter,
 };
 pub use commit_guard::{CommitGuard, CommitGuardButton, CommitGuardLayout, shown_shift_count};
-pub use diff::{DiffRow, DiffSide, DiffSpot, DiffView, diff_row_edges, diff_rows};
+pub use diff::{DiffRow, DiffSide, DiffSpot, DiffView, diff_row_edges, diff_rows, shown_cells};
 pub use diff_header::{DiffHeader, DiffHeaderLayout, DiffHeaderSpot, DiffTabSpot};
 pub use empty::NoFilesLayout;
 pub use field::{
     FIELD_PAD, FieldBorder, FieldLayout, FieldState, INLINE_FIELD_HEIGHT, InputView, char_at_x,
-    status_field,
 };
 pub use files::tree::{
     FilesHeader, FilesHeaderSpot, NameColors, NodeMark, TreeEdit, TreeMarks, footer_height,
@@ -123,7 +122,7 @@ pub use settings::view::{
     SettingsPart, SettingsView, form_extent, form_span,
 };
 pub use settings::{SettingsLayout, SettingsSpot};
-pub use status::{STATUS_BAR_HEIGHT, Status, Tone, WorkView};
+pub use status::{STATUS_BAR_HEIGHT, Status, Tone};
 pub use table::TableText;
 pub use tabs::{
     TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,

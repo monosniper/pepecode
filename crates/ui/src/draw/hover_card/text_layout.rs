@@ -1,6 +1,11 @@
 //! Раскладка подсказки: переносит прозу по словам, сохраняя начертания кусков, код - по строкам,
 //! раскладывает блоки описания и таблицы.
 
+use pepe_core::{
+    TAB_WIDTH,
+    cells::{advance, graphemes},
+};
+
 use crate::{
     draw::{
         Face,
@@ -122,7 +127,7 @@ impl TextSetter<'_> {
         lines
     }
 
-    /// Режет слово `word` по символам на куски: первый не шире `first_width`, остальные не шире
+    /// Режет слово `word` по графемам на куски: первый не шире `first_width`, остальные не шире
     /// `max_width`. У куска, который начинает новую строку, стоит `true`.
     fn split_word(
         &mut self,
@@ -134,23 +139,18 @@ impl TextSetter<'_> {
     ) -> Vec<(String, bool)> {
         let (mut pieces, mut piece, mut starts_line) = (Vec::new(), String::new(), false);
         let mut current_max = first_width;
-        for ch in word.chars() {
-            piece.push(ch);
-            if self.measure(face, &piece, scale) > current_max && piece.chars().count() > 1 {
-                piece.pop();
+        for grapheme in graphemes(word, 0, TAB_WIDTH) {
+            let len = piece.len();
+            piece.push_str(grapheme.text);
+            if self.measure(face, &piece, scale) > current_max && len > 0 {
+                piece.truncate(len);
                 pieces.push((std::mem::take(&mut piece), starts_line));
                 (starts_line, current_max) = (true, max_width);
-                piece.push(ch);
+                piece.push_str(grapheme.text);
             }
         }
         if !piece.is_empty() {
             pieces.push((piece, starts_line));
-        }
-        // Если в первую строку не поместился даже один символ, первый кусок пуст и не нужен.
-        if let Some(first_piece) = pieces.first_mut()
-            && first_piece.0.is_empty()
-        {
-            pieces.remove(0);
         }
 
         pieces
@@ -163,10 +163,12 @@ impl TextSetter<'_> {
         let text = row.text;
         let cell = self.measure(Face::Mono, "x", scale).max(1.0);
         let columns = ((max_width / cell).floor() as usize).max(1);
-        let indent = text.len() - text.trim_start().len();
+        let indent = &text[..text.len() - text.trim_start().len()];
+        let mut continuation_prefix = format!("{indent}{}", " ".repeat(CONTINUATION_INDENT));
         // В узкой карточке отступ оставляет строке не меньше половины ширины.
-        let continuation_indent = (indent + CONTINUATION_INDENT).min(columns / 2);
-        let continuation_prefix = " ".repeat(continuation_indent);
+        if advance(&continuation_prefix, 0, TAB_WIDTH) > columns / 2 {
+            continuation_prefix = " ".repeat(columns / 2);
+        }
         let mut lines = Vec::new();
         let mut start = 0;
         let mut prefix = String::new();
@@ -227,14 +229,14 @@ impl TextSetter<'_> {
         lines
     }
 
-    /// Сколько байтов от начала строки кода `text` помещаются в ширину `room`; один символ
+    /// Сколько байтов от начала строки кода `text` помещаются в ширину `room`; одна графема
     /// помещается всегда.
     fn fitting_code(&mut self, text: &str, room: f32, scale: f32) -> usize {
         if self.measure(Face::Mono, text, scale) <= room {
             return text.len();
         }
-        let ends: Vec<usize> = (text.char_indices().skip(1).map(|(byte, _)| byte))
-            .chain([text.len()])
+        let ends: Vec<usize> = graphemes(text, 0, TAB_WIDTH)
+            .map(|grapheme| grapheme.byte + grapheme.text.len())
             .collect();
         let count =
             ends.partition_point(|&end| self.measure(Face::Mono, &text[..end], scale) <= room);
@@ -316,6 +318,7 @@ impl TextSetter<'_> {
         let blocks = crate::markdown::blocks(source);
         let mut laid_blocks = Vec::new();
         let mut label_column: Option<f32> = None;
+        let mut item_indent = info_style.bullet;
         for (block_index, block) in blocks.iter().enumerate() {
             let mut block_runs = styled_runs(block);
             // В блоке кода в рамке (`info_style.block`) у кусков нет своих подложек.
@@ -331,10 +334,14 @@ impl TextSetter<'_> {
                 label_column = None;
                 let mut wrapper = match &block.kind {
                     BlockKind::Item(depth, mark) => {
-                        let indent = match mark.ends_with('.') {
-                            true => info_style.number,
-                            false => info_style.bullet,
-                        } * scale;
+                        // Без маркера - продолжение прошлого пункта.
+                        if !mark.is_empty() {
+                            item_indent = match mark.ends_with('.') {
+                                true => info_style.number,
+                                false => info_style.bullet,
+                            };
+                        }
+                        let indent = item_indent * scale;
                         let mut wrapper =
                             LineWrapper::new((*depth as f32 + 1.0) * indent, max_width);
                         wrapper.line.push(TextRun {
@@ -513,5 +520,66 @@ mod tests {
                 assert!(width(&line.text) <= 16.0, "{text}: {}", line.text);
             }
         }
+    }
+
+    fn width(text: &str) -> f32 {
+        pepe_core::cells::advance(text, 0, TAB_WIDTH) as f32
+    }
+
+    #[test]
+    fn continued_code_keeps_the_tabs_of_its_line() {
+        let mut measure = |_: Face, text: &str, _: f32| width(text);
+        let row = InfoRow {
+            text: "\t\tодин два три четыре пять шесть",
+            colors: &[],
+            code: true,
+        };
+        let lines = TextSetter(&mut measure).wrap_code(&row, 30.0, 1.0);
+        assert!(lines.len() > 1);
+        assert!(
+            lines[1].text.starts_with("\t\t    п"),
+            "{:?}",
+            lines[1].text
+        );
+    }
+
+    #[test]
+    fn long_word_is_not_cut_inside_a_sign() {
+        let mut measure = |_: Face, text: &str, _: f32| text.chars().count() as f32;
+        let mut setter = TextSetter(&mut measure);
+        let word = "e\u{301}".repeat(6);
+        let pieces = setter.split_word(Face::Body, &word, 3.0, 5.0, 1.0);
+        assert!(pieces.len() > 2);
+        for (piece, _) in &pieces {
+            assert!(
+                piece.starts_with('e') && piece.ends_with('\u{301}'),
+                "{piece:?}"
+            );
+        }
+        let row = InfoRow {
+            text: &word,
+            colors: &[],
+            code: true,
+        };
+        for line in setter.wrap_code(&row, 5.0, 1.0) {
+            assert!(line.text.ends_with('\u{301}'), "{:?}", line.text);
+        }
+    }
+
+    #[test]
+    fn numbered_item_keeps_its_indent_after_a_picture() {
+        let mut measure = |_: Face, text: &str, _: f32| width(text);
+        let info_style = InfoStyle {
+            bullet: 2.0,
+            number: 7.0,
+            ..CARD
+        };
+        let source = "1. до ![схема](a.png) после";
+        let blocks = TextSetter(&mut measure).lay_blocks(source, 100.0, 1.0, info_style);
+        let lefts: Vec<f32> = (blocks.iter())
+            .filter(|(kind, _)| matches!(kind, BlockKind::Item(..)))
+            .filter_map(|(_, lines)| Some(lines[0].iter().find(|run| run.text.len() > 2)?.x))
+            .collect();
+        assert_eq!(lefts, [7.0, 7.0]);
     }
 }

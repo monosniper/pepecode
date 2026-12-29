@@ -36,3 +36,6 @@ impl ViewType for InlineHeader {
 pub fn header_height(style: &pepe_ui::draw::UiStyle) -> usize {
     pepe_ui::draw::parts::DiffHeaderLayout::height_of(style)
 }
+
+/// Больше стольких новых файлов список изменений не перечисляет.
+pub const MAX_UNTRACKED: usize = 2000;

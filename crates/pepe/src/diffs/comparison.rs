@@ -20,7 +20,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{
         UiStyle,
-        parts::{DiffRow, diff_row_edges, diff_rows},
+        parts::{DiffRow, diff_row_edges, diff_rows, shown_cells},
     },
     git_status::GitStatus,
     syntax::FileHighlight,
@@ -184,10 +184,11 @@ impl Comparison {
         }
     }
 
-    pub(super) fn longest_line(&self) -> usize {
+    /// Ширина самой длинной строки сравниваемых текстов в ячейках.
+    pub(super) fn longest_line(&self, tab_width: usize) -> usize {
         let longest = |text: &Snapshot| {
             (0..text.line_count())
-                .map(|line| Lines::get(text, line).chars().count())
+                .map(|line| shown_cells(&Lines::get(text, line), tab_width))
                 .max()
         };
         let texts = self.texts();
@@ -695,6 +696,10 @@ impl Diffs {
                 comparison.show_change(change, view_height);
             }
         });
+        let max_left = self.max_left(page, cx.now, &cx.views());
+        self.edit_comparison(page, cx, |comparison| {
+            comparison.left = comparison.left.min(max_left);
+        });
         let Some(comparison) = self.comparison.get(page) else {
             return;
         };
@@ -781,6 +786,8 @@ impl Diffs {
         let file_count = comparison.files.len() as isize;
         let next_file = match comparison.file_index() {
             Some(index) => (index as isize + step).rem_euclid(file_count),
+            // Показанного файла в списке уже нет.
+            None if file_count > 0 && step < 0 => file_count - 1,
             None if file_count > 0 => 0,
             None => return,
         };

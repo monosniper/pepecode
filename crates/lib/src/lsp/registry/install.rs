@@ -22,6 +22,10 @@ use crate::text::{self, Phrase, t};
 /// Сколько ждать каждого шага установки языкового сервера.
 const SERVER_INSTALL_STEP_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Срок скачивания. Остановившееся скачивание раньше обрывает сам curl, а медленному срок не
+/// мешает.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Возвращает команду запуска сервера `entry`, а если его нет - сначала ставит в каталог серверов.
 /// `root` - корень проекта, для которого нужен сервер. Вызывать только из фонового потока.
 pub fn find_or_install(entry: &ServerEntry, root: &Path) -> Result<Program, String> {
@@ -88,8 +92,11 @@ const UNFINISHED: &str = ".pepe-install";
 
 /// Запускает шаг установки; ошибка - последняя строка его вывода.
 fn run(program: &Path, arguments: &[&OsStr]) -> Result<String, String> {
-    call(program, arguments, None, None, SERVER_INSTALL_STEP_TIMEOUT)
-        .map_err(|output| last_line(&output))
+    run_within(SERVER_INSTALL_STEP_TIMEOUT, program, arguments)
+}
+
+fn run_within(timeout: Duration, program: &Path, arguments: &[&OsStr]) -> Result<String, String> {
+    call(program, arguments, None, None, timeout).map_err(|output| last_line(&output))
 }
 
 fn required_program(
@@ -181,7 +188,8 @@ fn install_files(
                 archive.as_ref(),
                 build.url.as_ref(),
             ];
-            run(&curl, &download).map_err(|reason| Phrase::DownloadFailed(&reason).to_string())?;
+            run_within(DOWNLOAD_TIMEOUT, &curl, &download)
+                .map_err(|reason| Phrase::DownloadFailed(&reason).to_string())?;
             let sum = crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT)?;
             if !sum.eq_ignore_ascii_case(&build.sha256) {
                 return Err(t(text::UiText::ChecksumMismatch).into());
@@ -546,7 +554,8 @@ mod tests {
         write_program(&dir.join("bin/cargo"), install_script);
         fs::write(dir.join("kept"), "").unwrap();
         let servers = dir.join("servers");
-        for name in ["..", "../x", "a/../../x", "/etc"] {
+        let outside = dir.join("снаружи").display().to_string();
+        for name in ["..", "../x", "a/../../x", &outside] {
             let mut server = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
             server.name = name.into();
             let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();

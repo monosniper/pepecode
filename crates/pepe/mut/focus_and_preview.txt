@@ -87,7 +87,3 @@
 -            Input::Wheel { delta, phase, .. } if *area == AreaId::FilesPanel => {
 +            Input::Wheel { delta, phase, .. } if *area == AreaId::CollapsedPanel => {
 
-# focus_and_preview.16 колесо над шапкой панели список чатов не листает
-@ files/choose.rs
--            Some(ComponentId::ClaudeChats) => cx.send(ClaudeChatsMsg::Wheel(wheel)),
-+            Some(ComponentId::ClaudeChats) => drop(wheel),

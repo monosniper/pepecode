@@ -94,7 +94,6 @@ impl ComputeView<Area> for BranchFormState {
             // Список, из которого выбирают начало ветки, открывается над окошком.
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: false,
-                keeps_focus: false,
                 above_backdrop: true,
             })
         }

@@ -61,10 +61,12 @@ fn totals(system: &dyn System, root: &Path) -> Option<ChangeTotals> {
     };
     let list = ["ls-files", "--others", "--exclude-standard", "-z"];
     let untracked = system.git(root, &list, LOCAL_TIMEOUT).ok()?;
-    let paths: Vec<PathBuf> = (untracked.split_terminator('\0'))
-        .take(MAX_UNTRACKED)
+    let mut names = untracked.split_terminator('\0');
+    let paths: Vec<PathBuf> = (names.by_ref())
+        .take(super::view::MAX_UNTRACKED)
         .map(PathBuf::from)
         .collect();
+    let is_untracked_cut = names.next().is_some();
     let counts = system.line_counts(root, &paths);
     let names = paths.iter().map(|path| path.to_string_lossy().into_owned());
 
@@ -72,11 +74,9 @@ fn totals(system: &dyn System, root: &Path) -> Option<ChangeTotals> {
         staged: diff(&["--cached"])?,
         unstaged: diff(&[])?,
         untracked: names.zip(counts).collect(),
+        is_untracked_cut,
     })
 }
-
-/// Больше стольких новых файлов список не перечисляет.
-const MAX_UNTRACKED: usize = 2000;
 
 impl Changes {
     pub(super) fn ask_totals(&self, cx: &mut Cx<Self>) {
@@ -201,7 +201,7 @@ impl Changes {
         };
         let (group, files) = match tab.rows.get(row) {
             Some(Row::File(file)) => (file.group, vec![file.clone()]),
-            Some(Row::Group(group, _)) => {
+            Some(Row::Group(group, ..)) => {
                 let files = tab.rows.iter().filter_map(Row::file);
 
                 (
@@ -211,16 +211,33 @@ impl Changes {
             }
             None => return,
         };
-        self.move_files(group, files, cx);
+        let is_cut = matches!(tab.rows.get(row), Some(Row::Group(_, _, true)));
+        // В списке новые файлы не все, а `git status` называет их директории целиком.
+        let entries = (self.repository.iter().filter(|_| is_cut))
+            .flat_map(|repository| repository.entries.iter())
+            .filter(|entry| entry.unstaged == Some(GitStatus::Untracked));
+        let folders: Vec<String> = entries.map(|entry| entry.path.clone()).collect();
+        self.move_paths(group, &files, folders, cx);
     }
 
-    /// Добавляет файлы в индекс целиком, а из группы "В индексе" - убирает.
     fn move_files(&mut self, group: Group, files: Vec<ChangedFile>, cx: &mut Cx<Self>) {
+        self.move_paths(group, &files, Vec::new(), cx);
+    }
+
+    /// Добавляет файлы `files` и пути `more_paths` в индекс целиком, а из группы "В индексе" -
+    /// убирает.
+    fn move_paths(
+        &mut self,
+        group: Group,
+        files: &[ChangedFile],
+        more_paths: Vec<String>,
+        cx: &mut Cx<Self>,
+    ) {
         if group.button().is_none() || files.is_empty() {
             return;
         }
         let is_staging = group != Group::Staged;
-        if is_staging && self.refuse_unsaved(&files, cx) {
+        if is_staging && self.refuse_unsaved(files, cx) {
             return;
         }
         let Some(root) = self.toplevel() else {
@@ -232,6 +249,7 @@ impl Changes {
 
             [Some(&*file.path), original].into_iter().flatten()
         });
+        let paths = paths.chain(more_paths.iter().map(String::as_str));
         let input: String = paths.flat_map(|path| [path, "\0"]).collect();
         let command = match is_staging {
             true => path_command("add", &["-A"]),
@@ -334,7 +352,10 @@ impl Changes {
         let (root, git_dir) = (repository.toplevel.clone(), repository.git_dir.clone());
         let reason = Phrase::BeforeFileRevert(&file.path).to_string();
         let write = GitWrite::new(move |system, _, observer| {
-            system.make_point(&root, &git_dir, &reason)?;
+            let point = system.make_point(&root, &git_dir, &reason, observer)?;
+            if point.is_none() {
+                return Ok(UserResult::Stopped);
+            }
             let paths = [Some(&*file.path), file.original.as_deref()];
             let input = |paths: &[Option<&str>]| -> String {
                 (paths.iter().flatten())

@@ -10,7 +10,7 @@ use crate::{
 /// О чём спрашивают.
 #[derive(Clone, Debug)]
 pub enum RequirementQuestion {
-    /// Есть ли программы; чат спрашивает о своей команде из настроек.
+    /// Есть ли программы.
     Programs {
         programs: Vec<&'static str>,
         purpose: Purpose,

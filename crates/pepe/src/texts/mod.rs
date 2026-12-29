@@ -302,7 +302,6 @@ impl Component for Texts {
             } => self.update_docblocks((path, revision), blocks, change, cx),
             TextsMsg::Rescued { path, text } => self.restore_rescued(path, text, cx),
             TextsMsg::RestoreTabs(saved_tabs) => self.restore_tabs(saved_tabs, cx),
-            TextsMsg::Append { path, text } => self.append(&path, text, cx),
             TextsMsg::Menu { path, at } => self.menu(&path, at, HitSpot::EditorMargin, cx),
             TextsMsg::Scroll { path, wheel } => self.wheel(&path, wheel, cx),
             TextsMsg::Focus(path) => self.focus_text(Some(&path), cx),

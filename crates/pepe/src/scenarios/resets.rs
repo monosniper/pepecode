@@ -1,17 +1,13 @@
-//! Сценарии сбросов: что закрывает список в панели файлов и что остаётся от работ, начатых до
-//! сброса или смены проекта: авторов строк, чтения каталога, перечитывания настроек, проверки
-//! окружения.
+//! Сценарии сбросов: что остаётся от работ, начатых до сброса или смены проекта: авторов строк,
+//! чтения каталога, перечитывания настроек, проверки окружения.
 
 use std::fs;
-
-use pepe_lib::chat;
 
 use super::{
     harness::{Harness, in_both_orders},
     vcs::both_repo,
 };
 use crate::{
-    claude_chats::msg::ClaudeChatsMsg,
     config::view::CurrentSettings,
     exec::{
         ComponentCall, ComponentId,
@@ -19,64 +15,11 @@ use crate::{
         view::{WorkIndicator, WorkIndicators},
         work::RunnableWork,
     },
-    files::view::{TREE, panel_list_area},
     requirements::view::Environment,
-    search::view::SearchKind,
     texts::view::Decorations,
 };
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а\n"), ("b.txt", "б\n")];
-
-/// Сохраняет один чат и показывает список чатов в панели файлов.
-fn show_chat_list(h: &mut Harness) {
-    let chats_dir = chat::transcripts_dir().unwrap();
-    fs::create_dir_all(&chats_dir).unwrap();
-    fs::write(chats_dir.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
-    h.exec.send(ClaudeChatsMsg::List);
-    h.settle();
-    assert!(
-        h.is_visible(&panel_list_area(ComponentId::ClaudeChats)),
-        "список показан"
-    );
-}
-
-/// Строка поиска со своим списком закрывает список в панели, а после себя оставляет дерево.
-#[test]
-fn line_with_its_own_list_closes_the_shown_listing() {
-    in_both_orders(FILES, |h| {
-        h.open("a.txt", false);
-        show_chat_list(h);
-        h.key("Ctrl+Shift+N");
-        h.settle();
-        assert!(
-            !h.is_visible(&panel_list_area(ComponentId::ClaudeChats)),
-            "список под строкой файла"
-        );
-        assert_eq!(h.prompt().map(|it| it.kind), Some(SearchKind::File));
-        h.key("Esc");
-        h.settle();
-        assert!(
-            !h.is_visible(&panel_list_area(ComponentId::ClaudeChats)),
-            "список вернулся"
-        );
-        assert!(h.is_visible(&TREE));
-    });
-}
-
-/// Сброс `ClaudeChats` закрывает его список в панели и возвращает фокус тексту.
-#[test]
-fn reset_of_claude_chats_closes_its_listing() {
-    in_both_orders(FILES, |h| {
-        h.open("a.txt", false);
-        show_chat_list(h);
-        h.exec.panic_component(ComponentId::ClaudeChats);
-        h.settle();
-        assert!(!h.is_visible(&panel_list_area(ComponentId::ClaudeChats)));
-        assert!(h.is_visible(&TREE));
-        h.key("Z");
-        assert_eq!(h.text("a.txt"), "Zа\n");
-    });
-}
 
 /// Подпись в конце строки, на которой стоит курсор: номер строки и текст.
 fn caret_line_note(h: &Harness, name: &str) -> Option<(usize, String)> {
@@ -239,7 +182,7 @@ fn work_indicators(h: &Harness) -> Vec<WorkIndicator> {
 }
 
 /// `Requirements` запаниковал во время проверки окружения: её значок работы исчез, поздний итог
-/// отброшен, вторая проверка не начата.
+/// отброшен, а прерванная проверка начата заново.
 #[test]
 fn survey_answered_after_the_reset_of_requirements_is_dropped() {
     in_both_orders(FILES, |h| {
@@ -262,7 +205,9 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
         h.panic_at(ComponentId::Requirements, ComponentCall::Handle, 0);
         h.key("Enter");
         h.assert_panicked();
+        h.set_missing_programs(&[]);
         h.settle();
+        assert_eq!(h.surveys(), surveys + 2);
         assert!(
             !work_indicators(h).contains(&WorkIndicator::CheckingEnvironment),
             "знак горит"
@@ -274,8 +219,7 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
             initial_environment,
             "поздний итог принят"
         );
-        assert_eq!(h.surveys(), surveys + 1);
-        h.set_missing_programs(&[]);
+        assert_eq!(h.surveys(), surveys + 2);
     });
 }
 

@@ -27,6 +27,8 @@ const LETTER: f32 = 12.0;
 const GAP: f32 = 8.0;
 const DIR_GAP: f32 = 4.0;
 const NAME_LEFT: f32 = 24.0;
+/// Сколько места метка оставляет имени файла.
+const MIN_NAME: f32 = 40.0;
 /// Метка "частично".
 const BADGE: f32 = 18.0;
 const BADGE_PAD: f32 = 6.0;
@@ -155,7 +157,7 @@ pub fn status_letter(status: GitStatus) -> &'static str {
     }
 }
 
-pub(super) fn status_color(theme: &Theme, status: GitStatus) -> u32 {
+pub(crate) fn status_color(theme: &Theme, status: GitStatus) -> u32 {
     match status {
         GitStatus::Modified | GitStatus::Renamed => theme.modified,
         GitStatus::Added => theme.added,
@@ -564,7 +566,8 @@ impl ChangesLayout {
         }
         let name_left = left + painter.scaled(NAME_LEFT);
         if !file.badge.is_empty() {
-            let place = ((name_left, right), (top, height));
+            let min_left = name_left + painter.scaled(MIN_NAME);
+            let place = ((min_left, right), (top, height));
             right = self.paint_badge(painter, file.badge, place, row_colors.fill);
         }
         let (icon, icon_color) = match file.icon {
@@ -788,7 +791,7 @@ mod tests {
     #[test]
     fn long_names_leave_room_for_the_totals() {
         let fonts = Fonts::new();
-        for width in [90, 120, 200, 340, 600] {
+        for width in [90, 120, 150, 200, 340, 600] {
             let mut out = DrawList::default();
             let painter = &mut Painter {
                 out: &mut out,
@@ -822,7 +825,12 @@ mod tests {
                 badge.is_none_or(|badge| badge.left >= SPACE + NAME_LEFT),
                 "{width}"
             );
-            assert_eq!(badge.is_some(), width > 120);
+            assert_eq!(badge.is_some(), width > 200);
+            // Метка не вытесняет имя.
+            assert!(
+                badge.is_none() || name.is_some_and(|name| name.width > 24.0),
+                "{width}"
+            );
         }
     }
     #[test]

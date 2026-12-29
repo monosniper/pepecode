@@ -90,7 +90,6 @@ impl ComputeView<Area> for MergeWindow {
             actions: ACTIONS,
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: false,
-                keeps_focus: false,
                 above_backdrop: true,
             })
         }
@@ -248,7 +247,7 @@ impl MergeWindow {
         ];
         let rest = match left(file) {
             0 => String::new(),
-            count => Phrase::ConflictsInFile { value: count }.to_string(),
+            conflicts => Phrase::ConflictsInFile { conflicts }.to_string(),
         };
         let (hovered, has_result_focus, can_finish) = state.unwrap_or_default();
 

@@ -17,7 +17,6 @@ use pepe_ui::{
 
 use super::view::{NoticeView, STATUS_AREA};
 use crate::{
-    claude_chats::view::PermissionRequest,
     config::view::Language,
     exec::{
         ViewReader,
@@ -65,8 +64,6 @@ pub(super) struct Bar<'a> {
     notice: Option<&'a NoticeView>,
     /// Идущая работа и кадр вращения её значка.
     work_indicator: Option<(ActivityView, usize)>,
-    /// Запрос разрешения от чата; стоит после значка работы.
-    permission_text: Option<&'a str>,
     /// Метка об обновлении; стоит справа перед сведениями о тексте.
     update_mark: Option<&'a UpdateMark>,
     /// Что под указателем.
@@ -79,14 +76,13 @@ pub(super) struct Bar<'a> {
 
 fn work_label(indicator: WorkIndicator) -> &'static str {
     t(match indicator {
-        WorkIndicator::Chatting => return "Claude",
         WorkIndicator::Opening => UiText::WorkOpening,
         WorkIndicator::Listing => UiText::WorkListing,
         WorkIndicator::Saving => UiText::WorkSaving,
         WorkIndicator::Formatting => UiText::WorkFormatting,
         WorkIndicator::ChoosingFolder => UiText::WorkChoosing,
         WorkIndicator::ChoosingFile => UiText::WorkChoosingFile,
-        WorkIndicator::Searching | WorkIndicator::ReadingChats => UiText::WorkSearching,
+        WorkIndicator::Searching => UiText::WorkSearching,
         WorkIndicator::Replacing => UiText::WorkReplacing,
         WorkIndicator::SavingSettings => UiText::WorkSavingSettings,
         WorkIndicator::LoadingBranches => UiText::WorkBranching,
@@ -277,9 +273,6 @@ impl<'a> Bar<'a> {
             notice,
             work_indicator: indicator,
             request: request_text(views),
-            permission_text: views
-                .read::<PermissionRequest>(&())
-                .and_then(Option::as_deref),
             update_mark: views
                 .read::<UpdateNotice>(&())
                 .and_then(|notice| notice.mark.as_ref()),
@@ -405,14 +398,6 @@ impl<'a> Bar<'a> {
                 (0, height),
             ));
             left += gap;
-        }
-        if let Some(permission_text) = self.permission_text {
-            left = self.write_within(
-                out,
-                (Face::Caption, permission_text),
-                (left, limit),
-                theme.muted,
-            ) + gap;
         }
         if let Some(request) = &self.request {
             let icon_top = self.style.scale.icon_top(Size::S16, 0, height);
@@ -544,7 +529,7 @@ impl<'a> Bar<'a> {
                 let top = (height as i32 - item_height as i32) / 2;
                 let edges = (right - padding, right + width + padding);
                 if self.hovered == Some(HitSpot::Encoding) {
-                    let radius = 4.0 * scale.ui;
+                    let radius = Status::ITEM_RADIUS * scale.ui;
                     out.round(
                         edges,
                         (top, item_height),

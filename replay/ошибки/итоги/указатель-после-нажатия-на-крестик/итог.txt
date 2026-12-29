@@ -30,7 +30,7 @@
   файл c.txt: "третий\n"
   каталог d: есть
   файл d/e.txt: "четвёртый\n"
-== клавиша Ctrl+Alt+Shift+B
+== клавиша Ctrl+Shift+B
   строка: Переключить ветку "" [false, false, false] замена в фокусе false
   работа: Branching
   окно: 

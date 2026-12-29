@@ -1,7 +1,7 @@
 //! Сценарии нехватки программ: вопросы об установке по одному, сама установка, команда для
 //! терминала, проверка окружения.
 
-use pepe_lib::platform::requirements::CLAUDE_SETUP;
+use pepe_lib::{lsp::registry::Install, platform::requirements::RUST_SETUP};
 
 use super::{
     harness::{Harness, in_both_orders},
@@ -290,19 +290,20 @@ fn installation_goes_on_without_the_one_who_asked() {
 }
 
 #[test]
-fn claude_is_only_a_link() {
+fn cargo_is_only_a_link() {
     in_both_orders(FILES, |h| {
-        recheck_without(h, &["claude"]);
-        ask(h, programs_question(&[], Purpose::Chat));
-        assert!(dialog_text(h).contains(CLAUDE_SETUP));
+        // В отчёте `cargo` есть, только если им ставится какой-нибудь сервер.
+        h.configure(|it| {
+            let server = &mut it.servers[Language::Rust.module()];
+            server.install = Install::parse("cargo own@1.0.0").ok();
+        });
+        recheck_without(h, &["cargo"]);
+        ask(h, programs_question(&["cargo"], Purpose::Server("Rust")));
+        assert!(dialog_text(h).contains(RUST_SETUP), "{}", dialog_text(h));
         h.key("Enter");
         h.settle();
-        assert_eq!(h.browsed_links(), [CLAUDE_SETUP]);
+        assert_eq!(h.browsed_links(), [RUST_SETUP]);
         assert_eq!(requirement_answers(h), [DECLINED]);
-        // Команда чата берётся из настроек.
-        h.configure(|it| it.claude = "другой --ключ".into());
-        ask(h, programs_question(&[], Purpose::Chat));
-        assert_eq!(requirement_answers(h).last(), Some(&PRESENT));
     });
 }
 
@@ -373,9 +374,9 @@ fn question_waits_for_the_survey() {
 fn survey_is_about_the_commands_of_now() {
     in_both_orders(FILES, |h| {
         h.exec.send(RequirementsMsg::Recheck);
-        h.configure(|it| it.claude = "мой-claude".into());
+        h.configure(|it| it.servers[Language::Rust.module()].name = "мой-сервер".into());
         let requirements = h.see::<Environment>(&()).unwrap().as_ref().unwrap();
-        assert!(requirements.iter().any(|it| it.name == "мой-claude"));
+        assert!(requirements.iter().any(|it| it.name == "мой-сервер"));
     });
 }
 
@@ -445,5 +446,23 @@ fn question_outlives_the_panicked_popup() {
         assert!(dialog_text(h).contains("ffmpeg"));
         h.key("Esc");
         assert_eq!(requirement_answers(h), [DECLINED]);
+    });
+}
+
+/// Команда сервера сменилась после проверки: ответ на вопрос о нём ждёт новой.
+#[test]
+fn changed_command_is_checked_before_the_answer() {
+    in_both_orders(FILES, |h| {
+        let surveys = h.surveys();
+        h.set_missing_programs(&["нет-такого", "rust-analyzer"]);
+        h.configure(|it| {
+            let server = &mut it.servers[Language::Rust.module()];
+            server.command = "нет-такого --stdio".into();
+            server.install = Install::parse("cargo own@1.0.0").ok();
+        });
+        ask(h, RequirementQuestion::Server(Language::Rust));
+        assert_eq!(h.surveys(), surveys + 1);
+        assert_eq!(requirement_answers(h), []);
+        assert!(h.title().is_some(), "сервера нет, и об этом спрошено");
     });
 }

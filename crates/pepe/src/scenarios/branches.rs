@@ -258,6 +258,7 @@ fn branches_of_the_former_project_are_not_shown() {
 #[test]
 fn branches_of_the_root_project_are_shown() {
     for is_order_reversed in [false, true] {
+        pepe_core::local_revisions(1);
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
         let mut h = Harness::with_root(
             Harness::folder(FILES),

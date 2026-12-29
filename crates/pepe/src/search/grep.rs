@@ -82,8 +82,6 @@ pub(super) struct ProjectSearch {
     pub(super) is_searching: bool,
     /// Когда начать поиск, если набор не продолжится.
     pub(super) search_deadline: Option<Instant>,
-    /// "Заменить все" ещё выполняется: второе нажатие заменило бы уже заменённое.
-    pub(super) is_replacing: bool,
     /// Диск менялся после поиска.
     pub(super) is_outdated: bool,
     /// Файлы, цвета которых уже запрошены.
@@ -147,7 +145,6 @@ impl ProjectSearch {
             self.search_deadline,
             self.focused_preview,
         ) = (false, None, None);
-        self.is_replacing = false;
         self.scope.settle();
 
         self
@@ -618,6 +615,10 @@ impl Search {
                 .collect();
             grep.version += 1;
         };
+        let searched_edits = std::mem::take(&mut self.searched_edits).into_iter();
+        self.searched_edits = searched_edits
+            .map(|(path, edit)| (path_after_move(&path, old, new).unwrap_or(path), edit))
+            .collect();
         move_paths(&mut self.saved_search.grep);
         if let Some(grep) = self.grep_mut(cx) {
             move_paths(grep);

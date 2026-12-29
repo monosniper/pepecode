@@ -535,21 +535,16 @@ pub fn unchanged_folds(
 ) -> Vec<(usize, usize)> {
     /// Меньше строк прятать незачем.
     const MIN_HIDDEN: usize = 4;
-    let starts = [0]
+    // Перед скрытыми всегда видна строка: на ней держится свёртка.
+    let firsts = [1]
         .into_iter()
-        .chain(changes.iter().map(|change| change.new.end));
-    let ends = (changes.iter().map(|change| change.new.start)).chain([line_count]);
-    let folds = starts.zip(ends).filter_map(|(start, end)| {
-        // Перед скрытыми всегда видна строка: на ней держится свёртка.
-        let first = if start == 0 { 1 } else { start + context };
-        let last = if end == line_count {
-            end
-        } else {
-            end.saturating_sub(context)
-        };
-
-        (last >= first + MIN_HIDDEN).then(|| (first - 1, last - 1))
-    });
+        .chain((changes.iter()).map(|change| (change.new.end + context).max(1)));
+    let lasts = (changes.iter())
+        .map(|change| change.new.start.saturating_sub(context))
+        .chain([line_count]);
+    let folds = (firsts.zip(lasts))
+        .filter(|(first, last)| *last >= first + MIN_HIDDEN)
+        .map(|(first, last)| (first - 1, last - 1));
 
     folds.collect()
 }
@@ -866,5 +861,13 @@ mod tests {
         assert_eq!(unchanged_folds(&changes, 40, 3), [(0, 6), (23, 39)]);
         assert_eq!(unchanged_folds(&changes, 25, 1), [(0, 8), (12, 19)]);
         assert_eq!(unchanged_folds(&[], 0, 3), []);
+    }
+
+    /// Удалённое стоит у края текста: рядом с ним видно столько же строк, сколько вокруг любого
+    /// изменения.
+    #[test]
+    fn removal_at_the_edge_of_the_text_keeps_its_context() {
+        assert_eq!(unchanged_folds(&[change(0..2, 0..0)], 40, 3), [(2, 39)]);
+        assert_eq!(unchanged_folds(&[change(40..42, 40..40)], 40, 3), [(0, 36)]);
     }
 }

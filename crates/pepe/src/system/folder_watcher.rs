@@ -145,7 +145,7 @@ impl WatcherState {
     }
 
     /// Рассылает события подпискам. Если сменился сам каталог подписки или его предок, что в нём
-    /// изменилось, неизвестно: об этом сообщается одной из таких подписок.
+    /// изменилось, неизвестно: об этом сообщается каждой такой подписке.
     fn dispatch(&mut self, batch: Batch) -> DispatchOutcome {
         let (changes, has_lost_events) = match batch {
             Ok(events) => events,
@@ -170,7 +170,11 @@ impl WatcherState {
             true => self.update_watched_dirs(true, Path::is_dir),
             false => DispatchOutcome::NothingSent,
         };
-        if let Some(watch) = self.watches.values().find(|watch| has_root_changed(watch)) {
+        for watch in self
+            .watches
+            .values()
+            .filter(|watch| has_root_changed(watch))
+        {
             watch.sender.send(WatchEvent::EventsLost);
             outcome = DispatchOutcome::Sent;
         }
@@ -367,5 +371,33 @@ mod tests {
             assert!(update_watched_dirs(watched, &roots, false, |_| true).is_err());
             assert_eq!(watched_dirs, BTreeSet::from([home.to_path_buf()]));
         }
+    }
+
+    /// О потере событий узнаёт каждая затронутая подписка: у каждой свой подписчик.
+    #[test]
+    fn lost_events_are_told_to_everyone() {
+        let home = TempDir::new("watch-lost");
+        let received_events = Arc::new(Mutex::new(Vec::new()));
+        let mut state = WatcherState {
+            watcher: Some(Watcher::start(Proxy::new(|_| Ok(()))).unwrap()),
+            ..WatcherState::default()
+        };
+        for number in [1, 2] {
+            let received_events = received_events.clone();
+            let sender = SubscriptionSender::new(number, move |event| {
+                received_events.lock().unwrap().push((number, event))
+            });
+            let root = home.to_path_buf();
+            state.watches.insert(sender.id(), Watch { root, sender });
+        }
+        state.dispatch(Ok((Vec::new(), true)));
+        let received_events = received_events.lock().unwrap();
+        assert!(
+            matches!(
+                &received_events[..],
+                [(1, WatchEvent::EventsLost), (2, WatchEvent::EventsLost)]
+            ),
+            "{received_events:?}"
+        );
     }
 }

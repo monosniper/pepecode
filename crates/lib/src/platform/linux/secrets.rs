@@ -20,11 +20,25 @@ pub fn is_available() -> bool {
     process::tool(SECRET_TOOL, Path::new("")).is_some()
 }
 
-/// Секрет узла `host`; ошибка - его нет или связка не ответила.
-pub fn read(host: &str) -> Result<String, String> {
+/// Секрет узла `host`; `None` - его нет или читать нечем, а ошибка - связка его не отдала.
+pub fn read(host: &str) -> Result<Option<String>, String> {
+    let Some(program) = process::tool(SECRET_TOOL, Path::new("")) else {
+        return Ok(None);
+    };
     let arguments = [&["lookup"][..], &attributes(host)].concat();
+    let result = process::run(program, &arguments, None, None, TIMEOUT)?;
 
-    process::call(SECRET_TOOL, &arguments, None, None, TIMEOUT)
+    stored(result.success, result.output, result.error_output.trim())
+}
+
+/// Что ответила связка. `lookup` отказывает и тогда, когда секрета нет, но причины при этом не
+/// называет.
+fn stored(is_success: bool, output: String, error: &str) -> Result<Option<String>, String> {
+    match (is_success, error) {
+        (true, _) => Ok(Some(output)),
+        (false, "") => Ok(None),
+        (false, error) => Err(error.to_owned()),
+    }
 }
 
 /// Записывает секрет узла `host` вместо прежнего.
@@ -62,6 +76,13 @@ mod tests {
     use crate::infra::util::{TempDir, is_rerun, write_program};
 
     #[test]
+    fn locked_keyring_differs_from_a_missing_secret() {
+        assert_eq!(stored(true, "x".into(), ""), Ok(Some("x".into())));
+        assert_eq!(stored(false, String::new(), ""), Ok(None));
+        assert_eq!(stored(false, String::new(), "locked"), Err("locked".into()));
+    }
+
+    #[test]
     fn secret_that_was_not_removed_is_an_error() {
         assert_eq!(removal_result(true, ""), Ok(()));
         assert_eq!(removal_result(false, ""), Ok(()), "удалять нечего");
@@ -86,7 +107,7 @@ mod tests {
             return;
         }
         assert!(is_available());
-        assert_eq!(read("git.ru").as_deref(), Ok(""));
+        assert_eq!(read("git.ru"), Ok(Some(String::new())));
         assert_eq!(save("git.ru", "тайна"), Err(String::new()));
         assert_eq!(remove("git.ru"), Ok(()));
         assert_eq!(

@@ -201,6 +201,17 @@ impl Language {
         })
     }
 
+    /// Язык по имени, которым его называют в разметке: имя директории описания, имя для языковых
+    /// серверов или расширение.
+    pub fn by_name(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        let named = (Self::TABLE.iter())
+            .find(|(language, module)| *module == name || language.id() == name)
+            .map(|&(language, _)| language);
+
+        named.or_else(|| Self::by_extension(&name))
+    }
+
     /// Название языка для строки статуса.
     pub fn title(self) -> &'static str {
         self.description().title
@@ -381,7 +392,7 @@ mod tests {
             assert!(language.has_docblocks(), "{language:?}");
         }
         assert!(!Language::Rust.has_docblocks());
-        assert_eq!(Language::Rust.doc_line_comments(), ["///", "//!"]);
+        assert_eq!(Language::Rust.doc_line_comments(), ["///"]);
         assert_eq!(Language::Php.doc_line_comments(), [] as [&str; 0]);
         let nested = |language: Language| language.nested().collect::<Vec<_>>();
         assert_eq!(nested(Language::Php), [Language::Html]);

@@ -112,7 +112,7 @@ impl<F: SearchInput> KeysPage<F> {
             let line = lines
                 .iter()
                 .position(|line| line.act() == Some(popup.act))?;
-            Some(self.popup_view(info, held_mods, line))
+            Some(self.popup_view(*popup, info, (held_mods, line)))
         });
 
         KeysView {
@@ -129,8 +129,12 @@ impl<F: SearchInput> KeysPage<F> {
     }
 
     /// Вид окошка записи у строки `line`.
-    fn popup_view(&self, info: KeymapInfo, held_mods: Mods, line: usize) -> RecordPopup {
-        let popup = *self.popup().expect("поверхность открыта");
+    fn popup_view(
+        &self,
+        popup: super::keys_page::RecordPopupState,
+        info: KeymapInfo,
+        (held_mods, line): (Mods, usize),
+    ) -> RecordPopup {
         let keymap = info.keymap;
         let action = popup.act;
         let mut chips: Vec<KeyChipView> = (keymap.shortcuts(action).into_iter())

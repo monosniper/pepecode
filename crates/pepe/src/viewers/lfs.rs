@@ -34,6 +34,7 @@ use crate::{
         msg::{Purpose, RequirementQuestion, RequirementsMsg},
         view::Environment,
     },
+    status::msg::StatusMsg,
     vcs::{
         msg::VcsMsg,
         view::{LfsPull, path_in_repository},
@@ -232,10 +233,20 @@ impl Viewers {
     }
 
     /// Выбран файл программы `git-lfs`: путь уходит в настройки, а `Requirements` его проверит.
-    pub(super) fn program_chosen(&self, answer: Answer<Option<PathBuf>>, cx: &mut Cx<Self>) {
-        if let Answer::Fresh(Some(path)) | Answer::Cached(Some(path)) = answer {
-            let path = path.to_string_lossy().into_owned();
-            cx.send(ConfigMsg::Store(vec![(PROGRAM_SETTING.into(), Some(path))]));
+    pub(super) fn program_chosen(
+        &self,
+        answer: Answer<Result<Option<PathBuf>, String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        match answer {
+            Answer::Fresh(Ok(Some(path))) | Answer::Cached(Ok(Some(path))) => {
+                let path = path.to_string_lossy().into_owned();
+                cx.send(ConfigMsg::Store(vec![(PROGRAM_SETTING.into(), Some(path))]));
+            }
+            Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                cx.send(StatusMsg::Fail(Phrase::NoFileDialog(&error).to_string()));
+            }
+            Answer::Fresh(Ok(None)) | Answer::Cached(Ok(None)) | Answer::Failed => {}
         }
     }
 }

@@ -715,7 +715,6 @@ fn is_used(indicator: WorkIndicator) -> bool {
         | WorkIndicator::Formatting
         | WorkIndicator::SavingSettings
         | WorkIndicator::Searching
-        | WorkIndicator::ReadingChats
         | WorkIndicator::Replacing
         | WorkIndicator::QueryingServer
         | WorkIndicator::InstallingServer
@@ -734,8 +733,7 @@ fn is_used(indicator: WorkIndicator) -> bool {
         | WorkIndicator::PullingLfs
         | WorkIndicator::ChoosingFolder
         | WorkIndicator::ChoosingFile
-        | WorkIndicator::Connecting
-        | WorkIndicator::Chatting => true,
+        | WorkIndicator::Connecting => true,
     }
 }
 

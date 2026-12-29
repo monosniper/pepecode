@@ -11,7 +11,7 @@ use std::{
 };
 
 use pepe_lib::{
-    lsp::registry,
+    lsp::registry::{self, ServerOverride},
     platform::requirements::{
         self, MissingRequirement, first_missing, lacking_grammar, lacking_server,
     },
@@ -42,7 +42,8 @@ use view::Environment;
 const ENVIRONMENT_CHECK: RequestSlot = RequestSlot::new("survey");
 const DIALOG_REQUEST: RequestSlot = RequestSlot::new("lack");
 
-/// Кнопки окошка: первая отменяет, вторая устанавливает, а для Claude Code открывает ссылку.
+/// Кнопки окошка: первая отменяет, вторая устанавливает, а если редактор поставить программу не
+/// может, открывает страницу с инструкцией.
 const CANCEL_BUTTON: usize = 0;
 const CONFIRM_BUTTON: usize = 1;
 
@@ -78,8 +79,10 @@ pub struct Requirements {
     allowed_servers: HashSet<&'static str>,
     report: TrackedMap<EnvironmentReport>,
     is_check_running: bool,
-    /// Путь `git-lfs` из настроек, с которым началась последняя проверка.
-    checked_git_lfs: String,
+    /// Для каких настроек серверов и пути `git-lfs` запущена последняя проверка.
+    checked_tools: Option<(Arc<[ServerOverride]>, String)>,
+    /// Настройки сменились: отчёт относится к прежним, и вопросы ждут нового.
+    is_report_outdated: bool,
     /// Вопросы без ответа в порядке прихода.
     pending_questions: VecDeque<PendingQuestion>,
     open_dialog: Option<(MissingRequirement, PendingQuestion)>,
@@ -107,7 +110,8 @@ impl Default for Requirements {
             allowed_servers: HashSet::new(),
             report: TrackedMap::with_initial([((), EnvironmentReport(None))]),
             is_check_running: false,
-            checked_git_lfs: String::new(),
+            checked_tools: None,
+            is_report_outdated: false,
             pending_questions: VecDeque::new(),
             open_dialog: None,
             installations: BTreeMap::new(),
@@ -190,19 +194,19 @@ impl Requirements {
         if let QuestionSubject::Terminal(missing_requirement, _) = subject {
             return Availability::Missing(*missing_requirement);
         }
-        let Some((requirements, tools)) = self.requirements().zip(cx.read::<ToolCommands>(&()))
-        else {
+        let report = self.requirements().filter(|_| !self.is_report_outdated);
+        let Some((requirements, tools)) = report.zip(cx.read::<ToolCommands>(&())) else {
             return Availability::Unknown;
         };
         let missing_requirement = match subject {
             QuestionSubject::ComponentQuestion(RequirementQuestion::Programs {
                 programs,
                 purpose,
-            }) => first_missing(requirements, programs, *purpose, &tools.claude),
+            }) => first_missing(requirements, programs, *purpose),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Install {
                 program,
                 purpose,
-            }) => first_missing(requirements, &[program], *purpose, &tools.claude),
+            }) => first_missing(requirements, &[program], *purpose),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
                 lacking_server(
                     requirements,
@@ -366,11 +370,11 @@ impl Requirements {
             return;
         };
         self.is_check_running = true;
-        self.checked_git_lfs = tools.git_lfs.clone();
-        let (claude, git_lfs) = (tools.claude.clone(), tools.git_lfs.clone());
+        let git_lfs = tools.git_lfs.clone();
+        self.checked_tools = Some((Arc::clone(&tools.servers), git_lfs.clone()));
         let servers = registry::entries(&tools.servers);
         let query = Query::new(WorkQueue::Programs, move |system| {
-            system.check_environment((&claude, &git_lfs), &servers)
+            system.check_environment(&git_lfs, &servers)
         });
         let query = query
             .in_slot(ENVIRONMENT_CHECK)
@@ -378,9 +382,19 @@ impl Requirements {
         cx.query(query, RequirementsMsg::CheckResult);
     }
 
+    /// Запущена ли последняя проверка для прежних настроек.
+    fn is_check_outdated(&self, cx: &Cx<Self>) -> bool {
+        let tools = cx.read::<ToolCommands>(&());
+
+        (self.checked_tools.as_ref()).is_some_and(|(servers, git_lfs)| {
+            tools.is_none_or(|tools| tools.servers != *servers || tools.git_lfs != *git_lfs)
+        })
+    }
+
     /// Сохраняет итог проверки и по нему разбирает вопросы и грамматики открытых текстов.
     fn apply_report(&mut self, answer: work::Answer<Vec<Requirement>>, cx: &mut Cx<Self>) {
         self.is_check_running = false;
+        self.is_report_outdated = false;
         if let work::Answer::Cached(requirements) | work::Answer::Fresh(requirements) = answer
             && let Some(report) = self.report.get_mut(&(), cx)
         {
@@ -512,35 +526,39 @@ impl Component for Requirements {
                     self.checked_texts.remove(path);
                     return;
                 };
-                if self.checked_texts.insert(path.clone(), opening_id) != Some(opening_id)
-                    && self.requirements().is_some()
-                {
+                if self.checked_texts.get(path) == Some(&opening_id) {
+                    return;
+                }
+                self.checked_texts.insert(path.clone(), opening_id);
+                if self.requirements().is_some() {
                     self.queue_grammar(path, cx);
                     self.ask_next(cx);
                 }
             }
             ViewId::Project(()) if self.requirements().is_none() => self.check(cx),
-            // Идущая проверка относится к прежним командам: начинаем новую.
-            ViewId::ToolCommands(()) => {
-                let git_lfs = cx.read::<ToolCommands>(&()).map(|tools| &tools.git_lfs);
-                let has_other_lfs = git_lfs != Some(&self.checked_git_lfs);
-                if self.is_check_running || self.requirements().is_some() && has_other_lfs {
-                    self.is_check_running = false;
-                    self.check(cx);
-                }
+            // Проверка, идущая или конченная, относится к прежним командам: начинаем новую.
+            ViewId::ToolCommands(()) if self.is_check_outdated(cx) => {
+                self.is_check_running = false;
+                self.is_report_outdated = true;
+                self.check(cx);
             }
             _ => {}
         }
     }
 
-    /// Итог проверки, отказы и разрешения сохраняются.
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+    /// Итог проверки, отказы и разрешения сохраняются, а прерванная проверка начинается заново.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Requirements {
             declined_requirements: std::mem::take(&mut self.declined_requirements),
             allowed_servers: std::mem::take(&mut self.allowed_servers),
             report: std::mem::take(&mut self.report),
-            checked_git_lfs: std::mem::take(&mut self.checked_git_lfs),
+            checked_tools: self.checked_tools.take(),
+            is_report_outdated: self.is_report_outdated,
+            is_check_running: self.is_check_running,
             ..Requirements::default()
         };
+        if std::mem::take(&mut self.is_check_running) {
+            self.check(cx);
+        }
     }
 }

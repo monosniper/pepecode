@@ -11,13 +11,6 @@ use super::{EDITS, Editor, Motion};
 use crate::buffer::TextPosition;
 
 impl Editor {
-    pub(super) fn append(&mut self, text: &str) -> bool {
-        let end = self.buffer.len_chars();
-        self.buffer.replace(end..end, text);
-
-        !text.is_empty()
-    }
-
     /// Отступ строки `line` до символа `column`.
     pub(super) fn indent(&self, line: usize, column: usize) -> String {
         (self.buffer.content(line).chars())
@@ -190,11 +183,12 @@ impl Editor {
         is_changed
     }
 
-    /// См. `Command::ReplaceElsewhere`.
+    /// См. `Command::ReplaceElsewhere`. Возвращает символ, который должен остаться вверху экрана, и
+    /// долю его ряда: ряды посчитаны ещё для прежнего текста. `None` - ничего не изменилось.
     pub(super) fn replace_elsewhere(
         &mut self,
         edits: Vec<(TextPosition, TextPosition, String)>,
-    ) -> bool {
+    ) -> Option<(usize, f64)> {
         let char_index = |editor: &Self, position| editor.buffer.index(editor.clamp(position));
         let (mut position, mut anchor) = (
             char_index(self, self.caret_position),
@@ -217,7 +211,7 @@ impl Editor {
             })
             .collect();
         if !self.replace(edits) {
-            return false;
+            return None;
         }
         for (start, end, inserted_len) in replaced_ranges {
             // Вставленное вплотную за выделением в него не попадает.
@@ -236,9 +230,8 @@ impl Editor {
         }
         (self.caret_position, self.anchor) =
             (self.buffer.position(position), self.buffer.position(anchor));
-        self.top = self.row_at(self.buffer.position(top)) as f64 + row_part;
 
-        true
+        Some((top, row_part))
     }
 
     /// Готовит `text` к вставке на место `range`: приводит переводы строк к принятому в файле, а на
@@ -402,6 +395,27 @@ const QUOTES: [char; 3] = ['"', '\'', '`'];
 
 #[cfg(test)]
 mod tests {
+
+    /// Выше верха экрана строка с переносом стала короче и заняла меньше рядов: верх остаётся на
+    /// своём тексте.
+    #[test]
+    fn amend_above_the_view_keeps_it_when_rows_are_wrapped() {
+        let long_line = "слово ".repeat(10);
+        let rest: String = (0..20).map(|line| format!("строка {line}\n")).collect();
+        let mut editor = Editor::new(buffer("amend-wrap", format!("{long_line}\n{rest}")));
+        editor.apply(Command::Wrap(20));
+        let row = editor.row_of(8);
+        editor.apply(Command::Scroll(row as f64));
+        let (start, end) = (
+            TextPosition { line: 0, column: 0 },
+            TextPosition {
+                line: 0,
+                column: 55,
+            },
+        );
+        assert!(editor.apply(Command::ReplaceElsewhere(vec![(start, end, String::new())])));
+        assert_eq!(editor.top(), editor.row_of(8) as f64);
+    }
 
     #[test]
     fn amend_keeps_the_cursor_selection_and_view_on_their_text() {
@@ -843,23 +857,6 @@ mod tests {
         assert!(!editor.apply(Command::Duplicate));
         assert!(!editor.is_dirty());
         assert_eq!(editor.buffer().line_len(0), 0);
-    }
-
-    #[test]
-    fn appended_text_leaves_cursor_selection_and_history_alone() {
-        let mut editor = Editor::new(buffer("append", "раз\nдва"));
-        editor.apply(Command::Type("я".into()));
-        editor.apply(Command::Saved(editor.state()));
-        place(&mut editor, 0, 1, false);
-        place(&mut editor, 1, 2, true);
-        let selection = editor.selection();
-
-        assert!(editor.apply(Command::Append("\nтри".into())));
-        assert_eq!(text(&editor), "яраз\nдва\nтри");
-        assert_eq!(editor.selection(), selection);
-        assert!(!editor.is_dirty());
-        editor.apply(Command::Undo);
-        assert_eq!(text(&editor), "раз\nдва\nтри");
     }
 
     #[test]

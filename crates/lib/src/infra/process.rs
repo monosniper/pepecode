@@ -1,11 +1,10 @@
 //! Дочерние процессы: запуск с ограничением по времени, завершение вместе с группой, поиск
 //! программ.
 
-use crate::infra::dirs::expand_home;
-use crate::text::{Phrase, UiText, t};
+use crate::text::Phrase;
 use std::{
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -445,25 +444,6 @@ pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
         .find(|file| crate::platform::is_executable(file))
 }
 
-/// Разбирает команду из настроек: слова разделены пробелами, `~/` в начале слова означает домашний
-/// каталог `home`. Программу ищет, как `tool`, и подставляет её полный путь; если её нет или путь к
-/// ней относительный, возвращает ошибку: каталог проекта не должен подставлять свои программы.
-pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
-    let mut words = text.split_whitespace();
-    let program = words.next().ok_or(t(UiText::EmptyCommand))?;
-    let program_path = match program.contains('/') {
-        true => Some(PathBuf::from(expand_home(program, home)))
-            .filter(|path| path.is_absolute() && crate::platform::is_executable(path)),
-        false => tool(program, home),
-    };
-    let program_path = program_path.ok_or_else(|| Phrase::NoProgram(&program).to_string())?;
-
-    Ok([program_path.into()]
-        .into_iter()
-        .chain(words.map(|word| expand_home(word, home)))
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -486,34 +466,15 @@ mod tests {
     const PROBE: Duration = Duration::from_secs(10);
 
     #[test]
-    fn command_finds_its_program_and_expands_home() {
-        let home = crate::infra::util::TempDir::new("command с пробелом");
+    fn only_an_executable_file_is_a_tool() {
+        let home = crate::infra::util::TempDir::new("tool с пробелом");
         fs::create_dir_all(home.join(".cargo/bin")).unwrap();
         let server_path = home.join(".cargo/bin/own-server");
         fs::write(&server_path, "").unwrap();
-        let words = |text| command(text, &home);
         crate::platform::set_mode(&server_path, 0o644).unwrap();
-        assert!(words("own-server").is_err(), "файл не исполняемый");
+        assert_eq!(tool("own-server", &home), None);
         crate::platform::set_mode(&server_path, 0o755).unwrap();
-        assert_eq!(
-            words("own-server --stdio ~/conf").unwrap(),
-            [
-                server_path.as_os_str(),
-                "--stdio".as_ref(),
-                home.join("conf").as_os_str()
-            ]
-        );
-        assert_eq!(
-            words("~/.cargo/bin/own-server").unwrap(),
-            [server_path.as_os_str()]
-        );
-        assert_eq!(
-            words("no-such-program-x").unwrap_err(),
-            "нет программы no-such-program-x"
-        );
-        assert!(words("~/.cargo/bin/missing").is_err());
-        crate::platform::set_mode(&server_path, 0o644).unwrap();
-        assert!(words("~/.cargo/bin/own-server").is_err(), "не исполняемый");
+        assert_eq!(tool("own-server", &home), Some(server_path));
     }
 
     /// Запускает сценарий оболочки под наблюдением: итог и куски stderr.
@@ -611,27 +572,6 @@ mod tests {
         }
         env::set_current_dir(&*project).unwrap();
         assert_eq!(tool("rust-analyzer", Path::new("")), None);
-        assert!(command("rust-analyzer", Path::new("/nonexistent")).is_err());
-    }
-
-    #[test]
-    fn relative_program_path_is_refused() {
-        let home = crate::infra::util::TempDir::new("command-relative");
-        fs::create_dir(home.join("bin")).unwrap();
-        let program = home.join("bin/claude");
-        fs::write(&program, "").unwrap();
-        crate::platform::set_mode(&program, 0o755).unwrap();
-        assert!(command("~/bin/claude", &home).is_ok());
-        let path_to_root = "../".repeat(env::current_dir().unwrap().components().count());
-        let relative = format!(
-            "{path_to_root}{}",
-            program.strip_prefix("/").unwrap().display()
-        );
-        assert!(crate::platform::is_executable(Path::new(&relative)));
-        for text in ["./bin/claude", "bin/claude", &relative] {
-            let error = Phrase::NoProgram(&text).to_string();
-            assert_eq!(command(text, &home), Err(error));
-        }
     }
 
     /// Потомок, который пережил срок, пишет дальше: его вывод читается, но не копится. Иначе он дошёл

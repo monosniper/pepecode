@@ -18,7 +18,6 @@ use crate::{lang::syntax::Language, lsp::registry::interned, platform, theme::Th
 /// Пределы размера шрифта интерфейса и кода. Действуют в файле, на экране настроек и при
 /// Ctrl+колесе.
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
-const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
 pub fn template() -> &'static str {
@@ -72,8 +71,6 @@ pub struct Settings {
     /// Узел GitLab. Токен из `GITLAB_TOKEN` отправляется только ему. Пустая
     /// строка - узел не задан.
     pub gitlab: String,
-    /// Команда запуска Claude Code для чатов.
-    pub claude: String,
     /// Путь программы `git-lfs`; пустой - она ищется в `PATH`.
     pub git_lfs: String,
     /// Свои проверки кода и что они проверяют: только изменённые файлы или весь проект.
@@ -156,7 +153,6 @@ impl Default for Settings {
             languages: [true; Language::MODULES.len()],
             servers: std::array::from_fn(|_| ServerOverride::default()),
             gitlab: String::new(),
-            claude: CLAUDE.to_owned(),
             git_lfs: String::new(),
             checks: Vec::new(),
             whole_project: false,
@@ -279,18 +275,20 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         settings.theme = settings.theme.styled(style);
     }
     // Свой цвет вида подсветки важнее цвета вида, в который он вложен, где бы ни стояла строка.
-    colors.sort_by_key(|(_, name, _)| name.len());
+    colors.sort_by_key(|(_, name, _)| Theme::full_color_name(name).len());
     for (number, name, value) in colors {
         let hex = value.strip_prefix('#');
         // `from_str_radix` принял бы и число со знаком, поэтому проверяются все символы.
         let hex =
             hex.filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
         let color = hex.and_then(|hex| u32::from_str_radix(hex, 16).ok());
+        let is_known = match color {
+            Some(color) => settings.theme.set_color(name, color),
+            None => settings.theme.color(name).is_some(),
+        };
         match color {
-            _ if settings.theme.color(name).is_none() => {
-                unknown_keys.push((number, Phrase::NoColor(&name).to_string()));
-            }
-            Some(color) => _ = settings.theme.set_color(name, color),
+            _ if !is_known => unknown_keys.push((number, Phrase::NoColor(&name).to_string())),
+            Some(_) => {}
             None => problems.push((number, Phrase::BadColor(&value).to_string())),
         }
     }
@@ -315,8 +313,8 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     (settings, in_order(problems))
 }
 
-/// Применяет ключ без группы: тему, стиль, область проверок, шрифт, перенос строк, команду Claude,
-/// путь git-lfs, узел GitLab.
+/// Применяет ключ без группы: тему, стиль, область проверок, шрифт, перенос строк, путь git-lfs,
+/// узел GitLab.
 fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineError> {
     match key {
         "theme" => {
@@ -350,7 +348,6 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             };
         }
         "ligatures" => settings.ligatures = switch(t(UiText::Ligatures), value)?,
-        "claude" => settings.claude = value.to_owned(),
         "git_lfs" => settings.git_lfs = value.to_owned(),
         "wrap" => settings.wrap = switch(t(UiText::WrapSetting), value)?,
         "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
@@ -365,10 +362,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             settings.check_updates = switch(t(UiText::CheckUpdates), value)?;
         }
         "gitlab" => {
-            let is_host = value
-                .chars()
-                .all(|char| char.is_alphanumeric() || ".-:".contains(char));
-            if !is_host || value.starts_with('-') {
+            if !is_host(value) {
                 return Err(Phrase::BadGitlabHost(&value).to_string().into());
             }
             settings.gitlab = value.to_owned();
@@ -527,6 +521,22 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), LineError>
     Err(problem.into())
 }
 
+/// Годится ли `value` именем узла с портом или без; пустое значит, что узла нет.
+fn is_host(value: &str) -> bool {
+    let is_allowed = |char: char| char.is_alphanumeric() || ".-:".contains(char);
+
+    value.chars().all(is_allowed) && !value.starts_with('-')
+}
+
+/// Узел из набранного: годится и адрес из браузера. `None` - узла в нём нет.
+pub fn typed_host(typed_text: &str) -> Option<&str> {
+    let text = typed_text.trim();
+    let address = text.split_once("://").map_or(text, |(_, address)| address);
+    let host = address.split('/').next().unwrap_or_default();
+
+    is_host(host).then_some(host)
+}
+
 /// Читает значение переключателя `subject`: `on` или `off`, иначе ошибка.
 fn switch(subject: &str, value: &str) -> Result<bool, String> {
     match value {
@@ -562,7 +572,12 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
             (true, false) => {
                 is_replaced = true;
                 out += &line;
-                out += comment_tail(content);
+                let comment = comment_tail(content);
+                match value.is_empty() && comment.trim_start().starts_with('#') {
+                    // Решётка без пробела за ней сама стала бы значением.
+                    true => out += &comment.replacen('#', "# ", 1),
+                    false => out += comment,
+                }
                 out += &piece[content.len()..];
             }
             (true, true) => {}
@@ -598,8 +613,12 @@ pub fn unset(text: &str, key: &str) -> String {
 }
 
 /// Отрезает от значения комментарий. Он начинается с решётки после пробела или таба, а решётка в
-/// начале значения - это запись цвета. В кавычках, которые закрыты, решётка - часть значения.
+/// начале значения - это запись цвета, если за ней нет пробела. В кавычках, которые закрыты,
+/// решётка - часть значения.
 fn strip_comment(value: &str) -> &str {
+    if value == "#" || value.starts_with("# ") || value.starts_with("#\t") {
+        return "";
+    }
     let mut index = 0;
     while let Some(offset) = value[index..].find(['#', '"', '\'']) {
         index += offset;
@@ -648,12 +667,11 @@ mod tests {
     fn plain_keys_are_known_and_applied() {
         let of = |text: &str| parse(text);
         let (settings, errors) = of(
-            "checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\nclaude = claude --x\ngit_lfs = /o p/git-lfs\n",
+            "checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\ngit_lfs = /o p/git-lfs\n",
         );
         assert!(errors.is_empty() && settings.unknown_keys.is_empty());
         assert!(settings.whole_project);
         assert_eq!(settings.gitlab, "git.x-y.z:80");
-        assert_eq!(settings.claude, "claude --x");
         assert_eq!(settings.git_lfs, "/o p/git-lfs");
         assert!(!of("checks.scope = changed\n").0.whole_project);
         for bad in ["checks.scope = x\n", "gitlab = -x\n", "gitlab = a/b\n"] {
@@ -698,9 +716,10 @@ mod tests {
 
     #[test]
     fn hash_in_quotes_is_not_a_comment() {
-        let command = r#"claude --append-system-prompt "a #b" 'c # d'"#;
+        let command = r#"grep --regexp "a #b" 'c # d'"#;
         assert_eq!(strip_comment(&format!("{command} # \"e")), command);
-        assert_eq!(parse(&format!("claude = {command}\n")).0.claude, command);
+        let settings = parse(&format!("check.own = {command}\n")).0;
+        assert_eq!(settings.checks[0].command, command);
         assert_eq!(strip_comment(r#"echo "a\" # b" # c"#), r#"echo "a\" # b""#);
         // Незакрытая кавычка комментарий не прячет.
         assert_eq!(strip_comment("echo don't # c"), "echo don't");
@@ -790,6 +809,9 @@ mod tests {
         assert_eq!(scope_color(&text, "keyword.control"), 0x00ff00);
         assert_eq!(scope_color(&text, "keyword.control.return"), 0x00ff00);
         assert_eq!(scope_color(&text, "keyword.function"), 0xff0000);
+        // `property` - короткое имя `variable.other.member`, и общий цвет его не закрывает.
+        let text = "color.property = #00ff00\ncolor.variable = #ff0000\n";
+        assert_eq!(scope_color(text, "variable.other.member"), 0x00ff00);
     }
 
     #[test]
@@ -1009,5 +1031,37 @@ mod tests {
                 "настройки, строка 9: у проверки нет настройки \"speed\"",
             ]
         );
+    }
+
+    #[test]
+    fn host_is_taken_out_of_an_address() {
+        for text in [
+            "git.x.ru",
+            " git.x.ru/ ",
+            "https://git.x.ru/a/b",
+            "ssh://git.x.ru",
+        ] {
+            assert_eq!(typed_host(text), Some("git.x.ru"), "{text}");
+        }
+        assert_eq!(typed_host("https://git.x.ru:8443"), Some("git.x.ru:8443"));
+        assert_eq!(typed_host(""), Some(""));
+        assert_eq!(typed_host("git x"), None);
+    }
+
+    /// Значение стёрли, а комментарий строки остался: он не становится значением.
+    #[test]
+    fn cleared_value_leaves_its_comment_a_comment() {
+        for comment in ["# рабочий", "#рабочий"] {
+            let text = set(
+                &format!("gitlab = git.example.ru {comment}\n"),
+                "gitlab",
+                "",
+            );
+            assert!(text.contains("рабочий"), "{text}");
+            let (settings, errors) = parse(&text);
+            assert_eq!(settings.gitlab, "", "{text}");
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+        assert_eq!(strip_comment("#c0ffee # кофе"), "#c0ffee");
     }
 }

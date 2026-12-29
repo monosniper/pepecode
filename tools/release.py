@@ -56,7 +56,7 @@ def releases(changelog):
 
 def section(number, changelog):
     """Раздел версии `number`. Он обязан быть верхним, с датой и пунктами."""
-    found = releases(pathlib.Path(changelog).read_text())
+    found = releases(pathlib.Path(changelog).read_text(encoding="utf-8"))
     if not found or found[0]["version"] != number:
         fail(f"верхний раздел списка изменений - не {number}")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", found[0]["date"]):
@@ -123,14 +123,14 @@ def licenses(directory):
         cwd=ROOT, check=True, capture_output=True, text=True).stdout)
     # Грамматик среди зависимостей нет: их крейты называют описания языков.
     packages = [*metadata["packages"], *grammars.find_packages(grammars.read_grammars()).values()]
-    with open(directory / "crates.txt", "w") as out:
+    with open(directory / "crates.txt", "w", encoding="utf-8") as out:
         for package in sorted(packages, key=lambda package: (package["name"], package["version"])):
             if package["source"] is None:
                 continue
             out.write(f"=== {package['name']} {package['version']}: {package['license'] or 'см. текст'}\n")
             for path in sorted(pathlib.Path(package["manifest_path"]).parent.iterdir()):
                 if path.is_file() and re.match("licen|copying|notice", path.name, re.IGNORECASE):
-                    out.write(f"--- {path.name}\n{path.read_text(errors='replace').strip()}\n")
+                    out.write(f"--- {path.name}\n{path.read_text(encoding='utf-8', errors='replace').strip()}\n")
             out.write("\n")
 
 

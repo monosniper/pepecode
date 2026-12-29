@@ -556,6 +556,11 @@ fn paint_menu_text(
             .fonts
             .fit_start(Face::Caption, row.sub, max_width, scale);
         painter.out.text(&second_line, (left, text_top), faint);
+        painter.underline(
+            Face::Caption,
+            (second_line.text(), row.sub, row.marks.1),
+            (left, text_top),
+        );
     }
 }
 
@@ -686,6 +691,30 @@ mod tests {
         texts
             .map(|it| (it.text.to_owned(), it.left, it.left + it.width))
             .collect()
+    }
+
+    /// Найденное подчёркнуто и во второй строке пункта.
+    #[test]
+    fn match_in_the_second_line_is_underlined() {
+        let fill_count = |found: &[usize]| {
+            let (fonts, mut out) = (Fonts::new(), DrawList::default());
+            let mut painter = Painter {
+                out: &mut out,
+                style: &DEFAULT_STYLE,
+                fonts: &fonts,
+            };
+            let row = PopupRow {
+                text: "a.rs",
+                sub: "src/lib",
+                is_tall: true,
+                marks: (&[], found),
+                ..PLAIN
+            };
+            paint_menu_text(&mut painter, &row, (true, 0, 0), (10.0, 300.0, 0, 44));
+
+            out.items().len()
+        };
+        assert!(fill_count(&[4, 5, 6]) > fill_count(&[]));
     }
 
     #[test]

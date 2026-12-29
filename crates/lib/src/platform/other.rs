@@ -12,7 +12,7 @@ use std::{
 
 use super::{FileChange, SaveDialog};
 use crate::infra::proxy::Proxy;
-use crate::text::{UiText, t};
+use crate::text::{Phrase, UiText, t};
 
 fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, t(UiText::Unsupported))
@@ -43,8 +43,8 @@ pub mod secrets {
         false
     }
 
-    pub fn read(_: &str) -> Result<String, String> {
-        Err(t(UiText::Unsupported).into())
+    pub fn read(_: &str) -> Result<Option<String>, String> {
+        Ok(None)
     }
 
     pub fn save(_: &str, _: &str) -> Result<(), String> {
@@ -145,6 +145,22 @@ pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, String> 
     }
 
     Ok(window.save_file())
+}
+
+/// Показывает системное окно выбора директории и ждёт ответа, поэтому вызывать её из UI-потока
+/// нельзя. `None` - пользователь отказался.
+pub fn choose_folder() -> Result<Option<PathBuf>, String> {
+    let window = rfd::FileDialog::new().set_title(t(UiText::OpenFolder));
+
+    Ok(window.pick_folder())
+}
+
+/// Показывает системное окно выбора файла программы `program` и ждёт ответа, поэтому вызывать её из
+/// UI-потока нельзя. `None` - пользователь отказался.
+pub fn choose_program(program: &str) -> Result<Option<PathBuf>, String> {
+    let window = rfd::FileDialog::new().set_title(Phrase::ChooseProgram(&program).to_string());
+
+    Ok(window.pick_file())
 }
 
 /// Слежка за каталогами.
@@ -257,10 +273,6 @@ pub fn file_number(_: &std::fs::File) -> Option<(u64, u64)> {
 
 pub fn is_executable(path: &Path) -> bool {
     path.is_file()
-}
-
-pub fn uuid() -> Result<String, String> {
-    Err(t(UiText::Unsupported).into())
 }
 
 pub fn local_time(_: Duration) -> Result<String, String> {

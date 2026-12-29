@@ -37,10 +37,7 @@ use super::{
     },
 };
 use crate::{
-    changes::{
-        msg::{ChangesMsg, LastCommitPurpose},
-        view::ChangedFiles,
-    },
+    changes::{msg::ChangesMsg, view::ChangedFiles},
     exec::{
         Cx, Reply, ViewReader,
         view::{HeldModifiers, Point},
@@ -734,7 +731,7 @@ impl Diffs {
             Some(CommitMenuItem::Pick) => cx.send(VcsMsg::PickCommit(hash)),
             Some(CommitMenuItem::Revert) => cx.send(VcsMsg::RevertCommit(hash)),
             Some(CommitMenuItem::Undo) => {
-                cx.send(ChangesMsg::AskLastCommit(LastCommitPurpose::Undo));
+                cx.send(ChangesMsg::UndoLastCommit(hash));
             }
         }
     }

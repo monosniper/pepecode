@@ -582,10 +582,10 @@ fn archive_with_a_link_is_refused() {
 fn refusal_of_curl_is_a_missing_connection_only_without_one() {
     let refusal = |code| refusal(code, "шаг\ncurl: причина\n", "https://узел/a");
     let reason = || UpdateError::Other("curl: причина".into());
-    for code in [22, 23, 35, 37, 51, 58, 60, 77] {
+    for code in [3, 22, 23, 35, 37, 51, 58, 60, 77] {
         assert_eq!(refusal(Some(code)), reason(), "{code}");
     }
-    for code in [6, 7, 28, 56] {
+    for code in [5, 6, 7, 18, 28, 52, 56] {
         assert_eq!(
             refusal(Some(code)),
             UpdateError::NoConnection("узел".into())
@@ -646,7 +646,7 @@ fn abandoned_downloads_are_removed() {
 
 #[test]
 fn only_a_link_into_the_versions_is_moved() {
-    let home = Home::new("update-foreign-link");
+    let home = Home::new("update-link-outside-versions");
     FakeRelease::new(NEW).publish(&home.releases());
     let foreign = home.dir.join("target/release/pepe");
     fs::create_dir_all(foreign.parent().unwrap()).unwrap();

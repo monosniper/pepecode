@@ -211,6 +211,8 @@ pub fn snippet_colors(language: Language, text: &str) -> FileHighlight {
     static GRAMMARS: std::sync::Mutex<Option<Grammars>> = std::sync::Mutex::new(None);
     let mut grammars = GRAMMARS.lock().unwrap_or_else(|poison| poison.into_inner());
     let grammars = grammars.get_or_insert_with(HashMap::new);
+    // Грамматику могли тем временем поставить: отказ не запоминается.
+    grammars.retain(|_, grammar| grammar.is_ok());
 
     (parse(grammars, language, text.as_bytes()).ok())
         .map(|parse_result| parse_result.colors)
