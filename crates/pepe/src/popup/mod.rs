@@ -324,6 +324,16 @@ fn menu_hit_spot(spot: PopupSpot) -> HitSpot {
     }
 }
 
+/// Место меню, которое подсвечивается, когда указатель на `hovered`.
+fn highlighted_menu_spot(hovered: HitSpot) -> Option<PopupSpot> {
+    match hovered {
+        HitSpot::Row(row) => Some(PopupSpot::Row(row)),
+        HitSpot::UsageFilter(bit) => Some(PopupSpot::Filter(bit)),
+        HitSpot::RemoveRow(row) => Some(PopupSpot::Forget(row)),
+        _ => None,
+    }
+}
+
 /// Что в области `area` сейчас под указателем.
 fn hovered(area: &AreaId, views: &ViewReader) -> Option<HitSpot> {
     let (hovered_area, spot) = views.read::<PointerTarget>(&())?.hovered.as_ref()?;
@@ -545,13 +555,7 @@ impl Component for Popup {
         let mut painter = Painter { out, style, fonts };
         if *area == AreaId::Menu {
             self.with_menu_layout((rect, now), (style, views), |list, layout, available| {
-                let row_spots = (0..list.rows.len()).map(PopupSpot::Row);
-                let remove_spots = (0..list.rows.len()).map(PopupSpot::Forget);
-                let mut spots = row_spots
-                    .chain(remove_spots)
-                    .chain((0..USAGE_KINDS.len()).map(PopupSpot::Filter));
-                let popup_spot = (hovered_spot.as_ref())
-                    .and_then(|hovered| spots.find(|&spot| menu_hit_spot(spot) == *hovered));
+                let popup_spot = hovered_spot.and_then(highlighted_menu_spot);
                 painter.part(available, |painter| layout.paint(painter, list, popup_spot));
             });
             return;

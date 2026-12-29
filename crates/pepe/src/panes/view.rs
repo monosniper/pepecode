@@ -187,7 +187,7 @@ impl PaneRectsView {
 
 pub struct PaneRects;
 
-/// Место текста активной панели.
+/// Место текста активной панели: по видам `ShownFiles` и `PaneRects`.
 pub fn active_text_area(views: &ViewReader) -> PixelRect {
     let shown_files = views.read::<ShownFiles>(&());
     let panes = shown_files.zip(views.read::<PaneRects>(&()));
@@ -212,7 +212,8 @@ impl ViewType for DropPreview {
     type Value = Option<Rect>;
 }
 
-/// Место текста `rect` вместе с полем над ним: от верха страницы панели.
+/// Место текста `rect` вместе с полем над ним: от верха страницы панели, взятой из вида
+/// `PaneRects`.
 pub fn page_rect(rect: Rect, views: &ViewReader) -> PixelRect {
     let area = rect.area();
     let panes = views.read::<PaneRects>(&());
