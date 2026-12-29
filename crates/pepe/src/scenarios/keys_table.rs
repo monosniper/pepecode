@@ -407,6 +407,8 @@ fn outcome(h: &mut Harness, shortcut: Shortcut, counts_highlighting: bool) -> Fi
             (WorkQueue::Writes, Some("settings")) => Some("запись настроек"),
             (WorkQueue::Writes, _) => Some("запись файлов"),
             (WorkQueue::Rescue, _) => None,
+            // Настройки проекта читаются при каждой его смене, а она в таблице и так видна.
+            (WorkQueue::Reads, Some("reread project settings")) => None,
             (WorkQueue::Reads, Some("open")) => Some("открытие файла"),
             (WorkQueue::Reads, Some("git page")) => Some("открытие сравнения"),
             (WorkQueue::Git, Some("versions")) => Some("чтение версий"),
