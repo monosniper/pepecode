@@ -320,10 +320,6 @@ pub enum WorkIndicator {
     Installing,
 }
 
-/// Значки, которых ещё никто не показывает, и номер задачи, с которой это появится.
-#[cfg(test)]
-pub(crate) const UNUSED_INDICATORS: &[(u8, &[WorkIndicator])] = &[];
-
 /// Тексты с несохранёнными правками.
 pub(crate) fn edited<'a>(views: &ViewReader<'a>) -> impl Iterator<Item = &'a TextView> {
     let views = *views;

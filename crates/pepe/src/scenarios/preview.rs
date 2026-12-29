@@ -759,24 +759,26 @@ fn svg_is_zoomed_by_its_buttons() {
         };
         let initial_zoom = zoom(h);
         let place = area_place(h, &area(h, "a.svg"));
-        let mut buttons = Vec::new();
-        for x in (place.x as usize..(place.x + place.width) as usize).step_by(4) {
-            for y in (place.y as usize..(place.y + place.height) as usize).step_by(4) {
-                let point = Point {
+        let points: Vec<Point> = (place.x as usize..(place.x + place.width) as usize)
+            .step_by(4)
+            .flat_map(|x| {
+                let rows = (place.y as usize..(place.y + place.height) as usize).step_by(4);
+
+                rows.map(move |y| Point {
                     x: x as f64,
                     y: y as f64,
-                };
-                h.exec.move_pointer(point);
-                if let Some(HitSpot::Preview(PreviewSpot::Zoom(button))) =
-                    h.exec.views().hovered_spot(&area(h, "a.svg"))
-                    && !buttons.iter().any(|(known, _)| *known == button)
-                {
-                    buttons.push((button, point));
-                }
-            }
-        }
+                })
+            })
+            .collect();
         let press = |h: &mut Harness, zoom_button: ZoomButton| {
-            let (_, point) = *(buttons.iter().find(|(button, _)| *button == zoom_button)).unwrap();
+            let is_over_button = |point: &Point| {
+                h.exec.move_pointer(*point);
+                let hovered_spot = h.exec.views().hovered_spot(&area(h, "a.svg"));
+
+                hovered_spot == Some(HitSpot::Preview(PreviewSpot::Zoom(zoom_button)))
+            };
+            let point = points.iter().copied().find(is_over_button);
+            let point = point.unwrap_or_else(|| panic!("кнопки {zoom_button:?} нет"));
             h.click_at(point, Button::Left);
             h.wait(1000);
         };

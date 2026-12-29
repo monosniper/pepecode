@@ -5,6 +5,8 @@ use pepe_core::cells;
 use pepe_lib::editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES};
 use serde_json::json;
 
+use pepe_ui::draw::Item;
+
 use super::harness::{HEIGHT, Harness, ROW_HEIGHT, WIDTH, in_both_orders, window};
 use crate::{
     completion::view::CompletionList,
@@ -510,8 +512,20 @@ fn preview_block_moves_sideways_in_every_pane() {
             h.wheel_sideways(at, 1000.0);
             h.wait(5000);
             let end = row_place(h).x + row.width;
-            let visible = place.x..place.x + place.width;
-            assert!(visible.contains(&end), "{name}: конец строки виден");
+            // Место блока - самая узкая обрезка: справа и слева от него ещё поля документа.
+            let items = h.exec.drawn(&area).flat_map(|list| list.items());
+            let clips = items.filter_map(|item| match item {
+                Item::BeginClip(clip) => Some(clip),
+                _ => None,
+            });
+            let block = clips.min_by_key(|clip| clip.width).expect("блок обрезан");
+            let left_padding = row.x - place.x - block.left as f64;
+            let right_padding = place.x + (block.left + block.width) as f64 - end;
+            let cell = row.width / code.trim_end().len() as f64;
+            assert!(
+                (right_padding - left_padding).abs() < cell,
+                "{name}: поле блока слева {left_padding}, за концом строки {right_padding}"
+            );
         },
     );
 }

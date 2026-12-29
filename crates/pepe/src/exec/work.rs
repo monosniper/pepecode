@@ -56,7 +56,7 @@ pub struct ProcessQueue(SubscriptionId);
 
 impl WorkQueue {
     /// Сколько работ очереди выполняется одновременно.
-    fn limit(self) -> usize {
+    pub(crate) fn limit(self) -> usize {
         match self {
             WorkQueue::Reads | WorkQueue::Highlight => 4,
             WorkQueue::PdfPages => 2,
