@@ -6,6 +6,7 @@ use pepe_ui::measure::{self, Measure, Percentile, Sample, time};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::MeasuredWindow;
+use super::redraw::FRAME_INTERVAL;
 use crate::exec::view::Point;
 
 /// Сколько запусков, нажатий и шагов колеса в замере.
