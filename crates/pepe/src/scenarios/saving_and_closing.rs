@@ -41,8 +41,7 @@ fn same_content_keeps_the_undo() {
         h.key("Ctrl+S");
         h.settle();
         h.advance_and_wake(OWN_CHANGE_PERIOD);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        h.change_on_disk("a.rs", "xalpha\n");
+        h.save_from_outside("a.rs");
         undo_all(h);
         assert_eq!(h.text("a.rs"), "alpha\n");
     });

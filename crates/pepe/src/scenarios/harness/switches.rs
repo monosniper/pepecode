@@ -1,6 +1,6 @@
 //! Чем сценарий управляет в поддельной системе и что узнаёт о её работе.
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, time::Duration};
 
 use pepe_lib::{
     format::FormatJob,
@@ -159,6 +159,19 @@ impl Harness {
         self.system.state().reads_fail = is_refused;
     }
 
+    /// Другая программа записала в файл то же содержимое: сменилось только время правки. Время
+    /// ставится явно, потому что у файловой системы оно бывает с точностью до секунд.
+    pub fn save_from_outside(&mut self, name: &str) {
+        let path = self.path(name);
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        fs::write(&path, fs::read(&path).unwrap()).unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(modified + Duration::from_secs(2))
+            .unwrap();
+        self.watched(&[name]);
+        self.settle();
+    }
+
     pub fn change_on_disk(&mut self, name: &str, text: &str) {
         self.rewrite(name, text);
         self.watched(&[name]);
@@ -273,9 +286,9 @@ impl Harness {
         self.system.state().clipboard.set_from_outside(text);
     }
 
-    /// Чтение буфера обмена отказывает словами `error`, а с пустой строкой паникует.
-    pub fn break_clipboard(&self, error: &str) {
-        self.system.state().clipboard_error = Some(error.into());
+    /// Чтение буфера обмена отказывает так, как `failure`.
+    pub fn break_clipboard(&self, failure: ClipboardFailure) {
+        self.system.state().clipboard_failure = Some(failure);
     }
 
     /// Сколько раз прочитаны файлы.

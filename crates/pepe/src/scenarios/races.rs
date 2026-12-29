@@ -132,14 +132,12 @@ fn file_that_cannot_be_read_is_not_read_until_it_changes() {
     if !pepe_lib::platform::permissions_are_enforced() {
         return;
     }
-    use std::os::unix::fs::PermissionsExt;
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         let reads = h.reads();
         h.rewrite("a.rs", "закрыт от чтения\n");
         let set_mode = |h: &Harness, mode| {
-            let mode = std::fs::Permissions::from_mode(mode);
-            std::fs::set_permissions(h.path("a.rs"), mode).unwrap();
+            pepe_lib::platform::set_mode(&h.path("a.rs"), mode).unwrap();
         };
         set_mode(h, 0o000);
         for _ in 0..2 {
