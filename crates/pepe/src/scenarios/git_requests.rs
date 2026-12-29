@@ -896,12 +896,12 @@ fn forgotten_recent_request_is_downloaded_again() {
         h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
         h.settle();
         press(h, "Ctrl+Shift+M");
-        h.git(|git| (git.failing, git.calls) = ("cat-file", Vec::new()));
+        h.git(|git| (git.failing, git.calls) = (Some("cat-file"), Vec::new()));
         h.key("Enter");
         work_once(h);
         assert!(is_download_shown(h));
         assert!(words(h, &POPUP).contains(&"Отзыв токенов".into()));
-        h.git(|git| git.failing = "");
+        h.git(|git| git.failing = None);
         h.settle();
         assert_eq!(opened_number(h), Some(4812));
     });
