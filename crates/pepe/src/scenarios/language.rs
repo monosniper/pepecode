@@ -1515,8 +1515,18 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
         };
         assert_eq!(h.changed_lines("a.txt"), [3]);
         assert_eq!(signed_lines(&h), [0, 1, 2, 3, 4]);
-        h.key("Ctrl+Home");
-        h.key("Enter");
+        // Набором файл запроса не правится, поэтому строку вставляет команда другого компонента.
+        let (path, start) = (
+            h.path("a.txt"),
+            pepe_core::TextPosition { line: 0, column: 0 },
+        );
+        let revision = h.see::<Text>(&path).unwrap().revision();
+        h.exec.send(TextsMsg::EditTogether {
+            path,
+            revision,
+            command: pepe_core::Command::Replace(vec![(start, start, "\n".into())]),
+            group: 0,
+        });
         h.work();
         assert_eq!(
             h.changed_lines("a.txt"),
