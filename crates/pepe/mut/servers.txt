@@ -430,3 +430,8 @@
 @ servers/questions.rs
              if matches!(question.kind, QuestionKind::Locations(..)) {
 -                cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
+
+# servers.9.84 повтор известия о прежних настройках снова готовит серверы
+@ servers/start.rs
+-        if self.applied_settings.as_ref() == Some(&settings) {
++        if false && self.applied_settings.as_ref() == Some(&settings) {

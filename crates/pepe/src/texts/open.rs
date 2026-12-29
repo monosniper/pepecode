@@ -516,8 +516,12 @@ impl OpenText {
         self.shift((cell_shift, row_shift));
     }
 
+    /// Ставит промежутки; прежние не прерывают плавную прокрутку.
     pub(super) fn set_gaps(&mut self, gaps: Vec<Gap>, now: Instant) {
-        self.run_keeping_scroll(Command::Gaps(gaps), now);
+        let gaps = self.editor.valid_gaps(gaps);
+        if gaps != self.editor.gaps() {
+            self.run_keeping_scroll(Command::Gaps(gaps), now);
+        }
     }
 
     pub(super) fn set_old_numbers(&mut self, line_count: Option<usize>, now: Instant) {

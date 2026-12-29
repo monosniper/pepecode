@@ -22,7 +22,12 @@ use crate::{
     system::{InstallResult, Installable},
 };
 
-const FILES: &[(&str, &str)] = &[("a.php", "<?php\n"), ("b.php", "<?php\n"), ("a.rs", "a\n")];
+const FILES: &[(&str, &str)] = &[
+    ("a.php", "<?php\n"),
+    ("b.php", "<?php\n"),
+    ("a.rs", "a\n"),
+    ("b.rs", "b\n"),
+];
 
 /// Имена, под которыми сервер PHP ищут в каталоге серверов и в `PATH`.
 const NO_PHP: &[&str] = &["phpantom_lsp", "PHPantom"];
@@ -304,6 +309,26 @@ fn cargo_is_only_a_link() {
         h.settle();
         assert_eq!(h.browsed_links(), [RUST_SETUP]);
         assert_eq!(requirement_answers(h), [DECLINED]);
+    });
+}
+
+/// Ссылка на установку - не отказ: о сервере спросят со следующим открытым текстом, а повтор
+/// известия о тех же настройках окошка не открывает.
+#[test]
+fn repeated_settings_do_not_ask_about_the_server_again() {
+    in_both_orders(FILES, |h| {
+        configure_without(h, &["rust-analyzer", "rustup"]);
+        h.open("a.rs", false);
+        h.key("Enter");
+        assert!(dialog_text(h).contains(RUST_SETUP), "{}", dialog_text(h));
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.browsed_links(), [RUST_SETUP]);
+        assert_eq!(h.title(), None);
+        h.check();
+        assert_eq!(h.title(), None);
+        h.open("b.rs", false);
+        assert!(dialog_text(h).contains(RUST_SETUP), "{}", dialog_text(h));
     });
 }
 
