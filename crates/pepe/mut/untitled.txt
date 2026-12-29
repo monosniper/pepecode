@@ -8,7 +8,8 @@
 
 # untitled.2 отказ в окне сохранения не отменяет выход
 @ unsaved_changes/mod.rs
--                | DiskEvent::SaveAsCancelled,
+-            | Event::Disk(DiskEvent::SaveAsCancelled) => {
++            => {
 
 # untitled.3 файл с правками в другой вкладке затирается
 @ disk/save_as.rs

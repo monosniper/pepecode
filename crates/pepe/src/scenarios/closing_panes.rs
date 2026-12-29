@@ -361,3 +361,24 @@ fn shortcuts_without_tabs_say_that_there_are_none() {
         });
     }
 }
+
+/// Один из файлов не записался: его вкладка остаётся, а вкладка записанного закрывается, в каком бы
+/// порядке ни кончились записи.
+#[test]
+fn unwritten_file_does_not_keep_the_tabs_of_the_others() {
+    for unwritten in ["b.txt", "d.txt"] {
+        in_both_orders(FILES, |h| {
+            let in_cp1251 = b"\xcf\xf0\xe8\xe2\xe5\xf2, \xec\xe8\xf0: \xfd\xf2\xee \xef\xf0\xee\xe2\xe5\xf0\xea\xe0\n";
+            std::fs::write(h.path(unwritten), in_cp1251).unwrap();
+            for name in ["b.txt", "d.txt"] {
+                h.open(name, false);
+                h.key(if name == unwritten { "✓" } else { "x" });
+            }
+            h.key(CLOSE_ALL_PANES);
+            h.key("Enter");
+            h.settle();
+            assert_eq!(h.tabs(), format!("!*{unwritten}|"));
+            assert!(h.is_dirty(unwritten));
+        });
+    }
+}

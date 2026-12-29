@@ -15,6 +15,7 @@ use super::{
 };
 use crate::{
     config::view::Language,
+    disk::view::PendingWrite,
     exec::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon},
@@ -557,5 +558,35 @@ fn renamed_file_is_saved_though_its_formatting_is_lost() {
         assert_eq!(h.on_disk("z.rs"), format!("x{}", FILES[0].1));
         assert!(!h.is_dirty("z.rs"));
         assert!(!h.path("a.rs").exists());
+    });
+}
+
+/// Форматирование отказало, пока шла прежняя запись файла: пояснение ждёт своей записи.
+#[test]
+fn note_about_the_formatting_waits_for_its_own_write() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        format_on_save(h);
+        h.open("a.rs", false);
+        h.key("x");
+        h.key("Ctrl+S");
+        let is_writing = |h: &Harness| h.see::<PendingWrite>(&h.path("a.rs")).is_some();
+        while !is_writing(h) {
+            let finished_works = h.run_works();
+            h.finish(finished_works);
+        }
+        let first_write = h.run_works();
+        h.formatter_replies(FormatterReply::Fails(syntax_error()));
+        h.key("y");
+        h.key("Ctrl+S");
+        let formatting = h.run_works();
+        h.finish(formatting);
+        h.finish(first_write);
+        assert!(is_writing(h), "вторая запись ещё идёт");
+        let is_told = |h: &Harness| h.notice().is_some_and(|(_, tone)| tone == Tone::Error);
+        assert!(!is_told(h));
+        h.settle();
+        assert!(!h.is_dirty("a.rs"));
+        assert!(is_told(h));
     });
 }
