@@ -21,6 +21,29 @@ enum CardPart {
     Doc(Vec<Vec<TextRun>>),
 }
 
+/// Блок содержимого карточки до раскладки.
+enum CardBlock<'a> {
+    Code(&'a InfoRow<'a>),
+    /// Строки описания, идущие подряд: таблица и блок кода Markdown видны только в них вместе.
+    Doc(String),
+}
+
+/// Собирает строки `rows` в блоки; описание без текста пропускается.
+fn card_blocks<'a>(rows: &'a [InfoRow<'a>]) -> Vec<CardBlock<'a>> {
+    let blocks = rows.chunk_by(|row, next| !row.code && !next.code);
+
+    blocks
+        .filter_map(|block| match block {
+            [row] if row.code => Some(CardBlock::Code(row)),
+            block => {
+                let doc: String = block.iter().flat_map(|row| [row.text, "\n"]).collect();
+
+                (!doc.trim().is_empty()).then_some(CardBlock::Doc(doc))
+            }
+        })
+        .collect()
+}
+
 /// Разложенная карточка: части и её размер.
 pub struct HoverCard {
     parts: Vec<CardPart>,
@@ -40,7 +63,7 @@ impl HoverCard {
         (scale, fonts): (Scale, &Fonts),
     ) -> Option<HoverCard> {
         let ui = scale.ui;
-        let mut measure_run = |face, text: &str, _| fonts.width(face, text, scale);
+        let mut measure_run = |face, text: &str| fonts.width(face, text, scale);
         let mut setter = TextSetter(&mut measure_run);
         let text_width = |face, text: &str| fonts.width(face, text, scale);
         let padding = PADDING.1 * ui;
@@ -50,12 +73,13 @@ impl HoverCard {
         let mut content_width = problem.map_or(0.0, |(text, _)| {
             (text_width(Face::Body, text) + icon_column).min(max_prose_width)
         });
-        for row in rows {
-            let row_width = match row.code {
-                true => text_width(Face::Mono, row.text),
-                false => setter.doc_width(row.text, max_prose_width, ui),
+        let blocks = card_blocks(rows);
+        for block in &blocks {
+            let block_width = match block {
+                CardBlock::Code(row) => text_width(Face::Mono, row.text),
+                CardBlock::Doc(doc) => setter.doc_width(doc, max_prose_width, ui),
             };
-            content_width = content_width.max(row_width);
+            content_width = content_width.max(block_width);
         }
         let width =
             (content_width + 2.0 * padding).clamp((MIN_WIDTH * ui).min(max_width), max_width);
@@ -63,39 +87,23 @@ impl HoverCard {
         let prose_width = inner_width.min(max_prose_width);
         let mut parts: Vec<CardPart> = Vec::new();
         if let Some((text, _)) = problem {
-            let lines = setter.wrap_measured(Face::Body, text, prose_width - icon_column, ui);
+            let lines = setter.wrap_measured(Face::Body, text, prose_width - icon_column);
             parts.push(CardPart::Diag(lines));
         }
-        let mut doc = String::new();
-        let flush_doc = |setter: &mut TextSetter, doc: &mut String, parts: &mut Vec<CardPart>| {
-            if !doc.trim().is_empty() {
-                parts.push(CardPart::Doc(setter.lay_doc(
-                    doc,
-                    prose_width + ROUNDING,
-                    ui,
-                )));
-            }
-            doc.clear();
-        };
-        for row in rows {
-            match (row.code, parts.last_mut()) {
-                (false, _) => {
-                    doc.push_str(row.text);
-                    doc.push('\n');
+        for block in &blocks {
+            match (block, parts.last_mut()) {
+                (CardBlock::Doc(doc), _) => {
+                    let lines = setter.lay_doc(doc, prose_width + ROUNDING, ui);
+                    parts.push(CardPart::Doc(lines));
                 }
-                (true, last) => {
-                    let lines = setter.wrap_code(row, inner_width, ui);
-                    match (doc.trim().is_empty(), last) {
-                        (true, Some(CardPart::Code(code))) => code.extend(lines),
-                        _ => {
-                            flush_doc(&mut setter, &mut doc, &mut parts);
-                            parts.push(CardPart::Code(lines));
-                        }
-                    }
+                (CardBlock::Code(row), Some(CardPart::Code(code))) => {
+                    code.extend(setter.wrap_code(row, inner_width));
+                }
+                (CardBlock::Code(row), _) => {
+                    parts.push(CardPart::Code(setter.wrap_code(row, inner_width)));
                 }
             }
         }
-        flush_doc(&mut setter, &mut doc, &mut parts);
         // Пустые строки в конце описания не нужны, а всего в карточке не больше `MAX_LINES` строк.
         let mut remaining_lines = MAX_LINES;
         for part in &mut parts {
@@ -407,6 +415,30 @@ mod tests {
             (width - text_width - 2.0 * PADDING.1).abs() < 1.0,
             "{width}"
         );
+    }
+
+    /// Ширина таблицы считается по всем её строкам сразу: вторые ячейки стоят правее самой широкой
+    /// первой.
+    #[test]
+    fn card_is_as_wide_as_its_table() {
+        let fonts = Fonts::new();
+        let last_cell = "значение в правой колонке таблицы";
+        let table = [
+            "| имя | описание |".to_owned(),
+            "| --- | --- |".to_owned(),
+            "| очень длинное имя строки | да |".to_owned(),
+            format!("| имя | {last_cell} |"),
+        ];
+        let rows = table.each_ref().map(|text| InfoRow {
+            text,
+            colors: &[],
+            code: false,
+        });
+        let card = HoverCard::lay(&rows, None, 900, (Scale::DEFAULT, &fonts)).unwrap();
+        let CardPart::Doc(lines) = &card.parts[0] else {
+            panic!("описание");
+        };
+        assert_eq!(lines.len(), 3, "строки таблицы не перенесены");
     }
 
     /// Длинное замечание и описание переносятся по ширине прозы, даже если код шире неё.
