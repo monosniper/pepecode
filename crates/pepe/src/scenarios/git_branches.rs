@@ -584,7 +584,7 @@ fn refusal_to_name_the_commit_is_not_a_missing_branch() {
     both_repo(FILES, |h| {
         git(h, &["branch", "вторая"]);
         refresh(h);
-        h.git(|git| git.failing = "rev-parse");
+        h.git(|git| git.failing = Some("rev-parse"));
         choose_in_menu(h, "вторая", t(UiText::CompareItem));
         assert_eq!(h.notice(), Some(("нет ответа", Tone::Error)));
     });
