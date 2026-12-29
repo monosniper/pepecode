@@ -264,3 +264,36 @@ fn large_text_is_wrapped_on_the_screen_before_the_rest() {
         }
     });
 }
+
+/// Новая ширина таба из настроек и из `.editorconfig` переносит большой текст так же: сначала на
+/// экране, остальное - когда кончится работа.
+#[test]
+fn large_text_is_rewrapped_in_the_background_for_a_new_tab_width() {
+    let text = format!("коротко\n{}\n", "\tсло\tво".repeat(30)).repeat(6_000);
+    let files = [(".editorconfig", "root = true\n"), ("a.txt", &text)];
+    in_both_orders(&files, |h| {
+        let configure = |h: &mut Harness, tab_width| {
+            h.configure(|settings| {
+                settings.wrap = true;
+                settings.indentation.tab_width = Some(tab_width);
+            });
+        };
+        configure(h, 4);
+        h.open("a.txt", false);
+        let path = h.path("a.txt");
+        let total = |h: &Harness| h.see::<Viewport>(&path).unwrap().total;
+        let mut totals = vec![total(h)];
+        configure(h, 7);
+        totals.push(total(h));
+        h.change_on_disk(".editorconfig", "root = true\n[*]\ntab_width = 2\n");
+        totals.push(total(h));
+        // Сразу по ширине таба переносится только текст, который ещё не перенесён.
+        for (tab_width, total_after_change) in [4, 7, 2].into_iter().zip(totals) {
+            let config = format!("root = true\n[*]\ntab_width = {tab_width}\n");
+            h.change_on_disk(".editorconfig", &config);
+            h.key("Alt+Z");
+            h.key("Alt+Z");
+            assert_eq!(total(h), total_after_change, "{tab_width}");
+        }
+    });
+}
