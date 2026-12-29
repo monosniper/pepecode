@@ -166,6 +166,8 @@ pub(super) struct FakeState {
     pub(super) installs: Vec<Installable>,
     /// Отказ, которым кончается поиск команды сервера.
     pub(super) server_lookup_error: Option<String>,
+    /// Имя программы, которым кончается найденная команда сервера.
+    pub(super) server_program: Option<&'static str>,
     /// С чем запускали серверы, по порядку.
     pub(super) server_starts: Vec<ServerStart>,
     /// По каждой правке, посланной серверам: послана ли она диапазоном.
@@ -775,7 +777,11 @@ impl System for FakeSystem {
         match &state.server_lookup_error {
             Some(error) => Err(error.clone()),
             // У модулей одной записи команда одна.
-            None => Ok(vec![Language::MODULES[entry.modules[0]].into()]),
+            None => {
+                let words = [Language::MODULES[entry.modules[0]]].into_iter();
+
+                Ok(words.chain(state.server_program).map(Into::into).collect())
+            }
         }
     }
 

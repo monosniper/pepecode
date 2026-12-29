@@ -358,8 +358,6 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             }
             settings.gitlab = value.to_owned();
         }
-        // Колонка авторов строк включается на ходу: ключ принимается, но не действует.
-        "blame" => {}
         _ => return Err(LineError::UnknownKey(Phrase::NoSetting(&key).to_string())),
     }
 
@@ -656,9 +654,8 @@ mod tests {
     #[test]
     fn plain_keys_are_known_and_applied() {
         let of = |text: &str| parse(text);
-        let (settings, errors) = of(
-            "checks.scope = project\nblame = on\ngitlab = git.x-y.z:80\ngit_lfs = /o p/git-lfs\n",
-        );
+        let (settings, errors) =
+            of("checks.scope = project\ngitlab = git.x-y.z:80\ngit_lfs = /o p/git-lfs\n");
         assert!(errors.is_empty() && settings.unknown_keys.is_empty());
         assert!(settings.whole_project);
         assert_eq!(settings.gitlab, "git.x-y.z:80");
@@ -717,9 +714,9 @@ mod tests {
 
     #[test]
     fn new_value_wins_over_repeated_lines_and_keeps_the_comment() {
-        let text = "theme = dark  # вечером\nblame = on\n theme=light\ntheme = x";
+        let text = "theme = dark  # вечером\nwrap = on\n theme=light\ntheme = x";
         let changed = set(text, "theme", "forest");
-        assert_eq!(changed, "theme = forest  # вечером\nblame = on\n");
+        assert_eq!(changed, "theme = forest  # вечером\nwrap = on\n");
         assert_eq!(parse(&changed).0.theme_name, "forest");
         assert_eq!(
             set(

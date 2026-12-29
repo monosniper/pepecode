@@ -52,9 +52,9 @@ impl Server {
     }
 }
 
-/// Первый язык сервера, которого запустили командой поддельной системы.
+/// Первый язык сервера, которого запустили командой поддельной системы: он назван её первым словом.
 pub(super) fn first_language(start: &ServerStart) -> Language {
-    let name = lsp::server_name(&start.command).unwrap();
+    let name = lsp::server_name(&start.command[..1]).unwrap();
     let module = match name.strip_prefix(RECORDED_SERVER_PREFIX) {
         Some(module) => module.parse().ok(),
         None => Language::TABLE.iter().position(|(_, it)| *it == name),
@@ -233,6 +233,11 @@ impl Harness {
     /// Команда сервера не находится по причине `error`; `None` - снова находится.
     pub fn no_server(&self, error: Option<&str>) {
         self.system.state().server_lookup_error = error.map(Into::into);
+    }
+
+    /// Отныне в командах серверов есть имя программы `name`: его показывает строка статуса.
+    pub fn name_server_program(&self, name: &'static str) {
+        self.system.state().server_program = Some(name);
     }
 
     /// Серверы, чьи команды искали.
