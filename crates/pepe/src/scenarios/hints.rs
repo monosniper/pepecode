@@ -522,6 +522,15 @@ fn inlay_is_drawn_and_pressed_in_its_own_place() {
     });
 }
 
+/// Левый и правый края нарисованного в `a.rs` текста, в котором есть `part`.
+fn horizontal_span(h: &Harness, part: &str) -> (f64, f64) {
+    let rows = h.rows(&h.text_area("a.rs"));
+    let row = rows.iter().find(|(_, text)| text.contains(part));
+    let (rect, _) = row.unwrap_or_else(|| panic!("{part}: {rows:?}"));
+
+    (rect.x, rect.x + rect.width)
+}
+
 /// Набор через метод ввода у подсказки: неподтверждённый текст стоит между ней и символом.
 #[test]
 fn composed_text_stands_after_the_inlay() {
@@ -530,19 +539,10 @@ fn composed_text_stands_after_the_inlay() {
         h.open("a.rs", false);
         h.settle();
         assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "17 байт".into())]);
-        let place = |h: &Harness, text: &str| {
-            let rows = h.rows(&h.text_area("a.rs"));
-            let (rect, _) = rows
-                .into_iter()
-                .find(|(_, row_text)| row_text == text)
-                .unwrap();
-
-            (rect.x, rect.x + rect.width)
-        };
-        let old_inlay = place(h, "17 байт");
+        let old_inlay = horizontal_span(h, "17 байт");
         h.key("Ctrl+Home");
         h.compose("ni", 2);
-        let (inlay, preedit) = (place(h, "17 байт"), place(h, "ni"));
+        let (inlay, preedit) = (horizontal_span(h, "17 байт"), horizontal_span(h, "ni"));
         assert_eq!(inlay, old_inlay, "подсказка не сдвинулась");
         assert!(preedit.0 >= inlay.1);
         let caret = h.exec.text_caret().unwrap();
@@ -557,18 +557,9 @@ fn composed_text_follows_the_inlay_of_a_right_to_left_line() {
         enable_inlays(h);
         h.open("a.rs", false);
         h.settle();
-        let place = |h: &Harness, shown_text: &str| {
-            let rows = h.rows(&h.text_area("a.rs"));
-            let (rect, _) = rows
-                .into_iter()
-                .find(|(_, text)| text.contains(shown_text))
-                .unwrap();
-
-            (rect.x, rect.x + rect.width)
-        };
-        let old_inlay = place(h, "байт");
+        let old_inlay = horizontal_span(h, "байт");
         h.compose("ni", 2);
-        let (inlay, preedit) = (place(h, "байт"), place(h, "ni"));
+        let (inlay, preedit) = (horizontal_span(h, "байт"), horizontal_span(h, "ni"));
         let cell = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
         let area = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
         let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();

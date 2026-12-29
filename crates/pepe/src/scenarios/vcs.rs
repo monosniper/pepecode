@@ -30,7 +30,9 @@ use crate::{
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     status::view::Notice,
-    system::{MergeRequest, Object, Observer, PreparedRequest, ReviewCopy, UserResult},
+    system::{
+        InfoRefusal, MergeRequest, Object, Observer, PreparedRequest, ReviewCopy, UserResult,
+    },
     texts::{
         msg::{OpenParams, TextsMsg},
         view::{Caret, Decorations},
@@ -46,13 +48,13 @@ const GIT_LIMIT: Duration = Duration::from_secs(20);
 pub struct Git {
     /// Исполненные команды по порядку.
     pub calls: Vec<String>,
-    /// Команда git, которая отказывает, как при вышедшем сроке; пусто - не отказывает ни одна.
-    pub failing: &'static str,
+    /// Слово команды git, которая отказывает, как при вышедшем сроке.
+    pub failing: Option<&'static str>,
     pub prepared: Option<Result<PreparedRequest, String>>,
     /// Каталог копии просмотра или отказ разложить в ней запрос.
     pub review: Result<PathBuf, String>,
     /// Ответ GitLab о запросе; `Ok(None)` - токена нет.
-    pub info: Result<Option<RequestInfo>, String>,
+    pub info: Result<Option<RequestInfo>, InfoRefusal>,
     /// Проекты запущенных окон.
     pub launches: Vec<PathBuf>,
     pub lfs: Lfs,
@@ -91,6 +93,10 @@ impl Lfs {
 }
 
 impl Git {
+    fn is_failing(&self, arguments: &[&str]) -> bool {
+        self.failing.is_some_and(|word| arguments.contains(&word))
+    }
+
     pub fn run(
         &mut self,
         is_missing: bool,
@@ -102,7 +108,7 @@ impl Git {
         if is_missing {
             return Err("git: нет такой программы".into());
         }
-        if arguments.contains(&self.failing) {
+        if self.is_failing(arguments) {
             return Err("нет ответа".into());
         }
 
@@ -118,7 +124,7 @@ impl Git {
         observer: &Observer,
     ) -> Result<UserResult, String> {
         self.calls.push(arguments.join(" "));
-        if arguments.contains(&self.failing) {
+        if self.is_failing(arguments) {
             return Err("нет ответа".into());
         }
         if let [.., "lfs" | "chosen-lfs", "pull", "--include", path] = arguments {
@@ -131,7 +137,7 @@ impl Git {
     }
 
     pub fn object(&self, dir: &Path, name: &str) -> Result<Object, String> {
-        if self.failing == "cat-file" {
+        if self.is_failing(&["cat-file"]) {
             return Err("git не ответил".into());
         }
 
@@ -152,7 +158,7 @@ impl Git {
         result.map(drop)
     }
 
-    pub fn info(&mut self, request: &MergeRequest) -> Result<Option<RequestInfo>, String> {
+    pub fn info(&mut self, request: &MergeRequest) -> Result<Option<RequestInfo>, InfoRefusal> {
         self.calls.push(format!("info {}", request.number));
 
         self.info.clone()
@@ -192,7 +198,7 @@ impl Default for Git {
     fn default() -> Self {
         Git {
             calls: Vec::new(),
-            failing: "",
+            failing: None,
             prepared: None,
             review: Err("копии нет".into()),
             info: Ok(None),
@@ -272,7 +278,7 @@ pub fn repo(files: &[(&str, &str)], is_order_reversed: bool) -> Harness {
 }
 
 /// Исполняет сценарий в репозитории при обоих порядках доставки.
-pub(super) fn both_repo(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
+pub(super) fn both_repo(files: &[(&str, &str)], mut scenario: impl FnMut(&mut Harness)) {
     for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
         let mut h = repo(files, is_order_reversed);
@@ -287,6 +293,17 @@ pub fn text_color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
     let texts = draw_list.texts();
 
     texts.iter().find(|it| it.text == text).map(|it| it.color)
+}
+
+/// С какой доли оборота начинаются дуги колец хода, нарисованных в области.
+pub(super) fn spinner_turns(h: &Harness, area: &AreaKey) -> Vec<f32> {
+    let items = h.exec.drawn(area).flat_map(|list| list.items());
+    let turn = |item: &Item| match item {
+        Item::Ring { from, sweep, .. } if *sweep < 1.0 => Some(*from),
+        _ => None,
+    };
+
+    items.filter_map(turn).collect()
 }
 
 /// Все тексты, нарисованные в области.
@@ -919,12 +936,12 @@ fn a_found_repository_paints_states_at_once() {
 #[test]
 fn changes_not_received_are_told_about_and_asked_again() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
-        h.git(|git| git.failing = "cat-file");
+        h.git(|git| git.failing = Some("cat-file"));
         h.open("a.txt", false);
         let (notice, tone) = h.notice().expect("отказ git");
         assert!(notice.contains("a.txt"), "{notice}");
         assert_eq!(tone, Tone::Error);
-        h.git(|git| git.failing = "");
+        h.git(|git| git.failing = None);
         h.key("Ctrl+End");
         h.key("x");
         h.settle();
@@ -936,7 +953,7 @@ fn changes_not_received_are_told_about_and_asked_again() {
 #[test]
 fn list_of_changes_not_received_is_told_about() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
-        h.git(|git| git.failing = "diff");
+        h.git(|git| git.failing = Some("diff"));
         h.exec.panic_component(ComponentId::Vcs);
         h.settle();
         assert_eq!(h.notice().unwrap().0, t(UiText::ChangedFilesUnknown));
@@ -983,7 +1000,7 @@ fn colours_stay_when_git_does_not_answer() {
         h.settle();
         let modified = Some(DEFAULT_STYLE.theme.modified);
         assert_eq!(text_color(h, &TREE, "b.txt"), modified);
-        h.git(|git| git.failing = "status");
+        h.git(|git| git.failing = Some("status"));
         h.watched(&[".git/index"]);
         h.settle();
         h.advance_and_wake(STATUS_DELAY);

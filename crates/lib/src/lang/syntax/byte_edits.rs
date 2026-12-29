@@ -239,7 +239,10 @@ mod tests {
 
     #[test]
     fn differences_are_covered_by_one_of_the_lists() {
-        assert_eq!(differences(&[0..4, 6..9], &[2..7, 8..9]), [0..2, 4..6, 7..8]);
+        assert_eq!(
+            differences(&[0..4, 6..9], &[2..7, 8..9]),
+            [0..2, 4..6, 7..8]
+        );
         assert_eq!(
             differences(&[0..4, 6..9], &[0..4, 6..9]),
             [] as [Range<usize>; 0]

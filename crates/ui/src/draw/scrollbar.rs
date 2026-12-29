@@ -18,7 +18,7 @@ const THUMB_MIN: f32 = 24.0;
 
 /// Ширина полосы прокрутки в пикселях.
 pub fn bar_width(scale: f32) -> usize {
-    (BAR_WIDTH * scale) as usize
+    scaled(BAR_WIDTH, scale)
 }
 
 /// Левый край полосы прокрутки в редакторе шириной `width`.
@@ -70,4 +70,17 @@ pub fn thumb_path(y: f64, height: usize, (top, length): (f64, f64), rows: usize)
     let last_row = (rows - 1) as f64;
 
     (y.clamp(0.0, free_length) - top) / free_length * last_row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thumb_is_in_the_middle_of_the_bar() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let (left, right) = thumb_columns(100, scale);
+            assert_eq!(left - bar_left(100, scale), 100 - right, "{scale}");
+        }
+    }
 }

@@ -692,7 +692,11 @@ fn pieces_do_not_outrun_the_shown_text() {
         for name in &names[1..] {
             ask_colors(h, name, false);
         }
-        assert_eq!(h.run_works().len(), 4);
+        assert_eq!(
+            h.run_works().len(),
+            WorkQueue::Highlight.limit(),
+            "разборов не больше, чем идёт одновременно"
+        );
         // Сначала разбирается показанный файл, затем тот, о котором спросили последним.
         assert_eq!(h.parsed()[..2], ["f00.rs", "f07.rs"]);
         h.settle();

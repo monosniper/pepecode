@@ -85,7 +85,7 @@ pub(super) fn rows() -> Vec<Measure> {
     let mut out = Vec::new();
     for (window_name, size, scale) in WINDOWS {
         let Some(mut stage) = Stage::new(size, scale) else {
-            println!("кадр {window_name}: файл не показан");
+            super::report_incomplete(format_args!("кадр {window_name}: файл не показан"));
             continue;
         };
         for scene in &SCENES {
@@ -93,7 +93,10 @@ pub(super) fn rows() -> Vec<Measure> {
             (scene.run)(&mut stage);
             let times = std::mem::take(&mut stage.times);
             if times.is_empty() {
-                println!("кадр {window_name}, {}: событий нет", scene.name);
+                super::report_incomplete(format_args!(
+                    "кадр {window_name}, {}: событий нет",
+                    scene.name
+                ));
                 continue;
             }
             let name = format!("кадр {window_name}, {}", scene.name);

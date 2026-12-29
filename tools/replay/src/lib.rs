@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use compare::{Comparison, compare, last_state};
+pub use compare::{Comparison, DIRECTORY_READING, JOBS_FIELD, compare, last_state};
 pub use outcome::{DrawnEntry, Frame, Outcome};
 pub use record::{
     FONTS, Label, Place, Point, RecordedButton, Recording, Release, Server, Step, Target, parse,
@@ -97,21 +97,27 @@ pub fn fonts() -> String {
 
 /// Делает каталог репозиторием git с одним коммитом, в котором все его файлы.
 pub fn init_git(directory: &Path) {
-    let run_git = |arguments: &[&str]| {
-        // Время правки строк видно в сводке `Vcs`, поэтому коммит во всех прогонах один и тот же.
-        let output = std::process::Command::new("git")
-            .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
-            .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
-            .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])
-            .args(arguments)
-            .current_dir(directory)
-            .output()
-            .expect("git");
-        assert!(output.status.success(), "git {arguments:?}: {output:?}");
-    };
-    run_git(&["init", "-q", "-b", "main"]);
-    run_git(&["add", "-A"]);
-    run_git(&["commit", "-qm", "обстановка"]);
+    run_git(directory, &["init", "-q", "-b", "main"]);
+    commit(directory, "обстановка");
+}
+
+/// Записывает всё, что лежит в репозитории `directory`, коммитом с сообщением `message`.
+pub fn commit(directory: &Path, message: &str) {
+    run_git(directory, &["add", "-A"]);
+    run_git(directory, &["commit", "-qm", message]);
+}
+
+fn run_git(directory: &Path, arguments: &[&str]) {
+    // Время правки строк видно в сводке `Vcs`, поэтому коммит во всех прогонах один и тот же.
+    let output = std::process::Command::new("git")
+        .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
+        .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])
+        .args(arguments)
+        .current_dir(directory)
+        .output()
+        .expect("git");
+    assert!(output.status.success(), "git {arguments:?}: {output:?}");
 }
 
 /// Файлы каталога `directory` и их тексты по порядку имён; каталог `.git` пропускается.

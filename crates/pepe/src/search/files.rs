@@ -4,10 +4,13 @@
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
-use pepe_lib::search::{
-    files::{MAX_FILES, MAX_RESULTS, by_path_suffix, split_position},
-    fuzzy,
-    scope::SearchScope,
+use pepe_lib::{
+    infra::panics::internal_error,
+    search::{
+        files::{MAX_FILES, MAX_RESULTS, by_path_suffix, split_position},
+        fuzzy,
+        scope::SearchScope,
+    },
 };
 use pepe_ui::{
     draw::parts::FoundFileRow,
@@ -184,7 +187,7 @@ impl Search {
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
                 return cx.send(StatusMsg::Fail(error));
             }
-            Answer::Failed => Default::default(),
+            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
         };
         if is_truncated {
             cx.send(StatusMsg::Show(Phrase::WalkLimit(MAX_FILES).to_string()));

@@ -4,7 +4,7 @@ name: Выпуск
 # открывает выпуск tools/release.sh. Запуск вручную только собирает и проверяет: архив лежит в
 # итогах запуска.
 #
-# Собранному здесь доверяют все установки, поэтому действия закреплены полным хешем, кэша нет, а
+# Собранному здесь доверяют все установки, поэтому действия и образы закреплены полным хешем, кэша нет, а
 # права даны только той работе, которой нужны.
 on:
   push:
@@ -43,7 +43,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     # Сборка на старой системе запускается и на новых: ей хватает glibc 2.35.
-    container: ubuntu:22.04
+    container: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
     permissions:
       contents: read
       id-token: write
@@ -84,7 +84,9 @@ jobs:
     needs: build
     strategy:
       matrix:
-        system: ['ubuntu:22.04', 'ubuntu:24.04']
+        system:
+          - ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+          - ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
     runs-on: ubuntu-24.04
     container: ${{ matrix.system }}
     permissions:

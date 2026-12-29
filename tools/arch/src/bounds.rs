@@ -407,19 +407,20 @@ fn check_cells(source: &Source, errors: &mut Vec<Finding>) {
 
 /// Правило 5: сообщения разбираются поимённо, без `_`.
 fn check_message_matches(source: &Source, errors: &mut Vec<Finding>) {
-    let mut report_wildcards = |signature: &syn::Signature, block: &syn::Block| {
-        for line in WildcardFinder::find_lines(signature, block) {
+    let mut report_wildcards = |signature: &syn::Signature, block: &syn::Block, owner| {
+        for line in WildcardFinder::find_lines(signature, block, owner) {
             let text = format!("сообщения в {} разобраны не поимённо", signature.ident);
             errors.push(source.finding("Н5", line, text));
         }
     };
     for item in &source.syntax.items {
         match item {
-            Item::Fn(it) => report_wildcards(&it.sig, &it.block),
+            Item::Fn(it) => report_wildcards(&it.sig, &it.block, MessageShape::Other),
             Item::Impl(it) => {
+                let owner = type_shape(&it.self_ty);
                 for item in &it.items {
                     if let ImplItem::Fn(it) = item {
-                        report_wildcards(&it.sig, &it.block);
+                        report_wildcards(&it.sig, &it.block, owner.clone());
                     }
                 }
             }
@@ -519,12 +520,7 @@ fn ignores_message(pattern: &Pat, shape: &MessageShape) -> bool {
             let MessageShape::Tuple(shapes) = shape else {
                 return false;
             };
-            let patterns: Vec<&Pat> = it.elems.iter().collect();
-            let rest_index = patterns
-                .iter()
-                .position(|pattern| matches!(pattern, Pat::Rest(_)));
-            let (front, back) = patterns.split_at(rest_index.unwrap_or(patterns.len()));
-            let back = back.get(1..).unwrap_or_default();
+            let (front, back) = around_rest(&it.elems);
             let hidden_shapes = front.len()..shapes.len().saturating_sub(back.len());
             let front = front.iter().zip(shapes);
             let back = back.iter().rev().zip(shapes.iter().rev());
@@ -537,7 +533,7 @@ fn ignores_message(pattern: &Pat, shape: &MessageShape) -> bool {
 }
 
 /// Находит в функции строки, где её сообщение разобрано с пропуском вариантов. Сообщением считается
-/// аргумент типа `..Msg`, как бы он ни назывался.
+/// имя типа `..Msg`, как бы оно ни называлось: аргумент, `self` или переменная с названным типом.
 #[derive(Default)]
 struct WildcardFinder {
     names: BTreeMap<String, MessageShape>,
@@ -545,31 +541,38 @@ struct WildcardFinder {
 }
 
 impl WildcardFinder {
-    fn find_lines(signature: &syn::Signature, block: &syn::Block) -> Vec<usize> {
+    /// `owner` - тип, методу которого принадлежит функция.
+    fn find_lines(
+        signature: &syn::Signature,
+        block: &syn::Block,
+        owner: MessageShape,
+    ) -> Vec<usize> {
         let mut finder = WildcardFinder::default();
-        finder.visit_function(signature, block);
+        finder.visit_function(signature, block, owner);
 
         finder.lines
     }
 
     /// Разбирает функцию: имена вокруг неё в ней не видны, а её аргументы не видны снаружи.
-    fn visit_function(&mut self, signature: &syn::Signature, block: &syn::Block) {
+    fn visit_function(
+        &mut self,
+        signature: &syn::Signature,
+        block: &syn::Block,
+        owner: MessageShape,
+    ) {
         let outer_names = std::mem::take(&mut self.names);
         for input in &signature.inputs {
-            if let syn::FnArg::Typed(argument) = input {
-                self.bind_argument(argument);
+            match input {
+                syn::FnArg::Typed(argument) => {
+                    self.bind(&argument.pat, type_shape(&argument.ty));
+                }
+                syn::FnArg::Receiver(_) => {
+                    self.names.insert("self".into(), owner.clone());
+                }
             }
         }
         self.visit_block(block);
         self.names = outer_names;
-    }
-
-    fn bind_argument(&mut self, argument: &syn::PatType) {
-        let shape = match is_message_type(&argument.ty) {
-            true => MessageShape::Msg,
-            false => MessageShape::Other,
-        };
-        self.bind(&argument.pat, shape);
     }
 
     fn shape(&self, expression: &Expr) -> MessageShape {
@@ -583,6 +586,12 @@ impl WildcardFinder {
             Expr::Tuple(it) => {
                 MessageShape::Tuple(it.elems.iter().map(|it| self.shape(it)).collect())
             }
+            Expr::Field(it) => match (self.shape(&it.base), &it.member) {
+                (MessageShape::Tuple(shapes), syn::Member::Unnamed(field)) => (shapes.into_iter())
+                    .nth(field.index as usize)
+                    .unwrap_or(MessageShape::Other),
+                _ => MessageShape::Other,
+            },
             Expr::Paren(it) => self.shape(&it.expr),
             Expr::Reference(it) => self.shape(&it.expr),
             Expr::Unary(it) if matches!(it.op, syn::UnOp::Deref(_)) => self.shape(&it.expr),
@@ -594,10 +603,16 @@ impl WildcardFinder {
     fn bind(&mut self, pattern: &Pat, shape: MessageShape) {
         match (pattern, shape) {
             (Pat::Ident(it), shape) => _ = self.names.insert(it.ident.to_string(), shape),
-            (Pat::Type(it), shape) => self.bind(&it.pat, shape),
+            (Pat::Type(it), shape) => match type_shape(&it.ty) {
+                named_shape if named_shape.has_message() => self.bind(&it.pat, named_shape),
+                _ => self.bind(&it.pat, shape),
+            },
             (Pat::Tuple(it), MessageShape::Tuple(shapes)) => {
-                for (pattern, shape) in it.elems.iter().zip(shapes) {
-                    self.bind(pattern, shape);
+                let (front, back) = around_rest(&it.elems);
+                let front = front.into_iter().zip(&shapes);
+                let back = back.into_iter().rev().zip(shapes.iter().rev());
+                for (pattern, shape) in front.chain(back) {
+                    self.bind(pattern, shape.clone());
                 }
             }
             (pattern, _) => self.shadow(pattern),
@@ -621,18 +636,65 @@ impl WildcardFinder {
     }
 }
 
-/// `..Msg`, ссылка на него или `Box` с ним.
-fn is_message_type(argument_type: &syn::Type) -> bool {
-    match argument_type {
-        syn::Type::Reference(it) => is_message_type(&it.elem),
-        syn::Type::Path(it) => it.path.segments.last().is_some_and(|segment| {
-            let is_boxed_message = segment.ident == "Box"
-                && matches!(&segment.arguments, syn::PathArguments::AngleBracketed(it)
-                    if matches!(it.args.first(), Some(syn::GenericArgument::Type(it)) if is_message_type(it)));
+/// Указатели, сквозь которые сообщение разбирают так же, как само.
+const POINTERS: [&str; 3] = ["Box", "Rc", "Arc"];
 
-            is_boxed_message || segment.ident.to_string().ends_with("Msg")
-        }),
-        _ => false,
+/// Есть ли сообщение в значении типа `value_type`: это `..Msg`, ссылка или указатель на него либо
+/// кортеж с ним.
+fn type_shape(value_type: &syn::Type) -> MessageShape {
+    match value_type {
+        syn::Type::Reference(it) => type_shape(&it.elem),
+        syn::Type::Paren(it) => type_shape(&it.elem),
+        syn::Type::Tuple(it) => MessageShape::Tuple(it.elems.iter().map(type_shape).collect()),
+        syn::Type::Path(it) => match it.path.segments.last() {
+            Some(segment) if segment.ident.to_string().ends_with("Msg") => MessageShape::Msg,
+            Some(segment) if POINTERS.iter().any(|name| segment.ident == name) => {
+                match &segment.arguments {
+                    syn::PathArguments::AngleBracketed(it) => match it.args.first() {
+                        Some(syn::GenericArgument::Type(it)) => type_shape(it),
+                        _ => MessageShape::Other,
+                    },
+                    _ => MessageShape::Other,
+                }
+            }
+            _ => MessageShape::Other,
+        },
+        _ => MessageShape::Other,
+    }
+}
+
+/// Образцы кортежа до `..` и после; без `..` все стоят до.
+fn around_rest(patterns: &Punctuated<Pat, syn::Token![,]>) -> (Vec<&Pat>, Vec<&Pat>) {
+    let mut front: Vec<&Pat> = patterns.iter().collect();
+    let rest_index = front.iter().position(|it| matches!(it, Pat::Rest(_)));
+    let back = front.split_off(rest_index.unwrap_or(front.len()));
+
+    (front, back.into_iter().skip(1).collect())
+}
+
+/// Аргументы `matches!`: значение, образец и условие после `if`.
+struct MatchesArguments {
+    value: Expr,
+    pattern: Pat,
+    guard: Option<Expr>,
+}
+
+impl syn::parse::Parse for MatchesArguments {
+    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        let value = input.parse()?;
+        input.parse::<syn::Token![,]>()?;
+        let pattern = Pat::parse_multi_with_leading_vert(input)?;
+        let guard = match input.parse::<Option<syn::Token![if]>>()? {
+            Some(_) => Some(input.parse()?),
+            None => None,
+        };
+        input.parse::<Option<syn::Token![,]>>()?;
+
+        Ok(Self {
+            value,
+            pattern,
+            guard,
+        })
     }
 }
 
@@ -663,7 +725,7 @@ impl<'ast> Visit<'ast> for WildcardFinder {
         self.scoped(|finder| {
             for input in &closure.inputs {
                 match input {
-                    Pat::Type(argument) => finder.bind_argument(argument),
+                    Pat::Type(argument) => finder.bind(&argument.pat, type_shape(&argument.ty)),
                     input => finder.shadow(input),
                 }
             }
@@ -672,7 +734,17 @@ impl<'ast> Visit<'ast> for WildcardFinder {
     }
 
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
-        self.visit_function(&function.sig, &function.block);
+        self.visit_function(&function.sig, &function.block, MessageShape::Other);
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        let owner = type_shape(&item.self_ty);
+        for item in &item.items {
+            match item {
+                ImplItem::Fn(it) => self.visit_function(&it.sig, &it.block, owner.clone()),
+                item => self.visit_impl_item(item),
+            }
+        }
     }
 
     fn visit_expr_for_loop(&mut self, expression: &'ast syn::ExprForLoop) {
@@ -700,30 +772,30 @@ impl<'ast> Visit<'ast> for WildcardFinder {
     /// `matches!(msg, ..)` - тот же `if let`: остальных вариантов он не называет. У прочих макросов
     /// разбираются аргументы, если это выражения через запятую.
     fn visit_macro(&mut self, call: &'ast syn::Macro) {
-        if !call.path.is_ident("matches") {
+        // Разобранное живёт только здесь, а обход хранит лишь имена и строки.
+        let mut finder = WildcardFinder {
+            names: self.names.clone(),
+            lines: Vec::new(),
+        };
+        let is_matches = (call.path.segments.last()).is_some_and(|it| it.ident == "matches");
+        if is_matches {
+            if let Ok(call_arguments) = call.parse_body::<MatchesArguments>() {
+                if self.shape(&call_arguments.value).has_message() {
+                    self.lines.push(call.path.span().start().line);
+                }
+                finder.visit_expr(&call_arguments.value);
+                finder.shadow(&call_arguments.pattern);
+                if let Some(guard) = &call_arguments.guard {
+                    finder.visit_expr(guard);
+                }
+            }
+        } else {
             let arguments = Punctuated::<Expr, syn::Token![,]>::parse_terminated;
             if let Ok(arguments) = call.parse_body_with(arguments) {
-                // Разобранное живёт только здесь, а обход хранит лишь имена и строки.
-                let mut finder = WildcardFinder {
-                    names: self.names.clone(),
-                    lines: Vec::new(),
-                };
                 arguments.iter().for_each(|it| finder.visit_expr(it));
-                self.lines.append(&mut finder.lines);
             }
-            return;
         }
-        let first_argument = |input: syn::parse::ParseStream| {
-            let expression = input.parse::<Expr>()?;
-            input.parse::<TokenStream>()?;
-
-            Ok(expression)
-        };
-        if let Ok(expression) = call.parse_body_with(first_argument)
-            && self.shape(&expression).has_message()
-        {
-            self.lines.push(call.path.span().start().line);
-        }
+        self.lines.append(&mut finder.lines);
     }
 
     fn visit_expr_match(&mut self, expression: &'ast syn::ExprMatch) {
@@ -802,7 +874,8 @@ struct AreaActions {
 impl AreaActions {
     fn add_to(mut self, handled: &mut HandledActions) {
         while let Some(path) = self.used.pop() {
-            let constant = (path.get_ident()).and_then(|it| self.constants.remove(&it.to_string()));
+            let name = path.segments.last().map(|it| it.ident.to_string());
+            let constant = name.and_then(|it| self.constants.remove(&it));
             match constant {
                 Some(paths) => self.used.extend(paths),
                 None => handled.add(&path),

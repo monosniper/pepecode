@@ -1,7 +1,7 @@
 //! Сценарии правил, по которым работают запись, закрытие, окошки, серверы, переименование,
 //! предпросмотр и восстановление после паник: каждый не проходит, если его правило нарушить.
 
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
 
 use pepe_lib::platform;
 use pepe_ui::text::{UiText, t};
@@ -516,9 +516,7 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "a");
         h.advance_and_wake(OWN_CHANGE_PERIOD);
-        // Чтобы у файла с тем же текстом стало другим время правки.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        h.change_on_disk("a.rs", "a");
+        h.save_from_outside("a.rs");
         h.key("Ctrl+Z");
         assert_ne!(h.text("a.rs"), "a", "история правок цела");
     });
@@ -1768,8 +1766,7 @@ fn unreachable_file_changes_nothing() {
     }
     in_both_orders(FILES, |h| {
         let dir = h.path("d");
-        let set_mode =
-            |set_mode| fs::set_permissions(&dir, fs::Permissions::from_mode(set_mode)).unwrap();
+        let set_mode = |mode| pepe_lib::platform::set_mode(&dir, mode).unwrap();
         fs::create_dir(&dir).unwrap();
         h.rewrite("d/e.rs", "delta\n");
         h.open("d/e.rs", false);

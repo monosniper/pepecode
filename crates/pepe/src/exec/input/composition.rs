@@ -1,7 +1,5 @@
 //! Набор через метод ввода (IME): какая область его получает и когда он прерывается.
 
-use pepe_lib::keymap::Bindings;
-
 use super::{
     Input, Preedit, TextInput,
     keys::{KeyLookup, KeyMeaning, Unhandled, key_handlers, shortcut_capturer},
@@ -11,7 +9,6 @@ use crate::exec::{
     component::{Step, UserInputKind},
     view::{Area, AreaKey, Rect},
 };
-use crate::registry::Keymap;
 
 /// Идущий набор.
 #[derive(Default)]
@@ -99,11 +96,8 @@ impl Exec {
     /// Область, которой достаётся набранный текст.
     fn text_input_area(&self) -> Option<AreaKey> {
         let views = self.views();
-        let no_bindings = Bindings::default();
-        let key_lookup = KeyLookup {
-            bindings: views.read::<Keymap>(&()).map_or(&no_bindings, |it| it),
-            shortcut: None,
-        };
+        // Набор через IME - не сочетание, и таблица не нужна.
+        let key_lookup = KeyLookup::default();
         let handlers = key_handlers(&views);
         if shortcut_capturer(&handlers).is_some() {
             return None;

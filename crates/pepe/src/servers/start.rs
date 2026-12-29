@@ -361,11 +361,10 @@ impl Servers {
             return;
         };
         let was_indexing = process.is_indexing();
-        let update = process.indexing.note(Some(progress));
         if progress == Progress::End {
             process.work_descriptions.remove(&token);
         }
-        process.indexing.note_share(Some(&progress), token, percent);
+        let update = process.indexing.note(progress, token, percent);
         let busy = process.indexing.busy();
         process.busy = busy.then(|| process.busy.unwrap_or(now));
         if update == ProgressUpdate::Changed && was_indexing && !process.is_indexing() {

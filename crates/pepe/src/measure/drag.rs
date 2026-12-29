@@ -47,7 +47,7 @@ fn in_window((size, scale): ((usize, usize), f64)) -> Vec<Measure> {
     let mut window = MeasuredWindow::with_scale(&root, &state, size, scale);
     window.open(&path);
     if !window.run_until(|window| window.is_shown(&path)) {
-        println!("перетаскивание: файл не показан");
+        super::report_incomplete(format_args!("перетаскивание: файл не показан"));
         return Vec::new();
     }
     window.run_until_idle();
@@ -96,7 +96,7 @@ fn in_window((size, scale): ((usize, usize), f64)) -> Vec<Measure> {
     window.act(KeyAction::TabsClose);
     window.run_until_idle();
     let Some(dialog_rect) = place_of(&window.headless.exec, &QUESTION) else {
-        println!("перетаскивание: окошка вопроса нет");
+        super::report_incomplete(format_args!("перетаскивание: окошка вопроса нет"));
         return out;
     };
     let grab_point = Point {

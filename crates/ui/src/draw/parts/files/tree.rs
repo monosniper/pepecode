@@ -152,21 +152,31 @@ pub enum FilesHeaderSpot {
     Hide,
 }
 
-/// Корень проекта, состояния его файлов и красить ли директории, внутри которых есть изменения.
-pub type NameColors<'a> = (&'a Path, &'a GitStatuses, bool);
+/// По чему красятся имена файлов.
+#[derive(Clone, Copy, Debug)]
+pub struct NameColors<'a> {
+    /// Корень проекта.
+    pub root: &'a Path,
+    pub statuses: &'a GitStatuses,
+    /// Красить ли директории, внутри которых есть изменения.
+    pub colors_folders: bool,
+}
 
 /// Цвет имени чужого проекту файла вместо обычного цвета `base_color`.
 pub(crate) fn foreign_color(theme: &Theme, base_color: u32) -> u32 {
     blend(base_color, theme.foreign, 170)
 }
 
-/// Цвет имени `path` (директории, если `is_dir`) вместо обычного цвета `base_color`. `root` -
-/// корень проекта, `colors_folders` - красить ли директории, внутри которых есть изменения. Файл с
+/// Цвет имени `path` (директории, если `is_dir`) вместо обычного цвета `base_color`. Файл с
 /// состоянием git, кроме игнорируемого, получает цвет этого состояния. Цвет чужого проекту файла
 /// смещён к `foreign`, игнорируемый приглушён, директория с изменениями внутри - цвета изменённого.
 pub fn name_color(
     theme: &Theme,
-    (root, statuses, colors_folders): NameColors,
+    NameColors {
+        root,
+        statuses,
+        colors_folders,
+    }: NameColors,
     (path, is_dir): (&Path, bool),
     base_color: u32,
 ) -> u32 {

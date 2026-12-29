@@ -9,7 +9,7 @@ use pepe_core::{
 use crate::{
     draw::{
         Face,
-        hover_card::{CARD, CONTINUATION_INDENT, InfoRow, InfoStyle, RunStyle},
+        hover_card::{CARD, CONTINUATION_INDENT, InfoRow, InfoStyle, MAX_LINES, RunStyle},
     },
     markdown::{Block, BlockKind},
     syntax::Span,
@@ -72,30 +72,24 @@ impl LineWrapper {
     }
 }
 
-/// Измеряет ширину текста начертанием при масштабе.
-type MeasureFn<'a> = &'a mut dyn FnMut(Face, &str, f32) -> f32;
+/// Измеряет ширину текста начертанием при масштабе раскладки.
+type MeasureFn<'a> = &'a mut dyn FnMut(Face, &str) -> f32;
 
 /// Раскладывает описания, измеряя текст переданной функцией.
 pub(crate) struct TextSetter<'a>(pub(crate) MeasureFn<'a>);
 
 impl TextSetter<'_> {
-    fn measure(&mut self, face: Face, text: &str, scale: f32) -> f32 {
-        (self.0)(face, text, scale)
+    fn measure(&mut self, face: Face, text: &str) -> f32 {
+        (self.0)(face, text)
     }
 
     /// Переносит `text` начертанием `face` по словам на строки не шире `max_width`. Слово, которое
     /// шире строки, переносится по символам.
-    pub(crate) fn wrap_measured(
-        &mut self,
-        face: Face,
-        text: &str,
-        max_width: f32,
-        scale: f32,
-    ) -> Vec<String> {
-        let space_width = self.measure(face, " ", scale);
+    pub(crate) fn wrap_measured(&mut self, face: Face, text: &str, max_width: f32) -> Vec<String> {
+        let space_width = self.measure(face, " ");
         let (mut lines, mut line, mut width) = (Vec::new(), String::new(), 0.0);
         for word in text.split_whitespace() {
-            let word_width = self.measure(face, word, scale);
+            let word_width = self.measure(face, word);
             if !line.is_empty() && width + space_width + word_width > max_width {
                 lines.push(std::mem::take(&mut line));
                 width = 0.0;
@@ -105,15 +99,13 @@ impl TextSetter<'_> {
                 width += space_width;
             }
             if word_width > max_width {
-                for (piece, starts_line) in
-                    self.split_word(face, word, max_width - width, max_width, scale)
-                {
-                    if !line.is_empty() && starts_line {
+                // Перед таким словом строка уже кончилась: каждый кусок начинает новую.
+                for piece in self.split_word(face, word, max_width) {
+                    if !line.is_empty() {
                         lines.push(std::mem::take(&mut line));
-                        width = 0.0;
                     }
-                    width += self.measure(face, &piece, scale);
-                    line.push_str(&piece);
+                    width = self.measure(face, &piece);
+                    line = piece;
                 }
                 continue;
             }
@@ -127,30 +119,20 @@ impl TextSetter<'_> {
         lines
     }
 
-    /// Режет слово `word` по графемам на куски: первый не шире `first_width`, остальные не шире
-    /// `max_width`. У куска, который начинает новую строку, стоит `true`.
-    fn split_word(
-        &mut self,
-        face: Face,
-        word: &str,
-        first_width: f32,
-        max_width: f32,
-        scale: f32,
-    ) -> Vec<(String, bool)> {
-        let (mut pieces, mut piece, mut starts_line) = (Vec::new(), String::new(), false);
-        let mut current_max = first_width;
+    /// Режет слово `word` по графемам на куски не шире `max_width`; одна графема помещается всегда.
+    fn split_word(&mut self, face: Face, word: &str, max_width: f32) -> Vec<String> {
+        let (mut pieces, mut piece) = (Vec::new(), String::new());
         for grapheme in graphemes(word, 0, TAB_WIDTH) {
             let len = piece.len();
             piece.push_str(grapheme.text);
-            if self.measure(face, &piece, scale) > current_max && len > 0 {
+            if self.measure(face, &piece) > max_width && len > 0 {
                 piece.truncate(len);
-                pieces.push((std::mem::take(&mut piece), starts_line));
-                (starts_line, current_max) = (true, max_width);
+                pieces.push(std::mem::take(&mut piece));
                 piece.push_str(grapheme.text);
             }
         }
         if !piece.is_empty() {
-            pieces.push((piece, starts_line));
+            pieces.push(piece);
         }
 
         pieces
@@ -158,10 +140,11 @@ impl TextSetter<'_> {
 
     /// Переносит строку кода `row` по пробелам и запятым на строки не шире `max_width`. Строки
     /// продолжения отступают на `CONTINUATION_INDENT` пробелов больше самой строки. Цвета подсветки
-    /// сдвигаются вместе с текстом.
-    pub(crate) fn wrap_code(&mut self, row: &InfoRow, max_width: f32, scale: f32) -> Vec<CodeLine> {
+    /// сдвигаются вместе с текстом. Больше `MAX_LINES` строк карточка не покажет, и дальше них текст
+    /// не раскладывается.
+    pub(crate) fn wrap_code(&mut self, row: &InfoRow, max_width: f32) -> Vec<CodeLine> {
         let text = row.text;
-        let cell = self.measure(Face::Mono, "x", scale).max(1.0);
+        let cell = self.measure(Face::Mono, "x").max(1.0);
         let columns = ((max_width / cell).floor() as usize).max(1);
         let indent = &text[..text.len() - text.trim_start().len()];
         let mut continuation_prefix = format!("{indent}{}", " ".repeat(CONTINUATION_INDENT));
@@ -172,10 +155,10 @@ impl TextSetter<'_> {
         let mut lines = Vec::new();
         let mut start = 0;
         let mut prefix = String::new();
-        while start < text.len() {
+        while start < text.len() && lines.len() < MAX_LINES {
             let rest_of_text = &text[start..];
-            let room = max_width - self.measure(Face::Mono, &prefix, scale);
-            let max_end = self.fitting_code(rest_of_text, room, scale);
+            let room = max_width - self.measure(Face::Mono, &prefix);
+            let max_end = self.fitting_code(rest_of_text, room);
             let end = match max_end == rest_of_text.len() {
                 true => max_end,
                 false => {
@@ -207,10 +190,13 @@ impl TextSetter<'_> {
                 .map(|&(color_start, color_end, kind)| {
                     let color_start =
                         (color_start as i64 - color_offset).max(prefix.len() as i64) as u32;
-                    let color_end =
-                        ((color_end as usize).min(end_in_text) as i64 - color_offset) as u32;
+                    // Пробелы на краях куска не показаны.
+                    let color_end = ((color_end as usize).min(end_in_text) as i64 - color_offset)
+                        .clamp(0, shown_text.len() as i64)
+                        as u32;
                     (color_start, color_end, kind)
                 })
+                .filter(|&(color_start, color_end, _)| color_start < color_end)
                 .collect();
             lines.push(CodeLine {
                 text: shown_text,
@@ -231,15 +217,14 @@ impl TextSetter<'_> {
 
     /// Сколько байтов от начала строки кода `text` помещаются в ширину `room`; одна графема
     /// помещается всегда.
-    fn fitting_code(&mut self, text: &str, room: f32, scale: f32) -> usize {
-        if self.measure(Face::Mono, text, scale) <= room {
+    fn fitting_code(&mut self, text: &str, room: f32) -> usize {
+        if self.measure(Face::Mono, text) <= room {
             return text.len();
         }
         let ends: Vec<usize> = graphemes(text, 0, TAB_WIDTH)
             .map(|grapheme| grapheme.byte + grapheme.text.len())
             .collect();
-        let count =
-            ends.partition_point(|&end| self.measure(Face::Mono, &text[..end], scale) <= room);
+        let count = ends.partition_point(|&end| self.measure(Face::Mono, &text[..end]) <= room);
 
         ends[count.saturating_sub(1)]
     }
@@ -262,25 +247,19 @@ impl TextSetter<'_> {
             for word in text.split_inclusive([' ', '\n']) {
                 let ends_line = word.ends_with('\n');
                 let word = word.trim_end_matches('\n');
-                let word_width = self.measure(face, word.trim_end(), scale) + padding;
+                let word_width = self.measure(face, word.trim_end()) + padding;
                 if wrapper.x > wrapper.left && wrapper.x + word_width > wrapper.right {
                     wrapper.wrap();
                 }
                 let pieces = match word_width > wrapper.right - wrapper.left {
-                    true => self.split_word(
-                        face,
-                        word,
-                        wrapper.right - wrapper.x - padding,
-                        wrapper.right - wrapper.left - padding,
-                        scale,
-                    ),
-                    false => vec![(word.to_owned(), false)],
+                    true => self.split_word(face, word, wrapper.right - wrapper.left - padding),
+                    false => vec![word.to_owned()],
                 };
-                for (text, starts_line) in pieces {
-                    if starts_line && wrapper.x > wrapper.left {
+                for (index, text) in pieces.into_iter().enumerate() {
+                    if index > 0 && wrapper.x > wrapper.left {
                         wrapper.wrap();
                     }
-                    let width = self.measure(face, &text, scale) + padding;
+                    let width = self.measure(face, &text) + padding;
                     wrapper.line.push(TextRun {
                         text,
                         style: style.clone(),
@@ -297,9 +276,9 @@ impl TextSetter<'_> {
     }
 
     /// Ширина кусков `runs`, поставленных в одну строку.
-    fn run_width(&mut self, runs: &[(String, RunStyle)], info_style: InfoStyle, scale: f32) -> f32 {
+    fn run_width(&mut self, runs: &[(String, RunStyle)], info_style: InfoStyle) -> f32 {
         (runs.iter())
-            .map(|(text, style)| self.measure(info_style.face(style), text, scale))
+            .map(|(text, style)| self.measure(info_style.face(style), text))
             .sum()
     }
 
@@ -376,7 +355,7 @@ impl TextSetter<'_> {
                         }
                         let label_runs = split_into_cells(&styled_runs(next_block)).swap_remove(0);
                         max_label_width =
-                            max_label_width.max(self.run_width(&label_runs, info_style, scale));
+                            max_label_width.max(self.run_width(&label_runs, info_style));
                     }
                     let width = (max_label_width + info_style.cell * scale).min(max_width / 2.0);
                     label_column = Some(width);
@@ -388,7 +367,7 @@ impl TextSetter<'_> {
             let mut rest = LineWrapper::new(label_column, max_width);
             for (cell_index, cell) in cells.iter().enumerate().skip(1) {
                 if cell_index > 1 && rest.x > rest.left {
-                    rest.x += self.measure(info_style.body, " ", scale);
+                    rest.x += self.measure(info_style.body, " ");
                 }
                 self.add_runs(&mut rest, cell, info_style, scale);
             }
@@ -415,7 +394,7 @@ impl TextSetter<'_> {
                 _ => 0.0,
             };
 
-            run.x + self.measure(run.face, run.text.trim_end(), scale) + padding
+            run.x + self.measure(run.face, run.text.trim_end()) + padding
         });
 
         rights.fold(0.0, f32::max)
@@ -502,7 +481,7 @@ mod tests {
 
             cells.sum()
         };
-        let mut measure = |_: Face, text: &str, _: f32| width(text);
+        let mut measure = |_: Face, text: &str| width(text);
         let mut setter = TextSetter(&mut measure);
         for text in [
             "\t\tодин два три четыре",
@@ -514,12 +493,51 @@ mod tests {
                 colors: &[],
                 code: true,
             };
-            let lines = setter.wrap_code(&row, 16.0, 1.0);
+            let lines = setter.wrap_code(&row, 16.0);
             assert!(lines.len() > 1, "{text}");
-            for line in lines {
+            for line in &lines {
                 assert!(width(&line.text) <= 16.0, "{text}: {}", line.text);
             }
+            let letters = |text: &str| text.replace([' ', '\t'], "");
+            let shown_text: String = lines.iter().map(|line| letters(&line.text)).collect();
+            assert_eq!(shown_text, letters(text));
         }
+    }
+
+    /// Участок цвета, разрезанный переносом, остаётся на своих буквах в обеих строках, а отступ
+    /// продолжения не закрашен.
+    #[test]
+    fn colors_of_wrapped_code_stay_on_their_letters() {
+        let mut measure = |_: Face, text: &str| width(text);
+        let kind = crate::syntax::HighlightKind::Type;
+        let row = InfoRow {
+            text: "один(два, три, четыре)",
+            colors: &[(0, 8, kind), (9, 37, kind)],
+            code: true,
+        };
+        let lines = TextSetter(&mut measure).wrap_code(&row, 16.0);
+        let colored_parts: Vec<Vec<&str>> = (lines.iter())
+            .map(|line| {
+                let colors = line.colors.iter();
+
+                colors
+                    .map(|&(start, end, _)| &line.text[start as usize..end as usize])
+                    .collect()
+            })
+            .collect();
+        assert_eq!(colored_parts, [vec!["один", "два, три,"], vec!["четыре"]]);
+    }
+
+    #[test]
+    fn code_longer_than_the_card_is_not_wrapped_to_its_end() {
+        let mut measure = |_: Face, text: &str| width(text);
+        let row = InfoRow {
+            text: &"слово ".repeat(1000),
+            colors: &[],
+            code: true,
+        };
+        let lines = TextSetter(&mut measure).wrap_code(&row, 30.0);
+        assert_eq!(lines.len(), MAX_LINES);
     }
 
     fn width(text: &str) -> f32 {
@@ -528,13 +546,13 @@ mod tests {
 
     #[test]
     fn continued_code_keeps_the_tabs_of_its_line() {
-        let mut measure = |_: Face, text: &str, _: f32| width(text);
+        let mut measure = |_: Face, text: &str| width(text);
         let row = InfoRow {
             text: "\t\tодин два три четыре пять шесть",
             colors: &[],
             code: true,
         };
-        let lines = TextSetter(&mut measure).wrap_code(&row, 30.0, 1.0);
+        let lines = TextSetter(&mut measure).wrap_code(&row, 30.0);
         assert!(lines.len() > 1);
         assert!(
             lines[1].text.starts_with("\t\t    п"),
@@ -545,12 +563,12 @@ mod tests {
 
     #[test]
     fn long_word_is_not_cut_inside_a_sign() {
-        let mut measure = |_: Face, text: &str, _: f32| text.chars().count() as f32;
+        let mut measure = |_: Face, text: &str| text.chars().count() as f32;
         let mut setter = TextSetter(&mut measure);
         let word = "e\u{301}".repeat(6);
-        let pieces = setter.split_word(Face::Body, &word, 3.0, 5.0, 1.0);
+        let pieces = setter.split_word(Face::Body, &word, 5.0);
         assert!(pieces.len() > 2);
-        for (piece, _) in &pieces {
+        for piece in &pieces {
             assert!(
                 piece.starts_with('e') && piece.ends_with('\u{301}'),
                 "{piece:?}"
@@ -561,14 +579,14 @@ mod tests {
             colors: &[],
             code: true,
         };
-        for line in setter.wrap_code(&row, 5.0, 1.0) {
+        for line in setter.wrap_code(&row, 5.0) {
             assert!(line.text.ends_with('\u{301}'), "{:?}", line.text);
         }
     }
 
     #[test]
     fn numbered_item_keeps_its_indent_after_a_picture() {
-        let mut measure = |_: Face, text: &str, _: f32| width(text);
+        let mut measure = |_: Face, text: &str| width(text);
         let info_style = InfoStyle {
             bullet: 2.0,
             number: 7.0,

@@ -21,7 +21,6 @@ use crate::{
         view::{ActivityView, Point, WorkIndicator, WorkIndicators},
     },
     panes::view::ShownFiles,
-    registry::UNUSED_INDICATORS,
     status::{
         msg::StatusMsg,
         view::{SPINNER_INTERVAL, STATUS_AREA},
@@ -704,50 +703,6 @@ fn line_of_a_file_without_text_is_its_path() {
     });
 }
 
-/// Показывает ли значок хоть кто-нибудь. Новый значок не соберётся, пока его сюда не впишут.
-fn is_used(indicator: WorkIndicator) -> bool {
-    match indicator {
-        WorkIndicator::Opening
-        | WorkIndicator::Listing
-        | WorkIndicator::Moving
-        | WorkIndicator::Copying
-        | WorkIndicator::Saving
-        | WorkIndicator::Formatting
-        | WorkIndicator::SavingSettings
-        | WorkIndicator::Searching
-        | WorkIndicator::Replacing
-        | WorkIndicator::QueryingServer
-        | WorkIndicator::InstallingServer
-        | WorkIndicator::ScanningProject
-        | WorkIndicator::IndexingUsages
-        | WorkIndicator::CheckingEnvironment
-        | WorkIndicator::Installing
-        | WorkIndicator::ReadingVideoFrame
-        | WorkIndicator::LoadingBranches
-        | WorkIndicator::PreparingReview
-        | WorkIndicator::SwitchingBranch
-        | WorkIndicator::Pushing
-        | WorkIndicator::Fetching
-        | WorkIndicator::Merging
-        | WorkIndicator::Committing
-        | WorkIndicator::PullingLfs
-        | WorkIndicator::ChoosingFolder
-        | WorkIndicator::ChoosingFile
-        | WorkIndicator::Connecting => true,
-    }
-}
-
-/// Значок, который показывают, не числится среди тех, что ещё никто не показывает.
-#[test]
-fn awaited_signs_are_not_shown() {
-    let unused_indicators = UNUSED_INDICATORS
-        .iter()
-        .flat_map(|(_, indicators)| indicators.iter().copied());
-    for indicator in unused_indicators {
-        assert!(!is_used(indicator), "{indicator:?}");
-    }
-}
-
 /// Первая запись файла не удалась, а вторая прошла, пока писался другой: старой ошибки в строке
 /// нет.
 #[test]
@@ -805,6 +760,36 @@ fn long_message_gives_way_to_the_text_summary() {
                 "{} над {}",
                 message_text.text,
                 right_text.text
+            );
+        }
+    });
+}
+
+/// В узком окне сведения о тексте, которым не хватило места, не рисуются, а не уходят за край.
+#[test]
+fn items_do_not_leave_a_narrow_window() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
+        h.open("a.txt", false);
+        let items = |h: &Harness| {
+            let draw_list = h.exec.drawn(&STATUS_AREA).next().unwrap();
+            let texts = draw_list.texts().into_iter();
+
+            texts
+                .filter(|it| !it.text.is_empty())
+                .map(|it| (it.left, it.text.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let all_items = items(h).len();
+        for width in [60.0, 90.0, 120.0] {
+            h.resize(width, HEIGHT);
+            let shown_items = items(h);
+            assert!(
+                shown_items.iter().all(|(left, _)| *left >= 0.0),
+                "{shown_items:?}"
+            );
+            assert!(
+                (1..all_items).contains(&shown_items.len()),
+                "{shown_items:?}"
             );
         }
     });

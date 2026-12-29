@@ -629,17 +629,20 @@ impl Search {
     pub(super) fn move_grep_paths(&mut self, (old, new): (&Path, &Path), cx: &mut Cx<Self>) {
         let root = self.root.clone().unwrap_or_default();
         let move_paths = |grep: &mut ProjectSearch| {
+            let mut is_listed = false;
             for line in &mut grep.lines {
                 if let Some(path) = path_after_move(&line.path, old, new) {
                     line.name = relative(&path, &root).to_string_lossy().into_owned();
                     line.path = path;
+                    is_listed = true;
                 }
             }
             let excluded_files = std::mem::take(&mut grep.excluded_files).into_iter();
             grep.excluded_files = excluded_files
                 .map(|path| path_after_move(&path, old, new).unwrap_or(path))
                 .collect();
-            grep.version += 1;
+            // Показаны только найденные строки: без них вид прежний.
+            grep.version += u64::from(is_listed);
         };
         let searched_edits = std::mem::take(&mut self.searched_edits).into_iter();
         self.searched_edits = searched_edits

@@ -28,12 +28,15 @@ const SLOW_TIME: &str = "60";
 /// Во сколько раз распакованная версия вместе с архивом больше архива, с запасом.
 const UNPACKED_RATIO: u64 = 6;
 
+/// Код `curl`: ответ больше `--max-filesize`.
+pub(super) const TOO_LARGE: i32 = 63;
+
 pub(super) fn curl(find_program: &dyn Fn(&str) -> Option<PathBuf>) -> Result<PathBuf, UpdateError> {
     find_program("curl").ok_or(UpdateError::NoCurl)
 }
 
 /// Имя узла в адресе `url`, для показа.
-pub(super) fn host_of(url: &str) -> String {
+fn host_of(url: &str) -> String {
     let address = url.split_once("://").map_or(url, |(_, rest)| rest);
 
     address.split('/').next().unwrap_or_default().into()
@@ -44,8 +47,8 @@ pub(super) fn host_of(url: &str) -> String {
 pub(super) fn refusal(code: Option<i32>, message: &str, url: &str) -> UpdateError {
     let last_line = message.trim().lines().last();
     match code {
-        // Ответ больше заявленного.
-        Some(63) => UpdateError::BadArchive,
+        // Архив больше заявленного.
+        Some(TOO_LARGE) => UpdateError::BadArchive,
         // Узел не нашёлся (5, 6), не ответил (7, 28, 52) или связь оборвалась (18, 55, 56).
         Some(5 | 6 | 7 | 18 | 28 | 52 | 55 | 56) => UpdateError::NoConnection(host_of(url)),
         Some(_) => UpdateError::Other(last_line.unwrap_or(t(UiText::NoExplanation)).into()),

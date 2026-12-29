@@ -489,11 +489,12 @@ fn exit_remembers_only_empty_untitled_tabs() {
         h.key("Enter");
         h.settle();
         assert!(h.exec.should_close());
-        let h = restart(&mut h, is_order_reversed);
+        let mut h = restart(&mut h, is_order_reversed);
         assert_eq!(
             (h.text(FIRST), h.text(SECOND)),
             ("".into(), "<закрыт>".into())
         );
+        h.check();
     }
 }
 
@@ -511,7 +512,7 @@ fn rescued_text_does_not_replace_another_one() {
         next.exec.start();
         next.key("Ctrl+N");
         next.type_in("новый");
-        next.begin();
+        next.send_settings();
         next.settle();
         let mut texts = [next.text(FIRST), next.text(SECOND)];
         texts.sort();

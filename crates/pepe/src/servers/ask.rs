@@ -198,7 +198,7 @@ pub(super) fn outline(subscription: &Subscription, text: &Snapshot) -> Query<Ser
 
         ServerAnswer::Outline(response.map(|response| FileStructure {
             types: Arc::new(Type::all(Some(&response))),
-            symbols: Arc::new(breadcrumbs::symbols(Some(response), &text)),
+            symbols: Arc::new(breadcrumbs::symbols(Some(&response), &text)),
         }))
     };
 

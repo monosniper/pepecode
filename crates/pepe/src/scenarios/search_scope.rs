@@ -12,8 +12,7 @@ use super::{
     harness::{Harness, in_both_orders},
     panics::panic_at_every_point_in,
     search::{button_point, panel_texts, shows_text},
-    session::{pass_save_deadline, read_session},
-    session_contents::write_session,
+    session::{pass_save_deadline, read_session, write_session},
 };
 use crate::{
     exec::{

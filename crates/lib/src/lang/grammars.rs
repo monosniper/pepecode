@@ -8,7 +8,7 @@ use crate::text::Phrase;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
 };
 
 /// Файл в каталоге грамматик: версии крейтов, из которых они собраны.
@@ -61,16 +61,17 @@ type GrammarLoad = Result<(tree_sitter::Language, String), String>;
 /// Грамматика `name` и её собственные правила подсветки. Загруженная хранится до конца запуска, а
 /// отказ - нет, чтобы грамматику можно было поставить и загрузить без перезапуска.
 pub fn load(name: &str) -> GrammarLoad {
-    static LOADED: Mutex<Option<HashMap<String, GrammarLoad>>> = Mutex::new(None);
-    let mut loaded_grammars = LOADED.lock().unwrap_or_else(|poison| poison.into_inner());
-    let loaded_grammars = loaded_grammars.get_or_insert_with(HashMap::new);
-    if let Some(grammar_load) = loaded_grammars.get(name) {
+    static LOADED: LazyLock<Mutex<HashMap<String, GrammarLoad>>> = LazyLock::new(Default::default);
+    let loaded_grammars = || LOADED.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(grammar_load) = loaded_grammars().get(name) {
         return grammar_load.clone();
     }
+    // Загрузка идёт без замка: остальные потоки берут уже загруженное, не дожидаясь её. Два потока
+    // могут загрузить одну грамматику, но библиотеку система откроет одну.
     let directory = directory().ok_or(crate::text::t(crate::text::UiText::NoHome))?;
     let grammar_load = installed(&directory, name);
     if grammar_load.is_ok() {
-        loaded_grammars.insert(name.to_owned(), grammar_load.clone());
+        loaded_grammars().insert(name.to_owned(), grammar_load.clone());
     }
 
     grammar_load

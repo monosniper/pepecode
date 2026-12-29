@@ -6,7 +6,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
     time::Duration,
 };
 
@@ -29,6 +28,7 @@ use super::{
     harness::{Harness, MAX_WORK_ROUNDS, RecordedMachine, mods},
     probes::ObserverProbeMsg,
     updates::description,
+    vcs::{head, open_review},
     windows,
 };
 use crate::{
@@ -43,7 +43,6 @@ use crate::{
     layout::msg::LayoutMsg,
     panes::view::ShownFiles,
     popup::msg::PopupRequest,
-    system::store,
     texts::view::{Caret, Text, search_preview_text},
     updates::msg::UpdatesMsg,
     viewers::view::{ViewerContent, ViewerContentView},
@@ -51,7 +50,7 @@ use crate::{
 
 /// Работы чтения: место запроса и слово, которым работа названа в итогах.
 const JOBS: [(&str, &str); 8] = [
-    ("dir", "чтение каталога"),
+    ("dir", pepe_replay::DIRECTORY_READING),
     ("open", "открытие файла"),
     ("check", "сверка с диском"),
     ("take", "перечитать файл"),
@@ -272,6 +271,18 @@ fn play(name: &str, recording: &Recording, run_dir: &Path, outcome_dir: &Path) {
     outcome.finish().expect("итог записан");
 }
 
+/// Записывает `files` вторым коммитом проекта и открывает его как запрос на слияние.
+fn open_request(harness: &mut Harness, files: &[(String, String)]) {
+    let (root, base) = (harness.path(""), head(harness));
+    for (name, text) in files {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().expect("каталог")).expect("каталог");
+        fs::write(file, text).expect("файл запроса");
+    }
+    pepe_replay::commit(&root, "запрос");
+    open_review(harness, &base);
+}
+
 impl Player {
     pub(super) fn new(recording: &Recording, run_dir: &Path) -> Player {
         let root = run_dir.join("scene");
@@ -389,6 +400,11 @@ impl Player {
         player.harness.deliver_replies();
         player.take_works();
         player.work();
+        if !recording.request_files.is_empty() {
+            open_request(&mut player.harness, &recording.request_files);
+            player.take_works();
+            player.work();
+        }
 
         player
     }
@@ -915,7 +931,7 @@ impl Player {
         // Сколько потоков читает каталоги, снаружи не видно: одинаковые работы подряд считаются
         // одной.
         works.dedup_by(|a, b| a == b && *a == "чтение каталога");
-        fields.push(("работы".into(), works.join(", ")));
+        fields.push((pepe_replay::JOBS_FIELD.into(), works.join(", ")));
         fields.extend(pepe_replay::files(&root));
         // Корень проекта пишется как `<проект>`, каталог настроек - как `<настройки>`.
         let root_path = root.display().to_string();
@@ -963,7 +979,7 @@ pub(super) fn last_frame(name: &str) -> Frame {
 /// Что видно после последнего шага записи `replay/ошибки/<name>.txt` по её принятому итогу: с ним
 /// прогон сверяет `found_bugs_stay_fixed`.
 pub(super) fn accepted_state(name: &str) -> BTreeMap<String, String> {
-    let _guard = store::lock(&ACCEPTED_OUTCOMES);
+    let _lock = lock_accepted_outcomes();
     let dir = pepe_replay::recordings_dir().join(FOUND_BUGS).join("итоги");
     let text = fs::read_to_string(dir.join(name).join("итог.txt")).expect("итог записи");
 
@@ -1005,8 +1021,11 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Занят, пока принятые итоги читают или заменяют.
-static ACCEPTED_OUTCOMES: Mutex<()> = Mutex::new(());
+/// Замок держат, пока принятые итоги читают или заменяют. Он в файле, а не в памяти: `nextest`
+/// исполняет каждый тест своим процессом.
+fn lock_accepted_outcomes() -> RunDir {
+    RunDir::lock("pepe-replay-accepted")
+}
 
 /// Исполняет записи каталога `dir` в каталоге прогонов `run_dir_name` и сравнивает итоги с
 /// принятыми, а с `PEPE_ACCEPT` - принимает новые.
@@ -1016,7 +1035,7 @@ fn check_against_accepted(run_dir_name: &str, dir: &Path) {
     let accepted_outcomes = dir.join("итоги");
     if super::harness::accepts_outcomes() {
         // Другие тесты читают принятое: они ждут, пока каталог заменят.
-        let _guard = store::lock(&ACCEPTED_OUTCOMES);
+        let _lock = lock_accepted_outcomes();
         let _ = fs::remove_dir_all(&accepted_outcomes);
         copy_dir(&new_outcomes, &accepted_outcomes).expect("итоги приняты");
     } else {

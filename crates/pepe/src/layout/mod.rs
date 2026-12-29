@@ -27,8 +27,8 @@ use view::{
 };
 
 use crate::exec::{
-    Component, ComponentId, ComputeView, Cx, TrackedMap, TrackingReader, ViewReader, ViewTypeId,
-    WindowOp,
+    Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
+    ViewReader, ViewTypeId, WindowOp,
     input::{
         Action, Button, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture,
         ResizeDirection,
@@ -46,11 +46,14 @@ use crate::{
         msg::PanesMsg,
         view::{DropPreview, PaneRects, SplitLayout},
     },
-    status::view::STATUS_AREA,
+    status::view::{STATUS_AREA, next_spinner_frame, spinner_frame},
+    vcs::view::BranchLabel,
 };
 use geometry::{
     areas_around_panes, dividers, pages, project_menu_point, resize_direction_at, title_bar,
 };
+
+const SWITCH_DEADLINE: &str = "кадр переключения ветки";
 
 struct Icon(Arc<Picture>);
 
@@ -126,14 +129,10 @@ impl ComputeView<WindowLayout> for Sizes {
             return WindowLayoutView::default();
         };
         let layout = pepe_ui::draw::layout::layout(
-            window.width as usize,
-            window.height as usize,
+            (window.width as usize, window.height as usize),
             views.style().scale.ui,
             *panel_width,
             has_project(views.read::<Project>(&())),
-            1,
-            0.0,
-            0.0,
         );
         let panel_gap = pepe_ui::draw::layout::panel_gap(&layout);
 
@@ -296,7 +295,7 @@ impl Component for Layout {
         &self,
         area: &AreaId,
         rect: Rect,
-        _: Instant,
+        now: Instant,
         style: &UiStyle,
         views: &ViewReader,
         out: &mut DrawList,
@@ -319,7 +318,9 @@ impl Component for Layout {
                 if let Some(title) = title_bar(&texts, views) {
                     let icon = views.read::<TitleIcon>(&());
                     let hovered = views.hovered_spot(&WINDOW_BACKGROUND);
-                    title.paint(icon, hovered, out);
+                    let since = texts.switching_since();
+                    let frame = since.map_or(0, |since| spinner_frame(since, now));
+                    title.paint(icon, hovered, frame, out);
                 }
             }
             AreaId::Tooltip => paint_tooltip(style, views, out),
@@ -357,6 +358,17 @@ impl Component for Layout {
             }
             _ => {}
         }
+    }
+
+    /// Когда показать следующий кадр кольца у ветки, на которую идёт переключение.
+    fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
+        let since = views.read::<BranchLabel>(&())?.switching_since?;
+
+        Some(Deadline {
+            at: next_spinner_frame(since, now),
+            redraw: RedrawNeed::AtDeadline,
+            name: SWITCH_DEADLINE,
+        })
     }
 
     /// Размеры панелей остаются. Значок приложения тоже: второй раз его не прочтут.
@@ -409,6 +421,18 @@ impl Layout {
                 let texts = HeadingTexts::new(views);
                 let title = title_bar(&texts, views)?;
                 let button = title.button_at((at.x as f32, at.y as f32));
+                // Неактивная кнопка не нажимается, но и окно за неё не тянут.
+                let disabled_spot = match button {
+                    Some(TitleButton::Branch) => Some(HitSpot::Branch),
+                    Some(TitleButton::OpenRequest) => Some(HitSpot::OpenRequest),
+                    _ => None,
+                };
+                if let Some(spot) = disabled_spot.filter(|_| title.heading.is_switching) {
+                    return Some(HitInfo {
+                        spot,
+                        ..HitInfo::default()
+                    });
+                }
 
                 Some(match button {
                     Some(TitleButton::Project) => {

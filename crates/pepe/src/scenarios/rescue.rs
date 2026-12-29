@@ -5,14 +5,20 @@ use std::{fs, path::PathBuf};
 use pepe_lib::session::{projects::session_name, rescue_files};
 use pepe_ui::text::{UiText, t};
 
-use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders, window};
+use super::harness::{
+    HEIGHT, Harness, WIDTH, in_both_orders, in_both_orders_from, in_both_orders_not_started, window,
+};
 use crate::{
-    exec::{AfterExit, view::Project, work::WorkQueue},
+    exec::{
+        AfterExit,
+        view::Project,
+        work::{Answer, WorkQueue},
+    },
     session::{
         msg::SessionMsg,
         view::{COPY_DELAY, COPY_RETRY_DELAY},
     },
-    texts::msg::TextsMsg,
+    texts::{msg::TextsMsg, view::Text},
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
@@ -97,6 +103,7 @@ fn edit_without_a_project_is_copied() {
         h.key("x");
         pass_copy_delay(&mut h);
         assert_eq!(h.rescued_text("a.rs").as_deref(), Some("xalpha\n"));
+        h.check();
     }
 }
 
@@ -190,6 +197,8 @@ fn copy_of_an_open_window_is_not_offered_to_another() {
         second.key("Ctrl+S");
         second.settle();
         assert_eq!(h.rescued_text("a.rs").as_deref(), Some("xalpha\n"));
+        h.check();
+        second.check();
     }
 }
 
@@ -249,8 +258,7 @@ fn copy_cancelled_by_a_panic_is_written_again() {
 
 #[test]
 fn unreadable_copy_is_reported() {
-    for is_order_reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, is_order_reversed);
+    in_both_orders_not_started(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
         let directory = h.state_file("recovery").join(session_name(&root));
         fs::create_dir_all(&directory).unwrap();
@@ -263,14 +271,13 @@ fn unreadable_copy_is_reported() {
             text.contains("битая") && !text.contains("целая.1"),
             "{text}"
         );
-    }
+    });
 }
 
 /// Из двух копий одного файла возвращается новая, а прежняя остаётся до следующего запуска.
 #[test]
 fn newest_of_two_copies_is_restored() {
-    for is_order_reversed in [false, true] {
-        let mut h = Harness::not_started(FILES, is_order_reversed);
+    in_both_orders_not_started(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
         let directory = h.state_file("recovery").join(session_name(&root));
         for text in ["старая\n", "новая\n"] {
@@ -283,7 +290,7 @@ fn newest_of_two_copies_is_restored() {
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.rescued_text("a.rs").as_deref(), Some("старая\n"));
-    }
+    });
 }
 
 /// Восстановленные правки отброшены: в следующий раз о них не спросят.
@@ -314,8 +321,7 @@ fn discarded_restored_text_is_forgotten() {
 /// Запись на месте оборвал сбой: прежнее содержимое файла предлагают вернуть.
 #[test]
 fn backup_left_by_a_broken_write_is_offered() {
-    for is_order_reversed in [false, true] {
-        let mut h = Harness::not_started(&[("a.rs", "alp")], is_order_reversed);
+    in_both_orders_not_started(&[("a.rs", "alp")], |h| {
         let directory = h.state_file("backups");
         rescue_files::write_abandoned(&directory, &h.path("a.rs"), "alpha\n").unwrap();
         h.begin();
@@ -327,7 +333,7 @@ fn backup_left_by_a_broken_write_is_offered() {
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "alpha\n");
         assert!(!directory.exists());
-    }
+    });
 }
 
 /// Окно проекта с копией правки `a.rs`, оставшейся после сбоя, до открытия.
@@ -343,8 +349,7 @@ fn window_after_a_crash(is_order_reversed: bool) -> Harness {
 /// Файл после сбоя удалили: правки открываются без него, и запись создаёт файл заново.
 #[test]
 fn rescued_text_of_a_deleted_file_is_opened() {
-    for is_order_reversed in [false, true] {
-        let mut h = window_after_a_crash(is_order_reversed);
+    in_both_orders_from(window_after_a_crash, |h| {
         fs::remove_file(h.path("a.rs")).unwrap();
         h.begin();
         h.key("Enter");
@@ -355,16 +360,14 @@ fn rescued_text_of_a_deleted_file_is_opened() {
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "правка\n");
         assert_eq!(h.rescue_copy_count(), 0);
-        h.check();
-    }
+    });
 }
 
 /// Файл после сбоя на месте, но не читается: правки открыты, а писать ли поверх, решает
 /// пользователь.
 #[test]
 fn rescued_text_of_an_unreadable_file_is_opened_with_a_question() {
-    for is_order_reversed in [false, true] {
-        let mut h = window_after_a_crash(is_order_reversed);
+    in_both_orders_from(window_after_a_crash, |h| {
         h.begin();
         h.no_reads(true);
         h.key("Enter");
@@ -372,15 +375,14 @@ fn rescued_text_of_an_unreadable_file_is_opened_with_a_question() {
         assert_eq!(h.text("a.rs"), "правка\n");
         assert_eq!(h.questions(), 1);
         assert_eq!(h.on_disk("a.rs"), "alpha\n");
-    }
+    });
 }
 
 /// Файл после сбоя стал двоичным: правок в нём не показать, и копия остаётся до следующего запуска
 /// даже после закрытия вкладки и выхода.
 #[test]
 fn copy_of_a_text_that_became_binary_is_kept() {
-    for is_order_reversed in [false, true] {
-        let mut h = window_after_a_crash(is_order_reversed);
+    in_both_orders_from(window_after_a_crash, |h| {
         fs::write(h.path("a.rs"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.begin();
         h.key("Enter");
@@ -392,7 +394,7 @@ fn copy_of_a_text_that_became_binary_is_kept() {
         h.exec.send(SessionMsg::Exit(AfterExit::Quit));
         h.settle();
         assert_eq!(h.rescued_text("a.rs").as_deref(), Some("правка\n"));
-    }
+    });
 }
 
 /// Копия не записалась: об этом сказано один раз, а запись повторяется после паузы, пока не
@@ -446,5 +448,38 @@ fn copy_does_not_wait_for_the_end_of_endless_typing() {
             h.settle();
         }
         assert!(h.rescued_text("a.rs").is_some());
+    });
+}
+
+/// Копия одного файла не пишется, а копии другого пишутся: о сбое говорят один раз, а не после
+/// каждой удачной записи.
+#[test]
+fn failure_of_one_copy_is_told_once_while_others_are_written() {
+    in_both_orders(FILES, |h| {
+        let notice = |h: &Harness| h.notice().map(|it| it.0.to_owned());
+        let write_ended = |h: &mut Harness, name: &str, is_written: bool| {
+            let path = h.path(name);
+            let revision = h.see::<Text>(&path).unwrap().revision();
+            h.exec.send(SessionMsg::CopyWritten {
+                path,
+                revision,
+                answer: Answer::Fresh(is_written),
+            });
+        };
+        for name in ["b.rs", "a.rs"] {
+            h.open(name, false);
+            h.key("x");
+        }
+        let message = Some(t(UiText::CopyNotWritten).to_owned());
+        write_ended(h, "b.rs", false);
+        assert_eq!(notice(h), message);
+        h.key("y");
+        assert_eq!(notice(h), None);
+        write_ended(h, "a.rs", true);
+        write_ended(h, "b.rs", false);
+        assert_eq!(notice(h), None);
+        write_ended(h, "b.rs", true);
+        write_ended(h, "b.rs", false);
+        assert_eq!(notice(h), message, "сбой после удачи - новый");
     });
 }

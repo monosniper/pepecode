@@ -180,19 +180,19 @@ pub fn path() -> Option<PathBuf> {
     Some(crate::platform::config()?.join("settings.conf"))
 }
 
+/// Текст файла настроек `path`. Файл не в UTF-8 - тоже ошибка.
+pub fn read(path: &Path) -> io::Result<String> {
+    let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_STATE_FILE_SIZE)?;
+
+    String::from_utf8(bytes).map_err(io::Error::other)
+}
+
 /// Читает файл настроек `path`. Если файла нет, возвращает настройки по умолчанию. Если файл не
 /// читается или он не в UTF-8, возвращает их же и строку с причиной.
 pub fn load(path: Option<&Path>) -> (Settings, Vec<String>) {
-    let file_bytes = path.map(|path| {
-        crate::infra::util::read_regular(path, crate::infra::util::MAX_STATE_FILE_SIZE)
-    });
-    let file_text = match file_bytes.unwrap_or(Ok(Vec::new())) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        file_bytes => (file_bytes.map_err(|error| error.to_string()))
-            .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string())),
-    };
-    match file_text {
+    match path.map_or(Ok(String::new()), read) {
         Ok(text) => parse(&text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => parse(""),
         Err(error) => (
             Settings::default(),
             vec![Phrase::SettingsUnreadable(&error).to_string()],

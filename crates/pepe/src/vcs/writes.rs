@@ -7,6 +7,7 @@ use pepe_lib::vcs::{remotes::RemoteBranch, repository::Operation};
 
 use super::{
     Vcs,
+    branch_actions::BranchSwitch,
     msg::{GitWrite, PushPlan, VcsMsg, WriteResult},
 };
 use crate::{
@@ -39,8 +40,11 @@ pub(super) enum Purpose {
     Abort,
     /// Загрузка веток удалённого с этим именем.
     Fetch(String),
-    /// Новая ветка с этим именем.
-    Create(String),
+    /// Новая ветка с этим именем; `switches` - на неё и переключаются.
+    Create {
+        name: String,
+        switches: bool,
+    },
     /// Новое имя ветки.
     Rename(String),
     Delete {
@@ -68,6 +72,20 @@ pub(super) struct RunningWrite {
     can_stop: bool,
     /// Живо, пока команду не попросили остановиться.
     keep_going: Option<Arc<()>>,
+}
+
+impl Purpose {
+    /// Ветка, на которую переключает запись.
+    fn target_branch(&self) -> Option<&String> {
+        match self {
+            Purpose::Switch(name)
+            | Purpose::Create {
+                name,
+                switches: true,
+            } => Some(name),
+            _ => None,
+        }
+    }
 }
 
 impl ComputeView<Activity> for RunningWrite {
@@ -100,6 +118,17 @@ impl Vcs {
         self.waiting_writes
             .push_back(QueuedWrite { write, purpose });
         self.start_next_write(cx);
+    }
+
+    /// Идущее переключение ветки в открытом проекте.
+    pub(super) fn running_switch(&self) -> Option<BranchSwitch> {
+        let running_write = self.running_write.get(&ComponentId::Vcs);
+        let running_write = running_write.filter(|it| it.root == self.root)?;
+
+        Some(BranchSwitch::new(
+            running_write.purpose.target_branch()?.clone(),
+            running_write.started_at,
+        ))
     }
 
     /// Спросивший передумал: запись, которая ещё не началась, не нужна.
@@ -212,6 +241,9 @@ impl Vcs {
             }
             self.ask_statuses(cx);
             self.ask_local_branches(cx);
+            if running_write.purpose.target_branch().is_some() {
+                self.finish_branch_switch();
+            }
         }
         match running_write.purpose {
             Purpose::Asked(responder) => cx.answer(responder, Reply::Answered(result)),
@@ -220,11 +252,11 @@ impl Vcs {
             Purpose::Update(branch) => self.handle_update_result(branch, result, cx),
             Purpose::MergeServer { then_push_to } => self.server_merged(then_push_to, result, cx),
             Purpose::Apply(operation) => self.handle_merge_result((operation, false), result, cx),
-            Purpose::ShowServerCommits(pair) => self.read_server_commits(pair, cx),
+            Purpose::ShowServerCommits(pair) => self.read_server_commits(pair, &result, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),
             Purpose::Abort => self.aborted(result, cx),
             Purpose::Fetch(remote) => self.fetched(&remote, result, cx),
-            Purpose::Create(name) => self.handle_creation_result(&name, result, cx),
+            Purpose::Create { name, .. } => self.handle_creation_result(&name, result, cx),
             Purpose::Rename(name) => self.renamed(&name, result, cx),
             Purpose::PullLfs(path) => self.handle_pull_result(&path, result, cx),
             Purpose::Delete { name, hash } => self.handle_deletion_result(&name, &hash, result, cx),

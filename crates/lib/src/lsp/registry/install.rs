@@ -313,20 +313,16 @@ impl ServerEntry {
                     .collect();
 
                 or_hint(shell::build_directory_command(&dir, |place| {
-                    Phrase::InstallNpm {
-                        place: &place,
-                        packages: &packages.join(" "),
-                    }
-                    .to_string()
+                    format!("npm install --prefix {place} {}", packages.join(" "))
                 }))
             }
-            Install::Cargo(VersionedPackage { name, version }) => Phrase::InstallCargo {
-                place: &quoted(&dir.to_string_lossy()),
-                name: &quoted(name),
-                version: &quoted(version),
-            }
-            .to_string(),
-            Install::Rustup(component) => Phrase::InstallRustup(&quoted(component)).to_string(),
+            Install::Cargo(VersionedPackage { name, version }) => format!(
+                "cargo install --root {} --version {} {} --locked",
+                quoted(&dir.to_string_lossy()),
+                quoted(version),
+                quoted(name)
+            ),
+            Install::Rustup(component) => format!("rustup component add {}", quoted(component)),
         }
     }
 }

@@ -65,8 +65,8 @@ impl WorkTokens {
 /// Работы, о которых сервер сообщил в `$/progress`, например индексация проекта.
 #[derive(Debug, Default)]
 pub struct ServerProgress {
-    /// Сколько работ сервер начал и не закончил.
-    active_count: usize,
+    /// Метки начатых и не законченных работ.
+    works: HashSet<String>,
     /// Закончена ли первая работа сервера. Это быстрый просмотр классов, без которого ответы были
     /// бы неполными, поэтому вопросы ждут её конца. Следующие работы (полная индексация для поиска
     /// использований) идут минутами, и их вопросы не ждут.
@@ -82,14 +82,12 @@ pub enum ProgressUpdate {
     Changed,
     /// У работы изменилась только доля сделанного.
     Report,
-    /// Уведомление о другом.
-    Other,
 }
 
 impl ServerProgress {
     /// Занят ли сервер работой.
     pub fn busy(&self) -> bool {
-        self.active_count > 0
+        !self.works.is_empty()
     }
 
     /// Доля сделанного у той идущей работы, которая назвала её раньше других. Доли разных работ не
@@ -98,48 +96,51 @@ impl ServerProgress {
         self.shares.first().map(|(_, share)| *share)
     }
 
-    /// Запоминает, что работа с меткой `token` сделана на `percent` процентов; `kind` - вид
-    /// уведомления. Доля работы не убывает. Законченную работу забывает.
-    pub fn note_share(&mut self, kind: Option<&Progress>, token: String, percent: Option<u64>) {
-        match (kind, percent) {
-            (Some(Progress::End), _) => {
-                self.shares.retain(|(known_token, _)| *known_token != token);
-            }
-            (Some(_), Some(percent)) => {
-                let percent = percent.min(100);
-                let mut known = self.shares.iter_mut();
-                match known.find(|(known_token, _)| *known_token == token) {
-                    Some((_, share)) => *share = percent.max(*share),
-                    None => self.shares.push((token, percent)),
-                }
-            }
-            _ => {}
-        }
-        if self.active_count == 0 {
-            self.shares.clear();
-        }
-    }
-
-    /// Учитывает уведомление `progress` о ходе работы; `None` - уведомление о другом.
-    pub fn note(&mut self, progress: Option<Progress>) -> ProgressUpdate {
+    /// Учитывает уведомление `progress` о работе с меткой `token`, которая сделана на `percent`
+    /// процентов. Работа с незнакомой меткой счёта остальных не сбивает.
+    pub fn note(
+        &mut self,
+        progress: Progress,
+        token: String,
+        percent: Option<u64>,
+    ) -> ProgressUpdate {
         match progress {
-            Some(Progress::Begin) => self.active_count += 1,
-            Some(Progress::End) => {
-                self.active_count = self.active_count.saturating_sub(1);
+            Progress::Begin => {
+                self.works.insert(token.clone());
+                self.note_share(token, percent);
+            }
+            Progress::End => {
+                self.works.remove(&token);
+                self.shares.retain(|(known_token, _)| *known_token != token);
                 self.project_indexed = true;
             }
-            Some(Progress::Report) => return ProgressUpdate::Report,
-            None => return ProgressUpdate::Other,
+            Progress::Report => {
+                self.note_share(token, percent);
+
+                return ProgressUpdate::Report;
+            }
         }
 
         ProgressUpdate::Changed
+    }
+
+    /// Запоминает, что идущая работа с меткой `token` сделана на `percent` процентов. Доля работы
+    /// не убывает, а не названная остаётся прежней.
+    fn note_share(&mut self, token: String, percent: Option<u64>) {
+        let Some(percent) = percent.filter(|_| self.works.contains(&token)) else {
+            return;
+        };
+        let percent = percent.min(100);
+        let mut known = self.shares.iter_mut();
+        match known.find(|(known_token, _)| *known_token == token) {
+            Some((_, share)) => *share = percent.max(*share),
+            None => self.shares.push((token, percent)),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
-
     use super::*;
 
     /// Показана одна работа, и её доля не идёт назад: ни от начала другой, ни от её отчётов, ни от
@@ -148,8 +149,7 @@ mod tests {
     fn share_is_of_the_earliest_work_and_never_goes_back() {
         let mut indexing = ServerProgress::default();
         let mut note = |kind, token: &str, percent| {
-            indexing.note(Some(kind));
-            indexing.note_share(Some(&kind), token.into(), percent);
+            indexing.note(kind, token.into(), percent);
 
             indexing.share()
         };
@@ -159,6 +159,7 @@ mod tests {
         assert_eq!(note(Progress::Report, "b", Some(90)), Some(40));
         assert_eq!(note(Progress::Report, "без доли", Some(5)), Some(40));
         assert_eq!(note(Progress::Report, "a", Some(30)), Some(40));
+        assert_eq!(note(Progress::Report, "a", None), Some(40), "не названа");
         assert_eq!(note(Progress::Report, "a", Some(140)), Some(100));
         assert_eq!(note(Progress::End, "a", None), Some(90));
         assert_eq!(note(Progress::End, "b", None), Some(5));
@@ -197,22 +198,38 @@ mod tests {
     fn first_finished_work_ends_the_scan_later_works_only_keep_busy() {
         let mut indexing = ServerProgress::default();
         let is_scanning = |indexing: &ServerProgress| indexing.busy() && !indexing.project_indexed;
-        let note = |indexing: &mut ServerProgress, message: Value| {
-            indexing.note(crate::lsp::progress(&message).map(|(kind, _)| kind))
-        };
-        let work = |kind: &str| json!({"method": "$/progress", "params": {"token": 1, "value": {"kind": kind, "title": "t"}}});
-        assert_eq!(note(&mut indexing, work("begin")), ProgressUpdate::Changed);
+        let note =
+            |indexing: &mut ServerProgress, progress| indexing.note(progress, "1".into(), None);
+        assert_eq!(
+            note(&mut indexing, Progress::Begin),
+            ProgressUpdate::Changed
+        );
         assert!(is_scanning(&indexing));
-        assert_eq!(note(&mut indexing, work("report")), ProgressUpdate::Report);
-        let log = json!({"method": "window/logMessage"});
-        assert_eq!(note(&mut indexing, log), ProgressUpdate::Other);
-        assert_eq!(note(&mut indexing, work("end")), ProgressUpdate::Changed);
+        assert_eq!(
+            note(&mut indexing, Progress::Report),
+            ProgressUpdate::Report
+        );
+        assert_eq!(note(&mut indexing, Progress::End), ProgressUpdate::Changed);
         assert!(!indexing.busy() && indexing.project_indexed);
         // Работа после первого просмотра: сервер занят, но вопросы её не ждут.
-        note(&mut indexing, work("begin"));
+        note(&mut indexing, Progress::Begin);
         assert!(indexing.busy() && !is_scanning(&indexing));
-        note(&mut indexing, work("end"));
-        note(&mut indexing, work("end"));
+        note(&mut indexing, Progress::End);
+        note(&mut indexing, Progress::End);
+        assert!(!indexing.busy());
+    }
+
+    /// Повторное начало той же работы и конец чужой не меняют числа идущих.
+    #[test]
+    fn works_are_told_apart_by_their_tokens() {
+        let mut indexing = ServerProgress::default();
+        indexing.note(Progress::Begin, "a".into(), Some(40));
+        indexing.note(Progress::End, "b".into(), None);
+        indexing.note(Progress::Report, "b".into(), Some(90));
+        assert!(indexing.busy());
+        assert_eq!(indexing.share(), Some(40));
+        indexing.note(Progress::Begin, "a".into(), None);
+        indexing.note(Progress::End, "a".into(), None);
         assert!(!indexing.busy());
     }
 }

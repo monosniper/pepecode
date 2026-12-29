@@ -5,7 +5,7 @@ use std::{
 };
 
 use pepe_lib::vcs::{
-    merge_requests::{PreparedRequest, RequestInfo},
+    merge_requests::{InfoRefusal, PreparedRequest, RequestInfo},
     remotes::{RemoteBranch, Remotes},
     repository::{Commit, LocalBranch, Operation},
 };
@@ -48,8 +48,10 @@ pub enum VcsMsg {
     RecentRequests(Answer<Vec<PreparedRequest>>),
     /// Список недавних записан.
     RequestsKept,
+    /// GitLab спрошен о названии запроса по ссылке: токен для этого есть.
+    RequestInfoAsked(String),
     /// Пришли название и ветки запроса по ссылке от GitLab; `None` - токена нет.
-    RequestInfoReceived(String, Answer<Result<Option<RequestInfo>, String>>),
+    RequestInfoReceived(String, Answer<Result<Option<RequestInfo>, InfoRefusal>>),
     /// Запрос скачан или не скачался.
     RequestPrepared(Answer<Result<PreparedRequest, String>>),
     /// Пришло свежее состояние запроса, открытого из кэша.
@@ -280,7 +282,8 @@ pub enum RemoteQuestion {
     Push(PushPlan),
     /// Ветка разошлась со своей парой на сервере с этим именем: слить ли.
     Merge(String),
-    Abort,
+    /// Прервать ли это действие.
+    Abort(Operation),
     /// Коммиты сервера только показаны.
     ServerCommits,
 }

@@ -1,6 +1,6 @@
 //! Фразы с подстановками и числом на русском.
 
-use std::fmt::{self, Formatter};
+use std::fmt::{self, Display, Formatter};
 
 use super::text;
 use crate::text::{CountNoun, LfsKind, Phrase, UiText};
@@ -37,6 +37,19 @@ fn month_name(month: u8) -> &'static str {
         .get(usize::from(month).wrapping_sub(1))
         .copied()
         .unwrap_or_default()
+}
+
+/// Просьба сохранить файлы сочетанием `save` (пустое - без него) до действия `before`.
+fn save_first(f: &mut Formatter, save: &dyn Display, before: &str) -> fmt::Result {
+    let shortcut = match save.to_string().as_str() {
+        "" => String::new(),
+        save => format!(" ({save})"),
+    };
+
+    write!(
+        f,
+        "есть несохранённые файлы: сохраните их{shortcut} {before}"
+    )
 }
 
 pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
@@ -562,23 +575,8 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 (copy, cut) => write!(f, "вставлять нечего: сначала {copy} или {cut} в дереве"),
             }
         }
-        Phrase::SaveBeforeBranch(save) => {
-            write!(f, "есть несохранённые файлы: сохраните их")?;
-            match save.to_string() {
-                save if save.is_empty() => {}
-                save => write!(f, " ({save})")?,
-            }
-
-            write!(f, " перед сменой ветки")
-        }
-        Phrase::SaveBeforeProject(key) => {
-            write!(f, "есть несохранённые файлы: сохраните их")?;
-            match key.to_string().as_str() {
-                "" => {}
-                key => write!(f, " ({key})")?,
-            }
-            write!(f, " перед сменой проекта")
-        }
+        Phrase::SaveBeforeBranch(save) => save_first(f, save, "перед сменой ветки"),
+        Phrase::SaveBeforeProject(save) => save_first(f, save, "перед сменой проекта"),
         Phrase::ServerNotInstalled { name, reason } => {
             write!(f, "языковой сервер {name} не установлен: {reason}")
         }
@@ -590,18 +588,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "директория сервера вне директории серверов: {path}")
         }
         Phrase::InstallProgram(program) => write!(f, "установите {program}"),
-        Phrase::InstallNpm { place, packages } => {
-            write!(f, "npm install --prefix {place} {packages}")
-        }
-        Phrase::InstallCargo {
-            place,
-            name,
-            version,
-        } => write!(
-            f,
-            "cargo install --root {place} --version {version} {name} --locked"
-        ),
-        Phrase::InstallRustup(component) => write!(f, "rustup component add {component}"),
         Phrase::BadServerInstall(value) => write!(
             f,
             "способ установки сервера \"{value}\" - не download адрес sha256 версия, npm пакет@версия, cargo крейт@версия, rustup компонент или package пакет"
@@ -1034,6 +1020,21 @@ fn server(remote: &str, word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plural_form_follows_the_last_digits() {
+        let form = |count| plural(count, ["один", "два", "много"]);
+        for (expected, counts) in [
+            ("один", [1, 21, 101, 121]),
+            ("два", [2, 4, 22, 104]),
+            ("много", [0, 5, 20, 25]),
+            ("много", [11, 12, 14, 111]),
+        ] {
+            for count in counts {
+                assert_eq!(form(count), expected, "{count}");
+            }
+        }
+    }
 
     #[test]
     fn words_agree_with_their_numbers() {

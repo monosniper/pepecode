@@ -126,7 +126,7 @@ fn strip_shows_what_changed_since_the_commit() {
 fn strip_follows_the_typing_without_git() {
     both_repo(FILES, |h| {
         open_edited(h);
-        h.git(|git| git.failing = "cat-file");
+        h.git(|git| git.failing = Some("cat-file"));
         h.key("Ctrl+Home");
         h.key("Enter");
         assert_eq!(h.changed_lines("a.txt"), [2, 7], "ещё не сравнили");

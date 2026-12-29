@@ -18,7 +18,7 @@ use std::{
 };
 
 use pepe_lib::{
-    hints::hover::{HOVER_DELAY, HOVER_RETRY_DELAYS, InfoLine, lines, markdown},
+    hints::hover::{HOVER_DELAY, HOVER_RETRY_DELAYS, InfoLine, lines, markdown, may_have_code},
     lang::syntax::Language,
 };
 use pepe_ui::{
@@ -282,7 +282,7 @@ impl Hints {
         // Раскраска сохранённого ответа не должна прийти после свежего.
         cx.cancel(HOVER_LINES_REQUEST);
         // Текст без кода раскраски не ждёт.
-        if !markup.contains("```") {
+        if !may_have_code(&markup) {
             let lines = Answer::Fresh(lines(&markup, None).into());
 
             return self.hover_lines_ready(word, markup, lines, cx);
@@ -374,6 +374,9 @@ impl Component for Hints {
                 self.signature_answered(position, reply, cx)
             }
             HintsMsg::InlaysAnswered(request, reply) => self.inlays_answered(request, reply, cx),
+            HintsMsg::DocblocksFound(path, revision, answer) => {
+                self.docblocks_found(&path, revision, answer, cx)
+            }
             HintsMsg::ToggleDoc(path, line) => self.toggle_doc(path, line, cx),
             HintsMsg::Link { path, line, url } => self.open_doc_link(&path, line, url, cx),
             HintsMsg::Docs { is_raw } => self.set_docs_raw(is_raw, cx),
@@ -597,8 +600,8 @@ impl Component for Hints {
     }
 
     /// Убирает подсказки о слове и параметрах. Подсказки в коде и вид докблоков остаются; подсказки
-    /// в коде запросят снова.
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+    /// в коде запросят снова, а прерванный поиск докблоков повторят.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Hints {
             inlay_setting: self.inlay_setting,
             inlay_hints: std::mem::take(&mut self.inlay_hints),
@@ -606,5 +609,6 @@ impl Component for Hints {
             docs: std::mem::take(&mut self.docs),
             ..Hints::default()
         };
+        self.forget_searched_docs(cx);
     }
 }

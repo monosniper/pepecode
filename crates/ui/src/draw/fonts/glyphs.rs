@@ -714,6 +714,7 @@ pub(crate) fn draw_glyphs(
         crate::draw::draw_log::log_drawn(kind, canvas.rect, bounds, color);
     }
     let mut span_index = 0;
+    let visible_columns = canvas.columns(0..canvas.rect.width);
     for glyph in &line_layout.glyphs {
         // Участок цвета под глифом ищется дальше с прошлого места: в тексте слева направо глифы
         // идут по порядку байтов.
@@ -732,15 +733,17 @@ pub(crate) fn draw_glyphs(
                 _ => (color, base_style),
             }
         });
-        // Глифы за левым и правым краем кадра пропускаются, чтобы не искать их в кэше растров.
-        // Запас в ширину глифа нужен для частей, которые выступают за свою ячейку. Лигатура
-        // бывает нарисована одним глифом на месте нескольких, поэтому запас у неё больше.
+        // Глифы левее и правее столбцов, в которых меняются точки, пропускаются, чтобы не искать их
+        // в кэше растров. Запас нужен для частей, которые выступают за свою ячейку; он не меньше
+        // кегля: у надстрочного знака своей ширины нет. Лигатура бывает нарисована одним глифом на
+        // месте нескольких, поэтому запас у неё больше.
         let reach = match line_layout.has_ligatures {
             true => glyph.w * MAX_LIGATURE_CELLS,
             false => glyph.w,
-        };
-        if left + glyph.x + glyph.w + reach < 0.0
-            || left + glyph.x - reach >= canvas.rect.width as f32
+        }
+        .max(glyph.font_size);
+        if left + glyph.x + glyph.w + reach < visible_columns.start as f32
+            || left + glyph.x - reach >= visible_columns.end as f32
         {
             continue;
         }

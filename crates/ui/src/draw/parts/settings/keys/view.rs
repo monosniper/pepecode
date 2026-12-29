@@ -162,10 +162,11 @@ pub fn keys_extent(scale: f32, view: &KeysView, rect: PixelRect) -> (f32, f32) {
     )
 }
 
-/// Какой отрезок списка должен быть виден, чтобы строка `line` была видна целиком, с полями 8.
-pub fn keys_span(scale: f32, view: &KeysView, line: usize) -> Option<(f32, f32)> {
+/// Для каждой строки - какой отрезок списка должен быть виден, чтобы она была видна целиком, с
+/// полями 8.
+pub fn keys_spans(scale: f32, view: &KeysView) -> impl Iterator<Item = (f32, f32)> {
     let (rows, _) = line_rows(view, scale);
-    let (top, height) = *rows.get(line)?;
 
-    Some((top - 8.0 * scale, top + height + 8.0 * scale))
+    rows.into_iter()
+        .map(move |(top, height)| (top - 8.0 * scale, top + height + 8.0 * scale))
 }

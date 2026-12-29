@@ -1,6 +1,6 @@
 //! Приёмочные сценарии: что редактор должен делать в случаях, где легко потерять правку.
 
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
 
 use super::{
     harness::{Harness, in_both_orders},
@@ -83,7 +83,7 @@ fn unreachable_file_is_not_deleted() {
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("e.rs"), "delta\n").unwrap();
         h.open("d/e.rs", false);
-        let set_mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        let set_mode = |mode| pepe_lib::platform::set_mode(&dir, mode).unwrap();
         set_mode(0o000);
         h.watched(&["d/e.rs"]);
         h.settle();

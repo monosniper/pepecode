@@ -1,8 +1,8 @@
 //! Замеры времени (`pepe --measure`, feature `measure`, в набор тестов не входят). Исполнитель,
 //! компоненты, система и потоки работ настоящие, а окно без дисплея рисует кадр в память. Печатает
-//! таблицу "замер - p50/p99 - порог - итог"; код выхода 1, если порог превышен. С
-//! `PEPE_MEASURE=frames,live` идут только эти группы, с `PEPE_REDRAW_CHECK=1` каждый кадр по частям
-//! сверяется с целым; время при этом не показательно.
+//! таблицу "замер - p50/p99 - порог - итог"; код выхода 1, если порог превышен или часть
+//! замеров пропущена. С `PEPE_MEASURE=frames,live` идут только эти группы, с `PEPE_REDRAW_CHECK=1`
+//! каждый кадр по частям сверяется с целым; время при этом не показательно.
 
 mod code_font;
 mod diff;
@@ -18,8 +18,10 @@ mod typing;
 mod work;
 
 use std::{
+    fmt,
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -51,8 +53,18 @@ const QUIET_PERIOD: Duration = Duration::from_millis(30);
 /// Настройка с командой, которой нет: сервер Rust не запускается, даже если установлен.
 const NO_SERVER: &str = "server.rust = pepe-measure-no-server\n";
 
+/// Пропущена ли или оборвана часть замеров.
+static IS_INCOMPLETE: AtomicBool = AtomicBool::new(false);
+
+/// Печатает, почему часть замеров пропущена или оборвана. Прогон с такой частью - провал, даже если
+/// остальное уложилось в пороги.
+fn report_incomplete(reason: fmt::Arguments) {
+    println!("{reason}");
+    IS_INCOMPLETE.store(true, Ordering::Relaxed);
+}
+
 pub fn run() -> ExitCode {
-    measure::run(&[
+    let exit_code = measure::run(&[
         ("frames", frames::frames),
         ("floats", frames::dialog_frames),
         ("diff", diff::rows),
@@ -69,7 +81,13 @@ pub fn run() -> ExitCode {
         ("server_answers", server_answers::rows),
         ("right_to_left", right_to_left::rows),
         ("code_font", code_font::rows),
-    ])
+    ]);
+    if IS_INCOMPLETE.load(Ordering::Relaxed) {
+        println!("часть замеров пропущена или оборвана");
+        return ExitCode::FAILURE;
+    }
+
+    exit_code
 }
 
 /// Проверяет, что грамматика `name` установлена: без неё замер подсветки мерил бы пустую работу.
@@ -202,7 +220,7 @@ impl MeasuredWindow {
     /// Ждёт, пока кончатся все работы и не останется наступивших сроков.
     fn run_until_idle(&mut self) {
         if !self.run_until(|_| false) && self.headless.pending_count() > 0 {
-            println!("работы полос не кончились за {MAX_WAIT:?}");
+            report_incomplete(format_args!("работы полос не кончились за {MAX_WAIT:?}"));
         }
     }
 

@@ -1,5 +1,5 @@
 use crate::vcs::view::{BranchLabel, BranchLabelView, OpenedRequest};
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use pepe_ui::{draw::PixelRect, picture::Picture};
 
@@ -65,10 +65,16 @@ impl HeadingTexts {
         }
     }
 
+    /// С какого времени идёт переключение на ветку из заголовка.
+    pub fn switching_since(&self) -> Option<Instant> {
+        self.branch.switching_since
+    }
+
     pub fn heading(&self) -> Heading<'_> {
         Heading {
             project: &self.project,
             branch: &self.branch.branch,
+            is_switching: self.branch.switching_since.is_some(),
             marks: &self.branch.marks,
             request: (self.request.as_ref()).map(|[number, title, branches]| RequestHeading {
                 number,

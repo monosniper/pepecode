@@ -10,7 +10,7 @@ use pepe_lib::{
     infra::util::relative,
     search::project_search::{
         FoundLine,
-        replace::{ReplaceError, prepare_replacement, replaced_text},
+        replace::{self, ReplaceError, prepare_replacement},
         scan::{self, FoundLines, OpenTexts},
     },
     search::scope::SearchScope,
@@ -96,10 +96,7 @@ impl Replacement {
 /// этом сообщит сама запись. Файл, который велик или не читается, поиск пропускает, поэтому и
 /// менять в нём нечего.
 pub fn has_matches(path: &Path, replacement: &Replacement) -> bool {
-    matches!(
-        replaced_text(path, replacement.query_and_replacement()),
-        Ok(Some(_)) | Err(ReplaceError::Unencodable(_))
-    )
+    replace::has_matches(path, &replacement.query)
 }
 
 /// Заменяет найденное в файле и возвращает число замен или текст отказа. `before_write` вызывается

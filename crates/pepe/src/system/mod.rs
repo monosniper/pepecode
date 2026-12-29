@@ -48,7 +48,7 @@ use pepe_lib::updates::{
 pub use pepe_lib::vcs::{
     connections::{GhLogin, GithubStatus, GitlabStatus, TokenStatus},
     git::MergeRequest,
-    merge_requests::{PreparedRequest, RequestInfo},
+    merge_requests::{InfoRefusal, PreparedRequest, RequestInfo},
     objects::Object,
     points::SavedPoint,
     review_copies::ReviewCopy,
@@ -180,6 +180,8 @@ pub trait System: Trash + Send + Sync {
         overwrite_read_only: bool,
         expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError>;
+    /// Текст файла настроек `file`.
+    fn read_settings(&self, file: &Path) -> io::Result<String>;
     /// Записывает значения в файл настроек `file`; `None` удаляет строки ключа. Возвращает новый
     /// текст файла или текст отказа.
     fn write_settings(
@@ -329,11 +331,13 @@ pub trait System: Trash + Send + Sync {
     /// удалённого и заводит локальную. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), String>;
     /// Название и ветки запроса от GitLab, если известен токен его узла; `gitlab` - узел из настроек.
+    /// `on_asked` вызывается, когда токен нашёлся и вопрос уходит серверу.
     fn request_info(
         &self,
         request: &MergeRequest,
         gitlab: &str,
-    ) -> Result<Option<RequestInfo>, String>;
+        on_asked: &dyn Fn(),
+    ) -> Result<Option<RequestInfo>, InfoRefusal>;
     /// Скачивает запрос на слияние; `info` - сведения GitLab.
     fn prepare_request(
         &self,

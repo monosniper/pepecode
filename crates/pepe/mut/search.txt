@@ -244,10 +244,10 @@
 -        }
 +        self.scan_project(cx);
 
-# search.14.45 запаниковавший обход оставляет прежние файлы
+# search.14.45 запаниковавший обход стирает прежние файлы
 @ search/files.rs
--            Answer::Failed => Default::default(),
-+            Answer::Failed => return,
+-            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
++            Answer::Failed => Default::default(),
 
 # search.14.46 два нажатия по имени файла и его первой найденной - не подряд
 @ search/paint.rs
@@ -277,11 +277,8 @@
 
 # search.14.52 нечего заменять, а файл записан
 @ system/project.rs
--    matches!(
--        replaced_text(path, replacement.query_and_replacement()),
--        Ok(Some(_)) | Err(ReplaceError::Unencodable(_))
--    )
-+    replaced_text(path, replacement.query_and_replacement()).is_ok()
+-    replace::has_matches(path, &replacement.query)
++    replace::replaced_text(path, replacement.query_and_replacement()).is_ok()
 
 # search.14.60 о неполном поиске не сказано
 @ search/grep.rs

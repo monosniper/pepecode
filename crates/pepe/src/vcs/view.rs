@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use pepe_lib::vcs::{
@@ -48,6 +48,8 @@ pub(crate) const TOASTS_AREA: AreaKey = AreaKey {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BranchLabelView {
     pub branch: String,
+    /// С какого времени идёт переключение на эту ветку; `None` - она открыта.
+    pub switching_since: Option<Instant>,
     /// Метки после имени.
     pub marks: Vec<HeadingMark>,
 }
@@ -60,7 +62,7 @@ impl ViewType for BranchLabel {
     type Value = BranchLabelView;
 }
 
-/// Корень проекта, состояния его файлов и красить ли директории; `None`, если состояний нет.
+/// По чему красятся имена файлов; `None`, если состояний нет.
 pub fn names<'a>(views: &ViewReader<'a>) -> Option<NameColors<'a>> {
     let decorations = views
         .ids::<FileDecorations>()
@@ -77,7 +79,11 @@ pub fn names<'a>(views: &ViewReader<'a>) -> Option<NameColors<'a>> {
         .copied()
         .unwrap_or(true);
 
-    Some((root.as_path(), &**statuses, colors_folders))
+    Some(NameColors {
+        root,
+        statuses,
+        colors_folders,
+    })
 }
 
 /// Ширина колонки авторов строк у показанного текста, при масштабе 1.

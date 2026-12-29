@@ -104,9 +104,12 @@ pub(super) struct Branches {
 
 impl Vcs {
     /// Открывает окошко по действию `cause`, а открытое закрывает. В окне просмотра его нет: ветку
-    /// там не сменить.
+    /// там не сменить. Нет его и пока идёт переключение.
     pub(super) fn toggle_branches(&mut self, cause: OpenCause, cx: &mut Cx<Self>) {
-        if self.branches.remove(&(), cx).is_some() || !self.has_project() {
+        if self.branches.remove(&(), cx).is_some()
+            || !self.has_project()
+            || self.branch_switch.is_some()
+        {
             return;
         }
         self.opened_count += 1;
@@ -588,10 +591,15 @@ impl Vcs {
             let layout = popup.layout(painter, anchor);
             let top = popup.list.drawn_top(now);
             let bottom = top + layout.list_height as f64;
-            let lines: Vec<_> = popup.rows.iter().map(Row::view).collect();
-            let visible = (lines.iter().zip(popup.edges(style)).enumerate())
+            let visible: Vec<_> = (popup.rows.iter().zip(popup.edges(style)).enumerate())
                 .filter(|(_, (_, (row_top, row_bottom)))| *row_bottom > top && *row_top < bottom)
-                .map(|(index, (line, (row_top, _)))| (index, line, (row_top - top).round() as i32));
+                .map(|(index, (row, (row_top, _)))| {
+                    (index, row.view(), (row_top - top).round() as i32)
+                })
+                .collect();
+            let visible = visible
+                .iter()
+                .map(|(index, line, top)| (*index, line, *top));
             layout.paint(painter, &view, visible, hovered);
         });
     }

@@ -428,16 +428,6 @@ pub enum Phrase<'a> {
     BadServerFolder(&'a dyn Display),
     /// Подсказка, когда команды установки программы нет.
     InstallProgram(&'a dyn Display),
-    InstallNpm {
-        place: &'a dyn Display,
-        packages: &'a dyn Display,
-    },
-    InstallCargo {
-        place: &'a dyn Display,
-        name: &'a dyn Display,
-        version: &'a dyn Display,
-    },
-    InstallRustup(&'a dyn Display),
     BadServerInstall(&'a dyn Display),
     ServerPackageNeedsVersion(&'a dyn Display),
     WalkLimit(usize),

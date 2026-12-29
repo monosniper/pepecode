@@ -133,10 +133,10 @@ pub fn is_in_working_copy(directory: &Path) -> bool {
     !is_service_directory && (directory.ancestors()).any(|it| it.join(".git").exists())
 }
 
-/// Отказ `error` команды `merge-base` значит, что общего предка нет: о нём git говорит только кодом
-/// выхода, а о настоящей ошибке - словами.
-pub fn has_no_ancestor(error: &str) -> bool {
-    error.trim_end() == "git merge-base:"
+/// Значит ли отказ `error` команды `command`, что искомого нет: у веток - общего предка, у имени -
+/// коммита. Об этом git говорит только кодом выхода, а о настоящей ошибке - словами.
+pub fn is_silent_refusal(command: &str, error: &str) -> bool {
+    error.trim_end() == format!("git {command}:")
 }
 
 /// Служебная команда git, которую запускает вызывающий, чтобы читать её вывод по мере поступления, и
@@ -556,6 +556,25 @@ mod tests {
 
         /// Делает в проекте все виды служебных вызовов редактора.
         fn call_everything(&self) {
+            self.call_with(|project, arguments| {
+                let _ = launch(project, arguments, process::LOCAL_TIMEOUT);
+            });
+            crate::search::project_search::scan::suggest_name(
+                (&self.directory.join("project"), &Default::default()),
+                "main",
+                &|| false,
+            );
+        }
+
+        /// Те же вызовы без защиты от программ репозитория.
+        fn call_everything_unguarded(&self) {
+            self.call_with(|project, arguments| {
+                let limit = process::LOCAL_TIMEOUT;
+                let _ = process::run("git", arguments, Some(project), None, limit);
+            });
+        }
+
+        fn call_with(&self, call: impl Fn(&Path, &[&str])) {
             let project = self.directory.join("project");
             let review = self.path("review");
             let calls: [&[&str]; 16] = [
@@ -577,13 +596,8 @@ mod tests {
                 &["rev-parse", "--show-toplevel"],
             ];
             for arguments in calls {
-                let _ = launch(&project, arguments, process::LOCAL_TIMEOUT);
+                call(&project, arguments);
             }
-            crate::search::project_search::scan::suggest_name(
-                (&project, &Default::default()),
-                "main",
-                &|| false,
-            );
         }
     }
 
@@ -605,7 +619,7 @@ mod tests {
 
     #[test]
     fn service_calls_run_no_programs_of_the_repository() {
-        let mut fired_keys = Vec::new();
+        let (mut fired_keys, mut silent_keys) = (Vec::new(), Vec::new());
         for (key, value, address) in PROGRAMS {
             let hostile = Hostile::new("hostile");
             let program = hostile.program();
@@ -618,8 +632,13 @@ mod tests {
             if hostile.has_program_run() {
                 fired_keys.push(key);
             }
+            // Без защиты программа запускается, иначе проверка ничего бы не доказывала.
+            hostile.call_everything_unguarded();
+            if !hostile.has_program_run() {
+                silent_keys.push(key);
+            }
         }
-        assert_eq!(fired_keys, [""; 0]);
+        assert_eq!((fired_keys, silent_keys), (vec![], vec![]));
     }
 
     #[test]

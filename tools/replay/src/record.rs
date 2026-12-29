@@ -9,13 +9,16 @@
 //! настройки                    текст файла настроек
 //!     theme = light
 //! файл src/a.txt               текст файла проекта; `повтор N` - текст N раз, {n} - номер;
-//!     alpha                    `без-перевода` - без перевода строки в конце;
+//!     alpha                    `без-перевода` - без перевода строки в конце; пустые строки
+//!                              в конце текста не считаются;
 //!                              `данные имя` - текст из `crates/pepe/tests/data/имя`
 //! сеанс                        файл прошлого сеанса: вкладки, панели; <проект> - корень
 //!     tab <проект>/src/a.txt
 //! без-проекта                  окно открыто без проекта, а каталог проекта - в списке недавних
 //! точки                        суть записи - пиксели: у кадров сверяются места и отпечаток точек
 //! git                          каталог проекта - репозиторий с одним коммитом
+//! запрос src/a.txt             открыт запрос на слияние, в котором у файла такой текст; нужен `git`
+//!     beta
 //! программы git rg             есть только эти программы
 //! выпуск 1.0.0-beta.2          редактор установлен, а последней выпущена эта версия; её изменения
 //!     Одно                     - по строке. `выпуск нет` - нет связи, `выпуск исходники` -
@@ -108,6 +111,8 @@ pub struct Recording {
     /// Суть записи - пиксели: у кадров сверяются места нарисованного и точки.
     pub checks_points: bool,
     pub git: bool,
+    /// Файлы открытого запроса на слияние и их тексты в нём; пусто - запрос не открыт.
+    pub request_files: Vec<(String, String)>,
     /// `None` - окружение не проверено.
     pub programs: Option<Vec<String>>,
     pub clipboard: Option<String>,
@@ -276,6 +281,7 @@ pub fn parse(text: &str) -> Result<Recording, String> {
         has_project: true,
         checks_points: false,
         git: false,
+        request_files: Vec::new(),
         programs: None,
         clipboard: None,
         release: None,
@@ -301,6 +307,9 @@ pub fn parse(text: &str) -> Result<Recording, String> {
         }
     }
     match is_setup_done {
+        true if !recording.request_files.is_empty() && !recording.git => {
+            Err("для `запрос` нужен `git`".into())
+        }
         true => Ok(recording),
         false => Err("нет строки ---: шагов нет".into()),
     }
@@ -336,7 +345,7 @@ fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String
     let (command, rest) = split_word(line.text);
     let allows_body = matches!(
         command,
-        "настройки" | "файл" | "сеанс" | "сервер" | "выпуск"
+        "настройки" | "файл" | "запрос" | "сеанс" | "сервер" | "выпуск"
     );
     if !allows_body && !line.body.is_empty() {
         return Err(format!("у `{command}` нет текста"));
@@ -353,6 +362,7 @@ fn parse_setup_line(recording: &mut Recording, line: &Line) -> Result<(), String
         }
         "настройки" => recording.settings = joined_body(line, ""),
         "файл" => recording.files.push(parse_file(line, rest)?),
+        "запрос" => recording.request_files.push(parse_file(line, rest)?),
         "сеанс" => recording.session = joined_body(line, ""),
         "без-проекта" => recording.has_project = false,
         "точки" => recording.checks_points = true,
@@ -503,6 +513,9 @@ fn parse_place(text: &str) -> Result<(Place, &str), String> {
         }
         "значок" => {
             let (name, rest) = split_word(rest);
+            if name.is_empty() || name.starts_with('№') {
+                return Err("значок - какой".into());
+            }
             let (number, rest) = take_number(rest)?;
             let text = name.to_owned();
 
@@ -551,6 +564,9 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
     let (delta, rest) = match (command, &words[..]) {
         ("колесо", [direction, count, rest @ ..]) => {
             let count: f64 = parse_number(count)?;
+            if count <= 0.0 {
+                return Err("колесо: число щелчков больше нуля".into());
+            }
             let delta = match *direction {
                 "вниз" => (0.0, -count),
                 "вверх" => (0.0, count),
@@ -565,7 +581,8 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
         ("колесо" | "тачпад", _) => return Err(format!("{command}: на сколько")),
         (_, words) => (None, words),
     };
-    let options = PointerOptions::parse(command, rest)?;
+    let options =
+        PointerOptions::parse(command, rest).map_err(|error| format!("{command}: {error}"))?;
     let button = options.button.unwrap_or(RecordedButton::Left);
     let modifiers = options.modifiers.unwrap_or_default();
     let click_count = options.click_count.unwrap_or(1);
@@ -598,7 +615,7 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
             delta,
             mods: modifiers,
         },
-        _ => return Err(format!("{command}: лишнее после точки")),
+        _ => return Err(format!("нет такого шага: {command}")),
     })
 }
 
@@ -761,7 +778,14 @@ fn take_quoted(text: &str) -> Result<(String, &str), String> {
     let mut content = String::new();
     while let Some(sign) = signs.next() {
         content.push(match sign {
-            '"' => return Ok((content, signs.as_str().trim_start())),
+            '"' => {
+                let rest = signs.as_str();
+                if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                    return Err(format!("нужен пробел после кавычек: {rest}"));
+                }
+
+                return Ok((content, rest.trim_start()));
+            }
             '\\' => match signs.next() {
                 Some('n') => '\n',
                 Some('t') => '\t',
@@ -898,7 +922,7 @@ mod tests {
         for (text, error) in [
             ("окно 900\n---\n", "строка 1: надо"),
             ("---\nнажать 1\n", "строка 2: нажать: не число"),
-            ("---\nщелчок 1 2 Ctr\n", "строка 2: лишнее: Ctr"),
+            ("---\nщелчок 1 2 Ctr\n", "строка 2: щелчок: лишнее: Ctr"),
             (
                 "---\nщелчок надпись \"a\n",
                 "строка 2: щелчок: надо в кавычках",
@@ -907,6 +931,15 @@ mod tests {
                 "---\nщелчок код \"a\" 3\n",
                 "строка 2: щелчок: код - \"a.txt\" 3:5",
             ),
+            (
+                "---\nщелчок надпись \"a\"№2\n",
+                "строка 2: щелчок: нужен пробел",
+            ),
+            (
+                "---\nнажать значок №2\n",
+                "строка 2: нажать: значок - какой",
+            ),
+            ("---\nнажать значок\n", "строка 2: нажать: значок - какой"),
             ("---\nкадр а\nкадр а\n", "строка 3: кадр а уже есть"),
             (
                 "---\nклавиша A\n    текст\n",
@@ -915,6 +948,7 @@ mod tests {
             ("клавиша A\n", "строка 1: в обстановке нет"),
             ("---\nразмер окна 800\n", "строка 2: размер - 800x600"),
             ("git\n", "нет строки ---"),
+            ("запрос a.txt\n    б\n---\n", "для `запрос` нужен `git`"),
         ] {
             let message = parse(text).unwrap_err();
             assert!(message.starts_with(error), "{message}");
@@ -972,6 +1006,8 @@ mod tests {
             "щелчок 10 20 Ctrl+Ctrl",
             "щелчок NaN 20",
             "колесо 10 20 вниз inf",
+            "колесо 10 20 вниз -3",
+            "колесо 10 20 вниз 0",
             "упала работа \"чтение файла\"",
         ] {
             assert!(!is_read(step), "{step}");

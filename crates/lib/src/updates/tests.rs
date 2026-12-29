@@ -556,7 +556,10 @@ fn archive_with_a_link_is_refused() {
     let home = Home::new("update-link");
     let outside = home.dir.join("чужое");
     fs::create_dir(&outside).unwrap();
-    let path = home.releases().join("link.tar.gz");
+    // Установка убирает директорию архива целиком.
+    let download = home.dir.join("загрузка");
+    fs::create_dir(&download).unwrap();
+    let path = download.join("link.tar.gz");
     let encoder = GzEncoder::new(fs::File::create(&path).unwrap(), Default::default());
     let mut archive = tar::Builder::new(encoder);
     let mut link = tar::Header::new_gnu();
@@ -680,6 +683,39 @@ fn variable_changes_the_address_but_not_the_key() {
     let source = Source::of_releases();
     assert_eq!(source.url, "http://localhost/x.json");
     assert_eq!(source.public_key, super::public_key::PUBLIC_KEY);
+}
+
+#[test]
+fn empty_variable_is_the_same_as_none() {
+    let name = "updates::tests::empty_variable_is_the_same_as_none";
+    let is_rerun = |prefix| crate::infra::util::is_rerun(prefix, name);
+    if !is_rerun("PEPE_UPDATE_URL=") {
+        assert!(!is_rerun("unset PEPE_UPDATE_URL;"));
+        return;
+    }
+    let url = Source::of_releases().url;
+    assert!(url.starts_with("https://github.com/"), "{url}");
+}
+
+/// Описание больше предела - не испорченный архив, а незапустившийся `curl` - не обрыв связи.
+#[test]
+fn refusal_to_fetch_the_description_names_its_reason() {
+    let home = Home::new("update-description");
+    let curl = home.dir.join("curl");
+    let fetch = || {
+        let source = Source {
+            url: "https://узел/latest.json".into(),
+            public_key: "ключ".into(),
+        };
+
+        source.fetch(&|_| Some(curl.clone())).unwrap_err()
+    };
+    write_program(&curl, "exit 63");
+    assert_eq!(fetch(), UpdateError::BadDescription);
+    write_program(&curl, "exit 6");
+    assert_eq!(fetch(), UpdateError::NoConnection("узел".into()));
+    fs::remove_file(&curl).unwrap();
+    assert!(matches!(fetch(), UpdateError::Other(_)));
 }
 
 #[test]

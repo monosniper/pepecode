@@ -285,7 +285,61 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "it: TextsMsg) { assert!(match it { _ => true }); }",
         "Н5:8",
     ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "name: u8) { let it: TextsMsg = make(); match it { _ => {} } }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: (u8, Arc<TextsMsg>)) { match &*it.1 { _ => {} } }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { let (.., last) = (0, 0, it); match last { _ => {} } }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { if std::matches!(it, TextsMsg::Open) {} }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { matches!(0, 0 if match it { _ => true }); }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "name: u8) { impl TextsMsg { fn is_open(&self) { match self { _ => {} } } } }",
+        "Н5:8",
+    ),
     // Имя, названное заново, - уже не сообщение.
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { let (first, .., last) = (0, it, 0); match last { _ => {} } }",
+        "",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { struct A; impl A { fn other(it: u8) { match it { _ => {} } } } }",
+        "",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { matches!(other(), Some(it) if match it { _ => true }); }",
+        "",
+    ),
     (
         "src/texts/mod.rs",
         "name: &'static str) {}",
@@ -315,6 +369,13 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "name: &'static str) {}",
         "it: TextsMsg) { if let Some(it) = other() {} match it { _ => {} } }",
         "Н5:8",
+    ),
+    // Постоянную с действиями называют и путём.
+    (
+        "src/texts/mod.rs",
+        "actions: ACTS",
+        "actions: self::ACTS",
+        "",
     ),
     // Правило 6: действие без владельца.
     ("src/exec/input.rs", "enum Action", "enum Renamed", "Н6:0"),

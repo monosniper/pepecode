@@ -190,7 +190,11 @@ impl Painter<'_> {
     /// Раскладывает начало кода `text`, которое помещается в `max_width`: это не больше `max_chars`
     /// символов, а табы и широкие знаки занимают и больше ячейки. На обрезанном краю ставится
     /// многоточие. Возвращает строку и число символов в ней.
-    fn lay_within(&self, text: &str, (max_chars, max_width): (usize, f32)) -> (Arc<Line>, usize) {
+    pub(super) fn lay_within(
+        &self,
+        text: &str,
+        (max_chars, max_width): (usize, f32),
+    ) -> (Arc<Line>, usize) {
         let scale = self.style.scale;
         let is_cut = text.chars().nth(max_chars).is_some();
         let shown_text: String = text.chars().take(max_chars).collect();

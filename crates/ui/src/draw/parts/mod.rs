@@ -31,6 +31,7 @@ mod requests;
 pub(crate) mod runs;
 mod segments;
 pub(crate) mod settings;
+mod spinner;
 pub(crate) mod status;
 pub(crate) mod surface;
 pub(crate) mod table;
@@ -43,6 +44,7 @@ pub(crate) mod viewer;
 pub(crate) mod welcome;
 
 pub use crate::draw::overlays::anchor_by;
+pub use blame::time_range;
 pub use branch_form::{BranchForm, BranchFormFocus, BranchFormLayout, BranchFormSpot};
 pub use branches::{
     BranchLine, BranchRow, BranchesLayout, BranchesSpot, BranchesView, branch_row_edges,
@@ -69,7 +71,7 @@ pub use files::{
     FilesHeaderLayout, TreeSpot, collapsed_panel_buttons, is_error_row, settings_button_rect,
     tree_field_layout, tree_node, tree_row_field_layout, tree_row_left, tree_rows,
 };
-pub use find::{FindLayout, FindSpot, FindView};
+pub use find::{FindLayout, FindSpot, FindView, switches::switch_states};
 pub use finder::grep::{GrepRow, GrepShape, GrepView, grep_rows};
 pub use finder::scope::{DIRECTORY_FIELD, MASK_FIELD, ScopeSpot, ScopeView};
 pub use finder::scope_list::{
@@ -101,7 +103,10 @@ pub use rename_preview::{
     rename_row_edges,
 };
 pub use request_panel::{RequestPanelRow, request_filter, request_row_heights};
-pub use requests::{RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_height};
+pub use requests::{
+    RequestAside, RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_edges,
+    request_row_height,
+};
 pub use runs::Run;
 pub use settings::about::{
     AboutControl, AboutRow, AboutStatus, AboutView, about_extent, about_span,
@@ -114,14 +119,15 @@ pub use settings::connections::{
 pub use settings::font_list::{FontListView, FontOption};
 pub use settings::keys::popup::{CheckTone, RecordPopup, ShortcutCheckView};
 pub use settings::keys::view::{
-    KeyChipView, KeyLineView, KeyRow, KeySearch, KeySpot, KeysView, keys_extent, keys_span,
+    KeyChipView, KeyLineView, KeyRow, KeySearch, KeySpot, KeysView, keys_extent, keys_spans,
 };
 pub use settings::layout::settings_area;
 pub use settings::view::{
     Body, Card, Control, RowPart, SETTING_ROW_HEIGHT, SETTINGS_MIN_SIZE, SelectValue, SettingRow,
-    SettingsPart, SettingsView, form_extent, form_span,
+    SettingsPart, SettingsView, form_extent, form_spans,
 };
 pub use settings::{SettingsLayout, SettingsSpot};
+pub use spinner::{SPINNER_FRAMES, spinner};
 pub use status::{STATUS_BAR_HEIGHT, Status, Tone};
 pub use table::TableText;
 pub use tabs::{

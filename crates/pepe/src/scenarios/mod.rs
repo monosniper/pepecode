@@ -23,6 +23,7 @@ mod found_bugs;
 mod frame_work;
 mod git_branches;
 mod git_changes;
+mod git_diff_gutter;
 mod git_diffs;
 mod git_head;
 mod git_history;

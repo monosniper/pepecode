@@ -8,12 +8,16 @@ use crate::draw::TextDecorations;
 
 /// Колонки слева от текста при масштабе 1, слева направо: номера строк (не уже `NUMBERS`, номер
 /// прижат к правому краю с отступом), значок реализаций, полоса git, значок свёртки, отступ текста.
+/// У сравнения прямо в тексте вместо полосы git стоит колонка знаков `SIGN`.
 const NUMBERS: f32 = 44.0;
 pub const NUMBER_PAD: f32 = 2.0;
 pub const MARK: f32 = 18.0;
 pub const GIT: f32 = 8.0;
+const SIGN: f32 = 14.0;
 pub const FOLD: f32 = 14.0;
 pub const TEXT_PAD: f32 = 6.0;
+/// Наименьшее поле по бокам знака.
+const SIGN_PAD: f32 = 1.0;
 /// Непрозрачность отметки изменения, на которую не наведён указатель.
 pub const CHANGE_MARK_ALPHA: u32 = 191;
 
@@ -65,9 +69,23 @@ pub fn gutter_width(editor: &Editor, scale: f32, cell: f32) -> f32 {
         numbers_width(count.max(1).ilog10() as usize + 1, scale, cell)
     });
 
-    old_numbers
-        + numbers_width(digits(editor), scale, cell)
-        + (MARK + GIT + FOLD + TEXT_PAD) * scale
+    old_numbers + numbers_width(digits(editor), scale, cell) + icons_width(editor, scale, cell)
+}
+
+/// Ширина колонок между номерами строк и текстом вместе с отступом текста.
+pub fn icons_width(editor: &Editor, scale: f32, cell: f32) -> f32 {
+    let change_width = match editor.old_line_count() {
+        Some(_) => sign_width(SIGN, scale, cell),
+        None => GIT * scale,
+    };
+
+    change_width + (MARK + FOLD + TEXT_PAD) * scale
+}
+
+/// Ширина колонки знаков `+` и `−`, которая при масштабе 1 занимает `width`. Знак набран шрифтом
+/// кода, чей размер настраивается отдельно: колонка не уже ячейки с полями.
+pub fn sign_width(width: f32, scale: f32, cell: f32) -> f32 {
+    (width * scale).max(cell + 2.0 * SIGN_PAD * scale)
 }
 
 /// Число цифр в номерах строк редактора.

@@ -5,8 +5,7 @@ use super::Painter;
 use crate::draw::{
     FILL_ACTIVE, FILL_HOVER, Face, FloatingShape, HAIRLINE_ALPHA, Icon, Item, Rect,
     canvas::blend,
-    file_icon,
-    icons::file_kind,
+    icons::file_look,
     overlays::{TOPLIGHT, is_dark},
 };
 
@@ -78,10 +77,12 @@ impl Painter<'_> {
 
     /// Значок типа файла `name` и его цвет. Если у типа нет своего цвета, это `default_color`.
     pub fn file_icon(&self, name: &str, default_color: u32) -> (Icon, u32) {
-        let color =
-            file_kind(name).map_or(default_color, |kind| self.style.theme.files[kind as usize]);
+        let (icon, kind) = file_look(name);
 
-        (file_icon(name), color)
+        (
+            icon,
+            kind.map_or(default_color, |kind| self.style.theme.files[kind as usize]),
+        )
     }
 
     /// Подчёркивает символы `marks` подписи `full`, от которой показано `text`: вся она или

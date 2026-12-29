@@ -1,5 +1,5 @@
 //! Значки интерфейса и типов файлов: выбирает значок и цвет по имени файла (`file_icon`,
-//! `file_kind`), рисует значки со сглаживанием и хранит их растры в кэше. Сами значки - в `set`, а
+//! `file_look`), рисует значки со сглаживанием и хранит их растры в кэше. Сами значки - в `set`, а
 //! чей какой, говорят описания языков и `assets/file_icons.toml`: таблицы из них собирает `build.rs`.
 
 mod set;
@@ -157,13 +157,13 @@ type Entry = (&'static str, Icon, Option<FileKind>);
 include!(concat!(env!("OUT_DIR"), "/file_icons.rs"));
 
 pub fn file_icon(name: &str) -> Icon {
-    entry(name).map_or(Icon::File, |&(_, icon, _)| icon)
+    file_look(name).0
 }
 
-/// Тип файла с именем `name`, по которому выбирается цвет значка. `None` - значок цвета третичного
-/// текста.
-pub(crate) fn file_kind(name: &str) -> Option<FileKind> {
-    entry(name).and_then(|&(.., kind)| kind)
+/// Значок файла с именем `name` и тип, по которому выбирается цвет значка. Без типа значок цвета
+/// третичного текста.
+pub(crate) fn file_look(name: &str) -> (Icon, Option<FileKind>) {
+    entry(name).map_or((Icon::File, None), |&(_, icon, kind)| (icon, kind))
 }
 
 /// Запись для файла с именем `name`; регистр букв не важен.
@@ -209,6 +209,7 @@ mod tests {
         assert_eq!(file_icon(".env"), Icon::Sliders);
         assert_eq!(file_icon("Dockerfile.dev"), file_icon("dockerfile"));
         assert_eq!(file_icon("dockerfile-notes.md"), file_icon("a.md"));
+        let file_kind = |name| file_look(name).1;
         assert_eq!(file_kind("a.PHP"), Some(FileKind::Php));
         assert_eq!(file_kind("x.tsx"), Some(FileKind::Script));
         assert_eq!(file_kind("x.jsx"), Some(FileKind::Script));

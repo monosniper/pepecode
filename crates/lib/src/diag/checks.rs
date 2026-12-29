@@ -500,12 +500,16 @@ fn failure(result: &ProcessOutput, remarks: &[(PathBuf, usize, String)]) -> Opti
 }
 
 /// Разбирает строку замечания `файл:строка: сообщение` или `файл:строка:столбец: сообщение`.
-/// Относительный путь отсчитывается от корня проекта.
+/// Относительный путь отсчитывается от корня проекта. Двоеточие бывает и в пути: он кончается на
+/// первом, за которым стоят номер строки и ещё двоеточие.
 fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
     let line = line.trim();
-    let (file, rest) = line.split_once(':')?;
-    let (line_number, rest) = rest.split_once(':')?;
-    let line_number = line_number.trim().parse::<usize>().ok()?;
+    let (file, line_number, rest) = line.match_indices(':').find_map(|(index, _)| {
+        let (line_number, rest) = line[index + 1..].split_once(':')?;
+        let line_number = line_number.trim().parse::<usize>().ok()?;
+
+        Some((&line[..index], line_number, rest))
+    })?;
     // Нулевую строку проверка называет, когда замечание - ко всему файлу.
     let line_number = line_number.saturating_sub(1);
     // Столбец не нужен: замечание относится ко всей строке. Число после пробела - уже сообщение.
@@ -619,6 +623,14 @@ mod tests {
         assert_eq!(
             parse(root, "src/b.php:0:1: файл не читается"),
             Some((PathBuf::from("/p/src/b.php"), 0, "файл не читается".into()))
+        );
+        assert_eq!(
+            parse(root, "a:b/c:d.php:3:7: SELECT без LIMIT"),
+            Some((
+                PathBuf::from("/p/a:b/c:d.php"),
+                2,
+                "SELECT без LIMIT".into()
+            ))
         );
         assert_eq!(parse(root, "PHP-стиль (правила):"), None);
         assert_eq!(

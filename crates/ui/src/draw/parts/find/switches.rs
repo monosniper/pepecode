@@ -17,6 +17,11 @@ pub(crate) const SWITCHES: [(SearchToggle, Icon, KeyAction); 3] = [
     (SearchToggle::Regex, Icon::Regex, KeyAction::FindRegex),
 ];
 
+/// Какие переключатели включены, в порядке `SWITCHES`.
+pub fn switch_states(is_on: impl Fn(SearchToggle) -> bool) -> [bool; 3] {
+    SWITCHES.map(|(switch, ..)| is_on(switch))
+}
+
 /// Ширина ряда переключателей.
 pub(crate) fn switches_width(scale: Scale) -> f32 {
     let count = SWITCHES.len();

@@ -134,6 +134,7 @@ impl Vcs {
         let mut lines = LineInfo {
             revision: current_revision,
             loaded_revision,
+            time_range: pepe_ui::draw::parts::time_range(&blames),
             blame: Some(Arc::new(blames)),
         };
         git::shift(&mut lines.blame, &edits, line_count);

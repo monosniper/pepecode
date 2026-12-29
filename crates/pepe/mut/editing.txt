@@ -246,6 +246,15 @@
                      if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
 -                        open_text.update_indentation(&path, &views, now);
                      }
+                     self.wrap_rest(&path, cx);
+                 }
+             }
+             ViewId::PendingWrite(path) => self.save_again(path, cx),
+
+# editing.11.55 после смены ширины таба невидимые строки большого текста перенесены по прежней
+@ texts/mod.rs
+                     }
+-                    self.wrap_rest(&path, cx);
                  }
              }
              ViewId::PendingWrite(path) => self.save_again(path, cx),

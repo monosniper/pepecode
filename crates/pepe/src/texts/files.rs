@@ -178,6 +178,7 @@ impl Texts {
             open_text.apply_disk_state(Command::Saved(state), Some(stamp), now);
             open_text.update_indentation(&target, &views, now);
         }
+        self.wrap_rest(&target, cx);
         self.read_editorconfig(cx);
         let root = cx.read::<Project>(&());
         let shown_path = root.map_or(&*target, |root| relative(&target, root));
@@ -401,6 +402,7 @@ impl Texts {
                 open_text.set_editorconfig(layer);
                 open_text.update_indentation(&path, &views, now);
             }
+            self.wrap_rest(&path, cx);
         }
     }
 

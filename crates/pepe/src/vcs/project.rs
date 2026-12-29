@@ -122,6 +122,7 @@ impl Vcs {
         self.laid_out_request = None;
         self.sync_review(cx);
         self.forget_waiting_writes(cx);
+        self.branch_switch = self.running_switch();
         self.toasts.remove(&(), cx);
         self.output.remove(&(), cx);
         self.forget_repo(cx);
@@ -203,9 +204,17 @@ impl Vcs {
             self.heading.remove(&(), cx);
             return;
         }
-        let heading = BranchLabelView {
-            branch: self.local_branches.current_branch.clone(),
-            marks: self.marks(),
+        let heading = match &self.branch_switch {
+            Some(branch_switch) => BranchLabelView {
+                branch: branch_switch.name.clone(),
+                switching_since: Some(branch_switch.started_at),
+                marks: Vec::new(),
+            },
+            None => BranchLabelView {
+                branch: self.local_branches.current_branch.clone(),
+                switching_since: None,
+                marks: self.marks(),
+            },
         };
         if self.heading.get(&()) != Some(&heading) {
             self.heading.insert((), heading, cx);
@@ -265,6 +274,7 @@ impl Vcs {
         let moved_head = old_head.zip(branches.head.clone());
         let is_remote_changed = branches.remote() != self.local_branches.remote();
         self.local_branches = branches;
+        self.forget_finished_switch();
         if is_remote_changed {
             self.forget_remote_branches(cx);
         }
@@ -486,12 +496,16 @@ impl Vcs {
         reply: Reply<RequirementAnswer>,
         cx: &mut Cx<Self>,
     ) {
-        if !matches!(reply, Reply::Answered(RequirementAnswer::Installed)) {
-            return;
+        match reply {
+            Reply::Answered(RequirementAnswer::Installed) => {
+                self.git_requirement_asked = false;
+                self.ask_local_branches(cx);
+                self.recheck_everything(cx);
+            }
+            // Ответа не было: спросить можно снова.
+            Reply::ServiceReset => self.git_requirement_asked = false,
+            _ => {}
         }
-        self.git_requirement_asked = false;
-        self.ask_local_branches(cx);
-        self.recheck_everything(cx);
     }
 
     /// На диске могло смениться всё: ответы git устарели, остальные компоненты проверяют своё сами.

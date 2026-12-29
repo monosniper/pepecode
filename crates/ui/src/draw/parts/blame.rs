@@ -8,12 +8,13 @@ use crate::{
 
 impl Painter<'_> {
     /// Рисует колонку в `rect` с рядами высотой `row_height`. У каждого ряда - верх, строка файла и первый
-    /// ли это ряд строки. Автор строки `hovered_line` под указателем. Подписаны первые ряды строк и самый верхний видимый.
+    /// ли это ряд строки. `time_range` - время самой старой и самой новой правки файла. Автор строки
+    /// `hovered_line` под указателем. Подписаны первые ряды строк и самый верхний видимый.
     pub fn authors(
         &mut self,
         rect: PixelRect,
         row_height: usize,
-        (blames, hovered_line): (&Blames, Option<usize>),
+        (blames, time_range, hovered_line): (&Blames, (u64, u64), Option<usize>),
         rows: impl Iterator<Item = (i32, usize, bool)>,
     ) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
@@ -21,7 +22,6 @@ impl Painter<'_> {
         self.out
             .fill((0.0, width as f32), 0, height, theme.background);
         let padding = PAD * scale.ui;
-        let time_range = time_range(blames);
         for (row_index, (row_top, line, is_first_row)) in rows.enumerate() {
             let blame = (blames.get(line).and_then(Option::as_ref))
                 .filter(|_| is_first_row || row_index == 0);
@@ -61,7 +61,7 @@ impl Painter<'_> {
 pub(crate) const PAD: f32 = 6.0;
 
 /// Время самой старой и самой новой правки среди строк файла, у которых есть автор.
-pub(crate) fn time_range(blames: &Blames) -> (u64, u64) {
+pub fn time_range(blames: &Blames) -> (u64, u64) {
     let times = blames.iter().flatten().map(|blame| blame.time);
 
     times.fold((u64::MAX, 0), |(oldest, newest), time| {

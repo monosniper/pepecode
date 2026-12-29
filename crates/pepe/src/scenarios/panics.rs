@@ -9,6 +9,7 @@ use pepe_lib::{config::settings::Check, diag::checks::EDIT_PAUSE};
 use super::{
     completion, file_outline, formatting,
     harness::{CLOSE, Harness, editor_components, in_both_orders},
+    hover,
     probes::{ObserverLog, ObserverProbeMsg, TextPresence},
     symbol_rename, updates,
 };
@@ -476,7 +477,7 @@ fn click_preview(h: &mut Harness) {
 /// бывает.
 fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, &'static str> {
     const NO_AREA: &str = "областей нет";
-    const NO_DEADLINE: &str = "своего срока нет";
+    const NO_DEADLINE: &str = "по сроку делать нечего: своего нет или он только кадр";
     const NO_WATCH: &str = "ни за чем не следит";
 
     Ok(match (component, call) {
@@ -709,6 +710,10 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Servers, ComponentCall::Deadline) => (edit_text, wait_typing_pause),
         (ComponentId::Diag, ComponentCall::Deadline) => (open_with_check, type_and_pause),
         (ComponentId::Search, ComponentCall::Deadline) => (open_text, search_project),
+        (ComponentId::Hints, ComponentCall::Deadline) => (
+            hover::answer_empty_once,
+            hover::wait_for_the_repeated_question,
+        ),
         (ComponentId::Panes, ComponentCall::Deadline) => (open_and_drag_tab, |h| h.wait(1000)),
         (ComponentId::Texts, ComponentCall::Deadline) => {
             return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
@@ -716,7 +721,24 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Status, ComponentCall::Deadline) => {
             return Err("срок - только кадр знака, доставлять ему нечего");
         }
-        (_, ComponentCall::Deadline) => return Err(NO_DEADLINE),
+        (
+            ComponentId::Changes
+            | ComponentId::Completion
+            | ComponentId::Config
+            | ComponentId::Diffs
+            | ComponentId::FileOps
+            | ComponentId::FileOutline
+            | ComponentId::Highlighting
+            | ComponentId::History
+            | ComponentId::Layout
+            | ComponentId::Popup
+            | ComponentId::Preview
+            | ComponentId::Requirements
+            | ComponentId::SettingsScreen
+            | ComponentId::SymbolRename
+            | ComponentId::UnsavedChanges,
+            ComponentCall::Deadline,
+        ) => return Err(NO_DEADLINE),
 
         (ComponentId::History, ComponentCall::ComputeView) => return Err("видов нет"),
         (ComponentId::UnsavedChanges, ComponentCall::ComputeView) => (edit_text, quit_during_save),
@@ -769,7 +791,35 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         (ComponentId::Popup, ComponentCall::Paint) => (edit_text, cancel_quit),
         (ComponentId::Disk, ComponentCall::Subscribed) => (open_text, switch_project),
         (ComponentId::Servers, ComponentCall::Subscribed) => (do_nothing, open_file),
-        (_, ComponentCall::Subscribed) => return Err("подписок нет"),
+        (
+            ComponentId::Changes
+            | ComponentId::Completion
+            | ComponentId::Config
+            | ComponentId::Diag
+            | ComponentId::Diffs
+            | ComponentId::FileOps
+            | ComponentId::FileOutline
+            | ComponentId::Files
+            | ComponentId::Formatting
+            | ComponentId::Highlighting
+            | ComponentId::Hints
+            | ComponentId::History
+            | ComponentId::Layout
+            | ComponentId::Nav
+            | ComponentId::Panes
+            | ComponentId::Popup
+            | ComponentId::Preview
+            | ComponentId::Requirements
+            | ComponentId::Search
+            | ComponentId::Session
+            | ComponentId::SettingsScreen
+            | ComponentId::Status
+            | ComponentId::SymbolRename
+            | ComponentId::Texts
+            | ComponentId::UnsavedChanges
+            | ComponentId::Viewers,
+            ComponentCall::Subscribed,
+        ) => return Err("подписок нет"),
         (ComponentId::Session, ComponentCall::Handle) => (open_text, |h| {
             let root = h.path("другой");
             std::fs::create_dir_all(&root).unwrap();

@@ -93,7 +93,7 @@ impl RowLayout<'_> {
         let (ui, gutter, line) = (self.style.scale.ui, self.grid.gutter, row.line);
         let is_first_row = row.row_in_line == 0;
         let gutter_right = gutter - TEXT_PAD * ui;
-        let icons_left = gutter - (MARK + GIT + FOLD + TEXT_PAD) * ui;
+        let icons_left = self.icons_left();
         let interfaces = &decorations.interface_names;
         let has_interface = || {
             interfaces
@@ -636,6 +636,7 @@ impl Texts {
         let Some((open_text, rect)) = self.open_texts.get_mut(path, cx).zip(rect) else {
             return;
         };
+        // Место берётся до прокрутки: после неё курсор у правого края вставал бы за край и пропадал.
         let caret_position =
             open_text.caret_position_at(clamp_to(at, rect), rect, cx.now, &cx.views());
         if let Some(seconds) = autoscroll_seconds {

@@ -24,7 +24,7 @@
 //! - в корзину убирает и из неё возвращает крейт `trash`: на Linux это корзина freedesktop, на
 //!   Windows - системная, а на macOS возврата нет (`trash`, `restore`);
 //! - шрифты системы находит `fontdb` в каталогах шрифтов каждой ОС (`system_fonts`);
-//! - за каталогами следит inotify (`Watcher`, `FileChange`);
+//! - за каталогами следит inotify (`Watcher`, `WatchScope`, `FileChange`);
 //! - приоритет процесса понижает `nice` (`low_priority`);
 //! - группу процессов создаёт `process_group`, просит завершиться сигнал TERM и убивает KILL
 //!   (`own_group`, `terminate_group`, `kill_group`);
@@ -111,6 +111,15 @@ impl SaveDialog {
             name: crate::infra::util::name(path),
         }
     }
+}
+
+/// О чём сообщает слежка за каталогом.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WatchScope {
+    /// Только о том, что переименован он сам. Перемены внутри него поток слежки не будят.
+    Location,
+    /// Обо всём, что лежит прямо в нём, и о нём самом.
+    Contents,
 }
 
 /// Образец своей проверки кода на языке командной оболочки.

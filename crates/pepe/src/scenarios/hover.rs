@@ -480,6 +480,18 @@ fn point_after_edit(h: &mut Harness) {
     h.settle();
 }
 
+/// Сервер отвечает пустотой только на первый вопрос о слове.
+pub(super) fn answer_empty_once(h: &mut Harness) {
+    answer_after_empty(h, 1);
+}
+
+/// Получает пустой ответ о слове сразу после правки и ждёт срока, в который вопрос повторяется.
+pub(super) fn wait_for_the_repeated_question(h: &mut Harness) {
+    point_after_edit(h);
+    h.advance_and_wake(HOVER_RETRY_DELAYS[0]);
+    h.settle();
+}
+
 /// Сервер, который ещё читает правку, отвечает пустотой: вопрос повторяется, и подсказка
 /// появляется сама, а после ответа больше ничего не спрашивается.
 #[test]

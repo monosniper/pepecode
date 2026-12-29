@@ -28,14 +28,14 @@ pub struct Symbol {
 /// Читает структуру файла `text` из ответа `result` по порядку, вложенные части - сразу за внешней.
 /// Сервер присылает дерево `DocumentSymbol` или список `SymbolInformation`: в списке вложенность
 /// видна по местам. Позиции UTF-16 переводятся в символы.
-pub fn symbols(result: Option<DocumentSymbolResponse>, text: &Snapshot) -> Vec<Symbol> {
+pub fn symbols(result: Option<&DocumentSymbolResponse>, text: &Snapshot) -> Vec<Symbol> {
     let mut symbols = Vec::new();
     match result {
         Some(DocumentSymbolResponse::Nested(tree)) => {
             (tree.iter()).for_each(|symbol| collect(symbol, 0, text, &mut symbols));
         }
         Some(DocumentSymbolResponse::Flat(list)) => {
-            symbols.extend(list.into_iter().map(|it| flat_symbol(it, text)));
+            symbols.extend(list.iter().map(|it| flat_symbol(it, text)));
             symbols.sort_by_key(|symbol| (symbol.start, Reverse(symbol.end)));
             let mut outer_ends: Vec<TextPosition> = Vec::new();
             for symbol in &mut symbols {
@@ -65,7 +65,7 @@ fn collect(node: &DocumentSymbol, depth: usize, text: &Snapshot, symbols: &mut V
 }
 
 /// Часть из списка без вложенности. Место имени сервер в нём не называет: оно ищется в тексте.
-fn flat_symbol(symbol: SymbolInformation, text: &Snapshot) -> Symbol {
+fn flat_symbol(symbol: &SymbolInformation, text: &Snapshot) -> Symbol {
     let range = symbol.location.range;
     let utf16_range = (utf16_position(range.start), utf16_position(range.end));
     let name_start = match is_name_range(&symbol.name, utf16_range) {
@@ -77,7 +77,7 @@ fn flat_symbol(symbol: SymbolInformation, text: &Snapshot) -> Symbol {
     let name_start = Position::new(name_start.line as u32, name_start.column as u32);
 
     Symbol {
-        name: symbol.name,
+        name: symbol.name.clone(),
         kind: symbol.kind,
         start: text_position(range.start, text),
         end: text_position(range.end, text),
@@ -167,7 +167,7 @@ mod tests {
     fn read(answer: Value, buffer: &pepe_core::Buffer) -> Vec<Symbol> {
         let parsed = crate::lsp::parse::<lsp_types::request::DocumentSymbolRequest>(answer);
 
-        symbols(parsed.flatten(), &buffer.snapshot())
+        symbols(parsed.flatten().as_ref(), &buffer.snapshot())
     }
 
     /// Образцы ответа из спецификации: дерево `DocumentSymbol[]` и плоский

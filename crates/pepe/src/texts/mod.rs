@@ -204,6 +204,7 @@ impl Component for Texts {
                     let is_same_kind = old_kind == open_text.content_kind(&path);
                     open_text.set_detected_indentation(detected_indentation);
                     open_text.update_indentation(&path, &views, now);
+                    self.wrap_rest(&path, cx);
                     // После перечитывания мигание начинается заново.
                     self.blink_start = Some(cx.now);
                     if !is_same_kind {
@@ -397,6 +398,7 @@ impl Component for Texts {
                     if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
                         open_text.update_indentation(&path, &views, now);
                     }
+                    self.wrap_rest(&path, cx);
                 }
             }
             ViewId::PendingWrite(path) => self.save_again(path, cx),

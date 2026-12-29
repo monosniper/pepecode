@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use pepe_core::TextPosition;
-use pepe_lib::search::project_search::{CONTEXT_CHARS, MAX_SEARCHED_FILE_SIZE};
+use pepe_lib::{
+    infra::panics::internal_error,
+    search::project_search::{CONTEXT_CHARS, MAX_SEARCHED_FILE_SIZE},
+};
 use pepe_ui::{
     draw::{
         Item,
@@ -581,11 +584,14 @@ fn panicked_or_cut_walk_is_survived() {
         h.work();
         let expected_message = Phrase::WalkLimit(pepe_lib::search::files::MAX_FILES).to_string();
         assert_eq!(h.notice().map(|it| it.0), Some(&*expected_message));
+        let count = h.prompt().unwrap().rows.unwrap().count;
+        assert!(count > 0);
         std::fs::write(h.path("упадёт.txt"), "").unwrap();
         h.watched(&["упадёт.txt"]);
         h.work();
         assert!(!is_searching(h));
-        assert_eq!(h.prompt().unwrap().rows.unwrap().count, 0);
+        assert_eq!(h.notice().map(|it| it.0), Some(internal_error()));
+        assert_eq!(h.prompt().unwrap().rows.unwrap().count, count);
         std::fs::remove_file(h.path("упадёт.txt")).unwrap();
         h.watched(&["упадёт.txt"]);
         h.work();

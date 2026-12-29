@@ -45,25 +45,49 @@ pub fn markdown(contents: HoverContents) -> String {
     }
 }
 
+/// Ограждение, с которого начинается строка `line`: три и больше знаков ` или ~. Текст в обратных
+/// кавычках с ``` посреди строки блока не открывает.
+fn fence(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let sign = line.chars().next().filter(|sign| "`~".contains(*sign))?;
+    let (fence, rest) = line.split_at(line.len() - line.trim_start_matches(sign).len());
+
+    (fence.len() >= 3 && !(sign == '`' && rest.contains(sign))).then_some(fence)
+}
+
+/// Закрывает ли строка `line` блок, открытый ограждением `open_fence`: знак тот же, их не меньше, и
+/// за ними ничего нет.
+fn closes(line: &str, open_fence: &str) -> bool {
+    fence(line).is_some_and(|fence| fence.starts_with(open_fence) && line.trim() == fence)
+}
+
+/// Может ли в разметке быть блок кода.
+pub fn may_have_code(markup: &str) -> bool {
+    markup.contains("```") || markup.contains("~~~")
+}
+
 /// Есть ли в разметке ответа текст помимо блоков кода и черт между ними.
 pub fn has_description(markup: &str) -> bool {
-    let mut is_in_code = false;
+    let mut open_fence = None;
     markup.lines().any(|line| {
         let line = line.trim();
-        if line.starts_with("```") {
-            is_in_code = !is_in_code;
+        if let Some(fence) = open_fence {
+            open_fence = (!closes(line, fence)).then_some(fence);
 
             return false;
         }
+        open_fence = fence(line);
 
-        !is_in_code && !line.is_empty() && line.chars().any(|char| !matches!(char, '-' | '*' | '_'))
+        open_fence.is_none()
+            && !line.is_empty()
+            && line.chars().any(|char| !matches!(char, '-' | '*' | '_'))
     })
 }
 
-/// Язык блока кода, который открывает строка `fence`: ` ```rust,no_run `. Без имени это язык файла
+/// Язык блока кода, который открывает строка `line`: ` ```rust,no_run `. Без имени это язык файла
 /// `file_language`, а у незнакомого имени языка нет.
-fn block_language(fence: &str, file_language: Option<Language>) -> Option<Language> {
-    let name = fence.trim().trim_start_matches('`').trim_start();
+fn block_language(line: &str, file_language: Option<Language>) -> Option<Language> {
+    let name = line.trim().trim_start_matches(['`', '~']).trim_start();
     let name = name.split([',', ' ', '{']).next().unwrap_or_default();
 
     match name.is_empty() {
@@ -72,28 +96,33 @@ fn block_language(fence: &str, file_language: Option<Language>) -> Option<Langua
     }
 }
 
-/// Разбивает разметку на строки подсказки. Код из блоков ``` раскрашивается по языку блока, а если
-/// он не назван, - по языку файла, остальной текст остаётся разметкой Markdown, а несколько пустых
-/// строк подряд сливаются в одну.
+/// Разбивает разметку на строки подсказки. Код из блоков ``` и ~~~ раскрашивается по языку блока, а
+/// если он не назван, - по языку файла, остальной текст остаётся разметкой Markdown, а несколько
+/// пустых строк подряд сливаются в одну.
 pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     let mut lines: Vec<InfoLine> = Vec::new();
-    let mut open_block: Option<(Vec<String>, Option<Language>)> = None;
+    let mut open_block: Option<(&str, Vec<String>, Option<Language>)> = None;
     for source_line in text.lines() {
-        if source_line.trim_start().starts_with("```") {
-            match open_block.take() {
-                Some((block, language)) => lines.extend(highlight_block(&block, language)),
-                None => open_block = Some((Vec::new(), block_language(source_line, language))),
+        if let Some((open_fence, mut block, block_language)) = open_block.take() {
+            match closes(source_line, open_fence) {
+                true => lines.extend(highlight_block(&block, block_language)),
+                false => {
+                    block.push(source_line.to_owned());
+                    open_block = Some((open_fence, block, block_language));
+                }
             }
             continue;
         }
-        if let Some((block, _)) = &mut open_block {
-            block.push(source_line.to_owned());
+        if let Some(fence) = fence(source_line) {
+            open_block = Some((fence, Vec::new(), block_language(source_line, language)));
             continue;
         }
-        let line_text = source_line.to_owned();
         // В шрифте редактора нет эмодзи, а PHPantom ставит 📦 перед именем пакета.
-        let line_text: String = line_text.chars().filter(|char| !is_emoji(*char)).collect();
-        let line_text = match source_line.contains('\u{1F4E6}') {
+        let line_text: String = source_line
+            .chars()
+            .filter(|char| !is_emoji(*char))
+            .collect();
+        let line_text = match source_line.trim_start().starts_with('\u{1F4E6}') {
             true => Phrase::Package(&line_text.trim()).to_string(),
             false => line_text,
         };
@@ -115,7 +144,7 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             code: false,
         });
     }
-    if let Some((block, language)) = open_block {
+    if let Some((_, block, language)) = open_block {
         lines.extend(highlight_block(&block, language));
     }
     while lines.last().is_some_and(|line| line.text.is_empty()) {
@@ -383,10 +412,40 @@ mod tests {
         );
     }
 
+    /// Блок закрывает только такое же ограждение или длиннее: внутри бывают другие.
+    #[test]
+    fn block_is_closed_by_its_own_fence() {
+        let shown = |markup: &str| -> Vec<(String, bool)> {
+            let lines = lines(markup, None).into_iter();
+
+            lines.map(|line| (line.text, line.code)).collect()
+        };
+        let line = |text: &str, code| (text.to_owned(), code);
+        for (open, inner, close) in [
+            ("~~~~", "```", "~~~~"),
+            ("````", "```", "`````"),
+            ("```", "~~~", "```"),
+            ("```", "```rust", "```"),
+        ] {
+            let markup = format!("{open}\n{inner}\nкод\n{close}\nтекст");
+            let expected = [line(inner, true), line("код", true), line("текст", false)];
+            assert_eq!(shown(&markup), expected, "{markup}");
+            assert!(may_have_code(&markup));
+            assert!(has_description(&markup), "{markup}");
+            assert!(!has_description(markup.trim_end_matches("\nтекст")));
+        }
+        assert_eq!(
+            shown("```код``` в строке"),
+            [line("```код``` в строке", false)]
+        );
+    }
+
     #[test]
     fn package_mark_is_spelled_out() {
         let package = lines_of("\u{1F4E6} symfony/validator");
         assert_eq!(package, ["пакет: symfony/validator"]);
+        let text = lines_of("Собирает \u{1F4E6} из файлов");
+        assert_eq!(text, ["Собирает  из файлов"]);
     }
 
     fn lines_of(text: &str) -> Vec<String> {

@@ -8,7 +8,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::harness::{Harness, in_both_orders};
+use super::harness::{ClipboardFailure, Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentCall, ComponentId,
@@ -118,7 +118,7 @@ fn clipboard_error_is_reported_as_it_is() {
             let message = Phrase::Clipboard(&error).to_string();
             assert_eq!(h.notice(), Some((&*message, Tone::Error)));
         };
-        h.break_clipboard("дисплей закрыт");
+        h.break_clipboard(ClipboardFailure::Error("дисплей закрыт"));
         h.key("Ctrl+V");
         h.work();
         assert_error(h, "дисплей закрыт");
@@ -127,7 +127,7 @@ fn clipboard_error_is_reported_as_it_is() {
         h.work();
         assert_error(h, "дисплей закрыт");
         h.key("Esc");
-        h.break_clipboard("");
+        h.break_clipboard(ClipboardFailure::Panic);
         h.key("Ctrl+V");
         h.work();
         assert_error(h, t(UiText::ClipboardStopped));

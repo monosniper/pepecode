@@ -29,7 +29,7 @@ use pepe_ui::{
 };
 use serde_json::Value;
 
-use super::harness::{self, Harness, MAX_WORK_ROUNDS, in_both_orders};
+use super::harness::{self, Harness, in_both_orders};
 use crate::{
     exec::{
         input::Button,
@@ -39,10 +39,10 @@ use crate::{
     preview::view::{PreviewPane, preview_area},
     system::{
         CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
-        FormatError, FormatJob, HighlightRequest, InstallResult, Installable, MergeRequest,
-        ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestInfo,
-        Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent, ServerStart, System, Trash,
-        UnpackedArchive, WatchEvent, WriteError,
+        FormatError, FormatJob, HighlightRequest, InfoRefusal, InstallResult, Installable,
+        MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement,
+        RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent, ServerStart,
+        System, Trash, UnpackedArchive, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -251,6 +251,9 @@ impl System for PanickingSystem {
     ) -> Result<FileStamp, WriteError> {
         panic_always()
     }
+    fn read_settings(&self, _: &Path) -> io::Result<String> {
+        panic_always()
+    }
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
         panic_always()
     }
@@ -406,7 +409,12 @@ impl System for PanickingSystem {
     fn checkout(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
         panic_always()
     }
-    fn request_info(&self, _: &MergeRequest, _: &str) -> Result<Option<RequestInfo>, String> {
+    fn request_info(
+        &self,
+        _: &MergeRequest,
+        _: &str,
+        _: &dyn Fn(),
+    ) -> Result<Option<RequestInfo>, InfoRefusal> {
         panic_always()
     }
     fn prepare_request(
@@ -466,25 +474,15 @@ impl System for PanickingSystem {
 /// случилось.
 fn work_losing_thread(h: &mut Harness, lost_work: &str) -> usize {
     let mut lost_count = 0;
-    for _ in 0..MAX_WORK_ROUNDS {
-        let works = h.exec.take_works();
-        let is_idle = works.is_empty();
-        let finished_works = works
-            .into_iter()
-            .map(|work| match work.name() == Some(lost_work) {
-                true => {
-                    lost_count += 1;
-                    work.run(&PanickingSystem)
-                }
-                false => work.run(&*h.system),
-            });
-        let finished_works: Vec<_> = finished_works.collect();
-        h.finish(finished_works);
-        if !h.exec.receive_background() && is_idle {
-            return lost_count;
+    h.work_with(|system, work| match work.name() == Some(lost_work) {
+        true => {
+            lost_count += 1;
+            work.run(&PanickingSystem)
         }
-    }
-    panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов");
+        false => work.run(system),
+    });
+
+    lost_count
 }
 
 /// Если поток кадра видео потерян, вкладка сообщает "кадр не получен" и больше ничего не ждёт.
@@ -539,20 +537,12 @@ fn binary_file_without_its_own_view_tells_its_format_and_size() {
 /// Исполняет работы до конца и возвращает, сколько из них разбирали предпросмотр.
 fn count_preview_works(h: &mut Harness) -> usize {
     let mut count = 0;
-    for _ in 0..MAX_WORK_ROUNDS {
-        let works = h.exec.take_works();
-        let is_idle = works.is_empty();
-        count += works
-            .iter()
-            .filter(|it| it.name() == Some("preview"))
-            .count();
-        let finished_works: Vec<_> = works.into_iter().map(|work| work.run(&*h.system)).collect();
-        h.finish(finished_works);
-        if !h.exec.receive_background() && is_idle {
-            return count;
-        }
-    }
-    panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов");
+    h.work_with(|system, work| {
+        count += usize::from(work.name() == Some("preview"));
+        work.run(system)
+    });
+
+    count
 }
 
 /// Скрытый предпросмотр не разбирает набранное. Когда его показывают снова, он один раз разбирает

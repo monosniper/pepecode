@@ -61,6 +61,7 @@ use crate::{
     system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
 };
+use branch_actions::BranchSwitch;
 use branch_form::{BranchFormState, FORM_AREA};
 use branches::{BRANCHES_AREA, Branches};
 use lfs::{FoundLfsPointers, Pull};
@@ -80,6 +81,7 @@ use writes::{Purpose, RunningWrite, WaitingWrites};
 
 const STATUS_DEADLINE: &str = "состояния файлов";
 const SCROLL_DEADLINE: &str = "движение списка";
+const REQUEST_TITLE_DEADLINE: &str = "кадр загрузки названия запроса";
 
 const STATUSES: RequestSlot = RequestSlot::new("status");
 const LOCAL_BRANCHES: RequestSlot = RequestSlot::new("heads");
@@ -95,6 +97,9 @@ struct LineInfo {
     loaded_revision: u64,
     /// `None` - git ещё не спрошен; пустой список - авторов у строк нет.
     blame: Option<Arc<Blames>>,
+    /// Время самой старой и самой новой правки в ответе git: по ним красится колонка авторов. От
+    /// правок текста цвета не меняются.
+    time_range: (u64, u64),
 }
 
 #[derive(Default)]
@@ -146,6 +151,8 @@ pub struct Vcs {
     opened_count: u64,
     /// Ширина колонки авторов, выбранная перетаскиванием; `None` - обычная.
     authors_width: Option<f32>,
+    /// Переключение ветки, которое видно в заголовке.
+    branch_switch: Option<BranchSwitch>,
     /// Идущая запись и те, что её ждут.
     running_write: TrackedMap<RunningWrite>,
     waiting_writes: WaitingWrites,
@@ -427,7 +434,10 @@ impl Component for Vcs {
             VcsMsg::LocalBranches(Answer::Cached(branches) | Answer::Fresh(branches)) => {
                 self.local_branches_received(branches, cx)
             }
-            VcsMsg::LocalBranches(Answer::Failed) => {}
+            VcsMsg::LocalBranches(Answer::Failed) => {
+                self.forget_finished_switch();
+                self.publish_heading(cx);
+            }
             VcsMsg::HeadMoved { root, answer } => self.head_moved(&root, answer, cx),
             VcsMsg::Statuses(request, answer) => self.statuses_received(request, answer, cx),
             VcsMsg::LfsPointersFound(folder, answer) => {
@@ -448,6 +458,7 @@ impl Component for Vcs {
             VcsMsg::NeighbourFile(path, step) => self.open_neighbour_file(Some(&path), step, cx),
             VcsMsg::RecentRequests(answer) => self.recent_requests_received(answer, cx),
             VcsMsg::RequestsKept => {}
+            VcsMsg::RequestInfoAsked(link) => self.request_info_asked(&link, cx),
             VcsMsg::RequestInfoReceived(link, answer) => {
                 self.request_info_received(link, answer, cx)
             }
@@ -606,8 +617,10 @@ impl Component for Vcs {
             }
             return;
         };
-        let blames = self.lines.get(path).and_then(|it| it.blame.as_ref());
-        let (Some(blames), Some(viewport)) = (blames, views.read::<Viewport>(path)) else {
+        let lines = self.lines.get(path);
+        let blames = lines.and_then(|it| Some((it.blame.as_ref()?, it.time_range)));
+        let (Some((blames, time_range)), Some(viewport)) = (blames, views.read::<Viewport>(path))
+        else {
             return;
         };
         let rows = viewport
@@ -627,7 +640,8 @@ impl Component for Vcs {
         let grab_width = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
         let column_area = Rect::new(rect.x, rect.y, rect.width - grab_width, rect.height).area();
         painter.part(column_area, |painter| {
-            painter.authors(column_area, style.line(), (blames, hovered_line), rows)
+            let authors = (&**blames, time_range, hovered_line);
+            painter.authors(column_area, style.line(), authors, rows)
         });
     }
 
@@ -676,7 +690,12 @@ impl Component for Vcs {
             redraw: RedrawNeed::Nothing,
             name: STATUS_DEADLINE,
         });
-        Deadline::nearest([scroll, status])
+        let title = self.request_title_deadline(now).map(|at| Deadline {
+            at,
+            redraw: RedrawNeed::AtDeadline,
+            name: REQUEST_TITLE_DEADLINE,
+        });
+        Deadline::nearest([scroll, status, title])
     }
 
     /// Сбрасывает отложенный вопрос, окошки и ждущие записи. Ветки, корень, сведения о строках,
@@ -714,6 +733,7 @@ impl Component for Vcs {
         };
         self.schedule_statuses(cx);
         self.ask_review(cx);
+        self.restore_branch_switch(cx);
         // Ответ отброшен, а копия уже могла переключиться: раскладка повторяется.
         if let Some(request) = self.laid_out_request.take() {
             self.lay_out_request(request, cx);

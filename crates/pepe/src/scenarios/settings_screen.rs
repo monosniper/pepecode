@@ -16,7 +16,7 @@ use pepe_ui::{
 
 use super::{
     appearance, formatting,
-    harness::{HEIGHT, Harness, WIDTH, in_both_orders},
+    harness::{ClipboardFailure, HEIGHT, Harness, WIDTH, in_both_orders},
 };
 use crate::{
     config::view::{CurrentSettings, Keymap, WrapSetting},
@@ -843,7 +843,7 @@ fn refusal_of_the_clipboard_is_named() {
     in_both_orders(&[], |h| {
         h.key("Ctrl+Comma");
         h.click_label(&SCREEN, t(UiText::SectionKeys));
-        h.break_clipboard("сломан");
+        h.break_clipboard(ClipboardFailure::Error("сломан"));
         h.key("Ctrl+V");
         h.settle();
         let notice = h.notice().map(|it| it.0.to_owned());
@@ -890,8 +890,8 @@ fn gitlab_host_comes_from_the_remote() {
         );
         assert!(texts.contains(&"git.example.org".into()), "{texts:?}");
         assert!(texts.contains(&Phrase::SshWorks(&"d.belov").to_string()));
-        assert!(texts.contains(&t(UiText::Connected).into()));
-        assert!(!texts.contains(&t(UiText::NotSet).into()));
+        assert!(texts.contains(&t(UiText::Connected).into()), "{texts:?}");
+        assert!(!texts.contains(&t(UiText::NotSet).into()), "{texts:?}");
         assert!(
             !texts.contains(&t(UiText::Disconnect).into()),
             "отключать нечего"
@@ -931,8 +931,8 @@ fn without_a_host_only_the_address_is_asked() {
         h.settle();
         let texts = connection_texts(h);
         assert!(texts.contains(&t(UiText::GitlabGroup).into()), "{texts:?}");
-        assert!(texts.contains(&t(UiText::NotSet).into()));
-        assert!(!texts.contains(&t(UiText::AccessToken).into()));
+        assert!(texts.contains(&t(UiText::NotSet).into()), "{texts:?}");
+        assert!(!texts.contains(&t(UiText::AccessToken).into()), "{texts:?}");
         let check_again = texts.iter().filter(|it| *it == t(UiText::CheckAgain));
         assert_eq!(check_again.count(), 1, "только у GitHub: {texts:?}");
     });
@@ -949,9 +949,9 @@ fn typed_token_is_kept_in_the_keyring() {
         h.settle();
         let texts = connection_texts(h);
         assert!(texts.contains(&t(UiText::WithoutToken).into()), "{texts:?}");
-        assert!(texts.contains(&t(UiText::TokenHint).into()));
-        assert!(texts.contains(&t(UiText::CreateToken).into()));
-        assert!(texts.contains(&t(UiText::Disconnect).into()));
+        assert!(texts.contains(&t(UiText::TokenHint).into()), "{texts:?}");
+        assert!(texts.contains(&t(UiText::CreateToken).into()), "{texts:?}");
+        assert!(texts.contains(&t(UiText::Disconnect).into()), "{texts:?}");
         h.click_label(&SCREEN, "glpat-…");
         h.settle();
         h.type_in("glpat-секрет-3f9a");
@@ -961,7 +961,10 @@ fn typed_token_is_kept_in_the_keyring() {
         assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
         let until = Phrase::TokenUntil((2027, 3, 14)).to_string();
         assert!(texts.contains(&until), "{texts:?}");
-        assert!(!texts.contains(&t(UiText::WithoutToken).into()));
+        assert!(
+            !texts.contains(&t(UiText::WithoutToken).into()),
+            "{texts:?}"
+        );
         assert!(!settings_text(h).contains("секрет"));
     });
 }
@@ -996,7 +999,7 @@ fn refused_token_stays_in_the_field_with_the_reason() {
         assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
         let reason = Phrase::TokenNotSaved(&"связка ключей заперта").to_string();
         assert!(texts.contains(&reason), "{texts:?}");
-        assert!(!texts.contains(&t(UiText::Install).into()));
+        assert!(!texts.contains(&t(UiText::Install).into()), "{texts:?}");
         h.refuse_keyring(None);
     });
 }
@@ -1086,9 +1089,13 @@ fn key_is_checked_again_on_request() {
         h.click_label(&SCREEN, t(UiText::CheckAgain));
         let texts = connection_texts(h);
         assert!(texts.contains(&t(UiText::CheckingSsh).into()), "{texts:?}");
-        assert!(texts.contains(&t(UiText::ConnectionChecking).into()));
+        assert!(
+            texts.contains(&t(UiText::ConnectionChecking).into()),
+            "{texts:?}"
+        );
         h.settle();
-        assert!(connection_texts(h).contains(&refused));
+        let texts = connection_texts(h);
+        assert!(texts.contains(&refused), "{texts:?}");
     });
 }
 
@@ -1251,7 +1258,7 @@ fn github_key_works_under_the_login_from_ssh() {
         let texts = connection_texts(h);
         assert!(texts.contains(&t(UiText::GithubGroup).into()), "{texts:?}");
         assert!(texts.contains(&Phrase::SshWorks(&"monosniper").to_string()));
-        assert!(texts.contains(&t(UiText::Connected).into()));
+        assert!(texts.contains(&t(UiText::Connected).into()), "{texts:?}");
         assert!(texts.contains(&Phrase::GhSignedIn(&"monosniper").to_string()));
         let checked = texts
             .iter()
@@ -1274,8 +1281,11 @@ fn github_without_a_connection_is_not_connected() {
         let texts = connection_texts(h);
         let unreachable = format!("{}: {refused}", t(UiText::SshUnreachable));
         assert!(texts.contains(&unreachable), "{texts:?}");
-        assert!(texts.contains(&t(UiText::GitlabUnreachable).into()));
-        assert!(texts.contains(&t(UiText::GhSignedOut).into()));
+        assert!(
+            texts.contains(&t(UiText::GitlabUnreachable).into()),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&t(UiText::GhSignedOut).into()), "{texts:?}");
     });
 }
 
@@ -1308,7 +1318,8 @@ fn github_is_checked_again_on_request() {
         ));
         h.key("Ctrl+Shift+Comma");
         h.settle();
-        assert!(connection_texts(h).contains(&t(UiText::NotConnected).into()));
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::NotConnected).into()), "{texts:?}");
         h.answer_github(github(
             Ok("monosniper"),
             GhLogin::SignedIn("monosniper".into()),
@@ -1316,7 +1327,10 @@ fn github_is_checked_again_on_request() {
         h.click_label(&SCREEN, t(UiText::CheckAgain));
         let texts = connection_texts(h);
         assert!(texts.contains(&t(UiText::CheckingSsh).into()), "{texts:?}");
-        assert!(texts.contains(&t(UiText::ConnectionChecking).into()));
+        assert!(
+            texts.contains(&t(UiText::ConnectionChecking).into()),
+            "{texts:?}"
+        );
         h.settle();
         let texts = connection_texts(h);
         assert!(
@@ -1532,7 +1546,8 @@ fn connections_key_goes_to_its_section() {
         assert_eq!(selected_row(h).map(|it| it.0), Some(0));
         h.key("Ctrl+Shift+Comma");
         h.settle();
-        assert!(connection_texts(h).contains(&t(UiText::GitlabGroup).into()));
+        let texts = connection_texts(h);
+        assert!(texts.contains(&t(UiText::GitlabGroup).into()), "{texts:?}");
         h.key("Ctrl+Shift+Comma");
         h.settle();
         assert!(!h.is_visible(&SCREEN));

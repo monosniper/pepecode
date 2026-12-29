@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pepe_ui::draw::parts::Tone;
 
@@ -9,6 +9,18 @@ use crate::exec::{
 
 /// Сколько показывается один кадр вращающегося значка работы.
 pub(crate) const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
+
+/// Номер кадра вращения в момент `now` у значка, показанного в момент `since`.
+pub(crate) fn spinner_frame(since: Instant, now: Instant) -> u32 {
+    let elapsed = now.saturating_duration_since(since);
+
+    (elapsed.as_millis() / SPINNER_INTERVAL.as_millis()) as u32
+}
+
+/// Когда сменится кадр вращения, который виден в момент `now`.
+pub(crate) fn next_spinner_frame(since: Instant, now: Instant) -> Instant {
+    since + SPINNER_INTERVAL * (spinner_frame(since, now) + 1)
+}
 
 pub const STATUS_AREA: AreaKey = AreaKey {
     component: ComponentId::Status,

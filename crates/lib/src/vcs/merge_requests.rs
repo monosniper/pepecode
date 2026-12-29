@@ -38,6 +38,39 @@ pub struct RequestInfo {
     pub target: String,
 }
 
+/// Почему название и ветки запроса неизвестны.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InfoRefusal {
+    /// Токен запроса не видит; о чужом проекте GitLab говорит, что его нет.
+    NoAccess,
+    /// До GitLab не дозвониться.
+    NoConnection,
+    Other(String),
+}
+
+impl InfoRefusal {
+    fn of_status(code: u16) -> Self {
+        match code {
+            401 | 403 | 404 => InfoRefusal::NoAccess,
+            code => InfoRefusal::Other(Phrase::HttpStatus(code).to_string()),
+        }
+    }
+
+    /// Причина по сообщению программы `curl`: код её отказа стоит в скобках.
+    fn of_error(error: String) -> Self {
+        // Узел не найден, связь не установлена или оборвалась, вышел срок.
+        const NETWORK_CODES: [&str; 8] = ["5", "6", "7", "28", "35", "52", "55", "56"];
+        let code = (error.split_once("curl: ("))
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .map(|(code, _)| code);
+
+        match code.is_some_and(|code| NETWORK_CODES.contains(&code)) {
+            true => InfoRefusal::NoConnection,
+            false => InfoRefusal::Other(error),
+        }
+    }
+}
+
 /// Скачанный запрос на слияние: его коммиты лежат в репозитории `repository`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedRequest {
@@ -150,7 +183,7 @@ fn info(answer: &str) -> Option<RequestInfo> {
 pub fn ask_info(
     request: &MergeRequest,
     token: Option<&str>,
-) -> Result<Option<RequestInfo>, String> {
+) -> Result<Option<RequestInfo>, InfoRefusal> {
     let Some(token) = token else {
         return Ok(None);
     };
@@ -161,12 +194,13 @@ pub fn ask_info(
     );
     // Заголовок с токеном передаётся через stdin, чтобы его не было видно в списке процессов.
     let header = format!("PRIVATE-TOKEN: {token}");
-    let (code, answer) = gitlab_answer(&address, &header, Duration::from_secs(6), INFO_TIMEOUT)?;
+    let (code, answer) = gitlab_answer(&address, &header, Duration::from_secs(6), INFO_TIMEOUT)
+        .map_err(InfoRefusal::of_error)?;
 
     info(&answer)
         .filter(|_| code == 200)
         .map(Some)
-        .ok_or_else(|| Phrase::HttpStatus(code).to_string())
+        .ok_or_else(|| InfoRefusal::of_status(code))
 }
 
 /// Ответ GitLab с адреса `address`: код HTTP и содержимое. Заголовок `header` с токеном передаётся
@@ -279,8 +313,13 @@ pub(super) fn fetch(
     let head = resolve(&head_reference)?;
     review_copies::mark_used(&review_copies::copies_directory(cache, repository), &name);
     let ancestor = ["merge-base", &head, &base_reference];
-    let base = git::run(repository, &ancestor, LOCAL_TIMEOUT)
-        .map_err(|_| t(UiText::NoCommonAncestor).to_owned())?;
+    let base =
+        git::run(repository, &ancestor, LOCAL_TIMEOUT).map_err(
+            |error| match git::is_silent_refusal("merge-base", &error) {
+                true => t(UiText::NoCommonAncestor).to_owned(),
+                false => error,
+            },
+        )?;
     let target_name = target.map(|it| it.trim_start_matches("refs/heads/").to_owned());
 
     Ok(PreparedRequest {
@@ -515,7 +554,8 @@ fn is_clone_finished(directory: &Path) -> bool {
         && git::run(directory, &arguments, LOCAL_TIMEOUT).map_or(true, |refs| !refs.is_empty())
 }
 
-/// Клонирует репозиторий в `directory` с первого ответившего из адресов `addresses`. Клон делается
+/// Клонирует репозиторий в `directory` с первого ответившего из адресов `addresses`; ошибка - отказы
+/// всех. Срок `limit` у каждого адреса свой: молчание первого не отнимает его у второго. Клон делается
 /// в соседнем каталоге и переименовывается готовым: прерванный по сроку за готовый не сойдёт.
 fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), String> {
     let error_text = |error: std::io::Error| error.to_string();
@@ -524,7 +564,7 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
     let unfinished =
         crate::infra::util::unfinished_dir(directory, ".pepe-clone").map_err(error_text)?;
     let clone_path = unfinished.to_string_lossy();
-    let mut result = Err(String::new());
+    let (mut result, mut errors) = (Err(String::new()), Vec::new());
     for address in addresses {
         let _ = fs::remove_dir_all(&unfinished);
         let arguments = [
@@ -535,13 +575,19 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
             address,
             &clone_path,
         ];
-        result = git::run(parent, &arguments, limit);
-        match &result {
-            Ok(_) => break,
-            Err(error) => crate::log!("клонирование {address}: {error}"),
+        match git::run(parent, &arguments, limit) {
+            Ok(_) => {
+                result = Ok(());
+                break;
+            }
+            Err(error) => {
+                crate::log!("клонирование {address}: {error}");
+                errors.push(error);
+                result = Err(errors.join("\n"));
+            }
         }
     }
-    let result = result.and_then(|_| {
+    let result = result.and_then(|()| {
         // Такой же клон мог тем временем сделать другой процесс и уже в нём работать, поэтому
         // занятое место сначала сверяется, а не освобождается.
         fs::rename(&unfinished, directory).or_else(|_| {
@@ -592,6 +638,27 @@ mod tests {
         assert_eq!(with_code("{\n}\n404"), Some((404, "{\n}".into())));
         assert_eq!(with_code("\n000"), Some((0, String::new())));
         assert_eq!(with_code("<html>"), None);
+    }
+
+    #[test]
+    fn refusals_of_gitlab_are_told_apart() {
+        for code in [401, 403, 404] {
+            assert_eq!(InfoRefusal::of_status(code), InfoRefusal::NoAccess);
+        }
+        assert!(matches!(InfoRefusal::of_status(500), InfoRefusal::Other(_)));
+        for error in [
+            "curl: (6) Could not resolve host: git.x",
+            "curl: (28) Operation timed out after 6000 milliseconds",
+        ] {
+            assert_eq!(
+                InfoRefusal::of_error(error.into()),
+                InfoRefusal::NoConnection
+            );
+        }
+        for error in ["curl: (60) SSL certificate problem", "curl: нет программы"] {
+            let refusal = InfoRefusal::of_error(error.into());
+            assert_eq!(refusal, InfoRefusal::Other(error.into()));
+        }
     }
 
     fn request(number: u64, title: &str) -> PreparedRequest {
@@ -681,6 +748,15 @@ mod tests {
             git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
         let error = fetch(&cache, (&project, "upstream"), &missing_request, None).unwrap_err();
         assert!(error.contains("couldn't find remote ref"), "{error}");
+        run(&server, &["checkout", "-q", "--orphan", "own"]);
+        run(&server, &["commit", "-q", "-m", "своя история"]);
+        run(
+            &server,
+            &["update-ref", "refs/merge-requests/8/head", "HEAD"],
+        );
+        run(&server, &["checkout", "-q", "main"]);
+        let error = fetch(&cache, (&project, "upstream"), &missing_request, None).unwrap_err();
+        assert_eq!(error, t(UiText::NoCommonAncestor));
     }
 
     /// Запрос берётся из открытого проекта, как бы ни звался удалённый с этим адресом и сколько бы их
@@ -843,6 +919,14 @@ mod tests {
         let error = clone(&clone_directory, &[&hanging], limit).unwrap_err();
         assert!(error.contains("нет ответа за 2 с"), "{error}");
         assert!(!is_clone_finished(&clone_directory));
+        // Отказали все адреса: названы причины каждого.
+        let missing = format!("file://{}", root.join("нет").display());
+        let error = clone(&clone_directory, &[&hanging, &missing], limit).unwrap_err();
+        assert!(error.contains("нет ответа за 2 с"), "{error}");
+        assert!(
+            error.contains("does not appear to be a git repository"),
+            "{error}"
+        );
         // По этому адресу отказывают сразу, поэтому срок здесь может быть большим.
         drop(silent_server);
         clone(&clone_directory, &[&hanging, &origin], LOCAL_TIMEOUT).unwrap();
