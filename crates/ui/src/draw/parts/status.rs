@@ -30,4 +30,7 @@ impl Status {
     pub const ITEM_RADIUS: f32 = 4.0;
     /// Высота подложки нажимаемого пункта.
     pub const ITEM: f32 = INLINE_FIELD_HEIGHT;
+    /// Сторона крестика, который останавливает работу, и его отступ от её подписи.
+    pub const STOP: f32 = INLINE_FIELD_HEIGHT;
+    pub const STOP_GAP: f32 = Self::ITEM_PAD;
 }

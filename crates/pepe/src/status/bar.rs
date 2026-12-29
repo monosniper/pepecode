@@ -15,13 +15,13 @@ use pepe_ui::{
     text::{CountNoun, Phrase, UiText, t},
 };
 
-use super::view::{NoticeView, STATUS_AREA};
+use super::view::{NoticeView, STATUS_AREA, work_label};
 use crate::{
     config::view::Language,
     exec::{
         ViewReader,
         input::HitSpot,
-        view::{ActivityView, Point, Project, WorkIndicator},
+        view::{ActivityView, Point, Project, Rect, WorkIndicator},
     },
     panes::view::ShownFiles,
     search::view::Prompt,
@@ -72,38 +72,6 @@ pub(super) struct Bar<'a> {
     request: Option<String>,
     style: &'a UiStyle,
     fonts: &'a Fonts,
-}
-
-fn work_label(indicator: WorkIndicator) -> &'static str {
-    t(match indicator {
-        WorkIndicator::Opening => UiText::WorkOpening,
-        WorkIndicator::Listing => UiText::WorkListing,
-        WorkIndicator::Saving => UiText::WorkSaving,
-        WorkIndicator::Formatting => UiText::WorkFormatting,
-        WorkIndicator::ChoosingFolder => UiText::WorkChoosing,
-        WorkIndicator::ChoosingFile => UiText::WorkChoosingFile,
-        WorkIndicator::Searching => UiText::WorkSearching,
-        WorkIndicator::Replacing => UiText::WorkReplacing,
-        WorkIndicator::SavingSettings => UiText::WorkSavingSettings,
-        WorkIndicator::LoadingBranches => UiText::WorkBranching,
-        WorkIndicator::PreparingReview => UiText::WorkViewing,
-        WorkIndicator::SwitchingBranch => UiText::WorkSwitching,
-        WorkIndicator::Pushing => UiText::WorkPushing,
-        WorkIndicator::Fetching => UiText::WorkFetching,
-        WorkIndicator::Merging => UiText::WorkMerging,
-        WorkIndicator::Committing => UiText::WorkCommitting,
-        WorkIndicator::PullingLfs => UiText::WorkPullingLfs,
-        WorkIndicator::Connecting => UiText::WorkConnecting,
-        WorkIndicator::QueryingServer => UiText::WorkDefining,
-        WorkIndicator::InstallingServer => UiText::WorkProviding,
-        WorkIndicator::ScanningProject => UiText::WorkIndexing,
-        WorkIndicator::IndexingUsages => UiText::WorkReferencing,
-        WorkIndicator::ReadingVideoFrame => UiText::WorkReadingVideoFrame,
-        WorkIndicator::Moving => UiText::WorkMoving,
-        WorkIndicator::Copying => UiText::WorkCopying,
-        WorkIndicator::CheckingEnvironment => UiText::WorkCheckingEnvironment,
-        WorkIndicator::Installing => UiText::WorkInstalling,
-    })
 }
 
 /// Сколько стоит курсоров или сколько выделено; выделенное не показывается, пока открыта строка
@@ -300,17 +268,6 @@ impl<'a> Bar<'a> {
         })
     }
 
-    /// Левый верхний угол участка `spot` в координатах окна.
-    pub(super) fn corner(&self, spot: HitSpot) -> Option<Point> {
-        let items = self.paint_all(&mut DrawList::default());
-        let (_, (left, _), (top, _)) = items.into_iter().flatten().find(|it| it.0 == spot)?;
-
-        Some(Point {
-            x: self.area.left as f64 + f64::from(left),
-            y: self.area.top as f64 + f64::from(top),
-        })
-    }
-
     /// Рисует `text` между `left` и `right`, укорачивая с многоточием, и возвращает его ширину.
     fn write_within(
         &self,
@@ -343,9 +300,10 @@ impl<'a> Bar<'a> {
         scale.icon(Size::S16)
     }
 
-    /// Рисует строку: слева путь, счётчики замечаний, сообщение и значок работы, справа сведения о
-    /// тексте и место курсора. Возвращает нажимаемые участки.
-    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 4] {
+    /// Рисует строку: слева путь, счётчики замечаний, открытый запрос, сообщение и ход работы, справа
+    /// сведения о тексте и место курсора. Ход стоит последним, чтобы ни он, ни его крестик не двигали
+    /// соседей. Возвращает нажимаемые участки; крестик раньше хода, в участке которого лежит.
+    fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 5] {
         let (theme, ui) = (&self.style.theme, self.style.scale.ui);
         let PixelRect { width, height, .. } = self.area;
         let gap = Status::GAP * ui;
@@ -369,6 +327,13 @@ impl<'a> Bar<'a> {
             let count = count.to_string();
             left += self.write(out, Face::Caption, &count, left, theme.muted) + gap;
         }
+        if let Some(request) = &self.request {
+            let icon_top = self.style.scale.icon_top(Size::S16, 0, height);
+            out.icon(Icon::Merge, Size::S16, (left, icon_top), theme.muted);
+            left += self.style.scale.icon(Size::S16) + gap / 2.0;
+            left +=
+                self.write_within(out, (Face::Small, request), (left, limit), theme.muted) + gap;
+        }
         let mut notice_item = None;
         if let Some(NoticeView { text, tone }) = self.notice {
             let notice_left = left;
@@ -388,28 +353,73 @@ impl<'a> Bar<'a> {
             ));
             left += gap;
         }
-        let mut work_item = None;
+        let (mut work_item, mut stop_item) = (None, None);
         if let Some((activity, spinner_frame)) = self.work_indicator {
-            let work_left = left;
-            left = self.paint_work_indicator(out, activity, spinner_frame, left);
-            work_item = (activity.can_stop).then_some((
-                HitSpot::WorkIndicator,
-                (work_left, left),
-                (0, height),
-            ));
-            left += gap;
-        }
-        if let Some(request) = &self.request {
-            let icon_top = self.style.scale.icon_top(Size::S16, 0, height);
-            out.icon(Icon::Merge, Size::S16, (left, icon_top), theme.muted);
-            let text_left = left + self.style.scale.icon(Size::S16) + gap / 2.0;
-            self.write_within(out, (Face::Small, request), (text_left, limit), theme.muted);
+            let right = self.paint_work_indicator(out, activity, spinner_frame, left);
+            if activity.can_stop {
+                let stop = self.stop_item(right);
+                // Между ходом и крестиком просвета нет: по дороге к нему крестик не пропадает.
+                work_item = Some((HitSpot::WorkIndicator, (left, stop.1.1), (0, height)));
+                stop_item = Some(stop);
+            }
         }
         for item in right_part.items() {
             out.push(item.clone());
         }
+        // Место под крестик не занято: в тесной строке он ложится поверх сведений о тексте.
+        if let Some(stop) = stop_item {
+            self.paint_stop(out, stop);
+        }
 
-        [notice_item, work_item, encoding_item, mark_item]
+        [notice_item, stop_item, work_item, encoding_item, mark_item]
+    }
+
+    /// Место крестика у работы, ход которой кончается в `work_right`.
+    fn stop_item(&self, work_right: f32) -> ClickableItem {
+        let scale = self.style.scale;
+        let side = scale.size(Status::STOP);
+        let left = work_right + Status::STOP_GAP * scale.ui;
+        let top = (self.area.height as i32 - side as i32) / 2;
+
+        (HitSpot::StopWork, (left, left + side as f32), (top, side))
+    }
+
+    /// Рисует крестик, если указатель на нём или на ходе работы.
+    fn paint_stop(&self, out: &mut DrawList, (_, edges, rows): ClickableItem) {
+        let is_hovered = self.hovered == Some(HitSpot::StopWork);
+        if !is_hovered && self.hovered != Some(HitSpot::WorkIndicator) {
+            return;
+        }
+        let (theme, scale) = (&self.style.theme, self.style.scale);
+        out.round(
+            edges,
+            rows,
+            Status::ITEM_RADIUS * scale.ui,
+            match is_hovered {
+                true => self.style.on_chrome(FILL_HOVER),
+                false => theme.chrome,
+            },
+        );
+        let color = match is_hovered {
+            true => theme.text,
+            false => theme.muted,
+        };
+        let left = edges.0 + (rows.1 as f32 - scale.icon(Size::S16)) / 2.0;
+        self.icon(out, Icon::X, left, color);
+    }
+
+    /// Прямоугольник участка `spot` в координатах окна.
+    pub(super) fn item_rect(&self, spot: HitSpot) -> Option<Rect> {
+        let items = self.paint_all(&mut DrawList::default());
+        let mut items = items.into_iter().flatten();
+        let (_, (left, right), (top, height)) = items.find(|it| it.0 == spot)?;
+
+        Some(Rect::new(
+            self.area.left as f64 + f64::from(left),
+            self.area.top as f64 + f64::from(top),
+            f64::from(right - left),
+            height as f64,
+        ))
     }
 
     /// Рисует кольцо хода работы, подпись и проценты от левого края `left` и возвращает правый
@@ -440,10 +450,6 @@ impl<'a> Bar<'a> {
                 color,
             });
         }
-        let muted = match activity.can_stop && self.hovered == Some(HitSpot::WorkIndicator) {
-            true => self.style.theme.text,
-            false => muted,
-        };
         let label_left = left + 12.0 * ui + 6.0 * ui;
         let right = label_left
             + self.write(
@@ -466,10 +472,7 @@ impl<'a> Bar<'a> {
     fn paint_download(&self, out: &mut DrawList, activity: ActivityView, left: f32) -> f32 {
         let (scale, height) = (self.style.scale, self.area.height);
         let (theme, gap) = (&self.style.theme, DOWNLOAD_GAP * scale.ui);
-        let color = match self.hovered == Some(HitSpot::WorkIndicator) {
-            true => theme.text,
-            false => theme.muted,
-        };
+        let color = theme.muted;
         let mut left = left + self.icon(out, Icon::Download, left, color) + gap;
         let label = work_label(activity.indicator);
         left += self.write(out, Face::Caption, label, left, color) + gap;

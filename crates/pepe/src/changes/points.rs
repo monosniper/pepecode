@@ -189,12 +189,13 @@ impl Changes {
             PointPurpose::Manual => UiText::ManualPoint,
             PointPurpose::Accept => UiText::AcceptedPoint,
         });
-        let write = GitWrite::new(move |system, _, observer| {
+        // Снимок собирается во временном индексе: прерванный, он не оставляет следов.
+        let write = GitWrite::stoppable(move |system, _, observer| {
             let point = system.make_point(&root, &git_dir, reason, observer)?;
 
             Ok(point.map_or(UserResult::Stopped, done_result))
         });
-        let write = write.shown_as(WorkIndicator::Saving).stoppable();
+        let write = write.shown_as(WorkIndicator::Saving);
         cx.ask::<Vcs>(write, MAKE_POINT, move |reply| {
             ChangesMsg::PointMade(purpose, reply)
         });

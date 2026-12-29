@@ -69,9 +69,17 @@ impl ComputeView<LfsPull> for Pull {
     }
 }
 
-/// Скачивает содержимое файла `path` его репозиторием; `program` - путь `git-lfs` из настроек,
-/// пустой - программа из `PATH`.
-fn pull(system: &dyn System, path: &Path, program: &str, observer: &Observer) -> WriteResult {
+/// Команда `git lfs` о файле по его пути в репозитории и программе `git-lfs`.
+type ArgumentsFn = fn(&str, &str) -> Vec<String>;
+
+/// Выполняет команду `make_arguments` о файле `path` в его репозитории; `program` - путь `git-lfs`
+/// из настроек, пустой - программа из `PATH`.
+fn run(
+    system: &dyn System,
+    make_arguments: ArgumentsFn,
+    (path, program): (&Path, &str),
+    observer: &Observer,
+) -> WriteResult {
     let (Some(directory), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(path.display().to_string());
     };
@@ -79,16 +87,27 @@ fn pull(system: &dyn System, path: &Path, program: &str, observer: &Observer) ->
     let output = system.git(directory, &arguments, LOCAL_TIMEOUT)?;
     let (toplevel, prefix) = output.split_once('\n').unwrap_or((&output, ""));
     let name_in_repository = format!("{}{}", prefix.trim_end(), name.to_string_lossy());
-    let arguments = lfs::pull_arguments(&name_in_repository, program);
+    let arguments = make_arguments(&name_in_repository, program);
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let result = system.git_for_user(Path::new(toplevel), &arguments, None, observer)?;
+
+    system.git_for_user(Path::new(toplevel), &arguments, None, observer)
+}
+
+/// Ставит скачанное содержимое файла `path` на место указателя.
+fn replace_pointer(
+    system: &dyn System,
+    path: &Path,
+    program: &str,
+    observer: &Observer,
+) -> WriteResult {
+    let result = run(system, lfs::checkout_arguments, (path, program), observer)?;
     let is_pointer = || {
         let read = system.read(path, None);
 
         read.is_ok_and(|(buffer, _)| buffer.is_pointer())
     };
 
-    // Без настроенных фильтров `git lfs pull` пропускает файл, но отказом это не считает.
+    // Без настроенных фильтров `git lfs checkout` пропускает файл, но отказом это не считает.
     Ok(match result {
         UserResult::Done { output, log } if is_pointer() => UserResult::Refused {
             output: String::new(),
@@ -168,12 +187,19 @@ impl Vcs {
         }
         let program = cx.read::<ToolCommands>(&());
         let program = program.map_or(String::new(), |tools| tools.git_lfs.clone());
-        let file = path.clone();
-        let write =
-            GitWrite::new(move |system, _, observer| pull(system, &file, &program, observer));
-        let write = (write.shown_as(WorkIndicator::PullingLfs))
-            .stoppable()
-            .changing_files();
+        let (file, fetched_file) = (path.clone(), path.clone());
+        let fetch_program = program.clone();
+        let write = GitWrite::new(move |system, _, observer| {
+            replace_pointer(system, &file, &program, observer)
+        });
+        let write = write
+            .shown_as(WorkIndicator::PullingLfs)
+            .changing_files()
+            .after_download(WorkIndicator::PullingLfs, move |system, _, observer| {
+                let file = (&*fetched_file, &*fetch_program);
+
+                run(system, lfs::fetch_arguments, file, observer)
+            });
         let pull = Pull {
             percent: 0,
             remote: self.local_branches.remote().to_owned(),

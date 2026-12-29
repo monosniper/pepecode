@@ -30,8 +30,9 @@
 //!   (`own_group`, `terminate_group`, `kill_group`);
 //!   жив ли процесс, отвечает сигнал 0 (`is_process_alive`);
 //! - процесс заменяет себя другой программой через `exec` (`replace_process`);
-//! - программы процессов читаются из `/proc/*/exe` (`running_programs`), свободное место на диске -
-//!   `statvfs` (`free_space`);
+//! - программы процессов читаются из `/proc/*/exe` (`running_programs`), их аргументы и каталоги -
+//!   из `cmdline` и `cwd` там же (`running_commands`), свободное место на диске - `statvfs`
+//!   (`free_space`);
 //! - каталоги дома, настроек, состояния, кэша и данных определяются по XDG (`home`, `config`,
 //!   `state`, `cache`, `data_home`, `data`), а в образце настроек показаны как `SHOWN_CONFIG` и
 //!   `SHOWN_DATA`, в справке команды - как `SHOWN_STATE`;
@@ -88,8 +89,8 @@ pub use system::{
     free_space, has_other_names, home, is_executable, is_process_alive, is_read_only, is_same_file,
     kill_group, local_time, low_priority, mode, non_blocking, open_in_place, os_str, os_string,
     own_group, owner_only, package_installer, package_of, program_directories, rename_new,
-    replace_process, running_programs, secrets, set_mode, sha256, shell, state, symlink,
-    sync_volume, terminate_group, user_programs,
+    replace_process, running_commands, running_programs, secrets, set_mode, sha256, shell, state,
+    symlink, sync_volume, terminate_group, user_programs,
 };
 #[cfg(feature = "tests")]
 pub use system::{attribute_value, fifo, permissions_are_enforced, set_attribute, socket};

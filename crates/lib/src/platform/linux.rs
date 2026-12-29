@@ -195,6 +195,26 @@ pub fn running_programs() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Аргументы процессов программы `name`, которые работают в каталоге `directory` или внутри него.
+/// `None` - система о процессах не рассказывает.
+pub fn running_commands(name: &str, directory: &Path) -> Option<Vec<Vec<String>>> {
+    let processes = fs::read_dir("/proc").ok()?.flatten();
+    let commands = processes.filter_map(|process| {
+        let process = process.path();
+        let program = fs::read_link(process.join("exe")).ok()?;
+        let working_directory = fs::read_link(process.join("cwd")).ok()?;
+        if program.file_name()? != name || !working_directory.starts_with(directory) {
+            return None;
+        }
+        let command = fs::read(process.join("cmdline")).ok()?;
+        let command = String::from_utf8_lossy(&command);
+
+        Some(command.split_terminator('\0').map(str::to_owned).collect())
+    });
+
+    Some(commands.collect())
+}
+
 /// Сколько байт можно записать на диск, где лежит каталог `directory`.
 pub fn free_space(directory: &Path) -> io::Result<u64> {
     let volume = statvfs(directory)?;

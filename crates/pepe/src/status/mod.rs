@@ -14,7 +14,9 @@ use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Tone},
     text::{Phrase, UiText, t},
 };
-use view::{Notice, NoticeView, SPINNER_INTERVAL, STATUS_AREA, current_indicator};
+use view::{
+    NOTICE_LIFETIME, Notice, NoticeView, SPINNER_INTERVAL, STATUS_AREA, current_indicator, works,
+};
 use work_log::LoggedWork;
 
 use crate::{
@@ -25,18 +27,19 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input},
-        view::{Area, AreaId, AreaKind, AreaView, Point, Rect},
+        input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input, TooltipContent, TooltipText},
+        view::{Area, AreaId, AreaKind, AreaView, Point, Rect, WorkIndicator},
         views_from_state,
     },
     highlighting::msg::HighlightingEvent,
     texts::msg::{OpenParams, TextsEvent, TextsMsg},
-    unsaved_changes::view::ExitPending,
+    unsaved_changes::view::{ExitPending, ExitPendingView},
     updates::msg::UpdatesMsg,
     vcs::msg::VcsMsg,
 };
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
+const NOTICE_DEADLINE: &str = "конец сообщения";
 
 /// Что показать: сообщение, а если его нет - неудавшуюся запись. Она видна, пока записи не
 /// удадутся.
@@ -61,6 +64,13 @@ pub struct Status {
     /// Показано сообщение о внутренней ошибке: команда из того же действия, что её вызвало,
     /// сообщения не убирает.
     shows_internal_error: bool,
+    /// Когда сообщение погаснет само; ошибка ждёт действия пользователя.
+    notice_ends_at: Option<Instant>,
+    /// Пользователь что-то сделал после того, как появилось сообщение: начавшаяся теперь работа -
+    /// уже о другом.
+    is_notice_past: bool,
+    /// Идущие работы: по ним узнаётся новая.
+    works: Vec<(WorkIndicator, Instant)>,
 }
 
 views_from_state! { Status {
@@ -70,8 +80,12 @@ views_from_state! { Status {
 
 impl ComputeView<Notice> for StatusMessages {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<NoticeView> {
-        let exit_notice = views.read::<ExitPending>(&()).map(|()| NoticeView {
-            text: t(UiText::WindowClosesAfterSave).into(),
+        let exit_notice = views.read::<ExitPending>(&()).map(|awaited| NoticeView {
+            text: t(match awaited {
+                ExitPendingView::Files => UiText::WindowClosesAfterSave,
+                ExitPendingView::Git => UiText::WindowClosesAfterGit,
+            })
+            .into(),
             tone: Tone::Plain,
         });
         let write_failure = || {
@@ -112,6 +126,9 @@ impl Default for Status {
             journal: None,
             logged_work: None,
             shows_internal_error: false,
+            notice_ends_at: None,
+            is_notice_past: false,
+            works: Vec::new(),
         }
     }
 }
@@ -120,12 +137,18 @@ impl Status {
     fn show_notice(&mut self, text: String, tone: Tone, cx: &mut Cx<Self>) {
         log!("сообщение: {text}");
         self.shows_internal_error = false;
+        self.is_notice_past = false;
+        self.notice_ends_at = match tone {
+            Tone::Plain | Tone::Done => Some(cx.now + NOTICE_LIFETIME),
+            Tone::Error => None,
+        };
         if let Some(messages) = self.messages.get_mut(&(), cx) {
             messages.notice = Some(NoticeView { text, tone });
         }
     }
 
     fn clear_notice(&mut self, cx: &mut Cx<Self>) {
+        self.notice_ends_at = None;
         let has_notice = self
             .messages
             .get(&())
@@ -140,6 +163,18 @@ impl Status {
         let write_failures = std::mem::take(&mut self.write_failures);
         if let Some(messages) = self.messages.get_mut(&(), cx) {
             messages.save_failures = write_failures;
+        }
+    }
+
+    /// Сменились идущие работы. Новая убирает сообщение о прошлой, если начата действием
+    /// пользователя: о только что сделанном оно видно и рядом с работой, которую сделанное вызвало.
+    fn works_changed(&mut self, cx: &mut Cx<Self>) {
+        let views = cx.views();
+        let works: Vec<_> = (works(&views).map(|work| (work.indicator, work.since))).collect();
+        let has_started = works.iter().any(|work| !self.works.contains(work));
+        self.works = works;
+        if has_started && self.is_notice_past {
+            self.clear_notice(cx);
         }
     }
 
@@ -185,7 +220,10 @@ impl Component for Status {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
+            Event::Exec(ExecEvent::UserInput(_)) => {
+                self.shows_internal_error = false;
+                self.is_notice_past = true;
+            }
             Event::Texts(TextsEvent::CommandDone { is_jump: false, .. } | TextsEvent::Saving)
                 if !self.shows_internal_error =>
             {
@@ -225,6 +263,7 @@ impl Component for Status {
                     .retain(|(failed_path, _)| failed_path != path);
             }
             ViewId::WorkIndicators(()) | ViewId::Activity(_) => {
+                self.works_changed(cx);
                 let shown_at = current_indicator(&cx.views()).map(|_| cx.now);
                 self.indicator_since =
                     shown_at.map(|shown_at| self.indicator_since.unwrap_or(shown_at));
@@ -249,14 +288,18 @@ impl Component for Status {
         };
         if spot == HitSpot::Encoding {
             let bar_rect = cx.views().place(&STATUS_AREA).map(|(_, place)| place.rect);
-            let corner = bar_rect.and_then(|rect| self.bar(rect, cx.now, &cx.views()).corner(spot));
-            if let Some(mut point) = corner {
-                point.y += cx.style().line() as f64;
-                cx.send(DiskMsg::Encoding { at: point });
+            let item_rect =
+                bar_rect.and_then(|rect| self.bar(rect, cx.now, &cx.views()).item_rect(spot));
+            if let Some(rect) = item_rect {
+                let at = Point {
+                    x: rect.x,
+                    y: rect.y + cx.style().line() as f64,
+                };
+                cx.send(DiskMsg::Encoding { at });
             }
             return;
         }
-        if spot == HitSpot::WorkIndicator {
+        if spot == HitSpot::StopWork {
             return cx.send(VcsMsg::StopWrite);
         }
         if spot == HitSpot::UpdateMark {
@@ -280,9 +323,27 @@ impl Component for Status {
 
     fn hit_test(&self, _: &AreaId, at: Point, now: Instant, views: &ViewReader) -> Option<HitInfo> {
         let bar_rect = views.place(&STATUS_AREA).map(|(_, place)| place.rect);
-        let spot = bar_rect.and_then(|rect| self.bar(rect, now, views).hit_spot(at));
+        let bar = bar_rect.map(|rect| self.bar(rect, now, views));
+        let spot = bar.as_ref().and_then(|bar| bar.hit_spot(at));
 
         let hit_info = match spot {
+            // Ход работы только показывает: останавливает её крестик.
+            Some(HitSpot::WorkIndicator) => HitInfo {
+                spot: HitSpot::WorkIndicator,
+                ..HitInfo::default()
+            },
+            Some(HitSpot::StopWork) => HitInfo {
+                spot: HitSpot::StopWork,
+                cursor_icon: CursorIcon::Pointer,
+                keeps_focus: true,
+                tooltip: bar
+                    .and_then(|bar| bar.item_rect(HitSpot::StopWork))
+                    .map(|anchor| TooltipContent {
+                        text: TooltipText::Text(t(UiText::StopWork).into()),
+                        anchor,
+                    }),
+                ..HitInfo::default()
+            },
             // Если меню кодировки уже открыто, нажатие на неё закрывает его.
             Some(spot) => HitInfo {
                 action: (spot == HitSpot::Encoding).then_some(Action::Menu),
@@ -308,15 +369,27 @@ impl Component for Status {
         self.bar(rect, now, views).paint(out);
     }
 
-    /// Когда показать следующий кадр значка; значок с процентами не вращается.
-    fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
-        current_indicator(views).filter(|indicator| indicator.percent.is_none())?;
+    fn deadline(&mut self, cx: &mut Cx<Self>) {
+        if self.notice_ends_at.is_some_and(|at| at <= cx.now) {
+            self.clear_notice(cx);
+        }
+    }
 
-        Some(Deadline {
-            at: self.indicator_since? + SPINNER_INTERVAL * (self.spinner_frame(now) + 1),
+    /// Когда показать следующий кадр значка или убрать сообщение; значок с процентами не вращается.
+    fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
+        let spins = current_indicator(views).is_some_and(|indicator| indicator.percent.is_none());
+        let spinner = (self.indicator_since.filter(|_| spins)).map(|since| Deadline {
+            at: since + SPINNER_INTERVAL * (self.spinner_frame(now) + 1),
             redraw: RedrawNeed::AtDeadline,
             name: SPINNER_DEADLINE,
-        })
+        });
+        let notice = self.notice_ends_at.map(|at| Deadline {
+            at,
+            redraw: RedrawNeed::Nothing,
+            name: NOTICE_DEADLINE,
+        });
+
+        Deadline::nearest([spinner, notice])
     }
 
     /// Убирает сообщение; ошибки записей остаются.
@@ -325,6 +398,7 @@ impl Component for Status {
             messages: std::mem::take(&mut self.messages),
             write_failures: std::mem::take(&mut self.write_failures),
             journal: self.journal.take(),
+            works: std::mem::take(&mut self.works),
             ..Status::default()
         };
         self.clear_notice(cx);

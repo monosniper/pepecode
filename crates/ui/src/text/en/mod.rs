@@ -495,6 +495,7 @@ done
         UiText::NothingToUndo => "Nothing to undo in the tree",
         UiText::NothingToRedo => "Nothing to redo in the tree",
         UiText::WindowClosesAfterSave => "The window will close once the files are saved",
+        UiText::WindowClosesAfterGit => "The window will close once git is done",
         UiText::ActCreating => "creating",
         UiText::ActDeleting => "deleting",
         UiText::Searching => "Searching…",
@@ -675,6 +676,14 @@ done
         UiText::DivergedTitle => "The Branch Has Diverged",
         UiText::MergeFromServer => "Merge from Server",
         UiText::OperationStopped => "stopped",
+        UiText::GitStillRunning => "another git command is still running in the repository",
+        UiText::UnfinishedUpdateTitle => "The branch update was interrupted halfway",
+        UiText::FinishUpdate => "Finish the Update",
+        UiText::ContinueAsIs => "Continue as Is",
+        UiText::FilesChangedSince => {
+            "the files changed while the dialog was open: repeat the action"
+        }
+        UiText::StopWork => "Stop",
         UiText::ProtectedNoReplace => "The branch is protected: it cannot be replaced on the server",
         UiText::ResolveConflicts => "Resolve Conflicts",
         UiText::AbortMerge => "Abort Merge",

@@ -234,6 +234,21 @@ impl ViewType for LfsPull {
     type Value = LfsPullView;
 }
 
+/// Идёт команда, которая меняет репозиторий, или загрузка перед ней; вида нет - очередь пуста.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RunningGitWriteView {
+    /// Команда ещё ничего не меняет, и её можно прервать.
+    pub can_stop: bool,
+}
+
+pub struct RunningGitWrite;
+
+impl ViewType for RunningGitWrite {
+    type Publisher = SinglePublisher<super::Vcs>;
+    type Id = ComponentId;
+    type Value = RunningGitWriteView;
+}
+
 /// Подпись кнопки, которая прерывает начатое действие.
 pub fn abort_label(operation: Operation) -> UiText {
     match operation {

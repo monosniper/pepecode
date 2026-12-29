@@ -196,6 +196,7 @@ macro_rules! view_types {
             BlameColumn: blame_column = crate::vcs::view::BlameColumn;
             OpenedRequest: opened_request = crate::vcs::view::OpenedRequest;
             Repository: repository = crate::vcs::view::Repository;
+            RunningGitWrite: running_git_write = crate::vcs::view::RunningGitWrite;
             LfsPointers: lfs_pointers = crate::vcs::view::LfsPointers;
             LfsPull: lfs_pull = crate::vcs::view::LfsPull;
             ChangedFiles: changed_files = crate::changes::view::ChangedFiles;

@@ -11,16 +11,18 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
+    status::stop_cross,
     vcs::{git, git_command, git_output, press, refresh, words},
 };
 use crate::{
     exec::{
         ComponentId,
         input::Button,
-        view::{Activity, AreaId, AreaKey, Point},
+        view::{Activity, AreaId, AreaKey, Point, WorkIndicator},
     },
     popup::view::{Dialog, DialogView},
     status::view::STATUS_AREA,
+    vcs::msg::VcsMsg,
 };
 
 const TOASTS: AreaKey = AreaKey {
@@ -44,18 +46,22 @@ const MENU: AreaKey = AreaKey {
 const FILES: &[(&str, &str)] = &[("a.txt", "один\nдва\nтри\n"), ("b.txt", "б\n")];
 
 /// Другая копия репозитория: из неё на сервер попадают чужие коммиты.
-struct Colleague(PathBuf);
+pub(super) struct Colleague(PathBuf);
 
 impl Colleague {
     /// Правит файл `name`, коммитит и отправляет ветку `trunk`.
-    fn push(&self, name: &str, text: &str) {
+    pub(super) fn push(&self, name: &str, text: &str) {
         self.git(&["pull", "-q"]);
-        std::fs::write(self.0.join(name), text).unwrap();
+        self.write(name, text);
         self.git(&["commit", "-q", "-am", "правка коллеги"]);
         self.git(&["push", "-q", "origin", "trunk"]);
     }
 
-    fn git(&self, arguments: &[&str]) {
+    pub(super) fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.0.join(name), text).unwrap();
+    }
+
+    pub(super) fn git(&self, arguments: &[&str]) {
         let output = git_command(&self.0, arguments)
             .env("GIT_AUTHOR_NAME", "Коллега")
             .env("GIT_AUTHOR_EMAIL", "k@k")
@@ -83,7 +89,7 @@ fn with_server(remote: &str, is_order_reversed: bool) -> (Harness, Colleague) {
     (h, colleague)
 }
 
-fn in_both_orders_with_server(scenario: impl Fn(&mut Harness, &Colleague)) {
+pub(super) fn in_both_orders_with_server(scenario: impl Fn(&mut Harness, &Colleague)) {
     in_both_orders_with_remote("origin", scenario);
 }
 
@@ -108,7 +114,7 @@ fn server_subject(h: &Harness) -> String {
     git_output(h, &["-C", &server, "log", "-1", "--format=%s", "trunk"])
 }
 
-fn dialog(h: &Harness) -> Option<&DialogView> {
+pub(super) fn dialog(h: &Harness) -> Option<&DialogView> {
     h.see::<Dialog>(&AreaId::Modal)
 }
 
@@ -363,9 +369,10 @@ fn unsaved_edits_stop_the_update() {
     });
 }
 
-/// Ход виден в строке статуса с начала записи, а нажатие на него её останавливает.
+/// Ход виден в строке статуса с начала записи. Нажатие на него ничего не делает: отправку
+/// останавливает только крестик.
 #[test]
-fn press_on_the_progress_stops_the_push() {
+fn only_the_cross_stops_the_push() {
     in_both_orders_with_server(|h, _| {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
@@ -374,10 +381,96 @@ fn press_on_the_progress_stops_the_push() {
         assert!(activity.is_some_and(|activity| activity.can_stop));
         let label = h.label(&STATUS_AREA, t(UiText::WorkPushing));
         h.click_at(label, Button::Left);
+        let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
+        assert!(activity.is_some_and(|activity| activity.can_stop));
+        let cross = stop_cross(h).expect("у работы под указателем есть крестик");
+        h.click_at(cross, Button::Left);
         h.settle();
         assert_eq!(server_subject(h), "начало");
         assert_eq!(h.notice(), Some((t(UiText::OperationStopped), Tone::Plain)));
         assert_eq!(h.indicator(), "");
+    });
+}
+
+/// Сервер получил всё: ветка на нём сдвинется, поэтому останавливать отправку поздно.
+#[test]
+fn sent_push_is_not_stopped() {
+    in_both_orders_with_server(|h, _| {
+        commit(h, "a.txt", "1\n", "правка");
+        press(h, "Ctrl+Shift+K");
+        h.key("Enter");
+        let finished_works = h.run_works();
+        h.receive_all();
+        let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
+        let activity = activity.expect("итог отправки ещё не пришёл");
+        assert_eq!((activity.percent, activity.can_stop), (Some(100), false));
+        assert_eq!(stop_cross(h), None);
+        h.exec.send(VcsMsg::StopWrite);
+        h.finish(finished_works);
+        h.settle();
+        assert_eq!(server_subject(h), "правка");
+        assert_eq!(h.notice().map(|it| it.1), Some(Tone::Done));
+    });
+}
+
+/// Загрузка останавливается, и слияние после неё не начинается; само слияние крестика не имеет.
+#[test]
+fn update_is_stopped_only_while_it_downloads() {
+    in_both_orders_with_server(|h, colleague| {
+        colleague.push("b.txt", "чужое\n");
+        h.key("Ctrl+Alt+U");
+        assert_eq!(h.indicator(), "Fetching");
+        h.exec.send(VcsMsg::StopWrite);
+        assert_eq!(stop_cross(h), None, "второй раз не просят");
+        h.settle();
+        assert_eq!(h.notice(), Some((t(UiText::OperationStopped), Tone::Plain)));
+        assert_eq!(h.on_disk("b.txt"), "б\n");
+        assert_eq!(git_output(h, &["log", "-1", "--format=%s"]), "начало");
+
+        h.key("Ctrl+Alt+U");
+        let finished_works = h.run_works();
+        h.receive_all();
+        let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
+        let activity = activity.expect("итог слияния ещё не пришёл");
+        assert_eq!(activity.indicator, WorkIndicator::Merging);
+        assert_eq!((activity.percent, activity.can_stop), (None, false));
+        assert_eq!(stop_cross(h), None);
+        h.exec.send(VcsMsg::StopWrite);
+        h.finish(finished_works);
+        h.settle();
+        assert_eq!(h.on_disk("b.txt"), "чужое\n");
+        assert_eq!(h.notice().map(|it| it.1), Some(Tone::Done));
+    });
+}
+
+/// Закрытие окна ждёт конца слияния и говорит об этом, а загрузку прерывает.
+#[test]
+fn closing_waits_for_the_merge_and_not_for_the_download() {
+    in_both_orders_with_server(|h, colleague| {
+        colleague.push("b.txt", "чужое\n");
+        h.key("Ctrl+Alt+U");
+        let finished_works = h.run_works();
+        h.receive_all();
+        h.exec.close_requested();
+        let text = t(UiText::WindowClosesAfterGit);
+        assert_eq!(h.notice(), Some((text, Tone::Plain)));
+        assert!(!h.exec.should_close());
+        // Действие отменяет закрытие, как и при записи файлов.
+        h.key("Down");
+        assert_ne!(h.notice().map(|it| it.0), Some(text));
+        h.exec.close_requested();
+        h.finish(finished_works);
+        h.settle();
+        assert!(h.exec.should_close());
+        assert_eq!(h.on_disk("b.txt"), "чужое\n");
+    });
+    in_both_orders_with_server(|h, colleague| {
+        colleague.push("b.txt", "чужое\n");
+        h.key("Ctrl+Alt+U");
+        h.exec.close_requested();
+        h.settle();
+        assert!(h.exec.should_close());
+        assert_eq!(h.on_disk("b.txt"), "б\n", "слияние не началось");
     });
 }
 

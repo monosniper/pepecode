@@ -391,6 +391,9 @@ impl System for PanickingSystem {
     fn working_tree(&self, _: &Path, _: &Path) -> Result<String, String> {
         panic_always()
     }
+    fn release_index(&self, _: &Path, _: &Path) -> Result<(), String> {
+        panic_always()
+    }
     fn make_point(
         &self,
         _: &Path,

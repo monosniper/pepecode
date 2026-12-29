@@ -34,8 +34,7 @@ use pepe_lib::{
         app_version::AppVersion, changelog, local_time::LocalTime,
     },
     vcs::{
-        connections, git,
-        merge_requests::{self, GIT_NETWORK_TIMEOUT},
+        connections, git, merge_requests,
         objects::Objects,
         remotes::RemoteBranch,
         review_copies, status, tokens,
@@ -422,6 +421,10 @@ impl System for RealSystem {
         pepe_lib::vcs::points::write_working_tree(toplevel, git_dir)
     }
 
+    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), String> {
+        pepe_lib::vcs::unfinished_update::release_index(toplevel, git_dir)
+    }
+
     fn make_point(
         &self,
         toplevel: &Path,
@@ -437,17 +440,16 @@ impl System for RealSystem {
     }
 
     fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), String> {
-        let run = |arguments: &[&str], limit| user_command::call_for_user(root, arguments, limit);
+        let run =
+            |arguments: &[&str]| user_command::call_for_user(root, arguments, CHECKOUT_TIMEOUT);
         let result = match remote {
             Some(remote) => {
                 let branch = RemoteBranch::new(remote, name);
-                let fetch = ["fetch", "--no-tags", remote, &branch.refspec()];
-                let switch = ["checkout", "-b", name, "--track", &branch.to_string()];
 
-                run(&fetch, GIT_NETWORK_TIMEOUT).and_then(|_| run(&switch, CHECKOUT_TIMEOUT))
+                run(&["checkout", "-b", name, "--track", &branch.to_string()])
             }
             // Без `--` имя удалённой ветки, которое совпало с файлом, вернуло бы файл из индекса.
-            None => run(&["checkout", name, "--"], CHECKOUT_TIMEOUT),
+            None => run(&["checkout", name, "--"]),
         };
 
         result.map(drop)
@@ -623,6 +625,7 @@ mod tests {
 
     use super::*;
     use crate::system::Language;
+    use pepe_lib::vcs::merge_requests::GIT_NETWORK_TIMEOUT;
 
     /// Вторая система не готовит грамматики заново.
     #[test]
@@ -646,8 +649,7 @@ mod tests {
         RealSystem::new(None, Arc::new(|| {}))
     }
 
-    /// Ветка, о которой местный репозиторий ещё не знает: она приходит с сервера, становится
-    /// местной и следит за своей.
+    /// Загруженная ветка сервера становится местной и следит за своей.
     #[test]
     fn branch_of_the_server_becomes_a_tracking_one() {
         let directory = TempDir::new("checkout-remote");
@@ -673,6 +675,8 @@ mod tests {
         let system = system();
         assert!(system.checkout(&project, "feature/far", None).is_err());
         assert_eq!(read(), "main\n");
+        let branch = RemoteBranch::new("upstream", "feature/far");
+        git(&project, &["fetch", "-q", "upstream", &branch.refspec()]);
         system
             .checkout(&project, "feature/far", Some("upstream"))
             .unwrap();

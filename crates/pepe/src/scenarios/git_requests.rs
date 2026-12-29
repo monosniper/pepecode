@@ -5,6 +5,7 @@ use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     harness::Harness,
+    probes::ObserverProbeMsg,
     vcs::{REQUEST_LINK, git, head, press, review_window, words},
 };
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     panes::view::ShownFiles,
-    status::view::STATUS_AREA,
+    status::{msg::StatusMsg, view::STATUS_AREA},
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Viewport},
@@ -763,5 +764,29 @@ fn refused_info_leaves_the_number() {
         assert_eq!(numbers_in_popup(h), 2);
         let texts = words(h, &POPUP);
         assert!(!texts.iter().any(|it| it.contains("curl")), "{texts:?}");
+    });
+}
+
+/// Открытый запрос стоит перед сообщением и ходом работы: они появляются и пропадают, а он на месте.
+#[test]
+fn number_of_the_request_stands_before_the_work() {
+    both_requests(|h| {
+        let left_of = |h: &Harness, text: &str| {
+            let texts = h.exec.drawn(&STATUS_AREA).next().unwrap().texts();
+            let found = texts.iter().find(|it| it.text == text);
+
+            found.map(|it| it.left).unwrap_or_else(|| panic!("{text}"))
+        };
+        let request = Phrase::RequestInStatus(4812).to_string();
+        let place = left_of(h, &request);
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.exec.send(ObserverProbeMsg::StartWork(
+            WorkIndicator::Searching,
+            "работа",
+        ));
+        assert_eq!(left_of(h, &request), place);
+        assert!(place < left_of(h, "сказано"));
+        assert!(left_of(h, "сказано") < left_of(h, t(UiText::WorkSearching)));
+        h.exec.send(ObserverProbeMsg::CancelWork("работа"));
     });
 }

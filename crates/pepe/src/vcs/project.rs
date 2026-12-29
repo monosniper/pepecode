@@ -28,6 +28,7 @@ use super::{
     remote::SERVER_COMMITS,
     review::LAID_OUT,
     submodules::{colored_names, repository_status},
+    unfinished::UPDATE_CHECK,
     view::{BranchLabelView, ComparedCommitView, RepositoryView},
 };
 use crate::{
@@ -131,6 +132,7 @@ impl Vcs {
         self.forget_remote_branches(cx);
         cx.cancel(COMPARED);
         cx.cancel(SERVER_COMMITS);
+        cx.cancel(UPDATE_CHECK);
         self.ask_local_branches(cx);
         self.publish_compared_commit(cx);
         self.ask_review(cx);
@@ -141,6 +143,7 @@ impl Vcs {
         self.local_branches.git_dirs.clear();
         self.local_branches.locals.clear();
         self.local_branches.head = None;
+        self.local_branches.is_at_original_head = false;
         if !self.has_project() {
             self.local_branches = LocalBranches::default();
             self.file_decorations.remove(&ComponentId::Vcs, cx);
@@ -229,6 +232,12 @@ impl Vcs {
                 &["rev-parse", "-q", "--verify", "HEAD"],
                 LOCAL_TIMEOUT,
             );
+            let original_head = system.git(
+                &root,
+                &["rev-parse", "-q", "--verify", "ORIG_HEAD"],
+                LOCAL_TIMEOUT,
+            );
+            let is_at_original_head = head.is_ok() && head == original_head;
             let branches = system.git(&root, &LOCAL_BRANCHES_COMMAND, LOCAL_TIMEOUT);
             let git_dirs = git_dirs(system, &root);
             let exists = |path: &Path| system.stamp(path).is_ok_and(|stamp| stamp.is_some());
@@ -246,6 +255,7 @@ impl Vcs {
                 operation: (git_dirs.first()).and_then(|git_dir| operation(git_dir, exists)),
                 toplevel: toplevel.map_or_else(|_| root.clone(), |it| it.trim_end().into()),
                 head: head.ok().map(|head| head.trim().to_owned()),
+                is_at_original_head,
                 main_branch: main_branch(system, &root, remotes.of(&current_branch)),
                 current_branch,
                 remotes,

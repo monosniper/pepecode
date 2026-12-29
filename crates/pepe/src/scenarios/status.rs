@@ -1,7 +1,7 @@
 //! Сценарии строки статуса: сообщения, значок работы, сведения о показанном тексте, указатель над
 //! ней.
 
-use std::{fs, sync::Arc};
+use std::{fs, sync::Arc, time::Duration};
 
 use pepe_ui::{
     draw::{TextDecorations, parts::Tone},
@@ -17,14 +17,16 @@ use crate::{
     disk::msg::Overwrite,
     exec::{
         ComponentCall, ComponentId, PANIC_WINDOW,
-        input::CursorIcon,
-        view::{ActivityView, Point, WorkIndicator, WorkIndicators},
+        input::{Button, CursorIcon, HitSpot, TooltipText},
+        view::{
+            ActivityView, Point, PointerTarget, Tooltip, Window, WorkIndicator, WorkIndicators,
+        },
     },
     panes::view::ShownFiles,
     registry::UNUSED_INDICATORS,
     status::{
         msg::StatusMsg,
-        view::{SPINNER_INTERVAL, STATUS_AREA},
+        view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA, current_indicator, work_label},
     },
     texts::msg::{JumpCause, OpenParams, TextsMsg},
     unsaved_changes::view::ExitPending,
@@ -67,6 +69,34 @@ fn text_center(h: &Harness, text: &str) -> Point {
         x: f64::from(status_text.left + status_text.width / 2.0),
         y: HEIGHT - 10.0,
     }
+}
+
+/// Наводит указатель на ход показанной работы и возвращает место крестика; `None` - его нет.
+pub(super) fn stop_cross(h: &mut Harness) -> Option<Point> {
+    let activity = current_indicator(&h.exec.views())?;
+    let label = text_center(h, work_label(activity.indicator));
+    h.exec.move_pointer(label);
+    let width = h.see::<Window>(&())?.width as i32;
+    let points = (0..width).map(|x| Point {
+        x: f64::from(x),
+        y: label.y,
+    });
+    let crosses: Vec<Point> = points
+        .filter(|&at| {
+            h.exec.move_pointer(at);
+
+            hovered_spot(h) == Some(HitSpot::StopWork)
+        })
+        .collect();
+    h.exec.move_pointer(label);
+
+    crosses.get(crosses.len() / 2).copied()
+}
+
+fn hovered_spot(h: &Harness) -> Option<HitSpot> {
+    let target = h.see::<PointerTarget>(&()).unwrap();
+
+    target.hovered.as_ref().map(|(_, spot)| *spot)
 }
 
 /// Сообщение на прежнем языке убирается, когда язык сменился. Другой выбор того же языка его не
@@ -276,6 +306,134 @@ fn sign_turns_by_a_frame_at_a_time() {
     });
 }
 
+fn stoppable_work(h: &Harness, can_stop: bool) -> ActivityView {
+    ActivityView {
+        indicator: WorkIndicator::Fetching,
+        since: h.exec.now(),
+        percent: Some(36),
+        can_stop,
+    }
+}
+
+/// Крестик виден только под указателем на работе, которую можно остановить; под указателем рука
+/// только у него, подсказка тоже, а соседи не двигаются.
+#[test]
+fn cross_appears_beside_a_stoppable_work() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
+        h.open("a.txt", false);
+        let places = |h: &Harness| {
+            let texts = h.exec.drawn(&STATUS_AREA).next().unwrap().texts();
+
+            texts
+                .iter()
+                .map(|it| (it.text.to_owned(), it.left))
+                .collect::<Vec<_>>()
+        };
+        let drawing = |h: &Harness| format!("{:?}", h.exec.drawn(&STATUS_AREA).next().unwrap());
+        h.exec
+            .send(ObserverProbeMsg::ShowActivity(Some(stoppable_work(
+                h, false,
+            ))));
+        let (resting_places, resting_drawing) = (places(h), drawing(h));
+        assert_eq!(stop_cross(h), None);
+        assert_eq!(drawing(h), resting_drawing, "остановить нельзя");
+
+        h.exec
+            .send(ObserverProbeMsg::ShowActivity(Some(stoppable_work(
+                h, true,
+            ))));
+        let cross = stop_cross(h).expect("крестик");
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default, "подпись");
+        assert_eq!(places(h), resting_places);
+        let shown_drawing = drawing(h);
+        assert_ne!(shown_drawing, resting_drawing, "крестик нарисован");
+        // Дорога от подписи до крестика его не прячет.
+        let percent = text_center(h, "36%");
+        for x in percent.x as i32..cross.x as i32 {
+            h.exec.move_pointer(Point {
+                x: f64::from(x),
+                y: cross.y,
+            });
+            assert_ne!(drawing(h), resting_drawing, "{x}");
+        }
+        h.exec.move_pointer(cross);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        assert_ne!(drawing(h), shown_drawing, "подложка");
+        assert_eq!(places(h), resting_places);
+        h.wait(3000);
+        let tooltip = h.see::<Tooltip>(&()).unwrap().as_ref().expect("подсказка");
+        assert_eq!(tooltip.text, TooltipText::Text(t(UiText::StopWork).into()));
+        assert_eq!((tooltip.anchor.width, tooltip.anchor.height), (20.0, 20.0));
+        h.exec.move_pointer(Point { x: 5.0, y: 200.0 });
+        assert_eq!(drawing(h), resting_drawing);
+    });
+}
+
+/// Обычное сообщение и "готово" гаснут сами одним пробуждением, а ошибка ждёт действия.
+#[test]
+fn message_goes_out_by_itself_and_an_error_stays() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
+        // Без открытого текста других сроков нет: в нём мигал бы курсор.
+        h.wait(3000);
+        for msg in [StatusMsg::Show as fn(String) -> StatusMsg, StatusMsg::Done] {
+            h.exec.send(msg("прежнее".into()));
+            h.advance_and_wake(NOTICE_LIFETIME / 2);
+            // Срок считается от последнего сообщения.
+            h.exec.send(msg("сказано".into()));
+            let shown_at = h.exec.now();
+            assert_eq!(h.exec.sleep_until(), Some(shown_at + NOTICE_LIFETIME));
+            h.advance_and_wake(NOTICE_LIFETIME - Duration::from_millis(1));
+            assert_eq!(h.notice().map(|it| it.0), Some("сказано"));
+            h.advance_and_wake(Duration::from_millis(1));
+            assert_eq!(h.notice(), None);
+            assert_eq!(h.exec.sleep_until(), None);
+        }
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.exec.send(StatusMsg::Fail("отказ".into()));
+        assert_eq!(h.exec.sleep_until(), None);
+        h.advance_and_wake(NOTICE_LIFETIME * 2);
+        assert_eq!(h.notice(), Some(("отказ", Tone::Error)));
+    });
+}
+
+/// Работа, которую начал пользователь, убирает сообщение о прошлой, даже ошибку. Работа, начатая
+/// сама вслед за сообщением, его не трогает.
+#[test]
+fn new_work_clears_the_message_about_the_past_one() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
+        h.open("a.txt", false);
+        for msg in [StatusMsg::Done as fn(String) -> StatusMsg, StatusMsg::Fail] {
+            h.exec.send(ObserverProbeMsg::StartWork(
+                WorkIndicator::Searching,
+                "прежняя",
+            ));
+            h.exec.send(msg("сказано".into()));
+            h.exec.send(ObserverProbeMsg::StartWork(
+                WorkIndicator::Copying,
+                "следом",
+            ));
+            assert!(h.notice().is_some(), "начата не пользователем");
+            h.click_at(
+                Point {
+                    x: 2.0,
+                    y: HEIGHT - 10.0,
+                },
+                Button::Left,
+            );
+            h.exec.send(ObserverProbeMsg::CancelWork("прежняя"));
+            assert!(h.notice().is_some(), "нажатие и конец работы");
+            h.exec.send(ObserverProbeMsg::StartWork(
+                WorkIndicator::Replacing,
+                "новая",
+            ));
+            assert_eq!(h.notice(), None);
+            for name in ["следом", "новая"] {
+                h.exec.send(ObserverProbeMsg::CancelWork(name));
+            }
+        }
+    });
+}
+
 #[test]
 fn message_lives_until_the_next_act() {
     let text = "строка\n".repeat(100);
@@ -284,7 +442,6 @@ fn message_lives_until_the_next_act() {
         let text_area = h.text_area("a.txt");
         show_message(h, "сказано");
         h.point("a.txt", 2, 2);
-        h.wait(60_000);
         h.change_on_disk("a.txt", "с диска\n");
         assert_eq!(h.notice().unwrap().0, "сказано");
         assert_eq!(status_texts(h)[1], "сказано");
@@ -527,7 +684,7 @@ fn press_or_wheel_cancels_the_closing_that_waits() {
             let point = h.at(&h.text_area("a.txt"), 0, 1);
             match is_wheel {
                 true => h.wheel(point, 1.0),
-                false => h.click_at(point, crate::exec::input::Button::Left),
+                false => h.click_at(point, Button::Left),
             }
             h.settle();
             assert!(!h.exec.should_close(), "колесо: {is_wheel}");
@@ -567,7 +724,7 @@ fn failure_leads_to_the_journal() {
             let message_point = text_center(h, t(UiText::InternalError));
             h.exec.move_pointer(message_point);
             assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
-            h.click_at(message_point, crate::exec::input::Button::Left);
+            h.click_at(message_point, Button::Left);
             h.settle();
             let shown_files = h.see::<ShownFiles>(&()).unwrap();
             assert_eq!(shown_files.active(), Some(&h.path("pepe.log")));

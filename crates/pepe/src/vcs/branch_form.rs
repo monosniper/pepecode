@@ -344,7 +344,7 @@ impl Vcs {
         };
         let name = form.field.text().to_owned();
         match form.purpose {
-            FormPurpose::New { base, switches } => self.create_branch(name, base, switches, cx),
+            FormPurpose::New { base, switches } => self.start_creation(name, base, switches, cx),
             FormPurpose::Rename(old_name) if old_name == name => {}
             FormPurpose::Rename(old_name) => self.rename_branch(old_name, name, cx),
         }

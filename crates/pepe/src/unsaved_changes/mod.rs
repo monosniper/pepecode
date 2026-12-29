@@ -24,9 +24,13 @@ use crate::{
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     texts::{msg::TextsMsg, view::Text},
+    vcs::{
+        msg::VcsMsg,
+        view::{RunningGitWrite, RunningGitWriteView},
+    },
 };
 use msg::{CanSwitchProject, UnsavedChangesMsg};
-use view::ExitPending;
+use view::{ExitPending, ExitPendingView};
 
 /// Чего ждёт закрытие окна.
 enum ExitWait {
@@ -34,6 +38,8 @@ enum ExitWait {
     WritesEnd(AfterExit),
     /// Записи файлов, о которых ответили "Сохранить".
     Confirmed(AfterExit, FileRevisions),
+    /// Конца команды git: прерванная, она оставила бы рабочую копию недописанной.
+    GitEnd(AfterExit),
 }
 
 /// Файлы и ревизия каждого, о которой спрашивали или ответили: по ней находится переименованный
@@ -65,7 +71,12 @@ views_from_state! { UnsavedChanges {
 } }
 
 impl ComputeView<ExitPending> for ExitWait {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) {}
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ExitPendingView {
+        match self {
+            ExitWait::WritesEnd(_) | ExitWait::Confirmed(..) => ExitPendingView::Files,
+            ExitWait::GitEnd(_) => ExitPendingView::Git,
+        }
+    }
 }
 
 const UNSAVED_QUESTION: RequestSlot = RequestSlot::new("unsaved");
@@ -245,12 +256,33 @@ impl UnsavedChanges {
         let unsaved_paths = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
         let unsaved_paths: Vec<PathBuf> = unsaved_paths.cloned().collect();
         if unsaved_paths.is_empty() {
-            return cx.send(SessionMsg::Exit(after_exit));
+            return self.exit(after_exit, cx);
         }
         let request = self.prepare_question(true, unsaved_paths, cx);
         cx.ask::<Popup>(request, UNSAVED_QUESTION, move |reply| {
             UnsavedChangesMsg::QuitAnswered(after_exit, reply)
         });
+    }
+
+    /// Правок больше нет: закрывает окно, а если git меняет репозиторий, ждёт его. Загрузку ждать
+    /// незачем, она прерывается.
+    fn exit(&mut self, after_exit: AfterExit, cx: &mut Cx<Self>) {
+        let git_write = cx.read::<RunningGitWrite>(&ComponentId::Vcs).copied();
+        let Some(RunningGitWriteView { can_stop }) = git_write else {
+            return cx.send(SessionMsg::Exit(after_exit));
+        };
+        self.exit_wait.insert((), ExitWait::GitEnd(after_exit), cx);
+        if can_stop {
+            cx.send(VcsMsg::StopWrite);
+        }
+    }
+
+    /// Очередь git пошла дальше: закрытие, которое её ждало, продолжается.
+    fn git_write_changed(&mut self, cx: &mut Cx<Self>) {
+        if let Some(&ExitWait::GitEnd(after_exit)) = self.exit_wait.get(&()) {
+            self.exit_wait.remove(&(), cx);
+            self.exit(after_exit, cx);
+        }
     }
 
     /// Закрывает тексты с правками. Если нынешнее состояние уже пишется, вкладка закроется после
@@ -362,7 +394,7 @@ impl UnsavedChanges {
             *files = update_paths(std::mem::take(files), cx);
             if files.keys().all(|path| is_written(path, cx)) {
                 self.exit_wait.remove(&(), cx);
-                cx.send(SessionMsg::Exit(after_exit));
+                self.exit(after_exit, cx);
             }
         }
         if let Some(ProjectSwitch {
@@ -415,7 +447,11 @@ impl UnsavedChanges {
 
 impl Component for UnsavedChanges {
     const ID: ComponentId = ComponentId::UnsavedChanges;
-    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text, ViewTypeId::PendingWrite];
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Text,
+        ViewTypeId::PendingWrite,
+        ViewTypeId::RunningGitWrite,
+    ];
     type Msg = UnsavedChangesMsg;
     type Event = crate::exec::Never;
 
@@ -451,7 +487,7 @@ impl Component for UnsavedChanges {
                     Reply::Answered(PopupAnswer::Button {
                         option: DISCARD_BUTTON,
                         ..
-                    }) => cx.send(SessionMsg::Exit(after_exit)),
+                    }) => self.exit(after_exit, cx),
                     _ => {}
                 }
             }
@@ -548,7 +584,10 @@ impl Component for UnsavedChanges {
         }
     }
 
-    fn changed(&mut self, _: &ViewId, cx: &mut Cx<Self>) {
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        if matches!(view_id, ViewId::RunningGitWrite(_)) {
+            return self.git_write_changed(cx);
+        }
         self.complete_pending(cx);
     }
 

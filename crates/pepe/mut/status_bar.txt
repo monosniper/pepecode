@@ -53,14 +53,13 @@
 
 # status_bar.7.10 вид чужого процесса не показан
 @ status/view.rs
--    own_works.chain(other_activities).min_by_key(|it| it.since)
-+    let _ = other_activities;
-+    own_works.min_by_key(|it| it.since)
+-    own_works.chain(other_activities)
++    own_works.chain(other_activities.filter(|_| false))
 
 # status_bar.7.11 показана последняя работа, а не первая
 @ status/view.rs
--    own_works.chain(other_activities).min_by_key(|it| it.since)
-+    own_works.chain(other_activities).max_by_key(|it| it.since)
+-    works(views).min_by_key(|it| it.since)
++    works(views).max_by_key(|it| it.since)
 
 # status_bar.7.12 вид один значок работы на работу, а не на вид работ
 @ exec/work/works.rs
@@ -81,8 +80,8 @@
 
 # status_bar.7.15 значок работы с процентами просит кадры
 @ status/mod.rs
--        current_indicator(views).filter(|indicator| indicator.percent.is_none())?;
-+        current_indicator(views)?;
+-        let spins = current_indicator(views).is_some_and(|indicator| indicator.percent.is_none());
++        let spins = current_indicator(views).is_some();
 
 # status_bar.7.16 значок работы просит каждый кадр
 @ status/mod.rs
@@ -183,8 +182,8 @@
 
 # status_bar.7.37 закрытие окна ждёт записи молча
 @ status/mod.rs
--        let exit_notice = views.read::<ExitPending>(&()).map(|()| NoticeView {
-+        let exit_notice = views.read::<ExitPending>(&()).filter(|()| false).map(|()| NoticeView {
+-        let exit_notice = views.read::<ExitPending>(&()).map(|awaited| NoticeView {
++        let exit_notice = views.read::<ExitPending>(&()).filter(|_| false).map(|awaited| NoticeView {
 
 # status_bar.7.39 каталог, появившийся при подписке на предка, не слушается
 @ system/folder_watcher.rs
@@ -201,3 +200,52 @@
 @ status/bar.rs
 -            IndentStyle::Tabs => format!("{} {tab_width}", t(UiText::Tab)),
 +            IndentStyle::Tabs => format!("{} {}", t(UiText::Tab), tab_width.min(4)),
+
+# status_bar.8.01 ошибка гаснет сама
+@ status/mod.rs
+-            Tone::Error => None,
++            Tone::Error => Some(cx.now + NOTICE_LIFETIME),
+
+# status_bar.8.02 сообщение не гаснет
+@ status/mod.rs
+-            Tone::Plain | Tone::Done => Some(cx.now + NOTICE_LIFETIME),
++            Tone::Plain | Tone::Done => Some(cx.now + NOTICE_LIFETIME * 100),
+
+# status_bar.8.03 новая работа не убирает сообщения о прошлой
+@ status/mod.rs
+-                self.works_changed(cx);
+
+# status_bar.8.04 сообщение убирает и работа, начатая не пользователем
+@ status/mod.rs
+-        if has_started && self.is_notice_past {
++        if has_started {
+
+# status_bar.8.05 сообщение убирает и конец работы
+@ status/mod.rs
+-        if has_started && self.is_notice_past {
++        if self.is_notice_past {
+
+# status_bar.8.06 работу останавливает нажатие на её подпись
+@ status/mod.rs
+-        if spot == HitSpot::StopWork {
++        if spot == HitSpot::StopWork || spot == HitSpot::WorkIndicator {
+
+# status_bar.8.07 крестик есть и у работы, которую остановить нельзя
+@ status/bar.rs
+-            if activity.can_stop {
++            if activity.can_stop || true {
+
+# status_bar.8.08 крестик виден без наведения
+@ status/bar.rs
+-        if !is_hovered && self.hovered != Some(HitSpot::WorkIndicator) {
++        if false {
+
+# status_bar.8.09 между подписью и крестиком просвет: по дороге крестик пропадает
+@ status/bar.rs
+-                work_item = Some((HitSpot::WorkIndicator, (left, stop.1.1), (0, height)));
++                work_item = Some((HitSpot::WorkIndicator, (left, right), (0, height)));
+
+# status_bar.8.10 запрос на слияние стоит после сообщения и прыгает вместе с ним
+@ status/bar.rs
+-        if let Some(request) = &self.request {
++        if let Some(request) = self.request.as_ref().filter(|_| self.notice.is_none()) {

@@ -249,6 +249,10 @@ pub fn running_programs() -> Vec<PathBuf> {
     Vec::new()
 }
 
+pub fn running_commands(_: &str, _: &Path) -> Option<Vec<Vec<String>>> {
+    None
+}
+
 pub fn free_space(_: &Path) -> io::Result<u64> {
     Err(unsupported())
 }

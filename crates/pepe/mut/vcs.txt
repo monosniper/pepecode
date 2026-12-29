@@ -274,3 +274,61 @@
 @ vcs/review.rs
 -        if !self.review().is_some_and(is_replaced) {
 +        if !self.review().is_some_and(is_replaced) || true {
+
+# vcs.22.01 запись рабочей копии начинается после остановленной загрузки
+@ vcs/msg.rs
+-            if !stop_signal.start_change() {
+-                return Ok(UserResult::Stopped);
+-            }
++            _ = stop_signal.start_change();
+
+# vcs.22.02 остановка прерывает и запись
+@ vcs/msg.rs
+-            is_needed: &|| true,
++            is_needed: &|| stop_signal.is_needed(),
+@ ../../lib/src/vcs/stop.rs
+-        *self.started_change.borrow_mut() = started_change;
++        drop(started_change);
+
+# vcs.22.03 отправку останавливают и тогда, когда сервер получил всё
+@ vcs/msg.rs
+-                if self.ends_when_sent && percent >= 100 && stop_signal.start_change() {
++                if self.ends_when_sent && percent > 100 && stop_signal.start_change() {
+
+# vcs.22.04 крестик остаётся и во время слияния
+@ vcs/writes.rs
+-            running_write.stop_switch = None;
+
+# vcs.22.05 окно закрывается, не дожидаясь слияния и не говоря об этом
+@ unsaved_changes/mod.rs
+-        self.exit_wait.insert((), ExitWait::GitEnd(after_exit), cx);
++        return cx.send(SessionMsg::Exit(after_exit));
+
+# vcs.22.06 закрытие окна ждёт загрузки до конца
+@ unsaved_changes/mod.rs
+-        if can_stop {
++        if can_stop && false {
+
+# vcs.22.07 прерванное обновление не узнаётся
+@ vcs/project.rs
+-            let is_at_original_head = head.is_ok() && head == original_head;
++            let is_at_original_head = head.is_err() && head == original_head;
+
+# vcs.22.08 цель прерванного обновления - только нынешнее место ветки сервера
+@ vcs/unfinished.rs
+-        if !targets.iter().any(|known| known == target) {
++        if false && !targets.iter().any(|known| known == target) {
+
+# vcs.22.09 правка, сделанная под окошком, не проверяется
+@ vcs/unfinished.rs
+-    if !found.progress.foreign.is_empty() {
++    if false {
+
+# vcs.22.10 свои правки приняты за прерванное обновление
+@ vcs/unfinished.rs
+-        if written_count == 0 || !is_certain && !is_closer {
++        if !is_certain && !is_closer {
+
+# vcs.22.11 брошенный замок индекса остаётся
+@ vcs/unfinished.rs
+-    system.release_index(root, git_dir)?;
