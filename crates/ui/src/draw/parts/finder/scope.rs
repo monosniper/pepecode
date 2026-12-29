@@ -495,18 +495,21 @@ mod tests {
             assert!(layout.mask_label.is_some() && layout.vendor.width > SWITCH.0);
             assert_eq!(layout.vendor.right(), layout.row.right());
         });
-        // Первой пропадает надпись маски: у её поля есть значок.
-        with_layout(760.0, true, |layout| {
-            assert!(layout.mask_label.is_none() && layout.vendor.width > SWITCH.0);
-            assert!(layout.directory.unwrap().1.width > CHECK);
-        });
-        with_layout(622.0, true, |layout| {
-            assert_eq!(layout.vendor.width, SWITCH.0);
-            assert!(layout.directory.unwrap().1.width > CHECK);
-        });
-        with_layout(500.0, true, |layout| {
-            assert_eq!(layout.directory.unwrap().1.width, CHECK)
-        });
+        // Первой пропадает надпись маски: у её поля есть значок. За ней - библиотек и вложенных.
+        let mut label_counts = Vec::new();
+        for width in (400..=1136).rev() {
+            with_layout(width as f32, true, |layout| {
+                let labels = [
+                    layout.directory.unwrap().1.width > CHECK,
+                    layout.vendor.width > SWITCH.0,
+                    layout.mask_label.is_some(),
+                ];
+                assert!(labels.is_sorted_by(|a, b| a >= b), "{width}: {labels:?}");
+                label_counts.push(labels.iter().filter(|has_label| **has_label).count());
+            });
+        }
+        label_counts.dedup();
+        assert_eq!(label_counts, [3, 2, 1, 0]);
         with_layout(1136.0, false, |layout| {
             assert!(layout.field(DIRECTORY_FIELD).is_none())
         });
