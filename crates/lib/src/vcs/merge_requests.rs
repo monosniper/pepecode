@@ -281,7 +281,7 @@ pub(super) fn fetch(
     let ancestor = ["merge-base", &head, &base_reference];
     let base =
         git::run(repository, &ancestor, LOCAL_TIMEOUT).map_err(
-            |error| match git::has_no_ancestor(&error) {
+            |error| match git::is_silent_refusal("merge-base", &error) {
                 true => t(UiText::NoCommonAncestor).to_owned(),
                 false => error,
             },
