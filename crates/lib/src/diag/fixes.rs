@@ -59,24 +59,30 @@ pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(TextPosition, TextPos
     };
     let document_edits = (documents.into_iter())
         .filter(|change| change.text_document.uri == *uri)
-        .flat_map(|change| &change.edits)
-        .map(|edit| match edit {
-            OneOf::Left(edit) => edit,
-            OneOf::Right(annotated) => &annotated.text_edit,
-        });
-    let edit_parts = |edit: &TextEdit| {
-        let range = edit.range;
-
-        (
-            lsp::utf16_position(range.start),
-            lsp::utf16_position(range.end),
-            edit.new_text.clone(),
-        )
-    };
+        .flat_map(edits_of_document);
 
     (simple_edits.into_iter().flatten().chain(document_edits))
         .map(edit_parts)
         .collect()
+}
+
+/// Правки файла из записи `documentChanges` о нём.
+pub(crate) fn edits_of_document(change: &TextDocumentEdit) -> impl Iterator<Item = &TextEdit> {
+    change.edits.iter().map(|edit| match edit {
+        OneOf::Left(edit) => edit,
+        OneOf::Right(annotated) => &annotated.text_edit,
+    })
+}
+
+/// Начало и конец правки в единицах UTF-16 и новый текст.
+pub(crate) fn edit_parts(edit: &TextEdit) -> (TextPosition, TextPosition, String) {
+    let range = edit.range;
+
+    (
+        lsp::utf16_position(range.start),
+        lsp::utf16_position(range.end),
+        edit.new_text.clone(),
+    )
 }
 
 /// Правки `edits` в символах текста `snapshot`, от конца текста к началу: так их принимает

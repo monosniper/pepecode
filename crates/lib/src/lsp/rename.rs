@@ -1,14 +1,18 @@
 //! Переименование символа: что сервер предлагает переименовать и какие правки файлов он прислал.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use lsp_types::{
-    DocumentChangeOperation, DocumentChanges, PrepareRenameResponse, Range, Uri, WorkspaceEdit,
+    DocumentChangeOperation, DocumentChanges, PrepareRenameResponse, Range, TextDocumentEdit,
+    TextEdit, WorkspaceEdit,
 };
 use pepe_core::TextPosition;
 
 use super::utf16_position;
-use crate::diag::fixes::text_edits;
+use crate::diag::fixes::{edit_parts, edits_of_document};
 
 /// Что переименует сервер в спрошенном месте.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,41 +66,47 @@ pub enum UnsupportedEdit {
 }
 
 /// Правки файлов по порядку путей; один файл бывает записан адресами по-разному (`%20` и пробел).
-/// Повторы одной замены убираются. Если применить можно не всё, не
-/// возвращается ничего: переименованное наполовину имя ломает код.
-pub fn file_edits(edit: &WorkspaceEdit) -> Result<Vec<FileEdits>, UnsupportedEdit> {
-    let mut uris: Vec<&Uri> = match &edit.document_changes {
-        Some(DocumentChanges::Edits(documents)) => documents
-            .iter()
-            .map(|document| &document.text_document.uri)
-            .collect(),
-        Some(DocumentChanges::Operations(operations)) => {
-            let uris = operations.iter().map(|operation| match operation {
-                DocumentChangeOperation::Edit(document) => Ok(&document.text_document.uri),
-                DocumentChangeOperation::Op(_) => Err(UnsupportedEdit::FileOperation),
-            });
+/// Повторы одной замены убираются. Если применить можно не всё, не возвращается ничего:
+/// переименованное наполовину имя ломает код.
+pub fn file_edits<'edit>(edit: &'edit WorkspaceEdit) -> Result<Vec<FileEdits>, UnsupportedEdit> {
+    // Правки по адресам файлов; об одном файле бывает несколько записей.
+    let mut edits_by_uri: BTreeMap<&str, Vec<&TextEdit>> = BTreeMap::new();
+    let mut add_document = |document: &'edit TextDocumentEdit| {
+        let edits = edits_by_uri.entry(document.text_document.uri.as_str());
 
-            uris.collect::<Result<_, _>>()?
-        }
-        None => edit
-            .changes
-            .iter()
-            .flat_map(|changes| changes.keys())
-            .collect(),
+        edits.or_default().extend(edits_of_document(document));
     };
-    uris.sort_by_key(|uri| uri.as_str());
-    uris.dedup();
-    let mut files: BTreeMap<PathBuf, Vec<(TextPosition, TextPosition, String)>> = BTreeMap::new();
-    for uri in uris {
-        let path = super::path(uri.as_str()).ok_or(UnsupportedEdit::NotFile)?;
-        let edits = files.entry(path).or_default();
-        for edit in text_edits(edit, uri) {
-            if edit.0 == edit.1 || !edits.contains(&edit) {
-                edits.push(edit);
+    match &edit.document_changes {
+        Some(DocumentChanges::Edits(documents)) => documents.iter().for_each(add_document),
+        Some(DocumentChanges::Operations(operations)) => {
+            for operation in operations {
+                match operation {
+                    DocumentChangeOperation::Edit(document) => add_document(document),
+                    DocumentChangeOperation::Op(_) => return Err(UnsupportedEdit::FileOperation),
+                }
+            }
+        }
+        None => {
+            for (uri, edits) in edit.changes.iter().flatten() {
+                edits_by_uri.entry(uri.as_str()).or_default().extend(edits);
             }
         }
     }
-    let files = files.into_iter().filter(|(_, edits)| !edits.is_empty());
+    let mut files: BTreeMap<PathBuf, Vec<&TextEdit>> = BTreeMap::new();
+    for (uri, edits) in edits_by_uri {
+        let path = super::path(uri).ok_or(UnsupportedEdit::NotFile)?;
+        files.entry(path).or_default().extend(edits);
+    }
+    let without_repeats = |edits: Vec<&TextEdit>| {
+        let mut replacements = BTreeSet::new();
+
+        (edits.into_iter())
+            .map(edit_parts)
+            .filter(|edit| edit.0 == edit.1 || replacements.insert(edit.clone()))
+            .collect::<Vec<_>>()
+    };
+    let files = (files.into_iter()).map(|(path, edits)| (path, without_repeats(edits)));
+    let files = files.filter(|(_, edits)| !edits.is_empty());
 
     Ok(files
         .map(|(path, edits)| FileEdits { path, edits })

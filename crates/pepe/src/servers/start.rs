@@ -346,8 +346,7 @@ impl Servers {
             return;
         };
         let was_indexing = process.is_indexing();
-        let update = process.indexing.note(Some(progress));
-        process.indexing.note_share(Some(&progress), token, percent);
+        let update = process.indexing.note(progress, token, percent);
         let busy = process.indexing.busy();
         process.busy = busy.then(|| process.busy.unwrap_or(now));
         let known_percent = process.indexing.share().or(process.percent);
