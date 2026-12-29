@@ -373,6 +373,24 @@ fn switch_with_left_edits_is_shown_until_the_end() {
     });
 }
 
+/// Вопрос о правках относится к ветке своего проекта: с другим проектом он закрывается.
+#[test]
+fn question_about_edits_goes_away_with_its_project() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        let other_root = h.path("другой");
+        std::fs::create_dir_all(&other_root).unwrap();
+        git(h, &["-C", "другой", "init", "-q"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        assert!(h.is_visible(&MODAL));
+        h.exec.set_project(other_root);
+        h.settle();
+        assert!(!h.is_visible(&MODAL));
+    });
+}
+
 /// Git отказал: в заголовке снова прежняя ветка, и выбирать можно.
 #[test]
 fn refused_switch_returns_the_title() {
