@@ -87,18 +87,17 @@ fn thumbs(h: &Harness) -> Vec<(Rect, u32)> {
     for (corner, item) in lists.next().unwrap().placed() {
         let (x, y) = (corner.0 as f64, corner.1 as f64);
         if let Item::Pill {
-                edges,
-                top,
-                height,
-                alpha,
-                ..
+            edges,
+            top,
+            height,
+            alpha,
+            ..
         } = item
         {
-                let width = (edges.1 - edges.0) as f64;
-                let rect = Rect::new(x + edges.0 as f64, y + *top as f64, width, *height as f64);
-                assert!(rect.x >= place.x && rect.x + width <= place.x + place.width);
-                thumbs.push((rect, *alpha));
-            }
+            let width = (edges.1 - edges.0) as f64;
+            let rect = Rect::new(x + edges.0 as f64, y + *top as f64, width, *height as f64);
+            assert!(rect.x >= place.x && rect.x + width <= place.x + place.width);
+            thumbs.push((rect, *alpha));
         }
     }
 
