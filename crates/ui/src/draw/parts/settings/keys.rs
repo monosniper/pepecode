@@ -102,10 +102,12 @@ fn header_layout(
     let segment_height = scale.size(CONTROL);
     let label = t(UiText::ResetAll);
     let reset_width = painter.labeled_width(Face::Body, label);
+    // В узком окне кнопка уступает место переключателю.
+    let reset_left = (left + width - reset_width).max(segments_right + 8.0 * ui);
     let reset = Rect {
-        left: left + width - reset_width,
+        left: reset_left,
         top: segments_top,
-        width: reset_width,
+        width: (left + width - reset_left).max(0.0),
         height: segment_height,
     };
 

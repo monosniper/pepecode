@@ -59,6 +59,33 @@ impl Line {
         self.layout.glyphs.len()
     }
 
+    /// Участки, занятые буквами, слева направо: пробелы и раздвинутые места (`Fonts::spread`) в них
+    /// не входят, а соседние буквы стоят в одном участке.
+    #[cfg(any(test, feature = "drawn"))]
+    pub(super) fn letter_spans(&self) -> Vec<(f32, f32)> {
+        let glyphs = self.layout.glyphs.iter();
+        let letters = glyphs.filter(|glyph| !self.text[glyph.start..glyph.end].trim().is_empty());
+        let mut spans: Vec<(f32, f32)> = Vec::new();
+        for glyph in letters {
+            let (left, right) = (glyph.x, glyph.x + glyph.w);
+            match spans.last_mut() {
+                Some(last) if (left - last.1).abs() < MIN_GAP => last.1 = right,
+                _ => spans.push((left, right)),
+            }
+        }
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        spans
+    }
+
+    /// Кегль в пикселях; у строки без знаков - ноль.
+    #[cfg(any(test, feature = "drawn"))]
+    pub(super) fn font_size(&self) -> f32 {
+        let sizes = self.layout.glyphs.iter().map(|glyph| glyph.font_size);
+
+        sizes.fold(0.0, f32::max)
+    }
+
     /// Расстояние от верха строки до базовой линии.
     pub fn baseline(&self) -> f32 {
         self.layout.baseline

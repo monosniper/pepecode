@@ -96,13 +96,11 @@ impl Painter<'_> {
         } = ghost.rect;
         let x = left + self.scaled(LABELED_PAD);
         self.icon(icon, Size::S16, (x, top, height), color);
-        let x = x + self.style.scale.icon(Size::S16) + self.scaled(GAP);
-        self.write(
-            face,
-            label,
-            (x, self.style.scale.centered(face, top, height)),
-            color,
-        );
+        let scale = self.style.scale;
+        let x = x + scale.icon(Size::S16) + self.scaled(GAP);
+        let label = (self.fonts).fit(face, label, ghost.rect.right() - x, scale);
+        self.out
+            .text(&label, (x, scale.centered(face, top, height)), color);
     }
 
     /// Ширина кнопки с заливкой, высота которой при масштабе 1 - `height`.

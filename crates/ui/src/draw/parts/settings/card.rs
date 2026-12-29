@@ -94,19 +94,9 @@ pub(super) fn paint_card(
                 blend(theme.background, theme.text, HAIRLINE_ALPHA),
             );
             let text_top = scale.centered(Face::Caption, line_top, caption_height as usize);
-            painter.write(
-                Face::Caption,
-                &card.name,
-                (x + 12.0 * ui, text_top),
-                theme.text,
-            );
-            let note = painter.width(Face::Caption, &card.note);
-            painter.write(
-                Face::Caption,
-                &card.note,
-                (x + width - 12.0 * ui - note, text_top),
-                theme.dim,
-            );
+            let edges = (x + 12.0 * ui, x + width - 12.0 * ui);
+            let name = (Face::Caption, text_top, theme.text);
+            paint_caption(painter, card, edges, name, text_top);
         }
         false => {
             let preview_height = (96.0 * ui) as usize;
@@ -166,18 +156,34 @@ pub(super) fn paint_card(
             } else {
                 theme.muted
             };
-            painter.write(Face::Body, &card.name, (name_left, caption_top), color);
-            let note = painter.width(Face::Caption, &card.note);
-            let note_top = caption_top + ui as i32;
-            painter.write(
-                Face::Caption,
-                &card.note,
-                (x + width - 2.0 * ui - note, note_top),
-                theme.dim,
-            );
+            let edges = (name_left, x + width - 2.0 * ui);
+            let name = (Face::Body, caption_top, color);
+            paint_caption(painter, card, edges, name, caption_top + ui as i32);
         }
     }
 }
+
+/// Подписывает карточку между краями `edges`: слева имя - начертание, верх и цвет, - справа
+/// пояснение с верхом `note_top`. В узкой карточке укорачивается пояснение, за ним имя.
+fn paint_caption(
+    painter: &mut Painter,
+    card: &Card,
+    (left, right): (f32, f32),
+    (face, name_top, color): (Face, i32, u32),
+    note_top: i32,
+) {
+    let (scale, dim) = (painter.style.scale, painter.style.theme.dim);
+    let name = painter.fonts.fit(face, &card.name, right - left, scale);
+    painter.out.text(&name, (left, name_top), color);
+    let note_room = right - left - name.width() - painter.scaled(NOTE_GAP);
+    let note = (painter.fonts).fit(Face::Caption, &card.note, note_room, scale);
+    painter
+        .out
+        .text(&note, (right - note.width(), note_top), dim);
+}
+
+/// Просвет между именем карточки и пояснением при масштабе 1.
+const NOTE_GAP: f32 = 6.0;
 
 /// Подписи тем на карточках - имя и пояснение - в порядке `theme::NAMES`.
 const THEMES: [(UiText, UiText); theme::NAMES.len()] = [

@@ -1,10 +1,12 @@
 //! Пустой редактор проекта: приглушённый значок приложения, надпись "Нет открытых файлов" и кнопки
 //! поиска с их сочетаниями.
 
+use std::sync::Arc;
+
 use super::{GhostButton, Painter};
 use crate::{
     draw::{
-        Face, Item, PixelRect, Rect,
+        Face, Item, Line, PixelRect, Rect,
         parts::welcome::{EMPTY_GAP, EMPTY_KEYS, KEY_COLUMN_GAP, KEY_ROW, KEY_ROW_GAP, QUIET_LOGO},
     },
     keys::KeyAction,
@@ -12,14 +14,17 @@ use crate::{
     text::{UiText, t},
 };
 
-/// Места частей пустого редактора от угла его области.
+/// Места частей пустого редактора от угла его области. Того, что в тесную область не помещается, в
+/// раскладке нет.
 pub struct NoFilesLayout {
-    pub logo: Rect,
-    title: (f32, i32),
+    pub logo: Option<Rect>,
+    title: Option<(Arc<Line>, (f32, i32))>,
     /// Кнопки действий: место кнопки, верх строки в ней, подпись, действие.
-    rows: [(Rect, i32, UiText, KeyAction); EMPTY_KEYS.len()],
-    /// Левый край подписей и правый край клавиш.
+    rows: Vec<(Rect, i32, UiText, KeyAction)>,
+    /// Левый край подписей и правый край строк.
     edges: (f32, f32),
+    /// Помещаются ли в строках клавиши.
+    has_keys: bool,
 }
 
 /// Серая и на две трети прозрачная точка значка, как в макете: `filter: grayscale(1); opacity:
@@ -39,28 +44,43 @@ impl NoFilesLayout {
         let (row_height, row_gap) = (scale.size(KEY_ROW), painter.scaled(KEY_ROW_GAP));
         let logo_side = scale.size(QUIET_LOGO);
         let title_height = scale.line(Face::Title) as f32;
+        let (area_width, area_height) = (area.width as f32, area.height as f32);
         let keys_height = EMPTY_KEYS.len() as f32 * (row_height as f32 + row_gap) - row_gap;
-        let total_height = logo_side as f32 + gap + title_height + gap + keys_height;
-        let top = ((area.height as f32 - total_height) / 2.0).max(0.0);
-        let center = area.width as f32 / 2.0;
-        let logo = Rect {
+        let text_height = title_height + gap + keys_height;
+        let has_logo =
+            logo_side as f32 + gap + text_height <= area_height && logo_side <= area.width;
+        let logo_height = if has_logo {
+            logo_side as f32 + gap
+        } else {
+            0.0
+        };
+        let top = ((area_height - logo_height - text_height) / 2.0).max(0.0);
+        let center = area_width / 2.0;
+        let logo = has_logo.then(|| Rect {
             left: center - logo_side as f32 / 2.0,
             top: top as i32,
             width: logo_side as f32,
             height: logo_side,
-        };
-        let mut next_top = top + logo_side as f32 + gap;
-        let title_width = painter.width(Face::Title, t(UiText::NoOpenFiles));
-        let title = (center - title_width / 2.0, next_top as i32);
+        });
+        let mut next_top = top + logo_height;
+        let title = (painter.fonts).fit(Face::Title, t(UiText::NoOpenFiles), area_width, scale);
+        let title_at = (center - title.width() / 2.0, next_top as i32);
+        let title = (next_top + title_height <= area_height).then_some((title, title_at));
         next_top += title_height + gap;
         let max_width = |widths: [f32; EMPTY_KEYS.len()]| widths.into_iter().fold(0.0, f32::max);
         let labels_width =
             max_width(EMPTY_KEYS.map(|(_, label, _)| painter.width(Face::Body, t(label))));
         let keys_width = max_width(EMPTY_KEYS.map(|(.., action)| painter.kbd_width(action)));
         let column_gap = painter.scaled(KEY_COLUMN_GAP);
-        let left = center - (labels_width + column_gap + keys_width) / 2.0;
-        let right = left + labels_width + column_gap + keys_width;
         let padding = row_gap / 2.0;
+        let max_row_width = (area_width - 4.0 * padding).max(0.0);
+        let has_keys = labels_width + column_gap + keys_width <= max_row_width;
+        let row_width = match has_keys {
+            true => labels_width + column_gap + keys_width,
+            false => labels_width.min(max_row_width),
+        };
+        let left = center - row_width / 2.0;
+        let right = left + row_width;
         let rows = EMPTY_KEYS.map(|(_, label, action)| {
             let top = next_top as i32;
             next_top += row_height as f32 + row_gap;
@@ -74,11 +94,16 @@ impl NoFilesLayout {
             (rect, top, label, action)
         });
 
+        let fits_height = |rect: &Rect| rect.top + rect.height as i32 <= area.height as i32;
+
         NoFilesLayout {
             logo,
             title,
-            rows,
+            rows: (rows.into_iter())
+                .filter(|(rect, ..)| fits_height(rect))
+                .collect(),
             edges: (left, right),
+            has_keys,
         }
     }
 
@@ -98,8 +123,8 @@ impl NoFilesLayout {
         logo: Option<(&Picture, bool)>,
     ) {
         let theme = &painter.style.theme;
-        if let Some((picture, is_gray)) = logo {
-            let logo_side = self.logo.height;
+        if let Some((rect, (picture, is_gray))) = self.logo.zip(logo) {
+            let logo_side = rect.height;
             let mut pixels = shrink(picture, (logo_side, logo_side));
             if is_gray {
                 pixels
@@ -109,12 +134,15 @@ impl NoFilesLayout {
             painter.out.push(Item::Picture {
                 pixels: pixels.into(),
                 width: logo_side,
-                at: (self.logo.left as usize, self.logo.top as usize),
+                at: (rect.left as usize, rect.top as usize),
             });
         }
-        painter.write(Face::Title, t(UiText::NoOpenFiles), self.title, theme.text);
-        let row_height = painter.style.scale.size(KEY_ROW);
-        for (rect, top, label, action) in self.rows {
+        if let Some((title, at)) = &self.title {
+            painter.out.text(title, *at, theme.text);
+        }
+        let scale = painter.style.scale;
+        let row_height = scale.size(KEY_ROW);
+        for &(rect, top, label, action) in &self.rows {
             let ghost = GhostButton {
                 rect,
                 radius: 4.0,
@@ -124,13 +152,14 @@ impl NoFilesLayout {
                 disabled: false,
             };
             let color = painter.ghost(ghost, theme.muted);
-            let at = (
-                self.edges.0,
-                painter.style.scale.centered(Face::Body, top, row_height),
-            );
-            painter.write(Face::Body, t(label), at, color);
-            let left = self.edges.1 - painter.kbd_width(action);
-            painter.kbd(action, (left, top, row_height), None);
+            let at = (self.edges.0, scale.centered(Face::Body, top, row_height));
+            let max_width = self.edges.1 - self.edges.0;
+            let label = (painter.fonts).fit(Face::Body, t(label), max_width, scale);
+            painter.out.text(&label, at, color);
+            if self.has_keys {
+                let left = self.edges.1 - painter.kbd_width(action);
+                painter.kbd(action, (left, top, row_height), None);
+            }
         }
     }
 }

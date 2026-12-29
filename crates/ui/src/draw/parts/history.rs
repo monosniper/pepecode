@@ -233,8 +233,10 @@ impl HistoryLayout {
         painter.icon(Icon::Search, Size::S16, icon_row, theme.dim);
         if is_empty {
             let top = scale.centered(Face::Body, rect.top, rect.height);
-            let at = (layout.text.0 + painter.scaled(2.0), top);
-            painter.write(Face::Body, t(UiText::FindCommit), at, theme.dim);
+            let inset = painter.scaled(2.0);
+            let (hint, max_width) = (t(UiText::FindCommit), layout.text.1 - inset);
+            let hint = painter.fonts.fit(Face::Body, hint, max_width, scale);
+            (painter.out).text(&hint, (layout.text.0 + inset, top), theme.dim);
         }
     }
 }

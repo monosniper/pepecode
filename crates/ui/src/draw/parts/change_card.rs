@@ -196,9 +196,11 @@ impl ChangeCard<'_> {
         let (corner, height) = ((layout.rect.left, layout.rect.top), layout.header);
         let left = corner.0 + painter.scaled(PAD_LEFT);
         let title_top = scale.centered(Face::Label, corner.1, height);
-        let title_width = painter.write(Face::Label, self.title, (left, title_top), theme.text);
-        let note_left = left + title_width + painter.scaled(GAP);
-        let note_room = corner.0 + layout.previous.left - painter.scaled(GAP) - note_left;
+        let right = corner.0 + layout.previous.left - painter.scaled(GAP);
+        let title = (painter.fonts).fit(Face::Label, self.title, right - left, scale);
+        painter.out.text(&title, (left, title_top), theme.text);
+        let note_left = left + title.width() + painter.scaled(GAP);
+        let note_room = right - note_left;
         if note_room > 0.0 {
             let note = (painter.fonts).fit(Face::Caption, self.note, note_room, scale);
             let note_top = scale.centered(Face::Caption, corner.1, height);

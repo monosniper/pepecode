@@ -121,7 +121,8 @@ pub struct ScopeListLayout {
     pub list_height: usize,
     /// Высота всех строк.
     pub content_height: f64,
-    footer: Rect,
+    /// `None` - в низкой области места подвалу нет.
+    footer: Option<Rect>,
 }
 
 impl ScopeListLayout {
@@ -136,9 +137,11 @@ impl ScopeListLayout {
         let content_height = scope_row_edges(style, rows)
             .last()
             .map_or(0.0, |edges| edges.1);
-        let (padding, footer_height) = (scale.size(PAD), footer.height(style));
+        let padding = scale.size(PAD);
         let top = field.top + field.height as i32 + scale.size(FIELD_GAP) as i32;
         let room = (area.height as i32 - top).max(0) as usize;
+        let has_footer = 3 * padding + footer.height(style) <= room;
+        let footer_height = if has_footer { footer.height(style) } else { 0 };
         let fixed_height = 2 * padding + footer_height + padding;
         let max_height = scale
             .size(MAX_ROWS * ROW)
@@ -157,11 +160,11 @@ impl ScopeListLayout {
             list_top: top + padding as i32,
             list_height,
             content_height,
-            footer: Rect {
+            footer: has_footer.then_some(Rect {
                 top: top + (padding + list_height) as i32,
                 height: footer_height,
                 ..rect
-            },
+            }),
         }
     }
 
@@ -237,43 +240,51 @@ impl ScopeListLayout {
                 paint_row(painter, row, rect, marks);
             }
         });
-        match view.footer {
-            ScopeListFooter::Mask => self.paint_mask_notes(painter),
-            footer => self.paint_keys(painter, footer),
+        match (self.footer, view.footer) {
+            (None, _) => {}
+            (Some(rect), ScopeListFooter::Mask) => paint_mask_notes(painter, rect),
+            (Some(rect), footer) => paint_keys(painter, rect, footer),
         }
     }
+}
 
-    fn paint_keys(&self, painter: &mut Painter, footer: ScopeListFooter) {
-        let (dim, scale) = (painter.style.theme.dim, painter.style.scale);
-        let (top, height) = (
-            self.footer.top + scale.size(FOOTER_TOP) as i32,
-            scale.size(KEY_LINE),
-        );
-        let mut left = self.rect.left + painter.scaled(PAD + ROW_PAD);
-        for &(key, label) in footer.keys() {
-            left += painter.kbd(key, (left, top, height), None) + painter.scaled(4.0);
-            let text_top = scale.centered(Face::Caption, top, height);
-            left += painter.write(Face::Caption, t(label), (left, text_top), dim)
-                + painter.scaled(KEYS_GAP);
+/// Рисует в подвале `rect` клавиши списка; те, которым нет места, пропадают с конца.
+fn paint_keys(painter: &mut Painter, rect: Rect, footer: ScopeListFooter) {
+    let (dim, scale) = (painter.style.theme.dim, painter.style.scale);
+    let (top, height) = (
+        rect.top + scale.size(FOOTER_TOP) as i32,
+        scale.size(KEY_LINE),
+    );
+    let mut left = rect.left + painter.scaled(PAD + ROW_PAD);
+    for &(key, label) in footer.keys() {
+        let width =
+            painter.kbd_width(key) + painter.scaled(4.0) + painter.width(Face::Caption, t(label));
+        if left + width > rect.right() - painter.scaled(PAD) {
+            break;
         }
+        left += painter.kbd(key, (left, top, height), None) + painter.scaled(4.0);
+        let text_top = scale.centered(Face::Caption, top, height);
+        left += painter.write(Face::Caption, t(label), (left, text_top), dim)
+            + painter.scaled(KEYS_GAP);
     }
+}
 
-    fn paint_mask_notes(&self, painter: &mut Painter) {
-        let (dim, scale) = (painter.style.theme.dim, painter.style.scale);
-        let mut top = self.footer.top + scale.size(FOOTER_TOP) as i32;
-        let line_height = scale.size(NOTE_LINE);
-        for (label, example) in [
-            (UiText::SeveralMasks, "*.php, *.twig"),
-            (UiText::ExcludedMask, "!*Test.php"),
-        ] {
-            let mut left = self.rect.left + painter.scaled(PAD + ROW_PAD);
-            let label_top = scale.centered(Face::Caption, top, line_height);
-            left += painter.write(Face::Caption, t(label), (left, label_top), dim)
-                + painter.scaled(4.0);
-            let example_top = scale.centered(Face::Mono, top, line_height);
-            painter.write(Face::Mono, example, (left, example_top), dim);
-            top += (line_height + scale.size(NOTE_GAP)) as i32;
-        }
+/// Рисует в подвале `rect` образцы масок.
+fn paint_mask_notes(painter: &mut Painter, rect: Rect) {
+    let (dim, scale) = (painter.style.theme.dim, painter.style.scale);
+    let mut top = rect.top + scale.size(FOOTER_TOP) as i32;
+    let line_height = scale.size(NOTE_LINE);
+    for (label, example) in [
+        (UiText::SeveralMasks, "*.php, *.twig"),
+        (UiText::ExcludedMask, "!*Test.php"),
+    ] {
+        let mut left = rect.left + painter.scaled(PAD + ROW_PAD);
+        let label_top = scale.centered(Face::Caption, top, line_height);
+        left +=
+            painter.write(Face::Caption, t(label), (left, label_top), dim) + painter.scaled(4.0);
+        let example_top = scale.centered(Face::Mono, top, line_height);
+        painter.write(Face::Mono, example, (left, example_top), dim);
+        top += (line_height + scale.size(NOTE_GAP)) as i32;
     }
 }
 

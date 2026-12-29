@@ -63,8 +63,9 @@ pub(super) fn panel_texts(h: &Harness) -> Vec<String> {
     texts.map_or(Vec::new(), Iterator::collect)
 }
 
+/// Видна ли в окошке надпись `text`: длинная стоит в нескольких строках.
 pub(super) fn shows_text(h: &Harness, text: &str) -> bool {
-    panel_texts(h).iter().any(|it| it == text)
+    panel_texts(h).join(" ").contains(text)
 }
 
 fn is_searching(h: &Harness) -> bool {

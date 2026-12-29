@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{GhostButton, Painter};
+use super::{GhostButton, Painter, modal::wrap};
 use crate::{
     draw::{FILL_HOVER, Face, Icon, Line, LineColors, Rect, Size, canvas::blend, code::rows_from},
     keys::KeyAction,
@@ -131,12 +131,34 @@ impl Painter<'_> {
     }
 
     /// Рисует надпись пустого списка посередине между краями `edges` в строке с верхом `top` и
-    /// высотой `height`.
+    /// высотой `height`; длинная продолжается ниже.
     pub fn list_empty(&mut self, (edges, top, height): ((f32, f32), i32, usize), text: &str) {
-        let width = self.width(Face::Body, text);
-        let left = edges.0 + ((edges.1 - edges.0 - width) / 2.0).max(0.0);
-        let at = (left, self.style.scale.centered(Face::Body, top, height));
-        self.write(Face::Body, text, at, self.style.theme.dim);
+        let (scale, room) = (self.style.scale, edges.1 - edges.0);
+        let mut top = scale.centered(Face::Body, top, height);
+        for line in wrap((self.style, self.fonts, Face::Body), text, room, 0.0) {
+            let line = self.fonts.fit(Face::Body, line.trim_end(), room, scale);
+            let left = edges.0 + ((room - line.width()) / 2.0).max(0.0);
+            self.out.text(&line, (left, top), self.style.theme.dim);
+            top += scale.line(Face::Body) as i32;
+        }
+    }
+
+    /// Рисует в полосе `edges` с верхом `top` и высотой `height` заголовок окошка и его сочетание;
+    /// в узкой полосе укорачивается заголовок, а сочетанию бывает не место.
+    pub(super) fn window_title(
+        &mut self,
+        (face, title, action): (Face, &str, KeyAction),
+        (edges, top, height): ((f32, f32), i32, usize),
+        gap: f32,
+    ) {
+        let scale = self.style.scale;
+        let title = self.fonts.fit(face, title, edges.1 - edges.0, scale);
+        let at = (edges.0, scale.centered(face, top, height));
+        self.out.text(&title, at, self.style.theme.text);
+        let key_left = edges.0 + title.width() + gap;
+        if key_left + self.kbd_width(action) <= edges.1 {
+            self.kbd(action, (key_left, top, height), None);
+        }
     }
 
     /// Рисует подвал списка: сверху черта, слева клавиши с подписями, справа `note`.
@@ -155,7 +177,8 @@ impl Painter<'_> {
         }
     }
 
-    /// То же, что `list_foot`, но надпись кончается у `note_right`: дальше стоит кнопка.
+    /// То же, что `list_foot`, но надпись кончается у `note_right`: дальше стоит кнопка. Если места
+    /// мало, пропадают подсказки с конца.
     pub(super) fn list_foot_before(
         &mut self,
         rect: Rect,
@@ -171,6 +194,10 @@ impl Painter<'_> {
         let top = scale.centered(Face::Caption, rect.top, rect.height);
         let mut next_left = rect.left + self.scaled(FOOT_PAD);
         for &(key, text) in keys {
+            let gap = self.scaled(FOOT_GAP);
+            if next_left + self.foot_key_width((key, text)) - gap > note_right {
+                break;
+            }
             let key_width = self.kbd(key, (next_left, rect.top, rect.height), None);
             if key_width == 0.0 {
                 continue;

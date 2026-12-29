@@ -308,20 +308,23 @@ impl PopupLayout {
         }
         let (row_height, height) = self.rows();
         let top = self.rect.top + self.list_top;
+        // Список, который едет за своей строкой, уходит за верхний край вместе с поверхностью.
+        let hidden_height = (-top).max(0);
         let list_rect = PixelRect {
             left: 0,
             top: top.max(0) as usize,
             width: rect.right().ceil().max(0.0) as usize,
-            height,
+            height: height.saturating_sub(hidden_height as usize),
         };
         painter.viewport(list_rect, |painter| {
             if view.rows.is_empty() {
                 let row_edges = (rect.left + self.inset, rect.right() - self.inset);
-                painter.list_empty((row_edges, 0, row_height), t(EMPTY_LIST_TEXT));
+                let row_top = -hidden_height;
+                painter.list_empty((row_edges, row_top, row_height), t(EMPTY_LIST_TEXT));
             }
             for (index, row_top, row_height) in self.visible_row_spans(view) {
                 let row_rect = Rect {
-                    top: row_top,
+                    top: row_top - hidden_height,
                     ..self.row_rect((row_top, row_height))
                 };
                 self.paint_row(painter, view, (index, row_rect), hovered);

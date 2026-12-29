@@ -97,6 +97,8 @@ fn without_program(h: &mut Harness) {
 #[test]
 fn pointer_opens_as_a_stub_whatever_the_file_is() {
     both_repo(FILES, |h| {
+        // Текст указателя виден только в достаточно высоком окне.
+        h.resize(800.0, 600.0);
         for (name, kind) in [
             ("img/empty.png", "картинка на сервере: PNG"),
             ("table.md", "файл на сервере: MD"),

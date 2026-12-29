@@ -420,11 +420,13 @@ impl Diffs {
             return;
         };
         let path = file.path.clone();
-        let text = MergedText {
+        // Куски файла, к которому вернулись, уже расставлены.
+        let text = file.merge.as_ref().and_then(FileMerge::merged_text);
+        let text = text.unwrap_or_else(|| MergedText {
             fills: Arc::default(),
             gaps: Vec::new(),
             revision: 0,
-        };
+        });
         self.merge_text.insert(path.clone(), text, cx);
         cx.send(TextsMsg::Open {
             path,

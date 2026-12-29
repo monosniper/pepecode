@@ -1,7 +1,8 @@
 //! Экран в памяти: показывает кадры исполнителя, как окно на Wayland, - по частям и в два буфера по
-//! очереди. Сверяет каждый кадр с нарисованным целиком, если об этом просили.
+//! очереди. Если об этом просили, сверяет каждый кадр с нарисованным целиком и проверяет, что надписи
+//! помещаются в свои области и не лежат друг на друге.
 
-use pepe_ui::draw::PixelRect;
+use pepe_ui::draw::{PixelRect, label_check::check_labels};
 
 use super::Exec;
 
@@ -43,7 +44,8 @@ fn resize(pixels: &mut Vec<u32>, length: usize) {
 }
 
 impl Screen {
-    /// Экран, который паникует на кадре, отличном от нарисованного целиком хоть одной точкой.
+    /// Экран, который паникует на кадре, отличном от нарисованного целиком хоть одной точкой, и на
+    /// кадре с надписью не на своём месте.
     pub fn checked() -> Self {
         Screen {
             check: Some(Check::default()),
@@ -93,6 +95,8 @@ impl Screen {
             }
         }
         *last_damage = damage;
+        let faults = check_labels(exec.frame(), size);
+        assert!(faults.is_empty(), "надписи кадра: {faults:#?}");
         exec.raster(full_frame, size);
         if let Some(corners) = difference(&self.front.pixels, full_frame, size.0) {
             panic!("буфер отличается от целого кадра: углы отличий {corners:?}");

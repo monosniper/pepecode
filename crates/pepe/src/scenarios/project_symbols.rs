@@ -106,8 +106,9 @@ fn window_texts(h: &Harness) -> Vec<String> {
         .collect()
 }
 
+/// Видна ли в окошке надпись `text`: длинная стоит в нескольких строках.
 fn shows(h: &Harness, text: &str) -> bool {
-    window_texts(h).iter().any(|it| it == text)
+    window_texts(h).join(" ").contains(text)
 }
 
 fn rows(h: &Harness) -> ResultsView {

@@ -64,7 +64,8 @@ pub struct LfsView<'a> {
     pub pointer: &'a str,
 }
 
-/// Места частей заглушки от угла её области.
+/// Места частей заглушки от угла её области. В низкой области нет текста указателя, а если мало и
+/// этого - команды.
 pub struct LfsLayout {
     width: f32,
     top: i32,
@@ -72,9 +73,9 @@ pub struct LfsLayout {
     detail: (RunRows, i32),
     progress_top: i32,
     buttons: Vec<Rect>,
-    command: (RunRows, i32),
-    label_top: i32,
-    pointer: Rect,
+    command: Option<(RunRows, i32)>,
+    /// Верх надписи над текстом указателя и рамка текста.
+    pointer: Option<(i32, Rect)>,
 }
 
 fn button_icon(button: LfsButton) -> Option<Icon> {
@@ -121,7 +122,15 @@ impl LfsLayout {
         let command_top = buttons_top + px(BUTTON) + px(GAP);
         let label_top = command_top + command.count() as i32 * px(ROW) + px(GAP + POINTER_TOP);
         let pointer_top = label_top + px(ROW) + px(GAP);
-        let total_height = pointer_top + pointer_height;
+        let room = height as i32 - 2 * px(GAP);
+        let has_pointer = pointer_top + pointer_height <= room;
+        let command_bottom = command_top + command.count() as i32 * px(ROW);
+        let has_command = command_bottom <= room;
+        let total_height = match (has_pointer, has_command) {
+            (true, _) => pointer_top + pointer_height,
+            (false, true) => command_bottom,
+            (false, false) => buttons_top + px(BUTTON),
+        };
         let shift = ((height as i32 - total_height) / 2).max(px(GAP));
         let mut left = ((width - buttons_width) / 2.0).max(0.0);
         let buttons = button_widths.into_iter().map(|button_width| {
@@ -143,14 +152,17 @@ impl LfsLayout {
             detail: (detail, detail_top + shift),
             progress_top: progress_top + shift,
             buttons: buttons.collect(),
-            command: (command, command_top + shift),
-            label_top: label_top + shift,
-            pointer: Rect {
-                left: ((width - pointer_width) / 2.0).round(),
-                top: pointer_top + shift,
-                width: pointer_width,
-                height: pointer_height as usize,
-            },
+            command: has_command.then(|| (command, command_top + shift)),
+            pointer: has_pointer.then(|| {
+                let rect = Rect {
+                    left: ((width - pointer_width) / 2.0).round(),
+                    top: pointer_top + shift,
+                    width: pointer_width,
+                    height: pointer_height as usize,
+                };
+
+                (label_top + shift, rect)
+            }),
         }
     }
 
@@ -174,9 +186,13 @@ impl LfsLayout {
         };
         let title_row = (self.title_top, scale.size(TITLE_ROW));
         write_centered(Face::Title, view.title, title_row, theme.text);
-        let label_row = (self.label_top, scale.size(ROW));
-        write_centered(Face::Label, view.pointer_label, label_row, theme.muted);
-        for ((rows, top), color) in [(&self.detail, theme.muted), (&self.command, theme.dim)] {
+        if let Some((label_top, _)) = self.pointer {
+            let label_row = (label_top, scale.size(ROW));
+            write_centered(Face::Label, view.pointer_label, label_row, theme.muted);
+        }
+        let detail = Some((&self.detail, theme.muted));
+        let command = (self.command.as_ref()).map(|command| (command, theme.dim));
+        for ((rows, top), color) in detail.into_iter().chain(command) {
             let size = (scale.size(ROW), Some(self.width));
             rows.paint(painter, (0.0, *top), size, (color, color));
         }
@@ -192,7 +208,9 @@ impl LfsLayout {
                 (is_hovered, view.percent),
             );
         }
-        self.paint_pointer(painter, view.pointer);
+        if let Some((_, rect)) = self.pointer {
+            Self::paint_pointer(painter, view.pointer, rect);
+        }
     }
 
     fn paint_progress(&self, painter: &mut Painter, percent: usize) {
@@ -276,9 +294,8 @@ impl LfsLayout {
         painter.write(Face::Strong, label, at, theme.disabled);
     }
 
-    fn paint_pointer(&self, painter: &mut Painter, pointer: &str) {
+    fn paint_pointer(painter: &mut Painter, pointer: &str, rect: Rect) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
-        let rect = self.pointer;
         painter.bordered_rect(
             (rect.left, rect.right()),
             (rect.top, rect.height),
@@ -332,7 +349,7 @@ mod tests {
         let layout = LfsLayout::new(painter, size, &missing);
         assert_eq!(layout.top + 110, 334);
         assert_eq!(layout.buttons[0].top + 110, 448);
-        assert_eq!(layout.pointer.top + 110, 568);
+        assert_eq!(layout.pointer.unwrap().1.top + 110, 568);
         let center = |rect: Rect| (f64::from(rect.left) + 9.0, f64::from(rect.top) + 9.0);
         let at = center(layout.buttons[0]);
         assert_eq!(layout.under(&missing, at), Some(LfsButton::Download));

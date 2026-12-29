@@ -22,7 +22,7 @@ use pepe_ui::{
     keys::{KeyAction, Mods},
     text::{UiText, t},
 };
-use view::{Dialog, DialogView, OpenMenu, OpenMenuView, lay_list, offset_rect, place_list, window};
+use view::{Dialog, DialogView, OpenMenu, OpenMenuView, lay_list, offset_rect, place_list};
 
 use crate::{
     exec::{
@@ -128,7 +128,8 @@ fn centered_place(view: &DialogView, views: &mut TrackingReader) -> PlaceView {
     let style_and_fonts = (views.style(), views.fonts());
 
     offset_rect(
-        view.layout(style_and_fonts, window(&views.views())).rect,
+        view.layout(style_and_fonts, views.views().window_area())
+            .rect,
         (0.0, 0.0),
     )
     .into()
@@ -312,7 +313,7 @@ fn dialog_page(area: &AreaId, views: &ViewReader) -> usize {
     let look = (views.style(), views.fonts());
     let view = views.read::<Dialog>(area);
 
-    view.map_or(0, |view| view.layout(look, window(views)).page)
+    view.map_or(0, |view| view.layout(look, views.window_area()).page)
 }
 
 fn menu_hit_spot(spot: PopupSpot) -> HitSpot {
@@ -354,7 +355,7 @@ impl Popup {
         let point = (at.x, at.y);
         if *area != AreaId::Menu {
             let view = views.read::<Dialog>(area)?;
-            let layout = view.layout((style, fonts), window(views));
+            let layout = view.layout((style, fonts), views.window_area());
             let (dialog_spot, list_rect) = view.with(|dialog| {
                 with_measuring_pen(style, fonts, |painter| {
                     let list_rect = layout.list_rect(painter, dialog);
@@ -563,7 +564,7 @@ impl Component for Popup {
         let Some(view) = views.read::<Dialog>(area) else {
             return;
         };
-        let layout = view.layout((style, fonts), window(views));
+        let layout = view.layout((style, fonts), views.window_area());
         view.with(|dialog| {
             let buttons = (0..dialog.buttons.len()).map(ModalSpot::Button);
             let checks = (0..dialog.checks.len()).map(ModalSpot::Check);

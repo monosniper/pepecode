@@ -40,11 +40,14 @@ pub struct GrepLayout {
     body: Rect,
     pub list: ListArea,
     preview_header: Rect,
+    /// Помещается ли в шапке предпросмотра строка.
+    has_preview_header: bool,
     /// Кнопка "Открыть" над предпросмотром; `None` - для неё нет места.
     open_button: Option<Rect>,
     /// Область предпросмотра; пустая, если места под него нет.
     pub preview: PixelRect,
-    footer: Rect,
+    /// `None` - в низком окне места подвалу нет.
+    footer: Option<Rect>,
     /// Кнопка "Заменить в проекте" в подвале; `None` - окно уже открыто заменой или нет места.
     replace_mode_button: Option<Rect>,
     area_width: usize,
@@ -158,6 +161,7 @@ impl GrepLayout {
             height: grep_body(scale.ui, area.height),
         };
         let header_height = scale.size(PREVIEW_HEADER_HEIGHT).min(body.height);
+        let has_preview_header = header_height == scale.size(PREVIEW_HEADER_HEIGHT);
         let preview_header = Rect {
             left: rect.left + body.width,
             width: rect.right() - (rect.left + body.width),
@@ -172,11 +176,12 @@ impl GrepLayout {
         };
         let has_preview = preview.height >= painter.style.line() && preview_header.width >= 1.0;
         let row_height = scale.size(ROW);
-        let footer = Rect {
-            top: rect.top + height.saturating_sub(footer_height) as i32,
+        let footer_top = rect.top + height as i32 - footer_height as i32;
+        let footer = (footer_top >= body.top).then_some(Rect {
+            top: footer_top,
             height: footer_height,
             ..rect
-        };
+        });
         // Кнопка у правого края полосы: в узкой или низкой её нет.
         let button_in = |bar: Rect, button: QuietButton, padding: f32| {
             let (width, height) = (painter.quiet_width(button), scale.size(QUIET));
@@ -189,15 +194,15 @@ impl GrepLayout {
                 height,
             })
         };
-        let replace_mode_button =
-            button_in(footer, replace_mode_button(), painter.scaled(FOOT_PAD))
-                .filter(|_| !shape.has_replace);
+        let replace_mode_button = footer
+            .filter(|_| !shape.has_replace)
+            .and_then(|footer| button_in(footer, replace_mode_button(), painter.scaled(FOOT_PAD)));
 
         GrepLayout {
             rect,
             query,
             pill,
-            scope: ScopeLayout::new(painter, scope_row, shape.has_directory),
+            scope: ScopeLayout::new(painter, (scope_row, rect), shape.has_directory),
             replace,
             switches: switch_rects(
                 painter,
@@ -210,6 +215,7 @@ impl GrepLayout {
                 height: fitting_rows(scale.ui, area.height) * row_height,
             },
             preview_header,
+            has_preview_header,
             open_button: button_in(preview_header, open_button(), painter.scaled(6.0)),
             preview: if has_preview {
                 preview
@@ -370,11 +376,11 @@ impl GrepLayout {
         painter
             .out
             .fill(preview_edges, bottom, border, border_color);
-        if let Some(preview_place) = view.place {
+        if let Some(preview_place) = view.place.filter(|_| self.has_preview_header) {
             let is_hovered = hovered == Some(FinderSpot::Action(KeyAction::FindOpen));
             self.draw_preview_header(painter, preview_place, is_hovered);
         }
-        if view.count == 0 {
+        if view.count == 0 && self.has_empty_place(painter) {
             self.paint_empty(painter, view, hovered);
         }
         let ListArea {
@@ -401,15 +407,18 @@ impl GrepLayout {
     }
 
     /// Рисует подвал: подсказки, надпись о пределе и кнопку, которая открывает замену. Если места
-    /// мало, пропадают подсказки с конца.
+    /// мало, пропадают подсказки с конца: надпись важнее.
     fn paint_footer(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
+        let Some(footer) = self.footer else {
+            return;
+        };
         let padding = painter.scaled(FOOT_PAD);
         let note_right = match self.replace_mode_button {
             Some(button) => button.left - padding,
-            None => self.footer.right() - padding,
+            None => footer.right() - padding,
         };
         let note_left = note_right - painter.width(Face::Caption, view.truncation_note);
-        let mut next_left = self.footer.left + padding;
+        let mut next_left = footer.left + padding;
         let [open, open_aside] = KEYS;
         let keys = [
             open,
@@ -424,7 +433,7 @@ impl GrepLayout {
                 next_left <= note_left
             })
             .collect();
-        painter.list_foot_before(self.footer, note_right, &keys, view.truncation_note);
+        painter.list_foot_before(footer, note_right, &keys, view.truncation_note);
         if let Some(rect) = self.replace_mode_button {
             let is_hovered = hovered == Some(FinderSpot::Action(KeyAction::ReplaceProject));
             let surface = painter.style.theme.raised;
@@ -441,20 +450,12 @@ impl GrepLayout {
             Some(_) => (UiText::ProjectReplace, KeyAction::ReplaceProject),
             None => (UiText::ProjectSearch, KeyAction::FindProject),
         };
-        let title_left = rect.left + painter.scaled(16.0);
-        let at = (
-            title_left,
-            scale.centered(Face::Title, rect.top, header_height),
-        );
-        let title_width = painter.write(Face::Title, t(title), at, theme.text);
-        painter.kbd(
-            action,
-            (
-                title_left + title_width + painter.scaled(8.0),
-                rect.top,
-                header_height,
-            ),
-            None,
+        let padding = painter.scaled(16.0);
+        let title_edges = (rect.left + padding, rect.right() - padding);
+        painter.window_title(
+            (Face::Title, t(title), action),
+            (title_edges, rect.top, header_height),
+            painter.scaled(8.0),
         );
         let hovered_spot = match hovered {
             Some(FinderSpot::Find(spot)) => Some(spot),
@@ -478,12 +479,15 @@ impl GrepLayout {
             }
             None => field.right(),
         };
+        let status_right = status_right - painter.scaled(10.0);
+        let max_width = status_right - (self.query.text.0 + self.query.text.1);
+        let status = (painter.fonts).fit(Face::Small, view.status, max_width, scale);
         let at = (
-            status_right - painter.scaled(10.0) - painter.width(Face::Small, view.status),
+            status_right - status.width(),
             scale.centered(Face::Small, field.top, field.height),
         );
         let color = if view.bad { theme.error } else { theme.dim };
-        painter.write(Face::Small, view.status, at, color);
+        painter.out.text(&status, at, color);
         painter.switches(&self.switches, view.switches, hovered_spot);
         let hovered_part = match hovered {
             Some(FinderSpot::Scope(spot)) => Some(Err(spot)),
@@ -562,12 +566,22 @@ impl GrepLayout {
         }
     }
 
+    /// Есть ли место надписи пустого списка: в низком окне его нет.
+    fn has_empty_place(&self, painter: &Painter) -> bool {
+        let hint_rect = self.hint_rect(painter);
+        let bottom = self.body.top + self.body.height as i32;
+
+        hint_rect.top + hint_rect.height as i32 <= bottom
+    }
+
     /// Рисует пустой список: надпись, а если есть похожее имя - подсказку искать его.
     fn paint_empty(&self, painter: &mut Painter, view: &GrepView, hovered: Option<FinderSpot>) {
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let Some(suggestion) = view.suggestion else {
-            let placement = (self.row_edges(painter), self.list.top, scale.size(ROW));
-            return painter.list_empty(placement, view.empty);
+            let placement = (self.row_edges(painter), 0, scale.size(ROW));
+            return self.list.viewport(painter, self.area_width, |painter| {
+                painter.list_empty(placement, view.empty);
+            });
         };
         let rect = self.hint_rect(painter);
         let (edges, top, height) = ((rect.left, rect.right()), rect.top, rect.height);

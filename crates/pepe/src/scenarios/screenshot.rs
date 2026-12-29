@@ -10,7 +10,10 @@ use std::{
 
 use pepe_lib::{hints::hover::HOVER_DELAY, infra::util::TempDir, lsp};
 use pepe_ui::{
-    draw::{DrawList, Item},
+    draw::{
+        Item,
+        label_check::{Edges, labels},
+    },
     theme::{STYLES, Theme},
 };
 use serde_json::{Value, json};
@@ -25,7 +28,7 @@ use crate::{
         ComponentId,
         input::Button,
         place_of,
-        view::{AreaId, AreaKey, Point, Rect},
+        view::{AreaId, AreaKey, Point},
     },
     hints::view::Breadcrumbs,
     layout::{
@@ -119,9 +122,6 @@ const LATER_COMMITS: [SampleCommit; 3] = [
 /// Строка, которой ещё нет в коммитах, и строка, которая в них другая, с прежним текстом.
 const ADDED_LINE: usize = 22;
 const MODIFIED_LINE: (usize, &str) = (10, "    private const int FREE_DELIVERY = 3000;");
-
-/// Какая доля высоты над базовой линией нужна буквам под ней.
-const DESCENT: f32 = 0.3;
 
 const HOVER_CARD: AreaKey = AreaKey {
     component: ComponentId::Hints,
@@ -242,95 +242,25 @@ fn document_symbols(params: &Value) -> Value {
     json!([class])
 }
 
-/// Надпись кадра: текст, занятое буквами место и видимая часть окна вокруг неё.
-struct Label {
-    text: String,
-    rect: Rect,
-    visible: Rect,
-}
-
-fn intersection(one: Rect, other: Rect) -> Rect {
-    let (left, top) = (one.x.max(other.x), one.y.max(other.y));
-    let right = (one.x + one.width).min(other.x + other.width);
-    let bottom = (one.y + one.height).min(other.y + other.height);
-
-    Rect::new(left, top, right - left, bottom - top)
-}
-
-/// Непустые надписи списка `list`.
-fn labels(list: &DrawList) -> Vec<Label> {
-    let window_rect = Rect::new(0.0, 0.0, SIZE.0 as f64, SIZE.1 as f64);
-    // Угол вложенной области в окне и её видимая часть.
-    let mut areas = vec![((0.0, 0.0), window_rect)];
-    let mut labels = Vec::new();
-    for item in list.items() {
-        let ((x, y), visible) = *areas.last().unwrap();
-        match item {
-            Item::BeginClip(area, _) => {
-                let corner = (x + area.left as f64, y + area.top as f64);
-                let rect = Rect::new(corner.0, corner.1, area.width as f64, area.height as f64);
-                areas.push((corner, intersection(visible, rect)));
-            }
-            Item::EndClip => _ = areas.pop(),
-            Item::Text { line, at, .. } if !line.text().trim().is_empty() => {
-                // Пробелы по краям места не занимают.
-                let text = line.text();
-                let stops = line.stops();
-                let start = text.chars().take_while(|it| it.is_whitespace()).count();
-                let end = text.trim_end().chars().count();
-                let (left, right) = (stops[start], stops[end]);
-                let height = line.baseline() * (1.0 + DESCENT);
-                labels.push(Label {
-                    text: text.trim().to_owned(),
-                    rect: Rect::new(
-                        x + f64::from(at.0 + left),
-                        y + f64::from(at.1),
-                        f64::from(right - left),
-                        f64::from(height),
-                    ),
-                    visible,
-                });
-            }
-            _ => {}
-        }
-    }
-
-    labels
-}
-
-/// Проверяет, что каждая надпись кадра видна целиком и ни одна не лежит на другой, а окошко
-/// подсказки не закрывает ни кода, ни прочих надписей.
+/// Проверяет, что ни одна надпись кадра не сокращена, а окошко подсказки не закрывает ни кода, ни
+/// прочих надписей. Обрезанные надписи и те, что лежат друг на друге, находит проверка кадра.
 fn check_labels(h: &Harness) {
-    let all_labels: Vec<Label> = h.exec.frame().flat_map(labels).collect();
-    let is_overlapping = |one: Rect, other: Rect| {
-        let common = intersection(one, other);
-
-        // Полпикселя - округление мест.
-        common.width > 0.5 && common.height > 0.5
-    };
-    for (index, label) in all_labels.iter().enumerate() {
-        let (text, rect) = (&label.text, label.rect);
-        let visible = intersection(rect, label.visible);
-        assert!(
-            visible.width >= rect.width - 0.5 && visible.height >= rect.height - 0.5,
-            "обрезано {text:?}: {rect:?} в {:?}",
-            label.visible
-        );
+    let labels = labels(h.exec.frame(), SIZE);
+    for (text, _) in &labels {
         assert!(!text.contains('…'), "сокращено {text:?}");
-        for other in &all_labels[..index] {
-            assert!(
-                !is_overlapping(rect, other.rect),
-                "{text:?} поверх {:?}",
-                other.text
-            );
-        }
     }
     let card_rect = place_of(&h.exec, &HOVER_CARD).expect("подсказка открыта");
     let card_texts = words(h, &HOVER_CARD);
-    let covered: Vec<&String> = (all_labels.iter())
-        .filter(|label| is_overlapping(label.rect, card_rect))
-        .map(|label| &label.text)
-        .filter(|text| !card_texts.iter().any(|it| it.trim() == *text))
+    let is_under_card = |letters: &Edges| {
+        f64::from(letters.right) > card_rect.x
+            && f64::from(letters.left) < card_rect.x + card_rect.width
+            && f64::from(letters.bottom) > card_rect.y
+            && f64::from(letters.top) < card_rect.y + card_rect.height
+    };
+    let covered: Vec<&String> = (labels.iter())
+        .filter(|(_, letters)| is_under_card(letters))
+        .map(|(text, _)| text)
+        .filter(|text| !card_texts.contains(text))
         .collect();
     assert!(covered.is_empty(), "под подсказкой {covered:?}");
 }

@@ -66,6 +66,16 @@ impl SettingsLayout {
         settings_columns(self.rect.width, painter.style.scale.ui)
     }
 
+    /// Верх подвала с файлом настроек под `section_count` разделами; `None` - в низком окне места ему
+    /// нет.
+    fn footer_top(&self, painter: &Painter, section_count: usize) -> Option<i32> {
+        let top = (self.rect.height as f32 - painter.scaled(FOOTER_HEIGHT)) as i32;
+        let sections_height = section_count * painter.style.scale.size(NAV_ROW);
+        let sections_bottom = painter.scaled(NAV_TOP) as i32 + sections_height as i32;
+
+        (sections_bottom <= top).then_some(top)
+    }
+
     /// Что под точкой окна `at`; `None` - пустое место экрана настроек.
     pub fn under<A>(
         &self,
@@ -99,8 +109,8 @@ impl SettingsLayout {
             return Some(SettingsSpot::Spot(SettingsPart::Head));
         }
         if at.0 < f64::from(frame.nav) {
-            let footer_top = height as f32 - painter.scaled(FOOTER_HEIGHT);
-            if at.1 >= f64::from(footer_top as i32) {
+            let footer_top = self.footer_top(painter, form.sections.len());
+            if footer_top.is_some_and(|top| at.1 >= f64::from(top)) {
                 return Some(SettingsSpot::Spot(SettingsPart::File));
             }
             let row_height = painter.style.scale.size(NAV_ROW);
@@ -292,37 +302,10 @@ impl SettingsLayout {
             let text_top = scale.centered(face, row_top, row_height);
             painter.write(face, t(name), (padding + 2.0 * ui, text_top), color);
         }
-        let footer_top = height as f32 - FOOTER_HEIGHT * ui;
-        painter.out.fill(
-            (0.0, frame.nav),
-            footer_top as i32,
-            scale.size(1.0),
-            theme.hair,
-        );
-        let caption_top = footer_top as i32 + (12.0 * ui) as i32;
-        painter.write(
-            Face::Caption,
-            t(UiText::StoredInFile),
-            (padding + 4.0 * ui, caption_top),
-            theme.dim,
-        );
-        let max_width = frame.nav - 2.0 * padding - 28.0 * ui;
-        let file = painter.fonts.fit(Face::Mono, form.file, max_width, scale);
-        let path_top = caption_top + scale.size(22.0) as i32;
-        let is_file_hovered = hovered_part == Some(SettingsPart::File);
-        let path_color = if is_file_hovered {
-            theme.text
-        } else {
-            theme.muted
-        };
-        painter
-            .out
-            .text(&file, (padding + 4.0 * ui, path_top), path_color);
-        let icon_top = scale.icon_top(Size::S16, path_top, scale.line(Face::Mono));
-        let icon_left = padding + 4.0 * ui + file.width() + 8.0 * ui;
-        painter
-            .out
-            .icon(Icon::External, Size::S16, (icon_left, icon_top), path_color);
+        if let Some(top) = self.footer_top(painter, form.sections.len()) {
+            let is_hovered = hovered_part == Some(SettingsPart::File);
+            paint_footer(painter, (frame.nav, top), form.file, is_hovered);
+        }
         painter
             .out
             .fill((frame.nav, frame.nav + ui.max(1.0)), 0, height, theme.hair);
@@ -423,4 +406,29 @@ impl Translate for FieldLayout {
 
         self
     }
+}
+
+/// Рисует подвал колонки разделов шириной `width` с верхом `top`: файл, в котором лежат настройки.
+fn paint_footer(painter: &mut Painter, (width, top): (f32, i32), file: &str, is_hovered: bool) {
+    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    painter
+        .out
+        .fill((0.0, width), top, scale.size(1.0), theme.hair);
+    let padding = painter.scaled(NAV_PAD);
+    let left = padding + painter.scaled(4.0);
+    let caption_top = top + painter.scaled(12.0) as i32;
+    let caption = t(UiText::StoredInFile);
+    painter.write(Face::Caption, caption, (left, caption_top), theme.dim);
+    let max_width = width - 2.0 * padding - painter.scaled(28.0);
+    let file = painter.fonts.fit(Face::Mono, file, max_width, scale);
+    let path_top = caption_top + scale.size(22.0) as i32;
+    let color = match is_hovered {
+        true => theme.text,
+        false => theme.muted,
+    };
+    painter.out.text(&file, (left, path_top), color);
+    let icon_top = scale.icon_top(Size::S16, path_top, scale.line(Face::Mono));
+    let icon_left = left + file.width() + painter.scaled(8.0);
+    let icon_place = (icon_left, icon_top);
+    (painter.out).icon(Icon::External, Size::S16, icon_place, color);
 }

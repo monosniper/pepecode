@@ -281,15 +281,6 @@ impl ViewType for OpenMenu {
 }
 
 /// Прямоугольник всего окна.
-pub(super) fn window(views: &ViewReader) -> PixelRect {
-    let view = views.read::<Window>(&());
-    let rect = view.map_or(Rect::default(), |view| {
-        Rect::new(0.0, 0.0, view.width, view.height)
-    });
-
-    rect.area()
-}
-
 pub(super) fn offset_rect(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
     let (left, top) = (f64::from(rect.left), f64::from(rect.top));
 
@@ -300,7 +291,7 @@ pub(super) fn offset_rect(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
 /// всё окно.
 fn available_area(anchor: &Anchor, views: &ViewReader) -> Option<PixelRect> {
     match anchor {
-        Anchor::Point(_) => Some(window(views)),
+        Anchor::Point(_) => Some(views.window_area()),
         Anchor::Area(area, _) => Some(views.place(area)?.1.rect.area()),
         Anchor::Text(path, _) => {
             let (_, place) = views.place(&text_area(path.clone()))?;

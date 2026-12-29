@@ -189,11 +189,12 @@ impl TooltipLabel<'_> {
 }
 
 /// Рисует черту посередине зазора `gap` между частями окна, когда он под указателем или его тянут.
-/// Черта идёт вдоль длинной стороны зазора; за ней - подсказка `tooltip`.
+/// Черта идёт вдоль длинной стороны зазора; за ней - подсказка `tooltip`, а у правого края окна
+/// шириной `window_width` - перед его краем.
 pub fn divider(
     out: &mut DrawList,
     (style, fonts): (&UiStyle, &Fonts),
-    gap: PixelRect,
+    (gap, window_width): (PixelRect, usize),
     state: DividerState,
     tooltip: Option<TooltipLabel>,
 ) {
@@ -233,7 +234,10 @@ pub fn divider(
 
             (gap.left as f32 + offset, top)
         };
-        tooltip.paint(out, style, fonts, corner);
+        let margin = TOOLTIP_PAD * scale.ui;
+        let max_left = window_width as f32 - margin - tooltip.width(style, fonts).round();
+        let left = corner.0.min(max_left).max(0.0);
+        tooltip.paint(out, style, fonts, (left, corner.1));
     }
 }
 
@@ -330,13 +334,15 @@ pub fn anchor_by(
     let top_below = at.1 as i32 + offset;
     let line = line as i32;
     let top = match top_below + height as i32 <= rect.height as i32 {
+        // Место бывает и выше края: его строка уехала при прокрутке.
         true => top_below,
-        false => (at.1 as i32 - line - height as i32 - offset).max(0),
+        false => at.1 as i32 - line - height as i32 - offset,
     };
+    let max_top = rect.height.saturating_sub(height) as i32;
 
     Rect {
         left,
-        top,
+        top: top.clamp(0, max_top),
         width,
         height,
     }

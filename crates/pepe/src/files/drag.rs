@@ -102,7 +102,10 @@ impl DragLabel {
             hint: &self.rest_label,
         };
         let at = (rect.x as f32, (rect.y as f32).round() as i32);
-        label.paint(out, style, views.fonts(), at);
+        // Подпись едет за указателем и под край окна.
+        out.viewport(views.window_area(), |out| {
+            label.paint(out, style, views.fonts(), at);
+        });
     }
 }
 

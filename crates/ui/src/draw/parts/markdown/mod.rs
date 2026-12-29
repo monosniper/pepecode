@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use super::Painter;
 use crate::{
-    draw::{Face, Icon, Item, PixelRect, Rect, Size, parts::markdown::select::MarkdownPosition},
+    draw::{Face, Icon, Item, Rect, Size, parts::markdown::select::MarkdownPosition},
     markdown::{Block, BlockKind, Image, Style, image_name},
     theme::{ITALIC, ROMAN},
 };
@@ -171,7 +171,7 @@ impl Painter<'_> {
                         width: right - left,
                         height: pixel_height,
                     };
-                    self.markdown_picture(&document.blocks[block], rect, height);
+                    self.markdown_picture(&document.blocks[block], rect);
                 }
             }
         }
@@ -278,9 +278,9 @@ impl Painter<'_> {
         }
     }
 
-    /// Рисует картинку блока `block` в месте `rect` области высотой `height`. Если она не
-    /// загружена, вместо неё рисуется заглушка со значком и подписью.
-    fn markdown_picture(&mut self, block: &Block, rect: Rect, height: usize) {
+    /// Рисует картинку блока `block` в месте `rect`. Если она не загружена,
+    /// вместо неё рисуется заглушка со значком и подписью.
+    fn markdown_picture(&mut self, block: &Block, rect: Rect) {
         let BlockKind::Image(image) = &block.kind else {
             return;
         };
@@ -309,18 +309,11 @@ impl Painter<'_> {
                 let line_height = self.line_of(Face::Prose);
                 let text_left = icon_left + Size::S16.width(scale) + PLACEHOLDER_GAP * scale;
                 let text_top = rect.top + ((rect.height as f32 - line_height) / 2.0).round() as i32;
-                // Подпись, которая шире места, обрезается у правого поля заглушки.
-                let caption_right = (right - PLACEHOLDER_PAD * scale).max(0.0) as usize;
+                let max_width = right - PLACEHOLDER_PAD * scale - text_left;
                 let caption = caption(block, image);
-                let clip = PixelRect {
-                    left: 0,
-                    top: 0,
-                    width: caption_right,
-                    height,
-                };
-                self.part(clip, |painter| {
-                    painter.write(Face::Prose, &caption, (text_left, text_top), theme.muted);
-                });
+                let ui_scale = self.style.scale;
+                let caption = (self.fonts).fit(Face::Prose, &caption, max_width, ui_scale);
+                (self.out).text(&caption, (text_left, text_top), theme.muted);
             }
         }
     }

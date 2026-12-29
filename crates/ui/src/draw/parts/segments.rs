@@ -45,8 +45,11 @@ impl Painter<'_> {
             SegmentState::Plain => theme.muted,
         };
         let top = scale.centered(Face::Label, rect.top, rect.height);
-        let at = (rect.left + self.scaled(SEGMENT_PAD), top);
-        self.write(Face::Label, label, at, color);
+        let padding = self.scaled(SEGMENT_PAD);
+        // Полпикселя - погрешность суммы, из которой сложена ширина сегмента.
+        let max_width = rect.width - 2.0 * padding + 0.5;
+        let label = self.fonts.fit(Face::Label, label, max_width, scale);
+        self.out.text(&label, (rect.left + padding, top), color);
     }
 
     /// Ширина сегмента с надписью `label`.

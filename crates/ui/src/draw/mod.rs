@@ -13,6 +13,8 @@ mod fonts;
 mod geom;
 pub mod hover_card;
 mod icons;
+#[cfg(any(test, feature = "drawn"))]
+pub mod label_check;
 pub mod layout;
 mod overlays;
 pub mod parts;

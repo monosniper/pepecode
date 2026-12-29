@@ -14,7 +14,7 @@ use crate::{
     exec::{
         ViewReader,
         input::{HitSpot, TooltipText},
-        view::Tooltip,
+        view::{Tooltip, Window},
     },
     panes::view::SplitLayout,
 };
@@ -26,6 +26,7 @@ pub(super) fn paint_dividers(style: &UiStyle, views: &ViewReader, out: &mut Draw
         views.hovered_spot(&PANE_CORNERS),
         views.captured_source(&PANE_CORNERS),
     );
+    let window_width = views.read::<Window>(&()).map_or(0, |it| it.width as usize);
     for (spot, gap, _) in dividers(views) {
         if ![hovered_spot, captured_spot].contains(&Some(spot)) {
             continue;
@@ -57,7 +58,13 @@ pub(super) fn paint_dividers(style: &UiStyle, views: &ViewReader, out: &mut Draw
             Some(_) => (DividerState::Drag, Some(label)),
             None => (DividerState::Hovered, None),
         };
-        divider(out, (style, views.fonts()), gap, state, label);
+        divider(
+            out,
+            (style, views.fonts()),
+            (gap, window_width),
+            state,
+            label,
+        );
     }
 }
 

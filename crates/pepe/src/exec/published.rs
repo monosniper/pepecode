@@ -8,10 +8,11 @@ use super::{
     panic_injection,
     view::{
         AreaKey, HeldModifiers, MIN_AREA_KEY, Place, PlaceId, PlaceView, PointerTarget, Project,
+        Rect, Window,
     },
 };
 use crate::registry::Style;
-use pepe_ui::draw::{DEFAULT_STYLE, Fonts, UiStyle};
+use pepe_ui::draw::{DEFAULT_STYLE, Fonts, PixelRect, UiStyle};
 
 /// Виды типа публикует один компонент `C`.
 pub struct SinglePublisher<C>(PhantomData<fn(C)>);
@@ -305,6 +306,15 @@ impl<'a> ViewReader<'a> {
 }
 
 impl<'a> ViewReader<'a> {
+    /// Всё окно; пустой прямоугольник, пока его нет.
+    pub fn window_area(&self) -> PixelRect {
+        let window = self.read::<Window>(&());
+
+        window.map_or(PixelRect::default(), |window| {
+            Rect::new(0.0, 0.0, window.width, window.height).area()
+        })
+    }
+
     /// Чтение для расчёта, общего с вычислением вида; прочитанного здесь никто не запоминает.
     pub fn as_tracking(self) -> TrackingReader<'a> {
         TrackingReader {

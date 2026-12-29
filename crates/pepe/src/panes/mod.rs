@@ -714,7 +714,7 @@ impl Component for Panes {
                         Some(Action::Key(action)),
                         HitSpot::EmptyEditorButton(action),
                     ),
-                    None if layout.logo.contains(at) => HitInfo {
+                    None if layout.logo.is_some_and(|rect| rect.contains(at)) => HitInfo {
                         spot: HitSpot::Logo,
                         ..HitInfo::default()
                     },
@@ -774,7 +774,7 @@ impl Component for Panes {
                     Some(HitSpot::TabArrow { is_forward, .. }) => Some(is_forward),
                     _ => None,
                 };
-                painter.part(pixel_rect, |painter| {
+                painter.viewport(pixel_rect, |painter| {
                     painter.tabs(pixel_rect, &tabs, is_focused);
                     for arrow in tab_bar.arrows(hovered_arrow) {
                         painter.tab_arrow(arrow);
@@ -804,9 +804,12 @@ impl Component for Panes {
                         height: rect.height as usize,
                     };
                     let name = tab_bar_layout::tab_name(&dragged_tab.path);
-                    painter.tab_ghost(Tab {
-                        is_shown: true,
-                        ..Self::tab_to_draw(&dragged_tab.path, &name, rect, views)
+                    // Вкладка едет за указателем и под край окна.
+                    painter.viewport(views.window_area(), |painter| {
+                        painter.tab_ghost(Tab {
+                            is_shown: true,
+                            ..Self::tab_to_draw(&dragged_tab.path, &name, rect, views)
+                        });
                     });
                 }
             }

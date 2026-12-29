@@ -93,7 +93,7 @@ impl NameFinderLayout {
     }
 
     pub fn paint(&self, painter: &mut Painter, view: &NameFinderView, hovered: Option<FinderSpot>) {
-        let (theme, scale) = (&painter.style.theme, painter.style.scale);
+        let scale = painter.style.scale;
         let rect = self.rect;
         painter.float(rect, FloatingShape::Dialog);
         let padding = painter.scaled(6.0);
@@ -102,16 +102,11 @@ impl NameFinderLayout {
             scale.size(NAME_ROW) - padding as usize,
         );
         let title_left = rect.left + padding + painter.scaled(8.0);
-        let title_place = (title_left, scale.centered(Face::Label, top, title_height));
-        let title_width = painter.write(Face::Label, t(view.title), title_place, theme.text);
-        painter.kbd(
-            view.action,
-            (
-                title_left + title_width + painter.scaled(10.0),
-                top,
-                title_height,
-            ),
-            None,
+        let title_edges = (title_left, rect.right() - padding);
+        painter.window_title(
+            (Face::Label, t(view.title), view.action),
+            (title_edges, top, title_height),
+            painter.scaled(10.0),
         );
         painter.query_bar(self.field(painter), (Icon::Search, ""), view.input);
         let row_edges = (

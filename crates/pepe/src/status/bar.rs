@@ -283,6 +283,22 @@ impl<'a> Bar<'a> {
         line.width()
     }
 
+    /// Рисует путь между `left` и `right`, укорачивая его начало, и возвращает ширину.
+    fn write_path(
+        &self,
+        out: &mut DrawList,
+        path: &str,
+        (left, right): (f32, f32),
+        color: u32,
+    ) -> f32 {
+        let (scale, face) = (self.style.scale, Face::Caption);
+        let line = (self.fonts).fit_start(face, path, (right - left).max(0.0), scale);
+        let top = scale.centered(face, 0, self.area.height);
+        out.text(&line, (left, top), color);
+
+        line.width()
+    }
+
     /// Рисует `text` от левого края `left` и возвращает его ширину.
     fn write(&self, out: &mut DrawList, face: Face, text: &str, left: f32, color: u32) -> f32 {
         let (scale, height) = (self.style.scale, self.area.height);
@@ -302,37 +318,43 @@ impl<'a> Bar<'a> {
 
     /// Рисует строку: слева путь, счётчики замечаний, открытый запрос, сообщение и ход работы, справа
     /// сведения о тексте и место курсора. Ход стоит последним, чтобы ни он, ни его крестик не двигали
-    /// соседей. Возвращает нажимаемые участки; крестик раньше хода, в участке которого лежит.
+    /// соседей. В тесной строке укорачиваются путь, запрос и сообщение, а если мало и этого,
+    /// пропадают сведения о тексте, начиная с левых: место есть всегда у счётчиков, хода работы и
+    /// курсора. Возвращает нажимаемые участки; крестик раньше хода, в участке которого лежит.
     fn paint_all(&self, out: &mut DrawList) -> [Option<ClickableItem>; 5] {
         let (theme, ui) = (&self.style.theme, self.style.scale.ui);
         let PixelRect { width, height, .. } = self.area;
         let gap = Status::GAP * ui;
-        let TextSummary { path, problems, .. } = &self.text_summary;
+        let path = &self.text_summary.path;
         out.fill((0.0, width as f32), 0, height, theme.chrome);
-        let mut right_part = DrawList::default();
-        let (encoding_item, items_left) = self.paint_items(&mut right_part);
-        let mark_item = self.paint_update_mark(&mut right_part, items_left);
-        // Левая часть кончается перед правой: длинное сообщение укорачивается.
-        let limit = mark_item.map_or(items_left, |(_, (mark_left, _), _)| mark_left) - gap;
         let mut left = Status::LEFT * ui;
+        let measured = &mut DrawList::default();
+        let counters_width = self.paint_counters(measured, 0.0);
+        let work_width = self
+            .work_indicator
+            .map_or(0.0, |(activity, spinner_frame)| {
+                let edges = (0.0, f32::INFINITY);
+
+                self.paint_work_indicator(measured, activity, spinner_frame, edges) + gap
+            });
+        let mut right_part = DrawList::default();
+        let (encoding_item, items_left) =
+            self.paint_items(&mut right_part, left + counters_width + work_width);
+        let mark_item = self.paint_update_mark(&mut right_part, items_left);
+        // Левая часть кончается перед правой, а сообщение - перед ходом работы.
+        let limit = mark_item.map_or(items_left, |(_, (mark_left, _), _)| mark_left) - gap;
+        let work_left = limit - work_width;
         if !path.is_empty() {
-            left += self.write(out, Face::Caption, path, left, theme.dim) + gap;
+            let edges = (left, work_left - counters_width - gap);
+            left += self.write_path(out, path, edges, theme.dim) + gap;
         }
-        let counters = [
-            (problems.0, Icon::Error, theme.error),
-            (problems.1, Icon::Warning, theme.warning),
-        ];
-        for (count, icon, color) in counters.into_iter().filter(|counter| counter.0 > 0) {
-            left += self.icon(out, icon, left, color) + 4.0 * ui;
-            let count = count.to_string();
-            left += self.write(out, Face::Caption, &count, left, theme.muted) + gap;
-        }
+        left = self.paint_counters(out, left);
         if let Some(request) = &self.request {
             let icon_top = self.style.scale.icon_top(Size::S16, 0, height);
             out.icon(Icon::Merge, Size::S16, (left, icon_top), theme.muted);
             left += self.style.scale.icon(Size::S16) + gap / 2.0;
-            left +=
-                self.write_within(out, (Face::Small, request), (left, limit), theme.muted) + gap;
+            left += self.write_within(out, (Face::Small, request), (left, work_left), theme.muted)
+                + gap;
         }
         let mut notice_item = None;
         if let Some(NoticeView { text, tone }) = self.notice {
@@ -345,7 +367,7 @@ impl<'a> Bar<'a> {
             if let Some((icon, icon_color)) = icon {
                 left += self.icon(out, icon, left, icon_color) + 6.0 * ui;
             }
-            left += self.write_within(out, (Face::Caption, text), (left, limit), color);
+            left += self.write_within(out, (Face::Caption, text), (left, work_left), color);
             notice_item = (text == internal_error()).then_some((
                 HitSpot::Notice,
                 (notice_left, left),
@@ -355,7 +377,7 @@ impl<'a> Bar<'a> {
         }
         let (mut work_item, mut stop_item) = (None, None);
         if let Some((activity, spinner_frame)) = self.work_indicator {
-            let right = self.paint_work_indicator(out, activity, spinner_frame, left);
+            let right = self.paint_work_indicator(out, activity, spinner_frame, (left, limit));
             if activity.can_stop {
                 let stop = self.stop_item(right);
                 // Между ходом и крестиком просвета нет: по дороге к нему крестик не пропадает.
@@ -372,6 +394,23 @@ impl<'a> Bar<'a> {
         }
 
         [notice_item, stop_item, work_item, encoding_item, mark_item]
+    }
+
+    /// Рисует счётчики замечаний от левого края `left`; возвращает левый край того, что за ними.
+    fn paint_counters(&self, out: &mut DrawList, mut left: f32) -> f32 {
+        let (theme, ui) = (&self.style.theme, self.style.scale.ui);
+        let problems = self.text_summary.problems;
+        let counters = [
+            (problems.0, Icon::Error, theme.error),
+            (problems.1, Icon::Warning, theme.warning),
+        ];
+        for (count, icon, color) in counters.into_iter().filter(|counter| counter.0 > 0) {
+            left += self.icon(out, icon, left, color) + 4.0 * ui;
+            let count = count.to_string();
+            left += self.write(out, Face::Caption, &count, left, theme.muted) + Status::GAP * ui;
+        }
+
+        left
     }
 
     /// Место крестика у работы, ход которой кончается в `work_right`.
@@ -422,18 +461,18 @@ impl<'a> Bar<'a> {
         ))
     }
 
-    /// Рисует кольцо хода работы, подпись и проценты от левого края `left` и возвращает правый
+    /// Рисует кольцо хода работы, подпись и проценты между `left` и `limit` и возвращает правый
     /// край. Если процентов нет, кольцо вращается.
     fn paint_work_indicator(
         &self,
         out: &mut DrawList,
         activity: ActivityView,
         spinner_frame: usize,
-        left: f32,
+        (left, limit): (f32, f32),
     ) -> f32 {
         let (ui, muted) = (self.style.scale.ui, self.style.theme.muted);
         if activity.indicator == WorkIndicator::PullingLfs {
-            return self.paint_download(out, activity, left);
+            return self.paint_download(out, activity, (left, limit));
         }
         let (from, sweep) = match activity.percent {
             Some(percent) => (0.0, percent.min(100) as f32 / 100.0),
@@ -451,33 +490,38 @@ impl<'a> Bar<'a> {
             });
         }
         let label_left = left + 12.0 * ui + 6.0 * ui;
-        let right = label_left
-            + self.write(
-                out,
-                Face::Caption,
-                work_label(activity.indicator),
-                label_left,
-                muted,
-            );
-        match activity.percent {
-            Some(percent) => {
-                let percent = format!("{percent}%");
-                right + 4.0 * ui + self.write(out, Face::Small, &percent, right + 4.0 * ui, muted)
-            }
-            None => right,
+        let percent = activity.percent.map(|percent| format!("{percent}%"));
+        let percent_width = percent.as_ref().map_or(0.0, |percent| {
+            4.0 * ui + (self.fonts).width(Face::Small, percent, self.style.scale)
+        });
+        let label = (Face::Caption, work_label(activity.indicator));
+        let label_edges = (label_left, limit - percent_width);
+        let right = label_left + self.write_within(out, label, label_edges, muted);
+        if let Some(percent) = &percent {
+            self.write(out, Face::Small, percent, right + 4.0 * ui, muted);
         }
+
+        right + percent_width
     }
 
     /// Рисует ход скачивания: значок, подпись, полосу и проценты.
-    fn paint_download(&self, out: &mut DrawList, activity: ActivityView, left: f32) -> f32 {
+    fn paint_download(
+        &self,
+        out: &mut DrawList,
+        activity: ActivityView,
+        (left, limit): (f32, f32),
+    ) -> f32 {
         let (scale, height) = (self.style.scale, self.area.height);
         let (theme, gap) = (&self.style.theme, DOWNLOAD_GAP * scale.ui);
         let color = theme.muted;
         let mut left = left + self.icon(out, Icon::Download, left, color) + gap;
-        let label = work_label(activity.indicator);
-        left += self.write(out, Face::Caption, label, left, color) + gap;
         let percent = activity.percent.unwrap_or(0).min(100);
+        let percent_label = format!("{percent}%");
         let (width, bar_height) = (DOWNLOAD_BAR.0 * scale.ui, scale.size(DOWNLOAD_BAR.1));
+        let percent_width = self.fonts.width(Face::Small, &percent_label, scale);
+        let label = (Face::Caption, work_label(activity.indicator));
+        let label_edges = (left, limit - width - percent_width - 2.0 * gap);
+        left += self.write_within(out, label, label_edges, color) + gap;
         let rows = ((height as i32 - bar_height as i32) / 2, bar_height);
         let radius = bar_height as f32 / 2.0;
         let track = self.style.on_chrome(FILL_ACTIVE);
@@ -488,7 +532,7 @@ impl<'a> Bar<'a> {
         }
         left += width + gap;
 
-        left + self.write(out, Face::Small, &format!("{percent}%"), left, color)
+        left + self.write(out, Face::Small, &percent_label, left, color)
     }
 
     /// Рисует метку об обновлении левее `right`; возвращает её участок.
@@ -508,9 +552,9 @@ impl<'a> Bar<'a> {
         Some((HitSpot::UpdateMark, (left, right), (0, height)))
     }
 
-    /// Рисует справа сведения о тексте и место курсора; возвращает участок кодировки и левый край
-    /// сведений.
-    fn paint_items(&self, out: &mut DrawList) -> (Option<ClickableItem>, f32) {
+    /// Рисует справа сведения о тексте, которые помещаются правее `min_left`, и место курсора;
+    /// возвращает участок кодировки и левый край сведений.
+    fn paint_items(&self, out: &mut DrawList, min_left: f32) -> (Option<ClickableItem>, f32) {
         let (theme, scale) = (&self.style.theme, self.style.scale);
         let (height, summary) = (self.area.height, &self.text_summary);
         let text_width = |text: &str| self.fonts.width(Face::Caption, text, scale);
@@ -520,16 +564,22 @@ impl<'a> Bar<'a> {
             true => -Status::GAP * scale.ui,
             false => text_width(&summary.position),
         };
+        let dot_width = match summary.has_server {
+            true => scale.size(SERVER_DOT) as f32 + SERVER_DOT_GAP * scale.ui,
+            false => 0.0,
+        };
+        let mut items_left = right;
         self.write(out, Face::Caption, &summary.position, right, theme.accent);
         let mut encoding_item = None;
         for (index, item) in summary.items.iter().enumerate().rev() {
             let width = text_width(item);
             let left = right - Status::GAP * scale.ui - width;
+            let item_left = left - if index == 0 { dot_width } else { 0.0 };
             // В узком окне остаются сведения, которые поместились.
-            if left < Status::LEFT * scale.ui {
+            if item_left < min_left {
                 break;
             }
-            right = left;
+            (right, items_left) = (left, item_left);
             let mut color = theme.muted;
             if summary.encoding == Some(index) {
                 let (padding, item_height) =
@@ -558,11 +608,6 @@ impl<'a> Bar<'a> {
             }
         }
 
-        let dot_width = match summary.has_server {
-            true => scale.size(SERVER_DOT) as f32 + SERVER_DOT_GAP * scale.ui,
-            false => 0.0,
-        };
-
-        (encoding_item, right - dot_width)
+        (encoding_item, items_left)
     }
 }

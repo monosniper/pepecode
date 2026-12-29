@@ -89,6 +89,7 @@ struct ButtonField {
 /// Раскладка строки параметров.
 pub(super) struct ScopeLayout {
     row: Rect,
+    is_visible: bool,
     segments: [Rect; 2],
     directory: Option<(ButtonField, Rect)>,
     divider: f32,
@@ -102,8 +103,8 @@ pub(super) struct ScopeLayout {
 impl ScopeLayout {
     /// Раскладывает строку `row`. Если места мало, поля сужаются, затем пропадают надписи: сначала у
     /// маски, которую видно и по значку в поле, за ней у библиотек и у вложенных. Что не поместилось
-    /// и так, не показано.
-    pub(super) fn new(painter: &Painter, row: Rect, has_directory: bool) -> Self {
+    /// и так, не показано; в окошке `window`, которое кончается выше строки, не показано ничего.
+    pub(super) fn new(painter: &Painter, (row, window): (Rect, Rect), has_directory: bool) -> Self {
         let scale = painter.style.scale;
         let (gap, inset) = (painter.scaled(GAP), painter.scaled(SEGMENT_INSET));
         let labels = [t(UiText::WholeProject), t(UiText::InDirectory)];
@@ -195,6 +196,7 @@ impl ScopeLayout {
 
         ScopeLayout {
             row,
+            is_visible: row.top + row.height as i32 <= window.top + window.height as i32,
             segments: [first, second],
             directory,
             divider,
@@ -218,7 +220,7 @@ impl ScopeLayout {
     }
 
     fn is_shown(&self, rect: Rect) -> bool {
-        rect.right() <= self.row.right() + 0.5
+        self.is_visible && rect.right() <= self.row.right() + 0.5
     }
 
     /// Части строки: место в окошке и номер поля или то, на что нажимают. Кнопка поля стоит раньше
@@ -251,6 +253,9 @@ impl ScopeLayout {
         view: &ScopeView,
         hovered: Option<Result<usize, ScopeSpot>>,
     ) {
+        if !self.is_visible {
+            return;
+        }
         let (theme, scale) = (&painter.style.theme, painter.style.scale);
         let [project, directory] = self.segments;
         let inset = painter.scaled(SEGMENT_INSET);
@@ -459,7 +464,7 @@ mod tests {
             width,
             height: SCOPE_ROW as usize,
         };
-        check(&ScopeLayout::new(&painter, row, has_directory));
+        check(&ScopeLayout::new(&painter, (row, row), has_directory));
     }
 
     /// Части не заходят друг на друга и, пока место есть, стоят внутри строки.

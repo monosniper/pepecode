@@ -6,7 +6,7 @@ use super::{
     Popup, dialog_page,
     modal::{self, DialogState},
     msg::{PopupAnswer, PopupQuestion},
-    view::{Dialog, window},
+    view::Dialog,
 };
 use crate::exec::{
     Cx, Reply,
@@ -118,7 +118,7 @@ impl Popup {
 
     pub(super) fn drag_dialog(&mut self, area: &AreaId, at: Point, cx: &mut Cx<Self>) {
         let (view, style_and_fonts) = (cx.read::<Dialog>(area), (cx.style(), cx.fonts()));
-        let window = window(&cx.views());
+        let window = cx.views().window_area();
         if let Some((state, view)) = self.dialog_state(area, cx).zip(view) {
             state.drag_to(at, view, style_and_fonts, window);
         }

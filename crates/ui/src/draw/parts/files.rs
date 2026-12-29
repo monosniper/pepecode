@@ -103,7 +103,7 @@ impl FilesHeaderLayout {
     }
 }
 
-/// Место кнопки настроек в подвале панели `rect`.
+/// Место кнопки настроек в подвале панели `rect`; в узкой панели кнопка кончается у её края.
 pub fn settings_button_rect((style, fonts): (&UiStyle, &Fonts), rect: PixelRect) -> Rect {
     let scale = style.scale;
     let footer_height = scale.size(HEADER_HEIGHT);
@@ -120,7 +120,7 @@ pub fn settings_button_rect((style, fonts): (&UiStyle, &Fonts), rect: PixelRect)
         left,
         top: rect.height.saturating_sub(footer_height) as i32
             + (footer_height as i32 - button_side as i32) / 2,
-        width: right - left,
+        width: right.min(rect.width as f32) - left,
         height: button_side,
     }
 }

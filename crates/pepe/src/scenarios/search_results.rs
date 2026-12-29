@@ -341,7 +341,8 @@ fn list_without_a_room_draws_no_rows() {
     in_both_orders(&[("c.txt", "shown here\n")], |h| {
         h.grep("shown");
         h.settle();
-        // Имя файла стоит в заголовке предпросмотра и в строке списка.
+        // Имя файла стоит в заголовке предпросмотра и в строке списка; в низком окне нет ни того, ни
+        // другого.
         let names = |h: &Harness| {
             let texts = panel_texts(h).into_iter();
 
@@ -349,7 +350,7 @@ fn list_without_a_room_draws_no_rows() {
         };
         assert_eq!(names(h), 2);
         h.resize(1000.0, 200.0);
-        assert_eq!(names(h), 1, "{:?}", panel_texts(h));
+        assert_eq!(names(h), 0, "{:?}", panel_texts(h));
     });
 }
 

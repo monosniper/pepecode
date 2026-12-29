@@ -242,19 +242,9 @@ fn full_window_place(views: &mut TrackingReader) -> PlaceView {
     })
 }
 
-fn window_rect(views: &ViewReader) -> PixelRect {
-    let window = views.read::<Window>(&());
-
-    window
-        .map_or(Rect::default(), |window| {
-            Rect::new(0.0, 0.0, window.width, window.height)
-        })
-        .area()
-}
-
 /// Границы экрана: место по умолчанию - посреди окна.
 fn window_bounds(views: &ViewReader) -> Bounds {
-    let (window, scale) = (window_rect(views), views.style().scale.ui);
+    let (window, scale) = (views.window_area(), views.style().scale.ui);
     let home = settings_area((window.width, window.height), scale);
 
     Bounds {
@@ -338,7 +328,7 @@ impl SettingsScreen {
     }
 
     fn layout(&self, views: &ViewReader) -> SettingsLayout {
-        SettingsLayout::new(window_rect(views), self.screen_rect(views))
+        SettingsLayout::new(views.window_area(), self.screen_rect(views))
     }
 
     /// Состояние окна экрана; пока экран не трогали, его нет, и оно создаётся.

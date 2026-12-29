@@ -37,6 +37,8 @@ pub(crate) mod surface;
 pub(crate) mod table;
 pub(crate) mod tabs;
 pub(crate) mod text_box;
+#[cfg(test)]
+mod tight_places;
 pub(crate) mod toast;
 pub(crate) mod tooltip_card;
 pub(crate) mod update;
