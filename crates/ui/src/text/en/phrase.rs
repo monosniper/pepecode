@@ -709,6 +709,34 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "{branch}: {count} {} pulled",
             count_noun(CountNoun::Commits, count)
         ),
+        Phrase::UnfinishedUpdate {
+            branch,
+            written,
+            total,
+        } => write!(
+            f,
+            "Git stopped before writing all the files: {written} of {total} are already new, while \
+             the branch {branch} is still at the old commit."
+        ),
+        Phrase::UpdateCanBeFinished { untouched } => {
+            f.write_str(
+                "The remaining files will be written and the branch will move to the new commit.",
+            )?;
+            match untouched {
+                0 => Ok(()),
+                count => write!(
+                    f,
+                    " Edits in {count} other {} will stay.",
+                    files_word(count)
+                ),
+            }
+        }
+        Phrase::UpdateHasEdits(count) => write!(
+            f,
+            "The update cannot be finished: {count} {} hold neither the old nor the new version. \
+             Revert the edits in them or move them elsewhere, then repeat the action.",
+            files_word(count)
+        ),
         Phrase::Diverged { ahead, behind } => write!(
             f,
             "{ahead} {} not pushed, {behind} new on the server",

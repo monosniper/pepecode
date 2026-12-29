@@ -180,7 +180,7 @@ impl Changes {
                 result => result,
             })
         });
-        let write = write.shown_as(WorkIndicator::Committing).stoppable();
+        let write = write.shown_as(WorkIndicator::Committing);
         cx.ask::<Vcs>(write, COMMIT, move |reply| {
             ChangesMsg::Committed(request.clone(), reply)
         });

@@ -576,6 +576,17 @@ pub enum Phrase<'a> {
         branch: &'a dyn Display,
         count: usize,
     },
+    /// Обновление ветки `branch` прервано, когда из `total` файлов записано `written`.
+    UnfinishedUpdate {
+        branch: &'a dyn Display,
+        written: usize,
+        total: usize,
+    },
+    /// `untouched` - сколько файлов изменено помимо обновления.
+    UpdateCanBeFinished {
+        untouched: usize,
+    },
+    UpdateHasEdits(usize),
     Diverged {
         ahead: usize,
         behind: usize,

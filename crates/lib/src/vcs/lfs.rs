@@ -1,5 +1,5 @@
-//! Файлы Git LFS: указатель, который лежит на диске вместо нескачанного содержимого, и команда,
-//! которая его скачивает.
+//! Файлы Git LFS: указатель, который лежит на диске вместо нескачанного содержимого, и команды,
+//! которые его скачивают.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -109,9 +109,20 @@ pub(super) fn is_lfs(argument: &OsStr) -> bool {
     argument == "lfs" || argument == CHOSEN_PROGRAM
 }
 
-/// Аргументы git, которые скачивают содержимое файла `path`. `program` - путь `git-lfs` из
+/// Аргументы git, которые скачивают содержимое файла `path` в хранилище LFS; рабочая копия не
+/// меняется. Вместе с `checkout_arguments` это `git lfs pull`. `program` - путь `git-lfs` из
 /// настроек, с ним работают и фильтры файлов; пустой - программа из `PATH`.
-pub fn pull_arguments(path: &str, program: &str) -> Vec<String> {
+pub fn fetch_arguments(path: &str, program: &str) -> Vec<String> {
+    arguments(&["fetch", "--include", &include_pattern(path)], program)
+}
+
+/// Аргументы git, которые ставят скачанное содержимое файла `path` на место указателя.
+pub fn checkout_arguments(path: &str, program: &str) -> Vec<String> {
+    arguments(&["checkout", &include_pattern(path)], program)
+}
+
+/// Команда `command` программы `program`.
+fn arguments(command: &[&str], program: &str) -> Vec<String> {
     let quoted = format!("'{}'", program.replace('\'', r"'\''"));
     let settings = [
         format!("alias.{CHOSEN_PROGRAM}=!{quoted}"),
@@ -124,9 +135,9 @@ pub fn pull_arguments(path: &str, program: &str) -> Vec<String> {
         _ => (&settings[..], CHOSEN_PROGRAM),
     };
     let options = (settings.iter()).flat_map(|setting| ["-c".to_owned(), setting.clone()]);
-    let command = [name, "pull", "--include", &include_pattern(path)].map(str::to_owned);
+    let command = [name].into_iter().chain(command.iter().copied());
 
-    options.chain(command).collect()
+    options.chain(command.map(str::to_owned)).collect()
 }
 
 /// Команда скачивания файла `path`, какой её набрали бы в терминале.
@@ -229,16 +240,23 @@ mod tests {
             "git lfs pull --include 'img/a? ?1?.png'"
         );
         assert_eq!(
-            pull_arguments("a*.png", ""),
-            ["lfs", "pull", "--include", "a?.png"]
+            fetch_arguments("a*.png", ""),
+            ["lfs", "fetch", "--include", "a?.png"]
         );
-        let arguments = pull_arguments("a.png", "/o'x/git-lfs");
+        assert_eq!(
+            checkout_arguments("a*.png", ""),
+            ["lfs", "checkout", "a?.png"]
+        );
+        let arguments = fetch_arguments("a.png", "/o'x/git-lfs");
         assert_eq!(arguments[1], r"alias.chosen-lfs=!'/o'\''x/git-lfs'");
         assert_eq!(
             arguments[7],
             r"filter.lfs.clean='/o'\''x/git-lfs' clean -- %f"
         );
-        assert_eq!(arguments[8..], ["chosen-lfs", "pull", "--include", "a.png"]);
+        assert_eq!(
+            arguments[8..],
+            ["chosen-lfs", "fetch", "--include", "a.png"]
+        );
     }
 
     #[test]

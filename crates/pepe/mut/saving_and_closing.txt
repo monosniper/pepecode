@@ -55,8 +55,8 @@
 
 # saving_and_closing.13.11 нажатие кодировки не доходит до Disk
 @ status/mod.rs
--                cx.send(DiskMsg::Encoding { at: point });
-+                drop(point);
+-                cx.send(DiskMsg::Encoding { at });
++                let _ = at;
 
 # saving_and_closing.13.12 копии проверок - перемены
 @ disk/check.rs

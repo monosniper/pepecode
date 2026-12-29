@@ -748,6 +748,33 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             plural(count, ["забран", "забрано", "забрано"]),
             plural(count, forms(CountNoun::Commits))
         ),
+        Phrase::UnfinishedUpdate {
+            branch,
+            written,
+            total,
+        } => write!(
+            f,
+            "Git остановился, не дописав файлы: новых уже {written} из {total}, а ветка {branch} - на \
+             прежнем коммите."
+        ),
+        Phrase::UpdateCanBeFinished { untouched } => {
+            f.write_str("Остальные файлы будут записаны, и ветка перейдёт на новый коммит.")?;
+            match untouched {
+                0 => Ok(()),
+                count => write!(
+                    f,
+                    " Правки в {} {} останутся.",
+                    count,
+                    plural(count, ["другом файле", "других файлах", "других файлах"])
+                ),
+            }
+        }
+        Phrase::UpdateHasEdits(count) => write!(
+            f,
+            "Довести обновление до конца нельзя: в {count} {} не прежняя и не новая версия. \
+             Откатите правки в них или перенесите в другое место и повторите действие.",
+            plural(count, ["файле", "файлах", "файлах"])
+        ),
         Phrase::Diverged { ahead, behind } => write!(
             f,
             "{} {ahead} {}, на сервере новых - {behind}",

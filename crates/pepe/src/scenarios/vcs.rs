@@ -61,19 +61,19 @@ pub struct Git {
     objects: Objects,
 }
 
-/// Поддельный `git lfs pull`.
+/// Поддельная программа `git lfs`: `fetch` сообщает ход или отказывает, `checkout` меняет файл.
 #[derive(Default)]
 pub struct Lfs {
-    /// Что он запишет на место указателя; `None` - ничего.
+    /// Что она запишет на место указателя; `None` - ничего.
     pub content: Option<Vec<u8>>,
     /// Отказ сервера; пустой - его нет.
     pub refusal: &'static str,
-    /// Ход, о котором он сообщит, в процентах.
+    /// Ход, о котором она сообщит, в процентах.
     pub percents: Vec<usize>,
 }
 
 impl Lfs {
-    fn pull(&self, dir: &Path, path: &str, observer: &Observer) -> UserResult {
+    fn fetch(&self, observer: &Observer) -> UserResult {
         for &percent in &self.percents {
             (observer.on_percent)(percent);
         }
@@ -84,11 +84,19 @@ impl Lfs {
         if !self.refusal.is_empty() {
             return UserResult::Refused { output, log };
         }
+
+        UserResult::Done { output, log }
+    }
+
+    fn checkout(&self, dir: &Path, path: &str) -> UserResult {
         if let Some(content) = &self.content {
             std::fs::write(dir.join(path), content).unwrap();
         }
 
-        UserResult::Done { output, log }
+        UserResult::Done {
+            output: String::new(),
+            log: String::new(),
+        }
     }
 }
 
@@ -127,8 +135,14 @@ impl Git {
         if self.is_failing(arguments) {
             return Err("нет ответа".into());
         }
-        if let [.., "lfs" | "chosen-lfs", "pull", "--include", path] = arguments {
-            return Ok(self.lfs.pull(dir, path, observer));
+        match arguments {
+            [.., "lfs" | "chosen-lfs", "fetch", "--include", _] => {
+                return Ok(self.lfs.fetch(observer));
+            }
+            [.., "lfs" | "chosen-lfs", "checkout", path] => {
+                return Ok(self.lfs.checkout(dir, path));
+            }
+            _ => {}
         }
         let author = ["-c", "user.name=Мария Котова", "-c", "user.email=m@k"];
         let arguments = [&author[..], arguments].concat();

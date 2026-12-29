@@ -17,6 +17,7 @@ mod review;
 mod submodules;
 mod title_anchor;
 mod toasts;
+mod unfinished;
 pub mod view;
 mod writes;
 
@@ -68,7 +69,7 @@ use branch_actions::BranchSwitch;
 use branch_form::{BranchFormState, FORM_AREA};
 use branches::{BRANCHES_AREA, Branches};
 use lfs::{FoundLfsPointers, Pull};
-use msg::{LocalBranches, RemoteAction, VcsMsg};
+use msg::{BranchChange, LocalBranches, RemoteAction, VcsMsg};
 use output::{OUTPUT_AREA, Output};
 use request_panel::RequestPanel;
 use requests::{REQUESTS_AREA, Requests};
@@ -78,7 +79,7 @@ use view::{
     AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, AuthorsColumn, BlameColumn, BlameColumnView,
     BranchLabel, BranchLabelView, CommittedFile, ComparedCommit, ComparedCommitView,
     DIVIDER_GRAB_WIDTH, LfsPointers, LfsPull, OpenedRequest, Repository, RepositoryView,
-    STATUS_DELAY, TOASTS_AREA, blame_column_width, compared_commit_of,
+    RunningGitWrite, STATUS_DELAY, TOASTS_AREA, blame_column_width, compared_commit_of,
 };
 
 use writes::{Purpose, RunningWrite, WaitingWrites};
@@ -198,7 +199,10 @@ views_from_state! { Vcs {
         Area(REQUESTS_AREA),
         Place(PlaceId { area: REQUESTS_AREA, parent: REQUESTS_AREA }),
     }
-    running_write: RunningWrite[component: ComponentId] => { Activity(component) }
+    running_write: RunningWrite[component: ComponentId] => {
+        Activity(component),
+        RunningGitWrite(component),
+    }
     toasts: Toasts[id: ()] => {
         Area(TOASTS_AREA),
         Place(PlaceId { area: TOASTS_AREA, parent: TOASTS_AREA }),
@@ -492,8 +496,12 @@ impl Component for Vcs {
                 self.blame_enabled = !self.blame_enabled;
                 self.ask_shown_blame(cx);
             }
-            VcsMsg::PickCommit(hash) => self.apply_commit(Operation::CherryPick, hash, cx),
-            VcsMsg::RevertCommit(hash) => self.apply_commit(Operation::Revert, hash, cx),
+            VcsMsg::PickCommit(hash) => {
+                self.start_branch_change(BranchChange::Apply(Operation::CherryPick, hash), cx);
+            }
+            VcsMsg::RevertCommit(hash) => {
+                self.start_branch_change(BranchChange::Apply(Operation::Revert, hash), cx);
+            }
             VcsMsg::LocalBranches(Answer::Cached(branches) | Answer::Fresh(branches)) => {
                 self.local_branches_received(branches, cx)
             }
@@ -563,6 +571,8 @@ impl Component for Vcs {
             VcsMsg::WriteWithdrawn(id) => self.write_withdrawn(id),
             VcsMsg::WriteProgress(number, percent) => self.write_progress(number, percent, cx),
             VcsMsg::WriteFinished(number, answer) => self.write_finished(number, answer, cx),
+            VcsMsg::ChangeStarted(number) => self.change_started(number, cx),
+            VcsMsg::UpdateChecked(action, answer) => self.update_checked(*action, answer, cx),
             VcsMsg::StopWrite => self.stop_write(cx),
             VcsMsg::ShowOutput(state) => self.show_output(state, cx),
             VcsMsg::Push => self.start_remote_action(RemoteAction::Push, cx),

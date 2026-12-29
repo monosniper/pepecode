@@ -317,6 +317,9 @@ pub trait System: Trash + Send + Sync {
     fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf>;
     /// Дерево git всей рабочей копии `toplevel` вместе с новыми файлами; индекс не меняется.
     fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String>;
+    /// Убирает замок индекса, который оставил убитый git. Ошибка - в рабочей копии ещё работает
+    /// другая команда git.
+    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), String>;
     /// Ставит точку - снимок рабочей копии перед тем, что названо в `reason`.
     fn make_point(
         &self,
@@ -327,8 +330,8 @@ pub trait System: Trash + Send + Sync {
     ) -> Result<Option<SavedPoint>, String>;
     /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
-    /// Переключает проект `root` на ветку `name`. С `remote` сначала забирает её с этого
-    /// удалённого и заводит локальную. Хуки репозитория работают, как в терминале.
+    /// Переключает проект `root` на ветку `name`. С `remote` заводит её от уже загруженной ветки
+    /// этого удалённого. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), String>;
     /// Название и ветки запроса от GitLab, если известен токен его узла; `gitlab` - узел из настроек.
     /// `on_asked` вызывается, когда токен нашёлся и вопрос уходит серверу.

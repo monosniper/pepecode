@@ -20,7 +20,7 @@ use pepe_lib::{
     platform::{mode, set_mode},
     session::rescue_files,
 };
-use pepe_ui::text::{LanguageChoice, UiLanguage};
+use pepe_ui::text::{LanguageChoice, UiLanguage, UiText, t};
 use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
     event::{DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
@@ -36,19 +36,24 @@ use crate::{
     diag::view::CheckProblems,
     disk::view::PendingWrite,
     exec::{
-        Exec,
+        ComponentId, Exec,
         input::{CursorIcon, Input, Mods},
-        view::{FileQuestion, Point, Window, WindowView},
+        view::{Activity, ActivityView, FileQuestion, Point, Window, WindowView, WorkIndicator},
     },
     files::view::{FileDecorations, FileDecorationsView},
     hints::view::Hover,
     panes::view::text_area,
-    scenarios::harness::{Harness, cell_point},
+    scenarios::{
+        harness::{Harness, cell_point},
+        vcs::git_command,
+    },
     servers::view::{LanguageServer, Outline, Problems},
+    status::view::Notice,
     texts::{
         msg::{OpenParams, TextsMsg},
         view::{Caret, Text, Viewport},
     },
+    vcs::{msg::VcsMsg, view::BranchLabel},
 };
 
 /// Дольше этого ничего не ждут: сценарий падает.
@@ -1263,4 +1268,122 @@ fn input_method_follows_the_caret_and_types_into_the_text() {
     project.event(WindowEvent::Ime(Ime::Disabled));
     assert!(project.window_loop.exec.frame_count() > with_preedit);
     assert_eq!(caret(&project), caret_after_click);
+}
+
+/// Проект на ветке `main`, которая отстала от сервера на один коммит с файлами `a.txt` и `b.txt`.
+/// `setup` получает его каталог.
+fn outdated_branch(name: &str, setup: impl FnOnce(&Path)) -> LoopFixture {
+    let prepare = |root: &Path| {
+        let git = |arguments: &[&str]| {
+            let output = git_command(root, arguments).output().unwrap();
+            assert!(output.status.success(), "{arguments:?}: {output:?}");
+        };
+        fs::write(root.join("b.txt"), "прежняя б\n").unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "начало"]);
+        for name in ["a.txt", "b.txt"] {
+            fs::write(root.join(name), "новое\n").unwrap();
+        }
+        git(&["commit", "-q", "-am", "обновление"]);
+        git(&["init", "-q", "--bare", ".git/server"]);
+        git(&["remote", "add", "origin", ".git/server"]);
+        git(&["push", "-q", "origin", "main"]);
+        git(&["reset", "-q", "--hard", "HEAD~1"]);
+        setup(root);
+    };
+    let mut project = open_project(
+        name,
+        ("a.txt", "прежняя а\n"),
+        |_| settings_without_languages(),
+        |state, wake| {
+            prepare(&state.with_file_name("p"));
+
+            Arc::new(RealSystem::new(Some(state), wake))
+        },
+    );
+    project.wait_until("ветка известна", |exec| {
+        let heading = exec.read::<BranchLabel>(&());
+
+        heading.is_some_and(|heading| heading.branch == "main")
+    });
+
+    project
+}
+
+fn git_activity(exec: &Exec) -> Option<ActivityView> {
+    exec.read::<Activity>(&ComponentId::Vcs).copied().flatten()
+}
+
+fn head_subject(project: &LoopFixture) -> String {
+    let command = ["log", "-1", "--format=%s"];
+    let output = git_command(&project.path(""), &command).output().unwrap();
+
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Фильтр, на котором git стоит посреди записи файлов, пока в `.git` не появится `go`.
+fn pause_the_checkout(root: &Path) {
+    let script = root.join(".git/slow-smudge");
+    let wait = "touch .git/started\nwhile [ ! -e .git/go ]; do sleep 0.01; done\ncat";
+    write_program(&script, wait);
+    fs::write(root.join(".git/info/attributes"), "* filter=slow\n").unwrap();
+    let smudge = format!("'{}'", script.display());
+    let command = ["config", "filter.slow.smudge", &smudge];
+    assert!(git_command(root, &command).status().unwrap().success());
+}
+
+/// Просьба остановиться и закрытие окна посреди слияния его не прерывают: окно ждёт конца.
+#[test]
+fn merge_is_finished_whatever_is_asked() {
+    let mut project = outdated_branch("edge-merge", pause_the_checkout);
+    project.window_loop.exec.send(VcsMsg::Update);
+    let started = project.path(".git/started");
+    project.wait_until("слияние пишет файлы", |exec| {
+        started.exists()
+            && git_activity(exec).is_some_and(|it| it.indicator == WorkIndicator::Merging)
+    });
+    assert!(!git_activity(&project.window_loop.exec).unwrap().can_stop);
+    project.window_loop.exec.send(VcsMsg::StopWrite);
+    project.event(WindowEvent::CloseRequested);
+    // Прерванный git успел бы убрать замок индекса.
+    project.turns(Duration::from_millis(300));
+    assert!(project.path(".git/index.lock").exists());
+    assert!(!project.window_loop.exec.should_close());
+    fs::write(project.path(".git/go"), "").unwrap();
+    project.wait_until("выход", Exec::should_close);
+    assert_eq!(head_subject(&project), "обновление");
+    assert_eq!(project.on_disk("a.txt"), "новое\n");
+    assert_eq!(project.on_disk("b.txt"), "новое\n");
+}
+
+/// Остановленная загрузка завершает git, и слияние не начинается.
+#[test]
+fn stopped_download_starts_no_merge() {
+    let mut project = outdated_branch("edge-fetch", |root| {
+        let script = root.join(".git/slow-upload");
+        write_program(&script, "touch .git/started\nexec sleep 60");
+        let upload = format!("'{}'", script.display());
+        let command = ["config", "remote.origin.uploadpack", &upload];
+        assert!(git_command(root, &command).status().unwrap().success());
+    });
+    project.window_loop.exec.send(VcsMsg::Update);
+    project.wait_until("идёт загрузка", |exec| {
+        git_activity(exec).is_some_and(|it| it.indicator == WorkIndicator::Fetching)
+    });
+    let started = [".git/started", ".git/server/started"].map(|name| project.path(name));
+    project.wait_until("сервер отвечает", |_| {
+        started.iter().any(|mark| mark.exists())
+    });
+    let asked_at = Instant::now();
+    project.window_loop.exec.send(VcsMsg::StopWrite);
+    project.wait_until("загрузка остановлена", |exec| {
+        git_activity(exec).is_none()
+    });
+    assert!(asked_at.elapsed() < Duration::from_secs(10), "git завершён");
+    let notice = project.window_loop.exec.read::<Notice>(&()).unwrap();
+    let text = notice.as_ref().map(|notice| &*notice.text);
+    assert_eq!(text, Some(t(UiText::OperationStopped)));
+    assert_eq!(head_subject(&project), "начало");
+    assert_eq!(project.on_disk("b.txt"), "прежняя б\n");
 }

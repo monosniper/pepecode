@@ -77,13 +77,13 @@ fn click(h: &mut Harness, name: &str, label: UiText) {
     h.click_label(&area, t(label));
 }
 
-/// Команды `git lfs`, которые исполняли.
+/// Команды `git lfs`, которыми скачивали.
 fn pulls(h: &Harness) -> Vec<String> {
     let calls = h.git(|git| git.calls.clone());
 
     calls
         .into_iter()
-        .filter(|call| call.contains("lfs pull"))
+        .filter(|call| call.contains("lfs fetch"))
         .collect()
 }
 
@@ -154,7 +154,7 @@ fn downloaded_picture_replaces_the_stub() {
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.click_at(button, Button::Left);
         h.settle();
-        assert_eq!(pulls(h), ["lfs pull --include img/empty.png"]);
+        assert_eq!(pulls(h), ["lfs fetch --include img/empty.png"]);
         assert!(
             matches!(
                 content(h, name),
@@ -261,7 +261,7 @@ fn waiting_download_leaves_the_queue() {
         click(h, "table.md", UiText::StopDownload);
         assert_eq!(state(h, "table.md"), Some(LfsStateView::Missing));
         h.settle();
-        assert_eq!(pulls(h), ["lfs pull --include img/empty.png"]);
+        assert_eq!(pulls(h), ["lfs fetch --include img/empty.png"]);
         assert_eq!(h.on_disk("table.md"), POINTER);
     });
 }

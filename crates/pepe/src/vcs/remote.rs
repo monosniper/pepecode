@@ -8,7 +8,6 @@ use pepe_lib::{
     infra::{panics::internal_error, process::LOCAL_TIMEOUT},
     log,
     vcs::{
-        merge_requests::GIT_NETWORK_TIMEOUT,
         remote::{RemoteRefusal, new_request_link, refusal},
         remotes::RemoteBranch,
         repository::{COMMIT_FORMAT, Commit, Operation, commits, is_protected},
@@ -21,7 +20,7 @@ use pepe_ui::{
 
 use super::{
     Vcs,
-    msg::{GitWrite, PushPlan, RemoteAction, RemoteQuestion, VcsMsg, WriteResult},
+    msg::{BranchChange, GitWrite, PushPlan, RemoteAction, RemoteQuestion, VcsMsg, WriteResult},
     title_anchor::title_anchor,
     toasts::{ToastAction, ToastNote, ToastState, ToastTitle, ToastTopic},
     view::abort_label,
@@ -42,7 +41,7 @@ use crate::{
         },
     },
     status::msg::StatusMsg,
-    system::{System, UserResult},
+    system::{Observer, System, UserResult},
 };
 
 const PUSH_PLAN: RequestSlot = RequestSlot::new("push-plan");
@@ -229,7 +228,11 @@ impl Vcs {
     fn run_remote_action(&mut self, action: RemoteAction, remote: String, cx: &mut Cx<Self>) {
         match action {
             RemoteAction::Push => self.plan_push(remote, cx),
-            RemoteAction::Update => self.update_branch(remote, cx),
+            RemoteAction::Update => {
+                if self.current_branch(cx).is_some() {
+                    self.start_branch_change(BranchChange::Update(remote), cx);
+                }
+            }
             RemoteAction::Fetch => self.fetch(remote, cx),
         }
     }
@@ -311,7 +314,12 @@ impl Vcs {
         }
     }
 
-    fn ask_remote(&self, subject: RemoteQuestion, question: PopupQuestion, cx: &mut Cx<Self>) {
+    pub(super) fn ask_remote(
+        &self,
+        subject: RemoteQuestion,
+        question: PopupQuestion,
+        cx: &mut Cx<Self>,
+    ) {
         cx.ask::<Popup>(PopupRequest::Question(question), DIALOG, move |reply| {
             VcsMsg::RemoteAnswered(subject.clone(), reply)
         });
@@ -328,12 +336,17 @@ impl Vcs {
         };
         match (subject, option) {
             (RemoteQuestion::Push(plan), ACCEPT) if plan.behind > 0 => {
-                self.merge_server(plan.target.remote, true, cx);
+                self.start_server_merge(plan.target.remote, true, cx);
             }
             (RemoteQuestion::Push(plan), ACCEPT) => self.push(plan, false, cx),
             (RemoteQuestion::Push(plan), REPLACE) => self.push(plan, true, cx),
-            (RemoteQuestion::Merge(remote), ACCEPT) => self.merge_server(remote, false, cx),
+            (RemoteQuestion::Merge(remote), ACCEPT) => {
+                self.start_server_merge(remote, false, cx);
+            }
             (RemoteQuestion::Abort(operation), ACCEPT) => self.abort(operation, cx),
+            (RemoteQuestion::FinishUpdate(update, action), option) => {
+                self.finish_answered(*update, *action, option, cx);
+            }
             _ => {}
         }
     }
@@ -347,14 +360,14 @@ impl Vcs {
         let lease = (plan.server_hash.as_ref())
             .filter(|_| replaces && !is_protected(&name))
             .map(|hash| format!("--force-with-lease=refs/heads/{name}:{hash}"));
-        let write = GitWrite::new(move |system, root, observer| {
+        let write = GitWrite::push(move |system, root, observer| {
             let mut arguments = vec!["push", "--progress", "-u"];
             arguments.extend(lease.as_deref());
             arguments.extend([&*remote, &reference]);
 
             system.git_for_user(root, &arguments, None, observer)
         });
-        let write = write.shown_as(WorkIndicator::Pushing).stoppable();
+        let write = write.shown_as(WorkIndicator::Pushing);
         self.enqueue(write, Purpose::Push(plan), cx);
     }
 
@@ -427,24 +440,16 @@ impl Vcs {
     }
 
     /// "Обновить ветку": забирает ветки с сервера `remote` и перематывает текущую. Если она
-    /// разошлась со своей парой, предлагает слить.
-    fn update_branch(&mut self, remote: String, cx: &mut Cx<Self>) {
+    /// разошлась со своей парой, предлагает слить. Прервать можно только загрузку.
+    pub(super) fn update_branch(&mut self, remote: String, cx: &mut Cx<Self>) {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
-        if !self.is_ready_for_files_change(cx) {
-            return;
-        }
         self.close_toasts(ToastTopic::Update, cx);
         let not_found = Phrase::BranchNotOnServer(self.named_remote(&remote)).to_string();
         let branch = RemoteBranch::new(remote, branch);
         let server_branch = branch.clone();
         let write = GitWrite::new(move |system, root, observer| {
-            let fetch = ["fetch", "--progress", &server_branch.remote];
-            let fetched = system.git_for_user(root, &fetch, None, observer)?;
-            if !matches!(fetched, UserResult::Done { .. }) {
-                return Ok(fetched);
-            }
             if server_hash(system, root, &server_branch).is_none() {
                 return Err(not_found);
             }
@@ -464,9 +469,9 @@ impl Vcs {
             })
         });
         let write = write
-            .shown_as(WorkIndicator::Fetching)
-            .stoppable()
-            .changing_files();
+            .shown_as(WorkIndicator::Merging)
+            .changing_files()
+            .after_download(WorkIndicator::Fetching, fetch_of(branch.remote.clone()));
         self.enqueue(write, Purpose::Update(branch), cx);
     }
 
@@ -518,32 +523,33 @@ impl Vcs {
         }
     }
 
+    pub(super) fn start_server_merge(
+        &mut self,
+        remote: String,
+        then_push: bool,
+        cx: &mut Cx<Self>,
+    ) {
+        if self.current_branch(cx).is_some() {
+            self.start_branch_change(BranchChange::MergeServer { remote, then_push }, cx);
+        }
+    }
+
     /// Сливает в ветку её пару с сервера `remote`, а с `then_push` затем отправляет.
     pub(super) fn merge_server(&mut self, remote: String, then_push: bool, cx: &mut Cx<Self>) {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
-        if !self.is_ready_for_files_change(cx) {
-            return;
-        }
         self.close_toasts(ToastTopic::Push, cx);
         self.close_toasts(ToastTopic::Merge, cx);
         let then_push_to = then_push.then(|| remote.clone());
+        // На сервере могло появиться новое с тех пор, как ветку забирали.
+        let fetch = fetch_of(remote.clone());
         let pair = RemoteBranch::new(remote, branch);
-        let write = GitWrite::new(move |system, root, observer| {
-            // На сервере могло появиться новое с тех пор, как ветку забирали.
-            let fetch = ["fetch", "--progress", &pair.remote];
-            let fetched = system.git_for_user(root, &fetch, None, observer)?;
-            if !matches!(fetched, UserResult::Done { .. }) {
-                return Ok(fetched);
-            }
-
-            merge(system, root, &pair.to_string())
-        });
+        let write = GitWrite::new(move |system, root, _| merge(system, root, &pair.to_string()));
         let write = write
             .shown_as(WorkIndicator::Merging)
-            .stoppable()
-            .changing_files();
+            .changing_files()
+            .after_download(WorkIndicator::Fetching, fetch);
         self.enqueue(write, Purpose::MergeServer { then_push_to }, cx);
     }
 
@@ -563,9 +569,6 @@ impl Vcs {
 
     /// Повторяет коммит `hash` в текущей ветке или отменяет его новым коммитом.
     pub(super) fn apply_commit(&mut self, operation: Operation, hash: String, cx: &mut Cx<Self>) {
-        if !self.is_ready_for_files_change(cx) {
-            return;
-        }
         self.close_toasts(ToastTopic::Merge, cx);
         let write = GitWrite::new(move |system, root, observer| {
             let arguments = match operation {
@@ -651,14 +654,17 @@ impl Vcs {
         };
         let pair = RemoteBranch::new(remote, branch);
         let fetched = pair.clone();
-        let write = GitWrite::new(move |system, root, _| {
-            let fetch = ["fetch", "--no-tags", &fetched.remote, &fetched.refspec()];
-            let result = system.git(root, &fetch, GIT_NETWORK_TIMEOUT);
+        let write = GitWrite::stoppable(move |system, root, observer| {
+            let refspec = fetched.refspec();
+            let fetch = [
+                "fetch",
+                "--progress",
+                "--no-tags",
+                &fetched.remote,
+                &refspec,
+            ];
 
-            result.map(|output| UserResult::Done {
-                output,
-                log: String::new(),
-            })
+            system.git_for_user(root, &fetch, None, observer)
         });
         let write = write.shown_as(WorkIndicator::Fetching);
         self.enqueue(write, Purpose::ShowServerCommits(pair), cx);
@@ -671,7 +677,7 @@ impl Vcs {
         result: &WriteResult,
         cx: &mut Cx<Self>,
     ) {
-        if let Err(error) = result {
+        if let Err(error) | Ok(UserResult::Refused { log: error, .. }) = result {
             log!("ветка {pair} не загружена: {error}");
         }
         let root = self.root.clone();
@@ -768,12 +774,20 @@ impl Vcs {
     }
 }
 
+/// Загрузка веток удалённого `remote`: рабочей копии и своих веток она не меняет.
+fn fetch_of(
+    remote: String,
+) -> impl FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send + 'static {
+    move |system, root, observer| {
+        system.git_for_user(root, &["fetch", "--progress", &remote], None, observer)
+    }
+}
+
 /// Сливает `source` в текущую ветку. Если слияние остановил конфликт, вывод отказа - имена файлов с
 /// конфликтами через нулевой байт.
 pub(super) fn merge(system: &dyn System, root: &Path, source: &str) -> WriteResult {
     let arguments = ["merge", "--no-edit", source];
-    let merge_result =
-        system.git_for_user(root, &arguments, None, &crate::system::Observer::NONE)?;
+    let merge_result = system.git_for_user(root, &arguments, None, &Observer::NONE)?;
 
     Ok(with_conflicts(system, root, merge_result))
 }

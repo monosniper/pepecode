@@ -279,7 +279,7 @@ impl Vcs {
                 self.show_output(OutputState::of_git(title, &log), cx);
             }
             Some(ToastAction::CopyCommand(command)) => cx.copy(command),
-            Some(ToastAction::MergeAndPush(remote)) => self.merge_server(remote, true, cx),
+            Some(ToastAction::MergeAndPush(remote)) => self.start_server_merge(remote, true, cx),
             Some(ToastAction::ShowServerCommits(remote)) => self.ask_server_commits(remote, cx),
             Some(ToastAction::ResolveConflicts(files)) => {
                 cx.send(DiffsMsg::Merge(files.into_iter().next()))

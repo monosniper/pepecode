@@ -1,10 +1,13 @@
 use std::time::{Duration, Instant};
 
-use pepe_ui::draw::parts::Tone;
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{UiText, t},
+};
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewReader, ViewType,
-    view::{Activity, ActivityView, AreaId, AreaKey, WorkIndicators},
+    view::{Activity, ActivityView, AreaId, AreaKey, WorkIndicator, WorkIndicators},
 };
 
 /// Сколько показывается один кадр вращающегося значка работы.
@@ -33,6 +36,9 @@ pub struct NoticeView {
     pub tone: Tone,
 }
 
+/// Сколько видно сообщение, которое не об ошибке.
+pub(crate) const NOTICE_LIFETIME: Duration = Duration::from_secs(5);
+
 /// Сообщение строки статуса; `None`, если его нет.
 pub struct Notice;
 
@@ -42,8 +48,8 @@ impl ViewType for Notice {
     type Value = Option<NoticeView>;
 }
 
-/// Какой значок работы показан: из работ редактора и чужих процессов - начавшаяся раньше всех.
-pub(crate) fn current_indicator(views: &ViewReader) -> Option<ActivityView> {
+/// Идущие работы: редактора и чужих процессов.
+pub(super) fn works<'a>(views: &'a ViewReader) -> impl Iterator<Item = ActivityView> + 'a {
     let own_works = views.read::<WorkIndicators>(&()).into_iter().flatten();
     let own_works = own_works.map(|&(indicator, since)| ActivityView {
         indicator,
@@ -55,5 +61,43 @@ pub(crate) fn current_indicator(views: &ViewReader) -> Option<ActivityView> {
     let other_activities =
         other_activities.filter_map(|component| *views.read::<Activity>(component)?);
 
-    own_works.chain(other_activities).min_by_key(|it| it.since)
+    own_works.chain(other_activities)
+}
+
+/// Какой значок работы показан: начавшейся раньше всех.
+pub(crate) fn current_indicator(views: &ViewReader) -> Option<ActivityView> {
+    works(views).min_by_key(|it| it.since)
+}
+
+/// Подпись идущей работы.
+pub(crate) fn work_label(indicator: WorkIndicator) -> &'static str {
+    t(match indicator {
+        WorkIndicator::Opening => UiText::WorkOpening,
+        WorkIndicator::Listing => UiText::WorkListing,
+        WorkIndicator::Saving => UiText::WorkSaving,
+        WorkIndicator::Formatting => UiText::WorkFormatting,
+        WorkIndicator::ChoosingFolder => UiText::WorkChoosing,
+        WorkIndicator::ChoosingFile => UiText::WorkChoosingFile,
+        WorkIndicator::Searching => UiText::WorkSearching,
+        WorkIndicator::Replacing => UiText::WorkReplacing,
+        WorkIndicator::SavingSettings => UiText::WorkSavingSettings,
+        WorkIndicator::LoadingBranches => UiText::WorkBranching,
+        WorkIndicator::PreparingReview => UiText::WorkViewing,
+        WorkIndicator::SwitchingBranch => UiText::WorkSwitching,
+        WorkIndicator::Pushing => UiText::WorkPushing,
+        WorkIndicator::Fetching => UiText::WorkFetching,
+        WorkIndicator::Merging => UiText::WorkMerging,
+        WorkIndicator::Committing => UiText::WorkCommitting,
+        WorkIndicator::PullingLfs => UiText::WorkPullingLfs,
+        WorkIndicator::Connecting => UiText::WorkConnecting,
+        WorkIndicator::QueryingServer => UiText::WorkDefining,
+        WorkIndicator::InstallingServer => UiText::WorkProviding,
+        WorkIndicator::ScanningProject => UiText::WorkIndexing,
+        WorkIndicator::IndexingUsages => UiText::WorkReferencing,
+        WorkIndicator::ReadingVideoFrame => UiText::WorkReadingVideoFrame,
+        WorkIndicator::Moving => UiText::WorkMoving,
+        WorkIndicator::Copying => UiText::WorkCopying,
+        WorkIndicator::CheckingEnvironment => UiText::WorkCheckingEnvironment,
+        WorkIndicator::Installing => UiText::WorkInstalling,
+    })
 }

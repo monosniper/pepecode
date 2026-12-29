@@ -9,6 +9,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
+    status::stop_cross,
     vcs::{both_repo, git, git_output, press, refresh, spinner_turns, text_color, words},
 };
 use crate::{
@@ -21,6 +22,7 @@ use crate::{
     layout::view::WINDOW_BACKGROUND,
     popup::view::{Dialog, OpenMenu},
     status::view::SPINNER_INTERVAL,
+    vcs::msg::VcsMsg,
 };
 
 const BRANCHES: AreaKey = AreaKey {
@@ -405,6 +407,48 @@ fn creation_with_a_switch_is_shown_in_the_title() {
     });
 }
 
+/// Переключение не останавливается, даже пока загружает ветку с сервера: ни крестиком, которого у
+/// него нет, ни закрытием окна, которое ждёт его конца.
+#[test]
+fn switch_is_not_stopped_while_it_downloads() {
+    let from_server = |h: &mut Harness| {
+        press(h, "Ctrl+Shift+B");
+        h.type_in("far");
+        h.key("Enter");
+    };
+    let new_from_main = |h: &mut Harness| {
+        choose(h, t(UiText::NewBranchItem));
+        click(h, &FORM, "trunk");
+        click(h, &MENU, "origin/main");
+        h.type_in("fresh");
+        h.key("Enter");
+    };
+    for name in ["far", "fresh"] {
+        both_repo(FILES, |h| {
+            add_server(h);
+            git(h, &["push", "-q", "origin", "trunk:far"]);
+            refresh(h);
+            match name {
+                "far" => from_server(h),
+                _ => new_from_main(h),
+            }
+            assert_eq!(h.indicator(), "Fetching");
+            assert_switching(h, name);
+            let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
+            assert!(activity.is_some_and(|activity| !activity.can_stop));
+            assert_eq!(stop_cross(h), None);
+            h.exec.send(VcsMsg::StopWrite);
+            h.exec.close_requested();
+            let text = t(UiText::WindowClosesAfterGit);
+            assert_eq!(h.notice(), Some((text, Tone::Plain)));
+            assert!(!h.exec.should_close());
+            h.settle();
+            assert_eq!(branch(h), name);
+            assert!(h.exec.should_close());
+        });
+    }
+}
+
 /// Обновление ветки, начатое посреди переключения, перемотало бы другую ветку: его не будет.
 #[test]
 fn branch_is_not_updated_in_the_middle_of_a_switch() {
@@ -416,7 +460,7 @@ fn branch_is_not_updated_in_the_middle_of_a_switch() {
         h.type_in("dev");
         h.key("Enter");
         h.git(|git| git.calls.clear());
-        h.exec.send(crate::vcs::msg::VcsMsg::Update);
+        h.exec.send(VcsMsg::Update);
         h.settle();
         assert_eq!(branch(h), "dev");
         let calls = h.git(|git| git.calls.clone());
