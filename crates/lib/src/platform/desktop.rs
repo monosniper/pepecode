@@ -22,6 +22,7 @@ pub fn system_fonts() -> pepe_ui::draw::FontDatabase {
 
 /// Открывает `target` (файл или ссылку) программой по умолчанию и не ждёт её завершения.
 pub fn open(target: &OsStr) -> Result<(), String> {
+    debug_log!("run", "открыть {}", target.display());
     open::that_detached_with_timeout(target, Duration::ZERO).map_err(|error| error.to_string())
 }
 

@@ -29,6 +29,7 @@ class Literals(unittest.TestCase):
 
     def test_journal_is_skipped_up_to_its_end(self):
         self.check('log!("да {}", name("да")); let a = "нет";', (1, 'нет'))
+        self.check('debug_log!("git", "да {}", name("да")); let a = "нет";', (1, 'нет'))
 
     def test_test_code_is_skipped_up_to_its_end(self):
         self.check('#[cfg(test)]\nmod tests { fn a() { let a = "да"; } }\nlet b = "нет";', (3, 'нет'))

@@ -10,6 +10,7 @@ pub mod rename;
 pub mod server_features;
 pub mod server_progress;
 pub mod sync;
+pub mod traffic;
 
 use std::{
     ffi::OsString,
@@ -72,12 +73,13 @@ pub fn write(output: &mut impl Write, message: &Value) -> std::io::Result<()> {
     output.flush()
 }
 
-/// Читает следующее сообщение. Тело, которое не разобралось как JSON, пишется в журнал ошибкой и
+/// Читает следующее сообщение и отдаёт его с длиной тела в байтах. Тело, которое не разобралось как JSON, пишется в журнал ошибкой и
 /// пропускается. `None` - вывод закрыт, или заголовок неверен.
-pub fn read(input: &mut impl BufRead) -> Option<Value> {
+pub fn read(input: &mut impl BufRead) -> Option<(Value, usize)> {
     loop {
-        match serde_json::from_slice(&read_body(input)?) {
-            Ok(message) => return Some(message),
+        let body = read_body(input)?;
+        match serde_json::from_slice(&body) {
+            Ok(message) => return Some((message, body.len())),
             Err(error) => log!("сообщение сервера не разобрано: {error}"),
         }
     }
@@ -303,8 +305,11 @@ mod tests {
         // другом регистре.
         stream.extend(b"content-length: 2\r\nContent-Type: x\r\n\r\n{}");
         let mut input = BufReader::new(stream.as_slice());
-        assert_eq!(read(&mut input), Some(json!({"id": 1, "текст": "да"})));
-        assert_eq!(read(&mut input), Some(json!({})));
+        assert_eq!(
+            read(&mut input),
+            Some((json!({"id": 1, "текст": "да"}), 28))
+        );
+        assert_eq!(read(&mut input), Some((json!({}), 2)));
         assert_eq!(read(&mut input), None);
         let huge = format!("Content-Length: {}\r\n\r\n{{}}", usize::MAX);
         assert_eq!(read(&mut BufReader::new(huge.as_bytes())), None);
@@ -324,7 +329,7 @@ mod tests {
         let mut stream = format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes();
         write(&mut stream, &json!({"id": 1})).unwrap();
         let mut input = stream.as_slice();
-        assert_eq!(read(&mut input), Some(json!({"id": 1})));
+        assert_eq!(read(&mut input), Some((json!({"id": 1}), 8)));
         assert_eq!(read(&mut input), None);
     }
 

@@ -23,7 +23,7 @@ use lsp_types::{
 };
 use pepe_lib::{
     infra::{panics, panics::internal_error, process},
-    lsp::{self, initialize},
+    lsp::{self, initialize, traffic::TrafficLog},
     platform,
 };
 use pepe_ui::text::{Phrase, UiText, t};
@@ -277,6 +277,7 @@ fn run_server(
     check_program(start)?;
     // У сервера пониженный приоритет, чтобы индексация не замедляла окно.
     let command = platform::low_priority(&start.command);
+    let traffic = TrafficLog::start(&start.command);
     let mut process = Command::new(&command[0]);
     let process = platform::own_group(&mut process)
         .args(&command[1..])
@@ -328,8 +329,12 @@ fn run_server(
     let params = initialize::params(&start.root, start.options.clone());
     let initialize_request =
         json!({"jsonrpc": "2.0", "id": 0, "method": Initialize::METHOD, "params": params});
+    let sent_traffic = traffic.clone();
     panics::spawn("ввод сервера", move || {
         for outgoing_message in iter::once(initialize_request).chain(queued_messages) {
+            if let Some(traffic) = &sent_traffic {
+                traffic.sent(&outgoing_message);
+            }
             if lsp::write(&mut input, &outgoing_message).is_err() {
                 return;
             }
@@ -337,7 +342,10 @@ fn run_server(
     });
     // Блокировка держится, только пока меняется связь: разбор большого сообщения и отправка событий
     // не задерживают остальные серверы.
-    while let Some(mut message) = lsp::read(&mut output) {
+    while let Some((mut message, size)) = lsp::read(&mut output) {
+        if let Some(traffic) = &traffic {
+            traffic.received(&message, size);
+        }
         if !lock(connections).contains_key(&server) {
             // Сервер останавливают: ответы больше не нужны, но без читателя он оборвался бы на
             // полуслове.
@@ -369,6 +377,10 @@ fn run_server(
                 }
             }
             (None, _) => {
+                if traffic.is_some() {
+                    let work = ServerEvent::work_description(&message);
+                    work.into_iter().for_each(send_event);
+                }
                 let event = ServerNotification::parse(&mut message).and_then(|notification| {
                     notification.into_event(|path, version| match lock(connections).get(&server) {
                         Some(connection) => connection.document_revision(path, version),
@@ -378,6 +390,9 @@ fn run_server(
                 event.into_iter().for_each(send_event);
             }
         }
+    }
+    if let Some(traffic) = &traffic {
+        traffic.ended();
     }
 
     Ok(())
