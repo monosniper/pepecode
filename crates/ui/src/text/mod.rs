@@ -485,6 +485,7 @@ pub enum UiText {
     OverwriteForeign,
     EditWhileOpening,
     EditNotEditable,
+    RequestReadOnly,
     PasteDropped,
     PasteNotEditable,
     CutNotEditable,

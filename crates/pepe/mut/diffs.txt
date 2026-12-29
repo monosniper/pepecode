@@ -36,8 +36,8 @@
 
 # diffs.08 развёрнутое не разворачивается
 @ diffs/comparison.rs
--            comparison.expanded_folds.insert(line);
-+            let _ = line;
+-            comparison.expanded_lines.insert(hidden_lines);
++            let _ = hidden_lines;
 
 # diffs.09 вид следующего файла прежний, а вкладка открывается заново одной колонкой
 @ diffs/comparison.rs

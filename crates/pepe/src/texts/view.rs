@@ -26,6 +26,7 @@ use crate::{
     },
     panes::view::{ShownFiles, text_area},
     system::FileStamp,
+    vcs::view::is_in_request,
     widget::scroll::MoveAnimation,
 };
 
@@ -348,10 +349,15 @@ pub fn content_kind(path: &Path, views: &ViewReader) -> ContentKind {
     ContentKind::of_read(path, text.is_some_and(|text| text.snapshot.is_pointer()))
 }
 
-/// Нельзя ли править текст: о нём открыт вопрос о диске, или его вкладка показывает не текст.
-pub fn is_read_only(path: &Path, views: &ViewReader) -> bool {
-    (views.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some()
-        || !content_kind(path, views).edits_text()
+/// Почему текст нельзя править: это файл запроса на слияние, о нём открыт вопрос о диске, или его
+/// вкладка показывает не текст. `None` - можно.
+pub fn edit_refusal(path: &Path, views: &ViewReader) -> Option<UiText> {
+    if is_in_request(path, views) {
+        return Some(UiText::RequestReadOnly);
+    }
+    let is_asked = (views.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some();
+
+    (is_asked || !content_kind(path, views).edits_text()).then_some(UiText::EditNotEditable)
 }
 
 /// Оформление, которое владелец `ComponentId` публикует для текста `PathBuf`: подсветка, замечания,

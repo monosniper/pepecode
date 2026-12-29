@@ -28,7 +28,10 @@ use pepe_lib::{
     editor::blink::{BLINK_INTERVAL, is_caret_visible, turn},
     viewers::kind::ContentKind,
 };
-use pepe_ui::draw::{DrawList, UiStyle};
+use pepe_ui::{
+    draw::{DrawList, UiStyle},
+    text::UiText,
+};
 
 use crate::{
     config::view::InvisiblesSetting,
@@ -52,6 +55,7 @@ use crate::{
     file_ops::msg::FileOpsEvent,
     panes::view::text_area,
     preview::view::preview_area,
+    vcs::view::is_in_request,
     viewers::view::viewer_area,
 };
 use clip::PasteTarget;
@@ -180,7 +184,13 @@ impl Component for Texts {
                 at: target,
                 params,
             } => self.read(path, target, params, cx),
-            TextsMsg::New { folder } => self.open_untitled(folder, cx),
+            TextsMsg::New { folder } => {
+                let is_refused = |folder: &PathBuf| is_in_request(folder, &cx.views());
+                match folder.as_ref().is_some_and(is_refused) {
+                    true => cx.refuse(UiText::RequestReadOnly),
+                    false => self.open_untitled(folder, cx),
+                }
+            }
             TextsMsg::Loaded { path, answer } => self.handle_load(path, answer, cx),
             TextsMsg::EditorconfigRead(answer) => self.editorconfig_read(answer, cx),
             TextsMsg::Close { paths } => self.close(paths, cx),
@@ -285,6 +295,9 @@ impl Component for Texts {
                 self.run(&path, Command::Fold(head, last), ScrollMode::Stay, cx);
             }
             TextsMsg::SetEncoding { path, encoding } => {
+                if is_in_request(&path, &cx.views()) {
+                    return cx.refuse(UiText::RequestReadOnly);
+                }
                 self.run(
                     &path,
                     Command::RelabelEncoding(encoding),

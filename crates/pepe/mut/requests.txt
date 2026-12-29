@@ -41,8 +41,8 @@
 
 # requests.09 развёрнутое сворачивается снова
 @ changes/inline.rs
--            inline.expanded_folds.insert(key);
-+            let _ = key;
+-                inline.expanded_lines.insert(lines);
++                let _ = lines;
 
 # requests.10 удалённые строки места не занимают
 @ changes/inline.rs
@@ -82,3 +82,28 @@
 @ vcs/mod.rs
 -        Deadline::nearest([scroll, status, title])
 +        Deadline::nearest([scroll, status])
+
+# requests.18 файлы запроса правятся
+@ texts/view.rs
+-    if is_in_request(path, views) {
++    if false {
+
+# requests.19 запрет правки назван на каждую букву
+@ texts/visibility.rs
+-                if !(cx.read::<Notice>(&()).and_then(Option::as_ref)).is_some_and(is_told) {
++                if true {
+
+# requests.20 файлы запроса меняются из дерева
+@ file_ops/mod.rs
+-        if changes_request(&msg, &cx.views()) {
++        if false {
+
+# requests.21 замена по проекту меняет файлы запроса
+@ search/replace.rs
+-        if cx.read::<OpenedRequest>(&()).is_some() {
++        if false {
+
+# requests.22 свёртки, о которых просили, не едут за правкой: задетая считается развёрнутой
+@ texts/open.rs
+-        self.asked_folds = self.asked_folds.iter().filter_map(new_place).collect();
++        let _ = new_place;

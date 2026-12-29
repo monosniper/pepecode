@@ -956,8 +956,7 @@ fn changes_not_received_are_told_about_and_asked_again() {
         assert!(notice.contains("a.txt"), "{notice}");
         assert_eq!(tone, Tone::Error);
         h.git(|git| git.failing = None);
-        h.key("Ctrl+End");
-        h.key("x");
+        h.change_on_disk("a.txt", "1\n2\nтри\n4\n5\n6\nx");
         h.settle();
         assert_eq!(h.changed_lines("a.txt"), [2, 6]);
     });

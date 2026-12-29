@@ -49,6 +49,7 @@ use crate::{
         msg::{OpenParams, TextsMsg},
         view::Text,
     },
+    vcs::view::is_in_request,
     widget::field::{Field, FieldOutcome},
 };
 use msg::{FileOpsEvent, FileOpsMsg, NameFieldNumber};
@@ -175,6 +176,29 @@ fn disk_job<V: Send + 'static>(
     Query::new(WorkQueue::FileOps, job)
         .in_slot(RequestSlot::new(name))
         .must_finish()
+}
+
+/// Просят ли изменить файлы запроса на слияние: копию просмотра только читают.
+fn changes_request(msg: &FileOpsMsg, views: &ViewReader) -> bool {
+    let is_inside = |path: &PathBuf| is_in_request(path, views);
+    match msg {
+        FileOpsMsg::CreateFolder { base } => is_inside(base),
+        FileOpsMsg::Rename { path, .. } => is_inside(path),
+        FileOpsMsg::Trash(paths) => paths.iter().any(|(path, _)| is_inside(path)),
+        FileOpsMsg::Transfer { paths, dir, copy } => {
+            is_inside(dir) || !copy && paths.iter().any(is_inside)
+        }
+        FileOpsMsg::Paste { dir } => is_inside(dir),
+        FileOpsMsg::Clip { .. }
+        | FileOpsMsg::Undo
+        | FileOpsMsg::Redo
+        | FileOpsMsg::TransferPlan { .. }
+        | FileOpsMsg::Done { .. }
+        | FileOpsMsg::Undone { .. }
+        | FileOpsMsg::TrashAnswered { .. }
+        | FileOpsMsg::CollisionAnswered { .. }
+        | FileOpsMsg::Pasted(..) => false,
+    }
 }
 
 impl FileOps {
@@ -557,6 +581,9 @@ impl Component for FileOps {
     type Event = FileOpsEvent;
 
     fn handle(&mut self, msg: FileOpsMsg, cx: &mut Cx<Self>) {
+        if changes_request(&msg, &cx.views()) {
+            return cx.refuse(UiText::RequestReadOnly);
+        }
         match msg {
             FileOpsMsg::CreateFolder { base } => {
                 let field = NameFieldState::create_folder(self.next_number(), base);

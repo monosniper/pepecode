@@ -38,12 +38,23 @@ use crate::{
     hints::msg::HintsMsg,
     panes::view::text_area,
     popup::msg::{Anchor, PopupMsg},
-    vcs::view::ComparedCommit,
+    vcs::view::{ComparedCommit, is_in_request},
     widget::{scroll::ScrollbarGeometry, scrollbar},
 };
 
 /// Левый и правый край значка или подписи от края области.
 type HorizontalRange = (f32, f32);
+
+/// Пункты меню, которые правят текст.
+const EDIT_ACTIONS: [KeyAction; 7] = [
+    KeyAction::EditCut,
+    KeyAction::EditPaste,
+    KeyAction::CodeFormat,
+    KeyAction::EditComment,
+    KeyAction::CodeRename,
+    KeyAction::EditMoveLineUp,
+    KeyAction::EditMoveLineDown,
+];
 
 /// Строки, которые свёрнуты или могут свернуться после строки `line`.
 fn fold_at(
@@ -552,13 +563,16 @@ impl Texts {
 
     /// Нажатие правой кнопки в точке `at` открывает меню действий. Единственный курсор без
     /// выделения встаёт под указатель, если тот над текстом. Меню нет, если файл открыт не как
-    /// текст или его нельзя править.
+    /// текст или его нельзя править; у файла запроса на слияние в меню нет правок.
     pub(super) fn menu(&mut self, path: &PathBuf, at: Point, spot: HitSpot, cx: &mut Cx<Self>) {
         let (Some(open_text), Some(rect)) = (self.open_texts.get(path), Self::text_rect(path, cx))
         else {
             return;
         };
-        if !open_text.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
+        let is_in_request = is_in_request(path, &cx.views());
+        if !open_text.editor().buffer().is_supported()
+            || (Self::is_read_only(path, cx) && !is_in_request)
+        {
             return;
         }
         let has_selection = open_text.editor().has_selection();
@@ -610,6 +624,7 @@ impl Texts {
             ),
             (KeyAction::ViewWrap, true),
         ];
+        let is_offered = |action: &KeyAction| !(is_in_request && EDIT_ACTIONS.contains(action));
         let wrap_action = open_text
             .is_wrapped(&cx.views())
             .then_some(KeyAction::ViewWrap);
@@ -623,6 +638,7 @@ impl Texts {
             actions: actions
                 .into_iter()
                 .filter_map(|(action, is_enabled)| is_enabled.then_some(action))
+                .filter(is_offered)
                 .collect(),
             enabled: wrap_action.into_iter().collect(),
             labels: menu_label(path, &cx.views()).into_iter().collect(),

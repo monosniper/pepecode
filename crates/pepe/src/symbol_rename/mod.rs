@@ -68,6 +68,7 @@ use crate::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Text, TextView, decorations},
     },
+    vcs::view::is_in_request,
     widget::field::FieldOutcome,
 };
 
@@ -225,6 +226,9 @@ impl SymbolRename {
         else {
             return;
         };
+        if is_in_request(&path, &cx.views()) {
+            return cx.refuse(UiText::RequestReadOnly);
+        }
         let (Some(text), Some(caret)) = (cx.read::<Text>(&path), cx.read::<Caret>(&path)) else {
             return;
         };
@@ -481,6 +485,11 @@ impl SymbolRename {
         };
         if files.iter().any(is_outdated) {
             return self.show_error(t(UiText::FilesChangedMeanwhile).into(), cx);
+        }
+        // Переименование, начатое в файле со стороны, дошло до файлов запроса на слияние.
+        let views = cx.views();
+        if files.iter().any(|file| is_in_request(&file.path, &views)) {
+            return self.show_error(t(UiText::RequestReadOnly).into(), cx);
         }
         let open_texts = files.iter().filter_map(|file| {
             // Вкладка не с текстом не правится: о таком файле скажет план.

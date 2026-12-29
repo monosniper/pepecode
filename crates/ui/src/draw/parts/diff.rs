@@ -80,13 +80,13 @@ impl DiffRow {
     }
 }
 
-/// Строки сравнения текстов из `line_counts` строк. `is_expanded` говорит, развёрнуты ли строки без
-/// изменений, которые начинаются с этой строки прежнего текста.
+/// Строки сравнения текстов из `line_counts` строк. `is_expanded` говорит, развёрнуты ли эти строки
+/// прежнего текста, в которых нет изменений.
 pub fn diff_rows(
     changes: &[LineChange],
     line_counts: (usize, usize),
     is_split: bool,
-    is_expanded: impl Fn(usize) -> bool,
+    is_expanded: impl Fn(Range<usize>) -> bool,
 ) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     let (mut old, mut new) = (0, 0);
@@ -101,12 +101,13 @@ pub fn diff_rows(
             })
         };
         let hidden_count = count.saturating_sub(context_before + context_after);
-        if hidden_count < MIN_HIDDEN || is_expanded(old + context_before) {
+        let first_hidden = old + context_before;
+        if hidden_count < MIN_HIDDEN || is_expanded(first_hidden..first_hidden + hidden_count) {
             return rows.extend(same(0..count));
         }
         rows.extend(same(0..context_before));
         rows.push(DiffRow::Fold {
-            old: old + context_before,
+            old: first_hidden,
             new: new + context_before,
             count: hidden_count,
         });
@@ -627,7 +628,7 @@ mod tests {
         // Между изменениями девять строк: скрытых было бы три, и они показаны.
         assert_eq!(folds, [fold(0, 0, 17), fold(34, 34, 66)]);
         assert_eq!(rows.len(), 1 + 3 + 3 + 9 + 1 + 3 + 1);
-        let expanded = diff_rows(&changes, (100, 100), false, |old| old == 0);
+        let expanded = diff_rows(&changes, (100, 100), false, |old| old.start == 0);
         assert_eq!(expanded.len(), rows.len() - 1 + 17);
     }
 

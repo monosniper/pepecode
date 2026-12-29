@@ -23,7 +23,7 @@ use pepe_ui::{
 
 use super::{
     LOCAL_BRANCHES, REQUIREMENT_REQUEST, STATUS_DELAY, STATUSES, Vcs,
-    branch_actions::COMPARED,
+    branch_actions::{BRANCH_QUESTION, COMPARED},
     msg::{LocalBranches, VcsMsg},
     remote::SERVER_COMMITS,
     review::LAID_OUT,
@@ -132,6 +132,8 @@ impl Vcs {
         self.forget_lfs(cx);
         self.forget_remote_branches(cx);
         cx.cancel(COMPARED);
+        // Вопрос о правках относился к ветке прежнего проекта.
+        cx.cancel(BRANCH_QUESTION);
         cx.cancel(SERVER_COMMITS);
         cx.cancel(UPDATE_CHECK);
         self.ask_local_branches(cx);

@@ -526,6 +526,27 @@ pub fn old_line(changes: &[LineChange], line: usize) -> Option<usize> {
     Some(line - new_end + old_end)
 }
 
+/// Строки прежнего текста, которые развернули среди неизменённых. Прежний текст правки не меняют,
+/// поэтому развёрнутое остаётся развёрнутым, даже когда правка разделила кусок без изменений или
+/// соединила его с соседним.
+#[derive(Clone, Debug, Default)]
+pub struct ExpandedLines(Vec<Range<usize>>);
+
+impl ExpandedLines {
+    pub fn insert(&mut self, lines: Range<usize>) {
+        self.0.push(lines);
+    }
+
+    /// Развернули ли хоть одну из строк `lines`.
+    pub fn overlaps(&self, lines: &Range<usize>) -> bool {
+        (self.0.iter()).any(|expanded| expanded.start < lines.end && lines.start < expanded.end)
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// Длинные куски нового текста из `line_count` строк без изменений: видимая строка перед скрытыми и
 /// последняя скрытая. Вокруг каждого изменения видно `context` строк.
 pub fn unchanged_folds(

@@ -126,9 +126,10 @@ fn reason(log: &str) -> String {
 
 impl Vcs {
     /// Можно ли сейчас менять ветку: правок в открытых текстах нет, слияние не начато. Если нельзя,
-    /// говорит об этом. Пока идёт переключение, тоже нельзя, но его видно и так.
+    /// говорит об этом. Пока идёт переключение, тоже нельзя, но его видно и так. У запроса на
+    /// слияние ветки не меняются.
     pub(super) fn is_ready_for_files_change(&self, cx: &mut Cx<Self>) -> bool {
-        if self.branch_switch.is_some() {
+        if self.branch_switch.is_some() || self.review().is_some() {
             return false;
         }
         if crate::registry::edited(&cx.views()).next().is_some() {

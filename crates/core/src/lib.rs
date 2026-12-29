@@ -21,7 +21,7 @@ pub use buffer::{
 pub use cells::TAB_WIDTH;
 pub use editor::{
     CaretRange, Command, CommentMarks, EditHistory, Editor, Fold, Gap, INLAY_SIZE, Inlay, Motion,
-    WrapWork, WrappedLines,
+    WrapWork, WrappedLines, shifted_fold,
 };
 pub use encoding::{FileEncoding, decode, is_binary};
 pub use indentation::{INDENT_SIZES, IndentStyle, Indentation, IndentationLayer};

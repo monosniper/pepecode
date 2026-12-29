@@ -49,7 +49,7 @@ use crate::{
 };
 
 const BRANCH_MENU: RequestSlot = RequestSlot::new("branch-menu");
-const BRANCH_QUESTION: RequestSlot = RequestSlot::new("branch-question");
+pub(super) const BRANCH_QUESTION: RequestSlot = RequestSlot::new("branch-question");
 pub(super) const COMPARED: RequestSlot = RequestSlot::new("compared branch");
 const DELETE_CHECK: RequestSlot = RequestSlot::new("branch-delete-check");
 
@@ -312,6 +312,9 @@ impl Vcs {
         leaves_edits: bool,
         cx: &mut Cx<Self>,
     ) {
+        if self.review().is_some() {
+            return;
+        }
         if !pepe_lib::vcs::git::is_branch(&name) {
             return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
@@ -408,6 +411,9 @@ impl Vcs {
         cx: &mut Cx<Self>,
     ) {
         let changes_files = switches && base != BranchBase::Current;
+        if self.review().is_some() {
+            return;
+        }
         self.close_toasts(ToastTopic::Branch, cx);
         let new_name = name.clone();
         let (start, fetched_branch) = match base {
