@@ -67,7 +67,7 @@ use msg::{
 use text_info::{FileProblems, OutlineState, Tokens};
 use view::{
     LanguageServer, LanguageServerView, Outline, OutlineView, Problems, ServerActivity,
-    ServerActivityView, ServerState, TYPING_DELAY,
+    ServerActivityView, ServerState, TEXT_READ_TIME, TYPING_DELAY,
 };
 
 /// Сервер, проработавший меньше, считается упавшим при запуске: сам он не перезапускается.
@@ -114,6 +114,7 @@ struct RunningServer {
 /// Текст, отправленный серверу.
 struct SentText {
     revision: u64,
+    sent_at: Instant,
     /// Текст с открытия у сервера не правился и на диске не менялся: при закрытии сохранённые
     /// ответы о нём остаются верны.
     unchanged: bool,
@@ -389,9 +390,17 @@ impl RunningServer {
             path.clone(),
             SentText {
                 revision,
+                sent_at: cx.now,
                 unchanged: is_unchanged,
             },
         );
+    }
+
+    /// Отправлен ли текст так недавно, что сервер мог его ещё не прочесть.
+    fn is_text_recent(&self, path: &Path, now: Instant) -> bool {
+        self.sent_texts
+            .get(path)
+            .is_some_and(|it| now.saturating_duration_since(it.sent_at) < TEXT_READ_TIME)
     }
 
     fn knows_revision(&self, path: &Path, revision: u64) -> bool {

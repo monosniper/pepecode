@@ -91,3 +91,23 @@
 @ hints/mod.rs
 -                    self.reset_inlays(cx);
 +                    self.ask_inlays(cx);
+
+# hints.16.19 пустой ответ о недавней правке окончательный
+@ hints/mod.rs
+-            .filter(|_| is_early)
++            .filter(|_| false && is_early)
+
+# hints.16.20 пустой ответ о давно прочитанном тексте переспрашивается
+@ hints/mod.rs
+-        let is_early = answer.is_text_recent && markup.trim().is_empty();
++        let is_early = markup.trim().is_empty();
+
+# hints.16.21 вопрос повторяется и после подсказки
+@ hints/mod.rs
+-        let is_early = answer.is_text_recent && markup.trim().is_empty();
++        let is_early = answer.is_text_recent;
+
+# hints.16.22 на новом слове повторов не осталось
+@ hints/mod.rs
+-        (self.word, self.hover_deadline, self.hover_retries) = (None, None, 0);
++        (self.word, self.hover_deadline) = (None, None);

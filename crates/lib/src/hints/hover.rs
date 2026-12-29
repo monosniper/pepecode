@@ -13,6 +13,11 @@ use crate::lang::{
 /// Сколько указатель должен простоять на имени, прежде чем редактор спросит о нём сервер.
 pub const HOVER_DELAY: Duration = Duration::from_millis(500);
 
+/// Через сколько вопрос повторяется, если сервер ещё читал текст и ответил пустотой. Сколько
+/// значений, столько и повторов.
+pub const HOVER_RETRY_DELAYS: [Duration; 2] =
+    [Duration::from_millis(250), Duration::from_millis(500)];
+
 /// Строка подсказки: текст, цвета подсветки (только у кода) и признак кода.
 #[derive(Debug, Clone)]
 pub struct InfoLine {

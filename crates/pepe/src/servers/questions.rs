@@ -5,9 +5,14 @@ use pepe_lib::lsp::rename::RenameTarget;
 
 use super::*;
 
-/// Ответ спросившему о тексте `revision` из ответа `answer` сервера.
-fn response(revision: u64, answer: Answer<ServerReply>) -> ServerResponse {
-    let text_answer = |answer| TextAnswer { revision, answer };
+/// Ответ спросившему о тексте `revision` из ответа `answer` сервера. `is_text_recent` - то же, что в
+/// `TextAnswer`.
+fn response(revision: u64, is_text_recent: bool, answer: Answer<ServerReply>) -> ServerResponse {
+    let text_answer = |answer| TextAnswer {
+        revision,
+        is_text_recent,
+        answer,
+    };
     match answer {
         Answer::Cached(ServerReply(Ok(found))) => ServerResponse::Cached(text_answer(found)),
         Answer::Fresh(ServerReply(Ok(found))) => ServerResponse::Fresh(text_answer(found)),
@@ -125,6 +130,7 @@ impl Servers {
             let rename_target = Arc::new(ServerAnswer::RenameTarget(RenameTarget::Word));
             let answer = ServerResponse::Fresh(TextAnswer {
                 revision,
+                is_text_recent: false,
                 answer: rename_target,
             });
             return cx.answer(responder, Reply::Answered(answer));
@@ -141,8 +147,11 @@ impl Servers {
                 }
             }
         }
+        let is_text_recent = process.is_text_recent(&question.path, cx.now);
         let query = ask::query(&process.subscription, &text.snapshot, question.kind);
-        cx.answer_with_query(responder, query, move |answer| response(revision, answer));
+        cx.answer_with_query(responder, query, move |answer| {
+            response(revision, is_text_recent, answer)
+        });
     }
 
     /// Спрашивает готовый сервер о символах проекта. Не ждёт: когда сервер станет готов, видно по
@@ -162,7 +171,7 @@ impl Servers {
             return refuse(responder, NoAnswerReason::Unable, cx);
         }
         let query = ask::project_symbols(&process.subscription, question.typed_text);
-        cx.answer_with_query(responder, query, |answer| response(0, answer));
+        cx.answer_with_query(responder, query, |answer| response(0, false, answer));
     }
 
     /// Задаёт ждущие вопросы ещё раз; те, на которые сервер не готов ответить, ждут дальше.
