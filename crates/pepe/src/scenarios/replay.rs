@@ -51,7 +51,7 @@ use crate::{
 
 /// Работы чтения: место запроса и слово, которым работа названа в итогах.
 const JOBS: [(&str, &str); 8] = [
-    ("dir", "чтение каталога"),
+    ("dir", pepe_replay::DIRECTORY_READING),
     ("open", "открытие файла"),
     ("check", "сверка с диском"),
     ("take", "перечитать файл"),
@@ -915,7 +915,7 @@ impl Player {
         // Сколько потоков читает каталоги, снаружи не видно: одинаковые работы подряд считаются
         // одной.
         works.dedup_by(|a, b| a == b && *a == "чтение каталога");
-        fields.push(("работы".into(), works.join(", ")));
+        fields.push((pepe_replay::JOBS_FIELD.into(), works.join(", ")));
         fields.extend(pepe_replay::files(&root));
         // Корень проекта пишется как `<проект>`, каталог настроек - как `<настройки>`.
         let root_path = root.display().to_string();

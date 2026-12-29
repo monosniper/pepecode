@@ -9,7 +9,8 @@
 //! настройки                    текст файла настроек
 //!     theme = light
 //! файл src/a.txt               текст файла проекта; `повтор N` - текст N раз, {n} - номер;
-//!     alpha                    `без-перевода` - без перевода строки в конце;
+//!     alpha                    `без-перевода` - без перевода строки в конце; пустые строки
+//!                              в конце текста не считаются;
 //!                              `данные имя` - текст из `crates/pepe/tests/data/имя`
 //! сеанс                        файл прошлого сеанса: вкладки, панели; <проект> - корень
 //!     tab <проект>/src/a.txt
@@ -503,6 +504,9 @@ fn parse_place(text: &str) -> Result<(Place, &str), String> {
         }
         "значок" => {
             let (name, rest) = split_word(rest);
+            if name.is_empty() || name.starts_with('№') {
+                return Err("значок - какой".into());
+            }
             let (number, rest) = take_number(rest)?;
             let text = name.to_owned();
 
@@ -551,6 +555,9 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
     let (delta, rest) = match (command, &words[..]) {
         ("колесо", [direction, count, rest @ ..]) => {
             let count: f64 = parse_number(count)?;
+            if count <= 0.0 {
+                return Err("колесо: число щелчков больше нуля".into());
+            }
             let delta = match *direction {
                 "вниз" => (0.0, -count),
                 "вверх" => (0.0, count),
@@ -565,7 +572,8 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
         ("колесо" | "тачпад", _) => return Err(format!("{command}: на сколько")),
         (_, words) => (None, words),
     };
-    let options = PointerOptions::parse(command, rest)?;
+    let options =
+        PointerOptions::parse(command, rest).map_err(|error| format!("{command}: {error}"))?;
     let button = options.button.unwrap_or(RecordedButton::Left);
     let modifiers = options.modifiers.unwrap_or_default();
     let click_count = options.click_count.unwrap_or(1);
@@ -598,7 +606,7 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
             delta,
             mods: modifiers,
         },
-        _ => return Err(format!("{command}: лишнее после точки")),
+        _ => return Err(format!("нет такого шага: {command}")),
     })
 }
 
@@ -761,7 +769,14 @@ fn take_quoted(text: &str) -> Result<(String, &str), String> {
     let mut content = String::new();
     while let Some(sign) = signs.next() {
         content.push(match sign {
-            '"' => return Ok((content, signs.as_str().trim_start())),
+            '"' => {
+                let rest = signs.as_str();
+                if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                    return Err(format!("нужен пробел после кавычек: {rest}"));
+                }
+
+                return Ok((content, rest.trim_start()));
+            }
             '\\' => match signs.next() {
                 Some('n') => '\n',
                 Some('t') => '\t',
@@ -898,7 +913,7 @@ mod tests {
         for (text, error) in [
             ("окно 900\n---\n", "строка 1: надо"),
             ("---\nнажать 1\n", "строка 2: нажать: не число"),
-            ("---\nщелчок 1 2 Ctr\n", "строка 2: лишнее: Ctr"),
+            ("---\nщелчок 1 2 Ctr\n", "строка 2: щелчок: лишнее: Ctr"),
             (
                 "---\nщелчок надпись \"a\n",
                 "строка 2: щелчок: надо в кавычках",
@@ -907,6 +922,15 @@ mod tests {
                 "---\nщелчок код \"a\" 3\n",
                 "строка 2: щелчок: код - \"a.txt\" 3:5",
             ),
+            (
+                "---\nщелчок надпись \"a\"№2\n",
+                "строка 2: щелчок: нужен пробел",
+            ),
+            (
+                "---\nнажать значок №2\n",
+                "строка 2: нажать: значок - какой",
+            ),
+            ("---\nнажать значок\n", "строка 2: нажать: значок - какой"),
             ("---\nкадр а\nкадр а\n", "строка 3: кадр а уже есть"),
             (
                 "---\nклавиша A\n    текст\n",
@@ -972,6 +996,8 @@ mod tests {
             "щелчок 10 20 Ctrl+Ctrl",
             "щелчок NaN 20",
             "колесо 10 20 вниз inf",
+            "колесо 10 20 вниз -3",
+            "колесо 10 20 вниз 0",
             "упала работа \"чтение файла\"",
         ] {
             assert!(!is_read(step), "{step}");

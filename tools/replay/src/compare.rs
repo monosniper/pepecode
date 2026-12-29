@@ -214,6 +214,11 @@ impl Comparison {
     }
 }
 
+/// Имя наблюдаемого со списком идущих работ и имя работы, которая читает директорию: по ним
+/// работы приводятся к одному порядку.
+pub const JOBS_FIELD: &str = "работы";
+pub const DIRECTORY_READING: &str = "чтение каталога";
+
 /// Значения наблюдаемого по именам.
 type State<'a> = BTreeMap<&'a str, String>;
 
@@ -224,10 +229,10 @@ fn parse_states<'a>(text: &'a str) -> Vec<(&'a str, State<'a>)> {
     // сортируются, а повторы чтения каталога убираются.
     let with_sorted_jobs = |state: &State<'a>| -> State<'a> {
         let mut sorted_state = state.clone();
-        if let Some(jobs) = sorted_state.get_mut("работы") {
+        if let Some(jobs) = sorted_state.get_mut(JOBS_FIELD) {
             let mut job_names: Vec<&str> = jobs.split(", ").collect();
             job_names.sort();
-            job_names.dedup_by(|a, b| a == b && *a == "чтение каталога");
+            job_names.dedup_by(|a, b| a == b && *a == DIRECTORY_READING);
             *jobs = job_names.join(", ");
         }
 

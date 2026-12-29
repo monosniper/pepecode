@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use compare::{Comparison, compare, last_state};
+pub use compare::{Comparison, DIRECTORY_READING, JOBS_FIELD, compare, last_state};
 pub use outcome::{DrawnEntry, Frame, Outcome};
 pub use record::{
     FONTS, Label, Place, Point, RecordedButton, Recording, Release, Server, Step, Target, parse,
