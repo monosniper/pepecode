@@ -77,6 +77,14 @@ Shift+6 | строка: Найти в проекте "foo^" [false, false, false
 7 | строка: Найти в проекте "foo7" [false, false, false] замена в фокусе false
 Shift+7 | строка: Найти в проекте "foo&" [false, false, false] замена в фокусе false
 Num5 | строка: Найти в проекте "foo5" [false, false, false] замена в фокусе false
+Tab | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Ctrl+Tab | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Alt+Tab | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Ctrl+Alt+Tab | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Shift+Tab | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Ctrl+Shift+Tab | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Alt+Shift+Tab | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Tab | строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
 Esc | строка:
 Ctrl+Esc | строка:
 Alt+Esc | строка:

@@ -21,38 +21,73 @@ use crate::{
 /// Больше стольких файлов обход проекта без git не собирает.
 pub const MAX_FILES: usize = 200_000;
 
-/// Собирает файлы области `scope` проекта `root` по порядку имён, начиная с каталога `directory`
-/// (путь от корня), но не больше `max_files`. Скрытые каталоги, чужие библиотеки и собранное
-/// (`library_dirs` и `build_dirs` языков) пропускаются. Обход прекращается, как только `is_stale`
-/// скажет, что он больше не нужен.
-pub fn walk(
-    (root, scope): (&Path, &SearchScope),
-    directory: &Path,
-    (files, max_files): (&mut Vec<PathBuf>, usize),
-    is_stale: &dyn Fn() -> bool,
-) {
-    let Ok(entries) = fs::read_dir(root.join(directory)) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        if files.len() >= max_files || is_stale() {
-            return;
+/// Обход каталогов проекта там, где списка файлов у git нет.
+struct Walk<'a> {
+    root: &'a Path,
+    scope: &'a SearchScope,
+    max_files: usize,
+    is_stale: &'a dyn Fn() -> bool,
+    files: Vec<PathBuf>,
+    /// Пропущенные директории с библиотеками и собранным (`library_dirs` и `build_dirs` языков).
+    library_dirs: Vec<PathBuf>,
+}
+
+impl<'a> Walk<'a> {
+    fn new(
+        (root, scope): (&'a Path, &'a SearchScope),
+        max_files: usize,
+        is_stale: &'a dyn Fn() -> bool,
+    ) -> Self {
+        Walk {
+            root,
+            scope,
+            max_files,
+            is_stale,
+            files: Vec::new(),
+            library_dirs: Vec::new(),
         }
-        let name = entry.file_name();
-        let is_searched = name.to_str().is_some_and(|name| {
-            !name.starts_with('.')
-                && !LIBRARY_DIRS.contains(&name)
-                && !Language::BUILD_DIRS.contains(&name)
-        });
-        let path = directory.join(name);
-        match entry.file_type() {
-            Ok(kind) if kind.is_dir() && is_searched && scope.is_nested() => {
-                walk((root, scope), &path, (files, max_files), is_stale)
+    }
+
+    /// Добавляет файлы области по порядку имён, начиная с каталога `directory` (путь от корня), пока
+    /// их не больше предела. Скрытые каталоги пропускаются, а без `enters_libraries` - и библиотеки с
+    /// собранным. Обход прекращается, как только он больше не нужен.
+    fn visit(&mut self, directory: &Path, enters_libraries: bool) {
+        let Ok(entries) = fs::read_dir(self.root.join(directory)) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            if self.files.len() >= self.max_files || (self.is_stale)() {
+                return;
             }
-            Ok(kind) if kind.is_file() && scope.has_masked(&path) => files.push(path),
-            _ => {}
+            let name = entry.file_name();
+            let shown_name = name.to_str().filter(|name| !name.starts_with('.'));
+            let is_library = shown_name.is_some_and(|name| {
+                LIBRARY_DIRS.contains(&name) || Language::BUILD_DIRS.contains(&name)
+            });
+            let path = directory.join(&name);
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() && shown_name.is_some() && self.scope.is_nested() => {
+                    match is_library && !enters_libraries {
+                        true => self.library_dirs.push(path),
+                        false => self.visit(&path, enters_libraries),
+                    }
+                }
+                Ok(kind) if kind.is_file() && self.scope.has_masked(&path) => self.files.push(path),
+                _ => {}
+            }
+        }
+    }
+
+    /// Обходит область целиком. Библиотеки и собранное, если ищут и в них, стоят после остального:
+    /// предел сначала расходуют свои файлы.
+    fn visit_scope(&mut self) {
+        self.visit(self.scope.base(), false);
+        if self.scope.has_vendor {
+            for directory in std::mem::take(&mut self.library_dirs) {
+                self.visit(&directory, true);
+            }
         }
     }
 }
@@ -67,7 +102,8 @@ pub struct ProjectFiles {
 
 /// Файлы области `scope` проекта `root`. В репозитории git это отслеживаемые файлы и
 /// неотслеживаемые, которых нет в `.gitignore`; если в выбранной директории git таких не видит
-/// (`vendor`), то все её файлы. Без git каталоги обходит `walk`. Символьных ссылок в списке нет: их
+/// (`vendor`), то все её файлы. Если ищут и в библиотеках (`has_vendor`), после своих файлов стоят
+/// те, что прячет `.gitignore`. Без git каталоги обходит `Walk`. Символьных ссылок в списке нет: их
 /// цель бывает и вне проекта. Ошибка - git не ответил или отказал в самом репозитории: обход вместо
 /// него отдал бы и игнорируемые файлы. Если `is_stale` ответил "да", обход обрывается, и список
 /// неполон.
@@ -96,10 +132,10 @@ fn files_within(
         if git::is_installed() && git::is_in_working_copy(&base) {
             return Err(t(UiText::GitRefusedFiles).to_owned());
         }
-        let mut paths = Vec::new();
         // Лишний файл отличает обрезанный список от полного.
-        let limited_paths = (&mut paths, max_files + 1);
-        walk((root, scope), scope.base(), limited_paths, is_stale);
+        let mut walk = Walk::new((root, scope), max_files + 1, is_stale);
+        walk.visit_scope();
+        let mut paths = walk.files;
         let is_truncated = paths.len() > max_files;
         paths.truncate(max_files);
 
@@ -108,15 +144,34 @@ fn files_within(
             is_truncated,
         });
     };
-    let output = match output.is_empty() && !scope.base().as_os_str().is_empty() {
-        true => list(&["ls-files", "-o", "-z"])?.unwrap_or_default(),
-        false => output,
+    let is_unseen_directory = output.is_empty() && !scope.base().as_os_str().is_empty();
+    let hidden_output = match () {
+        () if is_unseen_directory => list(&["ls-files", "-o", "-z"])?,
+        () if scope.has_vendor => list(&["ls-files", "-o", "-i", "--exclude-standard", "-z"])?,
+        () => None,
     };
-    let mut paths: Vec<PathBuf> = (output.split(|&byte| byte == 0))
-        .filter(|path| !path.is_empty())
-        .map(|file| scope.base().join(crate::platform::os_str(file)))
-        .filter(|path| scope.contains(path))
-        .collect();
+    let to_paths = |output: &[u8]| -> Vec<PathBuf> {
+        (output.split(|&byte| byte == 0))
+            .filter(|path| !path.is_empty())
+            .map(|file| scope.base().join(crate::platform::os_str(file)))
+            .collect()
+    };
+    let mut paths = to_paths(&output);
+    paths.retain(|path| scope.contains(path));
+    // Свои файлы в списке все, а скрытых - сколько осталось до предела и лишний.
+    let max_files = max_files.max(paths.len());
+    let mut walk = Walk::new((root, scope), max_files + 1 - paths.len(), is_stale);
+    for path in to_paths(&hidden_output.unwrap_or_default()) {
+        // Вложенный репозиторий git называет одной строкой со слэшем в конце.
+        match path.as_os_str().as_encoded_bytes().ends_with(b"/") {
+            true if scope.is_nested() => walk.visit(&path, true),
+            false if scope.contains(&path) => walk.files.push(path),
+            _ => {}
+        }
+    }
+    paths.append(&mut walk.files);
+    let is_truncated = paths.len() > max_files;
+    paths.truncate(max_files);
     // Файл с конфликтом слияния git перечисляет несколько раз - по разу на каждую сторону.
     paths.dedup();
     let is_link = |path: &PathBuf| {
@@ -128,7 +183,7 @@ fn files_within(
 
     Ok(ProjectFiles {
         paths,
-        is_truncated: false,
+        is_truncated,
     })
 }
 
@@ -302,6 +357,7 @@ mod tests {
                 is_nested,
             }),
             mask: FileMask::parse(mask).unwrap(),
+            ..SearchScope::default()
         };
         let files = project_files(root, &scope, &|| false).unwrap().paths;
 
@@ -328,6 +384,51 @@ mod tests {
         check("без git");
         user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
         check("с git");
+    }
+
+    /// С библиотеками список длиннее, но свои файлы стоят раньше: без git пропущены директории
+    /// языков, а с ним - то, что прячет `.gitignore`.
+    #[test]
+    fn libraries_come_after_own_files_when_they_are_searched() {
+        let root = TempDir::new("vendor-files");
+        for file in [
+            "node_modules/a/node_modules/b.js",
+            "src/c.js",
+            "vendor/pkg/d.js",
+            "vendor/pkg/e.md",
+            ".cache/f.js",
+        ] {
+            fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            fs::write(root.join(file), "x").unwrap();
+        }
+        let files = |has_vendor, max_files| {
+            let scope = SearchScope {
+                mask: FileMask::parse("*.js").unwrap(),
+                has_vendor,
+                ..SearchScope::default()
+            };
+            let files =
+                files_within((&root, &scope), &|| false, (max_files, LOCAL_TIMEOUT)).unwrap();
+            let paths = files.paths.iter().map(|path| path.to_str().unwrap().into());
+
+            (paths.collect::<Vec<String>>(), files.is_truncated)
+        };
+        let libraries = ["node_modules/a/node_modules/b.js", "vendor/pkg/d.js"];
+        assert_eq!(files(false, 9), (vec!["src/c.js".into()], false));
+        let expected = ["src/c.js", libraries[0], libraries[1]].map(String::from);
+        assert_eq!(files(true, 9), (expected.to_vec(), false));
+        assert_eq!(files(true, 2), (expected[..2].to_vec(), true), "предел");
+
+        user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        fs::write(root.join(".gitignore"), "vendor/\nnode_modules\n.cache\n").unwrap();
+        // Библиотека со своим репозиторием видна целиком.
+        user_command::call_for_user(&root.join("vendor/pkg"), &["init", "-q"], LOCAL_TIMEOUT)
+            .unwrap();
+        assert_eq!(files(false, 9), (vec!["src/c.js".into()], false));
+        let expected = ["src/c.js", ".cache/f.js", libraries[0], libraries[1]].map(String::from);
+        assert_eq!(files(true, 9), (expected.to_vec(), false));
+        assert_eq!(files(true, 4), (expected.to_vec(), false), "ровно предел");
+        assert_eq!(files(true, 3), (expected[..3].to_vec(), true), "предел");
     }
 
     /// Предел обхода считает только подошедшие под маску.

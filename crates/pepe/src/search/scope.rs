@@ -1,11 +1,12 @@
-//! Где искать по проекту: весь проект или директория, маска файла, недавние маски и директории.
+//! Где искать по проекту: весь проект или директория, маска файла, библиотеки, недавние маски и
+//! директории.
 //! Поля строки параметров правятся здесь; их списки - в `scope_list`.
 
 use std::path::{Path, PathBuf};
 
 use pepe_lib::{
     infra::util::path_after_move,
-    search::scope::{FileMask, InvalidMask, ScopeDirectory, SearchScope, directory_path},
+    search::scope::{ANY_FILE, FileMask, InvalidMask, ScopeDirectory, SearchScope, directory_path},
 };
 use pepe_ui::{
     draw::parts::{DIRECTORY_FIELD, MASK_FIELD, ScopeSpot, ScopeView},
@@ -15,6 +16,7 @@ use pepe_ui::{
 use super::{
     Search,
     msg::{GrepStart, SearchMsg},
+    paint,
     scope_list::ListKind,
     view::{MAX_RECENT_SCOPES, RecentScopes, RecentScopesView},
 };
@@ -25,7 +27,8 @@ use crate::{
         view::Project,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    widget::field::Field,
+    panes::view::active_text_area,
+    widget::{field::Field, with_measuring_pen},
 };
 
 pub(super) const CHECK_DIRECTORY: RequestSlot = RequestSlot::new("scope-dir");
@@ -40,10 +43,19 @@ pub(super) struct ScopeFields {
     /// Набранной директории в проекте нет.
     is_directory_wrong: bool,
     is_nested: bool,
-    is_masked: bool,
     pub(super) mask_field: Field,
+    /// Ищут и в библиотеках.
+    pub(super) has_vendor: bool,
     /// Номер поля с фокусом; `None` - фокус в искомом или замене.
     pub(super) focus: Option<usize>,
+}
+
+/// Поле маски, в которой все файлы.
+fn any_file_field() -> Field {
+    let mut field = Field::new(ANY_FILE);
+    field.place(0, false);
+
+    field
 }
 
 impl Default for ScopeFields {
@@ -54,8 +66,8 @@ impl Default for ScopeFields {
             directory: PathBuf::new(),
             is_directory_wrong: false,
             is_nested: true,
-            is_masked: false,
-            mask_field: Field::new(""),
+            mask_field: any_file_field(),
+            has_vendor: false,
             focus: None,
         }
     }
@@ -67,10 +79,7 @@ impl ScopeFields {
     }
 
     fn mask(&self) -> Result<Option<FileMask>, InvalidMask> {
-        match self.is_masked {
-            true => FileMask::parse(self.mask_field.text()),
-            false => Ok(None),
-        }
+        FileMask::parse(self.mask_field.text())
     }
 
     fn scope_directory(&self) -> Option<ScopeDirectory> {
@@ -88,6 +97,7 @@ impl ScopeFields {
         Ok(SearchScope {
             directory: self.scope_directory(),
             mask: self.mask()?,
+            has_vendor: self.has_vendor,
         })
     }
 
@@ -133,17 +143,10 @@ impl ScopeFields {
             is_directory_wrong: self.is_directory_wrong,
             is_nested: self.is_nested,
             mask: self.mask_field.input(),
-            is_masked: self.is_masked,
             is_mask_wrong: self.mask().is_err(),
+            has_vendor: self.has_vendor,
             focus: self.focus,
         }
-    }
-
-    /// Поля, до которых идёт Tab.
-    fn shown_fields(&self) -> impl Iterator<Item = usize> {
-        let directory = self.is_directory.then_some(DIRECTORY_FIELD);
-
-        (directory.into_iter()).chain(self.is_masked.then_some(MASK_FIELD))
     }
 
     fn field_mut(&mut self, id: usize) -> &mut Field {
@@ -159,9 +162,17 @@ impl ScopeFields {
         (self.directory, self.is_directory_wrong) = (directory, false);
     }
 
+    /// Стёртая маска - все файлы.
+    fn settle_mask(&mut self) {
+        if self.mask() == Ok(None) {
+            self.mask_field = any_file_field();
+        }
+    }
+
     /// Что остаётся закрытому окошку: набранное, но не выбранное забыто.
     pub(super) fn settle(&mut self) {
         self.set_directory(self.directory.clone());
+        self.settle_mask();
         self.focus = None;
     }
 
@@ -254,14 +265,15 @@ impl Search {
         }
     }
 
-    /// Alt+K: то же для маски.
+    /// Alt+K: ставит фокус в поле маски, а если он уже там - сбрасывает маску и уводит его.
     fn step_mask(&mut self, cx: &mut Cx<Self>) {
-        let is_masked = self.scope_fields().is_some_and(|scope| scope.is_masked);
-        if !is_masked || self.scope_focus() == Some(MASK_FIELD) {
-            self.toggle_mask(cx);
-        }
-        if self.scope_fields().is_some_and(|scope| scope.is_masked) {
-            self.focus_scope_field(Some(MASK_FIELD), cx);
+        match self.scope_focus() {
+            Some(MASK_FIELD) => {
+                self.focus_scope_field(None, cx);
+                self.reset_mask(cx);
+                self.schedule_project_search(cx);
+            }
+            _ => self.focus_scope_field(Some(MASK_FIELD), cx),
         }
     }
 
@@ -284,22 +296,12 @@ impl Search {
         self.schedule_project_search(cx);
     }
 
-    fn toggle_mask(&mut self, cx: &mut Cx<Self>) {
-        self.close_scope_list(cx);
+    /// Возвращает маску всех файлов; прежняя остаётся в недавних.
+    fn reset_mask(&mut self, cx: &mut Cx<Self>) {
         self.remember_current_mask(cx);
-        let Some(scope) = self.scope_fields_mut(cx) else {
-            return;
-        };
-        scope.is_masked = !scope.is_masked;
-        match (scope.is_masked, scope.focus) {
-            // Пустое поле ждёт маску.
-            (true, _) if scope.mask_field.text().is_empty() => {
-                self.focus_scope_field(Some(MASK_FIELD), cx);
-            }
-            (false, Some(MASK_FIELD)) => self.focus_scope_field(None, cx),
-            _ => {}
+        if let Some(scope) = self.scope_fields_mut(cx) {
+            scope.mask_field = any_file_field();
         }
-        self.schedule_project_search(cx);
     }
 
     /// Нажатие в часть строки параметров или в плашку.
@@ -318,18 +320,19 @@ impl Search {
                 }
                 self.schedule_project_search(cx);
             }
-            ScopeSpot::Mask => self.toggle_mask(cx),
             ScopeSpot::RecentMasks => {
-                if self.scope_fields().is_some_and(|scope| scope.is_masked) {
-                    self.focus_scope_field(Some(MASK_FIELD), cx);
-                    self.toggle_scope_list(ListKind::Masks, cx);
+                self.focus_scope_field(Some(MASK_FIELD), cx);
+                self.toggle_scope_list(ListKind::Masks, cx);
+            }
+            ScopeSpot::Vendor => {
+                self.close_scope_list(cx);
+                if let Some(scope) = self.scope_fields_mut(cx) {
+                    scope.has_vendor = !scope.has_vendor;
                 }
+                self.schedule_project_search(cx);
             }
             ScopeSpot::Reset => {
-                self.remember_current_mask(cx);
-                if let Some(scope) = self.scope_fields_mut(cx) {
-                    scope.is_masked = false;
-                }
+                self.reset_mask(cx);
                 self.search_whole_project(cx);
             }
             // Строки списка лежат в своей области.
@@ -358,20 +361,28 @@ impl Search {
         }
         match previous_field {
             Some(DIRECTORY_FIELD) => self.apply_typed_directory(cx),
-            Some(_) => self.remember_current_mask(cx),
+            Some(_) => {
+                self.remember_current_mask(cx);
+                if let Some(scope) = self.scope_fields_mut(cx) {
+                    scope.settle_mask();
+                }
+            }
             None => {}
         }
     }
 
-    /// Tab и Shift+Tab: искомое, замена, директория, маска по кругу.
+    /// Tab и Shift+Tab: искомое, замена, директория, маска по кругу, кроме полей, которых не видно.
     fn focus_neighbour(&mut self, step: isize, cx: &mut Cx<Self>) {
         let Some((line, grep)) = self.grep() else {
             return;
         };
-        let fields = [0]
-            .into_iter()
-            .chain(line.replacement_field.is_some().then_some(1));
-        let fields: Vec<usize> = fields.chain(grep.scope.shown_fields()).collect();
+        let area = active_text_area(&cx.views());
+        let fields: Vec<usize> = with_measuring_pen(cx.style(), cx.fonts(), |painter| {
+            let layout = paint::grep_layout(painter, area, (line, grep));
+            let fields = [0, 1, DIRECTORY_FIELD, MASK_FIELD].into_iter();
+
+            fields.filter(|id| layout.is_field_shown(*id)).collect()
+        });
         let current = fields
             .iter()
             .position(|&id| id == line.focused_id())
@@ -502,7 +513,6 @@ impl Search {
         if let Some(scope) = self.scope_fields_mut(cx) {
             scope.mask_field.set(mask);
             scope.mask_field.place(0, false);
-            scope.is_masked = true;
         }
         self.remember_current_mask(cx);
         self.schedule_project_search(cx);
@@ -536,7 +546,12 @@ impl Search {
                 }
             }
         };
-        extend(&mut recent.masks, saved.masks);
+        // Все файлы стоят в списке масок и без недавних.
+        let is_mask = |text: &String| matches!(FileMask::parse(text), Ok(Some(_)));
+        extend(
+            &mut recent.masks,
+            saved.masks.into_iter().filter(is_mask).collect(),
+        );
         extend(&mut recent.directories, saved.directories);
     }
 

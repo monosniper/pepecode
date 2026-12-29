@@ -1132,7 +1132,7 @@ fn prepare_replace(h: &mut Harness) {
     h.open("shown.txt", false);
     h.key("Ctrl+Shift+R");
     h.type_in("n$1");
-    h.key("Tab");
+    h.key("Shift+Tab");
     h.key("Alt+R");
     h.type_in("id(\\d)");
     h.advance_and_wake(TYPING_DELAY);
@@ -1256,7 +1256,7 @@ fn second_press_does_not_replace_twice() {
     in_both_orders(&[("a.txt", "id\n"), ("z.txt", "id\n")], |h| {
         h.key("Ctrl+Shift+R");
         h.type_in("id-id");
-        h.key("Tab");
+        h.key("Shift+Tab");
         h.type_in("id");
         h.advance_and_wake(TYPING_DELAY);
         h.work();
@@ -1324,7 +1324,7 @@ fn file_opened_and_edited_before_its_turn_is_left_alone() {
         h.key("Ctrl+Z");
         h.key("Ctrl+Shift+R");
         h.key("x");
-        h.key("Tab");
+        h.key("Shift+Tab");
         h.key("Ctrl+A");
         h.type_in("id(\\d)");
         h.advance_and_wake(TYPING_DELAY);
@@ -1495,7 +1495,7 @@ fn replaced_in_the_preview_stays_open() {
         h.open("shown.txt", false);
         h.key("Ctrl+Shift+R");
         h.type_in("z");
-        h.key("Tab");
+        h.key("Shift+Tab");
         h.type_in("id");
         h.advance_and_wake(TYPING_DELAY);
         h.work();
@@ -1616,7 +1616,7 @@ fn text_below_the_window_stays_drawn() {
 fn reopened_window_does_not_replace_twice() {
     in_both_orders(REPLACE_FILES, |h| {
         prepare_replace(h);
-        h.key("Shift+Tab");
+        h.key("Tab");
         h.key("Ctrl+A");
         h.type_in("id-id$1");
         h.advance_and_wake(TYPING_DELAY);

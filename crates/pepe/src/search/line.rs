@@ -89,6 +89,8 @@ const COMMON_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
     KeyAction::ListUp,
     KeyAction::ListDown,
+    KeyAction::FindNextFile,
+    KeyAction::FindPrevFile,
     KeyAction::ListAccept,
     KeyAction::ListOpenAside,
     KeyAction::FindSelectFound,
@@ -110,12 +112,15 @@ const GREP_OWN_ACTIONS: &[KeyAction] = &[
     KeyAction::ReplaceProject,
     KeyAction::FindDirectory,
     KeyAction::FindMask,
+    KeyAction::FindOpen,
 ];
 /// Действия окошек поиска по имени, кроме того, что их открывает.
 const NAME_ACTIONS: &[KeyAction] = &[
     KeyAction::CommonCancel,
     KeyAction::ListUp,
     KeyAction::ListDown,
+    KeyAction::FindNextFile,
+    KeyAction::FindPrevFile,
     KeyAction::ListAccept,
     KeyAction::ListOpenAside,
     KeyAction::FindSelectFound,
@@ -150,13 +155,14 @@ const FILE_SYMBOL_ACTIONS: &[KeyAction] =
     ]);
 
 /// Действия строки, пока фокус в предпросмотре.
-const PREVIEW_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel];
+const PREVIEW_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel, KeyAction::FindOpen];
 
-/// Открытие найденного по проекту: удержание Enter его не повторяет.
+/// Открытие найденного по проекту: удержание клавиши его не повторяет.
 const NO_REPEAT_ACTIONS: &[KeyAction] = &[
     KeyAction::ListAccept,
     KeyAction::ListOpenAside,
     KeyAction::FindSelectFound,
+    KeyAction::FindOpen,
 ];
 
 /// Действия всех видов строки: для теста раскладки клавиш.

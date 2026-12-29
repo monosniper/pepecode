@@ -477,9 +477,9 @@ mod tests {
         fs::write(root.join("src/bin.dat"), b"needle\0").unwrap();
         fs::write(root.join("target/c.rs"), "needle\n").unwrap();
         fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
-        let mut files = Vec::new();
-        let scope = SearchScope::default();
-        crate::search::files::walk((&root, &scope), Path::new(""), (&mut files, 9), &|| false);
+        let mut files = project_files(&root, &SearchScope::default(), &|| false)
+            .unwrap()
+            .paths;
         files.sort();
         let query = literal_query("needle");
         let found_lines: Vec<_> = files
@@ -569,6 +569,7 @@ mod tests {
                 is_nested: true,
             }),
             mask: FileMask::parse("*.txt").unwrap(),
+            ..SearchScope::default()
         };
         let query = literal_query("needle");
         let result = search((&root, &scope), &query, &OpenTexts::new(), &|| false);
@@ -593,6 +594,7 @@ mod tests {
                     is_nested: true,
                 }),
                 mask: FileMask::parse(mask).unwrap(),
+                ..SearchScope::default()
             };
 
             suggest_name((&root, &scope), "needlee", &|| false)
