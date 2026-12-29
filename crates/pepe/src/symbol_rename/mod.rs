@@ -37,6 +37,7 @@ use preview::{PREVIEW_AREA, Preview};
 use undo::RenameRecord;
 
 use crate::{
+    config::view::Languages,
     disk::{
         Disk,
         msg::{AskedFile, ClosedFileWrite, DiskReply, DiskRequest, WriteResult},
@@ -573,8 +574,11 @@ impl SymbolRename {
         else {
             return;
         };
+        let languages = (cx.read::<Languages>(&()))
+            .map(|languages| languages.files().clone())
+            .unwrap_or_default();
         for file in &mut plan.files {
-            file.sort_places(colors[&file.path].as_deref());
+            file.sort_places(colors[&file.path].as_deref(), &languages);
         }
         // Имя, на котором стоит поле, переименовывают всегда, где бы оно ни стояло.
         let at = rename_field.start;

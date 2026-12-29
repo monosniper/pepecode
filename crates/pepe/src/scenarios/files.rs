@@ -32,6 +32,9 @@ use crate::{
     texts::view::Text,
 };
 
+/// Каталоги, за которыми следят ради файлов настроек: пользователя и проекта.
+const SETTINGS_DIRS: usize = 2;
+
 const FILES: &[(&str, &str)] = &[
     ("a.txt", "а"),
     ("b.txt", "б"),
@@ -1511,7 +1514,7 @@ fn change_below_the_root_is_noticed_at_once() {
         h.watched(&["src"]);
         h.settle();
         assert_eq!(h.tree(), ["a.txt", "b.txt"]);
-        assert_eq!(h.watched_dir_count(), 1);
+        assert_eq!(h.watched_dir_count(), 1 + SETTINGS_DIRS);
     });
 }
 
@@ -1554,7 +1557,7 @@ fn other_project_starts_its_own_tree() {
         assert_eq!(h.see::<Project>(&()), Some(&root));
         assert_eq!(h.tree(), ["in>", "c.txt"]);
         assert!(panel_share(h) > 0.0);
-        assert_eq!(h.watched_dir_count(), 1);
+        assert_eq!(h.watched_dir_count(), 1 + SETTINGS_DIRS);
     });
 }
 

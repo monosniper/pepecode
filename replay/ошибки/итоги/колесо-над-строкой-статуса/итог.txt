@@ -26,7 +26,7 @@
   файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
 == колесо надпись "TypeScript · подложной сервер 2" вниз 3
-  указатель: default
+  указатель: pointer
   окно: 
 == время 16
 == время 16

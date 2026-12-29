@@ -1,6 +1,7 @@
 //! Переименование символа: поле на месте имени, предпросмотр мест с отметками, правка открытых
 //! текстов и запись закрытых файлов, отмена во всех файлах, отказы сервера и чужие изменения.
 
+use pepe_lib::lang::file_languages::FileRule;
 use pepe_ui::{
     draw::parts::{Tone, VISIBLE_ROWS},
     keys::KeyAction,
@@ -13,6 +14,7 @@ use super::{
     panics::panic_at_every_point_in,
 };
 use crate::{
+    config::view::Language,
     exec::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon},
@@ -565,6 +567,27 @@ fn places_in_strings_and_comments_wait_for_a_mark() {
         let texts = preview_texts(h);
         assert!(!texts.contains(&t(UiText::PlacesInText).to_owned()));
     });
+}
+
+/// Код файл или текст, решает правило языка, а не расширение: в тексте места ждут отметки.
+#[test]
+fn language_rule_decides_whether_a_file_is_prose() {
+    const CODE: &[(&str, &str)] = &[("a.rs", "fn alpha() {}\n"), ("b.rs", "alpha();\n")];
+    for is_prose in [false, true] {
+        in_both_orders(CODE, |h| {
+            h.resize(1000.0, 700.0);
+            prepare_server_with(h, json!({"prepareProvider": true}), CODE);
+            if is_prose {
+                h.configure(|settings| {
+                    settings.file_rules = vec![FileRule::new("b.*", Language::Markdown, None)];
+                });
+            }
+            open_field(h);
+            submit(h, "beta");
+            let has_text_group = preview_texts(h).contains(&t(UiText::PlacesInText).to_owned());
+            assert_eq!(has_text_group, is_prose);
+        });
+    }
 }
 
 /// Пока имя набирают, остальные места своего текста рисуются с ним, а подсказка говорит, сколько
