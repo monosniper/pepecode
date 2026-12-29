@@ -1,0 +1,26 @@
+# Шаблон ERB вокруг nginx: язык результата - по тексту `.conf`.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл site.conf.erb
+    server {
+        listen <%= @port %>;
+        <% @locations.each do |path, target| -%>
+        location /<%= path %>/ {
+            proxy_pass http://<%= target %>;
+        }
+        <% end -%>
+    }
+сеанс
+    tab <проект>/site.conf.erb
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

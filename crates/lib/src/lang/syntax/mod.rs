@@ -677,6 +677,74 @@ mod tests {
         assert_eq!(parsed.folds, [(3, 5)]);
     }
 
+    #[test]
+    fn nginx_is_colored_and_folded_by_its_blocks() {
+        let text = "http {\n\
+            upstream b { least_conn; }\n\
+            map $a $b {\n\
+            default 1;\n\
+            '' \"x $c\";\n\
+            }\n\
+            server {\n\
+            listen 443 ssl; # к\n\
+            location ~* \\.(png|jpe?g)$ { expires 30d; }\n\
+            return 301 https://$host/a;\n\
+            gzip on;\n\
+            }\n\
+            }\n";
+        assert_colored(
+            &[Language::Nginx],
+            text,
+            &[
+                (0, "http", "keyword"),
+                (1, "upstream", "keyword"),
+                (1, "least_conn", "variable.other.member"),
+                (2, "$a", "variable.parameter"),
+                (3, "default", "variable.other.member"),
+                (4, "''", "string"),
+                (4, "$c", "variable.parameter"),
+                (7, "listen", "variable.other.member"),
+                (7, "443", "constant.numeric"),
+                (7, "# к", "comment"),
+                (8, "location", "keyword"),
+                (8, "~*", "operator"),
+                (8, "\\.", "constant.character.escape"),
+                (8, "30d", "constant.numeric"),
+                (9, "return", "keyword"),
+                (9, "$host", "variable.parameter"),
+                (10, "on", "constant.builtin.boolean"),
+            ],
+        );
+        let folds = parse(&mut HashMap::new(), Language::Nginx, text.as_bytes())
+            .unwrap()
+            .folds;
+        assert_eq!(folds, [(0, 11), (2, 4), (6, 10)]);
+    }
+
+    #[test]
+    fn nginx_is_colored_around_template_tags() {
+        let text = "server {\n\
+            listen <%= @port %>;\n\
+            <% @paths.each do |path| -%>\n\
+            location /<%= path %>/x { expires 1h; }\n\
+            <% end -%>\n\
+            }\n";
+        assert_colored(
+            &[Language::Erb, Language::Nginx],
+            text,
+            &[
+                (0, "server", "keyword"),
+                (1, "listen", "variable.other.member"),
+                (1, "@port", "variable.other.member"),
+                (2, "each", "function"),
+                (3, "location", "keyword"),
+                (3, "path", "variable"),
+                (3, "expires", "variable.other.member"),
+                (4, "end", "keyword"),
+            ],
+        );
+    }
+
     /// Код между кусками разметки её языку не виден.
     #[test]
     fn script_with_php_inside_is_colored_by_both() {

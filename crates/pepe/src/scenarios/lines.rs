@@ -90,6 +90,7 @@ fn comment_follows_the_language_of_the_file() {
         ("a.json.erb", "1\n", "<%# 1 %>\n"),
         ("a.tpl", "{{ .a }}\n", "{{/* {{ .a }} */}}\n"),
         ("b.tpl", "{}\n", "{}\n"),
+        ("a.conf", "server {}\n", "# server {}\n"),
         ("a.txt", "раз\n", "раз\n"),
     ];
     in_both_orders(&files.map(|(name, text, _)| (name, text)), |h| {

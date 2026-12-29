@@ -2,6 +2,7 @@
 //! Какие они, говорят имя файла и начало текста, а признаки лежат в описаниях языков.
 
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -14,6 +15,9 @@ use super::languages::{ContentSigns, Language, TemplateTags, extension_of};
 /// Сколько байтов от начала текста просматривается в поисках признаков языка. Язык нужен на каждую
 /// правку, поэтому большой текст целиком не читается.
 const EXAMINED_SIZE: usize = 64 << 10;
+
+/// Сколько строк, самое большее, сверяется с признаками первой строки: каждая стоит микросекунды.
+const MAX_TRIED_LINES: usize = 50;
 
 /// Знак на месте вырезанного тега: такого символа в текстах нет.
 const REMOVED_TAG: char = '\u{FDD0}';
@@ -236,16 +240,21 @@ fn languages_of_text(text: &str) -> Vec<Language> {
     static FIRST_LINE: LazyLock<Signs> = LazyLock::new(|| Signs::new(|signs| signs.first_line));
     static ANY_LINE: LazyLock<Signs> = LazyLock::new(|| Signs::new(|signs| signs.any_line));
     let mut languages = Vec::new();
+    let mut tried_count = 0;
     for line in text.lines() {
         let starts_with_tag = line.trim_start().starts_with(REMOVED_TAG);
         let line = line.replace(REMOVED_TAG, "");
         let line = line.trim();
-        if line.is_empty() {
+        // Комментарий о языке не говорит, если это не `#!` в начале текста.
+        let is_first = tried_count == 0;
+        if line.is_empty() || !is_first && is_comment(line) {
             continue;
         }
         languages.extend(FIRST_LINE.found_in(line));
-        // Комментарий и строка, начала которой не видно, о языке ещё не говорят.
-        if !languages.is_empty() || !(starts_with_tag || is_comment(line)) {
+        tried_count += 1;
+        // Строка, начала которой не видно, о языке ещё не говорит.
+        let is_skipped = starts_with_tag || is_first && is_comment(line);
+        if !languages.is_empty() || !is_skipped || tried_count == MAX_TRIED_LINES {
             break;
         }
     }
@@ -256,9 +265,16 @@ fn languages_of_text(text: &str) -> Vec<Language> {
 
 /// Начинается ли строка знаком строчного комментария какого-нибудь языка.
 fn is_comment(line: &str) -> bool {
-    let mut marks = (Language::ALL.iter()).filter_map(|language| language.comment_marks());
+    static MARKS: LazyLock<BTreeSet<&str>> = LazyLock::new(|| {
+        (Language::ALL
+            .iter()
+            .filter_map(|language| language.comment_marks()))
+        .filter(|marks| marks.close.is_none())
+        .map(|marks| marks.open)
+        .collect()
+    });
 
-    marks.any(|marks| marks.close.is_none() && line.starts_with(marks.open))
+    MARKS.iter().any(|mark| line.starts_with(mark))
 }
 
 #[cfg(test)]
@@ -303,6 +319,8 @@ mod tests {
             ("<div>", Some(Html)),
             ("# заметка\nkey: value", Some(Yaml)),
             ("---\n- a", Some(Yaml)),
+            ("# заметка\n---\n# ещё\nkey: value", Some(Yaml)),
+            ("# заметка\n#!/bin/bash\nслова", None),
             ("<%= @name %>: 1\nport: 2", Some(Yaml)),
             ("key: <%= @value %>", Some(Yaml)),
             ("#!/bin/bash\necho", Some(Shell)),
@@ -340,6 +358,38 @@ mod tests {
         assert_eq!(chain("a.epp", "<%= $a %>{{ .b }}"), [Epp, Gotmpl]);
         assert_eq!(chain("a.erb", "<%= @a %>{{ .b }}"), [Erb, Gotmpl]);
         assert_eq!(chain("a.gotmpl.erb", ""), [Erb, Gotmpl]);
+    }
+
+    #[test]
+    fn conf_is_nginx_only_when_it_looks_like_one() {
+        use Language::*;
+        let configs = [
+            "server {\n}",
+            "# сайт\nupstream b {\n}",
+            "user www;\n\nhttp {\n",
+            "    location ~* \\.php$ {\n",
+            "proxy_pass http://b;",
+        ];
+        for text in configs {
+            assert_eq!(chain("site.conf", text), [Nginx], "{text}");
+            assert_eq!(chain("site.conf.erb", text), [Erb, Nginx], "{text}");
+        }
+        for text in [
+            "",
+            "[server]\na = 1",
+            "server = a\nlisten = 80",
+            "# server\nuser a;",
+        ] {
+            assert_eq!(chain("site.conf", text), [Ini], "{text}");
+        }
+        assert_eq!(chain("nginx.conf", ""), [Nginx]);
+        assert_eq!(chain("nginx.conf.erb", "a = 1"), [Erb, Nginx]);
+        assert_eq!(chain("a.nginx", ""), [Nginx]);
+        assert_eq!(
+            chain("a.erb", "server {\n  listen <%= @port %>;\n}"),
+            [Erb, Nginx]
+        );
+        assert_eq!(chain("a.cfg", "server {"), [Ini]);
     }
 
     #[test]

@@ -1,0 +1,38 @@
+== начало
+  вкладки: site.conf*
+  текст site.conf: "# Сайт\nupstream backend {\n    server 10.0.0.1:8080 weight=5;\n}\nmap $http_upgrade $connection_upgrade {\n    default upgrade;\n    ''      close;\n}\nserver {\n    listen 443 ssl;\n    server_name example.com ~^www\\d+$;\n    location ~* \\.(png|jpe?g)$ {\n        expires 30d;\n        add_header Cache-Control \"public, $host\";\n    }\n    location / {\n        proxy_pass http://backend;\n    }\n    if ($request_method = POST) {\n        return 301 https://$host$request_uri;\n    }\n}\n"
+  курсоры site.conf: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл site.conf: "# Сайт\nupstream backend {\n    server 10.0.0.1:8080 weight=5;\n}\nmap $http_upgrade $connection_upgrade {\n    default upgrade;\n    ''      close;\n}\nserver {\n    listen 443 ssl;\n    server_name example.com ~^www\\d+$;\n    location ~* \\.(png|jpe?g)$ {\n        expires 30d;\n        add_header Cache-Control \"public, $host\";\n    }\n    location / {\n        proxy_pass http://backend;\n    }\n    if ($request_method = POST) {\n        return 301 https://$host$request_uri;\n    }\n}\n"
+== работа
+  окно: 
+== клавиша Down
+  курсоры site.conf: 1:0
+== клавиша Enter
+  вкладки: site.conf+*
+  текст site.conf: "# Сайт\n\nupstream backend {\n    server 10.0.0.1:8080 weight=5;\n}\nmap $http_upgrade $connection_upgrade {\n    default upgrade;\n    ''      close;\n}\nserver {\n    listen 443 ssl;\n    server_name example.com ~^www\\d+$;\n    location ~* \\.(png|jpe?g)$ {\n        expires 30d;\n        add_header Cache-Control \"public, $host\";\n    }\n    location / {\n        proxy_pass http://backend;\n    }\n    if ($request_method = POST) {\n        return 301 https://$host$request_uri;\n    }\n}\n"
+  курсоры site.conf: 2:0
+  работы: подсветка
+== набрать "x"
+  текст site.conf: "# Сайт\n\nxupstream backend {\n    server 10.0.0.1:8080 weight=5;\n}\nmap $http_upgrade $connection_upgrade {\n    default upgrade;\n    ''      close;\n}\nserver {\n    listen 443 ssl;\n    server_name example.com ~^www\\d+$;\n    location ~* \\.(png|jpe?g)$ {\n        expires 30d;\n        add_header Cache-Control \"public, $host\";\n    }\n    location / {\n        proxy_pass http://backend;\n    }\n    if ($request_method = POST) {\n        return 301 https://$host$request_uri;\n    }\n}\n"
+  курсоры site.conf: 2:1
+== работа
+  работы: 

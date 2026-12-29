@@ -67,9 +67,9 @@
 
 С языковым сервером - подсветка, переход к определению и реализации, использования, переименование, ошибки: PHP, JavaScript, TypeScript и TSX, Rust. Свой сервер любому языку задаёт файл настроек.
 
-Только подсветка: C, C++, CSS, Diff, EPP, ERB, gettext (PO), Go, Go Template, GraphQL, HTML, INI, Java, JSON, Lua, Makefile, Markdown, Puppet, Python, Ruby, Shell, SQL, TOML, Twig, XML, YAML.
+Только подсветка: C, C++, CSS, Diff, EPP, ERB, gettext (PO), Go, Go Template, GraphQL, HTML, INI, Java, JSON, Lua, Makefile, Markdown, nginx, Puppet, Python, Ruby, Shell, SQL, TOML, Twig, XML, YAML.
 
-Шаблоны (ERB, EPP, Go Template) подсвечиваются слоями: теги, код в них и текст вокруг, каждый на своём языке, и одни шаблоны внутри других. Язык текста видно по имени (`config.json.erb`), а без него - по началу текста. У файлов `.tpl`, `.tmpl` и `.template` и сам шаблон узнаётся по тегам.
+Шаблоны (ERB, EPP, Go Template) подсвечиваются слоями: теги, код в них и текст вокруг, каждый на своём языке, и одни шаблоны внутри других. Язык текста видно по имени (`config.json.erb`), а без него - по началу текста. У файлов `.tpl`, `.tmpl` и `.template` и сам шаблон узнаётся по тегам, а у `.conf` по тексту видно, nginx это или INI.
 
 Команда "Форматировать" и такой же пункт меню текста форматируют файл или выделенное, а по настройке языка файл форматируется и при сохранении. PHP - `php-cs-fixer`, Rust - `rustfmt`, JavaScript и TypeScript - языковой сервер, CSS, GraphQL, HTML, JSON, Markdown и YAML - `prettier`. Остальным языкам и вместо принятого - языковой сервер или своя команда в настройках.
 

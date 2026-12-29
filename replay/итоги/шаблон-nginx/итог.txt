@@ -1,0 +1,38 @@
+== начало
+  вкладки: site.conf.erb*
+  текст site.conf.erb: "server {\n    listen <%= @port %>;\n    <% @locations.each do |path, target| -%>\n    location /<%= path %>/ {\n        proxy_pass http://<%= target %>;\n    }\n    <% end -%>\n}\n"
+  курсоры site.conf.erb: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл site.conf.erb: "server {\n    listen <%= @port %>;\n    <% @locations.each do |path, target| -%>\n    location /<%= path %>/ {\n        proxy_pass http://<%= target %>;\n    }\n    <% end -%>\n}\n"
+== работа
+  окно: 
+== клавиша Down
+  курсоры site.conf.erb: 1:0
+== клавиша Enter
+  вкладки: site.conf.erb+*
+  текст site.conf.erb: "server {\n\n    listen <%= @port %>;\n    <% @locations.each do |path, target| -%>\n    location /<%= path %>/ {\n        proxy_pass http://<%= target %>;\n    }\n    <% end -%>\n}\n"
+  курсоры site.conf.erb: 2:0
+  работы: подсветка
+== набрать "x"
+  текст site.conf.erb: "server {\n\nx    listen <%= @port %>;\n    <% @locations.each do |path, target| -%>\n    location /<%= path %>/ {\n        proxy_pass http://<%= target %>;\n    }\n    <% end -%>\n}\n"
+  курсоры site.conf.erb: 2:1
+== работа
+  работы: 

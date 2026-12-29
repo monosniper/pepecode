@@ -1,0 +1,119 @@
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00fbfbfa
+прямоугольник	00eeeeec
+прямоугольник	00fbfbfa
+прямоугольник	00494745
+значок Sliders	00417473
+текст "site.conf" Onest 400	0024292f
+прямоугольник	000969da
+прямоугольник	00fbfbfa
+текст "# Сайт" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "1" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "2" JetBrains Mono 400	007b8490
+прямоугольник	00f4f4f3
+текст "xupstream backend {" JetBrains Mono 400	0024292f
+прямоугольник	000969da
+прямоугольник	00f4f4f3
+прямоугольник	000969da
+текст "3" JetBrains Mono 400	000969da
+значок ChevronDown	007b8490
+текст "    server 10.0.0.1:8080 weight=5;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "4" JetBrains Mono 400	007b8490
+текст "}" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "5" JetBrains Mono 400	007b8490
+текст "map $http_upgrade $connection_upgrade {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "6" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "    default upgrade;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "7" JetBrains Mono 400	007b8490
+текст "    ''      close;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "8" JetBrains Mono 400	007b8490
+текст "}" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "9" JetBrains Mono 400	007b8490
+текст "server {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "10" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "    listen 443 ssl;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "11" JetBrains Mono 400	007b8490
+текст "    server_name example.com ~^www\\d+$;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "12" JetBrains Mono 400	007b8490
+текст "    location ~* \\.(png|jpe?g)$ {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "13" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "        expires 30d;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "14" JetBrains Mono 400	007b8490
+текст "        add_header Cache-Control \"public, $host\";" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "15" JetBrains Mono 400	007b8490
+текст "    }" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "16" JetBrains Mono 400	007b8490
+текст "    location / {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "17" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "        proxy_pass http://backend;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "18" JetBrains Mono 400	007b8490
+текст "    }" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "19" JetBrains Mono 400	007b8490
+текст "    if ($request_method = POST) {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "20" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "        return 301 https://$host$request_uri;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "21" JetBrains Mono 400	007b8490
+текст "    }" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "22" JetBrains Mono 400	007b8490
+текст "}" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "23" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "24" JetBrains Mono 400	007b8490
+прямоугольник	000969da
+прямоугольник	00eeeeec
+значок Plus	00494745
+значок ChevronLeft	00494745
+прямоугольник	00eeeeec
+прямоугольник	00dbdcdb
+значок Sliders	00494745
+текст "Настройки" Onest 400	00494745
+прямоугольник	00eeeeec
+прямоугольник	00dfe3e8
+значок Sliders	00417473
+текст "site.conf" Onest 400	0024292f
+прямоугольник	00eeeeec
+текст "site.conf" Onest 400	007b8490
+текст "Окружение" Onest 400	00494745
+текст "3:2" Onest 400	000969da
+текст "LF · 4" Onest 400	00494745
+текст "UTF-8" Onest 400	00494745
+текст "nginx" Onest 400	00494745
+прямоугольник	00eeeeec
+текст "scene" Onest 560	0024292f
+значок ChevronDown	00494745
+прямоугольник	00e3e3e2
+значок WinMin	00494745
+прямоугольник	00e3e3e2
+значок WinMax	00494745
+прямоугольник	00e3e3e2
+значок X	00494745

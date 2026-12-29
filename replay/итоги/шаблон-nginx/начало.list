@@ -1,0 +1,72 @@
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00eeeeec
+прямоугольник	00fbfbfa
+прямоугольник	00eeeeec
+прямоугольник	00fbfbfa
+значок X	007b8490
+значок LogoRuby	00a05055
+текст "site.conf.erb" Onest 400	0024292f
+прямоугольник	000969da
+прямоугольник	00fbfbfa
+прямоугольник	00f4f4f3
+текст "server {" JetBrains Mono 400	0024292f
+прямоугольник	000969da
+прямоугольник	00f4f4f3
+прямоугольник	000969da
+текст "1" JetBrains Mono 400	000969da
+значок ChevronDown	007b8490
+текст "    listen <%= @port %>;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "2" JetBrains Mono 400	007b8490
+текст "    <% @locations.each do |path, target| -%>" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "3" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "    location /<%= path %>/ {" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "4" JetBrains Mono 400	007b8490
+значок ChevronDown	007b8490
+текст "        proxy_pass http://<%= target %>;" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "5" JetBrains Mono 400	007b8490
+текст "    }" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "6" JetBrains Mono 400	007b8490
+текст "    <% end -%>" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "7" JetBrains Mono 400	007b8490
+текст "}" JetBrains Mono 400	0024292f
+прямоугольник	00fbfbfa
+текст "8" JetBrains Mono 400	007b8490
+прямоугольник	00fbfbfa
+текст "9" JetBrains Mono 400	007b8490
+прямоугольник	000969da
+прямоугольник	00eeeeec
+значок Plus	00494745
+значок ChevronLeft	00494745
+прямоугольник	00eeeeec
+прямоугольник	00dbdcdb
+значок Sliders	00494745
+текст "Настройки" Onest 400	00494745
+прямоугольник	00eeeeec
+прямоугольник	00dfe3e8
+значок LogoRuby	00a05055
+текст "site.conf.erb" Onest 400	0024292f
+прямоугольник	00eeeeec
+текст "site.conf.erb" Onest 400	007b8490
+текст "Окружение" Onest 400	00494745
+текст "1:1" Onest 400	000969da
+текст "LF · 4" Onest 400	00494745
+текст "UTF-8" Onest 400	00494745
+текст "ERB" Onest 400	00494745
+прямоугольник	00eeeeec
+текст "scene" Onest 560	0024292f
+значок ChevronDown	00494745
+прямоугольник	00e3e3e2
+значок WinMin	00494745
+прямоугольник	00e3e3e2
+значок WinMax	00494745
+прямоугольник	00e3e3e2
+значок X	00494745

@@ -905,6 +905,12 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
     const YAML_TEMPLATE: &str = "a:\n  {{- range $i, $b := .items }}\n  - name: {{ $b | quote }}\n    \
         n: 1\n  {{- end }}\nc: \"{{ .d }}\"\n";
 
+    const NGINX: &str = "# к\nhttp {\n  upstream b {\n    server 10.0.0.1:80 weight=5; # к\n  }\n  \
+        map $a $b { default 1; ~^x \"y $a\"; }\n  location ~* \\.php$ {\n    return 301 \
+        https://$host/a;\n  }\n}\n";
+    const NGINX_TEMPLATE: &str = "server {\n  listen <%= @port %>;\n  <% if @on -%>\n  location \
+        /<%= @path %> {\n    expires 30d;\n  }\n  <% end -%>\n}\n";
+
     /// Что вставляется в текст в случайных правках.
     const INSERTED: [&str; 31] = [
         "x",
@@ -1176,6 +1182,8 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
             (vec![Erb, Html], HTML_TEMPLATE),
             (vec![Erb, Ruby], RUBY_TEMPLATE),
             (vec![Gotmpl, Yaml], YAML_TEMPLATE),
+            (vec![Nginx], NGINX),
+            (vec![Erb, Nginx], NGINX_TEMPLATE),
         ];
         std::thread::scope(|scope| {
             for (languages, source) in sources {

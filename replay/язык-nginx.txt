@@ -1,0 +1,40 @@
+# Цвета языка nginx, узнанного по тексту `.conf`: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл site.conf
+    # Сайт
+    upstream backend {
+        server 10.0.0.1:8080 weight=5;
+    }
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+    server {
+        listen 443 ssl;
+        server_name example.com ~^www\d+$;
+        location ~* \.(png|jpe?g)$ {
+            expires 30d;
+            add_header Cache-Control "public, $host";
+        }
+        location / {
+            proxy_pass http://backend;
+        }
+        if ($request_method = POST) {
+            return 301 https://$host$request_uri;
+        }
+    }
+сеанс
+    tab <проект>/site.conf
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

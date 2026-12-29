@@ -1,0 +1,21 @@
+name = "nginx"
+order = 32
+extensions = ["nginx"]
+files = ["nginx.conf"]
+icon = "sliders"
+icon_color = "config"
+line_comment = "#"
+indent = 4
+
+# У `.conf` нет своего языка: чей файл, видно по блокам и директивам в нём.
+[content]
+any_line = [
+    '^\s*(http|server|events|stream)\s*\{',
+    '^\s*(location|upstream)\s+[^;{]+\{',
+    '^\s*(server_name|proxy_pass|fastcgi_pass|listen)\s+[^;=]+;',
+]
+extensions = ["conf"]
+
+[grammar]
+version = "1.0.0"
+source = "grammar"
