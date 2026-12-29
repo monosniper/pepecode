@@ -65,13 +65,20 @@ impl Editor {
         self.row_of(next_line) - rows
     }
 
-    /// Ставит промежутки `gaps`; верх области просмотра остаётся на том же месте текста.
-    /// Возвращает, изменились ли они.
-    pub(super) fn set_gaps(&mut self, mut gaps: Vec<Gap>) -> bool {
+    /// Промежутки, которые поставит команда с `gaps`: непустые, внутри текста и по порядку строк.
+    pub fn valid_gaps(&self, mut gaps: Vec<Gap>) -> Vec<Gap> {
         let line_count = self.buffer.line_count();
         gaps.retain(|gap| gap.rows > 0 && gap.next_line <= line_count);
         gaps.sort_by_key(|gap| gap.next_line);
         gaps.dedup_by_key(|gap| gap.next_line);
+
+        gaps
+    }
+
+    /// Ставит промежутки `gaps`; верх области просмотра остаётся на том же месте текста.
+    /// Возвращает, изменились ли они.
+    pub(super) fn set_gaps(&mut self, gaps: Vec<Gap>) -> bool {
+        let gaps = self.valid_gaps(gaps);
         if gaps == self.gaps.list {
             return false;
         }

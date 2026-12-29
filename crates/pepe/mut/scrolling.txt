@@ -277,3 +277,8 @@
 @ texts/open.rs
 -                old_window == window_size && self.is_caret_visible(old_size)
 +                (old_window == window_size || true) && self.is_caret_visible(old_size)
+
+# scrolling.b.51 прежние промежутки начинают плавную прокрутку заново
+@ texts/open.rs
+-        if gaps != self.editor.gaps() {
++        if true || gaps != self.editor.gaps() {
