@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use super::Painter;
 use crate::{
-    draw::{Face, Icon, Item, Rect, Size, parts::markdown::select::MarkdownPosition},
+    draw::{Face, Fit, Icon, Item, Label, Rect, Size, parts::markdown::select::MarkdownPosition},
     markdown::{Block, BlockKind, Image, Style, image_name},
     theme::{ITALIC, ROMAN},
 };
@@ -35,7 +35,7 @@ pub enum PreviewSpot {
     Scrollbar(usize),
 }
 
-/// Кусок строки одного начертания и стиля; `x` - левый край от начала строки.
+/// Кусок строки одного начертания и стиля; `x` - левый край его текста от начала строки.
 #[derive(Debug)]
 struct TextRun {
     text: String,
@@ -49,11 +49,13 @@ struct TextRun {
     url: Option<String>,
 }
 
-/// Строка документа: куски, левый край, верх от начала документа и высота в пикселях.
+/// Строка документа: куски, левый и правый край места под них, верх от начала документа и высота в
+/// пикселях.
 #[derive(Debug)]
 struct Line {
     runs: Vec<TextRun>,
     left: f32,
+    right: f32,
     top: f32,
     height: f32,
     /// Глубина цитаты: столько черт слева.
@@ -197,19 +199,22 @@ impl Painter<'_> {
                     let clip = wide_block.clip(height);
                     let left = line.left - wide_block.shift - clip.left as f32;
                     self.viewport(clip, |painter| {
-                        painter.markdown_line(line, (left, top), selection)
+                        let size = Some((clip.width, clip.height));
+                        painter.markdown_line(line, (left, top), size, selection);
                     });
                 }
-                None => self.markdown_line(line, (line.left, top), selection),
+                None => self.markdown_line(line, (line.left, top), None, selection),
             }
         }
     }
 
-    /// Рисует куски строки `line` от точки `(line_left, top)`.
+    /// Рисует куски строки `line` от точки `(line_left, top)`. `viewport` - размер окна прокрутки
+    /// блока, если он сдвигается вбок.
     fn markdown_line(
         &mut self,
         line: &Line,
         (line_left, top): (f32, i32),
+        viewport: Option<(usize, usize)>,
         selection: Option<(MarkdownPosition, MarkdownPosition)>,
     ) {
         let theme = self.style.theme;
@@ -221,19 +226,18 @@ impl Painter<'_> {
             let laid_run = self.fonts.lay(run.face, &run.text, self.style.scale);
             let line_height = self.line_of(run.face);
             let y = top + ((line.height - line_height) / 2.0).round() as i32;
-            let mut x = line_left + run.x;
+            let x = line_left + run.x;
             let style = run.style;
             if run.face == Face::ProseCode {
-                let padding = CODE_PAD * scale;
+                let padding = self.run_padding(run.face);
                 let (code_top, code_height) = (
                     y + (2.0 * scale) as i32,
                     (line_height - 4.0 * scale) as usize,
                 );
                 let fill = self.style.on_chrome(0x0d);
-                let edges = (x, x + laid_run.width() + 2.0 * padding);
+                let edges = (x - padding, x + laid_run.width() + padding);
                 self.out
                     .round(edges, (code_top, code_height), 4.0 * scale, fill);
-                x += padding;
             }
             if !run.is_list_marker {
                 let run_len = run.text.chars().count();
@@ -260,7 +264,23 @@ impl Painter<'_> {
                 _ if style.emphasis => ITALIC,
                 _ => ROMAN,
             };
-            (self.out).styled_text(&laid_run, (x, y), (color, font_style));
+            let label = match viewport {
+                Some(size) => Label::scrolled(&laid_run, (x, y), size),
+                None => {
+                    let line_right = line_left + line.right - line.left;
+                    let frame = Rect {
+                        left: x,
+                        top: y,
+                        width: line_right - x,
+                        height: line_height as usize,
+                    };
+                    let run_text = (run.face, run.text.trim_end());
+
+                    self.fonts
+                        .label_runs(&[run_text], frame, Fit::CutEnd, self.style.scale)
+                }
+            };
+            (self.out).label_runs(&label, |_| (color, font_style));
             if style.link || style.strike {
                 let rule_top = match style.link {
                     true => y + line_height as i32 - (4.0 * scale) as i32,
@@ -300,14 +320,11 @@ impl Painter<'_> {
                 let icon_left = rect.left + PLACEHOLDER_PAD * scale;
                 let icon_place = (icon_left, rect.top, rect.height);
                 self.icon(Icon::Image, Size::S16, icon_place, theme.dim);
-                let line_height = self.line_of(Face::Prose);
                 let text_left = icon_left + Size::S16.width(scale) + PLACEHOLDER_GAP * scale;
-                let text_top = rect.top + ((rect.height as f32 - line_height) / 2.0).round() as i32;
-                let max_width = right - PLACEHOLDER_PAD * scale - text_left;
+                let text_right = right - PLACEHOLDER_PAD * scale;
                 let caption = caption(block, image);
-                let ui_scale = self.style.scale;
-                let caption = (self.fonts).fit(Face::Prose, &caption, max_width, ui_scale);
-                (self.out).text(&caption, (text_left, text_top), theme.muted);
+                let row = ((text_left, text_right), rect.top, rect.height);
+                self.write_row((Face::Prose, &caption), row, Fit::CutEnd, theme.muted);
             }
         }
     }

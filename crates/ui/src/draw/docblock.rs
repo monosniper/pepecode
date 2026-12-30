@@ -4,14 +4,14 @@
 use pepe_core::Editor;
 use pepe_core::cells::column_at_cell;
 
-use super::{DrawList, Face, Fonts, PixelRect, Rect, Scale, UiStyle};
+use super::{DrawList, Face, Fit, Fonts, PixelRect, Rect, Row, Scale, UiStyle};
 use crate::{
     draw::{
         canvas::blend,
         code::gutter::gutter_width,
         hover_card::{
             InfoStyle, RunStyle,
-            text_layout::{InfoColors, TextRun, TextSetter},
+            text_layout::{InfoColors, TextLine, TextRun, TextSetter},
         },
     },
     markdown::BlockKind,
@@ -30,14 +30,12 @@ fn lay_out_block(
     let (indent, text_width) =
         indent_and_width(editor, block.head, width, (scale.ui, fonts.cell(scale)));
     let line_heights = (scale.line(Face::Doc), scale.line(Face::DocCode));
-    let mut measure = |face, text: &str| fonts.width(face, text, scale);
-    let layout = BlockLayout::new(
-        &mut TextSetter(&mut measure),
-        block,
-        text_width,
-        line_heights,
-        scale.ui,
-    );
+    let setter = TextSetter {
+        fonts,
+        scale,
+        info_style: RENDERED,
+    };
+    let layout = BlockLayout::new(setter, block, text_width, line_heights);
 
     (indent, text_width, layout)
 }
@@ -185,7 +183,8 @@ pub fn paint(
             );
         }
         for (row_top, row_height, runs) in &layout.rows {
-            let row = (text_left, (text_top + row_top) as i32, *row_height);
+            let edges = (text_left, text_left + text_width);
+            let row = (edges, (text_top + row_top) as i32, *row_height);
             for run in runs {
                 paint_run(out, (style, fonts), run, row, (RENDERED, colors));
             }
@@ -193,18 +192,19 @@ pub fn paint(
     });
 }
 
-/// Рисует кусок описания в ряду с верхом `top` и высотой `height`, строка которого начинается от
-/// `left`.
+/// Рисует кусок описания в ряду `row`, между краями которого стоит строка.
 pub(crate) fn paint_run(
     out: &mut DrawList,
     (style, fonts): (&UiStyle, &Fonts),
     run: &TextRun,
-    (left, top, height): (f32, i32, usize),
+    ((left, right), top, height): Row,
     (info_style, colors): (InfoStyle, InfoColors),
 ) {
     let (theme, scale) = (&style.theme, style.scale);
-    let text = fonts.lay(run.face, run.text.trim_end(), scale);
-    let (mut x, width) = (left + run.x, text.width());
+    let x = left + run.x;
+    let frame = scale.row_frame(run.face, ((x, right + ROUNDING), top, height));
+    let text = fonts.label(run.face, run.text.trim_end(), frame, Fit::CutEnd, scale);
+    let width = text.width();
     let (color, font_style) = match &run.style {
         RunStyle::Plain => (colors.plain, ROMAN),
         RunStyle::Strong => (colors.strong, ROMAN),
@@ -216,15 +216,13 @@ pub(crate) fn paint_run(
         let (padding, border) = (info_style.pad * scale.ui, scale.size(1.0));
         let background_rows = (top + border as i32, height.saturating_sub(2 * border));
         out.round(
-            (x, x + width + 2.0 * padding),
+            (x - padding, x + width + padding),
             background_rows,
             3.0 * scale.ui,
             colors.fill,
         );
-        x += padding;
     }
-    let at = (x, scale.centered(run.face, top, height));
-    out.styled_text(&text, at, (color, font_style));
+    out.label_runs(&text, |_| (color, font_style));
     if let RunStyle::Link(_) = &run.style {
         let underline_top = top + height as i32 - scale.size(2.0) as i32;
         out.fill((x, x + width), underline_top, scale.size(1.0), theme.info);
@@ -261,6 +259,8 @@ const PARAGRAPH_GAP: f32 = 8.0;
 const ITEM_GAP: f32 = 6.0;
 const CODE_BOX_PAD: f32 = 10.0;
 pub(crate) const CODE_BOX_RADIUS: f32 = 10.0;
+/// Погрешность места куска: оно сложено из ширин соседей.
+const ROUNDING: f32 = 0.5;
 /// Доля цвета комментария в линии слева: `DOC_COMMENT_GUIDE` к `DOC_COMMENT` схемы Dark.
 pub(crate) const GUIDE_SHARE: u32 = 0x66;
 /// Начертания и отступы текста блока: `ul` 10, `ol` 20, код в строке `padding: 1px 4px`,
@@ -279,14 +279,14 @@ pub(crate) const RENDERED: InfoStyle = InfoStyle {
 /// Разложенный блок: строки (верх от начала текста, высота, куски), блоки кода (верх и низ) и
 /// высота текста.
 pub(crate) struct BlockLayout {
-    pub(crate) rows: Vec<(f32, usize, Vec<TextRun>)>,
+    pub(crate) rows: Vec<(f32, usize, TextLine)>,
     pub(crate) code_boxes: Vec<(f32, f32)>,
     height: f32,
 }
 
 /// Зазор при масштабе 1 между блоком разметки `previous` и следующим за ним `kind` со строками
 /// `lines`. Продолжение секции тегов - строка таблицы без названия - идёт вплотную.
-fn gap(previous: &BlockKind, kind: &BlockKind, lines: &[Vec<TextRun>]) -> f32 {
+fn gap(previous: &BlockKind, kind: &BlockKind, lines: &[TextLine]) -> f32 {
     match (previous, kind) {
         (BlockKind::Item(..), BlockKind::Item(..)) => ITEM_GAP,
         (BlockKind::Row(_), BlockKind::Row(_))
@@ -329,19 +329,19 @@ impl BlockLayout {
     /// Раскладывает блок `block` при ширине текста `text_width`. `text_height` и `code_height` -
     /// высота строки текста и кода.
     pub(crate) fn new(
-        setter: &mut TextSetter,
+        setter: TextSetter,
         block: &DocBlock,
         text_width: f32,
         (text_height, code_height): (usize, usize),
-        scale: f32,
     ) -> Self {
+        let scale = setter.scale.ui;
         let mut layout = BlockLayout {
             rows: Vec::new(),
             code_boxes: Vec::new(),
             height: 0.0,
         };
         let mut previous: Option<BlockKind> = None;
-        for (kind, lines) in setter.lay_blocks(&block.text, text_width, scale, RENDERED) {
+        for (kind, lines) in setter.lay_blocks(&block.text, text_width) {
             if let Some(previous) = &previous {
                 layout.height += gap(previous, &kind, &lines) * scale;
             }

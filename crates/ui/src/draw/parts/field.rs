@@ -2,7 +2,7 @@
 //! указателем.
 
 use super::Painter;
-use crate::draw::{Face, Fit, Fonts, Icon, PixelRect, Rect, Scale, Size};
+use crate::draw::{Face, Fit, Fonts, Icon, Label, PixelRect, Rect, Scale, Size};
 
 /// Состояние поля.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -128,7 +128,8 @@ impl Painter<'_> {
                     out.fill(edges, text_top, line_height, theme.selection);
                 }
             }
-            out.text(&line, (text_left, text_top), theme.text);
+            let label = Label::scrolled(&line, (text_left, text_top), (clip.width, clip.height));
+            out.label(&label, theme.text);
             if let Some((start, end)) = input.preedit {
                 let thickness = scale.size(1.0);
                 let top = text_top + (line_height - thickness) as i32;
