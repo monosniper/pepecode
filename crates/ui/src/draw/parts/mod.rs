@@ -187,19 +187,11 @@ impl Painter<'_> {
         self.fonts.width(face, text, self.style.scale)
     }
 
-    /// Пишет текст `text` от точки `at`: это верх строки начертания. Возвращает ширину текста.
-    pub fn write(&mut self, face: Face, text: &str, at: (f32, i32), color: u32) -> f32 {
-        let line = self.fonts.lay(face, text, self.style.scale);
-        self.out.text(&line, at, color);
-
-        line.width()
-    }
-
     /// Рисует текст `text` в рамке `frame`: лишнее переносит или заменяет многоточием правило `fit`.
     /// Возвращает ширину нарисованного.
-    pub fn write_in(&mut self, (face, text): Run, frame: Rect, fit: Fit, color: u32) -> f32 {
+    pub fn write(&mut self, (face, text): Run, frame: Rect, fit: Fit, color: u32) -> f32 {
         let label = self.fonts.label(face, text, frame, fit, self.style.scale);
-        self.out.label(&label, color);
+        self.out.text(&label, color);
 
         label.width()
     }
@@ -207,7 +199,7 @@ impl Painter<'_> {
     /// Рисует текст `text` одной строкой посередине полосы `row` от её левого края. Возвращает
     /// ширину нарисованного.
     pub fn write_row(&mut self, run: Run, row: Row, fit: Fit, color: u32) -> f32 {
-        self.write_in(run, self.style.scale.row_frame(run.0, row), fit, color)
+        self.write(run, self.style.scale.row_frame(run.0, row), fit, color)
     }
 
     /// То же, что `write_row`, но текст стоит посередине между краями полосы.
@@ -215,7 +207,7 @@ impl Painter<'_> {
         let scale = self.style.scale;
         let frame = scale.row_frame(face, row);
         let label = self.fonts.label(face, text, frame, Fit::CutEnd, scale);
-        self.out.label(&label.aligned(Align::Center), color);
+        self.out.text(&label.aligned(Align::Center), color);
     }
 
     /// Ширина текста, укороченного по правилу `fit` до `max_width`: столько займёт он в полосе.

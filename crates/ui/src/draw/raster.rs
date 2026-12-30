@@ -195,7 +195,7 @@ impl Raster {
 mod tests {
     use super::*;
     use crate::draw::fonts::code_font::tests::{PLAIN, fonts_with};
-    use crate::draw::{DEFAULT_STYLE, FloatingShape, Icon, PixelRect, Size};
+    use crate::draw::{DEFAULT_STYLE, FloatingShape, Icon, Label, PixelRect, Size};
 
     const SIDE: usize = 60;
 
@@ -275,7 +275,11 @@ mod tests {
             let line = fonts.lay(crate::draw::Face::Code, "код", crate::draw::Scale::DEFAULT);
             drawn_pixels(0, |out| {
                 let mut list = DrawList::default();
-                list.code(&line, (5.0, 5), 0xff_ffff, tint);
+                list.code(
+                    &Label::scrolled(&line, (5.0, 5), (SIDE, SIDE)),
+                    0xff_ffff,
+                    tint,
+                );
                 let Item::Text(row) = list.items()[0].clone() else {
                     unreachable!()
                 };
@@ -301,7 +305,8 @@ mod tests {
             let ink = |font_style| -> u64 {
                 let line = fonts.lay(crate::draw::Face::Code, "код", crate::draw::Scale::DEFAULT);
                 let pixels = drawn_pixels_with(&fonts, 0, |out| {
-                    out.styled_text(&line, (5.0, 5), (0xff, font_style));
+                    let label = Label::scrolled(&line, (5.0, 5), (SIDE, SIDE));
+                    out.text_runs(&label, |_| (0xff, font_style));
                 });
 
                 pixels.into_iter().map(u64::from).sum()

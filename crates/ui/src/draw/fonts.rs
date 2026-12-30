@@ -20,7 +20,7 @@ use pepe_core::{
     bidi::{Direction, LineOrder, line_direction},
 };
 
-use super::{Face, Fit, FontDatabase, Scale, label::LabelCache};
+use super::{Face, FontDatabase, Scale, label::LabelCache};
 use crate::draw::{
     fonts::{
         code_font::{CodeFace, CodeFontChoice, CodeFontSearch, CodeFontStatus},
@@ -779,18 +779,6 @@ impl Fonts {
         self.lay(face, text, scale).width()
     }
 
-    /// Строка `text`, укороченная с многоточием на конце до ширины `max_width`; пустая, если не
-    /// помещается и многоточие.
-    pub fn fit(&self, face: Face, text: &str, max_width: f32, scale: Scale) -> Arc<Line> {
-        self.cut_line((face, text), max_width, Fit::CutEnd, scale)
-    }
-
-    /// Строка `text`, укороченная с начала до ширины `max_width`, с многоточием впереди: у пути
-    /// важен конец. Пустая, если не помещается и многоточие.
-    pub fn fit_start(&self, face: Face, text: &str, max_width: f32, scale: Scale) -> Arc<Line> {
-        self.cut_line((face, text), max_width, Fit::CutStart, scale)
-    }
-
     /// Ширина символа кода.
     pub fn cell(&self, scale: Scale) -> f32 {
         self.width(Face::Code, "0", scale)
@@ -1159,47 +1147,5 @@ mod tests {
         fonts.next_frame();
         fonts.next_frame();
         assert!(!Arc::ptr_eq(&fonts.spread(&line, &gaps), &spread_line));
-    }
-
-    #[test]
-    fn long_label_is_cut_to_the_room() {
-        let fonts = Fonts::new();
-        let fit_end =
-            |max_width| fonts.fit(Face::Body, "длинная подпись", max_width, Scale::DEFAULT);
-        let full_line = fit_end(1000.0);
-        assert_eq!(full_line.text(), "длинная подпись");
-        let cut_line = fit_end(full_line.width() / 2.0);
-        assert!(cut_line.text().ends_with('…') && cut_line.width() <= full_line.width() / 2.0);
-        assert!(cut_line.text().chars().count() > 4);
-        let fit_start = |max_width| {
-            fonts.fit_start(Face::Body, "src/длинный/путь.rs", max_width, Scale::DEFAULT)
-        };
-        let full_line = fit_start(1000.0);
-        assert_eq!(full_line.text(), "src/длинный/путь.rs");
-        let cut_line = fit_start(full_line.width() / 2.0);
-        assert!(cut_line.text().starts_with('…') && cut_line.text().ends_with("путь.rs"));
-        assert!(cut_line.width() <= full_line.width() / 2.0);
-        let ellipsis_width = fonts.width(Face::Body, "…", Scale::DEFAULT);
-        assert_eq!(fit_start(ellipsis_width).text(), "…");
-        assert_eq!(fit_end(ellipsis_width).text(), "…");
-        for no_room in [ellipsis_width - 0.1, 0.0, -8.0] {
-            assert_eq!(
-                (fit_start(no_room).text(), fit_end(no_room).text()),
-                ("", "")
-            );
-        }
-        // Знак из нескольких символов не режется.
-        for width in 0..60 {
-            let cut_line = fonts.fit(
-                Face::Body,
-                "👍\u{1f3fd}👍\u{1f3fd}",
-                width as f32,
-                Scale::DEFAULT,
-            );
-            assert_eq!(
-                cut_line.text().matches('👍').count(),
-                cut_line.text().matches('\u{1f3fd}').count()
-            );
-        }
     }
 }

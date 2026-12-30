@@ -129,7 +129,7 @@ impl Painter<'_> {
                 }
             }
             let label = Label::scrolled(&line, (text_left, text_top), (clip.width, clip.height));
-            out.label(&label, theme.text);
+            out.text(&label, theme.text);
             if let Some((start, end)) = input.preedit {
                 let thickness = scale.size(1.0);
                 let top = text_top + (line_height - thickness) as i32;

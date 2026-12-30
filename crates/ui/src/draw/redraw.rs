@@ -398,7 +398,9 @@ fn join_parts(mut parts: Vec<PixelRect>) -> Vec<PixelRect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::{DEFAULT_STYLE, Face, FloatingShape, Icon, Line, Rect, Size, parts::Painter};
+    use crate::draw::{
+        DEFAULT_STYLE, Face, FloatingShape, Icon, Label, Line, Rect, Size, parts::Painter,
+    };
 
     const SIZE: (usize, usize) = (160, 120);
     const FRAMES: usize = 400;
@@ -406,7 +408,7 @@ mod tests {
     /// Строка `line` в точке `at` с цветом и начертанием `look`.
     fn text_item(line: &Arc<Line>, at: (f32, i32), look: (u32, u8)) -> Item {
         let mut list = DrawList::default();
-        list.styled_text(line, at, look);
+        list.text_runs(&Label::scrolled(line, at, SIZE), |_| look);
 
         list.items()[0].clone()
     }

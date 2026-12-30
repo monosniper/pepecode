@@ -104,7 +104,7 @@ impl Painter<'_> {
         let label = (self.fonts)
             .label(run.0, run.1, scale.row_frame(run.0, row), fit, scale)
             .aligned(Align::Right);
-        self.out.label(&label, color);
+        self.out.text(&label, color);
 
         right - label.width()
     }
@@ -162,7 +162,7 @@ impl Painter<'_> {
             .label(Face::Body, text, frame, Fit::Wrap, scale)
             .in_own_height()
             .aligned(Align::Center);
-        self.out.label(&label, self.style.theme.dim);
+        self.out.text(&label, self.style.theme.dim);
     }
 
     /// Рисует в полосе `edges` с верхом `top` и высотой `height` заголовок окошка и его сочетание;
@@ -270,7 +270,7 @@ impl Painter<'_> {
             spans: spans.into(),
             base: byte(text, hidden_len),
         };
-        self.out.code_label(&label, theme.text, Some(tint));
+        self.out.code(&label, theme.text, Some(tint));
 
         label.width()
     }

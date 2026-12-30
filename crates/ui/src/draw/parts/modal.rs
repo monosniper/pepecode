@@ -270,7 +270,7 @@ impl ModalLayout {
         let corner = (self.rect.left, scale.centered(Face::Dialog, top, height));
         let place = (corner, self.rect.width);
         let title = title_label(painter, dialog, place, self.title_extra);
-        painter.out.label(&title, theme.text);
+        painter.out.text(&title, theme.text);
         if dialog.close {
             let ghost = GhostButton {
                 rect: self.close_button(painter),
@@ -299,7 +299,7 @@ impl ModalLayout {
             let frame = room((text_left, corner.1), content_width);
             self.paint_name(painter, dialog, frame);
             let text = text_label(painter, dialog, parts.name_width, frame);
-            painter.out.label(&text, theme.muted);
+            painter.out.text(&text, theme.muted);
         }
         if body.is_shown((parts.list_top, parts.list_height)) {
             let list = self.list_rect(painter);
@@ -328,7 +328,7 @@ impl ModalLayout {
         if body.is_shown((parts.note_top, parts.note_height)) {
             let frame = room((text_left, corner.1 + parts.note_top), content_width);
             let note = note_label(painter, dialog, frame);
-            painter.out.label(&note, theme.dim);
+            painter.out.text(&note, theme.dim);
         }
     }
 
