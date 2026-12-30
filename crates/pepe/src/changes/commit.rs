@@ -510,10 +510,12 @@ impl Changes {
             return;
         }
         let path = repository.git_dir.join("MERGE_MSG");
+        let toplevel = repository.toplevel.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let (buffer, _) = system.read(&path, None).ok()?;
             let text = buffer.snapshot().text();
-            let lines = text.lines().filter(|line| !line.starts_with('#'));
+            let mark = comment_mark(system, &toplevel);
+            let lines = text.lines().filter(|line| !line.starts_with(&mark));
             let message = lines.collect::<Vec<_>>().join("\n");
 
             Some(message.trim().to_owned())
@@ -545,6 +547,18 @@ impl Changes {
             Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
         }
     }
+}
+
+/// Знак, с которого начинаются служебные строки в сообщениях репозитория `root`.
+fn comment_mark(system: &dyn System, root: &Path) -> String {
+    // Две настройки об одном: действует последняя названная.
+    let arguments = ["config", "--get-regexp", "^core\\.comment(char|string)$"];
+    let output = system.git(root, &arguments, LOCAL_TIMEOUT);
+    let last_line = output.unwrap_or_default().lines().last().map(str::to_owned);
+    let mark = last_line.and_then(|line| Some(line.split_once(' ')?.1.to_owned()));
+
+    // Пока git сам не выбрал знак (`auto`), он пишет обычный.
+    (mark.filter(|mark| !mark.is_empty() && mark != "auto")).unwrap_or_else(|| "#".to_owned())
 }
 
 #[cfg(test)]

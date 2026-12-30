@@ -269,6 +269,23 @@ fn solved_files_go_to_the_index_and_then_comes_the_message() {
     });
 }
 
+/// Служебные строки сообщения начинаются со знака из настроек git.
+#[test]
+fn service_lines_with_another_mark_are_left_out_of_the_message() {
+    both_repo(&[("a.txt", BASE)], |h| {
+        git(h, &["config", "core.commentChar", ";"]);
+        begin_merge(h, &[("a.txt", Some(OURS), Some(THEIRS))]);
+        let prepared = std::fs::read_to_string(h.path(".git/MERGE_MSG")).unwrap();
+        assert!(prepared.contains("; Conflicts:"), "{prepared}");
+        git(h, &["add", "a.txt"]);
+        refresh(h);
+        press(h, "Ctrl+K");
+        press(h, "Ctrl+Enter");
+        let message = git_output(h, &["log", "-1", "--format=%B"]);
+        assert_eq!(message.trim(), "Merge branch 'их' into trunk");
+    });
+}
+
 /// Пока решённый файл записывается, показан уже другой: первый всё равно отмечен решённым.
 #[test]
 fn file_shown_meanwhile_does_not_cancel_the_solved_one() {
