@@ -244,6 +244,28 @@ fn failed_write_keeps_the_text_untitled() {
     });
 }
 
+/// Запись под новым именем не удалась, и вкладка осталась: следующая запись её не закрывает.
+#[test]
+fn failed_write_forgets_the_closing() {
+    in_both_orders(FILES, |h| {
+        type_untitled(h, "текст");
+        h.no_writes(true);
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.key("Ctrl+W");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text(FIRST), "текст");
+        h.no_writes(false);
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(
+            (h.on_disk("c.txt"), h.text("c.txt")),
+            ("текст".into(), "текст".into())
+        );
+    });
+}
+
 /// Набранное, пока файл пишется, остаётся несохранённой правкой нового файла.
 #[test]
 fn typing_during_the_write_stays_unsaved() {

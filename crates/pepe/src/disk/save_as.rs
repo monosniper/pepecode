@@ -226,6 +226,8 @@ impl Disk {
                 path: target,
                 failure,
             });
+            // Тексты остались при прежних именах.
+            cx.emit(DiskEvent::SaveAsCancelled);
 
             return cx.send(write_ended);
         }
