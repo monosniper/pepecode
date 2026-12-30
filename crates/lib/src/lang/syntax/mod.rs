@@ -66,9 +66,8 @@ fn highlight_query(
     query.ok_or_else(|| Failure::new(UiText::HighlightRulesRefused, refusal))
 }
 
-/// Проверяет, что к грамматике `grammar` подходят правила языка `language`: из них и правил
-/// `grammar_highlights` рядом с грамматикой собирается запрос подсветки, причём первый по
-/// предпочтению, а правила вставок находят вложенный текст. Ошибка - какие правила не подошли.
+/// Проверяет, что из правил языка `language` и правил `grammar_highlights` рядом с грамматикой
+/// `grammar` собирается запрос подсветки. Ошибка - почему его нет.
 pub fn check_highlights(
     language: Language,
     grammar: &tree_sitter::Language,
@@ -76,13 +75,32 @@ pub fn check_highlights(
 ) -> Result<(), Failure> {
     let rules = language.grammar().ok_or(UiText::NoGrammar)?;
 
-    let [preferred, _] = highlight_sources(rules, grammar_highlights);
-    Query::new(grammar, &preferred)
-        .map_err(|error| Failure::new(UiText::HighlightRulesRefused, error))?;
-    Query::new(grammar, &injection_source(language, rules))
-        .map_err(|error| Failure::new(UiText::HighlightRulesRefused, error))?;
+    highlight_query(grammar, &highlight_sources(rules, grammar_highlights)).map(drop)
+}
 
-    Ok(())
+/// Правила языка `language`, которые к грамматике `grammar` не подошли: чего редактор без них не
+/// возьмёт и почему. Подсветка тогда идёт по правилам самой грамматики, а вложенный текст остаётся
+/// как есть.
+pub fn refused_rules(
+    language: Language,
+    grammar: &tree_sitter::Language,
+    grammar_highlights: &str,
+) -> Vec<(&'static str, String)> {
+    let Some(rules) = language.grammar() else {
+        return Vec::new();
+    };
+    let [own_highlights, _] = highlight_sources(rules, grammar_highlights);
+    let sources = [
+        ("подсветки", own_highlights),
+        ("вставок", injection_source(language, rules)),
+    ];
+    let refusals = sources.into_iter().filter_map(|(name, source)| {
+        let error = Query::new(grammar, &source).err()?;
+
+        Some((name, error.to_string()))
+    });
+
+    refusals.collect()
 }
 
 /// Запрос вставок языка: правило текста вне тегов шаблона и правила вложенных языков.
