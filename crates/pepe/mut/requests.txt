@@ -178,3 +178,25 @@
 @ texts/open.rs
 -        if are_changed {
 +        if false {
+
+# requests.37 запись о запросе стирается, пока он открывается
+@ session/reviews.rs
+-        let project = self.project().filter(|_| !self.is_review_awaited)?;
++        let project = self.project()?;
+
+# requests.38 окно, закрытое последним, не записывает, что в нём открыто
+@ session/storage.rs
+-        if saved_files != self.saved_files || is_exit {
++        let _ = is_exit;
++        if saved_files != self.saved_files {
+
+# requests.39 закрытый на сервере запрос открывается
+@ vcs/request_restore.rs
+-        Ok(Some(true)) => return LeftRequest::Closed,
+
+# requests.40 закрытый запрос вернётся при следующем запуске
+@ session/reviews.rs
+-            AfterSave::OpenProject(root) => (self.pending_review.as_ref())
+-                .filter(|review| review.root == *root)
+-                .map(|review| &review.link),
+             _ => request.map(|request| &request.link),

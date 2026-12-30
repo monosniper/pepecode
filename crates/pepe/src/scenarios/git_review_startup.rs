@@ -202,16 +202,16 @@ fn named_file_is_opened_without_the_request() {
 #[test]
 fn project_closed_without_a_request_opens_as_usual() {
     both_reviews(|h| {
+        // Записано сразу, без новых действий в окне.
+        assert_eq!(remembered(h).as_deref(), Some(REQUEST_LINK));
         close_request(h);
-        quit(h);
         assert_eq!(remembered(h), None);
+        quit(h);
         let next = relaunched(h);
         check_project(&next);
         assert_eq!(next.notice(), None);
-        assert_eq!(
-            next.git(|git| git.calls.contains(&"state 4812".into())),
-            false
-        );
+        let is_asked = next.git(|git| git.calls.contains(&"state 4812".into()));
+        assert!(!is_asked, "о закрытом запросе не спрашивают");
     });
 }
 

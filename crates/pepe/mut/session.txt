@@ -70,7 +70,7 @@
 # session.23.14 то же записанное пишется снова
 = запись того же текста видна только числом работ очереди записи
 @ session/storage.rs
--        if saved_files != self.saved_files {
+-        if saved_files != self.saved_files || is_exit {
 +        if saved_files != self.saved_files || true {
 
 # session.23.15 вкладки прошлого сеанса - не по его порядку
