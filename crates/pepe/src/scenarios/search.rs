@@ -596,6 +596,25 @@ fn panicked_or_cut_walk_is_survived() {
     });
 }
 
+/// Файл с именем не в UTF-8 открывается по настоящему пути, а не по показанному.
+#[test]
+fn file_outside_utf8_is_opened() {
+    in_both_orders(NESTED_FILES, |h| {
+        let name = pepe_lib::platform::os_str(b"needle\xff.txt");
+        let path = h.path("").join(name);
+        std::fs::write(&path, "нашёлся\n").unwrap();
+        h.key("Ctrl+Shift+N");
+        h.type_in("needle");
+        h.work();
+        h.key("Enter");
+        h.settle();
+        let text = h
+            .see::<crate::texts::view::Text>(&path)
+            .expect("файл открыт");
+        assert_eq!(text.snapshot.text(), "нашёлся\n");
+    });
+}
+
 /// git не ответил: список остаётся прежним, а причина видна в строке статуса.
 #[test]
 fn unlisted_project_keeps_the_former_names() {

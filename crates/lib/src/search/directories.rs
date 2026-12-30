@@ -8,18 +8,21 @@ use std::{collections::BTreeMap, ops::Bound, path::Path};
 pub struct ProjectDirectories(BTreeMap<String, usize>);
 
 impl ProjectDirectories {
-    /// Собирает директории файлов `paths`.
+    /// Собирает директории файлов `paths`. Директории с именем не в UTF-8 в списке нет: набрать её
+    /// путь нельзя, а показанный вёл бы в никуда.
     pub fn new<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Self {
         let mut directories: BTreeMap<String, usize> = BTreeMap::new();
         for path in paths {
             for directory in path.ancestors().skip(1) {
-                let name = directory.to_string_lossy();
+                let Some(name) = directory.to_str() else {
+                    continue;
+                };
                 if name.is_empty() {
                     break;
                 }
-                match directories.get_mut(&*name) {
+                match directories.get_mut(name) {
                     Some(count) => *count += 1,
-                    None => _ = directories.insert(name.into_owned(), 1),
+                    None => _ = directories.insert(name.to_owned(), 1),
                 }
             }
         }
@@ -120,6 +123,14 @@ mod tests {
             "config/auth.php",
             "readme.md",
         ])
+    }
+
+    #[test]
+    fn directory_outside_utf8_is_not_listed() {
+        let path = Path::new("app").join(crate::platform::os_str(b"\xff/deep/a.php"));
+        let directories = ProjectDirectories::new([&*path]);
+        assert_eq!(directories.children(""), [("app", 1)]);
+        assert!(directories.children("app").is_empty());
     }
 
     #[test]

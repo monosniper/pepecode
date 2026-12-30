@@ -471,6 +471,40 @@ fn alt_arrows_step_over_the_files() {
     });
 }
 
+/// Имена файлов в списке - те же строки: страница проходит столько найденного, сколько видно, а имя
+/// файла видно вместе с первым найденным в нём.
+#[test]
+fn page_does_not_pass_over_the_found() {
+    let names: Vec<String> = (0..24).map(|index| format!("f{index:02}.txt")).collect();
+    let files: Vec<_> = names.iter().map(|name| (&**name, "id\n")).collect();
+    in_both_orders(&files, |h| {
+        search_several(h);
+        let shown_names = |h: &Harness| -> Vec<usize> {
+            let shown = panel_texts(h);
+
+            (0..names.len())
+                .filter(|&index| shown.contains(&names[index]))
+                .collect()
+        };
+        let mut seen = shown_names(h);
+        let page = seen.len();
+        while selected_match(h) + 1 < names.len() {
+            let selected = selected_match(h);
+            h.key("PageDown");
+            h.wait(1000);
+            assert!(selected_match(h) > selected);
+            seen.extend(shown_names(h));
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), names.len(), "страница - {page}");
+        h.key("PageUp");
+        h.key("PageUp");
+        h.wait(1000);
+        assert!(shown_names(h).contains(&selected_match(h)));
+    });
+}
+
 /// Кнопка подвала и Ctrl+Shift+R открывают замену тому же запросу в той же области.
 #[test]
 fn search_turns_into_a_replacement_of_the_same() {

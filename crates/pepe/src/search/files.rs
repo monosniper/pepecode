@@ -1,7 +1,11 @@
 //! Поиск файла по имени: читает список файлов проекта, отбирает подходящие под набранное и
 //! показывает лучшие.
 
-use std::{borrow::Cow, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_core::TextPosition;
 use pepe_lib::{
@@ -39,8 +43,7 @@ pub(super) const RANK_FILES: RequestSlot = RequestSlot::new("rank");
 /// Файлы проекта и подходящие из них.
 #[derive(Default)]
 pub(super) struct FileSearch {
-    /// Пути от корня проекта.
-    pub(super) names: Arc<Vec<String>>,
+    pub(super) names: Arc<ListedNames>,
     pub(super) rows: Vec<FileMatch>,
     pub(super) list: List,
     pub(super) version: u64,
@@ -58,6 +61,47 @@ impl FileSearch {
     }
 }
 
+/// Пути файлов от корня проекта, какими их показывают и сравнивают с набранным.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListedNames {
+    names: Vec<String>,
+    /// Настоящие пути тех, чьё имя не в UTF-8: показанное имя ведёт в никуда.
+    unprintable: BTreeMap<String, PathBuf>,
+}
+
+impl ListedNames {
+    fn new(paths: Vec<PathBuf>) -> Self {
+        let mut unprintable = BTreeMap::new();
+        let names = paths
+            .into_iter()
+            .map(|path| match path.into_os_string().into_string() {
+                Ok(name) => name,
+                Err(path) => {
+                    let name = path.to_string_lossy().into_owned();
+                    unprintable.insert(name.clone(), path.into());
+
+                    name
+                }
+            });
+
+        ListedNames {
+            names: names.collect(),
+            unprintable,
+        }
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.names.len()
+    }
+
+    /// Путь файла, показанного как `name`.
+    fn path<'a>(&'a self, name: &'a str) -> &'a Path {
+        self.unprintable
+            .get(name)
+            .map_or(Path::new(name), |path| path)
+    }
+}
+
 pub(super) struct FileMatch {
     path: PathBuf,
     /// Путь от корня проекта.
@@ -70,13 +114,12 @@ pub(super) struct FileMatch {
 
 impl FileMatch {
     fn new(
-        label: String,
-        root: &std::path::Path,
+        (label, path): (String, PathBuf),
         typed_text: &str,
         position: Option<TextPosition>,
     ) -> Self {
         let mut file_match = FileMatch {
-            path: root.join(&label),
+            path,
             label,
             letters: Vec::new(),
             position,
@@ -155,9 +198,8 @@ impl Search {
         let query = Query::cancellable(WorkQueue::Search, move |system, token| {
             let files =
                 system.list_project_files(&root, &SearchScope::default(), &|| token.is_needed())?;
-            let names = files.paths.iter().map(|it| it.to_string_lossy());
 
-            Ok((names.map(Cow::into_owned).collect(), files.is_truncated))
+            Ok((ListedNames::new(files.paths), files.is_truncated))
         });
         cx.query(
             query
@@ -181,7 +223,7 @@ impl Search {
     pub(super) fn scan_finished(
         &mut self,
         root: PathBuf,
-        answer: Answer<Result<(Vec<String>, bool), Failure>>,
+        answer: Answer<Result<(ListedNames, bool), Failure>>,
         cx: &mut Cx<Self>,
     ) {
         if cx.read::<Project>(&()) != Some(&root) {
@@ -224,11 +266,11 @@ impl Search {
                 return Vec::new();
             }
             let mut matches = match is_absolute {
-                true => by_path_suffix(&names, &typed_text),
+                true => by_path_suffix(&names.names, &typed_text),
                 false => Vec::new(),
             };
             let is_stale = || !token.is_needed();
-            for file in fuzzy::rank(&names, &typed_text, true, MAX_RESULTS, &is_stale) {
+            for file in fuzzy::rank(&names.names, &typed_text, true, MAX_RESULTS, &is_stale) {
                 if matches.len() < MAX_RESULTS && !matches.contains(&file) {
                     matches.push(file);
                 }
@@ -256,7 +298,11 @@ impl Search {
         let (typed_text, position) = split_position(&text, root);
         let names = names.into_iter();
         let rows: Vec<_> = names
-            .map(|label| FileMatch::new(label, root, typed_text, position))
+            .map(|label| {
+                let path = root.join(files.names.path(&label));
+
+                FileMatch::new((label, path), typed_text, position)
+            })
             .collect();
         let kept_row = (files.ranked_query.as_ref() == Some(&text))
             .then(|| files.rows.get(files.list.selected()))

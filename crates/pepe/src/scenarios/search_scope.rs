@@ -765,6 +765,33 @@ fn recent_scopes_are_kept_in_the_session() {
     });
 }
 
+/// В недавних уже была директория с новым именем: вторая такая же строка не нужна.
+#[test]
+fn renamed_directory_is_not_repeated_among_the_recent() {
+    in_both_orders(FILES, |h| {
+        open_search(h);
+        choose_directory(h, "config");
+        choose_directory(h, "app/Http");
+        h.key("Esc");
+        std::fs::remove_dir_all(h.path("config")).unwrap();
+        h.rename("app/Http", "config");
+        h.work();
+        assert_eq!(h.see::<RecentScopes>(&()).unwrap().directories, ["config"]);
+    });
+}
+
+/// Файлов в проекте больше предела: часть директорий в список не попала, и об этом сказано.
+#[test]
+fn cut_list_of_directories_says_so() {
+    in_both_orders(FILES, |h| {
+        open_search(h);
+        h.truncate_scans();
+        choose_directory(h, "app/Http");
+        let expected_message = Phrase::WalkLimit(pepe_lib::search::files::MAX_FILES).to_string();
+        assert_eq!(h.notice().map(|it| it.0), Some(&*expected_message));
+    });
+}
+
 #[test]
 fn recent_directory_follows_a_renamed_one() {
     in_both_orders(FILES, |h| {

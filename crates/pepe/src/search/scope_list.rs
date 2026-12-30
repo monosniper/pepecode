@@ -7,6 +7,7 @@ use pepe_lib::{
     infra::{failure::Failure, util::name},
     search::{
         directories::{ProjectDirectories, split_typed},
+        files::MAX_FILES,
         scope::{ANY_FILE, SearchScope},
     },
 };
@@ -337,7 +338,7 @@ impl Search {
             let files = system.list_project_files(&root, &scope, &|| token.is_needed())?;
             let paths = files.paths.iter().map(|path| path.as_path());
 
-            Ok(Arc::new(ProjectDirectories::new(paths)))
+            Ok((Arc::new(ProjectDirectories::new(paths)), files.is_truncated))
         });
         cx.query(query.in_slot(DIRECTORIES), move |answer| {
             SearchMsg::DirectoriesListed {
@@ -350,7 +351,7 @@ impl Search {
     pub(super) fn directories_listed(
         &mut self,
         root: &Path,
-        answer: Answer<Result<Arc<ProjectDirectories>, Failure>>,
+        answer: Answer<Result<(Arc<ProjectDirectories>, bool), Failure>>,
         cx: &mut Cx<Self>,
     ) {
         if cx
@@ -360,7 +361,11 @@ impl Search {
             return;
         }
         match answer {
-            Answer::Fresh(Ok(directories)) | Answer::Cached(Ok(directories)) => {
+            Answer::Fresh(Ok(listed)) | Answer::Cached(Ok(listed)) => {
+                let (directories, is_truncated) = listed;
+                if is_truncated {
+                    cx.tell(UiText::InDirectory, Phrase::WalkLimit(MAX_FILES));
+                }
                 self.directories = directories;
                 self.update_scope_list(cx);
             }

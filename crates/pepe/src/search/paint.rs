@@ -160,14 +160,14 @@ fn with_files<R>(
         .read::<Project>(&())
         .map_or(String::new(), |root| name(root));
     let row_at = |index: usize| NameRow::File(files.rows[index].row(&root));
-    let placeholder = match (files.names.is_empty(), line.query_field.text().is_empty()) {
+    let placeholder = match (files.names.count() == 0, line.query_field.text().is_empty()) {
         (true, _) => UiText::ReadingFileList,
         (false, true) => UiText::FileNameHint,
         (false, false) => UiText::NothingFound,
     };
     let counter = Phrase::OfFiles {
         found_count: files.rows.len(),
-        files: files.names.len(),
+        files: files.names.count(),
     }
     .to_string();
 

@@ -2,7 +2,10 @@
 //! директории.
 //! Поля строки параметров правятся здесь; их списки - в `scope_list`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use pepe_lib::{
     infra::util::path_after_move,
@@ -565,10 +568,14 @@ impl Search {
         if let Some(scope) = self.scope_fields_mut(cx) {
             scope.move_directory((old, new));
         }
-        for directory in &mut self.recent_scopes.get_mut(cx).directories {
+        let directories = &mut self.recent_scopes.get_mut(cx).directories;
+        for directory in &mut *directories {
             if let Some(path) = path_after_move(Path::new(directory), old, new) {
                 *directory = path.to_string_lossy().into_owned();
             }
         }
+        // Под новым именем директория могла там уже стоять: остаётся та, что искали позже.
+        let mut known = BTreeSet::new();
+        directories.retain(|directory| known.insert(directory.clone()));
     }
 }

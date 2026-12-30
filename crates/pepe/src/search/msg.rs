@@ -6,7 +6,7 @@ use pepe_lib::{infra::failure::Failure, lsp::Program, search::directories::Proje
 use crate::{
     exec::{Reply, view::OpenCause, work::Answer},
     highlighting::msg::FileLineColors,
-    search::view::RecentScopesView,
+    search::{files::ListedNames, view::RecentScopesView},
     servers::msg::ServerResponse,
     system::{ClipboardRead, ProjectMatches, Replacement},
 };
@@ -54,12 +54,13 @@ pub enum SearchMsg {
     /// ответил.
     FilesListed {
         root: PathBuf,
-        answer: Answer<Result<(Vec<String>, bool), Failure>>,
+        answer: Answer<Result<(ListedNames, bool), Failure>>,
     },
     /// Пришли директории проекта `root`, в которых есть файлы для поиска.
     DirectoriesListed {
         root: PathBuf,
-        answer: Answer<Result<Arc<ProjectDirectories>, Failure>>,
+        /// Директории и обрезан ли список файлов, по которому они собраны.
+        answer: Answer<Result<(Arc<ProjectDirectories>, bool), Failure>>,
     },
     /// Узнали, есть ли в проекте набранная директория.
     DirectoryChecked {

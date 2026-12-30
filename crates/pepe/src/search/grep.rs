@@ -48,7 +48,7 @@ use crate::{
         msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
         view::Text,
     },
-    widget::list::{List, Rows},
+    widget::list::{List, Rows, step},
 };
 
 const GREP: RequestSlot = RequestSlot::new("grep");
@@ -483,15 +483,26 @@ impl Search {
         paint::visible_grep_rows(cx.style(), &cx.views())
     }
 
-    /// Исполняет действие списка: шаг или страницу по найденному. Возвращает, относится ли действие
-    /// к списку.
+    /// Исполняет действие списка: шаг или страницу по строкам, где строки файлов пропускаются.
+    /// Возвращает, относится ли действие к списку.
     pub(super) fn handle_grep_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) -> bool {
-        let page = self.visible_grep_rows(cx);
+        // Страница на строку короче видимого: место строки файла занимает найденное за ней.
+        let page = self.visible_grep_rows(cx).saturating_sub(1);
         let target = self.grep().and_then(|(_, grep)| {
-            let count = grep.lines.len();
+            let count = grep.rows.len();
+            let selected_row = entry_of(&grep.rows, grep.list.selected());
+            let is_file = |row: usize| matches!(grep.rows[row], ResultRow::File(..));
+            let row = step(
+                action,
+                selected_row,
+                Rows::Even { count, page },
+                false,
+                is_file,
+            )?;
 
-            grep.list
-                .step(action, Rows::Even { count, page }, false, |_| false)
+            match grep.rows[row] {
+                ResultRow::Hit(index) | ResultRow::File(index, _) => Some(index),
+            }
         });
         if let Some(index) = target {
             self.select_match(index, cx);
@@ -506,8 +517,14 @@ impl Search {
         if let Some(grep) = self.grep_mut(cx) {
             let count = grep.rows.len();
             grep.list.select_without_scroll(index);
-            let row = entry_of(&grep.rows, index);
-            grep.list.show(row, Rows::Even { count, page }, now);
+            let (row, rows) = (entry_of(&grep.rows, index), Rows::Even { count, page });
+            // Вместе с первой строкой файла видно и его имя.
+            if let Some(above) = row.checked_sub(1)
+                && matches!(grep.rows.get(above), Some(ResultRow::File(..)))
+            {
+                grep.list.show(above, rows, now);
+            }
+            grep.list.show(row, rows, now);
         }
         self.show_preview(cx);
     }
