@@ -17,6 +17,7 @@ use pepe_ui::{
 use super::{
     Search,
     line::{SearchLine, SearchMode},
+    view::SearchKind,
 };
 use crate::{
     exec::{Cx, ViewReader, view::OpenCause},
@@ -100,8 +101,8 @@ impl Search {
         }
     }
 
-    /// Открывает окошко символов файла, а открытое закрывает. Если символов у файла нет, вместо
-    /// окошка причина стоит в строке статуса.
+    /// Открывает окошко символов файла с выделенным искомым, а открытое закрывает. Если символов у
+    /// файла нет, вместо окошка причина стоит в строке статуса.
     pub(super) fn open_file_symbols(&mut self, cause: OpenCause, cx: &mut Cx<Self>) {
         if self.file_symbols().is_some() {
             return self.close(cx);
@@ -118,9 +119,10 @@ impl Search {
             path,
             ..FileSymbolSearch::default()
         };
+        let query = self.query_from_selection(SearchKind::FileSymbol, cx);
         self.open(
             cause,
-            (String::new(), None),
+            (query.unwrap_or_default(), None),
             SearchMode::FileSymbol(symbols),
             cx,
         );

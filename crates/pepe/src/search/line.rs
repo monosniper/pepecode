@@ -35,6 +35,20 @@ use crate::{
     },
 };
 
+/// Искомое, с которым открывается строка.
+pub(super) enum StartQuery {
+    /// Выделенное в тексте; в поле оно выделено целиком.
+    Selected(String),
+    /// Прежнее, а у окошек поиска по имени пустое.
+    Former(String),
+}
+
+impl Default for StartQuery {
+    fn default() -> Self {
+        StartQuery::Former(String::new())
+    }
+}
+
 pub(super) struct SearchLine {
     /// Номер строки: по нему прочитанное из буфера обмена попадает в ту строку, что его просила.
     pub(super) number: u64,
@@ -178,7 +192,7 @@ pub(crate) const ACTS: [&[KeyAction]; 5] = [
 impl SearchLine {
     pub(super) fn new(
         (number, cause): (u64, OpenCause),
-        text: String,
+        query: StartQuery,
         replacement: Option<String>,
         flags: SearchFlags,
         mode: SearchMode,
@@ -186,7 +200,10 @@ impl SearchLine {
         SearchLine {
             number,
             cause,
-            query_field: Field::new(text),
+            query_field: match query {
+                StartQuery::Selected(text) => Field::new_selected(text),
+                StartQuery::Former(text) => Field::new(text),
+            },
             // Пустое поле замены получает фокус сразу.
             replace_focused: replacement.as_ref().is_some_and(String::is_empty),
             replacement_field: replacement.map(Field::new),

@@ -22,7 +22,7 @@ use super::{
     Search,
     line::{SearchLine, SearchMode},
     msg::{SearchMsg, SymbolTarget},
-    view::TYPING_DELAY,
+    view::{SearchKind, TYPING_DELAY},
 };
 use crate::{
     exec::{
@@ -203,8 +203,8 @@ impl Search {
         (!typed_text.is_empty()).then_some(typed_text)
     }
 
-    /// Открывает окошко поиска символа, а открытое закрывает. Если искать некому, вместо окошка
-    /// причина стоит в строке статуса.
+    /// Открывает окошко поиска символа с выделенным искомым, а открытое закрывает. Если искать некому,
+    /// вместо окошка причина стоит в строке статуса.
     pub(super) fn open_symbols(&mut self, cause: OpenCause, cx: &mut Cx<Self>) {
         if self.symbols().is_some() {
             return self.close(cx);
@@ -223,12 +223,14 @@ impl Search {
                 .collect(),
             ..SymbolSearch::default()
         };
+        let query = self.query_from_selection(SearchKind::Symbol, cx);
         self.open(
             cause,
-            (String::new(), None),
+            (query.unwrap_or_default(), None),
             SearchMode::Symbol(symbols),
             cx,
         );
+        self.schedule_symbol_search(cx);
     }
 
     /// Набрано другое: прежние вопросы отменяются, а новые уйдут серверам после паузы в наборе. До
