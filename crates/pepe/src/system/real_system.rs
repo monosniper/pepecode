@@ -61,9 +61,9 @@ use super::{
     CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp, FormatError,
     FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InfoRefusal,
     InstallResult, Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest,
-    ProjectMatches, ProjectQuery, Replacement, RequestInfo, Requirement, RescuedFiles, ReviewCopy,
-    SaveDialog, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive, UpdateSetup,
-    UserResult, WakeFn, WatchEvent, WriteError, clipboard::SystemClipboard,
+    ProjectMatches, ProjectQuery, Replacement, RequestHead, RequestInfo, Requirement, RescuedFiles,
+    ReviewCopy, SaveDialog, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive,
+    UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError, clipboard::SystemClipboard,
     folder_watcher::FolderWatcher, is_web_address, project, server_processes::ServerProcesses,
     store,
 };
@@ -159,6 +159,23 @@ impl Trash for RealSystem {
 /// Срок переключения ветки: большой проект и файлы LFS пишутся на диск долго, а прерванный переход
 /// оставил бы часть файлов от одной ветки, часть от другой.
 const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// Токен узла запроса; `gitlab` - узел из настроек. Открытый проект виден и без токена, поэтому
+/// отказ связки ключей уходит только в журнал.
+fn request_token(request: &MergeRequest, gitlab: &str) -> Option<String> {
+    let token = tokens::token(&request.host, request.host == gitlab);
+
+    token
+        .inspect_err(|error| {
+            log!(
+                "токен узла {} не прочитан: {}",
+                request.host,
+                error.full_text()
+            )
+        })
+        .ok()
+        .flatten()
+}
 
 impl System for RealSystem {
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>> {
@@ -467,23 +484,21 @@ impl System for RealSystem {
         gitlab: &str,
         on_asked: &dyn Fn(),
     ) -> Result<Option<RequestInfo>, InfoRefusal> {
-        // Открытый проект виден и без токена.
-        let token = tokens::token(&request.host, request.host == gitlab)
-            .inspect_err(|error| {
-                log!(
-                    "токен узла {} не прочитан: {}",
-                    request.host,
-                    error.full_text()
-                )
-            })
-            .ok()
-            .flatten();
-
+        let token = request_token(request, gitlab);
         if token.is_some() {
             on_asked();
         }
 
         merge_requests::ask_info(request, token.as_deref())
+    }
+
+    fn request_head(
+        &self,
+        root: Option<&Path>,
+        request: &MergeRequest,
+        gitlab: &str,
+    ) -> Result<RequestHead, InfoRefusal> {
+        merge_requests::ask_head(root, request, request_token(request, gitlab).as_deref())
     }
 
     fn prepare_request(
