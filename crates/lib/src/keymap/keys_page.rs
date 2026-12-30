@@ -544,14 +544,14 @@ fn taken_defaults(keymap: &Bindings, action: KeyAction) -> Vec<Shortcut> {
     shortcuts.iter().copied().filter(is_taken).collect()
 }
 
-/// Изменённые действия, которым в контекстах действия `action` назначены сочетания `shortcuts`.
+/// Действия, которым пользователь назначил сочетания `shortcuts` в контекстах действия `action`.
 fn holders(keymap: &Bindings, action: KeyAction, shortcuts: &[Shortcut]) -> Vec<KeyAction> {
     let contexts = changeable(action).map_or(&[][..], |row| row.contexts);
     let mut actions = Vec::new();
     for binding in keymap.table() {
         if shortcuts.contains(&binding.shortcut)
             && binding.act != action
-            && keymap.is_changed(binding.act)
+            && keymap.is_assigned(binding.act)
             && contexts.contains(&binding.context)
             && !actions.contains(&binding.act)
         {
@@ -571,7 +571,7 @@ pub fn reset_all(info: KeymapInfo) -> Values {
     };
 
     (KeyAction::ALL.iter())
-        .filter(|action| info.keymap.is_changed(**action) || has_problem(action))
+        .filter(|action| info.keymap.is_assigned(**action) || has_problem(action))
         .map(|action| (format!("key.{}", action.id()), None))
         .collect()
 }

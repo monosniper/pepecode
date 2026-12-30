@@ -504,16 +504,24 @@ impl Bindings {
         shortcuts_in(&self.table(), action)
     }
 
-    /// Изменено ли действие пользователем.
-    pub fn is_changed(&self, action: KeyAction) -> bool {
+    /// Назначил ли пользователь действию сочетания сам, хотя бы и те же, что по умолчанию: другому
+    /// действию они уже не достанутся.
+    pub fn is_assigned(&self, action: KeyAction) -> bool {
         self.override_for(action).is_some()
     }
 
-    /// Назначает действию сочетания `shortcuts` вместо прежних. Список, равный умолчанию, снимает
-    /// переопределение.
+    /// Отличаются ли сочетания действия, назначенные пользователем, от умолчания.
+    pub fn is_changed(&self, action: KeyAction) -> bool {
+        (self.override_for(action).zip(changeable(action)))
+            .is_some_and(|(shortcuts, row)| shortcuts != row.shortcuts)
+    }
+
+    /// Назначает действию сочетания `shortcuts` вместо прежних. Из нескольких причин отказа
+    /// называется та, которую замена у другого действия не уберёт.
     pub fn set(&mut self, action: KeyAction, shortcuts: Vec<Shortcut>) -> Result<(), BindError> {
         let row = changeable(action).ok_or(BindError::NotChangeable(action))?;
         let table = self.table();
+        let mut collision = None;
         for &shortcut in &shortcuts {
             for &context in row.contexts {
                 let has_no_modifiers = !shortcut.mods.has(Mods::CTRL)
@@ -531,8 +539,8 @@ impl Bindings {
                     if binding.fixed {
                         return Err(BindError::TakenByFixed(shortcut, context));
                     }
-                    if self.is_changed(binding.act) {
-                        return Err(BindError::Collision {
+                    if self.is_assigned(binding.act) {
+                        collision.get_or_insert(BindError::Collision {
                             shortcut,
                             context,
                             first: binding.act,
@@ -541,10 +549,11 @@ impl Bindings {
                 }
             }
         }
-        self.overrides.retain(|(other, _)| *other != action);
-        if shortcuts != row.shortcuts {
-            self.overrides.push((action, shortcuts));
+        if let Some(collision) = collision {
+            return Err(collision);
         }
+        self.overrides.retain(|(other, _)| *other != action);
+        self.overrides.push((action, shortcuts));
 
         Ok(())
     }

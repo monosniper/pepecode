@@ -66,6 +66,36 @@ mod tests {
         assert_eq!(Shortcut::new(Mods::NONE, NumAdd).to_string(), "Num+");
     }
 
+    /// Сочетание, занятое навсегда, важнее того, которое можно забрать у другого действия.
+    #[test]
+    fn fixed_shortcut_is_named_before_a_collision() {
+        let shift_up = Shortcut::new(Mods::SHIFT, Up);
+        let mut bindings = Bindings::default();
+        bindings.set(KeyAction::FindCase, vec![shift_up]).unwrap();
+        assert_eq!(
+            bindings.set(KeyAction::ListOpenAside, vec![shift_up]),
+            Err(BindError::TakenByFixed(shift_up, Context::Tree))
+        );
+    }
+
+    /// Строка настроек, в которой то же, что по умолчанию, - всё равно назначение.
+    #[test]
+    fn default_shortcut_assigned_by_the_user_is_not_taken() {
+        let mut bindings = Bindings::default();
+        let own = bindings.shortcuts(KeyAction::EditDuplicate);
+        bindings.set(KeyAction::EditDuplicate, own.clone()).unwrap();
+        assert!(!bindings.is_changed(KeyAction::EditDuplicate));
+        assert_eq!(
+            bindings.set(KeyAction::ViewWrap, own.clone()),
+            Err(BindError::Collision {
+                shortcut: own[0],
+                context: Context::Editor,
+                first: KeyAction::EditDuplicate,
+            })
+        );
+        assert_eq!(bindings.shortcuts(KeyAction::EditDuplicate), own);
+    }
+
     #[test]
     fn shortcut_is_read_as_the_interface_shows_it() {
         for key in KeyName::all() {
