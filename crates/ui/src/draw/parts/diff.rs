@@ -12,7 +12,7 @@ use pepe_core::{
 use super::{GhostButton, Painter};
 use crate::{
     draw::{
-        Face, Fit, HAIRLINE_ALPHA, Icon, LineColors, PixelRect, Rect, Size, UiStyle,
+        Face, Fit, HAIRLINE_ALPHA, Icon, Label, LineColors, PixelRect, Rect, Size, UiStyle,
         code::{NOTE_MIN, note_left, sign_width},
     },
     syntax::FileHighlight,
@@ -519,7 +519,8 @@ impl DiffView<'_> {
                     (painter.out).round(edges, (line_top, line_height), radius, word_fill);
                 }
             }
-            (painter.out).code(&laid_line, (-shift, line_top), theme.text, colors);
+            let code = Label::scrolled(&laid_line, (-shift, line_top), (clip.width, clip.height));
+            painter.out.code_label(&code, theme.text, colors);
         });
         let is_hovered =
             matches!(self.hovered, Some(DiffSpot::Removed { line: it, .. }) if it == line);

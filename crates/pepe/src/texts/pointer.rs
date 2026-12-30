@@ -209,25 +209,24 @@ impl RowLayout<'_> {
         rect: Rect,
     ) -> Option<TooltipContent> {
         let (width, y) = (rect.area().width, at.y - rect.y);
-        let (text, line, left, top) = match self.removed_line(decorations, y) {
+        let (text, label, left, top) = match self.removed_line(decorations, y) {
             Some(removed_line) => {
-                let (text, line, (left, _)) =
-                    self.removed_note(decorations, removed_line, width)?;
+                let (text, label, left) = self.removed_note(decorations, removed_line, width)?;
 
-                (text, line, left, removed_line.1)
+                (text, label, left, removed_line.1)
             }
             None => {
                 let row = self.row_at_height(y)?;
-                let (line, (left, _)) = self.note(decorations, &row, width)?;
+                let (label, left) = self.note(decorations, &row, width)?;
                 let (_, text) = decorations.line_end_note.as_ref()?;
 
-                (text.clone(), line, left, row.top)
+                (text.clone(), label, left, row.top)
             }
         };
         let note_rect = Rect::new(
             rect.x + f64::from(left),
             rect.y + f64::from(top),
-            f64::from(line.width()),
+            f64::from(label.width()),
             self.grid.line as f64,
         );
 

@@ -3,7 +3,9 @@
 use std::{ops::Range, sync::Arc};
 
 use super::{GhostButton, Painter};
-use crate::draw::{Face, Fit, FloatingShape, Icon, Line, LineColors, PixelRect, Rect, UiStyle};
+use crate::draw::{
+    Face, Fit, FloatingShape, Icon, Label, Line, LineColors, PixelRect, Rect, UiStyle,
+};
 
 /// Размеры при масштабе 1: шапка, её кнопки, поля и черта между ними, поля прежнего текста, колонки
 /// номера и знака, скругление слова.
@@ -261,13 +263,22 @@ impl ChangeCard<'_> {
             height: (visible_bottom - visible_top) as usize,
         };
         let first = top.max(0.0) as usize;
+        let rows = || {
+            let rows = self
+                .lines
+                .iter()
+                .enumerate()
+                .skip(first)
+                .map(|(index, old)| {
+                    let offset = ((index as f64 - top) * line_height as f64).round() as i32;
+
+                    (index, body_top - visible_top + offset, old)
+                });
+
+            rows.take_while(|(_, row_top, _)| *row_top < body.height as i32)
+        };
         painter.viewport(body, |painter| {
-            for (index, old) in self.lines.iter().enumerate().skip(first) {
-                let offset = ((index as f64 - top) * line_height as f64).round() as i32;
-                let row_top = body_top - visible_top + offset;
-                if row_top >= body.height as i32 {
-                    break;
-                }
+            for (index, row_top, _) in rows() {
                 painter
                     .out
                     .fill((0.0, width), row_top, line_height, theme.removed);
@@ -277,25 +288,44 @@ impl ChangeCard<'_> {
                 painter.row_aside((Face::Small, &number), number_row, theme.dim);
                 let sign_edges = (painter.scaled(NUMBER), painter.scaled(NUMBER + SIGN));
                 painter.write_centered((Face::Code, "−"), row_of(sign_edges), theme.deleted);
-                self.paint_line(painter, old, row_top);
+            }
+        });
+        // Код уходит за правый край, а колонок номеров и знаков не задевает.
+        let code_left = painter.scaled(NUMBER + SIGN).round() as usize;
+        let code_area = PixelRect {
+            left: body.left + code_left,
+            width: body.width.saturating_sub(code_left),
+            ..body
+        };
+        painter.viewport(code_area, |painter| {
+            for (_, row_top, old) in rows() {
+                self.paint_line(painter, old, row_top, (code_area.width, code_area.height));
             }
         });
     }
 
-    fn paint_line(&self, painter: &mut Painter, old: &OldLine, row_top: i32) {
+    fn paint_line(
+        &self,
+        painter: &mut Painter,
+        old: &OldLine,
+        row_top: i32,
+        viewport: (usize, usize),
+    ) {
         let theme = painter.style.theme;
         let line = self.lay(painter, old);
-        let left = painter.scaled(NUMBER + SIGN);
         let (_, fill) = theme.changed_words();
         for (from, to) in (old.words.iter())
             .flat_map(|word| line.char_ranges(word.start, word.end))
             .collect::<Vec<_>>()
         {
-            let edges = (left + from, left + to);
+            let edges = (from, to);
             let radius = painter.scaled(WORD_RADIUS);
             let rows = (row_top, painter.style.line());
             painter.out.round(edges, rows, radius, fill);
         }
-        (painter.out).code(&line, (left, row_top), theme.text, old.colors.clone());
+        let code = Label::scrolled(&line, (0.0, row_top), viewport);
+        painter
+            .out
+            .code_label(&code, theme.text, old.colors.clone());
     }
 }

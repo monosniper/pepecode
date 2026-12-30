@@ -6,8 +6,8 @@ use std::{ops::Range, sync::Arc, time::Instant};
 use pepe_core::TextPosition;
 use pepe_ui::{
     draw::{
-        DrawList, Face, FieldLayout, Fit, FloatingShape, LineColors, PixelRect, Rect, UiStyle,
-        parts::Painter,
+        DrawList, Face, FieldLayout, Fit, FloatingShape, Label, LineColors, PixelRect, Rect,
+        UiStyle, parts::Painter,
     },
     keys::KeyAction,
     text::{Phrase, UiText, t},
@@ -127,7 +127,7 @@ impl RenameField {
                 let pieces = pieces(row, &names);
                 if !pieces.is_empty() {
                     let field = field_layout.rect;
-                    let edges = (field.right() - clip.left as f32, clip.width as f32);
+                    let edges = (field.right() - clip.left as f32, (clip.width, clip.height));
                     self.paint_row(painter, (row, grid), &pieces, edges, (text, views));
                 }
             }
@@ -140,7 +140,7 @@ impl RenameField {
         painter: &mut Painter,
         (row, grid): (&Row, Grid),
         pieces: &[Piece],
-        (field_right, width): (f32, f32),
+        (field_right, size): (f32, (usize, usize)),
         (text, views): (&crate::texts::view::TextView, &ViewReader),
     ) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
@@ -154,7 +154,7 @@ impl RenameField {
             true => theme.current,
             false => theme.background,
         };
-        let edges = (left, width);
+        let edges = (left, size.0 as f32);
         painter.out.fill(edges, row.top, grid.line, background);
         for piece in pieces {
             if piece.is_name && is_own_row && piece.chars.start == self.start.column {
@@ -183,9 +183,8 @@ impl RenameField {
                     base: 0,
                 },
             });
-            painter
-                .out
-                .code(&laid_line, (left, row.top), theme.text, tint);
+            let code = Label::scrolled(&laid_line, (left, row.top), size);
+            painter.out.code_label(&code, theme.text, tint);
             left += laid_line.width();
         }
     }

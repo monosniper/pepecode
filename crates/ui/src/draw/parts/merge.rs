@@ -5,7 +5,8 @@ use pepe_core::merge_result::MergeSide;
 
 use super::{FilledButton, FilledButtonKind, GhostButton, Painter, RowState, diff::MAX_LINE_LEN};
 use crate::draw::{
-    Face, Fit, FloatingShape, HAIRLINE_ALPHA, Icon, LineColors, LineFill, PixelRect, Rect, Size,
+    Face, Fit, FloatingShape, HAIRLINE_ALPHA, Icon, Label, LineColors, LineFill, PixelRect, Rect,
+    Size,
 };
 
 /// Размеры при масштабе 1: поля вокруг окна, шапка, ряд файлов, ряд с переходом, пояснения цветов,
@@ -553,7 +554,9 @@ impl MergeView<'_> {
                         true => (theme.dim, None),
                         false => (theme.text, line.colors.clone()),
                     };
-                    (painter.out).code(&laid_line, (-shift, top), color, colors);
+                    let size = (clip.width, clip.height);
+                    let code = Label::scrolled(&laid_line, (-shift, top), size);
+                    painter.out.code_label(&code, color, colors);
                     if line.is_refused && laid_line.width() > 0.0 {
                         let middle = top + line_height as i32 / 2;
                         let thickness = scale.size(1.0);
