@@ -272,7 +272,7 @@ impl ViewerTab {
                         false => 0,
                     };
                     painter.image(size, picture_tab.view(size, frame), hovered);
-                    painter.view_pill(&info_text(path, picture_tab, bytes));
+                    painter.view_pill(&info_text(path, picture_tab, bytes), area.width);
                 }
                 TabContent::Archive(archive_tab) => {
                     let name = name(path);

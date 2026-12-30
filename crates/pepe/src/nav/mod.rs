@@ -23,7 +23,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::{DrawList, Face, TooltipLabel, UiStyle},
+    draw::{DrawList, UiStyle, text_tooltip},
     text::{Phrase, shown, t},
 };
 
@@ -493,13 +493,9 @@ impl Component for Nav {
         let (Some(hint), Some(window)) = (self.hint.get(&()), views.read::<Window>(&())) else {
             return;
         };
-        let tooltip = TooltipLabel {
-            face: Face::Caption,
-            text: &hint.text,
-            hint: "",
-        };
         let window = Rect::new(0.0, 0.0, window.width, window.height);
-        tooltip.draw_below(out, style, views.fonts(), rect.area(), window.area());
+        let places = (rect.area(), window.area());
+        text_tooltip(out, (style, views.fonts()), &hint.text, places);
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {

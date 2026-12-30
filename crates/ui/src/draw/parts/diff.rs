@@ -12,7 +12,7 @@ use pepe_core::{
 use super::{GhostButton, Painter};
 use crate::{
     draw::{
-        Face, HAIRLINE_ALPHA, Icon, LineColors, PixelRect, Rect, Size, UiStyle,
+        Face, Fit, HAIRLINE_ALPHA, Icon, LineColors, PixelRect, Rect, Size, UiStyle,
         code::{NOTE_MIN, note_left, sign_width},
     },
     syntax::FileHighlight,
@@ -463,18 +463,17 @@ impl DiffView<'_> {
         let number_column = number_width(painter, line_count);
         let mut left = column.left;
         for number in numbers {
+            let number_edges = (left, left + number_column - painter.scaled(NUMBER_PAD));
             left += number_column;
             if let Some(number) = number {
                 let label = (self.first_line + number + 1).to_string();
-                let label_left =
-                    left - painter.scaled(NUMBER_PAD) - painter.width(Face::Small, &label);
-                let label_top = scale.centered(Face::Small, top, line_height);
-                painter.write(Face::Small, &label, (label_left, label_top), theme.dim);
+                let row = (number_edges, top, line_height);
+                painter.row_aside((Face::Small, &label), row, theme.dim);
             }
         }
         if let Some((sign, color)) = sign {
-            let sign_left = left + (sign_column(painter) - painter.width(Face::Code, sign)) / 2.0;
-            painter.write(Face::Code, sign, (sign_left, top), color);
+            let edges = (left, left + sign_column(painter));
+            painter.write_centered((Face::Code, sign), (edges, top, line_height), color);
         }
         left += sign_column(painter);
         let Some(line) = numbers.iter().rev().flatten().next().copied() else {
@@ -545,9 +544,9 @@ impl DiffView<'_> {
         if available_width < NOTE_MIN * cell {
             return;
         }
-        let label = (painter.fonts).fit(Face::Caption, note, available_width, scale);
-        let label_top = scale.centered(Face::Caption, top, painter.style.line());
-        (painter.out).text(&label, (left, label_top), painter.style.theme.dim);
+        let row = ((left, left + available_width), top, painter.style.line());
+        let color = painter.style.theme.dim;
+        painter.write_row((Face::Caption, note), row, Fit::CutEnd, color);
     }
 
     fn paint_fold(
@@ -567,8 +566,8 @@ impl DiffView<'_> {
         painter.icon(Icon::ChevronDown, Size::S12, (left, top, height), color);
         let label = Phrase::UnchangedLines(count).to_string();
         let left = left + scale.icon(Size::S12) + painter.scaled(FOLD_GAP);
-        let at = (left, scale.centered(Face::Caption, top, height));
-        painter.write(Face::Caption, &label, at, color);
+        let row = ((left, width), top, height);
+        painter.write_row((Face::Caption, &label), row, Fit::CutEnd, color);
     }
 
     /// Обводит изменение под указателем рамкой и рисует у него кнопку отката.

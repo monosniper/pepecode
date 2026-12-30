@@ -11,8 +11,8 @@ use super::{
 };
 use crate::{
     draw::{
-        DEFAULT_STYLE, DrawList, Face, Fonts, Icon, Item, PixelRect, Rect, TooltipLabel, UiStyle,
-        divider,
+        DEFAULT_STYLE, DrawList, Face, Fonts, Icon, Item, PixelRect, Rect, Signature, TooltipLabel,
+        UiStyle, divider,
         label_check::{LabelFault, check_labels},
         layout::DividerState,
     },
@@ -240,6 +240,51 @@ fn size_of_a_dragged_divider_stays_in_the_window() {
             list.items().iter().filter(|item| has_surface(item)).count(),
             2
         );
+    }
+}
+
+/// Подпись функции шире окна переносится, а подпись под указателем и подсказка кнопки кончаются
+/// многоточием.
+#[test]
+fn long_tooltips_stay_in_the_window() {
+    let label = "разобрать(путь: &Path, содержимое: String, наблюдатель: &mut Watcher) -> Разбор";
+    let active = label.find('с').map(|byte| label[..byte].chars().count());
+    let signature = Signature {
+        label,
+        active: active.map(|start| start..start + 18),
+        hint: "1 из 3",
+    };
+    let shown_text = |list: &DrawList| -> String {
+        let is_letter = |ch: &char| !ch.is_whitespace();
+        let texts = list.texts().into_iter();
+
+        texts
+            .flat_map(|it| it.text.chars().filter(is_letter).collect::<Vec<_>>())
+            .collect()
+    };
+    for width in [150, 260, 500, 900] {
+        let window = (width, 300);
+        let (list, faults) = drawn(window, |painter| {
+            let look = (painter.style, painter.fonts);
+            let rect = signature.rect((200.0, 200.0), area(window), look.0, look.1);
+            signature.paint(painter.out, look.0, look.1, rect);
+        });
+        assert!(faults.is_empty(), "{width}: {faults:?}");
+        let whole: String = label.chars().filter(|ch| !ch.is_whitespace()).collect();
+        assert!(shown_text(&list).starts_with(&whole), "{width}");
+        let tooltip = TooltipLabel {
+            face: Face::Body,
+            text: LONG_NAME,
+            hint: "· Ctrl+P",
+        };
+        for left in [0, width / 2, width - 10] {
+            let (list, faults) = drawn(window, |painter| {
+                let look = (painter.style, painter.fonts);
+                tooltip.paint(painter.out, look, (left as f32, 20), width);
+            });
+            assert!(faults.is_empty(), "{width}, {left}: {faults:?}");
+            assert_eq!(shown_text(&list).contains('…'), width < 900);
+        }
     }
 }
 

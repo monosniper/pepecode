@@ -1,12 +1,10 @@
 //! Пустой редактор проекта: приглушённый значок приложения, надпись "Нет открытых файлов" и кнопки
 //! поиска с их сочетаниями.
 
-use std::sync::Arc;
-
 use super::{GhostButton, Painter};
 use crate::{
     draw::{
-        Face, Item, Line, PixelRect, Rect,
+        Face, Fit, Item, PixelRect, Rect,
         parts::welcome::{EMPTY_GAP, EMPTY_KEYS, KEY_COLUMN_GAP, KEY_ROW, KEY_ROW_GAP, QUIET_LOGO},
     },
     keys::KeyAction,
@@ -18,7 +16,9 @@ use crate::{
 /// раскладке нет.
 pub struct NoFilesLayout {
     pub logo: Option<Rect>,
-    title: Option<(Arc<Line>, (f32, i32))>,
+    /// Верх заголовка, если ему есть место, и ширина области.
+    title_top: Option<i32>,
+    width: f32,
     /// Кнопки действий: место кнопки, верх строки в ней, подпись, действие.
     rows: Vec<(Rect, i32, UiText, KeyAction)>,
     /// Левый край подписей и правый край строк.
@@ -63,9 +63,7 @@ impl NoFilesLayout {
             height: logo_side,
         });
         let mut next_top = top + logo_height;
-        let title = (painter.fonts).fit(Face::Title, t(UiText::NoOpenFiles), area_width, scale);
-        let title_at = (center - title.width() / 2.0, next_top as i32);
-        let title = (next_top + title_height <= area_height).then_some((title, title_at));
+        let title_top = (next_top + title_height <= area_height).then_some(next_top as i32);
         next_top += title_height + gap;
         let max_width = |widths: [f32; EMPTY_KEYS.len()]| widths.into_iter().fold(0.0, f32::max);
         let labels_width =
@@ -98,7 +96,8 @@ impl NoFilesLayout {
 
         NoFilesLayout {
             logo,
-            title,
+            title_top,
+            width: area_width,
             rows: (rows.into_iter())
                 .filter(|(rect, ..)| fits_height(rect))
                 .collect(),
@@ -137,10 +136,12 @@ impl NoFilesLayout {
                 at: (rect.left as usize, rect.top as usize),
             });
         }
-        if let Some((title, at)) = &self.title {
-            painter.out.text(title, *at, theme.text);
-        }
         let scale = painter.style.scale;
+        if let Some(top) = self.title_top {
+            let row = ((0.0, self.width), top, scale.line(Face::Title));
+            let title = (Face::Title, t(UiText::NoOpenFiles));
+            painter.write_centered(title, row, theme.text);
+        }
         let row_height = scale.size(KEY_ROW);
         for &(rect, top, label, action) in &self.rows {
             let ghost = GhostButton {
@@ -152,10 +153,8 @@ impl NoFilesLayout {
                 disabled: false,
             };
             let color = painter.ghost(ghost, theme.muted);
-            let at = (self.edges.0, scale.centered(Face::Body, top, row_height));
-            let max_width = self.edges.1 - self.edges.0;
-            let label = (painter.fonts).fit(Face::Body, t(label), max_width, scale);
-            painter.out.text(&label, at, color);
+            let row = (self.edges, top, row_height);
+            painter.write_row((Face::Body, t(label)), row, Fit::CutEnd, color);
             if self.has_keys {
                 let left = self.edges.1 - painter.kbd_width(action);
                 painter.kbd(action, (left, top, row_height), None);

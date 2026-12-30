@@ -148,8 +148,8 @@ impl Painter<'_> {
         }
     }
 
-    /// Рисует плашку сведений `text` в левом верхнем углу просмотра.
-    pub fn view_pill(&mut self, text: &str) {
+    /// Рисует плашку сведений `text` в левом верхнем углу просмотра шириной `width`.
+    pub fn view_pill(&mut self, text: &str, width: usize) {
         if !text.is_empty() {
             let scale = self.style.scale;
             let at = (self.scaled(PILL_MARGIN), scale.size(PILL_MARGIN) as i32);
@@ -158,7 +158,7 @@ impl Painter<'_> {
                 text,
                 hint: "",
             };
-            label.paint(self.out, self.style, self.fonts, at);
+            label.paint(self.out, (self.style, self.fonts), at, width);
         }
     }
 
