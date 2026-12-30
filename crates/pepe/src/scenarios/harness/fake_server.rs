@@ -1,6 +1,5 @@
 //! Поддельные серверы языков: что им послали и что они отвечают.
 
-use pepe_ui::text::UiText;
 use std::{
     collections::BTreeMap,
     ops::ControlFlow,
@@ -16,7 +15,6 @@ use lsp_types::{
 use pepe_core::Snapshot;
 use pepe_lib::{
     diag::Problem,
-    infra::failure::Failure,
     lsp::{self, server_progress::WorkTokens},
 };
 use serde_json::{Value, json};
@@ -340,10 +338,7 @@ impl Harness {
             .retain(|(reply_method, _)| reply_method != method);
         let replies = &mut state.scripted_replies;
         replies.retain(|(reply_method, _)| reply_method != method);
-        replies.push((
-            method.into(),
-            reply.map_err(|error| Failure::new(UiText::ServerRefused, error)),
-        ));
+        replies.push((method.into(), reply.map_err(Into::into)));
     }
 
     /// Ответ сервера на вопрос `method` считает `compute` по параметрам вопроса.

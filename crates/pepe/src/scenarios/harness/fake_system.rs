@@ -186,7 +186,7 @@ pub(super) struct FakeState {
     /// Что сервер отвечает на приветствие; `None` - молчит.
     pub(super) capabilities: Option<Value>,
     /// Ответы, которые задал сценарий: метод и ответ или текст отказа.
-    pub(super) scripted_replies: Vec<(String, Result<Value, Failure>)>,
+    pub(super) scripted_replies: Vec<(String, Result<Value, String>)>,
     /// Ответы, которые сценарий считает по параметрам вопроса.
     pub(super) computed_replies: Vec<(String, ComputeReply)>,
     /// Вопросы серверам: метод и параметры.
@@ -248,7 +248,7 @@ pub(super) struct FakeState {
     /// Файл, который выберут в окне выбора программы.
     pub(super) chosen_program: Option<PathBuf>,
     /// Ответы системного окна сохранения по порядку; без них пользователь отказывается.
-    pub(super) save_dialog_answers: VecDeque<Result<Option<PathBuf>, Failure>>,
+    pub(super) save_dialog_answers: VecDeque<Result<Option<PathBuf>, String>>,
     /// С чем открывали системное окно сохранения.
     pub(super) save_dialogs: Vec<SaveDialog>,
     /// Чтение и запись каталога состояния паникуют.
@@ -492,7 +492,7 @@ impl System for FakeSystem {
 
         let answer = state.save_dialog_answers.pop_front().unwrap_or(Ok(None));
 
-        answer.map_err(|error| no_dialog(&error.raw_text()))
+        answer.map_err(|error| no_dialog(&error))
     }
 
     fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, Failure> {

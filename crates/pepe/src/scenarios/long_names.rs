@@ -5,7 +5,6 @@
 use std::fs;
 
 use pepe_lib::{infra::util::write_program, keymap::key_press::press::of, lsp};
-use pepe_ui::text::{UiText, t};
 use serde_json::json;
 
 use super::{
@@ -115,7 +114,7 @@ fn changes_hold_long_names() {
     });
 }
 
-/// Сервер отказал: уведомление называет ветку, а вывод git - длинный.
+/// Сервер отказал: сообщение стоит в строке рядом с длинным путём, а вывод git - длинный.
 #[test]
 fn refused_push_holds_long_names() {
     press_everything(|h| {
@@ -131,13 +130,13 @@ fn refused_push_holds_long_names() {
         );
         press(h, "Ctrl+Shift+K");
         press(h, "Enter");
-        let toasts = AreaKey {
-            component: ComponentId::Vcs,
-            area: AreaId::Toasts,
+        assert!(h.notice().is_some(), "сказано об отказе");
+        press(h, "Ctrl+Alt+E");
+        let output = AreaKey {
+            component: ComponentId::Status,
+            area: AreaId::Output,
         };
-        assert!(h.is_visible(&toasts), "уведомление об отказе");
-        h.click_label(&toasts, t(UiText::GitOutputButton));
-        h.settle();
+        assert!(h.is_visible(&output), "вывод git");
     });
 }
 

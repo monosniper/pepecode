@@ -1,11 +1,9 @@
 //! Чем сценарий управляет в поддельной системе и что узнаёт о её работе.
 
-use pepe_ui::text::UiText;
 use std::{fs, path::PathBuf, time::Duration};
 
 use pepe_lib::{
     format::FormatJob,
-    infra::failure::Failure,
     session::rescue_files::{WindowCopies, decode_utf8, read_all},
 };
 
@@ -244,7 +242,7 @@ impl Harness {
     /// Чем кончится следующее из ещё не отвеченных системных окон сохранения: выбранный файл, `None` -
     /// отказ, ошибка - окно не открылось.
     pub fn answer_save_dialog(&self, answer: Result<Option<PathBuf>, &str>) {
-        let answer = answer.map_err(|error| Failure::new(UiText::NoSaveDialog, error));
+        let answer = answer.map_err(str::to_owned);
         self.system.state().save_dialog_answers.push_back(answer);
     }
 
