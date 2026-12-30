@@ -107,7 +107,9 @@ impl HoverCard {
             (text_width(Face::Body, text) + icon_column).min(max_prose_width)
         });
         let blocks = card_blocks(rows);
-        for block in &blocks {
+        // В блоке не меньше строки, поэтому следующие за этими в карточку уже не попадут.
+        let shown_lines = MAX_LINES.min(area_height / scale.line(Face::Mono).max(1));
+        for block in blocks.iter().take(shown_lines) {
             let block_width = match block {
                 CardBlock::Code(row) => text_width(Face::Mono, row.text),
                 CardBlock::Doc(doc) => setter.doc_width(doc, max_prose_width),
@@ -481,6 +483,26 @@ mod tests {
             (width - text_width - 2.0 * PADDING.1).abs() < 1.0,
             "{width}"
         );
+    }
+
+    /// Длинная строка кода, которой в карточке уже не видно, шире её не делает.
+    #[test]
+    fn hidden_code_does_not_widen_the_card() {
+        let long_line = "x".repeat(100);
+        let width_of = |place: usize| {
+            let code = (0..=MAX_LINES).map(|index| InfoRow {
+                text: if index == place { &long_line } else { "a" },
+                colors: &[],
+                code: true,
+            });
+            let look = (Scale::DEFAULT, &Fonts::new());
+
+            HoverCard::lay(&code.collect::<Vec<_>>(), None, (2000, 1000), look)
+                .unwrap()
+                .width
+        };
+        assert_eq!(width_of(MAX_LINES), MIN_WIDTH);
+        assert!(width_of(MAX_LINES - 1) > MIN_WIDTH);
     }
 
     /// Ширина таблицы считается по всем её строкам сразу: вторые ячейки стоят правее самой широкой
