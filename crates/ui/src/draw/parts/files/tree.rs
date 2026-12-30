@@ -168,8 +168,9 @@ pub(crate) fn foreign_color(theme: &Theme, base_color: u32) -> u32 {
 }
 
 /// Цвет имени `path` (директории, если `is_dir`) вместо обычного цвета `base_color`. Файл с
-/// состоянием git, кроме игнорируемого, получает цвет этого состояния. Цвет чужого проекту файла
-/// смещён к `foreign`, игнорируемый приглушён, директория с изменениями внутри - цвета изменённого.
+/// состоянием git, кроме игнорируемого, получает цвет этого состояния, директория с изменениями
+/// внутри, даже чужая проекту, - цвет изменённого. Цвет чужого файла смещён к `foreign`, игнорируемый
+/// приглушён.
 pub fn name_color(
     theme: &Theme,
     NameColors {
@@ -182,11 +183,39 @@ pub fn name_color(
 ) -> u32 {
     match statuses.of(path) {
         Some(status) if status != GitStatus::Ignored => status_color(theme, status),
+        None if is_dir && colors_folders && statuses.changed_inside(path) => theme.modified,
         _ if crate::project_files::is_outside_project(path, root) => {
             foreign_color(theme, base_color)
         }
         Some(_) => theme.dim,
-        None if is_dir && colors_folders && statuses.changed_inside(path) => theme.modified,
         None => base_color,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    /// Чужой проекту файл, изменённый в git, виден и под свёрнутой директорией.
+    #[test]
+    fn foreign_folder_with_changes_is_coloured_as_any_other() {
+        let (theme, root) = (Theme::DARK, Path::new("/p"));
+        let changed = [("/p/vendor/a/x.php".into(), GitStatus::Modified)];
+        let statuses = GitStatuses::new(root, changed, HashSet::new());
+        let color = |path: &str, colors_folders| {
+            let names = NameColors {
+                root,
+                statuses: &statuses,
+                colors_folders,
+            };
+
+            name_color(&theme, names, (Path::new(path), true), theme.text)
+        };
+        assert_eq!(color("/p/vendor", true), theme.modified);
+        let foreign = foreign_color(&theme, theme.text);
+        assert_eq!(color("/p/vendor", false), foreign, "папки не красятся");
+        assert_eq!(color("/p/vendor/b", true), foreign);
     }
 }
