@@ -275,7 +275,7 @@ fn long_tooltips_stay_in_the_window() {
         let tooltip = TooltipLabel {
             face: Face::Body,
             text: LONG_NAME,
-            hint: "· сочетание",
+            hint: "· Ctrl+P",
         };
         for left in [0, width / 2, width - 10] {
             let (list, faults) = drawn(window, |painter| {
