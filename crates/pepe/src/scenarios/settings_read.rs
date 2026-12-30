@@ -188,8 +188,8 @@ fn same_settings_text_is_applied_once() {
             .map(|(settings_text, _)| settings_text.to_owned());
         assert_eq!(new_message, message, "ответ записи применён");
         assert_eq!(revision(h), initial_revision, "вкладка ещё прежняя");
-        h.key("Down");
-        assert_eq!(h.notice(), None, "сообщение снято");
+        h.advance_and_wake(NOTICE_LIFETIME);
+        assert_eq!(h.notice(), None, "сообщение погасло");
         h.settle();
         assert_ne!(revision(h), initial_revision, "вкладка перечитана");
         assert!(h.text_of_settings().contains("code_size"));
