@@ -3,18 +3,22 @@
 //! шапка раздела и его группы: карточки тем и стилей, короткие переключатели сеткой до 4 в ряду,
 //! строки высотой 32 в рамке колонкой не шире 760. У раздела "Клавиши" свой вид (`keys`).
 
-use crate::draw::{
-    Icon, InputView, PixelRect,
-    parts::language_list::{LanguageListSpot, LanguageListView},
-    parts::settings::{
-        about::AboutView,
-        connections::ConnectionsView,
-        font_list::FontListView,
-        keys::view::{KeySpot, KeysView},
-        layout::{setting_row_layouts, settings_columns},
+use crate::{
+    draw::{
+        Icon, InputView, PixelRect,
+        parts::{
+            language_list::{LanguageListSpot, LanguageListView},
+            settings::{
+                about::AboutView,
+                connections::ConnectionsView,
+                font_list::FontListView,
+                keys::view::{KeySpot, KeysView},
+                layout::{setting_row_layouts, settings_columns},
+            },
+        },
     },
+    text::UiText,
 };
-use crate::text::UiText;
 
 /// Чем управляет строка экрана и как она выглядит.
 pub enum Control {

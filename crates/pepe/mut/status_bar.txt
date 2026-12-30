@@ -4,18 +4,18 @@
 @ texts/files.rs
          let query = query
              .in_slot(opening_slot(&path))
--            .indicator(WorkIndicator::Opening);
+-            .shown(UiText::WorkOpening, WorkRank::Requested);
 +            ;
 
 # status_bar.7.02 запись без значка работы
 @ disk/mod.rs
--        cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
-+        cx.query(query, move |answer| {
+-            query.shown(UiText::WorkSaving, WorkRank::Requested),
++            query,
 
 # status_bar.7.03 значок работы переживает сброс владельца
 @ exec/work/works.rs
 -        self.drop_requests(|it| it.owner == component && !it.must_finish, system);
-+        self.drop_requests(|it| it.owner == component && !it.must_finish && it.indicator.is_none(), system);
++        self.drop_requests(|it| it.owner == component && !it.must_finish && it.shown.is_none(), system);
 
 # status_bar.7.04 значок работы показан до конца работы, а не до отмены
 @ texts/files.rs
@@ -51,20 +51,25 @@
 -        if spot != HitSpot::Notice {
 +        if spot != HitSpot::Encoding {
 
-# status_bar.7.10 вид чужого процесса не показан
+# status_bar.7.10 работы, за которыми следят компоненты, не показаны
 @ status/view.rs
--    own_works.chain(other_activities)
-+    own_works.chain(other_activities.filter(|_| false))
+-    query_works.chain(own_works.flatten())
++    query_works.chain(own_works.flatten().filter(|_| false))
 
 # status_bar.7.11 показана последняя работа, а не первая
 @ status/view.rs
--    works(views).min_by_key(|it| it.since)
-+    works(views).max_by_key(|it| it.since)
+-        .min_by_key(|work| (work.rank, work.since))
++        .min_by_key(|work| (work.rank, std::cmp::Reverse(work.since)))
 
-# status_bar.7.12 вид один значок работы на работу, а не на вид работ
-@ exec/work/works.rs
--            if !indicators.iter().any(|(shown, _)| *shown == indicator) {
-+            if true {
+# status_bar.7.12 важность работы не учтена
+@ status/view.rs
+-        .min_by_key(|work| (work.rank, work.since))
++        .min_by_key(|work| work.since)
+
+# status_bar.7.31 крестик останавливает запись git, чья бы работа ни показана
+@ vcs/writes.rs
+-        if (self.running_write.get(&ComponentId::Vcs)).is_some_and(is_running) {
++        if (self.running_write.get(&ComponentId::Vcs)).is_some_and(|it| is_running(it) || true) {
 
 # status_bar.7.13 значок работы вращается с начала показанной работы
 @ status/mod.rs
@@ -80,8 +85,8 @@
 
 # status_bar.7.15 значок работы с процентами просит кадры
 @ status/mod.rs
--        let spins = current_indicator(views).is_some_and(|indicator| indicator.percent.is_none());
-+        let spins = current_indicator(views).is_some();
+-        let spins = shown_work(views).is_some_and(|work| work.percent.is_none());
++        let spins = shown_work(views).is_some();
 
 # status_bar.7.16 значок работы просит каждый кадр
 @ status/mod.rs
@@ -102,8 +107,8 @@
 
 # status_bar.7.19 отказ - последнего файла, без счёта
 @ status/mod.rs
--                1 => first,
-+                _ if !first.is_empty() => first,
+-                1 => first.to_string(),
++                1.. => first.to_string(),
 
 # status_bar.7.20 отказ записи важнее сообщения
 @ status/mod.rs
@@ -148,7 +153,7 @@
 
 # status_bar.7.28 упавшее чтение файла молчит
 @ texts/files.rs
--                Err(Phrase::ReadFailed(&path.display()).to_string())
+-                Err(Phrase::ReadFailed(shown(path.display())).to_string())
 +                return
 
 # status_bar.7.29 нечитаемый файл назван при каждой проверке файлов на диске
@@ -160,8 +165,9 @@
 
 # status_bar.7.30 отказ взять с диска молчит
 @ disk/check.rs
--            cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
-+            let _ = error;
+             let failure = error.clone().of(Phrase::OfFile(shown(path.display())));
+-            cx.send(StatusMsg::Fail(failure.into()));
++            let _ = failure;
 
 # status_bar.7.32 изменение снаружи на диске: отказ записи без причины
 @ disk/mod.rs

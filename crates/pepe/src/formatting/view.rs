@@ -6,7 +6,7 @@ use pepe_core::TextPosition;
 use pepe_lib::{format::FormatSource, lsp::registry};
 use pepe_ui::{
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use crate::{
@@ -89,7 +89,7 @@ pub fn menu_label(path: &PathBuf, views: &ViewReader) -> Option<MenuLabel> {
             let name = source_name(source, language, views);
             match lines {
                 Some(_) if !formats_ranges(source, language, views) => {
-                    Phrase::WholeFile(&name).to_string()
+                    Phrase::WholeFile(shown(name)).to_string()
                 }
                 lines => {
                     let count = lines.map_or(text.snapshot.line_count(), |lines| lines.len());

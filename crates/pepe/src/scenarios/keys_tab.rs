@@ -200,7 +200,7 @@ fn collision_offers_replace_and_writes_both_lines() {
         });
         click(h, add_button);
         h.key("Ctrl+B");
-        let taken_message = Phrase::ShortcutTakenBy(&KeyAction::CodeDefinition.name()).to_string();
+        let taken_message = Phrase::ShortcutTakenBy([KeyAction::CodeDefinition].into()).to_string();
         assert!(is_drawn(h, &taken_message), "{:?}", screen_texts(h));
         assert!(is_drawn(h, t(UiText::Replace)));
         h.key("Esc");
@@ -498,7 +498,7 @@ fn press_between_the_chips_keeps_the_record() {
         });
         click(h, add_button);
         h.key("Ctrl+B");
-        let taken_message = Phrase::ShortcutTakenBy(&KeyAction::CodeDefinition.name()).to_string();
+        let taken_message = Phrase::ShortcutTakenBy([KeyAction::CodeDefinition].into()).to_string();
         let message_point = h.label(&SCREEN, &taken_message);
         click(h, message_point);
         assert!(is_drawn(h, &taken_message), "{:?}", screen_texts(h));

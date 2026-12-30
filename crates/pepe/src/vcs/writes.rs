@@ -19,7 +19,7 @@ use super::{
 use crate::{
     exec::{
         ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackingReader,
-        view::{Activity, ActivityView, WorkIndicator},
+        view::{WorkId, WorkLook, WorkRank, WorkView, Works},
         work::{Answer, Query, WorkQueue},
     },
     status::msg::StatusMsg,
@@ -71,13 +71,14 @@ pub(super) struct QueuedWrite {
 
 /// Идущая запись.
 pub(super) struct RunningWrite {
-    number: u64,
+    id: WorkId,
     root: PathBuf,
     purpose: Purpose,
     changes_files: bool,
-    indicator: Option<WorkIndicator>,
+    label: Option<UiText>,
     /// Подпись после первого шага.
-    change_indicator: Option<WorkIndicator>,
+    change_label: Option<UiText>,
+    look: WorkLook,
     started_at: Instant,
     percent: Option<usize>,
     /// Есть, пока команду можно остановить и об этом ещё не просили.
@@ -98,14 +99,19 @@ impl Purpose {
     }
 }
 
-impl ComputeView<Activity> for RunningWrite {
-    fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> Option<ActivityView> {
-        Some(ActivityView {
-            indicator: self.indicator?,
+impl ComputeView<Works> for RunningWrite {
+    fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> Vec<WorkView> {
+        let work = self.label.map(|label| WorkView {
+            id: self.id,
+            label,
+            look: self.look,
+            rank: WorkRank::Requested,
             since: self.started_at,
             percent: self.percent.map(|percent| percent as u64),
             can_stop: self.stop_switch.is_some(),
-        })
+        });
+
+        work.into_iter().collect()
     }
 }
 
@@ -163,8 +169,7 @@ impl Vcs {
         let Some(QueuedWrite { write, purpose }) = self.waiting_writes.pop_front() else {
             return;
         };
-        self.write_count += 1;
-        let number = self.write_count;
+        let id = cx.new_work();
         let (stop_switch, stop_signal) = stop_signal();
         // Переключение ветки не останавливается, даже пока оно загружает её с сервера.
         let can_stop = write.can_stop() && purpose.target_branch().is_none();
@@ -172,12 +177,13 @@ impl Vcs {
             stop_signal.start_change();
         }
         let running_write = RunningWrite {
-            number,
+            id,
             root: self.root.clone(),
             purpose,
             changes_files: write.changes_files,
-            indicator: write.first_indicator.or(write.indicator),
-            change_indicator: write.indicator,
+            label: write.first_label.or(write.label),
+            change_label: write.label,
+            look: write.look,
             started_at: cx.now,
             percent: None,
             stop_switch: can_stop.then_some(stop_switch),
@@ -191,16 +197,16 @@ impl Vcs {
         cx.query_with_progress(
             query.must_finish(),
             move |percent| match percent {
-                CHANGE_STARTED => VcsMsg::ChangeStarted(number),
-                percent => VcsMsg::WriteProgress(number, percent),
+                CHANGE_STARTED => VcsMsg::ChangeStarted(id),
+                percent => VcsMsg::WriteProgress(id, percent),
             },
-            move |answer| VcsMsg::WriteFinished(number, answer),
+            move |answer| VcsMsg::WriteFinished(id, answer),
         );
     }
 
-    pub(super) fn write_progress(&mut self, number: u64, percent: usize, cx: &mut Cx<Self>) {
+    pub(super) fn write_progress(&mut self, id: WorkId, percent: usize, cx: &mut Cx<Self>) {
         if let Some(running_write) = self.running_write.get_mut(&ComponentId::Vcs, cx)
-            && running_write.number == number
+            && running_write.id == id
         {
             running_write.percent = Some(percent);
             if let Purpose::PullLfs(path) = &running_write.purpose {
@@ -226,15 +232,23 @@ impl Vcs {
     }
 
     /// Работа начала менять репозиторий: остановить её больше нельзя.
-    pub(super) fn change_started(&mut self, number: u64, cx: &mut Cx<Self>) {
+    pub(super) fn change_started(&mut self, id: WorkId, cx: &mut Cx<Self>) {
         if let Some(running_write) = self.running_write.get_mut(&ComponentId::Vcs, cx)
-            && running_write.number == number
+            && running_write.id == id
         {
             running_write.stop_switch = None;
-            if running_write.indicator != running_write.change_indicator {
-                running_write.indicator = running_write.change_indicator;
+            if running_write.label != running_write.change_label {
+                running_write.label = running_write.change_label;
                 running_write.percent = None;
             }
+        }
+    }
+
+    /// Просит остановиться работу `id`, если она ещё идёт.
+    pub(super) fn stop_work(&mut self, id: WorkId, cx: &mut Cx<Self>) {
+        let is_running = |running_write: &RunningWrite| running_write.id == id;
+        if (self.running_write.get(&ComponentId::Vcs)).is_some_and(is_running) {
+            self.stop_write(cx);
         }
     }
 
@@ -250,11 +264,11 @@ impl Vcs {
     /// Запись кончилась: репозиторий сменился, и очередь идёт дальше.
     pub(super) fn write_finished(
         &mut self,
-        number: u64,
+        id: WorkId,
         answer: Answer<WriteResult>,
         cx: &mut Cx<Self>,
     ) {
-        let is_current = |running_write: &RunningWrite| running_write.number == number;
+        let is_current = |running_write: &RunningWrite| running_write.id == id;
         if !(self.running_write.get(&ComponentId::Vcs)).is_some_and(is_current) {
             return;
         }

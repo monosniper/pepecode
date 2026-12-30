@@ -11,7 +11,7 @@ use crate::{
         },
     },
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 /// Размеры списка при масштабе 1: ширина, отступ от строки, поле поиска с полями вокруг, заголовок,
@@ -231,8 +231,8 @@ impl FontListLayout {
         (painter.out).fill(line_edges, line_top, scale.size(1.0), line_color);
         let keys = &painter.style.keys;
         let note = Phrase::FontListNote {
-            accept: &keys.get(KeyAction::ListAccept),
-            close: &keys.get(KeyAction::CommonCancel),
+            accept: shown(keys.get(KeyAction::ListAccept)),
+            close: shown(keys.get(KeyAction::CommonCancel)),
         }
         .to_string();
         let room = line_edges.1 - line_edges.0;

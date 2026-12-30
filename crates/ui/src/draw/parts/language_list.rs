@@ -9,7 +9,7 @@ use super::{
 use crate::{
     draw::{Face, FieldLayout, FloatingShape, Icon, InputView, PixelRect, Rect, Size},
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 /// Размеры при масштабе 1: ширина списка, поле поиска с полями вокруг и промежутком под ним, строка
@@ -363,8 +363,8 @@ impl LanguageListLayout {
                 let is_language = |row: &&LanguageRow| matches!(row, LanguageRow::Language(_));
                 let keys = &painter.style.keys;
                 let note = Phrase::LanguageListNote {
-                    accept: &keys.get(KeyAction::ListAccept),
-                    close: &keys.get(KeyAction::CommonCancel),
+                    accept: shown(keys.get(KeyAction::ListAccept)),
+                    close: shown(keys.get(KeyAction::CommonCancel)),
                     below: (view.rows.iter().skip(last_visible))
                         .filter(is_language)
                         .count(),

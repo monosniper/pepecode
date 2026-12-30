@@ -11,7 +11,7 @@ use pepe_ui::{
         parts::{TAB_ROWS, TabStrip, Tone, tab_row_top, tab_width},
     },
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::harness::{BOUND_SHORTCUT, Harness, in_both_orders};
@@ -616,7 +616,7 @@ fn menu_of_a_tab_acts_on_that_tab() {
             };
             assert_eq!(h.copied_text(), copied);
             if let Some(copied_text) = copied {
-                let expected_message = Phrase::CopiedText(&copied_text).to_string();
+                let expected_message = Phrase::CopiedText(shown(copied_text)).to_string();
                 assert_eq!(h.notice(), Some((&*expected_message, Tone::Done)));
             }
         });

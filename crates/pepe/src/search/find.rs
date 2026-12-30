@@ -4,7 +4,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{CaretRange, Command, TextPosition};
 use pepe_lib::search::find::{next, selected_line, swaps_in_line};
-use pepe_ui::{draw::TextDecorations, text::Phrase};
+use pepe_ui::{
+    draw::TextDecorations,
+    text::{Phrase, UiText},
+};
 
 use super::{
     Search,
@@ -14,7 +17,7 @@ use super::{
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
-        view::{AreaKey, OpenCause, Stack, WorkIndicator},
+        view::{AreaKey, OpenCause, Stack, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
@@ -183,7 +186,9 @@ impl Search {
             matches.unwrap_or_default()
         });
         cx.query(
-            search.in_slot(FIND).indicator(WorkIndicator::Searching),
+            search
+                .in_slot(FIND)
+                .shown(UiText::WorkSearching, WorkRank::Requested),
             move |answer| SearchMsg::Found {
                 revision,
                 after_search,

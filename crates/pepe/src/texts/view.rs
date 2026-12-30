@@ -14,7 +14,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{Line, TextDecorations},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording},
 };
 
 use super::journal::EditJournal;
@@ -92,7 +92,7 @@ impl TextView {
 
     /// Почему текст не показывается серверу языка, словами для пользователя; `None` -
     /// показывается.
-    pub fn server_refusal(&self) -> Option<String> {
+    pub fn server_refusal(&self) -> Option<Wording> {
         if self.is_supported && self.served_as().is_some() {
             return None;
         }
@@ -102,9 +102,9 @@ impl TextView {
             Some(language) => {
                 let megabytes = language.served_limit() >> 20;
 
-                Phrase::FileTooLargeForServer(megabytes).to_string()
+                Phrase::FileTooLargeForServer(megabytes).into()
             }
-            None => t(UiText::NoLanguageForFile).into(),
+            None => UiText::NoLanguageForFile.into(),
         })
     }
 }

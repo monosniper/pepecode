@@ -8,10 +8,12 @@ use std::{
 };
 
 use super::{install_hint, package_of, secrets};
-use crate::lang::syntax::Language;
-use crate::lsp::registry::ServerEntry;
-use crate::text::{Phrase, UiText, t};
-use crate::vcs::lfs;
+use crate::{
+    lang::syntax::Language,
+    lsp::registry::ServerEntry,
+    text::{Phrase, UiText, shown, t},
+    vcs::lfs,
+};
 
 /// Что именно нужно: программа, языковой сервер или грамматика подсветки.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,8 +52,8 @@ impl fmt::Display for RequirementPurpose {
     fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
         match self {
             RequirementPurpose::Feature(text) => out.write_str(t(*text)),
-            RequirementPurpose::Server(titles) => Phrase::ServerFor(titles).fmt(out),
-            RequirementPurpose::Highlight(title) => Phrase::HighlightFor(title).fmt(out),
+            RequirementPurpose::Server(titles) => Phrase::ServerFor(shown(titles)).fmt(out),
+            RequirementPurpose::Highlight(title) => Phrase::HighlightFor(shown(title)).fmt(out),
         }
     }
 }
@@ -225,8 +227,14 @@ mod tests {
             requirement.unwrap().purpose.to_string()
         };
         assert_eq!(purpose("git"), t(UiText::UseGit));
-        assert_eq!(purpose("PHPantom"), Phrase::ServerFor(&"PHP").to_string());
-        assert_eq!(purpose("php"), Phrase::HighlightFor(&"PHP").to_string());
+        assert_eq!(
+            purpose("PHPantom"),
+            Phrase::ServerFor("PHP".into()).to_string()
+        );
+        assert_eq!(
+            purpose("php"),
+            Phrase::HighlightFor("PHP".into()).to_string()
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use pepe_lib::{
     files::untitled::is_untitled,
     viewers::markdown_page::is_own_page,
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use super::{Panes, msg::PanesMsg, state::PanesState};
 use crate::{
@@ -68,7 +68,9 @@ impl Panes {
         }
         let root = cx.read::<Project>(&()).map_or(Path::new(""), |root| root);
         let text = form.format(path, root);
-        cx.send(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
+        cx.send(StatusMsg::Done(
+            Phrase::CopiedText(shown(&text)).to_string(),
+        ));
         cx.copy(text);
     }
 

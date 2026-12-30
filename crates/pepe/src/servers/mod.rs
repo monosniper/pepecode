@@ -20,7 +20,7 @@ use std::{
 use lsp_types::FileChangeType;
 use pepe_core::merge_changes;
 use pepe_lib::{
-    infra::panics::internal_error,
+    infra::failure::Failure,
     lsp::{
         self, Program, Progress,
         registry::{self, Install, ServerOverride},
@@ -30,7 +30,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use crate::{
@@ -39,7 +39,7 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, QuestionId, RedrawNeed, Reply,
         Responder, Service, TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        view::{Activity, ActivityView, Project, WorkIndicator, WorkIndicators},
+        view::{Project, WorkId, WorkLook, WorkRank, WorkView, Works},
         views_from_state,
         work::{
             Answer, Invalidation, Query, RequestSlot, Subscription, SubscriptionSender,
@@ -155,7 +155,7 @@ pub struct Servers {
 views_from_state! { Servers {
     modules: LanguageModule[module: usize] => { LanguageServer(module) }
     processes: RunningServer[command: Program] => { ServerActivity(command) }
-    waiting_questions: WaitingQuestions[id: ()] => { Activity(ComponentId::Servers) }
+    waiting_questions: WaitingQuestions[id: ()] => { Works(ComponentId::Servers) }
     problems: FileProblems[path: PathBuf] => { Problems(path) }
     outlines: OutlineState[path: PathBuf] => { Outline(path) }
     tokens: Tokens[path: PathBuf] => { Decorations((ComponentId::Servers, path)) }
@@ -192,6 +192,7 @@ impl ComputeView<ServerActivity> for RunningServer {
         let features = self.known_features.as_ref().map(|it| &it.features);
 
         ServerActivityView {
+            process: self.subscription.id(),
             is_ready: features.is_some(),
             symbols: features.is_some_and(|it| it.symbols),
             formats_ranges: features.is_some_and(|it| it.formats_ranges),
@@ -203,58 +204,49 @@ impl ComputeView<ServerActivity> for RunningServer {
     }
 }
 
-impl ComputeView<Activity> for WaitingQuestions {
-    /// Первое чтение проекта важнее просьбы пользователя, а она важнее последующей индексации.
-    /// Вопрос, который уже ушёл серверу, показывает свой значок сам.
-    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<ActivityView> {
+impl ComputeView<Works> for WaitingQuestions {
+    /// Занятые серверы и вопросы, которые ждут запущенного сервера. Вопрос, который уже ушёл
+    /// серверу, - запрос в очереди работ и показан сам.
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Vec<WorkView> {
+        let work = |number, label, rank, since| WorkView {
+            id: WorkId {
+                component: ComponentId::Servers,
+                number,
+            },
+            label,
+            look: WorkLook::Ring,
+            rank,
+            since,
+            percent: None,
+            can_stop: false,
+        };
         let servers: Vec<_> = views.ids::<ServerActivity>().collect();
-        let activities = servers
-            .into_iter()
-            .filter_map(|server| views.read::<ServerActivity>(server));
-        let busy_servers: Vec<_> = activities
-            .filter_map(|activity| Some((activity.busy?, activity.percent)))
-            .collect();
-        let busy_activity = |indicator, is_first_scan| {
-            let matching = busy_servers
-                .iter()
-                .filter(|((_, is_scan), _)| *is_scan == is_first_scan);
-            let earliest = matching.min_by_key(|((started_at, _), _)| *started_at)?;
-            let &((started_at, _), percent) = earliest;
+        let mut works: Vec<WorkView> = (servers.into_iter())
+            .filter_map(|server| {
+                let activity = views.read::<ServerActivity>(server)?;
+                let (since, is_first_scan) = activity.busy?;
+                let (label, rank) = match is_first_scan {
+                    true => (UiText::WorkIndexing, WorkRank::Preparing),
+                    false => (UiText::WorkReferencing, WorkRank::Background),
+                };
 
-            Some(ActivityView {
-                indicator,
-                since: started_at,
-                percent,
-                can_stop: false,
+                Some(WorkView {
+                    percent: activity.percent,
+                    ..work(activity.process.into(), label, rank, since)
+                })
             })
-        };
-        let mut is_server_running = |waiting_question: &&WaitingQuestion| {
+            .collect();
+        for waiting_question in &self.0 {
             let server = views.read::<LanguageServer>(&waiting_question.module);
-
-            waiting_question.question.kind.starts_server()
-                && server.is_some_and(|server| server.state == ServerState::Running)
-        };
-        let location_query = self
-            .0
-            .iter()
-            .find(&mut is_server_running)
-            .map(|waiting_question| ActivityView {
-                indicator: WorkIndicator::QueryingServer,
-                since: waiting_question.asked_at,
-                percent: None,
-                can_stop: false,
-            });
-        if let Some(activity) =
-            busy_activity(WorkIndicator::ScanningProject, true).or(location_query)
-        {
-            return Some(activity);
+            let is_running = server.is_some_and(|server| server.state == ServerState::Running);
+            if is_running && waiting_question.question.kind.starts_server() {
+                let (label, rank) = (UiText::WorkDefining, WorkRank::Requested);
+                let number = waiting_question.responder.id().into();
+                works.push(work(number, label, rank, waiting_question.asked_at));
+            }
         }
-        let indicators = views.read::<WorkIndicators>(&()).into_iter().flatten();
-        let is_query_shown = indicators
-            .into_iter()
-            .any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer);
 
-        busy_activity(WorkIndicator::IndexingUsages, false).filter(|_| !is_query_shown)
+        works
     }
 }
 
@@ -440,14 +432,16 @@ fn refuse(responder: Responder<Servers>, reason: NoAnswerReason, cx: &mut Cx<Ser
 }
 
 /// Сообщение об отказе сервера с сочетанием клавиш, которое его запустит.
-fn restart_hint(failure: &str, cx: &Cx<Servers>) -> String {
-    let key = &cx.style().keys.get(KeyAction::CodeDefinition);
+fn restart_hint(failure: Failure, cx: &Cx<Servers>) -> Failure {
+    let text = Phrase::ServerRestartsBy {
+        failure: failure.text.into(),
+        key: shown(cx.style().keys.get(KeyAction::CodeDefinition)),
+    };
 
-    Phrase::ServerRestartsBy {
-        failure: &failure,
-        key,
+    Failure {
+        text: text.into(),
+        detail: failure.detail,
     }
-    .to_string()
 }
 
 /// Открытые тексты, которые показывают серверам, и их языки.

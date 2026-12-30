@@ -7,7 +7,7 @@ use std::{
 };
 
 use pepe_lib::{platform, updates::app_version::AppVersion};
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 pub fn dirs() -> (Option<PathBuf>, Option<PathBuf>) {
     (platform::config(), platform::state())
@@ -47,7 +47,7 @@ pub fn flag_answer(argument: Option<&OsStr>) -> Option<Result<String, LaunchErro
         )),
         EMPTY_WINDOW_FLAG => None,
         flag if flag.starts_with('-') => {
-            let error = Phrase::UnknownFlag(&flag).to_string();
+            let error = Phrase::UnknownFlag(shown(flag)).to_string();
 
             Some(Err(LaunchError(error, 2)))
         }

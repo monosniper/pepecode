@@ -12,7 +12,7 @@ use pepe_ui::{
         Item,
         parts::{FinderSpot, Tone},
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, t},
 };
 
 use super::{
@@ -24,8 +24,7 @@ use crate::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon, DOUBLE_CLICK_TIME, HitSpot, KeyAction, TooltipText},
         place_of,
-        view::{AreaId, AreaKey, Point, PointerTarget, Rect, Tooltip, WorkIndicators},
-        work::WorkIndicator,
+        view::{AreaId, AreaKey, Point, PointerTarget, Rect, Tooltip},
     },
     panes::view::{ShownFiles, text_area},
     search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
@@ -69,11 +68,7 @@ pub(super) fn shows_text(h: &Harness, text: &str) -> bool {
 }
 
 fn is_searching(h: &Harness) -> bool {
-    let indicators = h.see::<WorkIndicators>(&()).unwrap();
-
-    indicators
-        .iter()
-        .any(|(indicator, _)| *indicator == WorkIndicator::Searching)
+    h.query_works().contains(&UiText::WorkSearching)
 }
 
 fn preview_file_name(h: &Harness) -> Option<String> {
@@ -1152,12 +1147,10 @@ fn replaced_message(count: usize, files: usize) -> String {
     Phrase::Replaced { count, files }.to_string()
 }
 
-fn not_replaced_message(count: usize, files: usize, failed_files: &str) -> String {
-    let (done_message, failed_files) = (&replaced_message(count, files), &failed_files);
-
+fn not_replaced_message(count: usize, files: usize, failure: Wording) -> String {
     Phrase::NotReplaced {
-        done: done_message,
-        failed: failed_files,
+        done: Phrase::Replaced { count, files }.into(),
+        failures: [failure].into(),
     }
     .to_string()
 }
@@ -1174,7 +1167,7 @@ fn project_replace_without_the_list_of_files_changes_nothing() {
         assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");
         assert_eq!(
             h.notice().map(|it| it.0.to_owned()),
-            Some(not_replaced_message(0, 0, "нет ответа"))
+            Some(not_replaced_message(0, 0, UiText::FilesNotListed.into()))
         );
     });
 }
@@ -1386,11 +1379,13 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
         h.no_writes(true);
         replace_all(h);
         h.settle();
-        let reason = "closed.txt: нет прав, skipped.txt: нет прав";
-        assert_eq!(
-            h.notice(),
-            Some((&*not_replaced_message(2, 1, reason), Tone::Error))
-        );
+        let refused =
+            |file: &str| Wording::from(Phrase::OfFile(file.into())).because(UiText::NoPermission);
+        let expected = Phrase::NotReplaced {
+            done: Phrase::Replaced { count: 2, files: 1 }.into(),
+            failures: [refused("closed.txt"), refused("skipped.txt")].into(),
+        };
+        assert_eq!(h.notice(), Some((&*expected.to_string(), Tone::Error)));
         assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");
         h.no_writes(false);
         // Один файл записать не удалось, остальные заменены. Первый в списке открыт в предпросмотре.
@@ -1411,7 +1406,7 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
         );
         assert_eq!(h.on_disk("closed.txt"), "id3 §\n");
         assert_eq!(h.on_disk("skipped.txt"), "n5\n");
-        assert_eq!(h.see::<WorkIndicators>(&()).unwrap().len(), 0);
+        assert_eq!(h.query_works(), []);
     });
 }
 
@@ -1443,11 +1438,7 @@ fn panics_amid_the_replace_leave_whole_files() {
                     "{skipped_text}"
                 );
                 assert_eq!(h.on_disk("a-open.txt"), "id1 id2\n");
-                assert_eq!(
-                    h.see::<WorkIndicators>(&()).unwrap().len(),
-                    0,
-                    "{component:?} {panic_step}"
-                );
+                assert_eq!(h.query_works(), [], "{component:?} {panic_step}");
                 if component == ComponentId::Disk && panic_step > 0 {
                     assert_eq!(closed_text, "x n3\r\nn4\n");
                     assert_eq!(h.notice().map(|it| it.1), Some(Tone::Done), "{panic_step}");

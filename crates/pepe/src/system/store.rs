@@ -17,7 +17,7 @@ use pepe_lib::{
     },
     viewers::{kind::ContentKind, markdown_page::PAGES_DIR},
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 pub(crate) use pepe_lib::files::disk::save::stamp;
 
@@ -99,10 +99,9 @@ pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Result<Option<Vec
         Ok(content) => Ok(Some(content)),
         Err(error) if save::is_not_found(&error) => Ok(None),
         Err(error) => {
-            let (path, error) = (&file.display(), &error);
-            log!("не прочитан {path}: {error}");
+            log!("не прочитан {}: {error}", file.display());
 
-            Err(Phrase::NotRead { path, error }.to_string())
+            Err(Phrase::NotRead(shown(file.display())).to_string())
         }
     }
 }

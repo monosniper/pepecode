@@ -23,6 +23,7 @@ use markdown_page::MarkdownPageTab;
 use msg::{AfterInstall, ViewersMsg};
 use pdf::PdfTab;
 use pepe_lib::{
+    infra::failure::Failure,
     infra::util::relative,
     vcs::lfs::Pointer,
     viewers::{
@@ -38,7 +39,7 @@ use pepe_ui::{
     },
     keys::Context,
     picture::Picture,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 use view::{ACTS, ViewerContent, ViewerContentView, viewer_area};
 
@@ -101,8 +102,8 @@ impl ArchiveTab {
         match (self.unpacking, &self.target, self.format) {
             (true, ..) => t(UiText::Unpacking).into(),
             (_, None, _) => t(UiText::Unpack).into(),
-            (_, Some(name), Format::Gz) => Phrase::UnpackToFile(&name).to_string(),
-            (_, Some(name), _) => Phrase::UnpackToFolder(&name).to_string(),
+            (_, Some(name), Format::Gz) => Phrase::UnpackToFile(shown(name)).to_string(),
+            (_, Some(name), _) => Phrase::UnpackToFolder(shown(name)).to_string(),
         }
     }
 }
@@ -256,15 +257,15 @@ fn unreadable(path: &Path) -> UiText {
     }
 }
 
-fn failure_text(path: &Path) -> String {
-    Phrase::ReadFailed(&path.display()).to_string()
+fn read_failure(path: &Path) -> Failure {
+    Phrase::ReadFailed(shown(path.display())).into()
 }
 
 /// Итог работы чтения. Если работа запаниковала, это ошибка "не прочитан".
-fn read_result<V>(path: &Path, answer: Answer<Result<V, String>>) -> Result<V, String> {
+fn read_result<V, E: From<Failure>>(path: &Path, answer: Answer<Result<V, E>>) -> Result<V, E> {
     match answer {
         Answer::Fresh(it) | Answer::Cached(it) => it,
-        Answer::Failed => Err(failure_text(path)),
+        Answer::Failed => Err(read_failure(path).into()),
     }
 }
 
@@ -334,12 +335,12 @@ impl Viewers {
     fn handle_unpack_result(
         &mut self,
         path: &PathBuf,
-        answer: Answer<(Result<UnpackedArchive, String>, String)>,
+        answer: Answer<(Result<UnpackedArchive, Failure>, String)>,
         cx: &mut Cx<Self>,
     ) {
         let (result, next_name) = match answer {
             Answer::Fresh(it) | Answer::Cached(it) => it,
-            Answer::Failed => (Err(failure_text(path)), String::new()),
+            Answer::Failed => (Err(read_failure(path)), String::new()),
         };
         if let Some(archive_tab) = self.archive_tab_mut(path, cx) {
             archive_tab.unpacking = false;
@@ -354,17 +355,17 @@ impl Viewers {
                 let shown_path = root.map_or(&*target, |root| relative(&target, root));
                 let target = &shown_path.display();
                 cx.send(match skipped_count {
-                    0 => StatusMsg::Done(Phrase::Unpacked(target).to_string()),
+                    0 => StatusMsg::Done(Phrase::Unpacked(shown(target)).to_string()),
                     skipped_count => StatusMsg::Fail(
                         Phrase::UnpackedPartly {
-                            target,
+                            target: shown(target),
                             skipped_count,
                         }
                         .to_string(),
                     ),
                 });
             }
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::NotUnpacked(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::ArchiveNotUnpacked).into())),
         }
     }
 
@@ -414,7 +415,7 @@ impl Component for Viewers {
             ViewersMsg::MarkdownRead { path, answer } => self.page_read(&path, answer, cx),
             ViewersMsg::LinkOpened(answer) => {
                 if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
-                    cx.send(StatusMsg::Fail(error));
+                    cx.send(StatusMsg::Fail(error.into()));
                 }
             }
             ViewersMsg::PageReady {
@@ -425,7 +426,7 @@ impl Component for Viewers {
             } => self.page_ready(&path, (&document, job), answer, cx),
             ViewersMsg::Played { path, answer } => {
                 if let Err(error) = read_result(&path, answer) {
-                    cx.send(StatusMsg::Fail(error));
+                    cx.send(StatusMsg::Fail(error.into()));
                 }
             }
             ViewersMsg::ProgramChosen(answer) => self.program_chosen(answer, cx),

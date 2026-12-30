@@ -135,7 +135,7 @@ fn main() -> ExitCode {
                 display_path,
             });
             if let Some(problem) = problems.into_iter().next() {
-                exec.send(StatusMsg::Show(problem));
+                exec.send(StatusMsg::Show(problem.to_string()));
             }
             exec.send(UpdatesMsg::Start);
             if let Some(path) = log_path {

@@ -21,6 +21,7 @@ use msg::{GithubCheck, GitlabCheck, SettingsScreenMsg};
 use pepe_lib::{
     config::settings::{Settings, typed_host},
     editor::list::nearest_selectable,
+    infra::failure::Failure,
     infra::{panics::internal_error, process::LOCAL_TIMEOUT},
     keymap::keys_page::KeysPage,
     platform::{
@@ -39,7 +40,7 @@ use pepe_ui::{
         },
     },
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown},
     theme::Theme,
 };
 use rows::{
@@ -64,7 +65,7 @@ use crate::{
         },
         view::{
             Area, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Place, PlaceId,
-            PlaceView, Point, PointerTarget, Project, Rect, Window, WorkIndicator,
+            PlaceView, Point, PointerTarget, Project, Rect, Window, WorkRank,
         },
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -506,7 +507,7 @@ impl SettingsScreen {
                     cx.send(ConfigMsg::Store(vec![("gitlab".into(), value)]));
                 }
                 None => {
-                    let message = Phrase::BadGitlabHost(&typed_text).to_string();
+                    let message = Phrase::BadGitlabHost(shown(typed_text)).to_string();
                     cx.send(StatusMsg::Fail(message));
                     if let Some(screen) = self.screen.get_mut(&(), cx) {
                         screen.gitlab = Some(field);
@@ -524,27 +525,27 @@ impl SettingsScreen {
         let query = Query::new(WorkQueue::Keyring, move |system| {
             system.save_token(&token.host, &token.typed_text)
         });
-        let query = query.indicator(WorkIndicator::SavingSettings);
+        let query = query.shown(UiText::WorkSavingSettings, WorkRank::Requested);
         cx.query(query, move |answer| {
             SettingsScreenMsg::TokenSaved(number, answer)
         });
     }
 
     /// Записанный токен уходит из поля, а незаписанный остаётся в нём с причиной под полем.
-    fn token_saved(&mut self, number: u64, answer: Answer<Result<(), String>>, cx: &mut Cx<Self>) {
+    fn token_saved(&mut self, number: u64, answer: Answer<Result<(), Failure>>, cx: &mut Cx<Self>) {
         if number != self.token_save_number {
             return;
         }
         match answer {
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                self.token_error = Some(TokenError::NotSaved(error));
+                self.token_error = Some(TokenError::NotSaved(error.into_text()));
             }
             Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {
                 (self.unsaved_token, self.token_error) = (None, None);
                 self.check_gitlab(cx);
             }
             Answer::Failed => {
-                self.token_error = Some(TokenError::NotSaved(internal_error().into()));
+                self.token_error = Some(TokenError::NotSaved(UiText::InternalError.into()));
             }
         }
     }
@@ -554,7 +555,7 @@ impl SettingsScreen {
     fn token_forgotten(
         &mut self,
         host: &str,
-        answer: Answer<Result<(), String>>,
+        answer: Answer<Result<(), Failure>>,
         cx: &mut Cx<Self>,
     ) {
         match answer {
@@ -565,10 +566,10 @@ impl SettingsScreen {
                 self.check_gitlab(cx);
             }
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                self.token_error = Some(TokenError::NotForgotten(error));
+                self.token_error = Some(TokenError::NotForgotten(error.into_text()));
             }
             Answer::Failed => {
-                self.token_error = Some(TokenError::NotForgotten(internal_error().into()));
+                self.token_error = Some(TokenError::NotForgotten(UiText::InternalError.into()));
             }
         }
     }
@@ -584,7 +585,7 @@ impl SettingsScreen {
         });
         let query = query
             .in_slot(KEYRING_INSTALL)
-            .indicator(WorkIndicator::Installing);
+            .shown(UiText::WorkInstalling, WorkRank::Requested);
         cx.query(query, SettingsScreenMsg::KeyringInstalled);
     }
 
@@ -592,7 +593,7 @@ impl SettingsScreen {
     fn keyring_installed(&mut self, answer: Answer<InstallResult>, cx: &mut Cx<Self>) {
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => InstallResult::Failed(t(UiText::InstallerFailed).into()),
+            Answer::Failed => InstallResult::Failed(UiText::InstallerFailed.into()),
         };
         self.keyring_install = match result {
             InstallResult::Done => {
@@ -608,7 +609,7 @@ impl SettingsScreen {
                 }
                 None
             }
-            InstallResult::Failed(error) => Some(KeyringInstall::Failed(error)),
+            InstallResult::Failed(error) => Some(KeyringInstall::Failed(error.into_text())),
             InstallResult::Terminal(command) => {
                 cx.copy(command);
                 Some(KeyringInstall::InTerminal)
@@ -713,7 +714,9 @@ impl SettingsScreen {
             status: system.gitlab_status(&host, is_configured),
             time: system.local_time().map(|time| (time.hour, time.minute)),
         });
-        let query = query.in_slot(GITLAB).indicator(WorkIndicator::Connecting);
+        let query = query
+            .in_slot(GITLAB)
+            .shown(UiText::WorkConnecting, WorkRank::Requested);
         cx.query(query, move |answer| {
             SettingsScreenMsg::GitlabChecked(asked_host.clone(), answer)
         });
@@ -727,7 +730,9 @@ impl SettingsScreen {
             status: system.github_status(),
             time: system.local_time().map(|time| (time.hour, time.minute)),
         });
-        let query = query.in_slot(GITHUB).indicator(WorkIndicator::Connecting);
+        let query = query
+            .in_slot(GITHUB)
+            .shown(UiText::WorkConnecting, WorkRank::Requested);
         cx.query(query, SettingsScreenMsg::GithubChecked);
     }
 
@@ -739,12 +744,15 @@ impl SettingsScreen {
                     ssh: Err(internal_error().into()),
                     token: TokenStatus::Unchecked {
                         mask: String::new(),
-                        error: internal_error().into(),
+                        failure: UiText::InternalError.into(),
                     },
                 },
                 time: None,
             },
         };
+        if let TokenStatus::Unchecked { failure, .. } = &check.status.token {
+            failure.log_detail();
+        }
         if self.gitlab_host(cx).as_ref() == Some(&host) {
             self.gitlab_status = Some((host, check));
         }
@@ -774,7 +782,7 @@ impl SettingsScreen {
         let query = Query::new(WorkQueue::Keyring, move |system| {
             system.save_token(&host, "")
         });
-        let query = query.indicator(WorkIndicator::SavingSettings);
+        let query = query.shown(UiText::WorkSavingSettings, WorkRank::Requested);
         cx.query(query, move |answer| {
             SettingsScreenMsg::TokenForgotten(forgotten.clone(), answer)
         });
@@ -809,7 +817,7 @@ impl Component for SettingsScreen {
             SettingsScreenMsg::ShowFileRules(scope) => self.show_rules(scope, cx),
             SettingsScreenMsg::LinkOpened(answer) => {
                 if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
-                    cx.send(StatusMsg::Fail(error));
+                    cx.send(StatusMsg::Fail(error.into()));
                 }
             }
             SettingsScreenMsg::RemoteRead(project, answer) => {

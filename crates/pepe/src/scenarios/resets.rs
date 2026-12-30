@@ -3,6 +3,8 @@
 
 use std::fs;
 
+use pepe_ui::text::UiText;
+
 use super::{
     harness::{Harness, in_both_orders},
     vcs::both_repo,
@@ -12,7 +14,6 @@ use crate::{
     exec::{
         ComponentCall, ComponentId,
         panic_injection::{self, InjectedPanic},
-        view::{WorkIndicator, WorkIndicators},
         work::RunnableWork,
     },
     requirements::view::Environment,
@@ -110,7 +111,7 @@ fn listing_of_the_former_project_is_dropped() {
         h.finish(finished_reads);
         h.settle();
         assert_eq!(h.tree(), ["d.txt"]);
-        assert_eq!(h.indicator(), "");
+        assert_eq!(h.shown_work(), None);
     });
 }
 
@@ -134,7 +135,7 @@ fn listing_of_the_former_inner_root_is_dropped() {
         h.finish(finished_reads);
         h.settle();
         assert_eq!(h.tree(), ["src>", "a.txt"]);
-        assert_eq!(h.indicator(), "");
+        assert_eq!(h.shown_work(), None);
         h.check();
     }
 }
@@ -181,12 +182,6 @@ fn reread_overtaken_by_a_write_is_dropped() {
     });
 }
 
-fn work_indicators(h: &Harness) -> Vec<WorkIndicator> {
-    let indicators = h.see::<WorkIndicators>(&()).unwrap();
-
-    indicators.iter().map(|(indicator, _)| *indicator).collect()
-}
-
 /// `Requirements` запаниковал во время проверки окружения: её значок работы исчез, поздний итог
 /// отброшен, а прерванная проверка начата заново.
 #[test]
@@ -205,7 +200,7 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
         let surveys = h.surveys();
         h.set_missing_programs(&["git"]);
         h.key("Enter");
-        assert!(work_indicators(h).contains(&WorkIndicator::CheckingEnvironment));
+        assert!(h.query_works().contains(&UiText::WorkCheckingEnvironment));
         let finished_checks = h.run_works();
         assert_eq!(h.surveys(), surveys + 1, "проверка начата");
         h.panic_at(ComponentId::Requirements, ComponentCall::Handle, 0);
@@ -215,7 +210,7 @@ fn survey_answered_after_the_reset_of_requirements_is_dropped() {
         h.settle();
         assert_eq!(h.surveys(), surveys + 2);
         assert!(
-            !work_indicators(h).contains(&WorkIndicator::CheckingEnvironment),
+            !h.query_works().contains(&UiText::WorkCheckingEnvironment),
             "знак горит"
         );
         h.finish(finished_checks);

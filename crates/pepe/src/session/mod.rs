@@ -53,8 +53,7 @@ use crate::{
         },
         view::{
             Area, AreaId, AreaKind, AreaView, KeyHandling, OpenCause, Place, PlaceId, PlaceView,
-            Point, Project, Rect, RunningVersion, Window, WindowView, WorkIndicator,
-            WorkIndicators,
+            Point, Project, Rect, RunningVersion, Window, WindowView,
         },
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -326,7 +325,7 @@ impl Component for Session {
                 let root = match answer {
                     Answer::Fresh(Ok(Some(root))) | Answer::Cached(Ok(Some(root))) => root,
                     Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                        let message = Phrase::NoFileDialog(&error).to_string();
+                        let message = error.of(UiText::NoFileDialog).into();
 
                         return cx.send(StatusMsg::Fail(message));
                     }
@@ -346,7 +345,7 @@ impl Component for Session {
             }
             SessionMsg::LaunchFinished(answer) => {
                 if let Answer::Fresh(Err(error)) = answer {
-                    cx.send(StatusMsg::Fail(error));
+                    cx.send(StatusMsg::Fail(error.into()));
                 }
             }
             SessionMsg::Menu { origin: cause, at } => self.project_menu(cause, at, cx),

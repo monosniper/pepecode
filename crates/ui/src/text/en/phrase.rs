@@ -3,7 +3,10 @@
 use std::fmt::{self, Display, Formatter};
 
 use super::text;
-use crate::text::{CountNoun, LfsKind, Phrase, UiText, capitalized};
+use crate::text::{
+    CountNoun, LfsKind, Phrase, UiText, capitalized,
+    phrase::{act_names, listed},
+};
 use pepe_core::PatternErrorKind;
 
 /// Месяц `month` сокращённо: "Dec 21".
@@ -42,6 +45,7 @@ fn save_first(f: &mut Formatter, save: &dyn Display, before: &str) -> fmt::Resul
 
 pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
     match phrase {
+        Phrase::Because { text, reason } => write!(f, "{text}: {reason}"),
         Phrase::AndMore(count) => write!(f, "and {count} more"),
         Phrase::Version(version) => write!(f, "version {version}"),
         Phrase::OfTotal { at, total } => write!(f, "{at} of {total}"),
@@ -58,9 +62,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::InsideDirectory(path) => write!(f, "In {path}/"),
         Phrase::SearchScope { directory, mask } => {
-            if let Some((path, is_nested)) = directory {
+            if let Some((path, is_nested)) = &directory {
                 let path = if path.is_empty() { "the root" } else { path };
-                let nested = if is_nested {
+                let nested = if *is_nested {
                     ""
                 } else {
                     " without subdirectories"
@@ -106,9 +110,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{count} {}", plural(count, "line", "lines"))
         }
         Phrase::SavedTo(path) => write!(f, "Saved · {path}"),
-        Phrase::NoSaveDialog(error) => write!(f, "The system save dialog did not open, {error}"),
-        Phrase::NoFileDialog(error) => write!(f, "The system file dialog did not open, {error}"),
-        Phrase::NeedsService { service, error } => write!(f, "{service} is required: {error}"),
+        Phrase::NeedsService(service) => write!(f, "{service} is required"),
         Phrase::ClipboardNeeds(system) => write!(f, "the clipboard works only on {system}"),
         Phrase::TargetIsEdited(path) => write!(
             f,
@@ -123,14 +125,16 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "Formatted: {source} · {}", Phrase::FormatLines(lines))
         }
         Phrase::NotFormatted(source) => write!(f, "Not formatted: {source}"),
-        Phrase::SavedNotFormatted(reason) => write!(f, "Saved, not formatted: {reason}"),
         Phrase::NothingFormats(what) => write!(f, "Nothing formats {what}"),
         Phrase::SetUpFormatting(language) => write!(f, "Set Up {language} Formatting"),
         Phrase::ToLine(line) => write!(f, "Go to Line {line}"),
-        Phrase::ErrorAtLine { line, error } => write!(f, "line {line}: {error}"),
+        Phrase::ErrorAtLine(line) => write!(f, "error in line {line}"),
         Phrase::ServerIsOff(name) => write!(f, "the {name} language server is off"),
         Phrase::FormatLines(count) => {
             write!(f, "{count} {}", plural(count, "line", "lines"))
+        }
+        Phrase::NoProgramEither(server) => {
+            write!(f, "{server}, {}", text(UiText::NoFormatProgram))
         }
         Phrase::WholeFile(source) => write!(f, "whole file: {source} can't format a part"),
         Phrase::FormatBy(source) => write!(f, "format: {source}"),
@@ -174,15 +178,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RescueUnreadable(paths) => {
             write!(f, "Couldn't read unsaved changes after a crash: {paths}")
         }
-        Phrase::FileSpoiled {
-            error,
-            old_text,
-            new_text,
-        } => write!(
+        Phrase::FileSpoiled { old_text, new_text } => write!(
             f,
-            "{error}; the file is damaged, the old text is in {old_text}, the new one is in {new_text}"
+            "the file is damaged, the old text is in {old_text}, the new one is in {new_text}"
         ),
-        Phrase::SettingsUnreadable(error) => write!(f, "Settings: {error}"),
         Phrase::NoColor(name) => write!(f, "no color \"{name}\""),
         Phrase::BadColor(value) => write!(f, "color \"{value}\" isn't in the #rrggbb format"),
         Phrase::SettingsLine { line, problem } => write!(f, "Settings, line {line}: {problem}"),
@@ -195,7 +194,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "the range {start}-{end} is reversed")
         }
         Phrase::RuleSkipped(problem) => {
-            write!(f, "{} - the rule is skipped", capitalized(problem))
+            write!(
+                f,
+                "{} - the rule is skipped",
+                capitalized(&problem.to_string())
+            )
         }
         Phrase::EarlierRule(pattern) => {
             write!(
@@ -268,6 +271,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
              \"{first}\" is used"
         ),
         Phrase::OnOff { subject, value } => {
+            let subject = text(subject);
             write!(f, "{subject} can be on or off, not \"{value}\"")
         }
         Phrase::CheckCode(name) => write!(f, "Code of {name}"),
@@ -278,26 +282,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ForArchives(extension) => write!(f, "{extension} archives"),
         Phrase::ForServer(title) => write!(f, "{title} code insight"),
         Phrase::ForHighlight(title) => write!(f, "{title} highlighting"),
-        Phrase::NotInstalledBecause(error) => write!(f, "Not installed: {error}"),
         Phrase::KeyringNeeds { program, install } => {
             write!(f, "The keyring needs {program}: {install}")
         }
-        Phrase::PackageNotInstalled { package, error } => match error.to_string().is_empty() {
-            true => write!(f, "Could not install {package}"),
-            false => write!(f, "Could not install {package}: {error}"),
-        },
+        Phrase::PackageNotInstalled(package) => write!(f, "Could not install {package}"),
         Phrase::ServerFor(language) => write!(f, "{language} language server"),
         Phrase::HighlightFor(language) => write!(f, "{language} highlighting"),
         Phrase::CopiedText(text) => write!(f, "Copied: {text}"),
         Phrase::CodeSizeIs(size) => write!(f, "Code font size: {size}"),
-        Phrase::NotWatched(error) => write!(
+        Phrase::CheckNotRun(check) => write!(
             f,
-            "Can't watch the folder: {error}; changes on disk show up when you return to the window"
-        ),
-        Phrase::SettingsNotWritten(error) => write!(f, "Settings not saved: {error}"),
-        Phrase::CheckNotRun { check, reason } => write!(
-            f,
-            "Check \"{check}\" didn't run, keeping its previous issues: {reason}"
+            "Check \"{check}\" didn't run, keeping its previous issues"
         ),
         Phrase::ExitCode(code) => write!(f, "exit code {code}"),
         Phrase::Seconds(seconds) => write!(f, "{seconds}s"),
@@ -328,7 +323,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::Renamed { files, undo } => {
             write!(f, "Renamed in {files} {}", files_word(files))?;
-            match undo {
+            match &*undo {
                 "" => Ok(()),
                 undo => write!(f, " · {undo} undoes it everywhere"),
             }
@@ -369,9 +364,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NamesEdited { path, count } => {
             write!(f, "{path}: the name was edited since, {}", places(count))
         }
-        Phrase::NotRenamed(reason) => write!(f, "Symbol not renamed: {reason}"),
-        Phrase::NotReplaced { done, failed } => write!(f, "{done}; not saved: {failed}"),
-        Phrase::NotRead { path, error } => write!(f, "{path}: can't be read: {error}"),
+        Phrase::NotReplaced { done, failures } => {
+            write!(f, "{done}; not saved: {}", listed(&failures))
+        }
+        Phrase::NotRead(path) => write!(f, "{path}: can't be read"),
         Phrase::CopyName(1) => write!(f, " copy"),
         Phrase::CopyName(number) => write!(f, " copy {number}"),
         Phrase::Exists(name) => write!(f, "{name} already exists in this folder"),
@@ -406,27 +402,23 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             true => write!(f, "Undone: {operation}"),
             false => write!(f, "Redone: {operation}"),
         },
-        Phrase::NotDone {
-            is_undo,
-            operation,
-            reason,
-        } => match is_undo {
-            true => write!(f, "Not undone: {operation}: {reason}"),
-            false => write!(f, "Not redone: {operation}: {reason}"),
+        Phrase::NotDone { is_undo, operation } => match is_undo {
+            true => write!(f, "Not undone: {operation}"),
+            false => write!(f, "Not redone: {operation}"),
         },
         Phrase::NotInPlace(name) => write!(f, "{name} is no longer where it was"),
         Phrase::PlaceTaken(name) => write!(f, "something else is now at {name}"),
         Phrase::Gone(name) => write!(f, "{name} no longer exists"),
         Phrase::ChangedSince(name) => write!(f, "{name} has changed since then"),
+        Phrase::NotRestored(name) => write!(f, "{name} couldn't be restored from the trash"),
+        Phrase::OfFile(name) => f.write_str(&name),
         Phrase::NotInTrash(name) => write!(f, "{name} is no longer in the trash"),
-        Phrase::SourceRemains { name, error } => write!(
+        Phrase::SourceRemains(name) => write!(
             f,
-            "{name}: fully copied, but the original wasn't completely removed: {error}"
+            "{name}: fully copied, but the original wasn't completely removed"
         ),
-        Phrase::NotCopied { name, reason } => write!(f, "{name}: {reason}"),
-        Phrase::CheckCopyFailed { name, error } => {
-            write!(f, "{name}: couldn't save a copy to check: {error}")
-        }
+        Phrase::NotRegularFile(name) => write!(f, "{name}: {}", text(UiText::NotRegularFile)),
+        Phrase::CheckCopyFailed(name) => write!(f, "{name}: couldn't save a copy to check"),
         Phrase::LostCommits { commit, worktree } => write!(
             f,
             "the review has commits that aren't on any branch; to keep them on a branch: git -C \
@@ -436,27 +428,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "the review copy has uncommitted changes; to set them aside: git -C {worktree} stash -u"
         ),
-        Phrase::NotSaved { path, error } => write!(f, "Couldn't save {path}: {error}"),
-        Phrase::Capitalized(text) => {
-            let mut chars = text.chars();
-            if let Some(first) = chars.next() {
-                write!(f, "{}", first.to_uppercase())?;
-            }
-
-            f.write_str(chars.as_str())
-        }
+        Phrase::NotSaved(path) => write!(f, "Couldn't save {path}"),
+        Phrase::Capitalized(text) => f.write_str(&capitalized(&text.to_string())),
         Phrase::VersionIsOut(number) => write!(f, "Version {number} is available"),
         Phrase::YouHaveVersion(number) => write!(f, "You have {number}"),
         Phrase::DownloadOf(number) => write!(f, "Downloading {number}"),
         Phrase::InstallationOf(number) => write!(f, "Installing {number}"),
         Phrase::VersionInstalled(number) => write!(f, "Version {number} installed"),
         Phrase::MegabytesOf { done, total } => write!(f, "{done} of {total} MB"),
-        Phrase::OldVersionWorks { reason, version } => {
-            write!(
-                f,
-                "{reason}. The previous version, {version}, is still running."
-            )
-        }
+        Phrase::OldVersionWorks { failure, version } => write!(
+            f,
+            "{}. The previous version, {version}, is still running.",
+            Phrase::Capitalized(failure)
+        ),
         Phrase::More(count) => write!(f, "{count} more"),
         Phrase::VersionOf(number, (year, month, day)) => {
             write!(f, "Version {number}, {} {day}, {year}", month_name(month))
@@ -483,38 +467,24 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             text(UiText::LatestVersion),
             month_name(month)
         ),
-        Phrase::CheckFailed(reason) => write!(f, "Couldn't check: {reason}"),
-        Phrase::UpdateFailedBecause(reason) => {
-            write!(f, "{}: {reason}", text(UiText::UpdateFailed))
-        }
         Phrase::NoConnectionTo(host) => write!(f, "can't connect to {host}"),
-        Phrase::VersionsNotWritable(error) => {
-            write!(f, "the versions folder isn't writable: {error}")
-        }
-        Phrase::VersionDoesNotStart(error) => {
-            write!(f, "the new version doesn't start on this system: {error}")
-        }
         Phrase::UnknownFlag(flag) => {
             write!(
                 f,
                 "pepe: unknown option {flag}, see pepe --help for the list"
             )
         }
-        Phrase::TrashFailed { path, reason } => write!(f, "trash: {path}: {reason}"),
-        Phrase::NotStarted { program, error } => {
-            write!(f, "couldn't start \"{program}\": {error}")
-        }
+        Phrase::NotTrashed(path) => write!(f, "{path}: couldn't be moved to the trash"),
+        Phrase::NotStarted(program) => write!(f, "couldn't start \"{program}\""),
         Phrase::GitSettingRefused(setting) => write!(
             f,
             "a repository setting runs a program and can't be turned off: {setting}"
         ),
-        Phrase::ExitUnknown { program, error } => {
-            write!(f, "can't tell how \"{program}\" finished: {error}")
-        }
+        Phrase::ProgramFailed(program) => write!(f, "\"{program}\" exited with an error"),
+        Phrase::ExitUnknown(program) => write!(f, "can't tell how \"{program}\" finished"),
         Phrase::NoAnswerIn(seconds) => write!(f, "no response in {seconds}s"),
         Phrase::NoProgram(program) => write!(f, "{program} not found"),
         Phrase::FileOverMb(megabytes) => write!(f, "the file is over {megabytes} MB"),
-        Phrase::ServerSays(reason) => write!(f, "language server: {reason}"),
         Phrase::ServerRestartsBy { failure, key } => match key.to_string().as_str() {
             "" => write!(f, "{failure}: go to a definition to start it again"),
             key => write!(f, "{failure}: press {key} to start it again"),
@@ -561,9 +531,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(
                 f,
                 "The server provides go to definition{}, go to implementation{}, and find usages{}.",
-                in_brackets(definition),
-                in_brackets(implementation),
-                in_brackets(usages)
+                in_brackets(&definition),
+                in_brackets(&implementation),
+                in_brackets(&usages)
             )
         }
         Phrase::NothingToPaste { copy, cut_shortcut } => {
@@ -577,15 +547,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 ),
             }
         }
-        Phrase::SaveBeforeBranch(save) => save_first(f, save, "before switching branches"),
-        Phrase::SaveBeforeProject(save) => save_first(f, save, "before switching projects"),
-        Phrase::ServerNotInstalled { name, reason } => {
-            write!(f, "Language server {name} not installed: {reason}")
-        }
+        Phrase::SaveBeforeBranch(save) => save_first(f, &save, "before switching branches"),
+        Phrase::SaveBeforeProject(save) => save_first(f, &save, "before switching projects"),
+        Phrase::ServerNotInstalled(name) => write!(f, "Language server {name} not installed"),
         Phrase::ServerNeeds(program) => {
             write!(f, "{program} is required to install the language server")
         }
-        Phrase::DownloadFailed(reason) => write!(f, "couldn't download the archive: {reason}"),
         Phrase::BadServerFolder(path) => {
             write!(f, "the server folder is outside the servers folder: {path}")
         }
@@ -611,10 +578,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::BranchIs(name) => write!(f, "Branch: {name}"),
         Phrase::Locals(count) => write!(f, "Local · {count}"),
         Phrase::BadBranchName(name) => write!(f, "\"{name}\" isn't a valid branch name"),
-        Phrase::WatchStopped(error) => write!(
-            f,
-            "watching for file changes stopped: {error}; changes on disk are noticed when you return to the window"
-        ),
         Phrase::InstallMayGoOn(error) => {
             write!(f, "{error}; the installation may still be running")
         }
@@ -622,7 +585,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{name} is in the trash, but undo can't restore it")
         }
         Phrase::FileTooLargeForServer(megabytes) => write!(f, "it's over {megabytes} MB"),
-        Phrase::ServerNotAsked(reason) => write!(f, "No language server for this file: {reason}"),
         Phrase::NoServerFor(language) => write!(f, "No language server for {language}"),
         Phrase::Opening(url) => write!(f, "Opening {url}"),
         Phrase::OnlyInLibraries(hidden_count) => {
@@ -639,7 +601,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ChangedActs(count) => write!(f, "Changed · {count}"),
         Phrase::KeyErrors(count) => write!(f, "Errors · {count}"),
         Phrase::NothingOn(shortcut) => write!(f, "{shortcut} isn't assigned"),
-        Phrase::ShortcutTakenBy(act) => write!(f, "Already used by \"{act}\""),
+        Phrase::ShortcutTakenBy(acts) => write!(f, "Already used by \"{}\"", act_names(&acts)),
         Phrase::WorksHere { context, act } => {
             write!(f, "Used for this {context}, for \"{act}\" elsewhere")
         }
@@ -649,13 +611,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OverlappedBy { context, act } => write!(f, "overridden {context} by \"{act}\""),
         Phrase::TakenBy(act) => write!(f, "used by \"{act}\""),
         Phrase::NeighborHas { context, act } => write!(f, "{context}: \"{act}\""),
-        Phrase::TakenFrom { shortcut, act } => write!(f, "{shortcut} removed from \"{act}\""),
+        Phrase::TakenFrom { shortcut, acts } => {
+            write!(f, "{shortcut} removed from \"{}\"", act_names(&acts))
+        }
         Phrase::ChangedCount(count) => write!(f, "Changed: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Deprecated.** {text}"),
         Phrase::NoGrammarFile(name) => {
             write!(f, "no {name} grammar; {}", text(UiText::InstallGrammars))
         }
-        Phrase::GrammarFailed { name, error } => write!(f, "{name} grammar: {error}"),
+        Phrase::GrammarFailed(name) => write!(f, "{name} grammar failed to load"),
         Phrase::GrammarAbi {
             name,
             abi,
@@ -667,10 +631,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             text(UiText::InstallGrammars)
         ),
         Phrase::Package(name) => write!(f, "package: {name}"),
-        Phrase::HighlightFailed { language, error } => {
-            write!(f, "{language} highlighting: {error}")
+        Phrase::HighlightFailed(language) => write!(f, "No {language} highlighting"),
+        Phrase::NeedPackage { program, package } => {
+            write!(f, "{program} not found ({package} package)")
         }
-        Phrase::NeedPackage { error, package } => write!(f, "{error} ({package} package)"),
         Phrase::UnpackToFile(name) => write!(f, "Unpack to File {name}"),
         Phrase::UnpackToFolder(name) => write!(f, "Unpack to Folder {name}/"),
         Phrase::AfterUnpack(size) => write!(f, "{size} unpacked"),
@@ -682,7 +646,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "Unpacked: {target}; skipped entries with paths outside the folder: {skipped_count}"
         ),
-        Phrase::NotUnpacked(error) => write!(f, "Not unpacked: {error}"),
         Phrase::ArchiveOver(limit) => {
             write!(f, "over {limit} when unpacked: looks like a zip bomb")
         }
@@ -698,14 +661,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::SplitTo(width) => write!(f, "· double-click for {width}"),
         Phrase::ShownFirst(count) => write!(f, "showing the first {count}"),
-        Phrase::Clipboard(error) => write!(f, "Clipboard: {error}"),
         Phrase::ReadFailed(path) => {
             write!(f, "{path}: can't be read, reading stopped with an error")
         }
-        Phrase::SecondWindowFailed(status) => {
-            write!(f, "the other window exited with an error: {status}")
-        }
-        Phrase::WindowNotOpened(error) => write!(f, "couldn't open a window: {error}"),
         Phrase::Unencodable(path, sign) => write!(
             f,
             "{path}: the file's encoding has no \"{sign}\" character: not saved"
@@ -717,14 +675,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} can't be read as {encoding}"),
         Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
         Phrase::PushNew { branch, remote } => {
-            write!(f, "{branch} is new on {}", server(remote))
+            write!(f, "{branch} is new on {}", server(&remote))
         }
         Phrase::PushToRemote(remote) => write!(f, "Push to {remote}"),
         Phrase::UpdateFrom(remote) => write!(f, "Update Branch from {remote}"),
         Phrase::FetchFrom(remote) => write!(f, "Fetch from {remote}"),
-        Phrase::Fetched("") => write!(f, "the branches are fetched"),
+        Phrase::Fetched(remote) if remote.is_empty() => write!(f, "the branches are fetched"),
         Phrase::Fetched(remote) => write!(f, "the branches are fetched from {remote}"),
-        Phrase::BranchNotOnServer(remote) => write!(f, "{} has no such branch", server(remote)),
+        Phrase::BranchNotOnServer(remote) => write!(f, "{} has no such branch", server(&remote)),
         Phrase::BranchNotFetched(remote) => write!(
             f,
             "The branch isn't fetched yet: use \"Fetch from {remote}\" first"
@@ -783,8 +741,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CommitFiles(value) => write!(f, "Commit {value} {}", files_word(value)),
         Phrase::Committed(value) => write!(f, "committed: {value}"),
         Phrase::Lasted(value) => write!(f, "{value:.1}s"),
-        Phrase::IndexRefused(value) => write!(f, "the index was not changed: {value}"),
-        Phrase::NotReverted(value) => write!(f, "the file was not reverted: {value}"),
         Phrase::MergeInto(value) => write!(f, "Merge {value} into Current"),
         Phrase::NewBranchFrom(value) => write!(f, "New Branch from {value}…"),
         Phrase::SwitchTitle(value) => write!(f, "Switch to {value}?"),
@@ -837,7 +793,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "Point made: you can return to it for {days} {}",
             plural(days, "day", "days")
         ),
-        Phrase::PointFailed(value) => write!(f, "the point was not made: {value}"),
         Phrase::SincePoint(value) => write!(f, "Since Point {value}"),
         Phrase::BeforeFileRevert(value) => write!(f, "before {value} was reverted"),
         Phrase::RevertAllNote { files, time } => write!(
@@ -878,9 +833,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             )
         }
         Phrase::CheckedAt { hour, minute } => write!(f, "checked at {hour}:{minute:02}"),
-        Phrase::TokenNotSaved(value) => write!(f, "The token was not saved: {value}"),
-        Phrase::TokenNotForgotten(value) => write!(f, "The token was not removed: {value}"),
-        Phrase::TokenNotChecked(value) => write!(f, "The token was not checked: {value}"),
         Phrase::EditsInStash(stash) => write!(
             f,
             "they are waiting in git stash: restore them with git stash pop --index '{stash}'"
@@ -905,7 +857,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 f,
                 "file under LFS: the pointer is on disk, the {kind}, {facts}, is on the server. "
             )?;
-            match program {
+            match &*program {
                 "" => write!(f, "git-lfs is not found in PATH"),
                 program => write!(f, "git-lfs does not run: {program}"),
             }

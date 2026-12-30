@@ -9,7 +9,7 @@ use pepe_ui::{
         DrawList, Icon, UiStyle,
         parts::{Painter, Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout},
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -60,7 +60,7 @@ impl fmt::Display for ToastTitle {
         match self {
             ToastTitle::Key(key) => f.write_str(t(*key)),
             ToastTitle::Pushed { branch, count } => Phrase::Pushed {
-                branch,
+                branch: shown(branch),
                 count: *count,
             }
             .fmt(f),

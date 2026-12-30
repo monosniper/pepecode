@@ -7,6 +7,12 @@ use super::{Component, ComponentId, Msg};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct QuestionId(pub(super) u64);
 
+impl From<QuestionId> for u64 {
+    fn from(id: QuestionId) -> Self {
+        id.0
+    }
+}
+
 /// Компонент, который отвечает на вопросы.
 pub trait Service: Component {
     type Question: Send;

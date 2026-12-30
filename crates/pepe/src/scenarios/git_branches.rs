@@ -4,7 +4,7 @@
 use pepe_lib::infra::util::write_program;
 use pepe_ui::{
     draw::parts::{BranchFormSpot, Tone},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -17,7 +17,7 @@ use crate::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon, HitSpot},
         panic_injection,
-        view::{Activity, AreaId, AreaKey, Point, PointerTarget},
+        view::{AreaId, AreaKey, Point, PointerTarget},
     },
     layout::view::WINDOW_BACKGROUND,
     popup::view::{Dialog, OpenMenu},
@@ -95,7 +95,7 @@ fn new_branch_starts_from_the_current_one_and_keeps_the_edits() {
         press(h, "Enter");
         assert_eq!(branch(h), "feature/x");
         assert_eq!(h.on_disk("a.txt"), "правка\n");
-        let done = Phrase::BranchIs(&"feature/x").to_string();
+        let done = Phrase::BranchIs("feature/x".into()).to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         assert!(words(h, &WINDOW_BACKGROUND).contains(&"feature/x".into()));
     });
@@ -195,7 +195,7 @@ fn edits_are_carried_to_another_branch() {
         refresh(h);
         choose(h, "dev");
         let dialog = h.see::<Dialog>(&AreaId::Modal).unwrap();
-        assert_eq!(dialog.title, Phrase::SwitchTitle(&"dev").to_string());
+        assert_eq!(dialog.title, Phrase::SwitchTitle("dev".into()).to_string());
         assert_eq!((&*dialog.name, &*dialog.files[0].name), ("trunk", "a.txt"));
         press(h, "Esc");
         assert_eq!(branch(h), "trunk");
@@ -230,7 +230,7 @@ fn edits_left_on_a_branch_come_back_with_it() {
         assert_eq!(h.on_disk("новый.txt"), "н\n");
         let status = git_output(h, &["status", "--short", "a.txt", "b.txt"]);
         assert_eq!(status, "M  a.txt\n M b.txt");
-        let done = Phrase::BranchWithEdits(&"trunk").to_string();
+        let done = Phrase::BranchWithEdits("trunk".into()).to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         assert_eq!(git_output(h, &["stash", "list"]).lines().count(), 1);
     });
@@ -450,10 +450,10 @@ fn switch_is_not_stopped_while_it_downloads() {
                 "far" => from_server(h),
                 _ => new_from_main(h),
             }
-            assert_eq!(h.indicator(), "Fetching");
+            assert_eq!(h.shown_work(), Some(UiText::WorkFetching));
             assert_switching(h, name);
-            let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
-            assert!(activity.is_some_and(|activity| !activity.can_stop));
+            let work = h.works_of(ComponentId::Vcs).first().copied();
+            assert!(work.is_some_and(|work| !work.can_stop));
             assert_eq!(stop_cross(h), None);
             h.exec.send(VcsMsg::StopWrite);
             h.exec.close_requested();
@@ -507,7 +507,7 @@ fn title_survives_a_panic_during_the_switch() {
             h.settle();
             assert_eq!(branch(h), "dev", "{checkpoint}");
             // Сам итог команды потерян: для очереди она ещё идёт.
-            if h.see::<Activity>(&ComponentId::Vcs).is_none() {
+            if h.works_of(ComponentId::Vcs).is_empty() {
                 assert_switched(h, "dev");
                 checked_count += 1;
             }
@@ -546,7 +546,14 @@ fn unmerged_branch_is_deleted_only_after_consent() {
         choose_in_menu(h, "alone", t(UiText::Delete));
         let dialog = h.see::<Dialog>(&AreaId::Modal).unwrap();
         let name = &"alone";
-        assert_eq!(dialog.text, Phrase::OnlyHere { name, count: 2 }.to_string());
+        assert_eq!(
+            dialog.text,
+            Phrase::OnlyHere {
+                name: shown(name),
+                count: 2
+            }
+            .to_string()
+        );
         press(h, "Enter");
         assert!(
             git_output(h, &["branch"]).contains("alone"),
@@ -666,7 +673,7 @@ fn button_shows_the_distance_and_the_merge() {
         commit(h, "a.txt", "2\n", "другая");
         git(h, &["checkout", "-q", "trunk"]);
         refresh(h);
-        choose_in_menu(h, "dev", &Phrase::MergeInto(&"dev").to_string());
+        choose_in_menu(h, "dev", &Phrase::MergeInto("dev".into()).to_string());
         let title = words(h, &WINDOW_BACKGROUND);
         assert!(title.contains(&t(UiText::MergingMark).into()), "{title:?}");
         assert!(h.is_visible(&TOASTS), "конфликт назван");
@@ -682,7 +689,7 @@ fn remote_of_any_name_gives_its_branches_and_the_main_one() {
         press(h, "Ctrl+Shift+B");
         let texts = words(h, &BRANCHES);
         assert!(texts.contains(&"upstream · 1".into()), "{texts:?}");
-        assert!(texts.contains(&Phrase::FetchFrom(&"upstream").to_string()));
+        assert!(texts.contains(&Phrase::FetchFrom("upstream".into()).to_string()));
         press(h, "Esc");
         choose(h, t(UiText::NewBranchItem));
         click(h, &FORM, "trunk");
@@ -699,10 +706,10 @@ fn fetch_brings_new_branches_of_the_server() {
     both_repo(FILES, |h| {
         add_server(h);
         refresh(h);
-        choose(h, &Phrase::FetchFrom(&"origin").to_string());
+        choose(h, &Phrase::FetchFrom("origin".into()).to_string());
         assert_eq!(
             h.notice(),
-            Some((&*Phrase::Fetched("").to_string(), Tone::Done))
+            Some((&*Phrase::Fetched("".into()).to_string(), Tone::Done))
         );
         assert_eq!(
             git_output(h, &["log", "-1", "--format=%s", "origin/main"]),
@@ -774,7 +781,7 @@ fn branch_is_clicked_under_the_disk_question() {
         click(h, &BRANCHES, "другая");
         assert!(!h.is_visible(&BRANCHES));
         assert_eq!(branch(h), "trunk");
-        let save = Phrase::SaveBeforeBranch(&"Ctrl+S").to_string();
+        let save = Phrase::SaveBeforeBranch("Ctrl+S".into()).to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*save));
     });
 }
@@ -812,7 +819,7 @@ fn local_merge_is_never_refused_by_the_server() {
         let hook = h.path(".git/hooks/pre-merge-commit");
         write_program(&hook, "echo 'log.txt: Permission denied' >&2\nexit 1");
         refresh(h);
-        choose_in_menu(h, "dev", &Phrase::MergeInto(&"dev").to_string());
+        choose_in_menu(h, "dev", &Phrase::MergeInto("dev".into()).to_string());
         let texts = words(h, &TOASTS).join(" ");
         assert!(texts.contains(t(UiText::MergeFailed)), "{texts}");
         assert!(!texts.contains(t(UiText::NoServerAccess)), "{texts}");

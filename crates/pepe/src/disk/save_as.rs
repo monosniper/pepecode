@@ -4,9 +4,11 @@
 use std::path::PathBuf;
 
 use pepe_core::Snapshot;
-use pepe_lib::files::untitled::{is_untitled, suggested_name};
-use pepe_lib::infra::panics::internal_error;
-use pepe_ui::text::{Phrase, UiText};
+use pepe_lib::{
+    files::untitled::{is_untitled, suggested_name},
+    infra::failure::Failure,
+};
+use pepe_ui::text::{Phrase, UiText, shown};
 
 use super::{
     Disk, LastWrite, PendingWriteState, SavedContent,
@@ -16,7 +18,7 @@ use super::{
 use crate::{
     exec::{
         Cx,
-        view::{Project, WorkIndicator},
+        view::{Project, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     status::msg::StatusMsg,
@@ -82,7 +84,7 @@ impl Disk {
             });
             let query = query
                 .in_slot(SAVE_DIALOG)
-                .indicator(WorkIndicator::ChoosingFile);
+                .shown(UiText::WorkChoosingFile, WorkRank::Requested);
 
             return cx.query(query, DiskMsg::PlaceChosen);
         }
@@ -98,18 +100,18 @@ impl Disk {
     /// пишется он и в копию просмотра запроса на слияние.
     pub(super) fn place_chosen(
         &mut self,
-        answer: Answer<Result<Option<PathBuf>, String>>,
+        answer: Answer<Result<Option<PathBuf>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let dialog_answer = match answer {
             Answer::Fresh(dialog_answer) | Answer::Cached(dialog_answer) => dialog_answer,
-            Answer::Failed => Err(internal_error().into()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         let target = match dialog_answer {
             Ok(Some(target)) => target,
             Ok(None) => return self.cancel_save_as(cx),
             Err(error) => {
-                cx.send(StatusMsg::Fail(Phrase::NoSaveDialog(&error).to_string()));
+                cx.send(StatusMsg::Fail(error.of(UiText::NoSaveDialog).into()));
 
                 return self.cancel_save_as(cx);
             }
@@ -130,7 +132,7 @@ impl Disk {
         };
         let is_edited = cx.read::<Text>(&target).is_some_and(|text| text.is_dirty);
         if target != source && is_edited {
-            let message = Phrase::TargetIsEdited(&target.display()).to_string();
+            let message = Phrase::TargetIsEdited(shown(target.display())).to_string();
             cx.send(StatusMsg::Fail(message));
 
             return self.cancel_save_as(cx);
@@ -166,15 +168,16 @@ impl Disk {
 
             SavedAs { result, is_new }
         });
-        cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
-            DiskMsg::WrittenAs {
+        cx.query(
+            query.shown(UiText::WorkSaving, WorkRank::Requested),
+            move |answer| DiskMsg::WrittenAs {
                 source: source.clone(),
                 target: target.clone(),
                 revision,
                 state,
                 answer,
-            }
-        });
+            },
+        );
     }
 
     /// Запись под новым именем кончилась: текст становится этим файлом, а следующий в очереди

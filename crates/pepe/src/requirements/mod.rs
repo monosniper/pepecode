@@ -16,14 +16,14 @@ use pepe_lib::{
         self, MissingRequirement, first_missing, lacking_grammar, lacking_server,
     },
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use crate::{
     config::view::{Language, ToolCommands},
     exec::{
         Component, ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackedMap,
         TrackingReader, ViewId, ViewTypeId,
-        view::WorkIndicator,
+        view::WorkRank,
         views_from_state,
         work::{self, Query, RequestSlot, WorkQueue},
     },
@@ -307,9 +307,10 @@ impl Requirements {
         let query = Query::new(WorkQueue::Programs, move |system| {
             system.install(missing_requirement.installable)
         });
-        cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
-            RequirementsMsg::Installed(number, answer)
-        });
+        cx.query(
+            query.shown(UiText::WorkInstalling, WorkRank::Requested),
+            move |answer| RequirementsMsg::Installed(number, answer),
+        );
         self.installations
             .insert(number, (missing_requirement, question));
     }
@@ -325,7 +326,7 @@ impl Requirements {
         };
         let result = match answer {
             work::Answer::Cached(result) | work::Answer::Fresh(result) => result,
-            work::Answer::Failed => InstallResult::Failed(t(UiText::InstallerFailed).into()),
+            work::Answer::Failed => InstallResult::Failed(UiText::InstallerFailed.into()),
         };
         match result {
             InstallResult::Done => {
@@ -336,8 +337,7 @@ impl Requirements {
                 answer_question(question, RequirementAnswer::Installed, cx);
             }
             InstallResult::Failed(error) => {
-                let message = Phrase::NotInstalledBecause(&error).to_string();
-                cx.send(StatusMsg::Fail(message));
+                cx.send(StatusMsg::Fail(error.of(UiText::NotInstalled).into()));
                 answer_question(question, RequirementAnswer::Declined, cx);
             }
             InstallResult::Terminal(command) => {
@@ -378,7 +378,7 @@ impl Requirements {
         });
         let query = query
             .in_slot(ENVIRONMENT_CHECK)
-            .indicator(WorkIndicator::CheckingEnvironment);
+            .shown(UiText::WorkCheckingEnvironment, WorkRank::Requested);
         cx.query(query, RequirementsMsg::CheckResult);
     }
 
@@ -505,14 +505,16 @@ impl Component for Requirements {
                     Some(path) => path.display().to_string(),
                     None => requirement.install.clone(),
                 };
-                cx.send(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
+                cx.send(StatusMsg::Done(
+                    Phrase::CopiedText(shown(&text)).to_string(),
+                ));
                 cx.copy(text);
             }
             RequirementsMsg::CheckResult(answer) => self.apply_report(answer, cx),
             RequirementsMsg::DialogAnswered(reply) => self.dialog_answered(reply, cx),
             RequirementsMsg::Installed(number, answer) => self.install_finished(number, answer, cx),
             RequirementsMsg::Browsed(work::Answer::Fresh(Err(error))) => {
-                cx.send(StatusMsg::Fail(error))
+                cx.send(StatusMsg::Fail(error.into()))
             }
             RequirementsMsg::Browsed(_) => {}
         }

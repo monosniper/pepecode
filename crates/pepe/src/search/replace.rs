@@ -4,8 +4,8 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Command, Snapshot};
-use pepe_lib::infra::panics::internal_error;
-use pepe_ui::text::{UiText, t};
+use pepe_lib::infra::failure::Failure;
+use pepe_ui::text::UiText;
 
 use super::{
     Search,
@@ -16,7 +16,7 @@ use crate::{
     disk::msg::{DiskMsg, ReplaceSummary},
     exec::{
         ComponentId, Cx,
-        view::{FileQuestion, Project, WorkIndicator},
+        view::{FileQuestion, Project, WorkRank},
         work::{Answer, CancelToken, Query, RequestSlot, WorkQueue},
     },
     system::{Replacement, System},
@@ -37,10 +37,11 @@ fn plan(
     open_texts: &HashMap<PathBuf, Snapshot>,
     is_excluded: &dyn Fn(&PathBuf) -> bool,
     token: &CancelToken,
-) -> Result<ReplacePlan, String> {
+) -> Result<ReplacePlan, Failure> {
     let (mut changed_files, mut text_replacements) = (Vec::new(), Vec::new());
-    let files =
-        system.list_project_files(&replacement.root, &replacement.scope, &|| token.is_needed())?;
+    let files = system
+        .list_project_files(&replacement.root, &replacement.scope, &|| token.is_needed())
+        .map_err(|error| Failure::new(UiText::FilesNotListed, error))?;
     let is_truncated = files.is_truncated;
     let files = files
         .paths
@@ -121,7 +122,7 @@ impl Search {
         cx.query(
             query
                 .in_slot(REPLACE_PROJECT)
-                .indicator(WorkIndicator::Replacing),
+                .shown(UiText::WorkReplacing, WorkRank::Requested),
             SearchMsg::Planned,
         );
         self.is_replacing = true;
@@ -131,12 +132,12 @@ impl Search {
     /// общий итог.
     pub(super) fn plan_received(
         &mut self,
-        answer: Answer<Result<ReplacePlan, String>>,
+        answer: Answer<Result<ReplacePlan, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let plan = match answer {
             Answer::Fresh(plan) | Answer::Cached(plan) => plan,
-            Answer::Failed => Err(internal_error().into()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         let plan = match plan {
             Ok(plan) => plan,
@@ -175,7 +176,7 @@ impl Search {
                 true => has_question.then_some(UiText::EditNotEditable),
             };
             if let Some(reason) = reason {
-                summary.errors.push(swap.failure_message(&path, t(reason)));
+                summary.errors.push(swap.failure(&path, reason.into()));
                 continue;
             }
             summary.count += replacements.len();

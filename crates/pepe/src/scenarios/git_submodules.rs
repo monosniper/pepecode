@@ -12,7 +12,7 @@ use pepe_ui::{
         parts::{ChangesSpot, CommitGuardButton, TooltipCard},
     },
     git_status::{GitStatus, SubmoduleState},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -355,8 +355,8 @@ fn shift_is_a_row_of_the_changes_and_goes_to_the_index_like_a_file() {
         press(h, "Esc");
         let (old, new) = (recorded(h), short_head(h, "libs/sub"));
         let note = Phrase::SubmoduleShift {
-            old: &old,
-            new: &new,
+            old: shown(old),
+            new: shown(new),
         }
         .to_string();
         assert!(has_text(h, &TAB, &note), "{:?}", words(h, &TAB));
@@ -534,7 +534,7 @@ fn new_submodule_is_committed_without_a_question() {
         let add = ["submodule", "--quiet", "add", &origin, "other"];
         git_in(&h.path(""), &add);
         open_with_message(h, "второй подмодуль");
-        let note = Phrase::SubmoduleCommit(&short_head(h, "other")).to_string();
+        let note = Phrase::SubmoduleCommit(shown(short_head(h, "other"))).to_string();
         assert!(has_text(h, &TAB, &note), "{:?}", words(h, &TAB));
         press(h, "Ctrl+Enter");
         assert!(!guard_is_open(h));

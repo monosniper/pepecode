@@ -305,7 +305,7 @@ fn bad_pattern_is_explained_and_skipped() {
         h.open("lib/a.inc", false);
         assert_eq!(languages(h, "lib/a.inc"), [Language::Rust]);
         show_rules(h);
-        let reason = Phrase::RuleSkipped(t(UiText::UnclosedPatternSet)).to_string();
+        let reason = Phrase::RuleSkipped(UiText::UnclosedPatternSet.into()).to_string();
         assert!(shows(h, &SCREEN, &reason));
         // Причина пропадает, как только шаблон исправлен, а действует он, когда правка кончилась.
         h.click_label(&SCREEN, "lib/[*.inc");
@@ -375,7 +375,11 @@ fn language_from_the_status_bar_is_for_one_file_until_it_is_closed() {
             h.open("b.tpl", false);
             h.open("a.tpl", false);
             click_language(h);
-            assert!(shows(h, &LIST, &Phrase::OnlyThisFile(&"a.tpl").to_string()));
+            assert!(shows(
+                h,
+                &LIST,
+                &Phrase::OnlyThisFile("a.tpl".into()).to_string()
+            ));
             h.type_in("rust");
             h.key("Enter");
             h.work();
@@ -438,7 +442,7 @@ fn rule_from_the_status_bar_goes_last_and_is_told_about() {
             assert!(shows(
                 h,
                 &LIST,
-                &Phrase::AlwaysOpen(&"x/y/*.tpl").to_string()
+                &Phrase::AlwaysOpen("x/y/*.tpl".into()).to_string()
             ));
             assert!(!shows(h, &LIST, t(UiText::PlainText)));
             h.type_in("rust");
@@ -585,7 +589,7 @@ fn heading_of_the_list_is_not_clickable() {
         h.resize(1440.0, 900.0);
         h.open("a.tpl", false);
         click_language(h);
-        let heading = h.label(&LIST, &Phrase::OnlyThisFile(&"a.tpl").to_string());
+        let heading = h.label(&LIST, &Phrase::OnlyThisFile("a.tpl".into()).to_string());
         h.exec.move_pointer(heading);
         let inside = HitSpot::LanguageList(LanguageListSpot::Inside);
         assert_eq!(hovered(h), Some(inside));

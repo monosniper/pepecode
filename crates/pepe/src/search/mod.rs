@@ -36,7 +36,7 @@ use pepe_ui::{
         parts::{DIRECTORY_FIELD, FindSpot, FinderSpot},
     },
     keys::Mods,
-    text::Phrase,
+    text::UiText,
 };
 use scope_list::{ListKind, ScopeList};
 use symbols::SYMBOL_TARGET;
@@ -502,7 +502,7 @@ impl Search {
                 });
             }
             Ok(_) => {}
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
         }
     }
 }

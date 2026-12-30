@@ -2,14 +2,17 @@
 
 use pepe_core::TextPosition;
 use pepe_lib::editor::split_tree::PaneId;
-use pepe_ui::draw::{DrawList, Raster, parts::Tone};
+use pepe_ui::{
+    draw::{DrawList, Raster, parts::Tone},
+    text::UiText,
+};
 
 use super::*;
 use crate::{
     config::view::WrapSetting,
     exec::{
         ComponentId, StoredView,
-        view::{AreaId, AreaKey, FileQuestion, Rect, Stack},
+        view::{AreaId, AreaKey, FileQuestion, QueryWorks, Rect, Stack, WorkView, Works},
     },
     files::view::{FileTree, TreeRowView},
     hints::view::Hover,
@@ -194,13 +197,27 @@ impl Harness {
         ))
     }
 
-    /// Значок работы в строке статуса.
-    pub fn indicator(&self) -> String {
-        let current = crate::status::view::current_indicator(&self.exec.views());
+    /// Подпись работы в строке состояния.
+    pub fn shown_work(&self) -> Option<UiText> {
+        crate::status::view::shown_work(&self.exec.views()).map(|work| work.label)
+    }
 
-        current.map_or(String::new(), |activity| {
-            format!("{:?}", activity.indicator)
-        })
+    /// Работы, за которыми следит компонент `component`.
+    pub fn works_of(&self, component: ComponentId) -> &[WorkView] {
+        self.see::<Works>(&component).map_or(&[], Vec::as_slice)
+    }
+
+    /// Подписи идущих запросов, по порядку начала и без повторов.
+    pub fn query_works(&self) -> Vec<UiText> {
+        let works = self.see::<QueryWorks>(&()).unwrap();
+        let mut labels: Vec<UiText> = Vec::new();
+        for work in works {
+            if !labels.contains(&work.label) {
+                labels.push(work.label);
+            }
+        }
+
+        labels
     }
 
     /// Сообщение строки статуса.

@@ -4,6 +4,7 @@ use lsp_types::{CodeAction, TypeHierarchyItem};
 use pepe_core::{Indentation, TextPosition};
 use pepe_lib::{
     diag::Problem,
+    infra::failure::Failure,
     lsp::{LocationKind, Program, SignatureTrigger},
 };
 
@@ -130,8 +131,8 @@ pub enum NoAnswerReason {
     NotTrigger,
     /// Текст уже другой или закрыт: вопрос задают заново.
     Stale,
-    /// Сервер ответил отказом; строка - его текст ошибки для пользователя.
-    Failed(String),
+    /// Сервер ответил отказом; что он сказал - в подробностях.
+    Failed(Failure),
     /// Сервер остановился, не ответив.
     Died,
 }
@@ -147,7 +148,7 @@ pub enum ServersMsg {
     /// Можно ли ставить сервер модуля.
     RequirementAnswered(usize, Reply<requirements::msg::RequirementAnswer>),
     /// Команда сервера модуля готова или не нашлась.
-    ProgramFound(usize, Answer<Result<Vec<OsString>, String>>),
+    ProgramFound(usize, Answer<Result<Vec<OsString>, Failure>>),
     ProcessEvent(Program, ServerEvent),
     /// Структура или токены текста `revision`.
     TextInfoReceived {

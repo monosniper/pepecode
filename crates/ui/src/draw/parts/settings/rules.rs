@@ -6,13 +6,18 @@ use super::{
     row::{SelectLook, paint_select_value},
     view::{RowPart, RuleSelect, RuleSwitch, RuleView},
 };
-use crate::draw::{
-    FILL_HOVER, Face, FieldLayout, Icon, InputView, Rect, Size,
-    canvas::blend,
-    parts::settings::view::{RULE, RULE_PROBLEM},
-    parts::{FieldBorder, FieldState, GhostButton, Painter, segments::SegmentState},
+use crate::{
+    draw::{
+        FILL_HOVER, Face, FieldLayout, Icon, InputView, Rect, Size,
+        canvas::blend,
+        parts::{
+            FieldBorder, FieldState, GhostButton, Painter,
+            segments::SegmentState,
+            settings::view::{RULE, RULE_PROBLEM},
+        },
+    },
+    text::{UiText, t},
 };
-use crate::text::{UiText, t};
 
 /// Размеры при масштабе 1: выступ строки правила за колонку и её поле, скругление, ручка, языки,
 /// стрелка, кнопка удаления, промежуток между ними, высота полей.

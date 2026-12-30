@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use pepe_core::FileEncoding;
-use pepe_lib::session::file_view_states::FileViewState;
+use pepe_lib::{infra::failure::Failure, session::file_view_states::FileViewState};
 
 use crate::{
     exec::{
@@ -59,9 +59,9 @@ pub enum SessionMsg {
     /// Выбрать директорию в окошке системы.
     Choose,
     /// Директория выбрана; `None` - выбор отменён, ошибка - окно не открылось.
-    FolderChosen(Answer<Result<Option<PathBuf>, String>>),
+    FolderChosen(Answer<Result<Option<PathBuf>, Failure>>),
     /// Процесс второго окна завершился.
-    LaunchFinished(Answer<Result<(), String>>),
+    LaunchFinished(Answer<Result<(), Failure>>),
     /// Открыть меню проекта: недавние проекты и выбор директории; `at` - точка нажатия кнопки.
     Menu {
         origin: OpenCause,

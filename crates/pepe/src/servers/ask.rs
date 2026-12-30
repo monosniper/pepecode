@@ -21,6 +21,7 @@ use lsp_types::{
 use pepe_core::{IndentStyle, Indentation, Snapshot, TextPosition};
 use pepe_lib::{
     hints::breadcrumbs,
+    infra::failure::Failure,
     lang::{completion, semantic_tokens::decode, syntax::HighlightKind},
     lsp::{
         self, LocationKind, SignatureTrigger,
@@ -30,12 +31,13 @@ use pepe_lib::{
     },
     nav::{hierarchy::Type, symbols::symbol_matches},
 };
+use pepe_ui::text::UiText;
 use serde_json::{Value, json};
 
 use super::msg::{HierarchyRequest, NoAnswerReason, QuestionKind};
 use crate::{
     exec::{
-        view::WorkIndicator,
+        view::WorkRank,
         work::{DependsOn, Query, Subscription},
     },
     system::{FileStructure, Inlays, ServerAnswer, ServerReply},
@@ -134,7 +136,7 @@ fn uncached_request<R: Request>(
     let server = subscription.id();
 
     Query::to_process(subscription, move |system, reply_sender| {
-        let reply_sender = reply_sender.map(|reply: Result<Value, String>| {
+        let reply_sender = reply_sender.map(|reply: Result<Value, Failure>| {
             ServerReply(reply.map(|result| Arc::new(parse_answer(result))))
         });
         system.ask_server(server, R::METHOD, json_params, reply_sender);
@@ -409,7 +411,7 @@ fn format_query(
         }
     };
 
-    query.indicator(WorkIndicator::Formatting)
+    query.shown(UiText::WorkFormatting, WorkRank::Requested)
 }
 
 /// Запрос о тексте `text` по вопросу `kind`. Дополнение, параметры вызова и исправления
@@ -424,7 +426,7 @@ pub(super) fn query(
             subscription,
             (location_kind, position_params(text, position)),
         )
-        .indicator(WorkIndicator::QueryingServer),
+        .shown(UiText::WorkDefining, WorkRank::Requested),
         QuestionKind::Target(position) => query_locations(
             subscription,
             (LocationKind::Definition, position_params(text, position)),
@@ -484,7 +486,7 @@ pub(super) fn query(
 
                 ServerAnswer::RenameTarget(rename_target(response))
             })
-            .indicator(WorkIndicator::QueryingServer)
+            .shown(UiText::WorkDefining, WorkRank::Requested)
         }
         QuestionKind::Rename { at, new_name } => {
             let params = RenameParams {
@@ -498,7 +500,7 @@ pub(super) fn query(
 
                 ServerAnswer::Renamed(file_edits(&edit.unwrap_or_default()))
             })
-            .indicator(WorkIndicator::QueryingServer)
+            .shown(UiText::WorkDefining, WorkRank::Requested)
         }
         QuestionKind::Format { lines, indentation } => {
             format_query(subscription, text, lines, indentation)

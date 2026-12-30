@@ -555,12 +555,12 @@ fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() 
         assert_eq!(method_icon(h, "h/c.rs", 0), None);
         assert_eq!(method_icon(h, "h/c.rs", 1), None);
         let overrides = Phrase::Overrides {
-            owner: "B",
-            method: "run",
+            owner: "B".into(),
+            method: "run".into(),
         };
         let implements = Phrase::Implements {
-            owner: "I",
-            method: "stop",
+            owner: "I".into(),
+            method: "stop".into(),
         };
         let expected = [
             (2, Icon::ImplUp, theme.info, overrides.to_string()),

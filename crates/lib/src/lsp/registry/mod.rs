@@ -16,11 +16,13 @@ use serde_json::Value;
 
 pub use install::find_or_install;
 
-use crate::infra::dirs::expand_home;
-use crate::lang::languages::{Language, SERVERS, ServerDescription, ServerInstall};
-use crate::lsp::Program;
-use crate::platform::PackageName;
-use crate::text::{self, Phrase, t};
+use crate::{
+    infra::{dirs::expand_home, failure::Failure},
+    lang::languages::{Language, SERVERS, ServerDescription, ServerInstall},
+    lsp::Program,
+    platform::PackageName,
+    text::{self, Phrase, Wording, shown},
+};
 
 /// Как ставится сервер.
 #[derive(Clone, Debug, PartialEq)]
@@ -237,12 +239,12 @@ impl Install {
     /// Разбирает способ установки из настроек: `download <адрес> <sha256> <версия>`,
     /// `npm <пакет>@<версия> ...`, `cargo <крейт>@<версия>`, `rustup <компонент>`,
     /// `package <пакет>`.
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, Wording> {
         let words: Vec<&str> = text.split_whitespace().collect();
         let to_string = |word: &&str| (*word).to_owned();
         let versioned = |word: &&str| {
             VersionedPackage::parse(word)
-                .ok_or_else(|| Phrase::ServerPackageNeedsVersion(word).to_string())
+                .ok_or_else(|| Phrase::ServerPackageNeedsVersion(shown(word)))
         };
 
         Ok(match words.as_slice() {
@@ -260,7 +262,7 @@ impl Install {
             ["cargo", name] => Self::Cargo(versioned(name)?),
             ["rustup", name] => Self::Rustup(to_string(name)),
             ["package", name] => Self::Package(vec![PackageName::of_this_system(name)]),
-            _ => return Err(Phrase::BadServerInstall(&text).to_string()),
+            _ => return Err(Phrase::BadServerInstall(text.into()).into()),
         })
     }
 
@@ -336,9 +338,9 @@ impl ServerEntry {
         find_program: &dyn Fn(&str) -> Option<PathBuf>,
         is_executable: &dyn Fn(&Path) -> bool,
         file_exists: &dyn Fn(&Path) -> bool,
-    ) -> Result<Program, String> {
+    ) -> Result<Program, Failure> {
         let mut words = self.command.split_whitespace();
-        let program_word = words.next().ok_or(t(text::UiText::EmptyServerCommand))?;
+        let program_word = words.next().ok_or(text::UiText::EmptyServerCommand)?;
         let program = match program_word.strip_prefix("{dir}/") {
             Some(relative_path) => {
                 let name = Path::new(relative_path)
@@ -354,7 +356,7 @@ impl ServerEntry {
             }
             None => find_program(program_word),
         };
-        let program = program.ok_or_else(|| Phrase::NoProgram(&program_word).to_string())?;
+        let program = program.ok_or_else(|| Phrase::NoProgram(program_word.into()))?;
         let mut command = vec![program.into_os_string()];
         for word in words {
             let path = match word.contains("{dir}") {
@@ -362,7 +364,7 @@ impl ServerEntry {
                 false => expand_home(word, home),
             };
             if word.contains("{dir}") && !file_exists(Path::new(&path)) {
-                return Err(Phrase::NoProgram(&Path::new(&path).display()).to_string());
+                return Err(Phrase::NoProgram(shown(path.display())).into());
             }
             command.push(path);
         }
@@ -513,12 +515,12 @@ mod tests {
             "a@1.2.3-",
             "a@1.2.3/..",
         ] {
-            let hint = Err(Phrase::ServerPackageNeedsVersion(&package).to_string());
+            let hint = Err(Phrase::ServerPackageNeedsVersion(shown(package)).into());
             assert_eq!(Install::parse(&format!("npm b@1.0.0 {package}")), hint);
             assert_eq!(Install::parse(&format!("cargo {package}")), hint);
         }
         let download = "download https://x/a.tar.gz 00";
-        let hint = Err(Phrase::BadServerInstall(&download).to_string());
+        let hint = Err(Phrase::BadServerInstall(shown(download)).into());
         assert_eq!(Install::parse(download), hint);
     }
 
@@ -634,7 +636,7 @@ mod tests {
         for (mode, can_run) in [(0o644, false), (0o755, true)] {
             set_mode(&server, mode).unwrap();
             for command in ["{dir}/server", "~/server"] {
-                let error = Phrase::NoProgram(&command).to_string();
+                let error = Phrase::NoProgram(shown(command)).into();
                 let expected = match can_run {
                     true => Ok(vec![server.clone().into_os_string()]),
                     false => Err(error),
@@ -650,7 +652,7 @@ mod tests {
         for command in ["./server", &relative] {
             // Слова команды разделяет пробел, а он бывает и в пути каталога теста.
             let program = command.split(' ').next().unwrap();
-            let error = Phrase::NoProgram(&program).to_string();
+            let error = Phrase::NoProgram(shown(program)).into();
             assert_eq!(located(command), Err(error));
         }
     }

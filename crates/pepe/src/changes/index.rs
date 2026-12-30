@@ -2,11 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_lib::{editor::tabs::PathForm, infra::process::LOCAL_TIMEOUT, vcs::status::line_totals};
+use pepe_lib::{
+    editor::tabs::PathForm,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
+    vcs::status::line_totals,
+};
 use pepe_ui::{
     git_status::GitStatus,
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -182,7 +186,9 @@ impl Changes {
         };
         let root = cx.views().project().cloned().unwrap_or_default();
         let shown_path = form.format(&path, &root);
-        cx.send(StatusMsg::Done(Phrase::CopiedText(&shown_path).to_string()));
+        cx.send(StatusMsg::Done(
+            Phrase::CopiedText(shown(&shown_path)).to_string(),
+        ));
         cx.copy(shown_path);
     }
 
@@ -274,7 +280,9 @@ impl Changes {
         let has_unsaved = files.iter().any(is_dirty);
         if has_unsaved {
             let save = cx.style().keys.get(KeyAction::FileSave);
-            cx.send(StatusMsg::Show(Phrase::SaveBeforeBranch(&save).to_string()));
+            cx.send(StatusMsg::Show(
+                Phrase::SaveBeforeBranch(shown(save)).to_string(),
+            ));
         }
 
         has_unsaved
@@ -289,7 +297,9 @@ impl Changes {
             _ => return,
         };
         let error = error.lines().next().unwrap_or_default();
-        cx.send(StatusMsg::Fail(Phrase::IndexRefused(&error).to_string()));
+        cx.send(StatusMsg::Fail(
+            Failure::new(UiText::IndexNotChanged, error).into(),
+        ));
     }
 
     /// "Откатить файл": спрашивает, вернуть ли файл к последнему коммиту.
@@ -350,7 +360,7 @@ impl Changes {
             return;
         };
         let (root, git_dir) = (repository.toplevel.clone(), repository.git_dir.clone());
-        let reason = Phrase::BeforeFileRevert(&file.path).to_string();
+        let reason = Phrase::BeforeFileRevert(shown(&file.path)).to_string();
         let write = GitWrite::new(move |system, _, observer| {
             let point = system.make_point(&root, &git_dir, &reason, observer)?;
             if point.is_none() {
@@ -390,7 +400,7 @@ impl Changes {
         self.ask_points(cx);
         cx.send(match reply {
             Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
-                StatusMsg::Fail(Phrase::NotReverted(&log).to_string())
+                StatusMsg::Fail(Failure::new(UiText::FileNotReverted, log).into())
             }
             Reply::Answered(Ok(_)) => StatusMsg::Done(t(UiText::FileReverted).into()),
             _ => return,

@@ -334,7 +334,7 @@ impl Search {
             }
             Reply::Answered(ServerResponse::Refused(reason)) => {
                 symbols.failure = Some(match reason {
-                    NoAnswerReason::Failed(error) => error,
+                    NoAnswerReason::Failed(error) => error.into(),
                     NoAnswerReason::Died => t(UiText::ServerDied).into(),
                     _ => t(UiText::ServerNotReady).into(),
                 });

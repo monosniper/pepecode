@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText},
+    text::{Phrase, UiText, Wording},
 };
 
 use super::harness::{Harness, in_both_orders, window};
@@ -160,7 +160,9 @@ fn reason_of_the_system_is_told_and_the_text_stays() {
         h.settle();
         assert_eq!((h.text(FIRST), h.is_dirty(FIRST)), ("текст".into(), true));
         let (message, tone) = h.notice().expect("сообщение");
-        let reason = Phrase::NoSaveDialog(&"нужна служба окон: нет ответа").to_string();
+        let reason = Wording::from(UiText::NoSaveDialog)
+            .because(Phrase::NeedsService("служба окон".into()))
+            .to_string();
         assert_eq!(message, reason);
         assert_eq!(tone, Tone::Error);
         h.answer_save_dialog(Ok(Some(h.path("c.txt"))));

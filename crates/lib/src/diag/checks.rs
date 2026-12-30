@@ -17,11 +17,12 @@ use super::{COPY_PREFIX, CheckProblem, CheckResults, CheckRun, Problem};
 use crate::{
     config::settings::Check,
     infra::{
+        failure::Failure,
         process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch},
         util::create_private,
     },
     platform::shell,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown},
     vcs::git,
 };
 
@@ -197,7 +198,7 @@ fn inspect(
     let mut texts: HashMap<PathBuf, (String, Option<FileEncoding>)> = HashMap::new();
     let mut files = Vec::new();
     // Тексты, копию которых не удалось записать: их файлы не проверены.
-    let mut not_copied: Vec<(PathBuf, String)> = Vec::new();
+    let mut not_copied: Vec<(PathBuf, Failure)> = Vec::new();
     // Другое окно может проверять тот же проект под такими же номерами заданий.
     let process_id = std::process::id();
     let copy_directories: HashSet<&Path> = (targets.iter())
@@ -224,10 +225,9 @@ fn inspect(
                     "{COPY_PREFIX}{process_id}-{generation}-{index}-{name}"
                 ));
                 if let Err(error) = write_copy(&copy, &target.path, snapshot) {
-                    let (name, error) = (&*name, &error);
-                    let reason = Phrase::CheckCopyFailed { name, error }.to_string();
-                    crate::log!("{}: {reason}", copy.display());
-                    not_copied.push((target.path, reason));
+                    let failure = Failure::from(error).of(Phrase::CheckCopyFailed(shown(name)));
+                    crate::log!("{}: {}", copy.display(), failure.full_text());
+                    not_copied.push((target.path, failure));
                     continue;
                 }
                 copies.0.insert(copy.clone(), target.path.clone());
@@ -270,7 +270,7 @@ fn inspect(
             let remarks = match run_check(root, check, &paths, is_needed) {
                 Ok(remarks) => remarks,
                 Err(reason) => {
-                    crate::log!("проверка {}: {reason}", check.name);
+                    crate::log!("проверка {}: {}", check.name, reason.full_text());
                     run.failure.get_or_insert(reason);
                     let originals = batch.iter().map(|(_, original)| original.clone());
                     run.unchecked.extend(originals);
@@ -428,8 +428,8 @@ fn run_check(
     check: &Check,
     paths: &[&Path],
     is_needed: &dyn Fn() -> bool,
-) -> Result<Vec<(PathBuf, usize, String)>, String> {
-    let stopped = || t(UiText::ProcessKilled).to_owned();
+) -> Result<Vec<(PathBuf, usize, String)>, Failure> {
+    let stopped = || Failure::from(UiText::ProcessKilled);
     if !is_needed() {
         return Err(stopped());
     }
@@ -479,7 +479,7 @@ fn run_check(
 /// Почему проверка с итогом `result` не выполнена; `None` - выполнена. Проверка вправе вернуть
 /// ненулевой код и из-за самих замечаний, поэтому такой код означает сбой, только если вывод есть,
 /// а замечаний к файлам в нём нет.
-fn failure(result: &ProcessOutput, remarks: &[(PathBuf, usize, String)]) -> Option<String> {
+fn failure(result: &ProcessOutput, remarks: &[(PathBuf, usize, String)]) -> Option<Failure> {
     let first_line = [&result.error_output, &result.output]
         .into_iter()
         .flat_map(|text| text.lines())
@@ -492,10 +492,13 @@ fn failure(result: &ProcessOutput, remarks: &[(PathBuf, usize, String)]) -> Opti
         Some(_) => first_line.is_some() && !remarks.iter().any(|(path, ..)| path.is_file()),
     };
 
-    is_failed.then(|| match (first_line, result.code) {
-        (Some(line), _) => line.to_owned(),
-        (None, Some(code)) => Phrase::ExitCode(code).to_string(),
-        (None, None) => t(UiText::ProcessKilled).to_owned(),
+    is_failed.then(|| {
+        let text: Wording = match result.code {
+            Some(code) => Phrase::ExitCode(code).into(),
+            None => UiText::ProcessKilled.into(),
+        };
+
+        Failure::new(text, first_line.unwrap_or_default())
     })
 }
 
@@ -530,6 +533,7 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::t;
     use crate::text::{UiLanguage, text_in};
 
     #[test]
@@ -913,7 +917,10 @@ mod tests {
         ] {
             let (check_run, problems) = run(command);
             let failure = check_run.failure.unwrap_or_else(|| panic!("{command}"));
-            assert!(failure.contains(reason), "{command}: {failure}");
+            assert!(
+                failure.full_text().contains(reason),
+                "{command}: {failure:?}"
+            );
             assert_eq!(check_run.unchecked, HashSet::from([file.clone()]));
             assert!(problems.is_empty(), "{command}");
         }
@@ -1005,7 +1012,7 @@ mod tests {
         assert!(results.checked_files.is_empty());
         assert_eq!(results.runs[0].unchecked, HashSet::from([path]));
         let failure = results.runs[0].failure.as_ref().unwrap();
-        assert!(failure.contains("a.php"), "{failure}");
+        assert!(failure.to_string().contains("a.php"), "{failure}");
     }
 
     /// Задание проверить всю область каталога `root`.

@@ -31,7 +31,7 @@ use crate::{
         ComponentCall, ComponentId,
         input::Button,
         place_of,
-        view::{Activity, AreaId, AreaKey, Point, WorkIndicator, WorkIndicators},
+        view::{AreaId, AreaKey, Point},
         work::WorkQueue,
     },
     hints::view::InlayHints,
@@ -1012,16 +1012,11 @@ fn background_questions_do_not_disturb_the_progress_of_the_index() {
     const INDEX: &str = "phpantom/full-index/2";
     let activity = |h: &mut Harness| {
         h.receive_all();
-        let activity = h.see::<Activity>(&ComponentId::Servers).cloned().flatten();
+        let work = h.works_of(ComponentId::Servers).first();
 
-        activity.map(|activity| (activity.indicator, activity.percent))
+        work.map(|work| (work.label, work.percent))
     };
-    let is_querying = |h: &Harness| {
-        let indicators = h.see::<WorkIndicators>(&()).unwrap();
-        let mut indicators = indicators.iter();
-
-        indicators.any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer)
-    };
+    let is_querying = |h: &Harness| h.query_works().contains(&UiText::WorkDefining);
     let report = |token: &str, percent: u64| {
         work_progress(token, json!({"kind": "report", "percentage": percent}))
     };
@@ -1041,11 +1036,11 @@ fn background_questions_do_not_disturb_the_progress_of_the_index() {
         }
 
         h.send_work_messages(&work_start("phpantom/indexing/1"));
-        assert_eq!(activity(h), Some((WorkIndicator::ScanningProject, Some(0))));
+        assert_eq!(activity(h), Some((UiText::WorkIndexing, Some(0))));
         // Работа ради фонового вопроса не кончает и первого чтения проекта.
         h.send_work_messages(&work_start("type_hierarchy_subtypes/7"));
         h.send_work_messages(&[end("type_hierarchy_subtypes/7")]);
-        assert_eq!(activity(h), Some((WorkIndicator::ScanningProject, Some(0))));
+        assert_eq!(activity(h), Some((UiText::WorkIndexing, Some(0))));
         h.send_work_messages(&[end("phpantom/indexing/1")]);
         assert_eq!(activity(h), None);
 
@@ -1055,10 +1050,7 @@ fn background_questions_do_not_disturb_the_progress_of_the_index() {
             h.send_work_messages(&[report(INDEX, percent)]);
             h.send_work_messages(&work_start(&background));
             h.send_work_messages(&[report(&background, percent / 2)]);
-            assert_eq!(
-                activity(h),
-                Some((WorkIndicator::IndexingUsages, Some(percent)))
-            );
+            assert_eq!(activity(h), Some((UiText::WorkReferencing, Some(percent))));
         }
         h.send_work_messages(&[end(INDEX)]);
         assert_eq!(activity(h), None, "индекс кончился");

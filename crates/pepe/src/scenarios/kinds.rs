@@ -12,7 +12,7 @@ use std::{
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, Snapshot};
 use pepe_lib::{
     config::settings::SettingsWrite,
-    infra::util::size,
+    infra::{failure::Failure, util::size},
     lsp::registry::ServerEntry,
     search::{files::ProjectFiles, scope::SearchScope},
     updates::{Description, SignedDescription, UpdateError, Version},
@@ -178,7 +178,7 @@ fn panic_always<T>() -> T {
 }
 
 impl Trash for PanickingSystem {
-    fn trash(&self, _: &Path) -> Result<Option<OsString>, String> {
+    fn trash(&self, _: &Path) -> Result<Option<OsString>, Failure> {
         panic_always()
     }
 
@@ -255,7 +255,7 @@ impl System for PanickingSystem {
     fn read_settings(&self, _: &Path) -> io::Result<String> {
         panic_always()
     }
-    fn write_settings(&self, _: &SettingsWrite) -> Result<String, String> {
+    fn write_settings(&self, _: &SettingsWrite) -> Result<String, Failure> {
         panic_always()
     }
     fn rescue(&self, _: &Path, _: &Snapshot, _: Option<&EditHistory>) -> bool {
@@ -285,19 +285,19 @@ impl System for PanickingSystem {
     fn home(&self) -> Option<PathBuf> {
         panic_always()
     }
-    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
+    fn choose_folder(&self) -> Result<Option<PathBuf>, Failure> {
         panic_always()
     }
-    fn choose_save_path(&self, _: &SaveDialog) -> Result<Option<PathBuf>, String> {
+    fn choose_save_path(&self, _: &SaveDialog) -> Result<Option<PathBuf>, Failure> {
         panic_always()
     }
-    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, String> {
+    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, Failure> {
         panic_always()
     }
     fn lfs_pointers(&self, _: &Path) -> Vec<PathBuf> {
         panic_always()
     }
-    fn highlight(&self, _: &HighlightRequest, _: u64, _: bool) -> Result<ParseResult, String> {
+    fn highlight(&self, _: &HighlightRequest, _: u64, _: bool) -> Result<ParseResult, Failure> {
         panic_always()
     }
     fn copy(&self, _: ClipboardText) {
@@ -320,7 +320,7 @@ impl System for PanickingSystem {
     fn has_matches(&self, _: &Path, _: &Replacement) -> bool {
         panic_always()
     }
-    fn replace_in_file(&self, _: &Path, _: &Replacement) -> Result<usize, String> {
+    fn replace_in_file(&self, _: &Path, _: &Replacement) -> Result<usize, Failure> {
         panic_always()
     }
     fn watch(&self, _: PathBuf, _: SubscriptionSender<WatchEvent>) {
@@ -337,14 +337,14 @@ impl System for PanickingSystem {
         _: SubscriptionId,
         _: &'static str,
         _: Value,
-        _: PendingReply<Result<Value, String>>,
+        _: PendingReply<Result<Value, Failure>>,
     ) {
         panic_always()
     }
     fn cancel_request(&self, _: SubscriptionId, _: RequestId) {
         panic_always()
     }
-    fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, Failure> {
         panic_always()
     }
     fn check_environment(&self, _: &str, _: &[ServerEntry]) -> Vec<Requirement> {
@@ -353,7 +353,7 @@ impl System for PanickingSystem {
     fn install(&self, _: Installable) -> InstallResult {
         panic_always()
     }
-    fn open_url(&self, _: &str) -> Result<(), String> {
+    fn open_url(&self, _: &str) -> Result<(), Failure> {
         panic_always()
     }
     fn format(&self, _: &FormatJob) -> Result<String, FormatError> {
@@ -371,10 +371,10 @@ impl System for PanickingSystem {
     fn archive(&self, _: &Path, _: Format) -> (Result<ArchiveContents, String>, String) {
         panic_always()
     }
-    fn unpack(&self, _: &Path, _: Format) -> (Result<UnpackedArchive, String>, String) {
+    fn unpack(&self, _: &Path, _: Format) -> (Result<UnpackedArchive, Failure>, String) {
         panic_always()
     }
-    fn open_externally(&self, _: &Path) -> Result<(), String> {
+    fn open_externally(&self, _: &Path) -> Result<(), Failure> {
         panic_always()
     }
     fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, String> {
@@ -445,7 +445,7 @@ impl System for PanickingSystem {
     ) -> Result<Arc<ReviewCopy>, String> {
         panic_always()
     }
-    fn open_window(&self, _: &Path) -> Result<(), String> {
+    fn open_window(&self, _: &Path) -> Result<(), Failure> {
         panic_always()
     }
     fn preview(&self, _: &Path, _: &str, _: Images) -> (PreviewContent, Images) {
@@ -466,7 +466,7 @@ impl System for PanickingSystem {
     fn gitlab_status(&self, _: &str, _: bool) -> crate::system::GitlabStatus {
         panic_always()
     }
-    fn save_token(&self, _: &str, _: &str) -> Result<(), String> {
+    fn save_token(&self, _: &str, _: &str) -> Result<(), Failure> {
         panic_always()
     }
     fn stop_subscription(&self, _: SubscriptionId) {

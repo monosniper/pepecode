@@ -13,6 +13,7 @@ use ashpd::{
 };
 
 use crate::{
+    infra::failure::Failure,
     lsp,
     platform::SaveDialog,
     text::{Phrase, UiText, t},
@@ -43,7 +44,7 @@ async fn ask_folder() -> Result<Option<PathBuf>, Error> {
 
 async fn ask_program(program: &str) -> Result<Option<PathBuf>, Error> {
     let request = SelectedFiles::open_file()
-        .title(&*Phrase::ChooseProgram(&program).to_string())
+        .title(&*Phrase::ChooseProgram(program.into()).to_string())
         .modal(true);
 
     Ok(first_path(&request.send().await?.response()?))
@@ -53,24 +54,22 @@ async fn ask_program(program: &str) -> Result<Option<PathBuf>, Error> {
 const SERVICE: &str = "xdg-desktop-portal";
 
 /// Почему окно не открылось и что для него нужно.
-fn failure(error: &dyn Display) -> String {
-    let service = &SERVICE;
-
-    Phrase::NeedsService { service, error }.to_string()
+fn failure(error: impl Display) -> Failure {
+    Failure::new(Phrase::NeedsService(SERVICE.into()), error)
 }
 
 /// Ответ окна: `None` - пользователь отказался; ошибка - окно не открылось.
-fn answer(result: Result<Option<PathBuf>, Error>) -> Result<Option<PathBuf>, String> {
+fn answer(result: Result<Option<PathBuf>, Error>) -> Result<Option<PathBuf>, Failure> {
     match result {
         Err(Error::Response(ResponseError::Cancelled)) => Ok(None),
-        result => result.map_err(|error| failure(&error)),
+        result => result.map_err(failure),
     }
 }
 
 /// Показывает системное окно сохранения и ждёт ответа, поэтому вызывать её из UI-потока нельзя.
 /// `None` - пользователь отказался; ошибка - окно не открылось. О замене существующего файла
 /// спрашивает само окно.
-pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
+pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, Failure> {
     let path = answer(pollster::block_on(ask_save_path(dialog)))?;
 
     Ok(path.map(canonical_target))
@@ -78,7 +77,7 @@ pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, String> 
 
 /// Показывает системное окно выбора директории и ждёт ответа, поэтому вызывать её из UI-потока
 /// нельзя. `None` - пользователь отказался; ошибка - окно не открылось.
-pub fn choose_folder() -> Result<Option<PathBuf>, String> {
+pub fn choose_folder() -> Result<Option<PathBuf>, Failure> {
     let folder = answer(pollster::block_on(ask_folder()))?;
 
     Ok(folder.map(canonical_target))
@@ -86,7 +85,7 @@ pub fn choose_folder() -> Result<Option<PathBuf>, String> {
 
 /// Показывает системное окно выбора файла программы `program` и ждёт ответа, поэтому вызывать её из
 /// UI-потока нельзя. `None` - пользователь отказался; ошибка - окно не открылось.
-pub fn choose_program(program: &str) -> Result<Option<PathBuf>, String> {
+pub fn choose_program(program: &str) -> Result<Option<PathBuf>, Failure> {
     answer(pollster::block_on(ask_program(program)))
 }
 
@@ -110,14 +109,11 @@ mod tests {
 
     #[test]
     fn missing_portal_is_named() {
-        let reason = failure(&"нет службы");
+        let reason = failure("нет службы");
+        assert_eq!(reason.detail.as_deref(), Some("нет службы"));
         assert_eq!(
-            Phrase::NoSaveDialog(&reason).to_string(),
-            "системное окно сохранения не открылось, нужен xdg-desktop-portal: нет службы"
-        );
-        assert_eq!(
-            Phrase::NoFileDialog(&reason).to_string(),
-            "системное окно выбора не открылось, нужен xdg-desktop-portal: нет службы"
+            reason.of(UiText::NoFileDialog).to_string(),
+            "системное окно выбора не открылось: нужен xdg-desktop-portal"
         );
     }
 

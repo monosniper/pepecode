@@ -11,6 +11,7 @@ use std::{
 };
 
 use pepe_core::TextChange;
+use pepe_lib::infra::failure::Failure;
 use pepe_lib::lang::syntax::{
     PreviousParse, SyntaxTree,
     edit_tracking::{
@@ -283,7 +284,7 @@ impl Highlighting {
         &mut self,
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<ParseResult, String>>,
+        answer: Answer<Result<ParseResult, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let Some(request) = self.requests.get_mut(&path) else {
@@ -316,7 +317,7 @@ impl Highlighting {
             }
             Err(error) => {
                 if self.reported_failures.insert(request.languages.main()) {
-                    cx.emit(HighlightingEvent::Failed(error));
+                    cx.emit(HighlightingEvent::Failed(error.into()));
                 }
                 if self.trees.get(&path).is_none() {
                     self.trees.insert(path, ParsedTreeView(None), cx);

@@ -13,19 +13,33 @@ pub mod zoom;
 
 use std::path::Path;
 
-use crate::infra::process;
-use crate::platform::package_of;
-use crate::text::Phrase;
+use crate::{
+    infra::{failure::Failure, process},
+    platform::package_of,
+    text::{Phrase, Wording},
+};
 
-/// Ошибка запуска внешней программы `program`. Если программы нет, дополняется названием системного
-/// пакета, который её ставит.
-fn program_error(error: String, program: &str) -> String {
-    match package_of(program) {
-        Some(package) if process::tool(program, Path::new("")).is_none() => Phrase::NeedPackage {
-            error: &error,
-            package,
+/// Неудача внешней программы `program`. Если программы нет, назван системный пакет, который её
+/// ставит.
+fn program_error(error: impl Into<Failure>, program: &str) -> Failure {
+    let failure = error.into();
+    let text = match (package_of(program), failure.text) {
+        (Some(package), _) if process::tool(program, Path::new("")).is_none() => {
+            Phrase::NeedPackage {
+                program: program.into(),
+                package: package.into(),
+            }
+            .into()
         }
-        .to_string(),
-        _ => error,
+        // Программа запущена через `nice`: отказала она, а не он.
+        (_, Wording::Phrase(Phrase::ProgramFailed(_))) => {
+            Phrase::ProgramFailed(program.into()).into()
+        }
+        (_, text) => text,
+    };
+
+    Failure {
+        text,
+        detail: failure.detail,
     }
 }

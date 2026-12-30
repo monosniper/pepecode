@@ -34,7 +34,7 @@ use pepe_ui::{
         parts::{MarkdownPosition, PreviewSpot, ZoomState},
     },
     keys::Context,
-    text::Phrase,
+    text::{Phrase, shown},
 };
 use view::{
     ACTS, DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, PreviewPane, PreviewPaneView, PreviewSelection,
@@ -510,10 +510,10 @@ impl Component for Preview {
             } => self.store_parse_result((path, revision), answer, cx),
             PreviewMsg::Browsed { url, answer } => match answer {
                 Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {
-                    cx.send(StatusMsg::Show(Phrase::Opening(&url).to_string()));
+                    cx.send(StatusMsg::Show(Phrase::Opening(shown(url)).to_string()));
                 }
                 Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                    cx.send(StatusMsg::Fail(error));
+                    cx.send(StatusMsg::Fail(error.into()));
                 }
                 Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
             },

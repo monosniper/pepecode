@@ -2,7 +2,6 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    fmt::Display,
     io::BufReader,
     iter,
     ops::ControlFlow,
@@ -22,11 +21,11 @@ use lsp_types::{
     request::{Initialize, Request, Shutdown},
 };
 use pepe_lib::{
-    infra::{panics, panics::internal_error, process},
+    infra::{failure::Failure, panics, process},
     lsp::{self, initialize, server_progress::WorkTokens, traffic::TrafficLog},
     platform,
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown};
 use serde_json::{Value, json};
 
 use super::{
@@ -41,7 +40,7 @@ struct ServerDocument {
 }
 
 /// Вопрос, на который сервер ещё не ответил: метод и куда передать ответ.
-type PendingRequest = (&'static str, PendingReply<Result<Value, String>>);
+type PendingRequest = (&'static str, PendingReply<Result<Value, Failure>>);
 
 /// Связь с процессом сервера.
 struct ServerConnection {
@@ -154,7 +153,7 @@ impl ServerProcesses {
                 Some(Err(error)) => ServerEvent::NotStarted(error),
                 Some(Ok(())) => ServerEvent::Exited,
                 // Сам сервер мог и работать: упал поток, который его читал.
-                None => ServerEvent::NotStarted(internal_error().into()),
+                None => ServerEvent::NotStarted(UiText::InternalError.into()),
             });
             wake();
         });
@@ -183,7 +182,7 @@ impl ServerProcesses {
         &self,
         server: SubscriptionId,
         (method, params): (&'static str, Value),
-        reply: PendingReply<Result<Value, String>>,
+        reply: PendingReply<Result<Value, Failure>>,
     ) {
         self.with_connection(server, |connection| {
             connection.last_request_id += 1;
@@ -247,19 +246,22 @@ fn end_after_grace(mut processes: Vec<Child>) {
     processes.into_iter().for_each(process::end);
 }
 
-fn not_started(start: &ServerStart, error: &dyn Display) -> String {
-    let program = &lsp::command_text(&start.command);
+fn program_failure(start: &ServerStart, failure: Failure) -> Failure {
+    let program = shown(lsp::command_text(&start.command));
 
-    Phrase::NotStarted { program, error }.to_string()
+    failure.of(Phrase::NotStarted(program))
 }
 
 /// Проверяет, что программу сервера можно запустить: `nice` запустился бы и без неё, и такая ошибка
 /// выглядела бы завершением сервера. Относительный путь отсчитывается от каталога проекта.
-fn check_program(start: &ServerStart) -> Result<(), String> {
+fn check_program(start: &ServerStart) -> Result<(), Failure> {
     let program = start.root.join(&start.command[0]);
     match platform::is_executable(&program) {
         true => Ok(()),
-        false => Err(not_started(start, &Phrase::NoProgram(&program.display()))),
+        false => Err(program_failure(
+            start,
+            Phrase::NoProgram(shown(program.display())).into(),
+        )),
     }
 }
 
@@ -269,7 +271,7 @@ fn run_server(
     start: &ServerStart,
     (connections, queued_messages): (&ServerConnections, Receiver<Value>),
     (sender, wake): (&SubscriptionSender<ServerEvent>, &WakeFn),
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     log!(
         "запуск языкового сервера: {}",
         lsp::command_text(&start.command)
@@ -287,7 +289,7 @@ fn run_server(
         .stderr(Stdio::piped());
     let mut process = process
         .spawn()
-        .map_err(|error| not_started(start, &error))?;
+        .map_err(|error| program_failure(start, error.into()))?;
     let pipes = process.stdin.take().zip(process.stdout.take());
     if let Some(stderr) = process.stderr.take() {
         let command = lsp::command_text(&start.command);
@@ -313,7 +315,7 @@ fn run_server(
         process::end(process);
         return Ok(());
     }
-    let (mut input, output) = pipes.ok_or(t(UiText::ServerNoPipes))?;
+    let (mut input, output) = pipes.ok_or(UiText::ServerNoPipes)?;
     let mut output = BufReader::new(output);
     let server = sender.id();
     let send_event = |event: ServerEvent| {
@@ -422,7 +424,7 @@ mod tests {
             platform::set_mode(&program, 0o644).unwrap();
             let error = check_program(&start).unwrap_err();
             assert!(
-                error.contains(&lsp::command_text(&start.command)),
+                (error.to_string()).contains(&lsp::command_text(&start.command)),
                 "{error}"
             );
             platform::set_mode(&program, 0o755).unwrap();

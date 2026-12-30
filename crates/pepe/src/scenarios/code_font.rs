@@ -10,7 +10,7 @@ use pepe_ui::{
         BUILT_IN_CODE_FONT, Face, FontDatabase, Item,
         parts::{SettingsPart, SettingsSpot},
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::harness::{Harness, WIDTH, in_both_orders, pressed};
@@ -110,7 +110,7 @@ fn font_is_found_by_name_and_applied_at_once() {
         let old_cell = cell(h);
         open_list(h);
         for text in [
-            &*Phrase::BuiltInFont(&BUILT_IN_CODE_FONT).to_string(),
+            &*Phrase::BuiltInFont(shown(BUILT_IN_CODE_FONT)).to_string(),
             PLAIN,
             TALL,
         ] {
@@ -252,7 +252,7 @@ fn missing_font_is_told_and_kept_in_the_settings() {
         h.resize(1200.0, 800.0);
         let built_in_cell = cell(h);
         set_font(h, PLAIN, false);
-        let warning = Phrase::CodeFontMissing(&PLAIN).to_string();
+        let warning = Phrase::CodeFontMissing(shown(PLAIN)).to_string();
         show_row(h, FONT_ROW);
         assert!(!shows(h, &warning), "шрифты системы ещё не пришли");
         h.exec.system_fonts(&FontDatabase::new());

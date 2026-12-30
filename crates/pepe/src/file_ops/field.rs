@@ -19,7 +19,7 @@ impl FileOps {
         let Some(file_name) = valid_name(text, name_field.creates_folder) else {
             let error = match text.is_empty() {
                 true => t(UiText::NeedName).to_owned(),
-                false => Phrase::BadName(&text).to_string(),
+                false => Phrase::BadName(shown(text)).to_string(),
             };
             return self.show_refusal(number, error, cx);
         };
@@ -123,7 +123,7 @@ impl FileOps {
                 }
             }
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
         }
     }
 }

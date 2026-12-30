@@ -3,7 +3,7 @@
 use pepe_lib::config::settings::parse;
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -64,7 +64,7 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         h.work();
         assert!(git_calls(h).contains(&"checkout dev".into()));
         assert!(words(h, &WINDOW_BACKGROUND).contains(&"dev".into()));
-        let message = Phrase::BranchIs(&"dev").to_string();
+        let message = Phrase::BranchIs("dev".into()).to_string();
         assert_eq!(h.notice(), Some((message.as_str(), Tone::Done)));
     });
 }
@@ -81,7 +81,7 @@ fn checkout_with_edits_is_refused() {
         h.key("Enter");
         h.work();
         assert!(!git_calls(h).iter().any(|it| it.starts_with("checkout")));
-        let refusal = |keys: &str| Phrase::SaveBeforeBranch(&keys).to_string();
+        let refusal = |keys: &str| Phrase::SaveBeforeBranch(shown(keys)).to_string();
         assert_eq!(
             h.notice().map(|it| it.0.to_owned()),
             Some(refusal("Ctrl+S"))

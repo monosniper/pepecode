@@ -174,8 +174,8 @@ impl Exec {
             Some(ViewValue::HeldModifiers(Mods::NONE)),
         );
         published.put(
-            &ViewId::WorkIndicators(()),
-            Some(ViewValue::WorkIndicators(Vec::new())),
+            &ViewId::QueryWorks(()),
+            Some(ViewValue::QueryWorks(Vec::new())),
         );
 
         Exec {
@@ -489,7 +489,7 @@ impl Exec {
     }
 
     /// Доводит событие до конца: исполняет стек шагов, заново определяет, что под указателем,
-    /// публикует значки идущих работ и рисует кадр, если показанный устарел. Компонент, который при
+    /// публикует идущие работы и рисует кадр, если показанный устарел. Компонент, который при
     /// этом запаниковал, оставляет на стеке шаги своего сброса, и всё повторяется. Повторяется оно и
     /// тогда, когда в новом кадре под указателем стоит другая обрезанная надпись.
     fn finish(&mut self) {
@@ -498,13 +498,10 @@ impl Exec {
             self.run();
             self.drop_lost_composition();
             self.hover();
-            let indicators = self.works.indicators();
+            let works = self.works.shown_works();
             self.publish(
                 [],
-                vec![(
-                    ViewId::WorkIndicators(()),
-                    ViewValue::WorkIndicators(indicators),
-                )],
+                vec![(ViewId::QueryWorks(()), ViewValue::QueryWorks(works))],
             );
             self.run();
             let deadlines: Vec<Deadline> = ComponentId::ALL

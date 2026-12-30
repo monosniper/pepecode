@@ -14,6 +14,7 @@ use pepe_core::{Buffer, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     config::settings::{self, SettingsWrite},
     files::{RestoreError, Trash, disk::save, file_ops},
+    infra::failure::{Failure, not_started},
     lsp::{registry::ServerEntry, server_progress::WorkTokens},
     platform::environment,
     search::{
@@ -36,7 +37,7 @@ use pepe_lib::{
 use pepe_ui::{
     markdown::Block,
     picture::Picture,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 use serde_json::{Value, json};
 
@@ -94,7 +95,7 @@ impl WriteFailure {
     /// Ошибка, какой её отдаёт система.
     pub fn error(self) -> io::Error {
         match self {
-            WriteFailure::NoRights => io::Error::other("нет прав"),
+            WriteFailure::NoRights => io::Error::other(Failure::from(UiText::NoPermission)),
             WriteFailure::DiskFull => io::ErrorKind::StorageFull.into(),
             WriteFailure::ReadOnlyDisk => io::ErrorKind::ReadOnlyFilesystem.into(),
             WriteFailure::Interrupted => io::Error::from_raw_os_error(5),
@@ -266,6 +267,11 @@ pub struct FakeSystem {
     pub(super) state: Mutex<FakeState>,
 }
 
+/// Отказ системного окна.
+fn no_dialog(error: &str) -> Failure {
+    Failure::new(Phrase::NeedsService("служба окон".into()), error)
+}
+
 impl FakeSystem {
     pub(super) fn backups_dir(&self) -> Option<PathBuf> {
         store::backups_dir(Some(&self.state_dir))
@@ -322,10 +328,10 @@ impl FakeSystem {
 
 /// Корзина лежит рядом с проектом: в каталоге метки хранятся прежний путь и сам убранный файл.
 impl Trash for FakeSystem {
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
         let mut state = self.state();
         if state.trash_fails {
-            return Err("корзина отказала".into());
+            return Err(Phrase::NotTrashed(shown(path.display())).into());
         }
         state.trashed_count += 1;
         let id = state.trashed_count.to_string();
@@ -333,7 +339,7 @@ impl Trash for FakeSystem {
         let entry_dir = self.trash_dir().join(&id);
         fs::create_dir_all(&entry_dir).unwrap();
         fs::write(entry_dir.join("откуда"), path.to_str().unwrap()).unwrap();
-        fs::rename(path, entry_dir.join("что")).map_err(|error| error.to_string())?;
+        fs::rename(path, entry_dir.join("что"))?;
 
         Ok((!self.state().trash_hides_ids).then(|| id.into()))
     }
@@ -342,7 +348,7 @@ impl Trash for FakeSystem {
         let must_panic = self.state().restore_panics;
         assert!(!must_panic, "корзина упала");
         let entry_dir = self.trash_dir().join(id);
-        let failed = |error: io::Error| RestoreError::Failed(error.to_string());
+        let failed = |error: io::Error| RestoreError::Failed(error.into());
         let original_path =
             fs::read_to_string(entry_dir.join("откуда")).map_err(|error| match error.kind() {
                 io::ErrorKind::NotFound => RestoreError::Missing,
@@ -392,7 +398,7 @@ impl System for FakeSystem {
             fs::remove_file(path)?;
         }
         if state.reads_fail {
-            return Err(io::Error::other("нет прав"));
+            return Err(io::Error::other(Failure::from(UiText::NoPermission)));
         }
         drop(state);
 
@@ -401,19 +407,19 @@ impl System for FakeSystem {
 
     fn read_settings(&self, file: &Path) -> io::Result<String> {
         if self.state().reads_fail {
-            return Err(io::Error::other("нет прав"));
+            return Err(io::Error::other(Failure::from(UiText::NoPermission)));
         }
 
         settings::read(file)
     }
 
-    fn write_settings(&self, write: &SettingsWrite) -> Result<String, String> {
+    fn write_settings(&self, write: &SettingsWrite) -> Result<String, Failure> {
         assert!(
             !write.file.ends_with("упадёт.conf"),
             "запись настроек упала"
         );
         if let Some(failure) = self.state().write_failure {
-            return Err(failure.error().to_string());
+            return Err(failure.error().into());
         }
 
         save::write_settings(write, self.backups_dir().as_deref())
@@ -471,27 +477,29 @@ impl System for FakeSystem {
         None
     }
 
-    fn choose_folder(&self) -> Result<Option<PathBuf>, String> {
+    fn choose_folder(&self) -> Result<Option<PathBuf>, Failure> {
         let state = self.state();
 
         match &state.file_dialog_error {
-            Some(error) => Err(error.clone()),
+            Some(error) => Err(no_dialog(error)),
             None => Ok(state.chosen_folder.clone()),
         }
     }
 
-    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
+    fn choose_save_path(&self, dialog: &SaveDialog) -> Result<Option<PathBuf>, Failure> {
         let mut state = self.state();
         state.save_dialogs.push(dialog.clone());
 
-        state.save_dialog_answers.pop_front().unwrap_or(Ok(None))
+        let answer = state.save_dialog_answers.pop_front().unwrap_or(Ok(None));
+
+        answer.map_err(|error| no_dialog(&error))
     }
 
-    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, String> {
+    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, Failure> {
         let state = self.state();
 
         match &state.file_dialog_error {
-            Some(error) => Err(error.clone()),
+            Some(error) => Err(no_dialog(error)),
             None => Ok(state.chosen_program.clone()),
         }
     }
@@ -531,7 +539,7 @@ impl System for FakeSystem {
         request: &HighlightRequest,
         installation: u64,
         is_background: bool,
-    ) -> Result<ParseResult, String> {
+    ) -> Result<ParseResult, Failure> {
         static HIGHLIGHTING: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
         let file_name = request.text.path().file_name().unwrap().to_string_lossy();
         assert!(!request.text.text().contains('¶'), "разбор упал");
@@ -543,7 +551,7 @@ impl System for FakeSystem {
             && *missing_since.get_or_insert(installation) == installation
         {
             if is_background || !std::mem::replace(is_told, true) {
-                return Err("грамматики нет".into());
+                return Err(UiText::NoGrammar.into());
             }
             let line_count = request.text.line_count();
 
@@ -575,7 +583,9 @@ impl System for FakeSystem {
         let state = self.state();
         match state.clipboard_failure {
             Some(ClipboardFailure::Panic) => Box::new(|| panic!("чтение буфера упало")),
-            Some(ClipboardFailure::Error(error)) => Box::new(|| Err(error.into())),
+            Some(ClipboardFailure::Error(error)) => {
+                Box::new(move || Err(Failure::new(UiText::SystemError, error)))
+            }
             None => state.clipboard.paste(),
         }
     }
@@ -622,12 +632,12 @@ impl System for FakeSystem {
         system::has_matches(path, replacement)
     }
 
-    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, String> {
+    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, Failure> {
         let text = fs::read_to_string(path).unwrap_or_default();
         assert!(!text.contains('§'), "запись упала");
         let mut state = self.state();
         if let Some(failure) = state.write_failure {
-            return Err(replacement.failure_message(path, &failure.error().to_string()));
+            return Err(replacement.failure(path, failure.error().into()));
         }
         let outside_change = state.changed_during_replace.take_if(|(it, _)| it == path);
         drop(state);
@@ -647,7 +657,7 @@ impl System for FakeSystem {
         if let Some(error) = state.watch_refusal.take()
             && let Some((_, first_feed)) = state.watches.values().next()
         {
-            first_feed.send(WatchEvent::Refused(error));
+            first_feed.send(WatchEvent::Refused(Failure::new(UiText::NotWatched, error)));
         }
     }
 
@@ -744,7 +754,7 @@ impl System for FakeSystem {
         server_id: SubscriptionId,
         method: &'static str,
         params: Value,
-        answer: PendingReply<Result<Value, String>>,
+        answer: PendingReply<Result<Value, Failure>>,
     ) {
         let visible_bytes = self.visible_bytes(server_id);
         let mut state = self.state();
@@ -764,7 +774,9 @@ impl System for FakeSystem {
             .find(|(reply_method, _)| reply_method == method);
         let reply = match (computed_reply, scripted_reply) {
             (Some((_, compute)), _) => Ok(compute(&params)),
-            (None, Some((_, reply))) => reply.clone(),
+            (None, Some((_, reply))) => {
+                (reply.clone()).map_err(|error| Failure::new(UiText::ServerRefused, error))
+            }
             _ if state.recording.is_some() => match state.recorded_reply(server_id, method) {
                 Some(reply) => Ok(reply),
                 // Ответа в записи нет: сервер молчит.
@@ -782,7 +794,7 @@ impl System for FakeSystem {
         &self,
         entry: &ServerEntry,
         root: &Path,
-    ) -> Result<Vec<OsString>, String> {
+    ) -> Result<Vec<OsString>, Failure> {
         let mut state = self.state();
         state
             .server_lookups
@@ -797,7 +809,7 @@ impl System for FakeSystem {
             return Ok(vec![format!("{RECORDED_SERVER_PREFIX}{module}").into()]);
         }
         match &state.server_lookup_error {
-            Some(error) => Err(error.clone()),
+            Some(error) => Err(Failure::new(UiText::ServerNotReady, error)),
             // У модулей одной записи команда одна.
             None => {
                 let words = [Language::MODULES[entry.modules[0]]].into_iter();
@@ -855,9 +867,9 @@ impl System for FakeSystem {
         state.install_result.take().unwrap_or(InstallResult::Done)
     }
 
-    fn open_url(&self, address: &str) -> Result<(), String> {
+    fn open_url(&self, address: &str) -> Result<(), Failure> {
         if !system::is_web_address(address) {
-            return Err(Phrase::LinkRefused(&address).to_string());
+            return Err(Phrase::LinkRefused(shown(address)).into());
         }
         self.state().opened_urls.push(address.to_owned());
 
@@ -879,10 +891,9 @@ impl System for FakeSystem {
                 .iter()
                 .any(|missing_program| missing_program == *it)
         }) {
-            let error = format!("{name}: не найден");
             return Err(Phrase::NeedPackage {
-                error: &error,
-                package: "ffmpeg",
+                program: shown(name),
+                package: "ffmpeg".into(),
             }
             .to_string());
         }
@@ -900,10 +911,13 @@ impl System for FakeSystem {
     }
 
     fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String) {
-        (archive::list(path, format), archive::target_name(path))
+        (
+            archive::list(path, format).map_err(String::from),
+            archive::target_name(path),
+        )
     }
 
-    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, String>, String) {
+    fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String) {
         let target = archive::target(path);
         let result = archive::extract(path, format, &target);
         let result = result.map(|skipped_count| UnpackedArchive {
@@ -914,7 +928,7 @@ impl System for FakeSystem {
         (result, archive::target_name(path))
     }
 
-    fn open_externally(&self, path: &Path) -> Result<(), String> {
+    fn open_externally(&self, path: &Path) -> Result<(), Failure> {
         self.state().externally_opened.push(path.to_owned());
 
         Ok(())
@@ -1016,7 +1030,7 @@ impl System for FakeSystem {
         self.state().git.lay_out(request)
     }
 
-    fn open_window(&self, root: &Path) -> Result<(), String> {
+    fn open_window(&self, root: &Path) -> Result<(), Failure> {
         self.state().git.launches.push(root.to_owned());
 
         Ok(())
@@ -1109,19 +1123,14 @@ impl System for FakeSystem {
         }
     }
 
-    fn save_token(&self, host: &str, token: &str) -> Result<(), String> {
+    fn save_token(&self, host: &str, token: &str) -> Result<(), Failure> {
         let mut state = self.state();
         let program = pepe_lib::platform::secrets::PROGRAM.expect("программа связки ключей");
         if state.missing_programs.iter().any(|name| name == program) {
-            let error = "No such file or directory";
-            return Err(Phrase::NotStarted {
-                program: &program,
-                error: &error,
-            }
-            .to_string());
+            return Err(not_started(program, io::ErrorKind::NotFound.into()));
         }
         if let Some(error) = state.keyring_error.clone() {
-            return Err(error);
+            return Err(Failure::new(UiText::KeyringRefused, error));
         }
         match token {
             "" => state.tokens.remove(host),

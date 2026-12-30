@@ -6,7 +6,7 @@ use pepe_ui::{
         Icon,
         parts::{Painter, Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout},
     },
-    text::Phrase,
+    text::{Phrase, shown},
 };
 
 use super::{msg::AddedRule, *};
@@ -36,7 +36,7 @@ impl RuleToast {
         let language = rule.language().map_or("", Language::title);
         let mut note = format!("{} → {language}", rule.pattern);
         if let Some(pattern) = &self.added_rule.first_pattern {
-            note = format!("{note}. {}", Phrase::EarlierRule(pattern));
+            note = format!("{note}. {}", Phrase::EarlierRule(shown(pattern)));
         }
         let (icon, tone) = match self.added_rule.first_pattern {
             Some(_) => (Icon::Warning, ToastTone::Warning),

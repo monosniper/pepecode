@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use pepe_lib::infra::util::write_program;
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -18,9 +18,10 @@ use crate::{
     exec::{
         ComponentId,
         input::Button,
-        view::{Activity, AreaId, AreaKey, Point, WorkIndicator},
+        view::{AreaId, AreaKey, Point, WorkRank, WorkView},
     },
     popup::view::{Dialog, DialogView},
+    scenarios::{probes::ObserverProbeMsg, status::own_work},
     status::view::STATUS_AREA,
     vcs::msg::VcsMsg,
 };
@@ -138,7 +139,11 @@ fn push_shows_the_commits_and_sends_them() {
         press(h, "Enter");
         assert_eq!(server_subject(h), "вторая правка");
         let branch = &"trunk";
-        let done = Phrase::Pushed { branch, count: 2 }.to_string();
+        let done = Phrase::Pushed {
+            branch: shown(branch),
+            count: 2,
+        }
+        .to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         press(h, "Ctrl+Shift+K");
         assert_eq!(dialog(h), None);
@@ -170,8 +175,8 @@ fn new_branch_goes_to_the_server_under_its_own_name() {
         press(h, "Ctrl+Shift+K");
         let view = dialog(h).expect("окошко отправки");
         let new = Phrase::PushNew {
-            branch: &"feature",
-            remote: "",
+            branch: "feature".into(),
+            remote: "".into(),
         };
         assert_eq!(view.text, new.to_string());
         press(h, "Enter");
@@ -189,7 +194,11 @@ fn update_moves_the_branch_and_the_open_text() {
         press(h, "Ctrl+Alt+U");
         assert_eq!(h.text("a.txt"), "свежее\n");
         let branch = &"trunk";
-        let done = Phrase::Updated { branch, count: 1 }.to_string();
+        let done = Phrase::Updated {
+            branch: shown(branch),
+            count: 1,
+        }
+        .to_string();
         assert_eq!(h.notice(), Some((&*done, Tone::Done)));
         press(h, "Ctrl+Alt+U");
         assert_eq!(h.notice(), Some((t(UiText::NothingToUpdate), Tone::Plain)));
@@ -377,18 +386,44 @@ fn only_the_cross_stops_the_push() {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         h.key("Enter");
-        let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
-        assert!(activity.is_some_and(|activity| activity.can_stop));
+        let work = h.works_of(ComponentId::Vcs).first().copied();
+        assert!(work.is_some_and(|work| work.can_stop));
         let label = h.label(&STATUS_AREA, t(UiText::WorkPushing));
         h.click_at(label, Button::Left);
-        let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
-        assert!(activity.is_some_and(|activity| activity.can_stop));
+        let work = h.works_of(ComponentId::Vcs).first().copied();
+        assert!(work.is_some_and(|work| work.can_stop));
         let cross = stop_cross(h).expect("у работы под указателем есть крестик");
         h.click_at(cross, Button::Left);
         h.settle();
         assert_eq!(server_subject(h), "начало");
         assert_eq!(h.notice(), Some((t(UiText::OperationStopped), Tone::Plain)));
-        assert_eq!(h.indicator(), "");
+        assert_eq!(h.shown_work(), None);
+    });
+}
+
+/// Крестик останавливает показанную работу, а не всякую, которую можно остановить.
+#[test]
+fn cross_of_another_work_does_not_stop_the_push() {
+    in_both_orders_with_server(|h, _| {
+        commit(h, "a.txt", "1\n", "правка");
+        press(h, "Ctrl+Shift+K");
+        h.key("Enter");
+        let more_important = WorkView {
+            rank: WorkRank::Preparing,
+            can_stop: true,
+            ..own_work(h, UiText::WorkIndexing)
+        };
+        h.exec
+            .send(ObserverProbeMsg::ShowWorks(vec![more_important]));
+        let cross = stop_cross(h).expect("крестик чужой работы");
+        h.click_at(cross, Button::Left);
+        let push = h.works_of(ComponentId::Vcs).first().copied();
+        assert!(push.is_some_and(|work| work.can_stop), "отправка идёт");
+        h.exec.send(ObserverProbeMsg::ShowWorks(Vec::new()));
+        let cross = stop_cross(h).expect("крестик отправки");
+        h.click_at(cross, Button::Left);
+        h.settle();
+        assert_eq!(server_subject(h), "начало");
     });
 }
 
@@ -401,9 +436,9 @@ fn sent_push_is_not_stopped() {
         h.key("Enter");
         let finished_works = h.run_works();
         h.receive_all();
-        let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
-        let activity = activity.expect("итог отправки ещё не пришёл");
-        assert_eq!((activity.percent, activity.can_stop), (Some(100), false));
+        let work = h.works_of(ComponentId::Vcs).first().copied();
+        let work = work.expect("итог отправки ещё не пришёл");
+        assert_eq!((work.percent, work.can_stop), (Some(100), false));
         assert_eq!(stop_cross(h), None);
         h.exec.send(VcsMsg::StopWrite);
         h.finish(finished_works);
@@ -419,7 +454,7 @@ fn update_is_stopped_only_while_it_downloads() {
     in_both_orders_with_server(|h, colleague| {
         colleague.push("b.txt", "чужое\n");
         h.key("Ctrl+Alt+U");
-        assert_eq!(h.indicator(), "Fetching");
+        assert_eq!(h.shown_work(), Some(UiText::WorkFetching));
         h.exec.send(VcsMsg::StopWrite);
         assert_eq!(stop_cross(h), None, "второй раз не просят");
         h.settle();
@@ -430,10 +465,10 @@ fn update_is_stopped_only_while_it_downloads() {
         h.key("Ctrl+Alt+U");
         let finished_works = h.run_works();
         h.receive_all();
-        let activity = h.see::<Activity>(&ComponentId::Vcs).copied().flatten();
-        let activity = activity.expect("итог слияния ещё не пришёл");
-        assert_eq!(activity.indicator, WorkIndicator::Merging);
-        assert_eq!((activity.percent, activity.can_stop), (None, false));
+        let work = h.works_of(ComponentId::Vcs).first().copied();
+        let work = work.expect("итог слияния ещё не пришёл");
+        assert_eq!(work.label, UiText::WorkMerging);
+        assert_eq!((work.percent, work.can_stop), (None, false));
         assert_eq!(stop_cross(h), None);
         h.exec.send(VcsMsg::StopWrite);
         h.finish(finished_works);
@@ -489,7 +524,7 @@ fn running_command_outlives_a_panic() {
         h.settle();
         assert_eq!(server_subject(h), "правка");
         let done = Phrase::Pushed {
-            branch: &"trunk",
+            branch: "trunk".into(),
             count: 1,
         };
         assert_eq!(h.notice(), Some((&*done.to_string(), Tone::Done)));
@@ -572,11 +607,11 @@ fn one_of_several_remotes_is_chosen_by_the_user() {
         refresh(h);
         press(h, "Ctrl+Shift+K");
         assert_eq!(dialog(h), None);
-        h.click_label(&MENU, &Phrase::PushToRemote(&"fork").to_string());
+        h.click_label(&MENU, &Phrase::PushToRemote("fork".into()).to_string());
         h.settle();
         let new = Phrase::PushNew {
-            branch: &"feature",
-            remote: "fork",
+            branch: "feature".into(),
+            remote: "fork".into(),
         };
         assert_eq!(dialog(h).unwrap().text, new.to_string());
         press(h, "Enter");
@@ -591,9 +626,9 @@ fn one_of_several_remotes_is_chosen_by_the_user() {
         git(h, &["checkout", "-q", "-b", "other"]);
         refresh(h);
         press(h, "Ctrl+Alt+U");
-        h.click_label(&MENU, &Phrase::UpdateFrom(&"upstream").to_string());
+        h.click_label(&MENU, &Phrase::UpdateFrom("upstream".into()).to_string());
         h.settle();
-        let missing = Phrase::BranchNotOnServer("upstream").to_string();
+        let missing = Phrase::BranchNotOnServer("upstream".into()).to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*missing));
     });
 }

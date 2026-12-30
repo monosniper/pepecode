@@ -1,7 +1,9 @@
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
-use pepe_lib::{hints::hover::InfoLine, lang::syntax::Language, lsp::SignatureTrigger};
+use pepe_lib::{
+    hints::hover::InfoLine, infra::failure::Failure, lang::syntax::Language, lsp::SignatureTrigger,
+};
 use pepe_ui::draw::DocBlock;
 
 use crate::{
@@ -58,5 +60,5 @@ pub enum HintsMsg {
         is_raw: bool,
     },
     /// Открылась ли ссылка в браузере.
-    Browsed(String, Answer<Result<(), String>>),
+    Browsed(String, Answer<Result<(), Failure>>),
 }

@@ -3,7 +3,10 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use pepe_lib::lang::syntax::{Grammars, parse_snapshot};
+use pepe_lib::{
+    infra::failure::Failure,
+    lang::syntax::{Grammars, parse_snapshot},
+};
 
 use super::{HighlightRequest, Language, ParseResult};
 
@@ -16,7 +19,7 @@ struct PoolState {
     install_number: u64,
     free: Vec<Grammars>,
     /// Ошибки грамматик, которые достались разборам в фоне: о них ещё не сказано.
-    unreported_failures: Vec<(Language, String)>,
+    unreported_failures: Vec<(Language, Failure)>,
     /// Сколько наборов приготовлено с нуля.
     #[cfg(test)]
     created_count: usize,
@@ -28,9 +31,9 @@ impl PoolState {
     fn pass_failure<T>(
         &mut self,
         language: Language,
-        parsed: Result<T, String>,
+        parsed: Result<T, Failure>,
         is_background: bool,
-    ) -> Result<T, String> {
+    ) -> Result<T, Failure> {
         let failures = &mut self.unreported_failures;
         let failure_index = failures.iter().position(|(failed, _)| *failed == language);
         match (&parsed, failure_index) {
@@ -59,7 +62,7 @@ impl GrammarPool {
         request: &HighlightRequest,
         install_number: u64,
         is_background: bool,
-    ) -> Result<ParseResult, String> {
+    ) -> Result<ParseResult, Failure> {
         let (mut grammars, install_number) = {
             let mut state = self.lock_state();
             if state.install_number < install_number {
@@ -101,13 +104,14 @@ mod tests {
 
     use super::*;
     use crate::system::Language;
+    use pepe_ui::text::UiText;
 
     /// Ошибка грамматики досталась разбору в фоне: первый обычный разбор языка сообщает о ней, а
     /// следующие молчат.
     #[test]
     fn failure_of_a_background_parse_is_reported_by_the_next_one() {
         let mut state = PoolState::default();
-        let failed = Err::<(), _>("нет".to_owned());
+        let failed = Err::<(), Failure>(UiText::NoGrammar.into());
         let mut pass =
             |language, parsed, is_background| state.pass_failure(language, parsed, is_background);
         assert_eq!(pass(Language::Rust, failed.clone(), true), failed);
@@ -122,7 +126,7 @@ mod tests {
     #[test]
     fn missing_grammar_is_tried_again_after_an_installation() {
         let grammar_pool = GrammarPool::default();
-        let grammars = Grammars::from([(Language::Rust, Err("нет".into()))]);
+        let grammars = Grammars::from([(Language::Rust, Err(UiText::NoGrammar.into()))]);
         grammar_pool.lock_state().free.push(grammars);
         let text = Buffer::without_text(Path::new("a.rs")).snapshot();
         let request = HighlightRequest {

@@ -6,7 +6,7 @@ use std::path::Path;
 use pepe_ui::{
     draw::parts::Focus,
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use crate::{editor::list::next_selected, files::untitled::is_untitled};
@@ -108,7 +108,7 @@ pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
 
             Phrase::SaveWithout {
                 count,
-                skipped_note: &skipped_note,
+                skipped_note: shown(skipped_note),
             }
             .to_string()
         }

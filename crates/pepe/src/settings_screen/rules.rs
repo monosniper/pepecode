@@ -9,9 +9,12 @@ use pepe_lib::{
         syntax::Language,
     },
 };
-use pepe_ui::draw::{
-    language_icon,
-    parts::{Control, LanguageListFoot, LanguageListSpot, RuleSelect, RuleSwitch, RuleView},
+use pepe_ui::{
+    draw::{
+        language_icon,
+        parts::{Control, LanguageListFoot, LanguageListSpot, RuleSelect, RuleSwitch, RuleView},
+    },
+    text::t,
 };
 
 use super::{msg::PasteField, rows::row, *};
@@ -224,7 +227,8 @@ impl RulesPage {
 
         RuleView {
             pattern: rule.pattern.clone(),
-            problem: problem.map(|problem| Phrase::RuleSkipped(&problem.text()).to_string()),
+            problem: problem
+                .map(|problem| Phrase::RuleSkipped(problem.wording().into()).to_string()),
             language: language_select(&rule.language, UiText::RuleLanguage),
             result,
             is_movable: id.is_some(),

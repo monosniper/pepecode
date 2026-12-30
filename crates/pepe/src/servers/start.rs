@@ -1,6 +1,7 @@
 //! Ищет команды серверов, запускает их процессы и следит за ходом их работы и завершением.
 
 use super::*;
+use pepe_lib::infra::failure::Failure;
 
 impl Servers {
     /// Команда сервера модуля, если она готова и сервер у языка есть.
@@ -91,7 +92,7 @@ impl Servers {
         cx.query(
             query
                 .in_slot(request_slot(module))
-                .indicator(WorkIndicator::InstallingServer),
+                .shown(UiText::WorkProviding, WorkRank::Requested),
             move |command| ServersMsg::ProgramFound(module, command),
         );
     }
@@ -123,12 +124,12 @@ impl Servers {
     pub(super) fn program_found(
         &mut self,
         module: usize,
-        command: Answer<Result<Vec<OsString>, String>>,
+        command: Answer<Result<Vec<OsString>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let command = match command {
             Answer::Cached(command) | Answer::Fresh(command) => command,
-            Answer::Failed => Err(internal_error().into()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         match command {
             Ok(command) => {
@@ -140,7 +141,7 @@ impl Servers {
             }
             Err(error) => {
                 self.set_stage(module, ServerStage::Deferred, cx);
-                cx.send(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error.into()));
                 self.refuse_module(module, &NoAnswerReason::NotReady, cx);
             }
         }
@@ -266,7 +267,7 @@ impl Servers {
     pub(super) fn process_exited(
         &mut self,
         command: &Program,
-        failure: Option<String>,
+        failure: Option<Failure>,
         cx: &mut Cx<Self>,
     ) {
         let Some(process) = self.remove_process(command, cx) else {
@@ -282,9 +283,9 @@ impl Servers {
                 self.refuse_module(module, &NoAnswerReason::Died, cx);
             }
         }
-        let default_message = || restart_hint(t(UiText::ServerStopped), cx);
+        let default_message = || restart_hint(UiText::ServerStopped.into(), cx);
         let failure = failure.unwrap_or_else(default_message);
-        cx.send(StatusMsg::Fail(failure));
+        cx.send(StatusMsg::Fail(failure.into()));
     }
 
     pub(super) fn handle_server_event(
@@ -301,7 +302,7 @@ impl Servers {
                 self.send_open_texts(&command, cx);
             }
             ServerEvent::InitializeFailed(error) => {
-                let failure = restart_hint(&error, cx);
+                let failure = restart_hint(error, cx);
                 self.process_exited(&command, Some(failure), cx);
             }
             ServerEvent::NotStarted(error) => self.process_exited(&command, Some(error), cx),

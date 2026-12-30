@@ -17,7 +17,7 @@ use crate::{
         ComponentCall, ComponentId,
         input::{Button, KeyAction},
         panic_injection, place_of,
-        view::{AreaId, AreaKey, Point, WorkIndicator, WorkIndicators},
+        view::{AreaId, AreaKey, Point},
     },
     file_ops::msg::FileOpsMsg,
     files::view::{PANEL, TREE, panel_list_area},
@@ -205,7 +205,7 @@ fn recent_requests_are_found_by_number() {
         assert!(texts.contains(&REQUEST_LINK.into()));
         h.type_in("99");
         h.settle();
-        let refusal = Phrase::NoRecentRequest(&"99").to_string();
+        let refusal = Phrase::NoRecentRequest("99".into()).to_string();
         assert!(
             words(h, &POPUP).contains(&refusal),
             "{:?}",
@@ -893,7 +893,7 @@ fn refusal_to_switch_the_copy_is_explained() {
     both_requests(|h| {
         add_other_request(h);
         let refusal = Phrase::EditedReview {
-            worktree: &"/копия",
+            worktree: "/копия".into(),
         }
         .to_string();
         h.git(|git| git.review = Err(refusal.clone()));
@@ -939,11 +939,7 @@ fn numbers_in_popup(h: &Harness) -> usize {
 }
 
 fn is_download_shown(h: &Harness) -> bool {
-    let indicators = h.see::<WorkIndicators>(&()).unwrap();
-
-    indicators
-        .iter()
-        .any(|(it, _)| *it == WorkIndicator::PreparingReview)
+    h.query_works().contains(&UiText::WorkViewing)
 }
 
 /// Место подписи `text` в окошке.
@@ -1000,7 +996,7 @@ fn title_is_loaded_in_the_row() {
         let group = place_in_popup(h, t(UiText::RecentRequests));
         assert!(old_places.0.1 < group.1, "новый запрос - над недавними");
         assert!(group.1 < place_in_popup(h, "Отзыв токенов").1);
-        assert_eq!(h.indicator(), "", "в строке состояния работы нет");
+        assert_eq!(h.shown_work(), None, "в строке состояния работы нет");
         assert_eq!((place_in_popup(h, "!9999"), link_place(h)), old_places);
         h.advance_and_wake(SPINNER_INTERVAL);
         assert_ne!(spinner_turns(h, &POPUP), turns, "кольцо вращается");
@@ -1188,10 +1184,8 @@ fn number_of_the_request_stands_before_the_work() {
         let request = Phrase::RequestInStatus(4812).to_string();
         let place = left_of(h, &request);
         h.exec.send(StatusMsg::Show("сказано".into()));
-        h.exec.send(ObserverProbeMsg::StartWork(
-            WorkIndicator::Searching,
-            "работа",
-        ));
+        h.exec
+            .send(ObserverProbeMsg::StartWork(UiText::WorkSearching, "работа"));
         assert_eq!(left_of(h, &request), place);
         assert!(place < left_of(h, "сказано"));
         assert!(left_of(h, "сказано") < left_of(h, t(UiText::WorkSearching)));

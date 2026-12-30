@@ -12,7 +12,7 @@ use pepe_ui::{
         parts::{ChangeRow, ChangeRowHeight, ChangedFileRow},
     },
     git_status::GitStatus,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::msg::ChangeTotals;
@@ -73,14 +73,15 @@ impl CommitShift {
     fn note(&self) -> String {
         match (&self.old, &self.new) {
             (Some(old), Some(new)) => Phrase::SubmoduleShift {
-                old: short_hash(old),
-                new: short_hash(new),
+                old: shown(short_hash(old)),
+                new: shown(short_hash(new)),
             }
             .to_string(),
             (old, new) => {
                 let commit = new.as_ref().or(old.as_ref());
 
-                Phrase::SubmoduleCommit(commit.map_or("?", |commit| short_hash(commit))).to_string()
+                Phrase::SubmoduleCommit(shown(commit.map_or("?", |commit| short_hash(commit))))
+                    .to_string()
             }
         }
     }

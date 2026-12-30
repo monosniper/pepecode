@@ -8,7 +8,8 @@ use pepe_core::{
     Command, Snapshot, TextPosition,
     diff::{LineChange, line_changes},
 };
-use pepe_ui::text::Phrase;
+use pepe_lib::infra::failure::Failure;
+use pepe_ui::text::{Phrase, UiText, shown};
 
 use super::{
     PendingWrites, SymbolRename, WritesPurpose,
@@ -19,7 +20,7 @@ use crate::{
     disk::msg::{AskedFile, ClosedFileWrite},
     exec::{
         Cx,
-        view::WorkIndicator,
+        view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     status::msg::StatusMsg,
@@ -150,9 +151,9 @@ impl RecordedFile {
         let (buffer, stamp) = match system.read(&path, None) {
             Ok(read) => read,
             Err(error) => {
-                let (path, error) = (&path.display(), &error);
+                let failure = Failure::from(error).of(Phrase::NotRead(shown(path.display())));
 
-                return RestoredFile::Failed(Phrase::NotRead { path, error }.to_string());
+                return RestoredFile::Failed(failure);
             }
         };
         if buffer.same_as(target) {
@@ -225,7 +226,9 @@ impl SymbolRename {
 
             restored.collect::<Vec<_>>()
         });
-        let query = query.in_slot(RESTORE).indicator(WorkIndicator::Saving);
+        let query = query
+            .in_slot(RESTORE)
+            .shown(UiText::WorkSaving, WorkRank::Requested);
         cx.query(query, SymbolRenameMsg::Restored);
     }
 
@@ -242,7 +245,7 @@ impl SymbolRename {
             let error = names_edited(&request.path, missed);
             match &mut self.writes {
                 Some(writes) => writes.errors.push(error),
-                None => cx.send(StatusMsg::Fail(error)),
+                None => cx.send(StatusMsg::Fail(error.into())),
             }
         }
         if !edits.is_empty() {
@@ -260,9 +263,7 @@ impl SymbolRename {
         let files = match answer {
             Answer::Fresh(files) | Answer::Cached(files) => files,
             Answer::Failed => {
-                vec![RestoredFile::Failed(
-                    pepe_lib::infra::panics::internal_error().to_owned(),
-                )]
+                vec![RestoredFile::Failed(UiText::InternalError.into())]
             }
         };
         let Some(writes) = &mut self.writes else {
@@ -289,10 +290,10 @@ impl SymbolRename {
 }
 
 /// Имена в файле `path` изменены после переименования, и `count` из них не вернуть.
-fn names_edited(path: &std::path::Path, count: usize) -> String {
-    let path = &path.display();
+fn names_edited(path: &std::path::Path, count: usize) -> Failure {
+    let path = shown(path.display());
 
-    Phrase::NamesEdited { path, count }.to_string()
+    Phrase::NamesEdited { path, count }.into()
 }
 
 #[cfg(test)]

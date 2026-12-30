@@ -10,7 +10,11 @@ use std::{
 };
 
 use pepe_core::TextPosition;
-use pepe_ui::{draw::MethodIcon, project_files::is_outside_project, text::Phrase};
+use pepe_ui::{
+    draw::MethodIcon,
+    project_files::is_outside_project,
+    text::{Phrase, shown},
+};
 
 use super::hierarchy::{Hierarchy, HierarchyStep, MAX_DEPTH, Type, TypeKey};
 use crate::lang::syntax::edit_tracking::moved_line;
@@ -129,8 +133,14 @@ impl Hierarchy {
                 };
                 let method = method.as_str();
                 let tooltip = match is_interface {
-                    true => Phrase::Implements { owner, method },
-                    false => Phrase::Overrides { owner, method },
+                    true => Phrase::Implements {
+                        owner: shown(owner),
+                        method: shown(method),
+                    },
+                    false => Phrase::Overrides {
+                        owner: shown(owner),
+                        method: shown(method),
+                    },
                 };
                 let relation = MethodRelation {
                     to_parent: true,
