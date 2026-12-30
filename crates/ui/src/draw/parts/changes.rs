@@ -6,7 +6,7 @@ use super::{
     RowState, Surface, TextBoxLayout,
 };
 use crate::{
-    draw::{Face, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size, UiStyle, layout::SPACE},
+    draw::{Face, Fit, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size, UiStyle, layout::SPACE},
     git_status::GitStatus,
     keys::KeyAction,
     theme::Theme,
@@ -472,11 +472,12 @@ impl ChangesLayout {
                 } else {
                     theme.text
                 };
-                let left =
-                    self.menu.left + (self.menu.width - painter.width(Face::Strong, revert)) / 2.0;
-                let scale = painter.style.scale;
-                let top = scale.centered(Face::Strong, self.menu.top, self.menu.height);
-                painter.write(Face::Strong, revert, (left, top), color);
+                let row = (
+                    (self.menu.left, self.menu.right()),
+                    self.menu.top,
+                    self.menu.height,
+                );
+                painter.write_centered((Face::Strong, revert), row, color);
             }
         }
     }
@@ -489,10 +490,9 @@ impl ChangesLayout {
         let rect = self.source;
         let icon_left = rect.right() - painter.scaled(COMMIT_GAP) - scale.icon(Size::S12);
         let left = rect.left + painter.scaled(COMMIT_GAP);
-        let room = icon_left - painter.scaled(COMMIT_GAP) - left;
-        let label = (painter.fonts).fit(Face::Caption, source, room, scale);
-        let top = scale.centered(Face::Caption, rect.top, rect.height);
-        painter.out.text(&label, (left, top), color);
+        let edges = (left, icon_left - painter.scaled(COMMIT_GAP));
+        let row = (edges, rect.top, rect.height);
+        painter.write_row((Face::Caption, source), row, Fit::CutEnd, color);
         let row = (icon_left, rect.top, rect.height);
         painter.icon(Icon::ChevronDown, Size::S12, row, color);
         let button = ghost(self.point, theme.chrome, is_hovered(ChangesSpot::MakePoint));
@@ -510,13 +510,13 @@ impl ChangesLayout {
         let top = top + scale.size(GROUP_TOP) as i32;
         let height = scale.size(BUTTON);
         let left = painter.scaled(SPACE + GROUP_PAD);
-        let at = (left, scale.centered(Face::Label, top, height));
-        let width = painter.write(Face::Label, label, at, theme.muted);
-        let at = (
-            left + width + painter.scaled(DIR_GAP),
-            scale.centered(Face::Small, top, height),
-        );
-        painter.write(Face::Small, &count.to_string(), at, theme.dim);
+        let right = button.map_or(self.width, |rect| rect.left);
+        let row_of = |left| ((left, right), top, height);
+        let label = (Face::Label, label);
+        let width = painter.write_row(label, row_of(left), Fit::CutEnd, theme.muted);
+        let count = count.to_string();
+        let count_row = row_of(left + width + painter.scaled(DIR_GAP));
+        painter.write_row((Face::Small, &count), count_row, Fit::CutEnd, theme.dim);
         if let Some((icon, rect)) = icon.zip(button) {
             painter.icon_button(
                 (icon, theme.muted),
@@ -548,14 +548,12 @@ impl ChangesLayout {
         });
         let color = status_color(&theme, file.status);
         let letter_left = self.width - painter.scaled(SPACE + GAP + LETTER);
-        let letter = status_letter(file.status);
-        let letter_at = (
-            letter_left + (painter.scaled(LETTER) - painter.width(Face::Small, letter)) / 2.0,
-            scale.centered(Face::Small, top, height),
-        );
-        painter.write(Face::Small, letter, letter_at, color);
+        let letter = (Face::Small, status_letter(file.status));
+        let letter_edges = (letter_left, letter_left + painter.scaled(LETTER));
+        painter.write_centered(letter, (letter_edges, top, height), color);
         let totals_right = letter_left - painter.scaled(GAP);
-        painter.line_totals(file.lines, (totals_right, top, height));
+        let totals_row = ((left, totals_right), top, height);
+        painter.line_totals(file.lines, totals_row);
         let mut right = self.aside_left(painter, file);
         if let Some((icon, rect)) = file.button.zip(button)
             && (mark != RowState::Plain || hovered.is_some())
@@ -575,32 +573,32 @@ impl ChangesLayout {
             None => painter.file_icon(file.name, row_colors.faint),
         };
         painter.icon(icon, Size::S16, (left, top, height), icon_color);
-        let room = right - painter.scaled(DIR_GAP) - name_left;
+        let text_right = right - painter.scaled(DIR_GAP);
         let (top, height) = match file.note {
             "" => (top, height),
             note => {
                 let (name_height, note_height) = (scale.size(TALL_NAME), scale.size(NOTE));
                 let top = top + (height - name_height - note_height) as i32 / 2;
-                let note = painter.fonts.fit(Face::Small, note, room, scale);
-                let note_top = scale.centered(Face::Small, top + name_height as i32, note_height);
-                painter.out.text(&note, (name_left, note_top), color);
+                let note_row = (
+                    (name_left, text_right),
+                    top + name_height as i32,
+                    note_height,
+                );
+                painter.write_row((Face::Small, note), note_row, Fit::CutEnd, color);
 
                 (top, name_height)
             }
         };
-        let name = painter.fonts.fit(Face::Body, file.name, room, scale);
-        let name_top = scale.centered(Face::Body, top, height);
-        painter.out.text(&name, (name_left, name_top), color);
-        let dir_left = name_left + name.width() + painter.scaled(DIR_GAP);
-        let dir_room = right - painter.scaled(DIR_GAP) - dir_left;
-        let mut end = name_left + name.width();
-        if !file.dir.is_empty() && dir_room > painter.scaled(LETTER) {
-            let dir = (painter.fonts).fit_start(Face::Caption, file.dir, dir_room, scale);
-            let dir_top = scale.centered(Face::Caption, top, height);
-            painter
-                .out
-                .text(&dir, (dir_left, dir_top), row_colors.faint);
-            end = dir_left + dir.width();
+        let row_of = |edges| (edges, top, height);
+        let name = (Face::Body, file.name);
+        let name_width =
+            painter.write_row(name, row_of((name_left, text_right)), Fit::CutEnd, color);
+        let mut end = name_left + name_width;
+        let dir_left = end + painter.scaled(DIR_GAP);
+        if !file.dir.is_empty() && text_right - dir_left > painter.scaled(LETTER) {
+            let dir_row = row_of((dir_left, text_right));
+            let dir = (Face::Caption, file.dir);
+            end = dir_left + painter.write_row(dir, dir_row, Fit::CutStart, row_colors.faint);
         }
         if file.status == GitStatus::Deleted {
             let thickness = scale.size(1.0);
@@ -634,11 +632,10 @@ impl ChangesLayout {
             radius,
             fill,
         );
-        let at = (
-            left + painter.scaled(BADGE_PAD),
-            scale.centered(Face::Label, badge_top, badge_height),
-        );
-        painter.write(Face::Label, label, at, theme.muted);
+        let padding = painter.scaled(BADGE_PAD);
+        let edges = (left + padding, left + width - padding);
+        let row = (edges, badge_top, badge_height);
+        painter.write_row((Face::Label, label), row, Fit::CutEnd, theme.muted);
 
         left
     }

@@ -12,9 +12,12 @@ use super::gutter::numbers_width;
 use crate::{
     blame::{Blame, Blames},
     draw::{
-        DrawList, Face, Fonts, Icon, Line, LineColors, PixelRect, Scale, Size, UiStyle,
+        DrawList, Face, Fit, Fonts, Icon, Label, Line, LineColors, PixelRect, Scale, Size, UiStyle,
         code::{FOLD, MARK, NUMBER_PAD, TEXT_PAD},
-        parts::diff::{MAX_LINE_LEN, shown_cells},
+        parts::{
+            Painter,
+            diff::{MAX_LINE_LEN, shown_cells},
+        },
     },
     syntax::FileHighlight,
     text::Phrase,
@@ -144,20 +147,20 @@ impl InlinePainter<'_> {
         (new_right - numbers_width(digits, ui, cell), new_right)
     }
 
+    /// Рисует номер строки, прижатый к правому краю `right` его колонки.
     fn paint_number(&self, number: usize, (right, top): (f32, i32), out: &mut DrawList) {
-        let label = (number + 1).to_string();
-        let label = self.fonts.lay(Face::Code, &label, self.style.scale);
-        out.text(&label, (right - label.width(), top), self.style.theme.dim);
+        let (style, fonts) = (self.style, self.fonts);
+        let (number, row) = ((number + 1).to_string(), ((0.0, right), top, style.line()));
+        Painter { out, style, fonts }.row_aside((Face::Code, &number), row, style.theme.dim);
     }
 
     /// Рисует знак посередине его колонки: между значком реализаций и значком свёртки.
     fn paint_sign(&self, sign: &str, color: u32, top: i32, out: &mut DrawList) {
-        let ui = self.style.scale.ui;
-        let label = self.fonts.lay(Face::Code, sign, self.style.scale);
+        let (style, fonts, ui) = (self.style, self.fonts, self.style.scale.ui);
         let column_left = self.place.icons_left + MARK * ui;
         let column_right = self.place.gutter - (FOLD + TEXT_PAD) * ui;
-        let left = (column_left + column_right - label.width()) / 2.0;
-        out.text(&label, (left, top), color);
+        let row = ((column_left, column_right), top, style.line());
+        Painter { out, style, fonts }.write_centered((Face::Code, sign), row, color);
     }
 
     /// Рисует у строки `line` прежний номер, а у новой - знак.
@@ -244,7 +247,8 @@ impl InlinePainter<'_> {
                     out.round(edges, (line_top, line_height), radius, word_fill);
                 }
             }
-            out.code(&laid_line, (-shift, line_top), theme.text, colors);
+            let code = Label::scrolled(&laid_line, (-shift, line_top), (clip.width, clip.height));
+            out.code_label(&code, theme.text, colors);
         });
     }
 
@@ -263,12 +267,9 @@ impl InlinePainter<'_> {
         let icon_top = scale.icon_top(Size::S12, top, height);
         out.icon(Icon::ChevronDown, Size::S12, (left, icon_top), color);
         let label = Phrase::UnchangedLines(last - head).to_string();
-        let label = self.fonts.lay(Face::Caption, &label, scale);
         let left = left + scale.icon(Size::S12) + FOLD_GAP * scale.ui;
-        out.text(
-            &label,
-            (left, scale.centered(Face::Caption, top, height)),
-            color,
-        );
+        let row = ((left, self.place.width), top, height);
+        let (style, fonts) = (self.style, self.fonts);
+        Painter { out, style, fonts }.write_row((Face::Caption, &label), row, Fit::CutEnd, color);
     }
 }

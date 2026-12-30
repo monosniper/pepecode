@@ -3,7 +3,7 @@
 use pepe_ui::keys::KeyAction;
 
 use super::{
-    Popup, dialog_page,
+    Popup, dialog_layout,
     modal::{self, DialogState},
     msg::{PopupAnswer, PopupQuestion},
     view::Dialog,
@@ -58,12 +58,15 @@ impl Popup {
         let Some(view) = cx.read::<Dialog>(area) else {
             return;
         };
-        let page = dialog_page(area, &cx.views());
+        let Some(layout) = dialog_layout(area, &cx.views()) else {
+            return;
+        };
+        let laid_out = (&layout, cx.style().scale);
         let outcome = match area {
             AreaId::Modal => self.modal.get_mut(&(), cx).map(|dialog| {
                 let PopupQuestion { cancel, checks, .. } = &mut dialog.question;
 
-                dialog.state.act(action, (view, *cancel), checks, page)
+                dialog.state.act(action, (view, *cancel), checks, laid_out)
             }),
             AreaId::FileQuestion(key) => {
                 let cancel = cx
@@ -71,7 +74,7 @@ impl Popup {
                     .and_then(|question| question.cancel);
                 let state = self.file_questions.get_mut(key, cx);
 
-                state.map(|state| state.act(action, (view, cancel), &mut [], page))
+                state.map(|state| state.act(action, (view, cancel), &mut [], laid_out))
             }
             _ => None,
         };

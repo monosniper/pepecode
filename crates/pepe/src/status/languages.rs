@@ -220,7 +220,9 @@ impl FileLanguageList {
 
     fn layouts(&self, views: &ViewReader) -> Option<Layouts> {
         let area = views.place(&STATUS_AREA)?.1.rect.area();
-        let item = Bar::new(area, None, None, views).item_rect(HitSpot::Language)?;
+        let item = Bar::with(area, None, None, views, |bar| {
+            bar.item_rect(HitSpot::Language)
+        })?;
         let item = draw::Rect {
             left: item.x as f32,
             top: item.y as i32,

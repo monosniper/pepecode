@@ -52,10 +52,8 @@ impl Painter<'_> {
                 self.out
                     .fill(page_edges, row_top as i32, page_height, 0xffffff);
                 let label = Phrase::Page(page + 1).to_string();
-                let label_left =
-                    left as f32 + (page_width as f32 - self.width(Face::Small, &label)) / 2.0;
-                let label_top = scale.centered(Face::Small, row_top as i32, page_height);
-                self.write(Face::Small, &label, (label_left, label_top), 0x808080);
+                let row = (page_edges, row_top as i32, page_height);
+                self.write_centered((Face::Small, &label), row, 0x808080);
                 continue;
             };
             self.out.push(Item::Page {
@@ -154,14 +152,13 @@ impl Painter<'_> {
                 ),
             }
             let number = (page + 1).to_string();
-            let number_left =
-                thumb_left as f32 + (thumb_width as f32 - self.width(Face::Small, &number)) / 2.0;
             let color = if page == current { text } else { dim };
-            let at = (
-                number_left,
+            let row = (
+                (thumb_left as f32, (thumb_left + thumb_width) as f32),
                 (thumb_top + (thumb_height + gap) as i64) as i32,
+                scale.line(Face::Small),
             );
-            self.write(Face::Small, &number, at, color);
+            self.write_centered((Face::Small, &number), row, color);
         }
     }
 }

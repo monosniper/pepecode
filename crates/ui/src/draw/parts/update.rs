@@ -1,9 +1,10 @@
 //! Плашка обновления в углу окна, метка о нём в строке статуса и кнопки со ссылками, общие у плашки
 //! и раздела настроек "О программе".
 
-use super::{GhostButton, Painter, modal::wrap};
+use super::{GhostButton, Painter, button::narrowed};
 use crate::draw::{
-    FILL_HOVER, Face, FloatingShape, Icon, Item, PixelRect, Rect, Size, canvas::blend,
+    FILL_HOVER, Face, Fit, FloatingShape, Icon, Item, Label, Paragraph, PixelRect, Rect, Size,
+    canvas::blend,
 };
 
 /// Размеры плашки по макету при масштабе 1: ширина, поля, левый край текста после значка,
@@ -116,7 +117,7 @@ pub enum UpdateCardSpot {
 /// Раскладка плашки; места отсчитываются от её угла.
 pub struct UpdateCardLayout {
     size: (f32, usize),
-    note_lines: Vec<String>,
+    note: Label,
     changes_top: i32,
     progress_top: i32,
     close: Option<Rect>,
@@ -138,13 +139,18 @@ impl UpdateCardLayout {
             height: scale.size(CLOSE),
         });
         let note_right = close.map_or(right, |close| close.left - painter.scaled(HEAD_GAP));
-        let note_lines = wrap(
-            (painter.style, painter.fonts, Face::Caption),
-            card.note,
-            note_right - text_left,
-            0.0,
-        );
-        let mut top = px(PAD) + px(TITLE_HEIGHT) + note_lines.len() as i32 * px(NOTE_LINE);
+        let note_frame = Rect {
+            left: text_left,
+            top: px(PAD) + px(TITLE_HEIGHT),
+            width: note_right - text_left,
+            height: usize::MAX,
+        };
+        let runs = [(Face::Caption, card.note)];
+        let paragraph = Paragraph::new(&runs).with_row_height(scale.size(NOTE_LINE));
+        let note = (painter.fonts)
+            .paragraph(paragraph, note_frame, Fit::Wrap, scale)
+            .in_own_height();
+        let mut top = note_frame.top + note.height() as i32;
         let changes_top = top + px(CHANGES_GAP);
         let change_count = card.changes.len().min(VISIBLE_CHANGES) as i32;
         if change_count > 0 {
@@ -155,13 +161,27 @@ impl UpdateCardLayout {
             top = progress_top + px(PROGRESS);
         }
         let foot_top = top + px(FOOT_GAP);
+        // Ссылка и кнопки делят один ряд: в тесном сужаются самые длинные.
+        let mut widths: Vec<f32> = (card.buttons.iter())
+            .map(|button| painter.update_button_width(button.label))
+            .collect();
+        widths.extend(
+            card.link
+                .map(|label| painter.link_width(Face::Caption, label)),
+        );
+        let gaps = widths.len().saturating_sub(1) as f32 * painter.scaled(BUTTON_GAP);
+        let row_left = match card.link {
+            Some(_) => text_left,
+            None => painter.scaled(PAD),
+        };
+        let widths = narrowed(widths, right - row_left - gaps);
         let mut button_right = right;
-        let mut buttons: Vec<Rect> = (card.buttons.iter().rev())
-            .map(|button| {
+        let mut buttons: Vec<Rect> = (widths[..card.buttons.len()].iter().rev())
+            .map(|&width| {
                 let rect = Rect {
-                    left: button_right - painter.update_button_width(button.label),
+                    left: button_right - width,
                     top: foot_top,
-                    width: painter.update_button_width(button.label),
+                    width,
                     height: scale.size(BUTTON),
                 };
                 button_right = rect.left - painter.scaled(BUTTON_GAP);
@@ -170,16 +190,16 @@ impl UpdateCardLayout {
             })
             .collect();
         buttons.reverse();
-        let link = card.link.map(|label| Rect {
+        let link = card.link.and(widths.last()).map(|&width| Rect {
             left: text_left,
             top: foot_top,
-            width: painter.link_width(Face::Caption, label),
+            width,
             height: scale.size(BUTTON),
         });
 
         UpdateCardLayout {
             size: (width, (foot_top + px(BUTTON) + px(PAD)) as usize),
-            note_lines,
+            note,
             changes_top,
             progress_top,
             close,
@@ -267,28 +287,27 @@ impl UpdateCardLayout {
         let (icon, icon_color) = card.tone.icon(painter);
         let icon_row = (painter.scaled(PAD), top, title_height);
         painter.icon(icon, Size::S16, icon_row, icon_color);
-        let title_right = self.close.map_or(right, |close| close.left);
-        let title = (painter.fonts).fit(Face::Title, card.title, title_right - text_left, scale);
-        let title_top = scale.centered(Face::Title, top, title_height);
-        painter.out.text(&title, (text_left, title_top), theme.text);
-        let note_line = scale.size(NOTE_LINE);
-        for (index, line) in self.note_lines.iter().enumerate() {
-            let line_top = top + (title_height + index * note_line) as i32;
-            let at = (
-                text_left,
-                scale.centered(Face::Caption, line_top, note_line),
-            );
-            painter.write(Face::Caption, line, at, theme.dim);
-        }
+        let title_right = match self.close {
+            Some(close) => close.left,
+            None => right + painter.scaled(HEAD_GAP),
+        };
+        let row = (
+            (text_left, title_right - painter.scaled(HEAD_GAP)),
+            top,
+            title_height,
+        );
+        painter.write_row((Face::Title, card.title), row, Fit::CutEnd, theme.text);
+        painter.out.label(&self.note, theme.dim);
         let change_line = scale.size(CHANGE_LINE);
         let changes = card.changes.iter().take(VISIBLE_CHANGES).enumerate();
         for (index, change) in changes {
             let row = index * (change_line + scale.size(CHANGE_GAP));
-            let line_top = scale.centered(Face::Body, self.changes_top + row as i32, change_line);
-            let dot_width = painter.write(Face::Body, "·", (text_left, line_top), theme.dim);
+            let line_top = self.changes_top + row as i32;
+            let dot_row = ((text_left, right), line_top, change_line);
+            let dot_width = painter.write_row((Face::Body, "·"), dot_row, Fit::CutEnd, theme.dim);
             let left = text_left + dot_width + painter.scaled(DOT_GAP);
-            let line = painter.fonts.fit(Face::Body, change, right - left, scale);
-            painter.out.text(&line, (left, line_top), theme.muted);
+            let row = ((left, right), line_top, change_line);
+            painter.write_row((Face::Body, change), row, Fit::CutEnd, theme.muted);
         }
         if let Some(progress) = card.progress {
             let bar_height = scale.size(PROGRESS);
@@ -353,11 +372,10 @@ impl Painter<'_> {
             (self.scaled(BUTTON_RADIUS), scale.size(1.0) as f32),
             (border_color, fill),
         );
-        let at = (
-            rect.left + self.scaled(BUTTON_PAD),
-            scale.centered(Face::Strong, rect.top, rect.height),
-        );
-        self.write(Face::Strong, button.label, at, color);
+        let padding = self.scaled(BUTTON_PAD);
+        let edges = (rect.left + padding, rect.right() - padding);
+        let row = (edges, rect.top, rect.height);
+        self.write_row((Face::Strong, button.label), row, Fit::CutEnd, color);
     }
 
     /// Ширина ссылки вместе со значком.
@@ -372,16 +390,19 @@ impl Painter<'_> {
             true => (theme.text, theme.control),
             false => (theme.muted, theme.strong),
         };
-        let line = self.fonts.lay(face, label, scale);
-        let top = scale.centered(face, rect.top, rect.height);
-        self.out.text(&line, (rect.left, top), color);
-        let underline_top =
-            top + line.baseline().round() as i32 + self.scaled(UNDERLINE_OFFSET).round() as i32;
-        let edges = (rect.left, rect.left + line.width());
-        self.out
-            .fill(edges, underline_top, scale.size(1.0), line_color);
-        let icon_left = rect.left + line.width() + self.scaled(LINK_GAP);
-        let icon_row = (icon_left, rect.top, rect.height);
+        let icon_room = self.scaled(LINK_GAP) + scale.icon(Size::S12);
+        let edges = (rect.left, rect.right() - icon_room);
+        let frame = scale.row_frame(face, (edges, rect.top, rect.height));
+        let label = self.fonts.label(face, label, frame, Fit::CutEnd, scale);
+        self.out.label(&label, color);
+        let right = rect.left + label.width();
+        for (line, at) in label.lines() {
+            let baseline = at.1 + line.baseline().round() as i32;
+            let rule_top = baseline + self.scaled(UNDERLINE_OFFSET).round() as i32;
+            self.out
+                .fill((rect.left, right), rule_top, scale.size(1.0), line_color);
+        }
+        let icon_row = (right + self.scaled(LINK_GAP), rect.top, rect.height);
         self.icon(Icon::External, Size::S12, icon_row, theme.dim);
     }
 
@@ -407,11 +428,13 @@ impl Painter<'_> {
         let left = left + self.scaled(MARK_PAD);
         let icon_row = (left, top, mark_height);
         self.icon(Icon::ArrowUp, Size::S12, icon_row, theme.accent);
-        let at = (
-            left + scale.icon(Size::S12) + self.scaled(MARK_GAP),
-            scale.centered(Face::Caption, top, mark_height),
+        let text_left = left + scale.icon(Size::S12) + self.scaled(MARK_GAP);
+        let row = (
+            (text_left, edges.1 - self.scaled(MARK_PAD)),
+            top,
+            mark_height,
         );
-        self.write(Face::Caption, label, at, theme.accent);
+        self.write_row((Face::Caption, label), row, Fit::CutEnd, theme.accent);
     }
 }
 

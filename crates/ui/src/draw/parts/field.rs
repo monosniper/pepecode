@@ -2,7 +2,7 @@
 //! указателем.
 
 use super::Painter;
-use crate::draw::{Face, Fonts, Icon, PixelRect, Rect, Scale, Size};
+use crate::draw::{Face, Fit, Fonts, Icon, Label, PixelRect, Rect, Scale, Size};
 
 /// Состояние поля.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -78,11 +78,7 @@ impl Painter<'_> {
             dim,
         );
         if input.text.is_empty() {
-            let at = (
-                layout.text.0,
-                self.style.scale.centered(Face::Body, top, height),
-            );
-            self.write(Face::Body, placeholder, at, dim);
+            self.field_hint(layout, placeholder);
         }
         let focused = FieldState {
             focus: true,
@@ -94,6 +90,17 @@ impl Painter<'_> {
         let border_color = self.raised_hair();
         self.out
             .fill((left, rect.right()), border_top, border, border_color);
+    }
+
+    /// Рисует в пустом поле подсказку, что в нём набирают; она отступает от места курсора.
+    pub(super) fn field_hint(&mut self, layout: FieldLayout, text: &str) {
+        let (rect, (left, width)) = (layout.rect, layout.text);
+        let row = (
+            (left + self.scaled(CARET), left + width),
+            rect.top,
+            rect.height,
+        );
+        self.write_row((Face::Body, text), row, Fit::CutEnd, self.style.theme.dim);
     }
 
     pub fn field(&mut self, layout: FieldLayout, input: InputView, state: FieldState) {
@@ -121,7 +128,8 @@ impl Painter<'_> {
                     out.fill(edges, text_top, line_height, theme.selection);
                 }
             }
-            out.text(&line, (text_left, text_top), theme.text);
+            let label = Label::scrolled(&line, (text_left, text_top), (clip.width, clip.height));
+            out.label(&label, theme.text);
             if let Some((start, end)) = input.preedit {
                 let thickness = scale.size(1.0);
                 let top = text_top + (line_height - thickness) as i32;

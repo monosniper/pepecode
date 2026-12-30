@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::Painter;
 use crate::draw::{
-    FILL_HOVER, Face, FloatingShape, Icon, Item, NameColors, PixelRect, Rect, Size,
+    FILL_HOVER, Face, Fit, FloatingShape, Icon, Item, NameColors, PixelRect, Rect, Size,
     geom::scaled,
     layout::SPACE,
     name_color,
@@ -256,15 +256,11 @@ impl Painter<'_> {
             None if tab.is_outside_project => foreign_color(theme, color),
             None => color,
         };
-        let at = (left, scale.centered(Face::Body, top, height));
-        // Полпикселя - на погрешность суммы, из которой сложена ширина вкладки.
-        let max_width = close_left - self.scaled(GAP) - left + 0.5;
-        let line = self.fonts.fit(Face::Body, tab.name, max_width, scale);
-        self.out.text(&line, at, color);
-        let name_width = line.width();
+        let row = ((left, close_left - self.scaled(GAP)), top, height);
+        let name_width = self.write_row((Face::Body, tab.name), row, Fit::CutEnd, color);
         // Имя файла с замечаниями подчёркнуто волной.
         if let Some(is_error) = tab.problem_is_error {
-            let bottom = at.1 + scale.line(Face::Body) as i32;
+            let bottom = scale.centered(Face::Body, top, height) + scale.line(Face::Body) as i32;
             self.wave((left, left + name_width), bottom, is_error);
         }
     }

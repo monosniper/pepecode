@@ -2,7 +2,7 @@
 
 use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
-    draw::parts::{ButtonKind, Focus, POPUP_ROWS, VISIBLE_ROWS},
+    draw::parts::{ButtonKind, Focus, POPUP_ROWS},
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -351,12 +351,12 @@ fn page_of_a_menu_is_what_fits_the_window() {
     });
 }
 
-/// Строк с флажками больше, чем помещается: видна часть, список идёт за выбором и колесом, а кнопки
-/// остаются в окне.
+/// Окошко не помещается в окно: тело прокручивается целиком - за выбором и колесом, - а шапка и кнопки
+/// остаются на месте.
 #[test]
-fn long_list_of_checks_scrolls_and_keeps_the_buttons_in_sight() {
+fn body_of_a_tall_dialog_scrolls_and_keeps_the_buttons_in_sight() {
     in_both_orders(FILES, |h| {
-        let count = 3 * VISIBLE_ROWS;
+        let count = 36;
         let checks = (0..count).map(|row| (format!("строка {row:02}"), false));
         ask(
             h,
@@ -366,37 +366,36 @@ fn long_list_of_checks_scrolls_and_keeps_the_buttons_in_sight() {
             }),
         );
         let place = crate::exec::place_of(&h.exec, &MODAL).unwrap();
-        assert!(place.y + place.height <= HEIGHT, "{place:?}");
-        let shown_rows = |h: &Harness| {
-            let rows = h.rows(&MODAL).into_iter().map(|(_, text)| text);
-
-            rows.filter(|text| text.starts_with("строка"))
-                .collect::<Vec<String>>()
-        };
-        let page = shown_rows(h).len();
         assert!(
-            (3..VISIBLE_ROWS).contains(&page),
-            "в низком окне меньше: {page}"
+            place.y > 0.0 && place.y + place.height < HEIGHT,
+            "{place:?}"
         );
+        let shows = |h: &Harness, label: &str| h.rows(&MODAL).iter().any(|(_, text)| text == label);
+        let text = sample_question().text;
+        assert!(shows(h, "строка 00") && !shows(h, "строка 35"));
         h.key("Tab");
-        for _ in 0..page {
-            h.key("Down");
-        }
-        assert_eq!(dialog(h).focus, Focus::Row(page));
-        assert_eq!(dialog(h).first_row, 1, "список идёт за выбором");
+        h.key("End");
+        assert_eq!(dialog(h).focus, Focus::Row(count - 1));
+        assert!(
+            shows(h, "строка 35") && !shows(h, "строка 00"),
+            "тело идёт за выбором"
+        );
+        assert!(!shows(h, &text), "пояснение уехало вместе со списком");
+        assert!(shows(h, "Нет") && shows(h, &sample_question().title));
         h.key("Space");
-        assert!(dialog(h).checks[page].2);
-        for _ in 0..page {
-            h.key("Up");
-        }
-        assert_eq!(dialog(h).first_row, 0);
-        for _ in 0..3 {
-            h.wheel(h.label(&MODAL, "строка 03"), 1.0);
-        }
-        assert_eq!(dialog(h).first_row, 3);
-        let last = page + 2;
-        h.click_label(&MODAL, &format!("строка {last:02}"));
-        assert!(dialog(h).checks[last].2, "щелчок - по видимой строке");
+        assert!(dialog(h).checks[count - 1].2);
+        h.key("Home");
+        assert!(shows(h, "строка 00") && !shows(h, "строка 35"));
+        let top_before = dialog(h).scroll_top;
+        h.wheel(h.label(&MODAL, "строка 03"), 1.0);
+        let step = dialog(h).scroll_top - top_before;
+        assert!(step > 0.0);
+        h.wheel(h.label(&MODAL, "строка 05"), 100.0);
+        let end = dialog(h).scroll_top;
+        h.wheel(h.label(&MODAL, "строка 35"), 100.0);
+        assert_eq!(dialog(h).scroll_top, end, "дальше прокручивать нечего");
+        h.click_label(&MODAL, "строка 34");
+        assert!(dialog(h).checks[34].2, "щелчок - по видимой строке");
         h.click_label(&MODAL, "Нет");
         assert!(!h.popup(AreaId::Modal));
     });

@@ -1,7 +1,7 @@
 //! Плашка с сочетанием клавиш на вкладке "Клавиши".
 
 use super::Painter;
-use crate::draw::{FILL_HOVER, Face, Icon, Rect, Size, canvas::blend};
+use crate::draw::{FILL_HOVER, Face, Fit, Icon, Rect, Size, canvas::blend};
 
 /// Плашка сочетания: `at` - левый край и верх, `surface` - цвет поверхности под ней.
 #[derive(Clone, Copy)]
@@ -100,11 +100,10 @@ impl KeyChip<'_> {
             ChipState::Normal | ChipState::Focus => theme.text,
             ChipState::Recording | ChipState::Conflicting => theme.dim,
         };
-        let at = (
-            icon_left + self.warning_width(painter),
-            scale.centered(Face::Small, top, rect.height),
-        );
-        painter.write(Face::Small, self.label, at, color);
+        let text_left = icon_left + self.warning_width(painter);
+        let text_right = text_left + painter.width(Face::Small, self.label);
+        let row = ((text_left, text_right), top, rect.height);
+        painter.write_row((Face::Small, self.label), row, Fit::CutEnd, color);
         if let Some(remove_button) = self
             .remove_button(painter)
             .filter(|_| is_hovered || self.state == ChipState::Focus)

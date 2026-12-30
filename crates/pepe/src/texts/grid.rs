@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 
 use pepe_core::{Editor, Gap, Inlay, TextPosition, bidi::Direction};
 use pepe_ui::draw::{
-    DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
+    DocBlock, Face, Fit, Fonts, Label, Line, TextDecorations, UiStyle,
     code::{
         NOTE_MIN, folded_lines_label, folded_span, gutter_width, icons_width, inlays_between,
         note_left, seek_line,
@@ -135,14 +135,14 @@ impl<'a> RowLayout<'a> {
         self.editor.is_tall(line).then(|| &docs[index])
     }
 
-    /// Подпись после конца ряда `row` и её место. Подпись укорочена до полосы прокрутки области
+    /// Подпись после конца ряда `row` и её левый край. Подпись укорочена до полосы прокрутки области
     /// шириной `width`; если помещается меньше `NOTE_MIN` символов, её нет.
     pub(super) fn note(
         &self,
         decorations: &TextDecorations,
         row: &Row,
         width: usize,
-    ) -> Option<(Arc<Line>, (f32, i32))> {
+    ) -> Option<(Label, f32)> {
         let (_, text) = decorations
             .line_end_note
             .as_ref()
@@ -157,21 +157,21 @@ impl<'a> RowLayout<'a> {
     }
 
     /// Подпись удалённой строки `line`, ряд которой начинается на высоте `top`: её автор. Вместе с
-    /// раскладкой возвращает и весь текст подписи.
+    /// надписью и её левым краем возвращает и весь текст.
     pub(super) fn removed_note(
         &self,
         decorations: &TextDecorations,
         (line, top): (usize, i32),
         width: usize,
-    ) -> Option<(String, Arc<Line>, (f32, i32))> {
+    ) -> Option<(String, Label, f32)> {
         let diff = decorations.inline_diff.as_ref()?;
         let text = diff.old_blame(line)?.note();
         let tab_width = self.editor.indentation().tab_width;
         let (_, laid_line) = diff.lay_old_line(line, tab_width, (self.fonts, self.style.scale));
         let text_end = self.grid.gutter - self.grid.shift + laid_line.width();
-        let (laid_note, at) = self.fitted_note(&text, (text_end, top), None, width)?;
+        let (label, left) = self.fitted_note(&text, (text_end, top), None, width)?;
 
-        Some((text, laid_note, at))
+        Some((text, label, left))
     }
 
     /// Раскладывает подпись `text` ряда с верхом `top`, текст которого кончается в `text_end`.
@@ -181,19 +181,21 @@ impl<'a> RowLayout<'a> {
         (text_end, top): (f32, i32),
         folded_label: Option<&str>,
         width: usize,
-    ) -> Option<(Arc<Line>, (f32, i32))> {
+    ) -> Option<(Label, f32)> {
         let (style, grid) = (self.style, self.grid);
         let left = note_left(text_end, grid.cell, folded_label, style.scale.ui);
         let available_width = scrollbar::left_edge(width, style.scale) as f32 - left;
         if available_width < NOTE_MIN * grid.cell {
             return None;
         }
-        let line = self
-            .fonts
-            .fit(Face::Caption, text, available_width, style.scale);
-        let top = style.scale.centered(Face::Caption, top, grid.line);
+        let row = ((left, left + available_width), top, grid.line);
+        let (face, scale) = (Face::Caption, style.scale);
+        let frame = scale.row_frame(face, row);
 
-        Some((line, (left, top)))
+        Some((
+            self.fonts.label(face, text, frame, Fit::CutEnd, scale),
+            left,
+        ))
     }
 
     /// Промежутки между строками, видимые в области высотой `height`, и верх каждого.

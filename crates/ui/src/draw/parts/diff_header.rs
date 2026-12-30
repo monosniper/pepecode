@@ -3,7 +3,7 @@
 
 use super::{DiffSpot, FilledButton, FilledButtonKind, GhostButton, HistorySpot, Painter};
 use crate::{
-    draw::{Face, HAIRLINE_ALPHA, Icon, Rect, UiStyle},
+    draw::{Face, Fit, HAIRLINE_ALPHA, Icon, Rect, UiStyle},
     keys::KeyAction,
 };
 
@@ -145,9 +145,15 @@ impl DiffHeaderLayout {
         (painter.out).fill((0.0, width), (height - border) as i32, border, hair);
         self.paint_file(painter, header);
         if !header.position.is_empty() {
-            let at = (self.position_left, scale.centered(Face::Small, 0, height));
             if self.position_left >= 0.0 {
-                painter.write(Face::Small, header.position, at, theme.muted);
+                let right = self.position_left + painter.width(Face::Small, header.position);
+                let row = ((self.position_left, right), 0, height);
+                painter.write_row(
+                    (Face::Small, header.position),
+                    row,
+                    Fit::CutEnd,
+                    theme.muted,
+                );
             }
             if self.key_left >= 0.0 {
                 painter.kbd(KeyAction::CodeNextChange, (self.key_left, 0, height), None);
@@ -189,29 +195,28 @@ impl DiffHeaderLayout {
     /// Рисует слева от `text_right` путь файла, счётчики строк и пояснение. В узком заголовке
     /// укорачивается каталог, за ним имя, а счётчик, которому нет места, пропадает.
     fn paint_file(&self, painter: &mut Painter, header: &DiffHeader) {
-        let (theme, scale, fonts) = (painter.style.theme, painter.style.scale, painter.fonts);
+        let theme = painter.style.theme;
         let mut left = painter.scaled(PAD_LEFT);
-        let room = |left: f32| self.text_right - left;
-        let name = fonts.fit(Face::Mono, header.name, room(left), scale);
-        let dir_room = room(left) - name.width();
-        let dir = fonts.fit_start(Face::Mono, header.dir, dir_room, scale);
-        let code_top = scale.centered(Face::Mono, 0, self.height);
-        for (part, color) in [(dir, theme.dim), (name, theme.text)] {
-            painter.out.text(&part, (left, code_top), color);
-            left += part.width();
-        }
+        let right = self.text_right;
+        let row_of = |edges| (edges, 0, self.height);
+        let room = |left: f32| (right - left).max(0.0);
+        let name = (Face::Mono, header.name);
+        let name_width = painter.width(name.0, name.1).min(room(left));
+        let dir = (Face::Mono, header.dir);
+        let dir_row = row_of((left, right - name_width));
+        left += painter.write_row(dir, dir_row, Fit::CutStart, theme.dim);
+        left += painter.write_row(name, row_of((left, right)), Fit::CutEnd, theme.text);
         left += painter.scaled(GAP);
         let (added, deleted) = header.lines;
-        let count_top = scale.centered(Face::Small, 0, self.height);
         for (sign, count, color) in [('+', added, theme.added), ('-', deleted, theme.deleted)] {
             let label = format!("{sign}{count}");
             if count > 0 && painter.width(Face::Small, &label) <= room(left) {
-                left += painter.write(Face::Small, &label, (left, count_top), color);
+                let row = row_of((left, right));
+                left += painter.write_row((Face::Small, &label), row, Fit::CutEnd, color);
                 left += painter.scaled(GAP / 2.0);
             }
         }
-        let note = fonts.fit(Face::Caption, header.note, room(left), scale);
-        let at = (left, scale.centered(Face::Caption, 0, self.height));
-        painter.out.text(&note, at, theme.muted);
+        let note = (Face::Caption, header.note);
+        painter.write_row(note, row_of((left, right)), Fit::CutEnd, theme.muted);
     }
 }
