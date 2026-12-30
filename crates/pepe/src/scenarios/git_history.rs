@@ -12,7 +12,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, git_output, press, refresh, words, write},
+    vcs::{both_repo, git, git_output, press, refresh, review_window, words, write},
 };
 use crate::{
     diffs::{
@@ -263,6 +263,43 @@ fn known_commit_is_not_picked_again() {
         assert_eq!(log(h).len(), 4);
         assert!(!h.path(".git/CHERRY_PICK_HEAD").exists());
     });
+}
+
+/// Коммита уже нет: перенос не вышел, но не потому, что повторять нечего.
+#[test]
+fn refused_pick_tells_its_own_reason() {
+    both_with_history(|h| {
+        git(h, &["checkout", "-q", "a.txt"]);
+        refresh(h);
+        h.exec.send(VcsMsg::PickCommit("1".repeat(40)));
+        h.settle();
+        let (text, _) = h.notice().unwrap();
+        assert!(!text.contains(t(UiText::NothingToApply)), "{text}");
+        assert!(text.contains(t(UiText::PickFailed)), "{text}");
+    });
+}
+
+/// У открытого запроса последний коммит - его собственный: ветку, в которую он идёт, не отменить.
+#[test]
+fn base_of_the_request_is_not_offered_to_undo() {
+    for is_order_reversed in [false, true] {
+        let changed = &[("a.txt", "а\nб\n")];
+        let mut h = review_window(&[("a.txt", "а\n")], changed, is_order_reversed);
+        h.resize(1200.0, 800.0);
+        h.open("a.txt", false);
+        h.settle();
+        show(&mut h, HistoryOf::File);
+        for row in 0..2 {
+            let at = point_of(&mut h, DiffTabSpot::History(HistorySpot::Commit(row)));
+            h.click_at(at, Button::Right);
+            h.settle();
+            let items = words(&h, &MENU);
+            assert!(items.contains(&t(UiText::OpenCommit).into()), "{items:?}");
+            assert!(!items.contains(&t(UiText::UndoCommitItem).into()), "{row}");
+            press(&mut h, "Esc");
+        }
+        h.check();
+    }
 }
 
 /// Перенос с конфликтом останавливается, как слияние, и его можно прервать.

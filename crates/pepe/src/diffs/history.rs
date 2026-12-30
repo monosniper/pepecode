@@ -709,10 +709,11 @@ impl Diffs {
         let Some(commit) = history.and_then(History::selected).map(|it| &it.commit) else {
             return;
         };
-        // Отменить без следа можно только последний коммит.
+        // Отменить без следа можно только последний коммит. У открытого запроса сравнивают не с ним,
+        // а с веткой, в которую запрос идёт.
         let is_last = cx
             .read::<ComparedCommit>(&())
-            .is_some_and(|it| it.commit == commit.hash);
+            .is_some_and(|it| !it.is_review && it.commit == commit.hash);
         let all = [
             (CommitMenuItem::Open, UiText::OpenCommit, Icon::External),
             (CommitMenuItem::CopyHash, UiText::CopyHash, Icon::Copy),
