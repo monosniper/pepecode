@@ -788,9 +788,15 @@ mod tests {
             transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash),
             Ok(Some(destination.join("a копия 2.rs")))
         );
-        // Пропущенный путь не трогается.
-        jobs.iter()
-            .for_each(|job| assert_ne!(job.policy, CollisionPolicy::Skip));
+        // Пропущенный путь не трогается: ни сам файл, ни занятое место.
+        let contents = |directory: &Path| {
+            let entries = fs::read_dir(directory).unwrap();
+            let mut names: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+            names.sort();
+
+            names
+        };
+        let names_before = contents(&destination);
         let skipped = TransferItem {
             policy: CollisionPolicy::Skip,
             ..jobs[0].clone()
@@ -799,6 +805,7 @@ mod tests {
             transfer_one(&skipped, true, &mut Vec::new(), &NoTrash),
             Ok(None)
         );
+        assert_eq!(contents(&destination), names_before);
     }
 
     /// Место заняли после проверки: чужой файл остаётся.

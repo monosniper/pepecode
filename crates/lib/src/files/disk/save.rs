@@ -1048,7 +1048,8 @@ mod tests {
     fn both_texts_stay_when_the_old_one_is_not_restored() {
         let directory = crate::infra::util::TempDir::new("save-spoiled");
         let (path, backups) = (directory.join("файл.txt"), directory.join("копии"));
-        let temporary = directory.join("новый");
+        let temporary = temporary_path(&path, 7).unwrap();
+        assert!(is_temporary(temporary.file_name().unwrap()));
         fs::write(&temporary, "новый").unwrap();
         let result = rewrite(BrokenFile, &path, &temporary, options(&backups));
         let Err(RewriteError::Spoiled(error)) = result else {
@@ -1060,7 +1061,7 @@ mod tests {
         };
         assert_eq!((&backup.path, &*backup.text), (&path, "прежний"));
         // Имя уже не временное: новый текст не уберут вместе с файлами кончившегося процесса.
-        let new_text = directory.join("новый.pepe-new");
+        let new_text = temporary.with_extension("pepe-new");
         assert!(new_text.exists() && !is_temporary(new_text.file_name().unwrap()));
         for copy_path in [&backup.copy, &new_text] {
             let path_text = copy_path.display().to_string();

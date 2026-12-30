@@ -3,7 +3,7 @@
 //! говорят описания языков (`Formatter`).
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     ops::Range,
     path::{Path, PathBuf},
@@ -374,9 +374,9 @@ pub fn format(job: &FormatJob, home: &Path) -> Result<String, FormatError> {
         }
         FormatSource::Command(command) => {
             let command = crate::infra::dirs::expand_home_in_shell(command, home);
-            let file = shell::quoted(&path.display().to_string());
-            let command = command.replace("{file}", &file);
-            let words = shell::command(command.as_ref())?;
+            let file = shell::quoted_path(path);
+            let parts: Vec<&OsStr> = command.split("{file}").map(OsStr::new).collect();
+            let words = shell::command(&parts.join(file.as_os_str()))?;
             let (program, arguments) = (&words[0], &words[1..]);
             let input = Some(text.as_str());
             let result =

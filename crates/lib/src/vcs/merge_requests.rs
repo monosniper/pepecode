@@ -654,7 +654,9 @@ fn repository(
     let same_remote = |root: &Path| {
         let is_same = |remote: &&String| {
             let arguments = ["remote", "get-url", remote.as_str()];
-            let address = git::run(root, &arguments, LOCAL_TIMEOUT).unwrap_or_default();
+            let address = git::run(root, &arguments, LOCAL_TIMEOUT)
+                .inspect_err(|error| crate::log!("адрес {remote} неизвестен: {error}"))
+                .unwrap_or_default();
 
             git::host_and_path(&address) == Some((host, review.repository.as_str()))
                 && web_port(&address).is_none_or(|port| port == review_port)
@@ -739,7 +741,10 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), Fa
     let result = result.and_then(|()| {
         // Такой же клон мог тем временем сделать другой процесс и уже в нём работать, поэтому
         // занятое место сначала сверяется, а не освобождается.
-        fs::rename(&unfinished, directory).or_else(|_| {
+        fs::rename(&unfinished, directory).or_else(|error| {
+            if !directory.exists() {
+                return Err(error.into());
+            }
             if is_clone_finished(directory) {
                 return Ok(());
             }

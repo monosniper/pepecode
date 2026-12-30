@@ -66,8 +66,9 @@ fn highlight_query(
     query.ok_or_else(|| Failure::new(UiText::HighlightRulesRefused, refusal))
 }
 
-/// Проверяет, что из правил языка `language` и правил `grammar_highlights` рядом с грамматикой
-/// `grammar` собирается запрос подсветки. Ошибка - почему его нет.
+/// Проверяет, что к грамматике `grammar` подходят правила языка `language`: из них и правил
+/// `grammar_highlights` рядом с грамматикой собирается запрос подсветки, причём первый по
+/// предпочтению, а правила вставок находят вложенный текст. Ошибка - какие правила не подошли.
 pub fn check_highlights(
     language: Language,
     grammar: &tree_sitter::Language,
@@ -75,7 +76,24 @@ pub fn check_highlights(
 ) -> Result<(), Failure> {
     let rules = language.grammar().ok_or(UiText::NoGrammar)?;
 
-    highlight_query(grammar, &highlight_sources(rules, grammar_highlights)).map(drop)
+    let [preferred, _] = highlight_sources(rules, grammar_highlights);
+    Query::new(grammar, &preferred)
+        .map_err(|error| Failure::new(UiText::HighlightRulesRefused, error))?;
+    Query::new(grammar, &injection_source(language, rules))
+        .map_err(|error| Failure::new(UiText::HighlightRulesRefused, error))?;
+
+    Ok(())
+}
+
+/// Запрос вставок языка: правило текста вне тегов шаблона и правила вложенных языков.
+fn injection_source(language: Language, rules: &GrammarRules) -> String {
+    let template_rule = language.template().map(|tags| {
+        let nodes: String = tags.text.iter().map(|kind| format!("({kind})")).collect();
+
+        format!("([{nodes}] @injection.content (#set! {TEMPLATE_TEXT}))\n")
+    });
+
+    template_rule.unwrap_or_default() + rules.injections
 }
 
 pub struct HighlightRequest {
@@ -119,13 +137,7 @@ impl Injections {
     /// версии грамматики: тогда вложенный текст остаётся как есть.
     fn new(language: Language, grammar: &tree_sitter::Language) -> Option<Self> {
         let rules = language.grammar()?;
-        let template_rule = language.template().map(|tags| {
-            let nodes: String = tags.text.iter().map(|kind| format!("({kind})")).collect();
-
-            format!("([{nodes}] @injection.content (#set! {TEMPLATE_TEXT}))\n")
-        });
-        let source = template_rule.unwrap_or_default() + rules.injections;
-        let query = Query::new(grammar, &source).ok()?;
+        let query = Query::new(grammar, &injection_source(language, rules)).ok()?;
         let content = query.capture_index_for_name("injection.content")?;
         let kind_of = |pattern| {
             let settings = query.property_settings(pattern);

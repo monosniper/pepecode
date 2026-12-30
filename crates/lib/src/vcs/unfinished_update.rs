@@ -8,6 +8,7 @@ use crate::{
     infra::failure::Failure,
     platform::running_commands,
     text::{Phrase, UiText, shown},
+    vcs::git,
 };
 
 /// Аргументы команды, которая сравнивает деревья `old` и `new`; вывод разбирает `tree_changes`.
@@ -112,9 +113,11 @@ pub fn release_index(toplevel: &Path, git_dir: &Path) -> Result<(), Failure> {
         return Ok(());
     }
     let is_background = |command: &Vec<String>| {
-        let mut arguments = command.iter();
+        // Первое слово - сама программа.
+        let arguments = command.get(1..).unwrap_or_default();
+        let name = arguments.get(git::command_index(arguments));
 
-        arguments.any(|argument| BACKGROUND_COMMANDS.contains(&argument.as_str()))
+        name.is_some_and(|name| BACKGROUND_COMMANDS.contains(&name.as_str()))
     };
     let is_abandoned = running_commands("git", toplevel)
         .is_some_and(|commands| commands.iter().all(is_background));

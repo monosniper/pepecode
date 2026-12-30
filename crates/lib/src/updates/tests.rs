@@ -11,6 +11,7 @@ use std::{
     process::{Child, Command},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
+    time::Duration,
 };
 
 use flate2::write::GzEncoder;
@@ -341,13 +342,7 @@ fn cancelled_download_ends_the_program() {
     FakeRelease::new(NEW).publish(&home.releases());
     let description = home.latest().unwrap();
     let pipe = home.dir.join("pipe");
-    assert!(
-        Command::new("mkfifo")
-            .arg(&pipe)
-            .status()
-            .unwrap()
-            .success()
-    );
+    crate::platform::fifo(&pipe).unwrap();
     let script = format!(
         "printf x > \"$2\"; exec 3> {}; sleep 60; echo дожил >&3",
         quoted(&pipe.to_string_lossy())
@@ -594,7 +589,7 @@ fn refusal_of_curl_is_a_missing_connection_only_without_one() {
     for code in [3, 22, 23, 35, 37, 51, 58, 60, 77] {
         assert_eq!(refusal(Some(code)), reason(), "{code}");
     }
-    for code in [5, 6, 7, 18, 28, 52, 56] {
+    for code in [5, 6, 7, 18, 28, 52, 55, 56] {
         assert_eq!(
             refusal(Some(code)),
             UpdateError::NoConnection("узел".into())
@@ -700,7 +695,8 @@ fn empty_variable_is_the_same_as_none() {
         return;
     }
     let url = Source::of_releases().url;
-    assert!(url.starts_with("https://github.com/"), "{url}");
+    let latest = "https://github.com/monosniper/pepecode/releases/latest/download/latest.json";
+    assert_eq!(url, latest);
 }
 
 /// Описание больше предела - не испорченный архив, а незапустившийся `curl` - не обрыв связи.
@@ -768,5 +764,13 @@ fn description_of_the_release_script_is_read() {
     let description = home.latest().unwrap();
     assert_eq!(description.url, "https://localhost/a");
     assert_eq!(description.size, "архив".len() as u64);
+    assert_eq!(description.version.to_string(), NEW);
+    let sum = crate::platform::sha256(&archive, Duration::from_secs(10)).unwrap();
+    assert_eq!(description.sha256, sum);
+    let release = &description.releases[0];
+    assert_eq!(
+        (&*release.number, release.date),
+        (NEW, Some((2026, 12, 22)))
+    );
     assert_eq!(description.releases[0].changes, ["Одно, длинное"]);
 }

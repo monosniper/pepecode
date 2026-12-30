@@ -673,33 +673,9 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), LineError>
     let unknown_action = || LineError::UnknownKey(Phrase::NoAct(shown(id)).into());
     let action = keymap::act(id).ok_or_else(unknown_action)?;
     let shortcuts = keymap::parse(value).map_err(|piece| Phrase::BadShortcut(shown(piece)))?;
-    let error = match settings.keymap.set(action, shortcuts) {
-        Ok(()) => return Ok(()),
-        Err(error) => error,
-    };
-    let problem = match error {
-        keymap::BindError::NotChangeable(action) => Phrase::FixedAct(action),
-        keymap::BindError::TakenByFixed(shortcut, context) => Phrase::LockedShortcut {
-            shortcut: shown(shortcut),
-            context,
-        },
-        keymap::BindError::TypesText(shortcut, context) => Phrase::TypingShortcut {
-            shortcut: shown(shortcut),
-            context,
-        },
-        keymap::BindError::Collision {
-            shortcut,
-            context,
-            first,
-        } => Phrase::ShortcutCollision {
-            shortcut: shown(shortcut),
-            context,
-            first,
-            second: action,
-        },
-    };
+    let result = settings.keymap.set(action, shortcuts);
 
-    Err(problem.into())
+    result.map_err(|error| error.phrase(action).into())
 }
 
 /// Годится ли `value` именем узла с портом или без; пустое значит, что узла нет.
@@ -1184,9 +1160,10 @@ mod tests {
         let text = "server.php = node /x/i.js --stdio # свой\nserver.rust =\nserver.cobol = c\n";
         let (settings, problems) = parse(text);
 
-        assert_eq!(settings.servers[0].command, "node /x/i.js --stdio");
-        assert_eq!(settings.servers[3], ServerOverride::default());
-        assert_eq!(settings.servers[1], ServerOverride::default());
+        let server = |name: &str| &settings.servers[crate::lsp::registry::module(name).unwrap()];
+        assert_eq!(server("php").command, "node /x/i.js --stdio");
+        assert_eq!(*server("rust"), ServerOverride::default());
+        assert_eq!(*server("javascript"), ServerOverride::default());
         assert_eq!(problems, Vec::<Wording>::new());
         assert_eq!(
             texts(&settings.unknown_keys),

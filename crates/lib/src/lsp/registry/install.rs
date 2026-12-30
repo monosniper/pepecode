@@ -512,7 +512,11 @@ mod tests {
             assert!(!binary.exists());
             fs::create_dir_all(binary.parent().unwrap().join("прежнее")).unwrap();
             prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
-            assert_ne!(fs::read_to_string(&binary).unwrap(), "half\n");
+            let whole_text = match folder {
+                "npm" => "whole\n".into(),
+                _ => fs::read_to_string(dir.join("own-lsp")).unwrap(),
+            };
+            assert_eq!(fs::read_to_string(&binary).unwrap(), whole_text);
             let installed = fs::read_dir(binary.parent().unwrap().parent().unwrap()).unwrap();
             assert_eq!(installed.count(), 1);
         }
@@ -585,9 +589,12 @@ mod tests {
         std::thread::scope(|scope| {
             let install =
                 scope.spawn(|| prepare(&server, &dir, &dir, &servers, &|name| find_program(name)));
+            let started_at = std::time::Instant::now();
             while !is_awaited(&foreign_lock) {
                 assert!(!install.is_finished(), "установка не ждёт замка");
-                std::thread::yield_now();
+                let is_in_time = started_at.elapsed() < Duration::from_secs(20);
+                assert!(is_in_time, "в /proc/locks нет ожидающего");
+                std::thread::sleep(Duration::from_millis(5));
             }
             assert!(!count.exists());
             // Пока ждали, сервер поставило другое окно.

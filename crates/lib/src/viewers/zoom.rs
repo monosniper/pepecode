@@ -2,7 +2,10 @@
 //! указателя, перетаскивание сдвигает картинку, есть кнопки; у картинки во вкладке работают ещё
 //! клавиши `+`, `-` и `0`.
 
-use pepe_ui::{draw::parts::ZoomState, keys::KeyAction};
+use pepe_ui::{
+    draw::{buttons::ZoomButton, parts::ZoomState},
+    keys::KeyAction,
+};
 
 use crate::viewers::picture::Picture;
 
@@ -33,6 +36,17 @@ pub enum ZoomOp {
     Fit,
     /// Сдвинуть перетаскиванием на столько пикселей окна.
     Pan((f64, f64)),
+}
+
+impl From<ZoomButton> for ZoomOp {
+    fn from(button: ZoomButton) -> Self {
+        match button {
+            ZoomButton::Out => ZoomOp::By(1.0 / ZOOM_STEP, None),
+            ZoomButton::Toggle => ZoomOp::Toggle,
+            ZoomButton::In => ZoomOp::By(ZOOM_STEP, None),
+            ZoomButton::Fit => ZoomOp::Fit,
+        }
+    }
 }
 
 /// Масштаб картинки клавишей: `+` и `=` - крупнее, `-` - мельче, `0` - вписать или 100%.

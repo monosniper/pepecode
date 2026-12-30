@@ -511,7 +511,8 @@ fn zip_failure(error: zip::result::ZipError) -> Failure {
 
 /// Распаковывает архив в директорию `target` (у `.gz` - в файл), которую создаёт сама. Готовится
 /// она под соседним именем, поэтому оборванная распаковка за готовую не сойдёт. Вызывать не из
-/// UI-потока. Возвращает, сколько записей архива пропущено: их пути выходят за директорию.
+/// UI-потока. Возвращает, сколько записей tar пропущено: их пути
+/// выходят за директорию; ZIP с такой записью не распаковывается вовсе.
 pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, Failure> {
     let unfinished = unfinished_dir(target, UNFINISHED)?;
     let creation = match format {
@@ -807,7 +808,10 @@ mod tests {
         let is_failed = extract(&archive, Format::Tar, &target).is_err();
 
         assert!(is_failed);
-        assert!(!target.exists());
+        let names = fs::read_dir(&*directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name());
+        assert_eq!(names.collect::<Vec<_>>(), ["partial.tar"], "остатков нет");
     }
 
     #[test]

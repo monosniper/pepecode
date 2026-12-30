@@ -6,9 +6,19 @@ use pepe_core::{
     cells::boundary,
     is_word,
 };
-use pepe_ui::keys::{KeyAction, Mods};
+use pepe_ui::{
+    keys::{KeyAction, Mods},
+    util::byte,
+};
 
-use crate::search::fuzzy::byte;
+/// Что стирает нажатие, когда ничего не выделено: символ или слово, слева или справа от курсора.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Erased {
+    CharLeft,
+    WordLeft,
+    CharRight,
+    WordRight,
+}
 
 /// Текст, который пришёл от клавиатуры или метода ввода (IME).
 #[derive(Clone, Debug, PartialEq)]
@@ -169,15 +179,22 @@ impl Field {
         self.edit(None, |field| field.replace_selection(text));
     }
 
-    /// Стирает выделение. Если его нет - символ или, с `by_word`, слово: слева от курсора с
-    /// `backward`, иначе справа.
-    pub fn erase(&mut self, backward: bool, by_word: bool) {
-        self.edit(None, |field| field.delete_chars(backward, by_word));
+    /// Стирает выделение, а если его нет - `erased`.
+    pub fn erase(&mut self, erased: Erased) {
+        self.edit(None, |field| field.delete_chars(erased));
     }
 
-    /// Отменяет (`is_undo`) или возвращает правку вместе с курсором и выделением. `false` -
-    /// отменять или возвращать нечего.
-    pub fn undo_or_redo(&mut self, is_undo: bool) -> bool {
+    /// Отменяет правку вместе с курсором и выделением. `false` - отменять нечего.
+    pub fn undo(&mut self) -> bool {
+        self.restore(true)
+    }
+
+    /// Возвращает отменённую правку. `false` - возвращать нечего.
+    pub fn redo(&mut self) -> bool {
+        self.restore(false)
+    }
+
+    fn restore(&mut self, is_undo: bool) -> bool {
         let Some(snapshot) = (if is_undo {
             &mut self.undo
         } else {
@@ -233,15 +250,15 @@ impl Field {
         self.caret += text.chars().count();
     }
 
-    fn delete_chars(&mut self, backward: bool, by_word: bool) {
+    fn delete_chars(&mut self, erased: Erased) {
         if self.erase_selection() {
             return;
         }
-        let target = match (backward, by_word) {
-            (true, false) => self.step(false),
-            (true, true) => self.word(self.caret, false),
-            (false, false) => self.step(true),
-            (false, true) => self.word(self.caret, true),
+        let target = match erased {
+            Erased::CharLeft => self.step(false),
+            Erased::WordLeft => self.word(self.caret, false),
+            Erased::CharRight => self.step(true),
+            Erased::WordRight => self.word(self.caret, true),
         };
         let (start, end) = (target.min(self.caret), target.max(self.caret));
         self.text
@@ -372,15 +389,21 @@ impl Field {
         }
         match action {
             Some(action @ (KeyAction::EditBackspace | KeyAction::EditDeleteWordLeft)) => {
-                let by_word = action == KeyAction::EditDeleteWordLeft;
+                let erased = match action {
+                    KeyAction::EditBackspace => Erased::CharLeft,
+                    _ => Erased::WordLeft,
+                };
                 self.edit(Some(EditSeries::Erase(true)), |field| {
-                    field.delete_chars(true, by_word)
+                    field.delete_chars(erased)
                 })
             }
             Some(action @ (KeyAction::EditDelete | KeyAction::EditDeleteWordRight)) => {
-                let by_word = action == KeyAction::EditDeleteWordRight;
+                let erased = match action {
+                    KeyAction::EditDelete => Erased::CharRight,
+                    _ => Erased::WordRight,
+                };
                 self.edit(Some(EditSeries::Erase(false)), |field| {
-                    field.delete_chars(false, by_word)
+                    field.delete_chars(erased)
                 })
             }
             Some(KeyAction::EditSelectAll) => {
@@ -388,7 +411,7 @@ impl Field {
                 return KeyOutcome::Moved;
             }
             Some(action @ (KeyAction::EditUndo | KeyAction::EditRedo)) => {
-                return match self.undo_or_redo(action == KeyAction::EditUndo) {
+                return match self.restore(action == KeyAction::EditUndo) {
                     true => KeyOutcome::Edited,
                     false => KeyOutcome::Moved,
                 };
@@ -565,7 +588,7 @@ mod tests {
         field.compose(&preedit("好", Some(1)));
         key(&mut field, "Home");
         assert_eq!(field.input().text, "раз 你");
-        field.undo_or_redo(true);
+        field.undo();
         assert_eq!(field.text, "раз два");
     }
 
@@ -587,15 +610,15 @@ mod tests {
     #[test]
     fn erase_takes_the_selection_or_a_word_or_a_sign() {
         let mut field = Field::new("раз два три".into());
-        field.erase(true, true);
+        field.erase(Erased::WordLeft);
         assert_eq!(field.text, "раз два ");
-        field.erase(true, false);
+        field.erase(Erased::CharLeft);
         assert_eq!(field.text, "раз два");
         field.move_caret(CaretMove::Home, false);
-        field.erase(false, true);
+        field.erase(Erased::WordRight);
         assert_eq!(field.text, " два");
         field.select_all();
-        field.erase(true, false);
+        field.erase(Erased::CharLeft);
         assert_eq!((field.text.as_str(), field.caret), ("", 0));
     }
 
@@ -688,12 +711,12 @@ mod tests {
         field.move_caret(CaretMove::Left, false);
         type_text(&mut field, "!");
         assert_eq!(field.text, "раз дв!а");
-        assert!(field.undo_or_redo(true));
+        assert!(field.undo());
         assert_eq!((field.text.as_str(), field.caret), ("раз два", 6));
-        assert!(field.undo_or_redo(true));
+        assert!(field.undo());
         assert_eq!((field.text.as_str(), field.caret), ("раз", 3));
-        assert!(!field.undo_or_redo(true));
-        assert!(field.undo_or_redo(false));
+        assert!(!field.undo());
+        assert!(field.redo());
         assert_eq!(field.text, "раз два");
     }
 
@@ -707,12 +730,12 @@ mod tests {
         field.place(2, true);
         key(&mut field, "Backspace");
         assert_eq!(field.text, "з д");
-        field.undo_or_redo(true);
+        field.undo();
         assert_eq!(
             (field.text.as_str(), field.selection()),
             ("раз д", Some((0, 2)))
         );
-        field.undo_or_redo(true);
+        field.undo();
         assert_eq!((field.text.as_str(), field.caret), ("раз два", 7));
     }
 
@@ -721,9 +744,9 @@ mod tests {
         let mut field = Field::new("раз два".into());
         field.place(4, false);
         field.place(1, true);
-        field.erase(true, false);
+        field.erase(Erased::CharLeft);
         assert_eq!(field.text, "рдва");
-        field.undo_or_redo(true);
+        field.undo();
         assert_eq!(field.text, "раз два");
         assert_eq!((field.caret, field.anchor), (1, Some(4)));
     }
@@ -737,15 +760,15 @@ mod tests {
         assert_eq!((field.text.as_str(), field.caret), ("abc", 3));
         assert_eq!(key(&mut field, "Ctrl+Shift+Z"), KeyOutcome::Edited);
         assert_eq!((field.text.as_str(), field.caret), ("abcде", 5));
-        field.undo_or_redo(true);
+        field.undo();
         assert_eq!(key(&mut field, "Ctrl+Y"), KeyOutcome::Edited);
         assert_eq!(key(&mut field, "Ctrl+Y"), KeyOutcome::Moved);
         // Набор после вставки отменяется отдельно от неё, а новая правка стирает возвраты.
         type_text(&mut field, "ж");
-        field.undo_or_redo(true);
+        field.undo();
         assert_eq!(field.text, "abcде");
         type_text(&mut field, "ё");
-        assert!(!field.undo_or_redo(false));
+        assert!(!field.redo());
     }
 
     #[test]
@@ -754,9 +777,9 @@ mod tests {
         type_text(&mut field, "fo");
         field.set("foo".into());
         type_text(&mut field, "d");
-        field.undo_or_redo(true);
+        field.undo();
         assert_eq!(field.text, "foo");
-        field.undo_or_redo(true);
+        field.undo();
         assert_eq!(field.text, "fo");
     }
 }

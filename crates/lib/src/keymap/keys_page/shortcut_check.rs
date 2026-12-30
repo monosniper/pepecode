@@ -3,7 +3,7 @@
 
 use pepe_ui::{
     keys::{Context, KeyAction, Shortcut},
-    text::{Phrase, shown},
+    text::Phrase,
 };
 
 use super::ShortcutCheck;
@@ -29,10 +29,9 @@ pub fn verdict(
     slot: usize,
     shortcut: Shortcut,
 ) -> ShortcutCheck {
-    let not_changeable =
-        |action: KeyAction| ShortcutCheck::Forbidden(Phrase::FixedAct(action).to_string());
+    let forbidden = |error: BindError| ShortcutCheck::Forbidden(error.phrase(action).to_string());
     let Some(row) = changeable(action) else {
-        return not_changeable(action);
+        return forbidden(BindError::NotChangeable(action));
     };
     let mut shortcuts = keymap.shortcuts(action);
     if shortcuts.contains(&shortcut) {
@@ -43,23 +42,9 @@ pub fn verdict(
         None => shortcuts.push(shortcut),
     }
     match keymap.clone().set(action, shortcuts) {
-        Err(BindError::TakenByFixed(taken_shortcut, context)) => {
-            let reason = Phrase::LockedShortcut {
-                shortcut: shown(taken_shortcut),
-                context,
-            };
-            return ShortcutCheck::Forbidden(reason.to_string());
-        }
-        Err(BindError::TypesText(typed_shortcut, context)) => {
-            let reason = Phrase::TypingShortcut {
-                shortcut: shown(typed_shortcut),
-                context,
-            };
-            return ShortcutCheck::Forbidden(reason.to_string());
-        }
-        Err(BindError::NotChangeable(action)) => return not_changeable(action),
         // Соперников бывает несколько, по одному в каждом контексте действия: они собраны ниже.
         Err(BindError::Collision { .. }) | Ok(()) => {}
+        Err(error) => return forbidden(error),
     }
     let table = keymap.table();
     let others: Vec<_> = (table.iter())

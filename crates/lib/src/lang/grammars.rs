@@ -44,10 +44,15 @@ fn directory() -> Option<PathBuf> {
 /// Собраны ли установленные грамматики из других версий крейтов, чем те, с которыми собран
 /// редактор. Пустой каталог не устарел: грамматик в нём ещё нет.
 pub fn are_outdated() -> bool {
-    directory().is_some_and(|directory| is_outdated(&directory, VERSIONS))
+    directory().is_some_and(|directory| is_outdated(&directory))
 }
 
-fn is_outdated(directory: &Path, versions: &str) -> bool {
+/// То же о грамматиках каталога `directory`.
+pub fn is_outdated(directory: &Path) -> bool {
+    differs_from(directory, VERSIONS)
+}
+
+fn differs_from(directory: &Path, versions: &str) -> bool {
     let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
     let has_grammars = entries.into_iter().any(|entry| {
         entry
@@ -185,13 +190,13 @@ mod tests {
     #[test]
     fn grammars_of_other_versions_are_outdated() {
         let directory = crate::infra::util::TempDir::new("grammar-versions");
-        assert!(!is_outdated(&directory.join("missing"), "a@1"));
-        assert!(!is_outdated(&directory, "a@1"));
+        assert!(!differs_from(&directory.join("missing"), "a@1"));
+        assert!(!differs_from(&directory, "a@1"));
         fs::write(directory.join("a.so"), "").unwrap();
-        assert!(is_outdated(&directory, "a@1"));
+        assert!(differs_from(&directory, "a@1"));
         fs::write(directory.join(VERSIONS_FILE), "a@1\n").unwrap();
-        assert!(!is_outdated(&directory, "a@1"));
-        assert!(is_outdated(&directory, "a@2"));
+        assert!(!differs_from(&directory, "a@1"));
+        assert!(differs_from(&directory, "a@2"));
     }
 
     /// Метку пишет скрипт, а сверяет её редактор: списки версий у них одинаковы.

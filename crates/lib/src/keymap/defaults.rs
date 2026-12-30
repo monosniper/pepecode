@@ -2,11 +2,14 @@
 //! действия по сочетанию, столкновения и перекрытия, чтение и запись значений `key.*`. Id действий
 //! (`KeyAction::id`) менять нельзя: по ним файл настроек находит действие.
 
-use pepe_ui::keys::{
-    Context::{self, *},
-    KeyAction::{self, *},
-    KeyName::{self, *},
-    Mods, Shortcut, ShortcutLabels,
+use pepe_ui::{
+    keys::{
+        Context::{self, *},
+        KeyAction::{self, *},
+        KeyName::{self, *},
+        Mods, Shortcut, ShortcutLabels,
+    },
+    text::{Phrase, shown},
 };
 
 /// Сочетания действия в контекстах. Неизменяемые (`fixed`) нельзя перенастроить, и во вкладке
@@ -92,7 +95,6 @@ const LISTS: &[Context] = &[
 const PICKS: &[Context] = &[
     Modal, Menu, Settings, Welcome, Tree, Changes, Comparison, Viewer,
 ];
-/// Контексты, где листают изменения.
 /// Контексты, где F7 ведёт к следующему изменению; в предпросмотре переименования - к следующему
 /// месту.
 const CHANGED_TEXTS: &[Context] = &[Editor, Comparison, History, Modal];
@@ -356,6 +358,33 @@ pub enum BindError {
         context: Context,
         first: KeyAction,
     },
+}
+
+impl BindError {
+    /// Почему действию `action` не досталось сочетание, словами.
+    pub fn phrase(self, action: KeyAction) -> Phrase {
+        match self {
+            BindError::NotChangeable(action) => Phrase::FixedAct(action),
+            BindError::TakenByFixed(shortcut, context) => Phrase::LockedShortcut {
+                shortcut: shown(shortcut),
+                context,
+            },
+            BindError::TypesText(shortcut, context) => Phrase::TypingShortcut {
+                shortcut: shown(shortcut),
+                context,
+            },
+            BindError::Collision {
+                shortcut,
+                context,
+                first,
+            } => Phrase::ShortcutCollision {
+                shortcut: shown(shortcut),
+                context,
+                first,
+                second: action,
+            },
+        }
+    }
 }
 
 /// Сочетание действия в контексте.

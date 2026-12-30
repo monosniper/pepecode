@@ -626,7 +626,7 @@ mod tests {
         let directory = crate::infra::util::TempDir::new("process-left");
         let marker = directory.join("done");
         let marker_name = quoted(&marker.to_string_lossy());
-        let script = format!("(sleep 2; touch {marker_name}) & exit 0");
+        let script = format!("(sleep 5; touch {marker_name}) & exit 0");
         let started_at = Instant::now();
         let (result, _) = watch_script(&script, &|| true);
         assert!(result.unwrap().unwrap().success);
@@ -682,13 +682,13 @@ mod tests {
     #[test]
     fn output_after_the_time_limit_is_read_but_not_kept() {
         let directory = crate::infra::util::TempDir::new("process-late-output");
-        let script = "setsid sh -c 'sleep 1.5; head -c 500000 /dev/zero && touch done' &";
+        let script = "setsid sh -c 'sleep 4; head -c 500000 /dev/zero && touch done' &";
         let limit = 1000;
         // Сама программа уже вышла: ждут только канала, который держит потомок.
         let result = launch(
             command_in("sh".as_ref(), &["-c", script], Some(&directory)),
             None,
-            Duration::from_millis(700),
+            Duration::from_secs(2),
             limit,
         );
         assert!(result.is_ok(), "{result:?}");
@@ -751,7 +751,8 @@ mod tests {
     }
 
     /// Если программа запущена с отключённым `SIGCHLD`, это наследуют её потомки, и ядро не хранит
-    /// их кодов выхода. Тест запускает себя в таком процессе.
+    /// их кодов выхода. Тест запускает себя в таком процессе; ключ `--ignore-signal` есть у `env` из
+    /// GNU coreutils 8.31 и новее.
     #[test]
     fn unknown_exit_is_not_taken_for_a_timeout() {
         let name = "infra::process::tests::unknown_exit_is_not_taken_for_a_timeout";

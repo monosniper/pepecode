@@ -11,7 +11,7 @@ use pepe_ui::{
 
 use crate::{
     editor::input_field,
-    keymap::{self, Bindings, changeable},
+    keymap::{self, ActiveBinding, Bindings, changeable},
     search::fuzzy,
 };
 
@@ -539,16 +539,28 @@ pub fn reset(keymap: &Bindings, action: KeyAction) -> Result<Values, Shortcut> {
 /// Сочетания действия `action` по умолчанию, которые отданы другим изменённым действиям.
 fn taken_defaults(keymap: &Bindings, action: KeyAction) -> Vec<Shortcut> {
     let shortcuts = changeable(action).map_or(&[][..], |row| row.shortcuts);
-    let is_taken = |shortcut: &Shortcut| !holders(keymap, action, &[*shortcut]).is_empty();
+    let table = keymap.table();
+    let is_taken =
+        |shortcut: &Shortcut| !holders_in(&table, keymap, action, &[*shortcut]).is_empty();
 
     shortcuts.iter().copied().filter(is_taken).collect()
 }
 
 /// Действия, которым пользователь назначил сочетания `shortcuts` в контекстах действия `action`.
 fn holders(keymap: &Bindings, action: KeyAction, shortcuts: &[Shortcut]) -> Vec<KeyAction> {
+    holders_in(&keymap.table(), keymap, action, shortcuts)
+}
+
+/// То же по готовой таблице `table` раскладки `keymap`.
+fn holders_in(
+    table: &[ActiveBinding],
+    keymap: &Bindings,
+    action: KeyAction,
+    shortcuts: &[Shortcut],
+) -> Vec<KeyAction> {
     let contexts = changeable(action).map_or(&[][..], |row| row.contexts);
     let mut actions = Vec::new();
-    for binding in keymap.table() {
+    for binding in table {
         if shortcuts.contains(&binding.shortcut)
             && binding.act != action
             && keymap.is_assigned(binding.act)

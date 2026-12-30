@@ -4,8 +4,7 @@
 use std::{cmp::Reverse, collections::HashMap};
 
 use lsp_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
-    OneOf, TextDocumentEdit, TextEdit, Uri, WorkspaceEdit,
+    CodeAction, CodeActionKind, CodeActionOrCommand, OneOf, TextDocumentEdit, TextEdit,
 };
 use pepe_core::{Snapshot, TextPosition};
 
@@ -38,32 +37,6 @@ pub fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
     };
 
     result.into_iter().filter_map(fix).collect()
-}
-
-/// Правки файла `uri` из `edit` в порядке сервера: начало и конец в единицах UTF-16 и новый текст.
-/// Сервер присылает их в `changes` или в `documentChanges` - списком правок либо операций.
-pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(TextPosition, TextPosition, String)> {
-    // `documentChanges` заменяет `changes`: по протоколу сервер шлёт одно из двух.
-    let simple_edits = (edit.changes.as_ref())
-        .filter(|_| edit.document_changes.is_none())
-        .and_then(|changes| changes.get(uri));
-    let documents: Vec<&TextDocumentEdit> = match &edit.document_changes {
-        Some(DocumentChanges::Edits(list)) => list.iter().collect(),
-        Some(DocumentChanges::Operations(list)) => (list.iter())
-            .filter_map(|operation| match operation {
-                DocumentChangeOperation::Edit(edit) => Some(edit),
-                DocumentChangeOperation::Op(_) => None,
-            })
-            .collect(),
-        None => Vec::new(),
-    };
-    let document_edits = (documents.into_iter())
-        .filter(|change| change.text_document.uri == *uri)
-        .flat_map(edits_of_document);
-
-    (simple_edits.into_iter().flatten().chain(document_edits))
-        .map(edit_parts)
-        .collect()
 }
 
 /// Правки файла из записи `documentChanges` о нём.
@@ -118,12 +91,6 @@ mod tests {
                "edit": {"changes": {"file:///p/a.php": edits}}})
     }
 
-    fn insert(line: usize, text: &str) -> Value {
-        let position = json!({"line": line, "character": 0});
-
-        json!({"range": {"start": position, "end": position}, "newText": text})
-    }
-
     fn actions(answer: Value) -> Vec<Fix> {
         let parsed = lsp::parse::<lsp_types::request::CodeActionRequest>(answer).flatten();
 
@@ -151,42 +118,5 @@ mod tests {
         let titles: Vec<String> = actions(answer).into_iter().map(|it| it.title).collect();
         assert_eq!(titles, ["Add import", "Fix type", "Remove unused"]);
         assert!(actions(Value::Null).is_empty());
-    }
-
-    /// Правки файла приходят в `changes`, в `documentChanges` списком `TextDocumentEdit`
-    /// (с `AnnotatedTextEdit`) или операциями; правки других файлов не применяются.
-    #[test]
-    fn workspace_edit_is_read_in_all_its_shapes() {
-        let uri: Uri = "file:///p/a.php".parse().unwrap();
-        let edits = |edit: Value| {
-            let edit: WorkspaceEdit = serde_json::from_value(edit).unwrap();
-            let lines = text_edits(&edit, &uri).into_iter();
-
-            lines
-                .map(|(start, _, text)| (start.line, text))
-                .collect::<Vec<_>>()
-        };
-        let document = |uri: &str| json!({"uri": uri, "version": null});
-        let annotated = json!({"range": insert(2, "")["range"], "newText": "b",
-            "annotationId": "import"});
-        let document_changes = json!({"documentChanges": [
-            {"textDocument": document("file:///p/a.php"), "edits": [insert(1, "a"), annotated]},
-            {"textDocument": document("file:///p/other.php"), "edits": [insert(0, "x")]},
-        ], "changeAnnotations": {"import": {"label": "use"}}});
-        assert_eq!(edits(document_changes), [(1, "a".into()), (2, "b".into())]);
-        let operations = json!({"documentChanges": [
-            {"kind": "create", "uri": "file:///p/new.php"},
-            {"textDocument": document("file:///p/a.php"), "edits": [insert(3, "c")]},
-            {"kind": "rename", "oldUri": "file:///p/x.php", "newUri": "file:///p/y.php"},
-        ]});
-        assert_eq!(edits(operations), [(3, "c".into())]);
-        let changes = json!({"changes": {"file:///p/a.php": [insert(4, "d")],
-            "file:///p/other.php": [insert(0, "x")]}});
-        assert_eq!(edits(changes), [(4, "d".into())]);
-        let both_forms = json!({"changes": {"file:///p/a.php": [insert(4, "d")]}, "documentChanges": [
-            {"textDocument": document("file:///p/a.php"), "edits": [insert(4, "d")]},
-        ]});
-        assert_eq!(edits(both_forms), [(4, "d".into())]);
-        assert!(edits(json!({})).is_empty());
     }
 }

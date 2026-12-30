@@ -1,6 +1,6 @@
 //! Проверяет каталог грамматик: каждая грамматика редактора загружается из него так же, как в
-//! редакторе, и у каждого языка есть правила подсветки, которые к ней подходят. Запуск: check_grammars <каталог>. Код
-//! выхода 1 - какая-то не загрузилась.
+//! редакторе, и к ней подходят правила подсветки и вставок каждого её языка.
+//! Запуск: check_grammars <каталог>. Код выхода 1 - какая-то не загрузилась.
 
 use std::{path::Path, process::ExitCode};
 
@@ -15,6 +15,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let (mut loaded_count, mut failed_count) = (0, 0);
+    if grammars::is_outdated(Path::new(&directory)) {
+        eprintln!("грамматики собраны не из тех версий, что ждёт редактор");
+        failed_count += 1;
+    }
     for (name, languages) in Language::grammars() {
         match grammars::installed(Path::new(&directory), name) {
             Ok((grammar, rules))
@@ -31,7 +35,7 @@ fn main() -> ExitCode {
                     .filter_map(|&it| Some((it, check_highlights(it, &grammar, &rules).err()?)))
                     .collect();
                 for (language, error) in &failures {
-                    eprintln!("{name}: правила подсветки {language:?}: {error}");
+                    eprintln!("{name}: правила {language:?}: {error}");
                 }
                 match failures.is_empty() {
                     true => loaded_count += 1,

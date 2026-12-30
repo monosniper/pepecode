@@ -197,6 +197,31 @@ mod tests {
         assert_eq!(parse(json!({})), Ok(Vec::new()));
     }
 
+    /// Правки файла приходят в `changes` или в `documentChanges`: списком документов (с
+    /// `AnnotatedTextEdit`) либо операциями. Если есть оба поля, берётся второе.
+    #[test]
+    fn edits_are_read_in_all_their_shapes() {
+        let edit = |start: usize| json!({"range": range(0, start, start + 1), "newText": "b"});
+        let starts = |edit: Value| -> Vec<usize> {
+            let files = file_edits(&serde_json::from_value(edit).unwrap()).unwrap();
+            let edits = files.into_iter().flat_map(|file| file.edits);
+
+            edits.map(|(start, ..)| start.column).collect()
+        };
+        let document = |edits: Value| json!({"textDocument": {"uri": "file:///p/a.php", "version": null}, "edits": edits});
+        let mut annotated = edit(4);
+        annotated["annotationId"] = json!("import");
+        let annotations = json!({"import": {"label": "use"}});
+        let documents = json!([document(json!([edit(1), annotated]))]);
+        assert_eq!(
+            starts(json!({"documentChanges": documents, "changeAnnotations": annotations})),
+            [1, 4]
+        );
+        let both_forms = json!({"changes": {"file:///p/a.php": [edit(7)]},
+            "documentChanges": [document(json!([edit(4)]))]});
+        assert_eq!(starts(both_forms), [4]);
+    }
+
     #[test]
     fn one_file_under_two_addresses_is_edited_once() {
         let edit = |start: usize| json!([{"range": range(0, start, start + 1), "newText": "b"}]);

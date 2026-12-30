@@ -8,7 +8,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::user_command::call_for_user;
+use super::user_command::{call_for_user, ignore_machine_settings};
 use crate::{
     infra::{
         failure::Failure,
@@ -145,6 +145,7 @@ fn working_tree(
             .current_dir(toplevel)
             .env("LANGUAGE", "en")
             .env("GIT_INDEX_FILE", &index.0);
+        ignore_machine_settings(&mut command);
 
         call(command, is_needed)
     };

@@ -152,6 +152,16 @@ pub fn refusal_text<'a>(output: &'a str, log: &'a str) -> &'a str {
     }
 }
 
+/// Настройки машины (подпись коммитов, свои хуки, `core.autocrlf`) тестам мешают; вне их команда
+/// остаётся как есть.
+pub(super) fn ignore_machine_settings(command: &mut Command) {
+    if cfg!(any(test, feature = "tests")) {
+        command
+            .env("GIT_CONFIG_GLOBAL", crate::platform::NULL_FILE)
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+    }
+}
+
 fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
     let mut command = process::command("git");
     command
@@ -163,11 +173,7 @@ fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
         .env("GIT_EDITOR", "true")
         .env("GIT_SEQUENCE_EDITOR", "true")
         .env("GIT_MERGE_AUTOEDIT", "no");
-    // Настройки машины (подпись коммитов, свои хуки) тестам мешают.
-    #[cfg(any(test, feature = "tests"))]
-    command
-        .env("GIT_CONFIG_GLOBAL", crate::platform::NULL_FILE)
-        .env("GIT_CONFIG_NOSYSTEM", "1");
+    ignore_machine_settings(&mut command);
     if let Some(ssh_command) = ssh_command(directory) {
         command.env("GIT_SSH_COMMAND", ssh_command);
     }

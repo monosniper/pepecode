@@ -204,13 +204,33 @@ fn is_match(tokens: &[Token], name: &str) -> bool {
 /// То же для пути по частям: `**` (`None`) заменяет любое число директорий, а в конце - хотя бы одно
 /// имя.
 fn is_path_match(parts: &[Option<Vec<Token>>], names: &[String]) -> bool {
-    match parts.split_first() {
-        None => names.is_empty(),
-        Some((None, [])) => !names.is_empty(),
-        Some((None, rest)) => (0..names.len()).any(|start| is_path_match(rest, &names[start..])),
-        Some((Some(tokens), rest)) => names
-            .split_first()
-            .is_some_and(|(name, names)| is_match(tokens, name) && is_path_match(rest, names)),
+    let (mut part, mut name) = (0, 0);
+    // Часть за последним `**` и имя, с которого она сверяется. Возвращаться дальше незачем: чем
+    // раньше сошлось всё до него, тем больше имён осталось остальному.
+    let mut last_any: Option<(usize, usize)> = None;
+    loop {
+        match parts.get(part) {
+            None if name == names.len() => return true,
+            Some(None) if part + 1 == parts.len() => return name < names.len(),
+            Some(None) => {
+                part += 1;
+                last_any = Some((part, name));
+                continue;
+            }
+            Some(Some(tokens)) if names.get(name).is_some_and(|it| is_match(tokens, it)) => {
+                (part, name) = (part + 1, name + 1);
+                continue;
+            }
+            _ => {}
+        }
+        let Some((after_any, start)) = &mut last_any else {
+            return false;
+        };
+        *start += 1;
+        if *start >= names.len() {
+            return false;
+        }
+        (part, name) = (*after_any, *start);
     }
 }
 
@@ -224,6 +244,17 @@ mod tests {
         let name = lowercase(&path.file_name().unwrap().to_string_lossy());
 
         pattern.matches(&name, Some(path))
+    }
+
+    /// Сверка длинного пути с множеством `**` не перебирает все сочетания.
+    #[test]
+    fn many_any_directories_are_matched_at_once() {
+        let pattern = format!("{}b", "**/a/".repeat(20));
+        let path = "a/".repeat(60);
+        assert!(!matches(&pattern, &format!("{path}c")));
+        assert!(matches(&pattern, &format!("{path}b")));
+        assert!(matches("**/**/a/**", "x/a/b"));
+        assert!(!matches("**/a/**", "x/a"));
     }
 
     #[test]

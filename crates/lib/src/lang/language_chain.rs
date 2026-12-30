@@ -521,7 +521,7 @@ mod tests {
         for path in ["a.json", "a.txt", ".env.local", "a.html.twig"] {
             assert!(!LanguageChain::depends_on_text(Path::new(path)), "{path}");
         }
-        for path in ["a.erb", "a.epp", "a.tpl", "a.gotmpl"] {
+        for path in ["a.erb", "a.epp", "a.tpl", "a.gotmpl", "site.conf"] {
             assert!(LanguageChain::depends_on_text(Path::new(path)), "{path}");
         }
     }

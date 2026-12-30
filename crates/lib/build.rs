@@ -668,7 +668,14 @@ impl<'a> Formatters<'a> {
 fn placeholders(argument: &str) -> impl Iterator<Item = &str> {
     let parts = argument.split('{').skip(1);
 
-    parts.filter_map(|part| Some(part.split_once('}')?.0))
+    parts.map(move |part| {
+        let closed = part.split_once('}');
+
+        closed.map_or_else(
+            || panic!("в {argument:?} не закрыта скобка"),
+            |(name, _)| name,
+        )
+    })
 }
 
 fn formatter(folder: &Folder, table: &Table) -> String {
@@ -698,6 +705,10 @@ fn formatter(folder: &Folder, table: &Table) -> String {
 
         arguments
     };
+    assert!(
+        values.iter().all(|(name, _)| *name != "file"),
+        "{name}: {{file}} - путь файла, и значения с таким именем быть не может"
+    );
     let value_names = values.iter().map(|(name, _)| name.as_str());
     let known_names: Vec<&str> = ["file"].into_iter().chain(value_names).collect();
     let arguments = list("arguments", &known_names);
@@ -746,10 +757,18 @@ fn file_names(folders: &[Folder]) -> String {
     let mut by_name = String::new();
     let mut by_prefix = String::new();
     let mut by_extension = String::new();
-    let mut owners = BTreeMap::new();
+    let (mut owners, mut name_owners) = (BTreeMap::new(), BTreeMap::new());
     for folder in folders {
         let variant = folder.variant();
         for name in folder.texts("files") {
+            assert!(
+                name != "*",
+                "{}: files - это имена, а не все файлы",
+                folder.name
+            );
+            if let Some(other) = name_owners.insert(name, &folder.name) {
+                panic!("{}: файл {name} уже у языка {other}", folder.name);
+            }
             match name.strip_suffix('*') {
                 Some(prefix) => writeln!(
                     by_prefix,

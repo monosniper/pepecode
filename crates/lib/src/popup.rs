@@ -63,7 +63,9 @@ pub fn key(
             ModalAction::Moved(Focus::Button((index + 1) % buttons))
         }
         (KeyAction::ButtonPress, Focus::Row(row)) => ModalAction::Toggle(row),
-        (KeyAction::ButtonPress | KeyAction::ListAccept, Focus::Button(index)) => {
+        (KeyAction::ButtonPress | KeyAction::ListAccept, Focus::Button(index))
+            if index < buttons =>
+        {
             ModalAction::Press(index)
         }
         _ => ModalAction::Stay,
@@ -75,7 +77,7 @@ pub fn key(
 /// файлов он не считается.
 pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
     let (untitled, files): (Vec<_>, Vec<_>) =
-        (rows.iter().cloned()).partition(|(path, _)| is_untitled(Path::new(path)));
+        (rows.iter()).partition(|(path, _)| is_untitled(Path::new(path)));
     if untitled.iter().any(|(_, is_checked)| *is_checked) {
         return t(if exit {
             UiText::SaveAsAndQuit

@@ -525,10 +525,11 @@ mod tests {
     #[test]
     fn home_that_is_not_a_full_path_is_no_home() {
         let name = "platform::linux::tests::home_that_is_not_a_full_path_is_no_home";
-        if !is_rerun("HOME= XDG_STATE_HOME=", name) {
-            return;
+        for value in ["", "u"] {
+            if is_rerun(&format!("HOME={value} XDG_STATE_HOME="), name) {
+                assert_eq!((home(), state()), (None, None));
+            }
         }
-        assert_eq!((home(), state()), (None, None));
     }
 
     #[test]
@@ -549,8 +550,10 @@ mod tests {
         let directory = TempDir::new("attributes-read-only");
         let (path, copy) = (directory.join("a"), directory.join("b"));
         fs::write(&path, "x").unwrap();
-        if set_attribute(&path, "v").is_err() {
-            return;
+        match set_attribute(&path, "v") {
+            // Файловая система атрибутов не хранит.
+            Err(error) if error.raw_os_error() == Some(Errno::NOTSUP.raw_os_error()) => return,
+            result => result.unwrap(),
         }
         set_mode(&path, 0o444).unwrap();
         fs::write(&copy, "x").unwrap();

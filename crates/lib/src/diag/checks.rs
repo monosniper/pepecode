@@ -419,7 +419,8 @@ fn changed_lines(
         .map_err(Failure::from)
         .and_then(|()| git::launch(&dir, &diff_arguments, LOCAL_TIMEOUT));
     let _ = fs::remove_dir_all(&dir);
-    let diff = diff.ok()?.output;
+    let diff = diff.ok().filter(|diff| matches!(diff.code, Some(0 | 1)))?;
+    let diff = diff.output;
 
     let line_count = crate::lang::syntax::lines(text.as_bytes()).count();
 

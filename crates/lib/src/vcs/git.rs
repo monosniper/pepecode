@@ -57,7 +57,7 @@ fn time_left(limit: Duration, elapsed: Duration) -> Duration {
 }
 
 /// Номер аргумента с именем команды git: перед ним стоят общие ключи.
-fn command_index(arguments: &[impl AsRef<OsStr>]) -> usize {
+pub(super) fn command_index(arguments: &[impl AsRef<OsStr>]) -> usize {
     let mut index = 0;
     while let Some(option) = (arguments.get(index).map(AsRef::as_ref))
         .filter(|argument| argument.as_encoded_bytes().starts_with(b"-"))
