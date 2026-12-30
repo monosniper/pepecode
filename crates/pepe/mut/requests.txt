@@ -80,8 +80,8 @@
 
 # requests.17 кольцо у названия не вращается
 @ vcs/mod.rs
--        Deadline::nearest([scroll, status, title])
-+        Deadline::nearest([scroll, status])
+-        Deadline::nearest([scroll, status, title, check])
++        Deadline::nearest([scroll, status, check])
 
 # requests.18 файлы запроса правятся
 @ texts/view.rs
@@ -107,3 +107,34 @@
 @ texts/open.rs
 -        self.asked_folds = self.asked_folds.iter().filter_map(new_place).collect();
 +        let _ = new_place;
+
+# requests.23 сервер спрашивают и без фокуса
+@ vcs/freshness.rs
+-        if !self.focused || self.freshness.step.is_some() {
++        if self.freshness.step.is_some() {
+@ vcs/freshness.rs
+-        let is_needed = self.focused && self.review().is_some() && self.freshness.step.is_none();
++        let is_needed = self.review().is_some() && self.freshness.step.is_none();
+
+# requests.24 проверок бывает несколько сразу
+@ vcs/freshness.rs
+-        if !self.focused || self.freshness.step.is_some() {
++        if !self.focused {
+
+# requests.25 о тех же коммитах говорят снова
+@ vcs/freshness.rs
+-        self.freshness.announced_head = Some(request.head);
++        let _ = request.head;
+
+# requests.26 следующая проверка не назначена
+@ vcs/freshness.rs
+-        self.freshness.step = None;
+-        self.schedule_check(cx);
+         let head = match answer {
++        self.freshness.step = None;
+
+# requests.27 закрытый запрос оставляет начатое обновление
+@ vcs/review.rs
+         self.request_tabs.remove(&(), cx);
+-        self.forget_checks(cx);
+         match review {

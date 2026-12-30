@@ -567,6 +567,7 @@ done
         UiText::SymbolNameHint => "имя класса, функции или метода или его части: SesLoTe",
         UiText::AllReviewsBusy => "Все копии просмотра заняты другими окнами: закройте один из запросов",
         UiText::RequestNotOpened => "Запрос не открыт",
+        UiText::RequestNotRefreshed => "MR не обновлён",
         UiText::NoCacheDir => "не найдена директория кэша: не задан HOME",
         UiText::ProcessKilled => "программу прервал сигнал",
         UiText::NoProject => "директория не открыта",

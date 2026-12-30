@@ -52,7 +52,6 @@ use crate::{
 
 pub(super) const REQUEST_INFO: RequestSlot = RequestSlot::new("request info");
 pub(super) const PREPARED: RequestSlot = RequestSlot::new("prepared request");
-const REFRESHED: RequestSlot = RequestSlot::new("refreshed request");
 const LEFT: RequestSlot = RequestSlot::new("left request");
 pub(super) const LAID_OUT: RequestSlot = RequestSlot::new("laid out request");
 const RECENT: RequestSlot = RequestSlot::new("recent requests");
@@ -64,7 +63,7 @@ pub(super) struct Review {
     /// Проект, из которого запрос открыли.
     home: PathBuf,
     /// Копия просмотра, где лежат его файлы: пока запрос открыт, другие окна её не берут.
-    copy: Arc<ReviewCopy>,
+    pub(super) copy: Arc<ReviewCopy>,
     pub(super) files: Arc<Vec<ReviewedFile>>,
     pub(super) commits: Arc<Vec<ReviewedCommit>>,
 }
@@ -141,7 +140,7 @@ impl Vcs {
 
     /// Ставит запрос первым среди недавних. Файл мог дополнить другое окно, поэтому запрос
     /// добавляется к тому, что в нём сейчас, а непрочитанный файл остаётся прежним.
-    fn remember_request(&mut self, request: &PreparedRequest, cx: &mut Cx<Self>) {
+    pub(super) fn remember_request(&mut self, request: &PreparedRequest, cx: &mut Cx<Self>) {
         self.recent_requests = with_recent(&self.recent_requests, request);
         let request = request.clone();
         let query = Query::new(WorkQueue::Writes, move |system| {
@@ -222,7 +221,7 @@ impl Vcs {
     }
 
     /// Проект, для которого скачивается запрос, и узел GitLab из настроек.
-    fn request_place(&self, cx: &Cx<Self>) -> (PathBuf, String) {
+    pub(super) fn request_place(&self, cx: &Cx<Self>) -> (PathBuf, String) {
         // Из открытого запроса другой берётся для того же проекта.
         let root = self
             .review()
@@ -300,15 +299,7 @@ impl Vcs {
         let copy = match result {
             Ok(copy) => copy,
             Err(error) => {
-                // Отказ сохранить правки или коммиты копии кончается командой.
-                let command = error.find("git -C ").map(|start| error[start..].to_owned());
-                let toast = ToastState {
-                    actions: command.map(ToastAction::CopyCommand).into_iter().collect(),
-                    note: ToastNote::Text(error),
-                    ..ToastState::failure(ToastTopic::Request, UiText::RequestNotOpened)
-                };
-
-                self.show_toast(toast, cx);
+                self.show_toast(refusal_toast(UiText::RequestNotOpened, error), cx);
                 self.laid_out_request = None;
 
                 return;
@@ -339,10 +330,11 @@ impl Vcs {
         if is_unseen {
             let paths = cx.ids::<Text>().cloned().collect();
             cx.send(TextsMsg::CloseDiscarding { paths });
-            cx.cancel(REFRESHED);
+            self.forget_checks(cx);
             self.request_panel.remove(&(), cx);
             self.request_tabs.remove(&(), cx);
         }
+        self.forget_new_commits(cx);
         let new = request.head.clone();
         let Some(review) = self.review.get_mut(&(), cx) else {
             return;
@@ -360,50 +352,10 @@ impl Vcs {
     }
 
     /// Файлы, которые различаются в прежней и новой голове запроса, сменились на диске.
-    fn files_replaced(&self, old: String, new: String, cx: &mut Cx<Self>) {
+    pub(super) fn files_replaced(&self, old: String, new: String, cx: &mut Cx<Self>) {
         if old != new {
             self.ask_head_changes((old, new), self.root.clone(), cx);
         }
-    }
-
-    /// Пока запрос открыт из кэша, на сервере могло появиться новое.
-    pub(super) fn refresh_request(&self, cx: &mut Cx<Self>) {
-        let Some(review) = self.review() else {
-            return;
-        };
-        let copy = Arc::clone(&review.copy);
-        if let Some(request) = pepe_lib::vcs::git::parse_merge_request(&review.request.link) {
-            let (root, gitlab) = self.request_place(cx);
-            let query = Query::new(WorkQueue::Git, move |system| {
-                let info = system.request_info(&request, &gitlab, &|| {});
-                let info = info.ok().flatten();
-
-                system.refresh_request(Some(&root), &request, info, &copy)
-            });
-            cx.query(query.in_slot(REFRESHED), VcsMsg::RequestRefreshed);
-        }
-    }
-
-    /// Пришло свежее состояние открытого запроса. Без связи остаётся прежнее.
-    pub(super) fn request_refreshed(
-        &mut self,
-        answer: Answer<Result<PreparedRequest, String>>,
-        cx: &mut Cx<Self>,
-    ) {
-        let (Answer::Cached(Ok(fresh)) | Answer::Fresh(Ok(fresh))) = answer else {
-            return;
-        };
-        let is_open = |review: &Review| review.request.link == fresh.link;
-        if !self.review().is_some_and(is_open) {
-            return;
-        }
-        self.remember_request(&fresh, cx);
-        if let Some(review) = self.review.get_mut(&(), cx) {
-            let new = fresh.head.clone();
-            let old = std::mem::replace(&mut review.request, fresh);
-            self.files_replaced(old.head, new, cx);
-        }
-        self.review_changed(cx);
     }
 
     /// Возвращает проект в рабочую копию.
@@ -420,6 +372,7 @@ impl Vcs {
         let review = self.pending_review.take_if(is_expected);
         self.request_panel.remove(&(), cx);
         self.request_tabs.remove(&(), cx);
+        self.forget_checks(cx);
         match review {
             Some(review) => {
                 self.review.insert((), review, cx);
@@ -541,6 +494,18 @@ impl Vcs {
                 ..OpenParams::default()
             },
         });
+    }
+}
+
+/// Уведомление о том, что с запросом не вышло. Отказ потерять правки или коммиты копии кончается
+/// командой, и её предлагают скопировать.
+pub(super) fn refusal_toast(title: UiText, error: String) -> ToastState {
+    let command = error.find("git -C ").map(|start| error[start..].to_owned());
+
+    ToastState {
+        actions: command.map(ToastAction::CopyCommand).into_iter().collect(),
+        note: ToastNote::Text(error),
+        ..ToastState::failure(ToastTopic::Request, title)
     }
 }
 

@@ -147,6 +147,7 @@ pub const DEFAULTS: &[Binding] = &[
     ),
     binding(GitReview, GLOBAL, &[ctrl_shift(letter(b'M'))]),
     binding(GitCloseRequest, GLOBAL, &[]),
+    binding(GitRefreshRequest, GLOBAL, &[]),
     binding(GitRequestCommits, GLOBAL, &[]),
     binding(GitBlame, GLOBAL, &[ctrl_alt(letter(b'A'))]),
     binding(GitPush, GLOBAL, &[ctrl_shift(letter(b'K'))]),
