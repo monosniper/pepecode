@@ -26,6 +26,7 @@ use crate::{
     },
     popup::view::OpenMenu,
     settings_screen::view::SettingsState,
+    system::ServerEvent,
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Text},
@@ -108,13 +109,19 @@ fn syntax_error() -> FormatError {
     }
 }
 
-/// Сервер форматирует весь файл, а при `ranges` - и его часть.
-fn prepare_server(h: &mut Harness, ranges: bool) {
+/// Приветствие сервера, который форматирует весь файл, а при `ranges` - и его часть.
+fn formatting_capabilities(ranges: bool) -> Value {
     let mut initialize_result = default_capabilities();
     let capabilities = &mut initialize_result["result"]["capabilities"];
     capabilities["documentFormattingProvider"] = json!(true);
     capabilities["documentRangeFormattingProvider"] = json!(ranges);
-    h.set_initialize_result(Some(initialize_result));
+
+    initialize_result
+}
+
+/// Сервер с возможностями `formatting_capabilities`.
+fn prepare_server(h: &mut Harness, ranges: bool) {
+    h.set_initialize_result(Some(formatting_capabilities(ranges)));
     let answer = json!([
         {"range": range((0, 0), (1, 0)), "newText": "a(1);\n"},
     ]);
@@ -258,6 +265,24 @@ fn server_without_ranges_formats_the_whole_file() {
         format_shown(h);
         assert_eq!(h.take_requests("textDocument/rangeFormatting").len(), 0);
         assert_eq!(h.take_requests("textDocument/formatting").len(), 1);
+    });
+}
+
+/// О том, что часть файла сервер не форматирует, стало известно, когда вопрос уже ждал запуска.
+#[test]
+fn server_without_ranges_is_found_out_after_the_question() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h, false);
+        h.set_initialize_result(None);
+        h.open("c.py", false);
+        h.settle();
+        h.key("Shift+Down");
+        format_shown(h);
+        h.signal(|| ServerEvent::from_initialize(&mut formatting_capabilities(false)));
+        h.settle();
+        assert_eq!(h.take_requests("textDocument/rangeFormatting").len(), 0);
+        assert_eq!(h.take_requests("textDocument/formatting").len(), 1);
+        assert_eq!(h.text("c.py"), "a(1);\nb( 2 )\n");
     });
 }
 

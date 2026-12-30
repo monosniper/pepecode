@@ -52,7 +52,7 @@ impl Servers {
     /// ответить некому или текст другой, спросивший получает отказ.
     pub(super) fn ask_or_wait(
         &mut self,
-        question: ServerQuestion,
+        mut question: ServerQuestion,
         responder: Responder<Self>,
         asked_at: Instant,
         cx: &mut Cx<Self>,
@@ -122,6 +122,12 @@ impl Servers {
             .and_then(|known_features| question.kind.refusal(&known_features.features))
         {
             return refuse(responder, reason, cx);
+        }
+        // Пока сервер не запустился, о возможности форматировать часть файла не знал и спросивший.
+        if let QuestionKind::Format { lines, .. } = &mut question.kind
+            && known_features.is_some_and(|it| !it.features.formats_ranges)
+        {
+            *lines = None;
         }
         let revision = text.revision();
         let is_word_renamed = matches!(question.kind, QuestionKind::PrepareRename(_))
