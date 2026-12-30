@@ -480,12 +480,12 @@ pub(super) fn link_dependencies(repository: &Path, worktree: &Path) {
 
 /// Корень репозитория, в котором лежит проект `repository`, и путь от корня к проекту. Рабочие
 /// каталоги просмотра git раскладывает от корня, где бы ни лежал проект.
-fn toplevel_and_prefix(repository: &Path) -> Result<(PathBuf, PathBuf), String> {
+fn toplevel_and_prefix(repository: &Path) -> Result<(PathBuf, PathBuf), Failure> {
     let ask = |option: &str| {
         let output = git::output(repository, &["rev-parse", option], LOCAL_TIMEOUT)?;
         let path = output.strip_suffix(b"\n").unwrap_or(&output);
 
-        Ok::<_, String>(PathBuf::from(crate::platform::os_str(path)))
+        Ok::<_, Failure>(PathBuf::from(crate::platform::os_str(path)))
     };
     let prefix = ask("--show-prefix")?;
     // Путь к корню остаётся как есть: git раскрыл бы в нём символические ссылки, и прежние ссылки
