@@ -319,7 +319,7 @@ fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
     });
 }
 
-const DOCBLOCK: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
+pub(super) const DOCBLOCK: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
 
 /// Оформлен ли докблок: его строки 4-7 свёрнуты в высокую строку 3.
 fn is_docblock_rendered(h: &Harness, name: &str) -> bool {
@@ -332,7 +332,7 @@ fn is_docblock_rendered(h: &Harness, name: &str) -> bool {
     !rows.iter().any(|row| (4..=7).contains(&row.line))
 }
 
-fn enable_php(h: &mut Harness) {
+pub(super) fn enable_php(h: &mut Harness) {
     let module = Language::Php.module();
     h.configure(|settings| {
         settings.languages[module] = true;
@@ -593,7 +593,7 @@ fn inlays_of_the_former_text_are_not_shown() {
 }
 
 /// Высота оформленного докблока в рядах текста.
-fn block_rows(h: &Harness, name: &str) -> usize {
+pub(super) fn block_rows(h: &Harness, name: &str) -> usize {
     let viewport = h.see::<Viewport>(&h.path(name)).expect("вид");
     let rows = &viewport.rows;
     let block_index = rows

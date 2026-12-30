@@ -13,9 +13,12 @@ use pepe_ui::{
     text::{Phrase, UiText, shown, t},
 };
 
-use super::harness::{Harness, WIDTH, in_both_orders, pressed};
+use super::{
+    harness::{Harness, WIDTH, in_both_orders, pressed},
+    hints::{DOCBLOCK, block_rows, enable_php},
+};
 use crate::{
-    config::view::{CurrentSettings, Style},
+    config::view::{CurrentSettings, Language, Style},
     exec::{
         input::{Button, CursorIcon, HitSpot},
         view::{Point, PointerTarget},
@@ -228,6 +231,26 @@ fn list_waits_for_the_first_search() {
         h.key("Esc");
         h.key("Enter");
         assert!(is_list_open(h), "найденное известно");
+    });
+}
+
+/// Высота оформленного докблока считается в строках кода, а их высоту даёт шрифт.
+#[test]
+fn docblock_height_follows_the_font() {
+    let docblock = DOCBLOCK.replace("@param int $a первый", "Ещё абзац.");
+    in_both_orders(&[("vendor/lib.php", &docblock)], |h| {
+        bring_fonts(h);
+        enable_php(h);
+        h.open("vendor/lib.php", false);
+        h.settle();
+        let usual_rows = block_rows(h, "vendor/lib.php");
+        h.configure(|settings| {
+            settings.languages[Language::Php.module()] = true;
+            settings.code_font = TALL.into();
+        });
+        h.settle();
+        let tall_rows = block_rows(h, "vendor/lib.php");
+        assert!(tall_rows < usual_rows, "{tall_rows} < {usual_rows}");
     });
 }
 

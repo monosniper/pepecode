@@ -50,7 +50,7 @@ pub(super) struct DocblocksState {
     /// Блоки уже оформляли после открытия файла или возврата к оформленному виду.
     is_rendered: bool,
     /// Ширина области, масштаб, размер кода и ревизия текста, для которых посчитаны высоты блоков.
-    layout_key: Option<(usize, u32, u32, u64)>,
+    layout_key: Option<(usize, u32, u32, u32, u64)>,
 }
 
 impl ComputeView<Decorations> for DocblocksState {
@@ -118,9 +118,9 @@ impl Hints {
     }
 
     /// Находит докблоки показанных текстов: в открытом файле сразу, чтобы он не менял вид на глазах, а
-    /// после правки - в фоне. Если сменились текст, ширина области, масштаб или
-    /// размер кода, просит `Texts` разложить блоки заново. Сразу после открытия файла оформляются
-    /// все блоки, кроме того, где стоит курсор.
+    /// после правки - в фоне. Если сменились текст, ширина области, масштаб, шрифты или размер кода,
+    /// просит `Texts` разложить блоки заново. Сразу после открытия файла оформляются все блоки, кроме
+    /// того, где стоит курсор.
     pub(super) fn layout_docs(&mut self, cx: &mut Cx<Self>) {
         let shown_files = cx
             .read::<ShownFiles>(&())
@@ -145,6 +145,7 @@ impl Hints {
                 text_place.rect.area().width,
                 scale.ui.to_bits(),
                 scale.code.to_bits(),
+                cx.style().fonts_version,
                 revision,
             );
             if self.docs.get(&docs_id(&path)).is_none() {
