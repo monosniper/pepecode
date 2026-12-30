@@ -519,16 +519,22 @@ impl Diffs {
         answer: Answer<Result<Vec<ComparedFile>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
-        let files = match answer {
-            Answer::Cached(Ok(files)) | Answer::Fresh(Ok(files)) => files,
-            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
+        let comparison = self.comparison.get(page);
+        let Some(comparison) = comparison.filter(|comparison| comparison.source == source) else {
+            return;
+        };
+        let result = match answer {
+            Answer::Cached(result) | Answer::Fresh(result) => result,
+            Answer::Failed => Err(UiText::InternalError.into()),
+        };
+        let files = match result {
+            Ok(files) => files,
+            // Файл уже показан, и сравнение остаётся; без него показать нечего, кроме причины.
+            Err(error) if !comparison.file.path.is_empty() => {
                 return cx.tell_failure(UiText::ComparisonTab, error);
             }
-            Answer::Failed => return,
+            Err(error) => return self.show_note(page, error.full_text(), cx),
         };
-        if (self.comparison.get(page)).is_none_or(|comparison| comparison.source != source) {
-            return;
-        }
         let first = files.first().cloned();
         let first_is_missing = first.is_none();
         let mut opens_first = false;

@@ -11,7 +11,7 @@ use pepe_ui::{
 
 use super::{
     harness::Harness,
-    vcs::{both_repo, git, press, refresh, text_color, words},
+    vcs::{both_repo, git, git_failure, press, refresh, text_color, words},
 };
 use crate::{
     diffs::{
@@ -366,6 +366,30 @@ fn another_branch_is_compared_with_the_current_one() {
         assert!(!has(h, t(UiText::RevertChange)));
         press(h, "F7");
         assert!(has(h, "a.txt"), "своя правка сюда не входит");
+    });
+}
+
+/// Git не назвал изменённых файлов: страница, открытая без файла, говорит причину, а не ждёт.
+#[test]
+fn refused_list_of_files_is_told_on_the_page() {
+    both_repo(&[("a.txt", "а\n")], |h| {
+        h.resize(1200.0, 900.0);
+        git(h, &["checkout", "-q", "-b", "другая"]);
+        std::fs::write(h.path("a.txt"), "б\n").unwrap();
+        git(h, &["commit", "-q", "-am", "в другой"]);
+        git(h, &["checkout", "-q", "trunk"]);
+        refresh(h);
+        h.git(|git| git.failing = Some("--name-status"));
+        press(h, "Ctrl+Shift+B");
+        press(h, "Right");
+        h.click_label(&MENU, t(UiText::CompareItem));
+        h.settle();
+        let refusal = git_failure("").text.to_string();
+        let texts = page_words(h);
+        assert!(
+            texts.iter().any(|text| text.contains(&refusal)),
+            "{texts:?}"
+        );
     });
 }
 
