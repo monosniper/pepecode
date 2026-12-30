@@ -225,7 +225,8 @@ impl Language {
     /// Язык файла по имени и расширению. У шаблона это язык шаблона, а все языки его текста знает
     /// `LanguageChain`.
     pub fn of(path: &Path) -> Option<Self> {
-        let by_name = Self::by_file_name(path.file_name()?.to_str()?);
+        // Имя бывает и не в UTF-8, а расширение у него при этом понятное.
+        let by_name = path.file_name()?.to_str().and_then(Self::by_file_name);
         let extension = extension_of(path);
         let by_extension = extension.and_then(|extension| Self::by_extension(&extension));
 
@@ -428,6 +429,12 @@ mod tests {
         for (index, &(language, name)) in Language::TABLE.iter().enumerate() {
             assert_eq!((language.module(), Language::MODULES[index]), (index, name));
         }
+    }
+
+    #[test]
+    fn extension_names_the_language_of_a_name_outside_utf8() {
+        let name = crate::platform::os_str(b"\xf4\xe0\xe9\xeb.php");
+        assert_eq!(Language::of(Path::new(name)), Some(Language::Php));
     }
 
     #[test]
