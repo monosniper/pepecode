@@ -5,8 +5,8 @@ use pepe_ui::{
     draw::{
         self,
         parts::{
-            FilesHeader, FilesHeaderLayout, FilesHeaderSpot, Painter, collapsed_panel_buttons,
-            footer_height, settings_button_rect,
+            CollapsedPanelButton, FilesHeader, FilesHeaderLayout, FilesHeaderSpot, Painter,
+            collapsed_panel_buttons, footer_height, settings_button_rect,
         },
     },
     keys::KeyAction,
@@ -231,7 +231,7 @@ impl CollapsedPanel {
         let collapsed_panel = views.place(&COLLAPSED_PANEL)?.1.rect;
         let buttons = collapsed_panel_buttons(views.style(), Self::local_area(collapsed_panel));
         let point = (at.x - collapsed_panel.x, at.y - collapsed_panel.y);
-        let Some(index) = buttons.iter().position(|rect| rect.contains(point)) else {
+        let Some(&(button, rect)) = buttons.iter().find(|(_, rect)| rect.contains(point)) else {
             return Some(HitInfo::default());
         };
         let tooltip = |name, action| TooltipContent {
@@ -239,25 +239,27 @@ impl CollapsedPanel {
                 name: t(name),
                 action: Some(action),
             },
-            anchor: to_window_rect(collapsed_panel, buttons[index]),
+            anchor: to_window_rect(collapsed_panel, rect),
         };
 
-        Some(match index {
-            0 => HitInfo {
+        Some(match button {
+            CollapsedPanelButton::Files => HitInfo {
                 tooltip: Some(tooltip(UiText::Files, KeyAction::PanelFiles)),
                 ..button_hit(
                     Some(Action::Key(KeyAction::PanelFiles)),
                     HitSpot::CollapsedPanel,
                 )
             },
-            _ => settings_button_hit(Some(tooltip(UiText::Settings, KeyAction::SettingsOpen))),
+            CollapsedPanelButton::Settings => {
+                settings_button_hit(Some(tooltip(UiText::Settings, KeyAction::SettingsOpen)))
+            }
         })
     }
 
     pub(super) fn paint(collapsed_panel: Rect, views: &ViewReader, painter: &mut Painter) {
         let hovered = match views.hovered_spot(&COLLAPSED_PANEL) {
-            Some(HitSpot::CollapsedPanel) => Some(0),
-            Some(HitSpot::SettingsButton) => Some(1),
+            Some(HitSpot::CollapsedPanel) => Some(CollapsedPanelButton::Files),
+            Some(HitSpot::SettingsButton) => Some(CollapsedPanelButton::Settings),
             _ => None,
         };
         painter.part(collapsed_panel.area(), |painter| {

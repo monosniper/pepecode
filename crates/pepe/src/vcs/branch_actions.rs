@@ -574,7 +574,7 @@ impl Vcs {
     pub(super) fn fetched(&mut self, remote: &str, result: WriteResult, cx: &mut Cx<Self>) {
         let log = match result {
             Ok(UserResult::Done { .. }) => {
-                let done = Phrase::Fetched(shown(self.named_remote(remote)));
+                let done = Phrase::Fetched(self.named_remote(remote));
 
                 return cx.tell_done(UiText::WorkFetching, done);
             }

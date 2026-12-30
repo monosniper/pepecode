@@ -13,7 +13,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{
         DrawList, FieldLayout, PixelRect, UiStyle,
-        parts::{BranchesSpot, BranchesView, FindSpot, FinderSpot, Painter},
+        parts::{BranchesSpot, BranchesView, FindSpot, FinderSpot, Painter, QUERY_FIELD},
     },
     keys::Mods,
     text::{Phrase, UiText, t},
@@ -539,7 +539,7 @@ impl Vcs {
                 ..HitInfo::default()
             },
             BranchesSpot::Field => HitInfo {
-                spot: HitSpot::Finder(FinderSpot::Find(FindSpot::Field(0))),
+                spot: HitSpot::Finder(FinderSpot::Find(FindSpot::Field(QUERY_FIELD))),
                 cursor_icon: CursorIcon::Text,
                 click_group: (2, 0),
                 ..HitInfo::default()

@@ -12,7 +12,7 @@ use pepe_lib::{
     search::scope::{ANY_FILE, FileMask, InvalidMask, ScopeDirectory, SearchScope, directory_path},
 };
 use pepe_ui::{
-    draw::parts::{DIRECTORY_FIELD, MASK_FIELD, ScopeSpot, ScopeView},
+    draw::parts::{DIRECTORY_FIELD, MASK_FIELD, REPLACE_FIELD, ScopeSpot, ScopeView},
     text::{Phrase, UiText, shown, t},
 };
 
@@ -398,7 +398,7 @@ impl Search {
     pub(super) fn focus_field(&mut self, id: usize, cx: &mut Cx<Self>) {
         self.focus_scope_field(Some(id).filter(|&id| id >= DIRECTORY_FIELD), cx);
         if let Some(line) = self.line.get_mut(&(), cx) {
-            line.replace_focused = id == 1;
+            line.replace_focused = id == REPLACE_FIELD;
         }
     }
 

@@ -200,7 +200,7 @@ fn new_branch_goes_to_the_server_under_its_own_name() {
         let view = dialog(h).expect("окошко отправки");
         let new = Phrase::PushNew {
             branch: "feature".into(),
-            remote: "".into(),
+            remote: None,
         };
         assert_eq!(view.text, new.to_string());
         press(h, "Enter");
@@ -632,7 +632,7 @@ fn one_of_several_remotes_is_chosen_by_the_user() {
         h.settle();
         let new = Phrase::PushNew {
             branch: "feature".into(),
-            remote: "fork".into(),
+            remote: Some("fork".into()),
         };
         assert_eq!(dialog(h).unwrap().text, new.to_string());
         press(h, "Enter");
@@ -650,7 +650,7 @@ fn one_of_several_remotes_is_chosen_by_the_user() {
         h.click_label(&MENU, &Phrase::UpdateFrom("upstream".into()).to_string());
         h.settle();
         let missing = Wording::from(UiText::BranchUpdateFailed)
-            .because(Phrase::BranchNotOnServer("upstream".into()))
+            .because(Phrase::BranchNotOnServer(Some("upstream".into())))
             .to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*missing));
     });

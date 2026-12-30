@@ -578,17 +578,16 @@ pub enum Phrase {
         branch: Arc<str>,
         upstream: Arc<str>,
     },
-    /// `remote` - имя удалённого, если его надо назвать, иначе пусто; у `Fetched` и
-    /// `BranchNotOnServer` так же.
+    /// `remote` - имя удалённого, если его надо назвать; у `Fetched` и `BranchNotOnServer` так же.
     PushNew {
         branch: Arc<str>,
-        remote: Arc<str>,
+        remote: Option<Arc<str>>,
     },
     PushToRemote(Arc<str>),
     UpdateFrom(Arc<str>),
     FetchFrom(Arc<str>),
-    Fetched(Arc<str>),
-    BranchNotOnServer(Arc<str>),
+    Fetched(Option<Arc<str>>),
+    BranchNotOnServer(Option<Arc<str>>),
     BranchNotFetched(Arc<str>),
     Pushed {
         branch: Arc<str>,

@@ -11,7 +11,8 @@ use pepe_ui::{
         self, DrawList, FloatingShape, Fonts, Item, PixelRect, UiStyle,
         parts::{
             FindLayout, FindSpot, FindView, FinderSpot, GrepLayout, GrepShape, GrepView,
-            NameFinderLayout, NameFinderView, NameRow, Painter, char_at_x, files_rows, grep_rows,
+            NameFinderLayout, NameFinderView, NameRow, Painter, REPLACE_FIELD, char_at_x,
+            files_rows, grep_rows,
         },
     },
     text::{Phrase, UiText, t},
@@ -366,7 +367,7 @@ impl Search {
         views: &ViewReader,
     ) -> Option<(draw::FieldLayout, f64)> {
         let (line, area) = (self.line.get(&())?, active_text_area(views));
-        let (error_text, is_replacement) = (line.error_text(), id == 1);
+        let (error_text, is_replacement) = (line.error_text(), id == REPLACE_FIELD);
         let layout =
             with_measuring_pen(views.style(), views.fonts(), |painter| match &line.mode {
                 SearchMode::Find(_) => {

@@ -531,13 +531,13 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
         },
         PushNew {
             branch: text.into(),
-            remote: text.into()
+            remote: Some(text.into())
         },
         PushToRemote(text.into()),
         UpdateFrom(text.into()),
         FetchFrom(text.into()),
-        Fetched(text.into()),
-        BranchNotOnServer(text.into()),
+        Fetched(Some(text.into())),
+        BranchNotOnServer(Some(text.into())),
         BranchNotFetched(text.into()),
         Pushed {
             branch: text.into(),

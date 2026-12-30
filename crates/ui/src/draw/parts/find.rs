@@ -19,10 +19,14 @@ const REPLACE_BUTTONS: [(FindButton, UiText); 2] = [
     (FindButton::Replace, UiText::Replace),
 ];
 
+/// Номера полей поиска и замены.
+pub const QUERY_FIELD: usize = 0;
+pub const REPLACE_FIELD: usize = 1;
+
 /// На что можно нажать в окошке поиска.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindSpot {
-    /// Поле поиска (0) или замены (1).
+    /// Поле поиска `QUERY_FIELD` или замены `REPLACE_FIELD`.
     Field(usize),
     Switch(SearchToggle),
     Button(FindButton),

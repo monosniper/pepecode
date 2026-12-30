@@ -766,15 +766,23 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(
                 f,
                 "{branch} - новая ветка на {}",
-                server(&remote, "сервере")
+                server(remote.as_deref(), "сервере")
             )
         }
         Phrase::PushToRemote(remote) => write!(f, "Отправить в {remote}"),
         Phrase::UpdateFrom(remote) => write!(f, "Обновить ветку из {remote}"),
         Phrase::FetchFrom(remote) => write!(f, "Получить из {remote}"),
-        Phrase::Fetched(remote) => write!(f, "ветки с {} получены", server(&remote, "сервера")),
+        Phrase::Fetched(remote) => write!(
+            f,
+            "ветки с {} получены",
+            server(remote.as_deref(), "сервера")
+        ),
         Phrase::BranchNotOnServer(remote) => {
-            write!(f, "этой ветки на {} нет", server(&remote, "сервере"))
+            write!(
+                f,
+                "этой ветки на {} нет",
+                server(remote.as_deref(), "сервере")
+            )
         }
         Phrase::BranchNotFetched(remote) => write!(
             f,
@@ -1079,10 +1087,10 @@ fn places(count: usize) -> String {
 }
 
 /// Сервер словом `word` в нужном падеже и с именем удалённого, если оно не пусто.
-fn server(remote: &str, word: &str) -> String {
+fn server(remote: Option<&str>, word: &str) -> String {
     match remote {
-        "" => word.to_owned(),
-        _ => format!("{word} {remote}"),
+        None => word.to_owned(),
+        Some(remote) => format!("{word} {remote}"),
     }
 }
 

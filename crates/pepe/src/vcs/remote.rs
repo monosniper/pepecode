@@ -267,7 +267,7 @@ impl Vcs {
             },
             false => Phrase::PushNew {
                 branch: shown(branch),
-                remote: shown(self.named_remote(&plan.target.remote)),
+                remote: self.named_remote(&plan.target.remote),
             },
         }
         .to_string();
@@ -295,12 +295,11 @@ impl Vcs {
         self.ask_remote(RemoteQuestion::Push(plan), question, cx);
     }
 
-    /// Имя удалённого `remote` для сообщения; пусто, если он один и так ясно, о каком речь.
-    pub(super) fn named_remote<'a>(&self, remote: &'a str) -> &'a str {
-        match self.local_branches.remotes.names().len() {
-            0 | 1 => "",
-            _ => remote,
-        }
+    /// Имя удалённого `remote` для сообщения; `None`, если он один и так ясно, о каком речь.
+    pub(super) fn named_remote(&self, remote: &str) -> Option<std::sync::Arc<str>> {
+        let has_several = self.local_branches.remotes.names().len() > 1;
+
+        has_several.then(|| shown(remote))
     }
 
     pub(super) fn ask_remote(
@@ -413,7 +412,7 @@ impl Vcs {
             return;
         };
         self.withdraw(UiText::WorkFetching, cx);
-        let not_found = Phrase::BranchNotOnServer(shown(self.named_remote(&remote)));
+        let not_found = Phrase::BranchNotOnServer(self.named_remote(&remote));
         let branch = RemoteBranch::new(remote, branch);
         let server_branch = branch.clone();
         let write = GitWrite::new(move |system, root, observer| {

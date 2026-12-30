@@ -778,7 +778,7 @@ fn fetch_brings_new_branches_of_the_server() {
         choose(h, &Phrase::FetchFrom("origin".into()).to_string());
         assert_eq!(
             h.notice(),
-            Some((&*Phrase::Fetched("".into()).to_string(), Tone::Done))
+            Some((&*Phrase::Fetched(None).to_string(), Tone::Done))
         );
         assert_eq!(
             git_output(h, &["log", "-1", "--format=%s", "origin/main"]),

@@ -93,7 +93,9 @@ impl NameFinderLayout {
             return None;
         }
         if self.field(painter).rect.contains((x, y)) {
-            return Some(FinderSpot::Find(FindSpot::Field(0)));
+            return Some(FinderSpot::Find(FindSpot::Field(
+                crate::draw::parts::QUERY_FIELD,
+            )));
         }
 
         self.list.under(y, top, count).map(FinderSpot::Line)

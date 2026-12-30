@@ -132,8 +132,18 @@ pub fn settings_button_rect((style, fonts): (&UiStyle, &Fonts), rect: PixelRect)
     }
 }
 
-/// Места кнопок свёрнутой панели: файлы и настройки.
-pub fn collapsed_panel_buttons(style: &UiStyle, rect: PixelRect) -> [Rect; 2] {
+/// Кнопка свёрнутой панели файлов.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollapsedPanelButton {
+    Files,
+    Settings,
+}
+
+/// Кнопки свёрнутой панели и их места.
+pub fn collapsed_panel_buttons(
+    style: &UiStyle,
+    rect: PixelRect,
+) -> [(CollapsedPanelButton, Rect); 2] {
     let scale = style.scale;
     let (button_side, space) = (scale.size(BUTTON), scale.size(SPACE));
     let left = rect.left as f32 + (rect.width.saturating_sub(button_side) / 2) as f32;
@@ -145,8 +155,11 @@ pub fn collapsed_panel_buttons(style: &UiStyle, rect: PixelRect) -> [Rect; 2] {
     };
 
     [
-        button_at(rect.top + space),
-        button_at((rect.top + rect.height).saturating_sub(space + button_side)),
+        (CollapsedPanelButton::Files, button_at(rect.top + space)),
+        (
+            CollapsedPanelButton::Settings,
+            button_at((rect.top + rect.height).saturating_sub(space + button_side)),
+        ),
     ]
 }
 
@@ -311,19 +324,19 @@ impl Painter<'_> {
         self.labeled_button((Icon::Sliders, t(SETTINGS), Face::Body), ghost, theme.muted);
     }
 
-    /// Рисует свёрнутую панель `rect`; `hovered` - номер кнопки под указателем.
-    pub fn files_rail(&mut self, rect: PixelRect, hovered: Option<usize>) {
+    /// Рисует свёрнутую панель `rect`; `hovered` - кнопка под указателем.
+    pub fn files_rail(&mut self, rect: PixelRect, hovered: Option<CollapsedPanelButton>) {
         let theme = &self.style.theme;
-        let icons = [Icon::Folder, Icon::Sliders];
-        let buttons = collapsed_panel_buttons(self.style, rect)
-            .into_iter()
-            .zip(icons);
-        for (index, (button_rect, icon)) in buttons.enumerate() {
+        for (button, button_rect) in collapsed_panel_buttons(self.style, rect) {
+            let icon = match button {
+                CollapsedPanelButton::Files => Icon::Folder,
+                CollapsedPanelButton::Settings => Icon::Sliders,
+            };
             let ghost = GhostButton {
                 rect: button_rect,
                 radius: 4.0,
                 surface: theme.chrome,
-                hovered: hovered == Some(index),
+                hovered: hovered == Some(button),
                 is_on: false,
                 disabled: false,
             };

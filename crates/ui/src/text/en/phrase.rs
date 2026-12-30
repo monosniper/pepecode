@@ -718,14 +718,16 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotReadIn { path, encoding } => write!(f, "{path} can't be read as {encoding}"),
         Phrase::PushTo { branch, upstream } => write!(f, "{branch} → {upstream}"),
         Phrase::PushNew { branch, remote } => {
-            write!(f, "{branch} is new on {}", server(&remote))
+            write!(f, "{branch} is new on {}", server(remote.as_deref()))
         }
         Phrase::PushToRemote(remote) => write!(f, "Push to {remote}"),
         Phrase::UpdateFrom(remote) => write!(f, "Update Branch from {remote}"),
         Phrase::FetchFrom(remote) => write!(f, "Fetch from {remote}"),
-        Phrase::Fetched(remote) if remote.is_empty() => write!(f, "the branches are fetched"),
-        Phrase::Fetched(remote) => write!(f, "the branches are fetched from {remote}"),
-        Phrase::BranchNotOnServer(remote) => write!(f, "{} has no such branch", server(&remote)),
+        Phrase::Fetched(None) => write!(f, "the branches are fetched"),
+        Phrase::Fetched(Some(remote)) => write!(f, "the branches are fetched from {remote}"),
+        Phrase::BranchNotOnServer(remote) => {
+            write!(f, "{} has no such branch", server(remote.as_deref()))
+        }
         Phrase::BranchNotFetched(remote) => write!(
             f,
             "The branch isn't fetched yet: use \"Fetch from {remote}\" first"
@@ -979,11 +981,8 @@ fn places(count: usize) -> String {
 }
 
 /// Имя удалённого, а если оно пусто - просто сервер.
-fn server(remote: &str) -> &str {
-    match remote {
-        "" => "the server",
-        _ => remote,
-    }
+fn server(remote: Option<&str>) -> &str {
+    remote.unwrap_or("the server")
 }
 
 #[cfg(test)]

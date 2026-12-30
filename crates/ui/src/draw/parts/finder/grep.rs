@@ -8,7 +8,7 @@ use super::{
         FieldState, FilledButton, FilledButtonKind, FindSpot, LIST_FOOTER_HEIGHT, Painter,
         RowBackground, Surface,
         button::{QUIET, QuietButton},
-        find::switch_rects,
+        find::{QUERY_FIELD, REPLACE_FIELD, switch_rects},
         list::FOOT_PAD,
         visible_rows,
     },
@@ -231,11 +231,11 @@ impl GrepLayout {
         }
     }
 
-    /// Поле `id`: запрос (0), замена (1), директория или маска.
+    /// Поле `id`: запрос, замена, директория или маска.
     pub fn field(&self, id: usize) -> Option<FieldLayout> {
         match id {
             DIRECTORY_FIELD | MASK_FIELD => self.scope.field(id),
-            1 => self.replace.map(|(field, _)| field),
+            REPLACE_FIELD => self.replace.map(|(field, _)| field),
             _ => Some(self.query),
         }
     }
@@ -288,7 +288,7 @@ impl GrepLayout {
         let find_part = |spot, rect, is_disabled| (FinderSpot::Find(spot), rect, is_disabled);
         let replace = self.replace.iter().flat_map(|(field, button)| {
             [
-                find_part(FindSpot::Field(1), field.rect, false),
+                find_part(FindSpot::Field(REPLACE_FIELD), field.rect, false),
                 find_part(
                     FindSpot::Button(FindButton::ReplaceAll),
                     *button,
@@ -310,7 +310,11 @@ impl GrepLayout {
             .filter_map(|(action, rect)| Some((FinderSpot::Action(action), rect?, false)));
         let pill = (self.pill).map(|rect| (FinderSpot::Scope(ScopeSpot::Reset), rect, false));
         let mut parts = (pill.into_iter())
-            .chain([find_part(FindSpot::Field(0), self.query.rect, false)])
+            .chain([find_part(
+                FindSpot::Field(QUERY_FIELD),
+                self.query.rect,
+                false,
+            )])
             .chain(replace)
             .chain(self.scope.parts().map(scope_part))
             .chain(
@@ -465,11 +469,13 @@ impl GrepLayout {
             _ => None,
         };
         let field_state = |index| FieldState {
-            focus: view.focus && view.scope.focus.is_none() && view.on_replace == (index == 1),
+            focus: view.focus
+                && view.scope.focus.is_none()
+                && view.on_replace == (index == REPLACE_FIELD),
             hovered: hovered_spot == Some(FindSpot::Field(index)),
             is_error: false,
         };
-        painter.field(self.query, view.input, field_state(0));
+        painter.field(self.query, view.input, field_state(QUERY_FIELD));
         let field = self.query.rect;
         let at = (field.left + painter.scaled(8.0), field.top, field.height);
         painter.icon(Icon::Search, Size::S16, at, theme.dim);
@@ -499,7 +505,7 @@ impl GrepLayout {
         };
         self.scope.paint(painter, &scope, hovered_part);
         if let Some((input, (field, button))) = view.replace.zip(self.replace) {
-            painter.field(field, input, field_state(1));
+            painter.field(field, input, field_state(REPLACE_FIELD));
             if button.width <= 0.0 {
                 return;
             }

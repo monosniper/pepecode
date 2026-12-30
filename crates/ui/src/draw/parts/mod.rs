@@ -73,10 +73,13 @@ pub use files::tree::{
     name_color, row_height, worst_problem_under,
 };
 pub use files::{
-    FilesHeaderLayout, TreeSpot, collapsed_panel_buttons, is_error_row, settings_button_rect,
-    tree_field_layout, tree_node, tree_row_field_layout, tree_row_left, tree_rows,
+    CollapsedPanelButton, FilesHeaderLayout, TreeSpot, collapsed_panel_buttons, is_error_row,
+    settings_button_rect, tree_field_layout, tree_node, tree_row_field_layout, tree_row_left,
+    tree_rows,
 };
-pub use find::{FindLayout, FindSpot, FindView, switches::switch_states};
+pub use find::{
+    FindLayout, FindSpot, FindView, QUERY_FIELD, REPLACE_FIELD, switches::switch_states,
+};
 pub use finder::grep::{GrepRow, GrepShape, GrepView, grep_rows};
 pub use finder::scope::{DIRECTORY_FIELD, MASK_FIELD, ScopeSpot, ScopeView};
 pub use finder::scope_list::{
