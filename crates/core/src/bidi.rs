@@ -245,6 +245,27 @@ impl LineOrder {
         }
     }
 
+    /// На сколько ячеек сдвинут курсор перед символом `column`, когда в строке раздвинуты места
+    /// `gaps`: перед каким символом и сколько ячеек. Сдвигается то, что стоит на экране правее.
+    pub fn caret_shift(
+        &self,
+        column: usize,
+        gaps: impl IntoIterator<Item = (usize, usize)>,
+    ) -> usize {
+        let index = self
+            .placed_graphemes
+            .partition_point(|grapheme| grapheme.next as usize <= column);
+        let grapheme = self.placed_graphemes.get(index);
+        let is_shifted = |gap: usize| match grapheme {
+            Some(grapheme) => self.caret_cell(gap) <= grapheme.left as usize,
+            // Конец строки справа налево - у левого края, и сдвигать его нечему.
+            None => self.direction == Direction::LeftToRight,
+        };
+        let shifts = gaps.into_iter().filter(|&(gap, _)| is_shifted(gap));
+
+        shifts.map(|(_, width)| width).sum()
+    }
+
     /// Графемы, которые видны в ячейках `cells`, отрезками подряд идущих.
     pub fn visible_parts(&self, cells: &Range<usize>) -> Vec<Range<usize>> {
         let mut parts: Vec<Range<usize>> = Vec::new();

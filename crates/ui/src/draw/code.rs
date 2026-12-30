@@ -107,6 +107,37 @@ pub(crate) mod tests {
         );
     }
 
+    /// В строке с письмом справа налево подсказка сдвигает то, что стоит на экране правее неё, и
+    /// курсор стоит там, где его рисует раздвинутая строка.
+    #[test]
+    fn caret_column_follows_the_order_on_the_screen() {
+        use crate::draw::{Face, Fonts, Scale};
+
+        let fonts = Fonts::new();
+        let cell = fonts.cell(Scale::DEFAULT);
+        for text in ["ab אבג cd", "אב ab גד", "אבג"] {
+            let len = text.chars().count();
+            for column in 0..len {
+                let mut editor = editor("rtl-inlay", text);
+                let inlay = Inlay {
+                    at: TextPosition { line: 0, column },
+                    label: "x:".into(),
+                };
+                let gaps = [(column, inlay.cells() as f32 * cell)];
+                editor.apply(Command::Inlays(vec![inlay]));
+                let line = fonts.spread(&fonts.lay(Face::Code, text, Scale::DEFAULT), &gaps);
+                let drawn: Vec<f64> = (line.stops().iter())
+                    .map(|stop| f64::from((stop / cell).round()))
+                    .collect();
+                let counted = (0..=len).map(|column| TextPosition { line: 0, column });
+                let counted: Vec<f64> = counted
+                    .map(|position| position_column(&editor, position))
+                    .collect();
+                assert_eq!(counted, drawn, "{text}, подсказка перед {column}");
+            }
+        }
+    }
+
     #[test]
     fn seek_finds_the_character_at_a_cell() {
         let chars = || ["ab\tcd\t\te"].into_iter();

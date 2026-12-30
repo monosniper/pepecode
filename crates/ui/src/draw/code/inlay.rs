@@ -38,11 +38,16 @@ pub fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
     (end.0, end.1 + inlay_cells)
 }
 
-/// Сколько ячеек занимают подсказки в строке курсора `position` до него. Подсказка перед символом
-/// курсора тоже считается: курсор стоит после неё.
+/// Сколько ячеек занимают подсказки в строке курсора `position` левее него на экране. Подсказка
+/// перед символом курсора тоже считается: курсор стоит после неё.
 pub fn cells_before(editor: &Editor, position: TextPosition) -> usize {
-    let preceding_inlays =
-        (editor.inlays(position.line).iter()).take_while(|inlay| inlay.at <= position);
+    let inlays = editor.inlays(position.line).iter();
+    if let Some(order) = editor.line_order(position.line) {
+        let gaps = inlays.map(|inlay| (inlay.at.column, inlay.cells()));
+
+        return order.caret_shift(position.column, gaps);
+    }
+    let preceding_inlays = inlays.take_while(|inlay| inlay.at <= position);
 
     preceding_inlays.map(Inlay::cells).sum()
 }
