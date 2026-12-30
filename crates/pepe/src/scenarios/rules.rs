@@ -1648,7 +1648,7 @@ fn view_that_always_panics_is_the_exit_with_the_rescue() {
             method: ComponentCall::ComputeView,
             call_number: 0,
             checkpoint: 0,
-            times: 20,
+            times: usize::MAX,
         }));
         h.key("y");
         panic_injection::inject(None);
