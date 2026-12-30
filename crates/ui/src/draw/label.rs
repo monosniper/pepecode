@@ -23,15 +23,13 @@ pub enum Fit {
     CutEnd,
     /// Одна строка, лишнее в начале заменяет многоточие: у путей важен конец.
     CutStart,
-    /// Слова переносятся на следующую строку, слово шире рамки режется после `/` и `-`, а где и этого
-    /// мало - по графемам, `\n` начинает строку. Если строк больше, чем входит в рамку, последняя кончается многоточием.
+    /// Слова переносятся на следующую строку, слово шире рамки режется после `/` и `-`, а где и
+    /// этого мало - по графемам, `\n` начинает строку. Если строк больше, чем входит в рамку,
+    /// последняя кончается многоточием.
     Wrap,
     /// Строка сдвигается под рамкой, которая совпадает с окном прокрутки (`ClipKind::Viewport`):
     /// лишнее отрезает растр.
     Scroll,
-    /// Рамки у надписи ещё нет: ею считается видимая часть области. Только для мест рисования,
-    /// которые ещё пишут строку от точки.
-    Unbounded,
 }
 
 /// Куда прижаты строки надписи, которые уже рамки.
@@ -80,8 +78,8 @@ impl<'a> Paragraph<'a> {
 #[derive(Clone, Debug)]
 pub struct Label {
     text: LabelText,
-    /// Рамка в координатах области; у `Fit::Unbounded` её нет.
-    frame: Option<Rect>,
+    /// Рамка в координатах области.
+    frame: Rect,
     fit: Fit,
     align: Align,
 }
@@ -151,18 +149,8 @@ impl Label {
 
         Label {
             text: LabelText::Line(Arc::clone(line), at),
-            frame: Some(frame),
+            frame,
             fit: Fit::Scroll,
-            align: Align::Left,
-        }
-    }
-
-    /// Строка `line` от точки `at` без рамки.
-    pub(super) fn unbounded(line: &Arc<Line>, at: (f32, i32)) -> Self {
-        Label {
-            text: LabelText::Line(Arc::clone(line), at),
-            frame: None,
-            fit: Fit::Unbounded,
             align: Align::Left,
         }
     }
@@ -185,10 +173,7 @@ impl Label {
     pub fn in_frame(self, frame: Rect) -> Self {
         debug_assert_ne!(self.fit, Fit::Scroll);
 
-        Label {
-            frame: Some(frame),
-            ..self
-        }
+        Label { frame, ..self }
     }
 
     /// Та же надпись, строки которой прижаты к `align`.
@@ -208,7 +193,7 @@ impl Label {
     /// измеряет текст, а такая же в рамку по размеру берётся из кэша.
     pub fn height(&self) -> usize {
         match &self.text {
-            LabelText::Line(..) => self.frame.map_or(0, |frame| frame.height),
+            LabelText::Line(..) => self.frame.height,
             LabelText::Rows(rows) => rows.height,
         }
     }
@@ -230,7 +215,10 @@ impl Label {
         let height = self.height();
 
         Label {
-            frame: self.frame.map(|frame| Rect { height, ..frame }),
+            frame: Rect {
+                height,
+                ..self.frame
+            },
             ..self
         }
     }
@@ -259,9 +247,9 @@ impl Label {
             LabelText::Line(line, at) => (Some(row(line, *at, look(0))), None),
             LabelText::Rows(rows) => (None, Some(rows)),
         };
-        let (corner, width) = self.frame.map_or(((0.0, 0), 0.0), |frame| {
-            ((frame.left, frame.top), frame.width)
-        });
+        let Rect {
+            left, top, width, ..
+        } = self.frame;
         let pieces = laid_text.into_iter().flat_map(|text| &text.pieces);
 
         line.into_iter().chain(pieces.map(move |piece| {
@@ -271,7 +259,7 @@ impl Label {
                 Align::Center => room / 2.0,
                 Align::Right => room,
             };
-            let at = (corner.0 + shift + piece.at.0, corner.1 + piece.at.1);
+            let at = (left + shift + piece.at.0, top + piece.at.1);
 
             row(&piece.line, at, look(piece.run))
         }))
@@ -283,7 +271,7 @@ impl Label {
 pub struct LabelRow {
     line: Arc<Line>,
     at: (f32, i32),
-    frame: Option<Rect>,
+    frame: Rect,
     fit: Fit,
     color: u32,
     /// Курсив или полужирный (`theme::{ROMAN, ITALIC, BOLD}`).
@@ -302,8 +290,8 @@ impl LabelRow {
         self.at
     }
 
-    /// Рамка надписи в координатах области; у `Fit::Unbounded` её нет.
-    pub fn frame(&self) -> Option<Rect> {
+    /// Рамка надписи в координатах области.
+    pub fn frame(&self) -> Rect {
         self.frame
     }
 
@@ -337,18 +325,16 @@ impl LabelRow {
 }
 
 impl DrawList {
-    /// Рисует надпись одним цветом. Прокрученная за верх или низ окна прокрутки в список не попадает.
-    pub fn label(&mut self, label: &Label, color: u32) {
-        self.label_runs(label, |_| (color, ROMAN));
+    /// Рисует надпись одним цветом. Прокрученная за верх или низ окна прокрутки в список не
+    /// попадает.
+    pub fn text(&mut self, label: &Label, color: u32) {
+        self.text_runs(label, |_| (color, ROMAN));
     }
 
     /// Рисует надпись из участков: `look` - цвет и начертание (`theme::{ROMAN, ITALIC, BOLD}`)
     /// участка по его номеру.
-    pub fn label_runs(&mut self, label: &Label, look: impl Fn(usize) -> (u32, u8)) {
-        if label
-            .frame
-            .is_some_and(|frame| self.is_scrolled_away(frame))
-        {
+    pub fn text_runs(&mut self, label: &Label, look: impl Fn(usize) -> (u32, u8)) {
+        if self.is_scrolled_away(label.frame) {
             return;
         }
         for row in label.rows(look) {
@@ -357,7 +343,7 @@ impl DrawList {
     }
 
     /// Рисует строку кода: участки красятся цветами `tint`, остальное - `color`.
-    pub fn code_label(&mut self, label: &Label, color: u32, tint: Option<LineColors>) {
+    pub fn code(&mut self, label: &Label, color: u32, tint: Option<LineColors>) {
         for row in label.rows(|_| (color, ROMAN)) {
             self.push(Item::Text(LabelRow {
                 tint: tint.clone(),
@@ -413,7 +399,7 @@ impl DrawList {
                 })),
                 Item::EndClip => _ = areas.pop(),
                 Item::Text(ref row) => {
-                    if let Some(place) = row.frame.and_then(under_pointer) {
+                    if let Some(place) = under_pointer(row.frame) {
                         let text = row.full_text.clone();
                         cut_label = text.map(|text| CutLabel { text, place });
                     }
@@ -511,7 +497,7 @@ impl Fonts {
 
         Label {
             text: LabelText::Rows(text),
-            frame: Some(frame),
+            frame,
             fit,
             align: Align::Left,
         }
@@ -554,23 +540,10 @@ impl Fonts {
 
         Label {
             text: LabelText::Rows(Arc::new(text)),
-            frame: Some(frame),
+            frame,
             fit: Fit::CutEnd,
             align: Align::Left,
         }
-    }
-
-    /// Строка `text`, укороченная по правилу `fit` до ширины `width`.
-    pub(super) fn cut_line(
-        &self,
-        run: (Face, &str),
-        width: f32,
-        fit: Fit,
-        scale: Scale,
-    ) -> Arc<Line> {
-        let laid_text = self.laid_text(Paragraph::new(&[run]), (width, 0), fit, scale);
-
-        Arc::clone(&laid_text.pieces[0].line)
     }
 
     /// Масштаб `scale` с нынешней высотой строки кода: вид с новой публикуется позже, чем сменился
@@ -700,8 +673,8 @@ impl LabelSetter<'_> {
         letter.baseline()
     }
 
-    /// Строка шириной `width` из кусков: участок, раскладка и левый край. Они стоят на одной базовой
-    /// линии.
+    /// Строка шириной `width` из кусков: участок, раскладка и левый край. Они стоят на одной
+    /// базовой линии.
     fn aligned_row(&self, pieces: Vec<(usize, Arc<Line>, f32)>, width: f32) -> LaidText {
         let heights = pieces.iter().map(|&(run, ..)| self.line_height(run));
         let height = heights.max().unwrap_or(0);
@@ -974,7 +947,7 @@ mod tests {
 
     /// Тексты строк надписи; каждая лежит внутри рамки.
     fn texts(label: &Label) -> Vec<String> {
-        let frame = label.frame.unwrap();
+        let frame = label.frame;
         let rows = drawn_rows(label);
         for row in &rows {
             let (left, right) = (row.at.0, row.at.0 + row.line.width());
@@ -1018,6 +991,22 @@ mod tests {
             }
             let only_ellipsis = label(&fonts, path, frame(width(&fonts, "…"), 20), fit);
             assert_eq!(texts(&only_ellipsis), ["…"]);
+        }
+    }
+
+    /// Знак из нескольких символов многоточие вытесняет целиком.
+    #[test]
+    fn sign_of_several_chars_is_not_cut_apart() {
+        let fonts = Fonts::new();
+        for width in 0..60 {
+            for fit in [Fit::CutEnd, Fit::CutStart] {
+                let text = "👍\u{1f3fd}👍\u{1f3fd}";
+                let shown = texts(&label(&fonts, text, frame(width as f32, 20), fit)).concat();
+                assert_eq!(
+                    shown.matches('👍').count(),
+                    shown.matches('\u{1f3fd}').count()
+                );
+            }
         }
     }
 
@@ -1117,7 +1106,7 @@ mod tests {
         assert!(texts(&cut)[0].starts_with('…'));
         // Цвет и начертание у каждого участка свои.
         let mut list = DrawList::default();
-        list.label_runs(&whole, |run| {
+        list.text_runs(&whole, |run| {
             (run as u32, if run == 1 { BOLD } else { ROMAN })
         });
         let looks = list.items().iter().map(|item| match item {
@@ -1162,8 +1151,8 @@ mod tests {
                 };
                 let cut = label(&fonts, text, row(-5), fit);
                 list.fill((0.0, 80.0), 0, 60, 0);
-                list.label(&cut, 0);
-                list.label(&label(&fonts, "имя", row(30), fit), 0);
+                list.text(&cut, 0);
+                list.text(&label(&fonts, "имя", row(30), fit), 0);
                 cover.into_iter().for_each(|cover| list.push(cover));
             });
 

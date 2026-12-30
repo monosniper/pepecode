@@ -65,8 +65,8 @@ impl TooltipLine {
         )
     }
 
-    /// Рисует окошко `rect` со строкой, первый ряд которой набран начертанием `face`; `color` - цвет
-    /// участка текста по его номеру.
+    /// Рисует окошко `rect` со строкой, первый ряд которой набран начертанием `face`; `color` -
+    /// цвет участка текста по его номеру.
     fn paint(
         self,
         (out, style, fonts): (&mut DrawList, &UiStyle, &Fonts),
@@ -79,9 +79,9 @@ impl TooltipLine {
         let hint_left = left + self.text.width() + self.gap;
         let row_height = scale.size(TOOLTIP_HEIGHT);
         let text = (self.text).moved_to((left, scale.centered(face, rect.top, row_height)));
-        out.label_runs(&text, |run| (color(run), ROMAN));
+        out.text_runs(&text, |run| (color(run), ROMAN));
         let hint_top = scale.centered(Face::Caption, rect.top, row_height);
-        out.label(&self.hint.moved_to((hint_left, hint_top)), dim);
+        out.text(&self.hint.moved_to((hint_left, hint_top)), dim);
     }
 }
 
@@ -257,7 +257,7 @@ pub fn text_tooltip(
     };
     Painter { out, style, fonts }.float(rect, FloatingShape::Pill);
     let label = label.moved_to((rect.left + padding, rect.top + vertical_padding as i32 / 2));
-    out.label(&label, style.theme.text);
+    out.text(&label, style.theme.text);
 }
 
 /// Рисует черту посередине зазора `gap` между частями окна, когда он под указателем или его тянут.

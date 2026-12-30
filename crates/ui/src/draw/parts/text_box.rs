@@ -124,7 +124,7 @@ impl TextBoxLayout {
                     height: clip.height,
                 };
                 let label = fonts.label(FACE, placeholder, frame, Fit::Wrap, scale);
-                out.label(&label, theme.dim);
+                out.text(&label, theme.dim);
             }
             let caret = input.caret.or(input.preedit.map(|(start, _)| start));
             let caret_row = caret.map(|caret| self.row_of(caret));
@@ -145,7 +145,7 @@ impl TextBoxLayout {
                     }
                 }
                 let label = Label::scrolled(&line, (0.0, top), (clip.width, clip.height));
-                out.label(&label, theme.text);
+                out.text(&label, theme.text);
                 if let Some((start, end)) = input.preedit.and_then(in_row) {
                     let thickness = scale.size(1.0);
                     let bottom = top + (self.row_height - thickness) as i32;

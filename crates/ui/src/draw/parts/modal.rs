@@ -1,6 +1,6 @@
-//! Окошко посреди окна: шапка, тело - пояснение с переносом, строки с флажками или файлы и подпись -
-//! и ряд кнопок. Тело, которому мало высоты окна, прокручивается целиком. То, что под указателем,
-//! определяется по той же раскладке, по которой окошко нарисовано.
+//! Окошко посреди окна: шапка, тело - пояснение с переносом, строки с флажками или файлы и
+//! подпись - и ряд кнопок. Тело, которому мало высоты окна, прокручивается целиком. То, что под
+//! указателем, определяется по той же раскладке, по которой окошко нарисовано.
 
 use std::ops::Range;
 
@@ -270,7 +270,7 @@ impl ModalLayout {
         let corner = (self.rect.left, scale.centered(Face::Dialog, top, height));
         let place = (corner, self.rect.width);
         let title = title_label(painter, dialog, place, self.title_extra);
-        painter.out.label(&title, theme.text);
+        painter.out.text(&title, theme.text);
         if dialog.close {
             let ghost = GhostButton {
                 rect: self.close_button(painter),
@@ -299,7 +299,7 @@ impl ModalLayout {
             let frame = room((text_left, corner.1), content_width);
             self.paint_name(painter, dialog, frame);
             let text = text_label(painter, dialog, parts.name_width, frame);
-            painter.out.label(&text, theme.muted);
+            painter.out.text(&text, theme.muted);
         }
         if body.is_shown((parts.list_top, parts.list_height)) {
             let list = self.list_rect(painter);
@@ -328,7 +328,7 @@ impl ModalLayout {
         if body.is_shown((parts.note_top, parts.note_height)) {
             let frame = room((text_left, corner.1 + parts.note_top), content_width);
             let note = note_label(painter, dialog, frame);
-            painter.out.label(&note, theme.dim);
+            painter.out.text(&note, theme.dim);
         }
     }
 
@@ -479,8 +479,8 @@ fn room(corner: (f32, i32), width: f32) -> Rect {
     }
 }
 
-/// Ширина окошка по содержимому: заголовку, пояснению, подписи и ряду кнопок. Строки списка места не
-/// просят: окошко с ними стоит в полную ширину.
+/// Ширина окошка по содержимому: заголовку, пояснению, подписи и ряду кнопок. Строки списка места
+/// не просят: окошко с ними стоит в полную ширину.
 fn natural_width(painter: &Painter, dialog: &ModalDialog) -> f32 {
     if dialog.row_count() > 0 {
         return f32::INFINITY;
@@ -569,8 +569,9 @@ fn title_sides(painter: &Painter, dialog: &ModalDialog) -> (f32, f32) {
     (icon_room, close_room)
 }
 
-/// Заголовок окошка шириной `width`, шапка которого начинается в точке `corner`: длинный переносится
-/// между значком предупреждения и крестиком. Он выше одной строки не больше чем на `max_extra`.
+/// Заголовок окошка шириной `width`, шапка которого начинается в точке `corner`: длинный
+/// переносится между значком предупреждения и крестиком. Он выше одной строки не больше чем на
+/// `max_extra`.
 fn title_label(
     painter: &Painter,
     dialog: &ModalDialog,

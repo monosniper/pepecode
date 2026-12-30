@@ -448,7 +448,7 @@ impl BranchFormLayout {
             painter.icon(Icon::Error, Size::S12, icon_row, theme.error);
             let text_left = left + scale.icon(Size::S12) + painter.scaled(ERROR_GAP);
             let error = error.clone().moved_to((text_left, corner.1 + top));
-            painter.out.label(&error, theme.error);
+            painter.out.text(&error, theme.error);
         }
         if let Some(rect) = self.fix
             && self.body.is_shown((rect.top, rect.height))

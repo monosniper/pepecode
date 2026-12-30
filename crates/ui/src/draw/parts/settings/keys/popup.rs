@@ -329,7 +329,7 @@ pub(super) fn paint_popup(
         };
         if let Some(text) = text {
             let text = text.moved_to((text_left, next_top));
-            painter.out.label(&text, color);
+            painter.out.text(&text, color);
             next_top += text_height as i32;
         }
         if !verdict.note.is_empty() {

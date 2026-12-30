@@ -250,9 +250,9 @@ impl ToastLayout {
         let top = self.top + scale.size(PAD) as i32;
         let icon_row = (painter.scaled(PAD), top, scale.size(TITLE_LINE));
         painter.icon(toast.icon, Size::S16, icon_row, icon_color);
-        painter.out.label(&self.title, theme.text);
+        painter.out.text(&self.title, theme.text);
         if let Some(note) = &self.note {
-            painter.out.label(note, theme.muted);
+            painter.out.text(note, theme.muted);
         }
         for (index, (button, &rect)) in toast.buttons.iter().zip(&self.buttons).enumerate() {
             let is_hovered = hovered == Some(ToastSpot::Button(index));
