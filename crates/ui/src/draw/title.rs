@@ -181,7 +181,7 @@ impl TitleBarLayout {
                     name => icons_widths[1] + measure(Face::Body, name),
                 };
 
-                (name + marks_width, icons_widths[1])
+                (name + marks_width, icons_widths[1] + marks_width)
             }
         };
         // Кнопка, в которой не осталось места имени, не показывается.
@@ -218,6 +218,31 @@ fn window_center(index: usize, width: usize, scale: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// В тесном заголовке кнопка ветки либо вмещает свои метки, либо не показана.
+    #[test]
+    fn marks_of_the_branch_stay_inside_its_button() {
+        let marks = ["↑12", "слияние"].map(|text| HeadingMark {
+            text: text.into(),
+            kind: MarkKind::Ahead,
+        });
+        let heading = Heading {
+            project: "проект",
+            branch: "длинная-ветка",
+            is_switching: false,
+            marks: &marks,
+            request: None,
+        };
+        let letters: usize = marks.iter().map(|mark| mark.text.chars().count()).sum();
+        let marks_width = 10.0 * letters as f32 + GAP * marks.len() as f32;
+        let least = TitleBarLayout::icons_widths(1.0)[1] + marks_width;
+        for width in 100..1000 {
+            let measure = &mut |_, text: &str| 10.0 * text.chars().count() as f32;
+            let [_, (left, right), _] =
+                TitleBarLayout::button_edges(measure, (width, 1.0), heading);
+            assert!(left == right || right - left > least, "{width}");
+        }
+    }
 
     #[test]
     fn long_names_give_way_to_the_window_buttons() {
