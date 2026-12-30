@@ -38,7 +38,7 @@ use crate::{
     },
     panes::view::text_area,
     system::FileStamp,
-    widget::scroll::{Scroll, ScrollRange, ScrollbarGeometry, wheel_by_axis},
+    widget::scroll::{Scroll, ScrollRange, ScrollbarGeometry, max_top, page_rows, wheel_by_axis},
 };
 
 pub(super) struct OpenText {
@@ -49,6 +49,8 @@ pub(super) struct OpenText {
     horizontal: Scroll,
     /// Как показать курсор, когда у текста появится место на экране.
     pending_scroll: Option<ScrollMode>,
+    /// Как показали место перехода, если с тех пор текст не прокручивали и команд ему не было.
+    landing: Option<ScrollMode>,
     /// Сколько текста помещалось на экране при последней раскладке и каким тогда было окно.
     last_layout: Option<(VisibleSize, WindowSize)>,
     /// Переносятся ли строки, если перенос переключали у этого текста.
@@ -137,6 +139,7 @@ impl OpenText {
             vertical: Scroll::default(),
             horizontal: Scroll::default(),
             pending_scroll: None,
+            landing: None,
             last_layout: None,
             wraps: None,
             disk: stamp,
@@ -172,11 +175,28 @@ impl OpenText {
         self.editor.is_dirty() || writing_revision.is_some_and(|it| it != revision)
     }
 
+    /// Самый нижний верх текста: последний ряд стоит у нижнего края места. Пока места не было, это
+    /// сам последний ряд.
+    fn max_top(&self) -> f64 {
+        let page =
+            (self.last_layout).map_or(1, |(visible_size, _)| visible_size.page_rows as usize);
+
+        max_top(self.editor.rows(), page) as f64
+    }
+
     /// Верхний ряд и наибольшее его значение.
     fn row_range(&self) -> ScrollRange {
         ScrollRange {
             position: self.editor.top(),
-            max: self.editor.rows() as f64 - 1.0,
+            max: self.max_top(),
+        }
+    }
+
+    /// Возвращает текст, который ушёл за свой конец, к последнему ряду у нижнего края.
+    fn keep_filled(&mut self) {
+        let overshoot = self.editor.top() - self.max_top();
+        if overshoot > 0.0 {
+            self.editor.apply(Command::Scroll(-overshoot));
         }
     }
 
@@ -215,6 +235,7 @@ impl OpenText {
     fn shift(&mut self, (cell_shift, row_shift): (f64, f64)) {
         self.editor.apply(Command::ScrollSideways(cell_shift));
         self.editor.apply(Command::Scroll(row_shift));
+        self.keep_filled();
     }
 
     pub(super) fn is_scrolling(&self, now: Instant) -> bool {
@@ -253,9 +274,14 @@ impl OpenText {
 
     /// Выполняет команду, не прерывая плавную прокрутку: она продолжается с нарисованного места.
     fn run_keeping_scroll(&mut self, command: Command, now: Instant) {
+        self.change_keeping_scroll(|open_text| open_text.edit(command), now);
+    }
+
+    /// То же для нескольких команд; за конец текст не уходит, когда выполнены все.
+    fn change_keeping_scroll(&mut self, change: impl FnOnce(&mut Self), now: Instant) {
         let (pause_shift, paused_animation) = self.vertical.pause(self.editor.top(), now);
         self.shift((0.0, pause_shift));
-        self.apply(command);
+        change(self);
         let resume_shift = self
             .vertical
             .resume(paused_animation, self.row_range(), now);
@@ -263,16 +289,16 @@ impl OpenText {
     }
 
     /// Подгоняет перенос строк под размер места и показывает курсор, если показ был отложен или
-    /// видимый курсор ушёл за край места, когда в том же окне изменилась панель
-    /// (`is_place_changed`). Смена размера окна текст к курсору не прокручивает.
+    /// видимый курсор ушёл за край места, когда в том же окне изменилась панель или
+    /// переключили перенос (`keeps_caret`). Смена размера окна текст к курсору не прокручивает.
     pub(super) fn update_layout(
         &mut self,
         (visible_size, window_size): (VisibleSize, WindowSize),
-        is_place_changed: bool,
+        keeps_caret: bool,
         now: Instant,
     ) {
         let old_layout = self.last_layout.replace((visible_size, window_size));
-        let was_caret_visible = is_place_changed
+        let was_caret_visible = keeps_caret
             && old_layout.is_some_and(|(old_size, old_window)| {
                 old_window == window_size && self.is_caret_visible(old_size)
             });
@@ -285,6 +311,7 @@ impl OpenText {
         } else if was_caret_visible && !self.is_caret_visible(visible_size) {
             self.reveal(visible_size, now);
         }
+        self.keep_filled();
     }
 
     /// Ставит перенос всех строк, посчитанный вне потока окна.
@@ -441,8 +468,14 @@ impl OpenText {
         (edits.find(|(_, after)| *after == state)).map(|(group, _)| *group)
     }
 
-    /// Выполняет команду и записывает правки в журнал.
+    /// Выполняет команду; за конец текст после неё не уходит.
     pub(super) fn apply(&mut self, command: Command) {
+        self.edit(command);
+        self.keep_filled();
+    }
+
+    /// Выполняет команду и записывает правки в журнал.
+    fn edit(&mut self, command: Command) {
         let old_revision = self.editor.buffer().revision();
         self.editor.apply(command);
         let buffer = self.editor.buffer();
@@ -473,6 +506,11 @@ impl OpenText {
         visible_size: Option<VisibleSize>,
         now: Instant,
     ) {
+        let is_landing = matches!(
+            scroll_mode,
+            ScrollMode::JumpTo { .. } | ScrollMode::UpperThird
+        );
+        self.landing = is_landing.then_some(scroll_mode);
         match (scroll_mode, visible_size) {
             (ScrollMode::Stay, _) => {}
             (ScrollMode::Reveal | ScrollMode::JumpTo { .. } | ScrollMode::UpperThird, None) => {
@@ -529,47 +567,57 @@ impl OpenText {
         self.shift((cell_shift, row_shift));
     }
 
-    /// Ставит промежутки; прежние не прерывают плавную прокрутку.
-    pub(super) fn set_gaps(&mut self, gaps: Vec<Gap>, now: Instant) {
-        let gaps = self.editor.valid_gaps(gaps);
-        if gaps != self.editor.gaps() {
-            self.run_keeping_scroll(Command::Gaps(gaps), now);
+    /// Ряды выше места перехода появились или пропали: ставит его туда же, где его показали.
+    pub(super) fn land_again(&mut self, visible_size: Option<VisibleSize>, now: Instant) {
+        if let Some(scroll_mode) = self.landing {
+            self.apply_scroll_mode(scroll_mode, visible_size, now);
         }
     }
 
-    pub(super) fn set_old_numbers(&mut self, line_count: Option<usize>, now: Instant) {
-        if self.editor.old_line_count() != line_count {
-            self.run_keeping_scroll(Command::OldNumbers(line_count), now);
+    /// Ставит номера прежнего текста, свёртки и промежутки, о которых просят другие компоненты.
+    /// Возвращает, изменилось ли что-нибудь; прежние не прерывают плавную прокрутку.
+    pub(super) fn set_line_gaps(
+        &mut self,
+        old_line_count: Option<usize>,
+        folds: Vec<(usize, usize)>,
+        gaps: Vec<Gap>,
+        now: Instant,
+    ) -> bool {
+        let gaps = self.editor.valid_gaps(gaps);
+        let is_same = self.editor.old_line_count() == old_line_count
+            && self.asked_folds == folds
+            && self.editor.gaps() == gaps;
+        if !is_same {
+            let change = |open_text: &mut Self| {
+                open_text.edit(Command::OldNumbers(old_line_count));
+                open_text.set_asked_folds(folds);
+                open_text.edit(Command::Gaps(gaps));
+            };
+            self.change_keeping_scroll(change, now);
         }
+
+        !is_same
     }
 
     /// Сворачивает то, что просят другие компоненты, и разворачивает то, о чём больше не просят. Верх
-    /// области просмотра остаётся на той же строке.
-    pub(super) fn set_asked_folds(&mut self, folds: Vec<(usize, usize)>, now: Instant) {
-        let (top_position, row_part) = self.editor.top_position();
+    /// области просмотра остаётся на той же строке: его держат сами команды свёрток.
+    fn set_asked_folds(&mut self, folds: Vec<(usize, usize)>) {
         let is_folded = |editor: &Editor, fold: &(usize, usize)| {
             editor.folds().iter().any(|it| (it.head, it.last) == *fold)
         };
-        let mut are_changed = false;
         let old = std::mem::take(&mut self.asked_folds);
         for fold in old.iter().filter(|fold| !folds.contains(fold)) {
             if is_folded(&self.editor, fold) {
-                self.run_keeping_scroll(Command::Fold(fold.0, fold.1), now);
-                are_changed = true;
+                self.edit(Command::Fold(fold.0, fold.1));
             }
         }
         for &(head, last) in &folds {
             if !is_folded(&self.editor, &(head, last)) {
                 let rows = 1;
-                self.run_keeping_scroll(Command::FoldTall { head, last, rows }, now);
-                are_changed = true;
+                self.edit(Command::FoldTall { head, last, rows });
             }
         }
         self.asked_folds = folds;
-        if are_changed {
-            let top = self.editor.row_at(top_position) as f64 + row_part;
-            self.shift((0.0, top - self.editor.top()));
-        }
     }
 
     /// Состояние показа, с которым файл откроют снова.
@@ -634,6 +682,7 @@ impl OpenText {
     ) {
         let row_range = self.row_range();
         let mut shift = (0.0, 0.0);
+        self.landing = None;
         if cell_delta != 0.0 {
             let cell_range = self.cell_range(page, cell_delta);
             shift.0 = self.horizontal.scroll_by(cell_delta, cell_range, now);
@@ -646,6 +695,7 @@ impl OpenText {
 
     /// Ползунок полосы `scrollbar` тянут на высоте `y` области.
     pub(super) fn drag_bar(&mut self, y: f64, scrollbar: ScrollbarGeometry, now: Instant) {
+        self.landing = None;
         let row_shift = self.vertical.drag_bar(y, scrollbar, self.editor.top(), now);
         self.shift((0.0, row_shift));
     }
@@ -667,6 +717,7 @@ impl OpenText {
         views: &ViewReader,
         now: Instant,
     ) {
+        self.landing = None;
         let grid = self.row_layout(rect, now, views).grid;
         let page = grid.page(rect);
         let (horizontal_input, vertical_input) = wheel_by_axis(
@@ -759,7 +810,7 @@ impl OpenText {
 
         VisibleSize {
             columns,
-            page_rows: (rect.area().height / layout.grid.line).max(1) as f64,
+            page_rows: page_rows(rect.area().height, layout.grid.line) as f64,
             wrap_width: match self.is_wrapped(views) {
                 // Последняя ячейка остаётся курсору в конце ряда.
                 true => (columns as usize - 1).max(1),
@@ -865,6 +916,7 @@ impl ComputeView<Viewport> for OpenText {
                 .collect(),
             grid: layout.grid,
             total: self.editor.rows(),
+            max_top: self.max_top(),
         }
     }
 }

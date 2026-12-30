@@ -1,6 +1,6 @@
 == начало
   вкладки: a.ts* shape.ts
-  текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
+  текст a.ts: "const word1 = 1;\nconst word2 = 2;\nconst word3 = 3;\nconst word4 = 4;\nconst word5 = 5;\nconst word6 = 6;\nconst word7 = 7;\nconst word8 = 8;\nconst word9 = 9;\nconst word10 = 10;\nconst word11 = 11;\nconst word12 = 12;\nconst word13 = 13;\nconst word14 = 14;\nconst word15 = 15;\nconst word16 = 16;\nconst word17 = 17;\nconst word18 = 18;\nconst word19 = 19;\nconst word20 = 20;\nconst word21 = 21;\nconst word22 = 22;\nconst word23 = 23;\nconst word24 = 24;\nconst word25 = 25;\nconst word26 = 26;\nconst word27 = 27;\nconst word28 = 28;\nconst word29 = 29;\nconst word30 = 30;\nconst word31 = 31;\nconst word32 = 32;\nconst word33 = 33;\nconst word34 = 34;\nconst word35 = 35;\nconst word36 = 36;\nconst word37 = 37;\nconst word38 = 38;\nconst word39 = 39;\nconst word40 = 40;\nconst word41 = 41;\nconst word42 = 42;\nconst word43 = 43;\nconst word44 = 44;\nconst word45 = 45;\nconst word46 = 46;\nconst word47 = 47;\nconst word48 = 48;\nconst word49 = 49;\nconst word50 = 50;\nconst word51 = 51;\nconst word52 = 52;\nconst word53 = 53;\nconst word54 = 54;\nconst word55 = 55;\nconst word56 = 56;\nconst word57 = 57;\nconst word58 = 58;\nconst word59 = 59;\nconst word60 = 60;\n"
   курсоры a.ts: 0:0
   текст shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
   курсоры shape.ts: 0:0
@@ -23,7 +23,7 @@
   указатель: nw-resize
   окно: заголовок "scene - PepeCode"
   работы: 
-  файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
+  файл a.ts: "const word1 = 1;\nconst word2 = 2;\nconst word3 = 3;\nconst word4 = 4;\nconst word5 = 5;\nconst word6 = 6;\nconst word7 = 7;\nconst word8 = 8;\nconst word9 = 9;\nconst word10 = 10;\nconst word11 = 11;\nconst word12 = 12;\nconst word13 = 13;\nconst word14 = 14;\nconst word15 = 15;\nconst word16 = 16;\nconst word17 = 17;\nconst word18 = 18;\nconst word19 = 19;\nconst word20 = 20;\nconst word21 = 21;\nconst word22 = 22;\nconst word23 = 23;\nconst word24 = 24;\nconst word25 = 25;\nconst word26 = 26;\nconst word27 = 27;\nconst word28 = 28;\nconst word29 = 29;\nconst word30 = 30;\nconst word31 = 31;\nconst word32 = 32;\nconst word33 = 33;\nconst word34 = 34;\nconst word35 = 35;\nconst word36 = 36;\nconst word37 = 37;\nconst word38 = 38;\nconst word39 = 39;\nconst word40 = 40;\nconst word41 = 41;\nconst word42 = 42;\nconst word43 = 43;\nconst word44 = 44;\nconst word45 = 45;\nconst word46 = 46;\nconst word47 = 47;\nconst word48 = 48;\nconst word49 = 49;\nconst word50 = 50;\nconst word51 = 51;\nconst word52 = 52;\nconst word53 = 53;\nconst word54 = 54;\nconst word55 = 55;\nconst word56 = 56;\nconst word57 = 57;\nconst word58 = 58;\nconst word59 = 59;\nconst word60 = 60;\n"
   файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
 == колесо надпись "TypeScript · подложной сервер 2" вниз 3
   указатель: pointer

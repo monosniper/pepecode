@@ -6,10 +6,8 @@
     inlay_hints = off
     server.typescript = tsls --stdio
 программы git curl
-файл a.ts
-    const word = "abc";
-    word
-    import { Shape } from "./shape";
+файл a.ts повтор 60
+    const word{n} = {n};
 файл shape.ts
     export class Shape { static count(n: number) { return n; } }
 сеанс

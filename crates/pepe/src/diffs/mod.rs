@@ -109,6 +109,7 @@ impl Component for Diffs {
         ViewTypeId::Repository,
         ViewTypeId::AuthorsColumn,
         ViewTypeId::Style,
+        ViewTypeId::Place,
     ];
     type Msg = DiffsMsg;
     type Event = crate::exec::Never;
@@ -207,8 +208,17 @@ impl Component for Diffs {
                 let pages: Vec<PathBuf> = self.comparison.ids().into_iter().collect();
                 for page in pages {
                     self.edit_comparison(&page, cx, |comparison| comparison.update_rows(style));
+                    self.keep_filled(&page, cx);
                 }
             }
+            ViewId::Place(PlaceId {
+                area:
+                    AreaKey {
+                        component: ComponentId::Diffs,
+                        area: AreaId::Viewer(page),
+                    },
+                ..
+            }) => self.keep_filled(page, cx),
             _ => {}
         }
     }

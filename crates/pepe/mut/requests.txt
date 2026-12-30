@@ -175,9 +175,9 @@
 +        if false {
 
 # requests.36 свёртки неизменённого сдвигают верх текста
-@ texts/open.rs
--        if are_changed {
-+        if false {
+@ ../../core/src/editor/mod.rs
+-                self.keep_top(|editor| editor.fold_tall(head, last, rows))
++                self.fold_tall(head, last, rows)
 
 # requests.37 запись о запросе стирается, пока он открывается
 @ session/reviews.rs

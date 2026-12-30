@@ -75,8 +75,8 @@
 
 # preview.20.17 доля прокрутки - по видимым рядам, а не по всем
 @ preview/paint.rs
--    let last_row = (viewport.total.saturating_sub(1)).max(1) as f32;
-+    let last_row = (viewport.rows.len().saturating_sub(1)).max(1) as f32;
+-    (top / viewport.max_top.max(1.0)).clamp(0.0, 1.0) as f32
++    (top / viewport.rows.len().max(1) as f64).clamp(0.0, 1.0) as f32
 
 # preview.20.18 сброс включает выключенный предпросмотр
 @ preview/mod.rs

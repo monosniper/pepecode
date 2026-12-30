@@ -15,7 +15,7 @@ use pepe_ui::{
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
-    harness::{HEIGHT, Harness, TITLE_BUTTON_Y, WIDTH, in_both_orders, window},
+    harness::{HEIGHT, Harness, ROW_HEIGHT, TITLE_BUTTON_Y, WIDTH, in_both_orders, window},
     probes::{DRAWER, ObserverLog, ObserverProbeMsg, TREE},
 };
 use crate::{
@@ -622,12 +622,14 @@ fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
             x: 10.0,
             ..bar_point(1e4)
         });
-        assert_eq!(text_top(h, "a.txt"), 200.0);
+        // Последний из 201 ряда стоит у нижнего края.
+        let last_top = 201.0 - (place.height / ROW_HEIGHT).floor();
+        assert_eq!(text_top(h, "a.txt"), last_top);
         h.exec.release(bar_point(1e4), Button::Left);
         h.exec.move_pointer(bar_point(5.0));
         assert_eq!(
             (text_top(h, "a.txt"), h.caret_position("a.txt")),
-            (200.0, initial_caret)
+            (last_top, initial_caret)
         );
         // Когда указатель ушёл, полоса исчезает, как после прокрутки.
         h.exec.move_pointer(cell_point(h, "a.txt", 0, 3));
