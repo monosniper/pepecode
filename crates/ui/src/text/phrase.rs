@@ -738,11 +738,11 @@ pub fn shown(value: impl Display) -> Arc<str> {
     value.to_string().into()
 }
 
-/// Названия действий через запятую; кавычки вокруг всего списка ставит фраза.
+/// Названия действий в кавычках через запятую.
 pub(super) fn act_names(acts: &[KeyAction]) -> String {
-    let names: Vec<_> = acts.iter().map(|act| act.name()).collect();
+    let names: Vec<_> = acts.iter().map(|act| format!("\"{act}\"")).collect();
 
-    names.join("\", \"")
+    names.join(", ")
 }
 
 /// Перечень через `separator`.

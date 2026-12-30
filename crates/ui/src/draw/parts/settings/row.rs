@@ -569,7 +569,38 @@ fn paint_stacked_texts(
         .text(&caption.in_frame(caption_frame), theme.dim);
 }
 
-/// Рисует выбор из списка: `is_selected` - строка выбрана клавишами, `is_open` - список раскрыт.
+/// Рисует переключатель от точки (`left`, `top`): цвета рамки, дорожки и ручки.
+fn paint_switch(
+    painter: &mut Painter,
+    (left, top): (f32, i32),
+    is_on: bool,
+    (border_color, track_color, knob_color): (u32, u32, u32),
+) {
+    let scale = painter.style.scale;
+    let (width, height) = (SWITCH.0 * scale.ui, scale.size(SWITCH.1));
+    painter.bordered_rect(
+        (left, left + width),
+        (top, height),
+        (height as f32 / 2.0, scale.ui.max(1.0)),
+        (border_color, track_color),
+    );
+    let inset = scale.size(3.0);
+    let knob_height = height - 2 * inset;
+    let knob_size = knob_height as f32;
+    let knob_left = match is_on {
+        true => left + width - inset as f32 - knob_size,
+        false => left + inset as f32,
+    };
+    painter.out.round(
+        (knob_left, knob_left + knob_size),
+        (top + inset as i32, knob_height),
+        knob_size / 2.0,
+        knob_color,
+    );
+}
+
+/// Рисует выбор из списка: `is_focused` - строка выбрана клавишами, `is_open` - список раскрыт,
+/// `is_hovered` - указатель на выборе.
 fn paint_select(
     painter: &mut Painter,
     value: &SelectValue,
@@ -681,21 +712,8 @@ pub(super) fn paint_control(
             painter.write_row(reason, reason_row, Fit::CutEnd, theme.dim);
             let track_color = blend(theme.background, theme.text, FILL_HOVER);
             let switch_border = blend(theme.background, theme.text, HAIRLINE_ALPHA);
-            painter.bordered_rect(
-                (switch_left, right),
-                (switch_top, switch_height),
-                (switch_height as f32 / 2.0, border),
-                (switch_border, track_color),
-            );
-            let inset = scale.size(3.0);
-            let knob_height = switch_height - 2 * inset;
-            let (knob_left, knob_size) = (switch_left + inset as f32, knob_height as f32);
-            painter.out.round(
-                (knob_left, knob_left + knob_size),
-                (switch_top + inset as i32, knob_height),
-                knob_size / 2.0,
-                theme.disabled,
-            );
+            let colors = (switch_border, track_color, theme.disabled);
+            paint_switch(painter, (switch_left, switch_top), false, colors);
         }
         Control::Toggle(is_on) | Control::Tile(is_on) => {
             let (switch_width, switch_height) = (SWITCH.0 * ui, scale.size(SWITCH.1));
@@ -723,25 +741,8 @@ pub(super) fn paint_control(
             } else {
                 theme.control
             };
-            painter.bordered_rect(
-                (left, left + switch_width),
-                (switch_top, switch_height),
-                (switch_height as f32 / 2.0, border),
-                (switch_border_color, track_color),
-            );
-            let inset = scale.size(3.0);
-            let knob_height = switch_height - 2 * inset;
-            let knob_size = knob_height as f32;
-            let knob_left = match is_on {
-                true => left + switch_width - inset as f32 - knob_size,
-                false => left + inset as f32,
-            };
-            painter.out.round(
-                (knob_left, knob_left + knob_size),
-                (switch_top + inset as i32, knob_height),
-                knob_size / 2.0,
-                knob_color,
-            );
+            let colors = (switch_border_color, track_color, knob_color);
+            paint_switch(painter, (left, switch_top), *is_on, colors);
         }
         Control::Button(label) => {
             let fill = if is_hovered {

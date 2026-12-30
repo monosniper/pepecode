@@ -133,6 +133,10 @@ impl HoverCard {
                     parts.push(CardPart::Doc(lines));
                 }
                 (CardBlock::Code(row), last_part) => {
+                    // Строк больше предела карточка не покажет.
+                    if matches!(&last_part, Some(CardPart::Code(code)) if code.len() >= MAX_LINES) {
+                        continue;
+                    }
                     let colors: Arc<[Span]> = row.colors.into();
                     let lines = wrap_code((fonts, scale), row.text, inner_width);
                     let lines = lines.into_iter().map(|line| (line, Arc::clone(&colors)));

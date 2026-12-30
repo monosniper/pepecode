@@ -183,7 +183,7 @@ impl InlinePainter<'_> {
         let old = change.old.start + (line - change.new.start);
         let (new_text, old_text) = (Lines::get(&self.new, line), Lines::get(&self.diff.old, old));
 
-        word_changes(&new_text, &old_text).0
+        word_changes(&old_text, &new_text).1
     }
 
     /// Рисует прежние строки изменения `change`, начиная с точки `top`, в области высотой `height`.

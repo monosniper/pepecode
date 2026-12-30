@@ -13,6 +13,12 @@ use crate::{
     text::{Phrase, UiText, t},
 };
 
+/// Кнопки замены справа налево и их надписи.
+const REPLACE_BUTTONS: [(FindButton, UiText); 2] = [
+    (FindButton::ReplaceAll, UiText::ReplaceAll),
+    (FindButton::Replace, UiText::Replace),
+];
+
 /// На что можно нажать в окошке поиска.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindSpot {
@@ -137,12 +143,12 @@ impl FindLayout {
             right -= painter.scaled(GAP);
         }
         let expand = button_at(left + painter.scaled(LEFT));
-        let field_left = expand.right() + painter.scaled(8.0);
+        let field_left = expand.right() + painter.scaled(FIELD_GAP);
         let counter_padding = painter.scaled(12.0);
         let min_counter_width = painter.width(Face::Small, t(MIN_COUNTER_TEXT)) + counter_padding;
         let text_width = painter.width(Face::Small, &text) + counter_padding;
         // Ошибка длиннее обычного счётчика уступает место полю и переключателям.
-        let fixed_width = painter.scaled(MIN_FIELD + 8.0 + GAP) + switches_width(scale);
+        let fixed_width = painter.scaled(MIN_FIELD + FIELD_GAP + GAP) + switches_width(scale);
         let max_counter_width = (right - field_left - fixed_width).max(min_counter_width);
         let counter_width = (min_counter_width.max(text_width))
             .min(max_counter_width)
@@ -152,15 +158,12 @@ impl FindLayout {
         let switches_left = counter.0 - painter.scaled(GAP) - switches_width(scale);
         let field = (
             field_left,
-            (switches_left - painter.scaled(8.0) - field_left).max(0.0),
+            (switches_left - painter.scaled(FIELD_GAP) - field_left).max(0.0),
         );
         let replace = has_replace_row.then(|| {
             let mut right = rect.right() - painter.scaled(RIGHT);
             let mut replace_buttons = [rect; 2];
-            for (button, label) in replace_buttons
-                .iter_mut()
-                .zip([UiText::ReplaceAll, UiText::Replace])
-            {
+            for (button, (_, label)) in replace_buttons.iter_mut().zip(REPLACE_BUTTONS) {
                 let width = painter.solid_width(BUTTON, (None, t(label), None));
                 *button = Rect {
                     left: right - width,
@@ -180,7 +183,7 @@ impl FindLayout {
             (
                 (
                     field_left,
-                    (right - painter.scaled(8.0) - field_left).max(0.0),
+                    (right - painter.scaled(FIELD_GAP) - field_left).max(0.0),
                 ),
                 replace_buttons,
             )
@@ -237,9 +240,7 @@ impl FindLayout {
         });
         let switches = self.switches.iter();
         let replace = self.replace.iter().flat_map(|(_, buttons)| {
-            [FindButton::ReplaceAll, FindButton::Replace]
-                .into_iter()
-                .zip(*buttons)
+            (REPLACE_BUTTONS.map(|(button, _)| button).into_iter()).zip(*buttons)
         });
         let mut parts = [(FindButton::Expand, self.expand)]
             .into_iter()
@@ -327,11 +328,7 @@ impl FindLayout {
             border,
             border_color,
         );
-        let labels = [
-            (FindButton::ReplaceAll, UiText::ReplaceAll),
-            (FindButton::Replace, UiText::Replace),
-        ];
-        for (rect, (button, label)) in replace_buttons.into_iter().zip(labels) {
+        for (rect, (button, label)) in replace_buttons.into_iter().zip(REPLACE_BUTTONS) {
             if rect.height == 0 {
                 continue;
             }
@@ -384,6 +381,8 @@ pub(crate) const EDGE_GAP: f32 = 22.0;
 pub(crate) const BUTTON: f32 = 24.0;
 pub(crate) const GAP: f32 = 4.0;
 /// Ширина поля, которую в узкой области не занимает счётчик.
+/// Промежуток между полем и соседними кнопками.
+const FIELD_GAP: f32 = 8.0;
 const MIN_FIELD: f32 = 60.0;
 /// Надпись, по которой меряется наименьшее место счётчика: от числа найденного оно почти не
 /// меняется.

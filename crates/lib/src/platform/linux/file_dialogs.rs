@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(reason.detail.as_deref(), Some("нет службы"));
         assert_eq!(
             reason.of(UiText::NoFileDialog).to_string(),
-            "системное окно выбора не открылось: нужен xdg-desktop-portal"
+            "системное окно выбора не открылось: требуется xdg-desktop-portal"
         );
     }
 

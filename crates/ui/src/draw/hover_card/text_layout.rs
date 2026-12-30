@@ -199,13 +199,14 @@ impl TextSetter<'_> {
                 continue;
             }
             let label_column = *label_column.get_or_insert_with(|| {
-                let rows = (blocks[block_index..].iter())
-                    .take_while(|block| matches!(block.kind, BlockKind::Row(_)));
-                let widths = rows.map(|row| {
-                    let label = split_into_cells(&styled_runs(row)).swap_remove(0);
+                let blocks = &blocks[block_index..];
+                let widths = blocks[..crate::markdown::table_len(blocks).max(1)]
+                    .iter()
+                    .map(|row| {
+                        let label = split_into_cells(&styled_runs(row)).swap_remove(0);
 
-                    self.run_width(&label)
-                });
+                        self.run_width(&label)
+                    });
                 let width = widths.fold(0.0, f32::max) + self.px(info_style.cell);
 
                 width.min(max_width / 2.0)

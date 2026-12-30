@@ -139,6 +139,10 @@ impl Document {
                 Some(wide_block) => wide_block.content_x(x),
                 None => x,
             };
+            // Ширины кусков нужны только строке под указателем.
+            if !contains(line_x, f32::MIN, f32::INFINITY, line.top, line.height) {
+                continue;
+            }
             let contains_point = |left, width| contains(line_x, left, width, line.top, line.height);
             let mut edges = None::<(f32, f32)>;
             for run in &line.runs {

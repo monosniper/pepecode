@@ -494,6 +494,10 @@ impl Canvas<'_> {
         (from, sweep): (f32, f32),
         color: u32,
     ) {
+        // Иначе у пустой дуги закрасится точка, которая стоит ровно в её начале.
+        if sweep <= 0.0 {
+            return;
+        }
         let outer_radius = radius + thickness;
         let rows = (y - outer_radius).floor() as i32..(y + outer_radius).ceil() as i32;
         let (left, right) = (
@@ -699,7 +703,7 @@ pub fn blend(background: u32, foreground: u32, alpha: u32) -> u32 {
     mix_channels(0xff00ff) | mix_channels(0x00ff00)
 }
 
-/// Полвысоты зигзага и толщина волнистой черты при масштабе `scale`.
+/// Размах зигзага, он же половина его периода, и толщина волнистой черты при масштабе `scale`.
 fn squiggle_size(scale: f32) -> (i32, usize) {
     (
         (2.0 * scale).round().max(2.0) as i32,

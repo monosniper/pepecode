@@ -61,7 +61,7 @@ fn main() {
     }
     out += "        }\n    }\n}\n";
     let out_directory = PathBuf::from(env::var("OUT_DIR").unwrap());
-    fs::write(out_directory.join("icons.rs"), out).unwrap();
+    fs::write(out_directory.join("icons.rs"), out).expect("запись icons.rs");
 
     let languages = languages();
     let owners = languages.iter().cloned().chain(other_files());

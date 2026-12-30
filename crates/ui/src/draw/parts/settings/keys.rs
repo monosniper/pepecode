@@ -581,6 +581,10 @@ fn paint_row(
             .round((left, left + width), (top, height), 4.0 * ui, fill);
     }
     let surface = fill.unwrap_or(theme.background);
+    let hovered_chip = match hovered_key {
+        Some(KeySpot::Chip(line, chip) | KeySpot::Remove(line, chip)) => Some((line, chip)),
+        _ => None,
+    };
     let name_left = left + ROW_PAD * ui;
     let mut chip_left = layout.chips_left;
     let problem_width = match row.problem {
@@ -615,7 +619,7 @@ fn paint_row(
             state: chip.state,
             at: (chip_left, layout.chip_top),
             surface,
-            hovered: matches!(hovered_key, Some(KeySpot::Chip(hovered_line, hovered_chip) | KeySpot::Remove(hovered_line, hovered_chip)) if (hovered_line, hovered_chip) == (index, chip_index)),
+            hovered: hovered_chip == Some((index, chip_index)),
             remove_hovered: hovered_key == Some(KeySpot::Remove(index, chip_index)),
             removable: true,
             max_width: *width,

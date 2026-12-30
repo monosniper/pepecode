@@ -128,7 +128,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             )
         }
         Phrase::SavedTo(path) => write!(f, "Сохранено · {path}"),
-        Phrase::NeedsService(service) => write!(f, "нужен {service}"),
+        Phrase::NeedsService(service) => write!(f, "требуется {service}"),
         Phrase::ClipboardNeeds(system) => write!(f, "буфер обмена работает только под {system}"),
         Phrase::TargetIsEdited(path) => write!(
             f,
@@ -682,7 +682,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ChangedActs(count) => write!(f, "Изменённые · {count}"),
         Phrase::KeyErrors(count) => write!(f, "Ошибки · {count}"),
         Phrase::NothingOn(shortcut) => write!(f, "На {shortcut} ничего нет"),
-        Phrase::ShortcutTakenBy(acts) => write!(f, "Уже у \"{}\"", act_names(&acts)),
+        Phrase::ShortcutTakenBy(acts) => write!(f, "Уже у {}", act_names(&acts)),
         Phrase::WorksHere { context, act } => {
             write!(f, "{context} работает это, в остальных местах - \"{act}\"")
         }
@@ -693,7 +693,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::TakenBy(act) => write!(f, "занято: \"{act}\""),
         Phrase::NeighborHas { context, act } => write!(f, "{context}: \"{act}\""),
         Phrase::TakenFrom { shortcut, acts } => {
-            write!(f, "{shortcut} снято с \"{}\"", act_names(&acts))
+            write!(f, "{shortcut} снято с {}", act_names(&acts))
         }
         Phrase::ChangedCount(count) => write!(f, "Изменено: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Устарело.** {text}"),

@@ -643,7 +643,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ChangedActs(count) => write!(f, "Changed · {count}"),
         Phrase::KeyErrors(count) => write!(f, "Errors · {count}"),
         Phrase::NothingOn(shortcut) => write!(f, "{shortcut} isn't assigned"),
-        Phrase::ShortcutTakenBy(acts) => write!(f, "Already used by \"{}\"", act_names(&acts)),
+        Phrase::ShortcutTakenBy(acts) => write!(f, "Already used by {}", act_names(&acts)),
         Phrase::WorksHere { context, act } => {
             write!(f, "Used for this {context}, for \"{act}\" elsewhere")
         }
@@ -654,7 +654,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::TakenBy(act) => write!(f, "used by \"{act}\""),
         Phrase::NeighborHas { context, act } => write!(f, "{context}: \"{act}\""),
         Phrase::TakenFrom { shortcut, acts } => {
-            write!(f, "{shortcut} removed from \"{}\"", act_names(&acts))
+            write!(f, "{shortcut} removed from {}", act_names(&acts))
         }
         Phrase::ChangedCount(count) => write!(f, "Changed: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Deprecated.** {text}"),

@@ -503,7 +503,7 @@ language.rust = on
 # check.my-rule.enabled = off
 
 # Клавиши: key.<действие> = сочетания через запятую, none - без сочетания. Пишутся только
-# отличия от умолчаний; вкладка Клавиши экрана настроек пишет их сама. Сочетание - модификаторы
+# отличия от умолчаний; раздел Клавиши экрана настроек пишет их сам. Сочетание - модификаторы
 # Ctrl, Alt, Shift, Super и клавиша через плюс; буквы латиницей, знаки именами: Comma, Period,
 # Slash, Semicolon, Quote, BracketLeft, BracketRight, Backslash, Minus, Equal, Backquote, Space;
 # стрелки Left, Right, Up, Down; PageUp, PageDown; цифровой блок Num0-Num9, NumAdd, NumSubtract,
@@ -781,7 +781,7 @@ done
         UiText::WorkCommitting => "Коммит",
         UiText::NoCommitMessage => "напишите сообщение коммита",
         UiText::NothingStaged => "в индексе ничего нет: добавьте файлы",
-        UiText::ConflictsRemain => "сначала решите конфликты",
+        UiText::ConflictsRemain => "сначала разрешите конфликты",
         UiText::CommitRefusedByHook => "Коммит не создан: отказал хук",
         UiText::CommitFailed => "Коммит не создан",
         UiText::CommitKept => "Сообщение и индекс сохранены",
@@ -866,7 +866,7 @@ done
         UiText::NextConflict => "Следующий конфликт",
         UiText::TakeToResult => "Взять в результат",
         UiText::RefuseChange => "Отказаться от этого изменения",
-        UiText::SolveFirst => "Сначала решите все конфликты",
+        UiText::SolveFirst => "Сначала разрешите все конфликты",
         UiText::ConflictsSolved => "Все конфликты решены: осталось закоммитить",
         UiText::GroupSincePoint => "Изменены с точки",
         UiText::SinceCommit => "С последнего коммита",
