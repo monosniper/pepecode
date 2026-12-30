@@ -467,10 +467,13 @@ fn cards_hold_long_texts() {
     for draw in [
         &(|painter: &mut Painter| {
             let toasts = [toast.clone(), toast.clone()];
-            let layout = ToastsLayout::new(painter, &toasts);
+            let layout = ToastsLayout::new(painter, &toasts, (430.0, 700.0));
             layout.paint(painter, &toasts, (10, 10), None);
         }) as &dyn Fn(&mut Painter),
-        &|painter| UpdateCardLayout::new(painter, &update).paint(painter, &update, (10, 10), None),
+        &|painter| {
+            let layout = UpdateCardLayout::new(painter, &update, (440.0, 700.0));
+            layout.paint(painter, &update, (10, 10), None);
+        },
         &|painter| card.draw_below(painter, area((200, 20)), area(size)),
     ] {
         let (list, faults) = drawn(size, draw);

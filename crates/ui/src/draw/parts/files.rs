@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use pepe_core::Tree;
 
 use super::{
-    FieldState, GhostButton, Painter, RowBackground, RowState, Surface, status_letter, visible_rows,
+    FieldState, GhostButton, Painter, RowBackground, RowState, Surface, button::narrowed,
+    status_letter, visible_rows,
 };
 use crate::draw::{
     DrawList, Face, FieldLayout, Fit, Fonts, HAIRLINE_ALPHA, Icon, NameColors, PixelRect, Rect,
@@ -47,11 +48,17 @@ impl FilesHeaderLayout {
             height: button_side,
         };
         let mut left = SPACE * ui;
-        let segments = header.segments.iter().map(|(label, count)| {
+        let widths = header.segments.iter().map(|(label, count)| {
             let mut width = 2.0 * SEGMENT_PAD * ui + fonts.width(Face::Label, label, scale);
             if let Some(count) = count {
                 width += GAP * ui + fonts.width(Face::Small, &count.to_string(), scale);
             }
+
+            width
+        });
+        let gaps = 2.0 * ui * header.segments.len().saturating_sub(1) as f32;
+        let widths = narrowed(widths.collect(), width as f32 - 2.0 * left - gaps);
+        let segments = widths.into_iter().map(|width| {
             // Ширина считается как разность краёв, чтобы место кнопки точно продолжало предыдущее.
             let right = left + width;
             let rect = button(left, right - left);

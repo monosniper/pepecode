@@ -329,7 +329,13 @@ impl RequestsLayout {
         });
         let left = rect.left + painter.scaled(PAD);
         let right = rect.right() - painter.scaled(PAD);
-        let right = Self::paint_aside(painter, row.aside, right, (top, height), (faint, fill));
+        let right = Self::paint_aside(
+            painter,
+            row.aside,
+            (left, right),
+            (top, height),
+            (faint, fill),
+        );
         let title_padding = scale.size(PAD) as i32;
         let line = height / 2 - title_padding as usize;
         let title_rows = (top + title_padding, line);
@@ -381,11 +387,12 @@ impl RequestsLayout {
         painter.write_row((face, text), row, Fit::CutEnd, color);
     }
 
-    /// Рисует у края `right` то, что стоит в строке справа, и возвращает правый край её текста.
+    /// Рисует у правого края строки то, что в ней стоит справа, и возвращает правый край её текста.
+    /// Отказу достаётся не больше половины строки: остальное - названию.
     fn paint_aside(
         painter: &mut Painter,
         aside: RequestAside,
-        right: f32,
+        (row_left, right): (f32, f32),
         (top, height): (i32, usize),
         (faint, row_fill): (u32, u32),
     ) -> f32 {
@@ -401,7 +408,8 @@ impl RequestsLayout {
                 left
             }
             RequestAside::Refusal(icon, text) => {
-                let text_left = right - painter.width(Face::Caption, text);
+                let max_width = ((right - row_left) / 2.0).max(0.0);
+                let text_left = right - painter.width(Face::Caption, text).min(max_width);
                 let left = text_left - gap - scale.icon(Size::S16);
                 painter.icon(icon, Size::S16, (left, top, height), faint);
                 let row = ((text_left, right), top, height);

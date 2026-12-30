@@ -76,6 +76,18 @@ pub(super) fn narrowed(widths: Vec<f32>, max_width: f32) -> Vec<f32> {
     widths.into_iter().map(|width| width.min(limit)).collect()
 }
 
+/// То же для высот надписей, которые стоят одна под другой: в низком месте строки теряют самые
+/// высокие.
+pub(super) fn narrowed_heights<const N: usize>(
+    heights: [usize; N],
+    max_height: usize,
+) -> [usize; N] {
+    let heights = heights.map(|height| height as f32).to_vec();
+    let heights = narrowed(heights, max_height as f32);
+
+    std::array::from_fn(|index| heights[index] as usize)
+}
+
 impl Painter<'_> {
     /// Рисует кнопку окошка без рамки.
     pub(super) fn plain_button(&mut self, button: PlainButton) {

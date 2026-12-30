@@ -3,7 +3,7 @@
 
 use super::{
     CHECK, DiffView, FilledButton, FilledButtonKind, GhostButton, Painter, RowBackground, RowState,
-    Surface,
+    Surface, button::narrowed,
 };
 use crate::{
     draw::{Face, Fit, FloatingShape, Icon, Item, PixelRect, Rect, Size, UiStyle},
@@ -182,9 +182,14 @@ impl RenamePreviewLayout {
         };
         let mut button_right = inner_right;
         let mut button_rects = [rect; 3];
-        for (index, label) in buttons.into_iter().enumerate().rev() {
+        let button_widths = buttons.iter().enumerate().map(|(index, label)| {
             let key = (index == 2).then_some(KeyAction::ListAccept);
-            let button_width = painter.solid_width(BUTTON, (None, label, key));
+
+            painter.solid_width(BUTTON, (None, label, key))
+        });
+        let gaps = 2.0 * painter.scaled(BUTTON_GAP);
+        let button_widths = narrowed(button_widths.collect(), inner_right - inner_left - gaps);
+        for (index, button_width) in button_widths.into_iter().enumerate().rev() {
             button_rects[index] = Rect {
                 left: button_right - button_width,
                 top: buttons_top,
@@ -546,7 +551,7 @@ fn paint_row(
         }
         RenameRow::Place { line, code, .. } => {
             let number = line.to_string();
-            let number_right = left + painter.scaled(LINE_NUMBER);
+            let number_right = (left + painter.scaled(LINE_NUMBER)).min(right);
             let number_row = row_of((left, number_right));
             painter.row_aside((Face::Small, &number), number_row, colors.faint);
             let code_left = number_right + painter.scaled(GAP);

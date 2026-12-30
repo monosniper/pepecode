@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pepe_lib::editor::split_tree::{PaneId, PaneLimits, PanePlaces, SplitTree};
 use pepe_ui::draw::{
     PixelRect, Scale,
-    layout::{PaneParts, SPACE},
+    layout::{MIN_PANE_HEIGHT, MIN_PANE_WIDTH, PaneParts, SPACE},
     parts::TAB_ROWS,
 };
 
@@ -12,10 +12,6 @@ use crate::exec::{
     view::{AreaId, AreaKey, Point, Rect},
 };
 
-/// Наименьшие ширина и высота панели до масштабирования. В высоту помещаются ряд вкладок, несколько
-/// строк текста и хлебные крошки.
-pub(crate) const MIN_PANE_WIDTH: f32 = 220.0;
-pub(crate) const MIN_PANE_HEIGHT: f32 = 140.0;
 /// Какая доля страницы у каждого её края открывает новую панель для брошенной вкладки.
 pub(crate) const EDGE_SHARE: f64 = 0.2;
 

@@ -471,6 +471,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             Phrase::Capitalized(failure)
         ),
         Phrase::More(count) => write!(f, "Ещё {count}"),
+        Phrase::ToastsWait(count) => {
+            let noun = plural(count, ["уведомление", "уведомления", "уведомлений"]);
+            let verb = plural(count, ["ждёт", "ждут", "ждут"]);
+            write!(f, "Ещё {count} {noun} {verb} места")
+        }
         Phrase::VersionOf(number, (year, month, day)) => {
             write!(f, "Версия {number} от {day} {} {year}", month_name(month))
         }
@@ -913,6 +918,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
         Phrase::NewCommits { number, count: 0 } => write!(f, "В !{number} сменились коммиты"),
         Phrase::NewCommits { number, count } => write!(f, "В !{number} новые коммиты: {count}"),
+        Phrase::RequestClosed(value) => write!(f, "MR !{value} закрыт"),
         Phrase::RequestIsFresh(value) => write!(f, "В !{value} нет ничего нового"),
         Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · файл не менялся в MR"),
         Phrase::SshWorks(value) => write!(f, "Ключ SSH работает · вход как {value}"),

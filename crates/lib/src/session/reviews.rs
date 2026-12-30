@@ -4,12 +4,16 @@
 
 use std::{ops::Range, path::Path};
 
-use crate::platform::bytes;
+use crate::{platform::bytes, session::projects::MAX_RECENT_PROJECTS};
 
 /// Файл просмотров в каталоге состояния.
 pub const REVIEWS_FILE: &str = "reviews";
 /// Сколько просмотров помнится.
 pub const MAX_REVIEWS: usize = 50;
+
+/// Файл каталога состояния о запросах, открытых вместо своих проектов: на строке ссылка на запрос и
+/// корень проекта.
+pub const OPEN_REVIEWS_FILE: &str = "open-reviews";
 
 const HEADER: &[u8] = b"review ";
 
@@ -57,6 +61,39 @@ pub fn with_review(content: &[u8], link: &str, text: &[u8]) -> Vec<u8> {
     }
 
     new_content
+}
+
+/// Ссылка и корень проекта в каждой строке файла открытых запросов.
+fn open_reviews(content: &[u8]) -> impl Iterator<Item = (&str, &[u8])> {
+    content.split(|&byte| byte == b'\n').filter_map(|line| {
+        let space = line.iter().position(|&byte| byte == b' ')?;
+
+        Some((
+            std::str::from_utf8(&line[..space]).ok()?,
+            &line[space + 1..],
+        ))
+    })
+}
+
+/// Ссылка на запрос, открытый вместо проекта `root`.
+pub fn open_review<'a>(content: &'a [u8], root: &Path) -> Option<&'a str> {
+    let root = bytes(root.as_os_str());
+
+    open_reviews(content).find_map(|(link, project)| (project == root).then_some(link))
+}
+
+/// Файл открытых запросов, где вместо проекта `root` открыт запрос `link`; `None` - открыт сам
+/// проект. Путь с переводом строки не запоминается: он разбил бы файл.
+pub fn with_open_review(content: &[u8], root: &Path, link: Option<&str>) -> Vec<u8> {
+    let root = bytes(root.as_os_str());
+    let own = link.filter(|_| !root.contains(&b'\n'));
+    let others = open_reviews(content).filter(|(_, project)| *project != root);
+    let lines = own.map(|link| (link, root)).into_iter().chain(others);
+
+    lines
+        .take(MAX_RECENT_PROJECTS)
+        .flat_map(|(link, project)| [link.as_bytes(), b" ", project, b"\n"].concat())
+        .collect()
 }
 
 /// Строки сеанса, пути которых перенесены из каталога `old_root` в `new_root`. Путь стоит в строке
@@ -145,6 +182,29 @@ mod tests {
             Some("tab /к/10\nhidden\n".as_bytes())
         );
         assert_eq!(review(&content, "https://h/a/-/merge_requests/1"), None);
+    }
+
+    #[test]
+    fn every_project_has_its_own_open_request() {
+        let (first, second) = (Path::new("/дом/а б"), Path::new("/дом/а"));
+        let content = with_open_review(b"", first, Some("https://h/1"));
+        let content = with_open_review(&content, second, Some("https://h/2"));
+        assert_eq!(open_review(&content, first), Some("https://h/1"));
+        assert_eq!(open_review(&content, second), Some("https://h/2"));
+        let content = with_open_review(&content, first, Some("https://h/3"));
+        assert_eq!(open_review(&content, first), Some("https://h/3"));
+        let content = with_open_review(&content, first, None);
+        assert_eq!(open_review(&content, first), None);
+        assert_eq!(open_review(&content, second), Some("https://h/2"));
+        let split = Path::new("/дом\n/а");
+        assert_eq!(with_open_review(&content, split, Some("л")), content);
+        let mut content = Vec::new();
+        for index in 0..=MAX_RECENT_PROJECTS {
+            let root = format!("/{index}");
+            content = with_open_review(&content, Path::new(&root), Some("л"));
+        }
+        assert_eq!(open_review(&content, Path::new("/0")), None, "давний");
+        assert_eq!(open_review(&content, Path::new("/1")), Some("л"));
     }
 
     #[test]

@@ -440,6 +440,10 @@ impl SettingsLayout {
             disabled: false,
         };
         painter.icon_button((Icon::X, theme.dim), ghost);
+        if let Body::Keys(view) = form.body {
+            let size = (width, height);
+            keys::paint_record_popup(painter, frame, (view, form.scroll), size, hovered);
+        }
         if let Some((list, layout)) = self.font_list(painter, form) {
             layout.paint(painter, list, hovered_part);
         }

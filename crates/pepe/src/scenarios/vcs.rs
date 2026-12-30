@@ -56,6 +56,8 @@ pub struct Git {
     pub review: Result<PathBuf, String>,
     /// Ответ GitLab о запросе; `Ok(None)` - токена нет.
     pub info: Result<Option<RequestInfo>, InfoRefusal>,
+    /// Запрос на сервере закрыт или слит.
+    pub is_request_closed: bool,
     /// Проекты запущенных окон.
     pub launches: Vec<PathBuf>,
     pub lfs: Lfs,
@@ -179,6 +181,14 @@ impl Git {
         self.info.clone()
     }
 
+    /// Закрыт ли запрос; связь и токен - те же, что у сведений `info`.
+    pub fn is_closed(&mut self, request: &MergeRequest) -> Result<Option<bool>, InfoRefusal> {
+        self.calls.push(format!("state {}", request.number));
+        let info = self.info.clone()?;
+
+        Ok(info.map(|_| self.is_request_closed))
+    }
+
     /// Голова запроса `prepared` и сведения `info`; без `prepared` связи нет.
     pub fn head(&mut self, request: &MergeRequest) -> Result<RequestHead, InfoRefusal> {
         self.calls.push(format!("head {}", request.number));
@@ -249,6 +259,7 @@ impl Default for Git {
             prepared: None,
             review: Err("копии нет".into()),
             info: Ok(None),
+            is_request_closed: false,
             launches: Vec::new(),
             lfs: Lfs::default(),
             objects: Objects::default(),

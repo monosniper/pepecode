@@ -592,8 +592,15 @@ impl GrepLayout {
         let right = rect.right() - painter.scaled(12.0);
         let action = (Face::Caption, t(UiText::SearchForIt));
         let key_width = painter.kbd_width(KeyAction::ListAccept);
-        let action_width = painter.width(action.0, action.1);
-        let key_left = right - action_width - painter.scaled(6.0) - key_width;
+        // В узкой плашке действию - не больше трети, а сочетания, которому нет места, не видно.
+        let room = (right - left).max(0.0);
+        let action_width = painter.width(action.0, action.1).min(room / 3.0);
+        let action_left = right - action_width;
+        let has_key = action_width + painter.scaled(6.0) + key_width <= room / 2.0;
+        let key_left = match has_key {
+            true => action_left - painter.scaled(6.0) - key_width,
+            false => action_left,
+        };
         let note = (Face::Caption, t(UiText::NothingFoundLooksLike));
         // Имя, которое предлагают искать, важнее надписи перед ним.
         let text_right = key_left - painter.scaled(12.0);
@@ -603,8 +610,10 @@ impl GrepLayout {
         let note_width = painter.write_row(note, note_row, Fit::CutEnd, theme.muted);
         let suggestion_row = row_of((left + note_width, text_right));
         painter.write_row(suggestion, suggestion_row, Fit::CutEnd, theme.text);
-        painter.kbd(KeyAction::ListAccept, (key_left, top, height), None);
-        let action_row = row_of((right - action_width, right));
+        if has_key {
+            painter.kbd(KeyAction::ListAccept, (key_left, top, height), None);
+        }
+        let action_row = row_of((action_left, right));
         painter.write_row(action, action_row, Fit::CutEnd, theme.text);
     }
 

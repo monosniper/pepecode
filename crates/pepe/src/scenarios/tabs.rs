@@ -5,6 +5,7 @@ use pepe_lib::editor::{
     split_tree::{PaneDivider, SplitTree},
     tabs::tab_row_count,
 };
+use pepe_ui::draw::layout::{MIN_PANE_HEIGHT, MIN_PANE_WIDTH};
 use pepe_ui::{
     draw::{
         Face, FontDatabase, Item,
@@ -26,9 +27,7 @@ use crate::{
         msg::LayoutMsg,
         view::{DEFAULT_PANEL_WIDTH, PANE_CORNERS, WindowLayout},
     },
-    panes::view::{
-        DropPreview, EDGE_SHARE, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, PaneRects, SplitLayout, Tabs,
-    },
+    panes::view::{DropPreview, EDGE_SHARE, PaneRects, SplitLayout, Tabs},
     popup::view::{OpenMenu, OpenMenuView},
 };
 

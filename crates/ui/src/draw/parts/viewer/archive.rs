@@ -20,8 +20,12 @@ impl Painter<'_> {
     /// `width`.
     pub fn unpack_button_rect(&self, width: usize, label: &str) -> Rect {
         let scale = self.style.scale;
-        let button_width = self.solid_width(archive::BUTTON, (None, label, None));
         let right = width as f32 - self.scaled(MARGIN + CARD_PAD);
+        // В узком просмотре кнопка делит карточку с именем пополам.
+        let half = ((right - self.scaled(MARGIN + CARD_PAD)) / 2.0).max(0.0);
+        let button_width = self
+            .solid_width(archive::BUTTON, (None, label, None))
+            .min(half);
         let button_height = scale.size(archive::BUTTON);
         let card_height = card_height(scale.ui);
 

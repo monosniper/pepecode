@@ -7,16 +7,25 @@ use std::sync::Arc;
 
 use pepe_core::{Buffer, diff::line_changes};
 use pepe_lib::{
-    session::reviews::{REVIEWS_FILE, moved, parse_ranges, ranges_text, review, with_review},
+    session::reviews::{
+        OPEN_REVIEWS_FILE, REVIEWS_FILE, moved, open_review, parse_ranges, ranges_text, review,
+        with_open_review, with_review,
+    },
     vcs::{merge_requests::GIT_NETWORK_TIMEOUT, objects::Object},
 };
 
-use super::{storage::parse_session, *};
+use super::{
+    storage::{AfterSave, parse_session},
+    *,
+};
 use crate::{
     changes::view::{UnfoldedLines, UnfoldedLinesView},
     files::view::PanelList,
     system::System,
-    vcs::{msg::PanelView, view::OpenedRequest},
+    vcs::{
+        msg::{PanelView, VcsMsg},
+        view::OpenedRequest,
+    },
 };
 
 /// Виды строк, которых нет в сеансе проекта: каталог копии, последний коммит запроса, показанная
@@ -38,6 +47,31 @@ pub(super) fn write(system: &dyn System, link: &str, text: &[u8]) -> bool {
     system.update_state(Path::new(REVIEWS_FILE), &|content| {
         with_review(content, link, text)
     })
+}
+
+/// Что открыто в окне проекта `root`: запрос на слияние `link` или сам проект.
+#[derive(Clone)]
+pub(super) struct OpenReview {
+    root: PathBuf,
+    link: Option<String>,
+}
+
+impl OpenReview {
+    /// То же для сравнения с записанным: файл состояния и содержимое.
+    pub(super) fn as_file(&self) -> (PathBuf, Vec<u8>) {
+        let text = with_open_review(b"", &self.root, self.link.as_deref());
+
+        (OPEN_REVIEWS_FILE.into(), text)
+    }
+
+    /// Записывает открытое; о других проектах помнят другие окна.
+    pub(super) fn write(&self, system: &dyn System) -> bool {
+        let (file, link) = (Path::new(OPEN_REVIEWS_FILE), self.link.as_deref());
+        let content = system.read_state(file).ok().flatten().unwrap_or_default();
+
+        open_review(&content, &self.root) == link
+            || system.update_state(file, &|content| with_open_review(content, &self.root, link))
+    }
 }
 
 /// Читает сеанс запроса; у запроса, который не смотрели, он пуст.
@@ -239,6 +273,68 @@ impl Session {
         text.extend(self.session_text(views, is_last));
 
         Some(text)
+    }
+
+    /// Что запомнить открытым перед `after_save`; `None` - проекта нет, или запрос прошлого запуска
+    /// ещё открывается.
+    pub(super) fn open_review(
+        &self,
+        after_save: &AfterSave,
+        views: &ViewReader,
+    ) -> Option<OpenReview> {
+        let project = self.project().filter(|_| !self.is_review_awaited)?;
+        let request = views.read::<OpenedRequest>(&());
+        let link = match after_save {
+            AfterSave::OpenProject(root) => (self.pending_review.as_ref())
+                .filter(|review| review.root == *root)
+                .map(|review| &review.link),
+            _ => request.map(|request| &request.link),
+        };
+
+        Some(OpenReview {
+            root: request.map_or(project, |request| &request.home).clone(),
+            link: link.cloned(),
+        })
+    }
+
+    /// Редактор запущен: возвращает запрос `link`, а без ссылки - записанный для проекта.
+    pub(super) fn restore_review(&mut self, link: Option<String>, cx: &mut Cx<Self>) {
+        let Some(root) = cx.read::<Project>(&()).cloned() else {
+            return;
+        };
+        self.is_review_awaited = true;
+        if let Some(link) = link {
+            return cx.send(VcsMsg::RestoreRequest(link));
+        }
+        let project = root.clone();
+        let query = Query::new(WorkQueue::Reads, move |system| {
+            let content = system.read_state(Path::new(OPEN_REVIEWS_FILE)).ok()??;
+
+            open_review(&content, &project).map(str::to_owned)
+        });
+        cx.query(query.in_slot(LEFT_REVIEW), move |answer| {
+            SessionMsg::LeftReviewRead {
+                root: root.clone(),
+                answer,
+            }
+        });
+    }
+
+    pub(super) fn left_review_read(
+        &mut self,
+        root: &PathBuf,
+        answer: Answer<Option<String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        if cx.read::<Project>(&()) != Some(root) {
+            return;
+        }
+        match answer {
+            Answer::Cached(Some(link)) | Answer::Fresh(Some(link)) => {
+                cx.send(VcsMsg::RestoreRequest(link));
+            }
+            _ => self.is_review_awaited = false,
+        }
     }
 
     /// Показывает компонентам прочитанный просмотр запроса.

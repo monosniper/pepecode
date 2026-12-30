@@ -33,10 +33,11 @@ pub(super) fn card(
         .map(|hover| card_rows(&hover.lines))
         .unwrap_or_default();
     let problem_row = problem.map(|problem| (problem.text.as_str(), problem.is_error));
+    let area = text_rect.area();
     let card = HoverCard::lay(
         &lines,
         problem_row,
-        text_rect.area().width,
+        (area.width, area.height),
         (style.scale, fonts),
     )?;
 

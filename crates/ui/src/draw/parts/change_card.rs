@@ -2,7 +2,7 @@
 
 use std::{ops::Range, sync::Arc};
 
-use super::{GhostButton, Painter};
+use super::{GhostButton, Painter, button::narrowed};
 use crate::draw::{
     Face, Fit, FloatingShape, Icon, Label, Line, LineColors, PixelRect, Rect, UiStyle,
 };
@@ -122,10 +122,13 @@ impl ChangeCardLayout {
         };
         let (gap, side) = (painter.scaled(GAP), painter.scaled(BUTTON));
         let close = button(rect.width - painter.scaled(PAD_RIGHT), side);
-        let revert_width = painter.labeled_width(Face::Label, card.revert_label);
-        let compare_width = painter.labeled_width(Face::Label, card.compare_label);
-        let compare = button(close.left - gap, compare_width);
-        let revert = button(compare.left - gap, revert_width);
+        let labels = [card.revert_label, card.compare_label];
+        let widths = labels.map(|label| painter.labeled_width(Face::Label, label));
+        // Подписям достаётся то, что осталось от полей и трёх кнопок со значками.
+        let arrows = 2.0 * (side + gap) + painter.scaled(PAD_LEFT + 1.5 * LINE_PAD) + gap;
+        let widths = narrowed(widths.to_vec(), close.left - 2.0 * gap - arrows);
+        let compare = button(close.left - gap, widths[1]);
+        let revert = button(compare.left - gap, widths[0]);
         let separator = revert.left - gap - painter.scaled(LINE_PAD / 2.0);
         let next = button(separator - painter.scaled(LINE_PAD), side);
         let previous = button(next.left - gap, side);

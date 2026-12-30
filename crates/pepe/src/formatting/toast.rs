@@ -19,7 +19,7 @@ use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
         input::{Button, CursorIcon, HitInfo, HitSpot, Input},
-        view::{Area, AreaKey, AreaKind, AreaView, Place, PlaceView, Point, Rect, Window},
+        view::{Area, AreaKind, AreaView, Place, PlaceView, Point, Rect},
     },
     settings_screen::msg::SettingsScreenMsg,
     status::view::STATUS_AREA,
@@ -29,7 +29,7 @@ use crate::{
         msg::{OutputState, VcsMsg},
         view::TOASTS_AREA,
     },
-    widget::with_measuring_pen,
+    widget::{corner_above, with_measuring_pen},
 };
 
 /// Что делает кнопка уведомления.
@@ -78,9 +78,14 @@ impl FormatToast {
         }])
     }
 
-    fn layout(&self, painter: &Painter) -> ToastsLayout {
-        self.with(|toasts| ToastsLayout::new(painter, toasts))
+    fn layout(&self, painter: &Painter, corner: (f32, f32)) -> ToastsLayout {
+        self.with(|toasts| ToastsLayout::new(painter, toasts, corner))
     }
+}
+
+/// Угол над строкой статуса, а если в нём уже стоят плашка обновления или уведомления git - над ними.
+fn corner(views: &mut TrackingReader) -> (f32, f32) {
+    corner_above(views, &[&TOASTS_AREA, &UPDATE_CARD, &STATUS_AREA])
 }
 
 impl ComputeView<Area> for FormatToast {
@@ -90,25 +95,11 @@ impl ComputeView<Area> for FormatToast {
 }
 
 impl ComputeView<Place> for FormatToast {
-    /// Над строкой статуса, а если в углу уже стоят плашка обновления или уведомления git - над
-    /// ними.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         views.read::<Style>(&());
-        let Some(window) = views.read::<Window>(&()).copied() else {
-            return PlaceView::default();
-        };
-        let mut top_of = |area: &AreaKey| {
-            let place = views.place(area).map(|(_, place)| place.rect);
-
-            place.filter(|rect| !rect.is_empty()).map(|rect| rect.y)
-        };
-        let bottom = top_of(&TOASTS_AREA)
-            .or_else(|| top_of(&UPDATE_CARD))
-            .or_else(|| top_of(&STATUS_AREA))
-            .unwrap_or(window.height);
-        let corner = (window.width as f32, bottom as f32);
+        let corner = corner(views);
         let rect = with_measuring_pen(views.style(), views.fonts(), |painter| {
-            self.layout(painter).place(painter, corner)
+            self.layout(painter, corner).place(painter, corner)
         });
 
         Rect::from(rect).into()
@@ -190,7 +181,9 @@ impl Formatting {
         let rect = views.place(&FORMAT_TOAST)?.1.rect;
         let at = (at.x - rect.x, at.y - rect.y);
         let (index, spot) = with_measuring_pen(views.style(), views.fonts(), |painter| {
-            toast.layout(painter).under(at)
+            toast
+                .layout(painter, corner(&mut views.as_tracking()))
+                .under(at)
         })?;
 
         Some(match spot {
@@ -220,7 +213,8 @@ impl Formatting {
         let painter = &mut Painter { out, style, fonts };
         let area = rect.area();
         toast.with(|toasts| {
-            ToastsLayout::new(painter, toasts).paint(
+            let corner = corner(&mut views.as_tracking());
+            ToastsLayout::new(painter, toasts, corner).paint(
                 painter,
                 toasts,
                 (area.left, area.top),

@@ -5,6 +5,8 @@ mod en;
 mod language;
 mod phrase;
 mod ru;
+#[cfg(test)]
+pub(crate) mod samples;
 mod wording;
 
 pub use language::{LanguageChoice, UiLanguage, language, set_language};
@@ -20,9 +22,22 @@ fn capitalized(text: &str) -> String {
     })
 }
 
-/// Текст интерфейса без подстановок.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UiText {
+macro_rules! define_texts {
+    ($($(#[$note:meta])* $text:ident,)*) => {
+        /// Текст интерфейса без подстановок.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum UiText {
+            $($(#[$note])* $text,)*
+        }
+
+        #[cfg(test)]
+        impl UiText {
+            pub(crate) const ALL: &[UiText] = &[$(UiText::$text,)*];
+        }
+    };
+}
+
+define_texts! {
     Settings,
     Files,
     StoredInFile,
