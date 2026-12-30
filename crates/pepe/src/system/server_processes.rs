@@ -6,7 +6,7 @@ use std::{
     iter,
     ops::ControlFlow,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{self, Receiver, Sender},
@@ -486,12 +486,17 @@ mod tests {
             documents: HashMap::new(),
             pending_requests: HashMap::new(),
             last_request_id: 7,
-            process: Some(Command::new("sleep").arg("30").spawn().unwrap()),
+            process: Some(
+                std::process::Command::new("sleep")
+                    .arg("30")
+                    .spawn()
+                    .unwrap(),
+            ),
         };
         let stubborn = connection.shut_down().unwrap();
         let methods: Vec<Value> = sent.iter().map(|it| it["method"].clone()).collect();
         assert_eq!(methods, ["shutdown", "exit"]);
-        let obedient = Command::new("true").spawn().unwrap();
+        let obedient = std::process::Command::new("true").spawn().unwrap();
         let started_at = Instant::now();
         end_after_grace(vec![obedient]);
         assert!(started_at.elapsed() < SHUTDOWN_GRACE);
