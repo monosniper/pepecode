@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    io::BufReader,
+    io::{self, BufReader},
     path::{Path, PathBuf},
     process::{ChildStdout, Command, Stdio},
     sync::{
@@ -34,8 +34,8 @@ pub struct FoundLines {
     pub lines: Vec<FoundLine>,
     /// Строк больше, чем в `lines`.
     pub is_truncated: bool,
-    /// Часть файлов не просмотрена: поток поиска запаниковал, git не перечислил файлы или без него
-    /// их слишком много.
+    /// Часть файлов не просмотрена: файл не прочитался, поток поиска запаниковал, git не перечислил
+    /// файлы или без него их слишком много.
     pub is_incomplete: bool,
 }
 
@@ -79,14 +79,15 @@ fn search_in(
     }
 }
 
-/// Строки файлов `files`, которые нашёл в них `search`, в порядке файлов, и признак,
-/// что один из потоков запаниковал и его файлы просмотрены не все. Файлы делятся на куски
-/// между потоками по числу ядер. Поток перестаёт читать, когда в его куске и всех предыдущих уже
-/// нашлось `max_lines` строк: первые `max_lines` по порядку файлов к этому времени найдены.
+/// Строки файлов `files`, которые нашёл в них `search`, в порядке файлов, и признак, что просмотрены
+/// не все: какой-то файл не прочитался (`search` вернул `None`) или один из потоков запаниковал.
+/// Файлы делятся на куски между потоками по числу ядер. Поток перестаёт читать, когда в его куске и
+/// всех предыдущих уже нашлось `max_lines` строк: первые `max_lines` по порядку файлов к этому
+/// времени найдены.
 pub(super) fn search_files(
     files: &[PathBuf],
     (max_lines, is_stale): (usize, &(dyn Fn() -> bool + Sync)),
-    search: impl Fn(&Path) -> Vec<FoundLine> + Sync,
+    search: impl Fn(&Path) -> Option<Vec<FoundLine>> + Sync,
 ) -> (Vec<FoundLine>, bool) {
     let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
     let chunk_size = files.len().div_ceil(thread_count).max(1);
@@ -104,16 +105,18 @@ pub(super) fn search_files(
                         .sum()
                 };
                 scope.spawn(move || {
-                    chunk
-                        .iter()
-                        .take_while(|_| !is_stale() && lines_so_far() < max_lines)
-                        .flat_map(|file| {
-                            let lines = search(file);
-                            line_counts[chunk_index].fetch_add(lines.len(), Ordering::Relaxed);
+                    let (mut chunk_lines, mut has_unread) = (Vec::new(), false);
+                    let searched_files =
+                        (chunk.iter()).take_while(|_| !is_stale() && lines_so_far() < max_lines);
+                    for file in searched_files {
+                        let lines = search(file);
+                        has_unread |= lines.is_none();
+                        let lines = lines.unwrap_or_default();
+                        line_counts[chunk_index].fetch_add(lines.len(), Ordering::Relaxed);
+                        chunk_lines.extend(lines);
+                    }
 
-                            lines
-                        })
-                        .collect::<Vec<_>>()
+                    (chunk_lines, has_unread)
                 })
             })
             .collect();
@@ -121,7 +124,10 @@ pub(super) fn search_files(
         let (mut lines, mut is_incomplete) = (Vec::new(), false);
         for worker in workers {
             match worker.join() {
-                Ok(found_lines) => lines.extend(found_lines),
+                Ok((found_lines, has_unread)) => {
+                    lines.extend(found_lines);
+                    is_incomplete |= has_unread;
+                }
                 Err(_) => is_incomplete = true,
             }
         }
@@ -309,37 +315,56 @@ pub fn found_line(
     }
 }
 
-/// Текст файла `path` на диске; `None` - он не читается, велик или не похож на текст.
-fn text_on_disk(path: &Path) -> Option<String> {
-    let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE).ok()?;
+/// Текст файла `path` на диске; `Ok(None)` - искать в нём нечего: он пропал, велик или не похож на
+/// текст. Ошибка - файл есть, но не прочитался.
+fn text_on_disk(path: &Path) -> io::Result<Option<String>> {
+    let bytes = match crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let is_gone = matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            );
+            // О большом и необычном файле говорит сам редактор, а не система.
+            let is_refused_by_system = error.raw_os_error().is_some() && !is_gone;
+
+            return if is_refused_by_system {
+                Err(error)
+            } else {
+                Ok(None)
+            };
+        }
+    };
     if pepe_core::is_binary(&bytes) {
-        return None;
+        return Ok(None);
     }
 
-    pepe_core::decode(&bytes, None).map(|(text, _)| text)
+    Ok(pepe_core::decode(&bytes, None).map(|(text, _)| text))
 }
 
 /// Строки файла `file` проекта `root`, где есть искомое, не больше `MAX_LINES + 1`: по лишней видно,
 /// что найденное обрезано. Если файл открыт, ищется в его тексте из `open_texts`, иначе - на диске.
+/// `None` - файл не прочитался.
 pub fn search_file(
     root: &Path,
     file: &Path,
     query: &Query,
     open_texts: &OpenTexts,
-) -> Vec<FoundLine> {
+) -> Option<Vec<FoundLine>> {
     let path = root.join(file);
-    let text = (open_texts.get(&path)).map_or_else(|| text_on_disk(&path), |it| Some(it.text()));
-    let Some(text) = text else {
-        return Vec::new();
+    let text = match open_texts.get(&path) {
+        Some(text) => Some(text.text()),
+        None => text_on_disk(&path)
+            .inspect_err(|error| log!("поиск: {} не прочитан: {error}", path.display()))
+            .ok()?,
     };
-    if !query.may_be_in(&text) {
-        return Vec::new();
-    }
+    let Some(text) = text.filter(|text| query.may_be_in(text)) else {
+        return Some(Vec::new());
+    };
     let text = text.replace("\r\n", "\n");
     let name = file.to_string_lossy().into_owned();
     let lines = text.split(['\n', '\r']).enumerate();
-
-    lines
+    let found_lines = lines
         .filter_map(|(line, source)| {
             let (start, end) = query.first(source)?;
 
@@ -353,7 +378,9 @@ pub fn search_file(
             ))
         })
         .take(MAX_LINES + 1)
-        .collect()
+        .collect();
+
+    Some(found_lines)
 }
 
 #[cfg(test)]
@@ -488,7 +515,7 @@ mod tests {
         let query = literal_query("needle");
         let found_lines: Vec<_> = files
             .iter()
-            .flat_map(|file| search_file(&root, file, &query, &OpenTexts::new()))
+            .flat_map(|file| search_file(&root, file, &query, &OpenTexts::new()).unwrap())
             .collect();
 
         let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
@@ -582,7 +609,7 @@ mod tests {
         // Один файл отдаёт не больше строк, чем нужно, чтобы увидеть, что найденное обрезано.
         fs::write(root.join("a.txt"), "needle\n".repeat(MAX_LINES + 2)).unwrap();
         let lines = search_file(&root, Path::new("a.txt"), &query, &OpenTexts::new());
-        assert_eq!(lines.len(), MAX_LINES + 1);
+        assert_eq!(lines.unwrap().len(), MAX_LINES + 1);
         let everywhere = SearchScope::default();
         let result = search((&root, &everywhere), &query, &OpenTexts::new(), &|| false);
         assert_eq!((result.lines.len(), result.is_truncated), (MAX_LINES, true));
@@ -648,13 +675,35 @@ mod tests {
         );
     }
 
+    /// Пропавший файл искать негде, а о том, который система не отдала, надо сказать.
+    #[test]
+    fn unread_file_makes_the_result_incomplete() {
+        let root = crate::infra::util::TempDir::new("search-unread");
+        fs::write(root.join("a.txt"), "needle\n").unwrap();
+        let query = literal_query("needle");
+        let result = |names: &[&str]| {
+            let files = ProjectFiles {
+                paths: names.iter().map(PathBuf::from).collect(),
+                ..ProjectFiles::default()
+            };
+            let result = search_in(&root, &files, &query, &OpenTexts::new(), &|| false);
+
+            (result.lines.len(), result.is_incomplete)
+        };
+        assert_eq!(result(&["a.txt", "gone.txt"]), (1, false));
+        // Ссылку на саму себя система не открывает никому, даже суперпользователю.
+        let endless_link = root.join("loop.txt");
+        crate::platform::symlink(&endless_link, &endless_link).unwrap();
+        assert_eq!(result(&["loop.txt", "a.txt"]), (1, true));
+    }
+
     #[test]
     fn panic_of_a_thread_makes_the_result_incomplete() {
         let files = [PathBuf::from("a"), PathBuf::from("b")];
         let search = |file: &Path| {
             assert!(file != Path::new("b"), "поиск упал");
 
-            vec![found_line(file.to_owned(), "a".into(), 0, "x", 0, 1)]
+            Some(vec![found_line(file.to_owned(), "a".into(), 0, "x", 0, 1)])
         };
         let (lines, is_incomplete) = search_files(&files, (5, &|| false), search);
         assert!(is_incomplete);
@@ -675,7 +724,7 @@ mod tests {
         std::fs::write(root.join("b.bin"), "\0два").unwrap();
         let query = literal_query("два");
         let lines = |name: &str| {
-            let found = search_file(&root, Path::new(name), &query, &OpenTexts::default());
+            let found = search_file(&root, Path::new(name), &query, &OpenTexts::default()).unwrap();
 
             found.iter().map(|line| line.line).collect::<Vec<_>>()
         };
