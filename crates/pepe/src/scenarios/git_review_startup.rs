@@ -262,8 +262,15 @@ fn request_is_remembered_while_it_is_opening() {
         let mut next = closed_window(h);
         next.begin();
         next.exec.send(SessionMsg::RestoreReview(None));
+        // Ссылка прочитана, а ответа сервера ещё нет.
+        let answers = next.run_works();
+        next.finish(answers);
+        next.run_works();
         next.quit();
-        next.settle();
+        let written = next.run_works();
+        next.finish(written);
+        assert!(next.exec.should_close());
+        assert_eq!(opened_link(&next), None);
         assert_eq!(remembered(&next).as_deref(), Some(REQUEST_LINK));
     });
 }
