@@ -611,9 +611,6 @@ impl Editor {
         let has_text = !self.is_tall(line) && row_in_line <= self.breaks(line).len();
         let tall_row = if has_text { 0 } else { row_in_line };
         let result = change(self);
-        // Перечитанный текст бывает короче прежнего.
-        let top_position = self.clamp(top_position);
-        let line = top_position.line;
         let top = match self.is_hidden(line) {
             true => self.row_of(line) as f64,
             false => (self.row_at(top_position) + tall_row) as f64 + row_part,

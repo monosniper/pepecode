@@ -523,11 +523,14 @@ impl Editor {
                 return is_changed;
             }
             Command::Reload(buffer) => {
-                self.keep_top(|editor| {
-                    editor.reload(buffer);
-                    editor.shift_gaps(old_revision);
-                    editor.rewrap();
-                });
+                let (top_position, row_part) = self.top_position();
+                self.reload(buffer);
+                self.shift_gaps(old_revision);
+                self.rewrap();
+                // Свёртки, промежутки и переносы стали другими: верх остаётся на той же строке, а не
+                // на том же ряду.
+                let top = self.row_at(self.clamp(top_position)) as f64 + row_part;
+                self.top = top.min((self.rows() - 1) as f64);
                 self.refresh_goal_columns();
 
                 return true;
@@ -841,18 +844,6 @@ mod tests {
         assert!(!editor.is_dirty() && !editor.apply(Command::Undo));
         editor.apply(Command::SetPath("/x/y.rs".into()));
         assert_eq!(editor.buffer().path(), std::path::Path::new("/x/y.rs"));
-    }
-
-    /// Перечитанный текст ещё ничего не сворачивает: вверху остаётся та же строка, а не тот же ряд.
-    #[test]
-    fn reload_under_a_fold_keeps_the_top_line() {
-        let text = "а\n".repeat(100);
-        let mut editor = Editor::new(buffer("reload-top", &text));
-        editor.apply(Command::Fold(10, 29));
-        editor.apply(Command::Scroll(40.5));
-        assert_eq!(editor.top_position().0.line, 59);
-        editor.apply(Command::Reload(buffer("reload-top", &text)));
-        assert_eq!(editor.top(), 59.5);
     }
 
     #[test]

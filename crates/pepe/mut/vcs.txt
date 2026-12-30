@@ -24,8 +24,7 @@
 # vcs.18.05 фокус окна не спрашивает состояния
 @ vcs/mod.rs
 -                    self.schedule_statuses(cx);
-                 }
-                 self.focused = focused;
+                     self.check_request(cx);
 
 # vcs.18.06 записанный текст: ответы git о нём не устарели, состояния не спрошены
 @ vcs/lines.rs
