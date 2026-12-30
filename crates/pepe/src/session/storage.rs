@@ -703,7 +703,7 @@ impl Session {
             .values()
             .all(|edited_text| edited_text.is_copied)
         {
-            self.copy_at = None;
+            (self.copy_at, self.copy_by) = (None, None);
         }
     }
 }
