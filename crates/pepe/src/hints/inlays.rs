@@ -129,6 +129,8 @@ impl Hints {
             ServerResponse::Cached(answer) | ServerResponse::Fresh(answer) => answer,
             ServerResponse::Refused(NoAnswerReason::NoServer) => {
                 self.languages_without_server.insert(language);
+                // Сервер могут назвать в настройках позже.
+                request.requested_lines = None;
 
                 return;
             }

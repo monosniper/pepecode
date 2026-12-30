@@ -147,6 +147,13 @@ fn document(text: &Snapshot) -> TextDocumentIdentifier {
     TextDocumentIdentifier::new(lsp::uri(text.path()))
 }
 
+/// Конец текста.
+fn last_position(text: &Snapshot) -> Position {
+    let line = text.line_count().saturating_sub(1);
+
+    Position::new(line as u32, text.line(line).encode_utf16().count() as u32)
+}
+
 /// Место `position` с позицией в строке в единицах UTF-16.
 fn position_params(text: &Snapshot, position: TextPosition) -> TextDocumentPositionParams {
     let line = match position.line < text.line_count() {
@@ -513,7 +520,11 @@ pub(super) fn query(
             })
         }
         QuestionKind::Inlays(lines) => {
-            let line_start = |line: usize| Position::new(line as u32, 0);
+            // Строки за последней нет, и место в ней сервер считает ошибкой.
+            let line_start = |line: usize| match line < text.line_count() {
+                true => Position::new(line as u32, 0),
+                false => last_position(text),
+            };
             let params = InlayHintParams {
                 work_done_progress_params: work_done_params(),
                 text_document: document(text),

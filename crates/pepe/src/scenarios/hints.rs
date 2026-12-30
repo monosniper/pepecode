@@ -714,6 +714,43 @@ fn inlays_come_when_a_project_is_opened_after_the_file() {
     }
 }
 
+/// Строк за последней в вопросе нет: сервер счёл бы такое место ошибкой.
+#[test]
+fn inlays_are_asked_within_the_text() {
+    in_both_orders(&[("a.rs", "fn a() {}\nlet я")], |h| {
+        enable_inlays(h);
+        h.open("a.rs", false);
+        h.settle();
+        let requests = h.take_requests("textDocument/inlayHint");
+        assert!(!requests.is_empty());
+        for request in requests {
+            assert_eq!(request["range"]["end"], json!({"line": 1, "character": 5}));
+        }
+    });
+}
+
+/// Серверу языка, которого не было, команду назвали в настройках: подсказки приходят в открытый файл.
+#[test]
+fn inlays_come_when_the_server_is_named_in_the_settings() {
+    in_both_orders(&[("a.sql", "select 1;\n")], |h| {
+        let module = Language::Sql.module();
+        let turn_on = |settings: &mut pepe_lib::config::settings::Settings| {
+            settings.languages[module] = true;
+            settings.inlays = true;
+        };
+        h.configure(turn_on);
+        h.open("a.sql", false);
+        h.settle();
+        assert_eq!(inlay_labels(h, "a.sql"), []);
+        h.configure(|settings| {
+            turn_on(settings);
+            settings.servers[module].command = "sql-server".into();
+        });
+        h.settle();
+        assert_eq!(inlay_labels(h, "a.sql").len(), 1);
+    });
+}
+
 /// `Servers` запаниковал, пока вопрос о подсказках в коде ждал готовности сервера: после сброса они
 /// спрошены снова.
 #[test]
