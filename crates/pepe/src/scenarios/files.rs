@@ -1802,10 +1802,8 @@ fn undo_stays_the_only_one_after_a_panic() {
         assert_eq!(notice_text(h), Some("прошлая отмена ещё идёт"));
         h.settle();
         assert_eq!((exists(h, "a.txt"), exists(h, "b.txt")), (false, true));
-        press_key(h, "Alt+1");
         press_key(h, "Ctrl+Z");
         assert!(exists(h, "a.txt"));
-        press_key(h, "Alt+1");
         press_key(h, "Ctrl+Shift+Z");
         press_key(h, "Ctrl+Shift+Z");
         assert_eq!((exists(h, "a.txt"), exists(h, "b.txt")), (false, false));
