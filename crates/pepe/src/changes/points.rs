@@ -162,14 +162,26 @@ impl Changes {
             return;
         };
         let query = Query::new(WorkQueue::Git, move |system| {
-            points(&(system.git(&root, &POINTS_COMMAND, LOCAL_TIMEOUT)).unwrap_or_default())
+            let output = system.git(&root, &POINTS_COMMAND, LOCAL_TIMEOUT)?;
+
+            Ok(points(&output))
         });
         cx.query(query.in_slot(POINTS), ChangesMsg::Points);
     }
 
-    pub(super) fn points_received(&mut self, answer: Answer<Vec<SavedPoint>>, cx: &mut Cx<Self>) {
-        let (Answer::Cached(points) | Answer::Fresh(points)) = answer else {
-            return;
+    pub(super) fn points_received(
+        &mut self,
+        answer: Answer<Result<Vec<SavedPoint>, Failure>>,
+        cx: &mut Cx<Self>,
+    ) {
+        // Git не ответил: прежний список и точка, которую в нём ждут, остаются до следующего
+        // вопроса.
+        let points = match answer {
+            Answer::Cached(Ok(points)) | Answer::Fresh(Ok(points)) => points,
+            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
+                return log!("точки не прочитаны: {error}");
+            }
+            Answer::Failed => return,
         };
         self.points = points;
         if let Some(commit) = self.awaited_point.take() {

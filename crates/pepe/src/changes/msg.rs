@@ -78,7 +78,7 @@ pub enum ChangesMsg {
     /// Пришли авторы строк прежнего текста файла запроса.
     OldBlamed(PathBuf, CommittedFile, Answer<GitOutput>),
     /// Пришли точки, новые первыми.
-    Points(Answer<Vec<SavedPoint>>),
+    Points(Answer<Result<Vec<SavedPoint>, Failure>>),
     PointMade(PointPurpose, Reply<WriteResult>),
     /// Выбрано, с чем сравнивать рабочую копию: с коммитом или с одной из точек.
     SourceChosen(Vec<SavedPoint>, Reply<PopupAnswer>),

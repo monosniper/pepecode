@@ -176,6 +176,21 @@ fn accepted_changes_are_counted_from_a_new_point() {
     });
 }
 
+/// Git не перечислил точки: прежние остаются в меню, а новая выбирается, когда он ответит.
+#[test]
+fn unread_points_are_not_taken_for_missing_ones() {
+    both_after_a_point(|h| {
+        h.git(|git| git.failing = Some("for-each-ref"));
+        click(h, ChangesSpot::AcceptAll);
+        assert!(words(h, &TAB).contains(&"поздний.txt".into()));
+        h.git(|git| git.failing = None);
+        write(h, "b.txt", "ещё\n");
+        refresh(h);
+        let texts = words(h, &TAB);
+        assert!(texts.contains(&"b.txt".into()) && !texts.contains(&"поздний.txt".into()));
+    });
+}
+
 /// Перед откатом файла точка ставится сама.
 #[test]
 fn reverted_file_stays_in_a_point() {
