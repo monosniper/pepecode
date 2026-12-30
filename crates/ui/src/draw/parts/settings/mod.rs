@@ -15,8 +15,8 @@ pub(crate) mod view;
 use super::{GhostButton, Painter};
 use crate::{
     draw::{
-        FILL_HOVER, FILL_SELECTED, Face, FieldLayout, FloatingShape, Icon, Item, PixelRect, Rect,
-        Size,
+        FILL_HOVER, FILL_SELECTED, Face, FieldLayout, Fit, FloatingShape, Icon, Item, PixelRect,
+        Rect, Size,
         parts::language_list::{LanguageListLayout, LanguageListSpot, LanguageListView},
         parts::settings::{
             font_list::{FontListLayout, FontListView},
@@ -334,13 +334,14 @@ impl SettingsLayout {
             .out
             .fill((background_left, frame.nav), 0, height, theme.chrome);
         let padding = NAV_PAD * ui;
-        let title_top = scale.centered(Face::Title, (8.0 * ui) as i32, scale.size(20.0));
-        painter.write(
-            Face::Title,
-            t(UiText::Settings),
-            (padding + 6.0 * ui, title_top),
-            theme.text,
+        let nav_right = frame.nav - 4.0 * ui;
+        let title_row = (
+            (padding + 6.0 * ui, nav_right),
+            (8.0 * ui) as i32,
+            scale.size(20.0),
         );
+        let title = (Face::Title, t(UiText::Settings));
+        painter.write_row(title, title_row, Fit::CutEnd, theme.text);
         let row_height = scale.size(NAV_ROW);
         for (index, &name) in form.sections.iter().enumerate() {
             let row_top = (NAV_TOP * ui) as i32 + (index * row_height) as i32;
@@ -366,8 +367,8 @@ impl SettingsLayout {
                 true => (Face::Strong, theme.text),
                 false => (Face::Body, theme.muted),
             };
-            let text_top = scale.centered(face, row_top, row_height);
-            painter.write(face, t(name), (padding + 2.0 * ui, text_top), color);
+            let row = ((padding + 2.0 * ui, nav_right), row_top, row_height);
+            painter.write_row((face, t(name)), row, Fit::CutEnd, color);
         }
         if let Some(top) = self.footer_top(painter, form.sections.len()) {
             let is_hovered = hovered_part == Some(SettingsPart::File);
@@ -420,17 +421,15 @@ impl SettingsLayout {
             theme.hair,
         );
         let name = form.sections.get(form.section).map_or("", |&name| t(name));
-        let title_top = scale.centered(Face::Title, 0, body);
         let title_left = frame.nav + 16.0 * ui;
-        let title_width = painter.write(Face::Title, name, (title_left, title_top), theme.text);
+        let title_right = self.close_button(painter).left - 8.0 * ui;
+        let row_of = |left| ((left, title_right), 0, body);
+        let title = (Face::Title, name);
+        let title_width = painter.write_row(title, row_of(title_left), Fit::CutEnd, theme.text);
         if !matches!(form.body, Body::About(_)) {
-            let note_top = scale.centered(Face::Caption, 0, body);
-            painter.write(
-                Face::Caption,
-                t(UiText::AppliedAtOnce),
-                (title_left + title_width + 8.0 * ui, note_top),
-                theme.dim,
-            );
+            let note = (Face::Caption, t(UiText::AppliedAtOnce));
+            let note_row = row_of(title_left + title_width + 8.0 * ui);
+            painter.write_row(note, note_row, Fit::CutEnd, theme.dim);
         }
         let ghost = GhostButton {
             rect: self.close_button(painter),
@@ -492,18 +491,20 @@ fn paint_footer(painter: &mut Painter, (width, top): (f32, i32), file: &str, is_
     let padding = painter.scaled(NAV_PAD);
     let left = padding + painter.scaled(4.0);
     let caption_top = top + painter.scaled(12.0) as i32;
-    let caption = t(UiText::StoredInFile);
-    painter.write(Face::Caption, caption, (left, caption_top), theme.dim);
-    let max_width = width - 2.0 * padding - painter.scaled(28.0);
-    let file = painter.fonts.fit(Face::Mono, file, max_width, scale);
+    let right = width - painter.scaled(4.0);
+    let caption = (Face::Caption, t(UiText::StoredInFile));
+    let caption_row = ((left, right), caption_top, scale.line(Face::Caption));
+    painter.write_row(caption, caption_row, Fit::CutEnd, theme.dim);
     let path_top = caption_top + scale.size(22.0) as i32;
     let color = match is_hovered {
         true => theme.text,
         false => theme.muted,
     };
-    painter.out.text(&file, (left, path_top), color);
+    let path_right = left + width - 2.0 * padding - painter.scaled(28.0);
+    let path_row = ((left, path_right), path_top, scale.line(Face::Mono));
+    let path_width = painter.write_row((Face::Mono, file), path_row, Fit::CutStart, color);
     let icon_top = scale.icon_top(Size::S16, path_top, scale.line(Face::Mono));
-    let icon_left = left + file.width() + painter.scaled(8.0);
+    let icon_left = left + path_width + painter.scaled(8.0);
     let icon_place = (icon_left, icon_top);
     (painter.out).icon(Icon::External, Size::S16, icon_place, color);
 }

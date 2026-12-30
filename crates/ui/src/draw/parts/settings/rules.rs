@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     draw::{
-        FILL_HOVER, Face, FieldLayout, Icon, InputView, Rect, Size,
+        FILL_HOVER, Face, FieldLayout, Fit, Icon, InputView, Rect, Size,
         canvas::blend,
         parts::{
             FieldBorder, FieldState, GhostButton, Painter,
@@ -264,12 +264,8 @@ pub(super) fn paint_rule(
         let left = layout.pattern.left;
         painter.icon(Icon::Error, Size::S16, (left, top, line), theme.error);
         let text_left = left + scale.icon(Size::S16) + painter.scaled(PROBLEM_GAP);
-        let room = (layout.delete.right() - text_left).max(0.0);
-        let problem = painter.fonts.fit(Face::Caption, problem, room, scale);
-        let text_top = scale.centered(Face::Caption, top, line);
-        painter
-            .out
-            .text(&problem, (text_left, text_top), theme.error);
+        let row = ((text_left, layout.delete.right()), top, line);
+        painter.write_row((Face::Caption, problem), row, Fit::CutEnd, theme.error);
     }
 }
 
@@ -287,17 +283,14 @@ pub(super) fn paint_drop_line(painter: &mut Painter, layout: &RuleLayout, is_bel
 
 /// Подписи колонок над правилами.
 pub(super) fn paint_heads(painter: &mut Painter, layout: &RuleLayout, (top, height): (i32, usize)) {
-    let (scale, color) = (painter.style.scale, painter.style.theme.dim);
+    let color = painter.style.theme.dim;
     for (rect, label) in [
         (layout.pattern, UiText::PatternColumn),
         (layout.language, UiText::RuleLanguage),
         (layout.result, UiText::ResultLanguage),
     ] {
-        let label = painter
-            .fonts
-            .fit(Face::Caption, t(label), rect.width, scale);
-        let at = (rect.left, scale.centered(Face::Caption, top, height));
-        painter.out.text(&label, at, color);
+        let row = ((rect.left, rect.right()), top, height);
+        painter.write_row((Face::Caption, t(label)), row, Fit::CutEnd, color);
     }
 }
 
@@ -420,9 +413,9 @@ pub(super) fn paint_file_link(
     (is_focused, is_hovered): (bool, bool),
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    let label_top = scale.centered(Face::Caption, rect.top, rect.height);
-    let label = t(UiText::RulesStoredIn);
-    painter.write(Face::Caption, label, (left, label_top), theme.dim);
+    let row_of = |edges| (edges, rect.top, rect.height);
+    let label = (Face::Caption, t(UiText::RulesStoredIn));
+    painter.write_row(label, row_of((left, rect.left)), Fit::CutEnd, theme.dim);
     if is_focused {
         painter.focus_ring(rect, painter.scaled(4.0), theme.background);
         let edges = (rect.left, rect.right());
@@ -433,14 +426,12 @@ pub(super) fn paint_file_link(
     }
     let path_left = rect.left + painter.scaled(LINK_PAD);
     let icon_left = rect.right() - painter.scaled(LINK_PAD) - scale.icon(Size::S16);
-    let room = icon_left - painter.scaled(GAP) - path_left + 0.5;
-    let path = painter.fonts.fit(Face::Mono, path, room, scale);
-    let path_top = scale.centered(Face::Mono, rect.top, rect.height);
     let icon_color = match is_hovered {
         true => theme.text,
         false => theme.muted,
     };
-    painter.out.text(&path, (path_left, path_top), theme.text);
+    let path_row = row_of((path_left, icon_left - painter.scaled(GAP)));
+    painter.write_row((Face::Mono, path), path_row, Fit::CutStart, theme.text);
     let icon_row = (icon_left, rect.top, rect.height);
     painter.icon(Icon::External, Size::S16, icon_row, icon_color);
 }

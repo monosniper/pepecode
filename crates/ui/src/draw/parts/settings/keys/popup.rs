@@ -3,7 +3,7 @@
 use super::key_row_layout;
 use crate::{
     draw::{
-        ChipState, Face, FloatingShape, Icon, PixelRect, Rect, Size,
+        ChipState, Face, Fit, FloatingShape, Icon, Label, Paragraph, PixelRect, Rect, Size,
         parts::{
             FilledButton, FilledButtonKind, GhostButton, KEY_CHIP_HEIGHT, KeyChip, Painter,
             anchor_by,
@@ -59,44 +59,39 @@ pub(super) fn anchor(
     Some((anchor.0, anchor.1 + list_top as f64))
 }
 
-/// Переносит текст итога на строки по ширине окошка.
-fn verdict_lines(painter: &Painter, text: &str, tone: CheckTone) -> Vec<String> {
-    let ui = painter.style.scale.ui;
-    let icon_width = match tone {
+/// Текст итога, перенесённый по ширине окошка; место ему ставит `paint_popup`.
+fn verdict_label(painter: &Painter, verdict: &ShortcutCheckView) -> Label {
+    let scale = painter.style.scale;
+    let icon_width = match verdict.tone {
         CheckTone::Hint => 0.0,
-        _ => painter.style.scale.icon(Size::S16) + ICON_GAP * ui,
+        _ => scale.icon(Size::S16) + painter.scaled(ICON_GAP),
     };
-    let max_width = (WIDTH - 2.0 * PAD) * ui - icon_width;
-    let mut lines = vec![String::new()];
-    let mut line_width = 0.0;
-    for word in text.split_inclusive(' ') {
-        let word_width = painter.width(Face::Body, word);
-        if line_width + word_width > max_width && !lines.last().is_some_and(String::is_empty) {
-            lines.push(String::new());
-            line_width = 0.0;
-        }
-        lines.last_mut().expect("строк хотя бы одна").push_str(word);
-        line_width += word_width;
-    }
+    let frame = Rect {
+        left: 0.0,
+        top: 0,
+        width: painter.scaled(WIDTH - 2.0 * PAD) - icon_width,
+        height: usize::MAX,
+    };
+    let runs = [(Face::Body, &*verdict.text)];
+    let paragraph = Paragraph::new(&runs).with_row_height(scale.size(VERDICT));
 
-    lines
+    (painter.fonts).paragraph(paragraph, frame, Fit::Wrap, scale)
 }
 
-/// Место окошка записи на экране настроек размера `(width, height)` и строки итога в нём.
+/// Место окошка записи на экране настроек размера `(width, height)` и текст итога в нём.
 fn popup_rect(
     painter: &Painter,
     popup: &RecordPopup,
     at: (f64, f64),
     (width, height): (f32, usize),
-) -> (Rect, Vec<String>) {
+) -> (Rect, Option<Label>) {
     let ui = painter.style.scale.ui;
-    let lines = (popup.verdict.as_ref()).map_or_else(Vec::new, |verdict| {
-        verdict_lines(painter, &verdict.text, verdict.tone)
-    });
+    let text = (popup.verdict.as_ref()).map(|verdict| verdict_label(painter, verdict));
     let verdict_height = popup.verdict.as_ref().map_or(0.0, |verdict| {
         let note_height = if verdict.note.is_empty() { 0.0 } else { NOTE };
-        VERDICT_GAP + VERDICT * lines.len() as f32 + note_height
+        VERDICT_GAP + note_height
     });
+    let text_height = text.as_ref().map_or(0, Label::height);
     let buttons_height = if popup.buttons {
         BUTTONS_GAP + BUTTON
     } else {
@@ -105,7 +100,8 @@ fn popup_rect(
     let popup_height = painter
         .style
         .scale
-        .size(2.0 * PAD + NAME + CHIPS + verdict_height + buttons_height);
+        .size(2.0 * PAD + NAME + CHIPS + verdict_height + buttons_height)
+        + text_height;
     let offset = (4.0 * ui) as i32;
     let screen = PixelRect {
         left: 0,
@@ -121,7 +117,7 @@ fn popup_rect(
         (offset, 8.0 * ui),
     );
 
-    (rect, lines)
+    (rect, text)
 }
 
 /// Раскладка окошка записи: плашки, "+" и кнопки.
@@ -137,7 +133,7 @@ fn record_popup_layout(
     painter: &Painter,
     popup: &RecordPopup,
     rect: Rect,
-    line_count: usize,
+    text_height: usize,
 ) -> RecordPopupLayout {
     let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
     let padding = PAD * ui;
@@ -179,7 +175,7 @@ fn record_popup_layout(
     next_top += scale.size(CHIPS) as i32;
     if let Some(verdict) = &popup.verdict {
         next_top += (VERDICT_GAP * ui) as i32;
-        next_top += (line_count * scale.size(VERDICT)) as i32;
+        next_top += text_height as i32;
         if !verdict.note.is_empty() {
             next_top += scale.size(NOTE) as i32;
         }
@@ -236,11 +232,12 @@ pub(in super::super) fn popup_under(
     let popup = view.popup.as_ref()?;
     let body = frame.body as usize;
     let anchor = anchor(painter, frame, (view, scroll), body)?;
-    let (rect, lines) = popup_rect(painter, popup, anchor, (width, height));
+    let (rect, text) = popup_rect(painter, popup, anchor, (width, height));
+    let text_height = text.as_ref().map_or(0, Label::height);
     if !rect.contains(at) {
         return None;
     }
-    let layout = record_popup_layout(painter, popup, rect, lines.len());
+    let layout = record_popup_layout(painter, popup, rect, text_height);
     if layout.confirm.is_some_and(|rect| rect.contains(at)) {
         return Some(KeySpot::Confirm);
     }
@@ -271,19 +268,18 @@ pub(super) fn paint_popup(
 ) {
     let theme = painter.style.theme;
     let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
-    let (rect, lines) = popup_rect(painter, popup, at, (width, height));
-    let layout = record_popup_layout(painter, popup, rect, lines.len());
+    let (rect, text) = popup_rect(painter, popup, at, (width, height));
+    let text_height = text.as_ref().map_or(0, Label::height);
+    let layout = record_popup_layout(painter, popup, rect, text_height);
     painter.float(rect, FloatingShape::Popup);
     let surface = theme.raised;
     let padding = PAD * ui;
     let left = rect.left + padding;
     let mut next_top = rect.top + padding as i32;
-    let name_top = scale.centered(Face::Caption, next_top, scale.size(NAME));
-    let max_width = rect.width - 2.0 * padding;
-    let name = painter
-        .fonts
-        .fit(Face::Caption, &popup.name, max_width, scale);
-    painter.out.text(&name, (left, name_top), theme.dim);
+    let right = rect.right() - padding;
+    let name_row = ((left, right), next_top, scale.size(NAME));
+    let name = (Face::Caption, &*popup.name);
+    painter.write_row(name, name_row, Fit::CutEnd, theme.dim);
     next_top += scale.size(NAME) as i32;
     for (index, (chip, (chip_rect, ..))) in popup.chips.iter().zip(&layout.chips).enumerate() {
         let state = chip_state(popup, index, chip.state);
@@ -331,22 +327,15 @@ pub(super) fn paint_popup(
             CheckTone::Error => theme.error,
             CheckTone::Free | CheckTone::Warn => theme.text,
         };
-        let max_width = rect.right() - padding - text_left;
-        for text in &lines {
-            let at = (text_left, scale.centered(Face::Body, next_top, line_height));
-            painter.write(Face::Body, text, at, color);
-            next_top += line_height as i32;
+        if let Some(text) = text {
+            let text = text.moved_to((text_left, next_top));
+            painter.out.label(&text, color);
+            next_top += text_height as i32;
         }
         if !verdict.note.is_empty() {
-            let note_height = scale.size(NOTE);
-            let note = painter
-                .fonts
-                .fit(Face::Caption, &verdict.note, max_width, scale);
-            let at = (
-                text_left,
-                scale.centered(Face::Caption, next_top, note_height),
-            );
-            painter.out.text(&note, at, theme.dim);
+            let row = ((text_left, right), next_top, scale.size(NOTE));
+            let note = (Face::Caption, &*verdict.note);
+            painter.write_row(note, row, Fit::CutEnd, theme.dim);
         }
     }
     if let (Some((label, is_disabled)), Some(rect)) = (&popup.confirm, layout.confirm) {
