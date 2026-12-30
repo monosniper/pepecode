@@ -32,6 +32,9 @@
 прямоугольник	00fa706a
 прямоугольник	00fcaccb
 прямоугольник	001d1b18
+текст "function b() {}" JetBrains Mono 400	00ece9e5
+прямоугольник	001d1b18
+текст "1" JetBrains Mono 400	00908d89
 текст "const a = 1;" JetBrains Mono 400	00ece9e5
 прямоугольник	001d1b18
 текст "2" JetBrains Mono 400	00908d89

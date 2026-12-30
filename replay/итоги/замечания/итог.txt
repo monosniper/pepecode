@@ -24,9 +24,9 @@
   файл a.ts: "const a = 1;\nb();\n// конец\n"
 == сервер сказал {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file://<проект>/a.ts", "diagnostics": [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}}, "severity": 1, "message": "Нет b"}, {"range": {"start": {"line": 2, "character": 3}, "end": {"line": 2, "character": 8}}, "severity": 2, "message": "Слово"}]}}
   окно: 
-== указатель 893 115
+== указатель 893 121
   указатель: pointer
-== щелчок 893 115
+== щелчок 893 121
   курсоры a.ts: 2:3
 == указатель код "a.ts" 1:0
   указатель: text
