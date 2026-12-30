@@ -8,7 +8,7 @@ use pepe_lib::{
 
 use pepe_ui::text::shown;
 
-use super::*;
+use super::{reviews::OpenReview, *};
 use crate::{
     exec::AfterExit,
     search::{
@@ -215,14 +215,21 @@ impl Session {
         let review_file = review
             .iter()
             .map(|(link, text)| (link.into(), text.clone()));
-        let saved_files: Vec<_> = files.iter().cloned().chain(review_file).collect();
-        if saved_files != self.saved_files {
+        let open_review = self.open_review(&after_save, &cx.views());
+        let saved_files: Vec<_> = (files.iter().cloned().chain(review_file))
+            .chain(open_review.iter().map(OpenReview::as_file))
+            .collect();
+        // Что открыто в проекте, могло записать и другое его окно: верно то, что закрыли последним.
+        let is_exit = matches!(after_save, AfterSave::Exit(_)) && open_review.is_some();
+        if saved_files != self.saved_files || is_exit {
             self.saved_files = saved_files;
             let job = move |system: &dyn crate::system::System| {
                 let is_review_written =
                     review.is_none_or(|(link, text)| reviews::write(system, &link, &text));
 
-                system.write_state(&files) && is_review_written
+                let is_open_written = open_review.is_none_or(|it| it.write(system));
+
+                system.write_state(&files) && is_review_written && is_open_written
             };
             cx.query(
                 Query::new(WorkQueue::Writes, job).in_slot(SAVE_SESSION),
@@ -259,6 +266,7 @@ impl Session {
             return;
         }
         self.root = Some(root.clone());
+        self.is_review_awaited &= is_first;
         let pending_review = self.pending_review.take();
         self.review = pending_review.filter(|review| review.root == root);
         (self.is_read, self.is_restoring, self.pending_rescued) = (false, false, Vec::new());

@@ -40,7 +40,7 @@ fn changed_text(old: &str) -> String {
 }
 
 /// Запрос меняет `app/a.txt`, `lib/b.txt` и `z.txt`, а `docs/e.txt` не трогает.
-fn both_reviews(scenario: impl Fn(&mut Harness)) {
+pub(super) fn both_reviews(scenario: impl Fn(&mut Harness)) {
     let old = long_text();
     let new = changed_text(&old);
     for is_order_reversed in [false, true] {
@@ -65,7 +65,7 @@ fn path(h: &Harness, name: &str) -> PathBuf {
     h.see::<Project>(&()).unwrap().join(name)
 }
 
-fn open(h: &mut Harness, name: &str) {
+pub(super) fn open(h: &mut Harness, name: &str) {
     h.exec.send(TextsMsg::Open {
         path: path(h, name),
         at: None,
@@ -78,7 +78,7 @@ fn open(h: &mut Harness, name: &str) {
     h.settle();
 }
 
-fn shown_name(h: &Harness) -> Option<String> {
+pub(super) fn shown_name(h: &Harness) -> Option<String> {
     let shown_path = h.see::<ShownFiles>(&())?.active()?.clone();
 
     Some(shown_path.strip_prefix(path(h, "")).ok()?.to_str()?.into())
@@ -110,13 +110,13 @@ fn place(h: &Harness, name: &str) -> (usize, usize, i32) {
     (caret, row.line, row.top)
 }
 
-fn close_request(h: &mut Harness) {
+pub(super) fn close_request(h: &mut Harness) {
     h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
     h.settle();
     assert_eq!(h.see::<Project>(&()), Some(&h.state_file("дом")));
 }
 
-fn open_request(h: &mut Harness, link: &str) {
+pub(super) fn open_request(h: &mut Harness, link: &str) {
     press(h, "Ctrl+Shift+M");
     h.type_in(link);
     h.settle();
@@ -125,7 +125,7 @@ fn open_request(h: &mut Harness, link: &str) {
     h.wait(1000);
 }
 
-fn prepared(h: &Harness) -> PreparedRequest {
+pub(super) fn prepared(h: &Harness) -> PreparedRequest {
     h.git(|git| git.prepared.clone()).unwrap().unwrap()
 }
 
@@ -173,7 +173,7 @@ fn set_prepared(h: &Harness, request: PreparedRequest) {
 
 /// Открывает вкладки, разворачивает строки 24-46 в `app/a.txt`, ставит в нём курсор и прокрутку,
 /// сворачивает `lib` в списке файлов и раскрывает `docs` в дереве.
-fn look_around(h: &mut Harness) {
+pub(super) fn look_around(h: &mut Harness) {
     open(h, "docs/e.txt");
     h.click_label(&TREE, "docs");
     h.settle();
@@ -194,7 +194,7 @@ fn look_around(h: &mut Harness) {
     h.wait(1000);
 }
 
-type Look = (
+pub(super) type Look = (
     String,
     Option<String>,
     (usize, usize, i32),
@@ -205,7 +205,7 @@ type Look = (
 );
 
 /// Всё, что должно вернуться.
-fn look(h: &Harness) -> Look {
+pub(super) fn look(h: &Harness) -> Look {
     let folders = h.see::<ExpandedFolders>(&()).unwrap().iter();
     let root = path(h, "");
     let folders = folders.filter_map(|path| Some(path.strip_prefix(&root).ok()?.to_owned()));
@@ -427,13 +427,20 @@ fn request_refreshed_after_opening_keeps_what_is_left_of_it() {
 /// Свёрнутое в тексте, где сверху добавилось 40 строк.
 const MOVED_FOLDS: &[(usize, usize)] = &[(0, 56), (93, 116), (123, 140)];
 
-/// Новое окно с тем же каталогом состояния.
-fn restarted(h: &Harness) -> Harness {
+/// Окно с тем же каталогом состояния, которое ещё не открыли.
+pub(super) fn closed_window(h: &Harness) -> Harness {
     let window = super::harness::window(1200.0, 800.0);
     let (dir, home) = (h.path(""), h.state_file("дом"));
-    let mut next = Harness::with_root(dir, home, window, h.is_order_reversed);
+    let next = Harness::with_root(dir, home, window, h.is_order_reversed);
     let (prepared, review) = h.git(|git| (git.prepared.clone(), git.review.clone()));
     next.git(|git| (git.prepared, git.review) = (prepared, review));
+
+    next
+}
+
+/// Новое окно с тем же каталогом состояния.
+fn restarted(h: &Harness) -> Harness {
+    let mut next = closed_window(h);
     next.begin();
 
     next

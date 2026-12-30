@@ -199,6 +199,24 @@ fn head(answer: &str) -> Option<RequestHead> {
     })
 }
 
+/// Закрыт ли запрос или уже слит, по ответу GitLab `answer`.
+fn is_closed(answer: &str) -> Option<bool> {
+    let answer: serde_json::Value = serde_json::from_str(answer).ok()?;
+
+    Some(matches!(
+        answer.get("state")?.as_str()?,
+        "closed" | "merged"
+    ))
+}
+
+/// Спрашивает GitLab, закрыт ли запрос или слит. Без токена ответа нет.
+pub fn ask_closed(
+    request: &MergeRequest,
+    token: Option<&str>,
+) -> Result<Option<bool>, InfoRefusal> {
+    ask(request, token, is_closed)
+}
+
 /// Спрашивает GitLab о запросе. Без токена ответа нет; отказ сети или сервера - ошибка.
 pub fn ask_info(
     request: &MergeRequest,
@@ -754,6 +772,21 @@ mod tests {
         assert_eq!((old[0].number, &*old[0].repository), (3, Path::new("")));
         let many: Vec<_> = (0..30).map(|number| request(number, "")).collect();
         assert_eq!(with_recent(&many, &request(99, "")).len(), MAX_RECENT);
+    }
+
+    #[test]
+    fn merged_request_is_closed_too() {
+        let answer = |state: &str| is_closed(&format!(r#"{{"state":"{state}"}}"#));
+        for (state, expected) in [
+            ("opened", false),
+            ("locked", false),
+            ("closed", true),
+            ("merged", true),
+        ] {
+            assert_eq!(answer(state), Some(expected), "{state}");
+        }
+        assert_eq!(is_closed("{}"), None);
+        assert_eq!(is_closed("<html>"), None);
     }
 
     #[test]
