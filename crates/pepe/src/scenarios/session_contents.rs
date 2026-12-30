@@ -429,6 +429,30 @@ fn project_switch_keeps_the_width_of_the_files_panel() {
     );
 }
 
+/// Файл переименовали, пока он читался: на новом месте он читается в той же кодировке сеанса.
+#[test]
+fn encoding_of_the_session_follows_the_moved_file() {
+    for is_order_reversed in [false, true] {
+        let koi8 = pepe_core::FileEncoding::named("KOI8-R").unwrap();
+        let mut h = Harness::not_started(&[], is_order_reversed);
+        std::fs::write(h.path("a.txt"), encoded("да", koi8)).unwrap();
+        write_session(&h, "tab <проект>/a.txt\nencoding KOI8-R <проект>/a.txt\n");
+        h.exec.start();
+        while h
+            .see::<crate::panes::view::ShownFiles>(&())
+            .is_none_or(|it| it.active().is_none())
+        {
+            let works = h.run_works();
+            assert!(!works.is_empty(), "вкладка открывается");
+            h.finish(works);
+        }
+        h.rename("a.txt", "b.txt");
+        h.settle();
+        assert_eq!(h.text("b.txt"), "да");
+        h.check();
+    }
+}
+
 /// Кодировка из сеанса действует на первое открытие. Файл, закрытый и открытый снова, читается по
 /// своим байтам: его могли перевести в другую.
 #[test]

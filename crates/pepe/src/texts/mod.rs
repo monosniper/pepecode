@@ -125,6 +125,8 @@ struct Opening {
     params: OpenParams,
     /// Спасённый после сбоя текст: он заменит прочитанный.
     rescued_text: Option<RescuedText>,
+    /// Кодировка прошлого сеанса: помнится до конца чтения, потому что его начинают и снова.
+    encoding: Option<FileEncoding>,
 }
 
 views_from_state! { Texts {

@@ -251,6 +251,7 @@ impl Texts {
                     target,
                     params,
                     rescued_text,
+                    encoding: None,
                 },
                 cx,
             );
@@ -263,12 +264,15 @@ impl Texts {
             (pending_opening.target, pending_opening.params) = (target, params);
             return;
         }
+        // Кодировка прошлого сеанса годится один раз: потом её могли сменить.
+        let encoding = self.encodings.remove(&path);
         self.pending_openings.insert(
             path.clone(),
             Opening {
                 target,
                 params,
                 rescued_text,
+                encoding,
             },
         );
         if is_untitled(&path) {
@@ -280,9 +284,10 @@ impl Texts {
 
     /// Читает файл, который открывают.
     pub(super) fn read_opening(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
-        let template = (self.pending_openings.get(&path)).and_then(|it| it.params.template);
-        // Кодировка прошлого сеанса годится один раз: потом её могли сменить.
-        let (file_path, encoding) = (path.clone(), self.encodings.remove(&path));
+        let opening = self.pending_openings.get(&path);
+        let (template, encoding) =
+            opening.map_or((None, None), |it| (it.params.template, it.encoding));
+        let file_path = path.clone();
         let query = Query::new(WorkQueue::Reads, move |system| {
             let creation = template.map_or(Ok(()), |template| system.create(&file_path, template));
             let load_result = creation.and_then(|()| {
@@ -468,6 +473,7 @@ impl Texts {
                 target: None,
                 params,
                 rescued_text: None,
+                encoding: None,
             };
             self.pending_openings.insert(path.clone(), opening);
         }
