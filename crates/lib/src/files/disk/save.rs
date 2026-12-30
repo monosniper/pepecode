@@ -95,9 +95,7 @@ pub fn write_settings(write: &SettingsWrite, backups: Option<&Path>) -> Result<S
     // Между чтением и записью файл не меняет другое окно.
     let _lock = path.parent().and_then(|directory| {
         locked_directory(directory)
-            .inspect_err(|error| {
-                crate::log!("{}: запись без блокировки: {error}", directory.display())
-            })
+            .inspect_err(|error| log!("{}: запись без блокировки: {error}", directory.display()))
             .ok()
     });
     let text = match settings::read(path) {
@@ -345,7 +343,7 @@ fn move_over(temporary: &Path, target: &Path) -> io::Result<()> {
     if let Some(directory) = target.parent()
         && let Err(error) = File::open(directory).and_then(|directory| directory.sync_all())
     {
-        crate::log!(
+        log!(
             "каталог {} не сброшен на диск: {error}",
             directory.display()
         );
@@ -436,9 +434,9 @@ fn replace_numbered(
                 // Сам файл не открыть, но каталог может разрешать замену.
                 let name = target.display();
                 match loss {
-                    Loss::HardLink => crate::log!("{name}: жёсткая ссылка разрывается заменой"),
+                    Loss::HardLink => log!("{name}: жёсткая ссылка разрывается заменой"),
                     Loss::Attributes(error) => {
-                        crate::log!("{name}: владелец или атрибуты не сохранены: {error}");
+                        log!("{name}: владелец или атрибуты не сохранены: {error}");
                     }
                 }
                 file.set_permissions(metadata.permissions())?;
@@ -542,7 +540,7 @@ fn rewrite(
         return Ok(());
     };
     if let Err(restore_error) = file.set_content(&old_content) {
-        crate::log!(
+        log!(
             "прежнее содержимое {} не возвращено: {restore_error}",
             target.display()
         );

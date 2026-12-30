@@ -28,7 +28,7 @@ pub fn recent(state: Option<&Path>) -> Vec<PathBuf> {
         read_regular(&recent_file(state), MAX_STATE_FILE_SIZE)
             .inspect_err(|error| {
                 if error.kind() != std::io::ErrorKind::NotFound {
-                    crate::log!("недавние проекты не прочитаны: {error}");
+                    log!("недавние проекты не прочитаны: {error}");
                 }
             })
             .ok()

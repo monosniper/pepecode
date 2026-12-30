@@ -531,7 +531,7 @@ pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, Fail
             _ => fs::remove_dir_all(&unfinished),
         };
         if let Err(error) = removal {
-            crate::log!(
+            log!(
                 "распакованное в {} не удалено: {error}",
                 unfinished.display()
             );

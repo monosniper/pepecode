@@ -217,7 +217,7 @@ pub fn remove_copy(copy: &Path) {
     if let Err(error) = fs::remove_file(copy)
         && error.kind() != io::ErrorKind::NotFound
     {
-        crate::log!("копия {} не удалена: {error}", copy.display());
+        log!("копия {} не удалена: {error}", copy.display());
     }
     if let Some(directory) = copy.parent() {
         let _ = fs::remove_dir(directory);
@@ -265,7 +265,7 @@ fn read_where(
             // Другой редактор удалил копию, пока её читали.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
-                crate::log!("копия {} не прочиталась: {error}", copy.display());
+                log!("копия {} не прочиталась: {error}", copy.display());
                 unreadable.push(copy);
             }
         }

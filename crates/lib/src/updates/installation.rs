@@ -240,7 +240,7 @@ impl Installation {
                 && !is_running()
                 && let Err(error) = fs::remove_dir_all(&directory)
             {
-                crate::log!("версия {name} не удалена: {error}");
+                log!("версия {name} не удалена: {error}");
             }
         }
     }

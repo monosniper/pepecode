@@ -118,7 +118,7 @@ impl Drop for Clipboard {
     /// Поток не должен пережить дисплей: если он не остановился в срок, процесс обрывается.
     fn drop(&mut self) {
         if stop(&self.requests) == StopOutcome::TimedOut {
-            crate::log!("поток буфера обмена не остановился в срок");
+            log!("поток буфера обмена не остановился в срок");
             crate::infra::log::flush();
             std::process::abort();
         }
@@ -244,7 +244,7 @@ fn serve(queue: mpsc::Receiver<Request>, read_limit: Duration) {
                     None => reply.send(Err(thread_gone())).is_ok(),
                 };
                 if !sent {
-                    crate::log!("буфер обмена: ответа на чтение не будет");
+                    log!("буфер обмена: ответа на чтение не будет");
                 }
             }
             Request::Stop(reply) => {

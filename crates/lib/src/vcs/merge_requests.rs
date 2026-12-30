@@ -444,7 +444,7 @@ pub(super) fn link_dependencies(repository: &Path, worktree: &Path) {
     let (toplevel, prefix) = match toplevel_and_prefix(repository) {
         Ok(places) => places,
         Err(error) => {
-            crate::log!("зависимости {} не найдены: {error}", repository.display());
+            log!("зависимости {} не найдены: {error}", repository.display());
 
             return;
         }
@@ -512,7 +512,7 @@ fn remove_misplaced_links(repository: &Path, toplevel: &Path, worktree: &Path) {
             && !is_link_to(toplevel)
             && let Err(error) = fs::remove_file(worktree.join(&relative))
         {
-            crate::log!("ссылка {} не убрана: {error}", relative.display());
+            log!("ссылка {} не убрана: {error}", relative.display());
         }
     }
 }
@@ -655,7 +655,7 @@ fn repository(
         let is_same = |remote: &&String| {
             let arguments = ["remote", "get-url", remote.as_str()];
             let address = git::run(root, &arguments, LOCAL_TIMEOUT)
-                .inspect_err(|error| crate::log!("адрес {remote} неизвестен: {error}"))
+                .inspect_err(|error| log!("адрес {remote} неизвестен: {error}"))
                 .unwrap_or_default();
 
             git::host_and_path(&address) == Some((host, review.repository.as_str()))
@@ -732,7 +732,7 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), Fa
                 break;
             }
             Err(error) => {
-                crate::log!("клонирование {address}: {error}");
+                log!("клонирование {address}: {error}");
                 errors.push(error);
                 result = Err(Failure::several(&errors));
             }

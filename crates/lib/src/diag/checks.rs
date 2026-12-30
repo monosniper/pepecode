@@ -151,7 +151,7 @@ fn files_to_check(root: &Path, whole_project: bool) -> Option<Vec<PathBuf>> {
     }
     let output = |arguments: &[&str]| {
         git::output(root, arguments, LOCAL_TIMEOUT)
-            .inspect_err(|error| crate::log!("область проверки неизвестна: {error}"))
+            .inspect_err(|error| log!("область проверки неизвестна: {error}"))
             .ok()
     };
     // До первого коммита сравнивать не с чем, и новыми считаются все файлы.
@@ -232,7 +232,7 @@ fn inspect(
                 ));
                 if let Err(error) = write_copy(&copy, &target.path, snapshot) {
                     let failure = Failure::from(error).of(Phrase::CheckCopyFailed(shown(name)));
-                    crate::log!("{}: {}", copy.display(), failure.full_text());
+                    log!("{}: {}", copy.display(), failure.full_text());
                     not_copied.push((target.path, failure));
                     continue;
                 }
@@ -276,7 +276,7 @@ fn inspect(
             let remarks = match run_check(root, check, &paths, is_needed) {
                 Ok(remarks) => remarks,
                 Err(reason) => {
-                    crate::log!("проверка {}: {}", check.name, reason.full_text());
+                    log!("проверка {}: {}", check.name, reason.full_text());
                     run.failure.get_or_insert(reason);
                     let originals = batch.iter().map(|(_, original)| original.clone());
                     run.unchecked.extend(originals);

@@ -331,7 +331,7 @@ pub(super) fn mark_used(directory: &Path, name: &str) {
     let marks = directory.join(USED_REQUESTS);
     let result = fs::create_dir_all(&marks).and_then(|()| File::create(marks.join(name)));
     if let Err(error) = result.and_then(|mark| mark.set_modified(SystemTime::now())) {
-        crate::log!("запрос {name} не отмечен: {error}");
+        log!("запрос {name} не отмечен: {error}");
     }
 }
 
@@ -345,8 +345,8 @@ fn is_old(path: &Path) -> bool {
 fn remove(repository: &Path, worktree: &Path) {
     match remove_clean_worktree(repository, worktree) {
         Ok(true) => {}
-        Ok(false) => crate::log!("каталог с правками остаётся: {}", worktree.display()),
-        Err(error) => crate::log!("просмотр {} не удалён: {error}", worktree.display()),
+        Ok(false) => log!("каталог с правками остаётся: {}", worktree.display()),
+        Err(error) => log!("просмотр {} не удалён: {error}", worktree.display()),
     }
 }
 

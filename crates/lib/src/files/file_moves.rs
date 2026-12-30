@@ -231,7 +231,7 @@ fn copy_contents(
 
         fs::copy(from, to).inspect_err(|_| _ = fs::remove_file(to))?;
         if is_move && let Err(error) = keep_time_and_attributes(from, &metadata, to) {
-            crate::log!("время правки {} не сохранено: {error}", to.display());
+            log!("время правки {} не сохранено: {error}", to.display());
         }
 
         return Ok(());
@@ -262,7 +262,7 @@ fn keep_time_and_attributes(from: &Path, metadata: &fs::Metadata, to: &Path) -> 
             io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported
         )
     {
-        crate::log!("атрибуты {} не сохранены: {error}", to.display());
+        log!("атрибуты {} не сохранены: {error}", to.display());
     }
 
     copy.set_modified(metadata.modified()?)
