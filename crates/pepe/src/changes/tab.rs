@@ -587,6 +587,12 @@ impl Changes {
             spot: HitSpot::Changes(spot),
             cursor_icon: match spot {
                 ChangesSpot::Message => CursorIcon::Text,
+                // Принимать и откатывать нечего: кнопки выключены.
+                ChangesSpot::AcceptAll | ChangesSpot::RevertAll
+                    if !self.is_changed_since_point() =>
+                {
+                    CursorIcon::Default
+                }
                 _ => CursorIcon::Pointer,
             },
             click_group: match spot {
@@ -637,15 +643,9 @@ impl Changes {
             Some(HitSpot::Changes(spot)) => Some(spot),
             _ => None,
         };
-        let staged = self.staged_count();
-        let label = Phrase::CommitFiles(staged).to_string();
-        let commit = CommitView {
-            input: tab.message.input(),
-            first_row: tab.message.first_row(),
-            placeholder: t(UiText::CommitMessage),
-            has_focus: has_focus && tab.part == Part::Message,
-            label: &label,
-            can_commit: !self.is_committing && self.commit_refusal().is_none(),
+        let commit_label = match self.since_point {
+            Some(_) => String::new(),
+            None => Phrase::CommitFiles(self.staged_count()).to_string(),
         };
         let source = self.source_label();
         let footer = ChangesFooter {
@@ -656,7 +656,14 @@ impl Changes {
                     revert: t(UiText::RevertAll),
                     is_empty: !self.is_changed_since_point(),
                 },
-                None => FooterContent::Commit(commit),
+                None => FooterContent::Commit(CommitView {
+                    input: tab.message.input(),
+                    first_row: tab.message.first_row(),
+                    placeholder: t(UiText::CommitMessage),
+                    has_focus: has_focus && tab.part == Part::Message,
+                    label: &commit_label,
+                    can_commit: !self.is_committing && self.commit_refusal().is_none(),
+                }),
             },
         };
         let fonts = views.fonts();

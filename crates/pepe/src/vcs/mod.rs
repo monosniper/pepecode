@@ -603,7 +603,10 @@ impl Component for Vcs {
             VcsMsg::LinkOpened(Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
                 cx.tell_failure(UiText::OpenLink, error);
             }
-            VcsMsg::LinkOpened(_) => {}
+            VcsMsg::LinkOpened(Answer::Failed) => {
+                cx.tell_failure(UiText::OpenLink, UiText::InternalError);
+            }
+            VcsMsg::LinkOpened(Answer::Cached(Ok(())) | Answer::Fresh(Ok(()))) => {}
             VcsMsg::Pasted(number, clipboard) => self.text_pasted(number, clipboard, cx),
         }
         self.update_blame_columns(cx);

@@ -26,7 +26,6 @@ use pepe_core::{Command, FileEncoding, TextPosition};
 use pepe_lib::{
     config::editorconfig,
     editor::blink::{BLINK_INTERVAL, is_caret_visible, turn},
-    viewers::kind::ContentKind,
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle, parts::StatusSlot},
@@ -653,8 +652,9 @@ impl Component for Texts {
         });
         let target = caret_target(views).filter(|target| shows_caret(target, views));
         let focused_text = target
-            .filter(|target| ContentKind::of(target.path).edits_text())
-            .and_then(|target| self.open_texts.get(target.path))
+            .and_then(|target| Some((target.path, self.open_texts.get(target.path)?)))
+            .filter(|(path, open_text)| open_text.content_kind(path).edits_text())
+            .map(|(_, open_text)| open_text)
             .filter(|open_text| open_text.editor().buffer().is_supported());
         let blink = focused_text.and_then(|open_text| self.blink(open_text, now, views).1);
         let blink_deadline = blink.map(|at| (RedrawNeed::AtDeadline, at, BLINK_DEADLINE));

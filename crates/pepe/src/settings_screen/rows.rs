@@ -497,7 +497,11 @@ fn shell_words(command: &str) -> Vec<String> {
                 quote = Some(char);
                 word.get_or_insert_default();
             }
-            (None | Some('"'), '\\') => word.get_or_insert_default().extend(chars.next()),
+            (None, '\\') => word.get_or_insert_default().extend(chars.next()),
+            // В двойных кавычках черта действует только перед этими знаками, иначе остаётся.
+            (Some('"'), '\\') if chars.clone().next().is_some_and(|it| "$`\"\\".contains(it)) => {
+                word.get_or_insert_default().extend(chars.next());
+            }
             (None, _) if char.is_whitespace() => words.extend(word.take()),
             _ => word.get_or_insert_default().push(char),
         }

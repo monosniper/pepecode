@@ -620,7 +620,13 @@ impl Texts {
             let Some(opening) = self.pending_openings.remove(&from) else {
                 continue;
             };
-            if self.open_texts.get(&to).is_some() || self.pending_openings.contains_key(&to) {
+            if self.open_texts.get(&to).is_some() {
+                self.finish_restore(cx);
+                continue;
+            }
+            if let Some(known_opening) = self.pending_openings.get_mut(&to) {
+                let rescued_text = &mut known_opening.rescued_text;
+                *rescued_text = rescued_text.take().or(opening.rescued_text);
                 continue;
             }
             self.pending_openings.insert(to.clone(), opening);

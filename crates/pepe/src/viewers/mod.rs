@@ -455,11 +455,13 @@ impl Component for Viewers {
             ViewersMsg::Unpacked { path, answer } => self.handle_unpack_result(&path, answer, cx),
             ViewersMsg::PdfParsed { path, answer } => self.pdf_parsed(&path, answer, cx),
             ViewersMsg::MarkdownRead { path, answer } => self.page_read(&path, answer, cx),
-            ViewersMsg::LinkOpened(answer) => {
-                if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
+            ViewersMsg::LinkOpened(answer) => match answer {
+                Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {}
+                Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
                     cx.tell_failure(UiText::OpenLink, error);
                 }
-            }
+                Answer::Failed => cx.tell_failure(UiText::OpenLink, UiText::InternalError),
+            },
             ViewersMsg::PageReady {
                 path,
                 document,
@@ -538,7 +540,9 @@ impl Component for Viewers {
             } => self.press(path, (spot, at), cx),
             Input::Drag { at, .. } => self.drag_to(path, at, cx),
             Input::Release { .. } | Input::Cancel(_) => {
-                if let Some(tab) = self.tabs.get_mut(path, cx) {
+                let is_dragged =
+                    (self.tabs.get(path)).is_some_and(|tab| tab.last_drag_point.is_some());
+                if is_dragged && let Some(tab) = self.tabs.get_mut(path, cx) {
                     tab.last_drag_point = None;
                 }
             }

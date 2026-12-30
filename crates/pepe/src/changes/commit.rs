@@ -530,6 +530,8 @@ impl Changes {
     ) {
         if let Answer::Cached(Some(message)) | Answer::Fresh(Some(message)) = answer
             && self.written_message().is_none()
+            // Слияние могли закончить, пока файл читался.
+            && self.repository.as_ref().is_some_and(|it| it.operation.is_some())
         {
             self.set_message(message, cx);
         }
@@ -538,7 +540,7 @@ impl Changes {
     pub(super) fn paste_clipboard(&mut self, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
         match clipboard {
             Ok(Some(clip)) => {
-                let text = clip.text.replace("\r\n", "\n");
+                let text = clip.text.replace("\r\n", "\n").replace('\r', "\n");
                 // Перевод строки в конце - от скопированной строки целиком, а не часть сообщения.
                 let text = text.strip_suffix('\n').unwrap_or(&text);
                 self.edit_message(cx, |message, _, _, _| message.insert(text));

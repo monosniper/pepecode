@@ -44,15 +44,7 @@ impl Preview {
                 self.drag_bar(path, block, at, cx);
             }
             PreviewSpot::Grip => cx.capture_pointer(PointerCapture::Drag),
-            PreviewSpot::Zoom(button) => {
-                let op = match button {
-                    ZoomButton::Out => ZoomOp::By(1.0 / ZOOM_STEP, None),
-                    ZoomButton::Toggle => ZoomOp::Toggle,
-                    ZoomButton::In => ZoomOp::By(ZOOM_STEP, None),
-                    ZoomButton::Fit => ZoomOp::Fit,
-                };
-                self.zoom(path, op, cx);
-            }
+            PreviewSpot::Zoom(button) => self.zoom(path, ZoomOp::from(button), cx),
             PreviewSpot::Picture => {
                 if let Some(text_preview) = self.text_previews.get_mut(path, cx) {
                     text_preview.last_drag_point = Some(at);

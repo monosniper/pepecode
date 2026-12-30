@@ -351,6 +351,7 @@ impl ViewerTab {
             match &self.content {
                 TabContent::Picture(picture_tab) if picture_tab.video.is_some() => {
                     let ((x, y), radius) = painter.play_button_circle(size);
+                    // Углы квадрата вокруг круга тоже нажимают кнопку: попасть в неё проще.
                     let play_button = pepe_ui::draw::Rect {
                         left: x - radius,
                         top: (y - radius) as i32,

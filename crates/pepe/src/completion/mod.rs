@@ -20,7 +20,7 @@ use pepe_lib::{
         },
         syntax::Language,
     },
-    search::fuzzy::{byte, find},
+    search::fuzzy::find,
 };
 use pepe_ui::{
     draw::{
@@ -29,6 +29,7 @@ use pepe_ui::{
     },
     keys::KeyAction,
     text::{UiText, t},
+    util::byte,
 };
 use view::{CompletionList, CompletionListView, Row};
 

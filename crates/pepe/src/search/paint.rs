@@ -150,6 +150,18 @@ fn find_view<'a>(
     }
 }
 
+/// Рисует окошко поиска имени в месте `rect`.
+fn paint_names(
+    painter: &mut Painter,
+    rect: PixelRect,
+    view: &NameFinderView,
+    hovered: Option<FinderSpot>,
+) {
+    painter.part(rect, |painter| {
+        NameFinderLayout::new(painter, rect, view.count).paint(painter, view, hovered);
+    });
+}
+
 /// Собирает вид окошка поиска файла с прокруткой `top` и передаёт его `show`.
 fn with_files<R>(
     (line, files, top): (&SearchLine, &FileSearch, f64),
@@ -528,28 +540,19 @@ impl Search {
             }
             SearchMode::File(files) => {
                 with_files((line, files, files.list.drawn_top(now)), views, |view| {
-                    painter.part(rect, |painter| {
-                        NameFinderLayout::new(painter, rect, view.count)
-                            .paint(painter, view, hovered);
-                    });
+                    paint_names(&mut painter, rect, view, hovered)
                 })
             }
             SearchMode::FileSymbol(symbols) => {
                 let top = symbols.list.drawn_top(now);
                 with_file_symbols((line, symbols, top), views, |view| {
-                    painter.part(rect, |painter| {
-                        NameFinderLayout::new(painter, rect, view.count)
-                            .paint(painter, view, hovered);
-                    });
+                    paint_names(&mut painter, rect, view, hovered)
                 })
             }
             SearchMode::Symbol(symbols) => {
                 let top = symbols.list.drawn_top(now);
                 with_symbols((line, symbols, top), views, |view| {
-                    painter.part(rect, |painter| {
-                        NameFinderLayout::new(painter, rect, view.count)
-                            .paint(painter, view, hovered);
-                    });
+                    paint_names(&mut painter, rect, view, hovered)
                 })
             }
             SearchMode::Grep(grep) => {

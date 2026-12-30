@@ -143,12 +143,17 @@ pub(super) fn grammars() -> Vec<Measure> {
     let (mut out, mut seen_grammars) = (Vec::new(), BTreeSet::new());
     for name in LANGUAGES {
         let path = root.join(name);
+        let mut is_shown = false;
         let elapsed = time(|| {
             window.open(&path);
-            window.run_until(|window| window.is_shown(&path));
+            is_shown = window.run_until(|window| window.is_shown(&path));
             window.run_until_idle();
             window.frame();
         });
+        if !is_shown {
+            super::report_incomplete(format_args!("файл {name} не показан"));
+            continue;
+        }
         let text = window.headless.exec.read::<Text>(&path);
         let language = text.and_then(|text| text.language());
         let Some(grammar) = language.and_then(|language| language.grammar()) else {

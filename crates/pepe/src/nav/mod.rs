@@ -417,6 +417,9 @@ impl Component for Nav {
             NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.send(FilesMsg::Reveal(dir)),
             NavMsg::Namespace(Answer::Fresh(None)) => self.show_hint(t(NOTHING_FOUND).into(), cx),
             NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.tell_failure(UiText::OpenLink, error),
+            NavMsg::Browsed(Answer::Failed) => {
+                cx.tell_failure(UiText::OpenLink, UiText::InternalError);
+            }
             NavMsg::Namespace(_) | NavMsg::Browsed(_) => {}
         }
     }

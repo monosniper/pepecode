@@ -513,7 +513,10 @@ impl Component for Requirements {
             RequirementsMsg::Browsed(work::Answer::Fresh(Err(error))) => {
                 cx.tell_failure(UiText::Install, error)
             }
-            RequirementsMsg::Browsed(_) => {}
+            RequirementsMsg::Browsed(work::Answer::Failed) => {
+                cx.tell_failure(UiText::Install, UiText::InternalError)
+            }
+            RequirementsMsg::Browsed(work::Answer::Cached(_) | work::Answer::Fresh(Ok(()))) => {}
         }
     }
 

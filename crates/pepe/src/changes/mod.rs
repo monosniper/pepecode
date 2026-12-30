@@ -507,7 +507,7 @@ impl Component for Changes {
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let list_end = (self.tab.get(&())).and_then(|tab| tab.list.animation_end(now));
-        let at = list_end.or(self.card_animation_end(now))?;
+        let at = list_end.max(self.card_animation_end(now))?;
 
         Some(Deadline {
             at,

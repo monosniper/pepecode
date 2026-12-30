@@ -798,6 +798,8 @@ mod tests {
                 .output()
                 .unwrap();
             assert!(output.status.success(), "{output:?}");
+            // Теста с таким именем могло не найтись: тогда запуск успешен, но команду не звали.
+            assert!(directory.join("called").exists(), "{output:?}");
             return;
         };
         let directory = Path::new(&directory);

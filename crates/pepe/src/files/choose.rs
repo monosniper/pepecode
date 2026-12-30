@@ -228,8 +228,7 @@ impl Files {
         if Gesture::TreeRange.is_held(modifiers) {
             return tree_state.tree.extend(row);
         }
-        let keeps_marks =
-            tree_state.tree.is_marked(row) && tree_state.tree.marked_nodes().len() > 1;
+        let keeps_marks = tree_state.tree.is_marked(row) && tree_state.tree.has_several_marked();
         if !keeps_marks {
             tree_state.tree.select(row);
         }

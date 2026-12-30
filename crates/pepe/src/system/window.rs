@@ -361,7 +361,9 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
                 replace_process(restart);
             }
             log::flush();
-            std::process::exit(self.error.is_some().into());
+            // Сюда приходят и тогда, когда перезапуск не удался.
+            let has_failed = self.error.is_some() || self.restart.is_some();
+            std::process::exit(has_failed.into());
         }
     }
 }

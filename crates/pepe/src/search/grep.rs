@@ -36,7 +36,7 @@ use crate::{
         view::{
             Area, AreaKey, AreaKind, AreaView, OpenCause, Place, PlaceView, Project, Rect, Window,
         },
-        work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
+        work::{Answer, DependsOn, Invalidation, Query, RequestSlot, WorkQueue},
     },
     highlighting::{
         Highlighting,
@@ -48,7 +48,10 @@ use crate::{
         msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
         view::Text,
     },
-    widget::list::{List, Rows, step},
+    widget::{
+        field::Field,
+        list::{List, Rows, step},
+    },
 };
 
 const GREP: RequestSlot = RequestSlot::new("grep");
@@ -594,7 +597,7 @@ impl Search {
     fn search_suggestion(&mut self, cx: &mut Cx<Self>) {
         let suggestion = self.grep_mut(cx).and_then(|grep| grep.suggestion.take());
         if let Some((suggestion, line)) = suggestion.zip(self.line.get_mut(&(), cx)) {
-            line.query_field = crate::widget::field::Field::new(suggestion);
+            line.query_field = Field::new(suggestion);
             line.replace_focused = line
                 .replacement_field
                 .as_ref()
@@ -673,7 +676,7 @@ impl Search {
     /// Диск сменился, и найденное могло устареть. Показанный список остаётся, но при следующем
     /// поиске того же искомого он составляется заново.
     pub(super) fn mark_outdated(&mut self, cx: &mut Cx<Self>) {
-        cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::All);
+        cx.invalidate_answers(WorkQueue::Search, Invalidation::All);
         self.mark_lines_outdated(cx);
     }
 

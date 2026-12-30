@@ -21,7 +21,7 @@ use msg::{PanesEvent, PanesMsg, TabOrder};
 use pepe_core::TextPosition;
 use pepe_lib::{
     editor::{
-        scroll::wheel_of,
+        scroll::{WheelInput, wheel_of},
         split_tree::{PaneDivider, PaneId, Side},
     },
     infra::util::display_path,
@@ -593,6 +593,9 @@ impl Component for Panes {
                 if is_active {
                     let rows = self.wheel.wheel(wheel_input);
                     self.scroll_rows(rows, false, cx);
+                } else if wheel_input == WheelInput::FingersLifted {
+                    // Начатое движение кончилось, где бы ни отпустили пальцы.
+                    self.wheel.wheel(wheel_input);
                 }
             }
             _ => {}

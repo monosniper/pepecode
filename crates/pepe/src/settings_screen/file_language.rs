@@ -2,7 +2,10 @@
 //! и до закрытия, а пункт "Всегда открывать такие файлы как…" ведёт к правилу: в меню выбирают
 //! шаблон и где хранить правило, затем в том же списке - язык.
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use pepe_lib::{
     config::settings::SettingsScope,
@@ -461,7 +464,16 @@ impl SettingsScreen {
         }
     }
 
-    pub(super) fn language_pasted(&mut self, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
+    /// Вставляет в поле прочитанное из буфера обмена, если список ещё открыт у файла `path`.
+    pub(super) fn language_pasted(
+        &mut self,
+        path: &Path,
+        clipboard: ClipboardRead,
+        cx: &mut Cx<Self>,
+    ) {
+        if (self.file_language.get(&())).is_none_or(|list| list.path != path) {
+            return;
+        }
         match clipboard {
             Ok(Some(content)) => {
                 if let Some(list) = self.file_language.get_mut(&(), cx) {
@@ -539,9 +551,9 @@ impl SettingsScreen {
                 if let Some(row) = row {
                     return list.list.select(row, found.count(), (page, now));
                 }
-                let field = list.list.field_mut();
-                let outcome =
-                    field.act_with_clipboard(action, SettingsScreenMsg::FileLanguagePasted, cx);
+                let path = list.path.clone();
+                let make_msg = move |it| SettingsScreenMsg::FileLanguagePasted(path.clone(), it);
+                let outcome = (list.list.field_mut()).act_with_clipboard(action, make_msg, cx);
                 if outcome == FieldOutcome::Edited {
                     self.query_changed(cx);
                 }
@@ -591,8 +603,6 @@ impl SettingsScreen {
                 };
                 self.switch_scope(Some(scope), cx);
             }
-            HitSpot::LanguageList(LanguageListSpot::Inside)
-            | HitSpot::RuleMenu(RuleMenuSpot::Inside) => {}
             _ => {}
         }
     }

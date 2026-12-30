@@ -192,7 +192,7 @@ impl MeasuredWindow {
         while self.headless.pending_count() > 0 {
             let Some(finished_work) = self.headless.wait_finished(MAX_WAIT) else {
                 super::report_incomplete(format_args!(
-                    "работы набора не кончились за {MAX_WAIT:?}"
+                    "фоновые работы не кончились за {MAX_WAIT:?}"
                 ));
                 break;
             };

@@ -471,6 +471,7 @@ impl SettingsScreen {
         let outcome = match spot {
             KeySpot::ByPress => {
                 keys.toggle_press();
+                screen.list_scroll = crate::widget::list::ListScroll::default();
                 KeysOutcome::Nothing
             }
             KeySpot::Segment(segment) => {

@@ -386,7 +386,9 @@ impl Component for Hints {
             HintsMsg::Browsed(_, Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
                 cx.tell_failure(UiText::OpenLink, error);
             }
-            HintsMsg::Browsed(_, Answer::Failed) => {}
+            HintsMsg::Browsed(_, Answer::Failed) => {
+                cx.tell_failure(UiText::OpenLink, UiText::InternalError);
+            }
         }
     }
 

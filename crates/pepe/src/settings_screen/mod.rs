@@ -825,15 +825,17 @@ impl Component for SettingsScreen {
             SettingsScreenMsg::ChooseFileLanguage(path, item) => {
                 self.open_languages(path, item, cx);
             }
-            SettingsScreenMsg::FileLanguagePasted(clipboard) => {
-                self.language_pasted(clipboard, cx);
+            SettingsScreenMsg::FileLanguagePasted(path, clipboard) => {
+                self.language_pasted(&path, clipboard, cx);
             }
             SettingsScreenMsg::ShowFileRules(scope) => self.show_rules(scope, cx),
-            SettingsScreenMsg::LinkOpened(answer) => {
-                if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
+            SettingsScreenMsg::LinkOpened(answer) => match answer {
+                Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {}
+                Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
                     cx.tell_failure(UiText::Settings, error);
                 }
-            }
+                Answer::Failed => cx.tell_failure(UiText::Settings, UiText::InternalError),
+            },
             SettingsScreenMsg::RemoteRead(project, answer) => {
                 self.remote_read((project, answer), cx);
             }

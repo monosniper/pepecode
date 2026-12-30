@@ -569,13 +569,18 @@ impl Search {
             scope.move_directory((old, new));
         }
         let directories = &mut self.recent_scopes.get_mut(cx).directories;
-        for directory in &mut *directories {
-            if let Some(path) = path_after_move(Path::new(directory), old, new) {
-                *directory = path.to_string_lossy().into_owned();
-            }
-        }
-        // Под новым именем директория могла там уже стоять: остаётся та, что искали позже.
+        // Под новым именем директория могла там уже стоять: остаётся та, что искали позже. Имя не в
+        // UTF-8 набрать нельзя, и директория под ним уходит.
         let mut known = BTreeSet::new();
-        directories.retain(|directory| known.insert(directory.clone()));
+        directories.retain_mut(|directory| {
+            if let Some(path) = path_after_move(Path::new(directory), old, new) {
+                let Some(path) = path.to_str() else {
+                    return false;
+                };
+                *directory = path.to_owned();
+            }
+
+            known.insert(directory.clone())
+        });
     }
 }

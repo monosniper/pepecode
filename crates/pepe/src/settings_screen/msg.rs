@@ -39,7 +39,8 @@ pub enum SettingsScreenMsg {
     /// Открыть список языков файла: его название языка в строке состояния стоит на этом месте.
     ChooseFileLanguage(PathBuf, Rect),
     /// Содержимое буфера обмена для поиска в списке языков файла.
-    FileLanguagePasted(ClipboardRead),
+    /// Текст из буфера обмена для поля списка языков, открытого у этого файла.
+    FileLanguagePasted(PathBuf, ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".
     ResetAnswered(Reply<PopupAnswer>),
 }

@@ -23,13 +23,12 @@ use pepe_lib::{
         kind::ContentKind,
         preview::{self, MAX_PREVIEW_SIZE, PreviewContent, keep_last, too_large},
         preview_images::Images,
-        zoom::{PER_LINE, PictureZoom, ZOOM_STEP, ZoomOp},
+        zoom::{PER_LINE, PictureZoom, ZoomOp},
     },
 };
 use pepe_ui::{
     draw::{
         DrawList, UiStyle,
-        buttons::ZoomButton,
         parts::{MarkdownPosition, PreviewSpot, ZoomState},
     },
     keys::Context,

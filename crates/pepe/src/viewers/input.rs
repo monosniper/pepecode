@@ -6,10 +6,10 @@ use pepe_lib::{
     editor::{list::scroll_lines, scroll::wheel_of},
     viewers::{
         pdf::ARROW,
-        zoom::{PER_LINE, PictureZoom, ZOOM_STEP, ZoomOp, zoom_key},
+        zoom::{PER_LINE, PictureZoom, ZoomOp, zoom_key},
     },
 };
-use pepe_ui::draw::{buttons::ZoomButton, parts::ViewerSpot};
+use pepe_ui::draw::parts::ViewerSpot;
 
 use super::pdf::frame_in;
 use super::{TabContent, ViewerTab, Viewers, WheelEvent, archive_page, content_rect};
@@ -87,15 +87,7 @@ impl Viewers {
     ) {
         match spot {
             ViewerSpot::Play | ViewerSpot::Player => self.play(path, cx),
-            ViewerSpot::Zoom(button) => {
-                let op = match button {
-                    ZoomButton::Out => ZoomOp::By(1.0 / ZOOM_STEP, None),
-                    ZoomButton::Toggle => ZoomOp::Toggle,
-                    ZoomButton::In => ZoomOp::By(ZOOM_STEP, None),
-                    ZoomButton::Fit => ZoomOp::Fit,
-                };
-                self.zoom(path, op, cx);
-            }
+            ViewerSpot::Zoom(button) => self.zoom(path, ZoomOp::from(button), cx),
             ViewerSpot::Picture => {
                 if let Some(tab) = self.tabs.get_mut(path, cx) {
                     tab.last_drag_point = Some(at);

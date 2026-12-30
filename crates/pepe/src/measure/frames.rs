@@ -56,6 +56,7 @@ pub(super) fn frames() -> Vec<Measure> {
         drop(content);
         let viewport = window.headless.exec.read::<Viewport>(&path).cloned();
         let Some(viewport) = viewport else {
+            super::report_incomplete(format_args!("{kind}: у текста нет видимой части"));
             continue;
         };
         let (end, page) = (viewport.max_top, viewport.rows.len() as f64);

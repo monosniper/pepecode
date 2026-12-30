@@ -432,14 +432,14 @@ impl Search {
 
     /// Меняет список, зная высоту его места.
     fn edit_scope_list(&mut self, cx: &mut Cx<Self>, edit: impl FnOnce(&mut List, Rows, Instant)) {
-        let Some(layout) = self.scope_list_layout(&cx.views()) else {
-            return;
-        };
         let (now, style) = (cx.now, cx.style());
         let Some(list) = self.scope_list.get(&()) else {
             return;
         };
         let rows: Vec<ScopeRow> = list.rows.iter().map(Row::view).collect();
+        let Some(layout) = self.scope_list_layout(&rows, &cx.views()) else {
+            return;
+        };
         let edges = scope_row_edges(style, &rows);
         let view = layout.list_height as f64;
         let row_height = edges.first().map_or(1.0, |(top, bottom)| bottom - top);
@@ -540,18 +540,17 @@ impl Search {
     }
 
     /// Раскладка открытого списка от угла активной панели.
-    fn scope_list_layout(&self, views: &ViewReader) -> Option<ScopeListLayout> {
+    fn scope_list_layout(&self, rows: &[ScopeRow], views: &ViewReader) -> Option<ScopeListLayout> {
         let (list, (line, grep)) = (self.scope_list.get(&())?, self.grep()?);
         let area = active_text_area(views);
         let field = with_measuring_pen(views.style(), views.fonts(), |painter| {
             paint::grep_layout(painter, area, (line, grep)).field(list.field())
         })?;
-        let rows: Vec<ScopeRow> = list.rows.iter().map(Row::view).collect();
 
         Some(ScopeListLayout::new(
             views.style(),
             field.rect,
-            (&rows, list.footer()),
+            (rows, list.footer()),
             area,
         ))
     }
@@ -563,8 +562,9 @@ impl Search {
         views: &ViewReader,
         show: impl FnOnce(&ScopeListLayout, &ScopeListView) -> R,
     ) -> Option<R> {
-        let (list, layout) = (self.scope_list.get(&())?, self.scope_list_layout(views)?);
+        let list = self.scope_list.get(&())?;
         let rows: Vec<ScopeRow> = list.rows.iter().map(Row::view).collect();
+        let layout = self.scope_list_layout(&rows, views)?;
         let view = ScopeListView {
             rows: &rows,
             selected: list.selected(),

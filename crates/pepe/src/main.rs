@@ -103,7 +103,7 @@ fn main() -> ExitCode {
     log::set_debug(is_debug);
     log::start(state.clone());
     panics::install();
-    let settings_file = config.map(|config| config.join("settings.conf"));
+    let settings_file = config.map(|config| config.join(settings::FILE_NAME));
     let (mut settings, mut problems) = settings::load(settings_file.as_deref());
     if text::set_language(settings.ui_language.resolve(system_language)) {
         // Ошибки в файле говорят на его языке.

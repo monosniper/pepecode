@@ -10,7 +10,7 @@ mod text_info;
 pub mod view;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
@@ -379,7 +379,8 @@ impl RunningServer {
         if self.known_features.is_none() || closed.is_empty() {
             return;
         }
-        let (server, created_or_deleted) = (self.subscription.id(), created_or_deleted.to_vec());
+        let created_or_deleted: HashSet<PathBuf> = created_or_deleted.iter().cloned().collect();
+        let server = self.subscription.id();
         cx.notify(&self.subscription, Invalidation::Nothing, move |system| {
             let kind = |path: &PathBuf| match system.stamp(path) {
                 Ok(None) => FileChangeType::DELETED,

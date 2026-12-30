@@ -513,7 +513,7 @@ impl Exec {
             return;
         }
         self.begin();
-        // Щелчки до и после клавиши, даже одного модификатора, - не двойной щелчок.
+        // Щелчки в тексте до и после клавиши, даже одного модификатора, - не двойной щелчок.
         self.pointer.note_key();
         let kind = match press.is_modifier() {
             true => UserInputKind::Modifier,

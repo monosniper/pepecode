@@ -21,7 +21,7 @@ use lsp_types::{
     request::{Initialize, Request, Shutdown},
 };
 use pepe_lib::{
-    infra::{failure::Failure, panics, process},
+    infra::{failure::Failure, panics, process, secrets::without_secrets},
     lsp::{self, initialize, server_progress::WorkTokens, traffic::TrafficLog},
     platform,
 };
@@ -302,7 +302,8 @@ fn run_server(
                 .unwrap_or_else(PoisonError::into_inner);
             let text = String::from_utf8_lossy(&first_bytes);
             if !text.trim().is_empty() {
-                log!("ошибки сервера {command}: {}", text.trim());
+                let text = without_secrets(text.trim());
+                log!("ошибки сервера {}: {text}", without_secrets(&command));
             }
         });
     }

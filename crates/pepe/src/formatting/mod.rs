@@ -699,6 +699,7 @@ impl Component for Formatting {
         *self = Formatting {
             runs: std::mem::take(&mut self.runs),
             serial: self.serial,
+            notes_after_save: std::mem::take(&mut self.notes_after_save),
             ..Formatting::default()
         };
         self.save_waiting(cx);

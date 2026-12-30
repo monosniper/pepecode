@@ -1,7 +1,7 @@
 //! Поле ввода: правка, выделение, отмена, буфер обмена и указатель. Прочитанный буфер обмена
 //! получает владелец поля и передаёт его полю.
 
-use pepe_lib::editor::input_field::{self, KeyOutcome, TextInput};
+use pepe_lib::editor::input_field::{self, Erased, KeyOutcome, TextInput};
 use pepe_ui::{
     draw::{FieldLayout, Fonts, InputView, Scale, parts::char_at_x},
     keys::{KeyAction, Mods},
@@ -186,7 +186,7 @@ impl Field {
     /// Стирает выделенное, когда вырезанный текст уже в буфере обмена.
     pub fn delete_cut_text(&mut self) {
         if self.0.selection().is_some() {
-            self.0.erase(true, false);
+            self.0.erase(Erased::CharLeft);
         }
     }
 
