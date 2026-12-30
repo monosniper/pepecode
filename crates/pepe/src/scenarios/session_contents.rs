@@ -435,20 +435,24 @@ fn encoding_of_the_session_follows_the_moved_file() {
     for is_order_reversed in [false, true] {
         let koi8 = pepe_core::FileEncoding::named("KOI8-R").unwrap();
         let mut h = Harness::not_started(&[], is_order_reversed);
-        std::fs::write(h.path("a.txt"), encoded("да", koi8)).unwrap();
+        let cp1251 = pepe_core::FileEncoding::named("windows-1251").unwrap();
+        std::fs::write(h.path("a.txt"), encoded(SAMPLE, cp1251)).unwrap();
         write_session(&h, "tab <проект>/a.txt\nencoding KOI8-R <проект>/a.txt\n");
         h.exec.start();
-        while h
-            .see::<crate::panes::view::ShownFiles>(&())
-            .is_none_or(|it| it.active().is_none())
-        {
-            let works = h.run_works();
-            assert!(!works.is_empty(), "вкладка открывается");
-            h.finish(works);
+        loop {
+            let finished_works = h.run_works();
+            let is_read = h.read_files().contains(&h.path("a.txt"));
+            if is_read {
+                h.rename("a.txt", "b.txt");
+            }
+            h.finish(finished_works);
+            if is_read {
+                break;
+            }
         }
-        h.rename("a.txt", "b.txt");
         h.settle();
-        assert_eq!(h.text("b.txt"), "да");
+        let text = h.see::<Text>(&h.path("b.txt")).unwrap();
+        assert_eq!(text.snapshot.encoding(), koi8);
         h.check();
     }
 }
