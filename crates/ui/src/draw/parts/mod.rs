@@ -187,8 +187,8 @@ impl Painter<'_> {
         self.fonts.width(face, text, self.style.scale)
     }
 
-    /// Рисует текст `text` в рамке `frame`: лишнее переносит или заменяет многоточием правило `fit`.
-    /// Возвращает ширину нарисованного.
+    /// Рисует текст `text` в рамке `frame`: лишнее переносит или заменяет многоточием правило
+    /// `fit`. Возвращает ширину нарисованного.
     pub fn write(&mut self, (face, text): Run, frame: Rect, fit: Fit, color: u32) -> f32 {
         let label = self.fonts.label(face, text, frame, fit, self.style.scale);
         self.out.text(&label, color);
