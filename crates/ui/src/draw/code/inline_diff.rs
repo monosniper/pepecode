@@ -16,7 +16,7 @@ use crate::{
         code::{FOLD, MARK, NUMBER_PAD, TEXT_PAD},
         parts::{
             Painter,
-            diff::{MAX_LINE_LEN, shown_cells},
+            diff::{shown_cells, shown_line},
         },
     },
     syntax::FileHighlight,
@@ -104,7 +104,7 @@ impl InlineDiff {
         (fonts, scale): (&Fonts, Scale),
     ) -> (String, Arc<Line>) {
         let text = Lines::get(&self.old, line);
-        let text: String = text.chars().take(MAX_LINE_LEN).collect();
+        let text = shown_line(&text).into_owned();
         let layout = (tab_width, 0, bidi::line_direction(&text));
         let laid_line = fonts.lay_code(&text, layout, scale);
 

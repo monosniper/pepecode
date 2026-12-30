@@ -1,7 +1,7 @@
 //! Сравнение двух версий файла: сплошной текст одной колонкой или рядом, изменённые строки и слова
 //! подсвечены, а длинные куски без изменений свёрнуты.
 
-use std::{ops::Range, sync::Arc};
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
 use pepe_core::{
     Snapshot, bidi,
@@ -34,8 +34,8 @@ const WORD_RADIUS: f32 = 2.0;
 /// Сколько строк без изменений видно вокруг изменения; скрытых не бывает меньше `MIN_HIDDEN`.
 const CONTEXT: usize = 3;
 const MIN_HIDDEN: usize = 4;
-/// Длиннее строка не показывается.
-pub(crate) const MAX_LINE_LEN: usize = 10_000;
+/// Столько символов длинной строки видно.
+const MAX_LINE_LEN: usize = 10_000;
 
 /// Строка сравнения. Номера строк - с нуля в своей версии, `change` - номер изменения.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,14 +247,17 @@ fn sign_column(painter: &Painter) -> f32 {
     sign_width(SIGN, scale.ui, painter.fonts.cell(scale))
 }
 
+/// Показанная часть строки `line`: на месте скрытого - многоточие.
+pub(crate) fn shown_line(line: &str) -> Cow<'_, str> {
+    match line.char_indices().nth(MAX_LINE_LEN) {
+        Some((end, _)) => format!("{}…", &line[..end]).into(),
+        None => line.into(),
+    }
+}
+
 /// Сколько ячеек занимает показанная часть строки `line`.
 pub fn shown_cells(line: &str, tab_width: usize) -> usize {
-    let end = line
-        .char_indices()
-        .nth(MAX_LINE_LEN)
-        .map_or(line.len(), |(end, _)| end);
-
-    advance(&line[..end], 0, tab_width)
+    advance(&shown_line(line), 0, tab_width)
 }
 
 impl DiffView<'_> {
@@ -484,7 +487,7 @@ impl DiffView<'_> {
             LineKind::Same | LineKind::New => (self.new, self.old),
         };
         let text = Lines::get(side.text, line);
-        let text: String = text.chars().take(MAX_LINE_LEN).collect();
+        let text = shown_line(&text);
         let words = pair.map(|pair| {
             let other_text = Lines::get(other.text, pair);
             let (words, _) = word_changes(&text, &other_text);
@@ -622,6 +625,16 @@ mod tests {
 
     fn change(old: Range<usize>, new: Range<usize>) -> LineChange {
         LineChange { old, new }
+    }
+
+    /// Конца длинной строки не видно, и она это показывает.
+    #[test]
+    fn cut_line_ends_with_an_ellipsis() {
+        let line = "ж".repeat(MAX_LINE_LEN);
+        assert_eq!(shown_line(&line), line);
+        let shown = shown_line(&format!("{line}ж")).into_owned();
+        assert_eq!(shown, format!("{line}…"));
+        assert_eq!(shown_cells(&format!("{line}жж"), 4), MAX_LINE_LEN + 1);
     }
 
     #[test]

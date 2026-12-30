@@ -5,7 +5,7 @@ use pepe_core::merge_result::MergeSide;
 
 use super::{
     FilledButton, FilledButtonKind, GhostButton, Painter, RowState, button::narrowed,
-    diff::MAX_LINE_LEN,
+    diff::shown_line,
 };
 use crate::draw::{
     Face, Fit, FloatingShape, HAIRLINE_ALPHA, Icon, Label, LineColors, LineFill, PixelRect, Rect,
@@ -559,7 +559,7 @@ impl MergeView<'_> {
                     height: (line_height as i32 + line.top.min(0)).max(0) as usize,
                 };
                 painter.viewport(clip, |painter| {
-                    let text: String = line.text.chars().take(MAX_LINE_LEN).collect();
+                    let text = shown_line(&line.text);
                     let direction = pepe_core::bidi::line_direction(&text);
                     let laid_line = (painter.fonts).lay_code(
                         &text,
