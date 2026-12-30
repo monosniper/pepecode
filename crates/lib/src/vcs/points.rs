@@ -24,6 +24,8 @@ pub const POINT_LIFETIME_DAYS: usize = 14;
 pub const POINT_LIFETIME: Duration = Duration::from_secs(POINT_LIFETIME_DAYS as u64 * 24 * 60 * 60);
 /// Первый снимок большого проекта с новыми файлами длится дольше обычной команды.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
+/// Точка старше не годится вместо новой, даже если файлы с неё не менялись.
+const MAX_REUSED_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Команда, которая перечисляет точки: новые первыми.
 pub const POINTS_COMMAND: [&str; 4] = [
@@ -131,7 +133,7 @@ fn working_tree(
 ) -> Result<Option<String>, Failure> {
     let index = TemporaryIndex::copy_of(&git_dir.join("index"), git_dir)?;
     let run = |arguments: &[&str]| {
-        let mut command = Command::new("git");
+        let mut command = process::command("git");
         command
             .args([
                 "-c",
@@ -153,7 +155,7 @@ fn working_tree(
     Ok(run(&["write-tree"])?.map(|tree| tree.trim().to_owned()))
 }
 
-/// Ставит точку перед тем, что названо в `reason`, и удаляет слишком старые. Если с прошлой точки
+/// Ставит точку перед тем, что названо в `reason`, и удаляет слишком старые. Если с недавней точки
 /// ничего не менялось, новая не нужна. `None` - остановлено раньше, чем снимок собран.
 pub fn make(
     toplevel: &Path,
@@ -172,7 +174,10 @@ pub fn make(
     let known_points = points(&git(&POINTS_COMMAND)?);
     if let Some(last) = known_points.first() {
         let last_tree = git(&["rev-parse", &format!("{}^{{tree}}", last.commit)])?;
-        if last_tree == tree {
+        let now = u64::try_from(now_in_milliseconds() / 1000).unwrap_or(u64::MAX);
+        // Старую удалит одна из следующих, поэтому откату нужна своя, со своим сроком.
+        let is_fresh = now.saturating_sub(last.time) < MAX_REUSED_AGE.as_secs();
+        if last_tree == tree && is_fresh {
             return Ok(Some(last.clone()));
         }
     }
@@ -243,6 +248,22 @@ mod tests {
         output.trim_end().to_owned()
     }
 
+    /// Коммит дерева `tree`, сделанный в `time`.
+    fn commit_at(directory: &Path, tree: &str, time: u64) -> String {
+        let commit = Command::new("git")
+            .args(["commit-tree", tree, "-m", "старая"])
+            .current_dir(directory)
+            .env("GIT_AUTHOR_NAME", "Тест")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "Тест")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_DATE", format!("{time} +0000"))
+            .output()
+            .unwrap();
+
+        String::from_utf8(commit.stdout).unwrap().trim().to_owned()
+    }
+
     #[test]
     fn snapshot_has_new_files_and_leaves_the_index_alone() {
         let directory = TempDir::new("points");
@@ -283,6 +304,24 @@ mod tests {
         assert_eq!(leftovers.count(), 0, "временный индекс удалён");
     }
 
+    /// Файлы с давней точки не менялись, но сама она скоро исчезнет.
+    #[test]
+    fn old_point_is_not_used_instead_of_a_new_one() {
+        let directory = TempDir::new("points-old");
+        git(&directory, &["init", "-q"]);
+        let git_dir = directory.join(".git");
+        fs::write(directory.join("a.txt"), "1\n").unwrap();
+        let tree = write_working_tree(&directory, &git_dir).unwrap();
+        let now = u64::try_from(now_in_milliseconds() / 1000).unwrap();
+        let time = now - MAX_REUSED_AGE.as_secs();
+        let old = commit_at(&directory, &tree, time);
+        let old_reference = reference(u128::from(time) * 1000, &old);
+        git(&directory, &["update-ref", &old_reference, &old]);
+        let point = make(&directory, &git_dir, "перед откатом", &|| true).unwrap();
+        assert_ne!(point.unwrap().commit, old);
+        assert_eq!(points(&git(&directory, &POINTS_COMMAND)).len(), 2);
+    }
+
     #[test]
     fn point_is_made_once_for_the_same_files() {
         let directory = TempDir::new("points-made");
@@ -305,19 +344,9 @@ mod tests {
         // Точка, поставленная месяц назад, уходит вместе с появлением новой.
         let month_ago = first.time - 30 * 24 * 60 * 60;
         let tree = format!("{}^{{tree}}", first.commit);
-        let old = Command::new("git")
-            .args(["commit-tree", &tree, "-m", "старая"])
-            .current_dir(&*directory)
-            .env("GIT_AUTHOR_NAME", "Тест")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "Тест")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_DATE", format!("{month_ago} +0000"))
-            .output()
-            .unwrap();
-        let old = String::from_utf8(old.stdout).unwrap();
-        let old_reference = reference(u128::from(month_ago) * 1000, old.trim());
-        git(&directory, &["update-ref", &old_reference, old.trim()]);
+        let old = commit_at(&directory, &tree, month_ago);
+        let old_reference = reference(u128::from(month_ago) * 1000, &old);
+        git(&directory, &["update-ref", &old_reference, &old]);
         assert_eq!(points(&git(&directory, &POINTS_COMMAND)).len(), 2);
         let second = point("перед откатом");
         assert_ne!(second.commit, first.commit);
