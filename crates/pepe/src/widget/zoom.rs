@@ -22,13 +22,19 @@ fn take_whole_steps(distance: &mut f64, unit: f64) -> Option<i32> {
 }
 
 impl Zoom {
-    /// Щелчок колеса и пачка щелчков в одном событии - один шаг, движение пальцев накапливается. От
-    /// себя - крупнее.
+    /// Щелчок колеса и пачка щелчков в одном событии - один шаг; доли щелчка плавного колеса и
+    /// движение пальцев накапливаются. От себя - крупнее.
     pub fn wheel(&mut self, wheel: WheelInput) -> Option<i32> {
         match wheel {
             // Колесо наклонили вбок.
             WheelInput::Notch(0.0) => {}
-            WheelInput::Notch(lines) => self.wheel -= lines.signum() * ZOOM_LINES,
+            WheelInput::Notch(lines) => {
+                // Накопленное в другую сторону щелчка не отнимает.
+                if self.wheel * lines > 0.0 {
+                    self.wheel = 0.0;
+                }
+                self.wheel -= lines.clamp(-ZOOM_LINES, ZOOM_LINES);
+            }
             WheelInput::Fingers(lines) => self.wheel -= lines,
             WheelInput::FingersLifted => self.wheel = 0.0,
         }
@@ -67,11 +73,29 @@ mod tests {
         assert_eq!(zoom.wheel(WheelInput::FingersLifted), None);
         assert_eq!(zoom.wheel(WheelInput::Fingers(2.5)), None);
 
+        assert_eq!(
+            zoom.wheel(WheelInput::Notch(-3.0)),
+            Some(1),
+            "после пальцев"
+        );
+
         assert_eq!(zoom.pinch(0.05, TouchPhase::Moved), None);
         assert_eq!(zoom.pinch(0.05, TouchPhase::Moved), Some(1));
         assert_eq!(zoom.pinch(-0.2, TouchPhase::Moved), Some(-2));
         zoom.pinch(0.07, TouchPhase::Moved);
         assert_eq!(zoom.pinch(0.0, TouchPhase::Ended), None);
         assert_eq!(zoom.pinch(0.07, TouchPhase::Moved), None);
+    }
+
+    /// Плавное колесо передаёт один щелчок частями.
+    #[test]
+    fn parts_of_a_notch_make_one_step() {
+        let mut zoom = Zoom::default();
+        let part = WheelInput::Notch(-ZOOM_LINES / 4.0);
+        let steps: Vec<_> = (0..8).map(|_| zoom.wheel(part)).collect();
+        let (none, one) = (None, Some(1));
+        assert_eq!(steps, [none, none, none, one, none, none, none, one]);
+        zoom.wheel(part);
+        assert_eq!(zoom.wheel(WheelInput::Notch(ZOOM_LINES)), Some(-1), "назад");
     }
 }
