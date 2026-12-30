@@ -843,6 +843,6 @@ mod tests {
             assert_eq!(&fs::read_link(copy.worktree.join(link)).unwrap(), target);
         }
         let refusal = bench.lay_out(3, Some(&copy)).unwrap_err();
-        assert!(refusal.contains("stash -u"), "{refusal}");
+        assert!(refusal.full_text().contains("stash -u"), "{refusal}");
     }
 }
