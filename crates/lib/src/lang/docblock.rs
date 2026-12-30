@@ -25,12 +25,25 @@ pub fn above(
         }
     };
     if language.has_docblocks() && last_line.trim_end().ends_with("*/") {
+        // `last_line` кончается одним комментарием, а раньше в ней кончается только другой.
+        let is_closed_before = |text: &str| text.trim_end().trim_end_matches("*/").contains("*/");
         let mut lines = vec![last_line];
-        while let Some(first) = lines.last().map(|text| text.trim_start().to_owned())
-            && !first.starts_with("/**")
-        {
-            if first.starts_with("/*") {
+        while let Some(text) = lines.last() {
+            let is_last = lines.len() == 1;
+            let has_other_end = match is_last {
+                true => is_closed_before(text),
+                false => text.contains("*/"),
+            };
+            let text = text.trim_start();
+            // Комментарий начат после кода: он не над объявлением, а при своей строке. Строка со
+            // звёздочки - середина докблока, и `/*` в ней - слова.
+            let starts_after_code = !text.starts_with(['/', '*']) && text.contains("/*");
+            let is_other_comment = text.starts_with("/*") && !text.starts_with("/**");
+            if has_other_end || starts_after_code || is_other_comment {
                 return None;
+            }
+            if text.starts_with("/**") {
+                break;
             }
             index = index.checked_sub(1)?;
             lines.push(line(index));
@@ -245,11 +258,10 @@ pub fn reference_at<S: AsRef<str>>(
 fn inline(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
-    while let Some(tag_start) = rest.find("{@") {
+    while let Some(tag_start) = rest.find("{@")
+        && let Some(tag_length) = rest[tag_start..].find('}')
+    {
         out.push_str(&rest[..tag_start]);
-        let Some(tag_length) = rest[tag_start..].find('}') else {
-            break;
-        };
         let tag_text = &rest[tag_start + 2..tag_start + tag_length];
         let (name, target) = split_word(tag_text);
         let (target, label) = split_word(target);
@@ -672,6 +684,28 @@ mod tests {
         assert_eq!(doc_above("/* a */\nconst A = 1;", 1, Language::Php), None);
         assert_eq!(doc_above("/**\n * a\n */\nint a;", 3, Language::C), None);
         assert_eq!(doc_above("fn f() {}", 0, Language::Rust), None);
+    }
+
+    /// Комментарий в конце строки с кодом говорит о ней, а не об объявлении под ней.
+    #[test]
+    fn comment_after_code_is_not_a_description() {
+        let php = "/** Описание A */\nconst A = 1; /* единица */\nconst B = 2;";
+        assert_eq!(doc_above(php, 2, Language::Php), None);
+        let multiline = "/** Описание A */\nconst A = 1; /* единица\n и только */\nconst B = 2;";
+        assert_eq!(doc_above(multiline, 3, Language::Php), None);
+        let same_line = "/** Описание A */ const A = 1; /* единица */\nconst B = 2;";
+        assert_eq!(doc_above(same_line, 1, Language::Php), None);
+        let mask = "/**\n * Файлы src/*.php.\n */\nconst A = 1;";
+        assert_eq!(
+            doc_above(mask, 3, Language::Php).as_deref(),
+            Some("Файлы src/*.php.")
+        );
+    }
+
+    #[test]
+    fn unclosed_inline_tag_stays_as_it_is() {
+        assert_eq!(inline("См. {@link Foo"), "См. {@link Foo");
+        assert_eq!(inline("{@see A} и {@link Foo"), "[`A`](<A>) и {@link Foo");
     }
 
     #[test]
