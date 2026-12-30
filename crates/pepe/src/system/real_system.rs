@@ -252,7 +252,7 @@ impl System for RealSystem {
         copies.iter().for_each(|copy| remove_copy(copy));
     }
 
-    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, String> {
+    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, Failure> {
         store::read_state(self.state.as_deref(), name)
     }
 
@@ -306,7 +306,7 @@ impl System for RealSystem {
         root: &Path,
         scope: &SearchScope,
         is_needed: &dyn Fn() -> bool,
-    ) -> Result<ProjectFiles, String> {
+    ) -> Result<ProjectFiles, Failure> {
         project_files(root, scope, &|| !is_needed())
     }
 
@@ -386,19 +386,16 @@ impl System for RealSystem {
         platform::open(OsStr::new(address))
     }
 
-    fn picture(&self, path: &Path) -> Result<Picture, String> {
+    fn picture(&self, path: &Path) -> Result<Picture, Failure> {
         viewers::picture::open(path)
     }
 
-    fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
-        Ok(viewers::video::open(path)?)
+    fn video_preview(&self, path: &Path) -> Result<(Picture, String), Failure> {
+        viewers::video::open(path)
     }
 
-    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String) {
-        (
-            archive::list(path, format).map_err(String::from),
-            archive::target_name(path),
-        )
+    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, Failure>, String) {
+        (archive::list(path, format), archive::target_name(path))
     }
 
     fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String) {
@@ -416,7 +413,7 @@ impl System for RealSystem {
         platform::open(path.as_os_str())
     }
 
-    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
+    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, Failure> {
         git::run(dir, arguments, limit)
     }
 
@@ -426,11 +423,11 @@ impl System for RealSystem {
         arguments: &[&str],
         input: Option<&str>,
         observer: &Observer,
-    ) -> Result<UserResult, String> {
+    ) -> Result<UserResult, Failure> {
         user_command::run_for_user(dir, arguments, input, USER_TIMEOUT, observer)
     }
 
-    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, Failure> {
         self.git_objects.read(dir, name, LOCAL_TIMEOUT)
     }
 
@@ -440,11 +437,11 @@ impl System for RealSystem {
         names.into_iter().map(|name| dir.join(name)).collect()
     }
 
-    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, Failure> {
         pepe_lib::vcs::points::write_working_tree(toplevel, git_dir)
     }
 
-    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), String> {
+    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), Failure> {
         pepe_lib::vcs::unfinished_update::release_index(toplevel, git_dir)
     }
 
@@ -454,7 +451,7 @@ impl System for RealSystem {
         git_dir: &Path,
         reason: &str,
         observer: &Observer,
-    ) -> Result<Option<SavedPoint>, String> {
+    ) -> Result<Option<SavedPoint>, Failure> {
         pepe_lib::vcs::points::make(toplevel, git_dir, reason, observer.is_needed)
     }
 
@@ -462,7 +459,7 @@ impl System for RealSystem {
         status::line_counts(root, paths)
     }
 
-    fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), String> {
+    fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), Failure> {
         let run =
             |arguments: &[&str]| user_command::call_for_user(root, arguments, CHECKOUT_TIMEOUT);
         let result = match remote {
@@ -506,7 +503,7 @@ impl System for RealSystem {
         root: Option<&Path>,
         request: &MergeRequest,
         info: Option<RequestInfo>,
-    ) -> Result<PreparedRequest, String> {
+    ) -> Result<PreparedRequest, Failure> {
         merge_requests::prepare(root, request, info)
     }
 
@@ -516,7 +513,7 @@ impl System for RealSystem {
         request: &MergeRequest,
         info: Option<RequestInfo>,
         copy: &ReviewCopy,
-    ) -> Result<PreparedRequest, String> {
+    ) -> Result<PreparedRequest, Failure> {
         merge_requests::refresh(root, request, info, copy)
     }
 
@@ -524,7 +521,7 @@ impl System for RealSystem {
         &self,
         request: &PreparedRequest,
         current: Option<Arc<ReviewCopy>>,
-    ) -> Result<Arc<ReviewCopy>, String> {
+    ) -> Result<Arc<ReviewCopy>, Failure> {
         review_copies::lay_out(request, current)
     }
 
@@ -565,11 +562,11 @@ impl System for RealSystem {
         (preview, images)
     }
 
-    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, String> {
+    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, Failure> {
         viewers::markdown_page::open(path)
     }
 
-    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), Failure> {
         Document::open(path)
     }
 
@@ -635,7 +632,7 @@ impl System for RealSystem {
             .install(version, archive)
     }
 
-    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, Failure> {
         store::write_markdown_page(self.state.as_deref(), name, text)
     }
 

@@ -9,14 +9,6 @@ mod start;
 mod text_info;
 pub mod view;
 
-use crate::exec::view::{Area, AreaId, AreaKey};
-use crate::panes::view::current_text;
-use crate::settings_screen::msg::SettingsScreenMsg;
-use crate::status::msg::StatusEvent;
-use crate::status::view::{StatusParts, StatusSubject};
-use pepe_lib::viewers::markdown_page::is_own_page;
-use pepe_ui::draw::parts::{StatusPart, StatusSlot};
-use pepe_ui::text::Wording;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -35,11 +27,12 @@ use pepe_lib::{
         server_progress::{ProgressUpdate, ServerProgress},
         sync::range_change,
     },
+    viewers::markdown_page::is_own_page,
 };
 use pepe_ui::{
-    draw::parts::WorkLook,
+    draw::parts::{StatusPart, StatusSlot, WorkLook},
     keys::KeyAction,
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, Wording, shown},
 };
 
 use crate::{
@@ -48,18 +41,23 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, QuestionId, RedrawNeed, Reply,
         Responder, Service, TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        view::{Project, WorkId, WorkRank, WorkView, Works},
+        view::{Area, AreaId, AreaKey, Project, WorkId, WorkRank, WorkView, Works},
         views_from_state,
         work::{
             Answer, Invalidation, Query, RequestSlot, Subscription, SubscriptionSender,
             SubscriptionSource, WorkQueue,
         },
     },
+    panes::view::current_text,
     requirements::{
         Requirements,
         msg::{RequirementAnswer, RequirementQuestion},
     },
-    status::msg::StatusMsg,
+    settings_screen::msg::SettingsScreenMsg,
+    status::{
+        msg::StatusEvent,
+        view::{StatusParts, StatusSubject},
+    },
     system::{
         DocumentNotice, KnownServerFeatures, ServerAnswer, ServerEvent, ServerReply, ServerStart,
         System,

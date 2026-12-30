@@ -56,6 +56,18 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             text: words(text),
             reason: words(text)
         },
+        RenamedTo {
+            old: text.into(),
+            new: text.into()
+        },
+        FileNames([text.into(), text.into()].into()),
+        CommitSubject(text.into()),
+        TextUntouched(words(text)),
+        Several(
+            [1, 2]
+                .map(|_| Wording::from(Phrase::OfFile(text.into())))
+                .into()
+        ),
         ErrorAtLine(COUNT),
         NotRegularFile(text.into()),
         AndMore(COUNT),
@@ -464,6 +476,7 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             program: text.into(),
             megabytes: COUNT
         },
+        SvgNotParsedAt(text.into()),
         PictureTooBig {
             width: COUNT,
             height: COUNT

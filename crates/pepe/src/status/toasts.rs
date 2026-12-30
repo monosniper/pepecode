@@ -77,15 +77,7 @@ impl Toasts {
 
 /// Угол над строкой состояния, а если в нём уже что-то стоит - над ним.
 fn corner(views: &mut TrackingReader) -> (f32, f32) {
-    corner_above(
-        views,
-        &[
-            &crate::formatting::view::FORMAT_TOAST,
-            &crate::vcs::view::TOASTS_AREA,
-            &UPDATE_CARD,
-            &STATUS_AREA,
-        ],
-    )
+    corner_above(views, &[&UPDATE_CARD, &STATUS_AREA])
 }
 
 impl ComputeView<Area> for Toasts {

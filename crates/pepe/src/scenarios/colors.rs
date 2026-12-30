@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 
 use pepe_lib::{config::settings, lang::syntax::parse};
 use pepe_ui::{
-    draw::TextDecorations,
+    draw::{TextDecorations, parts::Tone},
     syntax::FileHighlight,
     text::{UiText, t},
 };
@@ -386,13 +386,13 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         h.no_grammar(Language::Rust);
         h.open("a.rs", false);
         h.open("b.rs", false);
+        assert_eq!(h.notice(), Some((t(UiText::NoGrammar), Tone::Error)));
         h.key("x");
         h.settle();
+        assert_eq!(h.notice(), None, "сказано один раз");
         for name in ["a.rs", "b.rs"] {
             assert!(decorations(h, name).is_none() || spans(h, name, 1).is_empty());
         }
-        let failures = || h.see::<ObserverLog>(&()).unwrap().failures.clone();
-        assert_eq!(failures(), [t(UiText::NoGrammar)], "сказано один раз");
         h.exec.send(HighlightingMsg::Restart);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
@@ -414,11 +414,10 @@ fn missing_grammar_is_reported_after_a_foreign_text_too() {
                 text: Some(old_text),
             }));
         h.settle();
-        let failures = |h: &Harness| h.see::<ObserverLog>(&()).unwrap().failures.clone();
-        assert!(failures(h).is_empty());
+        assert_eq!(h.notice(), None);
         h.open("a.rs", false);
         h.settle();
-        assert_eq!(failures(h), [t(UiText::NoGrammar)]);
+        assert_eq!(h.notice(), Some((t(UiText::NoGrammar), Tone::Error)));
     });
 }
 
@@ -442,10 +441,10 @@ fn panicked_parse_is_reported_and_the_next_edit_is_parsed() {
         h.open("a.rs", false);
         h.key("¶");
         h.settle();
+        assert_eq!(h.notice(), Some((t(UiText::HighlightStopped), Tone::Error)));
         h.key("Ctrl+S");
         h.settle();
-        let failures = h.see::<ObserverLog>(&()).unwrap().failures.len();
-        assert_eq!(failures, 1, "запись его не повторяет");
+        assert_eq!(h.notice(), None, "запись его не повторяет");
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)], "известное цело");
         h.key("Backspace");
         h.settle();

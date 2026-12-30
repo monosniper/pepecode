@@ -11,10 +11,10 @@ use pepe_core::TextPosition;
 use pepe_ui::project_files::LIBRARY_DIRS;
 
 use crate::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     lang::languages::Language,
     search::scope::SearchScope,
-    text::{UiText, t},
+    text::UiText,
     vcs::git,
 };
 
@@ -111,7 +111,7 @@ pub fn project_files(
     root: &Path,
     scope: &SearchScope,
     is_stale: &dyn Fn() -> bool,
-) -> Result<ProjectFiles, String> {
+) -> Result<ProjectFiles, Failure> {
     files_within((root, scope), is_stale, (MAX_FILES, LOCAL_TIMEOUT))
 }
 
@@ -120,7 +120,7 @@ fn files_within(
     (root, scope): (&Path, &SearchScope),
     is_stale: &dyn Fn() -> bool,
     (max_files, timeout): (usize, Duration),
-) -> Result<ProjectFiles, String> {
+) -> Result<ProjectFiles, Failure> {
     let base = root.join(scope.base());
     if scope.directory.is_some() && !base.is_dir() {
         return Ok(ProjectFiles::default());
@@ -130,7 +130,7 @@ fn files_within(
     let list = |arguments: &[&str]| git::output_in_repository(&base, arguments, timeout);
     let Some(output) = list(&["ls-files", "-c", "-o", "--exclude-standard", "-z"])? else {
         if git::is_installed() && git::is_in_working_copy(&base) {
-            return Err(t(UiText::GitRefusedFiles).to_owned());
+            return Err(UiText::GitRefusedFiles.into());
         }
         // Лишний файл отличает обрезанный список от полного.
         let mut walk = Walk::new((root, scope), max_files + 1, is_stale);

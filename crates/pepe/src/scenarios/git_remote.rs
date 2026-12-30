@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use pepe_lib::infra::util::write_program;
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::{
@@ -27,7 +27,7 @@ use crate::{
 };
 
 const TOASTS: AreaKey = AreaKey {
-    component: ComponentId::Vcs,
+    component: ComponentId::Status,
     area: AreaId::Toasts,
 };
 const OUTPUT: AreaKey = AreaKey {
@@ -296,21 +296,16 @@ fn declined_push_tells_the_reason_and_keeps_the_output() {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         press(h, "Enter");
-        let texts = words(h, &TOASTS);
-        assert!(
-            texts.contains(&t(UiText::PushFailed).to_owned()),
-            "{texts:?}"
-        );
-        assert!(
-            texts.contains(&t(UiText::PushDeclined).to_owned()),
-            "{texts:?}"
-        );
-        click(h, &TOASTS, UiText::GitOutputButton);
+        assert!(!h.is_visible(&TOASTS), "предложить нечего");
+        let reason = Wording::from(UiText::PushFailed).because(UiText::PushDeclined);
+        assert_eq!(h.notice(), Some((&*reason.to_string(), Tone::Error)));
+        press(h, "Ctrl+Alt+E");
         let lines = words(h, &OUTPUT).join("\n");
         assert!(lines.contains("нельзя по пятницам"), "{lines}");
         press(h, "Esc");
         assert!(!h.is_visible(&OUTPUT));
-        assert!(h.is_visible(&TOASTS), "уведомление остаётся");
+        press(h, "Ctrl+Alt+E");
+        assert!(h.is_visible(&OUTPUT), "вывод доступен и потом");
     });
 }
 
@@ -361,8 +356,10 @@ fn conflict_is_told_even_without_its_files() {
         h.git(|git| git.failing = Some("--diff-filter=U"));
         press(h, "Enter");
         h.git(|git| git.failing = None);
-        let texts = words(h, &TOASTS).join(" ");
-        assert!(texts.contains("Automatic merge failed"), "{texts}");
+        assert_eq!(h.notice(), Some((t(UiText::MergeFailed), Tone::Error)));
+        press(h, "Ctrl+Alt+E");
+        let lines = words(h, &OUTPUT).join("\n");
+        assert!(lines.contains("Automatic merge failed"), "{lines}");
     });
 }
 
@@ -540,7 +537,7 @@ fn long_output_is_scrolled_and_closed_by_a_press_outside() {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         press(h, "Enter");
-        click(h, &TOASTS, UiText::GitOutputButton);
+        press(h, "Ctrl+Alt+E");
         assert!(words(h, &OUTPUT).contains(&"строка 1".into()));
         h.key("End");
         assert!(!words(h, &OUTPUT).contains(&"строка 1".into()));
@@ -628,7 +625,9 @@ fn one_of_several_remotes_is_chosen_by_the_user() {
         press(h, "Ctrl+Alt+U");
         h.click_label(&MENU, &Phrase::UpdateFrom("upstream".into()).to_string());
         h.settle();
-        let missing = Phrase::BranchNotOnServer("upstream".into()).to_string();
+        let missing = Wording::from(UiText::BranchUpdateFailed)
+            .because(Phrase::BranchNotOnServer("upstream".into()))
+            .to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*missing));
     });
 }

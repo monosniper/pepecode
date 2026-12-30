@@ -10,7 +10,7 @@ use pepe_ui::{
 use super::{
     harness::Harness,
     probes::{ObserverLog, ObserverProbeMsg},
-    vcs::{REQUEST_LINK, git, head, press, review_window, spinner_turns, words},
+    vcs::{REQUEST_LINK, git, git_failure, head, press, review_window, spinner_turns, words},
 };
 use crate::{
     exec::{
@@ -26,13 +26,12 @@ use crate::{
     popup::view::OpenMenu,
     status::{
         msg::StatusMsg,
-        view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA},
+        view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA, TOASTS_AREA},
     },
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Text, Viewport},
     },
-    vcs::view::TOASTS_AREA,
 };
 
 const POPUP: AreaKey = AreaKey {
@@ -300,7 +299,7 @@ fn refused_download_is_explained() {
         h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
         h.settle();
         let refusal = "git fetch: git@h: Permission denied (publickey).";
-        h.git(|git| git.prepared = Some(Err(refusal.into())));
+        h.git(|git| git.prepared = Some(Err(git_failure(refusal))));
         press(h, "Ctrl+Shift+M");
         h.type_in("https://git.example.ru/billing/invoices/-/merge_requests/311");
         h.settle();
@@ -318,7 +317,9 @@ fn refused_download_is_explained() {
             .is_some()
         );
         press(h, "Esc");
-        h.git(|git| git.prepared = Some(Err("fatal: couldn't find remote ref refs/x".into())));
+        h.git(|git| {
+            git.prepared = Some(Err(git_failure("fatal: couldn't find remote ref refs/x")))
+        });
         press(h, "Ctrl+Shift+M");
         h.type_in("https://git.example.ru/core/app/-/merge_requests/9999");
         h.settle();
@@ -894,9 +895,8 @@ fn refusal_to_switch_the_copy_is_explained() {
         add_other_request(h);
         let refusal = Phrase::EditedReview {
             worktree: "/копия".into(),
-        }
-        .to_string();
-        h.git(|git| git.review = Err(refusal.clone()));
+        };
+        h.git(|git| git.review = Err(refusal.clone().into()));
         open_other_request(h);
         assert_eq!(opened_number(h), Some(4812));
         let texts = words(h, &TOASTS_AREA);
@@ -1086,7 +1086,7 @@ fn refused_title_is_explained_in_the_row() {
         (InfoRefusal::NoAccess, UiText::RequestNoAccess),
         (InfoRefusal::NoConnection, UiText::NetworkUnavailable),
         (
-            InfoRefusal::Other("код 500".into()),
+            InfoRefusal::Other(Phrase::HttpStatus(500).into()),
             UiText::RequestTitleUnknown,
         ),
     ];
@@ -1117,7 +1117,7 @@ fn refused_title_is_explained_in_the_row() {
 fn failed_download_is_not_told_twice() {
     both_requests(|h| {
         paste_new_link(h, Err(InfoRefusal::NoConnection));
-        h.git(|git| git.prepared = Some(Err("ssh: Could not resolve hostname h".into())));
+        h.git(|git| git.prepared = Some(Err(git_failure("ssh: Could not resolve hostname h"))));
         h.settle();
         let no_connection = t(UiText::NoServerConnection);
         let texts = words(h, &POPUP);

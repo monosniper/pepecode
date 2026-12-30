@@ -60,21 +60,21 @@ pub enum VcsMsg {
     /// Пришли название и ветки запроса по ссылке от GitLab; `None` - токена нет.
     RequestInfoReceived(String, Answer<Result<Option<RequestInfo>, InfoRefusal>>),
     /// Запрос скачан или не скачался.
-    RequestPrepared(Answer<Result<PreparedRequest, String>>),
+    RequestPrepared(Answer<Result<PreparedRequest, Failure>>),
     /// Пришёл последний коммит открытого запроса на сервере.
     RequestHeadReceived(Answer<Result<RequestHead, InfoRefusal>>),
     /// Скачаны новые коммиты открытого запроса; показан ещё прежний.
-    NewCommitsReceived(Answer<Result<NewCommits, String>>),
+    NewCommitsReceived(Answer<Result<NewCommits, Failure>>),
     /// Пришло свежее состояние открытого запроса.
-    RequestRefreshed(Answer<Result<PreparedRequest, String>>),
+    RequestRefreshed(Answer<Result<PreparedRequest, Failure>>),
     /// Есть ли ещё в кэше недавний запрос.
     RequestChecked(PreparedRequest, Answer<bool>),
     /// Можно ли показать этот запрос вместо открытого: о правках в нём спросили.
     RequestLeft(PreparedRequest, Reply<bool>),
     /// Запрос разложен в копии просмотра или не разложен.
-    RequestLaidOut(PreparedRequest, Answer<Result<Arc<ReviewCopy>, String>>),
+    RequestLaidOut(PreparedRequest, Answer<Result<Arc<ReviewCopy>, Failure>>),
     /// Пришло, что поменял открытый запрос.
-    Reviewed(Answer<Result<ReviewContents, String>>),
+    Reviewed(Answer<Result<ReviewContents, Failure>>),
     /// Прочитанное из буфера обмена - окошку "Открыть MR" с этим номером и фильтру изменений.
     RequestPasted(u64, ClipboardRead),
     FilterPasted(ClipboardRead),
@@ -109,12 +109,12 @@ pub enum VcsMsg {
     /// Спросить, прервать ли начатое слияние.
     AskAbort,
     /// Известно, какие коммиты сравнивать: общий предок с веткой и её последний.
-    BranchCompared(Answer<Result<(Option<String>, String), String>>),
+    BranchCompared(Answer<Result<(Option<String>, String), Failure>>),
     /// Выбрано, от чего отвести новую ветку.
     BaseChosen(Vec<BranchBase>, Reply<PopupAnswer>),
     BranchAnswered(BranchQuestion, Reply<PopupAnswer>),
     /// Пришло, сколько коммитов есть только на этой ветке, и её последний.
-    DeletionChecked(String, Answer<Result<(usize, String), String>>),
+    DeletionChecked(String, Answer<Result<(usize, String), Failure>>),
     /// Пришли ветки удалённого с этим именем, известные локально.
     KnownRemoteBranches(String, Answer<GitOutput>),
     /// Пришли ветки удалённого с этим именем от его сервера.
@@ -136,12 +136,12 @@ pub enum VcsMsg {
     UpdateChecked(Box<BranchChange>, Answer<Option<Box<UnfinishedUpdate>>>),
     /// Показать, что уйдёт на сервер, и отправить.
     Push,
-    PushPlanned(Answer<Result<PushPlan, String>>),
+    PushPlanned(Answer<Result<PushPlan, Failure>>),
     /// Забрать ветку с сервера.
     Update,
     RemoteAnswered(RemoteQuestion, Reply<PopupAnswer>),
     /// Пришли коммиты сервера, которых нет в ветке, и сколько их всего.
-    ServerCommits(Answer<Result<(Vec<Commit>, usize), String>>),
+    ServerCommits(Answer<Result<(Vec<Commit>, usize), Failure>>),
     /// Страница открыта программой системы или не открылась.
     LinkOpened(Answer<Result<(), Failure>>),
     /// Прочитанное из буфера обмена - окошку с этим номером.
@@ -209,7 +209,7 @@ impl LocalBranches {
 }
 
 /// Чем кончилась запись; `Err` - git не запустился.
-pub type WriteResult = Result<UserResult, String>;
+pub type WriteResult = Result<UserResult, Failure>;
 
 type WriteFn = Box<dyn FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send>;
 

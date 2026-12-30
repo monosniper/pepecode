@@ -3,6 +3,7 @@
 use pepe_lib::{
     editor::split_tree::{PaneId, Side, SplitTree},
     files::untitled::{free_untitled_path, is_untitled},
+    infra::failure::Failure,
     viewers::markdown_page::is_own_page,
 };
 
@@ -303,7 +304,7 @@ impl Session {
     pub(super) fn restore_session(
         &mut self,
         root: PathBuf,
-        answer: Answer<Result<Box<SavedSession>, String>>,
+        answer: Answer<Result<Box<SavedSession>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         if self.project() != Some(&root) || self.is_read || self.is_restoring {
@@ -312,7 +313,7 @@ impl Session {
         let session = match answer {
             Answer::Fresh(Ok(session)) | Answer::Cached(Ok(session)) => *session,
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                cx.send(StatusMsg::Fail(error));
+                cx.tell_failure(UiText::WorkOpening, error);
 
                 return self.settle_layout(cx);
             }
@@ -466,8 +467,8 @@ impl Session {
         if !unreadable.is_empty() {
             let paths: Vec<String> =
                 (unreadable.iter().map(|copy| copy.display().to_string())).collect();
-            let message = Phrase::RescueUnreadable(shown(paths.join(", "))).to_string();
-            cx.send(StatusMsg::Fail(message));
+            let message = Phrase::RescueUnreadable(shown(paths.join(", ")));
+            cx.tell_failure(UiText::WorkOpening, message);
         }
         let (untitled, files): (Vec<_>, Vec<_>) =
             (files.into_iter()).partition(|rescued_file| is_untitled(&rescued_file.path));
@@ -627,7 +628,7 @@ impl Session {
         edited_text.is_copied = false;
         self.copy_at.get_or_insert(cx.now + COPY_RETRY_DELAY);
         if !std::mem::replace(&mut self.is_copy_failure_reported, true) {
-            cx.send(StatusMsg::Fail(t(UiText::CopyNotWritten).into()));
+            cx.tell_failure(UiText::WorkOpening, UiText::CopyNotWritten);
         }
     }
 

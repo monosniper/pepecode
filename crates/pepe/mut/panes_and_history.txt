@@ -323,7 +323,7 @@
 
 # panes_and_history.13.9 разрезать нечего, и об этом ни слова
 @ panes/mod.rs
--            cx.send(StatusMsg::Fail(t(UiText::NothingToSplit).into()));
+-            cx.tell_failure(UiText::SplitEven, UiText::NothingToSplit);
 +            let _ = &cx;
 
 # panes_and_history.13.10 полоса новой панели не заводится
@@ -404,7 +404,7 @@
 # panes_and_history.14.7 об отказе разрезать ни слова
 @ panes/mod.rs
          if !has_room(state, &next_state, &cx.views()) {
--            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
+-            cx.tell_failure(UiText::SplitEven, UiText::NoRoomToSplit);
              return true;
 
 # panes_and_history.14.8 место новой панели подсвечено и там, где её не будет
@@ -414,8 +414,8 @@
 
 # panes_and_history.14.9 о вкладке, брошенной без места, ни слова
 @ panes/drag.rs
--            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
-+            let _ = StatusMsg::Fail(t(UiText::NoRoomToSplit).into());
+-            cx.tell_failure(UiText::SplitEven, UiText::NoRoomToSplit);
++            let _ = UiText::NoRoomToSplit;
 
 # panes_and_history.14.10 файл открывает соседнюю панель и без места
 @ panes/mod.rs
@@ -517,17 +517,17 @@
 
 # panes_and_history.15.9 закрывать нечего, и об этом ни слова
 @ panes/menu.rs
--            cx.send(StatusMsg::Fail(t(reason).into()));
+-            cx.tell_failure(UiText::CloseTab, reason);
 +            let _ = reason;
 
 # panes_and_history.15.10 вкладок нет, и об этом ни слова
 @ panes/menu.rs
--            None => cx.send(StatusMsg::Fail(t(UiText::NoTabsToClose).into())),
+-            None => cx.tell_failure(UiText::CloseTab, UiText::NoTabsToClose),
 +            None => {}
 
 # panes_and_history.15.11 объединять нечего, и об этом ни слова
 @ panes/menu.rs
--            cx.send(StatusMsg::Fail(t(UiText::NothingToMerge).into()));
+-            cx.tell_failure(UiText::CloseTab, UiText::NothingToMerge);
 
 # panes_and_history.15.12 правая кнопка мимо вкладок меню не открывает
 @ panes/tab_bar.rs

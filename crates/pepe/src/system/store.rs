@@ -10,14 +10,17 @@ use std::{
 use pepe_core::{Buffer, EditHistory, FileEncoding, Snapshot};
 use pepe_lib::{
     files::disk::save,
-    infra::util::{MAX_STATE_FILE_SIZE, read_regular},
+    infra::{
+        failure::Failure,
+        util::{MAX_STATE_FILE_SIZE, read_regular},
+    },
     session::{
         projects::session_name,
         rescue_files::{self, RescuedFiles, WindowCopies},
     },
     viewers::{kind::ContentKind, markdown_page::PAGES_DIR},
 };
-use pepe_ui::text::{Phrase, UiText, shown, t};
+use pepe_ui::text::{Phrase, UiText, shown};
 
 pub(crate) use pepe_lib::files::disk::save::stamp;
 
@@ -90,7 +93,7 @@ pub(crate) fn rescued_files(state: Option<&Path>, root: &Path) -> RescuedFiles {
 }
 
 /// Файл каталога состояния; `None` - нет каталога или файла. Об ошибке чтения сообщает и журналу.
-pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Result<Option<Vec<u8>>, Failure> {
     let Some(state) = state else {
         return Ok(None);
     };
@@ -101,7 +104,7 @@ pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Result<Option<Vec
         Err(error) => {
             log!("не прочитан {}: {error}", file.display());
 
-            Err(Phrase::NotRead(shown(file.display())).to_string())
+            Err(Phrase::NotRead(shown(file.display())).into())
         }
     }
 }
@@ -193,8 +196,8 @@ pub(crate) fn write_markdown_page(
     state: Option<&Path>,
     name: &str,
     text: &str,
-) -> Result<PathBuf, String> {
-    let directory = state.ok_or(t(UiText::NoHome))?.join(PAGES_DIR);
+) -> Result<PathBuf, Failure> {
+    let directory = state.ok_or(UiText::NoHome)?.join(PAGES_DIR);
     let path = directory.join(name);
     let backups = backups_dir(state);
     fs::create_dir_all(&directory)
@@ -203,7 +206,7 @@ pub(crate) fn write_markdown_page(
                 writer.write_all(text.as_bytes())
             })
         })
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+        .map_err(|error| Failure::from(error).of(Phrase::OfFile(shown(path.display()))))?;
 
     Ok(path)
 }
@@ -293,7 +296,7 @@ mod tests {
         let directory = state.join("recent");
         fs::create_dir(&directory).unwrap();
         let error = read_state(Some(&state), Path::new("recent")).unwrap_err();
-        assert!(error.contains("recent"), "{error}");
+        assert!(error.to_string().contains("recent"), "{error}");
         update_state(Some(&state), Path::new("recent"), &|_| b"/p\n".to_vec());
         assert!(directory.is_dir());
     }

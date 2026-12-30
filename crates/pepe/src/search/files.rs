@@ -5,7 +5,7 @@ use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
 use pepe_lib::{
-    infra::panics::internal_error,
+    infra::failure::Failure,
     search::{
         files::{MAX_FILES, MAX_RESULTS, by_path_suffix, split_position},
         fuzzy,
@@ -14,7 +14,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::parts::FoundFileRow,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText},
 };
 
 use super::{
@@ -29,7 +29,6 @@ use crate::{
         view::{OpenCause, Project, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    status::msg::StatusMsg,
     texts::msg::{JumpCause, OpenParams, TextsMsg},
     widget::list::List,
 };
@@ -115,7 +114,7 @@ impl Search {
             return;
         }
         if cx.views().project().is_none() {
-            return cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
+            return cx.refuse(UiText::NoProject);
         }
         let query = self.query_from_selection(SearchKind::File, cx);
         self.close(cx);
@@ -182,7 +181,7 @@ impl Search {
     pub(super) fn scan_finished(
         &mut self,
         root: PathBuf,
-        answer: Answer<Result<(Vec<String>, bool), String>>,
+        answer: Answer<Result<(Vec<String>, bool), Failure>>,
         cx: &mut Cx<Self>,
     ) {
         if cx.read::<Project>(&()) != Some(&root) {
@@ -192,12 +191,12 @@ impl Search {
             Answer::Fresh(Ok(listed)) | Answer::Cached(Ok(listed)) => listed,
             // Прежний список полезнее пустого.
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::FindFile, error);
             }
-            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
+            Answer::Failed => return cx.tell_failure(UiText::FindFile, UiText::InternalError),
         };
         if is_truncated {
-            cx.send(StatusMsg::Show(Phrase::WalkLimit(MAX_FILES).to_string()));
+            cx.tell(UiText::FindFile, Phrase::WalkLimit(MAX_FILES));
         }
         let Some((_, files)) = self.files() else {
             self.saved_search.files.names = Arc::new(names);

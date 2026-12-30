@@ -31,7 +31,6 @@ use crate::{
         },
         work::RequestSlot,
     },
-    status::msg::StatusMsg,
     system::UserResult,
     vcs::{
         Vcs,
@@ -278,7 +277,7 @@ impl Changes {
     pub(super) fn submodules_unstaged(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
         match reply {
             Reply::Answered(Ok(UserResult::Done { .. })) => {
-                cx.send(StatusMsg::Show(t(UiText::SubmoduleUnstaged).into()));
+                cx.tell(UiText::Changes, UiText::SubmoduleUnstaged);
             }
             reply => self.index_changed(reply, cx),
         }

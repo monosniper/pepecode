@@ -54,12 +54,12 @@ pub enum SearchMsg {
     /// ответил.
     FilesListed {
         root: PathBuf,
-        answer: Answer<Result<(Vec<String>, bool), String>>,
+        answer: Answer<Result<(Vec<String>, bool), Failure>>,
     },
     /// Пришли директории проекта `root`, в которых есть файлы для поиска.
     DirectoriesListed {
         root: PathBuf,
-        answer: Answer<Result<Arc<ProjectDirectories>, String>>,
+        answer: Answer<Result<Arc<ProjectDirectories>, Failure>>,
     },
     /// Узнали, есть ли в проекте набранная директория.
     DirectoryChecked {

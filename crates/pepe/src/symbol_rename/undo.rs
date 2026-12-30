@@ -23,7 +23,6 @@ use crate::{
         view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    status::msg::StatusMsg,
     system::System,
     texts::{msg::TextsMsg, view::Text},
 };
@@ -245,7 +244,7 @@ impl SymbolRename {
             let error = names_edited(&request.path, missed);
             match &mut self.writes {
                 Some(writes) => writes.errors.push(error),
-                None => cx.send(StatusMsg::Fail(error.into())),
+                None => cx.tell_failure(UiText::WorkReplacing, error),
             }
         }
         if !edits.is_empty() {

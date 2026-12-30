@@ -16,9 +16,9 @@ use super::merge_requests::{
     lost_commit, remove_clean_worktree, request_name, safe_name,
 };
 use crate::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     platform::shell::quoted,
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, shown},
     vcs::git,
 };
 
@@ -88,7 +88,7 @@ fn read_contents(mut lock: &File) -> Contents {
     result.map_or(Contents::Unknown, |_| Contents::parse(&text))
 }
 
-fn write_contents(mut lock: &File, contents: &Contents) -> Result<(), String> {
+fn write_contents(mut lock: &File, contents: &Contents) -> Result<(), Failure> {
     let mut write = || {
         lock.set_len(0)?;
         lock.rewind()?;
@@ -97,7 +97,7 @@ fn write_contents(mut lock: &File, contents: &Contents) -> Result<(), String> {
         lock.sync_data()
     };
 
-    write().map_err(|error: io::Error| error.to_string())
+    write().map_err(|error: io::Error| error.into())
 }
 
 /// Открывает файл замка `path`, не меняя его.
@@ -113,7 +113,7 @@ pub(super) fn copies_directory(cache: &Path, repository: &Path) -> PathBuf {
 }
 
 /// Замок на выбор копии: пока он держится, другое окно не примет проверяемую копию за занятую.
-fn lock_choice(directory: &Path) -> Result<File, String> {
+fn lock_choice(directory: &Path) -> Result<File, Failure> {
     let lock = || {
         fs::create_dir_all(directory)?;
         let file = lock_file(&directory.join("choice.lock"))?;
@@ -122,7 +122,7 @@ fn lock_choice(directory: &Path) -> Result<File, String> {
         Ok(file)
     };
 
-    lock().map_err(|error: io::Error| error.to_string())
+    lock().map_err(|error: io::Error| error.into())
 }
 
 /// Свободная копия, запертая для выбора.
@@ -155,7 +155,7 @@ fn free_copies(directory: &Path) -> impl Iterator<Item = FreeCopy> {
 }
 
 /// Копия для запроса `request`: та, где он уже лежит, иначе самая давняя из свободных, иначе новая.
-fn choose(directory: &Path, request: &str) -> Result<ReviewCopy, String> {
+fn choose(directory: &Path, request: &str) -> Result<ReviewCopy, Failure> {
     let _choice = lock_choice(directory)?;
     let chosen = free_copies(directory).min_by_key(|free| {
         let has_request = free.exists && free.contents.is_of(request);
@@ -163,7 +163,7 @@ fn choose(directory: &Path, request: &str) -> Result<ReviewCopy, String> {
         (!has_request, !free.exists, free.used_at)
     });
 
-    (chosen.map(|free| free.copy)).ok_or_else(|| t(UiText::AllReviewsBusy).to_owned())
+    (chosen.map(|free| free.copy)).ok_or(UiText::AllReviewsBusy.into())
 }
 
 /// Раскладывает запрос в копии просмотра и возвращает её. `current` - копия, которую это окно уже
@@ -171,8 +171,8 @@ fn choose(directory: &Path, request: &str) -> Result<ReviewCopy, String> {
 pub fn lay_out(
     request: &PreparedRequest,
     current: Option<Arc<ReviewCopy>>,
-) -> Result<Arc<ReviewCopy>, String> {
-    let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
+) -> Result<Arc<ReviewCopy>, Failure> {
+    let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
 
     lay_out_in(&cache, request, current)
 }
@@ -181,7 +181,7 @@ fn lay_out_in(
     cache: &Path,
     request: &PreparedRequest,
     current: Option<Arc<ReviewCopy>>,
-) -> Result<Arc<ReviewCopy>, String> {
+) -> Result<Arc<ReviewCopy>, Failure> {
     let directory = copies_directory(cache, &request.repository);
     let is_same_repository = |copy: &Arc<ReviewCopy>| copy.worktree.parent() == Some(&*directory);
     let copy = match current.filter(is_same_repository) {
@@ -214,7 +214,7 @@ impl ReviewCopy {
         cache: &Path,
         request: &PreparedRequest,
         only_same: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         let lock = self.lock();
         let contents = read_contents(&lock);
         let name = request_name(request.number);
@@ -242,7 +242,7 @@ impl ReviewCopy {
         Ok(())
     }
 
-    fn create(&self, repository: &Path, head: &str) -> Result<(), String> {
+    fn create(&self, repository: &Path, head: &str) -> Result<(), Failure> {
         let add = [
             OsStr::new("worktree"),
             OsStr::new("add"),
@@ -263,7 +263,7 @@ impl ReviewCopy {
         lock: &File,
         contents: Contents,
         request: &PreparedRequest,
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         let worktree = &self.worktree;
         let revision = ["rev-parse", "--verify", "HEAD"];
         let old_head = git::run(worktree, &revision, LOCAL_TIMEOUT)?;
@@ -280,7 +280,7 @@ impl ReviewCopy {
                 commit: shown(commit),
                 worktree: shown(worktree),
             }
-            .to_string());
+            .into());
         }
         let Some(links) = dependency_links(&request.repository, worktree)? else {
             // Правки в том же запросе git сохраняет сам или отказывается переключать.
@@ -293,11 +293,11 @@ impl ReviewCopy {
             return Err(Phrase::EditedReview {
                 worktree: shown(quoted(&worktree.to_string_lossy())),
             }
-            .to_string());
+            .into());
         };
         write_contents(lock, &Contents::Switching)?;
         for link in links {
-            fs::remove_file(link).map_err(|error| error.to_string())?;
+            fs::remove_file(link)?;
         }
         let checkout = ["checkout", "--detach", &request.head];
         let result = git::run(worktree, &checkout, GIT_NETWORK_TIMEOUT);
@@ -310,7 +310,7 @@ impl ReviewCopy {
 }
 
 /// Доводит до ревизии `head` копию, переключение которой оборвалось: правок в ней нет.
-fn force(worktree: &Path, head: &str) -> Result<(), String> {
+fn force(worktree: &Path, head: &str) -> Result<(), Failure> {
     let path = [
         "rev-parse",
         "--path-format=absolute",
@@ -477,7 +477,7 @@ mod tests {
             &self,
             number: u64,
             current: Option<&Arc<ReviewCopy>>,
-        ) -> Result<Arc<ReviewCopy>, String> {
+        ) -> Result<Arc<ReviewCopy>, Failure> {
             lay_out_in(&self.cache, &self.fetch(number), current.cloned())
         }
 
@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(stamps(&first.worktree), before);
         let third = bench.lay_out(3, None).unwrap();
         let refusal = bench.lay_out(4, None).unwrap_err();
-        assert_eq!(refusal, t(UiText::AllReviewsBusy));
+        assert_eq!(refusal, UiText::AllReviewsBusy.into());
         assert_eq!(shown(&bench.lay_out(4, Some(&third)).unwrap()), [4]);
 
         // Из свободных берётся та, где запрос уже лежит, а нет такой - самая давняя.
@@ -583,7 +583,7 @@ mod tests {
         for file in ["file-7", "своё"] {
             fs::write(copy.worktree.join(file), "правка\n").unwrap();
             let refusal = bench.lay_out(2, Some(&copy)).unwrap_err();
-            assert!(refusal.contains("stash -u"), "{refusal}");
+            assert!(refusal.full_text().contains("stash -u"), "{refusal}");
             assert_eq!(
                 (shown(&copy), read(&copy, file)),
                 (vec![1], "правка\n".into())
@@ -600,7 +600,7 @@ mod tests {
         run(&copy.worktree, &["commit", "-q", "-a", "-m", "своё"]);
         let commit = run(&copy.worktree, &["rev-parse", "HEAD"]);
         let refusal = bench.lay_out(2, Some(&copy)).unwrap_err();
-        assert!(refusal.contains(commit.trim()), "{refusal}");
+        assert!(refusal.full_text().contains(commit.trim()), "{refusal}");
         run(&copy.worktree, &["branch", "сохранено"]);
         assert_eq!(shown(&bench.lay_out(2, Some(&copy)).unwrap()), [2]);
     }
@@ -720,7 +720,7 @@ mod tests {
         assert!(mark(3).exists() && !mark(2).exists());
         let refusal = bench.lay_out(5, None).unwrap_err();
         assert!(
-            refusal.contains("view-3"),
+            refusal.full_text().contains("view-3"),
             "самая давняя - с правками: {refusal}"
         );
         drop(first);

@@ -24,7 +24,6 @@ use crate::{
         input::{Button, CursorIcon},
         view::{AreaId, AreaKey},
     },
-    formatting::view::TOAST_TIME,
     popup::view::OpenMenu,
     settings_screen::view::SettingsState,
     texts::{
@@ -43,7 +42,7 @@ const FILES: &[(&str, &str)] = &[
 const FORMATTED: &str = "fn a() {\n    let кот = 1;\n}\n\nfn b() {}\n";
 
 const TOAST: AreaKey = AreaKey {
-    component: ComponentId::Formatting,
+    component: ComponentId::Status,
     area: AreaId::Toasts,
 };
 
@@ -262,8 +261,8 @@ fn server_without_ranges_formats_the_whole_file() {
     });
 }
 
-/// Нечем форматировать: уведомление ведёт в настройки этого языка, закрывается само через восемь
-/// секунд, а повтор показывает его снова.
+/// Нечем форматировать: уведомление ведёт в настройки этого языка и ждёт, пока его не закроют, а
+/// повтор показывает его снова.
 #[test]
 fn nothing_to_format_with_leads_to_the_settings() {
     in_both_orders(FILES, |h| {
@@ -275,12 +274,9 @@ fn nothing_to_format_with_leads_to_the_settings() {
         let title = Phrase::NothingFormats("SQL".into()).to_string();
         assert!(toast(h).contains(&title), "{:?}", toast(h));
         assert_eq!(h.text("b.sql"), FILES[1].1);
-        h.advance_and_wake(TOAST_TIME);
-        assert_eq!(toast(h), [""; 0], "закрылось само");
-
-        format_shown(h);
-        h.click_label(&TOAST, t(UiText::CloseToast));
-        h.settle();
+        h.wait(60_000);
+        assert!(toast(h).contains(&title), "ждёт решения");
+        h.close_toast();
         assert_eq!(toast(h), [""; 0]);
 
         format_shown(h);
@@ -295,16 +291,16 @@ fn nothing_to_format_with_leads_to_the_settings() {
     });
 }
 
-/// У файла без языка настраивать нечего.
+/// У файла без языка настраивать нечего: причину говорит строка состояния.
 #[test]
-fn file_without_a_language_has_no_settings_button() {
+fn file_without_a_language_is_reported_in_the_status_bar() {
     in_both_orders(FILES, |h| {
         h.open("d.txt", false);
         format_shown(h);
-        let toast = toast(h);
-        assert!(toast.contains(&Phrase::NothingFormats("d.txt".into()).to_string()));
-        assert!(toast.contains(&t(UiText::CloseToast).to_owned()));
-        assert!(!toast.iter().any(|text| text.contains("Настроить")));
+        assert_eq!(toast(h), [""; 0]);
+        let reason = Phrase::NothingFormats("d.txt".into()).to_string();
+        let (text, tone) = h.notice().expect("сказано почему");
+        assert!(text.starts_with(&reason) && tone == Tone::Warning, "{text}");
     });
 }
 
@@ -320,7 +316,7 @@ fn program_error_names_the_line_and_shows_the_output() {
         assert!(!h.is_dirty("a.rs"));
         let title = Phrase::NotFormatted("rustfmt".into()).to_string();
         assert!(toast(h).contains(&title), "{:?}", toast(h));
-        h.advance_and_wake(TOAST_TIME * 2);
+        h.wait(60_000);
         assert!(toast(h).contains(&title), "ошибка ждёт решения");
         h.click_label(&TOAST, t(UiText::ProgramOutput));
         h.settle();
@@ -498,21 +494,6 @@ pub(super) fn show_toast(h: &mut Harness) {
     format_shown(h);
 }
 
-pub(super) fn hover_toast(h: &mut Harness) {
-    let point = h.label(&TOAST, t(UiText::CloseToast));
-    h.exec.move_pointer(point);
-    h.settle();
-}
-
-pub(super) fn close_toast(h: &mut Harness) {
-    h.click_label(&TOAST, t(UiText::CloseToast));
-    h.settle();
-}
-
-pub(super) fn wait_for_toast(h: &mut Harness) {
-    h.advance_and_wake(TOAST_TIME);
-}
-
 /// Нажимает в уведомлении кнопку настройки форматирования языка `language`.
 pub(super) fn set_up_from_the_toast(h: &mut Harness, language: &str) {
     h.click_label(
@@ -522,26 +503,35 @@ pub(super) fn set_up_from_the_toast(h: &mut Harness, language: &str) {
     h.settle();
 }
 
+/// Сохраняет правку файла, который форматирует сервер, а сервер молчит.
+pub(super) fn save_with_silent_server(h: &mut Harness) {
+    prepare_server(h, true);
+    h.set_initialize_result(None);
+    h.configure(|settings| {
+        let format = &mut settings.formats[Language::Rust.module()];
+        (format.source, format.on_save) = (Some(FormatSource::Server), true);
+    });
+    h.open("a.rs", false);
+    h.key("x");
+    h.key("Ctrl+S");
+    h.settle();
+}
+
+pub(super) fn wait_for_the_save(h: &mut Harness) {
+    h.advance_and_wake(std::time::Duration::from_secs(60));
+    h.settle();
+}
+
 /// Сервер языка не отвечает: запись ждёт его недолго, а потом файл пишется как есть, и сказано
 /// почему.
 #[test]
 fn save_does_not_wait_forever_for_the_server() {
     in_both_orders(FILES, |h| {
-        prepare_server(h, true);
-        h.set_initialize_result(None);
-        h.configure(|settings| {
-            settings.servers[Language::Python.module()].command = "pylsp".into();
-            settings.formats[Language::Python.module()].on_save = true;
-        });
-        h.open("c.py", false);
-        h.key("x");
-        h.key("Ctrl+S");
-        h.settle();
-        assert_eq!(h.on_disk("c.py"), FILES[4].1, "сервер ещё может ответить");
-        h.advance_and_wake(std::time::Duration::from_secs(60));
-        h.settle();
-        assert_eq!(h.on_disk("c.py"), format!("x{}", FILES[4].1));
-        assert!(!h.is_dirty("c.py"));
+        save_with_silent_server(h);
+        assert_eq!(h.on_disk("a.rs"), FILES[0].1, "сервер ещё может ответить");
+        wait_for_the_save(h);
+        assert_eq!(h.on_disk("a.rs"), format!("x{}", FILES[0].1));
+        assert!(!h.is_dirty("a.rs"));
         let (text, tone) = h.notice().expect("сказано почему");
         assert_eq!(tone, Tone::Error);
         let start = t(UiText::SavedNotFormatted);

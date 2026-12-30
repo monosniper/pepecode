@@ -17,14 +17,14 @@ use pepe_core::{
     },
 };
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{objects::Object, repository::Operation},
 };
 use pepe_ui::{
     draw::{LineFill, TextDecorations},
     git_status::GitStatus,
     syntax::FileHighlight,
-    text::{UiText, t},
+    text::{Phrase, UiText, shown},
 };
 
 use super::{
@@ -42,7 +42,6 @@ use crate::{
         Highlighting,
         msg::{FileColorsRequest, FileLineColors},
     },
-    status::msg::StatusMsg,
     system::{System, UserResult},
     texts::{
         msg::{JumpCause, OpenParams, TextsMsg},
@@ -276,7 +275,7 @@ fn conflict_versions(
     system: &dyn System,
     root: &Path,
     (name, encoding): (&str, Option<FileEncoding>),
-) -> Result<Box<ConflictVersions>, String> {
+) -> Result<Box<ConflictVersions>, Failure> {
     let read = |stage: usize| {
         let object = system.git_object(root, &format!(":{stage}:{name}"))?;
         let path = Path::new(name);
@@ -285,13 +284,13 @@ fn conflict_versions(
             Object::Bytes(bytes) => {
                 let buffer = Buffer::decoded(path, &bytes, encoding);
                 if !buffer.is_supported() {
-                    return Err(t(UiText::NotMergeable).to_owned());
+                    return Err(Failure::from(UiText::NotMergeable));
                 }
 
                 Ok((buffer.snapshot(), true))
             }
             Object::Missing => Ok((Buffer::empty(path).snapshot(), false)),
-            Object::TooLarge => Err(t(UiText::NotMergeable).to_owned()),
+            Object::TooLarge => Err(UiText::NotMergeable.into()),
         }
     };
     let ((base, _), (ours, has_ours), (theirs, has_theirs)) = (read(1)?, read(2)?, read(3)?);
@@ -367,7 +366,7 @@ impl Diffs {
             })
             .collect();
         if files.is_empty() {
-            return cx.send(StatusMsg::Show(t(UiText::NoConflicts).into()));
+            return cx.refuse(UiText::NoConflicts);
         }
         let shown_index = files
             .iter()
@@ -476,13 +475,13 @@ impl Diffs {
     pub(super) fn conflict_read(
         &mut self,
         name: String,
-        answer: Answer<Result<Box<ConflictVersions>, String>>,
+        answer: Answer<Result<Box<ConflictVersions>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let versions = match answer {
             Answer::Cached(Ok(versions)) | Answer::Fresh(Ok(versions)) => versions,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(format!("{name}: {error}")));
+                return cx.tell_failure(UiText::MergeTitle, error.of(Phrase::OfFile(shown(name))));
             }
             Answer::Failed => return,
         };
@@ -876,8 +875,13 @@ impl Diffs {
     ) {
         match reply {
             Reply::Answered(Ok(UserResult::Done { .. })) => {}
-            Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
-                return cx.send(StatusMsg::Fail(log));
+            Reply::Answered(Ok(UserResult::Refused { log, .. })) => {
+                let failure = Failure::new(UiText::IndexNotChanged, log);
+
+                return cx.tell_failure(UiText::MergeTitle, failure);
+            }
+            Reply::Answered(Err(error)) => {
+                return cx.tell_failure(UiText::MergeTitle, error.of(UiText::IndexNotChanged));
             }
             _ => return,
         }
@@ -907,7 +911,7 @@ impl Diffs {
             Some(index) => self.show_file(index, cx),
             None => {
                 self.close_merge(cx);
-                cx.send(StatusMsg::Done(t(UiText::ConflictsSolved).into()));
+                cx.tell_done(UiText::MergeTitle, UiText::ConflictsSolved);
                 cx.send(ChangesMsg::ShowMessage);
             }
         }

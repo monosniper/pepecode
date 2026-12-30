@@ -99,7 +99,10 @@ fn ask_ssh(host: &str) -> String {
     let output = call("ssh", &arguments, None, None, PROBE_TIMEOUT);
 
     // Узел не даёт оболочки: он здоровается и завершает команду, бывает, с кодом отказа.
-    output.unwrap_or_else(|error| error)
+    output.unwrap_or_else(|failure| match failure.detail {
+        Some(answer) => answer.to_string(),
+        None => failure.to_string(),
+    })
 }
 
 fn token_status(host: &str, is_configured: bool) -> TokenStatus {
@@ -122,13 +125,14 @@ fn token_status(host: &str, is_configured: bool) -> TokenStatus {
 }
 
 /// Что ответ GitLab `answer` - код и содержимое - говорит о токене.
-fn status_of(mask: String, answer: Result<(u16, String), String>) -> TokenStatus {
+fn status_of(mask: String, answer: Result<(u16, String), Failure>) -> TokenStatus {
     let (code, body) = match answer {
         Ok(answer) => answer,
         Err(error) => {
-            let failure = Failure::new(UiText::GitlabNoAnswer, error);
-
-            return TokenStatus::Unchecked { mask, failure };
+            return TokenStatus::Unchecked {
+                mask,
+                failure: error.of(UiText::GitlabNoAnswer),
+            };
         }
     };
     let body = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
@@ -243,7 +247,10 @@ mod tests {
         for unknown in [
             status(502, "<html>"),
             status(200, "<html>"),
-            status_of("м".into(), Err("нет связи".into())),
+            status_of(
+                "м".into(),
+                Err(Failure::new(UiText::NoServerConnection, "нет связи")),
+            ),
         ] {
             assert!(
                 matches!(unknown, TokenStatus::Unchecked { .. }),

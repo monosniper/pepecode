@@ -173,8 +173,10 @@ fn note(path: &Path, content: &TabContent) -> Option<Notice> {
 
     match content {
         TabContent::Frame(None) => Some(notice(false, UiText::GettingFrame, "")),
-        TabContent::Frame(Some(error)) => Some(notice(true, UiText::FrameFailed, error)),
-        TabContent::Broken(error) => Some(notice(true, unreadable(path), error)),
+        TabContent::Frame(Some(error)) => {
+            Some(notice(true, UiText::FrameFailed, &error.full_text()))
+        }
+        TabContent::Broken(error) => Some(notice(true, unreadable(path), &error.full_text())),
         _ => None,
     }
 }
@@ -196,8 +198,8 @@ impl ArchiveTab {
     /// Надпись вместо списка файлов: он ещё читается или не прочитался.
     fn notice(&self) -> Option<Notice> {
         let (is_error, title, detail) = match &self.listing {
-            None => (false, t(UiText::ReadingContents), ""),
-            Some(Err(error)) => (true, t(UiText::ArchiveUnreadable), error.as_str()),
+            None => (false, t(UiText::ReadingContents), String::new()),
+            Some(Err(error)) => (true, t(UiText::ArchiveUnreadable), error.full_text()),
             Some(Ok(_)) => return None,
         };
 
@@ -205,7 +207,7 @@ impl ArchiveTab {
             icon: Icon::Archive,
             is_error,
             title: title.into(),
-            detail: detail.into(),
+            detail,
         })
     }
 }

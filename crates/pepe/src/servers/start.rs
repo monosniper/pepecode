@@ -141,7 +141,7 @@ impl Servers {
             }
             Err(error) => {
                 self.set_stage(module, ServerStage::Deferred, cx);
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::LanguageServers, error);
                 self.refuse_module(module, &NoAnswerReason::NotReady, cx);
             }
         }
@@ -275,7 +275,7 @@ impl Servers {
         };
         if failure.is_none() && cx.now.saturating_duration_since(process.started_at) >= SHORT_LIFE {
             self.prepare_all(cx);
-            return cx.send(StatusMsg::Show(t(UiText::ServerRestarted).into()));
+            return cx.tell(UiText::LanguageServers, UiText::ServerRestarted);
         }
         for module in self.modules.ids() {
             if self.command(module) == Some(command) {
@@ -285,7 +285,7 @@ impl Servers {
         }
         let default_message = || restart_hint(UiText::ServerStopped.into(), cx);
         let failure = failure.unwrap_or_else(default_message);
-        cx.send(StatusMsg::Fail(failure.into()));
+        cx.tell_failure(UiText::LanguageServers, failure);
     }
 
     pub(super) fn handle_server_event(

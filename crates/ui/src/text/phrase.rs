@@ -19,6 +19,19 @@ pub enum Phrase {
         text: Arc<Wording>,
         reason: Arc<Wording>,
     },
+    /// Прежнее и новое имя символа.
+    RenamedTo {
+        old: Arc<str>,
+        new: Arc<str>,
+    },
+    /// Имена файлов через запятую.
+    FileNames(Arc<[Arc<str>]>),
+    /// Первая строка сообщения коммита.
+    CommitSubject(Arc<str>),
+    /// Почему не отформатировано, и что текст прежний.
+    TextUntouched(Arc<Wording>),
+    /// Несколько сообщений подряд.
+    Several(Arc<[Wording]>),
     ErrorAtLine(usize),
     /// Канал, сокет или устройство: копировать нечего.
     NotRegularFile(Arc<str>),
@@ -499,6 +512,8 @@ pub enum Phrase {
         program: Arc<str>,
         megabytes: usize,
     },
+    /// SVG не разобран на месте "строка:столбец".
+    SvgNotParsedAt(Arc<str>),
     PictureTooBig {
         width: usize,
         height: usize,
@@ -728,11 +743,11 @@ pub(super) fn act_names(acts: &[KeyAction]) -> String {
     names.join("\", \"")
 }
 
-/// Перечень через запятую.
-pub(super) fn listed(items: &[Wording]) -> String {
+/// Перечень через `separator`.
+pub(super) fn listed(items: &[Wording], separator: &str) -> String {
     let items: Vec<_> = items.iter().map(Wording::to_string).collect();
 
-    items.join(", ")
+    items.join(separator)
 }
 
 /// Что лежит под LFS.

@@ -53,7 +53,6 @@ use rows::{
 use rules::RulesPage;
 use view::{SCREEN, SettingsKeys, SettingsState, SettingsStateView, SettingsWindow};
 
-use crate::registry::AreaId;
 use crate::{
     config::{
         msg::ConfigMsg,
@@ -74,12 +73,12 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::{ShownFiles, Tabs},
+    registry::AreaId,
     requirements::{
         msg::RequirementsMsg,
         view::{Environment, RequirementRowAction, requirement_rows},
     },
     servers::view::LanguageServer,
-    status::msg::StatusMsg,
     system::{GhLogin, GithubStatus, GitlabStatus, TokenStatus},
     updates::{msg::UpdatesMsg, view::UpdateStatus},
     widget::{
@@ -516,8 +515,8 @@ impl SettingsScreen {
                     cx.send(ConfigMsg::Store(vec![("gitlab".into(), value)]));
                 }
                 None => {
-                    let message = Phrase::BadGitlabHost(shown(typed_text)).to_string();
-                    cx.send(StatusMsg::Fail(message));
+                    let message = Phrase::BadGitlabHost(shown(typed_text));
+                    cx.tell_failure(UiText::Settings, message);
                     if let Some(screen) = self.screen.get_mut(&(), cx) {
                         screen.gitlab = Some(field);
                     }
@@ -832,7 +831,7 @@ impl Component for SettingsScreen {
             SettingsScreenMsg::ShowFileRules(scope) => self.show_rules(scope, cx),
             SettingsScreenMsg::LinkOpened(answer) => {
                 if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
-                    cx.send(StatusMsg::Fail(error.into()));
+                    cx.tell_failure(UiText::Settings, error);
                 }
             }
             SettingsScreenMsg::RemoteRead(project, answer) => {

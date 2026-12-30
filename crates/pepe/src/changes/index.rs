@@ -28,7 +28,6 @@ use crate::{
         Popup,
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
-    status::msg::StatusMsg,
     system::{System, UserResult, refusal_text},
     texts::{
         msg::{JumpCause, OpenParams, TextsMsg},
@@ -172,7 +171,7 @@ impl Changes {
                 KeyAction::GitRevertFile => UiText::RevertSubmodule,
                 _ => UiText::SubmoduleHasNoText,
             };
-            cx.send(StatusMsg::Show(t(text).into()));
+            cx.tell(UiText::Changes, text);
         }
 
         is_submodule
@@ -186,9 +185,7 @@ impl Changes {
         };
         let root = cx.views().project().cloned().unwrap_or_default();
         let shown_path = form.format(&path, &root);
-        cx.send(StatusMsg::Done(
-            Phrase::CopiedText(shown(&shown_path)).to_string(),
-        ));
+        cx.tell_done(UiText::Changes, Phrase::CopiedText(shown(&shown_path)));
         cx.copy(shown_path);
     }
 
@@ -280,26 +277,21 @@ impl Changes {
         let has_unsaved = files.iter().any(is_dirty);
         if has_unsaved {
             let save = cx.style().keys.get(KeyAction::FileSave);
-            cx.send(StatusMsg::Show(
-                Phrase::SaveBeforeBranch(shown(save)).to_string(),
-            ));
+            cx.tell(UiText::Changes, Phrase::SaveBeforeBranch(shown(save)));
         }
 
         has_unsaved
     }
 
     pub(super) fn index_changed(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
-        let error = match reply {
+        let failure = match reply {
             Reply::Answered(Ok(UserResult::Refused { output, log })) => {
-                refusal_text(&output, &log).to_owned()
+                Failure::new(UiText::IndexNotChanged, refusal_text(&output, &log))
             }
-            Reply::Answered(Err(error)) => error,
+            Reply::Answered(Err(error)) => error.of(UiText::IndexNotChanged),
             _ => return,
         };
-        let error = error.lines().next().unwrap_or_default();
-        cx.send(StatusMsg::Fail(
-            Failure::new(UiText::IndexNotChanged, error).into(),
-        ));
+        cx.tell_failure(UiText::Changes, failure);
     }
 
     /// "Откатить файл": спрашивает, вернуть ли файл к последнему коммиту.
@@ -311,7 +303,7 @@ impl Changes {
             return;
         }
         if file.group == Group::Conflicts {
-            return cx.send(StatusMsg::Show(t(UiText::ConflictsRemain).into()));
+            return cx.refuse(UiText::ConflictsRemain);
         }
         let file = file.clone();
         if self.refuse_unsaved(std::slice::from_ref(&file), cx) {
@@ -398,12 +390,18 @@ impl Changes {
 
     pub(super) fn handle_revert_result(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
         self.ask_points(cx);
-        cx.send(match reply {
-            Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
-                StatusMsg::Fail(Failure::new(UiText::FileNotReverted, log).into())
+        match reply {
+            Reply::Answered(Ok(UserResult::Refused { log, .. })) => cx.tell_failure(
+                UiText::RevertFileTitle,
+                Failure::new(UiText::FileNotReverted, log),
+            ),
+            Reply::Answered(Ok(_)) => {
+                cx.tell_done(UiText::RevertFileTitle, UiText::FileReverted);
             }
-            Reply::Answered(Ok(_)) => StatusMsg::Done(t(UiText::FileReverted).into()),
-            _ => return,
-        });
+            Reply::Answered(Err(error)) => {
+                cx.tell_failure(UiText::RevertFileTitle, error.of(UiText::FileNotReverted))
+            }
+            Reply::Withdrawn | Reply::ServiceReset => {}
+        }
     }
 }

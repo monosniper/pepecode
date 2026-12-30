@@ -19,7 +19,7 @@ use pepe_lib::{
     },
     search::scope::SearchScope,
 };
-use pepe_ui::text::{UiText, t};
+use pepe_ui::text::UiText;
 
 use super::{
     Search, edited_revision,
@@ -43,7 +43,6 @@ use crate::{
         msg::{FileColorsRequest, FileLineColors},
     },
     search::view::Prompt,
-    status::msg::StatusMsg,
     system::{self, ProjectMatches},
     texts::{
         msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
@@ -177,7 +176,7 @@ impl Search {
         cx: &mut Cx<Self>,
     ) {
         if cx.views().project().is_none() {
-            return cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
+            return cx.refuse(UiText::NoProject);
         }
         let selected_query = self.query_from_selection(SearchKind::Grep, cx);
         self.close_scope_list(cx);

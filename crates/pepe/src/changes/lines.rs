@@ -10,10 +10,13 @@ use pepe_core::{
     Buffer, FileEncoding, Gap, Snapshot, TAB_WIDTH, TextPosition,
     diff::{self, LineChange},
 };
-use pepe_lib::vcs::{objects::Object, submodules};
+use pepe_lib::{
+    infra::failure::Failure,
+    vcs::{objects::Object, submodules},
+};
 use pepe_ui::{
     draw::{LineFill, TextDecorations, parts::ChangeCardLayout},
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, shown},
 };
 
 use super::{
@@ -27,7 +30,6 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
-    status::msg::StatusMsg,
     system::GitOutput,
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
@@ -297,7 +299,7 @@ impl Changes {
         &mut self,
         path: PathBuf,
         source: String,
-        answer: Answer<Result<OldText, String>>,
+        answer: Answer<Result<OldText, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let is_wanted = (self.texts.get(&path)).is_some_and(|it| it.source.0 == source);
@@ -316,8 +318,8 @@ impl Changes {
                 self.texts.remove(&path, cx);
                 self.sync_inline(&path, cx);
                 self.sync_card(&path, cx);
-                let message = Phrase::ChangedLinesUnknown(shown(path.display())).to_string();
-                cx.send(StatusMsg::Fail(message));
+                let message = Phrase::ChangedLinesUnknown(shown(path.display()));
+                cx.tell_failure(UiText::ChangedLines, message);
             }
         }
     }
@@ -496,7 +498,7 @@ impl Changes {
             _ => diff::next_change(&changes, line, step),
         };
         let Some(index) = index else {
-            return cx.send(StatusMsg::Show(t(UiText::NoChangedLines).into()));
+            return cx.refuse(UiText::NoChangedLines);
         };
         cx.send(TextsMsg::MoveCaret {
             path: path.clone(),

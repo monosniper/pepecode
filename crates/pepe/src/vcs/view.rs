@@ -23,7 +23,6 @@ use crate::{
     diffs::msg::ComparedFile,
     exec::{
         ComponentId, SinglePublisher, ViewReader, ViewType,
-        view::{AreaId, AreaKey},
         work::{Answer, DependsOn, Query, WorkQueue},
     },
     files::view::{FileDecorations, FileDecorationsView},
@@ -43,12 +42,6 @@ pub(super) const AUTHORS_MAX: f32 = 600.0;
 /// Насколько в каждую сторону от правого края колонки её можно ухватить (при масштабе 1): половина
 /// зазора между панелями. Поэтому область колонки заходит на столько же на текст.
 pub(crate) const DIVIDER_GRAB_WIDTH: f32 = 3.0;
-
-/// Уведомления git.
-pub(crate) const TOASTS_AREA: AreaKey = AreaKey {
-    component: ComponentId::Vcs,
-    area: AreaId::Toasts,
-};
 
 /// Подпись кнопки ветки в заголовке; пустая - открыт запрос на слияние или веток нет.
 #[derive(Clone, Debug, Default, PartialEq)]

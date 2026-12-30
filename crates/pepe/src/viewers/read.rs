@@ -1,13 +1,13 @@
 //! Чтение файлов для просмотрщиков: картинка, кадр видео, архив, PDF. Здесь же вкладки следуют за
 //! переименованными и закрытыми файлами.
 
-use super::msg::{AfterInstall, ViewersMsg};
-use super::pdf::{PdfTab, frame_in};
 use super::{
-    ArchiveTab, PictureTab, TabContent, ViewerTab, Viewers, content_rect, read_failure,
-    read_result, read_slot,
+    ArchiveTab, PictureTab, TabContent, ViewerTab, Viewers, content_rect, msg,
+    msg::{AfterInstall, ViewersMsg},
+    pdf,
+    pdf::{PdfTab, frame_in},
+    read_failure, read_result, read_slot,
 };
-use super::{msg, pdf};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -23,20 +23,23 @@ use crate::{
         Requirements,
         msg::{Purpose, RequirementAnswer, RequirementQuestion},
     },
-    status::msg::StatusMsg,
     system::FileStamp,
     texts::view::{Text, content_kind},
     widget::list::ListScroll,
 };
 
 use pepe_lib::{
+    infra::failure::Failure,
     vcs::lfs::Pointer,
     viewers::{
         archive::{self, ArchiveContents},
         kind::ContentKind,
     },
 };
-use pepe_ui::{picture::Picture, text::UiText};
+use pepe_ui::{
+    picture::Picture,
+    text::{Phrase, UiText, shown},
+};
 
 /// Чтение содержимого.
 impl Viewers {
@@ -260,7 +263,7 @@ impl Viewers {
     pub(super) fn store_decoded(
         &mut self,
         path: &PathBuf,
-        answer: Answer<Result<Picture, String>>,
+        answer: Answer<Result<Picture, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let Some(tab) = self.tabs.get_mut(path, cx) else {
@@ -272,7 +275,10 @@ impl Viewers {
             }
             Err(error) => {
                 tab.content = TabContent::Broken(error.clone());
-                cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
+                cx.tell_failure(
+                    UiText::WorkOpening,
+                    error.of(Phrase::OfFile(shown(path.display()))),
+                );
             }
         }
     }
@@ -282,7 +288,7 @@ impl Viewers {
     pub(super) fn video_frame_ready(
         &mut self,
         path: &PathBuf,
-        answer: Answer<Result<(Picture, String), String>>,
+        answer: Answer<Result<(Picture, String), Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let Some(tab) = self.tabs.get_mut(path, cx) else {
@@ -296,7 +302,10 @@ impl Viewers {
             Err(error) => error,
         };
         tab.content = TabContent::Frame(Some(error.clone()));
-        cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
+        cx.tell_failure(
+            UiText::WorkOpening,
+            error.of(Phrase::OfFile(shown(path.display()))),
+        );
         let programs = vec!["ffprobe", "ffmpeg"];
         self.ask_for_program(path, (programs, Purpose::Video), AfterInstall::Reread, cx);
     }
@@ -305,7 +314,7 @@ impl Viewers {
     pub(super) fn store_archive_list(
         &mut self,
         path: &PathBuf,
-        answer: Answer<(Result<ArchiveContents, String>, String)>,
+        answer: Answer<(Result<ArchiveContents, Failure>, String)>,
         cx: &mut Cx<Self>,
     ) {
         let Some(archive_tab) = self.archive_tab_mut(path, cx) else {
@@ -313,7 +322,7 @@ impl Viewers {
         };
         let (listing, target) = match answer {
             Answer::Fresh(it) | Answer::Cached(it) => it,
-            Answer::Failed => (Err(read_failure(path).into()), String::new()),
+            Answer::Failed => (Err(read_failure(path)), String::new()),
         };
         let is_failed = listing.is_err();
         archive_tab.listing = Some(listing.map(Arc::new));
@@ -339,7 +348,10 @@ impl Viewers {
             Ok(pdf_tab) => tab.content = TabContent::Pdf(Some(Box::new(pdf_tab))),
             Err(error) => {
                 tab.content = TabContent::Broken(error.clone());
-                cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
+                cx.tell_failure(
+                    UiText::WorkOpening,
+                    error.of(Phrase::OfFile(shown(path.display()))),
+                );
             }
         }
         self.settle(path, cx);

@@ -22,7 +22,7 @@ use pepe_lib::{
         },
         file_undo::{FileOpResult, FileUndoHistory, UndoOutcome, UndoRecord, UndoStep, run},
     },
-    infra::{panics::internal_error, util::name},
+    infra::{failure::Failure, util::name},
 };
 use pepe_ui::{
     keys::Mods,
@@ -43,7 +43,6 @@ use crate::{
         Popup,
         msg::{DialogWidth, PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
-    status::msg::StatusMsg,
     system::ClipboardRead,
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -164,8 +163,8 @@ fn has_unsaved_edits(path: &Path, cx: &Cx<FileOps>) -> bool {
 
 /// Сообщает, что действие отменено: под `path` есть несохранённые правки.
 fn refuse_unsaved(path: &Path, cx: &mut Cx<FileOps>) {
-    let message = Phrase::UnsavedIn(shown(name(path))).to_string();
-    cx.send(StatusMsg::Show(message));
+    let message = Phrase::UnsavedIn(shown(name(path)));
+    cx.tell(UiText::WorkMoving, message);
 }
 
 /// Работа с диском: её не отменяют ни повтор, ни сброс компонента, и окно ждёт её конца.
@@ -226,7 +225,7 @@ impl FileOps {
 
     fn transfer(&mut self, paths: &[PathBuf], dir: &Path, copy: bool, cx: &mut Cx<Self>) {
         match plan(paths, dir, copy) {
-            Err(refusal) => cx.send(StatusMsg::Show(refusal.into())),
+            Err(refusal) => cx.tell(UiText::WorkMoving, refusal),
             Ok(jobs) if jobs.is_empty() => {}
             Ok(jobs) => {
                 let query = disk_job("places", move |_| {
@@ -252,7 +251,7 @@ impl FileOps {
             count: paths.len(),
             paste: shown(cx.style().keys.get(KeyAction::EditPaste)),
         };
-        cx.send(StatusMsg::Show(message.to_string()));
+        cx.tell(UiText::WorkMoving, message);
         self.clipboard.insert(
             (),
             FileClipboardState(FileClipboardView { paths, is_cut }),
@@ -270,7 +269,7 @@ impl FileOps {
                 copy: shown(keys.get(KeyAction::EditCopy)),
                 cut_shortcut: shown(keys.get(KeyAction::EditCut)),
             };
-            return cx.send(StatusMsg::Show(message.to_string()));
+            return cx.tell(UiText::WorkMoving, message);
         };
         let (paths, is_cut) = (paths.clone(), *is_cut);
         self.transfer(&paths, dir, !is_cut, cx);
@@ -359,7 +358,7 @@ impl FileOps {
 
     fn undo(&mut self, is_undo: bool, cx: &mut Cx<Self>) {
         if self.history.busy {
-            return cx.send(StatusMsg::Show(t(UiText::UndoBusy).into()));
+            return cx.refuse(UiText::UndoBusy);
         }
         let stack = match is_undo {
             true => &mut self.history.undo,
@@ -370,7 +369,7 @@ impl FileOps {
                 true => UiText::NothingToUndo,
                 false => UiText::NothingToRedo,
             };
-            return cx.send(StatusMsg::Show(t(message).into()));
+            return cx.tell(UiText::WorkMoving, message);
         };
         let unsaved_path = record.steps.iter().find_map(|step| match step {
             UndoStep::Trash { path, .. } if has_unsaved_edits(path, cx) => Some(path),
@@ -439,26 +438,25 @@ impl FileOps {
             self.apply_result(None, effect, cx);
         }
         let operation = operation_name.into();
-        cx.send(match outcome.error {
+        match outcome.error {
             Some(reason) => {
                 let text = Phrase::NotDone { is_undo, operation };
-
-                StatusMsg::Fail(reason.of(text).into())
+                cx.tell_failure(UiText::WorkMoving, reason.of(text));
             }
-            None => StatusMsg::Show(Phrase::Done { is_undo, operation }.to_string()),
-        });
+            None => cx.tell(UiText::WorkMoving, Phrase::Done { is_undo, operation }),
+        }
     }
 
     fn finish_job(
         &mut self,
         name: Option<NameFieldNumber>,
-        answer: Answer<Result<FileOpResult, String>>,
+        answer: Answer<Result<FileOpResult, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         match answer {
             Answer::Fresh(Ok(result)) => self.apply_result(name, result, cx),
             Answer::Fresh(Err(error)) => self.show_refusal(name, error, cx),
-            _ => self.show_refusal(name, internal_error().into(), cx),
+            _ => self.show_refusal(name, UiText::InternalError.into(), cx),
         }
     }
 
@@ -519,7 +517,7 @@ impl FileOps {
                 });
                 match errors.is_empty() {
                     true => self.close_name(name, cx),
-                    false => self.show_refusal(name, errors.join("; "), cx),
+                    false => self.show_refusal(name, Failure::several(&errors), cx),
                 }
             }
             FileOpResult::Trashed {
@@ -532,9 +530,9 @@ impl FileOps {
                     log!("убран в корзину {}", path.display());
                 }
                 if !errors.is_empty() {
-                    cx.send(StatusMsg::Fail(errors.join("; ")));
+                    cx.tell_failure(UiText::ToTrash, Failure::several(&errors));
                 } else if let Some(notice) = notice {
-                    cx.send(StatusMsg::Show(notice));
+                    cx.tell(UiText::ToTrash, notice);
                 }
                 self.history.record(trashed_what(&paths), undo);
                 // Текст, в котором тем временем появились правки, не закрывается: больше их нигде
@@ -602,7 +600,7 @@ impl Component for FileOps {
             FileOpsMsg::TransferPlan { name, answer } => match answer {
                 Answer::Fresh(Ok(transfer)) => self.continue_transfer(name, transfer, cx),
                 Answer::Fresh(Err(error)) => self.show_refusal(name, error, cx),
-                _ => self.show_refusal(name, internal_error().into(), cx),
+                _ => self.show_refusal(name, UiText::InternalError.into(), cx),
             },
             FileOpsMsg::CollisionAnswered { number, answer } => {
                 self.apply_collision_answer(number, answer, cx)

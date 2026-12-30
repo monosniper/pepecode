@@ -1,6 +1,7 @@
 //! Паника в каждой точке каждого вызова кода компонента: редактор после неё работает, а текст,
 //! вопросы и слежка за диском не теряются.
 
+use pepe_ui::{draw::parts::Tone, text::UiText};
 use std::{collections::BTreeMap, time::Duration};
 
 use pepe_core::{FileEncoding, TextPosition};
@@ -27,7 +28,10 @@ use crate::{
     search::view::{INPUT_LINE, Prompt},
     servers::{msg::QuestionKind, view::TYPING_DELAY},
     session::view::SAVE_INTERVAL,
-    status::msg::StatusMsg,
+    status::{
+        msg::{Notice, Origin, StatusMsg},
+        view::NOTICE_LIFETIME,
+    },
     texts::{
         msg::{SavedTabs, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -377,6 +381,13 @@ fn show_error(h: &mut Harness) {
     h.exec.send(StatusMsg::Fail("отказ".into()));
 }
 
+/// Показывает сообщение, которое гаснет само.
+fn tell_something(h: &mut Harness) {
+    let origin = Origin::new(ComponentId::Status, UiText::Settings);
+    let notice = Notice::new(origin, Tone::Plain, UiText::NothingToUndo);
+    h.exec.send(StatusMsg::Notify(notice));
+}
+
 /// Двигает указатель в строку статуса и нажимает в ней.
 fn click_status(h: &mut Harness) {
     let point = Point {
@@ -544,18 +555,17 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
         }
         (ComponentId::Formatting, ComponentCall::Handle) => (open_text, formatting::format_shown),
         (ComponentId::Formatting, ComponentCall::Changed) => (do_nothing, open_file),
-        (ComponentId::Formatting, ComponentCall::ComputeView | ComponentCall::Paint) => {
-            (open_text, formatting::show_toast)
-        }
-        (ComponentId::Formatting, ComponentCall::HitTest) => {
-            (formatting::show_toast, formatting::hover_toast)
-        }
-        (ComponentId::Formatting, ComponentCall::Input) => {
-            (formatting::show_toast, formatting::close_toast)
-        }
-        (ComponentId::Formatting, ComponentCall::Deadline) => {
-            (formatting::show_toast, formatting::wait_for_toast)
-        }
+        (
+            ComponentId::Formatting,
+            ComponentCall::ComputeView
+            | ComponentCall::Paint
+            | ComponentCall::HitTest
+            | ComponentCall::Input,
+        ) => return Err(NO_AREA),
+        (ComponentId::Formatting, ComponentCall::Deadline) => (
+            formatting::save_with_silent_server,
+            formatting::wait_for_the_save,
+        ),
         (ComponentId::UnsavedChanges, ComponentCall::Handle) => (edit_text, close_saving),
         (ComponentId::Status, ComponentCall::Handle) => (fail_write, show_error),
         (
@@ -719,7 +729,7 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
             return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
         }
         (ComponentId::Status, ComponentCall::Deadline) => {
-            return Err("срок - только кадр знака, доставлять ему нечего");
+            (tell_something, |h| h.advance_and_wake(NOTICE_LIFETIME))
         }
         (
             ComponentId::Changes

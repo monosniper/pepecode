@@ -430,20 +430,21 @@ fn lock(bytes: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// То же, что `run`, но при успехе возвращает вывод программы, а при неудаче - её сообщение об
-/// ошибке.
+/// То же, что `run`, но при успехе возвращает вывод программы, а при отказе - неудачу: сообщение
+/// программы лежит в подробностях.
 pub fn call(
     program: impl AsRef<OsStr>,
     arguments: &[impl AsRef<OsStr>],
     directory: Option<&Path>,
     input: Option<&str>,
     timeout: Duration,
-) -> Result<String, String> {
-    output_or_message(run(program, arguments, directory, input, timeout)?)
+) -> Result<String, Failure> {
+    let name = shown(program.as_ref().display());
+
+    output_or_failure(name, run(program, arguments, directory, input, timeout)?)
 }
 
-/// Выполняет готовую команду и возвращает её вывод, а при отказе - неудачу: сообщение программы
-/// лежит в подробностях.
+/// То же, что `call`, для готовой команды.
 pub fn output_of(
     command: Command,
     input: Option<&str>,
@@ -451,16 +452,10 @@ pub fn output_of(
 ) -> Result<String, Failure> {
     let program = shown(command.get_program().display());
 
-    output_or_message(run_command(command, input, timeout)?)
-        .map_err(|message| Failure::new(Phrase::ProgramFailed(program), message))
+    output_or_failure(program, run_command(command, input, timeout)?)
 }
 
-/// То же, что `call`, для готовой команды.
-pub fn call_command(command: Command, timeout: Duration) -> Result<String, String> {
-    output_or_message(run_command(command, None, timeout)?)
-}
-
-fn output_or_message(result: ProcessOutput) -> Result<String, String> {
+fn output_or_failure(program: Arc<str>, result: ProcessOutput) -> Result<String, Failure> {
     if result.success {
         return Ok(result.output);
     }
@@ -470,7 +465,7 @@ fn output_or_message(result: ProcessOutput) -> Result<String, String> {
         result.error_output
     };
 
-    Err(message.trim().to_owned())
+    Err(Failure::new(Phrase::ProgramFailed(program), message.trim()))
 }
 
 /// Ищет программу `name` в PATH, а затем в каталогах `platform::program_directories`.
@@ -654,12 +649,12 @@ mod tests {
         );
         assert_eq!(
             call("sh", &["-c", "echo плохо >&2; exit 3"], None, None, PROBE),
-            Err("плохо".into())
+            Err(Failure::new(Phrase::ProgramFailed("sh".into()), "плохо"))
         );
         assert!(call("нет-такой-программы", &[] as &[&str], None, None, PROBE).is_err());
         let started_at = Instant::now();
         let timed_out = call("sleep", &["30"], None, None, Duration::from_millis(200));
-        assert_eq!(timed_out, Err("нет ответа за 0.2 с".into()));
+        assert_eq!(timed_out, Err(Phrase::NoAnswerIn("0.2".into()).into()));
         assert!(started_at.elapsed() < Duration::from_secs(5));
         // Потомок, который держит канал вывода, убивается вместе с группой, поэтому ответ приходит
         // вовремя.
@@ -696,8 +691,8 @@ mod tests {
             return;
         }
         let error = call("true", &[] as &[&str], None, None, PROBE).unwrap_err();
-        assert!(error.contains("true"), "{error}");
-        assert!(!error.contains("нет ответа"), "{error}");
+        assert!(error.full_text().contains("true"), "{error}");
+        assert!(!error.full_text().contains("нет ответа"), "{error}");
     }
 
     #[test]

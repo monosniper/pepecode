@@ -10,9 +10,9 @@ use std::{
 
 use pepe_ui::project_files::LIBRARY_DIRS;
 
-use crate::text::{Phrase, UiText, t};
 use crate::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
+    text::{Phrase, UiText},
     vcs::{
         git::{self, MergeRequest},
         remotes::Remotes,
@@ -54,24 +54,28 @@ pub enum InfoRefusal {
     NoAccess,
     /// До GitLab не дозвониться.
     NoConnection,
-    Other(String),
+    Other(Failure),
 }
 
 impl InfoRefusal {
     fn of_status(code: u16) -> Self {
         match code {
             401 | 403 | 404 => InfoRefusal::NoAccess,
-            code => InfoRefusal::Other(Phrase::HttpStatus(code).to_string()),
+            code => InfoRefusal::Other(Phrase::HttpStatus(code).into()),
         }
     }
 
-    /// Причина по сообщению программы `curl`: код её отказа стоит в скобках.
-    fn of_error(error: String) -> Self {
+    /// Причина по сообщению программы `curl` в подробностях: код её отказа стоит в скобках.
+    fn of_error(error: Failure) -> Self {
         // Узел не найден, связь не установлена или оборвалась, вышел срок.
         const NETWORK_CODES: [&str; 8] = ["5", "6", "7", "28", "35", "52", "55", "56"];
-        let code = (error.split_once("curl: ("))
-            .and_then(|(_, rest)| rest.split_once(')'))
-            .map(|(code, _)| code);
+        let code = (error
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .split_once("curl: ("))
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(code, _)| code);
 
         match code.is_some_and(|code| NETWORK_CODES.contains(&code)) {
             true => InfoRefusal::NoConnection,
@@ -220,7 +224,7 @@ pub fn ask_head(
         Ok(None) | Err(_) => {}
     }
     let from_git = || {
-        let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
+        let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
         let (repository, remote) = repository(root, request, &cache)?;
 
         remote_head(&repository, &remote, &request.reference)
@@ -231,7 +235,7 @@ pub fn ask_head(
 }
 
 /// Коммит, на который ссылка `reference` указывает на сервере `remote`.
-fn remote_head(repository: &Path, remote: &str, reference: &str) -> Result<String, String> {
+fn remote_head(repository: &Path, remote: &str, reference: &str) -> Result<String, Failure> {
     let output = git::run(
         repository,
         &["ls-remote", remote, reference],
@@ -239,7 +243,7 @@ fn remote_head(repository: &Path, remote: &str, reference: &str) -> Result<Strin
     )?;
     let commit = output.split('\t').next().filter(|it| !it.is_empty());
 
-    (commit.map(str::to_owned)).ok_or_else(|| t(UiText::RequestNotFound).to_owned())
+    (commit.map(str::to_owned)).ok_or(UiText::RequestNotFound.into())
 }
 
 /// Ответ GitLab о запросе, разобранный `parse`; без токена его нет.
@@ -275,7 +279,7 @@ pub(super) fn gitlab_answer(
     header: &str,
     network_limit: Duration,
     limit: Duration,
-) -> Result<(u16, String), String> {
+) -> Result<(u16, String), Failure> {
     let network_limit = network_limit.as_secs().to_string();
     let arguments = [
         "-sS",
@@ -289,7 +293,7 @@ pub(super) fn gitlab_answer(
     ];
     let output = crate::infra::process::call("curl", &arguments, None, Some(header), limit)?;
 
-    with_code(&output).ok_or(output)
+    with_code(&output).ok_or_else(|| Failure::new(UiText::GitlabNoAnswer, output))
 }
 
 /// Содержимое ответа и код в последней строке, который дописал curl.
@@ -309,8 +313,8 @@ pub fn prepare(
     root: Option<&Path>,
     request: &MergeRequest,
     info: Option<RequestInfo>,
-) -> Result<PreparedRequest, String> {
-    let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
+) -> Result<PreparedRequest, Failure> {
+    let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
 
     let (repository, remote) = repository(root, request, &cache)?;
 
@@ -324,8 +328,8 @@ pub fn refresh(
     request: &MergeRequest,
     info: Option<RequestInfo>,
     copy: &ReviewCopy,
-) -> Result<PreparedRequest, String> {
-    let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
+) -> Result<PreparedRequest, Failure> {
+    let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
     let (repository, remote) = repository(root, request, &cache)?;
     let result = fetch(&cache, (&repository, &remote), request, info);
     review_copies::remove_forgotten(&cache, &repository);
@@ -346,7 +350,7 @@ pub(super) fn fetch(
     (repository, remote): (&Path, &str),
     request: &MergeRequest,
     info: Option<RequestInfo>,
-) -> Result<PreparedRequest, String> {
+) -> Result<PreparedRequest, Failure> {
     let name = request_name(request.number);
     // До `fetch`: он двигает ссылку просмотра, и голова прежнего каталога стала бы ничьей.
     review_copies::remove_own_directory(cache, repository, &name);
@@ -380,7 +384,7 @@ pub(super) fn fetch(
     let base =
         git::run(repository, &ancestor, LOCAL_TIMEOUT).map_err(
             |error| match git::is_silent_refusal("merge-base", &error) {
-                true => t(UiText::NoCommonAncestor).to_owned(),
+                true => UiText::NoCommonAncestor.into(),
                 false => error,
             },
         )?;
@@ -400,7 +404,7 @@ pub(super) fn fetch(
 }
 
 /// Основная ветка на сервере `remote`: `refs/heads/...`.
-fn main_branch(repository: &Path, remote: &str) -> Result<Option<String>, String> {
+fn main_branch(repository: &Path, remote: &str) -> Result<Option<String>, Failure> {
     let arguments = ["ls-remote", "--symref", remote, "HEAD"];
     let remote_head = git::run(repository, &arguments, GIT_NETWORK_TIMEOUT)?;
     let branch = (remote_head.lines())
@@ -468,7 +472,7 @@ fn find_dependencies(root: &Path, relative: &Path, depth: usize, dependencies: &
 pub(super) fn dependency_links(
     repository: &Path,
     worktree: &Path,
-) -> Result<Option<Vec<PathBuf>>, String> {
+) -> Result<Option<Vec<PathBuf>>, Failure> {
     // Правок внутри подмодулей этот вызов не видит: он в них не заходит. Каталог, где подмодули
     // извлечены, `git worktree remove` без `--force` не удаляет.
     let status_arguments = ["status", "--porcelain", "-z", "--untracked-files=all"];
@@ -488,7 +492,7 @@ pub(super) fn dependency_links(
 
 /// Удаляет рабочий каталог просмотра `worktree`; `false` - в нём есть незакоммиченные правки или
 /// коммиты, которых нет ни в одной ветке, и он остаётся.
-pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, String> {
+pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, Failure> {
     let Some(dependency_links) = dependency_links(repository, worktree)? else {
         return Ok(false);
     };
@@ -496,7 +500,7 @@ pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Resul
         return Ok(false);
     }
     for link in dependency_links {
-        fs::remove_file(link).map_err(|error| error.to_string())?;
+        fs::remove_file(link)?;
     }
     // Без `--force` git сам откажет, если правки появились после проверки.
     let arguments = [
@@ -511,7 +515,7 @@ pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Resul
 
 /// Коммит рабочего каталога `worktree`, до которого не дойти ни от одной ссылки репозитория: его
 /// сделали в просмотре, и после перехода на другую голову он потерялся бы.
-pub(super) fn lost_commit(worktree: &Path) -> Result<Option<String>, String> {
+pub(super) fn lost_commit(worktree: &Path) -> Result<Option<String>, Failure> {
     let arguments = ["rev-list", "-n", "1", "HEAD", "--not", "--glob=refs/*"];
     let commit = git::run(worktree, &arguments, LOCAL_TIMEOUT)?;
 
@@ -563,7 +567,7 @@ fn repository(
     root: Option<&Path>,
     review: &MergeRequest,
     cache: &Path,
-) -> Result<(PathBuf, String), String> {
+) -> Result<(PathBuf, String), Failure> {
     let (host, review_port) = (review.host.split_once(':')).unwrap_or((&review.host, ""));
     let same_remote = |root: &Path| {
         let is_same = |remote: &&String| {
@@ -621,14 +625,12 @@ fn is_clone_finished(directory: &Path) -> bool {
 /// Клонирует репозиторий в `directory` с первого ответившего из адресов `addresses`; ошибка - отказы
 /// всех. Срок `limit` у каждого адреса свой: молчание первого не отнимает его у второго. Клон делается
 /// в соседнем каталоге и переименовывается готовым: прерванный по сроку за готовый не сойдёт.
-fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), String> {
-    let error_text = |error: std::io::Error| error.to_string();
-    let parent = directory.parent().ok_or(t(UiText::CacheNoParent))?;
-    fs::create_dir_all(parent).map_err(error_text)?;
-    let unfinished =
-        crate::infra::util::unfinished_dir(directory, ".pepe-clone").map_err(error_text)?;
+fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), Failure> {
+    let parent = directory.parent().ok_or(UiText::CacheNoParent)?;
+    fs::create_dir_all(parent)?;
+    let unfinished = crate::infra::util::unfinished_dir(directory, ".pepe-clone")?;
     let clone_path = unfinished.to_string_lossy();
-    let (mut result, mut errors) = (Err(String::new()), Vec::new());
+    let (mut result, mut errors) = (Ok(()), Vec::new());
     for address in addresses {
         let _ = fs::remove_dir_all(&unfinished);
         let arguments = [
@@ -647,7 +649,7 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
             Err(error) => {
                 crate::log!("клонирование {address}: {error}");
                 errors.push(error);
-                result = Err(errors.join("\n"));
+                result = Err(Failure::several(&errors));
             }
         }
     }
@@ -659,16 +661,15 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), St
                 return Ok(());
             }
             // Готовый клон мог встать на это место и после сверки: убранное сверяется ещё раз.
-            let removed = crate::infra::util::unfinished_dir(directory, ".pepe-removed")
-                .map_err(error_text)?;
-            fs::rename(directory, &removed).map_err(error_text)?;
+            let removed = crate::infra::util::unfinished_dir(directory, ".pepe-removed")?;
+            fs::rename(directory, &removed)?;
             let result = match is_clone_finished(&removed) {
                 true => fs::rename(&removed, directory),
                 false => fs::rename(&unfinished, directory),
             };
             let _ = fs::remove_dir_all(&removed);
 
-            result.map_err(error_text)
+            Ok(result?)
         })
     });
     let _ = fs::remove_dir_all(&unfinished);
@@ -710,18 +711,19 @@ mod tests {
             assert_eq!(InfoRefusal::of_status(code), InfoRefusal::NoAccess);
         }
         assert!(matches!(InfoRefusal::of_status(500), InfoRefusal::Other(_)));
+        let refused = |message| Failure::new(Phrase::ProgramFailed("curl".into()), message);
         for error in [
             "curl: (6) Could not resolve host: git.x",
             "curl: (28) Operation timed out after 6000 milliseconds",
         ] {
             assert_eq!(
-                InfoRefusal::of_error(error.into()),
+                InfoRefusal::of_error(refused(error)),
                 InfoRefusal::NoConnection
             );
         }
         for error in ["curl: (60) SSL certificate problem", "curl: нет программы"] {
-            let refusal = InfoRefusal::of_error(error.into());
-            assert_eq!(refusal, InfoRefusal::Other(error.into()));
+            let refusal = InfoRefusal::of_error(refused(error));
+            assert_eq!(refusal, InfoRefusal::Other(refused(error)));
         }
     }
 
@@ -818,9 +820,12 @@ mod tests {
         let missing_request =
             git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
         let error = remote_head(&project, "upstream", &missing_request.reference).unwrap_err();
-        assert_eq!(error, t(UiText::RequestNotFound));
+        assert_eq!(error, UiText::RequestNotFound.into());
         let error = fetch(&cache, (&project, "upstream"), &missing_request, None).unwrap_err();
-        assert!(error.contains("couldn't find remote ref"), "{error}");
+        assert!(
+            error.full_text().contains("couldn't find remote ref"),
+            "{error}"
+        );
         run(&server, &["checkout", "-q", "--orphan", "own"]);
         run(&server, &["commit", "-q", "-m", "своя история"]);
         run(
@@ -829,7 +834,7 @@ mod tests {
         );
         run(&server, &["checkout", "-q", "main"]);
         let error = fetch(&cache, (&project, "upstream"), &missing_request, None).unwrap_err();
-        assert_eq!(error, t(UiText::NoCommonAncestor));
+        assert_eq!(error, UiText::NoCommonAncestor.into());
     }
 
     /// Запрос берётся из открытого проекта, как бы ни звался удалённый с этим адресом и сколько бы их
@@ -990,14 +995,16 @@ mod tests {
         let origin = format!("file://{}", origin.display());
         let limit = Duration::from_secs(2);
         let error = clone(&clone_directory, &[&hanging], limit).unwrap_err();
-        assert!(error.contains("нет ответа за 2 с"), "{error}");
+        assert!(error.full_text().contains("нет ответа за 2 с"), "{error}");
         assert!(!is_clone_finished(&clone_directory));
         // Отказали все адреса: названы причины каждого.
         let missing = format!("file://{}", root.join("нет").display());
         let error = clone(&clone_directory, &[&hanging, &missing], limit).unwrap_err();
-        assert!(error.contains("нет ответа за 2 с"), "{error}");
+        assert!(error.full_text().contains("нет ответа за 2 с"), "{error}");
         assert!(
-            error.contains("does not appear to be a git repository"),
+            error
+                .full_text()
+                .contains("does not appear to be a git repository"),
             "{error}"
         );
         // По этому адресу отказывают сразу, поэтому срок здесь может быть большим.

@@ -410,7 +410,7 @@ fn changed_lines(
     // Если тексты различаются, код выхода 1, но вывод верный.
     let diff = fs::write(dir.join("before"), &head_text)
         .and_then(|()| fs::write(dir.join("after"), text))
-        .map_err(|error| error.to_string())
+        .map_err(Failure::from)
         .and_then(|()| git::launch(&dir, &diff_arguments, LOCAL_TIMEOUT));
     let _ = fs::remove_dir_all(&dir);
     let diff = diff.ok()?.output;

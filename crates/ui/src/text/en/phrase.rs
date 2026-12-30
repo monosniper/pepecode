@@ -128,6 +128,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NothingFormats(what) => write!(f, "Nothing formats {what}"),
         Phrase::SetUpFormatting(language) => write!(f, "Set Up {language} Formatting"),
         Phrase::ToLine(line) => write!(f, "Go to Line {line}"),
+        Phrase::RenamedTo { old, new } => write!(f, "{old} → {new}"),
+        Phrase::FileNames(names) => f.write_str(&names.join(", ")),
+        Phrase::CommitSubject(subject) => f.write_str(&subject),
+        Phrase::TextUntouched(reason) => write!(f, "{reason} · the text is unchanged"),
+        Phrase::Several(messages) => f.write_str(&listed(&messages, "; ")),
         Phrase::ErrorAtLine(line) => write!(f, "error in line {line}"),
         Phrase::ServerIsOff(name) => write!(f, "the {name} language server is off"),
         Phrase::FormatLines(count) => {
@@ -401,7 +406,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{path}: the name was edited since, {}", places(count))
         }
         Phrase::NotReplaced { done, failures } => {
-            write!(f, "{done}; not saved: {}", listed(&failures))
+            write!(f, "{done}; not saved: {}", listed(&failures, ", "))
         }
         Phrase::NotRead(path) => write!(f, "{path}: can't be read"),
         Phrase::CopyName(1) => write!(f, " copy"),
@@ -690,6 +695,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OutputOverMb { program, megabytes } => {
             write!(f, "{program}: output is over {megabytes} MB")
         }
+        Phrase::SvgNotParsedAt(place) => write!(f, "Couldn't parse the SVG: {place}"),
         Phrase::PictureTooBig { width, height } => {
             write!(f, "image {width}x{height} is too large")
         }

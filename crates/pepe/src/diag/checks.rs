@@ -13,9 +13,9 @@ use pepe_lib::{
         CheckProblem, CheckResults, CheckRun,
         checks::{EDIT_PAUSE, applies_to, coalesce},
     },
-    infra::{failure::Failure, panics::internal_error},
+    infra::failure::Failure,
 };
-use pepe_ui::text::{Phrase, shown};
+use pepe_ui::text::{Phrase, UiText, shown};
 
 use super::{CheckProblemsState, Diag, msg::DiagMsg};
 use crate::{
@@ -24,7 +24,6 @@ use crate::{
         Cx,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    status::msg::StatusMsg,
     system::{CheckJob, CheckTarget},
     texts::view::{Journal, Text},
 };
@@ -234,7 +233,7 @@ impl Diag {
                 self.report_failures(&results.runs, cx);
                 self.apply_results(results, cx);
             }
-            Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
+            Answer::Failed => cx.tell_failure(UiText::SectionChecks, UiText::InternalError),
         }
         self.start_next_job(cx);
     }
@@ -250,7 +249,7 @@ impl Diag {
             let reported_reason = reported_failures.insert(check.clone(), reason.clone());
             if reported_reason.as_ref() != Some(reason) {
                 let failure = reason.clone().of(Phrase::CheckNotRun(shown(check)));
-                cx.send(StatusMsg::Fail(failure.into()));
+                cx.tell_failure(UiText::SectionChecks, failure);
             }
         }
     }

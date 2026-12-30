@@ -7,7 +7,7 @@ use pepe_lib::{
     files::untitled::is_untitled,
     viewers::markdown_page::is_own_page,
 };
-use pepe_ui::text::{Phrase, UiText, shown, t};
+use pepe_ui::text::{Phrase, UiText, shown};
 
 use super::{Panes, msg::PanesMsg, state::PanesState};
 use crate::{
@@ -22,7 +22,6 @@ use crate::{
         Popup,
         msg::{Anchor, Item, MenuRequest, PopupRequest},
     },
-    status::msg::StatusMsg,
     texts::msg::TextsMsg,
     vcs::view::ComparedCommit,
 };
@@ -39,7 +38,7 @@ impl Panes {
         if !paths.is_empty() {
             cx.send(TextsMsg::Close { paths });
         } else if let Some(reason) = close_refusal(action) {
-            cx.send(StatusMsg::Fail(t(reason).into()));
+            cx.tell_failure(UiText::CloseTab, reason);
         }
     }
 
@@ -49,7 +48,7 @@ impl Panes {
         match self.shown_path() {
             Some(path) => self.close(&path, action, cx),
             None if action == TabsToClose::This => {}
-            None => cx.send(StatusMsg::Fail(t(UiText::NoTabsToClose).into())),
+            None => cx.tell_failure(UiText::CloseTab, UiText::NoTabsToClose),
         }
     }
 
@@ -57,20 +56,18 @@ impl Panes {
     /// статуса.
     pub(super) fn merge(&mut self, cx: &mut Cx<Self>) {
         if !self.move_tab(cx, PanesState::try_merge) {
-            cx.send(StatusMsg::Fail(t(UiText::NothingToMerge).into()));
+            cx.tell_failure(UiText::CloseTab, UiText::NothingToMerge);
         }
     }
 
     /// Копирует путь вкладки `path` в виде `form`.
     pub(super) fn copy_path(path: &Path, form: PathForm, cx: &mut Cx<Self>) {
         if is_untitled(path) {
-            return cx.send(StatusMsg::Fail(t(UiText::TabHasNoFile).into()));
+            return cx.tell_failure(UiText::CopyPath, UiText::TabHasNoFile);
         }
         let root = cx.read::<Project>(&()).map_or(Path::new(""), |root| root);
         let text = form.format(path, root);
-        cx.send(StatusMsg::Done(
-            Phrase::CopiedText(shown(&text)).to_string(),
-        ));
+        cx.tell_done(UiText::CopyPath, Phrase::CopiedText(shown(&text)));
         cx.copy(text);
     }
 

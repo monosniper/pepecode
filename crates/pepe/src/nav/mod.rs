@@ -24,7 +24,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle, text_tooltip},
-    text::{Phrase, shown, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use crate::{
@@ -47,7 +47,6 @@ use crate::{
         Servers,
         msg::{QuestionKind, ServerQuestion, ServerResponse},
     },
-    status::msg::StatusMsg,
     system::ServerAnswer,
     texts::view::{
         Caret, Decorations, HoveredChar, PositionOnScreen, Text, Viewport, text_position,
@@ -185,9 +184,7 @@ impl Nav {
             return;
         };
         if let Some((_, address)) = link_at(&text.snapshot, position) {
-            cx.send(StatusMsg::Show(
-                Phrase::Opening(shown(&address)).to_string(),
-            ));
+            cx.tell(UiText::OpenLink, Phrase::Opening(shown(&address)));
             let query = Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
             return cx.query(query, NavMsg::Browsed);
         }
@@ -419,7 +416,7 @@ impl Component for Nav {
             NavMsg::ColorsReceived { id, path, reply } => self.apply_colors((id, path), reply, cx),
             NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.send(FilesMsg::Reveal(dir)),
             NavMsg::Namespace(Answer::Fresh(None)) => self.show_hint(t(NOTHING_FOUND).into(), cx),
-            NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.send(StatusMsg::Fail(error.into())),
+            NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.tell_failure(UiText::OpenLink, error),
             NavMsg::Namespace(_) | NavMsg::Browsed(_) => {}
         }
     }

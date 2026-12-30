@@ -7,12 +7,6 @@ pub mod msg;
 mod news;
 pub mod view;
 
-use crate::exec::Event;
-use crate::status::msg::StatusEvent;
-use crate::status::view::{StatusParts, StatusSubject};
-use pepe_ui::draw::parts::{StatusPart, StatusSlot};
-use pepe_ui::text::Wording;
-use pepe_ui::text::{Phrase, shown};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -21,7 +15,6 @@ use std::{
 use msg::{CheckResult, UpdatesMsg};
 use pepe_lib::{
     infra::failure::Failure,
-    infra::panics::internal_error,
     updates::{
         Description, UpdateError, Version,
         changelog::{self, Release},
@@ -29,8 +22,11 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::{DrawList, UiStyle},
-    text::{UiText, t},
+    draw::{
+        DrawList, UiStyle,
+        parts::{StatusPart, StatusSlot},
+    },
+    text::{Phrase, UiText, Wording, shown, t},
 };
 use view::{
     CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning, UPDATE_CARD,
@@ -40,8 +36,8 @@ use view::{
 use crate::{
     config::view::{CurrentSettings, Style},
     exec::{
-        AfterExit, Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap,
-        TrackingReader, ViewId, ViewReader, ViewTypeId,
+        AfterExit, Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input},
         view::{
             Area, AreaId, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Project, Rect,
@@ -53,7 +49,10 @@ use crate::{
             WorkQueue,
         },
     },
-    status::{msg::StatusMsg, view::STATUS_AREA},
+    status::{
+        msg::StatusEvent,
+        view::{STATUS_AREA, StatusParts, StatusSubject},
+    },
     system::{System, UpdateSetup, WatchEvent},
     texts::msg::{OpenParams, TextsMsg},
     unsaved_changes::msg::UnsavedChangesMsg,
@@ -718,13 +717,13 @@ impl Component for Updates {
                     });
                 }
                 Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                    cx.send(StatusMsg::Fail(error));
+                    cx.tell_failure(UiText::CheckUpdates, error);
                 }
-                Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
+                Answer::Failed => cx.tell_failure(UiText::CheckUpdates, UiText::InternalError),
             },
             UpdatesMsg::Postpone => self.postpone(cx),
             UpdatesMsg::VersionsChanged(WatchEvent::Refused(error)) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::CheckUpdates, error);
             }
             UpdatesMsg::VersionsChanged(WatchEvent::Paths(_) | WatchEvent::EventsLost) => {
                 self.read_linked(cx)

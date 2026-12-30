@@ -26,7 +26,6 @@ use crate::{
         view::{FileSymbolsView, file_symbols},
     },
     panes::view::ShownFiles,
-    status::msg::StatusMsg,
     texts::view::{Caret, Journal},
     widget::list::{List, Rows},
 };
@@ -113,7 +112,7 @@ impl Search {
             .cloned();
         match file_symbols(path.as_ref(), &cx.views()) {
             Ok(_) | Err(UiText::ParsingFile) => {}
-            Err(reason) => return cx.send(StatusMsg::Show(t(reason).into())),
+            Err(reason) => return cx.refuse(reason),
         }
         let symbols = FileSymbolSearch {
             path,

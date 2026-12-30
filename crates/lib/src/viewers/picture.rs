@@ -1,11 +1,14 @@
 //! Декодирует картинки для вкладки: PNG, JPEG и GIF с анимацией, и рисует в растр SVG для
 //! предпросмотра. Всё это долго и делается в фоновом потоке.
 
-use std::{io::Cursor, path::Path, sync::LazyLock};
+use crate::{
+    infra::failure::Failure,
+    text::{Phrase, UiText, shown},
+};
+use std::{fmt::Display, io::Cursor, path::Path, sync::LazyLock};
 
 use resvg::{tiny_skia, usvg};
 
-use crate::text::{Phrase, UiText, t};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 /// Наибольшая сторона картинки.
@@ -30,13 +33,12 @@ pub fn is_svg(path: &Path) -> bool {
 
 /// Читает и декодирует картинку. Вызывать не из UI-потока. Паника декодера на кривом файле
 /// становится ошибкой, чтобы поток, открывающий файл, дошёл до конца.
-pub fn open(path: &Path) -> Result<Picture, String> {
-    crate::infra::panics::guarded(t(UiText::DecoderFailed), || decode(path))
+pub fn open(path: &Path) -> Result<Picture, Failure> {
+    crate::infra::panics::guarded(UiText::DecoderFailed, || decode(path))
 }
 
-fn decode(path: &Path) -> Result<Picture, String> {
-    let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_FILE_SIZE)
-        .map_err(|error| error.to_string())?;
+fn decode(path: &Path) -> Result<Picture, Failure> {
+    let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_FILE_SIZE)?;
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(&bytes)
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -44,7 +46,7 @@ fn decode(path: &Path) -> Result<Picture, String> {
     } else if bytes.starts_with(b"GIF8") {
         gif(&bytes)
     } else {
-        Err(t(UiText::NotPicture).into())
+        Err(UiText::NotPicture.into())
     }
 }
 
@@ -57,18 +59,18 @@ static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolve
 
 /// Рисует SVG `text` в растр. Вызывать не из UI-потока. Ошибка разбора начинается с места:
 /// "строка:столбец: что не так".
-pub fn svg(text: &str) -> Result<Picture, String> {
-    crate::infra::panics::guarded(t(UiText::SvgFailed), || render_svg(text))
+pub fn svg(text: &str) -> Result<Picture, Failure> {
+    crate::infra::panics::guarded(UiText::SvgFailed, || render_svg(text))
         .map(|(picture, _)| picture)
 }
 
 /// Картинка из файла и её натуральный размер. Читает PNG, JPEG, первый кадр GIF и SVG, растр
 /// которого бывает крупнее натурального. Вызывать не из UI-потока.
-pub fn open_sized(path: &Path) -> Result<(Picture, (usize, usize)), String> {
+pub fn open_sized(path: &Path) -> Result<(Picture, (usize, usize)), Failure> {
     if is_svg(path) {
-        let text = crate::infra::util::read_text(path).map_err(|error| error.to_string())?;
+        let text = crate::infra::util::read_text(path)?;
 
-        return crate::infra::panics::guarded(t(UiText::SvgFailed), || render_svg(&text));
+        return crate::infra::panics::guarded(UiText::SvgFailed, || render_svg(&text));
     }
     let mut picture = open(path)?;
     picture.frames.clear();
@@ -77,7 +79,7 @@ pub fn open_sized(path: &Path) -> Result<(Picture, (usize, usize)), String> {
     Ok((picture, natural))
 }
 
-fn render_svg(text: &str) -> Result<(Picture, (usize, usize)), String> {
+fn render_svg(text: &str) -> Result<(Picture, (usize, usize)), Failure> {
     let resolvers = usvg::Resolvers {
         font: &*FONTS,
         ..Default::default()
@@ -91,10 +93,10 @@ fn render_svg(text: &str) -> Result<(Picture, (usize, usize)), String> {
                     let message = message
                         .strip_suffix(&format!(" at {position}"))
                         .unwrap_or(&message);
-                    format!("{position}: {message}")
+                    Failure::new(Phrase::SvgNotParsedAt(shown(position)), message)
                 }
-                usvg::Error::InvalidSize => t(UiText::SvgNoSize).into(),
-                error => error.to_string(),
+                usvg::Error::InvalidSize => UiText::SvgNoSize.into(),
+                error => Failure::new(UiText::SvgNotParsed, error),
             }
         })?;
     let size = tree.size();
@@ -104,7 +106,7 @@ fn render_svg(text: &str) -> Result<(Picture, (usize, usize)), String> {
     let (width, height) = (raster_side(size.width()), raster_side(size.height()));
     check_size(width, height)?;
     let mut pixmap =
-        tiny_skia::Pixmap::new(width as u32, height as u32).ok_or(t(UiText::SvgTooLarge))?;
+        tiny_skia::Pixmap::new(width as u32, height as u32).ok_or(UiText::SvgTooLarge)?;
     let transform = tiny_skia::Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     let pixels = pixmap.pixels().iter().map(|pixel| {
@@ -126,17 +128,22 @@ fn render_svg(text: &str) -> Result<(Picture, (usize, usize)), String> {
     ))
 }
 
+/// Декодер отказался от файла; причина у него своя и на своём языке.
+fn unreadable(error: impl Display) -> Failure {
+    Failure::new(UiText::DecoderFailed, error)
+}
+
 /// Проверяет размеры картинки из заголовка: это делается до выделения памяти под пиксели.
-fn check_size(width: usize, height: usize) -> Result<(), String> {
+fn check_size(width: usize, height: usize) -> Result<(), Failure> {
     if width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS {
-        return Err(Phrase::PictureTooBig { width, height }.to_string());
+        return Err(Phrase::PictureTooBig { width, height }.into());
     }
 
     Ok(())
 }
 
 /// Декодирует PNG из памяти; так приходит и кадр видео от `ffmpeg`.
-pub fn png(bytes: &[u8]) -> Result<Picture, String> {
+pub fn png(bytes: &[u8]) -> Result<Picture, Failure> {
     let limits = png::Limits {
         bytes: MAX_PIXELS * 4 + (1 << 20),
     };
@@ -145,17 +152,15 @@ pub fn png(bytes: &[u8]) -> Result<Picture, String> {
     decoder.set_transformations(
         png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
     );
-    let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
+    let mut reader = decoder.read_info().map_err(unreadable)?;
     let (width, height) = reader.info().size();
     let (width, height) = (width as usize, height as usize);
     check_size(width, height)?;
     let size = reader
         .output_buffer_size()
-        .ok_or(t(UiText::PictureTooBigForMemory))?;
+        .ok_or(UiText::PictureTooBigForMemory)?;
     let mut buffer = vec![0; size];
-    reader
-        .next_frame(&mut buffer)
-        .map_err(|error| error.to_string())?;
+    reader.next_frame(&mut buffer).map_err(unreadable)?;
     let packed_pixel =
         |[red, green, blue, alpha]: [u8; 4]| u32::from_be_bytes([alpha, red, green, blue]);
     let pixels = match reader.output_color_type().0 {
@@ -175,7 +180,7 @@ pub fn png(bytes: &[u8]) -> Result<Picture, String> {
         kind => {
             log!("PNG: вид цвета {kind:?}");
 
-            return Err(t(UiText::UnexpectedColor).into());
+            return Err(UiText::UnexpectedColor.into());
         }
     };
 
@@ -187,19 +192,17 @@ pub fn png(bytes: &[u8]) -> Result<Picture, String> {
     })
 }
 
-fn jpeg(bytes: &[u8]) -> Result<Picture, String> {
+fn jpeg(bytes: &[u8]) -> Result<Picture, Failure> {
     // RGB, а не RGBA: zune-jpeg 0.5.15 портит цвета CMYK при выводе в RGBA.
     let options = DecoderOptions::default()
         .set_max_width(MAX_SIDE)
         .set_max_height(MAX_SIDE)
         .jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    decoder
-        .decode_headers()
-        .map_err(|error| error.to_string())?;
-    let (width, height) = decoder.dimensions().ok_or(t(UiText::NoPictureSize))?;
+    decoder.decode_headers().map_err(unreadable)?;
+    let (width, height) = decoder.dimensions().ok_or(UiText::NoPictureSize)?;
     check_size(width, height)?;
-    let rgb = decoder.decode().map_err(|error| error.to_string())?;
+    let rgb = decoder.decode().map_err(unreadable)?;
     let (pixels, _) = rgb.as_chunks::<3>();
     let pixels = pixels
         .iter()
@@ -219,21 +222,16 @@ const MAX_ANIMATION_PIXELS: usize = 16_000_000;
 
 /// Декодирует GIF: накладывает кадры на холст по правилам их смены (оставить, очистить, вернуть
 /// прежнее). Задержка меньше 20 мс считается 100 мс, как в браузерах.
-fn gif(bytes: &[u8]) -> Result<Picture, String> {
+fn gif(bytes: &[u8]) -> Result<Picture, Failure> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
-    let mut decoder = options
-        .read_info(Cursor::new(bytes))
-        .map_err(|error| error.to_string())?;
+    let mut decoder = options.read_info(Cursor::new(bytes)).map_err(unreadable)?;
     let (width, height) = (usize::from(decoder.width()), usize::from(decoder.height()));
     check_size(width, height)?;
     let mut canvas = vec![0u32; width * height];
     let mut frames: Vec<(Vec<u32>, u32)> = Vec::new();
     let mut is_complete = true;
-    while let Some(frame) = decoder
-        .read_next_frame()
-        .map_err(|error| error.to_string())?
-    {
+    while let Some(frame) = decoder.read_next_frame().map_err(unreadable)? {
         let previous_canvas =
             (frame.dispose == gif::DisposalMethod::Previous).then(|| canvas.clone());
         let (left, top) = (usize::from(frame.left), usize::from(frame.top));
@@ -269,7 +267,7 @@ fn gif(bytes: &[u8]) -> Result<Picture, String> {
     }
     let first_frame = (frames.first_mut())
         .map(|(pixels, _)| std::mem::take(pixels))
-        .ok_or(t(UiText::GifNoFrames))?;
+        .ok_or(UiText::GifNoFrames)?;
     if !is_complete || frames.len() == 1 {
         frames.clear();
     }
@@ -352,8 +350,8 @@ mod tests {
     #[test]
     fn broken_svg_tells_where() {
         let error = super::svg("<svg xmlns=\"http://www.w3.org/2000/svg\">\n<rect></svg>").err();
-        let error = error.unwrap_or_default();
-        assert!(error.starts_with("2:"), "{error}");
+        let error = error.expect("SVG испорчен");
+        assert!(error.to_string().contains(": 2:"), "{error}");
         let zero_width = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"0\" height=\"5\"/>";
         assert!(super::svg(zero_width).is_err());
     }

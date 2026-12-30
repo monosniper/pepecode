@@ -55,7 +55,6 @@ use crate::{
     },
     file_ops::msg::FileOpsEvent,
     search::view::INPUT_LINE,
-    status::msg::StatusMsg,
     system::ClipboardRead,
     texts::{
         msg::{JumpCause, TextsEvent},
@@ -502,7 +501,7 @@ impl Search {
                 });
             }
             Ok(_) => {}
-            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
+            Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
         }
     }
 }

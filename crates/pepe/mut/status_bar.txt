@@ -119,10 +119,9 @@
 +            rank: StandingRank::BelowNotices,
 
 # status_bar.7.22 отказ подсветки не показан
-@ status/mod.rs
-             Event::Highlighting(HighlightingEvent::Failed(text)) => {
--                cx.send(StatusMsg::Fail(text.clone()));
-+                let _ = text;
+@ highlighting/mod.rs
+-                    cx.tell_failure(UiText::HighlightStyle, error);
++                    let _ = error;
 
 # status_bar.7.23 паника кода вне компонентов не показана
 @ status/mod.rs
@@ -137,13 +136,13 @@
 # status_bar.7.27 файл не открылся молча
 @ texts/files.rs
              Err(error) => {
--                cx.send(StatusMsg::Fail(error));
+-                cx.tell_failure(UiText::WorkOpening, error);
 +                let _ = error;
                  if pending_opening.rescued_text.is_none() {
 
 # status_bar.7.28 упавшее чтение файла молчит
 @ texts/files.rs
--                Err(Phrase::ReadFailed(shown(path.display())).to_string())
+-                Err(Phrase::ReadFailed(shown(path.display())).into())
 +                return
 
 # status_bar.7.29 нечитаемый файл назван при каждой проверке файлов на диске
@@ -156,7 +155,7 @@
 # status_bar.7.30 отказ взять с диска молчит
 @ disk/check.rs
              let failure = error.clone().of(Phrase::OfFile(shown(path.display())));
--            cx.send(StatusMsg::Fail(failure.into()));
+-            cx.tell_failure(UiText::WorkOpening, failure);
 +            let _ = failure;
 
 # status_bar.7.32 изменение снаружи на диске: отказ записи без причины

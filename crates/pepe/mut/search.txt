@@ -64,19 +64,6 @@
 -        if self.text_matches.get(&find.path)?.revision != text.revision() {
 +        if self.text_matches.get(&find.path)?.revision > text.revision() {
 
-# search.14.13 замена всех говорит итог раньше, чем выделение его уберёт
-@ search/find.rs
--        if let AfterSearch::ReportReplaced(count) = after_search {
--            let report = Phrase::Replaced { count, files: 1 }.to_string();
--            cx.send(StatusMsg::Done(report));
--        }
-@ search/find.rs
-+        if let AfterSearch::ReportReplaced(count) = after_search {
-+            let report = Phrase::Replaced { count, files: 1 }.to_string();
-+            cx.send(StatusMsg::Done(report));
-+        }
-         if after_search != AfterSearch::KeepSelection {
-
 # search.14.14 отказанная замена сходит за сделанную
 = отказ правки бывает только под вопросом о диске, а вопрос не пропускает к строке ни нажатий, ни клавиш замены: отказанной замены не бывает
 @ search/find.rs
@@ -246,7 +233,7 @@
 
 # search.14.45 запаниковавший обход стирает прежние файлы
 @ search/files.rs
--            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
+-            Answer::Failed => return cx.tell_failure(UiText::FindFile, UiText::InternalError),
 +            Answer::Failed => Default::default(),
 
 # search.14.46 два нажатия по имени файла и его первой найденной - не подряд

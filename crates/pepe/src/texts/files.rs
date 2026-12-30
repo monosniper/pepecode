@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use pepe_core::{Buffer, Command, IndentationLayer};
 use pepe_lib::{
     files::untitled::{free_untitled_path, is_untitled},
-    infra::util::{path_after_move, relative},
+    infra::{
+        failure::Failure,
+        util::{path_after_move, relative},
+    },
     session::file_view_states::FileViewState,
 };
-use pepe_ui::text::{Phrase, UiText, shown, t};
+use pepe_ui::text::{Phrase, UiText, shown};
 
 use super::{
     Opening, Texts, is_unsaved, msg,
@@ -39,7 +42,6 @@ use crate::{
         view::{PaneTabs, text_area},
     },
     session::view::ClosedFileState,
-    status::msg::StatusMsg,
     system::FileStamp,
     unsaved_changes::msg::UnsavedChangesMsg,
 };
@@ -52,9 +54,10 @@ fn report_rescued(path: &Path, is_replaced: bool, cx: &mut Cx<Texts>) {
         true => cx.emit(TextsEvent::Rescued {
             path: path.to_owned(),
         }),
-        false => cx.send(StatusMsg::Fail(
-            Phrase::RescueNotText(shown(path.display())).to_string(),
-        )),
+        false => cx.tell_failure(
+            UiText::WorkOpening,
+            Phrase::RescueNotText(shown(path.display())),
+        ),
     }
 }
 
@@ -130,7 +133,7 @@ impl Texts {
             return;
         };
         if !open_text.editor().buffer().is_supported() {
-            return cx.send(StatusMsg::Show(t(UiText::NothingToSaveAs).into()));
+            return cx.refuse(UiText::NothingToSaveAs);
         }
         cx.emit(TextsEvent::Saving);
         cx.send(DiskMsg::SaveAs(path));
@@ -182,8 +185,8 @@ impl Texts {
         self.read_editorconfig(cx);
         let root = cx.read::<Project>(&());
         let shown_path = root.map_or(&*target, |root| relative(&target, root));
-        let message = Phrase::SavedTo(shown(shown_path.display())).to_string();
-        cx.send(StatusMsg::Done(message));
+        let message = Phrase::SavedTo(shown(shown_path.display()));
+        cx.tell_done(UiText::SaveAsDots, message);
         let is_panel_shown = |width: &f32| *width != 0.0;
         if cx.read::<FilesPanelWidth>(&()).is_some_and(is_panel_shown) {
             cx.send(FilesMsg::Reveal(target.clone()));
@@ -297,7 +300,9 @@ impl Texts {
                 })
             });
 
-            load_result.map_err(|error: std::io::Error| format!("{}: {error}", file_path.display()))
+            load_result.map_err(|error: std::io::Error| {
+                Failure::from(error).of(Phrase::OfFile(shown(file_path.display())))
+            })
         });
         let query = query
             .in_slot(opening_slot(&path))
@@ -336,13 +341,13 @@ impl Texts {
         let read_result = match answer {
             Answer::Fresh(loaded_text) => loaded_text,
             Answer::Cached(_) | Answer::Failed => {
-                Err(Phrase::ReadFailed(shown(path.display())).to_string())
+                Err(Phrase::ReadFailed(shown(path.display())).into())
             }
         };
         let file = match read_result {
             Ok(file) => file,
             Err(error) => {
-                cx.send(StatusMsg::Fail(error));
+                cx.tell_failure(UiText::WorkOpening, error);
                 if pending_opening.rescued_text.is_none() {
                     return self.finish_restore(cx);
                 }

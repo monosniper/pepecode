@@ -6,12 +6,15 @@ use std::{
 use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
 pub use pepe_lib::config::settings::SettingsWrite;
 use pepe_lib::infra::failure::Failure;
-use pepe_ui::text::{Phrase, UiText, shown};
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{Phrase, UiText, shown},
+};
 
 use crate::{
-    exec::{QuestionId, Reply, Responder, view::Point, work::Answer},
+    exec::{ComponentId, QuestionId, Reply, Responder, view::Point, work::Answer},
     popup::msg::PopupAnswer,
-    status::msg::StatusMsg,
+    status::msg::{Notice, Origin},
     system::{FileChange, FileStamp, Replacement, WatchEvent},
 };
 
@@ -98,7 +101,7 @@ pub enum DiskMsg {
     Reread {
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<RereadFile, String>>,
+        answer: Answer<Result<RereadFile, Failure>>,
     },
     /// Сверить открытый файл с диском: его записали не через текст (файл настроек).
     Recheck(PathBuf),
@@ -244,8 +247,9 @@ pub struct ReplaceSummary {
 }
 
 impl ReplaceSummary {
-    /// Сообщение об итоге для строки статуса.
-    pub fn status_message(&self) -> StatusMsg {
+    /// Сообщение об итоге.
+    pub fn notice(&self, component: ComponentId) -> Notice {
+        let origin = Origin::new(component, UiText::WorkReplacing);
         let ReplaceSummary { count, files, .. } = *self;
         let replaced = Phrase::Replaced { count, files };
         let message = match self.is_truncated {
@@ -253,15 +257,17 @@ impl ReplaceSummary {
             false => replaced,
         };
         if self.errors.is_empty() {
-            return match self.is_truncated {
-                true => StatusMsg::Show(message.to_string()),
-                false => StatusMsg::Done(message.to_string()),
+            let tone = match self.is_truncated {
+                true => Tone::Plain,
+                false => Tone::Done,
             };
+
+            return Notice::new(origin, tone, message);
         }
         let done = message.into();
         let text = |failures| Phrase::NotReplaced { done, failures };
 
-        StatusMsg::Fail(Failure::joined(&self.errors, text).into())
+        Notice::failure(origin, Failure::joined(&self.errors, text))
     }
 }
 

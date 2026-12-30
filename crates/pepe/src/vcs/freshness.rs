@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_lib::{
     debug_log,
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
         git::{MergeRequest, parse_merge_request},
         history::{new_commits, new_commits_command},
@@ -14,15 +14,14 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::{Icon, parts::Tone},
-    text::{Phrase, UiText},
+    draw::parts::Tone,
+    text::{Phrase, UiText, Wording, shown},
 };
 
 use super::{
     Vcs,
     msg::{NewCommits, VcsMsg},
-    review::refusal_toast,
-    toasts::{ToastAction, ToastNote, ToastState, ToastTitle, ToastTopic},
+    offers::{Offer, origin},
     view::REQUEST_CHECK_INTERVAL,
 };
 use crate::{
@@ -31,7 +30,7 @@ use crate::{
         view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    status::msg::StatusMsg,
+    status::msg::Notice,
     system::System,
 };
 
@@ -66,7 +65,7 @@ fn download_new_commits(
     (root, request): (&PathBuf, &MergeRequest),
     info: Option<RequestInfo>,
     old_head: &str,
-) -> Result<NewCommits, String> {
+) -> Result<NewCommits, Failure> {
     let request = system.prepare_request(Some(root), request, info)?;
     let command = new_commits_command(&request.head, &request.base, old_head);
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
@@ -176,7 +175,7 @@ impl Vcs {
     /// Новые коммиты скачаны: говорит о них, а открытый запрос остаётся прежним.
     pub(super) fn new_commits_received(
         &mut self,
-        answer: Answer<Result<NewCommits, String>>,
+        answer: Answer<Result<NewCommits, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         self.freshness.step = None;
@@ -206,15 +205,10 @@ impl Vcs {
         }
         self.freshness.announced_head = Some(request.head);
         let number = request.number;
-        let toast = ToastState {
-            topic: ToastTopic::NewCommits,
-            icon: Icon::ArrowDown,
-            tone: Tone::Plain,
-            title: ToastTitle::NewCommits { number, count },
-            note: ToastNote::Text(last),
-            actions: vec![ToastAction::RefreshRequest],
-        };
-        self.show_toast(toast, cx);
+        let commits = Phrase::NewCommits { number, count };
+        let text = Wording::from(commits).because(Phrase::CommitSubject(shown(last)));
+        let notice = Notice::new(origin(UiText::RequestCommits), Tone::Plain, text);
+        self.offer(notice, vec![Offer::RefreshRequest], cx);
     }
 
     /// Обновляет открытый запрос по просьбе пользователя. Начатое скачивание сначала кончается.
@@ -223,7 +217,7 @@ impl Vcs {
             return;
         }
         self.freshness.is_refresh_asked = true;
-        self.close_toasts(ToastTopic::Request, cx);
+        self.withdraw(UiText::WorkViewing, cx);
         self.forget_new_commits(cx);
         let (label, rank) = (UiText::WorkViewing, WorkRank::Requested);
         match self.freshness.step {
@@ -259,7 +253,7 @@ impl Vcs {
     /// только если обновить просили.
     pub(super) fn request_refreshed(
         &mut self,
-        answer: Answer<Result<PreparedRequest, String>>,
+        answer: Answer<Result<PreparedRequest, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         self.freshness.step = None;
@@ -267,12 +261,12 @@ impl Vcs {
         let is_asked = std::mem::take(&mut self.freshness.is_refresh_asked);
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         let fresh = match result {
             Ok(fresh) => fresh,
             Err(error) if is_asked => {
-                return self.show_toast(refusal_toast(UiText::RequestNotRefreshed, error), cx);
+                return self.tell_request_refusal(error.of(UiText::RequestNotRefreshed), cx);
             }
             Err(_) => return,
         };
@@ -285,9 +279,7 @@ impl Vcs {
         self.forget_new_commits(cx);
         self.remember_request(&fresh, cx);
         if is_asked && old == fresh {
-            cx.send(StatusMsg::Show(
-                Phrase::RequestIsFresh(fresh.number).to_string(),
-            ));
+            cx.tell(UiText::WorkViewing, Phrase::RequestIsFresh(fresh.number));
         }
         let new = fresh.head.clone();
         if let Some(review) = self.review.get_mut(&(), cx) {
@@ -300,7 +292,7 @@ impl Vcs {
     /// О новых коммитах больше не сказано: показаны они сами или их не стало.
     pub(super) fn forget_new_commits(&mut self, cx: &mut Cx<Self>) {
         self.freshness.announced_head = None;
-        self.close_toasts(ToastTopic::NewCommits, cx);
+        self.withdraw(UiText::RequestCommits, cx);
     }
 
     /// Открывается другой запрос или проект: о прежнем больше не спрашивают.

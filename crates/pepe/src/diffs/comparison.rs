@@ -12,7 +12,7 @@ use pepe_core::{
     diff::{self, ExpandedLines, LineChange, Lines},
 };
 use pepe_lib::{
-    infra::{panics::internal_error, process::LOCAL_TIMEOUT},
+    infra::{failure::Failure, panics::internal_error, process::LOCAL_TIMEOUT},
     vcs::{git::statuses, objects::Object, status::of_letter},
     viewers::markdown_page::GitPage,
 };
@@ -24,7 +24,7 @@ use pepe_ui::{
     },
     git_status::GitStatus,
     syntax::FileHighlight,
-    text::{UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -44,7 +44,6 @@ use crate::{
         Highlighting,
         msg::{FileColorsRequest, FileLineColors},
     },
-    status::msg::StatusMsg,
     system::{GitOutput, System},
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -336,7 +335,7 @@ fn committed_version(
     root: &Path,
     (commit, name): (&str, &str),
     encoding: Option<pepe_core::FileEncoding>,
-) -> Result<Version, String> {
+) -> Result<Version, Failure> {
     Ok(
         match system.git_object(root, &format!("{commit}:{name}"))? {
             Object::Bytes(bytes) => readable(Buffer::decoded(Path::new(name), &bytes, encoding)),
@@ -366,11 +365,11 @@ impl Version {
 }
 
 /// Файл рабочей копии, который не открыт.
-fn on_disk(system: &dyn System, path: &Path) -> Result<Version, String> {
+fn on_disk(system: &dyn System, path: &Path) -> Result<Version, Failure> {
     match system.read(path, None) {
         Ok((buffer, _)) => Ok(readable(buffer)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Version::Missing),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => Err(Failure::from(error).of(Phrase::OfFile(shown(path.display())))),
     }
 }
 
@@ -379,7 +378,7 @@ fn compared_files(
     system: &dyn System,
     root: &Path,
     (old, new): (Option<&str>, &str),
-) -> Result<Vec<ComparedFile>, String> {
+) -> Result<Vec<ComparedFile>, Failure> {
     // У первого коммита прежнего нет: он сравнивается с пустым деревом.
     const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     let arguments = [
@@ -427,13 +426,13 @@ impl Diffs {
     pub(super) fn page_ready(
         &mut self,
         request: CompareRequest,
-        answer: Answer<Result<PathBuf, String>>,
+        answer: Answer<Result<PathBuf, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let path = match answer {
             Answer::Cached(Ok(path)) | Answer::Fresh(Ok(path)) => path,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::ComparisonTab, error);
             }
             Answer::Failed => return,
         };
@@ -517,13 +516,13 @@ impl Diffs {
         &mut self,
         page: &PathBuf,
         source: ComparedSource,
-        answer: Answer<Result<Vec<ComparedFile>, String>>,
+        answer: Answer<Result<Vec<ComparedFile>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let files = match answer {
             Answer::Cached(Ok(files)) | Answer::Fresh(Ok(files)) => files,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::ComparisonTab, error);
             }
             Answer::Failed => return,
         };
@@ -654,7 +653,7 @@ impl Diffs {
         &mut self,
         page: &PathBuf,
         serial: u64,
-        answer: Answer<Result<Versions, String>>,
+        answer: Answer<Result<Versions, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         if !self.is_wanted(page, serial) {
@@ -663,7 +662,7 @@ impl Diffs {
         let versions = match answer {
             Answer::Cached(Ok(versions)) | Answer::Fresh(Ok(versions)) => versions,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return self.show_note(page, error, cx);
+                return self.show_note(page, error.full_text(), cx);
             }
             Answer::Failed => return self.show_note(page, internal_error().into(), cx),
         };

@@ -4,9 +4,9 @@
 use std::{path::Path, sync::Arc};
 
 use crate::{
-    infra::{panics::guarded, util::read_text},
+    infra::{failure::Failure, panics::guarded, util::read_text},
     markdown::{self, Block},
-    text::{UiText, t},
+    text::UiText,
 };
 
 /// Каталог страниц в каталоге состояния.
@@ -57,10 +57,10 @@ impl GitPage {
 }
 
 /// Читает и разбирает страницу. Вызывать не из UI-потока.
-pub fn open(path: &Path) -> Result<Arc<Vec<Block>>, String> {
-    let text = read_text(path).map_err(|error| error.to_string())?;
+pub fn open(path: &Path) -> Result<Arc<Vec<Block>>, Failure> {
+    let text = read_text(path)?;
 
-    guarded(t(UiText::DecoderFailed), || {
+    guarded(UiText::DecoderFailed, || {
         Ok(Arc::new(markdown::blocks(&text)))
     })
 }

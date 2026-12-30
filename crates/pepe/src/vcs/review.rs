@@ -1,10 +1,6 @@
 //! Режим MR: запрос на слияние открыт вместо рабочей копии. Файлы проекта в нём - из каталога
 //! кэша, куда запрос скачан, а рабочая копия не меняется и возвращается, когда запрос закроют.
 
-use crate::panes::view::ShownFiles;
-use crate::status::view::StatusParts;
-use pepe_ui::draw::parts::{StatusPart, StatusSlot};
-use pepe_ui::text::Phrase;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -12,7 +8,7 @@ use std::{
 };
 
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
         git::{MergeRequest, statuses},
         history::{commits_after_command, commits_with_totals},
@@ -24,14 +20,15 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::parts::{StatusPart, StatusSlot},
     git_status::{GitStatus, GitStatuses},
-    text::{UiText, t},
+    text::{Phrase, UiText},
 };
 
 use super::{
     REVIEWED, Vcs,
     msg::{PanelView, ReviewContents, VcsMsg},
-    toasts::{ToastAction, ToastNote, ToastState, ToastTopic},
+    offers::{Offer, origin},
     view::{OpenedRequest, OpenedRequestView, ReviewedCommit, ReviewedFile},
 };
 use crate::{
@@ -44,8 +41,9 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     files::view::FileDecorationsView,
+    panes::view::ShownFiles,
     session::msg::SessionMsg,
-    status::msg::StatusMsg,
+    status::{msg::Notice, view::StatusParts},
     system::{ReviewCopy, System},
     texts::{
         msg::{JumpCause, OpenParams, TextsMsg},
@@ -117,7 +115,7 @@ impl ComputeView<OpenedRequest> for Review {
     }
 }
 
-fn contents(system: &dyn System, root: &Path, base: &str) -> Result<ReviewContents, String> {
+fn contents(system: &dyn System, root: &Path, base: &str) -> Result<ReviewContents, Failure> {
     // Каталог запроса бывает частичным клоном: недостающее git дочитывает с сервера.
     let diff = |format: &str| {
         let arguments = ["diff", "--no-renames", "-z", format, base, "HEAD"];
@@ -206,11 +204,7 @@ impl Vcs {
     ) {
         let info = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => {
-                let error = pepe_lib::infra::panics::internal_error().to_owned();
-
-                Err(InfoRefusal::Other(error))
-            }
+            Answer::Failed => Err(InfoRefusal::Other(UiText::InternalError.into())),
         };
         if let Err(refusal) = &info {
             pepe_lib::log!("GitLab не ответил о запросе {link}: {refusal:?}");
@@ -294,7 +288,7 @@ impl Vcs {
 
     /// Раскладывает запрос в копии просмотра: своей, если окно её уже занимает.
     pub(super) fn lay_out_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
-        self.close_toasts(ToastTopic::Request, cx);
+        self.withdraw(UiText::WorkViewing, cx);
         self.laid_out_request = Some(request.clone());
         let holder = self.review().or(self.pending_review.as_ref());
         let current = holder.map(|review| Arc::clone(&review.copy));
@@ -314,17 +308,17 @@ impl Vcs {
     pub(super) fn request_laid_out(
         &mut self,
         request: PreparedRequest,
-        answer: Answer<Result<Arc<ReviewCopy>, String>>,
+        answer: Answer<Result<Arc<ReviewCopy>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         let copy = match result {
             Ok(copy) => copy,
             Err(error) => {
-                self.show_toast(refusal_toast(UiText::RequestNotOpened, error), cx);
+                self.tell_request_refusal(error.of(UiText::RequestNotOpened), cx);
                 self.laid_out_request = None;
 
                 return;
@@ -427,11 +421,11 @@ impl Vcs {
 
     pub(super) fn review_received(
         &mut self,
-        answer: Answer<Result<ReviewContents, String>>,
+        answer: Answer<Result<ReviewContents, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let (Answer::Cached(Ok(contents)) | Answer::Fresh(Ok(contents))) = answer else {
-            return cx.send(StatusMsg::Fail(t(UiText::ChangedFilesUnknown).into()));
+            return cx.tell_failure(UiText::WorkViewing, UiText::ChangedFilesUnknown);
         };
         let Some(review) = self.review.get_mut(&(), cx) else {
             return;
@@ -522,15 +516,19 @@ impl Vcs {
     }
 }
 
-/// Уведомление о том, что с запросом не вышло. Отказ потерять правки или коммиты копии кончается
-/// командой, и её предлагают скопировать.
-pub(super) fn refusal_toast(title: UiText, error: String) -> ToastState {
-    let command = error.find("git -C ").map(|start| error[start..].to_owned());
-
-    ToastState {
-        actions: command.map(ToastAction::CopyCommand).into_iter().collect(),
-        note: ToastNote::Text(error),
-        ..ToastState::failure(ToastTopic::Request, title)
+impl Vcs {
+    /// Говорит, что с запросом не вышло. Отказ потерять правки или коммиты копии кончается командой,
+    /// и её предлагают скопировать.
+    pub(super) fn tell_request_refusal(&mut self, failure: Failure, cx: &mut Cx<Self>) {
+        let words = failure.to_string();
+        let command = words.find("git -C ").map(|start| words[start..].to_owned());
+        let offers = command.map(Offer::CopyCommand).into_iter().collect();
+        let notice = Notice::failure(origin(UiText::WorkViewing), failure);
+        self.offer(
+            notice.with_output_button(UiText::GitOutputButton),
+            offers,
+            cx,
+        );
     }
 }
 

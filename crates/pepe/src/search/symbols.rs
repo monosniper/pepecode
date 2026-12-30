@@ -35,7 +35,6 @@ use crate::{
         msg::{NoAnswerReason, ProjectSymbolsQuestion, ServerResponse},
         view::symbol_servers,
     },
-    status::msg::StatusMsg,
     system::ServerAnswer,
     texts::{
         msg::{JumpTarget, OpenParams, TextsMsg},
@@ -214,7 +213,7 @@ impl Search {
             Some(_) => no_servers_reason(&cx.views()),
         };
         if let Some(reason) = reason {
-            return cx.send(StatusMsg::Show(t(reason).into()));
+            return cx.refuse(reason);
         }
         let symbols = SymbolSearch {
             servers: symbol_servers(&cx.views())

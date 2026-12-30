@@ -33,7 +33,7 @@ use crate::{
     files::view::{PanelList, PanelListView},
     highlighting::{
         Highlighting,
-        msg::{FileColorsRequest, FileLineColors, HighlightingEvent},
+        msg::{FileColorsRequest, FileLineColors},
     },
     popup::{
         Popup,
@@ -134,8 +134,6 @@ pub struct ObserverLogView {
     pub refused: Vec<UiText>,
     /// Ответы о цветах кусков файла по порядку.
     pub tints: Vec<Reply<FileLineColors>>,
-    /// Ошибки подсветки по порядку.
-    pub failures: Vec<String>,
     /// Команды, которые выполнили тексты, по порядку.
     pub commands: Vec<CommandKind>,
     /// Ответы о записи настроек по порядку.
@@ -795,11 +793,6 @@ impl Component for ObserverProbe {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Highlighting(HighlightingEvent::Failed(error)) => {
-                if let Some(log) = self.log_mut(cx) {
-                    log.failures.push(error.clone());
-                }
-            }
             Event::Texts(TextsEvent::CommandDone {
                 command_kind: command,
                 ..

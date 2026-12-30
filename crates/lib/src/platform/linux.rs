@@ -229,7 +229,7 @@ pub fn is_executable(path: &Path) -> bool {
 
 /// Местное время вида `1797861720 2026-12-21 14:02`: секунды с начала 1970 года, дата, часы и
 /// минуты. Печатает его программа `date`, она же знает пояс.
-pub fn local_time(timeout: Duration) -> Result<String, String> {
+pub fn local_time(timeout: Duration) -> Result<String, Failure> {
     process::call("date", &["+%s %Y-%m-%d %H:%M"], None, None, timeout)
 }
 

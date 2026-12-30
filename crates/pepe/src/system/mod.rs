@@ -199,7 +199,7 @@ pub trait System: Trash + Send + Sync {
     fn forget_rescued(&self, copies: &[PathBuf]);
     /// Читает файл каталога состояния; `name` - путь от него. `None` - нет каталога или файла,
     /// ошибка - файл есть, но не прочитан: с ней возвращается текст отказа.
-    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, String>;
+    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, Failure>;
     /// Заменяет файлы каталога состояния, пути даны от него; об ошибке сообщает только журналу.
     fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) -> bool;
     /// Заменяет файл каталога состояния на то, что `change` делает из прежнего содержимого; если
@@ -239,7 +239,7 @@ pub trait System: Trash + Send + Sync {
         root: &Path,
         scope: &SearchScope,
         is_needed: &dyn Fn() -> bool,
-    ) -> Result<ProjectFiles, String>;
+    ) -> Result<ProjectFiles, Failure>;
     fn search_project(
         &self,
         query: &ProjectQuery,
@@ -285,18 +285,18 @@ pub trait System: Trash + Send + Sync {
     /// Запускает для файлов задания команды проверки кода из настроек, пока `is_needed`.
     fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults;
 
-    fn picture(&self, path: &Path) -> Result<Picture, String>;
+    fn picture(&self, path: &Path) -> Result<Picture, Failure>;
     /// Кадр из видео и строка сведений о нём ("2:35 · h264"). Нужны ffprobe и ffmpeg.
-    fn video_preview(&self, path: &Path) -> Result<(Picture, String), String>;
+    fn video_preview(&self, path: &Path) -> Result<(Picture, String), Failure>;
     /// Содержимое архива и имя каталога, в который он распакуется.
-    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String);
+    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, Failure>, String);
     /// Распаковывает архив рядом с ним. Возвращает итог и имя каталога для следующей распаковки.
     fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String);
     /// Открывает файл программой, которую для него выбрала система.
     fn open_externally(&self, path: &Path) -> Result<(), Failure>;
     /// Выполняет служебную команду git в каталоге `dir` не дольше `limit`. Программы, которые
     /// задаёт репозиторий, не запускаются. Возвращает вывод или текст отказа.
-    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String>;
+    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, Failure>;
     /// Выполняет команду git, о которой попросил пользователь: хуки и фильтры репозитория работают,
     /// как в терминале. `input` передаётся ей в stdin, а ход и остановка идут через `observer`.
     /// `Err` - git не запустился.
@@ -306,17 +306,17 @@ pub trait System: Trash + Send + Sync {
         arguments: &[&str],
         input: Option<&str>,
         observer: &Observer,
-    ) -> Result<UserResult, String>;
+    ) -> Result<UserResult, Failure>;
     /// Содержимое файла из истории или индекса репозитория `dir`: `name` - `HEAD:путь` или
     /// `:0:путь`, где путь - от корня репозитория.
-    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String>;
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, Failure>;
     /// Файлы директории `dir`, вместо которых лежат указатели Git LFS.
     fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf>;
     /// Дерево git всей рабочей копии `toplevel` вместе с новыми файлами; индекс не меняется.
-    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String>;
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, Failure>;
     /// Убирает замок индекса, который оставил убитый git. Ошибка - в рабочей копии ещё работает
     /// другая команда git.
-    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), String>;
+    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), Failure>;
     /// Ставит точку - снимок рабочей копии перед тем, что названо в `reason`.
     fn make_point(
         &self,
@@ -324,12 +324,12 @@ pub trait System: Trash + Send + Sync {
         git_dir: &Path,
         reason: &str,
         observer: &Observer,
-    ) -> Result<Option<SavedPoint>, String>;
+    ) -> Result<Option<SavedPoint>, Failure>;
     /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
     fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
     /// Переключает проект `root` на ветку `name`. С `remote` заводит её от уже загруженной ветки
     /// этого удалённого. Хуки репозитория работают, как в терминале.
-    fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), String>;
+    fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), Failure>;
     /// Название и ветки запроса от GitLab, если известен токен его узла; `gitlab` - узел из настроек.
     /// `on_asked` вызывается, когда токен нашёлся и вопрос уходит серверу.
     fn request_info(
@@ -351,7 +351,7 @@ pub trait System: Trash + Send + Sync {
         root: Option<&Path>,
         request: &MergeRequest,
         info: Option<RequestInfo>,
-    ) -> Result<PreparedRequest, String>;
+    ) -> Result<PreparedRequest, Failure>;
     /// Скачивает свежее состояние запроса и кладёт его в копию `copy`, если она ещё показывает его.
     fn refresh_request(
         &self,
@@ -359,22 +359,22 @@ pub trait System: Trash + Send + Sync {
         request: &MergeRequest,
         info: Option<RequestInfo>,
         copy: &ReviewCopy,
-    ) -> Result<PreparedRequest, String>;
+    ) -> Result<PreparedRequest, Failure>;
     /// Раскладывает скачанный запрос в копии просмотра; `current` - копия, занятая этим окном.
     fn lay_out_request(
         &self,
         request: &PreparedRequest,
         current: Option<Arc<ReviewCopy>>,
-    ) -> Result<Arc<ReviewCopy>, String>;
+    ) -> Result<Arc<ReviewCopy>, Failure>;
     /// Открывает ещё одно окно редактора с проектом `root` и ждёт, пока его закроют.
     fn open_window(&self, root: &Path) -> Result<(), Failure>;
     /// Разбирает текст `text` файла `path` для предпросмотра. Картинки Markdown читает с диска
     /// через кэш `images` и возвращает его для следующего разбора.
     fn preview(&self, path: &Path, text: &str, images: Images) -> (PreviewContent, Images);
     /// Разобранный Markdown файла страницы `path`.
-    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, String>;
+    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, Failure>;
     /// Документ PDF и размеры его страниц в пунктах.
-    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), Failure>;
     /// Рисует страницу `page` шириной `width` пикселей; `None` - не удалось.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
     /// Проверяет ключ SSH на GitHub и вход в `gh`.
@@ -409,7 +409,7 @@ pub trait System: Trash + Send + Sync {
 
     /// Пишет Markdown `text` файлом страницы `name` в каталог состояния и возвращает её путь: такой
     /// файл открывается вкладкой с оформленным текстом.
-    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, String>;
+    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, Failure>;
 
     /// Подписка закрыта: останавливает её слежку или процесс.
     fn stop_subscription(&self, id: SubscriptionId);

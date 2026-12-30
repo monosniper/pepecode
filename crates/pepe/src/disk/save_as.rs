@@ -21,7 +21,6 @@ use crate::{
         view::{Project, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    status::msg::StatusMsg,
     system::SaveDialog,
     texts::{msg::TextsMsg, view::Text},
     vcs::view::{OpenedRequest, is_in_request},
@@ -111,7 +110,7 @@ impl Disk {
             Ok(Some(target)) => target,
             Ok(None) => return self.cancel_save_as(cx),
             Err(error) => {
-                cx.send(StatusMsg::Fail(error.of(UiText::NoSaveDialog).into()));
+                cx.tell_failure(UiText::SaveAsDots, error.of(UiText::NoSaveDialog));
 
                 return self.cancel_save_as(cx);
             }
@@ -132,8 +131,8 @@ impl Disk {
         };
         let is_edited = cx.read::<Text>(&target).is_some_and(|text| text.is_dirty);
         if target != source && is_edited {
-            let message = Phrase::TargetIsEdited(shown(target.display())).to_string();
-            cx.send(StatusMsg::Fail(message));
+            let message = Phrase::TargetIsEdited(shown(target.display()));
+            cx.tell_failure(UiText::SaveAsDots, message);
 
             return self.cancel_save_as(cx);
         }

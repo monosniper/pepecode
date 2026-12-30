@@ -209,7 +209,7 @@
 
 # files.8.44 о нечитаемом каталоге молчат
 @ files/dirs.rs
--            Err(error) if report_errors => return cx.send(StatusMsg::Fail(error)),
+-            Err(error) if report_errors => return cx.tell_failure(UiText::WorkListing, error),
 
 # files.8.45 показанная строка - у края, а не ниже верха
 @ files/dirs.rs

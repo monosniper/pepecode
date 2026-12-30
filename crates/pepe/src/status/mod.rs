@@ -39,7 +39,6 @@ use crate::{
         view::{Area, AreaId, AreaKind, AreaView, Place, PlaceId, Point, Project, Rect, WorkId},
         views_from_state,
     },
-    highlighting::msg::HighlightingEvent,
     texts::msg::{OpenParams, TextsMsg},
     widget::with_measuring_pen,
 };
@@ -422,9 +421,6 @@ impl Component for Status {
                 self.notify_own(Tone::Plain, *reason, cx);
             }
             Event::Exec(ExecEvent::LanguageChanged) => self.clear_notice(cx),
-            Event::Highlighting(HighlightingEvent::Failed(text)) => {
-                cx.send(StatusMsg::Fail(text.clone()));
-            }
             _ => {}
         }
     }

@@ -63,7 +63,7 @@ use crate::{
         Servers,
         msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
     },
-    status::msg::StatusMsg,
+    status::msg::{Origin, StatusMsg},
     system::ServerAnswer,
     texts::{
         msg::{JumpCause, TextsMsg},
@@ -150,7 +150,13 @@ views_from_state! { SymbolRename {
 
 fn fail(reason: impl Into<Failure>, cx: &mut Cx<SymbolRename>) {
     let failure = reason.into().of(UiText::SymbolNotRenamed);
-    cx.send(StatusMsg::Fail(failure.into()));
+    cx.tell_failure(UiText::Rename, failure);
+}
+
+/// Убирает сообщение о переименовании: оно кончилось или отменено.
+fn withdraw_message(cx: &mut Cx<SymbolRename>) {
+    let origin = Origin::new(ComponentId::SymbolRename, UiText::Rename);
+    cx.send(StatusMsg::Withdraw(origin));
 }
 
 /// Почему сервер не ответил, словами; `None` - об этом уже сказано.
@@ -235,11 +241,10 @@ impl SymbolRename {
             return;
         };
         if let Some(reason) = text.server_refusal() {
-            return cx.send(StatusMsg::Show(
-                Wording::from(UiText::ServerNotAsked)
-                    .because(reason)
-                    .to_string(),
-            ));
+            return cx.tell(
+                UiText::Rename,
+                Wording::from(UiText::ServerNotAsked).because(reason),
+            );
         }
         let request = RenameRequest {
             serial: self.serial,
@@ -276,7 +281,7 @@ impl SymbolRename {
 
     fn close_field(&mut self, cx: &mut Cx<Self>) {
         if self.field.remove(&(), cx).is_some() {
-            cx.send(StatusMsg::Clear);
+            withdraw_message(cx);
             cx.cancel(PLACES);
             self.cancel_requests(cx);
         }
@@ -800,15 +805,15 @@ impl SymbolRename {
             );
         };
         let done = self.done_text(&writes, cx);
-        cx.send(match writes.errors.is_empty() {
-            true => StatusMsg::Done(done.to_string()),
+        match writes.errors.is_empty() {
+            true => cx.tell_done(UiText::Rename, done),
             false => {
                 let done = done.into();
                 let text = |failures| Phrase::NotReplaced { done, failures };
 
-                StatusMsg::Fail(Failure::joined(&writes.errors, text).into())
+                cx.tell_failure(UiText::Rename, Failure::joined(&writes.errors, text));
             }
-        });
+        }
         if let Some(request) = self.waiting_restore.take() {
             self.restore(request, cx);
         }
@@ -895,7 +900,7 @@ impl Component for SymbolRename {
                     FieldOutcome::Edited
                 }),
                 Ok(_) => {}
-                Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
+                Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
             },
         }
     }

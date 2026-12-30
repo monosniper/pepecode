@@ -17,11 +17,8 @@ use pepe_lib::{
         SettingsScope, SettingsWrite, code_size,
     },
     files::disk::save::is_not_found,
+    infra::dirs::{expand_home, shorten_home},
     infra::failure::Failure,
-    infra::{
-        dirs::{expand_home, shorten_home},
-        panics::internal_error,
-    },
     keymap::Bindings,
     lang::{
         file_languages::{AssignedLanguage, FileLanguages, FileRule, RuleEdit},
@@ -512,7 +509,7 @@ impl Config {
                 SettingsScope::User => UiText::NoSettingsDir,
                 SettingsScope::Project => UiText::NoProjectForRules,
             };
-            cx.send(StatusMsg::Fail(t(reason).into()));
+            cx.tell_failure(UiText::Settings, reason);
 
             return false;
         };
@@ -672,7 +669,7 @@ impl Config {
             log!("{problem}");
         }
         if let Some(problem) = problems.into_iter().next() {
-            cx.send(StatusMsg::Show(problem.to_string()));
+            cx.tell(UiText::Settings, problem);
         }
     }
 
@@ -696,7 +693,7 @@ impl Config {
     /// Просит `Disk` записать значения в файл настроек пользователя.
     fn save_values(&mut self, values: Vec<(String, Option<String>)>, cx: &mut Cx<Self>) {
         let Some(file) = self.user_file.path.clone() else {
-            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
+            return cx.tell_failure(UiText::Settings, UiText::NoSettingsDir);
         };
         self.save(SettingsWrite::values(file, values), cx);
     }
@@ -723,7 +720,7 @@ impl Config {
         match reply {
             Reply::Answered(DiskReply::Settings(Ok(text))) => file.saved_text = Some(text),
             Reply::Answered(DiskReply::Settings(Err(error))) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::Settings, error);
             }
             Reply::Answered(DiskReply::ClosedFile(_)) | Reply::Withdrawn | Reply::ServiceReset => {}
         }
@@ -774,7 +771,7 @@ impl Config {
         };
         settings.code_size = Some(size);
         self.set_settings(settings, cx);
-        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(shown(size)).to_string()));
+        cx.tell(UiText::Settings, Phrase::CodeSizeIs(shown(size)));
         self.save_values(vec![("code_size".into(), Some(size.to_string()))], cx);
     }
 
@@ -782,7 +779,7 @@ impl Config {
     /// показывает отказ.
     fn open_file(&self, cx: &mut Cx<Self>) {
         let Some(path) = self.user_file.path.clone() else {
-            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
+            return cx.tell_failure(UiText::Settings, UiText::NoSettingsDir);
         };
         let params = OpenParams {
             show: true,
@@ -801,7 +798,7 @@ impl Config {
         let applied_text = self.project_file.applied_text.as_deref();
         let has_text = applied_text.is_some_and(|text| !text.is_empty());
         let Some(path) = self.project_file.path.clone().filter(|_| has_text) else {
-            return cx.send(StatusMsg::Show(t(UiText::NoProjectSettingsYet).into()));
+            return cx.refuse(UiText::NoProjectSettingsYet);
         };
         let params = OpenParams {
             show: true,
@@ -848,10 +845,10 @@ impl Config {
         let Some(folder) =
             (self.user_file.path.as_deref()).and_then(|file| Some(file.parent()?.join("checks")))
         else {
-            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
+            return cx.tell_failure(UiText::Settings, UiText::NoSettingsDir);
         };
         let Some(sample) = shell::CHECK_SAMPLE else {
-            return cx.send(StatusMsg::Fail(t(UiText::Unsupported).into()));
+            return cx.tell_failure(UiText::Settings, UiText::Unsupported);
         };
         let script = folder.join(format!("{name}.{}", sample.extension));
         let home = self.home.clone().unwrap_or_default();
@@ -935,9 +932,9 @@ impl Config {
             }
             Answer::Fresh(Ok(None)) | Answer::Cached(Ok(None)) => {}
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::Settings, error);
             }
-            Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
+            Answer::Failed => cx.tell_failure(UiText::Settings, UiText::InternalError),
         }
     }
 

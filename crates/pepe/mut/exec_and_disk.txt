@@ -912,7 +912,7 @@
 
 # exec_and_disk.4.07 взятое пишет отметку проверки файлов на диске
 @ disk/check.rs
-             cx.send(StatusMsg::Fail(failure.into()));
+             cx.tell_failure(UiText::WorkOpening, failure);
          }
 +if let DiskState::ForeignContent { stamp, .. } = &disk_state {
 +conflict.disk_stamp = Some(*stamp);

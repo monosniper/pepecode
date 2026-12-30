@@ -67,15 +67,15 @@ impl Servers {
             |language: Language| registry::entry(language.module(), server_overrides?);
         let Some(language) = language.filter(|&language| server_entry(language).is_some()) else {
             if let Some(language) = language.filter(|_| starts_server) {
-                let message = Phrase::NoServerFor(shown(language.id())).to_string();
-                cx.send(StatusMsg::Show(message));
+                let message = Phrase::NoServerFor(shown(language.id()));
+                cx.tell(UiText::LanguageServers, message);
             }
 
             return refuse(responder, NoAnswerReason::NoServer, cx);
         };
         if cx.views().project().is_none() {
             if matches!(question.kind, QuestionKind::Locations(..)) {
-                cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
+                cx.refuse(UiText::NoProject);
             }
 
             return refuse(responder, NoAnswerReason::NoProject, cx);

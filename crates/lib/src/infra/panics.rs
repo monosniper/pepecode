@@ -7,8 +7,11 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use crate::text::{UiText, t};
-use crate::updates::app_version::AppVersion;
+use crate::{
+    infra::failure::Failure,
+    text::{UiText, t},
+    updates::app_version::AppVersion,
+};
 
 /// Сообщение в строке статуса о перехваченной панике; щелчок по нему открывает журнал.
 pub fn internal_error() -> &'static str {
@@ -43,8 +46,11 @@ pub fn catch<R>(work: impl FnOnce() -> R) -> Option<R> {
 
 /// Выполняет разбор чужих данных `work`. Паника на испорченном файле становится ошибкой `failure`,
 /// и поток, который открывает файл, продолжает работу.
-pub fn guarded<T>(failure: &str, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    catch(work).unwrap_or_else(|| Err(failure.to_owned()))
+pub fn guarded<T>(
+    failure: UiText,
+    work: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    catch(work).unwrap_or_else(|| Err(failure.into()))
 }
 
 /// Запускает поток приложения `name`. О панике в нём узнаёт журнал (`install`), а `join` возвращает
@@ -89,8 +95,8 @@ mod tests {
     fn caught_panic_is_none_and_parser_panic_is_an_error() {
         assert_eq!(catch(|| 1), Some(1));
         assert_eq!(catch(|| panic!("x")), None::<()>);
-        let result: Result<(), String> = guarded("упал", || panic!("x"));
-        assert_eq!(result, Err("упал".into()));
+        let result: Result<(), Failure> = guarded(UiText::DecoderFailed, || panic!("x"));
+        assert_eq!(result, Err(UiText::DecoderFailed.into()));
     }
 
     #[test]

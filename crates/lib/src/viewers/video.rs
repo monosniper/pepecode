@@ -79,8 +79,8 @@ pub fn open(path: &Path) -> Result<(Picture, String), Failure> {
         return Err(UiText::FfmpegNoFrame.into());
     }
     let decode_frame = || crate::viewers::picture::png(&frame);
-    let picture = crate::infra::panics::guarded("", decode_frame)
-        .map_err(|error| Failure::new(UiText::VideoFrameNotParsed, error))?;
+    let picture = crate::infra::panics::guarded(UiText::DecoderFailed, decode_frame)
+        .map_err(|error| error.of(UiText::VideoFrameNotParsed))?;
     let info = [duration_text(duration), codec]
         .into_iter()
         .filter(|part| !part.is_empty())

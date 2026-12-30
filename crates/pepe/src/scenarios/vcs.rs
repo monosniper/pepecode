@@ -8,11 +8,13 @@ use std::{
     time::Duration,
 };
 
-use pepe_lib::vcs::merge_requests::RequestInfo;
-use pepe_lib::vcs::{objects::Objects, user_command::run_for_user};
+use pepe_lib::{
+    infra::failure::Failure,
+    vcs::{merge_requests::RequestInfo, objects::Objects, user_command::run_for_user},
+};
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item, parts::Tone},
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
@@ -50,9 +52,9 @@ pub struct Git {
     pub calls: Vec<String>,
     /// Слово команды git, которая отказывает, как при вышедшем сроке.
     pub failing: Option<&'static str>,
-    pub prepared: Option<Result<PreparedRequest, String>>,
+    pub prepared: Option<Result<PreparedRequest, Failure>>,
     /// Каталог копии просмотра или отказ разложить в ней запрос.
-    pub review: Result<PathBuf, String>,
+    pub review: Result<PathBuf, Failure>,
     /// Ответ GitLab о запросе; `Ok(None)` - токена нет.
     pub info: Result<Option<RequestInfo>, InfoRefusal>,
     /// Проекты запущенных окон.
@@ -70,6 +72,11 @@ pub struct Lfs {
     pub refusal: &'static str,
     /// Ход, о котором она сообщит, в процентах.
     pub percents: Vec<usize>,
+}
+
+/// Отказ git, который сказал `message`.
+pub(super) fn git_failure(message: &str) -> Failure {
+    Failure::new(Phrase::ProgramFailed("git".into()), message)
 }
 
 impl Lfs {
@@ -111,13 +118,13 @@ impl Git {
         dir: &Path,
         arguments: &[&str],
         limit: Duration,
-    ) -> Result<String, String> {
+    ) -> Result<String, Failure> {
         self.calls.push(arguments.join(" "));
         if is_missing {
-            return Err("git: нет такой программы".into());
+            return Err(git_failure("git: нет такой программы"));
         }
         if self.is_failing(arguments) {
-            return Err("нет ответа".into());
+            return Err(git_failure("нет ответа"));
         }
 
         pepe_lib::vcs::git::run(dir, arguments, limit)
@@ -130,10 +137,10 @@ impl Git {
         arguments: &[&str],
         input: Option<&str>,
         observer: &Observer,
-    ) -> Result<UserResult, String> {
+    ) -> Result<UserResult, Failure> {
         self.calls.push(arguments.join(" "));
         if self.is_failing(arguments) {
-            return Err("нет ответа".into());
+            return Err(git_failure("нет ответа"));
         }
         match arguments {
             [.., "lfs" | "chosen-lfs", "fetch", "--include", _] => {
@@ -150,9 +157,9 @@ impl Git {
         run_for_user(dir, &arguments, input, GIT_LIMIT, observer)
     }
 
-    pub fn object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+    pub fn object(&self, dir: &Path, name: &str) -> Result<Object, Failure> {
         if self.is_failing(&["cat-file"]) {
-            return Err("git не ответил".into());
+            return Err(git_failure("git не ответил"));
         }
 
         self.objects.read(dir, name, GIT_LIMIT)
@@ -163,7 +170,7 @@ impl Git {
         root: &Path,
         name: &str,
         remote: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         let from = remote.map_or(String::new(), |remote| format!(" from {remote}"));
         self.calls.push(format!("checkout {name}{from}"));
         let arguments = ["checkout", name, "--"];
@@ -198,7 +205,7 @@ impl Git {
         request: &MergeRequest,
         info: Option<RequestInfo>,
         copy: &ReviewCopy,
-    ) -> Result<PreparedRequest, String> {
+    ) -> Result<PreparedRequest, Failure> {
         let prepared = self.prepare(request, info)?;
         let arguments = ["rev-parse", "HEAD"];
         let old_head = pepe_lib::vcs::git::run(&copy.worktree, &arguments, GIT_LIMIT)?;
@@ -215,12 +222,12 @@ impl Git {
         &mut self,
         request: &MergeRequest,
         info: Option<RequestInfo>,
-    ) -> Result<PreparedRequest, String> {
+    ) -> Result<PreparedRequest, Failure> {
         self.calls.push(format!("prepare {}", request.number));
         let mut prepared = self
             .prepared
             .clone()
-            .unwrap_or(Err("просмотра нет".into()))?;
+            .unwrap_or(Err(git_failure("просмотра нет")))?;
         prepared.info = info.unwrap_or(RequestInfo {
             target: prepared.info.target,
             ..RequestInfo::default()
@@ -230,7 +237,7 @@ impl Git {
     }
 
     /// Ставит каталог `review` на голову запроса, как настоящая копия просмотра.
-    pub fn lay_out(&mut self, request: &PreparedRequest) -> Result<Arc<ReviewCopy>, String> {
+    pub fn lay_out(&mut self, request: &PreparedRequest) -> Result<Arc<ReviewCopy>, Failure> {
         self.calls.push(format!("lay out {}", request.number));
         let worktree = self.review.clone()?;
         let arguments = ["checkout", "-q", "--detach", &request.head];
@@ -246,7 +253,7 @@ impl Default for Git {
             calls: Vec::new(),
             failing: None,
             prepared: None,
-            review: Err("копии нет".into()),
+            review: Err(git_failure("копии нет")),
             info: Ok(None),
             launches: Vec::new(),
             lfs: Lfs::default(),

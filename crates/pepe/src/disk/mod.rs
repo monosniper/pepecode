@@ -7,18 +7,19 @@ pub mod msg;
 mod save_as;
 pub mod view;
 
-use pepe_ui::draw::parts::Tone;
-use std::path::Path;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
 };
 
 use pepe_core::Snapshot;
 use pepe_lib::infra::failure::Failure;
-use pepe_ui::text::{Phrase, UiText, shown, t};
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{Phrase, UiText, shown, t},
+};
 
 use crate::{
     exec::{
@@ -32,10 +33,7 @@ use crate::{
             WorkQueue,
         },
     },
-    status::{
-        msg::StatusMsg,
-        view::{StandingNotice, StandingNoticeView, StandingRank},
-    },
+    status::view::{StandingNotice, StandingNoticeView, StandingRank},
     system::{FileStamp, Replacement, System, WatchEvent, WriteError},
     texts::{
         msg::TextsMsg,
@@ -487,7 +485,7 @@ impl Disk {
             .take_if(|(files_left, _)| *files_left == 0)
         {
             cx.emit(DiskEvent::ReplaceFinished);
-            cx.send(summary.status_message());
+            cx.tell_notice(summary.notice(ComponentId::Disk));
         }
     }
 
@@ -549,7 +547,7 @@ impl Component for Disk {
                 self.check_everything(cx)
             }
             DiskMsg::WatchEvent(WatchEvent::Refused(error)) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::WorkSaving, error);
             }
             DiskMsg::RecentWriteChecked(answer) => self.recent_write_checked(answer, cx),
             DiskMsg::Checked {

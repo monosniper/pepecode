@@ -37,7 +37,6 @@ use crate::{
         msg::{Purpose, RequirementQuestion, RequirementsMsg},
         view::Environment,
     },
-    status::msg::StatusMsg,
     vcs::{
         msg::VcsMsg,
         view::{LfsPull, path_in_repository},
@@ -246,7 +245,7 @@ impl Viewers {
                 cx.send(ConfigMsg::Store(vec![(PROGRAM_SETTING.into(), Some(path))]));
             }
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                cx.send(StatusMsg::Fail(error.of(UiText::NoFileDialog).into()));
+                cx.tell_failure(UiText::WorkPullingLfs, error.of(UiText::NoFileDialog));
             }
             Answer::Fresh(Ok(None)) | Answer::Cached(Ok(None)) | Answer::Failed => {}
         }

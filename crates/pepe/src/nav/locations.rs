@@ -41,7 +41,6 @@ use crate::{
         Servers,
         msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
     },
-    status::msg::StatusMsg,
     system::ServerAnswer,
     texts::{
         msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
@@ -119,11 +118,10 @@ impl Nav {
             return;
         };
         if let Some(reason) = text.server_refusal() {
-            return cx.send(StatusMsg::Show(
-                Wording::from(UiText::ServerNotAsked)
-                    .because(reason)
-                    .to_string(),
-            ));
+            return cx.tell(
+                UiText::WorkReferencing,
+                Wording::from(UiText::ServerNotAsked).because(reason),
+            );
         }
         self.serial += 1;
         self.locations_request = Some((self.serial, false));
@@ -194,7 +192,7 @@ impl Nav {
         cx: &mut Cx<Self>,
     ) {
         match reason {
-            NoAnswerReason::Failed(error) => cx.send(StatusMsg::Fail(error.into())),
+            NoAnswerReason::Failed(error) => cx.tell_failure(UiText::WorkReferencing, error),
             NoAnswerReason::Stale
                 if Self::shown_path(cx).is_some_and(|path| path == request.path) =>
             {

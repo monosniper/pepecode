@@ -213,8 +213,8 @@
 
 # viewers.90.01 о пропущенных записях архива не сказано
 @ viewers/mod.rs
--                cx.send(match skipped_count {
-+                cx.send(match skipped_count * 0 {
+-                match skipped_count {
++                match skipped_count * 0 {
 
 # viewers.90.02 пакет назван, хотя программа есть
 @ ../../lib/src/viewers/mod.rs

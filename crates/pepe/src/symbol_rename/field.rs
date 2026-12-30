@@ -12,6 +12,7 @@ use pepe_ui::{
         text_tooltip,
     },
     keys::{KeyAction, Mods},
+    text::{Phrase, UiText, shown},
 };
 
 use super::{FIELD_AREA, SymbolRename, msg::RenameRequest};
@@ -25,7 +26,6 @@ use crate::{
         },
     },
     panes::view::text_area,
-    status::msg::StatusMsg,
     symbol_rename::msg::SymbolRenameMsg,
     texts::view::{PositionOnScreen, text_position},
     widget::{
@@ -195,12 +195,11 @@ impl SymbolRename {
             return;
         }
         rename_field.error = None;
-        let names = format!(
-            "{} → {}",
-            rename_field.old_name,
-            rename_field.field.text().trim()
-        );
-        cx.send(StatusMsg::Show(names));
+        let names = Phrase::RenamedTo {
+            old: shown(&rename_field.old_name),
+            new: shown(rename_field.field.text().trim()),
+        };
+        cx.tell(UiText::Rename, names);
         if std::mem::take(&mut rename_field.is_waiting) {
             self.cancel_requests(cx);
         }

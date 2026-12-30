@@ -146,7 +146,7 @@ impl Search {
                     errors: vec![error],
                     ..ReplaceSummary::default()
                 };
-                cx.send(summary.status_message());
+                cx.tell_notice(summary.notice(ComponentId::Search));
 
                 return self.replace_finished(cx);
             }

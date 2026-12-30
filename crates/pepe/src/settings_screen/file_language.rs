@@ -37,7 +37,6 @@ use crate::{
         },
     },
     panes::view::current_text,
-    status::msg::StatusMsg,
     system::ClipboardRead,
     texts::view::Text,
     widget::{
@@ -472,7 +471,7 @@ impl SettingsScreen {
             }
             Ok(None) => {}
             Err(error) => {
-                cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into()));
+                cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard));
             }
         }
     }

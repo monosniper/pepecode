@@ -6,13 +6,14 @@ use std::{
     time::Instant,
 };
 
-use pepe_lib::editor::list::scroll_lines;
+use pepe_lib::{editor::list::scroll_lines, infra::failure::Failure};
 use pepe_ui::{
     draw::{
         self, DrawList, UiStyle,
         parts::{Document, DocumentSpot, Painter, ViewerSpot},
     },
     markdown::Block,
+    text::{Phrase, UiText, shown},
 };
 
 use super::{TabContent, Viewers, WheelEvent, msg::ViewersMsg, view::viewer_area};
@@ -24,7 +25,6 @@ use crate::{
         work::{Answer, Query, WorkQueue},
     },
     panes,
-    status::msg::StatusMsg,
     widget::{
         list::{ListScroll, Rows},
         with_measuring_pen,
@@ -227,7 +227,7 @@ impl Viewers {
     pub(super) fn page_read(
         &mut self,
         path: &PathBuf,
-        answer: Answer<Result<Arc<Vec<Block>>, String>>,
+        answer: Answer<Result<Arc<Vec<Block>>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let Some(tab) = self.tabs.get_mut(path, cx) else {
@@ -245,7 +245,10 @@ impl Viewers {
             }
             Err(error) => {
                 tab.content = TabContent::Broken(error.clone());
-                cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
+                cx.tell_failure(
+                    UiText::WorkOpening,
+                    error.of(Phrase::OfFile(shown(path.display()))),
+                );
             }
         }
     }

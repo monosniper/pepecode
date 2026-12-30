@@ -75,7 +75,6 @@ use crate::{
             PopupRequest, QuestionOption,
         },
     },
-    status::msg::StatusMsg,
     system::{RescuedFile, RescuedFiles, store::WINDOW},
     texts::{
         self,
@@ -325,9 +324,7 @@ impl Component for Session {
                 let root = match answer {
                     Answer::Fresh(Ok(Some(root))) | Answer::Cached(Ok(Some(root))) => root,
                     Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                        let message = error.of(UiText::NoFileDialog).into();
-
-                        return cx.send(StatusMsg::Fail(message));
+                        return cx.tell_failure(UiText::OpenFolder, error.of(UiText::NoFileDialog));
                     }
                     _ => return,
                 };
@@ -345,7 +342,7 @@ impl Component for Session {
             }
             SessionMsg::LaunchFinished(answer) => {
                 if let Answer::Fresh(Err(error)) = answer {
-                    cx.send(StatusMsg::Fail(error.into()));
+                    cx.tell_failure(UiText::OpenFolder, error);
                 }
             }
             SessionMsg::Menu { origin: cause, at } => self.project_menu(cause, at, cx),
@@ -364,7 +361,7 @@ impl Component for Session {
             SessionMsg::StateWritten => {}
             SessionMsg::RecentForgotten(is_saved) => {
                 if !is_saved {
-                    cx.send(StatusMsg::Fail(t(UiText::RecentNotSaved).into()));
+                    cx.tell_failure(UiText::OpenFolder, UiText::RecentNotSaved);
                 }
             }
             SessionMsg::SessionWritten(answer) => {

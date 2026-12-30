@@ -10,9 +10,13 @@ use std::{
 };
 
 use super::git;
-use crate::infra::{
-    process::{self, LOCAL_TIMEOUT},
-    process_log::ProcessLog,
+use crate::{
+    infra::{
+        failure::Failure,
+        process::{self, LOCAL_TIMEOUT},
+        process_log::ProcessLog,
+    },
+    text::{Phrase, shown},
 };
 
 /// Содержимое больше этого не читается: такой файл редактор не сравнивает.
@@ -28,7 +32,7 @@ pub enum Object {
     TooLarge,
 }
 
-type Reply = Result<Object, String>;
+type Reply = Result<Object, Failure>;
 
 /// Живой процесс `git cat-file --batch` одного репозитория.
 struct Reader {
@@ -39,7 +43,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn start(repository: &Path) -> Result<Self, String> {
+    fn start(repository: &Path) -> Result<Self, Failure> {
         let arguments = ["cat-file", "--batch"];
         let (mut command, _) = git::command(repository, &arguments, LOCAL_TIMEOUT)?;
         crate::platform::own_group(&mut command)
@@ -47,12 +51,15 @@ impl Reader {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let process_log = ProcessLog::start(&command);
-        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let mut child = command.spawn()?;
         process_log.iter().for_each(ProcessLog::is_running);
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             process::end(child);
 
-            return Err("cat-file".into());
+            return Err(Failure::new(
+                Phrase::ProgramFailed(shown("git")),
+                "cat-file",
+            ));
         };
         let (sender, replies) = mpsc::channel();
         crate::infra::panics::spawn("содержимое из git", move || {
@@ -73,11 +80,13 @@ impl Reader {
     }
 
     fn read(&mut self, name: &str, limit: Duration) -> Reply {
-        writeln!(self.input, "{name}").map_err(|error| error.to_string())?;
+        writeln!(self.input, "{name}")?;
 
-        self.replies
-            .recv_timeout(limit)
-            .map_err(|error| error.to_string())?
+        (self.replies.recv_timeout(limit)).map_err(|_| {
+            let seconds = shown(limit.as_secs());
+
+            Failure::from(Phrase::NoAnswerIn(seconds))
+        })?
     }
 }
 

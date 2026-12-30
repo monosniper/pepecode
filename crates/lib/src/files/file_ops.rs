@@ -14,8 +14,8 @@ use crate::{
         file_moves::{CollisionPolicy, Transfer, TransferItem, is_taken, transfer_one},
         file_undo::{FileOpResult, UndoStep, describe, fingerprint},
     },
-    infra::util::name,
-    text::{Phrase, UiText, Wording, shown, t},
+    infra::{failure::Failure, util::name},
+    text::{Phrase, UiText, Wording, shown},
 };
 
 pub fn read(dir: &Path) -> io::Result<Vec<DiskEntry>> {
@@ -56,14 +56,14 @@ pub fn stem(name: &str, is_dir: bool) -> usize {
 }
 
 /// Текст под полем имени, когда создать или переименовать в `path` не удалось.
-pub fn refusal(path: &Path, error: &io::Error) -> String {
+pub fn refusal(path: &Path, error: io::Error) -> Failure {
     let name = path
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into());
     match error.kind() {
-        io::ErrorKind::AlreadyExists => Phrase::Exists(shown(name)).to_string(),
-        io::ErrorKind::PermissionDenied => t(UiText::NoWriteRights).into(),
-        _ => error.to_string(),
+        io::ErrorKind::AlreadyExists => Phrase::Exists(shown(name)).into(),
+        io::ErrorKind::PermissionDenied => UiText::NoWriteRights.into(),
+        _ => error.into(),
     }
 }
 
@@ -89,7 +89,7 @@ pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> Wording {
 
 /// Создаёт директорию `path` вместе с недостающими каталогами. Если место занято, возвращает
 /// ошибку.
-pub fn create_folder(path: PathBuf) -> Result<FileOpResult, String> {
+pub fn create_folder(path: PathBuf) -> Result<FileOpResult, Failure> {
     let top_created = (path.ancestors())
         .take_while(|path| path.symlink_metadata().is_err())
         .last()
@@ -118,15 +118,15 @@ pub fn create_folder(path: PathBuf) -> Result<FileOpResult, String> {
             .take_while(|dir| dir.starts_with(&top_created))
             .for_each(|dir| _ = fs::remove_dir(dir));
 
-        refusal(&path, &error)
+        refusal(&path, error)
     })
 }
 
 /// Готовит переименование `old_path` в `new_path` как перенос в ту же директорию. Если имя занято,
 /// возвращает ошибку.
-pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<Transfer, String> {
+pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<Transfer, Failure> {
     if is_taken(&old_path, &new_path) {
-        return Err(refusal(&new_path, &io::ErrorKind::AlreadyExists.into()));
+        return Err(refusal(&new_path, io::ErrorKind::AlreadyExists.into()));
     }
     let jobs = vec![TransferItem {
         from: old_path,
@@ -151,7 +151,7 @@ pub fn trashed_what(paths: &[PathBuf]) -> Wording {
 
 /// Убирает `paths` в корзину. Если вернуть какой-то оттуда редактор не сможет, итог говорит об
 /// этом. Ошибка - не убран ни один.
-pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, String> {
+pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, Failure> {
     let (mut trashed_paths, mut errors, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     let mut notice = None;
     for path in paths {
@@ -161,18 +161,18 @@ pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, Str
                 id,
             }),
             Ok(None) => {
-                let message = || Phrase::NoTrashUndo(shown(name(&path))).to_string();
+                let message = || Phrase::NoTrashUndo(shown(name(&path)));
                 notice.get_or_insert_with(message);
             }
             Err(error) => {
-                errors.push(error.into());
+                errors.push(error);
                 continue;
             }
         }
         trashed_paths.push(path);
     }
     if trashed_paths.is_empty() {
-        return Err(errors.join("; "));
+        return Err(Failure::several(&errors));
     }
 
     Ok(FileOpResult::Trashed {

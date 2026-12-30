@@ -38,7 +38,6 @@ use crate::{
             QuestionOption,
         },
     },
-    status::msg::StatusMsg,
     system::{Observer, System, UserResult},
     vcs::{
         Vcs,
@@ -83,7 +82,7 @@ fn files_since(
     system: &dyn System,
     (root, git_dir): (&Path, &Path),
     commit: &str,
-) -> Result<Vec<FileSincePoint>, String> {
+) -> Result<Vec<FileSincePoint>, Failure> {
     let tree = system.working_tree(root, git_dir)?;
     let diff = |format: &str| {
         let arguments = [
@@ -209,10 +208,11 @@ impl Changes {
     ) {
         let commit = match reply {
             Reply::Answered(Ok(UserResult::Done { output, .. })) => output,
-            Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
-                return cx.send(StatusMsg::Fail(
-                    Failure::new(UiText::PointNotMade, log).into(),
-                ));
+            Reply::Answered(Ok(UserResult::Refused { log, .. })) => {
+                return cx.tell_failure(UiText::MakePoint, Failure::new(UiText::PointNotMade, log));
+            }
+            Reply::Answered(Err(error)) => {
+                return cx.tell_failure(UiText::MakePoint, error.of(UiText::PointNotMade));
             }
             _ => return,
         };
@@ -220,11 +220,11 @@ impl Changes {
             PointPurpose::Manual => {
                 let days = POINT_LIFETIME_DAYS;
 
-                cx.send(StatusMsg::Done(Phrase::PointMade { days }.to_string()))
+                cx.tell_done(UiText::MakePoint, Phrase::PointMade { days })
             }
             PointPurpose::Accept => {
                 self.awaited_point = Some(commit);
-                cx.send(StatusMsg::Done(t(UiText::ChangesAccepted).into()));
+                cx.tell_done(UiText::MakePoint, UiText::ChangesAccepted);
             }
         }
         self.ask_points(cx);
@@ -300,13 +300,13 @@ impl Changes {
     pub(super) fn since_files_received(
         &mut self,
         commit: String,
-        answer: Answer<Result<Vec<FileSincePoint>, String>>,
+        answer: Answer<Result<Vec<FileSincePoint>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let files = match answer {
             Answer::Cached(Ok(files)) | Answer::Fresh(Ok(files)) => files,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::MakePoint, error);
             }
             Answer::Failed => return,
         };
@@ -401,12 +401,14 @@ impl Changes {
     pub(super) fn reverted_all(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
         match reply {
             Reply::Answered(Ok(UserResult::Done { .. })) => {
-                cx.send(StatusMsg::Done(t(UiText::RevertedAll).into()));
+                cx.tell_done(UiText::MakePoint, UiText::RevertedAll);
             }
-            Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
-                cx.send(StatusMsg::Fail(
-                    Failure::new(UiText::FileNotReverted, log).into(),
-                ));
+            Reply::Answered(Ok(UserResult::Refused { log, .. })) => cx.tell_failure(
+                UiText::MakePoint,
+                Failure::new(UiText::FileNotReverted, log),
+            ),
+            Reply::Answered(Err(error)) => {
+                cx.tell_failure(UiText::MakePoint, error.of(UiText::FileNotReverted));
             }
             _ => return,
         }

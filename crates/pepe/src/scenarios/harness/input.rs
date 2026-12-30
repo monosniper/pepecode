@@ -7,29 +7,28 @@ use pepe_lib::{
     keymap::key_press::{KeyPress, press},
 };
 use pepe_ui::{
-    draw::parts::row_height,
+    draw::parts::{ToastSpot, row_height},
     keys::{KeyAction, KeyName, Mods, Shortcut},
     text::{UiText, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::*;
-use crate::scenarios::probes::ObserverProbeMsg;
 use crate::{
     config::msg::ConfigMsg,
     exec::{
         Exec,
-        input::{self, Button, Preedit, TextInput},
+        input::{self, Button, HitSpot, Preedit, TextInput},
         place_of,
-        view::{AreaId, AreaKey, OpenCause, Point, Rect, Window, WindowView},
+        view::{AreaId, AreaKey, OpenCause, Point, PointerTarget, Rect, Window, WindowView},
     },
     file_ops::view::NAME,
     files::view::{FileTree, PANEL, TREE},
-    panes::view::search_preview_text,
-    panes::view::{Tabs, tab_bar_area, text_area},
+    panes::view::{Tabs, search_preview_text, tab_bar_area, text_area},
     popup::msg::{Anchor, PopupMsg},
-    search::view::INPUT_LINE,
-    search::view::{SearchKind, TYPING_DELAY},
+    scenarios::probes::ObserverProbeMsg,
+    search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
+    status::view::TOASTS_AREA,
     system::store,
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -314,6 +313,24 @@ impl Harness {
             x: x + width / 2.0,
             y: y + height / 2.0,
         }
+    }
+
+    /// Закрывает верхнее уведомление крестиком в его правом верхнем углу.
+    pub fn close_toast(&mut self) {
+        let place = place_of(&self.exec, &TOASTS_AREA).unwrap();
+        let points = (0..60).flat_map(|x| (0..60).map(move |y| (f64::from(x), f64::from(y))));
+        for (x, y) in points.step_by(7) {
+            let at = Point {
+                x: place.x + place.width - x,
+                y: place.y + y,
+            };
+            self.exec.move_pointer(at);
+            let target = self.see::<PointerTarget>(&()).unwrap().hovered.clone();
+            if target.is_some_and(|(_, spot)| spot == HitSpot::Toast(0, ToastSpot::Close)) {
+                return self.click_at(at, Button::Left);
+            }
+        }
+        panic!("крестика нет");
     }
 
     /// Щёлкает по подписи `text` области.

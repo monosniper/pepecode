@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use pepe_lib::{
-    infra::{panics::internal_error, process::LOCAL_TIMEOUT},
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     log,
     vcs::{
         remote::{RemoteRefusal, new_request_link, refusal},
@@ -14,15 +14,15 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::Icon,
-    text::{Phrase, UiText, shown, t},
+    draw::{Icon, parts::Tone},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::{
     Vcs,
     msg::{BranchChange, GitWrite, PushPlan, RemoteAction, RemoteQuestion, VcsMsg, WriteResult},
+    offers::{Offer, origin, refused},
     title_anchor::title_anchor,
-    toasts::{ToastAction, ToastNote, ToastState, ToastTitle, ToastTopic},
     view::abort_label,
     writes::Purpose,
 };
@@ -40,7 +40,7 @@ use crate::{
             QuestionAside, QuestionOption, QuestionRow,
         },
     },
-    status::msg::StatusMsg,
+    status::msg::Notice,
     system::{Observer, System, UserResult},
 };
 
@@ -67,7 +67,7 @@ fn server_hash(system: &dyn System, root: &Path, branch: &RemoteBranch) -> Optio
 }
 
 /// Сколько коммитов есть только у нас и только в `pair` с сервера.
-fn distance(system: &dyn System, root: &Path, pair: &str) -> Result<(usize, usize), String> {
+fn distance(system: &dyn System, root: &Path, pair: &str) -> Result<(usize, usize), Failure> {
     let range = format!("HEAD...{pair}");
     let arguments = ["rev-list", "--left-right", "--count", &range, "--"];
     let output = system.git(root, &arguments, LOCAL_TIMEOUT)?;
@@ -76,14 +76,14 @@ fn distance(system: &dyn System, root: &Path, pair: &str) -> Result<(usize, usiz
     Ok((counts.next().unwrap_or(0), counts.next().unwrap_or(0)))
 }
 
-fn last_commits(system: &dyn System, root: &Path, range: &[&str]) -> Result<Vec<Commit>, String> {
+fn last_commits(system: &dyn System, root: &Path, range: &[&str]) -> Result<Vec<Commit>, Failure> {
     let limit = format!("-n{MAX_SHOWN_COMMITS}");
     let arguments = [&["log", COMMIT_FORMAT, &limit], range, &["--"]].concat();
 
     Ok(commits(&system.git(root, &arguments, LOCAL_TIMEOUT)?))
 }
 
-fn push_plan(system: &dyn System, root: &Path, target: RemoteBranch) -> Result<PushPlan, String> {
+fn push_plan(system: &dyn System, root: &Path, target: RemoteBranch) -> Result<PushPlan, Failure> {
     let server_hash = server_hash(system, root, &target);
     let (commits, ahead, behind) = match &server_hash {
         Some(hash) => {
@@ -112,18 +112,6 @@ fn push_plan(system: &dyn System, root: &Path, target: RemoteBranch) -> Result<P
     })
 }
 
-/// Первая строка сообщений git, которая называет причину.
-fn reason(log: &str) -> String {
-    let is_reason = |line: &&str| line.starts_with("error:") || line.starts_with("fatal:");
-    let line = log.lines().find(is_reason).or_else(|| log.lines().last());
-    let line = line.unwrap_or_default();
-
-    (line.split_once(": "))
-        .filter(|_| is_reason(&line))
-        .map_or(line, |(_, reason)| reason)
-        .to_owned()
-}
-
 impl Vcs {
     /// Можно ли сейчас менять ветку: правок в открытых текстах нет, слияние не начато. Если нельзя,
     /// говорит об этом. Пока идёт переключение, тоже нельзя, но его видно и так. У запроса на
@@ -134,13 +122,13 @@ impl Vcs {
         }
         if crate::registry::edited(&cx.views()).next().is_some() {
             let save = cx.style().keys.get(KeyAction::FileSave);
-            let refusal = Phrase::SaveBeforeBranch(shown(save)).to_string();
-            cx.send(StatusMsg::Show(refusal));
+            let refusal = Phrase::SaveBeforeBranch(shown(save));
+            cx.tell(UiText::WorkMerging, refusal);
 
             return false;
         }
         if self.local_branches.operation.is_some() {
-            cx.send(StatusMsg::Show(t(UiText::FinishOperation).into()));
+            cx.refuse(UiText::FinishOperation);
 
             return false;
         }
@@ -160,7 +148,7 @@ impl Vcs {
         }
         let branch = self.local_branches.current_branch.clone();
         if branch.is_empty() {
-            cx.send(StatusMsg::Show(t(UiText::NoCurrentBranch).into()));
+            cx.refuse(UiText::NoCurrentBranch);
 
             return None;
         }
@@ -253,23 +241,23 @@ impl Vcs {
 
     pub(super) fn push_planned(
         &mut self,
-        answer: Answer<Result<PushPlan, String>>,
+        answer: Answer<Result<PushPlan, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let plan = match answer {
             Answer::Cached(Ok(plan)) | Answer::Fresh(Ok(plan)) => plan,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::WorkPushing, error.of(UiText::PushFailed));
             }
             Answer::Failed => {
-                return cx.send(StatusMsg::Fail(internal_error().into()));
+                return cx.tell_failure(UiText::WorkPushing, UiText::InternalError);
             }
         };
         if plan.target.name != self.local_branches.current_branch {
             return;
         }
         if plan.server_hash.is_some() && plan.ahead == 0 {
-            return cx.send(StatusMsg::Show(t(UiText::NothingToPush).into()));
+            return cx.refuse(UiText::NothingToPush);
         }
         let branch = &plan.target.name;
         let mut text = match plan.server_hash.is_some() {
@@ -355,7 +343,7 @@ impl Vcs {
     /// Отправляет ветку. `replaces` - заменить ею ветку на сервере, если та всё ещё такая, какой её
     /// видел пользователь.
     fn push(&mut self, plan: PushPlan, replaces: bool, cx: &mut Cx<Self>) {
-        self.close_toasts(ToastTopic::Push, cx);
+        self.withdraw(UiText::WorkPushing, cx);
         let RemoteBranch { remote, name } = plan.target.clone();
         let reference = format!("refs/heads/{name}:refs/heads/{name}");
         let lease = (plan.server_hash.as_ref())
@@ -373,71 +361,49 @@ impl Vcs {
     }
 
     pub(super) fn pushed(&mut self, plan: PushPlan, result: WriteResult, cx: &mut Cx<Self>) {
-        let done = ToastTitle::Pushed {
-            branch: plan.target.name.clone(),
+        let done = Phrase::Pushed {
+            branch: shown(&plan.target.name),
             count: plan.ahead,
         };
         let log = match result {
             Ok(UserResult::Done { log, .. }) => {
                 let Some(link) = new_request_link(&log) else {
-                    return cx.send(StatusMsg::Done(done.to_string()));
+                    return cx.tell_done(UiText::WorkPushing, done);
                 };
-                let toast = ToastState {
-                    actions: vec![ToastAction::OpenLink(link.to_owned())],
-                    ..ToastState::done(ToastTopic::Push, done)
-                };
+                let offers = vec![Offer::OpenLink(link.to_owned())];
+                let notice = Notice::new(origin(UiText::WorkPushing), Tone::Done, done);
 
-                return self.show_toast(toast, cx);
+                return self.offer(notice, offers, cx);
             }
             Ok(UserResult::Stopped) => {
-                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+                return cx.tell(UiText::WorkPushing, UiText::OperationStopped);
             }
             // Хук pre-push пишет в обычный вывод.
             Ok(UserResult::Refused { output, log }) => format!("{output}{log}"),
-            Err(error) => error,
+            Err(error) => {
+                let failure = error.of(UiText::PushFailed);
+
+                return self.tell_refusal(UiText::WorkPushing, failure, cx);
+            }
         };
         let refusal = refusal(&log);
         if refusal == RemoteRefusal::NewCommits {
-            let toast = ToastState {
-                icon: Icon::CloudOff,
-                note: ToastNote::Text(plan.target.to_string()),
-                actions: vec![
-                    ToastAction::MergeAndPush(plan.target.remote.clone()),
-                    ToastAction::ShowServerCommits(plan.target.remote),
-                ],
-                ..ToastState::failure(ToastTopic::Push, UiText::PushNewCommits)
-            };
+            let branch = Phrase::BranchIs(shown(&plan.target));
+            let failure = Failure::new(Wording::from(UiText::PushNewCommits).because(branch), log);
+            let notice = Notice::failure(origin(UiText::WorkPushing), failure);
+            let offers = vec![
+                Offer::MergeAndPush(plan.target.remote.clone()),
+                Offer::ShowServerCommits(plan.target.remote),
+            ];
 
-            return self.show_toast(toast, cx);
+            return self.offer(
+                notice.with_output_button(UiText::GitOutputButton),
+                offers,
+                cx,
+            );
         }
-        self.show_refusal(ToastTopic::Push, (UiText::PushFailed, refusal), log, cx);
-    }
-
-    /// Отказ сервера или git: короткое сообщение и ссылка на вывод целиком.
-    pub(super) fn show_refusal(
-        &mut self,
-        topic: ToastTopic,
-        (title, refusal): (UiText, RemoteRefusal),
-        log: String,
-        cx: &mut Cx<Self>,
-    ) {
-        let (reason_text, icon) = match refusal {
-            RemoteRefusal::Declined => (Some(UiText::PushDeclined), Icon::Error),
-            RemoteRefusal::NoAccess => (Some(UiText::NoServerAccess), Icon::Lock),
-            RemoteRefusal::NoConnection => (Some(UiText::NoServerConnection), Icon::CloudOff),
-            RemoteRefusal::NoServer => (Some(UiText::NoGitServer), Icon::CloudOff),
-            RemoteRefusal::NewCommits | RemoteRefusal::Other => (None, Icon::Error),
-        };
-        let toast = ToastState {
-            icon,
-            note: match reason_text {
-                Some(text) => ToastNote::Key(text),
-                None => ToastNote::Text(reason(&log)),
-            },
-            actions: vec![ToastAction::ShowOutput { title, log }],
-            ..ToastState::failure(topic, title)
-        };
-        self.show_toast(toast, cx);
+        let failure = refused(UiText::PushFailed, refusal, &log);
+        self.tell_refusal(UiText::WorkPushing, failure, cx);
     }
 
     /// "Обновить ветку": забирает ветки с сервера `remote` и перематывает текущую. Если она
@@ -446,13 +412,13 @@ impl Vcs {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
-        self.close_toasts(ToastTopic::Update, cx);
-        let not_found = Phrase::BranchNotOnServer(shown(self.named_remote(&remote))).to_string();
+        self.withdraw(UiText::WorkFetching, cx);
+        let not_found = Phrase::BranchNotOnServer(shown(self.named_remote(&remote)));
         let branch = RemoteBranch::new(remote, branch);
         let server_branch = branch.clone();
         let write = GitWrite::new(move |system, root, observer| {
             if server_hash(system, root, &server_branch).is_none() {
-                return Err(not_found);
+                return Err(not_found.into());
             }
             let pair = server_branch.to_string();
             let (ahead, behind) = distance(system, root, &pair)?;
@@ -485,30 +451,34 @@ impl Vcs {
         let counts = match result {
             Ok(UserResult::Done { output, .. }) => output,
             Ok(UserResult::Stopped) => {
-                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+                return cx.tell(UiText::WorkFetching, UiText::OperationStopped);
             }
             Ok(UserResult::Refused { log, .. }) => {
-                let refusal = (UiText::BranchUpdateFailed, refusal(&log));
+                let failure = refused(UiText::BranchUpdateFailed, refusal(&log), &log);
 
-                return self.show_refusal(ToastTopic::Update, refusal, log, cx);
+                return self.tell_refusal(UiText::WorkFetching, failure, cx);
             }
-            Err(error) => return cx.send(StatusMsg::Fail(error)),
+            Err(error) => {
+                let failure = error.of(UiText::BranchUpdateFailed);
+
+                return self.tell_refusal(UiText::WorkFetching, failure, cx);
+            }
         };
         let counts = counts.split_once(' ');
         let count = |text: &str| text.parse().unwrap_or(0);
         let (ahead, behind) =
             counts.map_or((0, 0), |(ahead, behind)| (count(ahead), count(behind)));
         match (ahead, behind) {
-            (_, 0) => cx.send(StatusMsg::Show(t(UiText::NothingToUpdate).into())),
+            (_, 0) => cx.refuse(UiText::NothingToUpdate),
             (0, count) => {
                 let branch = &branch.name;
-                cx.send(StatusMsg::Done(
+                cx.tell_done(
+                    UiText::WorkFetching,
                     Phrase::Updated {
                         branch: shown(branch),
                         count,
-                    }
-                    .to_string(),
-                ));
+                    },
+                );
             }
             (ahead, behind) => {
                 let question = PopupQuestion {
@@ -544,8 +514,8 @@ impl Vcs {
         let Some(branch) = self.current_branch(cx) else {
             return;
         };
-        self.close_toasts(ToastTopic::Push, cx);
-        self.close_toasts(ToastTopic::Merge, cx);
+        self.withdraw(UiText::WorkPushing, cx);
+        self.withdraw(UiText::WorkMerging, cx);
         let then_push_to = then_push.then(|| remote.clone());
         // На сервере могло появиться новое с тех пор, как ветку забирали.
         let fetch = fetch_of(remote.clone());
@@ -574,7 +544,7 @@ impl Vcs {
 
     /// Повторяет коммит `hash` в текущей ветке или отменяет его новым коммитом.
     pub(super) fn apply_commit(&mut self, operation: Operation, hash: String, cx: &mut Cx<Self>) {
-        self.close_toasts(ToastTopic::Merge, cx);
+        self.withdraw(UiText::WorkMerging, cx);
         let write = GitWrite::new(move |system, root, observer| {
             let arguments = match operation {
                 Operation::Revert => ["revert", "--no-edit", &hash],
@@ -589,7 +559,7 @@ impl Vcs {
                 let skip = [arguments[0], "--skip"];
                 system.git_for_user(root, &skip, None, observer)?;
 
-                return Err(t(UiText::NothingToApply).to_owned());
+                return Err(UiText::NothingToApply.into());
             }
 
             Ok(result)
@@ -615,40 +585,40 @@ impl Vcs {
         };
         let log = match result {
             Ok(UserResult::Done { .. }) => {
-                return cx.send(StatusMsg::Done(t(done_title).into()));
+                return cx.tell_done(UiText::WorkMerging, done_title);
             }
             Ok(UserResult::Stopped) => {
-                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+                return cx.tell(UiText::WorkMerging, UiText::OperationStopped);
             }
             Ok(UserResult::Refused { output, .. }) if !output.is_empty() => {
                 let conflicts: Vec<String> =
                     output.split_terminator('\0').map(str::to_owned).collect();
-                let toast = ToastState {
-                    note: ToastNote::Text(conflicts.join(", ")),
-                    actions: vec![
-                        ToastAction::ResolveConflicts(conflicts.clone()),
-                        ToastAction::Abort(operation),
-                    ],
-                    title: match operation {
-                        Operation::Merge | Operation::Rebase | Operation::Am => {
-                            ToastTitle::MergeStopped(conflicts.len())
-                        }
-                        Operation::CherryPick => ToastTitle::PickStopped(conflicts.len()),
-                        Operation::Revert => ToastTitle::RevertStopped(conflicts.len()),
-                    },
-                    ..ToastState::failure(ToastTopic::Merge, failed_title)
+                let count = conflicts.len();
+                let stopped = match operation {
+                    Operation::Merge | Operation::Rebase | Operation::Am => {
+                        Phrase::MergeStopped(count)
+                    }
+                    Operation::CherryPick => Phrase::PickStopped(count),
+                    Operation::Revert => Phrase::RevertStopped(count),
                 };
+                let files = Phrase::FileNames(conflicts.iter().map(shown).collect());
+                let text = Wording::from(stopped).because(files);
+                let notice = Notice::new(origin(UiText::WorkMerging), Tone::Error, text);
+                let offers = vec![Offer::ResolveConflicts(conflicts), Offer::Abort(operation)];
 
-                return self.show_toast(toast, cx);
+                return self.offer(notice, offers, cx);
             }
             Ok(UserResult::Refused { log, .. }) => log,
-            Err(error) => error,
+            Err(error) => {
+                return self.tell_refusal(UiText::WorkMerging, error.of(failed_title), cx);
+            }
         };
         let refusal = match asks_server {
             true => refusal(&log),
             false => RemoteRefusal::Other,
         };
-        self.show_refusal(ToastTopic::Merge, (failed_title, refusal), log, cx);
+        let failure = refused(failed_title, refusal, &log);
+        self.tell_refusal(UiText::WorkMerging, failure, cx);
     }
 
     /// Показывает коммиты сервера `remote`, которых нет в ветке. Сначала забирает её: ссылку меняет
@@ -682,8 +652,10 @@ impl Vcs {
         result: &WriteResult,
         cx: &mut Cx<Self>,
     ) {
-        if let Err(error) | Ok(UserResult::Refused { log: error, .. }) = result {
-            log!("ветка {pair} не загружена: {error}");
+        match result {
+            Ok(UserResult::Refused { log, .. }) => log!("ветка {pair} не загружена: {log}"),
+            Err(error) => log!("ветка {pair} не загружена: {}", error.full_text()),
+            Ok(_) => {}
         }
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
@@ -700,15 +672,17 @@ impl Vcs {
 
     pub(super) fn server_commits_received(
         &mut self,
-        answer: Answer<Result<(Vec<Commit>, usize), String>>,
+        answer: Answer<Result<(Vec<Commit>, usize), Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let (commits, count) = match answer {
             Answer::Cached(Ok(commits)) | Answer::Fresh(Ok(commits)) => commits,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::ServerCommitsTitle, error);
             }
-            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
+            Answer::Failed => {
+                return cx.tell_failure(UiText::ServerCommitsTitle, UiText::InternalError);
+            }
         };
         self.ask_local_branches(cx);
         let question = PopupQuestion {
@@ -749,7 +723,7 @@ impl Vcs {
         let Some(git_dir) = self.local_branches.git_dirs.first().cloned() else {
             return;
         };
-        self.close_toasts(ToastTopic::Merge, cx);
+        self.withdraw(UiText::WorkMerging, cx);
         let toplevel = self.local_branches.toplevel.clone();
         let write = GitWrite::new(move |system, root, observer| {
             let point = system.make_point(&toplevel, &git_dir, t(UiText::BeforeAbort), observer)?;
@@ -764,18 +738,17 @@ impl Vcs {
     }
 
     pub(super) fn aborted(&mut self, result: WriteResult, cx: &mut Cx<Self>) {
-        let log = match result {
+        let failure = match result {
             Ok(UserResult::Done { .. }) => {
-                return cx.send(StatusMsg::Done(t(UiText::OperationAborted).into()));
+                return cx.tell_done(UiText::AbortTitle, UiText::OperationAborted);
             }
             Ok(UserResult::Stopped) => {
-                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+                return cx.tell(UiText::AbortTitle, UiText::OperationStopped);
             }
-            Ok(UserResult::Refused { log, .. }) => log,
-            Err(error) => error,
+            Ok(UserResult::Refused { log, .. }) => Failure::new(UiText::AbortFailed, log),
+            Err(error) => error.of(UiText::AbortFailed),
         };
-        let refusal = (UiText::AbortFailed, RemoteRefusal::Other);
-        self.show_refusal(ToastTopic::Merge, refusal, log, cx);
+        self.tell_refusal(UiText::WorkMerging, failure, cx);
     }
 }
 

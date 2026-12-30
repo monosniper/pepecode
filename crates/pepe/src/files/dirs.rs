@@ -1,8 +1,6 @@
 //! Чтение каталогов дерева: раскрытых пользователем и перечитанных после изменений на диске.
 
-use super::msg::FilesMsg;
-use super::tree::TreeState;
-use super::{Files, SPACE_ABOVE_SHARE, has_project};
+use super::{Files, SPACE_ABOVE_SHARE, has_project, msg::FilesMsg, tree::TreeState};
 use crate::{
     exec::{
         Cx,
@@ -10,16 +8,14 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     file_ops::view::NameField,
-    status::msg::StatusMsg,
 };
 use pepe_core::DiskEntry;
+use pepe_lib::infra::failure::Failure;
+use pepe_ui::text::{Phrase, UiText, shown};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
-
-use pepe_lib::infra::panics::internal_error;
-use pepe_ui::text::UiText;
 
 impl Files {
     /// Читает каталог `dir`, отменяя прежнее его чтение. С `report_errors` (просьба пользователя)
@@ -29,7 +25,9 @@ impl Files {
         let query = Query::new(WorkQueue::Reads, move |system| {
             let entries = system.list_dir(&listed_dir);
 
-            entries.map_err(|error| format!("{}: {error}", listed_dir.display()))
+            entries.map_err(|error| {
+                Failure::from(error).of(Phrase::OfFile(shown(listed_dir.display())))
+            })
         });
         let query = query.in_slot(RequestSlot::for_file("dir", &dir));
         let query = if report_errors {
@@ -91,16 +89,16 @@ impl Files {
         &mut self,
         dir: PathBuf,
         report_errors: bool,
-        answer: Answer<Result<Vec<DiskEntry>, String>>,
+        answer: Answer<Result<Vec<DiskEntry>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let result = match answer {
             Answer::Fresh(result) | Answer::Cached(result) => result,
-            Answer::Failed => Err(internal_error().into()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         let entries = match result {
             Ok(entries) => entries,
-            Err(error) if report_errors => return cx.send(StatusMsg::Fail(error)),
+            Err(error) if report_errors => return cx.tell_failure(UiText::WorkListing, error),
             Err(_) => Vec::new(),
         };
         let (page, name_field) = (self.page(&cx.views()), cx.read::<NameField>(&()));

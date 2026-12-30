@@ -2,7 +2,6 @@
 //! форматировать, просит сервер языка или программу и вносит итог одной правкой.
 
 pub mod msg;
-mod toast;
 pub mod view;
 
 use std::{
@@ -23,11 +22,10 @@ use pepe_lib::{
     infra::util::{name, path_after_move},
 };
 use pepe_ui::{
-    draw::{DrawList, UiStyle},
-    text::{Phrase, UiText, Wording, shown, t},
+    draw::parts::Tone,
+    text::{Phrase, UiText, Wording, shown},
 };
-use toast::{FormatToast, ToastAction, nothing_formats};
-use view::{FORMAT_TOAST, formats_ranges, selected_lines, server_name, source_name};
+use view::{formats_ranges, selected_lines, server_name, source_name};
 
 use crate::{
     config::view::{FileFormat, FormatSettings, Language, Languages},
@@ -36,10 +34,9 @@ use crate::{
         view::PendingWrite,
     },
     exec::{
-        Component, ComponentId, Cx, Deadline, Event, RedrawNeed, Reply, TrackedMap, ViewId,
-        ViewReader, ViewTypeId,
-        input::{HitInfo, Input},
-        view::{Area, AreaId, Place, PlaceId, Point, Rect, WorkRank},
+        Component, ComponentId, Cx, Deadline, Event, RedrawNeed, Reply, ViewId, ViewReader,
+        ViewTypeId,
+        view::{EDITOR, WorkRank},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -49,17 +46,17 @@ use crate::{
         Servers,
         msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
     },
-    status::msg::StatusMsg,
+    settings_screen::msg::SettingsScreenMsg,
+    status::msg::{Notice, NoticeAction, Offers, Origin, StatusEvent, StatusMsg},
     system::ServerAnswer,
     texts::{
-        msg::TextsMsg,
+        msg::{JumpCause, TextsMsg},
         view::{Caret, Text, edit_refusal},
     },
     unsaved_changes::msg::UnsavedChangesMsg,
 };
 
 const FORMAT: &str = "format";
-const TOAST_DEADLINE: &str = "уведомление о форматировании";
 const SAVE_DEADLINE: &str = "ожидание сервера перед записью";
 /// Сколько запись файла ждёт сервер языка: он бывает ещё не готов или ставится.
 const SERVER_SAVE_LIMIT: Duration = Duration::from_secs(5);
@@ -96,21 +93,26 @@ enum Refusal {
     TextChanged,
 }
 
+/// Что предлагает сообщение о форматировании.
+#[derive(Clone, Debug)]
+enum Offer {
+    /// Открыть форматирование языка этого модуля в настройках.
+    SetUp(usize),
+    /// Поставить курсор на строку.
+    ToLine(PathBuf, usize),
+}
+
 #[derive(Default)]
 pub struct Formatting {
     runs: BTreeMap<PathBuf, Run>,
     serial: u64,
-    toast: TrackedMap<FormatToast>,
+    /// Действия, предложенные сообщениями о форматировании.
+    offers: Offers<Offer>,
     /// Что сказать о файле, когда он запишется: форматирование перед записью не удалось.
-    notes_after_save: BTreeMap<PathBuf, String>,
+    notes_after_save: BTreeMap<PathBuf, Failure>,
 }
 
-views_from_state! { Formatting {
-    toast: FormatToast[id: ()] => {
-        Area(FORMAT_TOAST),
-        Place(PlaceId { area: FORMAT_TOAST, parent: FORMAT_TOAST }),
-    }
-} }
+views_from_state! { Formatting {} }
 
 /// Почему сервер не отформатировал, словами.
 fn server_refusal(reason: NoAnswerReason) -> Result<UiText, Failure> {
@@ -125,9 +127,9 @@ fn server_refusal(reason: NoAnswerReason) -> Result<UiText, Failure> {
     })
 }
 
-/// Причина и напоминание, что текст прежний.
-fn untouched_note(reason: &str) -> String {
-    format!("{reason} · {}", t(UiText::TextNotTouched))
+/// Форматирование файла `path`.
+fn origin(path: &Path) -> Origin {
+    Origin::new(ComponentId::Formatting, UiText::WorkFormatting).about(path)
 }
 
 impl Formatting {
@@ -146,7 +148,7 @@ impl Formatting {
             return cx.refuse(refusal);
         }
         let selection = cx.read::<Caret>(&path).and_then(|caret| caret.selection);
-        self.toast.remove(&(), cx);
+        cx.send(StatusMsg::Withdraw(origin(&path)));
         self.start(&path, selection.map(selected_lines), Purpose::Asked, cx);
     }
 
@@ -274,58 +276,82 @@ impl Formatting {
                 Refusal::TextChanged => UiText::TextChangedMeanwhile.into(),
             };
             let note = failure.of(UiText::SavedNotFormatted);
-            self.notes_after_save.insert(path.to_owned(), note.into());
+            self.notes_after_save.insert(path.to_owned(), note);
 
             return cx.send(TextsMsg::SaveFormatted {
                 path: path.to_owned(),
                 overwrite,
             });
         }
-        let source = &run.source;
-        let toast = match refusal {
+        let (notice, offer) = match refusal {
             Refusal::TextChanged => {
-                let reason = Failure::from(UiText::TextChangedMeanwhile);
+                let failure = Failure::from(UiText::TextChangedMeanwhile);
+                let notice = Notice::failure(origin(path), failure.of(UiText::NotFormatted));
 
-                return cx.send(StatusMsg::Fail(reason.of(UiText::NotFormatted).into()));
+                (notice, None)
             }
             Refusal::Nothing {
                 subject,
                 reason,
                 module,
-            } => nothing_formats(&subject, &reason.to_string(), module, cx.now),
+            } => {
+                let subject = shown(subject);
+                let text = Wording::from(Phrase::NothingFormats(subject.clone())).because(reason);
+                let label = Phrase::SetUpFormatting(subject);
+
+                (
+                    Notice::new(origin(path), Tone::Warning, text),
+                    module.map(|module| (label, Offer::SetUp(module))),
+                )
+            }
             Refusal::Failed(error) => {
-                let title = Phrase::NotFormatted(shown(source)).to_string();
+                let title = Wording::from(Phrase::NotFormatted(shown(&run.source)));
                 let line = error.line.map(|line| line + 1);
-                let note = match line {
-                    // Что сказала программа, показывает кнопка с её выводом.
-                    Some(line) => Phrase::ErrorAtLine(line).to_string(),
-                    None => error.failure.into(),
+                // Что сказала программа, показывают подробности.
+                let reason =
+                    line.map_or(error.failure.text, |line| Phrase::ErrorAtLine(line).into());
+                let untouched = Phrase::TextUntouched(reason.into());
+                let detail = match error.output.is_empty() {
+                    true => error.failure.detail.unwrap_or_default(),
+                    false => error.output.into(),
                 };
-                let to_line = line.map(|line| {
-                    (
-                        Phrase::ToLine(line).to_string(),
-                        ToastAction::ToLine(path.to_owned(), line - 1),
-                    )
-                });
-                let show_output = (!error.output.is_empty()).then(|| {
-                    let action = ToastAction::ShowOutput {
-                        title: title.clone(),
-                        output: error.output,
-                    };
+                let failure = Failure::new(title.because(untouched), detail);
+                let notice = Notice::failure(origin(path), failure);
+                let to_line = |line| {
+                    let place = Offer::ToLine(path.to_owned(), line - 1);
 
-                    (t(UiText::ProgramOutput).to_owned(), action)
-                });
+                    (Phrase::ToLine(line), place)
+                };
 
-                FormatToast {
-                    is_error: true,
-                    title,
-                    note: untouched_note(&note),
-                    actions: to_line.into_iter().chain(show_output).collect(),
-                    closes_at: None,
-                }
+                (
+                    notice.with_output_button(UiText::ProgramOutput),
+                    line.map(to_line),
+                )
             }
         };
-        self.toast.insert((), toast, cx);
+        let (label, offer) = offer.unzip();
+        self.offers
+            .offer(&notice.origin, offer.into_iter().collect());
+        cx.tell_notice(Notice {
+            actions: label.map(NoticeAction::new).into_iter().collect(),
+            ..notice
+        });
+    }
+
+    /// Выбрано действие с номером `action` в сообщении о деле `origin`.
+    fn offer_chosen(&mut self, origin: &Origin, action: usize, cx: &mut Cx<Self>) {
+        match self.offers.chosen(origin, action) {
+            None => {}
+            Some(Offer::SetUp(module)) => cx.send(SettingsScreenMsg::ShowFormat(module)),
+            Some(Offer::ToLine(path, line)) => {
+                cx.focus(EDITOR);
+                cx.send(TextsMsg::MoveCaret {
+                    path,
+                    at: (line, 0).into(),
+                    cause: JumpCause::Jump,
+                });
+            }
+        }
     }
 
     /// Начатое форматирование текста `path`, если его ждут.
@@ -378,10 +404,10 @@ impl Formatting {
             lines: line_count,
         };
         match run.purpose {
-            Purpose::Asked => cx.send(StatusMsg::Done(message.to_string())),
+            Purpose::Asked => cx.tell_notice(Notice::new(origin(&path), Tone::Done, message)),
             Purpose::Save(overwrite) => {
                 if line_count > 0 {
-                    cx.send(StatusMsg::Done(message.to_string()));
+                    cx.tell_notice(Notice::new(origin(&path), Tone::Done, message));
                 }
                 cx.send(TextsMsg::SaveFormatted { path, overwrite });
             }
@@ -529,13 +555,18 @@ impl Component for Formatting {
         if let Event::FileOps(FileOpsEvent::Moved { old, new }) = event {
             self.save_moved(old, new, cx);
         }
+        if let Event::Status(StatusEvent::ActionChosen { origin, action }) = event
+            && origin.component == ComponentId::Formatting
+        {
+            self.offer_chosen(origin, *action, cx);
+        }
         if let Event::Disk(DiskEvent::Written { path, failure }) = event
             // Пока файл пишется снова, пояснение - о той записи, а не о кончившейся.
             && (failure.is_some() || cx.read::<PendingWrite>(path).is_none())
             && let Some(note) = self.notes_after_save.remove(path)
             && failure.is_none()
         {
-            cx.send(StatusMsg::Fail(note));
+            cx.tell_notice(Notice::failure(origin(path), note));
         }
     }
 
@@ -551,44 +582,17 @@ impl Component for Formatting {
         }
     }
 
-    fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        self.toast_input(input, cx);
-    }
-
-    fn hit_test(&self, _: &AreaId, at: Point, _: Instant, views: &ViewReader) -> Option<HitInfo> {
-        self.toast_hit_test(at, views)
-    }
-
-    fn paint(
-        &self,
-        _: &AreaId,
-        rect: Rect,
-        _: Instant,
-        style: &UiStyle,
-        views: &ViewReader,
-        out: &mut DrawList,
-    ) {
-        self.toast_paint(rect, (style, views), out);
-    }
-
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
-        let toast_end = self.toast.get(&()).and_then(|toast| toast.closes_at);
         let save_at = self.runs.values().filter_map(|run| run.save_at).min();
-        let deadlines = [(toast_end, TOAST_DEADLINE), (save_at, SAVE_DEADLINE)];
-        let nearest = (deadlines.into_iter()).filter_map(|(at, name)| Some((at?, name)));
 
-        nearest.min().map(|(at, name)| Deadline {
+        save_at.map(|at| Deadline {
             at,
             redraw: RedrawNeed::Nothing,
-            name,
+            name: SAVE_DEADLINE,
         })
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        let is_over = |toast: &FormatToast| toast.closes_at.is_some_and(|at| at <= cx.now);
-        if self.toast.get(&()).is_some_and(is_over) {
-            self.toast.remove(&(), cx);
-        }
         self.save_overdue(cx);
     }
 

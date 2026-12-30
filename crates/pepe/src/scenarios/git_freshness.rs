@@ -4,33 +4,38 @@ use std::path::PathBuf;
 
 use pepe_lib::vcs::merge_requests::{InfoRefusal, PreparedRequest, RequestInfo};
 use pepe_ui::{
-    draw::parts::{ToastSpot, Tone},
+    draw::parts::Tone,
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };
 
 use super::{
     harness::Harness,
-    vcs::{git_command, review_window, words},
+    vcs::{git_command, git_failure, review_window, words},
 };
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Action, Button, HitSpot},
-        panic_injection, place_of,
-        view::{AreaKey, EDITOR, Point, PointerTarget},
+        input::{Action, HitSpot},
+        panic_injection,
+        view::{AreaId, AreaKey, EDITOR},
         work::FinishedWork,
     },
     files::view::{PANEL, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
     registry::default_handler,
+    status::view::TOASTS_AREA,
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Viewport},
     },
-    vcs::view::{OpenedRequest, REQUEST_CHECK_INTERVAL, TOASTS_AREA},
+    vcs::view::{OpenedRequest, REQUEST_CHECK_INTERVAL},
 };
 
+const OUTPUT_AREA: AreaKey = AreaKey {
+    component: ComponentId::Status,
+    area: AreaId::Output,
+};
 const LIST: AreaKey = panel_list_area(ComponentId::Vcs);
 const NUMBER: u64 = 4812;
 
@@ -110,24 +115,6 @@ fn refresh_by_command(h: &mut Harness) {
     let action = Action::Key(KeyAction::GitRefreshRequest);
     h.exec
         .send(default_handler(action, HitSpot::Keyboard, EDITOR).unwrap());
-}
-
-/// Закрывает единственное уведомление крестиком в его правом верхнем углу.
-fn close_toast(h: &mut Harness) {
-    let rect = place_of(&h.exec, &TOASTS_AREA).unwrap();
-    let points = (0..60).flat_map(|x| (0..60).map(move |y| (f64::from(x), f64::from(y))));
-    for (x, y) in points.step_by(7) {
-        let at = Point {
-            x: rect.x + rect.width - x,
-            y: rect.y + y,
-        };
-        h.exec.move_pointer(at);
-        let target = h.see::<PointerTarget>(&()).unwrap().hovered.clone();
-        if target.is_some_and(|(_, spot)| spot == HitSpot::Toast(0, ToastSpot::Close)) {
-            return h.click_at(at, Button::Left);
-        }
-    }
-    panic!("крестика нет");
 }
 
 fn new_commits(count: usize) -> String {
@@ -252,7 +239,7 @@ fn closed_request_is_not_checked() {
 #[test]
 fn refresh_of_a_closed_request_is_forgotten() {
     both_reviews(|h| {
-        h.git(|git| git.prepared = Some(Err("нет связи".into())));
+        h.git(|git| git.prepared = Some(Err(git_failure("нет связи"))));
         refresh_by_command(h);
         let works = h.run_works();
         h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
@@ -296,7 +283,7 @@ fn lost_connection_is_silent() {
         h.return_to_window();
         let works = h.run_works();
         let request = prepared(h);
-        h.git(|git| git.prepared = Some(Err("ssh: Could not resolve hostname h".into())));
+        h.git(|git| git.prepared = Some(Err(git_failure("ssh: Could not resolve hostname h"))));
         h.finish(works);
         h.settle();
         assert_eq!(calls(h, "prepare"), 1);
@@ -315,7 +302,7 @@ fn dismissed_notice_waits_for_the_next_commit() {
         push(h, &[("b.txt", "в\n")]);
         return_to_window(h);
         assert!(is_told(h, 1));
-        close_toast(h);
+        h.close_toast();
         h.settle();
         assert!(!h.is_visible(&TOASTS_AREA));
         wait_for_check(h);
@@ -423,13 +410,16 @@ fn failed_refresh_is_explained() {
         push(h, &[("b.txt", "в\n")]);
         return_to_window(h);
         let request = prepared(h);
-        h.git(|git| git.prepared = Some(Err("нет связи".into())));
+        h.git(|git| git.prepared = Some(Err(git_failure("нет связи"))));
         h.click_label(&TOASTS_AREA, t(UiText::Update));
         h.settle();
-        let toast = words(h, &TOASTS_AREA);
-        for text in [t(UiText::RequestNotRefreshed), "нет связи"] {
-            assert!(toast.contains(&text.into()), "{toast:?}");
-        }
+        assert!(!h.is_visible(&TOASTS_AREA));
+        let (text, tone) = h.notice().expect("сказано почему");
+        assert!(text.starts_with(t(UiText::RequestNotRefreshed)), "{text}");
+        assert_eq!(tone, Tone::Error);
+        h.key("Ctrl+Alt+E");
+        assert!(words(h, &OUTPUT_AREA).contains(&"нет связи".into()));
+        h.key("Esc");
         assert!(!words(h, &LIST).contains(&"b.txt".into()));
         set_prepared(h, request);
         wait_for_check(h);

@@ -10,7 +10,7 @@ use pepe_ui::{
 };
 
 use crate::exec::{
-    ComponentId, Msg,
+    Component, ComponentId, Cx, Msg,
     view::{Rect, WorkId},
 };
 
@@ -221,4 +221,25 @@ pub enum StatusEvent {
     /// Выбрано действие с номером `action` в уведомлении о деле `origin`; исполняет его
     /// `origin.component`.
     ActionChosen { origin: Origin, action: usize },
+}
+
+/// Сообщения компонента о своих делах. Дело названо подписью - той же, что у его работы.
+impl<C: Component> Cx<'_, C> {
+    pub fn tell_notice(&mut self, notice: Notice) {
+        self.send(StatusMsg::Notify(notice));
+    }
+
+    pub fn tell(&mut self, deed: UiText, text: impl Into<Wording>) {
+        self.tell_notice(Notice::new(Origin::new(C::ID, deed), Tone::Plain, text));
+    }
+
+    /// Говорит, что дело сделано.
+    pub fn tell_done(&mut self, deed: UiText, text: impl Into<Wording>) {
+        self.tell_notice(Notice::new(Origin::new(C::ID, deed), Tone::Done, text));
+    }
+
+    /// Говорит, почему не вышло; сырой текст неудачи достаётся подробностям.
+    pub fn tell_failure(&mut self, deed: UiText, failure: impl Into<Failure>) {
+        self.tell_notice(Notice::failure(Origin::new(C::ID, deed), failure));
+    }
 }

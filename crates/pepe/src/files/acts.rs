@@ -9,10 +9,11 @@ use pepe_ui::{
     text::{Phrase, UiText, shown, t},
 };
 
-use super::panel;
-use super::tree::TreeState;
-use super::view::{PANEL, TREE, panel_list_area};
-use super::{Files, PATH_ACTIONS, ROW_MENU, has_project};
+use super::{
+    Files, PATH_ACTIONS, ROW_MENU, has_project, panel,
+    tree::TreeState,
+    view::{PANEL, TREE, panel_list_area},
+};
 use crate::{
     exec::{
         Cx,
@@ -26,7 +27,6 @@ use crate::{
     layout::msg::LayoutMsg,
     popup::msg::{Anchor, MenuLabel, PopupMsg},
     search::msg::{GrepStart, SearchMsg},
-    status::msg::StatusMsg,
     texts::msg::TextsMsg,
 };
 
@@ -261,8 +261,8 @@ impl Files {
                         .map(|path| form.format(path, root))
                         .collect();
                     if !lines.is_empty() {
-                        let report = Phrase::CopiedText(shown(lines.join(", "))).to_string();
-                        cx.send(StatusMsg::Done(report));
+                        let report = Phrase::CopiedText(shown(lines.join(", ")));
+                        cx.tell_done(UiText::CopyPath, report);
                         cx.copy(lines.join("\n"));
                     }
                 }
