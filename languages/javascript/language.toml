@@ -13,6 +13,10 @@ imports = ["import_statement"]
 format = "server"
 range_format = true
 
+[names]
+builtin_types = ["any", "bigint", "boolean", "false", "never", "null", "number", "object", "string", "symbol", "this", "true", "undefined", "unknown", "void"]
+import_words = ["import"]
+
 [formatter]
 name = "prettier"
 order = 2

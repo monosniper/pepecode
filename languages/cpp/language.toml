@@ -6,6 +6,11 @@ line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4
 
+[names]
+builtin_types = ["bool", "char", "double", "float", "int", "long", "short", "signed", "size_t", "unsigned", "void", "auto", "char8_t", "char16_t", "char32_t", "false", "nullptr", "true", "wchar_t"]
+separator = "::"
+import_words = ["using"]
+
 [grammar]
 crate = "tree-sitter-cpp"
 version = "0.23.4"

@@ -36,6 +36,18 @@ pub(crate) struct TextRun {
     pub(crate) x: f32,
 }
 
+impl TextRun {
+    /// Адрес ссылки, если она ведёт к месту в файле, а не на страницу.
+    pub(crate) fn file_link(&self) -> Option<&str> {
+        match &self.style {
+            RunStyle::Link(url) => url.starts_with(FILE_SCHEME).then_some(url),
+            _ => None,
+        }
+    }
+}
+
+const FILE_SCHEME: &str = "file://";
+
 /// Строка описания: куски слева направо.
 pub(crate) type TextLine = Vec<TextRun>;
 
@@ -45,6 +57,101 @@ pub(crate) struct TextSetter<'a> {
     pub(crate) fonts: &'a Fonts,
     pub(crate) scale: Scale,
     pub(crate) info_style: InfoStyle,
+}
+
+/// Раскладывает строку кода `text` на строки не шире `max_width`. Подпись, которая не помещается
+/// целиком, стоит как в объявлении: по параметру на строку.
+pub(crate) fn code_lines(
+    (fonts, scale): (&Fonts, Scale),
+    text: &str,
+    max_width: f32,
+) -> Vec<CodeLine> {
+    let indent = &text[..text.len() - text.trim_start().len()];
+    let cell = fonts.width(Face::Mono, " ", scale);
+    let base = fonts.width(Face::Mono, indent, scale);
+    let parameter_left = base + CONTINUATION_INDENT as f32 * cell;
+    let is_long = fonts.width(Face::Mono, text, scale) > max_width;
+    // В узкой карточке отступ параметров занял бы больше половины строки.
+    let is_split = is_long && parameter_left <= max_width / 2.0;
+    let Some(pieces) = is_split.then(|| signature_pieces(text)).flatten() else {
+        return wrap_code((fonts, scale), text, max_width);
+    };
+    let mut lines = Vec::new();
+    for (index, (start, end)) in pieces.iter().copied().enumerate() {
+        let is_parameter = index > 0 && index + 1 < pieces.len();
+        let left = match (index, is_parameter) {
+            (0, _) => 0.0,
+            (_, true) => parameter_left,
+            (_, false) => base,
+        };
+        let piece_lines = wrap_code((fonts, scale), &text[start..end], max_width - left);
+        lines.extend(piece_lines.into_iter().map(|line| CodeLine {
+            start: start + line.start,
+            left: left + line.left,
+            ..line
+        }));
+    }
+    lines.truncate(MAX_LINES);
+
+    lines
+}
+
+/// Куски подписи `text`, байты начала и конца: до скобки параметров вместе с ней, каждый параметр
+/// с запятой и конец с закрывающей скобки. `None` - параметров нет или скобка не закрыта.
+fn signature_pieces(text: &str) -> Option<Vec<(usize, usize)>> {
+    let is_call = |byte: usize| {
+        text[..byte].ends_with(|char: char| char.is_alphanumeric() || "_>".contains(char))
+    };
+    let (open, _) = text.match_indices('(').find(|(byte, _)| is_call(*byte))?;
+    let mut pieces = vec![(0, open + 1)];
+    let mut piece_start = open + 1;
+    let (mut depth, mut quote, mut previous) = (0_usize, None, ' ');
+    for (offset, char) in text[open + 1..].char_indices() {
+        let byte = open + 1 + offset;
+        let before = std::mem::replace(&mut previous, char);
+        if let Some(open_quote) = quote {
+            if char == open_quote && before != '\\' {
+                quote = None;
+            }
+            continue;
+        }
+        match char {
+            '"' => quote = Some(char),
+            // Апостроф в `&'a str` - время жизни, а не строка.
+            '\'' if !matches!(before, '&' | '<') && text[byte + 1..].contains('\'') => {
+                quote = Some(char)
+            }
+            '(' | '[' | '{' | '<' => depth += 1,
+            // Стрелки `->` и `=>` скобку не закрывают.
+            '>' if matches!(before, '-' | '=') => {}
+            ')' if depth == 0 => {
+                pieces.push((piece_start, byte));
+                pieces.push((byte, text.len()));
+                break;
+            }
+            ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                pieces.push((piece_start, byte + 1));
+                piece_start = byte + 1;
+            }
+            _ => {}
+        }
+    }
+    let is_closed = pieces
+        .last()
+        .is_some_and(|&(start, _)| text[start..].starts_with(')'));
+    let trimmed = pieces.into_iter().enumerate().map(|(index, (start, end))| {
+        let piece = &text[start..end];
+        let indent = match index {
+            0 => 0,
+            _ => piece.len() - piece.trim_start().len(),
+        };
+
+        (start + indent, end)
+    });
+    let pieces: Vec<_> = trimmed.filter(|(start, end)| start < end).collect();
+
+    (is_closed && pieces.len() > 2).then_some(pieces)
 }
 
 /// Переносит код `text` на строки не шире `max_width`: после пробелов и запятых. Продолжение
@@ -311,6 +418,66 @@ mod tests {
 
     fn code_width(fonts: &Fonts, text: &str) -> f32 {
         fonts.width(Face::Mono, text, SCALE)
+    }
+
+    /// Подпись, которой мало ширины, стоит по параметру на строку; запятые внутри скобок, строк и
+    /// типов параметров не делят.
+    #[test]
+    fn long_signature_has_a_parameter_per_line() {
+        let fonts = Fonts::new();
+        for (text, expected) in [
+            (
+                "public function getProfile(string $token, ?OriginContext $context = null): OriginProfileInterface",
+                &[
+                    "public function getProfile(",
+                    "string $token,",
+                    "?OriginContext $context = null",
+                    "): OriginProfileInterface",
+                ][..],
+            ),
+            (
+                "fn run<T>(map: HashMap<String, u8>, name: &'a str, call: Fn(u8, u8) -> u8) -> Result<(), Error>",
+                &[
+                    "fn run<T>(",
+                    "map: HashMap<String, u8>,",
+                    "name: &'a str,",
+                    "call: Fn(u8, u8) -> u8",
+                    ") -> Result<(), Error>",
+                ][..],
+            ),
+            (
+                "function join($separator = ', ', array $a = [1, 2], $end = \")\"): string",
+                &[
+                    "function join(",
+                    "$separator = ', ',",
+                    "array $a = [1, 2],",
+                    "$end = \")\"",
+                    "): string",
+                ][..],
+            ),
+        ] {
+            let max_width = code_width(&fonts, &"x".repeat(40));
+            let lines = code_lines((&fonts, SCALE), text, max_width);
+            let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+            assert_eq!(texts, expected);
+            assert!((lines[1].left - code_width(&fonts, "    ")).abs() < 0.1);
+            for line in &lines {
+                assert!(text[line.start..].starts_with(&line.text));
+            }
+            let whole = code_lines((&fonts, SCALE), text, code_width(&fonts, text));
+            assert_eq!(whole.len(), 1, "помещается целиком");
+        }
+        // Скобок с параметрами нет или скобка не закрыта: обычный перенос.
+        for text in [
+            "function name_of_the_symbol(): VeryLongResult",
+            "call(first, second, third, fourth, fifth",
+        ] {
+            let max_width = code_width(&fonts, &"x".repeat(20));
+            assert_eq!(
+                code_lines((&fonts, SCALE), text, max_width),
+                wrap_code((&fonts, SCALE), text, max_width)
+            );
+        }
     }
 
     /// Строка кода переносится по своей ширине, а не по числу символов: таб и иероглиф шире буквы.

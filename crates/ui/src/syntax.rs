@@ -262,6 +262,22 @@ impl HighlightKind {
         }
     }
 
+    /// Имя типа или функции, которые где-то объявлены: не встроенные и не пространство имён.
+    pub fn is_declared_name(self) -> bool {
+        let (scope, base) = SCOPES[self.index()];
+        let is_other = |name: &str| scope == name || scope.starts_with("markup.");
+
+        matches!(base, TYPE | FUNCTION)
+            && ![
+                "namespace",
+                "type.builtin",
+                "function.builtin",
+                "diff.delta",
+            ]
+            .into_iter()
+            .any(is_other)
+    }
+
     pub fn is_string(self) -> bool {
         SCOPES[self.index()].1 == STRING
     }

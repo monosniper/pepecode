@@ -44,6 +44,24 @@ pub fn classes(text: &[u8]) -> Vec<Option<HighlightKind>> {
     classes
 }
 
+/// Ссылки разметки по порядку: текст и адрес.
+pub fn links(source: &str) -> Vec<(String, String)> {
+    let mut links = Vec::new();
+    let mut open_link: Option<(String, String)> = None;
+    for event in Parser::new_ext(source, options()) {
+        match (event, &mut open_link) {
+            (Event::Start(Tag::Link { dest_url, .. }), _) => {
+                open_link = Some((String::new(), dest_url.into_string()));
+            }
+            (Event::Text(part) | Event::Code(part), Some((text, _))) => text.push_str(&part),
+            (Event::End(TagEnd::Link), _) => links.extend(open_link.take()),
+            _ => {}
+        }
+    }
+
+    links
+}
+
 /// Стиль куска текста в предпросмотре.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Style {

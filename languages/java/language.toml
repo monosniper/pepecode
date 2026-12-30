@@ -6,6 +6,11 @@ line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4
 
+[names]
+builtin_types = ["boolean", "byte", "char", "double", "false", "float", "int", "long", "null", "short", "true", "var", "void"]
+import_words = ["import"]
+namespace_word = "package"
+
 [grammar]
 crate = "tree-sitter-java"
 version = "0.23.5"

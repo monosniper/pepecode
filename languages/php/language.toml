@@ -19,6 +19,12 @@ format = "php-cs-fixer"
 hidden = ["<?php"]
 wrapper = ["namespace *", "*{", "}"]
 
+[names]
+builtin_types = ["array", "bool", "boolean", "callable", "double", "false", "float", "int", "integer", "iterable", "list", "mixed", "never", "null", "numeric", "object", "parent", "resource", "scalar", "self", "static", "string", "true", "void"]
+separator = "\\"
+import_words = ["use"]
+namespace_word = "namespace"
+
 # Правит файл на месте, а файл с синтаксической ошибкой пропускает и выходит без ошибки.
 [formatter]
 name = "php-cs-fixer"
