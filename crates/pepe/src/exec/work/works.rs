@@ -15,11 +15,12 @@ use crate::{
         ComponentId, Msg,
         ask::QuestionId,
         component::{Step, withdrawn_msg},
-        view::{WorkId, WorkLook, WorkView},
+        view::{WorkId, WorkView},
         work::RequestId,
     },
     system::System,
 };
+use pepe_ui::draw::parts::WorkLook;
 
 struct Request {
     owner: ComponentId,

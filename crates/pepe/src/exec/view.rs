@@ -4,7 +4,7 @@
 use std::{path::PathBuf, time::Instant};
 
 use pepe_lib::updates::app_version::AppVersion;
-use pepe_ui::text::UiText;
+use pepe_ui::{draw::parts::WorkLook, text::UiText};
 
 use super::{
     ComponentId, ViewReader,
@@ -395,15 +395,6 @@ impl ViewType for RunningVersion {
 pub struct WorkId {
     pub component: ComponentId,
     pub number: u64,
-}
-
-/// Как строка состояния рисует ход работы.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkLook {
-    /// Кольцо; пока доля неизвестна, оно вращается.
-    Ring,
-    /// Значок загрузки, полоса и проценты.
-    Download,
 }
 
 /// Важность работы, по убыванию: из идущих показана самая важная.

@@ -272,9 +272,9 @@
              }
 
 # input.4.52 кодировка под указателем не подсвечена
-@ status/bar.rs
--                if self.hovered == Some(spot) || is_open {
-+                if is_open {
+@ ../../ui/src/draw/parts/status.rs
+-            && (hovered == item.spot || item.is_open)
++            && item.is_open
 
 # input.4.53 свёртка щелчком по значку прокручивает к курсору и молчит
 @ texts/pointer.rs

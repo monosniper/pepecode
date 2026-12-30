@@ -136,7 +136,10 @@ pub use settings::view::{
 };
 pub use settings::{SettingsLayout, SettingsSpot};
 pub use spinner::{SPINNER_FRAMES, spinner};
-pub use status::{STATUS_BAR_HEIGHT, Status, Tone};
+pub use status::{
+    STATUS_BAR_HEIGHT, StatusBarLayout, StatusBarView, StatusItem, StatusNotice, StatusSpot,
+    StatusWork, Tone, WorkLook,
+};
 pub use table::TableText;
 pub use tabs::{
     TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,
