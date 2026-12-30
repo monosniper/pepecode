@@ -188,24 +188,28 @@ impl PopupLayout {
     }
 
     /// Видимые строки: номер, верх от верха полосы строк и высота. Пункты со второй строкой
-    /// сдвигают те, что под ними.
+    /// сдвигают те, что под ними. Полоса выше `visible_count` строк ровно на вторые строки всех
+    /// пунктов, поэтому прокрутка на `scroll_offset` строк доходит до самого конца списка.
     fn visible_row_spans(&self, view: &PopupView) -> Vec<(usize, i32, usize)> {
         let (row_height, height) = self.rows();
-        let mut shift = 0;
-        let rows = visible_rows(view.scroll_offset, row_height, height, view.rows.len());
+        if self.tall_room == 0 {
+            let rows = visible_rows(view.scroll_offset, row_height, height, view.rows.len());
 
-        rows.map(|(index, row_top)| {
-            let extra_height = if view.rows[index].is_tall {
-                self.tall_extra
-            } else {
-                0
-            };
-            let row = (index, row_top + shift, row_height + extra_height);
-            shift += extra_height as i32;
+            return rows
+                .map(|(index, row_top)| (index, row_top, row_height))
+                .collect();
+        }
+        let mut row_top = -(view.scroll_offset * row_height as f64).round() as i32;
+        let mut spans = Vec::new();
+        for (index, row) in view.rows.iter().enumerate() {
+            let own_height = row_height + if row.is_tall { self.tall_extra } else { 0 };
+            if row_top + own_height as i32 > 0 && row_top < height as i32 {
+                spans.push((index, row_top, own_height));
+            }
+            row_top += own_height as i32;
+        }
 
-            row
-        })
-        .collect()
+        spans
     }
 
     /// Подложка строки высотой `height`, верх которой - `top` от верха полосы строк.
@@ -781,6 +785,41 @@ mod tests {
             assert_eq!(row_at(25.0), Some(PopupSpot::Row(1)));
             assert_eq!(row_at(63.0), Some(PopupSpot::Row(1)));
             assert_eq!(row_at(65.0), Some(PopupSpot::Row(2)));
+        }
+    }
+
+    /// Прокрученные строки стоят вплотную, и последняя кончается у низа полосы, где бы ни был
+    /// высокий пункт.
+    #[test]
+    fn scrolled_rows_leave_no_gap_for_the_tall_one() {
+        let (fonts, mut rows) = (Fonts::new(), [PLAIN; 8]);
+        (rows[1].is_tall, rows[1].sub) = (true, "4 строки · rustfmt");
+        let kind = PopupKind::Menu {
+            is_tall: false,
+            tall_rows: 1,
+        };
+        let area = PixelRect {
+            height: 150,
+            ..window_area()
+        };
+        let page = popup_page(&DEFAULT_STYLE, kind, area.height);
+        assert!(page < rows.len());
+        let last_offset = (rows.len() - page) as f64;
+        for step in 0..=20 {
+            let view = PopupView {
+                scroll_offset: last_offset * f64::from(step) / 20.0,
+                ..view(&rows, kind)
+            };
+            let layout = PopupLayout::new((&DEFAULT_STYLE, &fonts), &view, area);
+            let spans = layout.visible_row_spans(&view);
+            for pair in spans.windows(2) {
+                assert_eq!(pair[0].1 + pair[0].2 as i32, pair[1].1);
+            }
+            let (_, top, height) = spans[spans.len() - 1];
+            assert!(top + height as i32 >= layout.rows().1 as i32, "{step}");
+            if step == 20 {
+                assert_eq!(top + height as i32, layout.rows().1 as i32);
+            }
         }
     }
 
