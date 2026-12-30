@@ -23,11 +23,11 @@ use pepe_ui::text::{UiText, t};
 
 use super::{
     Search, edited_revision,
-    line::{SearchLine, SearchMode},
+    line::{SearchLine, SearchMode, StartQuery},
     msg::{GrepStart, SearchMsg},
     open_texts, paint,
     scope::{CHECK_DIRECTORY, ScopeFields},
-    view::TYPING_DELAY,
+    view::{SearchKind, TYPING_DELAY},
 };
 use crate::{
     exec::{
@@ -179,7 +179,7 @@ impl Search {
         if cx.views().project().is_none() {
             return cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
         }
-        let selected_text = self.query_from_selection(cx);
+        let selected_query = self.query_from_selection(SearchKind::Grep, cx);
         self.close_scope_list(cx);
         if let GrepStart::Directory(directory) = &start {
             self.remember_directory(directory, cx);
@@ -202,7 +202,7 @@ impl Search {
             }
             None => std::mem::take(&mut self.saved_search.grep),
         };
-        let text = selected_text.unwrap_or_else(|| grep.last_query.clone());
+        let query = selected_query.unwrap_or_else(|| StartQuery::Former(grep.last_query.clone()));
         let mut grep = ProjectSearch {
             focused_preview: None,
             ..grep
@@ -211,7 +211,7 @@ impl Search {
         let replacement = replace.then(String::new);
         self.open(
             cause,
-            (text, replacement),
+            (query, replacement),
             SearchMode::Grep(Box::new(grep)),
             cx,
         );

@@ -18,8 +18,8 @@ Ctrl+Shift+M | недавние запросы:; строка: Открыть MR
 Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+N | вкладки: a.txt 1*; курсоры: 0:0; строка:; текст: ""
 Ctrl+Alt+N | вкладки: a.txt 1*; курсоры: 0:0; строка:; текст: ""
-Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
-Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "foo" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "foo" [false, false, false] замена в фокусе false
 Ctrl+O | работа: Choosing; фоновая работа:
 Ctrl+Alt+O | работа: Choosing; фоновая работа:
 Ctrl+Shift+O | статус: структуры у этого файла нет

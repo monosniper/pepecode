@@ -64,6 +64,14 @@ impl Field {
         Field(input_field::Field::new(text.into()))
     }
 
+    /// Поле с выделенным целиком текстом `text`: набор его заменяет.
+    pub fn new_selected(text: impl Into<String>) -> Self {
+        let mut field = Field::new(text);
+        field.0.select_all();
+
+        field
+    }
+
     pub fn text(&self) -> &str {
         &self.0.text
     }
