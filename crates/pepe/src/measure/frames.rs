@@ -58,7 +58,7 @@ pub(super) fn frames() -> Vec<Measure> {
         let Some(viewport) = viewport else {
             continue;
         };
-        let (lines, page) = (viewport.total as f64, viewport.rows.len() as f64);
+        let (end, page) = (viewport.max_top, viewport.rows.len() as f64);
         let mut add_measure = |name: &str, times| {
             let name = format!("{kind}, {name}");
             out.push(Measure::of(name, times, BUDGET, Percentile::P99));
@@ -72,7 +72,7 @@ pub(super) fn frames() -> Vec<Measure> {
             let times = (0..FRAMES)
                 .map(|_| {
                     let top = window.top(&path);
-                    let target_top = (top + step) % lines;
+                    let target_top = (top + step) % end;
                     window.timed(|window| window.edit(&path, Command::Scroll(target_top - top)))
                 })
                 .collect();
@@ -96,7 +96,7 @@ pub(super) fn frames() -> Vec<Measure> {
         let times = (0..FRAMES)
             .map(|_| {
                 let top = window.top(&path);
-                let target_top = (top + page) % lines;
+                let target_top = (top + page) % end;
                 window.timed(|window| window.edit(&path, Command::Scroll(target_top - top)))
             })
             .collect();
@@ -104,7 +104,7 @@ pub(super) fn frames() -> Vec<Measure> {
         // Правка в середине файла: сначала при сдвиге к концу строк, затем без сдвига. Правит
         // команда, а не нажатие, поэтому текст за курсором не прокручивается; нажатия замеряет
         // `live`.
-        let middle = (lines / 2.0) as usize;
+        let middle = (viewport.total as f64 / 2.0) as usize;
         let top = window.top(&path);
         window.edit(&path, Command::Scroll(middle as f64 - top));
         let caret_position = TextPosition {

@@ -25,8 +25,15 @@ pub struct TableText<'a> {
     pub first: &'a dyn Fn(usize) -> Option<usize>,
     /// Строка и символ курсора.
     pub position: (usize, usize),
-    /// До какого ряда прокручен текст.
+    /// До какого ряда прокручена таблица.
     pub top: f64,
+}
+
+/// Сколько целых рядов таблицы вместе с шапкой помещается в панели высотой `height`.
+pub fn table_page_rows(height: usize, scale: f32) -> usize {
+    let frame = 2 * (scaled(PANE_PAD, scale) + scaled(1.0, scale));
+
+    height.saturating_sub(frame) / scaled(ROW, scale)
 }
 
 impl Painter<'_> {

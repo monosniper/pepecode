@@ -685,7 +685,7 @@ fn wheel_over_the_markdown_scrolls_the_text() {
         h.wait(1000);
         assert!(text_scroll_top(h) > 0.0);
     });
-    let long_table = format!("{CSV}{}", "3;Сидоров;1\n".repeat(80));
+    let long_table = format!("{CSV}{}", "3;Сидоров;1\n".repeat(80) + "4;последний;1\n");
     in_both_orders(&[("a.csv", &long_table)], |h| {
         h.open("a.csv", false);
         let preview_place = area_place(h, &area(h, "a.csv"));
@@ -697,6 +697,11 @@ fn wheel_over_the_markdown_scrolls_the_text() {
         h.wait(1000);
         let scroll_top = h.see::<Viewport>(&h.path("a.csv")).unwrap().top;
         assert!(scroll_top > 0.0, "колесо над таблицей листает текст");
+        // Строки таблицы выше строк кода, но последняя видна и в ней.
+        assert!(!preview_texts(h, "a.csv").contains(&"последний".to_owned()));
+        h.wheel(middle, 1000.0);
+        h.wait(1000);
+        assert!(preview_texts(h, "a.csv").contains(&"последний".to_owned()));
     });
 }
 

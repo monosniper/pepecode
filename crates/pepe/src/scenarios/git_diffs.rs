@@ -473,6 +473,15 @@ fn comparison_is_scrolled_and_closed() {
         press(h, "End");
         h.wait(1000);
         assert!(has(h, "новая 199"));
+        // Окно выросло: последняя строка остаётся у нижнего края, пустого места под ней нет.
+        let shown = words(h, &page(h)).len();
+        h.resize(1200.0, 1100.0);
+        h.settle();
+        assert!(has(h, "новая 199"));
+        assert!(
+            words(h, &page(h)).len() > shown + 20,
+            "место занято строками"
+        );
         press(h, "Home");
         h.wait(1000);
         assert!(has(h, "старая 0"));

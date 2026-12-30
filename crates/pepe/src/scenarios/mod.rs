@@ -65,6 +65,7 @@ mod project_symbols;
 mod races;
 mod random;
 mod replay;
+mod request_jumps;
 mod requirements;
 mod rescue;
 mod resets;

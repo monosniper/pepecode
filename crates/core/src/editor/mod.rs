@@ -374,7 +374,6 @@ impl Editor {
         (self.caret_position, self.anchor) = (position, position);
         self.other_carets.clear();
         self.folds.clear();
-        self.top = self.top.min((self.buffer.line_count() - 1) as f64);
     }
 
     pub fn indentation(&self) -> Indentation {
@@ -524,9 +523,11 @@ impl Editor {
                 return is_changed;
             }
             Command::Reload(buffer) => {
-                self.reload(buffer);
-                self.shift_gaps(old_revision);
-                self.rewrap();
+                self.keep_top(|editor| {
+                    editor.reload(buffer);
+                    editor.shift_gaps(old_revision);
+                    editor.rewrap();
+                });
                 self.refresh_goal_columns();
 
                 return true;
@@ -569,8 +570,11 @@ impl Editor {
             Command::Saved(state) if !self.has_state(state) => return false,
             Command::Saved(state) => return self.mark_saved(state),
             // Остальные команды меняют курсор или текст и проходят общий конец функции.
-            Command::Fold(head, last) => self.fold(head, last),
-            Command::FoldTall { head, last, rows } => self.fold_tall(head, last, rows),
+            // Свёртка выше экрана не сдвигает то, что на нём видно.
+            Command::Fold(head, last) => self.keep_top(|editor| editor.fold(head, last)),
+            Command::FoldTall { head, last, rows } => {
+                self.keep_top(|editor| editor.fold_tall(head, last, rows))
+            }
             Command::Move { motion, select } => {
                 let keeps_goal = matches!(motion, Motion::Lines(_));
 
@@ -837,6 +841,18 @@ mod tests {
         assert!(!editor.is_dirty() && !editor.apply(Command::Undo));
         editor.apply(Command::SetPath("/x/y.rs".into()));
         assert_eq!(editor.buffer().path(), std::path::Path::new("/x/y.rs"));
+    }
+
+    /// Перечитанный текст ещё ничего не сворачивает: вверху остаётся та же строка, а не тот же ряд.
+    #[test]
+    fn reload_under_a_fold_keeps_the_top_line() {
+        let text = "а\n".repeat(100);
+        let mut editor = Editor::new(buffer("reload-top", &text));
+        editor.apply(Command::Fold(10, 29));
+        editor.apply(Command::Scroll(40.5));
+        assert_eq!(editor.top_position().0.line, 59);
+        editor.apply(Command::Reload(buffer("reload-top", &text)));
+        assert_eq!(editor.top(), 59.5);
     }
 
     #[test]

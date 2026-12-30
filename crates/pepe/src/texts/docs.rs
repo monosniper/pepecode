@@ -38,6 +38,7 @@ impl Texts {
             |block: &&DocBlock| !(block.head + 1..=block.last).contains(&caret_line);
         match change {
             DocblockChange::Render { start } => {
+                let old_rows = editor.rows();
                 let rendered_blocks: Vec<DocBlock> = (blocks.iter())
                     .filter(|block| start && is_outside_caret(block) || is_rendered(editor, block))
                     .cloned()
@@ -47,6 +48,12 @@ impl Texts {
                     false => _ = self.raw_docblocks.entry(path.clone()).or_insert(false),
                 }
                 self.show_rendered(&path, &rendered_blocks, cx);
+                let visible_size = self.visible_size(&path, cx);
+                if let Some(open_text) = self.open_texts.get_mut(&path, cx)
+                    && open_text.editor().rows() != old_rows
+                {
+                    open_text.land_again(visible_size, cx.now);
+                }
             }
             DocblockChange::Toggle(head) => {
                 let Some(block) = blocks.iter().find(|block| block.head == head) else {

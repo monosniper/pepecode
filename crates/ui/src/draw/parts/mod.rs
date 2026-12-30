@@ -137,7 +137,7 @@ pub use settings::view::{
 pub use settings::{SettingsLayout, SettingsSpot};
 pub use spinner::{SPINNER_FRAMES, spinner};
 pub use status::{STATUS_BAR_HEIGHT, Status, Tone};
-pub use table::TableText;
+pub use table::{TableText, table_page_rows};
 pub use tabs::{
     TAB_ROWS, Tab, TabArrow, TabStrip, tab_cross, tab_rects, tab_row_top, tab_slot, tab_spread,
     tab_width,

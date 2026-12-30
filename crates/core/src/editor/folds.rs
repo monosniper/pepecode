@@ -26,6 +26,15 @@ impl Editor {
         }
     }
 
+    /// Скрыта ли строка `line` под другой.
+    pub(super) fn is_hidden(&self, line: usize) -> bool {
+        let index = self.folds.partition_point(|fold| fold.head < line);
+
+        index
+            .checked_sub(1)
+            .is_some_and(|index| line <= self.folds[index].last)
+    }
+
     /// Число рядов экрана до строки `line`, которая не скрыта свёрткой или идёт за концом файла.
     fn rows_before(&self, line: usize) -> usize {
         let wraps = &self.wraps;
@@ -239,6 +248,24 @@ mod tests {
         assert_eq!((editor.folds().len(), editor.rows()), (0, 8));
         // Сворачивать одну строку нечего, и видимое не меняется.
         assert!(!editor.apply(Command::Fold(7, 7)));
+    }
+
+    /// Свёртка над экраном не двигает видимое, а та, что накрыла верх, оставляет свою строку.
+    #[test]
+    fn folding_above_keeps_the_top_of_the_screen() {
+        let mut editor = Editor::new(buffer("fold-top", "а\n".repeat(100)));
+        editor.apply(Command::Scroll(50.5));
+        editor.apply(Command::Fold(10, 29));
+        assert_eq!((editor.top(), editor.line_at(31)), (31.5, 50));
+        let rows = 1;
+        editor.apply(Command::FoldTall {
+            head: 40,
+            last: 99,
+            rows,
+        });
+        assert_eq!((editor.top(), editor.line_at(21)), (21.0, 40));
+        editor.apply(Command::Fold(10, 29));
+        assert_eq!((editor.top(), editor.line_at(40)), (40.0, 40));
     }
 
     #[test]

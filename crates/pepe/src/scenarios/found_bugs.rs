@@ -128,7 +128,7 @@ fn wheel_over_the_status_scrolls_the_text() {
     let number_entry = frame
         .list
         .iter()
-        .find(|entry| entry.what.starts_with("текст \"4\" "));
+        .find(|entry| entry.what.starts_with("текст \"10\" "));
     assert_eq!(
         number_entry.map(|entry| entry.place.unwrap()[1]),
         Some(80.0)
@@ -400,10 +400,12 @@ fn directory_of_a_file_deleted_outside_is_coloured() {
 #[test]
 fn wheel_after_an_outside_delete_keeps_the_text() {
     let frame = last_frame("колесо-после-удаления-снаружи");
-    let line_entry = frame.list.iter().find(|entry| {
-        entry.what.starts_with("текст \"третий\" ") && entry.place.unwrap()[1] == 80.0
-    });
-    assert!(line_entry.is_none(), "{line_entry:?}");
+    let line_entry = frame
+        .list
+        .iter()
+        .find(|entry| entry.what.starts_with("текст \"третий "));
+    assert!(line_entry.is_some());
+    assert_ne!(line_entry.map(|entry| entry.place.unwrap()[1]), Some(80.0));
 }
 
 /// Вопрос о файле пропускает нажатия к строкам ввода, поэтому двойное нажатие на ветку при нём

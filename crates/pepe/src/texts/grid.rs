@@ -16,7 +16,10 @@ use pepe_ui::draw::{
 use super::view::{Grid, Row};
 use crate::{
     exec::view::{Point, Rect},
-    widget::scrollbar,
+    widget::{
+        scroll::{max_top, page_rows},
+        scrollbar,
+    },
 };
 
 /// Границы видимой части длинной строки округляются до ячейки, кратной этому числу и ширине таба.
@@ -85,6 +88,11 @@ impl<'a> RowLayout<'a> {
             width,
             preedit: preedit.map(|text| fonts.lay(Face::Code, text, style.scale)),
         }
+    }
+
+    /// Сколько рядов бывает вверху области высотой `height`: ниже прокрутка не идёт.
+    pub(super) fn top_count(&self, height: usize) -> usize {
+        max_top(self.editor.rows(), page_rows(height, self.grid.line)) + 1
     }
 
     /// Левый край колонок значков.

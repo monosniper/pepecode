@@ -192,8 +192,8 @@ pub struct PausedAnimation {
     decay: f64,
 }
 
-/// Размеры полосы прокрутки: высота области и ряда в пикселях, масштаб и число рядов. У полосы
-/// прокрутки вбок высота - это её ширина, а ряд - один пиксель.
+/// Размеры полосы прокрутки: высота области и ряда в пикселях, масштаб и `rows` - сколько рядов
+/// бывает вверху области. У полосы прокрутки вбок высота - это её ширина, а ряд - один пиксель.
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollbarGeometry {
     pub height: usize,
@@ -207,6 +207,17 @@ impl ScrollbarGeometry {
     pub fn thumb(&self, top: f64) -> Option<(f64, f64)> {
         pepe_ui::draw::scrollbar::thumb_at((top, self.rows), (self.height, self.line), self.scale)
     }
+}
+
+/// Сколько целых рядов высотой `line` помещается в области высотой `height`; хоть один есть всегда.
+pub fn page_rows(height: usize, line: usize) -> usize {
+    (height / line).max(1)
+}
+
+/// Самый нижний верх области, в которой видно `page` рядов из `rows`: последний ряд стоит у её
+/// нижнего края. То, что помещается целиком, не прокручивается.
+pub fn max_top(rows: usize, page: usize) -> usize {
+    rows.saturating_sub(page)
 }
 
 #[derive(Debug, Default)]
@@ -334,8 +345,7 @@ impl Scroll {
     ) -> f64 {
         let drawn_position = position + self.stop(position, now);
         let visible_top = drawn_position + follow_caret(row as f64, drawn_position, max, page, 0.0);
-        let top = landing_top(row, max as usize + 1, page as usize, visible_top, center)
-            .unwrap_or(visible_top);
+        let top = landing_top(row, max, page as usize, visible_top, center).unwrap_or(visible_top);
         if top != drawn_position {
             self.last_scroll = Some(now);
         }

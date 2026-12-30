@@ -600,8 +600,9 @@ impl Editor {
         });
     }
 
-    /// Меняет разрывы строк и ставит верх области просмотра на прежнее место текста.
-    pub(super) fn keep_top(&mut self, change: impl FnOnce(&mut Self)) {
+    /// Меняет ряды и ставит верх области просмотра на прежнее место текста, а если его строку при
+    /// этом свернули - на строку, под которой она скрыта. Возвращает ответ `change`.
+    pub(super) fn keep_top<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
         let (top_position, row_part) = self.top_position();
         // Ряды высокой строки и пустые под строкой с местами текста не связаны: верх остаётся на том
         // же расстоянии от строки.
@@ -609,9 +610,17 @@ impl Editor {
         let row_in_line = (self.top.floor() as usize).saturating_sub(self.row_of(line));
         let has_text = !self.is_tall(line) && row_in_line <= self.breaks(line).len();
         let tall_row = if has_text { 0 } else { row_in_line };
-        change(self);
-        let top = (self.row_at(top_position) + tall_row) as f64 + row_part;
+        let result = change(self);
+        // Перечитанный текст бывает короче прежнего.
+        let top_position = self.clamp(top_position);
+        let line = top_position.line;
+        let top = match self.is_hidden(line) {
+            true => self.row_of(line) as f64,
+            false => (self.row_at(top_position) + tall_row) as f64 + row_part,
+        };
         self.top = top.min((self.rows() - 1) as f64);
+
+        result
     }
 
     /// Ширина переноса и ширина таба в ячейках.
@@ -1008,6 +1017,7 @@ mod tests {
             last: 6,
             rows: 6,
         });
+        editor.apply(Command::Scroll(7.5 - editor.top()));
         editor.apply(Command::Inlays(vec![inlay(1)]));
         assert_eq!(editor.top(), 8.5);
     }

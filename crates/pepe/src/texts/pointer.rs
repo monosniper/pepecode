@@ -39,7 +39,10 @@ use crate::{
     panes::view::text_area,
     popup::msg::{Anchor, PopupMsg},
     vcs::view::{ComparedCommit, is_in_request},
-    widget::{scroll::ScrollbarGeometry, scrollbar},
+    widget::{
+        scroll::{ScrollbarGeometry, max_top, page_rows},
+        scrollbar,
+    },
 };
 
 /// Левый и правый край значка или подписи от края области.
@@ -273,8 +276,9 @@ impl OpenText {
     ) -> Option<usize> {
         let (editor, area) = (self.editor(), rect.area());
         let point = ((at.x - rect.x) as f32, (at.y - rect.y) as i32);
+        let top_count = self.scrollbar(rect, views).rows;
         let is_on_mark = |line: usize| {
-            let row = (editor.row_of(line), editor.rows());
+            let row = (editor.row_of(line), top_count);
 
             scrollbar::is_on_mark(views.style(), (area.width, area.height), row, point)
         };
@@ -291,11 +295,13 @@ impl OpenText {
 
     /// Размеры полосы прокрутки области `rect`.
     fn scrollbar(&self, rect: Rect, views: &ViewReader) -> ScrollbarGeometry {
+        let (height, line) = (rect.area().height, views.style().line());
+
         ScrollbarGeometry {
-            height: rect.area().height,
-            line: views.style().line(),
+            height,
+            line,
             scale: views.style().scale.ui,
-            rows: self.editor().rows(),
+            rows: max_top(self.editor().rows(), page_rows(height, line)) + 1,
         }
     }
 
