@@ -110,6 +110,9 @@ pub fn commit(directory: &Path, message: &str) {
 fn run_git(directory: &Path, arguments: &[&str]) {
     // Время правки строк видно в сводке `Vcs`, поэтому коммит во всех прогонах один и тот же.
     let output = std::process::Command::new("git")
+        // Настройки машины (подпись коммитов, свои хуки) обстановке мешают.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
         .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
         .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])

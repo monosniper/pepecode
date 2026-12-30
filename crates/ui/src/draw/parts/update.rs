@@ -555,6 +555,7 @@ mod tests {
             let place = layout.place(painter, (1200.0, 690.0));
             assert_eq!(place.left + place.width, 1200 - 18);
             assert_eq!(place.top + place.height, 690 - 12);
+            // Плашка больше окна: её угол с заголовком виден, остальное уходит за край.
             let narrow = layout.place(painter, (300.0, 50.0));
             assert_eq!((narrow.left, narrow.top), (0, 0));
         });

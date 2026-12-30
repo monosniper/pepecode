@@ -105,7 +105,10 @@ fn stub_of_an_lfs_file_fits_a_low_pane() {
         pointer_label: "Указатель на диске",
         pointer,
     };
-    let sizes = [220, 260, 300, 450, 800].map(|height| (600, height));
+    let heights = [220, 260, 300, 450, 800];
+    let sizes = [220, 600]
+        .into_iter()
+        .flat_map(|width| heights.map(|height| (width, height)));
     let texts = [view.title, view.pointer_label, "size 5"];
     fits_everywhere(sizes, &texts, |painter, size| {
         LfsLayout::new(painter, size, &view).paint(painter, &view, None);

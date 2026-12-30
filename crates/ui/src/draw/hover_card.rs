@@ -493,13 +493,14 @@ mod tests {
     #[test]
     fn hidden_code_does_not_widen_the_card() {
         let long_line = "x".repeat(100);
+        let fonts = Fonts::new();
         let width_of = |place: usize| {
             let code = (0..=MAX_LINES).map(|index| InfoRow {
                 text: if index == place { &long_line } else { "a" },
                 colors: &[],
                 code: true,
             });
-            let look = (Scale::DEFAULT, &Fonts::new());
+            let look = (Scale::DEFAULT, &fonts);
 
             HoverCard::lay(&code.collect::<Vec<_>>(), None, (2000, 1000), look)
                 .unwrap()

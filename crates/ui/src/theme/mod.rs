@@ -408,6 +408,27 @@ mod tests {
     use crate::syntax::HighlightKind;
 
     #[test]
+    fn names_of_file_kinds_stand_in_their_order() {
+        assert_eq!(FileKind::Shell as usize + 1, FILE_KINDS.len());
+        for (kind, name) in [
+            (FileKind::Php, "php"),
+            (FileKind::Script, "script"),
+            (FileKind::Json, "json"),
+            (FileKind::Markdown, "markdown"),
+            (FileKind::Style, "style"),
+            (FileKind::Markup, "markup"),
+            (FileKind::Rust, "rust"),
+            (FileKind::Config, "config"),
+            (FileKind::Sql, "sql"),
+            (FileKind::Image, "image"),
+            (FileKind::Archive, "archive"),
+            (FileKind::Shell, "shell"),
+        ] {
+            assert_eq!(FILE_KINDS[kind as usize], name);
+        }
+    }
+
+    #[test]
     fn style_colors_scopes_by_their_longest_known_prefix() {
         let idea_style = STYLES.iter().find(|(name, _)| *name == "idea").unwrap().1;
         let theme = Theme::DARK.styled(idea_style);

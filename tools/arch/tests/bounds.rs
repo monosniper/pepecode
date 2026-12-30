@@ -634,11 +634,21 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// Каталог, который удаляется и после упавшего теста.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Нарушения, которые проверка нашла в дереве `VALID_SOURCES` с правкой `edit`: "Н1:строка файла"
 /// через пробел. Если файл не тот, что правился, перед нарушением стоит его путь.
 fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     let name = format!("pepe-arch-{}-{number}", std::process::id());
-    let root: PathBuf = std::env::temp_dir().join(name);
+    let directory = Removed(std::env::temp_dir().join(name));
+    let root = &directory.0;
     for (file, text) in VALID_SOURCES {
         let text = match edit {
             Some((edited_file, old_text, new_text)) if edited_file == *file => {
@@ -651,9 +661,7 @@ fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let report = check(&root);
-    fs::remove_dir_all(&root).unwrap();
-    let errors = report.unwrap().errors;
+    let errors = check(root).unwrap().errors;
 
     let edited_file = edit.map(|(file, ..)| match file.strip_prefix("../") {
         Some(file) => format!("crates/{file}"),
@@ -676,10 +684,16 @@ fn ok_is_clean() {
 
 #[test]
 fn each_fixture_gives_its_error() {
+    let mut mismatches = Vec::new();
     for (number, (file, old_text, new_text, expected_violations)) in VIOLATIONS.iter().enumerate() {
         let violations = errors(number + 1, Some((file, old_text, new_text)));
-        assert_eq!(violations, *expected_violations, "{file}: {new_text}");
+        if violations != *expected_violations {
+            mismatches.push(format!(
+                "{file}: {new_text}\n  нашлось: {violations}\n  надо: {expected_violations}"
+            ));
+        }
     }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     for rule in RULES {
         assert!(
             VIOLATIONS

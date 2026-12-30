@@ -605,6 +605,7 @@ mod tests {
                         .iter()
                         .all(|it| it.left >= 0.0 && it.left + it.width <= 300.0)
                 );
+                assert!(texts.iter().all(|it| (0..400).contains(&it.top)));
             },
         );
         with_texts(

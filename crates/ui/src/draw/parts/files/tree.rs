@@ -218,4 +218,52 @@ mod tests {
         assert_eq!(color("/p/vendor", false), foreign, "папки не красятся");
         assert_eq!(color("/p/vendor/b", true), foreign);
     }
+
+    /// Соседний каталог с тем же началом имени в замечания каталога не входит.
+    #[test]
+    fn problems_of_a_directory_are_those_of_its_files() {
+        let flagged = [
+            ("src/a.rs", false),
+            ("src/deep/b.rs", true),
+            ("src2/c.rs", true),
+            ("src3/d.rs", false),
+        ]
+        .map(|(path, is_error)| (PathBuf::from(path), is_error));
+        let worst =
+            |path: &str, is_dir: bool| worst_problem_under(&flagged, Path::new(path), is_dir);
+        assert_eq!(worst("src", true), Some(true));
+        assert_eq!(worst("src3", true), Some(false));
+        assert_eq!(worst("src/a.rs", false), Some(false));
+        assert_eq!(worst("src", false), None);
+        assert_eq!(worst("sr", true), None);
+    }
+
+    #[test]
+    fn field_and_its_error_move_the_rows_below() {
+        let rows = |creates_folder: bool, error: Option<&str>| {
+            let input = InputView {
+                text: "",
+                caret: None,
+                selection: None,
+                preedit: None,
+            };
+            let edit = TreeEdit {
+                at: 1,
+                creates_folder,
+                depth: 0,
+                input,
+                error,
+            };
+
+            [0, 1, 2, 3].map(|line| match edit.row_content(line) {
+                RowContent::Node(index) => index.to_string(),
+                RowContent::New => "поле".into(),
+                RowContent::Error => "ошибка".into(),
+            })
+        };
+        assert_eq!(rows(false, None), ["0", "1", "2", "3"], "переименование");
+        assert_eq!(rows(true, None), ["0", "поле", "1", "2"]);
+        assert_eq!(rows(false, Some("занято")), ["0", "1", "ошибка", "2"]);
+        assert_eq!(rows(true, Some("занято")), ["0", "поле", "ошибка", "1"]);
+    }
 }
