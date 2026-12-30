@@ -1,10 +1,19 @@
-use std::{path::PathBuf, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use pepe_lib::session::file_view_states::FileViewState;
 
-use crate::exec::{
-    ComponentId, SinglePublisher, ViewType,
-    view::{AreaId, AreaKey},
+use crate::{
+    changes::view::UnfoldedLinesView,
+    exec::{
+        ComponentId, SinglePublisher, ViewType,
+        view::{AreaId, AreaKey},
+    },
+    vcs::msg::PanelView,
 };
 
 /// Не чаще чем раз в это время записываются окно и сеанс.
@@ -46,4 +55,32 @@ impl ViewType for ClosedFileState {
     type Publisher = SinglePublisher<super::Session>;
     type Id = PathBuf;
     type Value = FileViewState;
+}
+
+/// Каким открытый запрос на слияние оставили в прошлый раз. У запроса, который ещё не смотрели, всё
+/// пусто.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedReviewView {
+    pub link: String,
+    /// Встанет хотя бы одна вкладка.
+    pub has_tabs: bool,
+    /// Файл, показанный в активной панели.
+    pub shown_path: Option<PathBuf>,
+    /// Показанная вкладка панели файлов; `None` - дерево проекта или свёрнутая панель.
+    pub panel: Option<PanelView>,
+    /// Директории, свёрнутые в списке файлов запроса; `None` - список не показывали.
+    pub collapsed_folders: Option<BTreeSet<String>>,
+    /// Вкладки файлов, которые запрос менял.
+    pub changed_tabs: BTreeSet<PathBuf>,
+    /// Развёрнутые строки файлов, чьё сравнение показывали.
+    pub unfolded: Arc<BTreeMap<PathBuf, UnfoldedLinesView>>,
+}
+
+/// Вид есть, когда просмотр прочитан, и до того, как запрос закроют.
+pub struct SavedReview;
+
+impl ViewType for SavedReview {
+    type Publisher = SinglePublisher<super::Session>;
+    type Id = ();
+    type Value = SavedReviewView;
 }
