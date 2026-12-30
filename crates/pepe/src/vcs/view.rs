@@ -142,7 +142,12 @@ pub struct OpenedRequestView {
     /// Проект, который вернётся, когда запрос закроют.
     pub home: PathBuf,
     pub worktree: PathBuf,
+    pub link: String,
+    /// Последний коммит запроса.
+    pub head: String,
     pub files: Arc<Vec<ReviewedFile>>,
+    /// Директории, свёрнутые в списке файлов; `None` - список ещё не показывали.
+    pub collapsed_folders: Option<BTreeSet<String>>,
 }
 
 pub struct OpenedRequest;

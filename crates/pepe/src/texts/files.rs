@@ -6,7 +6,6 @@ use pepe_core::{Buffer, Command, IndentationLayer};
 use pepe_lib::{
     files::untitled::{free_untitled_path, is_untitled},
     infra::util::{path_after_move, relative},
-    session::file_view_states::FileViewState,
 };
 use pepe_ui::text::{Phrase, UiText, shown, t};
 
@@ -645,7 +644,7 @@ impl Texts {
             if let Some(wraps) = open_text.wraps {
                 self.wraps.insert(path.clone(), wraps);
             }
-            let (path, view_state) = (path.clone(), FileViewState::of(open_text.editor()));
+            let (path, view_state) = (path.clone(), open_text.view_state());
             let root = self.root.clone().unwrap_or_default();
             cx.emit(TextsEvent::Closed {
                 path,
