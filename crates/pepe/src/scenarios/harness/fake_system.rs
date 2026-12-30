@@ -14,7 +14,10 @@ use pepe_core::{Buffer, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     config::settings::{self, SettingsWrite},
     files::{RestoreError, Trash, disk::save, file_ops},
-    infra::failure::{Failure, not_started},
+    infra::{
+        failure::{Failure, not_started},
+        log,
+    },
     lsp::{registry::ServerEntry, server_progress::WorkTokens},
     platform::environment,
     search::{
@@ -446,6 +449,10 @@ impl System for FakeSystem {
 
     fn forget_rescued(&self, copies: &[PathBuf]) {
         copies.iter().for_each(|copy| remove_copy(copy));
+    }
+
+    fn journal(&self) -> Option<PathBuf> {
+        Some(self.dir.join(log::FILE_NAME))
     }
 
     fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, Failure> {

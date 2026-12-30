@@ -269,6 +269,7 @@ impl ComputeView<Works> for WaitingQuestions {
             since,
             percent: None,
             can_stop: false,
+            steps: None,
         };
         let servers: Vec<_> = views.ids::<ServerActivity>().collect();
         let mut works: Vec<WorkView> = (servers.into_iter())
@@ -280,8 +281,16 @@ impl ComputeView<Works> for WaitingQuestions {
                     false => (UiText::WorkReferencing, WorkRank::Background),
                 };
 
+                let steps = || {
+                    let name = pepe_lib::lsp::server_name(server).unwrap_or_default();
+                    let works = activity.works.as_deref().unwrap_or_default();
+
+                    format!("{name} {works}").into()
+                };
+
                 Some(WorkView {
                     percent: activity.percent,
+                    steps: pepe_lib::infra::log::is_debug().then(steps),
                     ..work(activity.process.into(), label, rank, since)
                 })
             })

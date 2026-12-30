@@ -175,5 +175,5 @@ pub(super) fn works<'a>(views: &'a ViewReader) -> impl Iterator<Item = &'a WorkV
 pub(crate) fn shown_work(views: &ViewReader) -> Option<WorkView> {
     works(views)
         .min_by_key(|work| (work.rank, work.since))
-        .copied()
+        .cloned()
 }

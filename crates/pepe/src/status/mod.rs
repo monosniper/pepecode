@@ -38,10 +38,13 @@ use crate::{
         input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input, TooltipContent, TooltipText},
         view::{Area, AreaId, AreaKind, AreaView, Place, PlaceId, Point, Project, Rect, WorkId},
         views_from_state,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     texts::msg::{OpenParams, TextsMsg},
     widget::with_measuring_pen,
 };
+
+const JOURNAL: RequestSlot = RequestSlot::new("journal");
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
 const NOTICE_DEADLINE: &str = "конец сообщения";
@@ -70,7 +73,6 @@ pub struct Status {
     last_detail: Option<LastDetail>,
     /// С какого времени без перерыва показан значок работы: от него считаются кадры вращения.
     indicator_since: Option<Instant>,
-    journal: Option<PathBuf>,
     /// Показанная работа, о которой сказано в журнале; только в режиме отладки.
     logged_work: Option<LoggedWork>,
     /// Корень открытого проекта: сообщения о делах прежнего здесь ни к чему.
@@ -141,7 +143,6 @@ impl Default for Status {
             output: TrackedMap::default(),
             last_detail: None,
             indicator_since: None,
-            journal: None,
             logged_work: None,
             project: PathBuf::new(),
             notice_ends_at: None,
@@ -185,12 +186,8 @@ impl Status {
     fn notify_internal_error(&mut self, cx: &mut Cx<Self>) {
         let text = UiText::InternalError;
         let origin = Origin::new(ComponentId::Status, text);
-        let detail = self.journal.clone().map(|path| Detail::File {
-            button: UiText::OpenJournal,
-            path,
-        });
         let notice = Notice {
-            detail,
+            detail: Some(Detail::Journal),
             ..Notice::new(origin, Tone::Error, text)
         };
         self.notify(notice, cx);
@@ -216,19 +213,34 @@ impl Status {
         }
     }
 
-    /// Показывает подробности сообщения `title`: вывод - в окошке, файл - вкладкой.
+    /// Показывает подробности сообщения `title`: вывод - в окошке, журнал - вкладкой.
     fn show_detail(&mut self, title: Wording, detail: Detail, cx: &mut Cx<Self>) {
         match detail {
             Detail::Output { text, .. } => self.show_output(ShownOutput::new(title, text), cx),
-            Detail::File { path, .. } => cx.send(TextsMsg::Open {
-                path,
-                at: None,
-                params: OpenParams {
-                    show: true,
-                    ..OpenParams::default()
-                },
-            }),
+            Detail::Journal => {
+                let query = Query::new(WorkQueue::Reads, |system| system.journal());
+                cx.query(query.in_slot(JOURNAL), |answer| {
+                    StatusMsg::JournalFound(match answer {
+                        Answer::Cached(path) | Answer::Fresh(path) => path,
+                        Answer::Failed => None,
+                    })
+                });
+            }
         }
+    }
+
+    fn open_journal(&mut self, path: Option<PathBuf>, cx: &mut Cx<Self>) {
+        let Some(path) = path else {
+            return self.notify_own(Tone::Plain, UiText::NoHome, cx);
+        };
+        cx.send(TextsMsg::Open {
+            path,
+            at: None,
+            params: OpenParams {
+                show: true,
+                ..OpenParams::default()
+            },
+        });
     }
 
     fn show_last_detail(&mut self, cx: &mut Cx<Self>) {
@@ -391,11 +403,7 @@ impl Component for Status {
             StatusMsg::Withdraw(origin) => self.withdraw(|it| *it == origin, cx),
             StatusMsg::ShowOutput(shown) => self.show_output(shown, cx),
             StatusMsg::ShowLastDetail => self.show_last_detail(cx),
-            StatusMsg::Clear => self.clear_notice(cx),
-            StatusMsg::Journal(path) => self.journal = Some(path),
-            StatusMsg::Show(text) => self.notify(Notice::raw(Tone::Plain, text), cx),
-            StatusMsg::Fail(text) => self.notify(Notice::raw(Tone::Error, text), cx),
-            StatusMsg::Done(text) => self.notify(Notice::raw(Tone::Done, text), cx),
+            StatusMsg::JournalFound(path) => self.open_journal(path, cx),
         }
     }
 
@@ -420,7 +428,6 @@ impl Component for Status {
             Event::Exec(ExecEvent::ActionRefused(reason)) => {
                 self.notify_own(Tone::Plain, *reason, cx);
             }
-            Event::Exec(ExecEvent::LanguageChanged) => self.clear_notice(cx),
             _ => {}
         }
     }
@@ -560,7 +567,6 @@ impl Component for Status {
             messages: std::mem::take(&mut self.messages),
             toasts: std::mem::take(&mut self.toasts),
             output: std::mem::take(&mut self.output),
-            journal: self.journal.take(),
             project: std::mem::take(&mut self.project),
             works: std::mem::take(&mut self.works),
             ..Status::default()

@@ -1310,7 +1310,7 @@ fn outdated_branch(name: &str, setup: impl FnOnce(&Path)) -> LoopFixture {
 }
 
 fn git_work(exec: &Exec) -> Option<WorkView> {
-    exec.read::<Works>(&ComponentId::Vcs)?.first().copied()
+    exec.read::<Works>(&ComponentId::Vcs)?.first().cloned()
 }
 
 fn head_subject(project: &LoopFixture) -> String {

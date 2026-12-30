@@ -197,6 +197,8 @@ pub trait System: Trash + Send + Sync {
     fn rescued_files(&self, root: &Path) -> RescuedFiles;
     /// Удаляет копии `copies`, найденные `rescued_files`.
     fn forget_rescued(&self, copies: &[PathBuf]);
+    /// Файл журнала редактора; `None` - каталога состояния нет.
+    fn journal(&self) -> Option<PathBuf>;
     /// Читает файл каталога состояния; `name` - путь от него. `None` - нет каталога или файла,
     /// ошибка - файл есть, но не прочитан: с ней возвращается текст отказа.
     fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, Failure>;

@@ -120,7 +120,6 @@ fn main() -> ExitCode {
     for problem in problems.iter().chain(&settings.unknown_keys) {
         log!("{problem}");
     }
-    let log_path = state.as_ref().map(|state| state.join("pepe.log"));
     let home = pepe_lib::platform::home();
     let display_path = (settings_file.as_deref())
         .map(|settings_file| {
@@ -144,9 +143,6 @@ fn main() -> ExitCode {
                 exec.send(StatusMsg::Notify(Notice::new(origin, Tone::Plain, problem)));
             }
             exec.send(UpdatesMsg::Start);
-            if let Some(path) = log_path {
-                exec.send(StatusMsg::Journal(path));
-            }
             if let Some(path) = launch.file {
                 let params = OpenParams {
                     show: true,

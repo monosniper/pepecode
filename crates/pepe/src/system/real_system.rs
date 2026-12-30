@@ -252,6 +252,10 @@ impl System for RealSystem {
         copies.iter().for_each(|copy| remove_copy(copy));
     }
 
+    fn journal(&self) -> Option<PathBuf> {
+        self.state.as_ref().map(|state| state.join(log::FILE_NAME))
+    }
+
     fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, Failure> {
         store::read_state(self.state.as_deref(), name)
     }

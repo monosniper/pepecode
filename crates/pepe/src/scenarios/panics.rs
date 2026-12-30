@@ -374,11 +374,11 @@ fn fail_write(h: &mut Harness) {
     h.key("Ctrl+S");
     h.settle();
     h.no_writes(false);
-    h.exec.send(StatusMsg::Show("сказано".into()));
+    h.tell(Tone::Plain, "сказано");
 }
 
 fn show_error(h: &mut Harness) {
-    h.exec.send(StatusMsg::Fail("отказ".into()));
+    h.tell(Tone::Error, "отказ");
 }
 
 /// Показывает сообщение, которое гаснет само.

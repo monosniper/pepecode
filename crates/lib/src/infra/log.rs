@@ -15,6 +15,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Файл журнала в каталоге состояния.
+pub const FILE_NAME: &str = "pepe.log";
+
 /// Размер файла лога, после которого он начинается заново; прежний остаётся рядом как `.old`.
 const MAX_LOG_SIZE: u64 = 1 << 20;
 
@@ -70,7 +73,7 @@ fn max_size() -> u64 {
     }
 }
 
-/// Запускает поток, который пишет лог в файл `pepe.log` каталога состояния `state`, чтобы UI-поток
+/// Запускает поток, который пишет лог в файл `FILE_NAME` каталога состояния `state`, чтобы UI-поток
 /// не ждал диска.
 pub fn start(state: Option<PathBuf>) {
     let (writer, messages) = mpsc::channel();
@@ -80,11 +83,11 @@ pub fn start(state: Option<PathBuf>) {
     if is_debug() {
         let real_state = state.as_deref().and_then(|state| state.canonicalize().ok());
         let directories = state.iter().chain(&real_state);
-        let files = directories.flat_map(|it| [it.join("pepe.log"), it.join("pepe.log.old")]);
+        let files = directories.flat_map(|it| [it.join(FILE_NAME), it.join("pepe.log.old")]);
         let _ = FILES.set(files.collect());
     }
     crate::infra::panics::spawn(crate::infra::panics::LOG_THREAD, move || {
-        let path = state.map(|state| state.join("pepe.log"));
+        let path = state.map(|state| state.join(FILE_NAME));
         let reopen = || path.as_deref().and_then(|path| open(path, max_size()));
         let mut file = reopen();
         for message in messages {

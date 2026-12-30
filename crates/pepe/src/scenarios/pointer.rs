@@ -9,7 +9,7 @@ use pepe_lib::{
     editor::scroll::{BAR_FADE, BAR_VISIBLE_TIME, PINCH_STEP},
 };
 use pepe_ui::{
-    draw::{FONT_SIZE, MethodIcon, TextDecorations},
+    draw::{FONT_SIZE, MethodIcon, TextDecorations, parts::Tone},
     text::UiText,
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -29,7 +29,6 @@ use crate::{
         view::{AreaId, AreaKey, EDITOR, Point, Rect, Tooltip, WindowView},
     },
     layout::view::{FilesPanelWidth, MIN_PANEL_WIDTH, PANE_CORNERS, WINDOW_BACKGROUND},
-    status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
 
@@ -922,7 +921,7 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
             h.exec.pinch(PINCH_STEP, TouchPhase::Moved);
         }
         assert_eq!(code_size(h), *FONT_SIZES.end(), "предел");
-        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.tell(Tone::Plain, "сказано");
         h.exec.pinch(PINCH_STEP, TouchPhase::Moved);
         assert_eq!(h.notice().unwrap().0, "сказано", "менять нечего");
     });
