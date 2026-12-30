@@ -285,3 +285,8 @@
 @ exec/component.rs
 -        is_action && area.is_none_or(|area| area.component != component)
 +        is_action && area.is_some_and(|area| area.component != component)
+
+# status_bar.9.10 подсказка сообщения не говорит, что откроет нажатие
+@ status/mod.rs
+-                tooltip: self.detail_tooltip(anchor, now, views),
++                tooltip: self.detail_tooltip(anchor, now, views).filter(|_| false),

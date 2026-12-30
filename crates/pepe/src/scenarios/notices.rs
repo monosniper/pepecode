@@ -13,7 +13,8 @@ use super::{
 use crate::{
     exec::{
         ComponentId,
-        view::{AreaId, AreaKey},
+        input::{TOOLTIP_DELAY, TooltipText},
+        view::{AreaId, AreaKey, Tooltip},
     },
     session::msg::SessionMsg,
     status::{
@@ -165,6 +166,16 @@ fn details_outlive_the_message() {
         assert_eq!(h.notice(), Some((t(UiText::NoErrorDetails), Tone::Plain)));
 
         notify(h, failure(UiText::WorkFetching, UiText::FetchFailed));
+        let point = h.label(&STATUS_AREA, t(UiText::FetchFailed));
+        h.exec.move_pointer(point);
+        h.advance_and_wake(TOOLTIP_DELAY);
+        let tooltip = h.see::<Tooltip>(&()).cloned().flatten().unwrap();
+        let label = t(UiText::GitOutputButton).into();
+        assert_eq!(
+            tooltip.text,
+            TooltipText::Text(label),
+            "что откроет нажатие"
+        );
         h.click_label(&STATUS_AREA, t(UiText::FetchFailed));
         assert!(h.is_visible(&OUTPUT));
         h.key("Esc");

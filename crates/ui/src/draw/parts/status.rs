@@ -184,6 +184,8 @@ pub struct StatusBarLayout {
     counters_left: f32,
     request: (f32, f32),
     notice: (f32, f32),
+    /// Поместилось ли сообщение целиком.
+    is_notice_whole: bool,
     work: (f32, f32),
     mark: Option<(f32, f32)>,
     items: Vec<ItemPlace>,
@@ -279,6 +281,7 @@ impl StatusBarLayout {
 
             edges
         });
+        let mut is_notice_whole = true;
         let notice = view.notice.map_or((left, left), |notice| {
             let icon_room = match notice.tone {
                 Tone::Plain => 0.0,
@@ -288,6 +291,7 @@ impl StatusBarLayout {
             };
             let notice_width = icon_room + painter.width(Face::Caption, notice.text);
             let edges = fitted(left, notice_width, work_left);
+            is_notice_whole = left + notice_width <= work_left;
             if notice.is_clickable {
                 spots.push((StatusSpot::Notice, whole_height(edges)));
             }
@@ -321,6 +325,7 @@ impl StatusBarLayout {
             counters_left,
             request,
             notice,
+            is_notice_whole,
             work,
             mark,
             items,
@@ -335,6 +340,11 @@ impl StatusBarLayout {
         let mut spots = self.spots.iter();
 
         spots.find_map(|(spot, rect)| rect.contains(at).then_some(*spot))
+    }
+
+    /// Видно ли сообщение целиком: у обрезанного подсказка - его полный текст.
+    pub fn is_notice_whole(&self) -> bool {
+        self.is_notice_whole
     }
 
     /// Место части `spot`.

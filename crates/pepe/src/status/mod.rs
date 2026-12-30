@@ -12,7 +12,7 @@ use std::{path::PathBuf, time::Instant};
 
 use msg::{Detail, Notice, Origin, ShownOutput, StatusEvent, StatusMsg};
 use output::{OUTPUT_AREA, Output};
-use pepe_lib::infra::log;
+use pepe_lib::infra::{log, secrets::without_secrets};
 use pepe_ui::{
     draw::{
         self, DrawList, UiStyle,
@@ -158,6 +158,9 @@ impl Status {
         log!("сообщение: {}", notice.text);
         self.withdraw(|origin| *origin == notice.origin, cx);
         if let Some(detail) = &notice.detail {
+            if let Detail::Output { text, .. } = detail {
+                log!("подробности: {}", without_secrets(text));
+            }
             self.last_detail = Some(LastDetail {
                 title: notice.text.clone(),
                 detail: detail.clone(),
@@ -325,6 +328,23 @@ impl Status {
         })
     }
 
+    /// Подсказка сообщения: что откроет нажатие. Обрезанному подсказка с полным текстом нужнее.
+    fn detail_tooltip(
+        &self,
+        anchor: Rect,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<TooltipContent> {
+        let label = views.read::<BarNotice>(&())?.as_ref()?.detail?;
+        let bar = views.place(&STATUS_AREA)?.1.rect;
+        let is_whole = self.with_bar(bar, now, views, |_, layout| layout.is_notice_whole());
+
+        is_whole.then(|| TooltipContent {
+            text: TooltipText::Text(t(label).into()),
+            anchor,
+        })
+    }
+
     /// Нажата часть `spot`; сведения разбирает тот, кто их публикует.
     fn press(&mut self, spot: HitSpot, cx: &mut Cx<Self>) {
         let views = cx.views();
@@ -489,9 +509,10 @@ impl Component for Status {
                 }),
                 ..HitInfo::default()
             },
-            Some((StatusSpot::Notice, _)) => HitInfo {
+            Some((StatusSpot::Notice, anchor)) => HitInfo {
                 spot: HitSpot::Notice,
                 cursor_icon: CursorIcon::Pointer,
+                tooltip: self.detail_tooltip(anchor, now, views),
                 ..HitInfo::default()
             },
             // Если список или меню, которое часть открывает, уже раскрыто, нажатие туда же
