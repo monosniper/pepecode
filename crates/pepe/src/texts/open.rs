@@ -1,23 +1,25 @@
 //! Открытый текст: его редактор, прокрутка, раскладка рядов и опубликованные виды.
 
-use crate::search::view::Prompt;
-use crate::status::view::StatusParts;
-use pepe_core::{IndentStyle, Indentation};
-use pepe_ui::draw::parts::{StatusPart, StatusSlot};
-use pepe_ui::text::{CountNoun, Phrase, shown};
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
 
 use pepe_core::{
-    Buffer, Command, Editor, Gap, IndentationLayer, TextPosition, WrappedLines, shifted_fold,
+    Buffer, Command, Editor, Gap, IndentStyle, Indentation, IndentationLayer, TextPosition,
+    WrappedLines, shifted_fold,
 };
 use pepe_lib::{
     editor::scroll::WheelInput, files::untitled::is_untitled, keymap::Gesture,
     session::file_view_states::FileViewState, viewers::kind::ContentKind,
 };
-use pepe_ui::draw::code::{caret_column, position_column, seek_line};
+use pepe_ui::{
+    draw::{
+        code::{caret_column, position_column, seek_line},
+        parts::{StatusPart, StatusSlot},
+    },
+    text::{CountNoun, Phrase, shown},
+};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -42,6 +44,8 @@ use crate::{
         view::{Point, Rect},
     },
     panes::view::text_area,
+    search::view::Prompt,
+    status::view::StatusParts,
     system::FileStamp,
     widget::scroll::{Scroll, ScrollRange, ScrollbarGeometry, wheel_by_axis},
 };

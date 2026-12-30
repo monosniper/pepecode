@@ -1,6 +1,5 @@
 //! Сколько стоит одно нажатие в большом тексте и среди трёхсот открытых файлов.
 
-use crate::status::view::StatusSubject;
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -14,6 +13,7 @@ use super::{
 };
 use crate::{
     exec::{ComponentId, Counts, ViewId, work::WorkQueue},
+    status::view::StatusSubject,
     texts::view::{Text, Viewport},
 };
 

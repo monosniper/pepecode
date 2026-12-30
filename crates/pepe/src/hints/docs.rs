@@ -20,7 +20,6 @@ use pepe_ui::{
 };
 
 use super::{Hints, msg::HintsMsg};
-use crate::system::is_web_address;
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader,
@@ -28,8 +27,8 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     nav::msg::NavMsg,
-    panes::view::current_text,
-    panes::view::{ShownFiles, text_area},
+    panes::view::{ShownFiles, current_text, text_area},
+    system::is_web_address,
     texts::{
         msg::{DocblockChange, TextsMsg},
         view::{Decorations, Journal, Text},

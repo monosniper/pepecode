@@ -1,4 +1,3 @@
-use crate::exec::view::{Place, PlaceId};
 use std::path::PathBuf;
 
 use pepe_lib::editor::split_tree::{PaneId, PaneLimits, PanePlaces, SplitTree};
@@ -10,7 +9,7 @@ use pepe_ui::draw::{
 
 use crate::exec::{
     ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
-    view::{AreaId, AreaKey, Point, Rect},
+    view::{AreaId, AreaKey, Place, PlaceId, Point, Rect},
 };
 
 /// Какая доля страницы у каждого её края открывает новую панель для брошенной вкладки.

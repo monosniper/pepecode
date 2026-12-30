@@ -15,10 +15,6 @@ mod pointer;
 pub mod view;
 mod visibility;
 
-use crate::disk::msg::DiskMsg;
-use crate::status::msg::StatusEvent;
-use crate::status::view::{StatusParts, StatusSubject};
-use pepe_ui::draw::parts::StatusSlot;
 use std::{
     collections::{HashMap, VecDeque},
     ops::Range,
@@ -33,7 +29,7 @@ use pepe_lib::{
     viewers::kind::ContentKind,
 };
 use pepe_ui::{
-    draw::{DrawList, UiStyle},
+    draw::{DrawList, UiStyle, parts::StatusSlot},
     text::UiText,
 };
 
@@ -42,7 +38,7 @@ use crate::{
     diag::msg::DiagMsg,
     diffs::view::diff_area,
     disk::{
-        msg::{DiskEvent, Overwrite},
+        msg::{DiskEvent, DiskMsg, Overwrite},
         view::PendingWrite,
     },
     exec::{
@@ -59,8 +55,13 @@ use crate::{
     file_ops::msg::FileOpsEvent,
     panes::view::text_area,
     preview::view::preview_area,
+    status::{
+        msg::StatusEvent,
+        view::{StatusParts, StatusSubject},
+    },
     vcs::view::is_in_request,
     viewers::view::viewer_area,
+    widget::zoom::Zoom,
 };
 use clip::PasteTarget;
 use edit::{CaretTarget, caret_target, command_for, comment_marks, is_covered, shows_caret};
@@ -69,8 +70,6 @@ use open::{OpenText, ScrollMode, VisibleSize};
 use paint::TextPainter;
 use places::{DiffPlace, HoveredCharState, OPENING, OpeningLayer, PreviewPlace, ViewerPlace};
 use view::{Caret, HoveredChar, Journal, Text, TextViewState, Viewport, decorations};
-
-use crate::widget::zoom::Zoom;
 
 /// Есть ли в тексте `path` правки, которых нет на диске: он правлен после записи или сейчас пишется
 /// другая его ревизия.
