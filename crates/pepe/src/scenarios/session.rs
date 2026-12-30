@@ -449,10 +449,10 @@ encoding windows-1251 <проект>/a.rs
 wrap on <проект>/c.rs
 ";
 
-/// У запроса на слияние сеанса нет: он не читается, не пишется и среди недавних не бывает. Проект,
-/// из которого запрос открыли, возвращается со своими вкладками.
+/// Сеанс каталога, где лежат файлы запроса на слияние, не читается и не пишется, и среди недавних
+/// его не бывает. Проект, из которого запрос открыли, возвращается со своими вкладками.
 #[test]
-fn opened_request_has_no_session() {
+fn directory_of_the_opened_request_has_no_session() {
     in_both_orders_not_started(PROJECT_FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
         h.begin();
@@ -466,8 +466,13 @@ fn opened_request_has_no_session() {
         fs::create_dir_all(session_file.parent().unwrap()).unwrap();
         fs::write(&session_file, &line).unwrap();
         let recent = read_state(h, "recent");
-        let open_review = crate::session::msg::SessionMsg::OpenReview(review.clone());
-        h.exec.send(open_review);
+        h.exec
+            .send(SessionMsg::OpenReview(crate::session::msg::OpenedReview {
+                root: review.clone(),
+                link: "https://h/a/-/merge_requests/1".into(),
+                head: String::new(),
+                base: String::new(),
+            }));
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&review));
         assert_eq!(h.tabs(), "!|", "сеанс не прочитан");

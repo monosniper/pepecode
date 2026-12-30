@@ -526,13 +526,67 @@ pub fn old_line(changes: &[LineChange], line: usize) -> Option<usize> {
     Some(line - new_end + old_end)
 }
 
+/// Где в новом тексте строка `line` прежнего. Строке, которую заменили, отвечает строка на её месте.
+pub fn new_line(changes: &[LineChange], line: usize) -> usize {
+    let index = changes.partition_point(|change| change.old.end <= line);
+    if let Some(change) = changes.get(index).filter(|it| it.old.start <= line) {
+        let last_offset = change.new.len().saturating_sub(1);
+
+        return change.new.start + (line - change.old.start).min(last_offset);
+    }
+
+    boundary_after(changes, index, line)
+}
+
+/// Место границы `line` прежнего текста в новом, если перед ней кончились `index` изменений.
+fn boundary_after(changes: &[LineChange], index: usize, line: usize) -> usize {
+    match index.checked_sub(1).map(|index| &changes[index]) {
+        Some(change) => line - change.old.end + change.new.end,
+        None => line,
+    }
+}
+
 /// Строки прежнего текста, которые развернули среди неизменённых. Прежний текст правки не меняют,
 /// поэтому развёрнутое остаётся развёрнутым, даже когда правка разделила кусок без изменений или
 /// соединила его с соседним.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExpandedLines(Vec<Range<usize>>);
 
+impl From<Vec<Range<usize>>> for ExpandedLines {
+    fn from(ranges: Vec<Range<usize>>) -> Self {
+        ExpandedLines(ranges)
+    }
+}
+
 impl ExpandedLines {
+    pub fn ranges(&self) -> &[Range<usize>] {
+        &self.0
+    }
+
+    /// Те же строки в другом прежнем тексте; `changes` - изменения от того, к которому они
+    /// относились, к нему. Строки, вставленные посреди развёрнутых, тоже развёрнуты, а от удалённых
+    /// ничего не остаётся.
+    pub fn moved(&self, changes: &[LineChange]) -> Self {
+        let moved_range = |range: &Range<usize>| {
+            let index = changes.partition_point(|change| change.old.end <= range.start);
+            let start = match changes.get(index).filter(|it| it.old.start <= range.start) {
+                Some(change) => change.new.start,
+                None => boundary_after(changes, index, range.start),
+            };
+            let index = changes.partition_point(|change| change.old.start < range.end);
+            let last = index.checked_sub(1).map(|index| &changes[index]);
+            let end = match last.filter(|change| change.old.end > range.end) {
+                Some(change) => change.new.end,
+                None => boundary_after(changes, index, range.end),
+            };
+
+            start..end
+        };
+        let ranges = self.0.iter().map(moved_range);
+
+        ExpandedLines(ranges.filter(|range| !range.is_empty()).collect())
+    }
+
     pub fn insert(&mut self, lines: Range<usize>) {
         self.0.push(lines);
     }
@@ -587,6 +641,72 @@ mod tests {
 
     /// Правки `text_edits`, сделанные одной командой, дают новый текст, а курсор остаётся у своего
     /// слова.
+    #[test]
+    fn expanded_lines_follow_the_text_they_stand_in() {
+        let old: String = (0..20).map(|line| format!("строка {line}\n")).collect();
+        let snapshot = |text: &str| Buffer::decoded(Path::new("a"), text.as_bytes(), None);
+        let moved = |new: &str, lines: Range<usize>| {
+            let changes = line_changes(&snapshot(&old), &snapshot(new));
+
+            ExpandedLines(vec![lines]).moved(&changes).0.pop()
+        };
+        assert_eq!(moved(&old, 5..10), Some(5..10));
+        assert_eq!(moved(&format!("раз\nдва\n{old}"), 5..10), Some(7..12));
+        assert_eq!(moved(&old.replace("строка 2\n", ""), 5..10), Some(4..9));
+        // Ниже развёрнутого.
+        assert_eq!(moved(&old.replace("строка 15\n", ""), 5..10), Some(5..10));
+        // Вставка у самых краёв в развёрнутое не входит, а посреди него - входит.
+        assert_eq!(
+            moved(&old.replace("строка 5\n", "новая\nстрока 5\n"), 5..10),
+            Some(6..11)
+        );
+        assert_eq!(
+            moved(&old.replace("строка 9\n", "строка 9\nновая\n"), 5..10),
+            Some(5..10)
+        );
+        assert_eq!(
+            moved(&old.replace("строка 7\n", "строка 7\nновая\n"), 5..10),
+            Some(5..11)
+        );
+        let without: String = (0..20)
+            .filter(|line| !(4..11).contains(line))
+            .map(|line| format!("строка {line}\n"))
+            .collect();
+        assert_eq!(moved(&without, 5..10), None);
+    }
+
+    #[test]
+    fn line_is_found_in_the_new_text() {
+        let changes = [
+            LineChange {
+                old: 2..2,
+                new: 2..5,
+            },
+            LineChange {
+                old: 6..9,
+                new: 9..10,
+            },
+            LineChange {
+                old: 12..14,
+                new: 13..13,
+            },
+        ];
+        for (old, new) in [
+            (0, 0),
+            (1, 1),
+            (2, 5),
+            (5, 8),
+            (6, 9),
+            (8, 9),
+            (9, 10),
+            (12, 13),
+            (14, 13),
+            (15, 14),
+        ] {
+            assert_eq!(new_line(&changes, old), new, "{old}");
+        }
+    }
+
     #[test]
     fn text_edits_make_the_new_text_and_keep_the_caret() {
         let cases = [

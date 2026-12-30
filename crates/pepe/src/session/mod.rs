@@ -5,6 +5,7 @@
 
 mod choose;
 pub mod msg;
+mod reviews;
 mod storage;
 pub mod view;
 
@@ -15,7 +16,7 @@ use std::{
 };
 
 use choose::recent;
-use msg::{SavedSession, SessionMsg};
+use msg::{OpenedReview, SavedSession, SessionMsg};
 use pepe_core::FileEncoding;
 use pepe_lib::{
     editor::list::next_selected,
@@ -39,7 +40,7 @@ use pepe_ui::{
 use storage::AfterSave;
 use view::{
     COPY_DELAY, COPY_RETRY_DELAY, ClosedFileState, MAX_COPY_DELAY, MAX_REMEMBERED_FILES,
-    RecentProjects, RecentProjectsView, SAVE_INTERVAL, WELCOME,
+    RecentProjects, RecentProjectsView, SAVE_INTERVAL, SavedReview, SavedReviewView, WELCOME,
 };
 
 use crate::{
@@ -91,6 +92,7 @@ const SWITCH_PROJECT: RequestSlot = RequestSlot::new("leave");
 const CHOOSE_FOLDER: RequestSlot = RequestSlot::new("choose");
 const READ_SESSION: RequestSlot = RequestSlot::new("read");
 const RECENT_LIST: RequestSlot = RequestSlot::new("recent");
+const LEFT_REVIEW: RequestSlot = RequestSlot::new("left review");
 const SAVE_RECENT: RequestSlot = RequestSlot::new("recent-kept");
 const SAVE_SESSION: RequestSlot = RequestSlot::new("kept");
 const FORGET_RESCUED: RequestSlot = RequestSlot::new("forget");
@@ -162,8 +164,17 @@ pub struct Session {
     /// О том, что копии не пишутся, уже сказано; скажут снова, когда удадутся записи всех, чьи не
     /// удались.
     is_copy_failure_reported: bool,
-    /// Каталог запроса на слияние: пока открыт он, сеанс не читается и не пишется.
-    review_root: Option<PathBuf>,
+    /// Открытый запрос на слияние: сеанс относится к нему, а не к каталогу.
+    review: Option<OpenedReview>,
+    /// Запрос, который откроется, когда ответят о правках прежнего проекта.
+    pending_review: Option<OpenedReview>,
+    /// Копия просмотра переключается: сеанс запроса уже записан, а файлы на диске меняются.
+    is_review_left: bool,
+    /// Запрос, с которым окно закрыли в прошлый раз, ещё открывается: пока он не открыт, запись о нём
+    /// остаётся.
+    is_review_awaited: bool,
+    /// Каким открытый запрос оставили в прошлый раз.
+    saved_review: TrackedMap<SavedReviewView>,
 }
 
 /// Текст с несохранёнными правками.
@@ -217,7 +228,11 @@ impl Default for Session {
             copy_at: None,
             copy_by: None,
             is_copy_failure_reported: false,
-            review_root: None,
+            review: None,
+            pending_review: None,
+            is_review_left: false,
+            is_review_awaited: false,
+            saved_review: TrackedMap::default(),
         }
     }
 }
@@ -225,6 +240,7 @@ impl Default for Session {
 views_from_state! { Session {
     file_states: RememberedFileState[path: PathBuf] => { ClosedFileState(path) }
     recent_projects: RecentProjectsState[id: ()] => { RecentProjects(id) }
+    saved_review: SavedReviewView[id: ()] => { SavedReview(id) }
     welcome: Welcome[id: ()] => {
         Area(WELCOME),
         Place(PlaceId { area: WELCOME, parent: WELCOME }),
@@ -237,6 +253,12 @@ impl ComputeView<RecentProjects> for RecentProjectsState {
             projects: self.recent.clone(),
             selected: self.selected,
         }
+    }
+}
+
+impl ComputeView<SavedReview> for SavedReviewView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> SavedReviewView {
+        self.clone()
     }
 }
 
@@ -302,14 +324,16 @@ impl Component for Session {
             SessionMsg::Open(root) => self.open(root, cx),
             SessionMsg::SwitchAnswered { root, reply } => {
                 // Без ответа проект не меняется.
-                if let Reply::Answered(true) = reply {
-                    self.save(AfterSave::OpenProject(root), cx);
+                match reply {
+                    Reply::Answered(true) => self.save(AfterSave::OpenProject(root), cx),
+                    _ => self.is_review_awaited = false,
                 }
             }
             SessionMsg::Read { root, answer } => self.restore_session(root, answer, cx),
-            SessionMsg::Restored(root) => {
+            SessionMsg::Restored { root, review } => {
                 if self.is_restoring && self.project() == Some(&root) {
                     (self.is_read, self.is_restoring) = (true, false);
+                    self.publish_review(*review, cx);
                     self.settle_layout(cx);
                 }
             }
@@ -379,10 +403,24 @@ impl Component for Session {
                 answer,
             } => self.copy_written(&path, revision, answer, cx),
             SessionMsg::SaveQueued => self.is_saving = false,
-            SessionMsg::OpenReview(root) => {
-                self.review_root = Some(root.clone());
+            SessionMsg::OpenReview(review) => {
+                let root = review.root.clone();
+                self.pending_review = Some(review);
                 self.open(root, cx);
             }
+            SessionMsg::LeaveReview => {
+                if !self.is_review_left {
+                    self.save(AfterSave::LeaveReview, cx);
+                }
+            }
+            SessionMsg::KeepReview => {
+                (self.is_review_left, self.is_review_awaited) = (false, false);
+            }
+            SessionMsg::RestoreReview(link) => self.restore_review(link, cx),
+            SessionMsg::LeftReviewRead { root, answer } => {
+                self.left_review_read(&root, answer, cx);
+            }
+            SessionMsg::ReplaceReview(review) => self.replace_review(review, cx),
         }
     }
 
@@ -603,7 +641,11 @@ impl Component for Session {
             unavailable_tabs: std::mem::take(&mut self.unavailable_tabs),
             is_copy_failure_reported: self.is_copy_failure_reported,
             edited_texts: std::mem::take(&mut self.edited_texts),
-            review_root: self.review_root.take(),
+            review: self.review.take(),
+            pending_review: self.pending_review.take(),
+            is_review_left: self.is_review_left,
+            is_review_awaited: self.is_review_awaited,
+            saved_review: std::mem::take(&mut self.saved_review),
             ..Session::default()
         };
         for edited_text in self.edited_texts.values_mut() {

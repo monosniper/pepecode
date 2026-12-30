@@ -26,6 +26,7 @@ use super::{
     branch_actions::{BRANCH_QUESTION, COMPARED},
     msg::{LocalBranches, VcsMsg},
     remote::SERVER_COMMITS,
+    request_restore::LEFT_REQUEST,
     review::LAID_OUT,
     submodules::{colored_names, repository_status},
     unfinished::UPDATE_CHECK,
@@ -120,6 +121,7 @@ impl Vcs {
         self.branch_form.remove(&(), cx);
         self.requests.remove(&(), cx);
         cx.cancel(LAID_OUT);
+        cx.cancel(LEFT_REQUEST);
         self.laid_out_request = None;
         self.sync_review(cx);
         self.forget_waiting_writes(cx);

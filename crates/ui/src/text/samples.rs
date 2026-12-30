@@ -612,6 +612,7 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
         NoRecentRequest(text.into()),
         FilesIn(COUNT),
         RequestInStatus(u64::MAX),
+        RequestClosed(u64::MAX),
         NewCommits {
             number: u64::MAX,
             count: COUNT
