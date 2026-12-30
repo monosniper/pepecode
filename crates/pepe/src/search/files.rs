@@ -21,6 +21,7 @@ use super::{
     Search,
     line::{SearchLine, SearchMode},
     msg::SearchMsg,
+    view::SearchKind,
 };
 use crate::{
     exec::{
@@ -106,8 +107,8 @@ impl FileMatch {
 }
 
 impl Search {
-    /// Открывает окошко поиска файла, а открытое закрывает. Пока файлы проекта читаются заново,
-    /// список составлен по прежним.
+    /// Открывает окошко поиска файла с выделенным именем или путём, а открытое закрывает. Пока файлы
+    /// проекта читаются заново, список составлен по прежним.
     pub(super) fn open_files(&mut self, cause: OpenCause, cx: &mut Cx<Self>) {
         if self.files().is_some() {
             self.close(cx);
@@ -116,10 +117,16 @@ impl Search {
         if cx.views().project().is_none() {
             return cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
         }
+        let query = self.query_from_selection(SearchKind::File, cx);
         self.close(cx);
         let mut files = std::mem::take(&mut self.saved_search.files);
         files.ranked_query = None;
-        self.open(cause, (String::new(), None), SearchMode::File(files), cx);
+        self.open(
+            cause,
+            (query.unwrap_or_default(), None),
+            SearchMode::File(files),
+            cx,
+        );
         self.scan_project(cx);
         self.rank_files(cx);
     }

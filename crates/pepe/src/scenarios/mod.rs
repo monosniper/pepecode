@@ -76,6 +76,7 @@ mod screenshot;
 mod scripts;
 mod scroll;
 mod search;
+mod search_from_selection;
 mod search_results;
 mod search_scope;
 mod servers;

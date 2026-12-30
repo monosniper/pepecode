@@ -191,9 +191,9 @@ fn files_within(
 pub const MAX_RESULTS: usize = 200;
 
 /// Файлы из `names`, у которых конец пути совпадает с концом набранного `typed_text`, хотя бы одно
-/// имя: так находится путь с другой машины или из стектрейса. Чем длиннее совпавший хвост
-/// каталогов, тем файл выше; при равном выше тот, чей путь короче и раньше по алфавиту. Не больше
-/// `MAX_RESULTS`.
+/// имя: так находится путь с другой машины или из стектрейса. Имя подходит и без расширения: так
+/// находится файл класса `App\Models\User`. Чем длиннее совпавший хвост каталогов, тем файл выше;
+/// при равном выше тот, чей путь короче и раньше по алфавиту. Не больше `MAX_RESULTS`.
 pub fn by_path_suffix<'a>(names: &'a [String], typed_text: &str) -> Vec<&'a String> {
     let typed_parts: Vec<&str> = typed_text
         .split('/')
@@ -202,7 +202,12 @@ pub fn by_path_suffix<'a>(names: &'a [String], typed_text: &str) -> Vec<&'a Stri
     let matched_parts = |file: &String| {
         let parts = file.split('/').rev().zip(typed_parts.iter().rev());
         parts
-            .take_while(|(file_part, typed_part)| file_part == *typed_part)
+            .enumerate()
+            .take_while(|(index, (file_part, typed_part))| {
+                let stem = file_part.rsplit_once('.').map(|(stem, _)| stem);
+
+                file_part == *typed_part || *index == 0 && stem == Some(**typed_part)
+            })
             .count()
     };
     let mut matches: Vec<_> = (names.iter())
@@ -217,6 +222,26 @@ pub fn by_path_suffix<'a>(names: &'a [String], typed_text: &str) -> Vec<&'a Stri
     matches.truncate(MAX_RESULTS);
 
     matches.into_iter().map(|(_, file)| file).collect()
+}
+
+/// Искомое поиска файла по выделенному в тексте `selected_text`. Имя остаётся как есть, а путь и имя
+/// класса с пространством имён (`App\Models\User`) становятся путём с `/` в начале: по нему файл
+/// находится и тогда, когда начало пути в проекте другое. Части `.` и `..` отбрасываются. `None` -
+/// имени в выделенном нет.
+pub fn selected_file_query(selected_text: &str) -> Option<String> {
+    let selected_text = selected_text.trim();
+    let is_separator = |char| matches!(char, '/' | '\\');
+    let parts: Vec<&str> = (selected_text.split(is_separator))
+        .filter(|part| !matches!(*part, "" | "." | ".."))
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+
+    Some(match selected_text.contains(is_separator) {
+        true => format!("/{}", parts.join("/")),
+        false => selected_text.to_owned(),
+    })
 }
 
 /// Отделяет от набранного в поиске файла место: `путь:строка`, `путь:строка:колонка`,
@@ -525,6 +550,29 @@ mod tests {
             ["app/libs/x.php", "old/libs/x.php", "x.php", "src/x.php"]
         );
         assert!(find("var/www/z.php").is_empty());
+        // Без расширения подходит только имя файла, а не директория.
+        assert_eq!(find("App/libs/x")[0], "app/libs/x.php");
+        assert!(find("x/libs").is_empty());
+    }
+
+    #[test]
+    fn selected_path_or_class_becomes_a_path_and_a_name_stays() {
+        let query = |selected_text| selected_file_query(selected_text);
+        let cases = [
+            ("User.php", "User.php"),
+            (" User.php:12 ", "User.php:12"),
+            ("app/Models/User.php:3:7", "/app/Models/User.php:3:7"),
+            ("App\\Models\\User", "/App/Models/User"),
+            ("\\App\\\\Models\\\\User", "/App/Models/User"),
+            ("../../Models/./User.php", "/Models/User.php"),
+            ("/home/me/proj/app/x.php", "/home/me/proj/app/x.php"),
+        ];
+        for (selected_text, expected) in cases {
+            assert_eq!(query(selected_text).as_deref(), Some(expected));
+        }
+        for blank_text in ["", "  ", "/", "..", "../"] {
+            assert_eq!(query(blank_text), None, "{blank_text:?}");
+        }
     }
 
     #[test]

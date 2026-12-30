@@ -3,7 +3,10 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{CaretRange, Command, TextPosition};
-use pepe_lib::search::find::{next, selected_line, swaps_in_line};
+use pepe_lib::search::{
+    files::selected_file_query,
+    find::{next, selected_line, swaps_in_line},
+};
 use pepe_ui::{
     draw::TextDecorations,
     text::{Phrase, UiText},
@@ -11,7 +14,7 @@ use pepe_ui::{
 
 use super::{
     Search,
-    line::{SearchLine, SearchMode},
+    line::{SearchLine, SearchMode, StartQuery},
     msg::{AfterSearch, SearchMatch, SearchMsg},
 };
 use crate::{
@@ -20,9 +23,8 @@ use crate::{
         view::{AreaKey, OpenCause, Stack, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    panes::view::ShownFiles,
-    panes::view::search_preview_text,
-    search::view::INPUT_LINE,
+    panes::view::{ShownFiles, search_preview_text},
+    search::view::{INPUT_LINE, SearchKind},
     status::msg::StatusMsg,
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
@@ -63,7 +65,7 @@ pub(super) fn is_focused(area: &AreaKey, views: &ViewReader) -> bool {
         .is_some_and(|stack| stack.focused_area == *area)
 }
 
-/// Выделенное в тексте `path`, если оно в одной строке.
+/// Выделенное в тексте `path`, если оно годится в искомое.
 fn selected_text(path: &PathBuf, views: &ViewReader) -> Option<String> {
     let (text, caret) = (views.read::<Text>(path)?, views.read::<Caret>(path)?);
 
@@ -86,10 +88,14 @@ impl TextMatches {
 }
 
 impl Search {
-    /// Искомое, с которым открывают строку: выделенное в показанном тексте. Из предпросмотра оно не
-    /// берётся, пока фокус в поле окошка поиска по проекту: там выделено найденное, а не выбор
-    /// пользователя.
-    pub(super) fn query_from_selection(&self, cx: &Cx<Self>) -> Option<String> {
+    /// Искомое, с которым открывают строку поиска `kind`: выделенное в показанном тексте. Из
+    /// предпросмотра оно не берётся, пока фокус в поле окошка поиска по проекту: там выделено
+    /// найденное, а не выбор пользователя. Спрашивают о нём до того, как закрыта прежняя строка.
+    pub(super) fn query_from_selection(
+        &self,
+        kind: SearchKind,
+        cx: &Cx<Self>,
+    ) -> Option<StartQuery> {
         let views = cx.views();
         let is_grep_open = self
             .line
@@ -101,14 +107,24 @@ impl Search {
             None => views.read::<ShownFiles>(&())?.active()?,
         };
 
-        selected_text(path, &views)
+        let selected_text = selected_text(path, &views)?;
+        let query = match kind {
+            SearchKind::Find | SearchKind::Grep => selected_text,
+            SearchKind::File => selected_file_query(&selected_text)?,
+            SearchKind::Symbol | SearchKind::FileSymbol if selected_text.trim().is_empty() => {
+                return None;
+            }
+            SearchKind::Symbol | SearchKind::FileSymbol => selected_text,
+        };
+
+        Some(StartQuery::Selected(query))
     }
 
     /// Открывает строку поиска в тексте. Искомое - выделенное, а без выделения - прежнее. Поле
     /// замены есть, если его просят (`replace`) или оно уже было открыто. Если показан не текст,
     /// строка не открывается.
     pub(super) fn open_find(&mut self, cause: OpenCause, replace: bool, cx: &mut Cx<Self>) {
-        let selected_text = self.query_from_selection(cx);
+        let selected_query = self.query_from_selection(SearchKind::Find, cx);
         let active_path = cx.read::<ShownFiles>(&()).and_then(|panes| panes.active());
         let text_path =
             active_path.filter(|path| cx.read::<Text>(path).is_some_and(|text| text.is_supported));
@@ -148,7 +164,10 @@ impl Search {
         let replacement = replacement.or(replace.then(String::new));
         self.open(
             cause,
-            (selected_text.unwrap_or(query_text), replacement),
+            (
+                selected_query.unwrap_or(StartQuery::Former(query_text)),
+                replacement,
+            ),
             SearchMode::Find(find),
             cx,
         );
