@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_core::TextPosition;
 use pepe_lib::{infra::failure::Failure, lsp::Program, search::directories::ProjectDirectories};
@@ -6,13 +10,58 @@ use pepe_lib::{infra::failure::Failure, lsp::Program, search::directories::Proje
 use crate::{
     exec::{Reply, view::OpenCause, work::Answer},
     highlighting::msg::FileLineColors,
-    search::{files::ListedNames, view::RecentScopesView},
+    search::view::RecentScopesView,
     servers::msg::ServerResponse,
     system::{ClipboardRead, ProjectMatches, Replacement},
 };
 
 /// Вхождение: номер строки, первый символ и символ за последним.
 pub type SearchMatch = (usize, usize, usize);
+
+/// Пути файлов от корня проекта, какими их показывают и сравнивают с набранным.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListedNames {
+    names: Vec<String>,
+    /// Настоящие пути тех, чьё имя не в UTF-8: показанное имя ведёт в никуда.
+    unprintable: BTreeMap<String, PathBuf>,
+}
+
+impl ListedNames {
+    pub(super) fn new(paths: Vec<PathBuf>) -> Self {
+        let mut unprintable = BTreeMap::new();
+        let names = paths
+            .into_iter()
+            .map(|path| match path.into_os_string().into_string() {
+                Ok(name) => name,
+                Err(path) => {
+                    let name = path.to_string_lossy().into_owned();
+                    unprintable.insert(name.clone(), path.into());
+
+                    name
+                }
+            });
+
+        ListedNames {
+            names: names.collect(),
+            unprintable,
+        }
+    }
+
+    pub(super) fn shown(&self) -> &[String] {
+        &self.names
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.names.len()
+    }
+
+    /// Путь файла, показанного как `name`.
+    pub(super) fn path<'a>(&'a self, name: &'a str) -> &'a Path {
+        self.unprintable
+            .get(name)
+            .map_or(Path::new(name), |path| path)
+    }
+}
 
 #[derive(Debug)]
 pub enum SearchMsg {

@@ -231,12 +231,12 @@
 
 # vcs.22.04 несмерженная ветка удаляется без вопроса
 @ vcs/branch_actions.rs
--            return self.delete_branch(name, hash, cx);
+-            return self.delete_branch(name, (count, hash), cx);
 -        }
-+            return self.delete_branch(name, hash, cx);
++            return self.delete_branch(name, (count, hash), cx);
 +        }
 +        if count > 0 {
-+            return self.delete_branch(name, hash, cx);
++            return self.delete_branch(name, (count, hash), cx);
 +        }
 
 # vcs.22.05 удаляется ветка, на которой появились новые коммиты

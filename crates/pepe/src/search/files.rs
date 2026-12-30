@@ -1,11 +1,7 @@
 //! Поиск файла по имени: читает список файлов проекта, отбирает подходящие под набранное и
 //! показывает лучшие.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
 use pepe_lib::{
@@ -24,7 +20,7 @@ use pepe_ui::{
 use super::{
     Search,
     line::{SearchLine, SearchMode},
-    msg::SearchMsg,
+    msg::{ListedNames, SearchMsg},
     view::SearchKind,
 };
 use crate::{
@@ -58,47 +54,6 @@ impl FileSearch {
             names: self.names.clone(),
             ..FileSearch::default()
         }
-    }
-}
-
-/// Пути файлов от корня проекта, какими их показывают и сравнивают с набранным.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ListedNames {
-    names: Vec<String>,
-    /// Настоящие пути тех, чьё имя не в UTF-8: показанное имя ведёт в никуда.
-    unprintable: BTreeMap<String, PathBuf>,
-}
-
-impl ListedNames {
-    fn new(paths: Vec<PathBuf>) -> Self {
-        let mut unprintable = BTreeMap::new();
-        let names = paths
-            .into_iter()
-            .map(|path| match path.into_os_string().into_string() {
-                Ok(name) => name,
-                Err(path) => {
-                    let name = path.to_string_lossy().into_owned();
-                    unprintable.insert(name.clone(), path.into());
-
-                    name
-                }
-            });
-
-        ListedNames {
-            names: names.collect(),
-            unprintable,
-        }
-    }
-
-    pub(super) fn count(&self) -> usize {
-        self.names.len()
-    }
-
-    /// Путь файла, показанного как `name`.
-    fn path<'a>(&'a self, name: &'a str) -> &'a Path {
-        self.unprintable
-            .get(name)
-            .map_or(Path::new(name), |path| path)
     }
 }
 
@@ -266,11 +221,11 @@ impl Search {
                 return Vec::new();
             }
             let mut matches = match is_absolute {
-                true => by_path_suffix(&names.names, &typed_text),
+                true => by_path_suffix(names.shown(), &typed_text),
                 false => Vec::new(),
             };
             let is_stale = || !token.is_needed();
-            for file in fuzzy::rank(&names.names, &typed_text, true, MAX_RESULTS, &is_stale) {
+            for file in fuzzy::rank(names.shown(), &typed_text, true, MAX_RESULTS, &is_stale) {
                 if matches.len() < MAX_RESULTS && !matches.contains(&file) {
                     matches.push(file);
                 }
