@@ -36,6 +36,7 @@ use pepe_lib::{
         merge_requests::PreparedRequest,
         remotes::RemoteBranch,
         repository::Operation,
+        status::StatusEntry,
     },
 };
 use pepe_ui::{
@@ -151,6 +152,9 @@ pub struct Vcs {
     status_deadline: Option<Instant>,
     /// Номер последнего вопроса о состояниях: ответы на прежние не нужны.
     status_request: u64,
+    /// Состояния файлов до команды, которая их переписала: вместе с новыми они говорят, какие файлы
+    /// сменились. `None` - такой команды не было, или о них уже сказано.
+    rewritten_entries: Option<Arc<Vec<StatusEntry>>>,
     /// Вопрос, установлена ли программа git, в этом проекте уже задан.
     git_requirement_asked: bool,
     focused: bool,

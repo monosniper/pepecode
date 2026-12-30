@@ -1,7 +1,7 @@
 //! Вопросы git о проекте: ветки, состояния файлов, слежка за `.git`.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -12,12 +12,13 @@ use pepe_lib::{
         git::statuses,
         remotes::{REMOTES_COMMAND, RemoteBranch, Remotes},
         repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
-        status::RepositoryStatus,
+        status::{RepositoryStatus, StatusEntry},
         submodules::Submodule,
     },
 };
 use pepe_ui::{
     draw::title::{HeadingMark, MarkKind},
+    git_status::GitStatus,
     text::{UiText, t},
 };
 
@@ -103,6 +104,26 @@ impl SubscriptionSource for GitWatch {
     }
 }
 
+/// Файлы, которые могла переписать команда git, не сдвинув HEAD: их состояния до неё (`old`) или
+/// после (`new`) отличаются от последнего коммита.
+fn rewritten_files(toplevel: &Path, old: &[StatusEntry], new: &[StatusEntry]) -> Vec<FileChange> {
+    let mut changes = BTreeMap::new();
+    let entries = old.iter().chain(new);
+    for entry in entries.filter(|entry| entry.status() != GitStatus::Ignored) {
+        let is_modified = matches!(entry.status(), GitStatus::Modified | GitStatus::Conflict);
+        for path in entry.original.iter().chain([&entry.path]) {
+            *changes.entry(path).or_insert(false) |= !is_modified;
+        }
+    }
+
+    (changes.into_iter())
+        .map(|(path, existence_changed)| FileChange {
+            path: toplevel.join(path),
+            existence_changed,
+        })
+        .collect()
+}
+
 impl Vcs {
     pub(super) fn has_project(&self) -> bool {
         !self.root.as_os_str().is_empty()
@@ -123,6 +144,7 @@ impl Vcs {
         cx.cancel(LAID_OUT);
         cx.cancel(LEFT_REQUEST);
         self.laid_out_request = None;
+        self.rewritten_entries = None;
         self.sync_review(cx);
         self.forget_waiting_writes(cx);
         self.branch_switch = self.running_switch();
@@ -366,7 +388,7 @@ impl Vcs {
             return;
         };
         if root == self.root && !changes.is_empty() {
-            cx.send(DiskMsg::HeadMoved(changes));
+            cx.send(DiskMsg::GitChanged(changes));
         }
     }
 
@@ -420,6 +442,14 @@ impl Vcs {
             && self.file_decorations.get(&ComponentId::Vcs).is_some()
         {
             return;
+        }
+        if let Some(status) = &status
+            && let Some(old_entries) = self.rewritten_entries.take()
+        {
+            let changes = rewritten_files(&status.toplevel, &old_entries, &status.entries);
+            if !changes.is_empty() {
+                cx.send(DiskMsg::GitChanged(changes));
+            }
         }
         let status = status.unwrap_or_else(|| {
             Arc::new(RepositoryStatus {

@@ -279,6 +279,39 @@ fn refused_pick_tells_its_own_reason() {
     });
 }
 
+/// Перенос остановился на конфликте: HEAD на месте, а закрытый файл переписан, и сервер об этом
+/// узнаёт. Прерванный перенос переписывает его ещё раз.
+#[test]
+fn server_is_told_of_files_rewritten_without_a_commit() {
+    both_repo(&[("a.py", "1\n"), ("b.py", "1\n")], |h| {
+        git(h, &["checkout", "-q", "-b", "другая"]);
+        write(h, "a.py", "другое\n");
+        write(h, "b.py", "другое\n");
+        commit(h, "другое");
+        let hash = git_output(h, &["rev-parse", "HEAD"]);
+        git(h, &["checkout", "-q", "trunk"]);
+        write(h, "a.py", "своё\n");
+        commit(h, "своё");
+        write(h, "c.py", "");
+        refresh(h);
+        h.open("c.py", false);
+        h.settle();
+        h.take_notices();
+        h.exec.send(VcsMsg::PickCommit(hash));
+        h.settle();
+        assert!(h.path(".git/CHERRY_PICK_HEAD").exists());
+        let notices = h.take_notices();
+        assert!(notices.contains(&"Changed b.py".into()), "{notices:?}");
+        h.exec.send(VcsMsg::AskAbort);
+        h.settle();
+        h.click_label(&MODAL, t(UiText::AbortPick));
+        h.settle();
+        assert_eq!(read(h, "b.py"), "1\n");
+        let notices = h.take_notices();
+        assert!(notices.contains(&"Changed b.py".into()), "{notices:?}");
+    });
+}
+
 /// У открытого запроса последний коммит - его собственный: ветку, в которую он идёт, не отменить.
 #[test]
 fn base_of_the_request_is_not_offered_to_undo() {

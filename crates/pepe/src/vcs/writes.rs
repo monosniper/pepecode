@@ -1,7 +1,7 @@
 //! Очередь команд git, которые меняют репозиторий. Идёт одна команда, остальные ждут; ход идущей
 //! виден в строке статуса, и пока она только загружает или отправляет, её можно остановить.
 
-use std::{collections::VecDeque, path::PathBuf, time::Instant};
+use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_lib::vcs::{
     remotes::RemoteBranch,
@@ -283,7 +283,11 @@ impl Vcs {
         let is_same_project = running_write.root == self.root;
         if is_same_project {
             match running_write.changes_files {
-                true => self.recheck_everything(cx),
+                true => {
+                    let old_entries = self.repository.get(&()).map(|it| Arc::clone(&it.entries));
+                    self.rewritten_entries = Some(old_entries.unwrap_or_default());
+                    self.recheck_everything(cx)
+                }
                 false => self.outdate(&[], true, cx),
             }
             self.ask_statuses(cx);
