@@ -1087,8 +1087,7 @@ fn near_name_is_searched_by_enter_but_not_by_its_holding() {
 /// Создаёт в каталоге проекта репозиторий git: похожие слова ищутся только в отслеживаемых файлах.
 fn init_git(h: &Harness) {
     for arguments in [&["init", "-q"][..], &["add", "-A"]] {
-        let dir = h.path("");
-        pepe_lib::vcs::git::run(&dir, arguments, Duration::from_secs(20)).unwrap();
+        super::vcs::git(h, arguments);
     }
 }
 

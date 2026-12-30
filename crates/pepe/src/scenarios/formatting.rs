@@ -13,7 +13,7 @@ use pepe_ui::{
 use serde_json::{Value, json};
 
 use super::{
-    harness::{FormatterReply, Harness, default_capabilities, in_both_orders},
+    harness::{FormatterReply, Harness, MAX_WORK_ROUNDS, default_capabilities, in_both_orders},
     panics::panic_at_every_point_in,
 };
 use crate::{
@@ -40,6 +40,13 @@ const FILES: &[(&str, &str)] = &[
     ("d.txt", "текст\n"),
     ("c.py", "a( 1 )\nb( 2 )\n"),
 ];
+
+/// Текст файла `name` из `FILES`.
+fn original(name: &str) -> &'static str {
+    let file = FILES.iter().find(|(it, _)| *it == name);
+
+    file.expect("файл обстановки").1
+}
 const FORMATTED: &str = "fn a() {\n    let кот = 1;\n}\n\nfn b() {}\n";
 
 const MODAL: AreaKey = AreaKey {
@@ -156,9 +163,9 @@ fn program_formats_the_file_as_one_undo_step() {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].source, FormatSource::parse("rustfmt"));
         assert_eq!(jobs[0].lines, None);
-        assert_eq!(jobs[0].text.text(), FILES[0].1);
+        assert_eq!(jobs[0].text.text(), original("a.rs"));
         h.key("Ctrl+Z");
-        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(h.text("a.rs"), original("a.rs"));
         assert_eq!(caret(h, "a.rs"), (place(1, 6), None));
         assert!(!h.is_dirty("a.rs"));
     });
@@ -199,7 +206,7 @@ fn program_of_the_project_is_run_only_with_a_permission() {
             assert!(h.format_jobs().is_empty(), "ещё не разрешено");
             h.key("Esc");
             h.settle();
-            assert_eq!(h.text("a.rs"), FILES[0].1);
+            assert_eq!(h.text("a.rs"), original("a.rs"));
             format_shown(h);
             h.click_label(&MODAL, t(button));
             h.settle();
@@ -225,7 +232,7 @@ fn save_does_not_wait_for_the_permission() {
         h.key(" ");
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!(h.on_disk("a.rs"), format!(" {}", FILES[0].1));
+        assert_eq!(h.on_disk("a.rs"), format!(" {}", original("a.rs")));
         h.click_label(&MODAL, t(UiText::ProjectProgramAllow));
         h.settle();
         assert_eq!(h.on_disk("a.rs"), FORMATTED);
@@ -296,7 +303,7 @@ fn server_formats_the_file_and_the_selection() {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["options"]["insertSpaces"], json!(true));
         h.key("Ctrl+Z");
-        assert_eq!(h.text("c.py"), FILES[4].1);
+        assert_eq!(h.text("c.py"), original("c.py"));
         h.key("Ctrl+Home");
         h.key("Shift+Down");
         format_shown(h);
@@ -391,7 +398,7 @@ fn program_error_names_the_line_and_shows_the_output() {
         h.formatter_replies(FormatterReply::Fails(syntax_error()));
         h.open("a.rs", false);
         format_shown(h);
-        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(h.text("a.rs"), original("a.rs"));
         assert!(!h.is_dirty("a.rs"));
         let title = Phrase::NotFormatted("rustfmt".into()).to_string();
         assert!(toast(h).contains(&title), "{:?}", toast(h));
@@ -429,7 +436,7 @@ fn edits_made_meanwhile_win() {
         h.key("x");
         h.finish(finished_works);
         h.settle();
-        assert_eq!(h.text("a.rs"), format!("x{}", FILES[0].1));
+        assert_eq!(h.text("a.rs"), format!("x{}", original("a.rs")));
         let message = Wording::from(UiText::NotFormatted)
             .because(UiText::TextChangedMeanwhile)
             .to_string();
@@ -450,7 +457,7 @@ fn save_formats_first_when_asked_to() {
         h.key("x");
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!(h.on_disk("a.rs"), format!("x{}", FILES[0].1));
+        assert_eq!(h.on_disk("a.rs"), format!("x{}", original("a.rs")));
         assert!(h.format_jobs().is_empty());
 
         format_on_save(h);
@@ -478,7 +485,7 @@ fn save_goes_on_when_formatting_fails() {
             h.key("x");
             h.key("Ctrl+S");
             h.settle();
-            assert_eq!(h.on_disk("a.rs"), format!("x{}", FILES[0].1));
+            assert_eq!(h.on_disk("a.rs"), format!("x{}", original("a.rs")));
             assert!(!h.is_dirty("a.rs"));
             assert_eq!(toast(h), [""; 0]);
             let (text, tone) = h.notice().expect("сказано почему");
@@ -607,9 +614,13 @@ pub(super) fn wait_for_the_save(h: &mut Harness) {
 fn save_does_not_wait_forever_for_the_server() {
     in_both_orders(FILES, |h| {
         save_with_silent_server(h);
-        assert_eq!(h.on_disk("a.rs"), FILES[0].1, "сервер ещё может ответить");
+        assert_eq!(
+            h.on_disk("a.rs"),
+            original("a.rs"),
+            "сервер ещё может ответить"
+        );
         wait_for_the_save(h);
-        assert_eq!(h.on_disk("a.rs"), format!("x{}", FILES[0].1));
+        assert_eq!(h.on_disk("a.rs"), format!("x{}", original("a.rs")));
         assert!(!h.is_dirty("a.rs"));
         let (text, tone) = h.notice().expect("сказано почему");
         assert_eq!(tone, Tone::Error);
@@ -632,7 +643,7 @@ fn renamed_file_is_saved_though_its_formatting_is_lost() {
         h.rename("a.rs", "z.rs");
         h.finish(formatted_text);
         h.settle();
-        assert_eq!(h.on_disk("z.rs"), format!("x{}", FILES[0].1));
+        assert_eq!(h.on_disk("z.rs"), format!("x{}", original("a.rs")));
         assert!(!h.is_dirty("z.rs"));
         assert!(!h.path("a.rs").exists());
     });
@@ -648,10 +659,14 @@ fn note_about_the_formatting_waits_for_its_own_write() {
         h.key("x");
         h.key("Ctrl+S");
         let is_writing = |h: &Harness| h.see::<PendingWrite>(&h.path("a.rs")).is_some();
-        while !is_writing(h) {
+        for _ in 0..MAX_WORK_ROUNDS {
+            if is_writing(h) {
+                break;
+            }
             let finished_works = h.run_works();
             h.finish(finished_works);
         }
+        assert!(is_writing(h), "запись не началась");
         let first_write = h.run_works();
         h.formatter_replies(FormatterReply::Fails(syntax_error()));
         h.key("y");
@@ -660,7 +675,11 @@ fn note_about_the_formatting_waits_for_its_own_write() {
         h.finish(formatting);
         h.finish(first_write);
         assert!(is_writing(h), "вторая запись ещё идёт");
-        let is_told = |h: &Harness| h.notice().is_some_and(|(_, tone)| tone == Tone::Error);
+        let is_told = |h: &Harness| {
+            (h.notice()).is_some_and(|(text, tone)| {
+                tone == Tone::Error && text.starts_with(t(UiText::SavedNotFormatted))
+            })
+        };
         assert!(!is_told(h));
         h.settle();
         assert!(!h.is_dirty("a.rs"));

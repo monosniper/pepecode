@@ -763,9 +763,8 @@ fn panicked_server_is_raised_by_the_request_and_by_another_project() {
         h.exec.set_project(root);
     };
     for (restart, is_answered) in [(ask, true), (change_project, false)] {
-        for is_order_reversed in [false, true] {
-            let mut h = Harness::new(FILES, is_order_reversed);
-            open_rust_file(&mut h);
+        in_both_orders(FILES, |h| {
+            open_rust_file(h);
             h.servers_die();
             h.settle();
             let (message, _) = h.notice().unwrap();
@@ -773,13 +772,13 @@ fn panicked_server_is_raised_by_the_request_and_by_another_project() {
                 message,
                 "языковой сервер остановился: Ctrl+B запустит его заново"
             );
-            assert_eq!(rust_server_state(&h), Some(ServerState::Waits));
-            ask_server(&mut h, "a.rs", QuestionKind::Hover(text_position(0, 0)));
+            assert_eq!(rust_server_state(h), Some(ServerState::Waits));
+            ask_server(h, "a.rs", QuestionKind::Hover(text_position(0, 0)));
             assert_eq!(
-                (refusal_reason(&h), h.server_start_count()),
+                (refusal_reason(h), h.server_start_count()),
                 (Some(NoAnswerReason::NotReady), 1)
             );
-            restart(&mut h);
+            restart(h);
             h.settle();
             assert_eq!(
                 (h.server_start_count(), h.servers().len()),
@@ -787,14 +786,13 @@ fn panicked_server_is_raised_by_the_request_and_by_another_project() {
                 "{is_answered}"
             );
             if is_answered {
-                let last = received_replies(&h).last().cloned();
+                let last = received_replies(h).last().cloned();
                 assert!(matches!(
                     last,
                     Some(Reply::Answered(ServerResponse::Fresh(_)))
                 ));
             }
-            h.check();
-        }
+        });
     }
 }
 

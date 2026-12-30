@@ -510,6 +510,7 @@ fn rule_for_all_projects_is_made_by_keys() {
 fn refused_rule_is_taken_back() {
     in_both_orders(&[("a.tpl", "слова\n")], |h| {
         h.resize(1440.0, 900.0);
+        change_project_rules(h, &["*.inc -> python"]);
         h.open("a.tpl", false);
         h.no_writes(true);
         click_language(h);
@@ -519,7 +520,7 @@ fn refused_rule_is_taken_back() {
         h.key("Enter");
         h.work();
         assert_eq!(h.notice().map(|(_, tone)| tone), Some(Tone::Error));
-        assert_eq!(patterns(h, SettingsScope::Project), Vec::<String>::new());
+        assert_eq!(patterns(h, SettingsScope::Project), ["*.inc"]);
         assert_eq!(languages(h, "a.tpl"), []);
         assert!(!h.is_visible(&TOAST));
     });

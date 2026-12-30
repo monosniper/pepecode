@@ -498,17 +498,6 @@ fn check(name: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scenarios/keys_table");
     let path = path.join(format!("{name}.txt"));
     assert!(table.lines().count() > 20, "{name}: в таблице мало строк");
-    if super::harness::accepts_outcomes() {
-        fs::create_dir_all(path.parent().expect("каталог таблиц")).expect("каталог таблиц");
-        fs::write(&path, &table).expect("таблица принята");
-        return;
-    }
-    let accepted_text = match fs::read_to_string(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            panic!("{name}: таблицы нет, PEPE_ACCEPT=1 - принять")
-        }
-        text => text.expect("таблица читается"),
-    };
     let parse_rows = |text: &str| -> BTreeMap<String, String> {
         let rows = text.lines().map(|line| {
             let row = line.split_once(" | ");
@@ -523,6 +512,19 @@ fn check(name: &str) {
         }
 
         outcomes
+    };
+    if super::harness::accepts_outcomes() {
+        // Повтор сочетания виден до того, как таблица принята.
+        parse_rows(&table);
+        fs::create_dir_all(path.parent().expect("каталог таблиц")).expect("каталог таблиц");
+        fs::write(&path, &table).expect("таблица принята");
+        return;
+    }
+    let accepted_text = match fs::read_to_string(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            panic!("{name}: таблицы нет, PEPE_ACCEPT=1 - принять")
+        }
+        text => text.expect("таблица читается"),
     };
     let (new_rows, accepted_rows) = (parse_rows(&table), parse_rows(&accepted_text));
     let shortcuts: std::collections::BTreeSet<&String> =
@@ -633,7 +635,8 @@ fn super_only_stops_the_typing() {
 }
 
 /// У каждого действия раскладки есть исполнитель: обработчик по умолчанию или область, которая видна
-/// хоть в одном состоянии окна.
+/// хоть в одном состоянии окна. Окон поиска по проекту и просмотрщиков среди состояний нет: их действия
+/// взяты из таблиц их областей.
 #[test]
 fn every_action_has_an_owner() {
     let mut owned_actions: Vec<KeyAction> =

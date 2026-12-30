@@ -12,10 +12,12 @@ use pepe_ui::{
         parts::{ChangesSpot, CommitGuardButton, TooltipCard},
     },
     git_status::{GitStatus, SubmoduleState},
+    keys::KeyAction,
     text::{Phrase, UiText, shown, t},
 };
 
 use super::{
+    git_changes::choose_in_commit_menu,
     git_diffs::page_words,
     harness::Harness,
     vcs::{git_command, press, refresh, text_color, words, write},
@@ -81,14 +83,23 @@ fn with_submodule(is_order_reversed: bool) -> Harness {
     h
 }
 
+/// Каталог, который удаляется и после упавшего сценария.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Исполняет сценарий в проекте с подмодулем при обоих порядках доставки.
 fn both(scenario: impl Fn(&mut Harness)) {
     for is_order_reversed in [false, true] {
         pepe_core::local_revisions(1);
         let mut h = with_submodule(is_order_reversed);
+        let _origin = Removed(origin(&h));
         scenario(&mut h);
         h.check();
-        std::fs::remove_dir_all(origin(&h)).unwrap();
     }
 }
 
@@ -513,13 +524,7 @@ fn amending_with_a_shift_asks_too() {
         git_in(&h.path(""), &["add", "-A"]);
         refresh(h);
         press(h, "Ctrl+K");
-        press(h, "Ctrl+Shift+Enter");
-        if !guard_is_open(h) {
-            h.exec.send(crate::changes::msg::ChangesMsg::AskLastCommit(
-                crate::changes::msg::LastCommitPurpose::Amend,
-            ));
-            h.settle();
-        }
+        choose_in_commit_menu(h, KeyAction::GitAmend.name());
         assert!(guard_is_open(h));
         press(h, "Enter");
         assert_eq!(status(h), [" M libs/sub"]);
@@ -569,7 +574,7 @@ fn nested_submodules_have_their_own_states() {
     });
 }
 
-/// Кнопка строки сдвига стоит посередине высокой строки и нажимается.
+/// Кнопка строки сдвига нажимается и переносит сдвиг в индекс.
 #[test]
 fn button_of_a_shift_row_moves_it_to_the_index() {
     both(|h| {

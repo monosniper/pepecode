@@ -492,6 +492,7 @@ fn title_survives_a_panic_during_the_switch() {
     let (mut checkpoint, mut checked_count) = (0, 0);
     let mut has_panicked = true;
     while has_panicked {
+        has_panicked = false;
         assert!(checkpoint < 100, "переключение не кончается");
         both_repo(FILES, |h| {
             git(h, &["branch", "dev"]);
@@ -502,7 +503,7 @@ fn title_survives_a_panic_during_the_switch() {
             h.panic_at(ComponentId::Vcs, ComponentCall::Handle, checkpoint);
             let finished_works = h.run_works();
             h.finish(finished_works);
-            has_panicked = panic_injection::pending().is_none();
+            has_panicked |= panic_injection::pending().is_none();
             panic_injection::inject(None);
             h.settle();
             assert_eq!(branch(h), "dev", "{checkpoint}");

@@ -411,9 +411,16 @@ fn panicked_read_of_the_session_reads_an_empty_one() {
 pub(super) fn write_session(h: &Harness, text: &str) {
     let root = h.see::<Project>(&()).unwrap().clone();
     let text = text.replace("<проект>", root.to_str().unwrap());
-    let session_file = h.state_file("sessions").join(session_name(&root));
+    fs::write(prepare_session_file(h), text).unwrap();
+}
+
+/// Место файла сеанса нынешнего проекта; его каталог создан.
+fn prepare_session_file(h: &Harness) -> std::path::PathBuf {
+    let root = h.see::<Project>(&()).unwrap();
+    let session_file = h.state_file("sessions").join(session_name(root));
     fs::create_dir_all(session_file.parent().unwrap()).unwrap();
-    fs::write(session_file, text).unwrap();
+
+    session_file
 }
 
 /// Окно проекта `files`, для которого записан сеанс `text`. На месте `<проект>` в тексте - корень.
@@ -631,9 +638,7 @@ fn shown_file_of_the_session_is_read_first() {
 #[test]
 fn session_read_into_an_open_window_keeps_its_layout() {
     in_both_orders_not_started(PROJECT_FILES, |h| {
-        let root = h.see::<Project>(&()).unwrap().clone();
-        let session_file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        let session_file = prepare_session_file(h);
         let a_path = h.path("a.rs").display().to_string();
         let b_path = h.path("b.rs").display().to_string();
         fs::write(
@@ -1024,10 +1029,10 @@ fn session_is_not_written_over_before_it_is_read() {
     for is_order_reversed in [false, true] {
         let session_text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
         let mut h = Harness::not_started(PROJECT_FILES, is_order_reversed);
-        let root = h.see::<Project>(&()).unwrap().clone();
-        let session_file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
-        let session_text = session_text.replace("<проект>", root.to_str().unwrap());
+        let session_file = prepare_session_file(&h);
+        let root = h.path("");
+        let session_text =
+            session_text.replace("<проект>", root.to_str().unwrap().trim_end_matches('/'));
         fs::write(&session_file, &session_text).unwrap();
         h.exec.start();
         h.key("Right");
@@ -1589,9 +1594,7 @@ fn hidden_panel_share_and_encoding_are_written() {
 #[test]
 fn oldest_places_of_a_long_session_are_forgotten() {
     in_both_orders_not_started(FILES, |h| {
-        let root = h.see::<Project>(&()).unwrap().clone();
-        let session_file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        let session_file = prepare_session_file(h);
         // Имена идут против алфавита: самый давний файл - последний по нему.
         let count = MAX_REMEMBERED_FILES + 2;
         let names = (0..count).map(|number| format!("{:04}.rs", count - number));
@@ -1618,16 +1621,17 @@ fn oldest_places_of_a_long_session_are_forgotten() {
 #[test]
 fn unreadable_session_is_not_written_over() {
     in_both_orders_not_started(FILES, |h| {
-        let root = h.see::<Project>(&()).unwrap().clone();
-        let session_file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(&session_file).unwrap();
+        let session_file = prepare_session_file(h);
+        let too_large = MAX_STATE_FILE_SIZE + 1;
+        (fs::File::create(&session_file).unwrap().set_len(too_large)).unwrap();
         h.begin();
         let (notice, _) = h.notice().expect("сообщение о сеансе");
         assert!(notice.contains("sessions"), "{notice}");
         h.open("a.rs", false);
         h.key("Right");
         pass_save_deadline(h);
-        assert!(session_file.is_dir(), "сеанс не тронут");
+        let size = fs::metadata(&session_file).unwrap().len();
+        assert_eq!(size, too_large, "сеанс не тронут");
     });
 }
 
@@ -1636,9 +1640,7 @@ fn unreadable_session_is_not_written_over() {
 #[test]
 fn tab_of_an_unavailable_file_stays_in_the_session() {
     in_both_orders_not_started(FILES, |h| {
-        let root = h.see::<Project>(&()).unwrap().clone();
-        let session_file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        let session_file = prepare_session_file(h);
         // Ссылка на саму себя: отметка файла не читается.
         std::os::unix::fs::symlink(h.path("петля.rs"), h.path("петля.rs")).unwrap();
         let tab = |h: &Harness, name: &str| format!("tab {}\n", h.path(name).display());
@@ -1670,9 +1672,7 @@ fn tab_of_an_unavailable_file_stays_in_the_session() {
 #[test]
 fn order_of_the_session_ends_with_its_last_unread_file() {
     in_both_orders_not_started(FILES, |h| {
-        let root = h.see::<Project>(&()).unwrap().clone();
-        let session_file = h.state_file("sessions").join(session_name(&root));
-        fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+        let session_file = prepare_session_file(h);
         std::os::unix::fs::symlink(h.path("петля.rs"), h.path("петля.rs")).unwrap();
         let tab = |name: &str| format!("tab {}\n", h.path(name).display());
         fs::write(
@@ -1685,7 +1685,11 @@ fn order_of_the_session_ends_with_its_last_unread_file() {
         assert_eq!(h.tabs().matches(".rs").count(), 1);
         h.open("a.rs", false);
         let tabs = h.tabs();
-        assert!(tabs.find("b.rs") < tabs.find("a.rs"), "{tabs}");
+        let place = |name| {
+            tabs.find(name)
+                .unwrap_or_else(|| panic!("нет {name}: {tabs}"))
+        };
+        assert!(place("b.rs") < place("a.rs"), "{tabs}");
     });
 }
 

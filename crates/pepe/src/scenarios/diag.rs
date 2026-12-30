@@ -551,6 +551,7 @@ fn fix_with_another_spelling_of_the_address_is_applied() {
     in_both_orders(FILES, |h| {
         place_caret_at_fixable_problem(h);
         let fix = fix_json(h, "Объявить b", "fn b() {}\n", true).to_string();
+        assert!(fix.contains("a.rs"), "{fix}");
         let fix: Value = serde_json::from_str(&fix.replace("a.rs", "%61.rs")).unwrap();
         h.answers(ACTION, Ok(json!([fix])));
         h.key("Alt+Enter");
@@ -775,6 +776,7 @@ fn check_waits_for_the_typing_and_not_for_other_changes_of_the_text() {
         let check_count = h.check_job_count();
         h.type_in("x");
         h.advance_and_wake(EDIT_PAUSE / 2);
+        assert_eq!(h.check_job_count(), check_count, "пауза ещё не прошла");
         h.key("Alt+Z");
         h.advance_and_wake(EDIT_PAUSE / 2);
         h.settle();

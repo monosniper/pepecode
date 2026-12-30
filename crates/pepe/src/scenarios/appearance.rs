@@ -513,19 +513,16 @@ fn method_icon_tooltip(h: &mut Harness, name: &str, line: usize) -> String {
     let place = place_of(&h.exec, &area).unwrap();
     let gutter = f64::from(h.see::<Viewport>(&h.path(name)).unwrap().grid.gutter);
     let (top, height) = row(h, name, line);
-    let points = (0..gutter as usize).step_by(2).map(|x| Point {
+    let mut points = (0..gutter as usize).step_by(2).map(|x| Point {
         x: place.x + x as f64 + 0.5,
         y: top + height / 2.0,
     });
-    let mut icon_point = None;
-    for at in points {
+    let is_icon_found = points.any(|at| {
         h.exec.move_pointer(at);
-        if h.exec.views().hovered_spot(&area) == Some(HitSpot::ImplementationIcon(line)) {
-            icon_point = Some(at);
-            break;
-        }
-    }
-    icon_point.unwrap_or_else(|| panic!("знака строки {line} нет под указателем"));
+
+        h.exec.views().hovered_spot(&area) == Some(HitSpot::ImplementationIcon(line))
+    });
+    assert!(is_icon_found, "знака строки {line} нет под указателем");
     h.advance_and_wake(TOOLTIP_DELAY);
     let tooltip = h.see::<Tooltip>(&()).unwrap().as_ref();
     let text = tooltip.map(|tooltip| match &tooltip.text {

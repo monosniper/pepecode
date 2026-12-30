@@ -564,7 +564,8 @@ fn long_name_fits_the_narrow_strip() {
             .iter()
             .find(|(_, text)| text.ends_with('…'))
             .unwrap();
-        assert!(name.starts_with(label.trim_end_matches('…')), "{label}");
+        let start = label.trim_end_matches('…');
+        assert!(!start.is_empty() && name.starts_with(start), "{label}");
         assert!(rect.x + rect.width < tab_bar.x + tab_bar.width);
         let cross = Point {
             x: tab_bar.x + tab_bar.width - 18.0,

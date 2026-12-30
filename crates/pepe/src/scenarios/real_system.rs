@@ -958,6 +958,8 @@ fn python_settings(project: &LoopFixture) -> Box<Settings> {
 const SERVER: &str = include_str!("server.py");
 
 fn is_process_running(pid: &str) -> bool {
+    assert!(pid.parse::<u32>().is_ok(), "не номер процесса: {pid:?}");
+
     Path::new("/proc").join(pid).join("cmdline").exists()
 }
 
@@ -1050,7 +1052,12 @@ fn log_of_a_session(name: &str, is_debug: bool) -> Option<String> {
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.contains("1 passed"), "{stdout}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("1 passed"),
+            "{}: {stdout}{stderr}",
+            output.status
+        );
 
         return Some(fs::read_to_string(directory.join("pepe.log")).unwrap());
     };
@@ -1106,8 +1113,17 @@ fn log_of_a_session(name: &str, is_debug: bool) -> Option<String> {
     project.wait_until("журнал открыт", |exec| {
         exec.read::<Text>(&journal).is_some()
     });
-    project.turns(Duration::from_millis(300));
     log!("после открытия");
+    log::flush();
+    // О файле, записанном позже журнала, слежка уже сказала - значит, сказала бы и о журнале.
+    fs::write(project.path("c.py"), "").unwrap();
+    let start = Instant::now();
+    // О слежке говорит только журнал отладки.
+    while is_debug && !fs::read_to_string(&journal).unwrap().contains("/p/c.py") {
+        assert!(start.elapsed() < MAX_WAIT_TIME, "слежка молчит");
+        project.turn(Duration::from_millis(50));
+        log::flush();
+    }
     project.wait_until_idle();
     log::flush();
 
@@ -1151,6 +1167,11 @@ fn debug_log_tells_about_servers_work_git_and_the_disk() {
     has("watch ", &["отправлено server.py", "созданы [", "/p/b.py]"]);
     assert!(log.contains("после открытия"));
     assert!(!lines("watch ").iter().any(|line| line.contains("pepe.log")));
+    assert_no_secrets(&log);
+}
+
+/// Секретов окружения и настроек в журнале нет.
+fn assert_no_secrets(log: &str) {
     for secret in ["Zx81secret", "имя-и-пароль"] {
         assert!(!log.contains(secret), "{log}");
     }
@@ -1161,6 +1182,7 @@ fn ordinary_log_has_no_details() {
     let Some(log) = log_of_a_session("ordinary_log_has_no_details", false) else {
         return;
     };
+    assert_no_secrets(&log);
     assert!(log.contains("начало"), "{log}");
     for part in ["lsp >", "lsp <", "work", "git", "run", "watch"] {
         let has_part = log.lines().any(|line| {

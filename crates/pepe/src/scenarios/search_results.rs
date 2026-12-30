@@ -521,13 +521,13 @@ fn search_turns_into_a_replacement_of_the_same() {
         h.click_at(h.code("b.txt", (1, 0)), Button::Left);
         h.click_at(button, Button::Left);
         h.settle();
-        let is_replace = |h: &Harness| {
+        let assert_same_search = |h: &Harness| {
             let prompt = h.prompt().unwrap();
             let shown = (prompt.text.as_str(), prompt.scope.as_str());
             assert_eq!((shown, prompt.rows.unwrap().count), (("id", "b.*"), 2));
-
-            prompt.replacement.is_some()
         };
+        let is_replace = |h: &Harness| h.prompt().unwrap().replacement.is_some();
+        assert_same_search(h);
         assert!(is_replace(h) && h.prompt().unwrap().focused_field == 1);
         assert_eq!(h.focus(), INPUT_LINE);
         assert!(
@@ -536,8 +536,10 @@ fn search_turns_into_a_replacement_of_the_same() {
         );
         h.type_in("key");
         h.key("Ctrl+Shift+R");
+        assert_same_search(h);
         assert!(!is_replace(h));
         h.key("Ctrl+Shift+R");
+        assert_same_search(h);
         assert!(is_replace(h));
     });
 }

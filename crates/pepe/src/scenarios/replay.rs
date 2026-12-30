@@ -1000,7 +1000,9 @@ fn play_all(
     let run_dir = RunDir::lock(run_dir_name);
     let mut recordings = pepe_replay::read(dir).expect("записи прочитаны");
     recordings.retain(|(name, _)| names.is_none_or(|names| names.contains(&&**name)));
-    assert_eq!(recordings.len(), names.map_or(recordings.len(), <[_]>::len));
+    let is_absent = |name: &&&str| recordings.iter().all(|(it, _)| it != **name);
+    let absent: Vec<_> = names.unwrap_or_default().iter().filter(is_absent).collect();
+    assert!(absent.is_empty(), "записей нет: {absent:?}");
     assert!(!recordings.is_empty(), "записей нет");
     for (name, recording) in &recordings {
         let _ = fs::remove_dir_all(&run_dir.dir);
@@ -1039,7 +1041,12 @@ fn check_against_accepted(run_dir_name: &str, dir: &Path) {
     if super::harness::accepts_outcomes() {
         // Другие тесты читают принятое: они ждут, пока каталог заменят.
         let _lock = lock_accepted_outcomes();
-        let _ = fs::remove_dir_all(&accepted_outcomes);
+        match fs::remove_dir_all(&accepted_outcomes) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                panic!("прежние итоги не удалены: {error}")
+            }
+            _ => {}
+        }
         copy_dir(&new_outcomes, &accepted_outcomes).expect("итоги приняты");
     } else {
         names.extend(pepe_replay::outcome_names(&accepted_outcomes));

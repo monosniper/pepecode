@@ -85,7 +85,6 @@ fn start_php_server(h: &mut Harness, capabilities: Value) {
     let module = Language::Php.module();
     h.configure(|settings| {
         settings.servers[module].command = "intelephense --stdio".into();
-        settings.languages[module] = true;
         settings.inlays = false;
     });
     let mut initialize_result = default_capabilities();
@@ -329,11 +328,7 @@ fn every_way_of_closing_the_list_withdraws_its_question() {
 const DOCBLOCK: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
 
 fn enable_php(h: &mut Harness) {
-    let module = Language::Php.module();
-    h.configure(|settings| {
-        settings.languages[module] = true;
-        settings.inlays = false;
-    });
+    h.configure(|settings| settings.inlays = false);
 }
 
 /// Оформлен ли докблок из строк `first..=last` текста `name`: все его строки свёрнуты в одну
@@ -573,11 +568,7 @@ fn link_of_a_docblock_follows_the_edits_made_while_it_waits() {
 // Подсказки в коде.
 
 fn enable_inlays(h: &mut Harness) {
-    let module = Language::Rust.module();
-    h.configure(|settings| {
-        settings.languages[module] = true;
-        settings.inlays = true;
-    });
+    h.configure(|settings| settings.inlays = true);
 }
 
 fn inlay_labels(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
@@ -599,7 +590,7 @@ fn inlay_labels(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
 /// символа исчезает.
 #[test]
 fn inlays_take_characters_and_label_parts_and_go_with_their_sign() {
-    in_both_orders(&[("a.rs", "<?php\nf($a, '😀', $b);\n")], |h| {
+    in_both_orders(&[("a.rs", "// f\nf(&a, '😀', &b);\n")], |h| {
         enable_inlays(h);
         let hint = |character: usize, label: Value| json!({"position": {"line": 1, "character": character}, "label": label, "kind": 2});
         let label_parts = json!([{"value": "z", "tooltip": "имя"}, {"value": ":"}]);
@@ -717,7 +708,7 @@ struct Type {
 }
 
 /// `C extends B implements I`, `B extends A`; наследники `C` - `F` и `D`, у которого есть свой
-/// наследник `E`.
+/// наследник `E`. Обратные связи есть только у `C`: о наследниках остальных не спрашивают.
 const TYPES: &[Type] = &[
     Type {
         file: "C.php",

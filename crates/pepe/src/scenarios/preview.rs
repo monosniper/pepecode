@@ -50,7 +50,7 @@ fn preview_view(h: &Harness) -> Option<PreviewPaneView> {
 fn area_place(h: &Harness, area: &AreaKey) -> Rect {
     let views = h.exec.views();
 
-    views.place(area).map_or(Rect::default(), |(_, it)| it.rect)
+    (views.place(area)).expect("предпросмотр показан").1.rect
 }
 
 /// Подписи, нарисованные в предпросмотре.
@@ -681,9 +681,12 @@ fn wheel_over_the_markdown_scrolls_the_text() {
             x: preview_place.x + preview_place.width / 2.0,
             y: preview_place.y + preview_place.height / 2.0,
         };
+        let preview = area(h, "a.md");
+        let old_rows = h.rows(&preview);
         h.wheel(middle, 3.0);
         h.wait(1000);
         assert!(text_scroll_top(h) > 0.0);
+        assert_ne!(h.rows(&preview), old_rows, "предпросмотр сдвинулся");
     });
     let long_table = format!("{CSV}{}", "3;Сидоров;1\n".repeat(80) + "4;последний;1\n");
     in_both_orders(&[("a.csv", &long_table)], |h| {

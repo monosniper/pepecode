@@ -4,6 +4,7 @@
 use pepe_lib::infra::util::write_program;
 use pepe_ui::{
     draw::parts::{ChangesSpot, Tone},
+    keys::KeyAction,
     text::{Phrase, UiText, t},
 };
 
@@ -334,7 +335,7 @@ fn past_messages_are_walked_and_the_draft_returns() {
     });
 }
 
-fn choose_in_commit_menu(h: &mut Harness, label: &str) {
+pub(super) fn choose_in_commit_menu(h: &mut Harness, label: &str) {
     let commit = h.label(&TAB, &Phrase::CommitFiles(staged(h)).to_string());
     let place = place_of(&h.exec, &TAB).unwrap();
     let arrow = Point {
@@ -354,8 +355,6 @@ fn staged(h: &Harness) -> usize {
 
 #[test]
 fn last_commit_is_amended_and_undone_from_the_menu() {
-    use pepe_ui::keys::KeyAction;
-
     both_repo(FILES, |h| {
         std::fs::write(h.path("a.txt"), "1\n").unwrap();
         git(h, &["commit", "-q", "-am", "вторая"]);
@@ -378,8 +377,6 @@ fn last_commit_is_amended_and_undone_from_the_menu() {
 
 #[test]
 fn pushed_commit_is_amended_only_after_a_warning_and_never_undone() {
-    use pepe_ui::keys::KeyAction;
-
     both_repo(FILES, |h| {
         git(h, &["init", "-q", "--bare", ".git/server"]);
         let server = h.path(".git/server").display().to_string();
@@ -404,8 +401,6 @@ fn pushed_commit_is_amended_only_after_a_warning_and_never_undone() {
 
 #[test]
 fn commit_and_push_opens_the_push_window() {
-    use pepe_ui::keys::KeyAction;
-
     both_repo(FILES, |h| {
         git(h, &["init", "-q", "--bare", ".git/server"]);
         let server = h.path(".git/server").display().to_string();
@@ -565,6 +560,7 @@ fn menu_opens_over_the_button_of_a_row() {
         h.click_at(at, Button::Right);
         h.settle();
         assert!(h.popup(AreaId::Menu));
+        h.label(&MENU, KeyAction::GitRevertFile.name());
     });
 }
 
@@ -572,15 +568,16 @@ fn menu_opens_over_the_button_of_a_row() {
 /// курсором.
 #[test]
 fn composed_text_of_a_long_message_stays_in_view() {
-    both_repo(FILES, |h| {
-        press(h, "Ctrl+K");
-        for line in ["первая", "вторая", "третья", "четвёртая"] {
-            h.type_in(line);
-            h.key("Enter");
-        }
-        let long_text = format!("{}конец", "слово ".repeat(40));
-        for text in ["набор", &long_text] {
-            for is_caret_hidden in [false, true] {
+    let long_text = format!("{}конец", "слово ".repeat(40));
+    for text in ["набор", &long_text] {
+        // У каждого случая своё окно: поле не прокручено прежним.
+        for is_caret_hidden in [false, true] {
+            both_repo(FILES, |h| {
+                press(h, "Ctrl+K");
+                for line in ["первая", "вторая", "третья", "четвёртая"] {
+                    h.type_in(line);
+                    h.key("Enter");
+                }
                 let preedit = Preedit {
                     text: text.into(),
                     caret: (!is_caret_hidden).then(|| text.chars().count()),
@@ -592,9 +589,9 @@ fn composed_text_of_a_long_message_stays_in_view() {
                     "{is_caret_hidden}: {}",
                     message(h)
                 );
-            }
+            });
         }
-    });
+    }
 }
 
 /// Тачпад шлёт движение долями ряда: они накапливаются, и сообщение прокручивается.
@@ -633,16 +630,14 @@ fn folder_without_a_repository_has_no_tab() {
 #[test]
 fn covered_tab_is_shown_again() {
     both_repo(&[("a.txt", "а\n")], |h| {
-        h.key("Ctrl+K");
-        h.settle();
+        press(h, "Ctrl+K");
         h.exec
             .send(super::probes::ObserverProbeMsg::ShowFileList(vec![
                 "a.txt".into(),
             ]));
         h.settle();
         assert!(!h.is_visible(&TAB));
-        h.key("Ctrl+K");
-        h.settle();
+        press(h, "Ctrl+K");
         assert!(h.is_visible(&TAB));
     });
 }
@@ -690,10 +685,11 @@ fn commit_button_is_off_while_the_commit_goes() {
 
             texts.iter().find(|it| it.text == label).unwrap().color
         };
+        let disabled = h.exec.views().style().theme.disabled;
         h.type_in("Тема");
-        let enabled = color(h);
+        assert_ne!(color(h), disabled);
         h.key("Ctrl+Enter");
-        assert_ne!(color(h), enabled);
+        assert_eq!(color(h), disabled);
         h.settle();
         assert_eq!(last_subject(h), "Тема");
     });

@@ -650,7 +650,7 @@ fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
         ask_colors(h, "a.rs", false);
         h.settle();
         assert_eq!(answered_line_counts(h)[5..], [Some(7), Some(2)]);
-        h.parsed();
+        assert_eq!(h.parsed(), ["a.rs"]);
         // После установки грамматик прежние цвета не годятся.
         h.exec.send(HighlightingMsg::Restart);
         ask_colors(h, "a.rs", false);

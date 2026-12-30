@@ -876,6 +876,7 @@ fn panic_while_replacing_the_request_does_not_mix_the_two() {
     let mut checkpoint = 0;
     let mut has_panicked = true;
     while has_panicked {
+        has_panicked = false;
         assert!(checkpoint < 100, "замена не кончается");
         both_requests(|h| {
             add_other_request(h);
@@ -897,7 +898,7 @@ fn panic_while_replacing_the_request_does_not_mix_the_two() {
             }
             h.panic_at(ComponentId::Vcs, ComponentCall::Handle, checkpoint);
             h.finish(laid_out.into_iter().collect());
-            has_panicked = panic_injection::pending().is_none();
+            has_panicked |= panic_injection::pending().is_none();
             panic_injection::inject(None);
             h.settle();
             assert_eq!(opened_number(h), Some(77), "{checkpoint}");
@@ -1015,7 +1016,9 @@ fn title_is_loaded_in_the_row() {
             let rows = h.rows(&POPUP);
             let mut links = rows.iter().filter(|(_, text)| text.starts_with("https://"));
 
-            links.next_back().map(|(rect, _)| (rect.x, rect.y))
+            let (rect, _) = links.next_back().expect("ссылка в окошке");
+
+            (rect.x, rect.y)
         };
         let old_places = (place_in_popup(h, "!9999"), link_place(h));
         let finished_works = h.run_works();

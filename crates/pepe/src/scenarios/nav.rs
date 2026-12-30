@@ -753,15 +753,21 @@ fn only_the_pointed_icon_of_the_line_is_lit() {
         h.open("t.rs", false);
         h.settle();
         let area = h.text_area("t.rs");
-        let lit_count = |h: &Harness| {
+        // Места подсвеченных кружков: левый и правый край.
+        let lit_edges = |h: &Harness| -> Vec<(f64, f64)> {
             let active = h.exec.views().style().theme.active;
             let items = h.exec.drawn(&area).next().unwrap().items().to_vec();
-            let is_lit =
-                |item: &&Item| matches!(item, Item::Round { color, .. } if *color == active);
+            let lit_edges = |item: &Item| match item {
+                Item::Round { edges, color, .. } if *color == active => {
+                    Some((f64::from(edges.0), f64::from(edges.1)))
+                }
+                _ => None,
+            };
 
-            items.iter().filter(is_lit).count()
+            items.iter().filter_map(lit_edges).collect()
         };
         let text_start = h.at(&area, 0, 0);
+        let area_left = crate::exec::place_of(&h.exec, &area).unwrap().x;
         for (offset, spot) in [
             (TEXT_PAD + FOLD / 2.0, HitSpot::Fold(0)),
             (
@@ -770,12 +776,12 @@ fn only_the_pointed_icon_of_the_line_is_lit() {
             ),
         ] {
             // `h.at` даёт точку внутри ячейки, а не её край.
-            h.exec.move_pointer(Point {
-                x: text_start.x - f64::from(offset) - 3.0,
-                ..text_start
-            });
+            let x = text_start.x - f64::from(offset) - 3.0;
+            h.exec.move_pointer(Point { x, ..text_start });
             assert_eq!(h.exec.views().hovered_spot(&area), Some(spot));
-            assert_eq!(lit_count(h), 1);
+            let lit = lit_edges(h);
+            assert_eq!(lit.len(), 1);
+            assert!((lit[0].0..lit[0].1).contains(&(x - area_left)), "{lit:?}");
         }
     });
 }

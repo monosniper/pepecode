@@ -736,6 +736,7 @@ fn tab_goes_round_the_shown_fields() {
         let mut fields = Vec::new();
         for _ in 0..3 {
             h.key("Tab");
+            fields.push(focused_field(h));
             // Выбранная директория дополняется до слэша.
             if focused_field(h) == 2 {
                 h.key("Tab");
@@ -743,10 +744,11 @@ fn tab_goes_round_the_shown_fields() {
                 h.key("Esc");
                 h.key("Shift+Tab");
                 h.key("Shift+Tab");
+                fields.push(focused_field(h));
             }
-            fields.push(focused_field(h));
         }
-        assert_eq!(fields, [3, 0, 3]);
+        // Второй раз - после правки директории: она ведёт к маске.
+        assert_eq!(fields, [2, 3, 0, 2, 3]);
     });
 }
 

@@ -11,21 +11,19 @@ use pepe_ui::{
 };
 
 use super::{
+    git_diffs::{click, has, page, page_words, spot_point},
     harness::Harness,
     vcs::{both_repo, git, git_output, press, refresh, review_window, words, write},
 };
 use crate::{
-    diffs::{
-        msg::{DiffsMsg, HistoryOf, HistoryRequest},
-        view::diff_area,
-    },
+    diffs::msg::{DiffsMsg, HistoryOf, HistoryRequest},
     exec::{
         ComponentId,
-        input::{Button, HitSpot},
+        input::Button,
         place_of,
-        view::{AreaId, AreaKey, Point, PointerTarget},
+        view::{AreaId, AreaKey, Point},
     },
-    panes::view::{ShownFiles, text_area},
+    panes::view::text_area,
     vcs::msg::VcsMsg,
 };
 
@@ -52,44 +50,6 @@ fn log(h: &Harness) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect()
-}
-
-fn page(h: &Harness) -> AreaKey {
-    let path = h.see::<ShownFiles>(&()).unwrap().active().cloned();
-
-    diff_area(path.expect("вкладка показана"))
-}
-
-fn page_words(h: &Harness) -> Vec<String> {
-    words(h, &page(h))
-}
-
-fn has(h: &Harness, text: &str) -> bool {
-    page_words(h).iter().any(|word| word == text)
-}
-
-fn point_of(h: &mut Harness, spot: DiffTabSpot) -> Point {
-    let place = place_of(&h.exec, &page(h)).unwrap();
-    for down in (4..place.height as i32).step_by(8) {
-        for left in (0..place.width as i32).step_by(8) {
-            let at = Point {
-                x: place.x + f64::from(left),
-                y: place.y + f64::from(down),
-            };
-            h.exec.move_pointer(at);
-            let hovered = h.see::<PointerTarget>(&()).unwrap().hovered.as_ref();
-            if hovered.is_some_and(|(_, it)| *it == HitSpot::Diff(spot)) {
-                return at;
-            }
-        }
-    }
-    panic!("места {spot:?} нет: {:?}", page_words(h));
-}
-
-fn click(h: &mut Harness, spot: DiffTabSpot) {
-    let at = point_of(h, spot);
-    h.click_at(at, Button::Left);
-    h.settle();
 }
 
 /// Репозиторий, где a.txt четырежды меняли и раз переименовали, а сейчас он открыт с
@@ -201,7 +161,7 @@ fn whole_commit_opens_in_the_comparison() {
 }
 
 fn choose(h: &mut Harness, row: usize, item: UiText) {
-    let at = point_of(h, DiffTabSpot::History(HistorySpot::Commit(row)));
+    let at = spot_point(h, DiffTabSpot::History(HistorySpot::Commit(row)));
     h.click_at(at, Button::Right);
     h.settle();
     h.click_label(&MENU, t(item));
@@ -239,7 +199,7 @@ fn menu_opens_its_own_commit() {
         };
         h.open("a.txt", false);
         show(h, HistoryOf::File);
-        let at = point_of(h, DiffTabSpot::History(HistorySpot::Commit(0)));
+        let at = spot_point(h, DiffTabSpot::History(HistorySpot::Commit(0)));
         h.click_at(at, Button::Right);
         h.settle();
         let text = read(h, "a.txt");
@@ -323,7 +283,7 @@ fn base_of_the_request_is_not_offered_to_undo() {
         h.settle();
         show(&mut h, HistoryOf::File);
         for row in 0..2 {
-            let at = point_of(&mut h, DiffTabSpot::History(HistorySpot::Commit(row)));
+            let at = spot_point(&mut h, DiffTabSpot::History(HistorySpot::Commit(row)));
             h.click_at(at, Button::Right);
             h.settle();
             let items = words(&h, &MENU);
@@ -430,7 +390,7 @@ fn newer_commit_is_not_undone_by_the_menu_of_the_former() {
         git(h, &["checkout", "-q", "a.txt"]);
         refresh(h);
         show(h, HistoryOf::File);
-        let at = point_of(h, DiffTabSpot::History(HistorySpot::Commit(0)));
+        let at = spot_point(h, DiffTabSpot::History(HistorySpot::Commit(0)));
         h.click_at(at, Button::Right);
         h.settle();
         git(h, &["commit", "-q", "--allow-empty", "-m", "чужой"]);

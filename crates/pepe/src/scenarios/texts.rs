@@ -587,7 +587,7 @@ fn right_press_at_a_fold_sign_opens_the_menu_and_folds_nothing() {
         let text_area = h.text_area("a.rs");
         let gutter = h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.gutter;
         let line_start = h.at(&text_area, 0, 0);
-        let points = (0..gutter as usize).map(|left| Point {
+        let mut points = (0..gutter as usize).map(|left| Point {
             x: line_start.x - f64::from(gutter) + left as f64,
             ..line_start
         });
@@ -595,10 +595,7 @@ fn right_press_at_a_fold_sign_opens_the_menu_and_folds_nothing() {
             h.exec.move_pointer(point);
             h.exec.cursor_icon() == crate::exec::input::CursorIcon::Pointer
         };
-        let marker = points
-            .into_iter()
-            .find(|point| is_hovered(h, *point))
-            .expect("знак");
+        let marker = points.find(|point| is_hovered(h, *point)).expect("знак");
         h.click_at(marker, Button::Right);
         assert!(h.popup(AreaId::Menu));
         assert_eq!(h.see::<Viewport>(&h.path("a.rs")).unwrap().rows.len(), 4);

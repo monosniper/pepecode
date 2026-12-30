@@ -763,9 +763,10 @@ impl Component for ObserverProbe {
             }
             ObserverProbeMsg::ProcessEvent => {}
             ObserverProbeMsg::AskCached { cancel } => {
-                let Some(subscription) = &self.subscription else {
-                    return;
-                };
+                let subscription = self
+                    .subscription
+                    .as_ref()
+                    .expect("сначала SubscribeToProcess");
                 let id = subscription.id();
                 let query = Query::to_process(subscription, move |system, answer| {
                     let to_reply = |_| ServerReply(Ok(Arc::new(ServerAnswer::Hover(None))));

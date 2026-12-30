@@ -1009,6 +1009,7 @@ fn refused_token_stays_in_the_field_with_the_reason() {
             .to_string();
         assert!(texts.contains(&reason), "{texts:?}");
         assert!(!texts.contains(&t(UiText::Install).into()), "{texts:?}");
+        assert!(!settings_text(h).contains("секрет"), "в файле токена нет");
         h.refuse_keyring(None);
     });
 }

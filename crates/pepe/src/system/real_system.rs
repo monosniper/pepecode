@@ -674,20 +674,19 @@ mod tests {
 
     /// Вторая система не готовит грамматики заново.
     #[test]
-    fn real_systems_share_prepared_grammars() {
+    fn prepared_grammars_are_used_again() {
         let text = Buffer::without_text(Path::new("a.rs")).snapshot();
         let request = HighlightRequest {
             languages: Language::Rust.into(),
             text,
             previous: None,
         };
-        let wake: WakeFn = Arc::new(|| {});
+        // Набор свой: общим в это же время пользуются другие тесты.
+        let pool = GrammarPool::default();
         for _ in 0..2 {
-            RealSystem::new(None, wake.clone())
-                .highlight(&request, 0, false)
-                .unwrap();
+            pool.parse(&request, 0, false).unwrap();
         }
-        assert_eq!(GRAMMAR_POOL.created_count(), 1);
+        assert_eq!(pool.created_count(), 1);
     }
 
     fn system() -> RealSystem {

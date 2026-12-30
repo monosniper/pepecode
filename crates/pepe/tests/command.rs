@@ -38,15 +38,17 @@ fn flags_are_answered_in_the_language_of_the_system() {
 /// Отказ открыть то, о чём просят, - на языке из настроек, а не системы.
 #[test]
 fn refused_launch_speaks_the_language_of_the_settings() {
-    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("launch-language");
-    std::fs::create_dir_all(directory.join("pepe")).unwrap();
+    let name = format!("launch-language-{}", std::process::id());
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let (config, state) = (directory.join("config"), directory.join("state"));
+    std::fs::create_dir_all(config.join("pepe")).unwrap();
     let refusal = |settings: &str| {
-        std::fs::write(directory.join("pepe/settings.conf"), settings).unwrap();
+        std::fs::write(config.join("pepe/settings.conf"), settings).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_pepe"))
             .args(["a", "b"])
             .env("LC_ALL", "ru_RU.UTF-8")
-            .env("XDG_CONFIG_HOME", &directory)
-            .env("XDG_STATE_HOME", &directory)
+            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_STATE_HOME", &state)
             .output()
             .expect("программа не запустилась");
         assert_eq!(output.status.code(), Some(2));

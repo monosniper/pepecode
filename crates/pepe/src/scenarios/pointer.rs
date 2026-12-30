@@ -9,7 +9,11 @@ use pepe_lib::{
     editor::scroll::{BAR_FADE, BAR_VISIBLE_TIME, PINCH_STEP},
 };
 use pepe_ui::{
-    draw::{FONT_SIZE, MethodIcon, TextDecorations, parts::Tone},
+    draw::{
+        FONT_SIZE, MethodIcon, TextDecorations,
+        code::{FOLD, TEXT_PAD},
+        parts::Tone,
+    },
     text::UiText,
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -680,7 +684,7 @@ fn fold_sign_is_hovered_and_folds_by_a_press() {
             );
 
             Point {
-                x: place.x + f64::from(grid.gutter) - 14.0,
+                x: place.x + f64::from(grid.gutter - TEXT_PAD - FOLD / 2.0),
                 y: place.y + (row + 0.5) * grid.line as f64,
             }
         };

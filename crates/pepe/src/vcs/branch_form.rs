@@ -548,5 +548,6 @@ mod tests {
         assert_eq!(error("a.lock", None), Some(UiText::BadBranch));
         assert_eq!(error("main", None), Some(UiText::BranchTaken));
         assert_eq!(error("main", Some("main")), None);
+        assert_eq!(error("main", Some("dev")), Some(UiText::BranchTaken));
     }
 }

@@ -889,8 +889,11 @@ fn changes_open_in_a_tab_the_session_does_not_keep() {
         h.advance_and_wake(SAVE_INTERVAL);
         h.settle();
         let sessions = std::fs::read_dir(h.state_file("sessions")).unwrap();
+        let sessions: Vec<_> = sessions
+            .map(|session| std::fs::read_to_string(session.unwrap().path()).unwrap())
+            .collect();
+        assert!(!sessions.is_empty(), "сеанс записан");
         for session in sessions {
-            let session = std::fs::read_to_string(session.unwrap().path()).unwrap();
             assert!(session.contains("a.txt"), "{session}");
             assert!(!session.contains(".pepe-pages"), "{session}");
         }
@@ -999,7 +1002,8 @@ fn page_that_is_not_written_is_reported() {
         h.start_updates();
         h.no_writes(true);
         h.press_card("Что нового");
-        assert!(h.notice().is_some());
+        let (text, tone) = h.notice().expect("сказано об отказе");
+        assert_eq!((text, tone), ("нет прав", Tone::Error));
     });
 }
 
@@ -1036,12 +1040,18 @@ fn about_section_updates_like_the_card() {
 #[test]
 fn opened_request_warns_about_its_tabs() {
     let files = &[("a.txt", "x\n")];
-    let mut h = super::vcs::review_window(files, &[("a.txt", "y\n")], false);
-    h.install_running(&description(NEW, &["Одно"]));
-    h.updates(|updates| updates.linked_version = Version::parse(NEW).ok());
-    h.exec.send(UpdatesMsg::Start);
-    h.settle();
-    assert_eq!(h.update_status(), ready(NEW, RestartWarning::Tabs));
+    in_both_orders_from(
+        |is_order_reversed| {
+            super::vcs::review_window(files, &[("a.txt", "y\n")], is_order_reversed)
+        },
+        |h| {
+            h.install_running(&description(NEW, &["Одно"]));
+            h.updates(|updates| updates.linked_version = Version::parse(NEW).ok());
+            h.exec.send(UpdatesMsg::Start);
+            h.settle();
+            assert_eq!(h.update_status(), ready(NEW, RestartWarning::Tabs));
+        },
+    );
 }
 
 /// Паника во время загрузки начинает всё заново, а поставленное до сброса не теряется.

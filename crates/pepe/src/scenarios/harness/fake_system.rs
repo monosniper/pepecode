@@ -277,6 +277,18 @@ fn no_dialog(error: &str) -> Failure {
 }
 
 impl FakeSystem {
+    /// Отказывает в записи файла, если так велел сценарий. Файл с "нельзя" в имени не пишется даже
+    /// у root, которому права не помеха.
+    fn check_write(&self, path: &Path) -> io::Result<()> {
+        let is_forbidden = path.to_string_lossy().contains("нельзя");
+        let failure = self.state().write_failure;
+
+        match failure.or(is_forbidden.then_some(WriteFailure::NoRights)) {
+            Some(failure) => Err(failure.error()),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn backups_dir(&self) -> Option<PathBuf> {
         store::backups_dir(Some(&self.state_dir))
     }
@@ -513,9 +525,8 @@ impl System for FakeSystem {
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {
-        if let Some(failure) = self.state().write_failure {
-            return Err(failure.error());
-        }
+        self.check_write(path)?;
+
         pepe_lib::editor::tabs::create(path, text)
     }
 
@@ -526,12 +537,7 @@ impl System for FakeSystem {
         expected: Option<Option<FileStamp>>,
     ) -> Result<FileStamp, WriteError> {
         assert!(!snapshot.text().contains('§'), "запись упала");
-        // Файл с "нельзя" в имени не пишется даже у root, которому права не помеха.
-        let is_forbidden = snapshot.path().to_string_lossy().contains("нельзя");
-        let failure = self.state().write_failure;
-        if let Some(failure) = failure.or(is_forbidden.then_some(WriteFailure::NoRights)) {
-            return Err(failure.error().into());
-        }
+        self.check_write(snapshot.path())?;
 
         if let Some(text) = self.state().change_before_write.take() {
             fs::write(snapshot.path(), text).unwrap();
@@ -575,8 +581,9 @@ impl System for FakeSystem {
         // Разборов разом бывает не больше, чем потоков у сценариев. Лишний набор готовится долго, и
         // проверка срабатывает раньше.
         let pool_count = HIGHLIGHTING.created_count();
+        let max_count = std::thread::available_parallelism().map_or(64, |it| it.get().max(64));
         assert!(
-            pool_count <= 64,
+            pool_count <= max_count,
             "наборов грамматик приготовлено {pool_count}: разобравший свой не вернул"
         );
 
@@ -643,10 +650,10 @@ impl System for FakeSystem {
     fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, Failure> {
         let text = fs::read_to_string(path).unwrap_or_default();
         assert!(!text.contains('§'), "запись упала");
-        let mut state = self.state();
-        if let Some(failure) = state.write_failure {
-            return Err(replacement.failure(path, failure.error().into()));
+        if let Err(error) = self.check_write(path) {
+            return Err(replacement.failure(path, error.into()));
         }
+        let mut state = self.state();
         let outside_change = state.changed_during_replace.take_if(|(it, _)| it == path);
         drop(state);
 
@@ -722,9 +729,7 @@ impl System for FakeSystem {
             let is_by_range = part.as_ref().is_some_and(|part| part.range.is_some());
             state.changes_by_range.push(is_by_range);
         }
-        let Some(server) = state.servers.get_mut(&server_id) else {
-            return;
-        };
+        let server = state.servers.get_mut(&server_id).expect("сервер проверен");
         match notice {
             DocumentNotice::Open { text, .. } => {
                 assert!(
@@ -753,7 +758,7 @@ impl System for FakeSystem {
             DocumentNotice::Save { .. } => {
                 assert!(server.documents.contains_key(&path), "didSave закрытого");
             }
-            DocumentNotice::WatchedFiles(_) => {}
+            DocumentNotice::WatchedFiles(_) => unreachable!("разобрано выше"),
         }
     }
 
@@ -764,7 +769,11 @@ impl System for FakeSystem {
         params: Value,
         answer: PendingReply<Result<Value, Failure>>,
     ) {
-        let visible_bytes = self.visible_bytes(server_id);
+        // Каталог обходится только для подсказки: остальным ответам размер не нужен.
+        let visible_bytes = match method {
+            HoverRequest::METHOD => self.visible_bytes(server_id),
+            _ => 0,
+        };
         let mut state = self.state();
         // Остановленному серверу вопрос не дойдёт, и ответа не будет.
         if !state.servers.contains_key(&server_id) {

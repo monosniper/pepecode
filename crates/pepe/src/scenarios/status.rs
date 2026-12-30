@@ -647,7 +647,7 @@ fn refused_save_is_reported_until_a_save_succeeds() {
             overwrite: Overwrite::default(),
         });
         h.settle();
-        let combined_error = h.notice().unwrap().0;
+        let combined_error = h.notice().unwrap().0.to_owned();
         assert!(
             combined_error.ends_with(": нет прав; не записано файлов: 2"),
             "{combined_error}"
@@ -662,6 +662,9 @@ fn refused_save_is_reported_until_a_save_succeeds() {
             Some(Tone::Error),
             "и сбой строки"
         );
+        h.advance_and_wake(PANIC_WINDOW);
+        h.key("Down");
+        assert_eq!(h.notice(), Some((&*combined_error, Tone::Error)));
 
         h.no_writes(false);
         h.key("Ctrl+S");

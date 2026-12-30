@@ -280,7 +280,7 @@ pub fn git_command(directory: &Path, arguments: &[&str]) -> Command {
         .args(arguments)
         .current_dir(directory)
         // Настройки машины (подпись коммитов, свои хуки) сценарию мешают.
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", pepe_lib::platform::NULL_FILE)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Мария Котова")
         .env("GIT_AUTHOR_EMAIL", "m@k")
@@ -288,6 +288,10 @@ pub fn git_command(directory: &Path, arguments: &[&str]) -> Command {
         .env("GIT_COMMITTER_EMAIL", "m@k")
         .env("GIT_AUTHOR_DATE", "1700000000 +0000")
         .env("GIT_COMMITTER_DATE", "1700000000 +0000");
+    // Их ставит git, который запустил тесты из своего хука: команды ушли бы в его репозиторий.
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        command.env_remove(name);
+    }
 
     command
 }
@@ -1022,15 +1026,17 @@ fn list_of_changes_not_received_is_told_about() {
     });
 }
 
-/// О файле вне рабочего каталога просмотра git не спрашивают: отказ ничего не значил бы.
+/// О правках файла вне рабочего каталога просмотра git не спрашивают: отказ ничего не значил бы.
+/// Об авторах строк он отвечает и там.
 #[test]
 fn file_outside_the_review_is_not_asked_about() {
     both_reviews(&[("a.txt", "1\n2\nтри\n4\n5\n6\n")], |h| {
         let outside = h.state_file("чужой.txt");
         std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
         std::fs::write(&outside, "чужой\n").unwrap();
+        h.git(|git| git.calls.clear());
         h.exec.send(TextsMsg::Open {
-            path: outside,
+            path: outside.clone(),
             at: None,
             params: OpenParams {
                 show: true,
@@ -1039,6 +1045,15 @@ fn file_outside_the_review_is_not_asked_about() {
         });
         h.settle();
         assert_eq!(h.notice(), None);
+        assert_eq!(
+            h.see::<crate::panes::view::ShownFiles>(&())
+                .unwrap()
+                .active(),
+            Some(&outside)
+        );
+        let calls = h.git(|git| git.calls.clone());
+        let asks = |call: &String| call.contains("чужой.txt") && !call.starts_with("blame ");
+        assert!(!calls.iter().any(asks), "{calls:?}");
     });
 }
 
@@ -1062,11 +1077,16 @@ fn colours_stay_when_git_does_not_answer() {
         h.settle();
         let modified = Some(DEFAULT_STYLE.theme.modified);
         assert_eq!(text_color(h, &TREE, "b.txt"), modified);
-        h.git(|git| git.failing = Some("status"));
+        h.git(|git| {
+            git.failing = Some("status");
+            git.calls.clear();
+        });
         h.watched(&[".git/index"]);
         h.settle();
         h.advance_and_wake(STATUS_DELAY);
         h.settle();
+        let calls = h.git(|git| git.calls.clone());
+        assert!(calls.iter().any(|it| it.contains(" status ")), "{calls:?}");
         assert_eq!(text_color(h, &TREE, "b.txt"), modified);
     });
 }

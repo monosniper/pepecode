@@ -560,9 +560,9 @@ fn composed_text_follows_the_inlay_of_a_right_to_left_line() {
         let old_inlay = horizontal_span(h, "байт");
         h.compose("ni", 2);
         let (inlay, preedit) = (horizontal_span(h, "байт"), horizontal_span(h, "ni"));
-        let cell = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
         let area = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
         let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();
+        let cell = f64::from(viewport.grid.cell);
         let first_letter = area.x + viewport.find((0, 0)).unwrap().x;
         assert!(
             (preedit.0 - first_letter).abs() < 1.0,

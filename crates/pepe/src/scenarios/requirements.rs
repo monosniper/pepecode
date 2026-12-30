@@ -495,7 +495,8 @@ fn changed_command_is_checked_before_the_answer() {
 #[test]
 fn git_is_asked_about_again_after_the_reset() {
     both_repo(&[("a.txt", "а\n")], |h| {
-        let mut second = Harness::with_project(h.path(""), window(WIDTH, HEIGHT), false);
+        let size = window(WIDTH, HEIGHT);
+        let mut second = Harness::with_project(h.path(""), size, h.is_order_reversed);
         second.set_missing_programs(&["git"]);
         second.begin();
         second.settle();

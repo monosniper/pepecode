@@ -434,7 +434,12 @@ impl Harness {
     /// Доводит до конца всё начатое.
     pub fn settle(&mut self) {
         self.work();
-        while self.work_on_replies() > 0 {}
+        for _ in 0..MAX_WORK_ROUNDS {
+            if self.work_on_replies() == 0 {
+                return;
+            }
+        }
+        panic!("ответы серверов не стихают за {MAX_WORK_ROUNDS} кругов");
     }
 
     /// Исполняет работы очередей, но итоги исполнителю не отдаёт.

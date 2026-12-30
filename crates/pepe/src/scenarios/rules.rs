@@ -507,6 +507,8 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
         fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
         h.open("a.rs", false);
         assert_eq!(h.text("a.rs"), RUSSIAN);
+        let encoding = |h: &Harness| h.see::<Text>(&h.path("a.rs")).unwrap().snapshot.encoding();
+        let initial_encoding = encoding(h);
         h.key("Down");
         for _ in RUSSIAN.chars() {
             h.key("Backspace");
@@ -517,6 +519,7 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
         assert_eq!(h.on_disk("a.rs"), "a");
         h.advance_and_wake(OWN_CHANGE_PERIOD);
         h.save_from_outside("a.rs");
+        assert_eq!(encoding(h), initial_encoding);
         h.key("Ctrl+Z");
         assert_ne!(h.text("a.rs"), "a", "история правок цела");
     });

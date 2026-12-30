@@ -84,7 +84,7 @@ pub(super) fn page_words(h: &Harness) -> Vec<String> {
     words(h, &page(h))
 }
 
-fn has(h: &Harness, text: &str) -> bool {
+pub(super) fn has(h: &Harness, text: &str) -> bool {
     page_words(h).iter().any(|word| word == text)
 }
 
@@ -96,7 +96,7 @@ fn hovered(h: &Harness) -> Option<DiffTabSpot> {
 }
 
 /// Точка места `spot` вкладки: её ищут по строкам сверху вниз, справа налево.
-fn spot_point(h: &mut Harness, spot: DiffTabSpot) -> Point {
+pub(super) fn spot_point(h: &mut Harness, spot: DiffTabSpot) -> Point {
     let place = place_of(&h.exec, &page(h)).unwrap();
     for down in (0..place.height as i32).step_by(8) {
         for left in (0..place.width as i32).step_by(8) {

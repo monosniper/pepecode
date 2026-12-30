@@ -594,6 +594,7 @@ fn places_in_strings_and_comments_wait_for_a_mark() {
         prepare_server(h);
         open_field(h);
         submit(h, "beta");
+        assert!(is_previewed(h));
         let texts = preview_texts(h);
         assert!(!texts.contains(&t(UiText::PlacesInText).to_owned()));
     });
