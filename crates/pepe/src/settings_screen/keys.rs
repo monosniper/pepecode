@@ -429,7 +429,10 @@ impl SettingsScreen {
                 Some(ESC) => keys.toggle_press(),
                 shortcut => keys.search_by_press(shortcut),
             }
-            screen.list_scroll = crate::widget::list::ListScroll::default();
+            // Клавиша без сочетания найденного не меняет.
+            if shortcut.is_some() {
+                screen.list_scroll = crate::widget::list::ListScroll::default();
+            }
             KeysOutcome::Nothing
         } else {
             popup_key(keys, shortcut, keymap)

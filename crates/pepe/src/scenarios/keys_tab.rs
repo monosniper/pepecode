@@ -8,6 +8,7 @@ use pepe_lib::{
     editor::input_field::Field,
     keymap::{
         Bindings,
+        key_press::press,
         keys_page::{KeymapInfo, KeysPage},
     },
 };
@@ -278,6 +279,27 @@ fn search_by_press_finds_the_last_stroke_and_toggles_off() {
         );
         assert_eq!(selected_section(h), Some(1));
         assert_eq!(h.tabs(), tabs);
+    });
+}
+
+/// Клавиша без сочетания ничего не ищет, и прокрученный список остаётся на месте.
+#[test]
+fn press_without_a_shortcut_does_not_scroll_the_list() {
+    in_both_orders(FILES, |h| {
+        open_keys_tab(h);
+        click_spot(h, KeySpot::ByPress, HEADER_POINT);
+        let all_texts = screen_texts(h);
+        let middle = Point {
+            x: WIDTH / 2.0,
+            y: HEIGHT / 2.0,
+        };
+        h.wheel(middle, 3.0);
+        h.wait(1000);
+        let scrolled_texts = screen_texts(h);
+        assert_ne!(scrolled_texts, all_texts);
+        h.exec.key(&press::unnamed('ろ'));
+        h.wait(1000);
+        assert_eq!(screen_texts(h), scrolled_texts);
     });
 }
 

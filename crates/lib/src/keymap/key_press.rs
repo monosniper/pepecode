@@ -384,6 +384,11 @@ pub mod press {
         }
     }
 
+    /// Знак `symbol`, набранный клавишей, которой нет на раскладке US: сочетания у неё нет.
+    pub fn unnamed(symbol: char) -> KeyPress {
+        char_press(symbol, KeyCode::IntlRo, Mods::NONE)
+    }
+
     /// Нажатие сочетания `shortcut` на раскладке US (цифровой блок - с NumLock).
     pub fn of(shortcut: Shortcut) -> KeyPress {
         let mods = shortcut.mods;

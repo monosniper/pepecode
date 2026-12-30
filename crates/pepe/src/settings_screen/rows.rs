@@ -258,7 +258,7 @@ fn view(
     let theme_index = theme::NAMES
         .iter()
         .position(|name| *name == settings.theme_name);
-    let size = (settings.zoom * FONT_SIZE).round();
+    let size = interface_font_size(settings);
     let current_style_cards = style_cards
         .filter(|(theme, _)| *theme == settings.theme_name)
         .map_or_else(Vec::new, |(_, cards)| cards.clone());
@@ -507,12 +507,29 @@ fn shell_words(command: &str) -> Vec<String> {
     words
 }
 
-/// Путь к скрипту проверки в её команде - первое слово с расширением скрипта.
+/// Размер шрифта интерфейса. В настройках он бывает дробным, а масштаб хранит его неточно.
+fn interface_font_size(settings: &Settings) -> f32 {
+    (settings.zoom * FONT_SIZE * 100.0).round() / 100.0
+}
+
+/// Путь к скрипту проверки в её команде - первое слово с расширением скрипта, кроме ключей и их
+/// значений: в них называют настройки.
 pub(super) fn script(command: &str) -> Option<String> {
     let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
+    let words = shell_words(command);
+    let is_script = |index: &usize| {
+        let word = &words[*index];
+        let is_setting = word.starts_with('-') || word.contains('=');
+        let previous = index.checked_sub(1).map_or("", |index| &words[index]);
+        // За ключом `--имя` без знака равенства стоит его значение.
+        let is_value = previous.len() > 2 && previous.starts_with("--") && !previous.contains('=');
 
-    (shell_words(command).into_iter())
-        .find(|word| scripts.iter().any(|extension| word.ends_with(extension)))
+        scripts.iter().any(|extension| word.ends_with(extension)) && !is_setting && !is_value
+    };
+
+    let index = (0..words.len()).find(is_script)?;
+
+    Some(words[index].clone())
 }
 
 fn checks(settings: &Settings) -> Vec<SettingRow<RowAction>> {
@@ -640,10 +657,7 @@ pub(super) fn row_effect(
         }
         RowAction::FontSize | RowAction::CodeSize => {
             let (key, current_size) = match action {
-                RowAction::FontSize => (
-                    "font_size",
-                    (settings.zoom * pepe_ui::draw::FONT_SIZE).round(),
-                ),
+                RowAction::FontSize => ("font_size", interface_font_size(settings)),
                 _ => ("code_size", settings.code_size()),
             };
             let size = current_size + step as f32;
@@ -827,6 +841,28 @@ mod tests {
         );
         assert_eq!(script("./lint.sh"), Some("./lint.sh".into()));
         assert_eq!(script("phpcs --standard=x"), None);
+        // Скрипт бывает и значением ключа, но проверяет не он.
+        assert_eq!(
+            script("php -d auto_prepend_file=/x/bootstrap.php check.php").as_deref(),
+            Some("check.php")
+        );
+        for command in [
+            "phpstan analyse --autoload-file=x.php",
+            "phpstan analyse --autoload-file x.php",
+        ] {
+            assert_eq!(script(command), None, "{command}");
+        }
+        assert_eq!(script("php -- check.php"), Some("check.php".into()));
+    }
+
+    #[test]
+    fn font_size_steps_from_a_fraction() {
+        let settings = settings::parse("font_size = 12.5\n").0;
+        for (step, size) in [(1, "13.5"), (-1, "11.5")] {
+            let effect = row_effect(RowAction::FontSize, step, None, &settings);
+            let stored = RowEffect::Store("font_size".into(), size.into());
+            assert_eq!(effect, stored);
+        }
     }
 
     /// Стрелка проходит только по значениям: "своя команда" открывает файл настроек, и её выбирают
