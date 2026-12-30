@@ -26,9 +26,8 @@ use crate::{
     popup::view::OpenMenu,
     status::{
         msg::StatusMsg,
-        view::{SPINNER_INTERVAL, STATUS_AREA},
+        view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA},
     },
-    status::view::NOTICE_LIFETIME,
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Text, Viewport},

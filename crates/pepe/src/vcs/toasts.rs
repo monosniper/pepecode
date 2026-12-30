@@ -7,17 +7,12 @@ use pepe_lib::vcs::repository::Operation;
 use pepe_ui::{
     draw::{
         DrawList, Icon, UiStyle,
-        parts::{Painter, Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout},
+        parts::{Painter, Toast, ToastButton, ToastSpot, ToastsLayout, Tone},
     },
     text::{Phrase, UiText, shown, t},
 };
 
-use super::{
-    Vcs,
-    msg::{OutputState, VcsMsg},
-    view::TOASTS_AREA,
-    view::abort_label,
-};
+use super::{Vcs, msg::VcsMsg, view::TOASTS_AREA, view::abort_label};
 use crate::{
     config::view::Style,
     diffs::msg::DiffsMsg,
@@ -27,7 +22,10 @@ use crate::{
         view::{Area, AreaKind, AreaView, Place, PlaceView, Point, Rect},
         work::{Query, WorkQueue},
     },
-    status::view::STATUS_AREA,
+    status::{
+        msg::{ShownOutput, StatusMsg},
+        view::STATUS_AREA,
+    },
     updates::view::UPDATE_CARD,
     widget::{corner_above, with_measuring_pen},
 };
@@ -124,7 +122,7 @@ impl ToastAction {
 pub(super) struct ToastState {
     pub(super) topic: ToastTopic,
     pub(super) icon: Icon,
-    pub(super) tone: ToastTone,
+    pub(super) tone: Tone,
     pub(super) title: ToastTitle,
     pub(super) note: ToastNote,
     pub(super) actions: Vec<ToastAction>,
@@ -135,7 +133,7 @@ impl ToastState {
         ToastState {
             topic,
             icon: Icon::Check,
-            tone: ToastTone::Success,
+            tone: Tone::Done,
             title,
             note: ToastNote::Text(String::new()),
             actions: Vec::new(),
@@ -145,7 +143,7 @@ impl ToastState {
     pub(super) fn failure(topic: ToastTopic, title: UiText) -> Self {
         ToastState {
             icon: Icon::Error,
-            tone: ToastTone::Error,
+            tone: Tone::Error,
             ..Self::done(topic, ToastTitle::Key(title))
         }
     }
@@ -172,7 +170,6 @@ impl Toasts {
             .collect();
         let toasts: Vec<Toast> = (self.0.iter().zip(&texts))
             .map(|(toast, (title, note, buttons))| Toast {
-                icon: toast.icon,
                 tone: toast.tone,
                 title,
                 note,
@@ -282,7 +279,7 @@ impl Vcs {
                 cx.query(query, VcsMsg::LinkOpened);
             }
             Some(ToastAction::ShowOutput { title, log }) => {
-                self.show_output(OutputState::of_git(title, &log), cx);
+                cx.send(StatusMsg::ShowOutput(ShownOutput::new(title, log)));
             }
             Some(ToastAction::CopyCommand(command)) => cx.copy(command),
             Some(ToastAction::MergeAndPush(remote)) => self.start_server_merge(remote, true, cx),
