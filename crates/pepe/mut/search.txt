@@ -120,8 +120,8 @@
 
 # search.14.23 сохранённый ответ переживает перемену на диске
 @ search/grep.rs
--        cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::All);
-+        cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::Nothing);
+-        cx.invalidate_answers(WorkQueue::Search, Invalidation::All);
++        cx.invalidate_answers(WorkQueue::Search, Invalidation::Nothing);
 
 # search.14.24 список, показанный до перемены на диске, - за свежий
 @ search/grep.rs

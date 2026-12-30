@@ -154,8 +154,7 @@
 
 # files.8.34 нажатая среди выделенных сразу выбирается одна
 @ files/choose.rs
--        let keeps_marks =
--            tree_state.tree.is_marked(row) && tree_state.tree.marked_nodes().len() > 1;
+-        let keeps_marks = tree_state.tree.is_marked(row) && tree_state.tree.has_several_marked();
 +        let keeps_marks = false;
 
 # files.8.35 раскрытые каталоги не едут за переименованной директорией
