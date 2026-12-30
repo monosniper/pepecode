@@ -284,7 +284,7 @@ pub fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
-pub fn local_time(_: Duration) -> Result<String, String> {
+pub fn local_time(_: Duration) -> Result<String, Failure> {
     Err(t(UiText::Unsupported).into())
 }
 

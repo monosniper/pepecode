@@ -24,7 +24,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Painter},
     keys::KeyAction,
-    text::{Phrase, shown},
+    text::{Phrase, UiText, shown},
 };
 
 use crate::{
@@ -33,23 +33,23 @@ use crate::{
     diag::view::HoveredProblem,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
-        TrackedMap, TrackingReader, UserInputKind, ViewId, ViewReader, ViewTypeId,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, CursorIcon, HitInfo, HitSpot, Input, Mods},
         view::{Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, Point, Rect},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    panes::view::current_text,
     panes::view::text_area,
     popup::view::OpenMenu,
     servers::{
         Servers,
         msg::{QuestionKind, ServerQuestion, ServerResponse},
     },
-    status::msg::StatusMsg,
     system::ServerAnswer,
     texts::{
         msg::TextsEvent,
-        view::{Decorations, HoveredChar, Text, Viewport, current_text},
+        view::{Decorations, HoveredChar, Text, Viewport},
     },
 };
 use breadcrumbs::BreadcrumbsBar;
@@ -381,10 +381,10 @@ impl Component for Hints {
             HintsMsg::Link { path, line, url } => self.open_doc_link(&path, line, url, cx),
             HintsMsg::Docs { is_raw } => self.set_docs_raw(is_raw, cx),
             HintsMsg::Browsed(url, Answer::Cached(Ok(())) | Answer::Fresh(Ok(()))) => {
-                cx.send(StatusMsg::Show(Phrase::Opening(shown(url)).to_string()));
+                cx.tell(UiText::OpenLink, Phrase::Opening(shown(url)));
             }
             HintsMsg::Browsed(_, Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::OpenLink, error);
             }
             HintsMsg::Browsed(_, Answer::Failed) => {}
         }
@@ -393,7 +393,7 @@ impl Component for Hints {
     /// Клавиша убирает подсказку о слове и отменяет вопрос о нём; набор спрашивает о параметрах.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear_hover(cx),
+            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => self.clear_hover(cx),
             Event::Texts(TextsEvent::CommandDone {
                 path, command_kind, ..
             }) => self.handle_typing(path, command_kind, cx),

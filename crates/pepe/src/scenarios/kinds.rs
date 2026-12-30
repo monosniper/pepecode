@@ -197,7 +197,7 @@ impl System for PanickingSystem {
     fn local_time(&self) -> Option<pepe_lib::updates::local_time::LocalTime> {
         panic_always()
     }
-    fn write_markdown_page(&self, _: &str, _: &str) -> Result<PathBuf, String> {
+    fn write_markdown_page(&self, _: &str, _: &str) -> Result<PathBuf, Failure> {
         panic_always()
     }
     fn update_setup(&self) -> crate::system::UpdateSetup {
@@ -270,7 +270,7 @@ impl System for PanickingSystem {
     fn forget_rescued(&self, _: &[PathBuf]) {
         panic_always()
     }
-    fn read_state(&self, _: &Path) -> Result<Option<Vec<u8>>, String> {
+    fn read_state(&self, _: &Path) -> Result<Option<Vec<u8>>, Failure> {
         panic_always()
     }
     fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) -> bool {
@@ -311,7 +311,7 @@ impl System for PanickingSystem {
         _: &Path,
         _: &SearchScope,
         _: &dyn Fn() -> bool,
-    ) -> Result<ProjectFiles, String> {
+    ) -> Result<ProjectFiles, Failure> {
         panic_always()
     }
     fn search_project(&self, _: &ProjectQuery, _: &(dyn Fn() -> bool + Sync)) -> ProjectMatches {
@@ -362,13 +362,13 @@ impl System for PanickingSystem {
     fn run_checks(&self, _: CheckJob, _: &dyn Fn() -> bool) -> CheckResults {
         panic_always()
     }
-    fn picture(&self, _: &Path) -> Result<Picture, String> {
+    fn picture(&self, _: &Path) -> Result<Picture, Failure> {
         panic_always()
     }
-    fn video_preview(&self, _: &Path) -> Result<(Picture, String), String> {
+    fn video_preview(&self, _: &Path) -> Result<(Picture, String), Failure> {
         panic_always()
     }
-    fn archive(&self, _: &Path, _: Format) -> (Result<ArchiveContents, String>, String) {
+    fn archive(&self, _: &Path, _: Format) -> (Result<ArchiveContents, Failure>, String) {
         panic_always()
     }
     fn unpack(&self, _: &Path, _: Format) -> (Result<UnpackedArchive, Failure>, String) {
@@ -377,7 +377,7 @@ impl System for PanickingSystem {
     fn open_externally(&self, _: &Path) -> Result<(), Failure> {
         panic_always()
     }
-    fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, String> {
+    fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, Failure> {
         panic_always()
     }
     fn git_for_user(
@@ -386,16 +386,16 @@ impl System for PanickingSystem {
         _: &[&str],
         _: Option<&str>,
         _: &crate::system::Observer,
-    ) -> Result<crate::system::UserResult, String> {
+    ) -> Result<crate::system::UserResult, Failure> {
         panic_always()
     }
-    fn git_object(&self, _: &Path, _: &str) -> Result<crate::system::Object, String> {
+    fn git_object(&self, _: &Path, _: &str) -> Result<crate::system::Object, Failure> {
         panic_always()
     }
-    fn working_tree(&self, _: &Path, _: &Path) -> Result<String, String> {
+    fn working_tree(&self, _: &Path, _: &Path) -> Result<String, Failure> {
         panic_always()
     }
-    fn release_index(&self, _: &Path, _: &Path) -> Result<(), String> {
+    fn release_index(&self, _: &Path, _: &Path) -> Result<(), Failure> {
         panic_always()
     }
     fn make_point(
@@ -404,13 +404,13 @@ impl System for PanickingSystem {
         _: &Path,
         _: &str,
         _: &crate::system::Observer,
-    ) -> Result<Option<crate::system::SavedPoint>, String> {
+    ) -> Result<Option<crate::system::SavedPoint>, Failure> {
         panic_always()
     }
     fn line_counts(&self, _: &Path, _: &[PathBuf]) -> Vec<usize> {
         panic_always()
     }
-    fn checkout(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
+    fn checkout(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), Failure> {
         panic_always()
     }
     fn request_info(
@@ -437,7 +437,7 @@ impl System for PanickingSystem {
         _: Option<&Path>,
         _: &MergeRequest,
         _: Option<RequestInfo>,
-    ) -> Result<PreparedRequest, String> {
+    ) -> Result<PreparedRequest, Failure> {
         panic_always()
     }
     fn refresh_request(
@@ -446,14 +446,14 @@ impl System for PanickingSystem {
         _: &MergeRequest,
         _: Option<RequestInfo>,
         _: &ReviewCopy,
-    ) -> Result<PreparedRequest, String> {
+    ) -> Result<PreparedRequest, Failure> {
         panic_always()
     }
     fn lay_out_request(
         &self,
         _: &PreparedRequest,
         _: Option<Arc<ReviewCopy>>,
-    ) -> Result<Arc<ReviewCopy>, String> {
+    ) -> Result<Arc<ReviewCopy>, Failure> {
         panic_always()
     }
     fn open_window(&self, _: &Path) -> Result<(), Failure> {
@@ -462,10 +462,10 @@ impl System for PanickingSystem {
     fn preview(&self, _: &Path, _: &str, _: Images) -> (PreviewContent, Images) {
         panic_always()
     }
-    fn markdown_page(&self, _: &Path) -> Result<Arc<Vec<Block>>, String> {
+    fn markdown_page(&self, _: &Path) -> Result<Arc<Vec<Block>>, Failure> {
         panic_always()
     }
-    fn pdf(&self, _: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+    fn pdf(&self, _: &Path) -> Result<(Document, Vec<(f32, f32)>), Failure> {
         panic_always()
     }
     fn page(&self, _: &Document, _: usize, _: usize) -> Option<Picture> {

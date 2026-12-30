@@ -8,10 +8,7 @@ use pepe_lib::vcs::{
     repository::Operation,
     stop::{StopSwitch, stop_signal},
 };
-use pepe_ui::{
-    draw::parts::WorkLook,
-    text::{UiText, t},
-};
+use pepe_ui::{draw::parts::WorkLook, text::UiText};
 
 use super::{
     Vcs,
@@ -25,7 +22,6 @@ use crate::{
         view::{WorkId, WorkRank, WorkView, Works},
         work::{Answer, Query, WorkQueue},
     },
-    status::msg::StatusMsg,
     system::UserResult,
 };
 
@@ -280,7 +276,7 @@ impl Vcs {
         };
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         // Пока шла запись, открыли другой проект: его она не касается.
         let is_same_project = running_write.root == self.root;
@@ -304,7 +300,7 @@ impl Vcs {
             Purpose::MergeServer { then_push_to } => self.server_merged(then_push_to, result, cx),
             Purpose::Apply(operation) => self.handle_merge_result((operation, false), result, cx),
             Purpose::ShowServerCommits(_) if matches!(result, Ok(UserResult::Stopped)) => {
-                cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+                cx.tell(UiText::WorkFetching, UiText::OperationStopped);
             }
             Purpose::ShowServerCommits(pair) => self.read_server_commits(pair, &result, cx),
             Purpose::Push(plan) => self.pushed(plan, result, cx),

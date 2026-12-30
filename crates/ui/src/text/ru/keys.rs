@@ -6,6 +6,7 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
     match action {
         KeyAction::SettingsOpen => "Настройки",
         KeyAction::SettingsConnections => "Подключения",
+        KeyAction::ErrorDetails => "Подробности последней ошибки",
         KeyAction::ProjectOpen => "Открыть проект",
         KeyAction::FileNew => "Новая вкладка",
         KeyAction::FileSave => "Сохранить",

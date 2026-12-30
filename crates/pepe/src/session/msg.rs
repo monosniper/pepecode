@@ -45,7 +45,7 @@ pub enum SessionMsg {
     /// Прочитан сеанс проекта `root`.
     Read {
         root: PathBuf,
-        answer: Answer<Result<Box<SavedSession>, String>>,
+        answer: Answer<Result<Box<SavedSession>, Failure>>,
     },
     /// Прочитанный сеанс проекта `root` восстановлен: паника не отбросила отправленное компонентам.
     /// Остальное о запросе на слияние - `review`.

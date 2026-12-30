@@ -14,8 +14,12 @@ use std::{
 
 use super::lfs;
 use crate::{
-    infra::process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch},
+    infra::{
+        failure::Failure,
+        process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch},
+    },
     platform::ERROR_OUTPUT_FILE,
+    text::{Phrase, UiText, shown},
 };
 
 /// Срок команды пользователя. Хуки и отправка большой ветки длятся минутами, а прерывать запись
@@ -71,7 +75,7 @@ pub fn run_for_user(
     input: Option<&str>,
     limit: Duration,
     observer: &Observer,
-) -> Result<UserResult, String> {
+) -> Result<UserResult, Failure> {
     let run = || run_once(directory, arguments, input, limit, observer);
 
     retry_locked(run, observer, || std::thread::sleep(LOCK_RETRY_DELAY))
@@ -79,10 +83,10 @@ pub fn run_for_user(
 
 /// Запускает команду, а если индекс занят, ждёт (`wait`) и повторяет её один раз.
 fn retry_locked(
-    run: impl Fn() -> Result<UserResult, String>,
+    run: impl Fn() -> Result<UserResult, Failure>,
     observer: &Observer,
     wait: impl FnOnce(),
-) -> Result<UserResult, String> {
+) -> Result<UserResult, Failure> {
     let result = run()?;
     if !is_locked(&result) || !(observer.is_needed)() {
         return Ok(result);
@@ -98,7 +102,7 @@ fn run_once(
     input: Option<&str>,
     limit: Duration,
     observer: &Observer,
-) -> Result<UserResult, String> {
+) -> Result<UserResult, Failure> {
     let progress = Progress::new(observer.on_percent);
     let watch = Watch {
         on_error_output: &|bytes| progress.read(bytes),
@@ -128,11 +132,15 @@ pub fn call_for_user(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     match run_for_user(directory, arguments, None, limit, &Observer::NONE)? {
         UserResult::Done { output, .. } => Ok(output),
-        UserResult::Refused { output, log } => Err(refusal_text(&output, &log).to_owned()),
-        UserResult::Stopped => Err(String::new()),
+        UserResult::Refused { output, log } => {
+            let refused = Phrase::ProgramFailed(shown("git"));
+
+            Err(Failure::new(refused, refusal_text(&output, &log)))
+        }
+        UserResult::Stopped => Err(UiText::OperationStopped.into()),
     }
 }
 

@@ -23,19 +23,18 @@ use markdown_page::MarkdownPageTab;
 use msg::{AfterInstall, ViewersMsg};
 use pdf::PdfTab;
 use pepe_lib::{
-    infra::failure::Failure,
-    infra::util::relative,
+    infra::{failure::Failure, util::relative},
     vcs::lfs::Pointer,
     viewers::{
         archive::{self, ArchiveContents, Format},
-        kind::ContentKind,
+        kind::{ContentKind, media_type},
         zoom::PictureZoom,
     },
 };
 use pepe_ui::{
     draw::{
         DrawList, UiStyle,
-        parts::{ZoomState, archive_rows},
+        parts::{StatusPart, StatusSlot, ZoomState, archive_rows},
     },
     keys::Context,
     picture::Picture,
@@ -55,7 +54,7 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     requirements::{msg::Purpose, view::Environment},
-    status::msg::StatusMsg,
+    status::view::{StatusParts, StatusSubject},
     system::{FileStamp, UnpackedArchive},
     vcs::view::LfsPull,
     widget::list::ListScroll,
@@ -83,7 +82,7 @@ struct PictureTab {
 struct ArchiveTab {
     format: Format,
     /// Содержимое или ошибка; `None` - ещё читается.
-    listing: Option<Result<Arc<ArchiveContents>, String>>,
+    listing: Option<Result<Arc<ArchiveContents>, Failure>>,
     list_scroll: ListScroll,
     unpacking: bool,
     /// Имя, под которым архив распакуется. Его находит работа: здесь диск читать нельзя.
@@ -114,9 +113,9 @@ enum TabContent {
     Reading,
     Picture(PictureTab),
     /// Кадр видео: `None` - ещё готовится, `Some` - ошибка.
-    Frame(Option<String>),
+    Frame(Option<Failure>),
     /// Картинка или PDF не прочитались: текст ошибки.
-    Broken(String),
+    Broken(Failure),
     Archive(ArchiveTab),
     /// PDF; `None` - ещё разбирается. Он лежит в `Box`, потому что в разы больше остальных
     /// вариантов.
@@ -147,9 +146,51 @@ pub struct Viewers {
 views_from_state! { Viewers {
     tabs: ViewerTab[path: PathBuf] => {
         ViewerContent(path),
+        StatusParts((ComponentId::Viewers, StatusSubject::File(path))),
         Area(AreaKey { component: ComponentId::Viewers, area: AreaId::Viewer(path) }),
     }
 } }
+
+impl ComputeView<StatusParts> for ViewerTab {
+    /// Страница документа, размер и масштаб картинки, длительность видео или вид содержимого,
+    /// которое лежит на сервере LFS.
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> Vec<StatusPart> {
+        let part = match views.read::<ViewerContent>(path) {
+            Some(ViewerContentView::Pdf {
+                pages: Some(pages),
+                current,
+                ..
+            }) => {
+                let (page, pages) = (current + 1, *pages);
+
+                StatusPart::new(StatusSlot::Position, Phrase::PageOf { page, pages })
+            }
+            Some(ViewerContentView::Picture {
+                size: (width, height),
+                scale,
+                video,
+                ..
+            }) => {
+                let facts = Phrase::PictureFacts {
+                    width: *width,
+                    height: *height,
+                    video: video.as_deref().map(Into::into),
+                    percent: scale.map(|scale| (scale * 100.0).round() as usize),
+                };
+
+                StatusPart::new(StatusSlot::Viewer, facts)
+            }
+            Some(ViewerContentView::Lfs { .. }) => {
+                let content = Phrase::ContentInLfs(media_type(path).into());
+
+                StatusPart::new(StatusSlot::Viewer, content)
+            }
+            _ => return Vec::new(),
+        };
+
+        vec![part]
+    }
+}
 
 impl ComputeView<ViewerContent> for ViewerTab {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> ViewerContentView {
@@ -161,8 +202,8 @@ impl ComputeView<ViewerContent> for ViewerTab {
         match &self.content {
             TabContent::Reading => ViewerContentView::Reading,
             TabContent::Frame(None) => note(false, UiText::GettingFrame, ""),
-            TabContent::Frame(Some(error)) => note(true, UiText::FrameFailed, error),
-            TabContent::Broken(error) => note(true, unreadable(path), error),
+            TabContent::Frame(Some(error)) => note(true, UiText::FrameFailed, &error.full_text()),
+            TabContent::Broken(error) => note(true, unreadable(path), &error.full_text()),
             TabContent::Pdf(None) => ViewerContentView::Pdf {
                 pages: None,
                 current: 0,
@@ -354,18 +395,19 @@ impl Viewers {
                 let root = cx.read::<Project>(&());
                 let shown_path = root.map_or(&*target, |root| relative(&target, root));
                 let target = &shown_path.display();
-                cx.send(match skipped_count {
-                    0 => StatusMsg::Done(Phrase::Unpacked(shown(target)).to_string()),
-                    skipped_count => StatusMsg::Fail(
+                let target = shown(target);
+                match skipped_count {
+                    0 => cx.tell_done(UiText::Unpack, Phrase::Unpacked(target)),
+                    skipped_count => cx.tell_failure(
+                        UiText::Unpack,
                         Phrase::UnpackedPartly {
-                            target: shown(target),
+                            target,
                             skipped_count,
-                        }
-                        .to_string(),
+                        },
                     ),
-                });
+                }
             }
-            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::ArchiveNotUnpacked).into())),
+            Err(error) => cx.tell_failure(UiText::Unpack, error.of(UiText::ArchiveNotUnpacked)),
         }
     }
 
@@ -415,7 +457,7 @@ impl Component for Viewers {
             ViewersMsg::MarkdownRead { path, answer } => self.page_read(&path, answer, cx),
             ViewersMsg::LinkOpened(answer) => {
                 if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
-                    cx.send(StatusMsg::Fail(error.into()));
+                    cx.tell_failure(UiText::OpenLink, error);
                 }
             }
             ViewersMsg::PageReady {
@@ -426,7 +468,7 @@ impl Component for Viewers {
             } => self.page_ready(&path, (&document, job), answer, cx),
             ViewersMsg::Played { path, answer } => {
                 if let Err(error) = read_result(&path, answer) {
-                    cx.send(StatusMsg::Fail(error.into()));
+                    cx.tell_failure(UiText::OpenInPlayer, error);
                 }
             }
             ViewersMsg::ProgramChosen(answer) => self.program_chosen(answer, cx),

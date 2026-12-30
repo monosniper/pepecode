@@ -17,17 +17,17 @@ use pepe_lib::{
         SettingsScope, SettingsWrite, code_size,
     },
     files::disk::save::is_not_found,
+    infra::dirs::{expand_home, shorten_home},
     infra::failure::Failure,
-    infra::{
-        dirs::{expand_home, shorten_home},
-        panics::internal_error,
-    },
     keymap::Bindings,
-    lang::file_languages::{AssignedLanguage, FileLanguages, FileRule, RuleEdit},
+    lang::{
+        file_languages::{AssignedLanguage, FileLanguages, FileRule, RuleEdit},
+        syntax::Language as SyntaxLanguage,
+    },
     platform::shell,
 };
 use pepe_ui::{
-    draw::{CodeFontChoice, FONT_SIZE, Scale, UiStyle},
+    draw::{CodeFontChoice, FONT_SIZE, Scale, UiStyle, parts::Tone},
     keys::ShortcutLabels,
     text::{LanguageChoice, Phrase, UiText, Wording, shown, t},
 };
@@ -51,7 +51,8 @@ use crate::{
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    status::msg::{AddedRule, StatusMsg},
+    settings_screen::msg::SettingsScreenMsg,
+    status::msg::{Notice, NoticeAction, Offers, Origin, StatusEvent, StatusMsg},
     texts::{
         msg::{OpenParams, TextsMsg},
         view::Text,
@@ -180,6 +181,39 @@ struct SettingsFileTab {
     is_dirty: bool,
 }
 
+/// Правило, которое добавили для показанного файла.
+struct AddedRule {
+    scope: SettingsScope,
+    rule: FileRule,
+    /// Шаблон правила, под которое файл подходит раньше: действует оно, а не новое.
+    earlier_pattern: Option<String>,
+}
+
+impl AddedRule {
+    /// Сообщение о записанном правиле; его действие открывает правила.
+    fn notice(&self, origin: Origin) -> Notice {
+        let tone = match self.earlier_pattern {
+            Some(_) => Tone::Warning,
+            None => Tone::Done,
+        };
+        let rule = Phrase::AddedRule {
+            pattern: shown(&self.rule.pattern),
+            language: self
+                .rule
+                .language()
+                .map_or("", SyntaxLanguage::title)
+                .into(),
+            earlier: self.earlier_pattern.as_deref().map(Into::into),
+        };
+        let text = Wording::from(UiText::RuleAdded).because(rule);
+
+        Notice {
+            actions: vec![NoticeAction::new(UiText::OpenRules)],
+            ..Notice::new(origin, tone, text)
+        }
+    }
+}
+
 pub struct Config {
     commands: TrackedMap<ToolCommandsState>,
     check_settings: TrackedMap<CheckSettingsState>,
@@ -196,6 +230,8 @@ pub struct Config {
     chosen_languages: BTreeMap<u64, ChosenLanguage>,
     /// Правила, о записи которых надо сообщить.
     added_rules: Vec<AddedRule>,
+    /// Чьи правила открывает уведомление о добавленном.
+    offers: Offers<SettingsScope>,
 }
 
 views_from_state! { Config {
@@ -360,6 +396,7 @@ impl Default for Config {
             project_settings: ProjectSettings::default(),
             chosen_languages: BTreeMap::new(),
             added_rules: Vec::new(),
+            offers: Offers::default(),
         }
     }
 }
@@ -472,7 +509,7 @@ impl Config {
                 SettingsScope::User => UiText::NoSettingsDir,
                 SettingsScope::Project => UiText::NoProjectForRules,
             };
-            cx.send(StatusMsg::Fail(t(reason).into()));
+            cx.tell_failure(UiText::Settings, reason);
 
             return false;
         };
@@ -538,7 +575,7 @@ impl Config {
         let added_rule = AddedRule {
             scope,
             rule: rule.clone(),
-            first_pattern: languages.matching_pattern(&path).map(str::to_owned),
+            earlier_pattern: languages.matching_pattern(&path).map(str::to_owned),
         };
         if self.edit_rules(scope, RuleEdit::Add(rule), cx) {
             self.added_rules.push(added_rule);
@@ -632,7 +669,7 @@ impl Config {
             log!("{problem}");
         }
         if let Some(problem) = problems.into_iter().next() {
-            cx.send(StatusMsg::Show(problem.to_string()));
+            cx.tell(UiText::Settings, problem);
         }
     }
 
@@ -656,7 +693,7 @@ impl Config {
     /// Просит `Disk` записать значения в файл настроек пользователя.
     fn save_values(&mut self, values: Vec<(String, Option<String>)>, cx: &mut Cx<Self>) {
         let Some(file) = self.user_file.path.clone() else {
-            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
+            return cx.tell_failure(UiText::Settings, UiText::NoSettingsDir);
         };
         self.save(SettingsWrite::values(file, values), cx);
     }
@@ -683,7 +720,7 @@ impl Config {
         match reply {
             Reply::Answered(DiskReply::Settings(Ok(text))) => file.saved_text = Some(text),
             Reply::Answered(DiskReply::Settings(Err(error))) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::Settings, error);
             }
             Reply::Answered(DiskReply::ClosedFile(_)) | Reply::Withdrawn | Reply::ServiceReset => {}
         }
@@ -691,7 +728,7 @@ impl Config {
             return;
         }
         let has_unsaved_rules = std::mem::take(&mut file.has_unsaved_rules);
-        let (added_rules, other_rules) = std::mem::take(&mut self.added_rules)
+        let (added_rules, other_rules): (Vec<_>, Vec<_>) = std::mem::take(&mut self.added_rules)
             .into_iter()
             .partition(|added_rule| added_rule.scope == scope);
         self.added_rules = other_rules;
@@ -709,8 +746,11 @@ impl Config {
             SettingsScope::Project => Some(&self.project_settings.file_rules),
         };
         let is_written = |added: &AddedRule| rules.is_some_and(|rules| rules.contains(&added.rule));
-        for added_rule in Vec::into_iter(added_rules).filter(is_written) {
-            cx.send(StatusMsg::RuleAdded(added_rule));
+        let written: Vec<AddedRule> = added_rules.into_iter().filter(is_written).collect();
+        for added_rule in written {
+            let origin = Origin::new(ComponentId::Config, UiText::RuleAdded);
+            self.offers.offer(&origin, vec![added_rule.scope]);
+            cx.send(StatusMsg::Notify(added_rule.notice(origin)));
         }
         let file = self.file(scope).path.clone();
         if let Some(file) = file.filter(|file| cx.read::<Text>(file).is_some()) {
@@ -731,7 +771,7 @@ impl Config {
         };
         settings.code_size = Some(size);
         self.set_settings(settings, cx);
-        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(shown(size)).to_string()));
+        cx.tell(UiText::Settings, Phrase::CodeSizeIs(shown(size)));
         self.save_values(vec![("code_size".into(), Some(size.to_string()))], cx);
     }
 
@@ -739,7 +779,7 @@ impl Config {
     /// показывает отказ.
     fn open_file(&self, cx: &mut Cx<Self>) {
         let Some(path) = self.user_file.path.clone() else {
-            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
+            return cx.tell_failure(UiText::Settings, UiText::NoSettingsDir);
         };
         let params = OpenParams {
             show: true,
@@ -758,7 +798,7 @@ impl Config {
         let applied_text = self.project_file.applied_text.as_deref();
         let has_text = applied_text.is_some_and(|text| !text.is_empty());
         let Some(path) = self.project_file.path.clone().filter(|_| has_text) else {
-            return cx.send(StatusMsg::Show(t(UiText::NoProjectSettingsYet).into()));
+            return cx.refuse(UiText::NoProjectSettingsYet);
         };
         let params = OpenParams {
             show: true,
@@ -805,10 +845,10 @@ impl Config {
         let Some(folder) =
             (self.user_file.path.as_deref()).and_then(|file| Some(file.parent()?.join("checks")))
         else {
-            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
+            return cx.tell_failure(UiText::Settings, UiText::NoSettingsDir);
         };
         let Some(sample) = shell::CHECK_SAMPLE else {
-            return cx.send(StatusMsg::Fail(t(UiText::Unsupported).into()));
+            return cx.tell_failure(UiText::Settings, UiText::Unsupported);
         };
         let script = folder.join(format!("{name}.{}", sample.extension));
         let home = self.home.clone().unwrap_or_default();
@@ -892,9 +932,9 @@ impl Config {
             }
             Answer::Fresh(Ok(None)) | Answer::Cached(Ok(None)) => {}
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::Settings, error);
             }
-            Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
+            Answer::Failed => cx.tell_failure(UiText::Settings, UiText::InternalError),
         }
     }
 
@@ -964,6 +1004,13 @@ impl Component for Config {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
+            Event::Status(StatusEvent::ActionChosen { origin, action })
+                if origin.component == ComponentId::Config =>
+            {
+                if let Some(scope) = self.offers.chosen(origin, *action) {
+                    cx.send(SettingsScreenMsg::ShowFileRules(scope));
+                }
+            }
             Event::Disk(DiskEvent::Changed { all: true, .. }) => self.files_changed(None, cx),
             Event::Disk(DiskEvent::Changed { paths, .. }) => self.files_changed(Some(paths), cx),
             // Вкладку файла настроек пользователя применяет `sync_settings_tab`.

@@ -279,7 +279,7 @@ fn picked_commit_with_a_conflict_is_aborted() {
         h.settle();
         assert!(h.path(".git/CHERRY_PICK_HEAD").exists());
         let toasts = AreaKey {
-            component: ComponentId::Vcs,
+            component: ComponentId::Status,
             area: AreaId::Toasts,
         };
         h.click_label(&toasts, t(UiText::AbortPick));

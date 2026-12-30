@@ -19,6 +19,19 @@ pub enum Phrase {
         text: Arc<Wording>,
         reason: Arc<Wording>,
     },
+    /// Прежнее и новое имя символа.
+    RenamedTo {
+        old: Arc<str>,
+        new: Arc<str>,
+    },
+    /// Имена файлов через запятую.
+    FileNames(Arc<[Arc<str>]>),
+    /// Первая строка сообщения коммита.
+    CommitSubject(Arc<str>),
+    /// Почему не отформатировано, и что текст прежний.
+    TextUntouched(Arc<Wording>),
+    /// Несколько сообщений подряд.
+    Several(Arc<[Wording]>),
     ErrorAtLine(usize),
     /// Канал, сокет или устройство: копировать нечего.
     NotRegularFile(Arc<str>),
@@ -151,8 +164,12 @@ pub enum Phrase {
     ReversedPatternRange(Arc<str>, Arc<str>),
     /// Почему правило не действует; причина начинается со строчной буквы.
     RuleSkipped(Arc<Wording>),
-    /// Файл раньше подходит под правило с этим шаблоном.
-    EarlierRule(Arc<str>),
+    /// Добавленное правило языка; `earlier` - шаблон правила, под которое файл подходит раньше.
+    AddedRule {
+        pattern: Arc<str>,
+        language: Arc<str>,
+        earlier: Option<Arc<str>>,
+    },
     /// Подвал списка языков: клавиши и сколько строк ниже видимых.
     LanguageListNote {
         accept: Arc<str>,
@@ -225,6 +242,37 @@ pub enum Phrase {
         page: usize,
         pages: usize,
     },
+    Number(usize),
+    /// Путь показанного файла от корня проекта, директории через " / ".
+    ShownPath(Arc<str>),
+    /// Язык текста и его работающий сервер.
+    LanguageIs {
+        language: Arc<str>,
+        server: Option<Arc<str>>,
+    },
+    EncodingIs(Arc<str>),
+    /// Перевод строки и отступ: табами или пробелами и его ширина.
+    TextLayout {
+        line_break: Arc<str>,
+        has_tabs: bool,
+        size: usize,
+    },
+    /// Строка и столбец курсора с единицы.
+    CaretAt {
+        line: usize,
+        column: usize,
+    },
+    /// Размер картинки, сведения о видео и масштаб в процентах.
+    PictureFacts {
+        width: usize,
+        height: usize,
+        video: Option<Arc<str>>,
+        percent: Option<usize>,
+    },
+    /// Вид содержимого, которое лежит в Git LFS.
+    ContentInLfs(Arc<str>),
+    /// Номер версии сам по себе: метка об обновлении.
+    VersionNumber(Arc<str>),
     Selected {
         chars: usize,
         lines: usize,
@@ -464,6 +512,8 @@ pub enum Phrase {
         program: Arc<str>,
         megabytes: usize,
     },
+    /// SVG не разобран на месте "строка:столбец".
+    SvgNotParsedAt(Arc<str>),
     PictureTooBig {
         width: usize,
         height: usize,
@@ -695,11 +745,11 @@ pub(super) fn act_names(acts: &[KeyAction]) -> String {
     names.join("\", \"")
 }
 
-/// Перечень через запятую.
-pub(super) fn listed(items: &[Wording]) -> String {
+/// Перечень через `separator`.
+pub(super) fn listed(items: &[Wording], separator: &str) -> String {
     let items: Vec<_> = items.iter().map(Wording::to_string).collect();
 
-    items.join(", ")
+    items.join(separator)
 }
 
 /// Что лежит под LFS.

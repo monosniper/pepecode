@@ -4,6 +4,8 @@ Ctrl+Shift+B | ветки:; работа: Branching; строка: Перекл�
 Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Alt+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
 Alt+Shift+C | поиск в файле:; работа: Searching; строка: Найти "foo" [true, false, false] замена в фокусе false
+Ctrl+Alt+E | статус: ошибок с подробностями не было
+Ctrl+Alt+Shift+E | статус: ошибок с подробностями не было
 Ctrl+F | строка:
 Ctrl+Alt+F | строка:
 Ctrl+Shift+F | строка: Найти в проекте "foo" [false, false, false] замена в фокусе false

@@ -15,6 +15,8 @@ Ctrl+Alt+D | вкладки: a.txt*+; курсоры: 2:4; текст: "alpha be
 Ctrl+Shift+D | вкладки: a.txt*+; курсоры: 2:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+Alt+Shift+D | вкладки: a.txt*+; курсоры: 2:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+Super+D | вкладки: a.txt*+; курсоры: 2:4; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+E | статус: ошибок с подробностями не было
+Ctrl+Alt+Shift+E | статус: ошибок с подробностями не было
 Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
@@ -27,6 +29,8 @@ Ctrl+K | статус: в проекте нет репозитория git
 Ctrl+Alt+K | статус: в проекте нет репозитория git
 Ctrl+Shift+K | статус: в проекте нет репозитория git
 Ctrl+Alt+Shift+K | статус: в проекте нет репозитория git
+Ctrl+Alt+L | статус: Нечем форматировать a.txt: язык файла не определён
+Ctrl+Alt+Shift+L | статус: Нечем форматировать a.txt: язык файла не определён
 Ctrl+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+Alt+Shift+M | недавние запросы:; строка: Открыть MR ""
 Ctrl+N | вкладки: a.txt 1*; курсоры: 0:0; текст: ""

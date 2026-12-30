@@ -340,6 +340,7 @@ macro_rules! define_actions {
 define_actions!(
     SettingsOpen "settings.open" General,
     SettingsConnections "settings.connections" General,
+    ErrorDetails "error.details" General,
     ProjectOpen "project.open" General,
     FileNew "file.new" General,
     FileSave "file.save" General,

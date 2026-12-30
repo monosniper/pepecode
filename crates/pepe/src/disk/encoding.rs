@@ -1,11 +1,14 @@
 //! Кодировка текста: меню над строкой статуса, где файл можно перечитать или сохранить в другой
 //! кодировке, и окошко о символе, которого в кодировке файла нет.
 
+use pepe_lib::infra::{failure::Failure, util::name};
 use std::path::{Path, PathBuf};
 
 use pepe_core::{FileEncoding, IndentationLayer};
-use pepe_lib::infra::{panics::internal_error, util::name};
-use pepe_ui::text::{Phrase, UiText, shown, t};
+use pepe_ui::{
+    draw::parts::StatusSlot,
+    text::{Phrase, UiText, shown, t},
+};
 
 use super::{
     Disk,
@@ -26,7 +29,6 @@ use crate::{
             PopupRequest, QuestionOption,
         },
     },
-    status::msg::StatusMsg,
     system::System,
     texts::{msg::TextsMsg, view::Text},
 };
@@ -43,10 +45,10 @@ fn read_in_encoding(
     system: &dyn System,
     path: &Path,
     encoding: FileEncoding,
-) -> Result<RereadFile, String> {
+) -> Result<RereadFile, Failure> {
     let (buffer, stamp) = system
         .read(path, Some(encoding))
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+        .map_err(|error| Failure::from(error).of(Phrase::OfFile(shown(path.display()))))?;
     if buffer.encoding().without_bom() != encoding {
         let (path, encoding) = (&path.display(), &encoding.name());
 
@@ -54,7 +56,7 @@ fn read_in_encoding(
             path: shown(path),
             encoding: shown(encoding),
         }
-        .to_string());
+        .into());
     }
 
     Ok(RereadFile {
@@ -172,7 +174,7 @@ impl Disk {
         let request = MenuRequest {
             cause: Some(OpenCause {
                 action: Action::Menu,
-                spot: HitSpot::Encoding,
+                spot: HitSpot::StatusPart(StatusSlot::Encoding),
             }),
             anchor: Anchor::Point(point),
             items,
@@ -294,7 +296,7 @@ impl Disk {
         &mut self,
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<RereadFile, String>>,
+        answer: Answer<Result<RereadFile, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let RereadFile {
@@ -303,9 +305,9 @@ impl Disk {
             stamp,
         } = match answer {
             Answer::Fresh(Ok(content)) => content,
-            Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
+            Answer::Fresh(Err(error)) => return cx.tell_failure(UiText::RereadInEncoding, error),
             Answer::Cached(_) | Answer::Failed => {
-                return cx.send(StatusMsg::Fail(internal_error().into()));
+                return cx.tell_failure(UiText::RereadInEncoding, UiText::InternalError);
             }
         };
         let Some(text) = cx
@@ -325,9 +327,10 @@ impl Disk {
             });
         }
         if !buffer.is_supported() {
-            return cx.send(StatusMsg::Show(
-                Phrase::NoLongerText(shown(path.display())).to_string(),
-            ));
+            return cx.tell(
+                UiText::RereadInEncoding,
+                Phrase::NoLongerText(shown(path.display())),
+            );
         }
         cx.send(TextsMsg::Reload {
             path,

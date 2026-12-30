@@ -9,7 +9,7 @@ use std::{
 use pepe_lib::{infra::util::write_program, platform::kill_group};
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::{
@@ -197,10 +197,8 @@ fn edit_made_under_the_question_is_not_lost() {
         press(h, "Ctrl+Alt+U");
         write(h, "a.txt", "своя правка\n");
         press(h, "Enter");
-        assert_eq!(
-            h.notice(),
-            Some((t(UiText::FilesChangedSince), Tone::Error))
-        );
+        let refusal = Wording::from(UiText::BranchUpdateFailed).because(UiText::FilesChangedSince);
+        assert_eq!(h.notice(), Some((&*refusal.to_string(), Tone::Error)));
         assert_eq!(
             (&*subject(h), &*h.on_disk("a.txt")),
             ("начало", "своя правка\n")

@@ -181,9 +181,9 @@
 +        ContentKind::Pdf => UiText::PictureUnreadable,
 
 # viewers.19.31 в строке статуса нет страницы PDF
-@ status/bar.rs
--            false => summary.with_viewer(file, views),
-+            false => summary,
+@ viewers/mod.rs
+-                StatusPart::new(StatusSlot::Position, Phrase::PageOf { page, pages })
++                StatusPart::new(StatusSlot::Position, Phrase::PageOf { page: page.min(0), pages: pages.min(0) })
 
 # viewers.19.32 место вида сменилось - видимое не просится
 @ viewers/mod.rs
@@ -213,8 +213,8 @@
 
 # viewers.90.01 о пропущенных записях архива не сказано
 @ viewers/mod.rs
--                cx.send(match skipped_count {
-+                cx.send(match skipped_count * 0 {
+-                match skipped_count {
++                match skipped_count * 0 {
 
 # viewers.90.02 пакет назван, хотя программа есть
 @ ../../lib/src/viewers/mod.rs

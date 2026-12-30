@@ -39,9 +39,9 @@
 +            None => HitInfo{ spot: HitSpot::Row(0), ..HitInfo::default() },
 
 # hover_and_menus.2.01 строка статуса картинки без масштаба
-@ status/bar.rs
--                format!("{width}x{height}{video}{percent}")
-+                format!("{width}x{height}{video}")
+@ viewers/mod.rs
+-                    percent: scale.map(|scale| (scale * 100.0).round() as usize),
++                    percent: scale.map(|scale| (scale * 100.0).round() as usize).filter(|_| false),
 
 # hover_and_menus.2.02 масштаб в строке статуса - всегда вписанный
 @ viewers/mod.rs
@@ -49,9 +49,9 @@
 +                    PictureZoom::new(&picture_tab.picture, None, size, (0.0, 0.0))
 
 # hover_and_menus.2.03 сведения о видео не в строке статуса
-@ status/bar.rs
--                format!("{width}x{height}{video}{percent}")
-+                format!("{width}x{height}{percent}")
+@ viewers/mod.rs
+-                    video: video.as_deref().map(Into::into),
++                    video: video.as_deref().filter(|_| false).map(Into::into),
 
 # hover_and_menus.3.01 окошко замечания - всегда у указателя
 @ hints/card.rs

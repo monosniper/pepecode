@@ -26,7 +26,7 @@ use std::{
 pub use ask::{QuestionId, Reply, Responder, Service};
 pub use component::{
     AfterExit, Component, ComponentId, Cx, Deadline, Event, ExecEvent, Msg, Never, RedrawNeed,
-    UserInputKind, WindowOp,
+    UserInput, UserInputKind, WindowOp,
 };
 pub use published::{
     AnyPublisher, CanBePublishedBy, Published, SinglePublisher, StoredView, TrackingReader, ViewId,

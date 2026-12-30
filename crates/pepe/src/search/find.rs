@@ -23,12 +23,11 @@ use crate::{
         view::{AreaKey, OpenCause, Stack, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    panes::view::ShownFiles,
+    panes::view::{ShownFiles, search_preview_text},
     search::view::{INPUT_LINE, SearchKind},
-    status::msg::StatusMsg,
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
-        view::{Caret, Decorations, Text, TextView, search_preview_text},
+        view::{Caret, Decorations, Text, TextView},
     },
 };
 
@@ -237,10 +236,8 @@ impl Search {
         if after_search != AfterSearch::KeepSelection {
             self.jump(0, cx);
         }
-        // Выделение стирает строку статуса, поэтому сообщение посылается после него.
         if let AfterSearch::ReportReplaced(count) = after_search {
-            let report = Phrase::Replaced { count, files: 1 }.to_string();
-            cx.send(StatusMsg::Done(report));
+            cx.tell_done(UiText::WorkReplacing, Phrase::Replaced { count, files: 1 });
         }
     }
 

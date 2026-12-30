@@ -321,7 +321,7 @@
 
 # servers.9.61 отказ установки молчит
 @ requirements/mod.rs
--                cx.send(StatusMsg::Fail(error.of(UiText::NotInstalled).into()));
+-                cx.tell_failure(UiText::Install, error.of(UiText::NotInstalled));
 +                let _ = error;
 
 # servers.9.62 вторая проверка рядом с первой
@@ -426,7 +426,7 @@
 # servers.9.83 переход к определению без проекта молчит
 @ servers/questions.rs
              if matches!(question.kind, QuestionKind::Locations(..)) {
--                cx.send(StatusMsg::Show(t(UiText::NoProject).into()));
+-                cx.refuse(UiText::NoProject);
 
 # servers.9.84 повтор известия о прежних настройках снова готовит серверы
 @ servers/start.rs

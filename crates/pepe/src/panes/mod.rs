@@ -32,7 +32,7 @@ use pepe_ui::{
         self, DrawList, UiStyle,
         parts::{NoFilesLayout, Painter, Tab, tab_cross},
     },
-    text::{UiText, t},
+    text::UiText,
 };
 use state::PanesState;
 use tab_bar_layout::ShownTabRow;
@@ -53,7 +53,7 @@ use crate::{
     layout::view::Favicon,
     popup::msg::PopupAnswer,
     search::view::is_searching,
-    status::msg::StatusMsg,
+    status::view::{StatusParts, StatusSubject},
     texts::{
         msg::TextsMsg,
         view::{Caret, Text},
@@ -110,6 +110,7 @@ views_from_state! { Panes {
         Tabs(id),
         SplitLayout(id),
         PaneRects(id),
+        StatusParts((ComponentId::Panes, StatusSubject::Window)),
         Area(AreaKey { component: ComponentId::Panes, area: AreaId::Editor }),
     }
     tabs: TabState[path: PathBuf] => {
@@ -313,7 +314,7 @@ impl Panes {
         next_state.place_tab(path, true);
         let has_room = has_room(state, &next_state, &cx.views());
         if !has_room {
-            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
+            cx.tell_failure(UiText::SplitEven, UiText::NoRoomToSplit);
         }
 
         has_room
@@ -335,7 +336,7 @@ impl Panes {
             return false;
         }
         if !has_room(state, &next_state, &cx.views()) {
-            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
+            cx.tell_failure(UiText::SplitEven, UiText::NoRoomToSplit);
             return true;
         }
         if let Some(state) = self.state.get_mut(&(), cx) {
@@ -357,7 +358,7 @@ impl Panes {
             pane.is_some_and(|pane| state.try_split(path, pane, side))
         });
         if !is_split {
-            cx.send(StatusMsg::Fail(t(UiText::NothingToSplit).into()));
+            cx.tell_failure(UiText::SplitEven, UiText::NothingToSplit);
         }
     }
 

@@ -22,9 +22,9 @@ use crate::{
     config::view::{Language, LanguageChain},
     exec::{
         AnyPublisher, ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
-        view::{AreaId, AreaKey, FileQuestion, MoveAnimationXY, Place, PlaceId, Point},
+        view::{FileQuestion, MoveAnimationXY, Point},
     },
-    panes::view::{ShownFiles, text_area},
+    panes::view::text_area,
     system::FileStamp,
     vcs::view::is_in_request,
     widget::scroll::MoveAnimation,
@@ -376,25 +376,6 @@ impl ViewType for Decorations {
     type Publisher = AnyPublisher;
     type Id = (ComponentId, PathBuf);
     type Value = TextDecorations;
-}
-
-/// Текст, который показывает предпросмотр поверх вкладок.
-pub fn search_preview_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
-    let is_on_top = |id: &&PlaceId| views.read::<Place>(id).is_some_and(|place| place.on_top);
-    let mut preview_places = views.ids::<Place>().filter(is_on_top);
-
-    preview_places.find_map(|id| match &id.area {
-        AreaKey {
-            component: ComponentId::Texts,
-            area: AreaId::Text(path),
-        } => Some(path),
-        _ => None,
-    })
-}
-
-/// Текст перед пользователем: предпросмотр, а без него вкладка активной панели.
-pub fn current_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
-    search_preview_text(views).or_else(|| views.read::<ShownFiles>(&())?.active())
 }
 
 /// Оформление текста `path` от всех владельцев вместе.

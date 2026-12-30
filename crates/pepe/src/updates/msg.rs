@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use pepe_lib::updates::{Description, UpdateError, Version, local_time::LocalTime};
+use pepe_lib::{
+    infra::failure::Failure,
+    updates::{Description, UpdateError, Version, local_time::LocalTime},
+};
 
 use crate::{
     exec::work::Answer,
@@ -31,11 +34,9 @@ pub enum UpdatesMsg {
     /// Показать вкладкой список изменений запущенной версии и всех прежних.
     OpenChangelog,
     /// Файл вкладки записан.
-    PageWritten(Answer<Result<PathBuf, String>>),
+    PageWritten(Answer<Result<PathBuf, Failure>>),
     /// Убрать плашку: дальше о версии напоминает метка в строке статуса.
     Postpone,
-    /// Показать плашку, а показанную убрать: нажатие на метку.
-    ToggleCard,
     /// В каталоге версий что-то сменилось.
     VersionsChanged(WatchEvent),
     /// На какую версию теперь ведёт команда `pepe`.

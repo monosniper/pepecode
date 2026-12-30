@@ -1,7 +1,7 @@
+use pepe_lib::{infra::failure::Failure, vcs::points::SavedPoint};
 use std::{collections::BTreeMap, path::PathBuf};
 
 use pepe_core::{Snapshot, diff::LineChange};
-use pepe_lib::vcs::points::SavedPoint;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
@@ -39,7 +39,7 @@ pub enum ChangesMsg {
         without_hooks: bool,
     },
     /// Пришло, каков последний коммит.
-    LastCommit(LastCommitRequest, Answer<Result<LastCommit, String>>),
+    LastCommit(LastCommitRequest, Answer<Result<LastCommit, Failure>>),
     AmendAnswered(LastCommit, Reply<PopupAnswer>),
     Undone(String, Reply<WriteResult>),
     /// Пришли сообщения последних коммитов, новые первыми.
@@ -60,7 +60,7 @@ pub enum ChangesMsg {
     OldText {
         path: PathBuf,
         source: String,
-        answer: Answer<Result<ReadOldText, String>>,
+        answer: Answer<Result<ReadOldText, Failure>>,
     },
     /// Текст `revision` сравнен с прежним.
     Compared {
@@ -83,7 +83,7 @@ pub enum ChangesMsg {
     /// Выбрано, с чем сравнивать рабочую копию: с коммитом или с одной из точек.
     SourceChosen(Vec<SavedPoint>, Reply<PopupAnswer>),
     /// Пришло, что изменилось с точки, чей коммит назван.
-    SinceFiles(String, Answer<Result<Vec<FileSincePoint>, String>>),
+    SinceFiles(String, Answer<Result<Vec<FileSincePoint>, Failure>>),
     RevertAllAnswered(String, Reply<PopupAnswer>),
     RevertedAll(Reply<WriteResult>),
     /// Прочитанное из буфера обмена - сообщению.

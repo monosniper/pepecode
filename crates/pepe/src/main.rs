@@ -8,10 +8,10 @@ use std::{env, ffi::OsString, process::ExitCode};
 
 use pepe::{
     config::msg::ConfigMsg,
-    exec::Exec,
+    exec::{ComponentId, Exec},
     layout::msg::LayoutMsg,
     session::msg::SessionMsg,
-    status::msg::StatusMsg,
+    status::msg::{Notice, Origin, StatusMsg},
     system::{self, ApplyFn, Launch, LeftReview, StartupTask},
     texts::msg::{OpenParams, TextsMsg},
     updates::{msg::UpdatesMsg, view::restart_arguments},
@@ -24,7 +24,10 @@ use pepe_lib::{
     updates::app_version::AppVersion,
     viewers::picture,
 };
-use pepe_ui::text::{self, UiText, t};
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{self, UiText},
+};
 
 /// Ищет запасные шрифты системы (эмодзи, CJK). Пока их нет, вместо таких символов рисуется
 /// заглушка.
@@ -62,7 +65,9 @@ fn grammar_check() -> StartupTask {
 
         Box::new(move |exec| {
             if are_outdated {
-                exec.send(StatusMsg::Fail(t(UiText::GrammarsOutdated).into()));
+                let origin = Origin::new(ComponentId::Highlighting, UiText::InstallGrammars);
+                let notice = Notice::failure(origin, UiText::GrammarsOutdated);
+                exec.send(StatusMsg::Notify(notice));
             }
         })
     })
@@ -136,7 +141,8 @@ fn main() -> ExitCode {
                 display_path,
             });
             if let Some(problem) = problems.into_iter().next() {
-                exec.send(StatusMsg::Show(problem.to_string()));
+                let origin = Origin::new(ComponentId::Config, UiText::Settings);
+                exec.send(StatusMsg::Notify(Notice::new(origin, Tone::Plain, problem)));
             }
             exec.send(UpdatesMsg::Start);
             if let Some(path) = log_path {

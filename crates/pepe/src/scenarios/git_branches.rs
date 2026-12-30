@@ -34,7 +34,7 @@ const FORM: AreaKey = AreaKey {
     area: AreaId::Modal,
 };
 const TOASTS: AreaKey = AreaKey {
-    component: ComponentId::Vcs,
+    component: ComponentId::Status,
     area: AreaId::Toasts,
 };
 const MODAL: AreaKey = AreaKey {
@@ -252,8 +252,8 @@ fn waiting_edits_are_named_by_their_stash() {
         git(h, &["stash", "push", "-q", "-m", "своя запись"]);
         refresh(h);
         choose(h, "trunk");
-        let texts = words(h, &TOASTS).join(" ");
-        assert!(texts.contains("stash@{1}"), "{texts}");
+        let (text, _) = h.notice().expect("сказано, где правки");
+        assert!(text.contains("stash@{1}"), "{text}");
     });
 }
 
@@ -268,13 +268,13 @@ fn refused_switch_keeps_everything() {
         choose(h, "dev");
         press(h, "Enter");
         assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("trunk", "правка\n"));
-        let texts = words(h, &TOASTS);
-        assert!(texts.contains(&t(UiText::SwitchFailed).into()), "{texts:?}");
+        assert_eq!(h.notice(), Some((t(UiText::SwitchFailed), Tone::Error)));
         // Оставить на ветке можно: правки уходят с дороги и возвращаются.
         choose(h, "dev");
         click(h, &MODAL, t(UiText::LeaveOnBranch));
         assert_eq!(h.on_disk("a.txt"), "на dev\n");
-        assert!(!h.is_visible(&TOASTS), "прошлый отказ больше не нужен");
+        let tone = h.notice().map(|(_, tone)| tone);
+        assert_eq!(tone, Some(Tone::Done), "прошлый отказ больше не нужен");
         choose(h, "trunk");
         assert_eq!(h.on_disk("a.txt"), "правка\n");
     });
@@ -406,7 +406,7 @@ fn refused_switch_returns_the_title() {
         h.key("Enter");
         assert_switching(h, "dev");
         h.settle();
-        assert!(h.is_visible(&TOASTS));
+        assert_eq!(h.notice(), Some((t(UiText::SwitchFailed), Tone::Error)));
         assert_switched(h, "trunk");
     });
 }
@@ -820,9 +820,7 @@ fn local_merge_is_never_refused_by_the_server() {
         write_program(&hook, "echo 'log.txt: Permission denied' >&2\nexit 1");
         refresh(h);
         choose_in_menu(h, "dev", &Phrase::MergeInto("dev".into()).to_string());
-        let texts = words(h, &TOASTS).join(" ");
-        assert!(texts.contains(t(UiText::MergeFailed)), "{texts}");
-        assert!(!texts.contains(t(UiText::NoServerAccess)), "{texts}");
+        assert_eq!(h.notice(), Some((t(UiText::MergeFailed), Tone::Error)));
     });
 }
 
@@ -834,6 +832,7 @@ fn refusal_to_name_the_commit_is_not_a_missing_branch() {
         refresh(h);
         h.git(|git| git.failing = Some("rev-parse"));
         choose_in_menu(h, "вторая", t(UiText::CompareItem));
-        assert_eq!(h.notice(), Some(("нет ответа", Tone::Error)));
+        let refusal = Phrase::ProgramFailed("git".into()).to_string();
+        assert_eq!(h.notice(), Some((&*refusal, Tone::Error)));
     });
 }

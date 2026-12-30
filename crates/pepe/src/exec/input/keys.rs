@@ -13,7 +13,7 @@ use super::{Action, Context, HitSpot, Input, KeyAction, Mods, TextInput};
 use crate::{
     exec::{
         Exec, area_stack,
-        component::{Event, ExecEvent, Step, UserInputKind},
+        component::{Event, ExecEvent, Step, UserInput, UserInputKind},
         published::{TrackingReader, ViewReader},
         view::{Area, AreaKey, AreaKind, AreaView, EDITOR, Stack},
     },
@@ -515,7 +515,11 @@ impl Exec {
         self.begin();
         // Щелчки до и после клавиши, даже одного модификатора, - не двойной щелчок.
         self.pointer.note_key();
-        self.announce_user_input(UserInputKind::Key);
+        let kind = match press.is_modifier() {
+            true => UserInputKind::Modifier,
+            false => UserInputKind::Key,
+        };
+        self.announce_user_input(kind, Some(self.key_target()));
         self.press_key(press);
         self.finish();
     }
@@ -636,6 +640,24 @@ impl Exec {
         }
     }
 
+    /// Область, с которой пользователь работает клавишами: окошко поверх, а без него - с фокусом.
+    /// Списки, которые помогают набирать, работу не перенимают.
+    fn key_target(&self) -> AreaKey {
+        let views = self.views();
+        let is_helper = |view: &AreaView| {
+            view.key_handling.is_some_and(|key_handling| {
+                matches!(
+                    key_handling.context,
+                    Context::Completion | Context::Signature
+                )
+            })
+        };
+        let mut handlers = key_handlers(&views).into_iter();
+
+        (handlers.find(|(_, view)| !is_helper(view)))
+            .map_or_else(|| self.focused_area(), |(area, _)| area.clone())
+    }
+
     /// Область, куда идут клавиши редактора, у кого бы ни был фокус.
     pub(super) fn text_area(&self) -> AreaKey {
         let views = self.views();
@@ -650,8 +672,14 @@ impl Exec {
         focused_area.clone()
     }
 
-    pub(super) fn announce_user_input(&mut self, kind: UserInputKind) {
-        self.push(Step::Event(Event::Exec(ExecEvent::UserInput(kind))));
+    /// Сообщает всем о вводе, который достанется области `area`.
+    pub(super) fn announce_user_input(&mut self, kind: UserInputKind, area: Option<AreaKey>) {
+        let uncovered_area = area.filter(|area| area_stack::is_uncovered(&self.views(), area));
+        let input = UserInput {
+            kind,
+            uncovered_area,
+        };
+        self.push(Step::Event(Event::Exec(ExecEvent::UserInput(input))));
         self.run();
     }
 

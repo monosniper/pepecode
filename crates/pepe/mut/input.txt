@@ -254,26 +254,25 @@
 -            .filter(|target| target.captured != captured);
 +        let outdated_target = self.read::<PointerTarget>(&()).filter(|_| false);
 
-# input.4.49 колесо убирает сообщение
-@ status/mod.rs
-+            Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Wheel)) => self.clear_notice(cx),
-             Event::Exec(ExecEvent::UserInput(_)) => {
+# input.4.49 колесо убирает ошибку
+@ exec/component.rs
+-        let is_action = matches!(self.kind, UserInputKind::Key | UserInputKind::Press);
++        let is_action = self.kind != UserInputKind::Modifier;
 
 # input.4.50 размер кода меняется молча
 @ config/mod.rs
--        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(shown(size)).to_string()));
-+        let _ = (StatusMsg::Show(String::new()), Phrase::CodeSizeIs(shown(size)));
+-        cx.tell(UiText::Settings, Phrase::CodeSizeIs(shown(size)));
++        let _ = Phrase::CodeSizeIs(shown(size));
 
 # input.4.51 причина отказа не говорится
 @ status/mod.rs
--            Event::Exec(ExecEvent::ActionRefused(reason)) => {
--                self.show_notice(t(*reason).into(), Tone::Plain, cx)
-+            Event::Exec(ExecEvent::ActionRefused(_)) => {
-             }
+             Event::Exec(ExecEvent::ActionRefused(reason)) => {
+-                self.notify_own(Tone::Plain, *reason, cx);
++                let _ = reason;
 
 # input.4.52 кодировка под указателем не подсвечена
 @ ../../ui/src/draw/parts/status.rs
--            && (hovered == item.spot || item.is_open)
+-            && (hovered == Some(spot) || item.is_open)
 +            && item.is_open
 
 # input.4.53 свёртка щелчком по значку прокручивает к курсору и молчит

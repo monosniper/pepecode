@@ -25,15 +25,15 @@ pub enum FileOpResult {
     Transferred {
         copy: bool,
         pairs: Vec<(PathBuf, PathBuf)>,
-        errors: Vec<String>,
+        errors: Vec<Failure>,
         undo: Vec<UndoStep>,
     },
     /// Пути убраны в корзину: ошибки остальных, шаги отмены и что ещё сказать пользователю.
     Trashed {
         paths: Vec<PathBuf>,
-        errors: Vec<String>,
+        errors: Vec<Failure>,
         undo: Vec<UndoStep>,
-        notice: Option<String>,
+        notice: Option<Phrase>,
     },
     /// Отмена или повтор выполнены.
     Undone(UndoOutcome),

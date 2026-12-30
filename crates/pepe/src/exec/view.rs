@@ -289,12 +289,6 @@ impl HasPublisher for PlaceId {
 /// Вопрос о файле: его владелец и путь.
 pub type FileQuestionId = (ComponentId, PathBuf);
 
-impl HasPublisher for FileQuestionId {
-    fn publisher(&self) -> ComponentId {
-        self.0
-    }
-}
-
 /// Вопрос о файле, который ждёт решения пользователя.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileQuestionView {
@@ -445,6 +439,13 @@ pub fn is_query_shown(views: &ViewReader, component: ComponentId, label: UiText)
     let works = views.read::<QueryWorks>(&()).into_iter().flatten();
 
     (works.into_iter()).any(|work| work.id.component == component && work.label == label)
+}
+
+/// Публикующий и предмет, о котором публикуют.
+impl<T> HasPublisher for (ComponentId, T) {
+    fn publisher(&self) -> ComponentId {
+        self.0
+    }
 }
 
 impl HasPublisher for ComponentId {

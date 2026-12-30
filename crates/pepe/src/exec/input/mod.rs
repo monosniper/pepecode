@@ -6,6 +6,7 @@ mod keys;
 mod pointer;
 mod tooltip;
 
+use pepe_ui::draw::parts::StatusSlot;
 use std::sync::Arc;
 
 pub use pepe_lib::editor::input_field::{Preedit, TextInput};
@@ -122,20 +123,16 @@ pub enum HitSpot {
     DialogEdge(ResizeDirection),
     /// Сообщение строки статуса, которое открывает журнал.
     Notice,
-    /// Название языка в строке статуса.
-    Language,
+    /// Нажимаемая часть строки статуса.
+    StatusPart(StatusSlot),
     /// Место списка языков показанного файла.
     LanguageList(LanguageListSpot),
     /// Место меню правила для файлов, похожих на показанный.
     RuleMenu(RuleMenuSpot),
-    /// Кодировка в строке статуса.
-    Encoding,
     /// Ход работы в строке статуса, которую можно остановить: под указателем у него виден крестик.
     WorkIndicator,
     /// Крестик у хода работы, который её останавливает.
     StopWork,
-    /// Метка об обновлении в строке статуса.
-    UpdateMark,
     /// Уведомление git по его номеру в стопке и место в нём.
     Toast(usize, ToastSpot),
     /// Строка окошка веток или стрелка в ней.
@@ -153,7 +150,7 @@ pub enum HitSpot {
     /// Место вкладки "Изменения".
     Changes(ChangesSpot),
     /// Место окошка с выводом git.
-    GitOutput(OutputSpot),
+    Output(OutputSpot),
     /// Кнопка или ссылка плашки обновления.
     UpdateCard(UpdateCardSpot),
     /// Кнопка окошка по её номеру.

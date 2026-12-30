@@ -17,6 +17,7 @@ use crate::{
         view::{Area, AreaKind, AreaView, KeyHandling, Place, PlaceView},
         work::RequestSlot,
     },
+    panes::view::current_text,
     panes::view::text_area,
     servers::{
         Servers,
@@ -25,7 +26,7 @@ use crate::{
     system::ServerAnswer,
     texts::{
         msg::CommandKind,
-        view::{Caret, PositionOnScreen, Text, current_text, text_position},
+        view::{Caret, PositionOnScreen, Text, text_position},
     },
 };
 

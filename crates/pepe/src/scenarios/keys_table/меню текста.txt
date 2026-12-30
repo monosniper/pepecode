@@ -22,6 +22,8 @@ Ctrl+Shift+D | меню:
 Alt+Shift+D | меню:
 Ctrl+Alt+Shift+D | меню:
 Ctrl+Super+D | меню:
+Ctrl+Alt+E | меню:
+Ctrl+Alt+Shift+E | меню:
 Ctrl+F | меню:
 Ctrl+Alt+F | меню:
 Ctrl+Shift+F | меню:

@@ -1,3 +1,4 @@
+use pepe_lib::infra::failure::Failure;
 use std::path::PathBuf;
 
 use pepe_core::DiskEntry;
@@ -10,7 +11,7 @@ pub enum FilesMsg {
     FolderContents {
         dir: PathBuf,
         report_errors: bool,
-        answer: Answer<Result<Vec<DiskEntry>, String>>,
+        answer: Answer<Result<Vec<DiskEntry>, Failure>>,
     },
     /// Поставить фокус в панель файлов, раскрыв её; если он уже там - свернуть её.
     TogglePanelFocus,

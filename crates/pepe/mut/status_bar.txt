@@ -39,17 +39,16 @@
 -        });
 +        let _ = (from, to, cause);
 
-# status_bar.7.08 сообщение переживает команду тексту
+# status_bar.7.08 ошибка переживает действие пользователя
 @ status/mod.rs
-             Event::Texts(TextsEvent::CommandDone { is_jump: false, .. } | TextsEvent::Saving)
-                 if !self.shows_internal_error =>
-             {
--                self.clear_notice(cx);
+                 if input.uncovered_area.is_some() && self.notice_ends_at.is_none() {
+-                    self.clear_notice(cx);
+                 }
 
 # status_bar.7.09 нажатие по сообщению журнала не открывает
 @ status/mod.rs
--        if spot != HitSpot::Notice {
-+        if spot != HitSpot::Encoding {
+-            HitSpot::Notice => {
++            HitSpot::Notice if false => {
 
 # status_bar.7.10 работы, за которыми следят компоненты, не показаны
 @ status/view.rs
@@ -99,36 +98,30 @@
 +            (messages.notice, messages.save_failures) = (None, None);
 
 # status_bar.7.18 отказ записи остаётся после удачной
-@ status/mod.rs
--            messages.save_failures = write_failures;
-+            if !write_failures.is_empty() {
-+                messages.save_failures = write_failures;
-+            }
+@ disk/mod.rs
+-        self.failed_writes.remove(&(), cx);
+         if let Some(first) = write_failures.next() {
 
 # status_bar.7.19 отказ - последнего файла, без счёта
-@ status/mod.rs
--                1 => first.to_string(),
-+                1.. => first.to_string(),
+@ disk/mod.rs
+-            1 => first,
++            1.. => first,
 
 # status_bar.7.20 отказ записи важнее сообщения
 @ status/mod.rs
-+            .or_else(write_failure)
-             .or_else(|| self.notice.clone())
--            .or_else(write_failure)
+-            .or(own)
+             .or_else(|| standing.as_ref().map(shown))
++            .or(own)
 
 # status_bar.7.21 сообщение важнее закрытия окна
-@ status/mod.rs
--        exit_notice
--            .or_else(|| self.notice.clone())
--            .or_else(write_failure)
-+        self.notice.clone().or(exit_notice).or_else(write_failure)
+@ unsaved_changes/mod.rs
+-            rank: StandingRank::AboveNotices,
++            rank: StandingRank::BelowNotices,
 
 # status_bar.7.22 отказ подсветки не показан
-@ status/mod.rs
--            Event::Highlighting(HighlightingEvent::Failed(text)) => {
--                self.show_notice(text.clone(), Tone::Error, cx)
-+            Event::Highlighting(HighlightingEvent::Failed(_)) => {
-             }
+@ highlighting/mod.rs
+-                    cx.tell_failure(UiText::HighlightStyle, error);
++                    let _ = error;
 
 # status_bar.7.23 паника кода вне компонентов не показана
 @ status/mod.rs
@@ -136,20 +129,20 @@
 +            Event::Exec(ExecEvent::ComponentPanicked(_) ) => {
 
 # status_bar.7.26 нажимается любое сообщение
-@ status/bar.rs
--                is_clickable: notice.text == internal_error(),
-+                is_clickable: true,
+@ status/mod.rs
+-                    is_clickable: notice.detail.is_some(),
++                    is_clickable: true,
 
 # status_bar.7.27 файл не открылся молча
 @ texts/files.rs
              Err(error) => {
--                cx.send(StatusMsg::Fail(error));
+-                cx.tell_failure(UiText::WorkOpening, error);
 +                let _ = error;
                  if pending_opening.rescued_text.is_none() {
 
 # status_bar.7.28 упавшее чтение файла молчит
 @ texts/files.rs
--                Err(Phrase::ReadFailed(shown(path.display())).to_string())
+-                Err(Phrase::ReadFailed(shown(path.display())).into())
 +                return
 
 # status_bar.7.29 нечитаемый файл назван при каждой проверке файлов на диске
@@ -162,7 +155,7 @@
 # status_bar.7.30 отказ взять с диска молчит
 @ disk/check.rs
              let failure = error.clone().of(Phrase::OfFile(shown(path.display())));
--            cx.send(StatusMsg::Fail(failure.into()));
+-            cx.tell_failure(UiText::WorkOpening, failure);
 +            let _ = failure;
 
 # status_bar.7.32 изменение снаружи на диске: отказ записи без причины
@@ -171,11 +164,9 @@
 +            Answer::Fresh(WriteResult::Refused(_)) => Some(SaveFailure::Io(String::new())),
 
 # status_bar.7.35 выделенное видно и при строке ввода
-@ status/bar.rs
-     views
-         .read::<Prompt>(&())
--        .is_none()
-+        .is_none_or(|_| true)
+@ texts/open.rs
+-    views.read::<Prompt>(&()).is_none().then_some(selected)
++    views.read::<Prompt>(&()).is_none_or(|_| true).then_some(selected)
 
 # status_bar.7.36 место курсора - в символах, а не в ячейках
 @ texts/open.rs
@@ -183,9 +174,9 @@
 +            cell: self.editor.caret_position().column,
 
 # status_bar.7.37 закрытие окна ждёт записи молча
-@ status/mod.rs
--        let exit_notice = views.read::<ExitPending>(&()).map(|awaited| NoticeView {
-+        let exit_notice = views.read::<ExitPending>(&()).filter(|_| false).map(|awaited| NoticeView {
+@ unsaved_changes/mod.rs
+-            text: text.into(),
++            text: match text { _ => UiText::NothingFound }.into(),
 
 # status_bar.7.39 каталог, появившийся при подписке на предка, не слушается
 @ system/folder_watcher.rs
@@ -194,24 +185,24 @@
 +        return result;
 
 # status_bar.7.40 путь - от корня диска
-@ status/bar.rs
--            .map_or(&**file, |root| relative(file, root));
-+            .map_or(&**file, |_| file);
+@ panes/places.rs
+-                let path = root.map_or(&**file, |root| relative(file, root));
++                let path = root.map_or(&**file, |_| file);
 
 # status_bar.7.41 ширина таба в строке статуса - по умолчанию
-@ status/bar.rs
--            IndentStyle::Tabs => format!("{} {tab_width}", t(UiText::Tab)),
-+            IndentStyle::Tabs => format!("{} {}", t(UiText::Tab), tab_width.min(4)),
+@ texts/open.rs
+-            size: if has_tabs { tab_width } else { size },
++            size: if has_tabs { tab_width.min(4) } else { size },
 
 # status_bar.8.01 ошибка гаснет сама
-@ status/mod.rs
--            Tone::Error => None,
-+            Tone::Error => Some(cx.now + NOTICE_LIFETIME),
+@ status/view.rs
+-        Tone::Warning | Tone::Error => Placement::BarUntilInput,
++        Tone::Warning | Tone::Error => Placement::Bar(NOTICE_LIFETIME),
 
 # status_bar.8.02 сообщение не гаснет
-@ status/mod.rs
--            Tone::Plain | Tone::Done => Some(cx.now + NOTICE_LIFETIME),
-+            Tone::Plain | Tone::Done => Some(cx.now + NOTICE_LIFETIME * 100),
+@ status/view.rs
+-        Tone::Plain | Tone::Done => Placement::Bar(NOTICE_LIFETIME),
++        Tone::Plain | Tone::Done => Placement::Bar(NOTICE_LIFETIME * 100),
 
 # status_bar.8.03 новая работа не убирает сообщения о прошлой
 @ status/mod.rs
@@ -219,21 +210,21 @@
 
 # status_bar.8.04 сообщение убирает и работа, начатая не пользователем
 @ status/mod.rs
--        if has_started && self.is_notice_past {
-+        if has_started {
+-        if !started.is_empty() && self.is_notice_past {
++        if !started.is_empty() {
 
 # status_bar.8.05 сообщение убирает и конец работы
 @ status/mod.rs
--        if has_started && self.is_notice_past {
+-        if !started.is_empty() && self.is_notice_past {
 +        if self.is_notice_past {
 
 # status_bar.8.06 работу останавливает нажатие на её подпись
 @ status/mod.rs
--        if spot == HitSpot::StopWork {
-+        if spot == HitSpot::StopWork || spot == HitSpot::WorkIndicator {
+-            HitSpot::StopWork => {
++            HitSpot::StopWork | HitSpot::WorkIndicator => {
 
 # status_bar.8.07 крестик есть и у работы, которую остановить нельзя
-@ status/bar.rs
+@ status/mod.rs
 -                can_stop: work.can_stop,
 +                can_stop: true,
 
@@ -248,6 +239,49 @@
 +                let work_rect = whole_height(edges);
 
 # status_bar.8.10 запрос на слияние стоит после сообщения и прыгает вместе с ним
-@ status/bar.rs
--            request: request.as_deref(),
-+            request: request.as_deref().filter(|_| notice.is_none()),
+@ ../../ui/src/draw/parts/status.rs
+-        let request = text_of(StatusSlot::Request).map_or((left, left), |request| {
++        let request = text_of(StatusSlot::Request).filter(|_| view.notice.is_none()).map_or((left, left), |request| {
+
+# status_bar.9.01 уведомлением становится любая ошибка
+@ status/view.rs
+-        _ if !notice.actions.is_empty() => Placement::Toast,
++        _ if !notice.actions.is_empty() || notice.detail.is_some() => Placement::Toast,
+
+# status_bar.9.02 новое сообщение о том же деле встаёт рядом с прежним
+@ status/mod.rs
+-        self.withdraw(|origin| *origin == notice.origin, cx);
+
+# status_bar.9.03 дела с разными файлами - одно дело
+@ status/mod.rs
+-        self.withdraw(|origin| *origin == notice.origin, cx);
++        self.withdraw(|origin| origin.deed == notice.origin.deed, cx);
+
+# status_bar.9.04 начавшаяся работа не убирает уведомления о себе
+@ status/mod.rs
+-        self.withdraw(|origin| started.contains(origin), cx);
+
+# status_bar.9.05 показывающее действие закрывает уведомление
+@ status/toasts.rs
+-        if !action.keeps_notice {
++        if true {
+
+# status_bar.9.06 подробности пропадают с сообщением
+@ status/mod.rs
+     fn clear_notice(&mut self, cx: &mut Cx<Self>) {
++        self.last_detail = None;
+
+# status_bar.9.07 уведомления переходят в другой проект
+@ status/mod.rs
+         self.project = project;
+-        self.withdraw(|_| true, cx);
+
+# status_bar.9.08 окошко с выводом переходит в другой проект
+@ status/mod.rs
+-        self.output.remove(&(), cx);
+         self.last_detail = None;
+
+# status_bar.9.09 работа, начатая ответом окошку, сообщения не убирает
+@ exec/component.rs
+-        is_action && area.is_none_or(|area| area.component != component)
++        is_action && area.is_some_and(|area| area.component != component)

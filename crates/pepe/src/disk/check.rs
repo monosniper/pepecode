@@ -1,9 +1,10 @@
 //! Сверка открытых файлов с диском, слежка за каталогами и чтение изменённых снаружи файлов.
 
-use super::msg::{DiskEvent, DiskMsg, DiskState};
 use super::{
     CHECK, ConflictCause, Disk, DiskConflict, FolderWatch, LastWrite, OWN_CHANGE_PERIOD,
-    RECENT_WRITE, RELOAD, SavedContent, same_history,
+    RECENT_WRITE, RELOAD, SavedContent,
+    msg::{DiskEvent, DiskMsg, DiskState},
+    same_history,
 };
 use crate::{
     config::view::SettingsFiles,
@@ -13,7 +14,6 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     files::view::ExpandedFolders,
-    status::msg::StatusMsg,
     system::{FileChange, FileStamp, System},
     texts::{
         msg::TextsMsg,
@@ -30,9 +30,9 @@ use std::{
 use pepe_lib::{
     diag::COPY_PREFIX,
     files::{disk::save::is_temporary, untitled::is_untitled},
-    infra::{failure::Failure, panics::internal_error},
+    infra::failure::Failure,
 };
-use pepe_ui::text::{Phrase, shown};
+use pepe_ui::text::{Phrase, UiText, shown};
 
 /// Читает файл и сравнивает его с содержимым, которое писали мы: `contents`.
 pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent]) -> DiskState {
@@ -276,7 +276,7 @@ impl Disk {
                 self.conflicts.remove(&path, cx);
                 if let Some(error) = error {
                     let failure = error.of(Phrase::NotRead(shown(path.display())));
-                    cx.send(StatusMsg::Fail(failure.into()));
+                    cx.tell_failure(UiText::WorkOpening, failure);
                 }
             }
         }
@@ -310,9 +310,9 @@ impl Disk {
             DiskState::ForeignContent { buffer, stamp, .. }
                 if text.is_supported && !buffer.is_supported() && !buffer.is_pointer() =>
             {
-                let message = Phrase::NoLongerText(shown(path.display())).to_string();
+                let message = Phrase::NoLongerText(shown(path.display()));
                 self.unreadable.insert(path, stamp);
-                cx.send(StatusMsg::Show(message));
+                cx.tell(UiText::WorkOpening, message);
             }
             DiskState::ForeignContent {
                 buffer,
@@ -386,14 +386,14 @@ impl Disk {
             return;
         }
         let Answer::Fresh(disk_state) = answer else {
-            return cx.send(StatusMsg::Fail(internal_error().into()));
+            return cx.tell_failure(UiText::WorkOpening, UiText::InternalError);
         };
         if let DiskState::Unreadable {
             error: Some(error), ..
         } = &disk_state
         {
             let failure = error.clone().of(Phrase::OfFile(shown(path.display())));
-            cx.send(StatusMsg::Fail(failure.into()));
+            cx.tell_failure(UiText::WorkOpening, failure);
         }
         self.apply_disk_state(path, revision, disk_state, cx);
     }

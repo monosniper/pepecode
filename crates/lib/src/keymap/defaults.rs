@@ -106,6 +106,7 @@ const FIELDS: &[Context] = &[Prompt, Message, History];
 pub const DEFAULTS: &[Binding] = &[
     binding(SettingsOpen, GLOBAL, &[ctrl(Comma)]),
     binding(SettingsConnections, GLOBAL, &[ctrl_shift(Comma)]),
+    binding(ErrorDetails, GLOBAL, &[ctrl_alt(letter(b'E'))]),
     binding(ProjectOpen, GLOBAL, &[ctrl(letter(b'O'))]),
     binding(FileNew, GLOBAL, &[ctrl(letter(b'N'))]),
     binding(FileSave, GLOBAL, &[ctrl(letter(b'S'))]),

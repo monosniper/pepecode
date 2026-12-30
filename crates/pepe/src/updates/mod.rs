@@ -15,7 +15,6 @@ use std::{
 use msg::{CheckResult, UpdatesMsg};
 use pepe_lib::{
     infra::failure::Failure,
-    infra::panics::internal_error,
     updates::{
         Description, UpdateError, Version,
         changelog::{self, Release},
@@ -23,19 +22,22 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::{DrawList, UiStyle},
-    text::{UiText, t},
+    draw::{
+        DrawList, UiStyle,
+        parts::{StatusPart, StatusSlot},
+    },
+    text::{Phrase, UiText, Wording, shown, t},
 };
 use view::{
     CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning, UPDATE_CARD,
-    UpdateMark, UpdateNotice, UpdateNoticeView, UpdateStatus, UpdateStatusView,
+    UpdateStatus, UpdateStatusView,
 };
 
 use crate::{
     config::view::{CurrentSettings, Style},
     exec::{
-        AfterExit, Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap,
-        TrackingReader, ViewId, ViewReader, ViewTypeId,
+        AfterExit, Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input},
         view::{
             Area, AreaId, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Project, Rect,
@@ -47,7 +49,10 @@ use crate::{
             WorkQueue,
         },
     },
-    status::{msg::StatusMsg, view::STATUS_AREA},
+    status::{
+        msg::StatusEvent,
+        view::{STATUS_AREA, StatusParts, StatusSubject},
+    },
     system::{System, UpdateSetup, WatchEvent},
     texts::msg::{OpenParams, TextsMsg},
     unsaved_changes::msg::UnsavedChangesMsg,
@@ -128,7 +133,7 @@ pub struct Updates {
 views_from_state! { Updates {
     state: UpdateState[id: ()] => {
         UpdateStatus(id),
-        UpdateNotice(id),
+        StatusParts((ComponentId::Updates, StatusSubject::Window)),
         NewReleases(id),
         Area(UPDATE_CARD),
         Place(PlaceId { area: UPDATE_CARD, parent: UPDATE_CARD }),
@@ -246,21 +251,19 @@ impl ComputeView<Place> for UpdateState {
     }
 }
 
-impl ComputeView<UpdateNotice> for UpdateState {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> UpdateNoticeView {
-        let mark = match &self.stage {
-            _ if !self.is_postponed => None,
+impl ComputeView<StatusParts> for UpdateState {
+    /// Метка, которая напоминает об отложенном обновлении или перезапуске.
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Vec<StatusPart> {
+        let mark: Wording = match &self.stage {
+            _ if !self.is_postponed => return Vec::new(),
             Stage::Available(description) | Stage::Failed(description, _) => {
-                Some(UpdateMark::Version(description.version.to_string()))
+                Phrase::VersionNumber(shown(&description.version)).into()
             }
-            Stage::Ready(_) => Some(UpdateMark::Restart),
-            Stage::Nothing | Stage::Downloading { .. } | Stage::Installing(_) => None,
+            Stage::Ready(_) => UiText::Restart.into(),
+            Stage::Nothing | Stage::Downloading { .. } | Stage::Installing(_) => return Vec::new(),
         };
 
-        UpdateNoticeView {
-            is_card_open: self.is_card_shown(),
-            mark,
-        }
+        vec![StatusPart::new(StatusSlot::UpdateMark, mark).clickable()]
     }
 }
 
@@ -623,6 +626,18 @@ impl Component for Updates {
     type Msg = UpdatesMsg;
     type Event = crate::exec::Never;
 
+    /// Нажатие на метку в строке состояния открывает и закрывает плашку.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if let Event::Status(StatusEvent::PartChosen {
+            component: ComponentId::Updates,
+            ..
+        }) = event
+            && let Some(state) = self.state.get_mut(&(), cx)
+        {
+            state.is_card_open = !state.is_card_open;
+        }
+    }
+
     fn handle(&mut self, msg: UpdatesMsg, cx: &mut Cx<Self>) {
         match msg {
             UpdatesMsg::Start => {
@@ -702,19 +717,13 @@ impl Component for Updates {
                     });
                 }
                 Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                    cx.send(StatusMsg::Fail(error));
+                    cx.tell_failure(UiText::CheckUpdates, error);
                 }
-                Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
+                Answer::Failed => cx.tell_failure(UiText::CheckUpdates, UiText::InternalError),
             },
             UpdatesMsg::Postpone => self.postpone(cx),
-            UpdatesMsg::ToggleCard => {
-                if let Some(state) = self.state.get_mut(&(), cx) {
-                    state.is_card_open = !state.is_card_open;
-                }
-            }
-            // Без слежки поставленную другим окном версию найдёт возврат в окно.
             UpdatesMsg::VersionsChanged(WatchEvent::Refused(error)) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::CheckUpdates, error);
             }
             UpdatesMsg::VersionsChanged(WatchEvent::Paths(_) | WatchEvent::EventsLost) => {
                 self.read_linked(cx)

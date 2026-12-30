@@ -5,7 +5,7 @@ use pepe_core::{
     diff::LineChange,
     merge_result::{MergeSide, ResultBlock},
 };
-use pepe_lib::vcs::history::FileCommit;
+use pepe_lib::{infra::failure::Failure, vcs::history::FileCommit};
 use pepe_ui::git_status::GitStatus;
 
 use crate::{
@@ -20,9 +20,9 @@ pub enum DiffsMsg {
     /// Показать изменения файла во вкладке "Сравнение".
     Compare(CompareRequest),
     /// Файл страницы вкладки записан.
-    PageReady(CompareRequest, Answer<Result<PathBuf, String>>),
+    PageReady(CompareRequest, Answer<Result<PathBuf, Failure>>),
     /// Пришли версии файла на вопрос с этим номером.
-    VersionsRead(PathBuf, u64, Answer<Result<Versions, String>>),
+    VersionsRead(PathBuf, u64, Answer<Result<Versions, Failure>>),
     /// Версии с этим номером вопроса сопоставлены.
     Compared(PathBuf, u64, Answer<Vec<LineChange>>),
     /// Пришли цвета прежней версии или новой.
@@ -31,7 +31,7 @@ pub enum DiffsMsg {
     Merge(Option<String>),
     MergeInfo(Answer<Option<MergeInfo>>),
     /// Прочитаны версии файла с конфликтом.
-    ConflictRead(String, Answer<Result<Box<ConflictVersions>, String>>),
+    ConflictRead(String, Answer<Result<Box<ConflictVersions>, Failure>>),
     /// Пришли цвета своей версии файла (0) или их (1).
     MergeColored(String, usize, Reply<FileLineColors>),
     /// Решённый файл отмечен в индексе.
@@ -40,7 +40,7 @@ pub enum DiffsMsg {
     FilesListed(
         PathBuf,
         ComparedSource,
-        Answer<Result<Vec<ComparedFile>, String>>,
+        Answer<Result<Vec<ComparedFile>, Failure>>,
     ),
     /// Пришли авторы строк прежней версии или новой, записанной в этом коммите.
     Blamed(PathBuf, Side, CommittedFile, Answer<GitOutput>),
@@ -49,9 +49,9 @@ pub enum DiffsMsg {
     /// Показать историю строки файла, каким он записан в коммите.
     ShowCommittedLine(CommittedFile, usize),
     /// Файл страницы вкладки "История" записан.
-    HistoryPage(Answer<Result<PathBuf, String>>),
+    HistoryPage(Answer<Result<PathBuf, Failure>>),
     /// Пришли коммиты истории.
-    HistoryRead(PathBuf, Answer<Result<Vec<FileCommit>, String>>),
+    HistoryRead(PathBuf, Answer<Result<Vec<FileCommit>, Failure>>),
     /// Прочитанное из буфера обмена - полю поиска.
     HistoryPasted(PathBuf, ClipboardRead),
     /// Выбран пункт меню коммита с этим хешем.

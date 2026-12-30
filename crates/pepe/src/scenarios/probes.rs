@@ -33,7 +33,7 @@ use crate::{
     files::view::{PanelList, PanelListView},
     highlighting::{
         Highlighting,
-        msg::{FileColorsRequest, FileLineColors, HighlightingEvent},
+        msg::{FileColorsRequest, FileLineColors},
     },
     popup::{
         Popup,
@@ -47,6 +47,7 @@ use crate::{
         Servers,
         msg::{QuestionKind, ServerQuestion, ServerResponse},
     },
+    status::msg::StatusEvent,
     system::{Inlays, ServerAnswer, ServerEvent, ServerReply, ServerStart, System},
     texts::{
         msg::{CommandKind, OpenParams, TextsEvent, TextsMsg},
@@ -133,14 +134,14 @@ pub struct ObserverLogView {
     pub refused: Vec<UiText>,
     /// Ответы о цветах кусков файла по порядку.
     pub tints: Vec<Reply<FileLineColors>>,
-    /// Ошибки подсветки по порядку.
-    pub failures: Vec<String>,
     /// Команды, которые выполнили тексты, по порядку.
     pub commands: Vec<CommandKind>,
     /// Ответы о записи настроек по порядку.
     pub write_answers: Vec<Reply<DiskReply>>,
     /// Ответы о смене проекта по порядку.
     pub project_switch_answers: Vec<Reply<bool>>,
+    /// Действия, выбранные в уведомлениях компонента, по порядку: дело и номер.
+    pub chosen_actions: Vec<(UiText, usize)>,
 }
 
 pub struct ObserverLog;
@@ -792,11 +793,6 @@ impl Component for ObserverProbe {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Highlighting(HighlightingEvent::Failed(error)) => {
-                if let Some(log) = self.log_mut(cx) {
-                    log.failures.push(error.clone());
-                }
-            }
             Event::Texts(TextsEvent::CommandDone {
                 command_kind: command,
                 ..
@@ -809,6 +805,13 @@ impl Component for ObserverProbe {
                 let action_count = cx.read::<ActionCount>(&()).copied();
                 if let Some(log) = self.log_mut(cx) {
                     log.action_counts.push(action_count);
+                }
+            }
+            Event::Status(StatusEvent::ActionChosen { origin, action })
+                if origin.component == ComponentId::ObserverProbe =>
+            {
+                if let Some(log) = self.log_mut(cx) {
+                    log.chosen_actions.push((origin.deed, *action));
                 }
             }
             Event::Exec(ExecEvent::ActionRefused(reason)) => {

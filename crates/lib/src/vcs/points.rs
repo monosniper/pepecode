@@ -9,7 +9,13 @@ use std::{
 };
 
 use super::user_command::call_for_user;
-use crate::infra::process::{self, LOCAL_TIMEOUT, ProcessOutput};
+use crate::{
+    infra::{
+        failure::Failure,
+        process::{self, LOCAL_TIMEOUT, ProcessOutput},
+    },
+    text::{Phrase, UiText, shown},
+};
 
 /// Каталог ссылок, под которыми лежат точки.
 pub const POINT_REFERENCES: &str = "refs/pepe/points/";
@@ -86,7 +92,7 @@ impl Drop for TemporaryIndex {
 }
 
 /// Вывод команды; `None` - её остановили, потому что она больше не нужна (`is_needed`).
-fn call(command: Command, is_needed: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+fn call(command: Command, is_needed: &dyn Fn() -> bool) -> Result<Option<String>, Failure> {
     let watch = process::Watch {
         on_error_output: &|_| {},
         is_needed,
@@ -104,13 +110,16 @@ fn call(command: Command, is_needed: &dyn Fn() -> bool) -> Result<Option<String>
 
     match success {
         true => Ok(Some(output)),
-        false => Err(error_output.trim().to_owned()),
+        false => Err(Failure::new(
+            Phrase::ProgramFailed(shown("git")),
+            error_output.trim(),
+        )),
     }
 }
 
 /// Записывает дерево всей рабочей копии `toplevel`, как если бы её целиком добавили в индекс, и
 /// возвращает его имя. `git_dir` - каталог git этой копии.
-pub fn write_working_tree(toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+pub fn write_working_tree(toplevel: &Path, git_dir: &Path) -> Result<String, Failure> {
     working_tree(toplevel, git_dir, &|| true).map(Option::unwrap_or_default)
 }
 
@@ -119,9 +128,8 @@ fn working_tree(
     toplevel: &Path,
     git_dir: &Path,
     is_needed: &dyn Fn() -> bool,
-) -> Result<Option<String>, String> {
-    let index = TemporaryIndex::copy_of(&git_dir.join("index"), git_dir)
-        .map_err(|error| error.to_string())?;
+) -> Result<Option<String>, Failure> {
+    let index = TemporaryIndex::copy_of(&git_dir.join("index"), git_dir)?;
     let run = |arguments: &[&str]| {
         let mut command = Command::new("git");
         command
@@ -152,7 +160,7 @@ pub fn make(
     git_dir: &Path,
     reason: &str,
     is_needed: &dyn Fn() -> bool,
-) -> Result<Option<SavedPoint>, String> {
+) -> Result<Option<SavedPoint>, Failure> {
     let git = |arguments: &[&str]| {
         call_for_user(toplevel, arguments, LOCAL_TIMEOUT).map(|output| output.trim().to_owned())
     };
@@ -182,7 +190,9 @@ pub fn make(
     }
     let commit = git(&commit)?;
     let time = git(&["show", "-s", "--format=%ct", &commit])?;
-    let time: u64 = time.parse().map_err(|_| time)?;
+    let time: u64 = time
+        .parse()
+        .map_err(|_| Failure::new(UiText::PointNotMade, time))?;
     git(&[
         "update-ref",
         &reference(now_in_milliseconds(), &commit),
@@ -196,7 +206,7 @@ pub fn make(
 
     match current.into_iter().find(|point| point.commit == commit) {
         Some(point) => Ok(Some(point)),
-        None => Err(commit),
+        None => Err(Failure::new(UiText::PointNotMade, commit)),
     }
 }
 

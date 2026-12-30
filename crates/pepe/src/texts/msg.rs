@@ -3,7 +3,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use pepe_core::{
     Buffer, Command, EditHistory, FileEncoding, IndentationLayer, TextPosition, WrappedLines,
 };
-use pepe_lib::session::file_view_states::FileViewState;
+use pepe_lib::{infra::failure::Failure, session::file_view_states::FileViewState};
 use pepe_ui::draw::DocBlock;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -15,7 +15,7 @@ use crate::{
     system::{ClipboardRead, FileStamp},
 };
 
-pub type Loaded = Result<LoadedFile, String>;
+pub type Loaded = Result<LoadedFile, Failure>;
 
 /// Прочитанный файл и что известно о его отступе.
 #[derive(Debug)]

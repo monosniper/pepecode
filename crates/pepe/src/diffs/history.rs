@@ -10,7 +10,7 @@ use std::{
 
 use pepe_core::{Buffer, Snapshot, diff::line_changes};
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
         history::{FileCommit, file_command, file_commits, line_commits, lines_command, old_lines},
         objects::Object,
@@ -48,7 +48,6 @@ use crate::{
         Popup,
         msg::{Anchor, Item, ItemIcon, MenuRequest, PopupAnswer, PopupRequest},
     },
-    status::msg::StatusMsg,
     system::{ClipboardRead, System},
     texts::{
         msg::{JumpCause, OpenParams, TextsMsg},
@@ -236,7 +235,7 @@ fn read(
     root: &Path,
     subject: &Subject,
     is_of_lines: bool,
-) -> Result<Vec<FileCommit>, String> {
+) -> Result<Vec<FileCommit>, Failure> {
     let name = subject.original.as_ref().unwrap_or(&subject.name);
     let call = |arguments: Vec<String>| {
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -260,7 +259,7 @@ fn read(
     let changes = line_changes(&committed_text.snapshot(), text);
     match old_lines(&changes, lines) {
         Some(lines) => Ok(line_commits(&call(lines_command("HEAD", name, &lines))?)),
-        None => Err(t(UiText::LinesNotCommitted).to_owned()),
+        None => Err(UiText::LinesNotCommitted.into()),
     }
 }
 
@@ -343,13 +342,13 @@ impl Diffs {
 
     pub(super) fn history_page_ready(
         &mut self,
-        answer: Answer<Result<PathBuf, String>>,
+        answer: Answer<Result<PathBuf, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let page = match answer {
             Answer::Cached(Ok(path)) | Answer::Fresh(Ok(path)) => path,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::HistoryTab, error);
             }
             Answer::Failed => return,
         };
@@ -419,7 +418,7 @@ impl Diffs {
     pub(super) fn history_read(
         &mut self,
         page: &PathBuf,
-        answer: Answer<Result<Vec<FileCommit>, String>>,
+        answer: Answer<Result<Vec<FileCommit>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let result = match answer {
@@ -429,7 +428,7 @@ impl Diffs {
         let mut selected_hash = None;
         self.edit_history(page, cx, |history| {
             selected_hash = history.selected().map(|it| it.commit.hash.clone());
-            history.error = result.as_ref().err().cloned();
+            history.error = result.as_ref().err().map(Failure::full_text);
             history.commits = Some(result.unwrap_or_default());
             history.filter();
             let is_shown = |index: &usize| {
@@ -597,7 +596,7 @@ impl Diffs {
                 FieldOutcome::Edited
             }),
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
+            Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
         }
     }
 
@@ -776,9 +775,7 @@ impl Diffs {
                 }
             }
             Some(CommitMenuItem::CopyHash) => {
-                cx.send(StatusMsg::Done(
-                    Phrase::CopiedText(shown(&hash)).to_string(),
-                ));
+                cx.tell_done(UiText::CopyHash, Phrase::CopiedText(shown(&hash)));
                 cx.copy(hash);
             }
             Some(CommitMenuItem::Pick) => cx.send(VcsMsg::PickCommit(hash)),

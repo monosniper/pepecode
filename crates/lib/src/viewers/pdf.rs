@@ -9,8 +9,7 @@ use hayro::{
 };
 use pepe_ui::draw::{PixelRect, UiStyle};
 
-use crate::text::{UiText, t};
-use crate::viewers::picture::Picture;
+use crate::{infra::failure::Failure, text::UiText, viewers::picture::Picture};
 
 /// Наибольшая сторона нарисованной страницы: hayro рисует в холст со сторонами до 65535.
 const MAX_SIDE: f32 = 16_384.0;
@@ -20,19 +19,18 @@ pub fn is_pdf(path: &Path) -> bool {
 }
 
 /// Почему документ не открылся.
-fn load_error(error: &LoadPdfError) -> &'static str {
-    t(match error {
+fn load_error(error: &LoadPdfError) -> UiText {
+    match error {
         LoadPdfError::Decryption(_) => UiText::PdfEncrypted,
         LoadPdfError::Invalid => UiText::PdfNotParsed,
-    })
+    }
 }
 
 /// Документ файла `path` и размеры его страниц в пунктах.
-pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), String> {
-    let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_FILE_SIZE)
-        .map_err(|error| error.to_string())?;
+pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), Failure> {
+    let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_FILE_SIZE)?;
     // Паника на кривом файле не должна завершить поток открытия: вкладка появится с ошибкой.
-    let (pdf, pages) = crate::infra::panics::guarded(t(UiText::PdfNotParsed), || {
+    let (pdf, pages) = crate::infra::panics::guarded(UiText::PdfNotParsed, || {
         let pdf = Pdf::new(bytes).map_err(|error| {
             log!("PDF {}: {error:?}", path.display());
 
@@ -45,7 +43,7 @@ pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), String> {
         Ok((pdf, pages))
     })?;
     if pages.is_empty() {
-        return Err(t(UiText::PdfNoPages).into());
+        return Err(UiText::PdfNoPages.into());
     }
 
     Ok((pdf, pages))
@@ -110,7 +108,7 @@ impl PartialEq for Document {
 
 impl Document {
     /// Документ файла `path` и размеры его страниц в пунктах.
-    pub fn open(path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+    pub fn open(path: &Path) -> Result<(Document, Vec<(f32, f32)>), Failure> {
         let (pdf, pages) = parse(path)?;
 
         Ok((Document(Arc::new(pdf)), pages))
@@ -282,7 +280,7 @@ mod tests {
         let file = root.join("a.pdf");
         std::fs::write(&file, "не PDF").unwrap();
         let error = parse(&file).err().unwrap();
-        assert_eq!(error, t(UiText::PdfNotParsed));
+        assert_eq!(error, UiText::PdfNotParsed.into());
     }
 
     #[test]

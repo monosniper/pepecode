@@ -452,7 +452,7 @@ impl<F: SearchInput> KeysPage<F> {
     /// Нажимает основную кнопку окошка: назначает записанное сочетание. Возвращает значения для
     /// файла настроек и сообщение, если сочетание снято с другого действия. Если сочетание
     /// запрещено, начинает запись заново.
-    pub fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<String>)> {
+    pub fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<Phrase>)> {
         let popup = self.popup?;
         let record = popup.record?;
         let RecordedInput::Shortcut(shortcut) = record.input else {
@@ -493,7 +493,7 @@ impl<F: SearchInput> KeysPage<F> {
                     shortcut: shown(shortcuts.join(", ")),
                     acts: conflicting_actions.into(),
                 };
-                notice = Some(notice_text.to_string());
+                notice = Some(notice_text);
             }
             ShortcutCheck::Overlap(_) | ShortcutCheck::Free(_) => {}
         }
@@ -729,7 +729,7 @@ mod tests {
         );
         let (values, notice) = page.confirm(&settings.keymap).unwrap();
         assert_eq!(
-            notice.unwrap(),
+            notice.unwrap().to_string(),
             "Ctrl+Alt+K снято с \"Дублировать строку\", \"Учитывать регистр\""
         );
         let replaced = values
@@ -813,6 +813,7 @@ mod tests {
         assert!(values.contains(&(format!("key.{}", action.id()), None)));
         let notice = notice.unwrap();
         for shortcut in defaults {
+            let notice = notice.to_string();
             assert!(notice.contains(&shortcut.to_string()), "{notice}");
         }
     }

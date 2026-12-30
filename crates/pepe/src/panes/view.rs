@@ -1,3 +1,4 @@
+use crate::exec::view::{Place, PlaceId};
 use std::path::PathBuf;
 
 use pepe_lib::editor::split_tree::{PaneId, PaneLimits, PanePlaces, SplitTree};
@@ -100,6 +101,30 @@ impl ViewType for ShownFiles {
     type Publisher = SinglePublisher<super::Panes>;
     type Id = ();
     type Value = ShownFilesView;
+}
+
+/// Текст, который показывает предпросмотр поверх вкладок.
+pub fn search_preview_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
+    let is_on_top = |id: &&PlaceId| views.read::<Place>(id).is_some_and(|place| place.on_top);
+    let mut preview_places = views.ids::<Place>().filter(is_on_top);
+
+    preview_places.find_map(text_of_place)
+}
+
+/// Текст, место которого `id`; `None` - это место другой области.
+pub(super) fn text_of_place(id: &PlaceId) -> Option<&PathBuf> {
+    match &id.area {
+        AreaKey {
+            component: ComponentId::Texts,
+            area: AreaId::Text(path),
+        } => Some(path),
+        _ => None,
+    }
+}
+
+/// Текст перед пользователем: предпросмотр, а без него вкладка активной панели.
+pub fn current_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
+    search_preview_text(views).or_else(|| views.read::<ShownFiles>(&())?.active())
 }
 
 /// Вкладки одной панели.

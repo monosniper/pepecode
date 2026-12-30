@@ -7,10 +7,7 @@ use std::{
 };
 
 use pepe_lib::editor::split_tree::{PaneId, PanePlaces, Side};
-use pepe_ui::{
-    draw::PixelRect,
-    text::{UiText, t},
-};
+use pepe_ui::{draw::PixelRect, text::UiText};
 
 use super::{
     Panes, has_room,
@@ -27,7 +24,6 @@ use crate::{
         },
     },
     panes::{DRAGGED_TAB_AREA, msg::PanesMsg},
-    status::msg::StatusMsg,
     widget::scroll::MoveAnimation,
 };
 
@@ -414,7 +410,7 @@ impl Panes {
         let drop_target = dragged_tab.drop_target.take().filter(|_| !is_cancelled);
         let path = dragged_tab.path.clone();
         if drop_target == Some(DropTarget::NoRoom) {
-            cx.send(StatusMsg::Fail(t(UiText::NoRoomToSplit).into()));
+            cx.tell_failure(UiText::SplitEven, UiText::NoRoomToSplit);
         }
         let is_dropped = drop_target
             .zip(self.state.get_mut(&(), cx))

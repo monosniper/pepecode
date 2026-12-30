@@ -128,6 +128,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NothingFormats(what) => write!(f, "Nothing formats {what}"),
         Phrase::SetUpFormatting(language) => write!(f, "Set Up {language} Formatting"),
         Phrase::ToLine(line) => write!(f, "Go to Line {line}"),
+        Phrase::RenamedTo { old, new } => write!(f, "{old} → {new}"),
+        Phrase::FileNames(names) => f.write_str(&names.join(", ")),
+        Phrase::CommitSubject(subject) => f.write_str(&subject),
+        Phrase::TextUntouched(reason) => write!(f, "{reason} · the text is unchanged"),
+        Phrase::Several(messages) => f.write_str(&listed(&messages, "; ")),
         Phrase::ErrorAtLine(line) => write!(f, "error in line {line}"),
         Phrase::ServerIsOff(name) => write!(f, "the {name} language server is off"),
         Phrase::FormatLines(count) => {
@@ -200,11 +205,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 capitalized(&problem.to_string())
             )
         }
-        Phrase::EarlierRule(pattern) => {
-            write!(
-                f,
-                "The file matches an earlier rule, {pattern}, and that one applies"
-            )
+        Phrase::AddedRule {
+            pattern,
+            language,
+            earlier,
+        } => {
+            write!(f, "{pattern} → {language}")?;
+            match earlier {
+                Some(earlier) => write!(
+                    f,
+                    ". The file matches an earlier rule, {earlier}, and that one applies"
+                ),
+                None => Ok(()),
+            }
         }
         Phrase::LanguageListNote {
             accept,
@@ -297,6 +310,34 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ExitCode(code) => write!(f, "exit code {code}"),
         Phrase::Seconds(seconds) => write!(f, "{seconds}s"),
         Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
+        Phrase::Number(number) => write!(f, "{number}"),
+        Phrase::ShownPath(name) | Phrase::EncodingIs(name) | Phrase::VersionNumber(name) => {
+            f.write_str(&name)
+        }
+        Phrase::LanguageIs { language, server } => {
+            f.write_str(&language)?;
+            server.map_or(Ok(()), |server| write!(f, " · {server}"))
+        }
+        Phrase::TextLayout {
+            line_break,
+            has_tabs,
+            size,
+        } => match has_tabs {
+            true => write!(f, "{line_break} · {} {size}", text(UiText::Tab)),
+            false => write!(f, "{line_break} · {size}"),
+        },
+        Phrase::CaretAt { line, column } => write!(f, "{line}:{column}"),
+        Phrase::PictureFacts {
+            width,
+            height,
+            video,
+            percent,
+        } => {
+            write!(f, "{width}x{height}")?;
+            video.map_or(Ok(()), |video| write!(f, " · {video}"))?;
+            percent.map_or(Ok(()), |percent| write!(f, " · {percent}%"))
+        }
+        Phrase::ContentInLfs(kind) => write!(f, "{kind} · LFS"),
         Phrase::Selected { chars, lines } => match lines {
             1 => write!(f, "{chars} selected"),
             _ => write!(f, "{chars} selected, {lines} lines"),
@@ -365,7 +406,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{path}: the name was edited since, {}", places(count))
         }
         Phrase::NotReplaced { done, failures } => {
-            write!(f, "{done}; not saved: {}", listed(&failures))
+            write!(f, "{done}; not saved: {}", listed(&failures, ", "))
         }
         Phrase::NotRead(path) => write!(f, "{path}: can't be read"),
         Phrase::CopyName(1) => write!(f, " copy"),
@@ -654,6 +695,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OutputOverMb { program, megabytes } => {
             write!(f, "{program}: output is over {megabytes} MB")
         }
+        Phrase::SvgNotParsedAt(place) => write!(f, "Couldn't parse the SVG: {place}"),
         Phrase::PictureTooBig { width, height } => {
             write!(f, "image {width}x{height} is too large")
         }

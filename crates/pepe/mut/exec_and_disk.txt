@@ -398,7 +398,7 @@
 
 # exec_and_disk.2.01 проверка файлов на диске после своего изменения не делается
 @ disk/mod.rs
-             self.pending_writes.remove(&path, cx);
+             self.writes_finished(cx);
          }
 -        self.check(&path, cx);
 
@@ -723,8 +723,7 @@
 
 # exec_and_disk.3.38 сброс Disk ждущего чтения не забывает
 @ disk/mod.rs
-             ..Disk::default()
-         };
+         self.writes_finished(cx);
 -        self.forget_reloads(cx);
 
 # exec_and_disk.3.39 сброс Texts проверки файлов на диске не просит
@@ -791,8 +790,8 @@
 
 # exec_and_disk.3.52 клавиша не снимает вопрос о слове
 @ hints/mod.rs
--            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear_hover(cx),
-+            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => {},
+-            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => self.clear_hover(cx),
++            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => {},
 
 # exec_and_disk.3.53 прокрутка не снимает вопрос о слове
 @ hints/mod.rs
@@ -913,7 +912,7 @@
 
 # exec_and_disk.4.07 взятое пишет отметку проверки файлов на диске
 @ disk/check.rs
-             cx.send(StatusMsg::Fail(failure.into()));
+             cx.tell_failure(UiText::WorkOpening, failure);
          }
 +if let DiskState::ForeignContent { stamp, .. } = &disk_state {
 +conflict.disk_stamp = Some(*stamp);
@@ -1053,8 +1052,8 @@
 
 # exec_and_disk.5.14 подсказку снимает и щелчок
 @ hints/mod.rs
--            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear_hover(cx),
-+            Event::Exec(ExecEvent::UserInput(UserInputKind::Key | UserInputKind::Press)) => self.clear_hover(cx),
+-            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => self.clear_hover(cx),
++            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() || input.kind == crate::exec::UserInputKind::Press => self.clear_hover(cx),
 
 # exec_and_disk.5.15 ждавшее записи окно закрывается, не проверяя правок
 @ unsaved_changes/mod.rs

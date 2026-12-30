@@ -18,9 +18,10 @@ impl FileOps {
         let (number, text) = (Some(name_field.number), name_field.field.text());
         let Some(file_name) = valid_name(text, name_field.creates_folder) else {
             let error = match text.is_empty() {
-                true => t(UiText::NeedName).to_owned(),
-                false => Phrase::BadName(shown(text)).to_string(),
+                true => UiText::NeedName.into(),
+                false => Phrase::BadName(shown(text)).into(),
             };
+
             return self.show_refusal(number, error, cx);
         };
         match name_field.creates_folder {
@@ -41,9 +42,7 @@ impl FileOps {
                         self.name_field.remove(&(), cx);
                         return;
                     }
-                    let error = t(UiText::NameNotUtf8).to_owned();
-
-                    return self.show_refusal(number, error, cx);
+                    return self.show_refusal(number, UiText::NameNotUtf8.into(), cx);
                 }
                 let (old, new) = (
                     name_field.target.clone(),
@@ -67,12 +66,12 @@ impl FileOps {
     pub(super) fn show_refusal(
         &mut self,
         number: Option<NameFieldNumber>,
-        error: String,
+        error: Failure,
         cx: &mut Cx<Self>,
     ) {
         match self.find_name_field(number, cx) {
-            Some(name_field) => name_field.error = Some(error),
-            None => cx.send(StatusMsg::Fail(error)),
+            Some(name_field) => name_field.error = Some(error.into()),
+            None => cx.tell_failure(UiText::WorkMoving, error),
         }
     }
 
@@ -123,7 +122,7 @@ impl FileOps {
                 }
             }
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
+            Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
         }
     }
 }

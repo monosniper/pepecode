@@ -58,7 +58,7 @@
 
 # vcs.18.12 F7 без изменённых мест молчит
 @ changes/lines.rs
--            return cx.send(StatusMsg::Show(t(UiText::NoChangedLines).into()));
+-            return cx.refuse(UiText::NoChangedLines);
 +            return;
 
 # vcs.18.14 цвет имени во вкладке не по состоянию git

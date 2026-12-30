@@ -20,7 +20,7 @@ use crate::{
     popup::view::Dialog,
     search::view::{Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
-    status::view::Notice,
+    status::view::BarNotice,
     texts::view::{Caret, Decorations, Text},
 };
 
@@ -220,11 +220,12 @@ impl Harness {
         labels
     }
 
-    /// Сообщение строки статуса.
-    pub fn notice(&self) -> Option<(&str, Tone)> {
-        let notice = self.see::<Notice>(&()).unwrap().as_ref()?;
+    /// Сообщение строки статуса. Слова составлены сейчас и живут до конца прогона: проверкам удобнее
+    /// ссылка.
+    pub fn notice(&self) -> Option<(&'static str, Tone)> {
+        let notice = self.see::<BarNotice>(&()).unwrap().as_ref()?;
 
-        Some((&notice.text, notice.tone))
+        Some((notice.text.to_string().leak(), notice.tone))
     }
 
     pub fn hint(&self) -> Option<String> {

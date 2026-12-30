@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, path::Path, sync::Arc, time::Instant};
 
 use pepe_lib::{
-    infra::util::name,
+    infra::{failure::Failure, util::name},
     search::{
         directories::{ProjectDirectories, split_typed},
         scope::{ANY_FILE, SearchScope},
@@ -30,7 +30,6 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::{PaneRects, ShownFiles, active_text_area},
-    status::msg::StatusMsg,
     widget::{
         list::{List, Rows},
         with_measuring_pen,
@@ -351,7 +350,7 @@ impl Search {
     pub(super) fn directories_listed(
         &mut self,
         root: &Path,
-        answer: Answer<Result<Arc<ProjectDirectories>, String>>,
+        answer: Answer<Result<Arc<ProjectDirectories>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         if cx
@@ -366,7 +365,7 @@ impl Search {
                 self.update_scope_list(cx);
             }
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                cx.send(StatusMsg::Fail(error));
+                cx.tell_failure(UiText::InDirectory, error);
             }
             Answer::Failed => {}
         }

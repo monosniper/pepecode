@@ -63,9 +63,7 @@
 
 # highlighting.5.14 о запаниковавшем разборе не сказано
 @ highlighting/mod.rs
--                return cx.emit(HighlightingEvent::Failed(
--                    t(UiText::HighlightStopped).into(),
--                ));
+-                return cx.tell_failure(UiText::HighlightStyle, UiText::HighlightStopped);
 +                return ;
 
 # highlighting.5.15 вопрос, вставший в очередь второй раз, разбирается зря

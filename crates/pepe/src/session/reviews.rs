@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use pepe_core::{Buffer, diff::line_changes};
 use pepe_lib::{
+    infra::failure::Failure,
     session::reviews::{
         OPEN_REVIEWS_FILE, REVIEWS_FILE, moved, open_review, parse_ranges, ranges_text, review,
         with_open_review, with_review,
@@ -78,7 +79,7 @@ impl OpenReview {
 pub(super) fn read(
     system: &dyn System,
     opened_review: &OpenedReview,
-) -> Result<SavedSession, String> {
+) -> Result<SavedSession, Failure> {
     let content = system.read_state(Path::new(REVIEWS_FILE))?;
     let content = content.unwrap_or_default();
 

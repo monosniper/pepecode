@@ -14,13 +14,14 @@ use super::{
         both_reviews, close_request, closed_window, look, look_around, open, prepared, shown_name,
     },
     harness::Harness,
-    vcs::{REQUEST_LINK, words},
+    vcs::{REQUEST_LINK, git_failure},
 };
 use crate::{
     exec::view::Project,
     session::{msg::SessionMsg, view::SAVE_INTERVAL},
+    status::view::TOASTS_AREA,
     texts::msg::{OpenParams, TextsMsg},
-    vcs::view::{OpenedRequest, TOASTS_AREA},
+    vcs::view::OpenedRequest,
 };
 
 fn quit(h: &mut Harness) {
@@ -139,7 +140,7 @@ fn request_opens_from_the_cache_without_a_network() {
         let mut next = closed_window(h);
         next.git(|git| {
             git.info = Err(InfoRefusal::NoConnection);
-            git.prepared = Some(Err("нет связи".into()));
+            git.prepared = Some(Err(git_failure("нет связи")));
         });
         launch(&mut next);
         assert_eq!(look(&next), old);
@@ -158,14 +159,12 @@ fn request_lost_from_the_cache_is_downloaded() {
         quit(h);
         std::fs::remove_file(h.state_file(RECENT_FILE)).unwrap();
         let mut next = closed_window(h);
-        next.git(|git| git.prepared = Some(Err("нет связи".into())));
+        next.git(|git| git.prepared = Some(Err(git_failure("нет связи"))));
         launch(&mut next);
         check_project(&next);
-        let texts = words(&next, &TOASTS_AREA);
-        assert!(
-            texts.contains(&t(UiText::RequestNotOpened).into()),
-            "{texts:?}"
-        );
+        let (text, tone) = next.notice().expect("сказано почему");
+        assert!(text.starts_with(t(UiText::RequestNotOpened)), "{text}");
+        assert_eq!(tone, Tone::Error);
         next.check();
         // Это окно ещё не закрыто, и запись прежняя.
         assert_eq!(look(&relaunched(h)), old);

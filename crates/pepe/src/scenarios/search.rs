@@ -26,11 +26,12 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, Point, PointerTarget, Rect, Tooltip},
     },
+    panes::view::search_preview_text,
     panes::view::{ShownFiles, text_area},
     search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
     texts::{
         msg::TextsMsg,
-        view::{Caret, Decorations, Text, Viewport, search_preview_text},
+        view::{Caret, Decorations, Text, Viewport},
     },
 };
 
@@ -607,7 +608,7 @@ fn unlisted_project_keeps_the_former_names() {
         std::fs::write(h.path("новый.txt"), "").unwrap();
         h.watched(&["новый.txt"]);
         h.work();
-        assert_eq!(h.notice().map(|it| it.0), Some("нет ответа"));
+        assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::GitRefusedFiles)));
         assert_eq!(h.prompt().unwrap().rows.unwrap().count, count);
         h.fail_scans(None);
         std::fs::remove_file(h.path("новый.txt")).unwrap();

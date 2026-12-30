@@ -150,6 +150,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NothingFormats(what) => write!(f, "Нечем форматировать {what}"),
         Phrase::SetUpFormatting(language) => write!(f, "Настроить форматирование {language}"),
         Phrase::ToLine(line) => write!(f, "К строке {line}"),
+        Phrase::RenamedTo { old, new } => write!(f, "{old} → {new}"),
+        Phrase::FileNames(names) => f.write_str(&names.join(", ")),
+        Phrase::CommitSubject(subject) => f.write_str(&subject),
+        Phrase::TextUntouched(reason) => write!(f, "{reason} · текст не тронут"),
+        Phrase::Several(messages) => f.write_str(&listed(&messages, "; ")),
         Phrase::ErrorAtLine(line) => write!(f, "ошибка в строке {line}"),
         Phrase::ServerIsOff(name) => write!(f, "языковой сервер {name} выключен"),
         Phrase::FormatLines(count) => {
@@ -226,11 +231,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 capitalized(&problem.to_string())
             )
         }
-        Phrase::EarlierRule(pattern) => {
-            write!(
-                f,
-                "Файл раньше подходит под правило {pattern}: действует оно"
-            )
+        Phrase::AddedRule {
+            pattern,
+            language,
+            earlier,
+        } => {
+            write!(f, "{pattern} → {language}")?;
+            match earlier {
+                Some(earlier) => write!(
+                    f,
+                    ". Файл раньше подходит под правило {earlier}: действует оно"
+                ),
+                None => Ok(()),
+            }
         }
         Phrase::LanguageListNote {
             accept,
@@ -320,6 +333,34 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ExitCode(code) => write!(f, "код выхода {code}"),
         Phrase::Seconds(seconds) => write!(f, "{seconds} с"),
         Phrase::PageOf { page, pages } => write!(f, "стр. {page} из {pages}"),
+        Phrase::Number(number) => write!(f, "{number}"),
+        Phrase::ShownPath(name) | Phrase::EncodingIs(name) | Phrase::VersionNumber(name) => {
+            f.write_str(&name)
+        }
+        Phrase::LanguageIs { language, server } => {
+            f.write_str(&language)?;
+            server.map_or(Ok(()), |server| write!(f, " · {server}"))
+        }
+        Phrase::TextLayout {
+            line_break,
+            has_tabs,
+            size,
+        } => match has_tabs {
+            true => write!(f, "{line_break} · {} {size}", text(UiText::Tab)),
+            false => write!(f, "{line_break} · {size}"),
+        },
+        Phrase::CaretAt { line, column } => write!(f, "{line}:{column}"),
+        Phrase::PictureFacts {
+            width,
+            height,
+            video,
+            percent,
+        } => {
+            write!(f, "{width}x{height}")?;
+            video.map_or(Ok(()), |video| write!(f, " · {video}"))?;
+            percent.map_or(Ok(()), |percent| write!(f, " · {percent}%"))
+        }
+        Phrase::ContentInLfs(kind) => write!(f, "{kind} · LFS"),
         Phrase::Selected { chars, lines } => match lines {
             1 => write!(f, "выделено: {chars}"),
             _ => write!(f, "выделено: {chars}, строк: {lines}"),
@@ -390,7 +431,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{path}: имя с тех пор изменено, {}", places(count))
         }
         Phrase::NotReplaced { done, failures } => {
-            write!(f, "{done}; не записано: {}", listed(&failures))
+            write!(f, "{done}; не записано: {}", listed(&failures, ", "))
         }
         Phrase::NotRead(path) => write!(f, "{path}: не прочитан"),
         Phrase::CopyName(1) => write!(f, " копия"),
@@ -697,6 +738,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OutputOverMb { program, megabytes } => {
             write!(f, "{program}: вывод больше {megabytes} МБ")
         }
+        Phrase::SvgNotParsedAt(place) => write!(f, "SVG не разбирается: {place}"),
         Phrase::PictureTooBig { width, height } => {
             write!(f, "картинка {width}x{height} слишком большая")
         }

@@ -27,17 +27,17 @@ pub enum ViewersMsg {
     /// Картинка прочитана.
     Decoded {
         path: PathBuf,
-        answer: Answer<Result<Picture, String>>,
+        answer: Answer<Result<Picture, Failure>>,
     },
     /// Кадр видео и сведения о нём.
     VideoFrameReady {
         path: PathBuf,
-        answer: Answer<Result<(Picture, String), String>>,
+        answer: Answer<Result<(Picture, String), Failure>>,
     },
     /// Содержимое архива и имя, под которым он распакуется.
     Listed {
         path: PathBuf,
-        answer: Answer<(Result<ArchiveContents, String>, String)>,
+        answer: Answer<(Result<ArchiveContents, Failure>, String)>,
     },
     /// Распаковка кончилась: куда распаковано и под каким именем распакуется следующий раз.
     Unpacked {
@@ -52,7 +52,7 @@ pub enum ViewersMsg {
     /// Страница прочитана и разобрана.
     MarkdownRead {
         path: PathBuf,
-        answer: Answer<Result<Arc<Vec<Block>>, String>>,
+        answer: Answer<Result<Arc<Vec<Block>>, Failure>>,
     },
     /// Браузер открыл ссылку страницы или не смог.
     LinkOpened(Answer<Result<(), Failure>>),
@@ -79,7 +79,7 @@ pub enum ViewersMsg {
 }
 
 /// Разобранный PDF и размеры его страниц в пунктах или текст ошибки.
-pub type ParsedPdf = Result<(Document, Vec<(f32, f32)>), String>;
+pub type ParsedPdf = Result<(Document, Vec<(f32, f32)>), Failure>;
 
 /// Просьба нарисовать страницу `page` шириной `width` пикселей: для самого документа или для полосы
 /// миниатюр (`thumb`).

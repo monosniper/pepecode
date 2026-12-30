@@ -10,7 +10,8 @@
 @ exec/input/pointer.rs
          self.pointer.position = Some(at);
 -        self.drop_composition();
-         self.announce_user_input(UserInputKind::Press);
+         self.announce_user_input(
+             UserInputKind::Press,
 
 # scripts.03 строка ввода не прерывает набор в тексте
 @ exec/mod.rs

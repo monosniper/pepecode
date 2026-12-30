@@ -1,6 +1,8 @@
 //! Обновление редактора: когда проверяется, что говорит о каждом исходе, загрузка с отменой,
 //! установка, перезапуск и поставленное другим окном.
 
+use crate::status::view::shown_part;
+use pepe_ui::draw::parts::StatusSlot;
 use std::{path::PathBuf, time::Duration};
 
 use pepe_core::local_revisions;
@@ -33,8 +35,7 @@ use crate::{
         msg::UpdatesMsg,
         view::{
             CHECK_INTERVAL, CheckTime, MIN_CHECK_INTERVAL, NewReleases, RestartWarning,
-            UPDATE_CARD, UpdateMark, UpdateNotice, UpdateStatus, UpdateStatusView,
-            restart_arguments,
+            UPDATE_CARD, UpdateStatus, UpdateStatusView, restart_arguments,
         },
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
@@ -84,11 +85,14 @@ impl Harness {
     }
 
     fn is_card_open(&self) -> bool {
-        self.see::<UpdateNotice>(&()).unwrap().is_card_open
+        self.is_visible(&UPDATE_CARD)
     }
 
-    fn update_mark(&self) -> Option<UpdateMark> {
-        self.see::<UpdateNotice>(&()).unwrap().mark.clone()
+    /// Метка об обновлении в строке состояния.
+    fn update_mark(&self) -> Option<String> {
+        let mark = shown_part(&self.exec.views(), StatusSlot::UpdateMark)?;
+
+        Some(mark.text.to_string())
     }
 
     fn send(&mut self, msg: UpdatesMsg) {
@@ -127,10 +131,7 @@ impl Harness {
 
     /// Нажимает метку в строке статуса.
     fn press_mark(&mut self) {
-        let label = match self.update_mark().expect("метка") {
-            UpdateMark::Version(number) => number,
-            UpdateMark::Restart => "Перезапустить".into(),
-        };
+        let label = self.update_mark().expect("метка");
         self.click_label(&STATUS_AREA, &label);
         self.settle();
     }
@@ -222,7 +223,7 @@ fn new_version_is_told_once() {
         assert_eq!(releases.len(), 1);
 
         h.press_cross();
-        let mark = Some(UpdateMark::Version(NEW.into()));
+        let mark = Some(NEW.to_owned());
         assert_eq!((h.is_card_open(), h.update_mark()), (false, mark.clone()));
         h.press_mark();
         assert_eq!((h.is_card_open(), h.update_mark()), (true, mark.clone()));
@@ -429,7 +430,7 @@ fn update_goes_through_every_step() {
         assert_eq!(h.updates(|updates| updates.installs.clone()), [NEW]);
 
         h.press_cross();
-        let mark = Some(UpdateMark::Restart);
+        let mark = Some("Перезапустить".to_owned());
         assert_eq!((h.is_card_open(), h.update_mark()), (false, mark));
         // Проверка не предлагает поставленную версию снова.
         h.send(UpdatesMsg::Check);
@@ -475,7 +476,7 @@ fn failed_update_tells_why_and_is_repeated() {
         assert_eq!(h.update_status(), failed(UiText::NoDiskSpace.into()));
         assert!(h.is_card_open());
         h.press_cross();
-        let mark = Some(UpdateMark::Version(NEW.into()));
+        let mark = Some(NEW.to_owned());
         assert_eq!((h.is_card_open(), h.update_mark()), (false, mark));
         let error = UpdateError::DoesNotStart(Failure::new(Phrase::ExitCode(1), "нет glibc"));
         h.updates(|updates| updates.install_error = Some(error));

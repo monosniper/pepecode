@@ -38,7 +38,6 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     layout::view::WINDOW_BACKGROUND,
-    status::msg::StatusMsg,
     system::{ClipboardRead, GitOutput},
     widget::{
         concat_actions,
@@ -354,7 +353,7 @@ impl Vcs {
             }
             Ok(Some(clip)) => self.form_pasted(number, &clip.text, cx),
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
+            Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
         }
     }
 
@@ -366,7 +365,7 @@ impl Vcs {
         let purpose = popup.purpose;
         match popup.rows.get(popup.list.selected()).cloned() {
             Some(Row::Action(BranchAction::Merge, _)) => {
-                cx.send(StatusMsg::Show(t(UiText::MergeChoose).into()));
+                cx.tell(UiText::MergeItem, UiText::MergeChoose);
                 self.set_purpose(Purpose::Merge, cx);
             }
             Some(Row::Action(action, _)) => {

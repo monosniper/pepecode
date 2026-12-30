@@ -10,10 +10,13 @@ use pepe_core::{
     Buffer, FileEncoding, Gap, Snapshot, TAB_WIDTH, TextPosition,
     diff::{self, ExpandedLines, LineChange},
 };
-use pepe_lib::vcs::{objects::Object, submodules};
+use pepe_lib::{
+    infra::failure::Failure,
+    vcs::{objects::Object, submodules},
+};
 use pepe_ui::{
     draw::{LineFill, TextDecorations, parts::ChangeCardLayout},
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, shown},
 };
 
 use super::{
@@ -29,7 +32,6 @@ use crate::{
     },
     panes::view::ShownFiles,
     session::view::SavedReview,
-    status::msg::StatusMsg,
     system::{GitOutput, System},
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
@@ -56,7 +58,7 @@ fn read_old_text(
     system: &dyn System,
     (toplevel, name): (&Path, &str),
     (file, encoding): (&Path, FileEncoding),
-) -> Result<OldText, String> {
+) -> Result<OldText, Failure> {
     Ok(match system.git_object(toplevel, name)? {
         Object::Bytes(bytes) => {
             let buffer = Buffer::decoded(file, &bytes, Some(encoding));
@@ -365,7 +367,7 @@ impl Changes {
         &mut self,
         path: PathBuf,
         source: String,
-        answer: Answer<Result<ReadOldText, String>>,
+        answer: Answer<Result<ReadOldText, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let is_wanted = (self.texts.get(&path)).is_some_and(|it| it.source.0 == source);
@@ -384,8 +386,8 @@ impl Changes {
                 self.texts.remove(&path, cx);
                 self.sync_inline(&path, cx);
                 self.sync_card(&path, cx);
-                let message = Phrase::ChangedLinesUnknown(shown(path.display())).to_string();
-                cx.send(StatusMsg::Fail(message));
+                let message = Phrase::ChangedLinesUnknown(shown(path.display()));
+                cx.tell_failure(UiText::ChangedLines, message);
             }
         }
     }
@@ -569,7 +571,7 @@ impl Changes {
             _ => diff::next_change(&changes, line, step),
         };
         let Some(index) = index else {
-            return cx.send(StatusMsg::Show(t(UiText::NoChangedLines).into()));
+            return cx.refuse(UiText::NoChangedLines);
         };
         cx.send(TextsMsg::MoveCaret {
             path: path.clone(),

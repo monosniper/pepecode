@@ -11,30 +11,30 @@ use std::{
 };
 
 use pepe_core::TextChange;
-use pepe_lib::infra::failure::Failure;
-use pepe_lib::lang::syntax::{
-    PreviousParse, SyntaxTree,
-    edit_tracking::{
-        has_names_on_edited_lines, keeps_lines, shift_colors, shift_folds, shift_interface_names,
+use pepe_lib::{
+    infra::failure::Failure,
+    lang::syntax::{
+        PreviousParse, SyntaxTree,
+        edit_tracking::{
+            has_names_on_edited_lines, keeps_lines, shift_colors, shift_folds,
+            shift_interface_names,
+        },
     },
 };
-use pepe_ui::{
-    draw::TextDecorations,
-    text::{UiText, t},
-};
+use pepe_ui::{draw::TextDecorations, text::UiText};
 
 use crate::{
     config::view::{Language, LanguageChain, Languages, LanguagesView},
     exec::{
-        Component, ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackedMap,
-        TrackingReader, ViewId, ViewTypeId, views_from_state,
+        Component, ComponentId, ComputeView, Cx, Never, QuestionId, Reply, Responder, Service,
+        TrackedMap, TrackingReader, ViewId, ViewTypeId, views_from_state,
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
     system::{FileColors, HighlightRequest, ParseResult, System},
     texts::view::{Decorations, Journal, Text},
 };
-use msg::{FileColorsRequest, FileLineColors, HighlightingEvent, HighlightingMsg};
+use msg::{FileColorsRequest, FileLineColors, HighlightingMsg};
 use view::{ParsedTree, ParsedTreeView};
 
 #[derive(Default)]
@@ -298,9 +298,7 @@ impl Highlighting {
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
             Answer::Failed => {
-                return cx.emit(HighlightingEvent::Failed(
-                    t(UiText::HighlightStopped).into(),
-                ));
+                return cx.tell_failure(UiText::HighlightStyle, UiText::HighlightStopped);
             }
         };
         match result {
@@ -317,7 +315,7 @@ impl Highlighting {
             }
             Err(error) => {
                 if self.reported_failures.insert(request.languages.main()) {
-                    cx.emit(HighlightingEvent::Failed(error.into()));
+                    cx.tell_failure(UiText::HighlightStyle, error);
                 }
                 if self.trees.get(&path).is_none() {
                     self.trees.insert(path, ParsedTreeView(None), cx);
@@ -440,7 +438,7 @@ impl Component for Highlighting {
     const ID: ComponentId = ComponentId::Highlighting;
     const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text, ViewTypeId::ShownFiles];
     type Msg = HighlightingMsg;
-    type Event = HighlightingEvent;
+    type Event = Never;
 
     fn handle(&mut self, msg: HighlightingMsg, cx: &mut Cx<Self>) {
         match msg {

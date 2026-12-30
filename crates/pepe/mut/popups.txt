@@ -273,12 +273,12 @@
 +self.scroll.position = row as f64;
      }
 
-# popups.6.49 клавиша мимо текста снимает сообщение строки статуса
+# popups.6.49 ответ окошку снимает ошибку строки статуса
 @ status/mod.rs
-+            Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Key)) => self.clear_notice(cx),
-             Event::Exec(ExecEvent::UserInput(_)) => {
+-                if input.uncovered_area.is_some() && self.notice_ends_at.is_none() {
++                if self.notice_ends_at.is_none() {
 
-# popups.6.50 нажатие в меню снимает сообщение строки статуса
-@ status/mod.rs
-+            Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Press)) => self.clear_notice(cx),
-             Event::Exec(ExecEvent::UserInput(_)) => {
+# popups.6.50 затемнение ошибку строки статуса не бережёт
+@ exec/area_stack.rs
+-    !ancestors(views, area).iter().any(covering)
++    !ancestors(views, area).iter().any(covering) || true

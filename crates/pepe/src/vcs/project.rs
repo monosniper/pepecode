@@ -47,7 +47,7 @@ use crate::{
         Requirements,
         msg::{Purpose, RequirementAnswer, RequirementQuestion},
     },
-    status::msg::StatusMsg,
+    status::msg::Offers,
     system::{FileChange, StatusAnswer, System, WatchEvent},
 };
 
@@ -126,8 +126,7 @@ impl Vcs {
         self.sync_review(cx);
         self.forget_waiting_writes(cx);
         self.branch_switch = self.running_switch();
-        self.toasts.remove(&(), cx);
-        self.output.remove(&(), cx);
+        self.offers = Offers::default();
         self.forget_repo(cx);
         self.git_watches.clear();
         self.submodule_watches.clear();
@@ -255,7 +254,7 @@ impl Vcs {
             let git_dirs = git_dirs(system, &root);
             let exists = |path: &Path| system.stamp(path).is_ok_and(|stamp| stamp.is_some());
             let toplevel = match git_dirs.is_empty() {
-                true => Err(String::new()),
+                true => Err(UiText::NoRepository.into()),
                 false => system.git(&root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT),
             };
 
@@ -541,7 +540,7 @@ impl Vcs {
                 self.ask_local_branches(cx);
             }
             WatchEvent::Refused(error) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::Changes, error);
             }
         }
     }

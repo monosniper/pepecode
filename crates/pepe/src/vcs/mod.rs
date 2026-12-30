@@ -9,7 +9,7 @@ mod freshness;
 mod lfs;
 mod lines;
 pub mod msg;
-mod output;
+mod offers;
 mod project;
 mod remote;
 mod request_panel;
@@ -18,7 +18,6 @@ mod requests;
 mod review;
 mod submodules;
 mod title_anchor;
-mod toasts;
 mod unfinished;
 pub mod view;
 mod writes;
@@ -66,7 +65,10 @@ use crate::{
     },
     files::view::{FileDecorations, FileDecorationsView, PanelList, PanelTab, PanelTabView},
     panes::view::{pane_rect, text_area},
-    status::msg::{StatusEvent, StatusMsg},
+    status::{
+        msg::{Offers, StatusEvent},
+        view::{StatusParts, StatusSubject},
+    },
     system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
 };
@@ -76,16 +78,15 @@ use branches::{BRANCHES_AREA, Branches};
 use freshness::Freshness;
 use lfs::{FoundLfsPointers, Pull};
 use msg::{BranchChange, LocalBranches, RemoteAction, VcsMsg};
-use output::{OUTPUT_AREA, Output};
+use offers::Offer;
 use request_panel::RequestPanel;
 use requests::{REQUESTS_AREA, Requests};
 use review::Review;
-use toasts::Toasts;
 use view::{
     AUTHORS_MAX, AUTHORS_MIN, AUTHORS_WIDTH, AuthorsColumn, BlameColumn, BlameColumnView,
     BranchLabel, BranchLabelView, CommittedFile, ComparedCommit, ComparedCommitView,
     DIVIDER_GRAB_WIDTH, LfsPointers, LfsPull, OpenedRequest, Repository, RepositoryView,
-    RunningGitWrite, STATUS_DELAY, TOASTS_AREA, blame_column_width, compared_commit_of,
+    RunningGitWrite, STATUS_DELAY, blame_column_width, compared_commit_of,
 };
 
 use writes::{Purpose, RunningWrite, WaitingWrites};
@@ -178,11 +179,11 @@ pub struct Vcs {
     /// Идущая запись и те, что её ждут.
     running_write: TrackedMap<RunningWrite>,
     waiting_writes: WaitingWrites,
-    toasts: TrackedMap<Toasts>,
+    /// Действия, предложенные сообщениями git.
+    offers: Offers<Offer>,
     /// Окошко с именем новой или прежней ветки.
     branch_form: TrackedMap<BranchFormState>,
     /// Окошко с выводом git.
-    output: TrackedMap<Output>,
     /// Последний ответ git о состояниях файлов вместе с веткой и начатым действием.
     repository: TrackedMap<RepositoryView>,
     compared_commit: TrackedMap<ComparedCommitView>,
@@ -202,7 +203,10 @@ views_from_state! { Vcs {
         Area(BRANCHES_AREA),
         Place(PlaceId { area: BRANCHES_AREA, parent: BRANCHES_AREA }),
     }
-    review: Review[id: ()] => { OpenedRequest(id) }
+    review: Review[id: ()] => {
+        OpenedRequest(id),
+        StatusParts((ComponentId::Vcs, StatusSubject::Window)),
+    }
     request_tabs: RequestTabs[id: ()] => { PanelTab(ComponentId::Vcs) }
     request_panel: RequestPanel[id: ()] => {
         PanelList(ComponentId::Vcs),
@@ -216,17 +220,9 @@ views_from_state! { Vcs {
         Works(component),
         RunningGitWrite(component),
     }
-    toasts: Toasts[id: ()] => {
-        Area(TOASTS_AREA),
-        Place(PlaceId { area: TOASTS_AREA, parent: TOASTS_AREA }),
-    }
     branch_form: BranchFormState[id: ()] => {
         Area(FORM_AREA),
         Place(PlaceId { area: FORM_AREA, parent: FORM_AREA }),
-    }
-    output: Output[id: ()] => {
-        Area(OUTPUT_AREA),
-        Place(PlaceId { area: OUTPUT_AREA, parent: OUTPUT_AREA }),
     }
     repository: RepositoryView[id: ()] => { Repository(id) }
     lfs_pointers: FoundLfsPointers[id: ()] => { LfsPointers(id) }
@@ -566,7 +562,7 @@ impl Component for Vcs {
             VcsMsg::FilterPasted(clipboard) => match clipboard {
                 Ok(Some(clip)) => self.filter_pasted(&clip.text, cx),
                 Ok(None) => {}
-                Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
+                Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
             },
             VcsMsg::OpenBranches(cause) => self.toggle_branches(cause, cx),
             VcsMsg::BranchMenuChosen(branch, chosen_item) => {
@@ -595,14 +591,13 @@ impl Component for Vcs {
             VcsMsg::ChangeStarted(number) => self.change_started(number, cx),
             VcsMsg::UpdateChecked(action, answer) => self.update_checked(*action, answer, cx),
             VcsMsg::StopWrite => self.stop_write(cx),
-            VcsMsg::ShowOutput(state) => self.show_output(state, cx),
             VcsMsg::Push => self.start_remote_action(RemoteAction::Push, cx),
             VcsMsg::PushPlanned(answer) => self.push_planned(answer, cx),
             VcsMsg::Update => self.start_remote_action(RemoteAction::Update, cx),
             VcsMsg::RemoteAnswered(subject, reply) => self.remote_answered(subject, reply, cx),
             VcsMsg::ServerCommits(answer) => self.server_commits_received(answer, cx),
             VcsMsg::LinkOpened(Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
-                cx.send(StatusMsg::Fail(error.into()));
+                cx.tell_failure(UiText::OpenLink, error);
             }
             VcsMsg::LinkOpened(_) => {}
             VcsMsg::Pasted(number, clipboard) => self.text_pasted(number, clipboard, cx),
@@ -628,6 +623,11 @@ impl Component for Vcs {
                 failure: None,
             }) => self.text_written(path, cx),
             Event::Status(StatusEvent::StopChosen(id)) => self.stop_work(*id, cx),
+            Event::Status(StatusEvent::ActionChosen { origin, action })
+                if origin.component == ComponentId::Vcs =>
+            {
+                self.offer_chosen(origin, *action, cx);
+            }
             _ => {}
         }
         self.update_blame_columns(cx);
@@ -638,8 +638,6 @@ impl Component for Vcs {
             (AreaId::InputLine, input) => self.branch_input(input, cx),
             (AreaId::PanelList, input) => self.panel_input(input, cx),
             (AreaId::Requests, input) => self.requests_input(input, cx),
-            (AreaId::Toasts, input) => self.toast_input(input, cx),
-            (AreaId::GitOutput, input) => self.output_input(input, cx),
             (AreaId::Modal, input) => self.form_input(input, cx),
             (
                 AreaId::Blame(_),
@@ -695,8 +693,6 @@ impl Component for Vcs {
             AreaId::InputLine => self.branch_hit_test(at, now, views),
             AreaId::PanelList => Some(self.panel_hit_test(at, now, views)),
             AreaId::Requests => self.requests_hit_test(at, now, views),
-            AreaId::Toasts => self.toast_hit_test(at, views),
-            AreaId::GitOutput => self.output_hit_test(at, views),
             AreaId::Modal => self.form_hit_test(at, views),
             AreaId::Blame(path) => Some(self.column_hit_test(path, at, views)),
             _ => None,
@@ -717,8 +713,6 @@ impl Component for Vcs {
                 AreaId::InputLine => self.branch_paint(now, (style, views), out),
                 AreaId::PanelList => self.panel_paint(now, (style, views), out),
                 AreaId::Requests => self.requests_paint(now, (style, views), out),
-                AreaId::Toasts => self.toast_paint(rect, now, (style, views), out),
-                AreaId::GitOutput => self.output_paint(rect, now, (style, views), out),
                 AreaId::Modal => self.form_paint(rect, now, (style, views), out),
                 _ => {}
             }
@@ -799,8 +793,7 @@ impl Component for Vcs {
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let scroll_end = (self.branch_deadline(now))
             .or(self.panel_deadline(now))
-            .or(self.requests_deadline(now))
-            .or(self.output_deadline(now));
+            .or(self.requests_deadline(now));
         let scroll = scroll_end.map(|at| Deadline {
             at,
             redraw: RedrawNeed::UntilDeadline,
@@ -853,7 +846,7 @@ impl Component for Vcs {
             opened_count: self.opened_count,
             authors_width: self.authors_width,
             running_write: std::mem::take(&mut self.running_write),
-            toasts: std::mem::take(&mut self.toasts),
+            offers: std::mem::take(&mut self.offers),
             repository: std::mem::take(&mut self.repository),
             compared_commit: std::mem::take(&mut self.compared_commit),
             ..Vcs::default()

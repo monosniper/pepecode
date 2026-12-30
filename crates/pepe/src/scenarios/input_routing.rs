@@ -305,28 +305,23 @@ fn wheel_and_pinch_tell_where_the_pointer_is() {
     });
 }
 
-/// Сообщение остаётся, пока нажатия не дают команды тексту.
+/// Ошибка ждёт, пока пользователь не возьмётся за другое: один модификатор и ответ меню - ещё не
+/// другое дело.
 #[test]
-fn message_outlives_keys_that_do_not_reach_the_text() {
+fn error_outlives_input_that_is_not_another_deed() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        h.key("Shift+Right");
-        h.exec.send(StatusMsg::Show("сказано".into()));
+        let fail = |h: &mut Harness| h.exec.send(StatusMsg::Fail("отказ".into()));
+        fail(h);
         press_modifier(h);
+        assert!(h.notice().is_some(), "модификатор");
         h.click_at(h.at(&h.text_area("a.txt"), 1, 2), Button::Right);
-        assert!(h.notice().is_some(), "меню открыто, команды тексту нет");
-        h.click_at(h.at(&h.text_area("a.txt"), 0, 1), Button::Left);
-        assert!(h.notice().is_none(), "курсор поставлен");
-        h.exec.send(StatusMsg::Show("сказано".into()));
-        h.click_at(h.at(&h.text_area("a.txt"), 1, 3), Button::Right);
-        assert!(h.notice().is_none(), "одинокий курсор встал под меню");
+        assert!(h.notice().is_none(), "щелчок по тексту");
+        fail(h);
         h.key("Esc");
-        h.exec.send(StatusMsg::Show("сказано".into()));
+        assert!(h.notice().is_some(), "клавиша закрыла меню");
         h.key("Ctrl+S");
-        assert!(
-            h.notice().is_none(),
-            "просьба записать чистый тоже гасит сообщение"
-        );
+        assert!(h.notice().is_none(), "просьба записать, даже чистый");
     });
 }
 

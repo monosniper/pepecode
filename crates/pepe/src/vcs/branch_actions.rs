@@ -4,10 +4,10 @@
 use std::{path::Path, time::Instant};
 
 use pepe_lib::{
-    infra::{panics::internal_error, process::LOCAL_TIMEOUT},
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
         git::is_silent_refusal,
-        remote::RemoteRefusal,
+        remote::refusal,
         remotes::RemoteBranch,
         repository::{Operation, is_protected},
         status::StatusEntry,
@@ -17,7 +17,7 @@ use pepe_ui::{
     draw::Icon,
     git_status::GitStatus,
     keys::KeyAction,
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::{
@@ -26,8 +26,8 @@ use super::{
         BranchBase, BranchChange, BranchMenuItem, BranchQuestion, GitWrite, ListedBranch, VcsMsg,
         WriteResult,
     },
+    offers::refused,
     remote::merge,
-    toasts::{ToastNote, ToastState, ToastTopic},
     writes::Purpose,
 };
 use crate::{
@@ -44,7 +44,6 @@ use crate::{
             QuestionAside, QuestionOption, QuestionRow,
         },
     },
-    status::msg::StatusMsg,
     system::{Observer, System, UserResult},
 };
 
@@ -148,7 +147,7 @@ fn switch(
 
         return Ok(UserResult::Refused {
             output: String::new(),
-            log: error,
+            log: error.raw_text(),
         });
     }
     let Some(stash) = stashed_edits(system, root, name) else {
@@ -316,11 +315,9 @@ impl Vcs {
             return;
         }
         if !pepe_lib::vcs::git::is_branch(&name) {
-            return cx.send(StatusMsg::Show(
-                Phrase::BadBranchName(shown(name)).to_string(),
-            ));
+            return cx.tell(UiText::WorkSwitching, Phrase::BadBranchName(shown(name)));
         }
-        self.close_toasts(ToastTopic::Branch, cx);
+        self.withdraw(UiText::WorkSwitching, cx);
         let (from, to) = (self.local_branches.current_branch.clone(), name.clone());
         let fetched_from = remote.clone();
         let write = GitWrite::new(move |system, root, observer| {
@@ -350,39 +347,35 @@ impl Vcs {
         };
         match (&*outcome, outcome.strip_prefix(EDITS_WAIT)) {
             (EDITS_BACK, _) => {
-                cx.send(StatusMsg::Done(
-                    Phrase::BranchWithEdits(shown(name)).to_string(),
-                ));
+                cx.tell_done(UiText::WorkSwitching, Phrase::BranchWithEdits(shown(name)));
             }
             (_, Some(stash)) => {
-                let toast = ToastState {
-                    note: ToastNote::Text(Phrase::EditsInStash(shown(stash)).to_string()),
-                    ..ToastState::failure(ToastTopic::Branch, UiText::EditsNotReturned)
-                };
-                self.show_toast(toast, cx);
+                let place = Phrase::EditsInStash(shown(stash));
+                let text = Wording::from(UiText::EditsNotReturned).because(place);
+                cx.tell_failure(UiText::WorkSwitching, text);
             }
-            _ => cx.send(StatusMsg::Done(Phrase::BranchIs(shown(name)).to_string())),
+            _ => cx.tell_done(UiText::WorkSwitching, Phrase::BranchIs(shown(name))),
         }
     }
 
-    /// Вывод удавшегося действия с веткой; об отказе говорит уведомление с заголовком `failure`.
+    /// Вывод удавшегося действия с веткой; об отказе говорит сообщение со словами `title`.
     fn branch_changed(
         &mut self,
-        failure: UiText,
+        title: UiText,
         result: WriteResult,
         cx: &mut Cx<Self>,
     ) -> Option<String> {
-        let log = match result {
+        let failure = match result {
             Ok(UserResult::Done { output, .. }) => return Some(output),
             Ok(UserResult::Stopped) => {
-                cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+                cx.tell(UiText::WorkSwitching, UiText::OperationStopped);
 
                 return None;
             }
-            Ok(UserResult::Refused { log, .. }) => log,
-            Err(error) => error,
+            Ok(UserResult::Refused { log, .. }) => Failure::new(title, log),
+            Err(error) => error.of(title),
         };
-        self.show_refusal(ToastTopic::Branch, (failure, RemoteRefusal::Other), log, cx);
+        self.tell_refusal(UiText::WorkSwitching, failure, cx);
 
         None
     }
@@ -414,7 +407,7 @@ impl Vcs {
         if self.review().is_some() {
             return;
         }
-        self.close_toasts(ToastTopic::Branch, cx);
+        self.withdraw(UiText::WorkSwitching, cx);
         let new_name = name.clone();
         let (start, fetched_branch) = match base {
             BranchBase::Current => ("HEAD".to_owned(), None),
@@ -451,12 +444,12 @@ impl Vcs {
         cx: &mut Cx<Self>,
     ) {
         if (self.branch_changed(UiText::BranchFailed, result, cx)).is_some() {
-            cx.send(StatusMsg::Done(Phrase::BranchIs(shown(name)).to_string()));
+            cx.tell_done(UiText::WorkSwitching, Phrase::BranchIs(shown(name)));
         }
     }
 
     pub(super) fn rename_branch(&mut self, old_name: String, name: String, cx: &mut Cx<Self>) {
-        self.close_toasts(ToastTopic::Branch, cx);
+        self.withdraw(UiText::WorkSwitching, cx);
         let new_name = name.clone();
         let write = GitWrite::new(move |system, root, observer| {
             let command = ["branch", "-m", &old_name, &new_name];
@@ -468,7 +461,7 @@ impl Vcs {
 
     pub(super) fn renamed(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
         if (self.branch_changed(UiText::RenameFailed, result, cx)).is_some() {
-            cx.send(StatusMsg::Done(Phrase::BranchIs(shown(name)).to_string()));
+            cx.tell_done(UiText::WorkSwitching, Phrase::BranchIs(shown(name)));
         }
     }
 
@@ -501,7 +494,7 @@ impl Vcs {
     pub(super) fn deletion_checked(
         &mut self,
         name: String,
-        answer: Answer<Result<(usize, String), String>>,
+        answer: Answer<Result<(usize, String), Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let (count, hash) = match answer {
@@ -509,9 +502,9 @@ impl Vcs {
                 unique_commits
             }
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::WorkSwitching, error.of(UiText::DeleteFailed));
             }
-            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
+            Answer::Failed => return cx.tell_failure(UiText::WorkSwitching, UiText::InternalError),
         };
         if count == 0 {
             return self.delete_branch(name, hash, cx);
@@ -536,14 +529,14 @@ impl Vcs {
     }
 
     fn delete_branch(&mut self, name: String, hash: String, cx: &mut Cx<Self>) {
-        self.close_toasts(ToastTopic::Branch, cx);
+        self.withdraw(UiText::WorkSwitching, cx);
         let (branch, expected) = (name.clone(), hash.clone());
         let write = GitWrite::new(move |system, root, observer| {
             // Пока окошко было открыто, на ветке могли появиться новые коммиты.
             let reference = format!("refs/heads/{branch}");
             let now = system.git(root, &["rev-parse", "--short", &reference], LOCAL_TIMEOUT)?;
             if now.trim() != expected {
-                return Err(t(UiText::BranchMoved).into());
+                return Err(UiText::BranchMoved.into());
             }
 
             // Без `-D` git сверялся бы с парой ветки, а она к этому времени проверена.
@@ -564,13 +557,13 @@ impl Vcs {
                 name: shown(name),
                 hash: shown(hash),
             };
-            cx.send(StatusMsg::Done(message.to_string()));
+            cx.tell_done(UiText::WorkSwitching, message);
         }
     }
 
     /// "Получить из ...": обновляет ветки сервера `remote`, не трогая рабочую копию.
     pub(super) fn fetch(&mut self, remote: String, cx: &mut Cx<Self>) {
-        self.close_toasts(ToastTopic::Update, cx);
+        self.withdraw(UiText::WorkFetching, cx);
         let fetched_from = remote.clone();
         let write = GitWrite::stoppable(move |system, root, observer| {
             let fetch = ["fetch", "--progress", "--prune", &fetched_from];
@@ -584,23 +577,27 @@ impl Vcs {
     pub(super) fn fetched(&mut self, remote: &str, result: WriteResult, cx: &mut Cx<Self>) {
         let log = match result {
             Ok(UserResult::Done { .. }) => {
-                let done = Phrase::Fetched(shown(self.named_remote(remote))).to_string();
+                let done = Phrase::Fetched(shown(self.named_remote(remote)));
 
-                return cx.send(StatusMsg::Done(done));
+                return cx.tell_done(UiText::WorkFetching, done);
             }
             Ok(UserResult::Stopped) => {
-                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+                return cx.tell(UiText::WorkFetching, UiText::OperationStopped);
             }
             Ok(UserResult::Refused { log, .. }) => log,
-            Err(error) => error,
+            Err(error) => {
+                let failure = error.of(UiText::FetchFailed);
+
+                return self.tell_refusal(UiText::WorkFetching, failure, cx);
+            }
         };
-        let refusal = pepe_lib::vcs::remote::refusal(&log);
-        self.show_refusal(ToastTopic::Update, (UiText::FetchFailed, refusal), log, cx);
+        let failure = refused(UiText::FetchFailed, refusal(&log), &log);
+        self.tell_refusal(UiText::WorkFetching, failure, cx);
     }
 
     /// Сливает ветку в текущую.
     pub(super) fn merge_branch(&mut self, branch: &ListedBranch, cx: &mut Cx<Self>) {
-        self.close_toasts(ToastTopic::Merge, cx);
+        self.withdraw(UiText::WorkMerging, cx);
         let source = match &branch.remote {
             Some(remote) => RemoteBranch::new(remote, &branch.name).to_string(),
             None => branch.name.clone(),
@@ -624,7 +621,7 @@ impl Vcs {
             let new = match system.git(&root, &verify, LOCAL_TIMEOUT) {
                 Ok(commit) => commit.trim().to_owned(),
                 Err(error) if is_silent_refusal("rev-parse", &error) => {
-                    return Err(Phrase::BranchNotFetched(shown(remote)).to_string());
+                    return Err(Phrase::BranchNotFetched(shown(remote)).into());
                 }
                 Err(error) => return Err(error),
             };
@@ -643,15 +640,15 @@ impl Vcs {
 
     pub(super) fn branch_compared(
         &mut self,
-        answer: Answer<Result<(Option<String>, String), String>>,
+        answer: Answer<Result<(Option<String>, String), Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let (old, new) = match answer {
             Answer::Cached(Ok(commits)) | Answer::Fresh(Ok(commits)) => commits,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Fail(error));
+                return cx.tell_failure(UiText::CompareItem, error);
             }
-            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
+            Answer::Failed => return cx.tell_failure(UiText::CompareItem, UiText::InternalError),
         };
         cx.send(DiffsMsg::Compare(CompareRequest {
             source: ComparedSource::Commits { old, new },

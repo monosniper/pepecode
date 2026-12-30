@@ -1,5 +1,6 @@
 //! Сколько стоит одно нажатие в большом тексте и среди трёхсот открытых файлов.
 
+use crate::status::view::StatusSubject;
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -112,6 +113,9 @@ fn key_press_touches_one_text_out_of_three_hundred() {
         ViewId::FileDecorations(ComponentId::Diag),
         ViewId::Decorations((ComponentId::Nav, path.clone())),
     ];
+    // Сведения для строки состояния: позиция, язык и счётчики замечаний.
+    let status_views = [ComponentId::Texts, ComponentId::Servers, ComponentId::Diag]
+        .map(|component| ViewId::StatusParts((component, StatusSubject::File(path.clone()))));
     let recomputed: BTreeSet<&ViewId> = counts
         .views
         .keys()
@@ -120,8 +124,14 @@ fn key_press_touches_one_text_out_of_three_hundred() {
                 && view_id.publisher() != Some(ComponentId::ObserverProbe)
         })
         .collect();
-    assert_eq!(recomputed, text_views.iter().chain(&mark_views).collect());
-    assert!(text_views.iter().all(|view_id| counts.views[view_id] == 1));
+    let expected = text_views.iter().chain(&mark_views).chain(&status_views);
+    assert_eq!(recomputed, expected.collect());
+    let own_views = text_views.iter().chain(&status_views[..1]);
+    assert!(
+        own_views
+            .into_iter()
+            .all(|view_id| counts.views[view_id] == 1)
+    );
     assert!(h.see::<Viewport>(&path).unwrap().rows.len() <= 20);
     assert_eq!(
         h.see::<Text>(&path).unwrap().snapshot.line_count(),

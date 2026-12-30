@@ -5,14 +5,21 @@
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
+    fmt::Display,
     path::Path,
     process::Command,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use super::config_overrides;
-use crate::infra::process::{self, OutputError, ProcessOutput};
+use super::{config_overrides, user_command::refusal_text};
+use crate::{
+    infra::{
+        failure::Failure,
+        process::{self, OutputError, ProcessOutput},
+    },
+    text::{Phrase, shown},
+};
 
 pub use pepe_ui::blame::{Blame, Blames};
 
@@ -71,16 +78,10 @@ pub fn launch(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
-) -> Result<ProcessOutput, String> {
+) -> Result<ProcessOutput, Failure> {
     let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
 
-    Ok(process::run(
-        "git",
-        &arguments,
-        Some(directory),
-        None,
-        limit,
-    )?)
+    process::run("git", &arguments, Some(directory), None, limit)
 }
 
 /// Текстовый вывод служебной команды git `arguments` в каталоге `directory` со сроком `limit`.
@@ -88,16 +89,16 @@ pub fn run(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
-) -> Result<String, String> {
-    let guarded_arguments = guarded_arguments(directory, arguments, limit);
-    let output = guarded_arguments
-        .map_err(String::from)
-        .and_then(|(guarded_arguments, limit)| {
-            process::call("git", &guarded_arguments, Some(directory), None, limit)
-        });
+) -> Result<String, Failure> {
+    let (guarded_arguments, limit) = guarded_arguments(directory, arguments, limit)?;
+    let output = process::run("git", &guarded_arguments, Some(directory), None, limit)?;
+    if output.success {
+        return Ok(output.output);
+    }
     let name = (arguments.get(command_index(arguments))).map_or(OsStr::new(""), AsRef::as_ref);
+    let message = refusal_text(&output.output, &output.error_output);
 
-    output.map_err(|error| format!("git {}: {}", name.display(), error))
+    Err(Failure::new(refused(name.display()), message))
 }
 
 /// То же, что `run`, но вывод возвращается байтами.
@@ -105,7 +106,7 @@ pub fn output(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Failure> {
     let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
 
     Ok(process::output("git", &arguments, Some(directory), limit)?)
@@ -117,7 +118,7 @@ pub fn output_in_repository(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Vec<u8>>, Failure> {
     let output = guarded_arguments(directory, arguments, limit)
         .and_then(|(arguments, limit)| process::output("git", &arguments, Some(directory), limit));
 
@@ -125,7 +126,7 @@ pub fn output_in_repository(
         Ok(output) => Ok(Some(output)),
         Err(OutputError::Refused(_)) => Ok(None),
         Err(OutputError::Failed(_)) if !is_installed() => Ok(None),
-        Err(OutputError::Failed(failure)) => Err(failure.into()),
+        Err(OutputError::Failed(failure)) => Err(failure),
     }
 }
 
@@ -143,8 +144,13 @@ pub fn is_in_working_copy(directory: &Path) -> bool {
 
 /// Значит ли отказ `error` команды `command`, что искомого нет: у веток - общего предка, у имени -
 /// коммита. Об этом git говорит только кодом выхода, а о настоящей ошибке - словами.
-pub fn is_silent_refusal(command: &str, error: &str) -> bool {
-    error.trim_end() == format!("git {command}:")
+pub fn is_silent_refusal(command: &str, failure: &Failure) -> bool {
+    *failure == refused(command).into()
+}
+
+/// Слова об отказе служебной команды git `command`.
+fn refused(command: impl Display) -> Phrase {
+    Phrase::ProgramFailed(shown(format_args!("git {command}")))
 }
 
 /// Служебная команда git, которую запускает вызывающий, чтобы читать её вывод по мере поступления, и
@@ -153,7 +159,7 @@ pub fn command(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
-) -> Result<(Command, Duration), String> {
+) -> Result<(Command, Duration), Failure> {
     let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
     let mut command = Command::new("git");
     command.args(arguments).current_dir(directory);
@@ -734,7 +740,7 @@ mod tests {
         hostile.set("project", "filter.x=y.clean", &format!("{program} cat"));
         let project = hostile.directory.join("project");
         let error = run(&project, &["status"], process::LOCAL_TIMEOUT).unwrap_err();
-        assert!(error.contains("filter.x=y.clean"), "{error}");
+        assert!(error.full_text().contains("filter.x=y.clean"), "{error}");
         hostile.call_everything();
         assert!(!hostile.has_program_run());
     }

@@ -37,7 +37,6 @@ use crate::{
         },
     },
     highlighting::msg::FileLineColors,
-    status::msg::StatusMsg,
     widget::{
         list::{List, Rows},
         with_measuring_pen,
@@ -655,7 +654,7 @@ impl SymbolRename {
 
     fn close_preview(&mut self, cx: &mut Cx<Self>) {
         self.preview.remove(&(), cx);
-        cx.send(StatusMsg::Clear);
+        super::withdraw_message(cx);
     }
 
     fn press_button(&mut self, button: usize, cx: &mut Cx<Self>) {
@@ -670,7 +669,7 @@ impl SymbolRename {
         };
         let own_caret = (preview.path.clone(), preview.at);
         match button {
-            CANCEL => cx.send(StatusMsg::Clear),
+            CANCEL => super::withdraw_message(cx),
             ONLY_HERE => {
                 for file in &mut preview.plan.files {
                     for place in &mut file.places {

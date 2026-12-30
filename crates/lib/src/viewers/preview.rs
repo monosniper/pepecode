@@ -7,9 +7,9 @@ use std::{path::Path, sync::Arc};
 use pepe_ui::table::{CellReader, SEPARATORS, Sign, width};
 pub use pepe_ui::table::{NARROW, TableColumns, cells};
 
-use crate::text::Phrase;
 use crate::{
     markdown::{self, Block},
+    text::Phrase,
     viewers::{
         picture::{Picture, is_svg},
         preview_images::Images,
@@ -63,7 +63,7 @@ pub fn parse(path: &Path, text: &str, images: &mut Images) -> PreviewContent {
             },
             Err(error) => Svg {
                 picture: None,
-                error: Some(error),
+                error: Some(error.full_text()),
             },
         };
         return PreviewContent::Svg(Arc::new(svg));

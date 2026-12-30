@@ -10,7 +10,6 @@ use super::{Texts, caret_target, msg::TextsMsg, open::ScrollMode};
 use crate::{
     exec::Cx,
     settings_screen::view::SettingsState,
-    status::msg::StatusMsg,
     system::{ClipboardRead, ClipboardText},
 };
 
@@ -96,7 +95,7 @@ impl Texts {
             Ok(Some(clipboard_text)) => clipboard_text,
             Ok(None) => return,
             Err(error) => {
-                return cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into()));
+                return cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard));
             }
         };
         let path = &requested_target.path;

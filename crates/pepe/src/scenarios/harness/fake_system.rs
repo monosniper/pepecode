@@ -37,7 +37,7 @@ use pepe_lib::{
 use pepe_ui::{
     markdown::Block,
     picture::Picture,
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, shown},
 };
 use serde_json::{Value, json};
 
@@ -448,7 +448,7 @@ impl System for FakeSystem {
         copies.iter().for_each(|copy| remove_copy(copy));
     }
 
-    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, String> {
+    fn read_state(&self, name: &Path) -> Result<Option<Vec<u8>>, Failure> {
         assert!(!self.state().read_state_panics, "чтение состояния упало");
         store::read_state(Some(&self.state_dir), name)
     }
@@ -595,13 +595,13 @@ impl System for FakeSystem {
         root: &Path,
         scope: &SearchScope,
         is_needed: &dyn Fn() -> bool,
-    ) -> Result<ProjectFiles, String> {
+    ) -> Result<ProjectFiles, Failure> {
         assert!(!root.join("упадёт.txt").exists(), "обход упал");
         let mut state = self.state();
         state.project_scan_count += 1;
         let scan_is_truncated = state.scan_is_truncated;
         if let Some(error) = state.scan_error.clone() {
-            return Err(error);
+            return Err(Failure::new(UiText::GitRefusedFiles, error));
         }
         drop(state);
 
@@ -876,7 +876,7 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn picture(&self, path: &Path) -> Result<Picture, String> {
+    fn picture(&self, path: &Path) -> Result<Picture, Failure> {
         assert!(!path.ends_with("упадёт.png"), "чтение картинки упало");
 
         viewers::picture::open(path)
@@ -884,7 +884,7 @@ impl System for FakeSystem {
 
     /// Поддельные ffprobe и ffmpeg дают кадр 2 на 1 и сведения о видео, а из файла с текстом
     /// "битое" кадра не получают.
-    fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
+    fn video_preview(&self, path: &Path) -> Result<(Picture, String), Failure> {
         let missing_programs = self.state().missing_programs.clone();
         if let Some(name) = ["ffprobe", "ffmpeg"].iter().find(|it| {
             missing_programs
@@ -895,10 +895,10 @@ impl System for FakeSystem {
                 program: shown(name),
                 package: "ffmpeg".into(),
             }
-            .to_string());
+            .into());
         }
-        if fs::read(path).map_err(|error| error.to_string())? == "битое".as_bytes() {
-            return Err(t(UiText::FfmpegNoFrame).into());
+        if fs::read(path)? == "битое".as_bytes() {
+            return Err(UiText::FfmpegNoFrame.into());
         }
         let frame = Picture {
             width: 2,
@@ -910,11 +910,8 @@ impl System for FakeSystem {
         Ok((frame, "0:01 · h264".into()))
     }
 
-    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String) {
-        (
-            archive::list(path, format).map_err(String::from),
-            archive::target_name(path),
-        )
+    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, Failure>, String) {
+        (archive::list(path, format), archive::target_name(path))
     }
 
     fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String) {
@@ -934,7 +931,7 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn git(&self, dir: &Path, arguments: &[&str], timeout: Duration) -> Result<String, String> {
+    fn git(&self, dir: &Path, arguments: &[&str], timeout: Duration) -> Result<String, Failure> {
         let state = &mut self.state();
         let is_missing = state.missing_programs.iter().any(|name| name == "git");
 
@@ -947,13 +944,13 @@ impl System for FakeSystem {
         arguments: &[&str],
         input: Option<&str>,
         observer: &Observer,
-    ) -> Result<UserResult, String> {
+    ) -> Result<UserResult, Failure> {
         let state = &mut self.state();
 
         state.git.run_for_user(dir, arguments, input, observer)
     }
 
-    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, String> {
+    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, Failure> {
         self.state().git.object(dir, name)
     }
 
@@ -963,11 +960,11 @@ impl System for FakeSystem {
         names.into_iter().map(|name| dir.join(name)).collect()
     }
 
-    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, String> {
+    fn working_tree(&self, toplevel: &Path, git_dir: &Path) -> Result<String, Failure> {
         pepe_lib::vcs::points::write_working_tree(toplevel, git_dir)
     }
 
-    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), String> {
+    fn release_index(&self, toplevel: &Path, git_dir: &Path) -> Result<(), Failure> {
         pepe_lib::vcs::unfinished_update::release_index(toplevel, git_dir)
     }
 
@@ -977,7 +974,7 @@ impl System for FakeSystem {
         git_dir: &Path,
         reason: &str,
         observer: &Observer,
-    ) -> Result<Option<SavedPoint>, String> {
+    ) -> Result<Option<SavedPoint>, Failure> {
         pepe_lib::vcs::points::make(toplevel, git_dir, reason, observer.is_needed)
     }
 
@@ -985,7 +982,7 @@ impl System for FakeSystem {
         pepe_lib::vcs::status::line_counts(root, paths)
     }
 
-    fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), String> {
+    fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), Failure> {
         self.state().git.checkout(root, name, remote)
     }
 
@@ -1025,7 +1022,7 @@ impl System for FakeSystem {
         _: Option<&Path>,
         request: &crate::system::MergeRequest,
         info: Option<crate::system::RequestInfo>,
-    ) -> Result<crate::system::PreparedRequest, String> {
+    ) -> Result<crate::system::PreparedRequest, Failure> {
         self.state().git.prepare(request, info)
     }
 
@@ -1035,7 +1032,7 @@ impl System for FakeSystem {
         request: &crate::system::MergeRequest,
         info: Option<crate::system::RequestInfo>,
         copy: &crate::system::ReviewCopy,
-    ) -> Result<crate::system::PreparedRequest, String> {
+    ) -> Result<crate::system::PreparedRequest, Failure> {
         self.state().git.refresh(request, info, copy)
     }
 
@@ -1043,7 +1040,7 @@ impl System for FakeSystem {
         &self,
         request: &crate::system::PreparedRequest,
         _: Option<std::sync::Arc<crate::system::ReviewCopy>>,
-    ) -> Result<std::sync::Arc<crate::system::ReviewCopy>, String> {
+    ) -> Result<std::sync::Arc<crate::system::ReviewCopy>, Failure> {
         self.state().git.lay_out(request)
     }
 
@@ -1090,11 +1087,11 @@ impl System for FakeSystem {
         (preview, images)
     }
 
-    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, String> {
+    fn markdown_page(&self, path: &Path) -> Result<Arc<Vec<Block>>, Failure> {
         viewers::markdown_page::open(path)
     }
 
-    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), Failure> {
         Document::open(path)
     }
 
@@ -1246,9 +1243,9 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+    fn write_markdown_page(&self, name: &str, text: &str) -> Result<PathBuf, Failure> {
         if let Some(failure) = self.state().write_failure {
-            return Err(failure.error().to_string());
+            return Err(failure.error().into());
         }
 
         store::write_markdown_page(Some(&self.state_dir), name, text)

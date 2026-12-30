@@ -54,7 +54,7 @@
 +            (EncodingQuestion::Menu, PopupAnswer::Item { item, .. }) => self.open_encoding_list(path, item != 0, cx),
 
 # saving_and_closing.13.11 нажатие кодировки не доходит до Disk
-@ status/mod.rs
+@ texts/mod.rs
 -                cx.send(DiskMsg::Encoding { at });
 +                let _ = at;
 

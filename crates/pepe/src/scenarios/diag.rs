@@ -1,6 +1,8 @@
 //! Замечания серверов и своих проверок: где они показаны у текста и у имён файлов, подсказка под
 //! указателем, отметки у полосы прокрутки, очередь проверок и исправления по Alt+Enter.
 
+use crate::status::view::shown_part;
+use pepe_ui::draw::parts::StatusSlot;
 use std::time::Duration;
 
 use pepe_core::{Command, TextPosition};
@@ -1006,5 +1008,17 @@ fn problem_of_several_lines_is_counted_once() {
         let texts: Vec<_> = h.rows(&STATUS_AREA).into_iter().map(|it| it.1).collect();
         assert!(texts.contains(&"1".to_owned()), "{texts:?}");
         assert!(!texts.contains(&"3".to_owned()), "{texts:?}");
+        let warning = |line| Problem {
+            is_error: false,
+            ..problem(line, (0, 1), "предупреждение")
+        };
+        let problems = [problem(0, (0, 1), "ошибка"), warning(1), warning(2)];
+        send_problems(h, "a.rs", &problems);
+        let counts = [StatusSlot::Errors, StatusSlot::Warnings].map(|slot| {
+            let part = shown_part(&h.exec.views(), slot);
+
+            part.map(|part| part.text.to_string())
+        });
+        assert_eq!(counts, [Some("1".to_owned()), Some("2".to_owned())]);
     });
 }

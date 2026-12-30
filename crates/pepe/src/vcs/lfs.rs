@@ -15,7 +15,7 @@ use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use super::{
     Vcs,
-    msg::{GitWrite, OutputState, VcsMsg, WriteResult},
+    msg::{GitWrite, VcsMsg, WriteResult},
     view::{LfsPointers, LfsPull, LfsPullView},
     writes::Purpose,
 };
@@ -26,7 +26,7 @@ use crate::{
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     files::view::ExpandedFolders,
-    status::msg::StatusMsg,
+    status::msg::{ShownOutput, StatusMsg},
     system::{FoundPointers, Observer, System, UserResult},
 };
 
@@ -80,7 +80,7 @@ fn run(
     observer: &Observer,
 ) -> WriteResult {
     let (Some(directory), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(path.display().to_string());
+        return Err(Phrase::NotRegularFile(shown(path.display())).into());
     };
     let arguments = ["rev-parse", "--show-toplevel", "--show-prefix"];
     let output = system.git(directory, &arguments, LOCAL_TIMEOUT)?;
@@ -249,15 +249,16 @@ impl Vcs {
             Ok(UserResult::Done { .. }) => {
                 let path = relative(path, &self.root).display();
 
-                return cx.send(StatusMsg::Done(Phrase::LfsPulled(shown(path)).to_string()));
+                return cx.tell_done(UiText::WorkPullingLfs, Phrase::LfsPulled(shown(path)));
             }
             Ok(UserResult::Stopped) => {
-                return cx.send(StatusMsg::Show(t(UiText::LfsCanceled).into()));
+                return cx.tell(UiText::WorkPullingLfs, UiText::LfsCanceled);
             }
             Ok(UserResult::Refused { output, log }) => format!("{output}{log}"),
-            Err(error) => error,
+            Err(error) => error.raw_text(),
         };
-        self.show_output(OutputState::of_git(UiText::LfsMissingTitle, &log), cx);
+        let output = ShownOutput::new(UiText::LfsMissingTitle, log);
+        cx.send(StatusMsg::ShowOutput(output));
     }
 
     /// Открыт другой проект: скачивания прежнего здесь больше не видны.

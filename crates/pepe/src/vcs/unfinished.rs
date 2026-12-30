@@ -5,11 +5,11 @@
 use std::path::Path;
 
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     log,
     vcs::{
         objects::Object,
-        remote::{RemoteRefusal, refusal},
+        remote::refusal,
         remotes::RemoteBranch,
         unfinished_update::{TreeChanges, progress, tree_changes, tree_changes_command},
     },
@@ -19,7 +19,7 @@ use pepe_ui::text::{Phrase, UiText, shown, t};
 use super::{
     Vcs,
     msg::{BranchChange, GitWrite, RemoteQuestion, UnfinishedUpdate, VcsMsg, WriteResult},
-    toasts::ToastTopic,
+    offers::refused,
     writes::Purpose,
 };
 use crate::{
@@ -28,7 +28,6 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::msg::{PopupQuestion, QuestionAside, QuestionOption, QuestionRow},
-    status::msg::StatusMsg,
     system::{System, UserResult},
 };
 
@@ -52,7 +51,7 @@ fn changes_between(
     root: &Path,
     old: &str,
     new: &str,
-) -> Result<TreeChanges, String> {
+) -> Result<TreeChanges, Failure> {
     let output = system.git(root, &tree_changes_command(old, new), LOCAL_TIMEOUT)?;
 
     Ok(tree_changes(&output))
@@ -74,7 +73,7 @@ fn find(
     system: &dyn System,
     (root, git_dir): (&Path, &Path),
     pair: &RemoteBranch,
-) -> Result<Option<Box<UnfinishedUpdate>>, String> {
+) -> Result<Option<Box<UnfinishedUpdate>>, Failure> {
     let head = commit_of(system, root, "HEAD");
     let Some(head) =
         head.filter(|head| commit_of(system, root, "ORIG_HEAD").as_ref() == Some(head))
@@ -158,10 +157,10 @@ fn finish(
     system.release_index(root, git_dir)?;
     let found = find(system, (root, git_dir), pair)?;
     let Some(found) = found.filter(|found| found.target == expected.target) else {
-        return Err(t(UiText::FilesChangedSince).to_owned());
+        return Err(UiText::FilesChangedSince.into());
     };
     if !found.progress.foreign.is_empty() {
-        return Err(t(UiText::FilesChangedSince).to_owned());
+        return Err(UiText::FilesChangedSince.into());
     }
     let run = |arguments: &[&str], paths: Option<&str>| {
         system.git_for_user(root, arguments, paths, &crate::system::Observer::NONE)
@@ -332,7 +331,7 @@ impl Vcs {
         let (Some(git_dir), Some(pair)) = (git_dir, self.pair()) else {
             return;
         };
-        self.close_toasts(ToastTopic::Update, cx);
+        self.withdraw(UiText::WorkFetching, cx);
         let toplevel = self.local_branches.toplevel.clone();
         let expected = update.clone();
         let write = GitWrite::new(move |system, _, _| {
@@ -355,14 +354,18 @@ impl Vcs {
                     count: update.commit_count,
                 };
 
-                return cx.send(StatusMsg::Done(done.to_string()));
+                return cx.tell_done(UiText::WorkFetching, done);
             }
             Ok(UserResult::Refused { log, .. }) => log,
             Ok(UserResult::Stopped) => return,
-            Err(error) => return cx.send(StatusMsg::Fail(error)),
+            Err(error) => {
+                let failure = error.of(UiText::BranchUpdateFailed);
+
+                return self.tell_refusal(UiText::WorkFetching, failure, cx);
+            }
         };
-        let refusal: (UiText, RemoteRefusal) = (UiText::BranchUpdateFailed, refusal(&log));
-        self.show_refusal(ToastTopic::Update, refusal, log, cx);
+        let failure = refused(UiText::BranchUpdateFailed, refusal(&log), &log);
+        self.tell_refusal(UiText::WorkFetching, failure, cx);
     }
 }
 

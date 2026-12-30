@@ -10,9 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_lib::viewers::pdf::{
-    Document, KEPT_PAGES_AROUND, PdfLayout, PdfPart, THUMBS_AROUND, layout, part_at, pdf_frame,
-    visible,
+use pepe_lib::{
+    infra::failure::Failure,
+    viewers::pdf::{
+        Document, KEPT_PAGES_AROUND, PdfLayout, PdfPart, THUMBS_AROUND, layout, part_at, pdf_frame,
+        visible,
+    },
 };
 use pepe_ui::{
     draw::{
@@ -389,7 +392,7 @@ impl PdfTab {
 }
 
 /// Вкладка из итога разбора. Если разбор запаниковал, это ошибка "не прочитан".
-pub(super) fn parse_result(path: &Path, answer: Answer<ParsedPdf>) -> Result<PdfTab, String> {
+pub(super) fn parse_result(path: &Path, answer: Answer<ParsedPdf>) -> Result<PdfTab, Failure> {
     let (document, pages) = super::read_result(path, answer)?;
 
     Ok(PdfTab::new(document, pages))

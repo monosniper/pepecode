@@ -149,7 +149,7 @@ fn failures_follow_the_language() {
             Some(ViewerContentView::Archive {
                 count: Some(Err(error)),
                 ..
-            }) => error,
+            }) => error.to_string(),
             content => panic!("{name}: {content:?}"),
         };
         for language in [UiLanguage::Russian, UiLanguage::English] {
@@ -240,7 +240,7 @@ fn archive_lists_its_files_and_a_7z_asks_for_its_program() {
         let Some(ViewerContentView::Archive { count, .. }) = viewer_content(h, "a.7z") else {
             panic!("{:?}", viewer_content(h, "a.7z"));
         };
-        assert_eq!(count, Some(Err(t(UiText::SevenZOnlyUnpack).into())));
+        assert_eq!(count, Some(Err(UiText::SevenZOnlyUnpack.into())));
         assert!(
             h.title().is_some_and(|it| it.contains("7z")),
             "{:?}",

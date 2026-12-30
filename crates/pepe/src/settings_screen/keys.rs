@@ -17,9 +17,9 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::msg::{PasteField, SettingsScreenMsg};
 use super::{
     FocusedField, OpenScreen, ScreenInputs, SettingsScreen,
+    msg::{PasteField, SettingsScreenMsg},
     rows::{KEYS, SECTIONS},
     view::SettingsKeys,
 };
@@ -33,7 +33,6 @@ use crate::{
         Popup,
         msg::{DialogWidth, PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
-    status::msg::StatusMsg,
     system::ClipboardRead,
     widget::field::{self, Field, FieldOutcome},
 };
@@ -147,7 +146,7 @@ enum KeysOutcome {
     /// Поиск сменился: выбрать первое найденное и показать список с начала.
     SearchChanged,
     /// Записать строки `key.*` в файл настроек и показать сообщение в строке статуса.
-    Store(Values, Option<String>),
+    Store(Values, Option<Phrase>),
     /// Показать окошко "Сбросить все сочетания?" с числом изменённых действий.
     AskResetAll(usize),
     ShowSection(usize),
@@ -179,7 +178,7 @@ impl SettingsScreen {
             KeysOutcome::Store(values, notice) => {
                 cx.send(ConfigMsg::Store(values));
                 if let Some(notice) = notice {
-                    cx.send(StatusMsg::Done(notice));
+                    cx.tell_done(UiText::SectionKeys, notice);
                 }
             }
             KeysOutcome::AskResetAll(count) => {
@@ -358,7 +357,7 @@ impl SettingsScreen {
             Ok(Some(content)) => content.text,
             Ok(None) => return,
             Err(error) => {
-                return cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into()));
+                return cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard));
             }
         };
         let Some(screen) = self.screen.get_mut(&(), cx) else {

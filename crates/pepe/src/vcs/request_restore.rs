@@ -5,6 +5,7 @@ use std::path::Path;
 
 use pepe_lib::{
     debug_log,
+    infra::failure::Failure,
     vcs::{
         git::{MergeRequest, parse_merge_request},
         merge_requests::{PreparedRequest, RECENT_FILE, plain_link, recent},
@@ -15,7 +16,7 @@ use pepe_ui::text::{Phrase, UiText};
 use super::{
     Vcs,
     msg::{LeftRequest, VcsMsg},
-    review::{is_cached, refusal_toast},
+    review::is_cached,
 };
 use crate::{
     exec::{
@@ -24,7 +25,6 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     session::msg::SessionMsg,
-    status::msg::StatusMsg,
     system::System,
 };
 
@@ -76,8 +76,7 @@ impl Vcs {
     ) {
         let info = match answer {
             Answer::Cached(LeftRequest::Closed) | Answer::Fresh(LeftRequest::Closed) => {
-                let message = Phrase::RequestClosed(request.number).to_string();
-                cx.send(StatusMsg::Show(message));
+                cx.tell(UiText::WorkViewing, Phrase::RequestClosed(request.number));
 
                 return cx.send(SessionMsg::KeepReview);
             }
@@ -100,7 +99,7 @@ impl Vcs {
 
     pub(super) fn left_request_prepared(
         &mut self,
-        answer: Answer<Result<PreparedRequest, String>>,
+        answer: Answer<Result<PreparedRequest, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let error = match answer {
@@ -108,9 +107,9 @@ impl Vcs {
                 return self.open_request(request, cx);
             }
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => error,
-            Answer::Failed => pepe_lib::infra::panics::internal_error().to_owned(),
+            Answer::Failed => UiText::InternalError.into(),
         };
-        self.show_toast(refusal_toast(UiText::RequestNotOpened, error), cx);
+        self.tell_request_refusal(error.of(UiText::RequestNotOpened), cx);
         cx.send(SessionMsg::KeepReview);
     }
 }

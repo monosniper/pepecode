@@ -1,9 +1,12 @@
-//! Строка статуса: путь файла, счётчики замечаний, сообщение, фоновая работа, пункты справа и
-//! позиция курсора. Что под указателем, определяется по той же раскладке, по которой строка
-//! нарисована.
+//! Строка статуса: сведения по своим местам, сообщение и фоновая работа. Что где стоит и что уступает
+//! место в тесной строке, решается только здесь. Что под указателем, определяется по той же
+//! раскладке, по которой строка нарисована.
 
 use super::{GhostButton, Painter, Run, field::INLINE_FIELD_HEIGHT};
-use crate::draw::{FILL_ACTIVE, FILL_HOVER, Face, Fit, Icon, Item, Rect, Row, Size};
+use crate::{
+    draw::{FILL_ACTIVE, FILL_HOVER, Face, Fit, Icon, Item, Rect, Row, Size},
+    text::Wording,
+};
 
 /// Высота строки статуса при масштабе 1 (`size-statusbar`).
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
@@ -38,15 +41,17 @@ const SPIN_FRAMES: usize = 12;
 const DOWNLOAD_BAR: (f32, f32) = (48.0, 3.0);
 const DOWNLOAD_GAP: f32 = 6.0;
 
-/// Тон сообщения в строке статуса (`pc-status-msg`).
+/// Тон сообщения: в строке статуса и в уведомлении.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tone {
     #[default]
     Plain,
-    /// Отказ или ошибка: цвет `error` и значок.
-    Error,
     /// Работа сделана: галочка цвета `success`.
     Done,
+    /// Сделано, но не всё так, как ждут: цвет `warning`.
+    Warning,
+    /// Отказ или ошибка: цвет `error` и значок.
+    Error,
 }
 
 /// Чем показан ход работы.
@@ -79,34 +84,67 @@ pub struct StatusWork<'a> {
     pub can_stop: bool,
 }
 
-/// Пункт справа.
+/// Место сведений в строке, слева направо. Сообщение и работа стоят после `Request`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StatusSlot {
+    Path,
+    /// Число ошибок и число предупреждений.
+    Errors,
+    Warnings,
+    /// Открытый запрос на слияние.
+    Request,
+    /// Метка об обновлении редактора.
+    UpdateMark,
+    Selection,
+    Language,
+    Encoding,
+    /// Перевод строки и отступ.
+    TextLayout,
+    /// Сведения о просмотре: размер, масштаб, длительность.
+    Viewer,
+    /// Где стоит курсор или какая страница видна.
+    Position,
+}
+
+/// Одно из сведений строки: его место и готовые слова. Как оно выглядит, решает место.
 #[derive(Clone, Debug, PartialEq)]
-pub struct StatusItem {
-    pub text: String,
-    /// Что это, если на пункт нажимают.
-    pub spot: Option<StatusSpot>,
+pub struct StatusPart {
+    pub slot: StatusSlot,
+    pub text: Wording,
     /// Перед текстом стоит точка работающего сервера.
     pub has_dot: bool,
-    /// Список, который пункт открывает, раскрыт.
+    pub is_clickable: bool,
+    /// Список, который часть открывает, раскрыт.
     pub is_open: bool,
+}
+
+impl StatusPart {
+    /// Сведения, которые только показывают.
+    pub fn new(slot: StatusSlot, text: impl Into<Wording>) -> Self {
+        StatusPart {
+            slot,
+            text: text.into(),
+            has_dot: false,
+            is_clickable: false,
+            is_open: false,
+        }
+    }
+
+    pub fn clickable(self) -> Self {
+        StatusPart {
+            is_clickable: true,
+            ..self
+        }
+    }
 }
 
 /// Что показывает строка статуса.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StatusBarView<'a> {
-    pub path: &'a str,
-    /// Ошибки и предупреждения.
-    pub problems: (usize, usize),
-    /// Открытый запрос на слияние.
-    pub request: Option<&'a str>,
+    /// Сведения в любом порядке, не больше одного на место.
+    pub parts: Vec<&'a StatusPart>,
     pub notice: Option<StatusNotice<'a>>,
     pub work: Option<StatusWork<'a>>,
-    /// Метка об обновлении: стоит справа перед пунктами.
-    pub update_mark: Option<&'a str>,
-    /// Пункты справа, слева направо.
-    pub items: Vec<StatusItem>,
-    /// Место курсора у правого края.
-    pub position: &'a str,
 }
 
 /// Нажимаемая часть строки статуса.
@@ -116,12 +154,19 @@ pub enum StatusSpot {
     /// Ход работы, которую можно остановить.
     Work,
     StopWork,
-    Language,
-    Encoding,
-    UpdateMark,
+    Part(StatusSlot),
 }
 
-/// Пункт справа на своём месте: номер, края текста и всего пункта вместе с точкой.
+/// Часть с составленным текстом.
+struct ShownPart {
+    slot: StatusSlot,
+    text: String,
+    has_dot: bool,
+    is_clickable: bool,
+    is_open: bool,
+}
+
+/// Пункт справа на своём месте: номер части, края текста и всего пункта вместе с точкой.
 struct ItemPlace {
     index: usize,
     text: (f32, f32),
@@ -132,6 +177,8 @@ struct ItemPlace {
 pub struct StatusBarLayout {
     width: f32,
     height: usize,
+    /// Сведения по порядку мест.
+    parts: Vec<ShownPart>,
     /// Края частей слева направо; часть, которой нет, пуста.
     path: (f32, f32),
     counters_left: f32,
@@ -157,27 +204,35 @@ impl StatusBarLayout {
         (width, height): (usize, usize),
     ) -> StatusBarLayout {
         let scale = painter.style.scale;
+        let parts = shown_parts(&view.parts);
+        let text_of = |slot| {
+            let part = parts.iter().find(|part| part.slot == slot);
+
+            part.map(|part| &*part.text).filter(|text| !text.is_empty())
+        };
         let (width, gap) = (width as f32, painter.scaled(GAP));
         let mut left = painter.scaled(PAD).min(width);
-        let counters_width = counters_width(painter, view.problems);
+        let counters_width = counters_width(painter, &parts);
         let work_width = (view.work).map_or(0.0, |work| work_width(painter, work) + gap);
         let position_right = (width - painter.scaled(PAD)).max(left);
         // Месту курсора - не больше половины того, что не занято счётчиками.
         let position_room = (position_right - left - counters_width).max(0.0);
-        let position_width = painter.width(Face::Caption, view.position);
+        let position_width =
+            text_of(StatusSlot::Position).map_or(0.0, |text| painter.width(Face::Caption, text));
         let position_left = position_right - position_width.min(position_room / 2.0);
         let position = (position_left.min(position_right), position_right);
 
         let mut spots = Vec::new();
         let min_left = left + counters_width + work_width;
-        let items = place_items(painter, view, (min_left, position.0));
+        let items = place_items(painter, &parts, (min_left, position.0));
         for place in &items {
-            let Some(spot) = view.items[place.index].spot else {
+            let part = &parts[place.index];
+            if !part.is_clickable {
                 continue;
-            };
+            }
             let (padding, item_height) = (painter.scaled(ITEM_PAD), scale.size(ITEM));
             spots.push((
-                spot,
+                StatusSpot::Part(part.slot),
                 Rect {
                     left: place.left - padding,
                     top: (height as i32 - item_height as i32) / 2,
@@ -193,28 +248,30 @@ impl StatusBarLayout {
             width: edges.1 - edges.0,
             height,
         };
-        let mark = view.update_mark.map(|label| {
+        let mark = text_of(StatusSlot::UpdateMark).map(|label| {
             let right = items_left - painter.scaled(MARK_GAP);
 
             (right - painter.update_mark_width(label), right)
         });
         // Метке, которой мало места, его не дают счётчики и ход работы.
         let mark = mark.filter(|(mark_left, _)| *mark_left >= min_left);
-        spots.extend(mark.map(|edges| (StatusSpot::UpdateMark, whole_height(edges))));
+        let mark_spot = StatusSpot::Part(StatusSlot::UpdateMark);
+        spots.extend(mark.map(|edges| (mark_spot, whole_height(edges))));
 
         // Левая часть кончается перед правой, а сообщение - перед ходом работы.
         let limit = mark.map_or(items_left, |edges| edges.0) - gap;
         let work_left = limit - work_width;
         let fitted =
             |left: f32, width: f32, limit: f32| (left, (left + width).min(limit).max(left));
-        let path_width = painter.width(Face::Caption, view.path);
+        let path_width =
+            text_of(StatusSlot::Path).map_or(0.0, |text| painter.width(Face::Caption, text));
         let path = fitted(left, path_width, work_left - counters_width - gap);
-        if !view.path.is_empty() {
+        if path_width > 0.0 {
             left = path.1 + gap;
         }
         let counters_left = left;
         left += counters_width;
-        let request = view.request.map_or((left, left), |request| {
+        let request = text_of(StatusSlot::Request).map_or((left, left), |request| {
             let icon_room = scale.icon(Size::S16) + painter.scaled(REQUEST_GAP);
             let request_width = icon_room + painter.width(Face::Small, request);
             let edges = fitted(left, request_width, work_left);
@@ -225,7 +282,9 @@ impl StatusBarLayout {
         let notice = view.notice.map_or((left, left), |notice| {
             let icon_room = match notice.tone {
                 Tone::Plain => 0.0,
-                Tone::Error | Tone::Done => scale.icon(Size::S16) + painter.scaled(NOTICE_GAP),
+                Tone::Done | Tone::Warning | Tone::Error => {
+                    scale.icon(Size::S16) + painter.scaled(NOTICE_GAP)
+                }
             };
             let notice_width = icon_room + painter.width(Face::Caption, notice.text);
             let edges = fitted(left, notice_width, work_left);
@@ -267,6 +326,7 @@ impl StatusBarLayout {
             items,
             position,
             spots,
+            parts,
         }
     }
 
@@ -290,10 +350,12 @@ impl StatusBarLayout {
         painter
             .out
             .fill((0.0, self.width), 0, self.height, theme.chrome);
-        let path = (Face::Caption, view.path);
-        painter.write_row(path, self.row(self.path), Fit::CutStart, theme.dim);
-        self.paint_counters(painter, view.problems);
-        if let Some(request) = view.request {
+        if let Some(path) = self.text(StatusSlot::Path) {
+            let path = (Face::Caption, path);
+            painter.write_row(path, self.row(self.path), Fit::CutStart, theme.dim);
+        }
+        self.paint_counters(painter);
+        if let Some(request) = self.text(StatusSlot::Request) {
             let text_left = self.paint_icon(painter, Icon::Merge, self.request, theme.muted)
                 + painter.scaled(REQUEST_GAP);
             let row = self.row((text_left, self.request.1));
@@ -308,17 +370,25 @@ impl StatusBarLayout {
                 WorkLook::Download => self.paint_download(painter, work),
             }
         }
-        let position = (Face::Caption, view.position);
-        painter.write_row(position, self.row(self.position), Fit::CutEnd, theme.accent);
-        for place in &self.items {
-            self.paint_item(painter, &view.items[place.index], place, hovered);
+        if let Some(position) = self.text(StatusSlot::Position) {
+            let position = (Face::Caption, position);
+            painter.write_row(position, self.row(self.position), Fit::CutEnd, theme.accent);
         }
-        if let Some((label, edges)) = view.update_mark.zip(self.mark) {
-            let is_hovered = hovered == Some(StatusSpot::UpdateMark);
+        for place in &self.items {
+            self.paint_item(painter, &self.parts[place.index], place, hovered);
+        }
+        if let Some((label, edges)) = self.text(StatusSlot::UpdateMark).zip(self.mark) {
+            let is_hovered = hovered == Some(StatusSpot::Part(StatusSlot::UpdateMark));
             painter.update_mark(label, (edges.0, self.height), is_hovered);
         }
         // Место под крестик не занято: в тесной строке он ложится поверх пунктов справа.
         self.paint_stop(painter, hovered);
+    }
+
+    fn text(&self, slot: StatusSlot) -> Option<&str> {
+        let part = self.parts.iter().find(|part| part.slot == slot);
+
+        part.map(|part| &*part.text)
     }
 
     fn row(&self, edges: (f32, f32)) -> Row {
@@ -338,22 +408,21 @@ impl StatusBarLayout {
         right
     }
 
-    fn paint_counters(&self, painter: &mut Painter, problems: (usize, usize)) {
+    fn paint_counters(&self, painter: &mut Painter) {
         let theme = painter.style.theme;
         let mut left = self.counters_left;
-        for (count, icon, color) in [
-            (problems.0, Icon::Error, theme.error),
-            (problems.1, Icon::Warning, theme.warning),
+        for (slot, icon, color) in [
+            (StatusSlot::Errors, Icon::Error, theme.error),
+            (StatusSlot::Warnings, Icon::Warning, theme.warning),
         ] {
-            if count == 0 {
+            let Some(count) = self.text(slot) else {
                 continue;
-            }
-            let count = count.to_string();
-            let right = left + counter_width(painter, &count);
+            };
+            let right = left + counter_width(painter, count);
             let text_left =
                 self.paint_icon(painter, icon, (left, right), color) + painter.scaled(COUNTER_GAP);
             let row = self.row((text_left, right));
-            painter.write_row((Face::Caption, &count), row, Fit::CutEnd, theme.muted);
+            painter.write_row((Face::Caption, count), row, Fit::CutEnd, theme.muted);
             left = right + painter.scaled(GAP);
         }
     }
@@ -364,6 +433,7 @@ impl StatusBarLayout {
             Tone::Plain => (None, theme.muted),
             Tone::Error => (Some((Icon::Error, theme.error)), theme.error),
             Tone::Done => (Some((Icon::Check, theme.success)), theme.muted),
+            Tone::Warning => (Some((Icon::Warning, theme.warning)), theme.muted),
         };
         let text_left = icon.map_or(self.notice.0, |(icon, icon_color)| {
             self.paint_icon(painter, icon, self.notice, icon_color) + painter.scaled(NOTICE_GAP)
@@ -417,6 +487,13 @@ impl StatusBarLayout {
         let percent_width = painter.width(Face::Small, &percent);
         let (width, bar_height) = (painter.scaled(DOWNLOAD_BAR.0), scale.size(DOWNLOAD_BAR.1));
         let label_right = self.work.1 - width - percent_width - 2.0 * gap;
+        // На подпись и полосу места нет: остаётся доля.
+        if label_right <= label_left {
+            let row = self.row((label_left.min(self.work.1), self.work.1));
+            painter.write_row((Face::Small, &percent), row, Fit::CutEnd, color);
+
+            return;
+        }
         let row = self.row((label_left, label_right));
         let label_width = painter.write_row((Face::Caption, work.label), row, Fit::CutEnd, color);
         let left = label_left + label_width + gap;
@@ -439,14 +516,15 @@ impl StatusBarLayout {
     fn paint_item(
         &self,
         painter: &mut Painter,
-        item: &StatusItem,
+        item: &ShownPart,
         place: &ItemPlace,
         hovered: Option<StatusSpot>,
     ) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let mut color = theme.muted;
-        if let Some(rect) = item.spot.and_then(|spot| self.rect(spot))
-            && (hovered == item.spot || item.is_open)
+        let spot = StatusSpot::Part(item.slot);
+        if let Some(rect) = self.rect(spot)
+            && (hovered == Some(spot) || item.is_open)
         {
             painter.out.round(
                 (rect.left, rect.right()),
@@ -493,20 +571,56 @@ impl StatusBarLayout {
     }
 }
 
+/// Составляет тексты частей и ставит их по порядку мест.
+fn shown_parts(parts: &[&StatusPart]) -> Vec<ShownPart> {
+    let shown = parts.iter().map(|part| ShownPart {
+        slot: part.slot,
+        text: part.text.to_string(),
+        has_dot: part.has_dot,
+        is_clickable: part.is_clickable,
+        is_open: part.is_open,
+    });
+    let mut shown: Vec<_> = shown.filter(|part| !part.text.is_empty()).collect();
+    shown.sort_by_key(|part| part.slot);
+
+    shown
+}
+
+/// Стоит ли место `slot` в ряду пунктов справа.
+fn is_item(slot: StatusSlot) -> bool {
+    match slot {
+        StatusSlot::Selection
+        | StatusSlot::Language
+        | StatusSlot::Encoding
+        | StatusSlot::TextLayout
+        | StatusSlot::Viewer => true,
+        StatusSlot::Path
+        | StatusSlot::Errors
+        | StatusSlot::Warnings
+        | StatusSlot::Request
+        | StatusSlot::UpdateMark
+        | StatusSlot::Position => false,
+    }
+}
+
 /// Ставит пункты справа налево между `min_left` и `right`; в узкой строке остаются те, которые
 /// поместились. Без места курсора пункты стоят у самого края.
 fn place_items(
     painter: &Painter,
-    view: &StatusBarView,
+    parts: &[ShownPart],
     (min_left, right): (f32, f32),
 ) -> Vec<ItemPlace> {
     let gap = painter.scaled(GAP);
-    let mut right = match view.position.is_empty() {
-        true => right,
-        false => right - gap,
+    let mut right = match parts.iter().any(|part| part.slot == StatusSlot::Position) {
+        true => right - gap,
+        false => right,
     };
     let mut places = Vec::new();
-    for (index, item) in view.items.iter().enumerate().rev() {
+    let items = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| is_item(part.slot));
+    for (index, item) in items.rev() {
         let text_left = right - painter.width(Face::Caption, &item.text);
         let dot_room = match item.has_dot {
             true => painter.style.scale.size(DOT) as f32 + painter.scaled(DOT_GAP),
@@ -535,10 +649,10 @@ fn counter_width(painter: &Painter, count: &str) -> f32 {
 }
 
 /// Ширина счётчиков замечаний вместе с промежутком после каждого.
-fn counters_width(painter: &Painter, problems: (usize, usize)) -> f32 {
-    let counts = [problems.0, problems.1].into_iter();
-    let widths = (counts.filter(|count| *count > 0))
-        .map(|count| counter_width(painter, &count.to_string()) + painter.scaled(GAP));
+fn counters_width(painter: &Painter, parts: &[ShownPart]) -> f32 {
+    let is_counter = |slot| matches!(slot, StatusSlot::Errors | StatusSlot::Warnings);
+    let widths = (parts.iter().filter(|part| is_counter(part.slot)))
+        .map(|part| counter_width(painter, &part.text) + painter.scaled(GAP));
 
     widths.sum()
 }
@@ -586,22 +700,62 @@ fn work_width(painter: &Painter, work: StatusWork) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, label_check::check_labels};
+    use crate::{
+        draw::{DEFAULT_STYLE, DrawList, Fonts, label_check::check_labels},
+        text::Phrase,
+    };
 
     const HEIGHT: usize = STATUS_BAR_HEIGHT as usize;
 
-    fn view<'a>() -> StatusBarView<'a> {
-        let item = |text: &str, spot| StatusItem {
-            text: text.into(),
-            spot,
-            has_dot: spot == Some(StatusSpot::Language),
-            is_open: false,
+    fn parts() -> Vec<StatusPart> {
+        let path = "src / очень / длинная / директория / файла / main.rs";
+        let language = Phrase::LanguageIs {
+            language: "Rust".into(),
+            server: Some("rust-analyzer".into()),
         };
+        let layout = Phrase::TextLayout {
+            line_break: "LF".into(),
+            has_tabs: false,
+            size: 4,
+        };
+        let part = |slot, phrase: Phrase| StatusPart::new(slot, phrase);
 
+        vec![
+            part(
+                StatusSlot::Position,
+                Phrase::CaretAt {
+                    line: 120,
+                    column: 45,
+                },
+            ),
+            part(StatusSlot::Path, Phrase::ShownPath(path.into())),
+            part(StatusSlot::Errors, Phrase::Number(3)),
+            part(StatusSlot::Warnings, Phrase::Number(12)),
+            part(StatusSlot::Request, Phrase::UntouchedInRequest(128)),
+            part(
+                StatusSlot::UpdateMark,
+                Phrase::VersionNumber("1.0.1".into()),
+            )
+            .clickable(),
+            part(
+                StatusSlot::Selection,
+                Phrase::Selected {
+                    chars: 12,
+                    lines: 1,
+                },
+            ),
+            StatusPart {
+                has_dot: true,
+                ..part(StatusSlot::Language, language).clickable()
+            },
+            part(StatusSlot::Encoding, Phrase::EncodingIs("UTF-8".into())).clickable(),
+            part(StatusSlot::TextLayout, layout),
+        ]
+    }
+
+    fn view(parts: &[StatusPart]) -> StatusBarView<'_> {
         StatusBarView {
-            path: "src / очень / длинная / директория / файла / main.rs",
-            problems: (3, 12),
-            request: Some("!128 не меняет этот файл"),
+            parts: parts.iter().collect(),
             notice: Some(StatusNotice {
                 text: "Ошибка, о которой сказано подробно и поэтому длинно",
                 tone: Tone::Error,
@@ -614,14 +768,6 @@ mod tests {
                 spinner_frame: 0,
                 can_stop: true,
             }),
-            update_mark: Some("1.0.1"),
-            items: vec![
-                item("12 символов", None),
-                item("Rust · rust-analyzer", Some(StatusSpot::Language)),
-                item("UTF-8", Some(StatusSpot::Encoding)),
-                item("LF · 4", None),
-            ],
-            position: "120:45",
         }
     }
 
@@ -659,17 +805,18 @@ mod tests {
     /// счётчики, ход работы и место курсора видны, пока им хватает и всей ширины.
     #[test]
     fn narrow_bar_drops_the_least_important() {
+        let parts = parts();
         let download = StatusWork {
             look: WorkLook::Download,
-            ..view().work.unwrap()
+            ..view(&parts).work.unwrap()
         };
         let with_download = StatusBarView {
             work: Some(download),
-            ..view()
+            ..view(&parts)
         };
         let mut item_counts = Vec::new();
         for width in (360..=1500).rev().step_by(20) {
-            for view in [&view(), &with_download] {
+            for view in [&view(&parts), &with_download] {
                 let texts = texts(view, width);
                 let has = |text: &str| texts.iter().any(|it| it == text);
                 assert!(
@@ -677,29 +824,30 @@ mod tests {
                     "{width}: {texts:?}"
                 );
             }
-            let texts = texts(&view(), width);
-            let shown = view().items;
-            let shown = shown.iter().filter(|item| texts.contains(&item.text));
+            let texts = texts(&view(&parts), width);
+            let items = parts.iter().filter(|part| is_item(part.slot));
+            let shown = items.filter(|item| texts.contains(&item.text.to_string()));
             item_counts.push(shown.count());
         }
         assert!(item_counts.is_sorted_by(|wide, narrow| wide >= narrow));
         assert!(item_counts[0] == 4 && *item_counts.last().unwrap() < 2);
         for width in [20, 60, 130, 200, 300] {
-            texts(&view(), width);
+            texts(&view(&parts), width);
         }
     }
 
     #[test]
     fn parts_are_found_where_they_are_drawn() {
-        let view = view();
+        let parts = parts();
+        let view = view(&parts);
         let (_, layout) =
             with_painter(|painter| StatusBarLayout::new(painter, &view, (1500, HEIGHT)));
         for spot in [
             StatusSpot::Notice,
             StatusSpot::StopWork,
-            StatusSpot::Language,
-            StatusSpot::Encoding,
-            StatusSpot::UpdateMark,
+            StatusSpot::Part(StatusSlot::Language),
+            StatusSpot::Part(StatusSlot::Encoding),
+            StatusSpot::Part(StatusSlot::UpdateMark),
         ] {
             let rect = layout.rect(spot).unwrap();
             let middle = (

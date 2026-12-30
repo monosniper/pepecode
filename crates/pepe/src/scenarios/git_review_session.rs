@@ -8,7 +8,7 @@ use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     harness::Harness,
-    vcs::{REQUEST_LINK, git, git_command, press, review_window, words},
+    vcs::{REQUEST_LINK, git, git_command, git_failure, press, review_window, words},
 };
 use crate::{
     exec::{
@@ -348,7 +348,7 @@ fn request_is_remembered_after_a_refused_switch() {
             number: 77,
             ..first.clone()
         };
-        let review = h.git(|git| std::mem::replace(&mut git.review, Err("нельзя".into())));
+        let review = h.git(|git| std::mem::replace(&mut git.review, Err(git_failure("нельзя"))));
         set_prepared(h, other);
         open_request(h, OTHER_LINK);
         h.git(|git| git.review = review);

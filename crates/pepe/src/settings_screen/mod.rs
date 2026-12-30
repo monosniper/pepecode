@@ -1,9 +1,11 @@
 //! Экран настроек: разделы со строками, вкладка "Клавиши", раздел "Подключения" с карточкой GitLab,
-//! раздел "О программе".
+//! раздел "О программе". Здесь же список языков показанного файла, который открывает строка
+//! состояния.
 //! Изменения отправляются в `Config`, который пишет их в файл настроек и сразу применяет.
 
 mod about;
 mod connections;
+mod file_language;
 mod fonts;
 mod form;
 mod input;
@@ -16,6 +18,7 @@ pub mod view;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use connections::{GitlabState, KeyringInstall, TokenError};
+use file_language::{FileLanguageList, LANGUAGES_AREA};
 use fonts::{CodeFonts, FontList};
 use msg::{GithubCheck, GitlabCheck, SettingsScreenMsg};
 use pepe_lib::{
@@ -50,7 +53,6 @@ use rows::{
 use rules::RulesPage;
 use view::{SCREEN, SettingsKeys, SettingsState, SettingsStateView, SettingsWindow};
 
-use crate::registry::AreaId;
 use crate::{
     config::{
         msg::ConfigMsg,
@@ -71,12 +73,12 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::{ShownFiles, Tabs},
+    registry::AreaId,
     requirements::{
         msg::RequirementsMsg,
         view::{Environment, RequirementRowAction, requirement_rows},
     },
     servers::view::LanguageServer,
-    status::msg::StatusMsg,
     system::{GhLogin, GithubStatus, GitlabStatus, TokenStatus},
     updates::{msg::UpdatesMsg, view::UpdateStatus},
     widget::{
@@ -312,6 +314,8 @@ struct UnsavedToken {
 pub struct SettingsScreen {
     screen: TrackedMap<OpenScreen>,
     focused_field: TrackedMap<FocusedField>,
+    /// Раскрытый список языков показанного файла: он стоит над строкой состояния.
+    file_language: TrackedMap<FileLanguageList>,
     /// Место и размер экрана; сохраняются между открытиями.
     window: TrackedMap<FloatingWindow>,
     /// Карточки стилей подсветки и тема, для которой они собраны.
@@ -339,6 +343,10 @@ views_from_state! { SettingsScreen {
     screen: OpenScreen[id: ()] => { Area(SCREEN), Place(PlaceId { area: SCREEN, parent: SCREEN }), SettingsState(id), SettingsKeys(id) }
     focused_field: FocusedField[id: ()] => { Area(FIELD_AREA), Place(PlaceId { area: FIELD_AREA, parent: SCREEN }) }
     window: FloatingWindow[id: ()] => { SettingsWindow(id) }
+    file_language: FileLanguageList[id: ()] => {
+        Area(LANGUAGES_AREA),
+        Place(PlaceId { area: LANGUAGES_AREA, .. }) = PlaceId::self_placed(LANGUAGES_AREA),
+    }
 } }
 
 impl SettingsScreen {
@@ -507,8 +515,8 @@ impl SettingsScreen {
                     cx.send(ConfigMsg::Store(vec![("gitlab".into(), value)]));
                 }
                 None => {
-                    let message = Phrase::BadGitlabHost(shown(typed_text)).to_string();
-                    cx.send(StatusMsg::Fail(message));
+                    let message = Phrase::BadGitlabHost(shown(typed_text));
+                    cx.tell_failure(UiText::Settings, message);
                     if let Some(screen) = self.screen.get_mut(&(), cx) {
                         screen.gitlab = Some(field);
                     }
@@ -814,10 +822,16 @@ impl Component for SettingsScreen {
                 self.show(LANGUAGES, cx);
                 self.toggle_format(module, cx);
             }
+            SettingsScreenMsg::ChooseFileLanguage(path, item) => {
+                self.open_languages(path, item, cx);
+            }
+            SettingsScreenMsg::FileLanguagePasted(clipboard) => {
+                self.language_pasted(clipboard, cx);
+            }
             SettingsScreenMsg::ShowFileRules(scope) => self.show_rules(scope, cx),
             SettingsScreenMsg::LinkOpened(answer) => {
                 if let Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) = answer {
-                    cx.send(StatusMsg::Fail(error.into()));
+                    cx.tell_failure(UiText::Settings, error);
                 }
             }
             SettingsScreenMsg::RemoteRead(project, answer) => {
@@ -872,6 +886,7 @@ impl Component for SettingsScreen {
             // Показ другой вкладки закрывает экран. Если же закрыли вкладку под ним, экран остаётся
             // над соседней.
             ViewId::ShownFiles(()) => {
+                self.sync_languages(cx);
                 let shown_text = cx
                     .read::<ShownFiles>(&())
                     .and_then(|shown_files| shown_files.active().cloned());
@@ -928,6 +943,9 @@ impl Component for SettingsScreen {
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        if *area == AreaId::FileLanguages {
+            return self.languages_input(input, cx);
+        }
         let is_field = *area == AreaId::SettingsField;
         let focus_visible = match input {
             Input::Action(..) => Some(true),
@@ -990,6 +1008,9 @@ impl Component for SettingsScreen {
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
+        if *area == AreaId::FileLanguages {
+            return self.languages_hit_test(point, now, views);
+        }
         if !matches!(area, AreaId::Settings | AreaId::SettingsField) {
             return None;
         }
@@ -1057,6 +1078,9 @@ impl Component for SettingsScreen {
         views: &ViewReader,
         out: &mut DrawList,
     ) {
+        if *area == AreaId::FileLanguages {
+            return self.languages_paint(now, (style, views), out);
+        }
         if *area != AreaId::Settings {
             return;
         }
@@ -1106,10 +1130,13 @@ impl Component for SettingsScreen {
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<crate::exec::Deadline> {
-        let screen = self.screen.get(&())?;
-        let list_end = (screen.font_list.as_ref()).and_then(|list| list.animation_end(now));
-        let list_end = list_end.max(screen.rules.animation_end(now));
-        let deadline = screen.list_scroll.animation_end(now).max(list_end)?;
+        let screen_end = self.screen.get(&()).and_then(|screen| {
+            let list_end = (screen.font_list.as_ref()).and_then(|list| list.animation_end(now));
+            let list_end = list_end.max(screen.rules.animation_end(now));
+
+            screen.list_scroll.animation_end(now).max(list_end)
+        });
+        let deadline = screen_end.max(self.languages_animation_end(now))?;
 
         Some(crate::exec::Deadline {
             at: deadline,

@@ -18,7 +18,6 @@ use std::{
 use msg::PreviewMsg;
 use pepe_lib::{
     editor::scroll::wheel_of,
-    infra::panics::internal_error,
     platform,
     viewers::{
         kind::ContentKind,
@@ -34,7 +33,7 @@ use pepe_ui::{
         parts::{MarkdownPosition, PreviewSpot, ZoomState},
     },
     keys::Context,
-    text::{Phrase, shown},
+    text::{Phrase, UiText, shown},
 };
 use view::{
     ACTS, DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, PreviewPane, PreviewPaneView, PreviewSelection,
@@ -53,7 +52,6 @@ use crate::{
     },
     panes::view::{ShownFiles, text_area},
     search::view::{Prompt, SearchKind},
-    status::msg::StatusMsg,
     system::ClipboardText,
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -510,12 +508,12 @@ impl Component for Preview {
             } => self.store_parse_result((path, revision), answer, cx),
             PreviewMsg::Browsed { url, answer } => match answer {
                 Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {
-                    cx.send(StatusMsg::Show(Phrase::Opening(shown(url)).to_string()));
+                    cx.tell(UiText::OpenLink, Phrase::Opening(shown(url)));
                 }
                 Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                    cx.send(StatusMsg::Fail(error.into()));
+                    cx.tell_failure(UiText::OpenLink, error);
                 }
-                Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
+                Answer::Failed => cx.tell_failure(UiText::OpenLink, UiText::InternalError),
             },
         }
     }

@@ -5,8 +5,9 @@
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
 
 use crate::{
+    infra::failure::Failure,
     platform::running_commands,
-    text::{UiText, t},
+    text::{Phrase, UiText, shown},
 };
 
 /// Аргументы команды, которая сравнивает деревья `old` и `new`; вывод разбирает `tree_changes`.
@@ -105,7 +106,7 @@ const BACKGROUND_COMMANDS: [&str; 2] = ["cat-file", "fsmonitor--daemon"];
 
 /// Убирает замок индекса, который оставил убитый git. Ошибка - в рабочей копии `toplevel` ещё
 /// работает другая команда git, и замок может быть её.
-pub fn release_index(toplevel: &Path, git_dir: &Path) -> Result<(), String> {
+pub fn release_index(toplevel: &Path, git_dir: &Path) -> Result<(), Failure> {
     let lock = git_dir.join("index.lock");
     if lock.symlink_metadata().is_err() {
         return Ok(());
@@ -118,11 +119,11 @@ pub fn release_index(toplevel: &Path, git_dir: &Path) -> Result<(), String> {
     let is_abandoned = running_commands("git", toplevel)
         .is_some_and(|commands| commands.iter().all(is_background));
     if !is_abandoned {
-        return Err(t(UiText::GitStillRunning).to_owned());
+        return Err(UiText::GitStillRunning.into());
     }
     match fs::remove_file(&lock) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
-            Err(format!("{}: {error}", lock.display()))
+            Err(Failure::from(error).of(Phrase::ShownPath(shown(lock.display()))))
         }
         _ => Ok(()),
     }
@@ -160,8 +161,8 @@ mod tests {
         while running_commands("git", &root).unwrap().is_empty() {
             std::thread::yield_now();
         }
-        let refusal = t(UiText::GitStillRunning).to_owned();
-        assert_eq!(release_index(&root, &git_dir), Err(refusal));
+        let refusal = UiText::GitStillRunning;
+        assert_eq!(release_index(&root, &git_dir), Err(refusal.into()));
         assert!(lock.exists());
         drop(hashing.stdin.take());
         hashing.wait().unwrap();

@@ -1,3 +1,4 @@
+use pepe_lib::infra::failure::Failure;
 use std::path::PathBuf;
 
 use pepe_ui::draw::parts::ZoomState;
@@ -74,7 +75,7 @@ pub enum ViewerContentView {
     },
     Archive {
         /// Сколько файлов в архиве или почему он не прочитан; `None` - список ещё читается.
-        count: Option<Result<usize, String>>,
+        count: Option<Result<usize, Failure>>,
         /// Верх видимой части списка в строках.
         top: f64,
         /// Надпись на кнопке распаковки.

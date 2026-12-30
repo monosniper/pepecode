@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-use pepe_lib::infra::process::LOCAL_TIMEOUT;
+use pepe_lib::infra::{failure::Failure, process::LOCAL_TIMEOUT};
 use pepe_ui::{
+    draw::parts::Tone,
     git_status::GitStatus,
     text::{Phrase, UiText, shown, t},
 };
@@ -15,18 +16,18 @@ use super::{
 };
 use crate::{
     exec::{
-        Cx, Reply,
+        ComponentId, Cx, Reply,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
         Popup,
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
-    status::msg::StatusMsg,
+    status::msg::{Notice, Origin, OutputAction, ShownOutput, StatusMsg},
     system::{ClipboardRead, System, UserResult},
     vcs::{
         Vcs,
-        msg::{GitWrite, OutputAction, OutputState, VcsMsg, WriteResult},
+        msg::{GitWrite, VcsMsg, WriteResult},
     },
 };
 
@@ -64,10 +65,10 @@ fn task_key(branch: &str) -> Option<&str> {
     })
 }
 
-fn last_commit(system: &dyn System, root: &Path) -> Result<LastCommit, String> {
+fn last_commit(system: &dyn System, root: &Path) -> Result<LastCommit, Failure> {
     let git = |arguments: &[&str]| system.git(root, arguments, LOCAL_TIMEOUT);
     let Ok(hash) = git(&["rev-parse", "--verify", "-q", "HEAD"]) else {
-        return Err(t(UiText::NoCommitsYet).into());
+        return Err(UiText::NoCommitsYet.into());
     };
     let containing = [
         "for-each-ref",
@@ -114,12 +115,12 @@ impl Changes {
     /// Коммитит то, что в индексе, с набранным сообщением.
     pub(super) fn commit(&mut self, then_push: bool, cx: &mut Cx<Self>) {
         if let Some(refusal) = self.commit_refusal() {
-            return cx.send(StatusMsg::Show(t(refusal).into()));
+            return cx.tell(UiText::WorkCommitting, refusal);
         }
         let Some(message) = self.written_message() else {
             self.focus_part(Part::Message, cx);
 
-            return cx.send(StatusMsg::Show(t(UiText::NoCommitMessage).into()));
+            return cx.refuse(UiText::NoCommitMessage);
         };
         let request = CommitRequest {
             message,
@@ -197,23 +198,25 @@ impl Changes {
                 return self.commit_created(request, cx);
             }
             Reply::Answered(Ok(UserResult::Stopped)) => {
-                return cx.send(StatusMsg::Show(t(UiText::OperationStopped).into()));
+                return cx.tell(UiText::WorkCommitting, UiText::OperationStopped);
             }
             Reply::Answered(Ok(UserResult::Refused { output, log })) => {
                 (output.parse::<f64>().ok(), log)
             }
-            Reply::Answered(Err(error)) => (None, error),
+            Reply::Answered(Err(error)) => {
+                return cx.tell_failure(UiText::WorkCommitting, error.of(UiText::CommitFailed));
+            }
             Reply::Withdrawn | Reply::ServiceReset => return,
         };
         let Some(seconds) = seconds else {
-            let state = OutputState::of_git(UiText::CommitFailed, &log);
+            let output = ShownOutput::new(UiText::CommitFailed, log);
 
-            return cx.send(VcsMsg::ShowOutput(state));
+            return cx.send(StatusMsg::ShowOutput(output));
         };
         self.refused_commit = Some(request);
         let action = |label, make_msg| OutputAction { label, make_msg };
-        cx.send(VcsMsg::ShowOutput(OutputState {
-            detail: Phrase::Lasted(seconds).to_string(),
+        cx.send(StatusMsg::ShowOutput(ShownOutput {
+            aside: Some(Phrase::Lasted(seconds).into()),
             note: Some(UiText::CommitKept),
             actions: vec![
                 action(UiText::RepeatCommit, || {
@@ -229,15 +232,13 @@ impl Changes {
                     .into()
                 }),
             ],
-            ..OutputState::of_git(UiText::CommitRefusedByHook, &log)
+            ..ShownOutput::new(UiText::CommitRefusedByHook, log)
         }));
     }
 
     fn commit_created(&mut self, request: CommitRequest, cx: &mut Cx<Self>) {
         let subject = request.message.lines().next().unwrap_or_default();
-        cx.send(StatusMsg::Done(
-            Phrase::Committed(shown(subject)).to_string(),
-        ));
+        cx.tell_done(UiText::WorkCommitting, Phrase::Committed(shown(subject)));
         // Пока шёл коммит, сообщение могли начать заново: чужое не стирается.
         if self.written_message().as_deref() == Some(&*request.message) {
             self.set_message(self.prefix.clone(), cx);
@@ -284,7 +285,7 @@ impl Changes {
             return cx.refuse(UiText::NoRepository);
         };
         if repository.operation.is_some() {
-            return cx.send(StatusMsg::Show(t(UiText::FinishOperation).into()));
+            return cx.refuse(UiText::FinishOperation);
         }
         let root = repository.toplevel.clone();
         let query = Query::new(WorkQueue::Git, move |system| last_commit(system, &root));
@@ -301,18 +302,23 @@ impl Changes {
     pub(super) fn last_commit_received(
         &mut self,
         request: LastCommitRequest,
-        answer: Answer<Result<LastCommit, String>>,
+        answer: Answer<Result<LastCommit, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let commit = match answer {
             Answer::Cached(Ok(commit)) | Answer::Fresh(Ok(commit)) => commit,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.send(StatusMsg::Show(error));
+                let origin = Origin::new(ComponentId::Changes, UiText::WorkCommitting);
+
+                return cx.tell_notice(Notice {
+                    tone: Tone::Plain,
+                    ..Notice::failure(origin, error)
+                });
             }
             Answer::Failed => return,
         };
         if (request.expected_hash).is_some_and(|expected_hash| expected_hash != commit.hash) {
-            return cx.send(StatusMsg::Show(t(UiText::NotLastCommit).into()));
+            return cx.refuse(UiText::NotLastCommit);
         }
         match request.purpose {
             LastCommitPurpose::Amend if commit.is_pushed => {
@@ -336,7 +342,7 @@ impl Changes {
             }
             LastCommitPurpose::Amend => self.amend(cx),
             LastCommitPurpose::Undo if commit.is_pushed => {
-                cx.send(StatusMsg::Show(t(UiText::CommitAlreadyPushed).into()));
+                cx.refuse(UiText::CommitAlreadyPushed);
             }
             LastCommitPurpose::Undo => self.undo_commit(commit, cx),
         }
@@ -399,10 +405,14 @@ impl Changes {
                 if let Some(messages) = &mut self.past_messages {
                     messages.retain(|past_message| *past_message != message);
                 }
-                cx.send(StatusMsg::Done(t(UiText::CommitUndone).into()));
+                cx.tell_done(UiText::WorkCommitting, UiText::CommitUndone);
             }
-            Reply::Answered(Ok(UserResult::Refused { log, .. }) | Err(log)) => {
-                cx.send(StatusMsg::Fail(log));
+            Reply::Answered(Ok(UserResult::Refused { log, .. })) => cx.tell_failure(
+                UiText::WorkCommitting,
+                Failure::new(UiText::CommitNotUndone, log),
+            ),
+            Reply::Answered(Err(error)) => {
+                cx.tell_failure(UiText::WorkCommitting, error.of(UiText::CommitNotUndone));
             }
             Reply::Answered(Ok(UserResult::Stopped)) | Reply::Withdrawn | Reply::ServiceReset => {}
         }
@@ -532,7 +542,7 @@ impl Changes {
                 self.edit_message(cx, |message, _, _, _| message.insert(text));
             }
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
+            Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
         }
     }
 }

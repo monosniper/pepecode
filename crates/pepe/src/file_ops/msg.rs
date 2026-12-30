@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use pepe_lib::files::{file_moves::Transfer, file_undo::FileOpResult};
+use pepe_lib::{
+    files::{file_moves::Transfer, file_undo::FileOpResult},
+    infra::failure::Failure,
+};
 
 use crate::{
     exec::{Reply, work::Answer},
@@ -37,12 +40,12 @@ pub enum FileOpsMsg {
     /// Места переноса проверены; вместо переноса может прийти причина отказа.
     TransferPlan {
         name: Option<NameFieldNumber>,
-        answer: Answer<Result<Transfer, String>>,
+        answer: Answer<Result<Transfer, Failure>>,
     },
     /// Работа с диском кончилась; `name` - поле имени, которое её просило.
     Done {
         name: Option<NameFieldNumber>,
-        answer: Answer<Result<FileOpResult, String>>,
+        answer: Answer<Result<FileOpResult, Failure>>,
     },
     /// Отмена (`is_undo`) или повтор кончились.
     Undone {

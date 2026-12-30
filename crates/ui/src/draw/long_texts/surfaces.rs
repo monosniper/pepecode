@@ -29,7 +29,7 @@ use crate::{
     markdown,
     picture::Picture,
     table::TableColumns,
-    text::UiText,
+    text::{Phrase, UiText},
 };
 
 /// Окно, в котором части рисуются по одной.
@@ -1570,19 +1570,29 @@ fn signature(stage: &mut Stage, text: &str) {
 }
 
 fn status_bar(stage: &mut Stage, text: &str) {
-    let item = |spot, has_dot| StatusItem {
-        text: text.into(),
-        spot,
-        has_dot,
-        is_open: false,
+    let part = |slot| StatusPart {
+        has_dot: slot == StatusSlot::Language,
+        ..StatusPart::new(slot, Phrase::ShownPath(text.into())).clickable()
     };
+    let parts = [
+        StatusSlot::Path,
+        StatusSlot::Errors,
+        StatusSlot::Warnings,
+        StatusSlot::Request,
+        StatusSlot::UpdateMark,
+        StatusSlot::Selection,
+        StatusSlot::Language,
+        StatusSlot::Encoding,
+        StatusSlot::TextLayout,
+        StatusSlot::Viewer,
+        StatusSlot::Position,
+    ]
+    .map(part);
     let height = stage.style.scale.size(STATUS_BAR_HEIGHT);
     let width = stage.window.0;
     for look in [WorkLook::Ring, WorkLook::Download] {
         let view = StatusBarView {
-            path: text,
-            problems: (usize::MAX, usize::MAX),
-            request: Some(text),
+            parts: parts.iter().collect(),
             notice: Some(StatusNotice {
                 text,
                 tone: Tone::Error,
@@ -1595,13 +1605,6 @@ fn status_bar(stage: &mut Stage, text: &str) {
                 spinner_frame: 0,
                 can_stop: true,
             }),
-            update_mark: Some(text),
-            items: vec![
-                item(None, false),
-                item(Some(StatusSpot::Language), true),
-                item(Some(StatusSpot::Encoding), false),
-            ],
-            position: text,
         };
         stage.frame(|painter| {
             painter.part(area((width, height)), |painter| {
@@ -1767,8 +1770,7 @@ fn toasts(stage: &mut Stage, text: &str) {
         icon,
     });
     let toast = |note, buttons| Toast {
-        icon: Icon::Error,
-        tone: ToastTone::Error,
+        tone: Tone::Error,
         title: text,
         note,
         buttons,

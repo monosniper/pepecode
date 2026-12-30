@@ -1,4 +1,5 @@
-//! Окошко с выводом git или хука: шапка с итогом, вывод, который листается, и действия.
+//! Окошко с выводом программы и с подробностями сообщения: шапка с итогом, вывод, который листается,
+//! и действия.
 
 use std::time::Instant;
 
@@ -7,11 +8,11 @@ use pepe_ui::{
         DrawList, UiStyle,
         parts::{OutputLayout, OutputSpot, OutputWindow, Painter},
     },
-    text::t,
+    text::{Wording, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::{Vcs, msg::OutputState};
+use super::{Status, msg::ShownOutput, view::STATUS_AREA};
 use crate::{
     config::view::Style,
     exec::{
@@ -22,7 +23,6 @@ use crate::{
             Window,
         },
     },
-    status::view::STATUS_AREA,
     widget::{
         list::{ListScroll, Rows},
         with_measuring_pen,
@@ -30,8 +30,8 @@ use crate::{
 };
 
 pub(super) const OUTPUT_AREA: AreaKey = AreaKey {
-    component: ComponentId::Vcs,
-    area: AreaId::GitOutput,
+    component: ComponentId::Status,
+    area: AreaId::Output,
 };
 
 const ACTIONS: &[KeyAction] = &[
@@ -49,7 +49,8 @@ const ACTIONS: &[KeyAction] = &[
 
 /// Открытое окошко.
 pub(super) struct Output {
-    state: OutputState,
+    shown: ShownOutput,
+    lines: Vec<String>,
     scroll: ListScroll,
     focus: Option<usize>,
 }
@@ -57,15 +58,17 @@ pub(super) struct Output {
 impl Output {
     /// `now` - когда рисуют окошко: пока вывод листается, первая строка меняется.
     fn with<R>(&self, now: Option<Instant>, callback: impl FnOnce(&OutputWindow) -> R) -> R {
-        let labels = self.state.actions.iter().map(|it| t(it.label).to_owned());
+        let labels = self.shown.actions.iter().map(|it| t(it.label).to_owned());
         let labels: Vec<String> = labels.collect();
+        let title = self.shown.title.to_string();
+        let aside = (self.shown.aside.as_ref()).map_or_else(String::new, Wording::to_string);
 
         callback(&OutputWindow {
-            title: &self.state.title,
-            detail: &self.state.detail,
-            lines: &self.state.lines,
+            title: &title,
+            detail: &aside,
+            lines: &self.lines,
             first_line: now.map_or(0, |now| self.scroll.drawn_top(now).round() as usize),
-            note: self.state.note.map_or("", t),
+            note: self.shown.note.map_or("", t),
             buttons: &labels,
             focus: self.focus,
         })
@@ -117,10 +120,11 @@ impl ComputeView<Place> for Output {
     }
 }
 
-impl Vcs {
-    pub(super) fn show_output(&mut self, state: OutputState, cx: &mut Cx<Self>) {
+impl Status {
+    pub(super) fn show_output(&mut self, shown: ShownOutput, cx: &mut Cx<Self>) {
         let output = Output {
-            state,
+            lines: shown.text.lines().map(str::to_owned).collect(),
+            shown,
             scroll: ListScroll::default(),
             focus: None,
         };
@@ -138,7 +142,7 @@ impl Vcs {
 
     fn output_rows(&self, cx: &Cx<Self>) -> Rows<'static> {
         Rows::Even {
-            count: (self.output.get(&())).map_or(0, |output| output.state.lines.len()),
+            count: (self.output.get(&())).map_or(0, |output| output.lines.len()),
             page: self.output_page(cx),
         }
     }
@@ -162,7 +166,7 @@ impl Vcs {
         let Some(output) = self.output.remove(&(), cx) else {
             return;
         };
-        if let Some(action) = output.state.actions.get(button) {
+        if let Some(action) = output.shown.actions.get(button) {
             cx.send((action.make_msg)());
         }
     }
@@ -172,7 +176,7 @@ impl Vcs {
         let Some(output) = self.output.get(&()) else {
             return;
         };
-        let (count, focus) = (output.state.actions.len(), output.focus);
+        let (count, focus) = (output.shown.actions.len(), output.focus);
         match action {
             KeyAction::CommonCancel => _ = self.output.remove(&(), cx),
             KeyAction::ListUp => self.scroll_output(-1.0, cx),
@@ -216,7 +220,7 @@ impl Vcs {
             Input::Wheel { delta, phase, .. } => self.output_wheel((delta, phase), cx),
             Input::Pointer {
                 button: Button::Left,
-                spot: HitSpot::GitOutput(spot),
+                spot: HitSpot::Output(spot),
                 ..
             } => match spot {
                 OutputSpot::Close => _ = self.output.remove(&(), cx),
@@ -237,7 +241,7 @@ impl Vcs {
 
         Some(match spot {
             Some(spot) => HitInfo {
-                spot: HitSpot::GitOutput(spot),
+                spot: HitSpot::Output(spot),
                 cursor_icon: match spot {
                     OutputSpot::Lines => CursorIcon::Default,
                     _ => CursorIcon::Pointer,
@@ -256,7 +260,7 @@ impl Vcs {
         out: &mut DrawList,
     ) {
         let hovered = match views.hovered_spot(&OUTPUT_AREA) {
-            Some(HitSpot::GitOutput(spot)) => Some(spot),
+            Some(HitSpot::Output(spot)) => Some(spot),
             _ => None,
         };
         let fonts = views.fonts();

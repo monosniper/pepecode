@@ -3,10 +3,13 @@
 
 use std::time::Instant;
 
-use pepe_lib::vcs::{
-    git::parse_merge_request,
-    merge_requests::{InfoRefusal, PreparedRequest, RequestInfo, plain_link},
-    remote::{RemoteRefusal, refusal},
+use pepe_lib::{
+    infra::failure::Failure,
+    vcs::{
+        git::parse_merge_request,
+        merge_requests::{InfoRefusal, PreparedRequest, RequestInfo, plain_link},
+        remote::{RemoteRefusal, refusal},
+    },
 };
 use pepe_ui::{
     draw::{
@@ -39,10 +42,7 @@ use crate::{
     },
     layout::view::WINDOW_BACKGROUND,
     settings_screen::msg::SettingsScreenMsg,
-    status::{
-        msg::StatusMsg,
-        view::{next_spinner_frame, spinner_frame},
-    },
+    status::view::{next_spinner_frame, spinner_frame},
     system::ClipboardRead,
     widget::{
         concat_actions,
@@ -449,12 +449,12 @@ impl Vcs {
 
     pub(super) fn request_prepared(
         &mut self,
-        answer: Answer<Result<PreparedRequest, String>>,
+        answer: Answer<Result<PreparedRequest, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => Err(pepe_lib::infra::panics::internal_error().to_owned()),
+            Answer::Failed => Err(UiText::InternalError.into()),
         };
         let popup = self.requests.get_mut(&(), cx);
         let Some(download) = popup.and_then(|popup| popup.download.as_mut()) else {
@@ -487,7 +487,7 @@ impl Vcs {
             }
             Err(error) => {
                 download.is_running = false;
-                let refusal = Refusal::of(&error);
+                let refusal = Refusal::of(&error.raw_text());
                 let is_told = matches!(download.title, RequestTitle::Refused(_))
                     && matches!(refusal, Refusal::NoAccess | Refusal::NoConnection);
                 // О той же беде уже сказано в строке; Enter скачивает снова.
@@ -631,7 +631,7 @@ impl Vcs {
                 });
             }
             Ok(_) => {}
-            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
+            Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
         }
     }
 

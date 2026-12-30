@@ -15,6 +15,10 @@ mod pointer;
 pub mod view;
 mod visibility;
 
+use crate::disk::msg::DiskMsg;
+use crate::status::msg::StatusEvent;
+use crate::status::view::{StatusParts, StatusSubject};
+use pepe_ui::draw::parts::StatusSlot;
 use std::{
     collections::{HashMap, VecDeque},
     ops::Range,
@@ -131,6 +135,7 @@ views_from_state! { Texts {
         Caret(path),
         Journal(path),
         TextViewState(path),
+        StatusParts((ComponentId::Texts, StatusSubject::File(path))),
         Area(AreaKey { component: ComponentId::Texts, area: AreaId::Text(path) }),
     }
     viewer_places: ViewerPlace[path: PathBuf] => {
@@ -326,6 +331,17 @@ impl Component for Texts {
     /// остаётся тем же. Когда сменился `.editorconfig`, отступы открытых файлов читаются заново.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
+            Event::Status(StatusEvent::PartChosen {
+                component: ComponentId::Texts,
+                slot: StatusSlot::Encoding,
+                place,
+            }) => {
+                let at = Point {
+                    x: place.x,
+                    y: place.y + cx.style().line() as f64,
+                };
+                cx.send(DiskMsg::Encoding { at });
+            }
             Event::Disk(DiskEvent::Written {
                 path,
                 failure: Some(_),

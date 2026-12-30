@@ -75,7 +75,7 @@
 
 # diagnostics.15.15 клавиша не снимает подсказку замечания
 @ diag/mod.rs
-             Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => {
+             Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => {
 -                _ = self.hovered_problem.remove(&(), cx)
              }
 
@@ -98,8 +98,8 @@
 
 # diagnostics.15.19 запаниковавший прогон держит очередь
 @ diag/checks.rs
--            Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
-+            Answer::Failed => return cx.send(StatusMsg::Fail(internal_error().into())),
+-            Answer::Failed => cx.tell_failure(UiText::SectionChecks, UiText::InternalError),
++            Answer::Failed => return cx.tell_failure(UiText::SectionChecks, UiText::InternalError),
 
 # diagnostics.15.20 волна не рисуется во вкладках
 @ panes/tab_bar.rs

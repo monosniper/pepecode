@@ -56,6 +56,18 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             text: words(text),
             reason: words(text)
         },
+        RenamedTo {
+            old: text.into(),
+            new: text.into()
+        },
+        FileNames([text.into(), text.into()].into()),
+        CommitSubject(text.into()),
+        TextUntouched(words(text)),
+        Several(
+            [1, 2]
+                .map(|_| Wording::from(Phrase::OfFile(text.into())))
+                .into()
+        ),
         ErrorAtLine(COUNT),
         NotRegularFile(text.into()),
         AndMore(COUNT),
@@ -159,7 +171,11 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
         NoSuchLanguage(text.into()),
         ReversedPatternRange(text.into(), text.into()),
         RuleSkipped(words(text)),
-        EarlierRule(text.into()),
+        AddedRule {
+            pattern: text.into(),
+            language: text.into(),
+            earlier: Some(text.into())
+        },
         LanguageListNote {
             accept: text.into(),
             close: text.into(),
@@ -227,6 +243,30 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             page: COUNT,
             pages: COUNT
         },
+        Number(COUNT),
+        ShownPath(text.into()),
+        LanguageIs {
+            language: text.into(),
+            server: Some(text.into())
+        },
+        EncodingIs(text.into()),
+        TextLayout {
+            line_break: "CRLF".into(),
+            has_tabs: true,
+            size: COUNT
+        },
+        CaretAt {
+            line: COUNT,
+            column: COUNT
+        },
+        PictureFacts {
+            width: COUNT,
+            height: COUNT,
+            video: Some(text.into()),
+            percent: Some(COUNT)
+        },
+        ContentInLfs(text.into()),
+        VersionNumber(text.into()),
         Selected {
             chars: COUNT,
             lines: COUNT
@@ -436,6 +476,7 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             program: text.into(),
             megabytes: COUNT
         },
+        SvgNotParsedAt(text.into()),
         PictureTooBig {
             width: COUNT,
             height: COUNT

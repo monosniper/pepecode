@@ -32,7 +32,6 @@ use crate::{
         Popup,
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
-    status::msg::StatusMsg,
     system::{InstallResult, Installable, Requirement},
     texts::view::Text,
 };
@@ -337,7 +336,7 @@ impl Requirements {
                 answer_question(question, RequirementAnswer::Installed, cx);
             }
             InstallResult::Failed(error) => {
-                cx.send(StatusMsg::Fail(error.of(UiText::NotInstalled).into()));
+                cx.tell_failure(UiText::Install, error.of(UiText::NotInstalled));
                 answer_question(question, RequirementAnswer::Declined, cx);
             }
             InstallResult::Terminal(command) => {
@@ -505,16 +504,14 @@ impl Component for Requirements {
                     Some(path) => path.display().to_string(),
                     None => requirement.install.clone(),
                 };
-                cx.send(StatusMsg::Done(
-                    Phrase::CopiedText(shown(&text)).to_string(),
-                ));
+                cx.tell_done(UiText::Install, Phrase::CopiedText(shown(&text)));
                 cx.copy(text);
             }
             RequirementsMsg::CheckResult(answer) => self.apply_report(answer, cx),
             RequirementsMsg::DialogAnswered(reply) => self.dialog_answered(reply, cx),
             RequirementsMsg::Installed(number, answer) => self.install_finished(number, answer, cx),
             RequirementsMsg::Browsed(work::Answer::Fresh(Err(error))) => {
-                cx.send(StatusMsg::Fail(error.into()))
+                cx.tell_failure(UiText::Install, error)
             }
             RequirementsMsg::Browsed(_) => {}
         }

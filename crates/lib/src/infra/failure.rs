@@ -46,6 +46,14 @@ impl Failure {
         Failure::new(text(texts.collect()), details.join("\n"))
     }
 
+    /// Неудача из всех `failures`, которые перечислены подряд.
+    pub fn several(failures: &[Failure]) -> Self {
+        match failures {
+            [failure] => failure.clone(),
+            _ => Failure::joined(failures, Phrase::Several),
+        }
+    }
+
     /// Записывает подробности в журнал, если они есть.
     pub fn log_detail(&self) {
         if self.detail.is_some() {
@@ -58,6 +66,13 @@ impl Failure {
         self.log_detail();
 
         self.text
+    }
+
+    /// Сырой текст, а без него - слова: для места, которое показывает вывод программы.
+    pub fn raw_text(&self) -> String {
+        let detail = self.detail.as_deref();
+
+        detail.map_or_else(|| self.to_string(), str::to_owned)
     }
 
     /// Слова и подробности одной строкой: для журнала.

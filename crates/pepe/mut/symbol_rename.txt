@@ -43,7 +43,7 @@
 
 # symbol_rename.9 отмена в предпросмотре правит файлы
 @ symbol_rename/preview.rs
--            CANCEL => cx.send(StatusMsg::Clear),
+-            CANCEL => super::withdraw_message(cx),
 +            CANCEL => self.prepare(preview.plan, own_caret, cx),
 
 # symbol_rename.10 сменившийся текст не останавливает остальные правки

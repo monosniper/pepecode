@@ -15,6 +15,8 @@ Ctrl+Alt+D | вкладки: a.php*+; курсоры: 2:4; подсветка:; 
 Ctrl+Shift+D | вкладки: a.php*+; курсоры: 2:4; подсветка:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+Alt+Shift+D | вкладки: a.php*+; курсоры: 2:4; подсветка:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+Super+D | вкладки: a.php*+; курсоры: 2:4; подсветка:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+E | статус: ошибок с подробностями не было
+Ctrl+Alt+Shift+E | статус: ошибок с подробностями не было
 Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false

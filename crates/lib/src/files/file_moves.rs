@@ -16,7 +16,7 @@ use crate::{
         file_undo::{UndoStep, fingerprint},
     },
     infra::failure::Failure,
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, shown},
 };
 
 /// Что делать с занятым или свободным местом назначения.
@@ -87,17 +87,17 @@ impl Transfer {
 }
 
 /// Отказ положить директорию в неё саму.
-fn into_itself(copy: bool) -> &'static str {
+fn into_itself(copy: bool) -> UiText {
     match copy {
-        true => t(UiText::CannotCopyIntoItself),
-        false => t(UiText::CannotMoveIntoItself),
+        true => UiText::CannotCopyIntoItself,
+        false => UiText::CannotMoveIntoItself,
     }
 }
 
 /// Места назначения для `paths` при переносе или копировании (`copy`) в директорию `dir`. Путь внутри
 /// другого из `paths` идёт вместе с ним. Перенос в ту же директорию пропускается, а копия в той же директории
 /// получает имя копии. `Err` - директорию пытаются положить в неё саму или в её поддиректорию.
-pub fn plan(paths: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<TransferItem>, &'static str> {
+pub fn plan(paths: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<TransferItem>, UiText> {
     let top_paths = paths.iter().filter(|path| {
         !paths
             .iter()
@@ -350,7 +350,7 @@ pub fn transfer_one(
     copy: bool,
     undo: &mut Vec<UndoStep>,
     trash: &dyn Trash,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, Failure> {
     let place = |from: &Path, to: &Path| match copy {
         true => copy_all(from, to, false).map_err(MoveError::NotMoved),
         false => move_one(from, to),
@@ -365,7 +365,7 @@ fn transfer_with(
     copy: bool,
     (undo, trash): (&mut Vec<UndoStep>, &dyn Trash),
     place: impl FnOnce(&Path, &Path) -> Result<(), MoveError>,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, Failure> {
     let is_dir = job.from.is_dir();
     let (real_from, real_to) = (real_path(&job.from), real_path(&job.to));
     // Директория назначения может лежать внутри копируемой и под другим именем, через ссылку.
@@ -374,7 +374,7 @@ fn transfer_with(
         .zip(real_to.as_ref())
         .is_some_and(|(from, to)| to.parent().is_some_and(|dir| dir.starts_with(from)));
     if is_into_itself && job.policy != CollisionPolicy::Skip {
-        return Err(into_itself(copy).to_owned());
+        return Err(into_itself(copy).into());
     }
     // Переносимое лежит внутри того, что занимает место: вместе с ним оно ушло бы в корзину.
     let is_inside_taken = job.from.starts_with(&job.to)
@@ -382,7 +382,7 @@ fn transfer_with(
             .zip(real_to)
             .is_some_and(|(from, to)| from.starts_with(to));
     if job.policy == CollisionPolicy::Replace && is_inside_taken {
-        return Err(Phrase::Exists(shown(crate::infra::util::name(&job.to))).to_string());
+        return Err(Phrase::Exists(shown(crate::infra::util::name(&job.to))).into());
     }
     let mut replaced_id = None;
     let destination = match job.policy {
@@ -402,7 +402,7 @@ fn transfer_with(
     };
     // Место могли занять уже после проверки: затирать его нельзя.
     if is_taken(&job.from, &destination) {
-        return Err(Phrase::Exists(shown(crate::infra::util::name(&destination))).to_string());
+        return Err(Phrase::Exists(shown(crate::infra::util::name(&destination))).into());
     }
     let result = place(&job.from, &destination);
     match (&result, copy) {
@@ -428,9 +428,9 @@ fn transfer_with(
     match result {
         Ok(()) => Ok(Some(destination)),
         Err(MoveError::NotMoved(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
-            Err(Phrase::Exists(shown(crate::infra::util::name(&destination))).to_string())
+            Err(Phrase::Exists(shown(crate::infra::util::name(&destination))).into())
         }
-        Err(error) => Err(error.failure(&job.from).into()),
+        Err(error) => Err(error.failure(&job.from)),
     }
 }
 
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn plan_refuses_a_folder_into_itself_and_skips_what_is_already_there() {
         let into_self = plan(&paths(&["/p/src"]), Path::new("/p/src/app"), false);
-        assert_eq!(into_self, Err("директорию нельзя перенести в неё саму"));
+        assert_eq!(into_self, Err(UiText::CannotMoveIntoItself));
         assert!(plan(&paths(&["/p/src"]), Path::new("/p/src"), true).is_err());
         // Перенос в ту же директорию ничего не делает, а копия в ней получает имя копии.
         assert_eq!(
@@ -603,7 +603,7 @@ mod tests {
             copy_and_remove(from, to, |_| Err(io::Error::other("источник занят")))
         };
         let error = transfer_with(&job, false, (&mut steps, &trash), place).unwrap_err();
-        assert!(error.contains("не до конца"), "{error}");
+        assert!(error.full_text().contains("не до конца"), "{error}");
         assert!(job.to.join("inner/a.rs").exists(), "копия полная");
         // Корзина хранит убранное по имени: копия ложится рядом с прежним файлом.
         fs::rename(trash.folder.join("dst"), trash.folder.join("old")).unwrap();
@@ -672,7 +672,7 @@ mod tests {
             make_special(&job.from.join("inner/s")).unwrap();
             let mut steps = Vec::new();
             let error = transfer_one(&job, true, &mut steps, &trash).unwrap_err();
-            assert_eq!(error, ERROR);
+            assert_eq!(error.to_string(), ERROR);
             assert_eq!(fs::read_to_string(&job.to).unwrap(), "old");
             assert_eq!(steps, []);
             // Корзина не вернула файл сразу: его вернёт отмена.
@@ -681,7 +681,7 @@ mod tests {
                 ..trash
             };
             let error = transfer_one(&job, true, &mut steps, &closed_trash).unwrap_err();
-            assert_eq!(error, ERROR);
+            assert_eq!(error.to_string(), ERROR);
             assert!(!job.to.exists(), "остаток копии удалён");
             let trash = FolderTrash {
                 place: job.to.clone(),
@@ -730,7 +730,7 @@ mod tests {
         for copy in [true, false] {
             let jobs = check(plan(std::slice::from_ref(&source), &link, copy).unwrap());
             let result = transfer_one(&jobs[0], copy, &mut Vec::new(), &NoTrash);
-            assert_eq!(result, Err(into_itself(copy).to_owned()));
+            assert_eq!(result, Err(into_itself(copy).into()));
             assert_eq!(fs::read_dir(source.join("inner")).unwrap().count(), 0);
         }
         // Ссылку на директорию можно положить в саму директорию: копируется ссылка, а не содержимое.
@@ -818,7 +818,7 @@ mod tests {
 
             move_one(from, to)
         });
-        assert_eq!(result, Err(Phrase::Exists("b".into()).to_string()));
+        assert_eq!(result, Err(Phrase::Exists("b".into()).into()));
         assert_eq!(undo, []);
         assert_eq!(fs::read_to_string(&to).unwrap(), "чужой");
         assert_eq!(fs::read_to_string(&from).unwrap(), "свой");

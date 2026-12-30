@@ -26,10 +26,9 @@
 @ formatting/mod.rs
 -        let lines = lines.filter(|_| formats_ranges(&source, language, &cx.views()));
 
-# formatting.06 уведомление само не закрывается
-@ formatting/toast.rs
--        closes_at: Some(now + TOAST_TIME),
-+        closes_at: Some(now + TOAST_TIME * 100),
+# formatting.06 прежнее уведомление о файле остаётся при новой просьбе
+@ formatting/mod.rs
+-        cx.send(StatusMsg::Withdraw(origin(&path)));
 
 # formatting.07 последняя строка выделения без символов тоже считается
 @ formatting/view.rs
@@ -38,7 +37,7 @@
 
 # formatting.08 о записи без форматирования не сказано
 @ formatting/mod.rs
--            cx.send(StatusMsg::Fail(note));
+-            cx.tell_notice(Notice::failure(origin(path), note));
 +            drop(note);
 
 # formatting.09 раскрытое форматирование не сворачивается

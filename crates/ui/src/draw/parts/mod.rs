@@ -138,8 +138,8 @@ pub use settings::view::{
 pub use settings::{SettingsLayout, SettingsSpot};
 pub use spinner::{SPINNER_FRAMES, spinner};
 pub use status::{
-    STATUS_BAR_HEIGHT, StatusBarLayout, StatusBarView, StatusItem, StatusNotice, StatusSpot,
-    StatusWork, Tone, WorkLook,
+    STATUS_BAR_HEIGHT, StatusBarLayout, StatusBarView, StatusNotice, StatusPart, StatusSlot,
+    StatusSpot, StatusWork, Tone, WorkLook,
 };
 pub use table::{TableText, table_page_rows};
 pub use tabs::{
@@ -148,7 +148,7 @@ pub use tabs::{
 };
 pub use text_box::TextBoxLayout;
 pub use title_bar::TitleBar;
-pub use toast::{Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout};
+pub use toast::{Toast, ToastButton, ToastSpot, ToastsLayout};
 pub use tooltip_card::{CardLine, CardTone, TooltipCard};
 pub use update::{
     UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone, VISIBLE_CHANGES,

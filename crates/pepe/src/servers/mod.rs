@@ -27,11 +27,12 @@ use pepe_lib::{
         server_progress::{ProgressUpdate, ServerProgress},
         sync::range_change,
     },
+    viewers::markdown_page::is_own_page,
 };
 use pepe_ui::{
-    draw::parts::WorkLook,
+    draw::parts::{StatusPart, StatusSlot, WorkLook},
     keys::KeyAction,
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, Wording, shown},
 };
 
 use crate::{
@@ -40,18 +41,23 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, QuestionId, RedrawNeed, Reply,
         Responder, Service, TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        view::{Project, WorkId, WorkRank, WorkView, Works},
+        view::{Area, AreaId, AreaKey, Project, WorkId, WorkRank, WorkView, Works},
         views_from_state,
         work::{
             Answer, Invalidation, Query, RequestSlot, Subscription, SubscriptionSender,
             SubscriptionSource, WorkQueue,
         },
     },
+    panes::view::current_text,
     requirements::{
         Requirements,
         msg::{RequirementAnswer, RequirementQuestion},
     },
-    status::msg::StatusMsg,
+    settings_screen::msg::SettingsScreenMsg,
+    status::{
+        msg::StatusEvent,
+        view::{StatusParts, StatusSubject},
+    },
     system::{
         DocumentNotice, KnownServerFeatures, ServerAnswer, ServerEvent, ServerReply, ServerStart,
         System,
@@ -134,6 +140,9 @@ struct WaitingQuestion {
 #[derive(Default)]
 struct WaitingQuestions(Vec<WaitingQuestion>);
 
+/// Язык открытого текста в строке состояния.
+struct LanguageLabel;
+
 pub struct Servers {
     modules: TrackedMap<LanguageModule>,
     processes: TrackedMap<RunningServer>,
@@ -145,6 +154,8 @@ pub struct Servers {
     problems: TrackedMap<FileProblems>,
     outlines: TrackedMap<OutlineState>,
     tokens: TrackedMap<Tokens>,
+    /// Открытые тексты: у каждого в строке состояния назван язык.
+    language_labels: TrackedMap<LanguageLabel>,
     /// Корень проекта запущенных серверов.
     root: Option<PathBuf>,
     /// Включённые модули языков и команды, по которым серверы уже готовили.
@@ -160,7 +171,45 @@ views_from_state! { Servers {
     problems: FileProblems[path: PathBuf] => { Problems(path) }
     outlines: OutlineState[path: PathBuf] => { Outline(path) }
     tokens: Tokens[path: PathBuf] => { Decorations((ComponentId::Servers, path)) }
+    language_labels: LanguageLabel[path: PathBuf] => {
+        StatusParts((ComponentId::Servers, StatusSubject::File(path))),
+    }
 } }
+
+impl ComputeView<StatusParts> for LanguageLabel {
+    /// Язык текста и имя сервера, который о нём отвечает.
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> Vec<StatusPart> {
+        let Some(text) = views.read::<Text>(path).filter(|text| text.is_supported) else {
+            return Vec::new();
+        };
+        let language = text.language();
+        // Язык страницы самого редактора не выбирают.
+        if language.is_none() && is_own_page(path) {
+            return Vec::new();
+        }
+        let module = language.map(Language::module);
+        let server = module.and_then(|module| views.read::<LanguageServer>(&module));
+        let server = server.and_then(|server| server.name.as_ref());
+        let label: Wording = match language {
+            Some(language) => Phrase::LanguageIs {
+                language: language.title().into(),
+                server: server.map(shown),
+            }
+            .into(),
+            None => UiText::PlainText.into(),
+        };
+        let list = AreaKey {
+            component: ComponentId::SettingsScreen,
+            area: AreaId::FileLanguages,
+        };
+
+        vec![StatusPart {
+            has_dot: server.is_some(),
+            is_open: views.read::<Area>(&list).is_some(),
+            ..StatusPart::new(StatusSlot::Language, label).clickable()
+        }]
+    }
+}
 
 impl ComputeView<LanguageServer> for LanguageModule {
     fn compute_view(&self, _: &usize, views: &mut TrackingReader) -> LanguageServerView {
@@ -262,6 +311,7 @@ impl Default for Servers {
             problems: TrackedMap::default(),
             outlines: TrackedMap::default(),
             tokens: TrackedMap::default(),
+            language_labels: TrackedMap::default(),
             root: None,
             applied_settings: None,
             review: false,
@@ -506,6 +556,15 @@ impl Component for Servers {
     /// Файлы изменены на диске снаружи: сохранённые ответы серверов о них устарели, а готовый
     /// сервер узнаёт о тех, что не держит открытыми. О записи открытого текста он узнаёт отдельно.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if let Event::Status(StatusEvent::PartChosen {
+            component: ComponentId::Servers,
+            place,
+            ..
+        }) = event
+            && let Some(path) = current_text(&cx.views()).cloned()
+        {
+            return cx.send(SettingsScreenMsg::ChooseFileLanguage(path, *place));
+        }
         if let Event::Texts(TextsEvent::Saved { path }) = event {
             return self.text_saved(path, cx);
         }
@@ -537,7 +596,10 @@ impl Component for Servers {
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
-            ViewId::Text(path) => self.text_changed(path, cx),
+            ViewId::Text(path) => {
+                self.sync_language_label(path, cx);
+                self.text_changed(path, cx);
+            }
             ViewId::Project(()) => {
                 let root = cx.read::<Project>(&());
                 if self.root.as_ref() == root {
@@ -589,6 +651,10 @@ impl Component for Servers {
             review: self.review,
             ..Servers::default()
         };
+        let texts: Vec<PathBuf> = cx.ids::<Text>().cloned().collect();
+        for path in texts {
+            self.sync_language_label(&path, cx);
+        }
         for module in self.modules.ids() {
             let is_preparing = |language_module: &LanguageModule| {
                 matches!(

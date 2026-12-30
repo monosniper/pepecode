@@ -25,8 +25,8 @@ use crate::{
 
 const TAB: AreaKey = panel_list_area(ComponentId::Changes);
 const OUTPUT: AreaKey = AreaKey {
-    component: ComponentId::Vcs,
-    area: AreaId::GitOutput,
+    component: ComponentId::Status,
+    area: AreaId::Output,
 };
 const MODAL: AreaKey = AreaKey {
     component: ComponentId::Popup,

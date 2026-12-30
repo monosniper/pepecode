@@ -1,5 +1,6 @@
 //! Команды тексту: правки, движение курсора, переходы и перенос строк.
 
+use crate::panes::view::search_preview_text;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, CommentMarks, Motion, Snapshot, TextPosition};
@@ -10,7 +11,7 @@ use super::{
     Texts,
     msg::{CommandKind, JumpCause, JumpTarget, TextsEvent},
     open::{OpenText, ScrollMode},
-    view::{LineGaps, search_preview_text},
+    view::LineGaps,
 };
 use crate::{
     changes::msg::ChangesMsg,
