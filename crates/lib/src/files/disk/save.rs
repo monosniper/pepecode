@@ -272,11 +272,24 @@ fn next_serial() -> u64 {
     SERIAL.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Имя временного файла для записи `target`: рядом с ним.
+/// Длиннее имя файла не бывает: предел почти всех файловых систем, в байтах.
+const MAX_NAME_LEN: usize = 255;
+
+/// Имя временного файла для записи `target`: рядом с ним. От длинного имени остаётся начало, чтобы
+/// вместе с добавкой оно не вышло за `MAX_NAME_LEN`.
 fn temporary_path(target: &Path, serial: u64) -> io::Result<PathBuf> {
+    let own_name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let suffix = format!(".{}.{serial}{TEMPORARY}", std::process::id());
     let mut name = OsString::from(".");
-    name.push(target.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    name.push(format!(".{}.{serial}{TEMPORARY}", std::process::id()));
+    let max_len = MAX_NAME_LEN - name.len() - suffix.len();
+    match own_name.len() <= max_len {
+        true => name.push(own_name),
+        false => {
+            let own_name = own_name.to_string_lossy();
+            name.push(&own_name[..own_name.floor_char_boundary(max_len)]);
+        }
+    }
+    name.push(suffix);
 
     Ok(target.with_file_name(name))
 }
@@ -795,6 +808,19 @@ mod tests {
         assert_eq!(is_temporary, [true, false, false]);
         let name = crate::platform::os_string(b".\xff.1.2.pepe-save".into());
         assert!(super::is_temporary(&name));
+    }
+
+    /// Имя вместе с добавкой временного файла не помещается в предел файловой системы.
+    #[test]
+    fn file_with_the_longest_name_is_saved() {
+        let dir = crate::infra::util::TempDir::new("save-long-name");
+        for name in ["ж".repeat(MAX_NAME_LEN / 2), "a".repeat(MAX_NAME_LEN)] {
+            let path = dir.join(name);
+            fs::write(&path, "1").unwrap();
+            replace(&path, None, |file| file.write_all(b"2")).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "2");
+        }
+        assert_eq!(names(&dir).len(), 2);
     }
 
     #[test]
