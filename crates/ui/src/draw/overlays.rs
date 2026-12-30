@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::{DrawList, Face, Fit, Fonts, Label, PixelRect, Run, UiStyle, parts::Painter};
 use crate::draw::{
-    Rect,
+    Rect, Scale,
     canvas::{Canvas, ShadowMask},
     layout::DividerState,
 };
@@ -85,6 +85,11 @@ impl TooltipLine {
     }
 }
 
+/// Поля сверху и снизу у строки начертания `face` в окошке-подсказке, вместе.
+fn vertical_padding(face: Face, scale: Scale) -> usize {
+    scale.size(TOOLTIP_HEIGHT).saturating_sub(scale.line(face))
+}
+
 impl Signature<'_> {
     /// Части подписи функции: до текущего параметра, он сам и после него.
     fn parts(&self) -> [&str; 3] {
@@ -113,14 +118,19 @@ impl Signature<'_> {
     pub fn rect(&self, at: (f64, f64), rect: PixelRect, style: &UiStyle, fonts: &Fonts) -> Rect {
         let scale = style.scale;
         let (padding, gap) = (TOOLTIP_PAD * scale.ui, TOOLTIP_GAP * scale.ui);
-        let max_size = (rect.width as f32 - 4.0 * padding, rect.height);
+        let line_height = style.line() as i32;
+        let room_above = at.1 as i32 - line_height - gap as i32;
+        let below = at.1 as i32 + gap as i32;
+        let room_below = rect.height as i32 - below;
+        // Подпись выше обоих мест теряет последние строки.
+        let max_height = room_above.max(room_below).max(0) as usize;
+        let text_height = max_height.saturating_sub(vertical_padding(Face::Mono, scale));
+        let max_size = (rect.width as f32 - 4.0 * padding, text_height);
         let line = self.line(max_size, (style, fonts));
         let (width, height) = line.box_size(Face::Mono, style);
-        let line_height = style.line() as i32;
-        let top_above = at.1 as i32 - line_height - gap as i32 - height as i32;
-        let top = match top_above >= 0 {
-            true => top_above,
-            false => at.1 as i32 + gap as i32,
+        let top = match height as i32 <= room_above {
+            true => room_above - height as i32,
+            false => below,
         };
         let max_left = rect.width as f32 - width;
 
@@ -138,7 +148,9 @@ impl Signature<'_> {
     /// Рисует подсказку на месте `rect`: текущий параметр - цветом текста, остальное - приглушённо.
     pub fn paint(&self, out: &mut DrawList, style: &UiStyle, fonts: &Fonts, rect: Rect) {
         let padding = TOOLTIP_PAD * style.scale.ui;
-        let line = self.line((rect.width - 2.0 * padding, rect.height), (style, fonts));
+        let text_height = (rect.height).saturating_sub(vertical_padding(Face::Mono, style.scale));
+        let size = (rect.width - 2.0 * padding, text_height);
+        let line = self.line(size, (style, fonts));
         let (text, dim) = (style.theme.text, style.theme.dim);
         let color = |part| if part == 1 { text } else { dim };
         line.paint((out, style, fonts), (rect, Face::Mono), color);
@@ -236,7 +248,7 @@ pub fn text_tooltip(
 ) {
     let (scale, face) = (style.scale, Face::Caption);
     let padding = TOOLTIP_PAD * scale.ui;
-    let vertical_padding = scale.size(TOOLTIP_HEIGHT).saturating_sub(scale.line(face));
+    let vertical_padding = vertical_padding(face, scale);
     let frame = Rect {
         left: 0.0,
         top: 0,

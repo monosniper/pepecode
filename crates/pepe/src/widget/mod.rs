@@ -15,7 +15,10 @@ use pepe_ui::{
     keys::KeyAction,
 };
 
-use crate::exec::view::Rect;
+use crate::exec::{
+    TrackingReader,
+    view::{AreaKey, Rect, Window},
+};
 
 /// Даёт `measure` рисовальщик для измерений: нарисованное им выбрасывается.
 pub fn with_measuring_pen<R>(
@@ -26,6 +29,21 @@ pub fn with_measuring_pen<R>(
     let out = &mut DrawList::default();
 
     measure(&Painter { out, style, fonts })
+}
+
+/// Угол окна, в котором одна над другой стоят плашки: ширина окна и верх первой видимой из областей
+/// `below`, а без них - его низ.
+pub fn corner_above(views: &mut TrackingReader, below: &[&AreaKey]) -> (f32, f32) {
+    let window = views.read::<Window>(&());
+    let (width, height) = window.map_or((0.0, 0.0), |window| (window.width, window.height));
+    let mut places = below.iter().filter_map(|area| {
+        let (_, place) = views.place(area)?;
+
+        (!place.rect.is_empty()).then_some(place.rect.y)
+    });
+    let bottom = places.next().unwrap_or(height);
+
+    (width as f32, bottom as f32)
 }
 
 /// Собирает действия из `parts` в один список длиной `N`, чтобы область брала и свои действия, и

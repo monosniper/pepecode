@@ -118,6 +118,8 @@ pub enum UpdateCardSpot {
 pub struct UpdateCardLayout {
     size: (f32, usize),
     note: Label,
+    /// Сколько изменений видно.
+    change_count: usize,
     changes_top: i32,
     progress_top: i32,
     close: Option<Rect>,
@@ -126,10 +128,18 @@ pub struct UpdateCardLayout {
 }
 
 impl UpdateCardLayout {
-    pub fn new(painter: &Painter, card: &UpdateCard) -> Self {
+    /// Раскладывает плашку в окне шириной `window_width` над строкой статуса с верхом `status_top`.
+    /// В низком окне она теряет сначала изменения, потом строки пояснения.
+    pub fn new(
+        painter: &Painter,
+        card: &UpdateCard,
+        (window_width, status_top): (f32, f32),
+    ) -> Self {
         let scale = painter.style.scale;
         let px = |size: f32| scale.size(size) as i32;
-        let width = painter.scaled(WIDTH);
+        let max_width = window_width - 2.0 * painter.scaled(MARGIN.0);
+        let width = painter.scaled(WIDTH).min(max_width).max(1.0);
+        let max_height = (status_top - 2.0 * painter.scaled(MARGIN.1)) as i32;
         let right = width - painter.scaled(PAD);
         let text_left = painter.scaled(PAD + TEXT_LEFT);
         let close = card.has_close.then(|| Rect {
@@ -145,14 +155,26 @@ impl UpdateCardLayout {
             width: note_right - text_left,
             height: usize::MAX,
         };
+        let progress_height = match card.progress {
+            Some(_) => px(PROGRESS_GAP) + px(PROGRESS),
+            None => 0,
+        };
+        let foot_height = progress_height + px(FOOT_GAP) + px(BUTTON) + px(PAD);
+        let room = (max_height - note_frame.top - foot_height).max(px(NOTE_LINE));
         let runs = [(Face::Caption, card.note)];
         let paragraph = Paragraph::new(&runs).with_row_height(scale.size(NOTE_LINE));
+        let note_frame = Rect {
+            height: room as usize,
+            ..note_frame
+        };
         let note = (painter.fonts)
             .paragraph(paragraph, note_frame, Fit::Wrap, scale)
             .in_own_height();
         let mut top = note_frame.top + note.height() as i32;
         let changes_top = top + px(CHANGES_GAP);
-        let change_count = card.changes.len().min(VISIBLE_CHANGES) as i32;
+        let changes_room = room - note.height() as i32 - px(CHANGES_GAP) + px(CHANGE_GAP);
+        let fitting_changes = changes_room.max(0) / (px(CHANGE_LINE) + px(CHANGE_GAP));
+        let change_count = (card.changes.len().min(VISIBLE_CHANGES) as i32).min(fitting_changes);
         if change_count > 0 {
             top = changes_top + change_count * (px(CHANGE_LINE) + px(CHANGE_GAP)) - px(CHANGE_GAP);
         }
@@ -200,6 +222,7 @@ impl UpdateCardLayout {
         UpdateCardLayout {
             size: (width, (foot_top + px(BUTTON) + px(PAD)) as usize),
             note,
+            change_count: change_count as usize,
             changes_top,
             progress_top,
             close,
@@ -208,7 +231,7 @@ impl UpdateCardLayout {
         }
     }
 
-    /// Место плашки в окне шириной `window_width` над строкой статуса с верхом `status_top`.
+    /// Место плашки в том же окне.
     pub fn place(&self, painter: &Painter, (window_width, status_top): (f32, f32)) -> PixelRect {
         let (width, height) = self.size;
         let left = window_width - painter.scaled(MARGIN.0) - width;
@@ -299,7 +322,7 @@ impl UpdateCardLayout {
         painter.write_row((Face::Title, card.title), row, Fit::CutEnd, theme.text);
         painter.out.text(&self.note, theme.dim);
         let change_line = scale.size(CHANGE_LINE);
-        let changes = card.changes.iter().take(VISIBLE_CHANGES).enumerate();
+        let changes = card.changes.iter().take(self.change_count).enumerate();
         for (index, change) in changes {
             let row = index * (change_line + scale.size(CHANGE_GAP));
             let line_top = self.changes_top + row as i32;
@@ -448,6 +471,8 @@ mod tests {
     use super::*;
     use crate::draw::{DEFAULT_STYLE, DrawList, Fonts};
 
+    const WINDOW: (f32, f32) = (1280.0, 800.0);
+
     fn with_painter<R>(check: impl FnOnce(&mut Painter) -> R) -> R {
         let (mut out, fonts) = (DrawList::default(), Fonts::new());
 
@@ -479,7 +504,7 @@ mod tests {
     fn height_follows_the_content() {
         with_painter(|painter| {
             let changes: Vec<String> = (0..5).map(|number| format!("пункт {number}")).collect();
-            let height = |card: &UpdateCard| UpdateCardLayout::new(painter, card).size.1;
+            let height = |card: &UpdateCard| UpdateCardLayout::new(painter, card, WINDOW).size.1;
             assert_eq!(height(&card(&changes[..3])), 184);
             assert_eq!(height(&card(&changes)), 184, "видны три пункта");
             assert_eq!(height(&card(&changes[..1])), 140);
@@ -501,7 +526,7 @@ mod tests {
         with_painter(|painter| {
             let changes = ["пункт".to_owned()];
             let card = card(&changes);
-            let layout = UpdateCardLayout::new(painter, &card);
+            let layout = UpdateCardLayout::new(painter, &card, WINDOW);
             let middle = |rect: Rect| {
                 let y = f64::from(rect.top) + rect.height as f64 / 2.0;
 
@@ -526,7 +551,7 @@ mod tests {
     fn card_stands_in_the_corner_above_the_status_bar() {
         with_painter(|painter| {
             let card = card(&[]);
-            let layout = UpdateCardLayout::new(painter, &card);
+            let layout = UpdateCardLayout::new(painter, &card, WINDOW);
             let place = layout.place(painter, (1200.0, 690.0));
             assert_eq!(place.left + place.width, 1200 - 18);
             assert_eq!(place.top + place.height, 690 - 12);

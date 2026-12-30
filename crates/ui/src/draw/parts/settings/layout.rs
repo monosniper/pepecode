@@ -108,6 +108,7 @@ pub(crate) fn card_grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32
         false => THEME_CARD,
     };
     let (width, height, gap) = (width * scale, height * scale, CARD_GAP * scale);
+    let width = width.min(column);
     let per_row = (((column + gap) / (width + gap)).floor() as usize).max(1);
 
     (per_row, (width, height))

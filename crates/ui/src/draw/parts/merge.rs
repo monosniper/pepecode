@@ -3,7 +3,10 @@
 
 use pepe_core::merge_result::MergeSide;
 
-use super::{FilledButton, FilledButtonKind, GhostButton, Painter, RowState, diff::MAX_LINE_LEN};
+use super::{
+    FilledButton, FilledButtonKind, GhostButton, Painter, RowState, button::narrowed,
+    diff::MAX_LINE_LEN,
+};
 use crate::draw::{
     Face, Fit, FloatingShape, HAIRLINE_ALPHA, Icon, Label, LineColors, LineFill, PixelRect, Rect,
     Size,
@@ -31,6 +34,8 @@ const NUMBER_PAD: f32 = 8.0;
 const ACTIONS: f32 = 44.0;
 const ACTION: f32 = 20.0;
 const COLUMN_RADIUS: f32 = 10.0;
+/// Доля ряда с переходом, больше которой не занимают кнопки "взять всё".
+const TAKE_SHARE: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeSpot {
@@ -165,11 +170,17 @@ impl MergeLayout {
         top += px(FILES) as i32;
         let button_top = centered(top, BAR, BUTTON);
         let mut right = rect.right() - scaled(PAD);
-        for (label, side) in [
-            (view.take_all[1], MergeSide::Theirs),
-            (view.take_all[0], MergeSide::Ours),
+        let content_width = right - rect.left - scaled(PAD);
+        let take_widths = view
+            .take_all
+            .map(|label| painter.solid_width(BUTTON, (None, label, None)));
+        // Остаток ряда - переходу по конфликтам и месту среди них.
+        let arrows = scaled(PAD + 2.0 * BUTTON + 2.0 * GAP);
+        let take_widths = narrowed(take_widths.to_vec(), (content_width - arrows) * TAKE_SHARE);
+        for (width, side) in [
+            (take_widths[1], MergeSide::Theirs),
+            (take_widths[0], MergeSide::Ours),
         ] {
-            let width = painter.solid_width(BUTTON, (None, label, None));
             right -= width;
             let button = Rect {
                 left: right,
@@ -187,8 +198,10 @@ impl MergeLayout {
         }
         top += (px(BAR) + px(LEGEND)) as i32;
         let footer_top = rect.top + rect.height as i32 - px(FOOTER) as i32;
-        let abort_width = painter.solid_width(DONE, (None, view.abort, None));
-        let done_width = painter.solid_width(DONE, (None, view.done, None));
+        let foot_widths =
+            [view.abort, view.done].map(|label| painter.solid_width(DONE, (None, label, None)));
+        let foot_widths = narrowed(foot_widths.to_vec(), content_width - scaled(GAP));
+        let (abort_width, done_width) = (foot_widths[0], foot_widths[1]);
         let done_top = centered(footer_top, FOOTER, DONE);
         for (spot, left, width) in [
             (MergeSpot::Abort, rect.left + scaled(PAD), abort_width),
@@ -338,6 +351,10 @@ impl MergeView<'_> {
         self.paint_bar(painter, layout);
         let theme = painter.style.theme;
         for (index, column) in layout.columns.iter().enumerate() {
+            // В низком окне колонке не хватает места и на её заголовок.
+            if column.height < layout.header {
+                continue;
+            }
             let is_focused = index == 1 && self.has_result_focus;
             let border = painter.style.scale.size(1.0) as f32;
             let color = if is_focused {

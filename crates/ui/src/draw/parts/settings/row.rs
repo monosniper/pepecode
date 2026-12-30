@@ -10,10 +10,11 @@ use crate::draw::{
     canvas::blend,
     parts::{
         Painter,
+        button::narrowed,
         settings::{
             layout::{SettingRowLayout, SettingsColumns, card_grid, setting_row_layouts},
             view::{
-                CARD_GAP, CONTROL, CONTROL_PAD, Control, MAX_SELECT_SHARE, ROW_PAD, RowPart,
+                CARD_GAP, CONTROL, CONTROL_PAD, Control, MAX_CONTROL_SHARE, ROW_PAD, RowPart,
                 SELECT_WIDTH, STEPPER, SWITCH, SelectValue, SettingRow, SettingsPart, SettingsView,
             },
         },
@@ -56,13 +57,19 @@ pub(super) fn control_edges(painter: &Painter, control: &Control, right: f32) ->
     (right - width, right)
 }
 
-/// Левый и правый край каждого сегмента, если управление начинается от `left`.
-pub(super) fn segment_edges(painter: &Painter, items: &[String], left: f32) -> Vec<(f32, f32)> {
-    let padding = painter.scaled(CONTROL_PAD);
-    let mut next_left = left + painter.scaled(2.0);
-    (items.iter())
-        .map(|item| {
-            let width = painter.width(Face::Body, item) + 2.0 * padding;
+/// Левый и правый край каждого сегмента управления между `left` и `right`: в тесном самые широкие
+/// становятся одинаковыми.
+pub(super) fn segment_edges(
+    painter: &Painter,
+    items: &[String],
+    (left, right): (f32, f32),
+) -> Vec<(f32, f32)> {
+    let (padding, inset) = (painter.scaled(CONTROL_PAD), painter.scaled(2.0));
+    let mut next_left = left + inset;
+    let widths = (items.iter()).map(|item| painter.width(Face::Body, item) + 2.0 * padding);
+    narrowed(widths.collect(), right - left - 2.0 * inset)
+        .into_iter()
+        .map(|width| {
             next_left += width;
             (next_left - width, next_left)
         })
@@ -93,9 +100,7 @@ fn row_parts(
     let label_left = row_left + painter.scaled(ROW_PAD);
     let content_right = row_left + row_width - painter.scaled(ROW_PAD);
     let (mut control_left, control_right) = control_edges(painter, control, content_right);
-    if let Control::Select(_) = control {
-        control_left = control_left.max(content_right - row_width * MAX_SELECT_SHARE);
-    }
+    control_left = control_left.max(content_right - row_width * MAX_CONTROL_SHARE);
     let control_top = row_top + (row_height as i32 - painter.style.scale.size(CONTROL) as i32) / 2;
 
     RowParts {
@@ -165,7 +170,7 @@ pub(super) fn row_spot_at<A>(
         match &row.control {
             Control::Group | Control::Note | Control::LockedToggle(_) | Control::RuleHeads => {}
             Control::RuleSwitch(switch) => {
-                let corner = (frame.left + layout.width, top as i32);
+                let corner = ((frame.left, frame.left + layout.width), top as i32);
                 if let Some(part) = rules::switch_under(painter, switch, corner, at) {
                     return row_spot(index, Some(part));
                 }
@@ -179,7 +184,7 @@ pub(super) fn row_spot_at<A>(
                 }
             }
             Control::AddRow => {
-                let corner = (frame.left, top as i32);
+                let corner = ((frame.left, frame.left + layout.width), top as i32);
                 if rules::add_button(painter, &row.label, corner).contains(at) {
                     return row_spot(index, None);
                 }
@@ -231,7 +236,11 @@ pub(super) fn row_spot_at<A>(
                         }
                     }
                     Control::Segments(items, _) => {
-                        let segments = segment_edges(painter, items, parts.control_left);
+                        let segments = segment_edges(
+                            painter,
+                            items,
+                            (parts.control_left, parts.control_right),
+                        );
                         for (segment_index, (left, right)) in segments.into_iter().enumerate().rev()
                         {
                             let layout = Rect {
@@ -377,7 +386,7 @@ fn paint_row<A>(
             );
         }
         Control::RuleSwitch(switch) => {
-            let corner = (frame.left + layout.width, top as i32);
+            let corner = ((frame.left, frame.left + layout.width), top as i32);
             let part = (is_selected, hovered_part.flatten());
             let switch_left = rules::paint_switch(painter, switch, corner, part);
             // Подпись стоит посередине переключателя.
@@ -395,7 +404,8 @@ fn paint_row<A>(
             rules::paint_heads(painter, &rule_layout, rows);
         }
         Control::AddRow => {
-            let rect = rules::add_button(painter, &row.label, (frame.left, top as i32));
+            let edges = ((frame.left, frame.left + layout.width), top as i32);
+            let rect = rules::add_button(painter, &row.label, edges);
             rules::paint_add_button(painter, &row.label, rect, (is_selected, is_hovered));
         }
         Control::FilePath(path) => {
@@ -786,7 +796,11 @@ pub(super) fn paint_control(
                 painter.icon(icon, Size::S16, (icon_left, top, height), color);
             }
             let value_width = painter.width(Face::Mono, value);
-            let value_edges = (center - value_width / 2.0, center + value_width / 2.0);
+            // Значение стоит между знаками шагов.
+            let half =
+                (center - left - painter.scaled(CONTROL_PAD) - scale.icon(Size::S16)).max(0.0);
+            let half = half.min(value_width / 2.0);
+            let value_edges = (center - half, center + half);
             let value_row = (value_edges, top, height);
             painter.write_row((Face::Mono, value), value_row, Fit::CutEnd, theme.text);
         }
@@ -798,7 +812,7 @@ pub(super) fn paint_control(
                 (radius, border),
                 (segments_border_color, theme.inset),
             );
-            let segments = segment_edges(painter, items, left);
+            let segments = segment_edges(painter, items, (left, right));
             let segment_inset = scale.size(2.0);
             let segment_height = height - 2 * segment_inset;
             for (index, (item, (segment_left, segment_right))) in

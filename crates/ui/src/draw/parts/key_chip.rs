@@ -16,6 +16,8 @@ pub struct KeyChip<'a> {
     pub remove_hovered: bool,
     /// Плашку можно удалить: место под крестик оставлено всегда, даже когда его не видно.
     pub removable: bool,
+    /// Плашке, которой мало этой ширины, укорачивают подпись.
+    pub max_width: f32,
 }
 
 impl KeyChip<'_> {
@@ -33,15 +35,24 @@ impl KeyChip<'_> {
     }
 
     pub fn width(&self, painter: &Painter) -> f32 {
+        let content = self.room_around(painter) + painter.width(Face::Small, self.label);
+
+        content.min(self.max_width)
+    }
+
+    /// Ширина плашки без подписи.
+    fn room_around(&self, painter: &Painter) -> f32 {
         let right_padding = match self.has_remove_button() {
             true => CROSS_GAP + CROSS + CROSS_PAD,
             false => PAD,
         };
 
-        painter.scaled(PAD)
-            + self.warning_width(painter)
-            + painter.width(Face::Small, self.label)
-            + painter.scaled(right_padding)
+        painter.scaled(PAD) + self.warning_width(painter) + painter.scaled(right_padding)
+    }
+
+    /// Ширина места подписи.
+    fn label_room(&self, painter: &Painter) -> f32 {
+        (self.width(painter) - self.room_around(painter)).max(0.0)
     }
 
     /// Место крестика; `None`, если плашку удалить нельзя.
@@ -50,7 +61,7 @@ impl KeyChip<'_> {
             left: self.at.0
                 + painter.scaled(PAD)
                 + self.warning_width(painter)
-                + painter.width(Face::Small, self.label)
+                + self.label_room(painter)
                 + painter.scaled(CROSS_GAP),
             top: self.at.1,
             width: painter.scaled(CROSS),
@@ -101,7 +112,7 @@ impl KeyChip<'_> {
             ChipState::Recording | ChipState::Conflicting => theme.dim,
         };
         let text_left = icon_left + self.warning_width(painter);
-        let text_right = text_left + painter.width(Face::Small, self.label);
+        let text_right = text_left + self.label_room(painter);
         let row = ((text_left, text_right), top, rect.height);
         painter.write_row((Face::Small, self.label), row, Fit::CutEnd, color);
         if let Some(remove_button) = self

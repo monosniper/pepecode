@@ -442,6 +442,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             Phrase::Capitalized(failure)
         ),
         Phrase::More(count) => write!(f, "{count} more"),
+        Phrase::ToastsWait(count) => write!(f, "{count} more waiting"),
         Phrase::VersionOf(number, (year, month, day)) => {
             write!(f, "Version {number}, {} {day}, {year}", month_name(month))
         }

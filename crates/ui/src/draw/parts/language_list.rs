@@ -3,6 +3,7 @@
 
 use super::{
     EMPTY_LIST_TEXT, FieldState, Painter, RowBackground, RowState, Surface,
+    button::narrowed,
     field::FieldBorder,
     segments::{SEGMENT_INSET, SegmentState},
 };
@@ -157,7 +158,8 @@ impl LanguageListLayout {
         let room = bottom - scale.size(MARGIN) as i32;
         let page = Self::fitting_rows(painter, (count, STATUS_ROWS), room, ROW);
         let height = Self::height(painter, page, ROW);
-        let width = painter.scaled(WIDTH);
+        // Пункт лежит внутри окна, поэтому и список слева от его края не шире окна.
+        let width = painter.scaled(WIDTH).min(item.right());
 
         Self::at(
             painter,
@@ -506,6 +508,8 @@ pub enum RuleMenuSpot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RuleMenuLayout {
     pub rect: Rect,
+    /// Какие шаблоны видны: в низком окне - те, среди которых выбранный.
+    patterns: (usize, usize),
     /// Верх черты под строками и верх переключателя.
     separator_top: i32,
     scope_top: i32,
@@ -518,15 +522,26 @@ const SCOPES: [(bool, UiText); 2] = [
 ];
 
 impl RuleMenuLayout {
-    pub fn new(painter: &Painter, list: Rect, pattern_count: usize) -> Self {
+    /// Раскладывает меню `pattern_count` шаблонов, из которых выбран `selected`, у списка `list`.
+    pub fn new(
+        painter: &Painter,
+        list: Rect,
+        (pattern_count, selected): (usize, Option<usize>),
+    ) -> Self {
         let scale = painter.style.scale;
-        let rows = scale.size(ROW) + pattern_count * scale.size(MENU_ROW);
+        let bottom = list.top + list.height as i32 - scale.size(OFFSET) as i32;
+        let fixed_height = [ROW, SEPARATOR, ROW, MENU_SCOPE, NOTE, INSET, INSET];
+        let fixed_height: usize = fixed_height.iter().map(|size| scale.size(*size)).sum();
+        let rows_room = (bottom.max(0) as usize).saturating_sub(fixed_height);
+        let shown_count = (rows_room / scale.size(MENU_ROW)).clamp(1, pattern_count.max(1));
+        let shown_count = shown_count.min(pattern_count);
+        let first = (selected.unwrap_or(0) + 1).saturating_sub(shown_count);
+        let rows = scale.size(ROW) + shown_count * scale.size(MENU_ROW);
         let separator_top = scale.size(INSET) + rows;
         let scope_top = separator_top + scale.size(SEPARATOR) + scale.size(ROW);
         let height = scope_top + scale.size(MENU_SCOPE) + scale.size(NOTE) + scale.size(INSET);
         let offset = painter.scaled(OFFSET);
-        let width = painter.scaled(MENU_WIDTH);
-        let bottom = list.top + list.height as i32 - scale.size(OFFSET) as i32;
+        let width = painter.scaled(MENU_WIDTH).min(list.right());
         let top = (bottom - height as i32).max(0);
         // В узком окне меню ложится поверх списка.
         let left = (list.left - offset - width).max(0.0);
@@ -538,6 +553,7 @@ impl RuleMenuLayout {
                 width,
                 height,
             },
+            patterns: (first, first + shown_count),
             separator_top: top + separator_top as i32,
             scope_top: top + scope_top as i32,
         }
@@ -550,7 +566,7 @@ impl RuleMenuLayout {
 
         Rect {
             left: self.rect.left + inset,
-            top: rows_top + (index * row_height) as i32,
+            top: rows_top + ((index - self.patterns.0) * row_height) as i32,
             width: self.rect.width - 2.0 * inset,
             height: row_height,
         }
@@ -561,11 +577,14 @@ impl RuleMenuLayout {
         let scale = painter.style.scale;
         let labels = SCOPES.map(|(_, label)| t(label));
 
+        let padding = painter.scaled(INSET + PAD);
+        let corner = (
+            self.rect.left + padding,
+            self.scope_top + scale.size(SCOPE_TOP) as i32,
+        );
+
         painter.segments_at(
-            (
-                self.rect.left + painter.scaled(INSET + PAD),
-                self.scope_top + scale.size(SCOPE_TOP) as i32,
-            ),
+            (corner, self.rect.width - 2.0 * padding),
             labels.map(|label| (label, "")),
         )
     }
@@ -579,7 +598,7 @@ impl RuleMenuLayout {
         if !self.rect.contains(at) {
             return None;
         }
-        let pattern = (0..view.patterns.len())
+        let pattern = (self.patterns.0..self.patterns.1.min(view.patterns.len()))
             .find(|&index| self.pattern_rect(painter, index).contains(at))
             .map(RuleMenuSpot::Pattern);
         let (_, segments) = self.segments(painter);
@@ -603,7 +622,8 @@ impl RuleMenuLayout {
         };
         let first_group = group(self.rect.top + scale.size(INSET) as i32);
         paint_group(painter, t(UiText::WhichFiles), first_group);
-        for (index, pattern) in view.patterns.iter().enumerate() {
+        let shown = self.patterns.0..self.patterns.1.min(view.patterns.len());
+        for (index, pattern) in shown.clone().zip(&view.patterns[shown]) {
             let rect = self.pattern_rect(painter, index);
             let colors = painter.row(RowBackground {
                 rect,
@@ -654,20 +674,25 @@ impl RuleMenuLayout {
 
 impl Painter<'_> {
     /// Места переключателя с подписями и счётчиками `items` от угла `(left, top)`: рамка и сегменты.
+    /// Вместе они не шире `max_width`.
     pub(super) fn segments_at<const N: usize>(
         &self,
-        (left, top): (f32, i32),
+        ((left, top), max_width): ((f32, i32), f32),
         items: [(&str, &str); N],
     ) -> (Rect, [Rect; N]) {
         let scale = self.style.scale;
         let (inset, gap) = (scale.size(SEGMENT_INSET), self.scaled(SEGMENT_INSET));
         let height = scale.size(SEGMENTS);
+        let widths =
+            items.map(|(label, count)| self.segment_width(label) + self.segment_count_width(count));
+        let gaps = 2.0 * inset as f32 + gap * N.saturating_sub(1) as f32;
+        let widths = narrowed(widths.to_vec(), max_width - gaps);
         let mut next_left = left + inset as f32;
-        let segments = items.map(|(label, count)| {
+        let segments = std::array::from_fn(|index| {
             let rect = Rect {
                 left: next_left,
                 top: top + inset as i32,
-                width: self.segment_width(label) + self.segment_count_width(count),
+                width: widths[index],
                 height: height - 2 * inset,
             };
             next_left = rect.right() + gap;

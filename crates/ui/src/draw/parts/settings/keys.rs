@@ -14,6 +14,7 @@ use crate::{
         canvas::blend,
         parts::{
             FieldState, GhostButton, KEY_CHIP_HEIGHT, KeyChip, Painter,
+            button::narrowed,
             field::FieldBorder,
             settings::{
                 keys::view::{
@@ -34,6 +35,9 @@ use crate::{
 pub(crate) mod popup;
 
 use popup::{anchor, paint_popup};
+
+/// Доля строки между краем и кнопками, больше которой не занимают плашки.
+const MAX_CHIPS_SHARE: f32 = 0.66;
 
 /// Номер строки списка, к которой относится место.
 fn line_index(spot: KeySpot) -> Option<usize> {
@@ -98,7 +102,8 @@ fn header_layout(
     let segments_top = top + field_height as i32 + (SEGMENTS_GAP * ui) as i32;
     let segments = Control::Segments(view.segments.clone(), view.segment);
     let (segments_left, segments_right) = control_edges(painter, &segments, left);
-    let (segments_left, segments_right) = (left, left + (segments_right - segments_left));
+    let (segments_left, segments_right) =
+        (left, left + (segments_right - segments_left).min(width));
     let segment_height = scale.size(CONTROL);
     let label = t(UiText::ResetAll);
     let reset_width = painter.labeled_width(Face::Body, label);
@@ -114,7 +119,7 @@ fn header_layout(
     KeysHeader {
         field,
         toggle,
-        segments: segment_edges(painter, &view.segments, segments_left),
+        segments: segment_edges(painter, &view.segments, (segments_left, segments_right)),
         segments_top,
         segments_left,
         segments_right,
@@ -153,11 +158,15 @@ fn key_row_layout(
                 hovered: false,
                 remove_hovered: false,
                 removable: true,
+                max_width: f32::INFINITY,
             };
             measured.width(painter)
         })
         .collect();
     let gap = CHIP_GAP * ui;
+    // Имени действия остаётся не меньше трети строки.
+    let room = (buttons_left - left - ROW_PAD * ui) * MAX_CHIPS_SHARE;
+    let widths = narrowed(widths, room - gap * row.chips.len() as f32);
     let chips_width: f32 = widths.iter().map(|width| width + gap).sum();
     let chip_top = top + (height as i32 - scale.size(KEY_CHIP_HEIGHT) as i32) / 2;
 
@@ -275,6 +284,7 @@ fn key_spot_at(
                 hovered: false,
                 remove_hovered: false,
                 removable: true,
+                max_width: *width,
             };
             if chip
                 .remove_button(painter)
@@ -296,7 +306,8 @@ fn key_spot_at(
 
         if row.problem.is_some() {
             let name_left = left + ROW_PAD * ui;
-            let max_width = (layout.chips_left - name_left - 8.0 * ui).max(0.0);
+            let problem_width = 6.0 * ui + painter.style.scale.icon(Size::S16);
+            let max_width = (layout.chips_left - name_left - problem_width - 8.0 * ui).max(0.0);
             let name = (Face::Body, &*row.name);
             let name_width = painter.fitted_width(name, max_width, Fit::CutEnd);
             let icon = Rect {
@@ -360,6 +371,21 @@ pub(super) fn paint(
         painter.style.scale.size(1.0),
         border_color,
     );
+}
+
+/// Рисует окошко записи сочетания поверх всего экрана размера `(width, height)`.
+pub(super) fn paint_record_popup(
+    painter: &mut Painter,
+    frame: SettingsColumns,
+    (view, scroll): (&KeysView, f32),
+    (width, height): (usize, usize),
+    hovered: Option<SettingsSpot>,
+) {
+    let hovered_key = match hovered {
+        Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) => Some(spot),
+        _ => None,
+    };
+    let body = frame.body as usize;
     if let (Some(popup), Some(at)) = (&view.popup, anchor(painter, frame, (view, scroll), body)) {
         paint_popup(painter, popup, at, (width as f32, height), hovered_key);
     }
@@ -435,6 +461,7 @@ fn paint_header(
             hovered: false,
             remove_hovered: false,
             removable: false,
+            max_width: field.text.1,
         };
         chip.paint(painter);
     }
@@ -591,6 +618,7 @@ fn paint_row(
             hovered: matches!(hovered_key, Some(KeySpot::Chip(hovered_line, hovered_chip) | KeySpot::Remove(hovered_line, hovered_chip)) if (hovered_line, hovered_chip) == (index, chip_index)),
             remove_hovered: hovered_key == Some(KeySpot::Remove(index, chip_index)),
             removable: true,
+            max_width: *width,
         };
         key_chip.paint(painter);
         chip_left += width + gap;

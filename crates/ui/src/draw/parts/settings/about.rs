@@ -332,7 +332,7 @@ fn paint_row(
     let label_top = content_top + (content_height as i32 - text_height as i32) / 2;
     let control_width = match &row.control {
         AboutControl::Toggle(_) => painter.scaled(SWITCH.0),
-        AboutControl::Link(label) => painter.link_width(Face::Body, label),
+        AboutControl::Link(label) => (painter.link_width(Face::Body, label)).min(rect.width / 2.0),
     };
     let control_left = rect.right() - control_width;
     let edges = (rect.left, control_left - painter.scaled(24.0));

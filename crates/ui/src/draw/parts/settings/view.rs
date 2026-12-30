@@ -226,9 +226,10 @@ pub(crate) const COLUMN: f32 = 760.0;
 pub const SETTING_ROW_HEIGHT: f32 = 32.0;
 /// Высота строки с выбором из списка: подпись и до двух строк пояснения под ней.
 pub(crate) const SELECT_ROW_HEIGHT: f32 = 60.0;
-/// Ширина выбора из списка и наибольшая его доля в строке. Предупреждение занимает, сколько нужно.
+/// Ширина выбора из списка и доля строки, больше которой не занимает никакое управление: остальное -
+/// подписи.
 pub(crate) const SELECT_WIDTH: f32 = 260.0;
-pub(crate) const MAX_SELECT_SHARE: f32 = 0.75;
+pub(crate) const MAX_CONTROL_SHARE: f32 = 0.75;
 pub(crate) const ROW_PAD: f32 = 12.0;
 pub(crate) const TILE: f32 = 28.0;
 pub(crate) const TILE_WIDTH: (f32, f32) = (240.0, 340.0);

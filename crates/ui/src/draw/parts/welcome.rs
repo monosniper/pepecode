@@ -45,6 +45,7 @@ impl WelcomeLayout {
         let scale = painter.style.scale.ui;
         let (left, top) = origin(rect.width, scale);
         let width = painter.solid_width(BUTTON, (Some(Icon::Folder), t(OPEN), Some(OPEN_KEY)));
+        let width = width.min(rect.width as f32 - left - SIDE * scale).max(1.0);
         let button = Rect {
             left,
             top: (top + BUTTON_TOP * scale) as i32,
@@ -52,9 +53,11 @@ impl WelcomeLayout {
             height: painter.style.scale.size(BUTTON),
         };
         let row_height = painter.style.scale.size(ROW);
+        let edges_left = left - 8.0 * scale;
+        let max_right = rect.width as f32 - (SIDE - 8.0) * scale;
         let edges = (
-            left - 8.0 * scale,
-            left - 8.0 * scale + (COLUMN - 32.0) * scale,
+            edges_left,
+            (edges_left + (COLUMN - 32.0) * scale).min(max_right),
         );
         let rows = (0..recent_count.min(welcome_fit(rect.height, scale)))
             .map(|index| Rect {
@@ -126,7 +129,7 @@ impl WelcomeLayout {
             });
         }
         let name_left = left + (LOGO + 12.0) * scale;
-        let name_top = top as i32 + (17.0 * scale) as i32;
+        let name_top = top as i32 + (16.0 * scale) as i32;
         let right = self.edges.1;
         let text_row = |face, left, top| ((left, right), top, painter.style.scale.line(face));
         let name = (Face::Display, "PepeCode");

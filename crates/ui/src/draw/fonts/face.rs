@@ -86,7 +86,7 @@ impl Face {
             Self::Query => (Typeface::Code, 15.0, 20.0, 400),
             Self::Title => (Typeface::Interface, 14.0, 20.0, 600),
             Self::Dialog => (Typeface::Interface, 16.0, 22.0, 600),
-            Self::Display => (Typeface::Interface, 28.0, 32.0, 600),
+            Self::Display => (Typeface::Interface, 28.0, 34.0, 600),
             Self::Product => (Typeface::Interface, 20.0, 26.0, 600),
             Self::Doc => (Typeface::Interface, FONT_SIZE, FONT_SIZE * 1.25, 400),
             Self::DocStrong => (Typeface::Interface, FONT_SIZE, FONT_SIZE * 1.25, 700),

@@ -17,6 +17,8 @@ mod label;
 #[cfg(any(test, feature = "drawn"))]
 pub mod label_check;
 pub mod layout;
+#[cfg(test)]
+mod long_texts;
 mod overlays;
 pub mod parts;
 mod placed;
