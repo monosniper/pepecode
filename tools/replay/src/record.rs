@@ -550,12 +550,13 @@ fn take_number(text: &str) -> Result<(Option<usize>, &str), String> {
 }
 
 fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
-    let (place, rest) = parse_place(rest).map_err(|error| format!("{command}: {error}"))?;
+    let of_command = |error: String| format!("{command}: {error}");
+    let (place, rest) = parse_place(rest).map_err(of_command)?;
     let words: Vec<&str> = rest.split_whitespace().collect();
     if command == "щипок" {
         let delta = match words[..] {
             ["конец"] => None,
-            [delta] => Some(parse_number(delta)?),
+            [delta] => Some(parse_number(delta).map_err(of_command)?),
             _ => return Err("надо: щипок <место> 0.08 или конец".into()),
         };
 
@@ -563,7 +564,7 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
     }
     let (delta, rest) = match (command, &words[..]) {
         ("колесо", [direction, count, rest @ ..]) => {
-            let count: f64 = parse_number(count)?;
+            let count: f64 = parse_number(count).map_err(of_command)?;
             if count <= 0.0 {
                 return Err("колесо: число щелчков больше нуля".into());
             }
@@ -577,12 +578,15 @@ fn parse_pointer_step(command: &str, rest: &str) -> Result<Step, String> {
             (Some(delta), rest)
         }
         ("тачпад", ["конец", rest @ ..]) => (None, rest),
-        ("тачпад", [x, y, rest @ ..]) => (Some((parse_number(x)?, parse_number(y)?)), rest),
+        ("тачпад", [x, y, rest @ ..]) => {
+            let parse = |word| parse_number(word).map_err(of_command);
+
+            (Some((parse(x)?, parse(y)?)), rest)
+        }
         ("колесо" | "тачпад", _) => return Err(format!("{command}: на сколько")),
         (_, words) => (None, words),
     };
-    let options =
-        PointerOptions::parse(command, rest).map_err(|error| format!("{command}: {error}"))?;
+    let options = PointerOptions::parse(command, rest).map_err(of_command)?;
     let button = options.button.unwrap_or(RecordedButton::Left);
     let modifiers = options.modifiers.unwrap_or_default();
     let click_count = options.click_count.unwrap_or(1);
@@ -677,7 +681,8 @@ impl PointerOptions {
     }
 }
 
-/// Путь и текст файла из команды с хвостом `путь [повтор N] [без-перевода]`.
+/// Путь и текст файла из команды с хвостом `путь [повтор N] [без-перевода]` или
+/// `путь данные <файл>`.
 fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
     let mut words = rest.split_whitespace();
     let path = words.next().ok_or("нет пути файла")?;
@@ -728,7 +733,13 @@ fn parse_file(line: &Line, rest: &str) -> Result<(String, String), String> {
 fn read_data(name: &str) -> Result<String, String> {
     let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/pepe/tests/data");
 
-    std::fs::read_to_string(std::path::Path::new(directory).join(name))
+    let path = std::path::Path::new(name);
+    let is_inside = (path.components()).all(|it| matches!(it, std::path::Component::Normal(_)));
+    if !is_inside {
+        return Err(format!("{name}: файл лежит не в данных тестов"));
+    }
+
+    std::fs::read_to_string(std::path::Path::new(directory).join(path))
         .map_err(|error| format!("{name}: {error}"))
 }
 
