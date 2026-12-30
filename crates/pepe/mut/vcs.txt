@@ -368,3 +368,12 @@
 @ vcs/writes.rs
 -        let can_stop = write.can_stop() && purpose.target_branch().is_none();
 +        let can_stop = write.can_stop();
+
+# vcs.41.01 ссылки прежних версий не на своём месте остаются в копии просмотра
+@ ../../lib/src/vcs/merge_requests.rs
+-    remove_misplaced_links(repository, &toplevel, worktree);
+
+# vcs.41.02 ссылка прежней версии не на своём месте принята за правку пользователя
+@ ../../lib/src/vcs/merge_requests.rs
+-        is_dependency_link(&[&toplevel, repository], worktree, path).then(|| worktree.join(path))
++        is_dependency_link(&[&toplevel], worktree, path).then(|| worktree.join(path))

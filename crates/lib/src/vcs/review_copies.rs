@@ -725,4 +725,124 @@ mod tests {
         );
         drop(first);
     }
+
+    /// Стенд, где на сервере есть файлы `app/composer.json` и `front/package.json`, а у проекта -
+    /// зависимости `dependencies`.
+    fn bench_with_dependencies(name: &str, dependencies: &[&str]) -> Bench {
+        let mut bench = Bench::new(name);
+        // Путь к корню git отдаёт без символических ссылок.
+        bench.project = fs::canonicalize(&bench.project).unwrap();
+        let server = bench.root.join("server");
+        for (directory, file) in [("app", "composer.json"), ("front", "package.json")] {
+            fs::create_dir(server.join(directory)).unwrap();
+            fs::write(server.join(directory).join(file), "{}\n").unwrap();
+        }
+        fs::write(server.join(".gitignore"), "vendor/\nnode_modules/\n").unwrap();
+        run(&server, &["add", "-A"]);
+        run(&server, &["commit", "-q", "-m", "директории"]);
+        for number in 1..=5 {
+            bench.change(number, "новый\n");
+        }
+        fs::remove_dir(bench.project.join("vendor")).unwrap();
+        fs::write(bench.project.join(".gitignore"), "vendor/\nnode_modules/\n").unwrap();
+        for dependency in dependencies {
+            fs::create_dir_all(bench.project.join(dependency)).unwrap();
+        }
+
+        bench
+    }
+
+    /// Новые файлы копии по ответу git.
+    fn untracked(copy: &ReviewCopy) -> Vec<String> {
+        let status = ["status", "--porcelain", "--untracked-files=all"];
+        let lines = run(&copy.worktree, &status);
+
+        lines.lines().map(str::to_owned).collect()
+    }
+
+    /// Проект открыт из корня репозитория или из подкаталога: ссылки в копии стоят на местах самих
+    /// зависимостей, и правками копии не считаются.
+    #[test]
+    fn dependencies_are_linked_at_their_own_paths() {
+        let cases: [(&str, &[&str]); 4] = [
+            ("", &["vendor"]),
+            ("", &["app/vendor", "front/node_modules"]),
+            ("app", &["app/vendor", "front/node_modules"]),
+            ("app", &["app/vendor", "vendor"]),
+        ];
+        for (index, (opened, dependencies)) in cases.into_iter().enumerate() {
+            let mut bench = bench_with_dependencies(&format!("copies-deps-{index}"), dependencies);
+            let top = bench.project.clone();
+            if !opened.is_empty() {
+                bench.project = top.join(opened);
+            }
+            let copy = bench.lay_out(1, None).unwrap();
+            let check = |copy: &ReviewCopy| {
+                for dependency in dependencies {
+                    let link = fs::read_link(copy.worktree.join(dependency));
+                    assert_eq!(link.ok(), Some(top.join(dependency)), "{index}");
+                }
+                let expected: Vec<String> = (dependencies.iter())
+                    .map(|dependency| format!("?? {dependency}"))
+                    .collect();
+                assert_eq!(untracked(copy), expected, "{index}");
+            };
+            check(&copy);
+            let copy = bench.lay_out(2, Some(&copy)).unwrap();
+            assert_eq!(shown(&copy), [2]);
+            check(&copy);
+            assert_eq!(
+                remove_clean_worktree(&bench.project, &copy.worktree),
+                Ok(true)
+            );
+            for dependency in dependencies {
+                assert!(top.join(dependency).is_dir(), "{dependency}");
+            }
+        }
+    }
+
+    /// Прежние версии ставили ссылку по пути от открытого подкаталога: в корень копии.
+    #[test]
+    fn misplaced_link_of_a_former_version_is_moved() {
+        let mut bench = bench_with_dependencies("copies-misplaced", &["app/vendor"]);
+        bench.project.push("app");
+        let dependency = bench.project.join("vendor");
+        let copy = bench.lay_out(1, None).unwrap();
+        let (wrong, right) = (
+            copy.worktree.join("vendor"),
+            copy.worktree.join("app/vendor"),
+        );
+        let spoil = || {
+            fs::remove_file(&right).unwrap();
+            crate::platform::symlink(&dependency, &wrong).unwrap();
+        };
+        let check = || {
+            assert!(!wrong.is_symlink());
+            assert_eq!(fs::read_link(&right).unwrap(), dependency);
+        };
+        // Тот же запрос, другой запрос.
+        for number in [1, 2] {
+            spoil();
+            bench.lay_out(number, Some(&copy)).unwrap();
+            assert_eq!(shown(&copy), [number]);
+            check();
+        }
+        // Правка и чужие ссылки остаются, а ссылка редактора лечится и рядом с ними.
+        spoil();
+        fs::write(copy.worktree.join("file-7"), "правка\n").unwrap();
+        let outside = bench.root.join("outside");
+        fs::create_dir(&outside).unwrap();
+        let foreign_links = [("front/vendor", &dependency), ("node_modules", &outside)];
+        for (link, target) in foreign_links {
+            crate::platform::symlink(target, copy.worktree.join(link)).unwrap();
+        }
+        bench.lay_out(2, Some(&copy)).unwrap();
+        check();
+        assert_eq!(read(&copy, "file-7"), "правка\n");
+        for (link, target) in foreign_links {
+            assert_eq!(&fs::read_link(copy.worktree.join(link)).unwrap(), target);
+        }
+        let refusal = bench.lay_out(3, Some(&copy)).unwrap_err();
+        assert!(refusal.contains("stash -u"), "{refusal}");
+    }
 }
