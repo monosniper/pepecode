@@ -36,6 +36,7 @@ mod git_points;
 mod git_remote;
 mod git_requests;
 mod git_review_session;
+mod git_review_startup;
 mod git_submodules;
 mod git_unfinished;
 pub mod harness;

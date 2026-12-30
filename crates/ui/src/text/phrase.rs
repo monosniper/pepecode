@@ -640,6 +640,8 @@ pub enum Phrase {
         number: u64,
         count: usize,
     },
+    /// Запрос с этим номером за время между запусками закрыли или слили.
+    RequestClosed(u64),
     /// Запрос с этим номером обновлять нечем.
     RequestIsFresh(u64),
     UntouchedInRequest(u64),

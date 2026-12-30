@@ -92,6 +92,7 @@ const SWITCH_PROJECT: RequestSlot = RequestSlot::new("leave");
 const CHOOSE_FOLDER: RequestSlot = RequestSlot::new("choose");
 const READ_SESSION: RequestSlot = RequestSlot::new("read");
 const RECENT_LIST: RequestSlot = RequestSlot::new("recent");
+const LEFT_REVIEW: RequestSlot = RequestSlot::new("left review");
 const SAVE_RECENT: RequestSlot = RequestSlot::new("recent-kept");
 const SAVE_SESSION: RequestSlot = RequestSlot::new("kept");
 const FORGET_RESCUED: RequestSlot = RequestSlot::new("forget");
@@ -169,6 +170,9 @@ pub struct Session {
     pending_review: Option<OpenedReview>,
     /// Копия просмотра переключается: сеанс запроса уже записан, а файлы на диске меняются.
     is_review_left: bool,
+    /// Запрос, с которым окно закрыли в прошлый раз, ещё открывается: пока он не открыт, запись о нём
+    /// остаётся.
+    is_review_awaited: bool,
     /// Каким открытый запрос оставили в прошлый раз.
     saved_review: TrackedMap<SavedReviewView>,
 }
@@ -227,6 +231,7 @@ impl Default for Session {
             review: None,
             pending_review: None,
             is_review_left: false,
+            is_review_awaited: false,
             saved_review: TrackedMap::default(),
         }
     }
@@ -319,8 +324,9 @@ impl Component for Session {
             SessionMsg::Open(root) => self.open(root, cx),
             SessionMsg::SwitchAnswered { root, reply } => {
                 // Без ответа проект не меняется.
-                if let Reply::Answered(true) = reply {
-                    self.save(AfterSave::OpenProject(root), cx);
+                match reply {
+                    Reply::Answered(true) => self.save(AfterSave::OpenProject(root), cx),
+                    _ => self.is_review_awaited = false,
                 }
             }
             SessionMsg::Read { root, answer } => self.restore_session(root, answer, cx),
@@ -407,7 +413,13 @@ impl Component for Session {
                     self.save(AfterSave::LeaveReview, cx);
                 }
             }
-            SessionMsg::KeepReview => self.is_review_left = false,
+            SessionMsg::KeepReview => {
+                (self.is_review_left, self.is_review_awaited) = (false, false);
+            }
+            SessionMsg::RestoreReview(link) => self.restore_review(link, cx),
+            SessionMsg::LeftReviewRead { root, answer } => {
+                self.left_review_read(&root, answer, cx);
+            }
             SessionMsg::ReplaceReview(review) => self.replace_review(review, cx),
         }
     }
@@ -632,6 +644,7 @@ impl Component for Session {
             review: self.review.take(),
             pending_review: self.pending_review.take(),
             is_review_left: self.is_review_left,
+            is_review_awaited: self.is_review_awaited,
             saved_review: std::mem::take(&mut self.saved_review),
             ..Session::default()
         };

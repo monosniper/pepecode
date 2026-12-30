@@ -27,6 +27,7 @@ use pepe_ui::{
 use super::{
     REVIEWED, Vcs,
     msg::{PanelView, ReviewContents, VcsMsg},
+    request_restore::LEFT_REQUEST,
     toasts::{ToastAction, ToastNote, ToastState, ToastTopic},
     view::{OpenedRequest, OpenedRequestView, ReviewedCommit, ReviewedFile},
 };
@@ -268,6 +269,8 @@ impl Vcs {
     pub(super) fn open_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
         // Название спросит обновление открытого запроса.
         cx.cancel(REQUEST_INFO);
+        // Выбранный запрос важнее того, с которым окно закрыли.
+        cx.cancel(LEFT_REQUEST);
         self.remember_request(&request, cx);
         if !(self.review()).is_some_and(|review| is_replaced(review, &request)) {
             return self.lay_out_request(request, cx);

@@ -13,6 +13,7 @@ mod output;
 mod project;
 mod remote;
 mod request_panel;
+mod request_restore;
 mod requests;
 mod review;
 mod submodules;
@@ -543,6 +544,11 @@ impl Component for Vcs {
             VcsMsg::NeighbourFile(path, step) => self.open_neighbour_file(Some(&path), step, cx),
             VcsMsg::RecentRequests(answer) => self.recent_requests_received(answer, cx),
             VcsMsg::RequestsKept => {}
+            VcsMsg::RestoreRequest(link) => self.restore_request(&link, cx),
+            VcsMsg::LeftRequestChecked(request, answer) => {
+                self.left_request_checked(request, answer, cx);
+            }
+            VcsMsg::LeftRequestPrepared(answer) => self.left_request_prepared(answer, cx),
             VcsMsg::RequestShown => self.laid_out_request = None,
             VcsMsg::RequestInfoAsked(link) => self.request_info_asked(&link, cx),
             VcsMsg::RequestInfoReceived(link, answer) => {

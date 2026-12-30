@@ -19,6 +19,19 @@ pub struct Launch {
     /// Корень проекта; пустой - окно без проекта.
     pub root: PathBuf,
     pub file: Option<PathBuf>,
+    pub review: LeftReview,
+}
+
+/// Открыть ли вместо проекта запрос на слияние, с которым окно закрыли.
+#[derive(Debug, Default, PartialEq)]
+pub enum LeftReview {
+    /// Нет: открыть просили сам проект, файл или пустое окно.
+    #[default]
+    Skip,
+    /// Да, если проект закрыли с открытым запросом.
+    Remembered,
+    /// Запрос по этой ссылке: он был открыт в окне, которое перезапустили.
+    Link(String),
 }
 
 /// Почему редактор не запустился: текст и код выхода.
@@ -45,7 +58,7 @@ pub fn flag_answer(argument: Option<&OsStr>) -> Option<Result<String, LaunchErro
         "--help" => Some(Ok(
             t(UiText::CommandHelp).replace("{state}", platform::SHOWN_STATE)
         )),
-        EMPTY_WINDOW_FLAG => None,
+        EMPTY_WINDOW_FLAG | REQUEST_FLAG => None,
         flag if flag.starts_with('-') => {
             let error = Phrase::UnknownFlag(shown(flag)).to_string();
 
@@ -64,17 +77,27 @@ fn repository_root(file: &Path) -> Option<&Path> {
 
 /// Просьба открыть окно без проекта: с ней перезапускается пустое окно.
 pub(crate) const EMPTY_WINDOW_FLAG: &str = "--empty-window";
+/// Просьба открыть вместо проекта запрос на слияние: дальше идут ссылка на него и каталог проекта.
+/// С ней перезапускается окно с открытым запросом.
+pub(crate) const REQUEST_FLAG: &str = "--request";
 
 impl Launch {
     /// Разбирает аргументы. Путь - каталог проекта или файл, тогда
     /// проект - его репозиторий git, а без репозитория файл открывается без проекта. Без пути
-    /// открывается проект `last_project`, а с `EMPTY_WINDOW_FLAG` - пустое окно.
+    /// открывается проект `last_project` и запрос, с которым его закрыли, а с `EMPTY_WINDOW_FLAG` -
+    /// пустое окно.
     pub fn parse(
         arguments: impl IntoIterator<Item = OsString>,
         last_project: impl FnOnce() -> Option<PathBuf>,
     ) -> Result<Launch, LaunchError> {
         let mut arguments = arguments.into_iter();
-        let path = arguments.next().map(PathBuf::from);
+        let mut path = arguments.next().map(PathBuf::from);
+        let mut review = LeftReview::Skip;
+        if path.as_deref() == Some(Path::new(REQUEST_FLAG)) {
+            let link = arguments.next().unwrap_or_default();
+            review = LeftReview::Link(link.to_string_lossy().into_owned());
+            path = arguments.next().map(PathBuf::from);
+        }
         if let Some(extra) = arguments.next() {
             let message = t(UiText::OnePathOnly);
 
@@ -84,15 +107,16 @@ impl Launch {
             ));
         }
         if path.as_deref() == Some(Path::new(EMPTY_WINDOW_FLAG)) {
-            return Ok(Launch {
-                root: PathBuf::new(),
-                file: None,
-            });
+            return Ok(Launch::default());
         }
         let Some(path) = path else {
             let root = last_project().unwrap_or_default();
 
-            return Ok(Launch { root, file: None });
+            return Ok(Launch {
+                root,
+                file: None,
+                review: LeftReview::Remembered,
+            });
         };
         let to_error = |error| LaunchError(format!("pepe: {}: {error}", path.display()), 1);
         let path = fs::canonicalize(&path).map_err(to_error)?;
@@ -101,6 +125,7 @@ impl Launch {
             return Ok(Launch {
                 root: path,
                 file: None,
+                review,
             });
         }
 
@@ -109,6 +134,7 @@ impl Launch {
                 .map(Path::to_owned)
                 .unwrap_or_default(),
             file: Some(path),
+            review: LeftReview::Skip,
         })
     }
 }
@@ -225,6 +251,23 @@ mod tests {
         let error = parse(&[path, "лишний.rs"]).unwrap_err();
         assert!(error.0.contains("лишний.rs"), "{}", error.0);
         assert_eq!(error.1, 2);
+    }
+
+    /// Запрос возвращается, только когда редактору не сказали, что открыть.
+    #[test]
+    fn named_path_is_opened_without_the_request() {
+        let dir = TempDir::new("launch-request");
+        let root = fs::canonicalize(&dir).unwrap();
+        fs::write(root.join("a.rs"), "").unwrap();
+        assert_eq!(parse(&[]).unwrap().review, LeftReview::Remembered);
+        for path in [root.clone(), root.join("a.rs")] {
+            let launch = parse(&[path.to_str().unwrap()]).unwrap();
+            assert_eq!(launch.review, LeftReview::Skip);
+        }
+        let launch = parse(&[REQUEST_FLAG, "https://h/1", root.to_str().unwrap()]).unwrap();
+        assert_eq!((launch.root, launch.file), (root, None));
+        assert_eq!(launch.review, LeftReview::Link("https://h/1".into()));
+        assert!(flag_answer(Some(REQUEST_FLAG.as_ref())).is_none());
     }
 
     /// Окно без проекта перезапускается таким же, а не открывает последний проект.
