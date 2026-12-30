@@ -1,23 +1,50 @@
-use std::{ops::Range, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
 
 use pepe_core::{Inlay, TextPosition};
-use pepe_lib::hints::hover::InfoLine;
+use pepe_lib::hints::{hover::InfoLine, hover_names::HoverName};
 
-use crate::exec::{SinglePublisher, ViewType};
+use crate::exec::{
+    ComponentId, SinglePublisher, UserInput, UserInputKind, ViewReader, ViewType,
+    view::{AreaId, AreaKey},
+};
 
-/// Подсказка о слове: файл, начало слова `at`, ответ сервера в Markdown и строки карточки.
+/// Окошко подсказки о слове и замечания.
+pub const HOVER_CARD: AreaKey = AreaKey {
+    component: ComponentId::Hints,
+    area: AreaId::InfoPopup,
+};
+
+/// Стоит ли указатель на окошке подсказки.
+pub fn is_over_hover_card(views: &ViewReader) -> bool {
+    views.hovered_spot(&HOVER_CARD).is_some()
+}
+
+/// Нажат ли один модификатор, пока указатель на окошке подсказки: с ним щёлкают по именам в ней, и
+/// она остаётся.
+pub fn is_modifier_over_card(input: &UserInput, views: &ViewReader) -> bool {
+    input.kind == UserInputKind::Modifier && is_over_hover_card(views)
+}
+
+/// Места объявлений: файл и место в нём, столбец - в единицах UTF-16.
+pub type Declarations = Vec<(PathBuf, TextPosition)>;
+
+/// Подсказка о слове `word`: файл, начало слова `at`, ответ сервера в Markdown и строки карточки.
 #[derive(Clone, Debug)]
 pub struct HoverView {
     pub path: PathBuf,
     pub at: (usize, usize),
     pub text: String,
     pub lines: Arc<[InfoLine]>,
+    pub word: String,
+    /// Объявления имён подсказки, о которых уже спросили; пусто - объявления нет.
+    pub declarations: BTreeMap<HoverName, Declarations>,
 }
 
 /// Строки получены из `text`, поэтому не сравниваются.
 impl PartialEq for HoverView {
     fn eq(&self, other: &Self) -> bool {
         (&self.path, self.at, &self.text) == (&other.path, other.at, &other.text)
+            && (&self.word, &self.declarations) == (&other.word, &other.declarations)
     }
 }
 

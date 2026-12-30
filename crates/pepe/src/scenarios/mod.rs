@@ -43,6 +43,7 @@ pub mod harness;
 mod hints;
 mod history;
 mod hover;
+mod hover_names;
 mod indentation;
 mod input_routing;
 mod jumps;

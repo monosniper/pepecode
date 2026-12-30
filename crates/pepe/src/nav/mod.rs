@@ -407,6 +407,7 @@ impl Component for Nav {
             NavMsg::GoTo => self.follow_link(cx),
             NavMsg::ShowHint(text) => self.show_hint(text, cx),
             NavMsg::FindLocations(kind, position) => self.find_locations(kind, position, cx),
+            NavMsg::OpenDeclarations(found) => self.open_declarations(found, cx),
             NavMsg::MethodIconPressed { path, line } => self.open_method_targets(&path, line, cx),
             NavMsg::LocationsFound(request, reply) => self.locations_answered(request, reply, cx),
             NavMsg::CtrlWordAnswered(word, reply) => self.ctrl_word_answered(word, reply, cx),

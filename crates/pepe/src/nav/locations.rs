@@ -21,7 +21,7 @@ use pepe_ui::text::{Phrase, UiText, Wording, t};
 
 use super::{
     Nav,
-    msg::{LocationsRequest, NavMsg},
+    msg::{FoundDeclarations, LocationsRequest, NavMsg},
 };
 use crate::{
     exec::{
@@ -64,6 +64,8 @@ pub(super) struct LocationsMenu {
     /// Файл, место в нём и ревизия открытого текста, к которой оно относится.
     locations: Vec<(PathBuf, TextPosition, Option<u64>)>,
     name: String,
+    /// Список открыт щелчком с Ctrl: выбранное место открывается в соседней панели.
+    in_other_pane: bool,
     items: Vec<Item>,
     /// Для каждой строки списка - номер строки файла и показанная часть; по ней вырезаются цвета.
     snippet_ranges: Vec<Option<(usize, snippets::SnippetRange)>>,
@@ -269,6 +271,27 @@ impl Nav {
         }
     }
 
+    /// Открывает объявление имени из подсказки. Вопрос о местах, ответ на который ещё не пришёл,
+    /// забывается.
+    pub(super) fn open_declarations(&mut self, found: FoundDeclarations, cx: &mut Cx<Self>) {
+        self.locations_request = None;
+        let mut locations: Vec<_> = (found.locations.into_iter())
+            .map(|(file, position)| (file, position, None))
+            .collect();
+        if locations.len() < 2 {
+            if let Some(location) = locations.pop() {
+                Self::jump(location, found.in_other_pane, cx);
+            }
+            return;
+        }
+        let kind = LocationKind::Definition;
+        let anchor = Anchor::Text(found.path, found.at);
+        self.open_menu(locations, (kind, found.name, None), anchor, cx);
+        if let Some(menu) = &mut self.locations_menu {
+            menu.in_other_pane = found.in_other_pane;
+        }
+    }
+
     /// Слово в месте `position` текста `path` или сразу перед ним.
     fn word_at(path: &PathBuf, position: TextPosition, cx: &Cx<Self>) -> String {
         let Some(text) = cx.read::<Text>(path) else {
@@ -366,6 +389,7 @@ impl Nav {
             request_serial,
             locations,
             name,
+            in_other_pane: false,
             items,
             snippet_ranges,
         });
@@ -555,13 +579,11 @@ impl Nav {
                 item,
                 in_other_pane,
             }) => {
-                let location = self
-                    .locations_menu
-                    .take()
-                    .and_then(|menu| menu.locations.into_iter().nth(item));
+                let menu = self.locations_menu.take();
                 self.forget_list(cx);
-                if let Some(location) = location {
-                    Self::jump(location, in_other_pane, cx);
+                if let Some(mut menu) = menu.filter(|menu| item < menu.locations.len()) {
+                    let location = menu.locations.swap_remove(item);
+                    Self::jump(location, in_other_pane || menu.in_other_pane, cx);
                 }
             }
             Reply::Answered(PopupAnswer::Button { .. } | PopupAnswer::RemoveItem(_))

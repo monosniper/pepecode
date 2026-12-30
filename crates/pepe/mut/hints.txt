@@ -126,3 +126,47 @@
 @ hints/mod.rs
 -        self.forget_searched_docs(cx);
 +        let _ = cx;
+
+# hints.16.26 зазор между словом и подсказкой её закрывает
+@ hints/card.rs
+-            (area.y, area.height) = (point.y, area.height + gap_below);
++            let _ = point;
+
+# hints.16.27 модификатор убирает подсказку и тогда, когда указатель на ней
+@ hints/view.rs
+-    input.kind == UserInputKind::Modifier && is_over_hover_card(views)
++    input.kind == UserInputKind::Modifier && is_over_hover_card(views) && false
+
+# hints.16.28 щелчок по имени подсказку не закрывает
+@ hints/names.rs
+-        self.clear_hover(cx);
+         cx.send(DiagMsg::HideHoveredProblem);
+
+# hints.16.29 замечание остаётся после щелчка по имени
+@ hints/names.rs
+-        cx.send(DiagMsg::HideHoveredProblem);
+
+# hints.16.30 Ctrl+щелчок открывает объявление в той же панели
+@ hints/names.rs
+-            in_other_pane: views.are_modifiers_held(Mods::CTRL),
++            in_other_pane: false,
+
+# hints.16.31 после отказа имя больше не спрашивается
+@ hints/mod.rs
+                 // Вопрос о прежнем имени больше не нужен, а отказ о нынешнем - повод спросить снова.
+-                self.forget_searched_name(cx);
+
+# hints.16.32 замечание не остаётся под указателем, перешедшим на подсказку
+@ diag/mod.rs
+-        self.is_problem_held = pointer.is_none() && is_over_hover_card(&cx.views());
++        self.is_problem_held = false;
+
+# hints.16.33 замечание остаётся, когда указатель ушёл с подсказки
+@ diag/mod.rs
+                     self.is_problem_held = false;
+-                    self.hovered_problem.remove(&(), cx);
+
+# hints.16.34 список объявлений забывает, что щёлкнули с Ctrl
+@ nav/locations.rs
+-            menu.in_other_pane = found.in_other_pane;
++            let _ = menu;

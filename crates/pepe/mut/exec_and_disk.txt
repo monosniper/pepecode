@@ -790,8 +790,10 @@
 
 # exec_and_disk.3.52 клавиша не снимает вопрос о слове
 @ hints/mod.rs
--            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => self.clear_hover(cx),
-+            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => {},
+                 if input.is_key() && !is_modifier_over_card(input, &cx.views()) =>
+             {
+-                self.clear_hover(cx)
+             }
 
 # exec_and_disk.3.53 прокрутка не снимает вопрос о слове
 @ hints/mod.rs
@@ -1052,8 +1054,8 @@
 
 # exec_and_disk.5.14 подсказку снимает и щелчок
 @ hints/mod.rs
--            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => self.clear_hover(cx),
-+            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() || input.kind == crate::exec::UserInputKind::Press => self.clear_hover(cx),
+-                if input.is_key() && !is_modifier_over_card(input, &cx.views()) =>
++                if (input.is_key() || input.kind == crate::exec::UserInputKind::Press) && !is_modifier_over_card(input, &cx.views()) =>
 
 # exec_and_disk.5.15 ждавшее записи окно закрывается, не проверяя правок
 @ unsaved_changes/mod.rs

@@ -22,6 +22,8 @@ pub enum DiagMsg {
     Fixes { path: PathBuf },
     /// Нажата отметка замечаний строки `line` у полосы прокрутки.
     Mark { path: PathBuf, line: usize },
+    /// Убрать подсказку о замечании под указателем: подсказку закрыл щелчок в ней.
+    HideHoveredProblem,
     /// Итог задания проверок с номером `generation`.
     ChecksFinished {
         generation: u64,

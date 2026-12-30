@@ -2,10 +2,14 @@ use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use pepe_core::TextPosition;
 use pepe_lib::{
-    hints::hover::InfoLine, infra::failure::Failure, lang::syntax::Language, lsp::SignatureTrigger,
+    hints::{hover::InfoLine, hover_names::HoverName},
+    infra::failure::Failure,
+    lang::syntax::Language,
+    lsp::SignatureTrigger,
 };
 use pepe_ui::draw::DocBlock;
 
+use super::view::Declarations;
 use crate::{
     exec::{Reply, work::Answer},
     servers::msg::ServerResponse,
@@ -40,6 +44,10 @@ pub enum HintsMsg {
     DeclarationFound(HoveredWord, Reply<ServerResponse>),
     /// Описание над объявлением слова.
     DeclarationRead(HoveredWord, Answer<Option<String>>),
+    /// Символы проекта с именем из подсказки.
+    NameFound(HoverName, Reply<ServerResponse>),
+    /// Места объявлений имени из подсказки.
+    NameLocated(HoverName, Answer<Declarations>),
     /// Спросить параметры вызова у курсора текста с фокусом.
     Signature(SignatureTrigger),
     SignatureAnswered(SignaturePosition, Reply<ServerResponse>),
