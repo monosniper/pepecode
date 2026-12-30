@@ -372,7 +372,7 @@ fn request_with_a_new_head_keeps_what_is_left_of_it() {
         assert_eq!(h.tabs(), "!z.txt b.txt e.txt *a.txt|");
         let first = prepared(h);
         close_request(h);
-        let old = format!("{}{}", "сверху\n".repeat(5), long_text());
+        let old = format!("{}{}", "сверху\n".repeat(40), long_text());
         let base = commit(h, &first.base, &[("app/a.txt", &old)], &[]);
         let new = changed_text(&old);
         let files = &[("app/a.txt", &*new), ("lib/b.txt", "б\n")];
@@ -404,7 +404,7 @@ fn request_refreshed_after_opening_keeps_what_is_left_of_it() {
         look_around(h);
         let first = prepared(h);
         close_request(h);
-        let old = format!("{}{}", "сверху\n".repeat(5), long_text());
+        let old = format!("{}{}", "сверху\n".repeat(40), long_text());
         let base = commit(h, &first.base, &[("app/a.txt", &old)], &[]);
         let files = &[("app/a.txt", &*changed_text(&old)), ("lib/b.txt", "б\n")];
         let head = commit(h, &base, files, &["z.txt"]);
@@ -418,12 +418,14 @@ fn request_refreshed_after_opening_keeps_what_is_left_of_it() {
         );
         open_request(h, "48");
         assert_eq!(h.tabs(), "!e.txt *a.txt|");
-        assert_eq!(folds(h), MOVED_FOLDS);
+        // Перечитанный файл держит курсор под прежним номером, и строки вокруг него видны.
+        assert_eq!(place(h, "app/a.txt").0, 49);
+        assert_eq!(folds(h), MOVED_FOLDS[1..]);
     });
 }
 
-/// Свёрнутое в тексте, где сверху добавилось 5 строк.
-const MOVED_FOLDS: &[(usize, usize)] = &[(0, 21), (58, 81), (88, 105)];
+/// Свёрнутое в тексте, где сверху добавилось 40 строк.
+const MOVED_FOLDS: &[(usize, usize)] = &[(0, 56), (93, 116), (123, 140)];
 
 /// Новое окно с тем же каталогом состояния.
 fn restarted(h: &Harness) -> Harness {
@@ -439,7 +441,7 @@ fn restarted(h: &Harness) -> Harness {
 
 fn check_moved(h: &mut Harness) {
     assert_eq!(h.tabs(), "!e.txt *a.txt|");
-    assert_eq!(place(h, "app/a.txt").0, 54);
+    assert_eq!(place(h, "app/a.txt").0, 89);
     assert_eq!(folds(h), MOVED_FOLDS);
 }
 
