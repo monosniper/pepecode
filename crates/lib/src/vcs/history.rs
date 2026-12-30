@@ -31,7 +31,15 @@ pub struct FileCommit {
 /// Команда, которая перечисляет коммиты, менявшие файл `path`: новые первыми.
 pub fn file_command(path: &str) -> Vec<String> {
     let count = format!("--max-count={MAX_COMMITS}");
-    let options = ["log", "--follow", "--name-status", "-z", &count];
+    // Имя бывает похоже на шаблон: `[id].tsx`.
+    let options = [
+        "--literal-pathspecs",
+        "log",
+        "--follow",
+        "--name-status",
+        "-z",
+        &count,
+    ];
 
     with_format(&options, &["--", path])
 }
@@ -233,6 +241,33 @@ mod tests {
 
     fn text_of(lines: &str) -> pepe_core::Snapshot {
         Buffer::decoded(std::path::Path::new("a"), lines.as_bytes(), None).snapshot()
+    }
+
+    /// Имя файла в квадратных скобках не подходит другим файлам.
+    #[test]
+    fn name_that_looks_like_a_mask_is_only_a_name() {
+        let root = TempDir::new("history-mask");
+        let run = |arguments: &[&str]| {
+            let author = ["-c", "user.name=Т", "-c", "user.email=t@t"];
+
+            call_for_user(
+                &root,
+                &[&author[..], arguments].concat(),
+                Duration::from_secs(20),
+            )
+            .unwrap()
+        };
+        run(&["init", "-q"]);
+        for name in ["[id].tsx", "i.tsx"] {
+            fs::write(root.join(name), name).unwrap();
+            run(&["add", "-A"]);
+            run(&["commit", "-qm", name]);
+        }
+        let command = file_command("[id].tsx");
+        let output = run(&command.iter().map(String::as_str).collect::<Vec<_>>());
+        let commits = file_commits(&output, "[id].tsx");
+        let subjects: Vec<&str> = commits.iter().map(|it| &*it.commit.subject).collect();
+        assert_eq!(subjects, ["[id].tsx"]);
     }
 
     /// Файл с пробелом в имени меняют, переименовывают и меняют ещё раз.
