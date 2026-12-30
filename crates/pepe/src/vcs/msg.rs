@@ -7,6 +7,7 @@ use std::{
 use pepe_lib::{
     infra::failure::Failure,
     vcs::{
+        git::MergeRequest,
         merge_requests::{InfoRefusal, PreparedRequest, RequestHead, RequestInfo},
         remotes::{RemoteBranch, Remotes},
         repository::{Commit, LocalBranch, Operation},
@@ -33,6 +34,17 @@ use crate::{
     },
 };
 
+/// Запрос, с которым закрыли окно, при следующем запуске.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LeftRequest {
+    /// На сервере его закрыли или слили.
+    Closed,
+    /// Его коммиты лежат в кэше.
+    Cached(PreparedRequest),
+    /// Коммитов в кэше нет; сведения - с прошлого раза.
+    Lost(Option<RequestInfo>),
+}
+
 #[derive(Debug)]
 pub enum VcsMsg {
     /// Показать или скрыть колонку авторов строк.
@@ -55,6 +67,14 @@ pub enum VcsMsg {
     RecentRequests(Answer<Vec<PreparedRequest>>),
     /// Список недавних записан.
     RequestsKept,
+    /// Редактор запущен: открыть запрос по этой ссылке, с которым окно закрыли.
+    RestoreRequest(String),
+    /// Известно, что стало с этим запросом.
+    LeftRequestChecked(MergeRequest, Answer<LeftRequest>),
+    /// Этот запрос скачан заново или не скачался.
+    LeftRequestPrepared(Answer<Result<PreparedRequest, Failure>>),
+    /// Разложенный запрос показан: паника не отбросила отправленное компонентам.
+    RequestShown,
     /// GitLab спрошен о названии запроса по ссылке: токен для этого есть.
     RequestInfoAsked(String),
     /// Пришли название и ветки запроса по ссылке от GitLab; `None` - токена нет.

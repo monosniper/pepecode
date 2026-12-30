@@ -77,8 +77,8 @@ pub use clipboard::{ClipboardRead, ClipboardReadFn, ClipboardText};
 pub use grammar_pool::GrammarPool;
 #[cfg(feature = "measure")]
 pub use headless::HeadlessWindow;
-pub(crate) use launch::EMPTY_WINDOW_FLAG;
-pub use launch::{Launch, dirs, flag_answer, take_debug_flag};
+pub(crate) use launch::{EMPTY_WINDOW_FLAG, REQUEST_FLAG};
+pub use launch::{Launch, LeftReview, dirs, flag_answer, take_debug_flag};
 pub use project::{ProjectMatches, ProjectQuery, Replacement};
 #[cfg(test)]
 pub(crate) use project::{has_matches, replace_in_file, search_project};
@@ -338,6 +338,12 @@ pub trait System: Trash + Send + Sync {
         gitlab: &str,
         on_asked: &dyn Fn(),
     ) -> Result<Option<RequestInfo>, InfoRefusal>;
+    /// Закрыт ли запрос на GitLab или уже слит; `None` - токена нет, и ответа не будет.
+    fn is_request_closed(
+        &self,
+        request: &MergeRequest,
+        gitlab: &str,
+    ) -> Result<Option<bool>, InfoRefusal>;
     /// Последний коммит запроса на сервере; сам запрос не скачивается.
     fn request_head(
         &self,

@@ -867,6 +867,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
         Phrase::NewCommits { number, count: 0 } => write!(f, "Commits in !{number} have changed"),
         Phrase::NewCommits { number, count } => write!(f, "New commits in !{number}: {count}"),
+        Phrase::RequestClosed(value) => write!(f, "MR !{value} is closed"),
         Phrase::RequestIsFresh(value) => write!(f, "Nothing new in !{value}"),
         Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · file not changed in the MR"),
         Phrase::SshWorks(value) => write!(f, "SSH key works · signed in as {value}"),

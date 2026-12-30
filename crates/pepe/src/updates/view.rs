@@ -12,7 +12,7 @@ use crate::{
         view::{AreaId, AreaKey},
     },
     panes::view::ShownFiles,
-    system::EMPTY_WINDOW_FLAG,
+    system::{EMPTY_WINDOW_FLAG, REQUEST_FLAG},
     vcs::view::OpenedRequest,
 };
 
@@ -105,11 +105,14 @@ impl ViewType for NewReleases {
 /// С чем открыть это окно снова; у окна без проекта - показанный файл, а без файла - просьба
 /// открыть пустое окно.
 pub fn restart_arguments(views: &ViewReader) -> Vec<OsString> {
-    // Вместо запроса на слияние откроется проект, из которого его открыли.
-    let request = views
-        .read::<OpenedRequest>(&())
-        .map(|request| &request.home);
-    let Some(root) = request.or_else(|| views.project()) else {
+    if let Some(request) = views.read::<OpenedRequest>(&()) {
+        return vec![
+            REQUEST_FLAG.into(),
+            (&request.link).into(),
+            (&request.home).into(),
+        ];
+    }
+    let Some(root) = views.project() else {
         let shown_files = views.read::<ShownFiles>(&());
 
         let file = shown_files

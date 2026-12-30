@@ -60,7 +60,7 @@ pub enum ChangesMsg {
     OldText {
         path: PathBuf,
         source: String,
-        answer: Answer<Result<OldText, Failure>>,
+        answer: Answer<Result<ReadOldText, Failure>>,
     },
     /// Текст `revision` сравнен с прежним.
     Compared {
@@ -88,6 +88,14 @@ pub enum ChangesMsg {
     RevertedAll(Reply<WriteResult>),
     /// Прочитанное из буфера обмена - сообщению.
     Pasted(ClipboardRead),
+}
+
+/// Прочитанный прежний текст.
+#[derive(Clone, Debug)]
+pub struct ReadOldText {
+    pub text: OldText,
+    /// Чем он отличается от прежнего текста, к которому относятся развёрнутые строки.
+    pub shift: Vec<LineChange>,
 }
 
 /// Файл, каким он записан в коммите.

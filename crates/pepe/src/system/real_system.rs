@@ -489,6 +489,14 @@ impl System for RealSystem {
         merge_requests::ask_info(request, token.as_deref())
     }
 
+    fn is_request_closed(
+        &self,
+        request: &MergeRequest,
+        gitlab: &str,
+    ) -> Result<Option<bool>, InfoRefusal> {
+        merge_requests::ask_closed(request, request_token(request, gitlab).as_deref())
+    }
+
     fn request_head(
         &self,
         root: Option<&Path>,

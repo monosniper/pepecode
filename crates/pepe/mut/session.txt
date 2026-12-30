@@ -70,8 +70,8 @@
 # session.23.14 то же записанное пишется снова
 = запись того же текста видна только числом работ очереди записи
 @ session/storage.rs
--        if files != self.saved_files {
-+        if files != self.saved_files || true {
+-        if saved_files != self.saved_files || is_exit {
++        if saved_files != self.saved_files || true {
 
 # session.23.15 вкладки прошлого сеанса - не по его порядку
 @ panes/mod.rs
@@ -136,7 +136,7 @@
 
 # session.23.26 чтения каталога состояния - в пуле чтения файлов
 @ session/storage.rs
-         let session = (session_file(&root), root.clone());
+         let (session, review) = (session_file(&root), self.review.clone());
 -        let query = Query::new(WorkQueue::Programs, move |system| {
 +        let query = Query::new(WorkQueue::Reads, move |system| {
 

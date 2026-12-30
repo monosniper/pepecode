@@ -244,7 +244,7 @@ fn short_author(author: &str) -> String {
 }
 
 /// Запрос на слияние, разобранный из адреса: где лежит репозиторий и какую ссылку git забирать.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MergeRequest {
     /// Узел, например `github.com`.
     pub host: String,
