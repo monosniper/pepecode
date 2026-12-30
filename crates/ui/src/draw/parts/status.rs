@@ -487,6 +487,13 @@ impl StatusBarLayout {
         let percent_width = painter.width(Face::Small, &percent);
         let (width, bar_height) = (painter.scaled(DOWNLOAD_BAR.0), scale.size(DOWNLOAD_BAR.1));
         let label_right = self.work.1 - width - percent_width - 2.0 * gap;
+        // На подпись и полосу места нет: остаётся доля.
+        if label_right <= label_left {
+            let row = self.row((label_left.min(self.work.1), self.work.1));
+            painter.write_row((Face::Small, &percent), row, Fit::CutEnd, color);
+
+            return;
+        }
         let row = self.row((label_left, label_right));
         let label_width = painter.write_row((Face::Caption, work.label), row, Fit::CutEnd, color);
         let left = label_left + label_width + gap;
