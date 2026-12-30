@@ -1,8 +1,6 @@
 //! Обновление редактора: когда проверяется, что говорит о каждом исходе, загрузка с отменой,
 //! установка, перезапуск и поставленное другим окном.
 
-use crate::status::view::shown_part;
-use pepe_ui::draw::parts::StatusSlot;
 use std::{path::PathBuf, time::Duration};
 
 use pepe_core::local_revisions;
@@ -11,7 +9,7 @@ use pepe_lib::{
     updates::{UpdateError, Version},
 };
 use pepe_ui::{
-    draw::parts::Tone,
+    draw::parts::{StatusSlot, Tone},
     text::{Phrase, UiText, Wording, t},
 };
 
@@ -28,7 +26,7 @@ use crate::{
     panes::view::ShownFiles,
     session::view::SAVE_INTERVAL,
     settings_screen::view::SCREEN,
-    status::view::STATUS_AREA,
+    status::view::{STATUS_AREA, shown_part},
     system::{EMPTY_WINDOW_FLAG, REQUEST_FLAG, UpdateSetup},
     texts::view::Text,
     updates::{

@@ -383,11 +383,11 @@ fn only_the_cross_stops_the_push() {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         h.key("Enter");
-        let work = h.works_of(ComponentId::Vcs).first().copied();
+        let work = h.works_of(ComponentId::Vcs).first().cloned();
         assert!(work.is_some_and(|work| work.can_stop));
         let label = h.label(&STATUS_AREA, t(UiText::WorkPushing));
         h.click_at(label, Button::Left);
-        let work = h.works_of(ComponentId::Vcs).first().copied();
+        let work = h.works_of(ComponentId::Vcs).first().cloned();
         assert!(work.is_some_and(|work| work.can_stop));
         let cross = stop_cross(h).expect("у работы под указателем есть крестик");
         h.click_at(cross, Button::Left);
@@ -414,7 +414,7 @@ fn cross_of_another_work_does_not_stop_the_push() {
             .send(ObserverProbeMsg::ShowWorks(vec![more_important]));
         let cross = stop_cross(h).expect("крестик чужой работы");
         h.click_at(cross, Button::Left);
-        let push = h.works_of(ComponentId::Vcs).first().copied();
+        let push = h.works_of(ComponentId::Vcs).first().cloned();
         assert!(push.is_some_and(|work| work.can_stop), "отправка идёт");
         h.exec.send(ObserverProbeMsg::ShowWorks(Vec::new()));
         let cross = stop_cross(h).expect("крестик отправки");
@@ -433,7 +433,7 @@ fn sent_push_is_not_stopped() {
         h.key("Enter");
         let finished_works = h.run_works();
         h.receive_all();
-        let work = h.works_of(ComponentId::Vcs).first().copied();
+        let work = h.works_of(ComponentId::Vcs).first().cloned();
         let work = work.expect("итог отправки ещё не пришёл");
         assert_eq!((work.percent, work.can_stop), (Some(100), false));
         assert_eq!(stop_cross(h), None);
@@ -462,7 +462,7 @@ fn update_is_stopped_only_while_it_downloads() {
         h.key("Ctrl+Alt+U");
         let finished_works = h.run_works();
         h.receive_all();
-        let work = h.works_of(ComponentId::Vcs).first().copied();
+        let work = h.works_of(ComponentId::Vcs).first().cloned();
         let work = work.expect("итог слияния ещё не пришёл");
         assert_eq!(work.label, UiText::WorkMerging);
         assert_eq!((work.percent, work.can_stop), (None, false));

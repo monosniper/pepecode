@@ -2,7 +2,7 @@
 
 use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
-    draw::parts::{ButtonKind, Focus, POPUP_ROWS},
+    draw::parts::{ButtonKind, Focus, POPUP_ROWS, Tone},
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -26,7 +26,6 @@ use crate::{
         },
         view::{Dialog, DialogView, OpenMenu, OpenMenuView},
     },
-    status::msg::StatusMsg,
     texts::view::Viewport,
 };
 
@@ -685,7 +684,7 @@ fn error_outlives_what_goes_to_a_menu_or_a_window() {
             h.click_at(point, Button::Left);
         };
         ask_menu(h, project_items());
-        h.exec.send(StatusMsg::Fail("отказ".into()));
+        h.tell(Tone::Error, "отказ");
         h.key("Down");
         h.key("b");
         assert!(is_message_shown(h));
@@ -700,7 +699,7 @@ fn error_outlives_what_goes_to_a_menu_or_a_window() {
         h.key("Down");
         assert!(!is_message_shown(h));
         ask_menu(h, project_items());
-        h.exec.send(StatusMsg::Fail("отказ".into()));
+        h.tell(Tone::Error, "отказ");
         let point = h.at(&h.text_area("a.rs"), 2, 0);
         click(h, point);
         assert!(

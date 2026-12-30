@@ -7,9 +7,13 @@ pub mod msg;
 mod problems;
 pub mod view;
 
-use crate::status::view::{StatusParts, StatusSubject};
-use pepe_ui::draw::parts::{StatusPart, StatusSlot};
-use pepe_ui::text::Phrase;
+use pepe_ui::{
+    draw::{
+        TextDecorations,
+        parts::{StatusPart, StatusSlot},
+    },
+    text::Phrase,
+};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -18,7 +22,6 @@ use std::{
 };
 
 use pepe_lib::diag::{CheckProblem, Problem, fixes::Fix};
-use pepe_ui::draw::TextDecorations;
 
 use crate::{
     config::view::CheckSettings,
@@ -31,6 +34,7 @@ use crate::{
     file_ops::msg::FileOpsEvent,
     files::view::{FileDecorations, FileDecorationsView},
     servers::view::{Problems, ProblemsView},
+    status::view::{StatusParts, StatusSubject},
     system::FileStamp,
     texts::{
         msg::{JumpCause, JumpTarget, TextPointer, TextsEvent, TextsMsg},

@@ -42,19 +42,20 @@ impl Origin {
     }
 }
 
-/// Сырой текст или файл за сообщением. Показывается, только когда его просят.
+/// Сырой текст или журнал за сообщением. Показывается, только когда его просят.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Detail {
     /// Вывод программы или текст ошибки; открывает его кнопка `button`.
     Output { button: UiText, text: Arc<str> },
-    /// Файл: открывается вкладкой.
-    File { button: UiText, path: PathBuf },
+    /// Журнал редактора: открывается вкладкой.
+    Journal,
 }
 
 impl Detail {
     pub fn button(&self) -> UiText {
         match self {
-            Detail::Output { button, .. } | Detail::File { button, .. } => *button,
+            Detail::Output { button, .. } => *button,
+            Detail::Journal => UiText::OpenJournal,
         }
     }
 }
@@ -123,13 +124,6 @@ impl Notice {
 
         self
     }
-
-    /// Сообщение готовой строкой.
-    pub(super) fn raw(tone: Tone, text: String) -> Self {
-        let origin = Origin::new(ComponentId::Status, UiText::Details);
-
-        Notice::new(origin, tone, Wording::Raw(text.into()))
-    }
 }
 
 /// Действия, предложенные уведомлениями компонента. `status` называет выбранное номером, а что оно
@@ -197,15 +191,8 @@ pub enum StatusMsg {
     ShowOutput(ShownOutput),
     /// Показать подробности последней ошибки, даже если сообщения о ней уже нет.
     ShowLastDetail,
-    Show(String),
-    /// Убрать сообщение.
-    Clear,
-    /// Сообщение об ошибке или отказе.
-    Fail(String),
-    /// Сообщение, что действие удалось.
-    Done(String),
-    /// Запомнить файл журнала: его открывает нажатие на сообщение о внутренней ошибке.
-    Journal(PathBuf),
+    /// Нашёлся ли файл журнала, который просили показать.
+    JournalFound(Option<PathBuf>),
 }
 
 #[derive(Debug)]

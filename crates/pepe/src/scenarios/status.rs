@@ -22,7 +22,7 @@ use crate::{
     },
     panes::view::ShownFiles,
     status::{
-        msg::StatusMsg,
+        msg::{Notice, Origin, StatusMsg},
         view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA, StandingNotice, shown_work},
     },
     texts::msg::{JumpCause, OpenParams, TextsMsg},
@@ -56,11 +56,12 @@ pub(super) fn own_work(h: &Harness, label: UiText) -> WorkView {
         since: h.exec.now(),
         percent: None,
         can_stop: false,
+        steps: None,
     }
 }
 
 fn show_message(h: &mut Harness, text: &str) {
-    h.exec.send(StatusMsg::Show(text.into()));
+    h.tell(Tone::Plain, text);
     assert_eq!(h.notice(), Some((text, Tone::Plain)));
 }
 
@@ -104,19 +105,23 @@ fn hovered_spot(h: &Harness) -> Option<HitSpot> {
     target.hovered.as_ref().map(|(_, spot)| *spot)
 }
 
-/// Сообщение на прежнем языке убирается, когда язык сменился. Другой выбор того же языка его не
-/// трогает.
+/// Сообщение меняет язык вместе с интерфейсом: оно хранит фразу, а не строку.
 #[test]
-fn message_goes_away_with_its_language() {
+fn message_follows_the_language() {
     in_both_orders(&[], |h| {
         let choose = |h: &mut Harness, language| {
             h.configure(|settings| settings.ui_language = LanguageChoice::Fixed(language));
         };
-        show_message(h, "сообщение");
-        choose(h, UiLanguage::Russian);
-        assert_eq!(h.notice(), Some(("сообщение", Tone::Plain)));
+        let origin = Origin::new(ComponentId::Status, UiText::Settings);
+        let notice = Notice::new(origin, Tone::Error, UiText::NothingToUndo);
+        h.exec.send(StatusMsg::Notify(notice));
+        let russian = h.notice();
+        assert_eq!(russian, Some((t(UiText::NothingToUndo), Tone::Error)));
         choose(h, UiLanguage::English);
-        assert_eq!(h.notice(), None);
+        let english = h.notice();
+        assert_eq!(english, Some((t(UiText::NothingToUndo), Tone::Error)));
+        assert_ne!(russian, english);
+        assert!(status_texts(h).contains(&t(UiText::NothingToUndo).to_owned()));
     });
 }
 
@@ -238,7 +243,8 @@ fn important_work_is_shown_before_an_earlier_one() {
             percent: Some(7),
             ..own_work(h, UiText::WorkReferencing)
         };
-        h.exec.send(ObserverProbeMsg::ShowWorks(vec![background]));
+        h.exec
+            .send(ObserverProbeMsg::ShowWorks(vec![background.clone()]));
         assert_eq!(h.shown_work(), Some(UiText::WorkReferencing));
         h.wait(10);
         h.exec.send(ObserverProbeMsg::StartWork(
@@ -252,8 +258,10 @@ fn important_work_is_shown_before_an_earlier_one() {
             percent: Some(42),
             ..own_work(h, UiText::WorkIndexing)
         };
-        h.exec
-            .send(ObserverProbeMsg::ShowWorks(vec![background, preparing]));
+        h.exec.send(ObserverProbeMsg::ShowWorks(vec![
+            background.clone(),
+            preparing,
+        ]));
         assert_eq!(status_texts(h), [t(UiText::WorkIndexing), "42%"]);
         h.exec.send(ObserverProbeMsg::ShowWorks(vec![background]));
         assert_eq!(h.shown_work(), Some(UiText::WorkSearching));
@@ -311,7 +319,7 @@ fn sign_turns_by_a_frame_at_a_time() {
             percent: None,
             ..own_work(h, UiText::WorkIndexing)
         };
-        h.exec.send(ObserverProbeMsg::ShowWorks(vec![work]));
+        h.exec.send(ObserverProbeMsg::ShowWorks(vec![work.clone()]));
         let work_start = h.exec.now();
         assert_eq!(
             h.exec.sleep_until(),
@@ -388,11 +396,11 @@ fn message_goes_out_by_itself_and_an_error_stays() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
         // Без открытого текста других сроков нет: в нём мигал бы курсор.
         h.wait(3000);
-        for msg in [StatusMsg::Show as fn(String) -> StatusMsg, StatusMsg::Done] {
-            h.exec.send(msg("прежнее".into()));
+        for tone in [Tone::Plain, Tone::Done] {
+            h.tell(tone, "прежнее");
             h.advance_and_wake(NOTICE_LIFETIME / 2);
             // Срок считается от последнего сообщения.
-            h.exec.send(msg("сказано".into()));
+            h.tell(tone, "сказано");
             let shown_at = h.exec.now();
             assert_eq!(h.exec.sleep_until(), Some(shown_at + NOTICE_LIFETIME));
             h.advance_and_wake(NOTICE_LIFETIME - Duration::from_millis(1));
@@ -401,8 +409,8 @@ fn message_goes_out_by_itself_and_an_error_stays() {
             assert_eq!(h.notice(), None);
             assert_eq!(h.exec.sleep_until(), None);
         }
-        h.exec.send(StatusMsg::Show("сказано".into()));
-        h.exec.send(StatusMsg::Fail("отказ".into()));
+        h.tell(Tone::Plain, "сказано");
+        h.tell(Tone::Error, "отказ");
         assert_eq!(h.exec.sleep_until(), None);
         h.advance_and_wake(NOTICE_LIFETIME * 2);
         assert_eq!(h.notice(), Some(("отказ", Tone::Error)));
@@ -415,12 +423,12 @@ fn message_goes_out_by_itself_and_an_error_stays() {
 fn new_work_clears_the_message_about_the_past_one() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
-        for msg in [StatusMsg::Done as fn(String) -> StatusMsg, StatusMsg::Fail] {
+        for tone in [Tone::Done, Tone::Error] {
             h.exec.send(ObserverProbeMsg::StartWork(
                 UiText::WorkSearching,
                 "прежняя",
             ));
-            h.exec.send(msg("сказано".into()));
+            h.tell(tone, "сказано");
             h.exec
                 .send(ObserverProbeMsg::StartWork(UiText::WorkCopying, "следом"));
             assert!(h.notice().is_some(), "начата не пользователем");
@@ -453,7 +461,7 @@ fn answer_without_a_work_keeps_the_message() {
         h.key("x");
         h.key("Ctrl+W");
         assert!(h.title().is_some());
-        h.exec.send(StatusMsg::Fail("отказ".into()));
+        h.tell(Tone::Error, "отказ");
         h.key("Esc");
         h.settle();
         assert_eq!(h.title(), None);
@@ -469,7 +477,7 @@ fn error_lives_until_the_next_act() {
     in_both_orders(&[("a.txt", &text)], |h| {
         h.open("a.txt", false);
         let text_area = h.text_area("a.txt");
-        let fail = |h: &mut Harness| h.exec.send(StatusMsg::Fail("сказано".into()));
+        let fail = |h: &mut Harness| h.tell(Tone::Error, "сказано");
         fail(h);
         h.point("a.txt", 2, 2);
         h.change_on_disk("a.txt", "с диска\n");
@@ -736,7 +744,6 @@ fn failure_leads_to_the_journal() {
         &[("a.txt", "раз\n"), ("pepe.log", "журнал\n")],
         |h| {
             h.open("a.txt", false);
-            h.exec.send(StatusMsg::Journal(h.path("pepe.log")));
             for component in [ComponentId::Search, ComponentId::Status] {
                 h.panic_at(component, ComponentCall::OnEvent, 0);
                 h.key("Down");

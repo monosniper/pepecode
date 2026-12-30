@@ -2,7 +2,10 @@
 //! дополнения и область под окошком.
 
 use pepe_lib::keymap::key_press::press;
-use pepe_ui::text::{UiText, t};
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{UiText, t},
+};
 
 use super::{
     harness::{BOUND_SHORTCUT, Harness, TITLE_BUTTON_Y, WIDTH, in_both_orders, pressed},
@@ -16,7 +19,6 @@ use crate::{
         view::{Area, AreaId, AreaKey, Point, PointerTarget},
     },
     highlighting::msg::FileColorsRequest,
-    status::msg::StatusMsg,
     texts::{
         msg::{CommandKind, TextsMsg},
         view::Viewport,
@@ -113,7 +115,7 @@ fn letter_passes_the_list_of_completion_to_the_text() {
 fn key_without_an_act_leaves_the_message() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.tell(Tone::Plain, "сказано");
         h.key("F5");
         assert!(h.notice().is_some());
     });
@@ -311,7 +313,7 @@ fn wheel_and_pinch_tell_where_the_pointer_is() {
 fn error_outlives_input_that_is_not_another_deed() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        let fail = |h: &mut Harness| h.exec.send(StatusMsg::Fail("отказ".into()));
+        let fail = |h: &mut Harness| h.tell(Tone::Error, "отказ");
         fail(h);
         press_modifier(h);
         assert!(h.notice().is_some(), "модификатор");

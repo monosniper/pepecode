@@ -108,6 +108,7 @@ impl ComputeView<Works> for RunningWrite {
             since: self.started_at,
             percent: self.percent.map(|percent| percent as u64),
             can_stop: self.stop_switch.is_some(),
+            steps: None,
         });
 
         work.into_iter().collect()

@@ -28,6 +28,44 @@ impl Painter<'_> {
 ",
     ),
     (
+        "../ui/src/draw/label.rs",
+        "pub struct Label { text: LabelText,
+frame: Rect }
+impl DrawList { fn text(&mut self) { self.push(Item::Text(row)); } }
+",
+    ),
+    (
+        "../ui/src/text/wording.rs",
+        "pub enum Wording { Text(UiText), Phrase(Phrase) }
+",
+    ),
+    (
+        "../ui/src/text/phrase.rs",
+        "pub enum Phrase { Because { text: Arc<Wording>, reason: Arc<Wording> }, NotSaved(Arc<str>) }
+",
+    ),
+    (
+        "../lib/src/failure.rs",
+        "fn not_saved(path: &Path, error: Error) -> Failure { Failure::new(Phrase::NotSaved(shown(path)), error) }
+",
+    ),
+    (
+        "src/status/mod.rs",
+        "pub mod msg;
+use crate::{config::view::Style, exec::view::Rect, panes::view::current_text};
+use crate::texts::msg::TextsMsg;
+",
+    ),
+    (
+        "src/status/msg.rs",
+        "pub enum StatusMsg { Notify(Notice),
+Withdraw(Origin) }
+pub struct Notice { pub text: Wording,
+pub detail: Option<Detail> }
+pub enum Detail { Output(Arc<str>) }
+",
+    ),
+    (
         "src/exec/input.rs",
         "use crate::registry::default_handler;
 pub enum Action { Save, Quit, Undo }
@@ -499,6 +537,75 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "pub fn tooltip(out: &mut DrawList) {} pub struct ModalLayout;",
         "Н8:1",
     ),
+    // Правило 9: строка состояния читает чужой вид.
+    (
+        "src/status/mod.rs",
+        "config::view::Style",
+        "config::view::{Style, Keymap}",
+        "Н9:2",
+    ),
+    (
+        "src/status/mod.rs",
+        "use crate::texts::msg::TextsMsg;",
+        "fn text(views: &ViewReader) { views.read::<crate::texts::view::Text>(path); }",
+        "Н9:3",
+    ),
+    (
+        "src/status/mod.rs",
+        "use crate::texts::msg::TextsMsg;",
+        "use crate::texts::view::*;",
+        "Н9:3",
+    ),
+    // Правило 10: в сообщении голая строка.
+    (
+        "../ui/src/text/wording.rs",
+        "Phrase(Phrase)",
+        "Phrase(Phrase), Raw(Arc<str>)",
+        "Н10:1",
+    ),
+    (
+        "../ui/src/text/phrase.rs",
+        "reason: Arc<Wording>",
+        "reason: Arc<str>",
+        "Н10:1",
+    ),
+    (
+        "src/status/msg.rs",
+        "Withdraw(Origin)",
+        "Withdraw(Origin), Fail(String)",
+        "Н10:2",
+    ),
+    (
+        "src/status/msg.rs",
+        "pub text: Wording",
+        "pub text: String",
+        "Н10:3",
+    ),
+    (
+        "../lib/src/failure.rs",
+        "shown(path)",
+        "shown(&error)",
+        "Н10:1",
+    ),
+    (
+        "../lib/src/failure.rs",
+        "shown(path)",
+        "error.into()",
+        "Н10:1",
+    ),
+    // Правило 11: надпись без рамки.
+    (
+        "../ui/src/draw/parts/modal.rs",
+        "fn width(&self) -> f32 { 0.0 }\n}\nimpl",
+        "fn width(&self) -> f32 { out.push(Item::Text(row)); 0.0 }\n}\nimpl",
+        "Н11:4",
+    ),
+    (
+        "../ui/src/draw/label.rs",
+        "frame: Rect",
+        "pub(super) frame: Rect",
+        "Н11:2",
+    ),
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),
     (
         "src/registry.rs",
@@ -550,7 +657,7 @@ fn each_fixture_gives_its_error() {
         assert!(
             VIOLATIONS
                 .iter()
-                .any(|(.., violation)| violation.starts_with(rule)),
+                .any(|(.., violation)| violation.starts_with(&format!("{rule}:"))),
             "нет образца {rule}"
         );
     }

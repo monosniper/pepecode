@@ -7,9 +7,9 @@ use pepe_lib::{
     keymap::key_press::{KeyPress, press},
 };
 use pepe_ui::{
-    draw::parts::{ToastSpot, row_height},
+    draw::parts::{ToastSpot, Tone, row_height},
     keys::{KeyAction, KeyName, Mods, Shortcut},
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -28,7 +28,10 @@ use crate::{
     popup::msg::{Anchor, PopupMsg},
     scenarios::probes::ObserverProbeMsg,
     search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
-    status::view::TOASTS_AREA,
+    status::{
+        msg::{Notice, Origin, StatusMsg},
+        view::TOASTS_AREA,
+    },
     system::store,
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -314,6 +317,14 @@ impl Harness {
             x: x + width / 2.0,
             y: y + height / 2.0,
         }
+    }
+
+    /// Показывает в строке состояния сообщение `text`.
+    pub fn tell(&mut self, tone: Tone, text: &str) {
+        let origin = Origin::new(ComponentId::Status, UiText::Settings);
+        let words = Phrase::OfFile(text.into());
+        self.exec
+            .send(StatusMsg::Notify(Notice::new(origin, tone, words)));
     }
 
     /// Закрывает верхнее уведомление крестиком в его правом верхнем углу.

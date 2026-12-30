@@ -1,17 +1,21 @@
 //! Виды панелей: что в них показано, порядок вкладок, прямоугольники панелей, полос и текстов.
 
-use super::view::{current_text, text_of_place};
-use crate::exec::view::Project;
-use crate::status::view::StatusParts;
 use pepe_lib::{
-    files::untitled::untitled_number, infra::util::relative, viewers::markdown_page::is_own_page,
+    editor::split_tree::{PaneId, PanePlaces},
+    files::untitled::untitled_number,
+    infra::util::relative,
+    viewers::markdown_page::is_own_page,
 };
-use pepe_ui::draw::parts::{StatusPart, StatusSlot};
-use pepe_ui::text::Phrase;
 use std::path::PathBuf;
 
-use pepe_lib::editor::split_tree::{PaneId, PanePlaces};
-use pepe_ui::draw::{layout, layout::PaneParts, parts::BREADCRUMBS_HEIGHT};
+use pepe_ui::{
+    draw::{
+        layout,
+        layout::PaneParts,
+        parts::{BREADCRUMBS_HEIGHT, StatusPart, StatusSlot},
+    },
+    text::Phrase,
+};
 
 use super::{
     TabBar, TabState,
@@ -19,17 +23,18 @@ use super::{
     tab_bar_layout::row_count,
     view::{
         PaneRects, PaneRectsView, ShownFiles, ShownFilesView, SplitLayout, Tabs, TabsView,
-        max_tab_rows, pane_limits, text_area,
+        current_text, max_tab_rows, pane_limits, text_area, text_of_place,
     },
 };
 use crate::{
     changes::view::{InlineHeader, header_height},
     exec::{
         ComputeView, TrackingReader,
-        view::{Area, AreaKind, AreaView, EDITOR, Place, PlaceView, Rect},
+        view::{Area, AreaKind, AreaView, EDITOR, Place, PlaceView, Project, Rect},
     },
     hints::view::Breadcrumbs,
     preview::view::PreviewPane,
+    status::view::StatusParts,
     vcs::view::{BlameColumn, blame_column_width},
 };
 

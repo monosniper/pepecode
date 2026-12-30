@@ -7,13 +7,12 @@ use std::{
 
 use super::{Phrase, UiText, t};
 
-/// Слова интерфейса, составленные при показе (`Display`).
+/// Слова интерфейса, составленные при показе (`Display`). Строке здесь места нет: сырой текст
+/// ошибки или вывод программы словами интерфейса не становится.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wording {
     Text(UiText),
     Phrase(Phrase),
-    /// Готовая строка отправителя, который фразу ещё не составляет.
-    Raw(Arc<str>),
 }
 
 impl Wording {
@@ -62,7 +61,6 @@ impl Display for Wording {
         match self {
             Wording::Text(text) => f.write_str(t(*text)),
             Wording::Phrase(phrase) => phrase.fmt(f),
-            Wording::Raw(text) => f.write_str(text),
         }
     }
 }

@@ -13,7 +13,6 @@ use pepe_ui::{
     text::{Phrase, UiText, shown, t},
 };
 
-use crate::session::msg::SessionMsg;
 use crate::{
     disk::{msg::DiskEvent, view::PendingWrite},
     exec::{
@@ -25,6 +24,7 @@ use crate::{
         Popup,
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
+    session::msg::SessionMsg,
     status::view::{StandingNotice, StandingNoticeView, StandingRank},
     texts::{msg::TextsMsg, view::Text},
     vcs::{

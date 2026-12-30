@@ -25,7 +25,7 @@ use crate::{
     panes::view::ShownFiles,
     popup::view::OpenMenu,
     status::{
-        msg::StatusMsg,
+        msg::{Origin, StatusMsg},
         view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA, TOASTS_AREA},
     },
     texts::{
@@ -577,6 +577,12 @@ fn files_of_the_request_are_not_edited() {
     });
 }
 
+/// Убирает прежний отказ править запрос.
+fn forget_refusal(h: &mut Harness) {
+    let origin = Origin::new(ComponentId::Status, UiText::RequestReadOnly);
+    h.exec.send(StatusMsg::Withdraw(origin));
+}
+
 /// Курсор, выделение, копирование и поиск в файле запроса работают, а в меню нет правок.
 #[test]
 fn files_of_the_request_are_read_as_usual() {
@@ -642,7 +648,7 @@ fn request_is_not_changed_from_the_panels() {
         assert_eq!(h.on_disk("z.txt"), "зет\n");
         assert_eq!(h.text("app/a.txt"), text);
         press(h, "Esc");
-        h.exec.send(StatusMsg::Clear);
+        forget_refusal(h);
         let path = h.path("z.txt");
         for msg in [
             FileOpsMsg::Rename {
@@ -659,7 +665,7 @@ fn request_is_not_changed_from_the_panels() {
             FileOpsMsg::Paste { dir: h.path("app") },
         ] {
             let shown_msg = format!("{msg:?}");
-            h.exec.send(StatusMsg::Clear);
+            forget_refusal(h);
             h.exec.send(msg);
             h.settle();
             assert_eq!(h.notice(), refusal, "{shown_msg}");
@@ -673,7 +679,7 @@ fn request_is_not_changed_from_the_panels() {
         // Безымянная вкладка к запросу не относится.
         press(h, "Ctrl+N");
         assert_ne!(h.tabs(), tabs);
-        h.exec.send(StatusMsg::Clear);
+        forget_refusal(h);
         h.type_in("заметка");
         assert_eq!(h.notice(), None);
         // Записать её можно, но не в файлы запроса; окно открывается на своём проекте.
@@ -1183,7 +1189,7 @@ fn number_of_the_request_stands_before_the_work() {
         };
         let request = Phrase::RequestInStatus(4812).to_string();
         let place = left_of(h, &request);
-        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.tell(Tone::Plain, "сказано");
         h.exec
             .send(ObserverProbeMsg::StartWork(UiText::WorkSearching, "работа"));
         assert_eq!(left_of(h, &request), place);

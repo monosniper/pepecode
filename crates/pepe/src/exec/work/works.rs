@@ -419,6 +419,7 @@ impl Works {
                 since,
                 percent: None,
                 can_stop: false,
+                steps: None,
             })
         });
 

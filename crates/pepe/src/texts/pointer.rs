@@ -1,7 +1,6 @@
 //! Указатель над текстом: что под точкой, нажатия, выделение мышью, перетаскивание ползунка и
 //! размер кода.
 
-use crate::panes::view::search_preview_text;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -37,7 +36,7 @@ use crate::{
     },
     formatting::view::menu_label,
     hints::msg::HintsMsg,
-    panes::view::text_area,
+    panes::view::{search_preview_text, text_area},
     popup::msg::{Anchor, PopupMsg},
     vcs::view::{ComparedCommit, is_in_request},
     widget::{

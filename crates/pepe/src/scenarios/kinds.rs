@@ -197,6 +197,9 @@ impl System for PanickingSystem {
     fn local_time(&self) -> Option<pepe_lib::updates::local_time::LocalTime> {
         panic_always()
     }
+    fn journal(&self) -> Option<PathBuf> {
+        panic_always()
+    }
     fn write_markdown_page(&self, _: &str, _: &str) -> Result<PathBuf, Failure> {
         panic_always()
     }

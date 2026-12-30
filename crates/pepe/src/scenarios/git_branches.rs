@@ -452,7 +452,7 @@ fn switch_is_not_stopped_while_it_downloads() {
             }
             assert_eq!(h.shown_work(), Some(UiText::WorkFetching));
             assert_switching(h, name);
-            let work = h.works_of(ComponentId::Vcs).first().copied();
+            let work = h.works_of(ComponentId::Vcs).first().cloned();
             assert!(work.is_some_and(|work| !work.can_stop));
             assert_eq!(stop_cross(h), None);
             h.exec.send(VcsMsg::StopWrite);

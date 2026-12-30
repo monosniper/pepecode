@@ -1,8 +1,6 @@
 //! Замечания серверов и своих проверок: где они показаны у текста и у имён файлов, подсказка под
 //! указателем, отметки у полосы прокрутки, очередь проверок и исправления по Alt+Enter.
 
-use crate::status::view::shown_part;
-use pepe_ui::draw::parts::StatusSlot;
 use std::time::Duration;
 
 use pepe_core::{Command, TextPosition};
@@ -13,7 +11,10 @@ use pepe_lib::{
     lsp,
 };
 use pepe_ui::{
-    draw::{Item, TextDecorations, parts::Tone},
+    draw::{
+        Item, TextDecorations,
+        parts::{StatusSlot, Tone},
+    },
     text::{Phrase, UiText, Wording, t},
 };
 use serde_json::{Value, json};
@@ -27,7 +28,7 @@ use crate::{
         view::{AreaId, AreaKey},
     },
     files::view::{FileDecorations, FileDecorationsView, TREE},
-    status::view::STATUS_AREA,
+    status::view::{STATUS_AREA, shown_part},
     system::ServerEvent,
     texts::{
         msg::TextsMsg,

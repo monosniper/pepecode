@@ -1,7 +1,7 @@
 //! Типы видов исполнителя и видов, которые публикуют многие компоненты: области, места, вопросы о
 //! файлах.
 
-use std::{path::PathBuf, time::Instant};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_lib::updates::app_version::AppVersion;
 use pepe_ui::{draw::parts::WorkLook, text::UiText};
@@ -403,7 +403,7 @@ pub enum WorkRank {
 }
 
 /// Идущая работа для строки состояния. Подпись, вид и важность даёт тот, кто её публикует.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WorkView {
     pub id: WorkId,
     pub label: UiText,
@@ -414,6 +414,8 @@ pub struct WorkView {
     pub percent: Option<u64>,
     /// Можно ли остановить работу: тогда у её хода под указателем есть крестик.
     pub can_stop: bool,
+    /// Чем она занята: программа и её шаги. Только для записей отладки.
+    pub steps: Option<Arc<str>>,
 }
 
 /// Запросы в очереди работ, которые просили показать (`Query::shown`), по порядку начала.

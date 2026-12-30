@@ -1,6 +1,5 @@
 //! Команды тексту: правки, движение курсора, переходы и перенос строк.
 
-use crate::panes::view::search_preview_text;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, CommentMarks, Motion, Snapshot, TextPosition};
@@ -22,7 +21,7 @@ use crate::{
         view::{Area, AreaId, AreaKey, AreaKind, EDITOR, Stack},
     },
     hints::view::InlayHints,
-    panes::view::{ShownFiles, text_area},
+    panes::view::{ShownFiles, search_preview_text, text_area},
     symbol_rename::msg::{RestoreRequest, SymbolRenameMsg},
 };
 
