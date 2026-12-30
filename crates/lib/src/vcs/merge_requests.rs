@@ -685,11 +685,12 @@ fn repository(
     Ok((clone_directory, remote))
 }
 
-/// Порт адреса `address`, если это https: пустой, когда он не назван. Порт ssh к серверу запросов
-/// не относится.
+/// Порт адреса `address`, если это http или https: пустой, когда он не назван или принят у схемы.
+/// Порт ssh к серверу запросов не относится.
 fn web_port(address: &str) -> Option<&str> {
     let (scheme, rest) = address.trim().split_once("://")?;
     let host = rest.split('/').next()?.rsplit('@').next()?;
+    let host = git::without_usual_port(scheme, host);
 
     (scheme.starts_with("http")).then(|| host.split_once(':').map_or("", |(_, port)| port))
 }
@@ -1151,6 +1152,31 @@ mod tests {
         );
         let by_ssh = repository(Some(&root), &review("git.invalid:8443"), &cache);
         assert_eq!(by_ssh, Ok((root.to_path_buf(), "origin".to_owned())));
+    }
+
+    /// Названный порт https - тот же сервер, что и без порта: ни в ссылке, ни в адресе удалённого
+    /// он другого не значит.
+    #[test]
+    fn usual_port_is_the_same_as_none() {
+        let root = crate::infra::util::TempDir::new("review-usual-port");
+        let run = repository_with_a_commit(&root);
+        run(&root, &["remote", "add", "origin", "https://git.invalid"]);
+        for (remote, link) in [
+            ("git.invalid:443", "git.invalid"),
+            ("git.invalid", "git.invalid:443"),
+        ] {
+            let address = format!("https://{remote}/a/b.git");
+            run(&root, &["remote", "set-url", "origin", &address]);
+            let link = format!("https://{link}/a/b/-/merge_requests/1");
+            let review = git::parse_merge_request(&link).unwrap();
+            assert_eq!(review.host, "git.invalid");
+            let own = repository(Some(&root), &review, &root.join("cache"));
+            assert_eq!(
+                own,
+                Ok((root.to_path_buf(), "origin".to_owned())),
+                "{address}"
+            );
+        }
     }
 
     #[test]

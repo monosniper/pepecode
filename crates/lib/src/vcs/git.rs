@@ -161,7 +161,7 @@ pub fn command(
     limit: Duration,
 ) -> Result<(Command, Duration), Failure> {
     let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
-    let mut command = Command::new("git");
+    let mut command = process::command("git");
     command.args(arguments).current_dir(directory);
     process::never_ask(&mut command);
 
@@ -259,10 +259,12 @@ pub struct MergeRequest {
 /// merge request GitLab (`https://узел/группа/проект/-/merge_requests/123`).
 pub fn parse_merge_request(link: &str) -> Option<MergeRequest> {
     let link = link.trim().split(['?', '#']).next()?;
-    let address = link
-        .strip_prefix("https://")
-        .or_else(|| link.strip_prefix("http://"))?;
+    let (scheme, address) = link.split_once("://")?;
     let (host, path) = address.split_once('/')?;
+    if !matches!(scheme, "https" | "http") {
+        return None;
+    }
+    let host = without_usual_port(scheme, host);
     let (repository, number, kind) = match path.split_once("/-/merge_requests/") {
         Some((repository, number)) => (repository, number, "merge-requests"),
         None => {
@@ -295,6 +297,17 @@ pub fn parse_merge_request(link: &str) -> Option<MergeRequest> {
         number,
         reference: format!("refs/{kind}/{number}/head"),
     })
+}
+
+/// Узел `host` без порта, который у схемы `scheme` подразумевается и так.
+pub fn without_usual_port<'a>(scheme: &str, host: &'a str) -> &'a str {
+    let usual_port = match scheme {
+        "https" => ":443",
+        "http" => ":80",
+        _ => return host,
+    };
+
+    host.strip_suffix(usual_port).unwrap_or(host)
 }
 
 /// Годится ли строка как имя ветки для `git fetch <удалённый> refs/heads/<имя>`. В имени недопустимы
