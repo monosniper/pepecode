@@ -2,6 +2,7 @@
 //! форматировать, просит сервер языка или программу и вносит итог одной правкой.
 
 pub mod msg;
+mod permissions;
 pub mod view;
 
 use std::{
@@ -11,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use msg::FormattingMsg;
+use msg::{AwaitedFormat, FormattingMsg, ProgramAnswer};
 use pepe_core::{
     Command,
     diff::{TextEdits, text_edits},
@@ -23,7 +24,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::parts::Tone,
-    text::{Phrase, UiText, Wording, shown},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 use view::{formats_ranges, selected_lines, server_name, source_name};
 
@@ -42,6 +43,10 @@ use crate::{
     },
     file_ops::msg::FileOpsEvent,
     panes::view::ShownFiles,
+    popup::{
+        Popup,
+        msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
+    },
     servers::{
         Servers,
         msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
@@ -57,6 +62,11 @@ use crate::{
 };
 
 const FORMAT: &str = "format";
+const PERMISSION: RequestSlot = RequestSlot::new("project programs");
+/// Ответы на вопрос о программе проекта; последний - окошко закрыли.
+const REFUSE: usize = 0;
+const ALLOW: usize = 1;
+const DECIDE_LATER: usize = 2;
 const SAVE_DEADLINE: &str = "ожидание сервера перед записью";
 /// Сколько запись файла ждёт сервер языка: он бывает ещё не готов или ставится.
 const SERVER_SAVE_LIMIT: Duration = Duration::from_secs(5);
@@ -74,6 +84,8 @@ enum Purpose {
 struct Run {
     serial: u64,
     purpose: Purpose,
+    /// Строки, о которых просили; `None` - весь файл.
+    lines: Option<Range<usize>>,
     revision: u64,
     /// Чем форматируют: имя для сообщений.
     source: String,
@@ -110,6 +122,8 @@ pub struct Formatting {
     offers: Offers<Offer>,
     /// Что сказать о файле, когда он запишется: форматирование перед записью не удалось.
     notes_after_save: BTreeMap<PathBuf, Failure>,
+    /// Что отформатировать, когда пользователь решит, запускать ли программы проекта.
+    awaited_formats: Vec<AwaitedFormat>,
 }
 
 views_from_state! { Formatting {} }
@@ -149,15 +163,21 @@ impl Formatting {
         }
         let selection = cx.read::<Caret>(&path).and_then(|caret| caret.selection);
         cx.send(StatusMsg::Withdraw(origin(&path)));
-        self.start(&path, selection.map(selected_lines), Purpose::Asked, cx);
+        self.start(
+            &path,
+            selection.map(selected_lines),
+            (Purpose::Asked, None),
+            cx,
+        );
     }
 
-    /// Форматирует текст `path` или его строки `lines`.
+    /// Форматирует текст `path` или его строки `lines`. `permission` - только что решённое, запускать
+    /// ли программы проекта: оно запоминается.
     fn start(
         &mut self,
         path: &PathBuf,
         lines: Option<Range<usize>>,
-        purpose: Purpose,
+        (purpose, permission): (Purpose, Option<bool>),
         cx: &mut Cx<Self>,
     ) {
         let Some(text) = cx.read::<Text>(path) else {
@@ -168,6 +188,7 @@ impl Formatting {
         let mut run = Run {
             serial,
             purpose,
+            lines: lines.clone(),
             revision: text.revision(),
             source: String::new(),
             save_at: None,
@@ -206,16 +227,27 @@ impl Formatting {
                 }
             });
         }
-        let job = FormatJob {
+        let mut job = FormatJob {
             source,
             root: cx.views().project().cloned(),
             text: text.snapshot.clone(),
             lines,
+            runs_project_programs: false,
         };
         let query = Query::new(WorkQueue::Programs, move |system| {
+            if let Some(program) = system.project_formatter(&job) {
+                let directory = job.trusted_directory();
+                if let Some(is_allowed) = permission {
+                    permissions::store(system, directory, is_allowed);
+                }
+                match permission.or_else(|| permissions::stored(system, directory)) {
+                    Some(is_allowed) => job.runs_project_programs = is_allowed,
+                    None => return Ok(ProgramAnswer::NeedsPermission { program }),
+                }
+            }
             let formatted = system.format(&job)?;
 
-            Ok(text_edits(&job.text, &formatted))
+            Ok(ProgramAnswer::Edits(text_edits(&job.text, &formatted)))
         });
         let query = query
             .in_slot(slot)
@@ -366,7 +398,7 @@ impl Formatting {
     fn apply_result(
         &mut self,
         (path, serial): (PathBuf, u64),
-        answer: Answer<Result<TextEdits, FormatError>>,
+        answer: Answer<Result<ProgramAnswer, FormatError>>,
         cx: &mut Cx<Self>,
     ) {
         let Some(run) = self.take_run(&path, serial) else {
@@ -377,7 +409,10 @@ impl Formatting {
             Answer::Failed => Err(UiText::InternalError.into()),
         };
         let edits = match result {
-            Ok(edits) => edits,
+            Ok(ProgramAnswer::Edits(edits)) => edits,
+            Ok(ProgramAnswer::NeedsPermission { program }) => {
+                return self.ask_permission((path, run), &program, cx);
+            }
             Err(error) => return self.refuse(&path, &run, Refusal::Failed(error), cx),
         };
         let revision = cx.read::<Text>(&path).map(|text| text.revision());
@@ -411,6 +446,68 @@ impl Formatting {
                 }
                 cx.send(TextsMsg::SaveFormatted { path, overwrite });
             }
+        }
+    }
+
+    /// Спрашивает, запускать ли программу `program`, которая лежит в проекте. Запись файла ответа не
+    /// ждёт: он пишется как есть, а после ответа форматируется и пишется снова.
+    fn ask_permission(&mut self, (path, run): (PathBuf, Run), program: &Path, cx: &mut Cx<Self>) {
+        let is_save = matches!(run.purpose, Purpose::Save(_));
+        if is_save {
+            let reason = Refusal::Failed(UiText::ProjectProgramNotAllowed.into());
+            self.refuse(&path, &run, reason, cx);
+        }
+        self.awaited_formats.retain(|awaited| awaited.path != path);
+        self.awaited_formats.push(AwaitedFormat {
+            path,
+            lines: run.lines,
+            is_save,
+        });
+        let root = cx.views().project();
+        let shown_program = root.and_then(|root| program.strip_prefix(root).ok());
+        let question = PopupQuestion {
+            title: t(UiText::ProjectProgramTitle).into(),
+            name: shown_program.unwrap_or(program).display().to_string(),
+            text: t(UiText::ProjectProgramText).into(),
+            options: vec![
+                QuestionOption::new(t(UiText::ProjectProgramRefuse)),
+                QuestionOption::new(t(UiText::ProjectProgramAllow)),
+            ],
+            primary: REFUSE,
+            cancel: Some(DECIDE_LATER),
+            warning: true,
+            ..PopupQuestion::default()
+        };
+        cx.ask::<Popup>(
+            PopupRequest::Question(question),
+            PERMISSION,
+            FormattingMsg::PermissionAnswered,
+        );
+    }
+
+    /// Решено, запускать ли программы проекта: форматируется всё, что этого ждало. Без решения не
+    /// меняется ничего, и в следующий раз вопрос задаётся снова.
+    fn permission_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
+        let awaited_formats = std::mem::take(&mut self.awaited_formats);
+        let permission = match reply {
+            Reply::Answered(PopupAnswer::Button { option: ALLOW, .. }) => true,
+            Reply::Answered(PopupAnswer::Button { option: REFUSE, .. }) => false,
+            _ => return,
+        };
+        for AwaitedFormat {
+            path,
+            lines,
+            is_save,
+        } in awaited_formats
+        {
+            if edit_refusal(&path, &cx.views()).is_some() {
+                continue;
+            }
+            let purpose = match is_save {
+                true => Purpose::Save(Overwrite::default()),
+                false => Purpose::Asked,
+            };
+            self.start(&path, lines, (purpose, Some(permission)), cx);
         }
     }
 
@@ -462,7 +559,7 @@ impl Formatting {
         let query = Query::new(WorkQueue::Programs, move |_| {
             let formatted = format::with_edits(&text, &edits);
 
-            Ok(text_edits(&text, &formatted))
+            Ok(ProgramAnswer::Edits(text_edits(&text, &formatted)))
         });
         let slot = RequestSlot::for_file(FORMAT, &path);
         cx.query(query.in_slot(slot), move |answer| FormattingMsg::Finished {
@@ -535,13 +632,14 @@ impl Component for Formatting {
                     *waiting_overwrite = waiting_overwrite.or(overwrite);
                     return;
                 }
-                self.start(&path, None, Purpose::Save(overwrite), cx);
+                self.start(&path, None, (Purpose::Save(overwrite), None), cx);
             }
             FormattingMsg::Finished {
                 path,
                 serial,
                 answer,
             } => self.apply_result((path, serial), answer, cx),
+            FormattingMsg::PermissionAnswered(reply) => self.permission_answered(reply, cx),
             FormattingMsg::ServerAnswered {
                 path,
                 serial,

@@ -240,6 +240,7 @@ pub(super) struct FakeState {
     pub(super) rescue_fails: bool,
     /// Поиск по проекту просматривает не все файлы.
     pub(super) search_is_incomplete: bool,
+    pub(super) project_formatter: Option<PathBuf>,
     /// Сколько разборов начато от прежнего дерева.
     pub(super) partial_parse_count: usize,
     /// Каталог, который пользователь выберет в окошке системы.
@@ -1069,6 +1070,10 @@ impl System for FakeSystem {
                 panic!("форматирование упало")
             }
         }
+    }
+
+    fn project_formatter(&self, _: &FormatJob) -> Option<PathBuf> {
+        self.state().project_formatter.clone()
     }
 
     fn run_checks(&self, mut job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {

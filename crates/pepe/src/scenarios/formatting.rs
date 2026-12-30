@@ -42,6 +42,10 @@ const FILES: &[(&str, &str)] = &[
 ];
 const FORMATTED: &str = "fn a() {\n    let кот = 1;\n}\n\nfn b() {}\n";
 
+const MODAL: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Modal,
+};
 const TOAST: AreaKey = AreaKey {
     component: ComponentId::Status,
     area: AreaId::Toasts,
@@ -176,6 +180,56 @@ fn selection_stays_on_its_words() {
             Some((place(1, 8), place(1, 11))),
             "выделено то же слово"
         );
+    });
+}
+
+/// Программа лежит в проекте: сначала спрашивают, можно ли её запускать. Ответ помнится, а Esc ничего
+/// не решает.
+#[test]
+fn program_of_the_project_is_run_only_with_a_permission() {
+    for (button, is_allowed) in [
+        (UiText::ProjectProgramAllow, true),
+        (UiText::ProjectProgramRefuse, false),
+    ] {
+        in_both_orders(FILES, |h| {
+            h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+            h.set_project_formatter(Some(h.path("bin/rustfmt")));
+            h.open("a.rs", false);
+            format_shown(h);
+            assert!(h.format_jobs().is_empty(), "ещё не разрешено");
+            h.key("Esc");
+            h.settle();
+            assert_eq!(h.text("a.rs"), FILES[0].1);
+            format_shown(h);
+            h.click_label(&MODAL, t(button));
+            h.settle();
+            assert_eq!(h.text("a.rs"), FORMATTED);
+            h.key("Ctrl+Z");
+            format_shown(h);
+            assert_eq!(h.text("a.rs"), FORMATTED, "второй раз не спрашивают");
+            let jobs = h.format_jobs();
+            let permissions = jobs.iter().map(|job| job.runs_project_programs);
+            assert_eq!(permissions.collect::<Vec<_>>(), [is_allowed; 2]);
+        });
+    }
+}
+
+/// Запись файла разрешения не ждёт: он записан как есть, а после ответа - отформатированным.
+#[test]
+fn save_does_not_wait_for_the_permission() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        h.set_project_formatter(Some(h.path("bin/rustfmt")));
+        format_on_save(h);
+        h.open("a.rs", false);
+        h.key(" ");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), format!(" {}", FILES[0].1));
+        h.click_label(&MODAL, t(UiText::ProjectProgramAllow));
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), FORMATTED);
+        assert!(!h.is_dirty("a.rs"));
     });
 }
 

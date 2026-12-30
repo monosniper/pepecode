@@ -362,6 +362,9 @@ impl System for PanickingSystem {
     fn format(&self, _: &FormatJob) -> Result<String, FormatError> {
         panic_always()
     }
+    fn project_formatter(&self, _: &FormatJob) -> Option<PathBuf> {
+        panic_always()
+    }
     fn run_checks(&self, _: CheckJob, _: &dyn Fn() -> bool) -> CheckResults {
         panic_always()
     }

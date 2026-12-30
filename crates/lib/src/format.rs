@@ -92,6 +92,21 @@ pub struct FormatJob {
     pub text: Snapshot,
     /// Строки, если программа форматирует часть файла.
     pub lines: Option<Range<usize>>,
+    /// Разрешено ли запускать программу, которая лежит в проекте. Без разрешения она берётся из
+    /// PATH: проект бывает чужим.
+    pub runs_project_programs: bool,
+}
+
+impl FormatJob {
+    /// Проект, к которому относится разрешение: у файла без проекта - его каталог.
+    pub fn trusted_directory(&self) -> &Path {
+        let own_directory = || self.text.path().parent();
+        let root = self.root.as_deref();
+
+        (root.filter(|root| self.text.path().starts_with(root)))
+            .or_else(own_directory)
+            .unwrap_or(Path::new("/"))
+    }
 }
 
 /// Почему текст не отформатирован.
@@ -200,16 +215,25 @@ fn directories<'a>(path: &'a Path, root: Option<&'a Path>) -> impl Iterator<Item
     path.ancestors().skip(1).take_while(is_inside)
 }
 
-/// Программа из проекта, а без неё - из PATH.
+/// Программа задания, которая лежит в самом проекте; `None` - такой нет.
+pub fn project_program(job: &FormatJob) -> Option<PathBuf> {
+    let FormatSource::Program(program) = &job.source else {
+        return None;
+    };
+    let mut files = directories(job.text.path(), job.root.as_deref()).flat_map(|directory| {
+        let paths = program.project_paths.iter();
+
+        paths.map(|path| directory.join(path))
+    });
+
+    files.find(|path| crate::platform::is_executable(path))
+}
+
+/// Программа из проекта, если это разрешено, а без неё - из PATH.
 fn located(program: &Formatter, job: &FormatJob, home: &Path) -> Result<PathBuf, FormatError> {
-    let in_project = directories(job.text.path(), job.root.as_deref())
-        .flat_map(|directory| {
-            program
-                .project_paths
-                .iter()
-                .map(|path| directory.join(path))
-        })
-        .find(|path| crate::platform::is_executable(path));
+    let in_project = (job.runs_project_programs)
+        .then(|| project_program(job))
+        .flatten();
 
     in_project
         .or_else(|| process::tool(program.name, home))
@@ -429,7 +453,31 @@ mod tests {
             root: Some(root.to_owned()),
             text: Buffer::decoded(&path, text.as_bytes(), None).snapshot(),
             lines: None,
+            runs_project_programs: true,
         }
+    }
+
+    /// Чужой проект не запускает свою программу сам: без разрешения её как нет.
+    #[test]
+    fn program_of_the_project_needs_a_permission() {
+        let root = TempDir::new("format-permission");
+        let own_program = root.join("node_modules/.bin/prettier");
+        fs::create_dir_all(own_program.parent().unwrap()).unwrap();
+        let mark = root.join("запущена");
+        let script = format!("cat; touch '{}'", mark.display());
+        write_program(&own_program, &script);
+        let allowed_job = job(&root, "src/a.json", "{}\n", program("prettier"));
+        assert_eq!(project_program(&allowed_job), Some(own_program));
+        assert_eq!(allowed_job.trusted_directory(), &*root);
+        let job = FormatJob {
+            runs_project_programs: false,
+            ..allowed_job.clone()
+        };
+        // В PATH программа бывает и нет: важно, что запущена не своя.
+        let _ = format(&job, &root);
+        assert!(!mark.exists());
+        assert_eq!(format(&allowed_job, &root), Ok("{}\n".into()));
+        assert!(mark.exists());
     }
 
     #[test]

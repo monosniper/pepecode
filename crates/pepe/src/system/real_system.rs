@@ -564,6 +564,10 @@ impl System for RealSystem {
         format::format(job, &platform::home().unwrap_or_default())
     }
 
+    fn project_formatter(&self, job: &FormatJob) -> Option<PathBuf> {
+        format::project_program(job)
+    }
+
     fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {
         checks::inspect_job(job, is_needed)
     }

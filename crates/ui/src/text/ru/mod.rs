@@ -570,6 +570,14 @@ done
         UiText::ProcessKilled => "программу прервал сигнал",
         UiText::FormatNoOutput => "программа ничего не вывела",
         UiText::FormatNotUtf8 => "вывод программы не в UTF-8",
+        UiText::ProjectProgramTitle => "Запускать программу из проекта?",
+        UiText::ProjectProgramText => {
+            "лежит в самом проекте. Чужой проект может запустить так что угодно, поэтому без \
+             разрешения форматирует программа из PATH. Ответ запоминается для этого проекта."
+        }
+        UiText::ProjectProgramRefuse => "Не запускать",
+        UiText::ProjectProgramAllow => "Запускать",
+        UiText::ProjectProgramNotAllowed => "не решено, запускать ли программу из проекта",
         UiText::NoProject => "директория не открыта",
         UiText::CacheNoParent => "у директории кэша нет родителя",
         UiText::GhNotInstalled => "gh не установлен",

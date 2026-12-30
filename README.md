@@ -59,7 +59,7 @@
 | `xdg-desktop-portal` | системное окно сохранения и выбора директории |
 | `node`, `npm` | сервер JavaScript и TypeScript |
 | `rustup` | установка `rust-analyzer` |
-| `rustfmt`, `prettier`, `php-cs-fixer` | форматирование; сначала берутся из проекта (`node_modules/.bin`, `vendor/bin`), потом из `PATH` |
+| `rustfmt`, `prettier`, `php-cs-fixer` | форматирование; сначала берутся из проекта (`node_modules/.bin`, `vendor/bin`), потом из `PATH`. Программа из проекта запускается только с разрешения: о каждом проекте спрашивают один раз, а решения лежат в `~/.local/state/pepe/project-formatters`, по строке на проект |
 
 Языковые серверы: PHP - `phpantom_lsp`, JavaScript и TypeScript - `typescript-language-server`, Rust - `rust-analyzer`. Грамматики подсветки лежат рядом с программой, а для сборки из исходников их ставит `tools/grammars.py`.
 

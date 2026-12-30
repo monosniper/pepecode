@@ -51,6 +51,11 @@ impl Harness {
     }
 
     /// Задания, которые получила программа форматирования.
+    /// В проекте лежит своя программа форматирования `program`.
+    pub fn set_project_formatter(&self, program: Option<PathBuf>) {
+        self.system.state().project_formatter = program;
+    }
+
     pub fn format_jobs(&self) -> Vec<FormatJob> {
         self.system.state().format_jobs.clone()
     }

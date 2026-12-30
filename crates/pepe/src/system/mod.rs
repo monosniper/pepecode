@@ -284,6 +284,8 @@ pub trait System: Trash + Send + Sync {
     fn open_url(&self, address: &str) -> Result<(), Failure>;
     /// Форматирует текст программой задания и возвращает новый текст целиком.
     fn format(&self, job: &FormatJob) -> Result<String, FormatError>;
+    /// Программа задания, которая лежит в самом проекте; `None` - такой нет.
+    fn project_formatter(&self, job: &FormatJob) -> Option<PathBuf>;
     /// Запускает для файлов задания команды проверки кода из настроек, пока `is_needed`.
     fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults;
 

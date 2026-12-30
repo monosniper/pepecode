@@ -568,6 +568,15 @@ done
         UiText::ProcessKilled => "the program was killed by a signal",
         UiText::FormatNoOutput => "the program printed nothing",
         UiText::FormatNotUtf8 => "the program output is not UTF-8",
+        UiText::ProjectProgramTitle => "Run a Program from the Project?",
+        UiText::ProjectProgramText => {
+            "is in the project itself. A project made by someone else can run anything this way, \
+             so without a permission the program from PATH does the formatting. The answer is \
+             remembered for this project."
+        }
+        UiText::ProjectProgramRefuse => "Don't Run",
+        UiText::ProjectProgramAllow => "Run",
+        UiText::ProjectProgramNotAllowed => "it is not decided whether to run the program from the project",
         UiText::NoProject => "No folder is open",
         UiText::CacheNoParent => "the cache folder has no parent",
         UiText::GhNotInstalled => "gh is not installed",
