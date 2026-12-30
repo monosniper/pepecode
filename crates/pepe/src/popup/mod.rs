@@ -17,7 +17,7 @@ use pepe_lib::editor::scroll::wheel_of;
 use pepe_ui::{
     draw::{
         DrawList, PixelRect, UiStyle,
-        parts::{ModalSpot, Painter, PopupLayout, PopupSpot},
+        parts::{ModalLayout, ModalSpot, Painter, PopupLayout, PopupSpot},
     },
     keys::{KeyAction, Mods},
     text::{UiText, t},
@@ -308,12 +308,15 @@ fn dialog_hit_spot(spot: ModalSpot) -> HitSpot {
     }
 }
 
-/// Сколько строк списка окошка `area` видно сразу.
-fn dialog_page(area: &AreaId, views: &ViewReader) -> usize {
+/// Раскладка окошка `area`.
+fn dialog_layout(area: &AreaId, views: &ViewReader) -> Option<ModalLayout> {
     let look = (views.style(), views.fonts());
-    let view = views.read::<Dialog>(area);
 
-    view.map_or(0, |view| view.layout(look, views.window_area()).page)
+    Some(
+        views
+            .read::<Dialog>(area)?
+            .layout(look, views.window_area()),
+    )
 }
 
 fn menu_hit_spot(spot: PopupSpot) -> HitSpot {
@@ -356,15 +359,9 @@ impl Popup {
         if *area != AreaId::Menu {
             let view = views.read::<Dialog>(area)?;
             let layout = view.layout((style, fonts), views.window_area());
-            let (dialog_spot, list_rect) = view.with(|dialog| {
-                with_measuring_pen(style, fonts, |painter| {
-                    let list_rect = layout.list_rect(painter, dialog);
-
-                    (layout.under(painter, dialog, point), list_rect)
-                })
+            let dialog_spot = view.with(|dialog| {
+                with_measuring_pen(style, fonts, |painter| layout.under(painter, dialog, point))
             });
-            let is_over_list = view.is_scrollable(layout.page)
-                && list_rect.is_some_and(|rect| rect.contains(point));
 
             let cursor_icon = match dialog_spot {
                 None => CursorIcon::Default,
@@ -380,7 +377,7 @@ impl Popup {
                 ..HitInfo::default()
             };
 
-            return Some(match is_over_list {
+            return Some(match layout.body.takes_wheel(point) {
                 true => hit,
                 false => hit.with_wheel_to_text(),
             });
@@ -507,10 +504,10 @@ impl Component for Popup {
             Input::Drag { at, .. } => self.drag_dialog(area, at, cx),
             Input::Wheel { delta, phase, .. } => {
                 let wheel = wheel_of(delta, phase, cx.style().line() as f64);
-                let count = cx.read::<Dialog>(area).map_or(0, |view| view.row_count());
-                let page = dialog_page(area, &cx.views());
-                if let Some(state) = self.dialog_state(area, cx) {
-                    state.wheel(wheel, count, page);
+                let layout = dialog_layout(area, &cx.views());
+                let scale = cx.style().scale;
+                if let Some((state, layout)) = self.dialog_state(area, cx).zip(layout) {
+                    state.wheel(wheel, &layout, scale);
                 }
             }
             Input::Release { .. } | Input::Cancel(_) => {
@@ -522,8 +519,8 @@ impl Component for Popup {
         }
     }
 
-    /// Колесо листает меню, которое не помещается целиком, и длинный список окошка. Остальное оно не
-    /// листает и достаётся тексту.
+    /// Колесо листает меню, которое не помещается целиком, и прокручивает тело окошка выше окна.
+    /// Остальное оно не листает и достаётся тексту.
     fn hit_test(
         &self,
         area: &AreaId,

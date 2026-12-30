@@ -1,13 +1,9 @@
 //! Предпросмотр CSV справа от текста: таблица с колонкой номеров, волосяной сеткой и закреплённой
 //! шапкой из первой строки. Прокручивается вместе с текстом.
 
-use std::borrow::Cow;
-
-use pepe_core::{TAB_WIDTH, cells};
-
-use super::Painter;
+use super::{Painter, Run};
 use crate::{
-    draw::{Face, PixelRect, geom::scaled},
+    draw::{Align, Face, Fit, PixelRect, Row, geom::scaled},
     syntax::HighlightKind,
     table::{self, CellReader, Sign, TableColumns},
 };
@@ -183,18 +179,13 @@ impl Painter<'_> {
         }
         if !is_header {
             let number = index.to_string();
-            let number_width = self.width(Face::Small, &number);
-            let at = (
-                numbers_width - padding - number_width,
-                scale.centered(Face::Small, row_top, row_height),
-            );
-            self.write(Face::Small, &number, at, number_color);
+            let row = ((padding, numbers_width - padding), row_top, row_height);
+            self.cell((Face::Small, &number), row, Align::Right, number_color);
         }
         let border_top = row_top + row_height as i32 - border as i32;
         self.out
             .fill((numbers_width, width), border_top, border, theme.hair);
         let face = if is_header { Face::Label } else { Face::Mono };
-        let text_top = scale.centered(face, row_top, row_height);
         let mut cell_left = numbers_width + padding;
         let continued_column = table_columns.continued_column(index);
         for (column, value) in table::cells(text, table_columns.separator, continued_column)
@@ -205,20 +196,17 @@ impl Painter<'_> {
             if cell_left >= width {
                 break;
             }
-            let max_cells = table_columns.width(column);
-            let shown_text = cut(value, max_cells);
+            let cell_right = cell_left + table_columns.width(column) as f32 * cell;
             let is_number = !is_header && !value.is_empty() && value.trim().parse::<f64>().is_ok();
-            let text_left = match is_number {
-                true => cell_left + max_cells as f32 * cell - self.width(face, &shown_text),
-                false => cell_left,
-            };
+            let align = if is_number { Align::Right } else { Align::Left };
             let color = match (is_header, is_number) {
                 (true, _) => theme.muted,
                 (_, true) => theme.syntax[HighlightKind::NUMBER.index()],
                 _ => theme.text,
             };
-            self.write(face, &shown_text, (text_left, text_top), color);
-            cell_left += max_cells as f32 * cell + 2.0 * padding;
+            let row = ((cell_left, cell_right), row_top, row_height);
+            self.cell((face, value), row, align, color);
+            cell_left = cell_right + 2.0 * padding;
             let border_left = cell_left - padding;
             self.out.fill(
                 (border_left, border_left + border as f32),
@@ -228,19 +216,14 @@ impl Painter<'_> {
             );
         }
     }
-}
 
-/// Текст ячейки не шире `max_cells` клеток: длинный кончается многоточием.
-fn cut(text: &str, max_cells: usize) -> Cow<'_, str> {
-    if table::width(text) <= max_cells {
-        return text.into();
+    /// Рисует текст ячейки, прижатый к `align` её полосы `row`: длинный кончается многоточием.
+    fn cell(&mut self, (face, text): Run, row: Row, align: Align, color: u32) {
+        let scale = self.style.scale;
+        let frame = scale.row_frame(face, row);
+        let label = self.fonts.label(face, text, frame, Fit::CutEnd, scale);
+        self.out.label(&label.aligned(align), color);
     }
-    let last_shown = (cells::graphemes(text, 0, TAB_WIDTH))
-        .take_while(|grapheme| grapheme.end < max_cells)
-        .last();
-    let shown_len = last_shown.map_or(0, |grapheme| grapheme.byte + grapheme.text.len());
-
-    format!("{}…", &text[..shown_len]).into()
 }
 
 /// Номер колонки, к которой относится символ `column` строки. `continued_column` - колонка ячейки,
@@ -279,15 +262,6 @@ mod tests {
         // Строка начинается внутри ячейки второй колонки.
         assert_eq!(column("b, c\",d", Some(1), 3), 1);
         assert_eq!(column("b, c\",d", Some(1), 7), 2);
-    }
-
-    #[test]
-    fn long_cell_is_cut_by_grid_cells() {
-        assert_eq!(cut("abc", 3), "abc");
-        assert_eq!(cut("abcd", 3), "ab…");
-        assert_eq!(cut("漢字", 4), "漢字");
-        assert_eq!(cut("漢字漢", 5), "漢字…");
-        assert_eq!(cut("漢字漢", 4), "漢…");
     }
 
     /// Левый край и текст ячеек таблицы, у которой измерены первые колонки.

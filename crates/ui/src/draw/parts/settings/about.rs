@@ -4,7 +4,7 @@
 use super::{RowPart, SettingsPart, SettingsSpot, layout::SettingsColumns, view::COLUMN};
 use crate::{
     draw::{
-        Face, Item, PixelRect, Rect, Size,
+        Face, Fit, Item, PixelRect, Rect, Size,
         parts::{
             Painter,
             settings::layout::settings_columns,
@@ -215,7 +215,7 @@ pub(super) fn paint(
     painter.viewport(area, |painter| {
         let layout = AboutLayout::new(painter, frame, width, view);
         let shift = -(scroll as i32);
-        paint_head(painter, view, layout.left, shift);
+        paint_head(painter, view, (layout.left, layout.right), shift);
         let hovered_row = match hovered {
             Some(SettingsSpot::Spot(SettingsPart::Row(row, part))) => Some((row, part)),
             _ => None,
@@ -243,7 +243,7 @@ fn shifted_rect(rect: Rect, shift: i32) -> Rect {
 }
 
 /// Рисует значок, имя и версию.
-fn paint_head(painter: &mut Painter, view: &AboutView, left: f32, shift: i32) {
+fn paint_head(painter: &mut Painter, view: &AboutView, (left, right): (f32, f32), shift: i32) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
     let top = scale.size(PAD) as i32 + shift;
     let logo_side = scale.size(LOGO);
@@ -257,17 +257,17 @@ fn paint_head(painter: &mut Painter, view: &AboutView, left: f32, shift: i32) {
     let text_left = left + painter.scaled(LOGO + LOGO_GAP);
     let (name_height, version_height) = (scale.size(NAME_LINE), scale.size(VERSION_LINE));
     let name_top = top + (logo_side as i32 - (name_height + version_height) as i32) / 2;
-    let at = (
-        text_left,
-        scale.centered(Face::Product, name_top, name_height),
+    let name_row = ((text_left, right), name_top, name_height);
+    painter.write_row(
+        (Face::Product, view.name),
+        name_row,
+        Fit::CutEnd,
+        theme.text,
     );
-    painter.write(Face::Product, view.name, at, theme.text);
     let version_top = name_top + name_height as i32;
-    let at = (
-        text_left,
-        scale.centered(Face::Body, version_top, version_height),
-    );
-    painter.write(Face::Body, &view.version, at, theme.muted);
+    let version_row = ((text_left, right), version_top, version_height);
+    let version = (Face::Body, &*view.version);
+    painter.write_row(version, version_row, Fit::CutEnd, theme.muted);
 }
 
 /// Рисует строку обновления. `hovered` - строка и часть под указателем.
@@ -297,10 +297,11 @@ fn paint_status(
     );
     let text_left = icon_left + scale.icon(Size::S16) + painter.scaled(STATUS_ITEM_GAP);
     let right = layout.button.map_or(rect.right(), |button| button.left);
-    let max_width = (right - painter.scaled(STATUS_PAD) - text_left).max(0.0);
-    let text = (painter.fonts).fit(Face::Body, &status.text, max_width, scale);
-    let at = (text_left, scale.centered(Face::Body, rect.top, rect.height));
-    painter.out.text(&text, at, theme.text);
+    let link_left = (layout.link).map_or(right - painter.scaled(STATUS_PAD), |link| {
+        link.left - painter.scaled(STATUS_ITEM_GAP) / 2.0
+    });
+    let row = ((text_left, link_left), rect.top, rect.height);
+    painter.write_row((Face::Body, &status.text), row, Fit::CutEnd, theme.text);
     if let Some((label, link)) = status.link.zip(layout.link) {
         let is_hovered = hovered == Some((0, Some(RowPart::Link)));
         painter.link(Face::Body, label, shifted_rect(link, shift), is_hovered);
@@ -334,14 +335,17 @@ fn paint_row(
         AboutControl::Link(label) => painter.link_width(Face::Body, label),
     };
     let control_left = rect.right() - control_width;
-    let max_width = (control_left - painter.scaled(24.0) - rect.left).max(0.0);
-    let label = painter.fonts.fit(Face::Body, &row.label, max_width, scale);
-    painter.out.text(&label, (rect.left, label_top), theme.text);
-    let caption = (painter.fonts).fit(Face::Caption, &row.caption, max_width, scale);
+    let edges = (rect.left, control_left - painter.scaled(24.0));
+    let label_row = (edges, label_top, scale.line(Face::Body));
+    painter.write_row((Face::Body, &row.label), label_row, Fit::CutEnd, theme.text);
     let caption_top = label_top + (label_height + gap) as i32;
-    painter
-        .out
-        .text(&caption, (rect.left, caption_top), theme.dim);
+    let caption_row = (edges, caption_top, scale.line(Face::Caption));
+    painter.write_row(
+        (Face::Caption, &row.caption),
+        caption_row,
+        Fit::CutEnd,
+        theme.dim,
+    );
     match &row.control {
         AboutControl::Link(label) => {
             let link = Rect {

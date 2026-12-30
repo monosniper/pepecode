@@ -5,10 +5,11 @@ use std::time::Instant;
 use pepe_core::TextPosition;
 use pepe_ui::{
     draw::{
-        DrawList, Face, FieldLayout, Fonts, Rect, Scale, TooltipLabel, UiStyle,
+        DrawList, Face, FieldLayout, Fonts, Rect, Scale, UiStyle,
         parts::{
             FIELD_PAD, FieldState, INLINE_FIELD_HEIGHT, Painter, char_at_x, tree_field_layout,
         },
+        text_tooltip,
     },
     keys::{KeyAction, Mods},
 };
@@ -264,11 +265,6 @@ impl SymbolRename {
         painter.field(layout, rename_field.field.input(), state);
         let window = views.read::<Window>(&());
         if let (Some(error), Some(window)) = (&rename_field.error, window) {
-            let label = TooltipLabel {
-                face: Face::Caption,
-                text: error,
-                hint: "",
-            };
             let field_rect = view::Rect::new(
                 f64::from(layout.rect.left),
                 f64::from(layout.rect.top),
@@ -276,7 +272,8 @@ impl SymbolRename {
                 layout.rect.height as f64,
             );
             let window = view::Rect::new(0.0, 0.0, window.width, window.height);
-            label.draw_below(out, style, fonts, field_rect.area(), window.area());
+            let places = (field_rect.area(), window.area());
+            text_tooltip(out, (style, fonts), error, places);
         } else {
             rename_field.paint_hint(layout.rect, (style, views), out);
         }

@@ -3,22 +3,28 @@
 
 pub(crate) mod text_layout;
 
-use super::{Face, Fonts, Icon, LineColors, Rect, Scale, Size, UiStyle, parts::Painter};
+use std::sync::Arc;
+
+use super::{
+    Face, Fit, Fonts, Icon, Label, LineColors, Paragraph, Rect, Scale, Size, UiStyle,
+    parts::Painter,
+};
 use crate::{
     draw::{
         FILL_ACTIVE, FloatingShape, PixelRect,
         canvas::blend,
-        hover_card::text_layout::{CodeLine, InfoColors, TextRun, TextSetter},
+        hover_card::text_layout::{CodeLine, InfoColors, TextLine, TextSetter, wrap_code},
         overlays::anchor_by,
     },
     syntax::Span,
 };
 
-/// Часть карточки: замечание (перенесённые строки), код или описание (строки из кусков).
+/// Часть карточки: замечание (текст и сколько в нём строк), код - строки с цветами своей строки
+/// файла - или описание (строки из кусков).
 enum CardPart {
-    Diag(Vec<String>),
-    Code(Vec<CodeLine>),
-    Doc(Vec<Vec<TextRun>>),
+    Diag(String, usize),
+    Code(Vec<(CodeLine, Arc<[Span]>)>),
+    Doc(Vec<TextLine>),
 }
 
 /// Блок содержимого карточки до раскладки.
@@ -63,8 +69,11 @@ impl HoverCard {
         (scale, fonts): (Scale, &Fonts),
     ) -> Option<HoverCard> {
         let ui = scale.ui;
-        let mut measure_run = |face, text: &str| fonts.width(face, text, scale);
-        let mut setter = TextSetter(&mut measure_run);
+        let setter = TextSetter {
+            fonts,
+            scale,
+            info_style: CARD,
+        };
         let text_width = |face, text: &str| fonts.width(face, text, scale);
         let padding = PADDING.1 * ui;
         let icon_column = 24.0 * ui;
@@ -77,7 +86,7 @@ impl HoverCard {
         for block in &blocks {
             let block_width = match block {
                 CardBlock::Code(row) => text_width(Face::Mono, row.text),
-                CardBlock::Doc(doc) => setter.doc_width(doc, max_prose_width, ui),
+                CardBlock::Doc(doc) => setter.doc_width(doc, max_prose_width),
             };
             content_width = content_width.max(block_width);
         }
@@ -87,20 +96,24 @@ impl HoverCard {
         let prose_width = inner_width.min(max_prose_width);
         let mut parts: Vec<CardPart> = Vec::new();
         if let Some((text, _)) = problem {
-            let lines = setter.wrap_measured(Face::Body, text, prose_width - icon_column);
-            parts.push(CardPart::Diag(lines));
+            let label = diag_label(fonts, text, ((0.0, 0), prose_width - icon_column), scale);
+            let row_count = label.height() / scale.size(DIAG_LINE_HEIGHT);
+            parts.push(CardPart::Diag(text.to_owned(), row_count));
         }
         for block in &blocks {
             match (block, parts.last_mut()) {
                 (CardBlock::Doc(doc), _) => {
-                    let lines = setter.lay_doc(doc, prose_width + ROUNDING, ui);
+                    let lines = setter.lay_doc(doc, prose_width + ROUNDING);
                     parts.push(CardPart::Doc(lines));
                 }
-                (CardBlock::Code(row), Some(CardPart::Code(code))) => {
-                    code.extend(setter.wrap_code(row, inner_width));
-                }
-                (CardBlock::Code(row), _) => {
-                    parts.push(CardPart::Code(setter.wrap_code(row, inner_width)));
+                (CardBlock::Code(row), last_part) => {
+                    let colors: Arc<[Span]> = row.colors.into();
+                    let lines = wrap_code((fonts, scale), row.text, inner_width);
+                    let lines = lines.into_iter().map(|line| (line, Arc::clone(&colors)));
+                    match last_part {
+                        Some(CardPart::Code(code)) => code.extend(lines),
+                        _ => parts.push(CardPart::Code(lines.collect())),
+                    }
                 }
             }
         }
@@ -108,9 +121,9 @@ impl HoverCard {
         let mut remaining_lines = MAX_LINES;
         for part in &mut parts {
             let lines = match part {
-                CardPart::Diag(lines) => {
-                    lines.truncate(remaining_lines);
-                    lines.len()
+                CardPart::Diag(_, row_count) => {
+                    *row_count = (*row_count).min(remaining_lines);
+                    *row_count
                 }
                 CardPart::Doc(lines) => {
                     while lines.last().is_some_and(Vec::is_empty) {
@@ -127,7 +140,7 @@ impl HoverCard {
             remaining_lines -= lines;
         }
         parts.retain(|part| match part {
-            CardPart::Diag(lines) => !lines.is_empty(),
+            CardPart::Diag(_, row_count) => *row_count > 0,
             CardPart::Doc(lines) => !lines.is_empty(),
             CardPart::Code(code) => !code.is_empty(),
         });
@@ -146,8 +159,8 @@ impl HoverCard {
     fn part_height(&self, part: &CardPart, scale: Scale) -> usize {
         let padding = 2 * (PADDING.0 * scale.ui) as usize;
         match part {
-            CardPart::Diag(lines) => {
-                padding + lines.len() * scale.size(DIAG_LINE_HEIGHT) + scale.size(1.0)
+            CardPart::Diag(_, row_count) => {
+                padding + row_count * scale.size(DIAG_LINE_HEIGHT) + scale.size(1.0)
             }
             CardPart::Code(code) => padding + code.len() * scale.line(Face::Mono),
             CardPart::Doc(lines) => {
@@ -226,7 +239,7 @@ impl HoverCard {
             let part_top = next_top;
             let part_height = self.part_height(part, scale);
             match part {
-                CardPart::Diag(lines) => {
+                CardPart::Diag(text, row_count) => {
                     let (severity_icon, color) = match is_error {
                         false => (Icon::Warning, theme.warning),
                         true => (Icon::Error, theme.error),
@@ -236,11 +249,20 @@ impl HoverCard {
                     painter
                         .out
                         .icon(severity_icon, Size::S16, (text_left, icon_top), color);
-                    for (index, text) in lines.iter().enumerate() {
-                        let row_top = first_row + (index * diag_line) as i32;
-                        let top = scale.centered(Face::Body, row_top, diag_line);
-                        painter.write(Face::Body, text, (text_left + icon_column, top), theme.text);
-                    }
+                    let text_width = rect.right() - padding_x - text_left - icon_column;
+                    let place = ((text_left + icon_column, first_row), text_width);
+                    let label = diag_label(fonts, text, place, scale);
+                    let frame = Rect {
+                        left: place.0.0,
+                        top: first_row,
+                        width: text_width,
+                        height: row_count * diag_line,
+                    };
+                    let label = match label.height() > frame.height {
+                        true => diag_rows(fonts, text, frame, scale),
+                        false => label,
+                    };
+                    painter.out.label(&label, theme.text);
                     // Черта отделяет замечание от кода и описания под ним.
                     if part_index + 1 < count {
                         let border = scale.size(1.0);
@@ -269,23 +291,20 @@ impl HoverCard {
                         let bottom = part_top + (part_height - corner_height) as i32;
                         painter.out.fill(edges, bottom, corner_height, theme.inset);
                     }
-                    let clip = PixelRect {
-                        left: 0,
-                        top: 0,
-                        width: (rect.right() - padding_x).max(0.0) as usize,
-                        height: usize::MAX,
-                    };
-                    painter.out.part(clip, |out| {
-                        for (index, code_row) in code.iter().enumerate() {
-                            let top = part_top + padding_y as i32 + (index * code_line) as i32;
-                            let line = fonts.lay(Face::Mono, &code_row.text, scale);
-                            let tint = LineColors {
-                                spans: code_row.colors.as_slice().into(),
-                                base: 0,
-                            };
-                            out.code(&line, (text_left, top), theme.text, Some(tint));
-                        }
-                    });
+                    for (index, (line, spans)) in code.iter().enumerate() {
+                        let frame = Rect {
+                            left: text_left + line.left,
+                            top: part_top + padding_y as i32 + (index * code_line) as i32,
+                            width: rect.right() - padding_x - text_left - line.left + ROUNDING,
+                            height: code_line,
+                        };
+                        let label = fonts.label(Face::Mono, &line.text, frame, Fit::CutEnd, scale);
+                        let tint = LineColors {
+                            spans: Arc::clone(spans),
+                            base: line.start,
+                        };
+                        painter.out.code_label(&label, theme.text, Some(tint));
+                    }
                 }
                 CardPart::Doc(lines) => {
                     let colors = InfoColors {
@@ -300,7 +319,7 @@ impl HoverCard {
                                 painter.out,
                                 (style, fonts),
                                 run,
-                                (text_left, row_top, doc_line),
+                                ((text_left, rect.right() - padding_x), row_top, doc_line),
                                 (CARD, colors),
                             );
                         }
@@ -310,6 +329,31 @@ impl HoverCard {
             next_top += part_height as i32;
         }
     }
+}
+
+/// Замечание `text` в рамке `frame`: лишние строки заменяет многоточие.
+fn diag_rows(fonts: &Fonts, text: &str, frame: Rect, scale: Scale) -> Label {
+    let runs = [(Face::Body, text)];
+    let paragraph = Paragraph::new(&runs).with_row_height(scale.size(DIAG_LINE_HEIGHT));
+
+    fonts.paragraph(paragraph, frame, Fit::Wrap, scale)
+}
+
+/// Замечание `text` целиком: перенесено по ширине `width` от угла `corner`.
+fn diag_label(
+    fonts: &Fonts,
+    text: &str,
+    ((left, top), width): ((f32, i32), f32),
+    scale: Scale,
+) -> Label {
+    let frame = Rect {
+        left,
+        top,
+        width,
+        height: usize::MAX,
+    };
+
+    diag_rows(fonts, text, frame, scale).in_own_height()
 }
 
 /// Строка подсказки. Текст описания - в разметке Markdown.
@@ -469,9 +513,10 @@ mod tests {
         assert!(card.width > MAX_DOC_WIDTH + 2.0 * PADDING.1);
         for part in &card.parts {
             let width = match part {
-                CardPart::Diag(lines) => (lines.iter())
-                    .map(|line| fonts.width(Face::Body, line, Scale::DEFAULT))
-                    .fold(0.0, f32::max),
+                CardPart::Diag(_, row_count) => {
+                    assert!(*row_count > 1, "замечание перенесено");
+                    continue;
+                }
                 CardPart::Doc(lines) => (lines.iter().flatten())
                     .map(|run| run.x + fonts.width(run.face, run.text.trim_end(), Scale::DEFAULT))
                     .fold(0.0, f32::max),
@@ -496,13 +541,13 @@ mod tests {
                 panic!("код");
             };
             let fonts = Fonts::new();
-            for line in lines {
-                let width = fonts.width(Face::Mono, &line.text, Scale::DEFAULT);
+            for (line, _) in lines {
+                let width = line.left + fonts.width(Face::Mono, &line.text, Scale::DEFAULT);
                 let inner_width = card.width - 2.0 * PADDING.1;
                 assert!(width <= inner_width + 0.1, "{area_width}: {:?}", line.text);
             }
             let letters = |text: &str| text.replace(' ', "");
-            let shown_text: String = lines.iter().map(|line| letters(&line.text)).collect();
+            let shown_text: String = lines.iter().map(|(line, _)| letters(&line.text)).collect();
             assert!(letters(text).starts_with(&shown_text));
             assert!(shown_text == letters(text) || lines.len() == MAX_LINES);
         }

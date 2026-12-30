@@ -4,7 +4,7 @@
 use super::BORDER_ALPHA;
 use crate::{
     draw::{
-        Face, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size,
+        Face, Fit, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size,
         canvas::blend,
         parts::{Painter, settings::view::Card},
     },
@@ -81,8 +81,15 @@ pub(super) fn paint_card(
                     let mut word_left = 12.0 * ui;
                     let row_top =
                         (12.0 * ui) as i32 + (line_index * line_height) as i32 - hidden_above;
+                    let height = scale.line(Face::Small);
                     for (text, color) in words {
-                        word_left += painter.write(Face::Small, text, (word_left, row_top), *color);
+                        let word_width = painter.width(Face::Small, text);
+                        let word_row = ((word_left, word_left + word_width), row_top, height);
+                        // Образец кода уходит за край карточки, как длинная строка за край панели.
+                        if word_left < clip.width as f32 {
+                            painter.write_row((Face::Small, text), word_row, Fit::CutEnd, *color);
+                        }
+                        word_left += word_width;
                     }
                 }
             });
@@ -173,13 +180,11 @@ fn paint_caption(
     note_top: i32,
 ) {
     let (scale, dim) = (painter.style.scale, painter.style.theme.dim);
-    let name = painter.fonts.fit(face, &card.name, right - left, scale);
-    painter.out.text(&name, (left, name_top), color);
-    let note_room = right - left - name.width() - painter.scaled(NOTE_GAP);
-    let note = (painter.fonts).fit(Face::Caption, &card.note, note_room, scale);
-    painter
-        .out
-        .text(&note, (right - note.width(), note_top), dim);
+    let name_row = ((left, right), name_top, scale.line(face));
+    let name_width = painter.write_row((face, &card.name), name_row, Fit::CutEnd, color);
+    let note_left = left + name_width + painter.scaled(NOTE_GAP);
+    let note_row = ((note_left, right), note_top, scale.line(Face::Caption));
+    painter.row_aside((Face::Caption, &card.note), note_row, dim);
 }
 
 /// Просвет между именем карточки и пояснением при масштабе 1.
@@ -308,7 +313,7 @@ mod tests {
             style: &style,
             fonts: &fonts,
         };
-        let (top, height) = (-40.0, 160.0);
+        let (top, height) = (-20.0, 160.0);
         paint_card(
             &mut painter,
             &card,

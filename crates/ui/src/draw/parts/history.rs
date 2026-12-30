@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{
     draw::{
-        Face, FieldLayout, HAIRLINE_ALPHA, Icon, InputView, PixelRect, Rect, Size, canvas::blend,
+        Face, FieldLayout, Fit, HAIRLINE_ALPHA, Icon, InputView, PixelRect, Rect, Size,
+        canvas::blend,
     },
     text::{UiText, t},
 };
@@ -166,15 +167,12 @@ impl HistoryLayout {
         let title_height = scale.size(TITLE);
         let left = painter.scaled(PAD);
         let right = edges.1 - left;
-        let counter_left = painter.row_aside(
-            (Face::Small, view.counter),
-            (right, 0, title_height),
-            theme.dim,
-        );
-        let title_top = scale.centered(Face::Strong, 0, title_height);
-        let room = counter_left - painter.scaled(MARGIN) - left;
-        let title = painter.fonts.fit(Face::Strong, view.title, room, scale);
-        painter.out.text(&title, (left, title_top), theme.text);
+        let title_row = |edges| (edges, 0, title_height);
+        let counter = (Face::Small, view.counter);
+        let counter_left = painter.row_aside(counter, title_row((left, right)), theme.dim);
+        let title_edges = (left, counter_left - painter.scaled(MARGIN));
+        let title = (Face::Strong, view.title);
+        painter.write_row(title, title_row(title_edges), Fit::CutEnd, theme.text);
         let is_visible = |rect: Rect| rect.top + rect.height as i32 <= self.height as i32;
         if is_visible(self.segments[0]) {
             self.paint_choice(painter, view, hovered);
@@ -191,8 +189,8 @@ impl HistoryLayout {
                 );
                 painter.commit_row(&row, (edges.1, top, row_height, 0.0), marks);
             }
-            let at = (left, scale.centered(Face::Body, 0, row_height));
-            painter.write(Face::Body, view.note, at, theme.dim);
+            let note_row = ((left, right), 0, row_height);
+            painter.write_row((Face::Body, view.note), note_row, Fit::CutEnd, theme.dim);
         });
         if !self.has_footer {
             return;
@@ -201,9 +199,13 @@ impl HistoryLayout {
         let footer_top = self.height.saturating_sub(footer_height) as i32;
         let hair = blend(theme.chrome, theme.text, HAIRLINE_ALPHA);
         painter.out.fill(edges, footer_top, scale.size(1.0), hair);
-        let footer = (painter.fonts).fit(Face::Caption, view.footer, right - left, scale);
-        let top = scale.centered(Face::Caption, footer_top, footer_height);
-        painter.out.text(&footer, (left, top), theme.dim);
+        let footer_row = ((left, right), footer_top, footer_height);
+        painter.write_row(
+            (Face::Caption, view.footer),
+            footer_row,
+            Fit::CutEnd,
+            theme.dim,
+        );
     }
 
     fn paint_choice(
@@ -234,7 +236,7 @@ impl HistoryLayout {
     }
 
     fn paint_field(&self, painter: &mut Painter, input: InputView) {
-        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let theme = painter.style.theme;
         let layout = self.field(painter);
         let rect = layout.rect;
         let state = FieldState {
@@ -246,11 +248,7 @@ impl HistoryLayout {
         let icon_row = (rect.left + painter.scaled(ROW_PAD), rect.top, rect.height);
         painter.icon(Icon::Search, Size::S16, icon_row, theme.dim);
         if is_empty {
-            let top = scale.centered(Face::Body, rect.top, rect.height);
-            let inset = painter.scaled(2.0);
-            let (hint, max_width) = (t(UiText::FindCommit), layout.text.1 - inset);
-            let hint = painter.fonts.fit(Face::Body, hint, max_width, scale);
-            (painter.out).text(&hint, (layout.text.0 + inset, top), theme.dim);
+            painter.field_hint(layout, t(UiText::FindCommit));
         }
     }
 }
@@ -281,10 +279,10 @@ impl Painter<'_> {
             surface: Surface::Chrome,
         });
         let left = rect.left + self.scaled(ROW_PAD);
-        let hash_top = scale.centered(Face::Small, top, height);
-        let hash_width = self.write(Face::Small, row.hash, (left, hash_top), theme.dim);
+        let right = rect.right() - self.scaled(ROW_PAD) - reserved;
+        let hash_row = ((left, right), top, height);
+        let hash_width = self.write_row((Face::Small, row.hash), hash_row, Fit::CutEnd, theme.dim);
         let text_left = left + hash_width + self.scaled(ROW_PAD);
-        let room = rect.right() - self.scaled(ROW_PAD) - reserved - text_left;
         let half = height / 2;
         let title_padding = scale.size(ROW_PAD) as i32;
         let lines = [
@@ -292,12 +290,9 @@ impl Painter<'_> {
             (Face::Caption, row.detail, top + half as i32, theme.dim),
         ];
         for (face, text, line_top, color) in lines {
-            let label = self.fonts.fit(face, text, room, scale);
-            let at = (
-                text_left,
-                scale.centered(face, line_top, half - title_padding as usize),
-            );
-            self.out.text(&label, at, color);
+            let line_height = half - title_padding as usize;
+            let line_row = ((text_left, right), line_top, line_height);
+            self.write_row((face, text), line_row, Fit::CutEnd, color);
         }
     }
 }

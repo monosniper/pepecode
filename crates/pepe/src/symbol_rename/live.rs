@@ -6,8 +6,8 @@ use std::{ops::Range, sync::Arc, time::Instant};
 use pepe_core::TextPosition;
 use pepe_ui::{
     draw::{
-        DrawList, Face, FieldLayout, FloatingShape, LineColors, PixelRect, Rect, UiStyle,
-        parts::Painter,
+        DrawList, Face, FieldLayout, Fit, FloatingShape, Label, LineColors, PixelRect, Rect,
+        UiStyle, parts::Painter,
     },
     keys::KeyAction,
     text::{Phrase, UiText, t},
@@ -127,7 +127,7 @@ impl RenameField {
                 let pieces = pieces(row, &names);
                 if !pieces.is_empty() {
                     let field = field_layout.rect;
-                    let edges = (field.right() - clip.left as f32, clip.width as f32);
+                    let edges = (field.right() - clip.left as f32, (clip.width, clip.height));
                     self.paint_row(painter, (row, grid), &pieces, edges, (text, views));
                 }
             }
@@ -140,7 +140,7 @@ impl RenameField {
         painter: &mut Painter,
         (row, grid): (&Row, Grid),
         pieces: &[Piece],
-        (field_right, width): (f32, f32),
+        (field_right, size): (f32, (usize, usize)),
         (text, views): (&crate::texts::view::TextView, &ViewReader),
     ) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
@@ -154,7 +154,7 @@ impl RenameField {
             true => theme.current,
             false => theme.background,
         };
-        let edges = (left, width);
+        let edges = (left, size.0 as f32);
         painter.out.fill(edges, row.top, grid.line, background);
         for piece in pieces {
             if piece.is_name && is_own_row && piece.chars.start == self.start.column {
@@ -183,9 +183,8 @@ impl RenameField {
                     base: 0,
                 },
             });
-            painter
-                .out
-                .code(&laid_line, (left, row.top), theme.text, tint);
+            let code = Label::scrolled(&laid_line, (left, row.top), size);
+            painter.out.code_label(&code, theme.text, tint);
             left += laid_line.width();
         }
     }
@@ -208,30 +207,35 @@ impl RenameField {
             .places
             .as_ref()
             .map_or(String::new(), ForeseenPlaces::text);
-        let parts = [
-            (
-                Some(KeyAction::ListAccept),
-                t(UiText::RenameHere),
-                theme.text,
-            ),
-            (None, &places, theme.dim),
-            (
-                Some(KeyAction::CommonCancel),
-                t(UiText::RenameCancel),
-                theme.text,
-            ),
-        ];
-        let visible_parts = || parts.iter().filter(|(_, text, _)| !text.is_empty());
-        let part_width = |painter: &Painter, (key, text, _): &(Option<KeyAction>, &str, u32)| {
+        let margin = px(HINT_MARGIN);
+        let max_width = (window.width as f32 - 2.0 * (margin + px(HINT_PAD))).max(0.0);
+        let width_of = |painter: &Painter, key: Option<KeyAction>, text: &str| {
             let key_width = key.map_or(0.0, |key| painter.kbd_width(key) + px(KEY_GAP));
 
             key_width + painter.width(Face::Caption, text)
         };
-        let content: f32 = visible_parts().map(|part| part_width(painter, part)).sum();
-        let gaps = (visible_parts().count() - 1) as f32 * px(HINT_GAP);
-        let width = (content + gaps + 2.0 * px(HINT_PAD)).ceil();
+        let keys = [
+            (KeyAction::ListAccept, t(UiText::RenameHere)),
+            (KeyAction::CommonCancel, t(UiText::RenameCancel)),
+        ];
+        let [accept, cancel] = keys.map(|(key, text)| {
+            (
+                Some(key),
+                text,
+                theme.text,
+                width_of(painter, Some(key), text),
+            )
+        });
+        // Сколько мест сменит имя, в узком окне уступает место клавишам.
+        let places_room = max_width - accept.3 - cancel.3 - 2.0 * px(HINT_GAP);
+        let places_width = width_of(painter, None, &places).min(places_room).max(0.0);
+        let mut parts = vec![accept, (None, &*places, theme.dim, places_width), cancel];
+        parts.retain(|part| part.3 > 0.0);
+        let gaps = parts.len().saturating_sub(1) as f32 * px(HINT_GAP);
+        let content = parts.iter().map(|part| part.3).sum::<f32>() + gaps;
+        let content = content.min(max_width);
+        let width = (content + 2.0 * px(HINT_PAD)).ceil();
         let height = scale.size(HINT_HEIGHT);
-        let margin = px(HINT_MARGIN);
         let left = (field.left - margin)
             .min(window.width as f32 - width - margin)
             .max(0.0);
@@ -249,13 +253,18 @@ impl RenameField {
         };
         painter.float(rect, FloatingShape::Popup);
         let mut left = left + px(HINT_PAD);
-        let text_top = scale.centered(Face::Caption, top, height);
-        for &(key, text, color) in visible_parts() {
+        let right = left + content;
+        for (key, text, color, part_width) in parts {
+            let part_right = (left + part_width).min(right);
             if let Some(key) = key {
+                if left + painter.kbd_width(key) > right {
+                    break;
+                }
                 left += painter.kbd(key, (left, top, height), None) + px(KEY_GAP);
             }
-            left += painter.write(Face::Caption, text, (left, text_top), color);
-            left += px(HINT_GAP);
+            let row = ((left, part_right.max(left)), top, height);
+            painter.write_row((Face::Caption, text), row, Fit::CutEnd, color);
+            left = part_right + px(HINT_GAP);
         }
     }
 }

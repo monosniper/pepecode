@@ -16,13 +16,16 @@ use pepe_lib::{
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use pepe_ui::text::{UiText, t};
+use pepe_ui::{
+    draw::parts::WorkLook,
+    text::{UiText, t},
+};
 
 use super::view::{ReviewedCommit, ReviewedFile};
 use crate::{
     exec::{
         Msg, QuestionId, Reply, Responder,
-        view::{OpenCause, WorkId, WorkLook},
+        view::{OpenCause, WorkId},
         work::Answer,
     },
     popup::msg::PopupAnswer,

@@ -69,22 +69,22 @@
 прямоугольник	00302e2a
 текст "Глава 1 🙂" Onest 600	00ece9e5
 цветной знак	00000000
-текст "Абзац 1: alpha beta gamma " Onest 400	00ece9e5
-текст "delta epsilon zeta eta theta " Onest 400	00ece9e5
-текст "iota kappa lambda mu nu xi " Onest 400	00ece9e5
-текст "omicron pi rho sigma tau 漢字 " Onest 400	00ece9e5
+текст "Абзац 1: alpha beta gamma" Onest 400	00ece9e5
+текст "delta epsilon zeta eta theta" Onest 400	00ece9e5
+текст "iota kappa lambda mu nu xi" Onest 400	00ece9e5
+текст "omicron pi rho sigma tau 漢字" Onest 400	00ece9e5
 текст "конец." Onest 400	00ece9e5
 текст "Глава 2 🙂" Onest 600	00ece9e5
 цветной знак	00000000
-текст "Абзац 2: alpha beta gamma " Onest 400	00ece9e5
-текст "delta epsilon zeta eta theta " Onest 400	00ece9e5
-текст "iota kappa lambda mu nu xi " Onest 400	00ece9e5
-текст "omicron pi rho sigma tau 漢字 " Onest 400	00ece9e5
+текст "Абзац 2: alpha beta gamma" Onest 400	00ece9e5
+текст "delta epsilon zeta eta theta" Onest 400	00ece9e5
+текст "iota kappa lambda mu nu xi" Onest 400	00ece9e5
+текст "omicron pi rho sigma tau 漢字" Onest 400	00ece9e5
 текст "конец." Onest 400	00ece9e5
 текст "Глава 3 🙂" Onest 600	00ece9e5
 цветной знак	00000000
-текст "Абзац 3: alpha beta gamma " Onest 400	00ece9e5
-текст "delta epsilon zeta eta theta " Onest 400	00ece9e5
+текст "Абзац 3: alpha beta gamma" Onest 400	00ece9e5
+текст "delta epsilon zeta eta theta" Onest 400	00ece9e5
 прямоугольник	000e0c09
 значок Plus	00b8b5b1
 значок ChevronLeft	00b8b5b1

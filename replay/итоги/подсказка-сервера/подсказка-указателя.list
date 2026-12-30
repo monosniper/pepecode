@@ -133,6 +133,4 @@
 значок Error	00fa706a
 текст "Ошибка в слове" Onest 400	00ece9e5
 прямоугольник	00393634
-текст "const" Onest 400	00b8b5b1
-текст "word:" Onest 400	00b8b5b1
-текст "string" Onest 400	00b8b5b1
+текст "const word: string" Onest 400	00b8b5b1

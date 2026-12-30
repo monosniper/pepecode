@@ -2,7 +2,7 @@
 
 use crate::{
     draw::{
-        Face, Icon, PixelRect, Rect, Size,
+        Face, Fit, Icon, PixelRect, Rect, Size,
         geom::scaled,
         icons::BADGE,
         parts::{
@@ -63,11 +63,21 @@ impl Painter<'_> {
         let text_left = badge_left + badge_side as f32 + self.scaled(12.0);
         let text_height = scale.line(Face::Strong) + scale.size(2.0) + scale.line(Face::Small);
         let text_top = badge_top + (badge_side as i32 - text_height as i32) / 2;
-        self.write(Face::Strong, archive.name, (text_left, text_top), text);
+        let button = self.unpack_button_rect(width, archive.button);
+        let text_right = button.left - self.scaled(12.0);
+        let text_row = |face, top| ((text_left, text_right), top, scale.line(face));
+        let name_row = text_row(Face::Strong, text_top);
+        self.write_row((Face::Strong, archive.name), name_row, Fit::CutEnd, text);
         let text_top = text_top + (scale.line(Face::Strong) + scale.size(2.0)) as i32;
-        self.write(Face::Small, archive.summary, (text_left, text_top), muted);
+        let summary_row = text_row(Face::Small, text_top);
+        self.write_row(
+            (Face::Small, archive.summary),
+            summary_row,
+            Fit::CutEnd,
+            muted,
+        );
         let unpack_button = FilledButton {
-            rect: self.unpack_button_rect(width, archive.button),
+            rect: button,
             kind: FilledButtonKind::Primary,
             surface: background,
             hovered: is_hovered && !archive.busy,
@@ -86,19 +96,12 @@ impl Painter<'_> {
         paint_frame(self, table_top, (bottom - table_top) as usize, table_border);
         let row_height = row_height(scale.ui);
         let padding = self.scaled(CELL_PAD);
-        let header_top = scale.centered(Face::Label, table_top, row_height);
-        self.write(
-            Face::Label,
-            t(UiText::Name),
-            (left + padding, header_top),
-            dim,
-        );
         let size_right = right - padding;
-        let size_place = (
-            size_right - self.width(Face::Label, t(UiText::Size)),
-            header_top,
-        );
-        self.write(Face::Label, t(UiText::Size), size_place, dim);
+        let row_of = |edges| (edges, table_top, row_height);
+        let size_row = row_of((left + padding, size_right));
+        let size_left = self.row_aside((Face::Label, t(UiText::Size)), size_row, dim);
+        let name_row = row_of((left + padding, size_left - padding));
+        self.write_row((Face::Label, t(UiText::Name)), name_row, Fit::CutEnd, dim);
         let divider_top = table_top + row_height as i32;
         let edges = (left + border as f32, right - border as f32);
         self.out.fill(edges, divider_top, border, table_border);
@@ -128,15 +131,18 @@ impl Painter<'_> {
                 };
                 let (icon, color) = painter.file_icon(name, dim);
                 painter.icon(icon, Size::S16, (padding, row_top, row_height), color);
-                let mut name_left = padding + scale.icon(Size::S16) + painter.scaled(ICON_GAP);
-                let text_top = scale.centered(Face::Body, row_top, row_height);
-                name_left += painter.write(Face::Body, folder, (name_left, text_top), dim);
-                painter.write(Face::Body, name, (name_left, text_top), text);
-                let size_place = (
-                    size_right - painter.width(Face::Small, size_label),
-                    scale.centered(Face::Small, row_top, row_height),
-                );
-                painter.write(Face::Small, size_label, size_place, muted);
+                let left = padding + scale.icon(Size::S16) + painter.scaled(ICON_GAP);
+                let row_of = |edges| (edges, row_top, row_height);
+                let size = (Face::Small, &**size_label);
+                let size_left = painter.row_aside(size, row_of((left, size_right)), muted);
+                let right = size_left - padding;
+                // Имя важнее директории, в которой файл лежит.
+                let name_width = painter.width(Face::Body, name).min((right - left).max(0.0));
+                let folder_row = row_of((left, right - name_width));
+                let folder = (Face::Body, folder);
+                let name_left = left + painter.write_row(folder, folder_row, Fit::CutStart, dim);
+                let name_row = row_of((name_left, right));
+                painter.write_row((Face::Body, name), name_row, Fit::CutEnd, text);
             }
         });
     }

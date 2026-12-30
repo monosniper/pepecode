@@ -1,7 +1,7 @@
 //! Переключатель из сегментов (`pc-seg`): вдавленная рамка и кнопки в ней, выбранная приподнята.
 
 use super::Painter;
-use crate::draw::{FILL_HOVER, Face, HAIRLINE_ALPHA, Rect, canvas::blend};
+use crate::draw::{FILL_HOVER, Face, Fit, HAIRLINE_ALPHA, Rect, canvas::blend};
 
 /// Состояние сегмента.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,12 +44,10 @@ impl Painter<'_> {
             }
             SegmentState::Plain => theme.muted,
         };
-        let top = scale.centered(Face::Label, rect.top, rect.height);
         let padding = self.scaled(SEGMENT_PAD);
-        // Полпикселя - погрешность суммы, из которой сложена ширина сегмента.
-        let max_width = rect.width - 2.0 * padding + 0.5;
-        let label = self.fonts.fit(Face::Label, label, max_width, scale);
-        self.out.text(&label, (rect.left + padding, top), color);
+        let edges = (rect.left + padding, rect.right() - padding);
+        let row = (edges, rect.top, rect.height);
+        self.write_row((Face::Label, label), row, Fit::CutEnd, color);
     }
 
     /// Ширина сегмента с надписью `label`.

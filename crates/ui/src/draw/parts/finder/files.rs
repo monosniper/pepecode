@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     draw::{
-        Face, FieldLayout, FloatingShape, Icon, PixelRect, Rect,
+        Face, FieldLayout, Fit, FloatingShape, Icon, PixelRect, Rect,
         parts::finder::{
             FILE_ROW, FILES_TOP, FILES_WIDTH, FoundFileRow, FoundSymbolRow, LIST_PAD, NAME_ROW,
             NameFinderView, NameRow, QUERY, ROW_GAP, files_rows,
@@ -158,7 +158,6 @@ impl Painter<'_> {
     /// Рисует строку файла: значок, имя с подчёркнутыми набранными символами, место перехода и
     /// каталог.
     fn file_row(&mut self, background: RowBackground, row: &FoundFileRow) {
-        let scale = self.style.scale;
         let text = self.style.theme.text;
         let Rect { top, height, .. } = background.rect;
         let faint = self.row(background).faint;
@@ -169,71 +168,59 @@ impl Painter<'_> {
             color,
         );
         let right = background.rect.right() - self.scaled(8.0);
-        let name_top = scale.centered(Face::Plain, top, height);
         let position_label = row
             .position
             .map_or(String::new(), |position| match position.column {
                 0 => format!(":{}", position.line + 1),
                 column => format!(":{}:{}", position.line + 1, column + 1),
             });
-        let name_width = right - name_left - self.width(Face::Plain, &position_label);
-        let name = self.fonts.fit(Face::Plain, row.name, name_width, scale);
-        self.out.text(&name, (name_left, name_top), text);
-        self.underline(
-            Face::Plain,
-            (name.text(), row.name, row.letters),
-            (name_left, name_top),
+        let name_right = right - self.width(Face::Plain, &position_label);
+        let name_width = self.write_marked(
+            ((Face::Plain, row.name), row.letters),
+            ((name_left, name_right), top, height),
+            Fit::CutEnd,
+            text,
         );
-        let position_left = name_left + name.width();
-        let position_width = self.write(
-            Face::Plain,
-            &position_label,
-            (position_left, name_top),
-            faint,
-        );
-        let next_left = position_left + position_width + self.scaled(8.0);
-        let dir = self
-            .fonts
-            .fit_start(Face::Small, row.dir, right - next_left, scale);
-        let dir_place = (next_left, scale.centered(Face::Small, top, height));
-        self.out.text(&dir, dir_place, faint);
+        let position_left = name_left + name_width;
+        let position_row = ((position_left, right), top, height);
+        let position_run = (Face::Plain, &*position_label);
+        let position_width = self.write_row(position_run, position_row, Fit::CutEnd, faint);
+        let dir_left = position_left + position_width + self.scaled(8.0);
+        let dir_row = ((dir_left, right), top, height);
+        self.write_row((Face::Small, row.dir), dir_row, Fit::CutStart, faint);
     }
 
     /// Рисует строку символа: значок вида, имя с подчёркнутыми набранными символами, за ним
     /// контейнер, а у правого края - файл.
     fn symbol_row(&mut self, background: RowBackground, row: &FoundSymbolRow) {
-        let (theme, scale) = (&self.style.theme, self.style.scale);
+        let theme = &self.style.theme;
         let Rect { top, height, .. } = background.rect;
         let faint = self.row(background).faint;
         let icon_left = background.rect.left + self.scaled(8.0 + SYMBOL_INDENT * row.depth as f32);
         let color = row.class.map_or(faint, |class| theme.syntax[class.index()]);
         let name_left = self.row_icon(row.icon, (icon_left, top, height), color);
         let right = background.rect.right() - self.scaled(8.0);
-        let name_top = scale.centered(Face::Plain, top, height);
-        let name = self
-            .fonts
-            .fit(Face::Plain, row.name, right - name_left, scale);
-        self.out.text(&name, (name_left, name_top), theme.text);
-        self.underline(
-            Face::Plain,
-            (name.text(), row.name, row.letters),
-            (name_left, name_top),
+        let row_of = |edges| (edges, top, height);
+        let name_width = self.write_marked(
+            ((Face::Plain, row.name), row.letters),
+            row_of((name_left, right)),
+            Fit::CutEnd,
+            theme.text,
         );
         let gap = self.scaled(8.0);
-        let after_name = name_left + name.width() + gap;
+        let after_name = name_left + name_width + gap;
         // Контейнеру достаётся не больше половины места за именем, если за ним ещё стоит файл.
         let share = if row.place.is_empty() { 1.0 } else { 0.5 };
-        let small_top = scale.centered(Face::Small, top, height);
         let container_width = ((right - after_name) * share).max(0.0);
-        let container = self
-            .fonts
-            .fit(Face::Small, row.container, container_width, scale);
-        self.out.text(&container, (after_name, small_top), faint);
-        let place_width = right - after_name - container.width() - gap;
-        let place = self
-            .fonts
-            .fit_start(Face::Small, row.place, place_width.max(0.0), scale);
-        self.row_aside((Face::Small, place.text()), (right, top, height), faint);
+        let container_width = self.write_row(
+            (Face::Small, row.container),
+            row_of((after_name, after_name + container_width)),
+            Fit::CutEnd,
+            faint,
+        );
+        let place_left = after_name + container_width + gap;
+        let place_row = row_of((place_left, right));
+        self.aside_cut((Face::Small, row.place), place_row, Fit::CutStart, faint);
     }
 }
 

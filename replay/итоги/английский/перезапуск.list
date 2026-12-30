@@ -16,8 +16,8 @@
 прямоугольник	00403e3a
 прямоугольник	00b8b5b1
 текст "Ctrl+O" JetBrains Mono 400	00403e3a
-текст "Recent projects" Onest 600	00ece9e5
 текст "Enter to open" Onest 400	00908d89
+текст "Recent projects" Onest 600	00ece9e5
 текст "scene" Onest 560	00ece9e5
 текст "/tmp/pepe-replay/record/scene" JetBrains Mono 400	00908d89
 прямоугольник	000e0c09
@@ -31,7 +31,7 @@
 прямоугольник	00282523
 значок Check	008dca80
 текст "Version 1.0.0-beta.2 installed" Onest 600	00ece9e5
-текст "Takes effect after a restart. The tabs in this " Onest 400	00908d89
+текст "Takes effect after a restart. The tabs in this" Onest 400	00908d89
 текст "window won't be restored." Onest 400	00908d89
 прямоугольник	0073706d
 прямоугольник	00282523

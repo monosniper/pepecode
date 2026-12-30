@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     draw::{
-        Face, FieldLayout, FloatingShape, Icon, PixelRect, Rect, Size,
+        Face, FieldLayout, Fit, FloatingShape, Icon, PixelRect, Rect, Size,
         buttons::{FindButton, SearchToggle},
         geom::scaled,
         parts::{
@@ -483,14 +483,10 @@ impl GrepLayout {
             None => field.right(),
         };
         let status_right = status_right - painter.scaled(10.0);
-        let max_width = status_right - (self.query.text.0 + self.query.text.1);
-        let status = (painter.fonts).fit(Face::Small, view.status, max_width, scale);
-        let at = (
-            status_right - status.width(),
-            scale.centered(Face::Small, field.top, field.height),
-        );
         let color = if view.bad { theme.error } else { theme.dim };
-        painter.out.text(&status, at, color);
+        let status_edges = (self.query.text.0 + self.query.text.1, status_right);
+        let status_row = (status_edges, field.top, field.height);
+        painter.row_aside((Face::Small, view.status), status_row, color);
         painter.switches(&self.switches, view.switches, hovered_spot);
         let hovered_part = match hovered {
             Some(FinderSpot::Scope(spot)) => Some(Err(spot)),
@@ -531,41 +527,33 @@ impl GrepLayout {
         (dir, name, line): (&str, &str, usize),
         is_open_hovered: bool,
     ) {
-        let (theme, scale, header) = (
-            &painter.style.theme,
-            painter.style.scale,
-            self.preview_header,
-        );
-        let text_top = |face| scale.centered(face, header.top, header.height);
+        let (theme, header) = (&painter.style.theme, self.preview_header);
         let gap = painter.scaled(8.0);
         let right = match self.open_button {
             Some(button) => button.left - gap,
             None => header.right() - painter.scaled(12.0),
         };
+        let row_of = |edges| (edges, header.top, header.height);
         let line = format!(":{line}");
         let line_width = painter.scaled(4.0) + painter.width(Face::Small, &line);
         let mut next_left = header.left + painter.scaled(12.0);
-        let name_room = right - next_left - line_width;
-        let name = (painter.fonts).fit(Face::Mono, name, name_room, scale);
-        let dir_room = name_room - name.width();
-        let dir = (painter.fonts).fit_start(Face::Mono, dir, dir_room, scale);
-        for (part, color) in [(dir, theme.dim), (name, theme.text)] {
-            painter
-                .out
-                .text(&part, (next_left, text_top(Face::Mono)), color);
-            next_left += part.width();
-        }
+        let name_right = right - line_width;
+        let name_width = (painter.width(Face::Mono, name)).min((name_right - next_left).max(0.0));
+        let dir_row = row_of((next_left, name_right - name_width));
+        next_left += painter.write_row((Face::Mono, dir), dir_row, Fit::CutStart, theme.dim);
+        let name_row = row_of((next_left, name_right));
+        next_left += painter.write_row((Face::Mono, name), name_row, Fit::CutEnd, theme.text);
         let line_left = next_left + painter.scaled(4.0);
         next_left += line_width;
         if next_left <= right {
-            let at = (line_left, text_top(Face::Small));
-            painter.write(Face::Small, &line, at, theme.dim);
+            let line_row = row_of((line_left, right));
+            painter.write_row((Face::Small, &line), line_row, Fit::CutEnd, theme.dim);
         }
         let note = t(UiText::EditsSaveToFile);
         let note_left = right - painter.width(Face::Caption, note);
         if next_left + gap <= note_left {
-            let at = (note_left, text_top(Face::Caption));
-            painter.write(Face::Caption, note, at, theme.dim);
+            let note_row = row_of((note_left, right));
+            painter.write_row((Face::Caption, note), note_row, Fit::CutEnd, theme.dim);
         }
         if let Some(rect) = self.open_button {
             painter.quiet_button(open_button(), rect, (theme.inset, is_open_hovered));
@@ -599,26 +587,25 @@ impl GrepLayout {
         painter.out.round(edges, (top, height), radius, fill);
         let next_left = rect.left + painter.scaled(12.0);
         painter.icon(Icon::Info, Size::S16, (next_left, top, height), theme.dim);
-        let caption_top = scale.centered(Face::Caption, top, height);
-        let note_text = t(UiText::NothingFoundLooksLike);
-        let next_left = next_left + painter.scaled(24.0);
-        let next_left = next_left
-            + painter.write(
-                Face::Caption,
-                note_text,
-                (next_left, caption_top),
-                theme.muted,
-            );
-        let code_top = scale.centered(Face::Mono, top, height);
-        painter.write(Face::Mono, suggestion, (next_left, code_top), theme.text);
-        let action_label = t(UiText::SearchForIt);
-        let width = painter.width(Face::Caption, action_label)
-            + painter.kbd_width(KeyAction::ListAccept)
-            + painter.scaled(6.0);
-        let key_left = rect.right() - painter.scaled(12.0) - width;
-        let key_width = painter.kbd(KeyAction::ListAccept, (key_left, top, height), None);
-        let action_place = (key_left + key_width + painter.scaled(6.0), caption_top);
-        painter.write(Face::Caption, action_label, action_place, theme.text);
+        let row_of = |edges| (edges, top, height);
+        let left = next_left + painter.scaled(24.0);
+        let right = rect.right() - painter.scaled(12.0);
+        let action = (Face::Caption, t(UiText::SearchForIt));
+        let key_width = painter.kbd_width(KeyAction::ListAccept);
+        let action_width = painter.width(action.0, action.1);
+        let key_left = right - action_width - painter.scaled(6.0) - key_width;
+        let note = (Face::Caption, t(UiText::NothingFoundLooksLike));
+        // Имя, которое предлагают искать, важнее надписи перед ним.
+        let text_right = key_left - painter.scaled(12.0);
+        let suggestion = (Face::Mono, suggestion);
+        let suggestion_width = painter.width(suggestion.0, suggestion.1);
+        let note_row = row_of((left, text_right - suggestion_width));
+        let note_width = painter.write_row(note, note_row, Fit::CutEnd, theme.muted);
+        let suggestion_row = row_of((left + note_width, text_right));
+        painter.write_row(suggestion, suggestion_row, Fit::CutEnd, theme.text);
+        painter.kbd(KeyAction::ListAccept, (key_left, top, height), None);
+        let action_row = row_of((right - action_width, right));
+        painter.write_row(action, action_row, Fit::CutEnd, theme.text);
     }
 
     /// Рисует строку списка `index` с верхом `top`, считая от верха полосы.
@@ -645,7 +632,6 @@ impl GrepLayout {
         });
         let faint = row_colors.faint;
         let right = row_edges.1 - painter.scaled(8.0);
-        let small_text_top = scale.centered(Face::Small, top, row_height);
         match (view.row_at)(index) {
             GrepRow::File {
                 name,
@@ -668,21 +654,22 @@ impl GrepLayout {
                 let (icon, color) = painter.file_icon(name, faint);
                 let next_left = painter.row_icon(icon, (next_left, top, row_height), color);
                 let count = count.to_string();
-                let count_left =
-                    painter.row_aside((Face::Small, &count), (right, top, row_height), faint);
+                let count_left = painter.row_aside(
+                    (Face::Small, &count),
+                    ((next_left, right), top, row_height),
+                    faint,
+                );
                 let dir_right = count_left - painter.scaled(8.0);
-                let name = painter
-                    .fonts
-                    .fit(Face::Strong, name, dir_right - next_left, scale);
-                let text_place = (next_left, scale.centered(Face::Strong, top, row_height));
-                painter
-                    .out
-                    .text(&name, text_place, painter.style.theme.text);
-                let dir_left = next_left + name.width() + painter.scaled(8.0);
-                let dir = painter
-                    .fonts
-                    .fit_start(Face::Small, dir, dir_right - dir_left, scale);
-                painter.out.text(&dir, (dir_left, small_text_top), faint);
+                let row_of = |edges| (edges, top, row_height);
+                let name_width = painter.write_row(
+                    (Face::Strong, name),
+                    row_of((next_left, dir_right)),
+                    Fit::CutEnd,
+                    painter.style.theme.text,
+                );
+                let dir_left = next_left + name_width + painter.scaled(8.0);
+                let dir_row = row_of((dir_left, dir_right));
+                painter.write_row((Face::Small, dir), dir_row, Fit::CutStart, faint);
             }
             GrepRow::Hit {
                 line,
@@ -692,9 +679,9 @@ impl GrepLayout {
             } => {
                 let number = (line + 1).to_string();
                 let text_left = row_edges.0 + painter.scaled(4.0) + number_width;
-                let number_left =
-                    text_left - painter.scaled(NUMBER_GAP) - painter.width(Face::Small, &number);
-                painter.write(Face::Small, &number, (number_left, small_text_top), faint);
+                let number_edges = (row_edges.0, text_left - painter.scaled(NUMBER_GAP));
+                let number_row = (number_edges, top, row_height);
+                painter.row_aside((Face::Small, &number), number_row, faint);
                 let text_place = (text_left, scale.centered(Face::Mono, top, row_height));
                 painter.code_in_row((&text, &colors, match_range), text_place, right - text_left);
             }

@@ -6,11 +6,13 @@ use super::{
     Surface,
 };
 use crate::{
-    draw::{Face, FloatingShape, Icon, Item, PixelRect, Rect, Size, UiStyle},
+    draw::{Face, Fit, FloatingShape, Icon, Item, PixelRect, Rect, Size, UiStyle},
     keys::KeyAction,
     syntax::Span,
 };
 
+/// Уже этого место директории - на одно многоточие.
+const MIN_TEXT: f32 = 16.0;
 const WIDTH: f32 = 1120.0;
 const HEIGHT: f32 = 672.0;
 const MARGIN: f32 = 24.0;
@@ -309,8 +311,17 @@ impl RenamePreviewLayout {
         let (top, height) = (self.close.top, self.close.height);
         painter.icon(Icon::Type, Size::S16, (left, top, height), theme.text);
         let title_left = left + scale.icon(Size::S16) + painter.scaled(GAP);
-        let at = (title_left, scale.centered(Face::Dialog, top, height));
-        painter.write(Face::Dialog, preview.title, at, theme.text);
+        let title_row = (
+            (title_left, self.close.left - painter.scaled(GAP)),
+            top,
+            height,
+        );
+        painter.write_row(
+            (Face::Dialog, preview.title),
+            title_row,
+            Fit::CutEnd,
+            theme.text,
+        );
         let ghost = GhostButton {
             rect: self.close,
             radius: 4.0,
@@ -323,31 +334,25 @@ impl RenamePreviewLayout {
 
         let height = scale.size(NAMES);
         let right = self.right.right();
-        let counter_left = right - painter.width(Face::Caption, preview.counter);
-        let counter_top = scale.centered(Face::Caption, self.names_top, height);
-        painter.write(
-            Face::Caption,
-            preview.counter,
-            (counter_left, counter_top),
-            theme.dim,
-        );
+        let row_of = |edges| (edges, self.names_top, height);
+        let counter = (Face::Caption, preview.counter);
+        let counter_left = painter.row_aside(counter, row_of((left, right)), theme.dim);
         let arrow_room = 2.0 * painter.scaled(GAP) + scale.icon(Size::S16);
-        let room = (counter_left - painter.scaled(GAP) - left - arrow_room).max(0.0);
-        let name_top = scale.centered(Face::Mono, self.names_top, height);
+        let names_right = counter_left - painter.scaled(GAP);
+        let room = (names_right - left - arrow_room).max(0.0);
         let (old_name, new_name) = preview.names;
         let old_room = (room / 2.0).max(room - painter.width(Face::Mono, new_name));
-        let old = painter.fonts.fit(Face::Mono, old_name, old_room, scale);
-        painter.out.text(&old, (left, name_top), theme.text);
-        let arrow_left = left + old.width() + painter.scaled(GAP);
+        let old_row = row_of((left, left + old_room));
+        let old_width = painter.write_row((Face::Mono, old_name), old_row, Fit::CutEnd, theme.text);
+        let arrow_left = left + old_width + painter.scaled(GAP);
         painter.icon(
             Icon::ArrowRight,
             Size::S16,
             (arrow_left, self.names_top, height),
             theme.dim,
         );
-        let new_left = left + old.width() + arrow_room;
-        let new = (painter.fonts).fit(Face::Mono, new_name, room - old.width(), scale);
-        painter.out.text(&new, (new_left, name_top), theme.text);
+        let new_row = row_of((left + old_width + arrow_room, names_right));
+        painter.write_row((Face::Mono, new_name), new_row, Fit::CutEnd, theme.text);
     }
 
     fn paint_tree(
@@ -390,28 +395,18 @@ impl RenamePreviewLayout {
             let (icon, color) = painter.file_icon(name, theme.muted);
             painter.icon(icon, Size::S16, (left, rect.top, height), color);
             left += scale.icon(Size::S16) + painter.scaled(GAP);
-            let hint_left = rect.right()
-                - painter.scaled(12.0)
-                - painter.width(Face::Caption, preview.place_hint);
-            let caption_top = scale.centered(Face::Caption, rect.top, height);
-            painter.write(
-                Face::Caption,
-                preview.place_hint,
-                (hint_left, caption_top),
-                theme.dim,
-            );
-            let room = |left: f32| (hint_left - painter.scaled(GAP) - left).max(0.0);
-            let name = painter.fonts.fit(Face::Body, name, room(left), scale);
-            let about_left = left + name.width();
-            let about = painter
-                .fonts
-                .fit(Face::Caption, about, room(about_left), scale);
-            let name_top = scale.centered(Face::Body, rect.top, height);
-            painter.out.text(&name, (left, name_top), theme.text);
-            if about.text().chars().count() > 1 {
-                painter
-                    .out
-                    .text(&about, (about_left, caption_top), theme.dim);
+            let row_of = |edges| (edges, rect.top, height);
+            let hint = (Face::Caption, preview.place_hint);
+            let hint_row = row_of((left, rect.right() - painter.scaled(12.0)));
+            let hint_left = painter.row_aside(hint, hint_row, theme.dim);
+            let right = hint_left - painter.scaled(GAP);
+            let name_row = row_of((left, right));
+            let name_width =
+                painter.write_row((Face::Body, name), name_row, Fit::CutEnd, theme.text);
+            let about_left = left + name_width;
+            if right - about_left > painter.scaled(MIN_TEXT) {
+                let about_row = row_of((about_left, right));
+                painter.write_row((Face::Caption, about), about_row, Fit::CutEnd, theme.dim);
             }
         }
         let border = scale.size(1.0);
@@ -435,15 +430,17 @@ impl RenamePreviewLayout {
         preview: &RenamePreview,
         hovered: Option<RenamePreviewSpot>,
     ) {
-        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let theme = painter.style.theme;
         let left = self.rect.left + painter.scaled(PAD);
         let first = self.buttons[0];
-        let room = first.left - painter.scaled(GAP) - left;
-        let note = painter
-            .fonts
-            .fit(Face::Caption, preview.note, room.max(0.0), scale);
-        let note_top = scale.centered(Face::Caption, first.top, first.height);
-        painter.out.text(&note, (left, note_top), theme.dim);
+        let note_edges = (left, first.left - painter.scaled(GAP));
+        let note_row = (note_edges, first.top, first.height);
+        painter.write_row(
+            (Face::Caption, preview.note),
+            note_row,
+            Fit::CutEnd,
+            theme.dim,
+        );
         for (index, (label, rect)) in preview.buttons.into_iter().zip(self.buttons).enumerate() {
             let is_primary = index == 2;
             // Пока клавиши у дерева, Enter нажимает основную.
@@ -505,18 +502,16 @@ fn paint_row(
     let left = check_x + check_side as f32 + painter.scaled(GAP);
     let right = width - painter.scaled(ROW_PAD);
     let aside_left = |painter: &mut Painter, text: &str| {
-        let aside_left = right - painter.width(Face::Small, text);
-        let at = (aside_left, scale.centered(Face::Small, top, height));
-        painter.write(Face::Small, text, at, colors.faint);
+        let row = ((left, right), top, height);
 
-        aside_left - painter.scaled(GAP)
+        painter.row_aside((Face::Small, text), row, colors.faint) - painter.scaled(GAP)
     };
+    let row_of = |edges| (edges, top, height);
     match row {
         RenameRow::Group { title, counts, .. } => {
             let end = aside_left(painter, counts);
-            let title = painter.fonts.fit(Face::Strong, title, end - left, scale);
-            let at = (left, scale.centered(Face::Strong, top, height));
-            painter.out.text(&title, at, theme.text);
+            let title = (Face::Strong, *title);
+            painter.write_row(title, row_of((left, end)), Fit::CutEnd, theme.text);
         }
         RenameRow::File {
             name,
@@ -540,27 +535,20 @@ fn paint_row(
             let (icon, icon_color) = painter.file_icon(name, colors.faint);
             painter.icon(icon, Size::S16, (left, top, height), icon_color);
             let name_left = left + scale.icon(Size::S16) + painter.scaled(GAP);
-            let name = painter.fonts.fit(Face::Body, name, end - name_left, scale);
-            let name_top = scale.centered(Face::Body, top, height);
-            painter.out.text(&name, (name_left, name_top), theme.text);
-            let dir_left = name_left + name.width() + painter.scaled(4.0);
-            let dir = (painter.fonts).fit_start(Face::Caption, dir, end - dir_left, scale);
-            if !matches!(dir.text(), "" | "…") {
-                let dir_top = scale.centered(Face::Caption, top, height);
-                painter.out.text(&dir, (dir_left, dir_top), colors.faint);
+            let name_row = row_of((name_left, end));
+            let name_width =
+                painter.write_row((Face::Body, name), name_row, Fit::CutEnd, theme.text);
+            let dir_left = name_left + name_width + painter.scaled(4.0);
+            if end - dir_left > painter.scaled(MIN_TEXT) {
+                let dir_row = row_of((dir_left, end));
+                painter.write_row((Face::Caption, dir), dir_row, Fit::CutStart, colors.faint);
             }
         }
         RenameRow::Place { line, code, .. } => {
             let number = line.to_string();
             let number_right = left + painter.scaled(LINE_NUMBER);
-            let number_left = number_right - painter.width(Face::Small, &number);
-            let number_top = scale.centered(Face::Small, top, height);
-            painter.write(
-                Face::Small,
-                &number,
-                (number_left, number_top),
-                colors.faint,
-            );
+            let number_row = row_of((left, number_right));
+            painter.row_aside((Face::Small, &number), number_row, colors.faint);
             let code_left = number_right + painter.scaled(GAP);
             let code_top = scale.centered(Face::Mono, top, height);
             painter.code_in_row(*code, (code_left, code_top), right - code_left);

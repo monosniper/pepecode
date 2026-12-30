@@ -4,7 +4,10 @@
 use std::{fs, sync::Arc, time::Duration};
 
 use pepe_ui::{
-    draw::{TextDecorations, parts::Tone},
+    draw::{
+        TextDecorations,
+        parts::{Tone, WorkLook},
+    },
     text::{LanguageChoice, UiLanguage, UiText, t},
 };
 
@@ -18,7 +21,7 @@ use crate::{
     exec::{
         ComponentCall, ComponentId, PANIC_WINDOW,
         input::{Button, CursorIcon, HitSpot, TooltipText},
-        view::{Point, PointerTarget, Tooltip, Window, WorkId, WorkLook, WorkRank, WorkView},
+        view::{Point, PointerTarget, Tooltip, Window, WorkId, WorkRank, WorkView},
     },
     panes::view::ShownFiles,
     status::{

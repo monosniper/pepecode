@@ -29,6 +29,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::parts::WorkLook,
     keys::KeyAction,
     text::{Phrase, UiText, shown, t},
 };
@@ -39,7 +40,7 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, QuestionId, RedrawNeed, Reply,
         Responder, Service, TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        view::{Project, WorkId, WorkLook, WorkRank, WorkView, Works},
+        view::{Project, WorkId, WorkRank, WorkView, Works},
         views_from_state,
         work::{
             Answer, Invalidation, Query, RequestSlot, Subscription, SubscriptionSender,
