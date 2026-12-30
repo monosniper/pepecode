@@ -9,7 +9,7 @@ use crate::draw::{
     FontDatabase,
     fonts::{
         face::{FONT_SIZE, LINE_HEIGHT},
-        glyphs::UI_FAMILY,
+        glyphs::{UI_FAMILY, has_weights},
     },
 };
 
@@ -103,8 +103,6 @@ pub(super) struct CodeFace {
     pub(super) weight: Weight,
     /// Высота строки при кегле `FONT_SIZE`.
     pub(super) line_height: f32,
-    /// Умеет ли шрифт менять вес. Если нет, полужирное рисуется утолщением.
-    pub(super) is_variable: bool,
     id: fontdb::ID,
     font: Arc<Font>,
     ligature_plan: OnceCell<ShapePlan>,
@@ -132,8 +130,7 @@ impl CodeFace {
         let own_weight = face.weight;
         let font = fonts.get_font(id, REGULAR)?;
         let swash = font.as_swash();
-        let weight_axis = u32::from_be_bytes(*b"wght");
-        let is_variable = swash.variations().find_by_tag(weight_axis).is_some();
+        let is_variable = has_weights(&font);
         let (charmap, widths) = (swash.charmap(), swash.glyph_metrics(&[]));
         let glyph_width = |ch| {
             Some(charmap.map(ch))
@@ -156,7 +153,6 @@ impl CodeFace {
             weight: if is_variable { REGULAR } else { own_weight },
             // Строка не ниже, чем у шрифта: иначе высокие буквы задевали бы соседние строки.
             line_height: LINE_HEIGHT.max(own_height * FONT_SIZE),
-            is_variable,
             id,
             font,
             ligature_plan: OnceCell::new(),
@@ -283,6 +279,17 @@ pub(in crate::draw) mod tests {
 
     fn glyph_ids(line: &Line) -> Vec<u16> {
         line.layout.glyph_ids().map(|(_, glyph)| glyph).collect()
+    }
+
+    /// Знак, которого нет в шрифте кода, берётся из запасного, и утолщать ли его, решает тот.
+    #[test]
+    fn weight_is_known_for_every_font_of_the_line() {
+        let fonts = fonts_with(PLAIN, false);
+        let line = fonts.lay(Face::Code, "код λ", Scale::DEFAULT);
+        let own_font = line.layout.glyph_ids().next().unwrap().0;
+        let last_font = line.layout.glyph_ids().last().unwrap().0;
+        assert_ne!(own_font, last_font);
+        assert_eq!(line.layout.fixed_weight_fonts, [own_font]);
     }
 
     #[test]

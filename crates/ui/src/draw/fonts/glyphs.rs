@@ -60,8 +60,8 @@ pub(crate) struct LaidOutLine {
     pub(in crate::draw) ink: InkExtent,
     /// Есть ли лигатуры: рисунок такого глифа выходит далеко за его ячейку.
     has_ligatures: bool,
-    /// Полужирное рисуется утолщением: другого веса у шрифта нет.
-    is_bold_synthetic: bool,
+    /// Шрифты строки, у которых другого веса нет: их полужирное рисуется утолщением.
+    pub(super) fixed_weight_fonts: Vec<fontdb::ID>,
     /// Текст, семейство, вес и высота строки: они нужны журналу нарисованного.
     #[cfg(any(test, feature = "drawn"))]
     drawn: (String, Arc<str>, u16, f32),
@@ -274,6 +274,7 @@ pub(super) fn shape_font(
     }
     // У таба нет глифа в шрифте, и вместо него нарисовалась бы заглушка.
     glyphs.retain(|glyph| text.as_bytes()[glyph.start] != b'\t');
+    let fixed_weight_fonts = fixed_weight_fonts(fonts, &glyphs);
 
     LaidOutLine {
         ink: InkExtent::of(fonts, &glyphs, width),
@@ -283,11 +284,41 @@ pub(super) fn shape_font(
         char_edges,
         visual_order,
         has_ligatures,
-        is_bold_synthetic: font.code_face.is_some_and(|face| !face.is_variable),
+        fixed_weight_fonts,
         #[cfg(any(test, feature = "drawn"))]
         drawn: (text.into_owned(), family.into(), font.weight, font.line),
     }
 }
+
+/// Шрифты глифов `glyphs`, в которых вес не меняется: основной или запасной, из которого взяты
+/// знаки, каких в основном нет.
+fn fixed_weight_fonts(fonts: &mut FontSystem, glyphs: &[LayoutGlyph]) -> Vec<fontdb::ID> {
+    let mut last_font = None;
+    let mut fixed_weight_fonts = Vec::new();
+    for glyph in glyphs {
+        if last_font.replace(glyph.font_id) == Some(glyph.font_id)
+            || fixed_weight_fonts.contains(&glyph.font_id)
+        {
+            continue;
+        }
+        let font = fonts.get_font(glyph.font_id, fontdb::Weight::NORMAL);
+        if font.is_some_and(|font| !has_weights(&font)) {
+            fixed_weight_fonts.push(glyph.font_id);
+        }
+    }
+
+    fixed_weight_fonts
+}
+
+/// Меняется ли в шрифте вес.
+pub(super) fn has_weights(font: &cosmic_text::Font) -> bool {
+    let variations = font.as_swash().variations();
+
+    variations.find_by_tag(WEIGHT_AXIS).is_some()
+}
+
+/// Ось веса в изменяемых шрифтах.
+const WEIGHT_AXIS: u32 = u32::from_be_bytes(*b"wght");
 
 /// Раскладывает видимую в ячейках `cells` часть строки кода, места символов которой - `places`.
 /// Глифы стоят на тех же местах, что и в разложенной целиком.
@@ -350,6 +381,7 @@ pub(super) fn shape_visible(
         .last()
         .map_or(0, |last| last.cell + last.width) as f32
         * cell;
+    let fixed_weight_fonts = fixed_weight_fonts(fonts, &glyphs);
 
     LaidOutLine {
         ink: InkExtent::of(fonts, &glyphs, width),
@@ -359,7 +391,7 @@ pub(super) fn shape_visible(
         char_edges: Arc::clone(&places.caret_edges),
         visual_order: Some(places.visual_order.clone()),
         has_ligatures: false,
-        is_bold_synthetic: !code_face.is_variable,
+        fixed_weight_fonts,
         #[cfg(any(test, feature = "drawn"))]
         drawn: (
             drawn_text,
@@ -663,10 +695,9 @@ fn glyph_image(
     let mut scaler = (context.builder(swash))
         .size(f32::from_bits(key.font_size_bits))
         .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
-    let weight_axis = u32::from_be_bytes(*b"wght");
-    if let Some(axis) = swash.variations().find_by_tag(weight_axis) {
+    if let Some(axis) = swash.variations().find_by_tag(WEIGHT_AXIS) {
         let weight = f32::from(key.font_weight.0).clamp(axis.min_value(), axis.max_value());
-        scaler = scaler.variations([(weight_axis, weight)]);
+        scaler = scaler.variations([(WEIGHT_AXIS, weight)]);
     }
     let skew = (key.flags)
         .contains(CacheKeyFlags::FAKE_ITALIC)
@@ -748,9 +779,10 @@ pub(crate) fn draw_glyphs(
             continue;
         }
         let mut physical = glyph.physical((left, top as f32 + line_layout.baseline), 1.0);
+        let has_fixed_weight = line_layout.fixed_weight_fonts.contains(&glyph.font_id);
         match font_style {
             ITALIC => physical.cache_key.flags |= CacheKeyFlags::FAKE_ITALIC,
-            BOLD if !line_layout.is_bold_synthetic => {
+            BOLD if !has_fixed_weight => {
                 physical.cache_key.font_weight = fontdb::Weight::BOLD;
             }
             _ => {}
@@ -766,9 +798,8 @@ pub(crate) fn draw_glyphs(
         };
         // Утолщённый глиф рисуется дважды, со сдвигом.
         let thickening = (glyph.font_size / 16.0).round().max(1.0) as i32;
-        let is_thickened = font_style == BOLD
-            && line_layout.is_bold_synthetic
-            && image.content == SwashContent::Mask;
+        let is_thickened =
+            font_style == BOLD && has_fixed_weight && image.content == SwashContent::Mask;
         let shifts: &[i32] = match is_thickened {
             true => &[0, thickening],
             false => &[0],
