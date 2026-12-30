@@ -3,7 +3,12 @@
 use std::ops::Range;
 
 use super::{FieldState, InputView, Painter, field::FieldBorder};
-use crate::draw::{Face, PixelRect, Rect, code::CARET_WIDTH, fonts::Line};
+use crate::draw::{
+    Face, Fit, Label, PixelRect, Rect,
+    code::CARET_WIDTH,
+    fonts::Line,
+    label::{Flow, FlowRun},
+};
 
 /// Поля текста внутри рамки при масштабе 1.
 const PAD_SIDE: f32 = 12.0;
@@ -112,8 +117,14 @@ impl TextBoxLayout {
         let fonts = painter.fonts;
         painter.out.viewport(clip, |out| {
             if input.text.is_empty() {
-                let line = fonts.lay(FACE, placeholder, scale);
-                out.text(&line, (0.0, 0), theme.dim);
+                let frame = Rect {
+                    left: 0.0,
+                    top: 0,
+                    width: clip.width as f32,
+                    height: clip.height,
+                };
+                let label = fonts.label(FACE, placeholder, frame, Fit::Wrap, scale);
+                out.label(&label, theme.dim);
             }
             let caret = input.caret.or(input.preedit.map(|(start, _)| start));
             let caret_row = caret.map(|caret| self.row_of(caret));
@@ -133,7 +144,8 @@ impl TextBoxLayout {
                         out.fill(edges, top, self.row_height, theme.selection);
                     }
                 }
-                out.text(&line, (0.0, top), theme.text);
+                let label = Label::scrolled(&line, (0.0, top), (clip.width, clip.height));
+                out.label(&label, theme.text);
                 if let Some((start, end)) = input.preedit.and_then(in_row) {
                     let thickness = scale.size(1.0);
                     let bottom = top + (self.row_height - thickness) as i32;
@@ -166,40 +178,24 @@ fn chars(text: &str, range: Range<usize>) -> String {
     text.chars().skip(range.start).take(range.len()).collect()
 }
 
-/// Делит текст на ряды не шире `max_width`: по переводам строк, по словам, а слово длиннее ряда -
-/// по символам.
+/// Делит текст на ряды не шире `max_width`: по переводам строк и по словам.
 fn rows(painter: &Painter, text: &str, max_width: f32) -> Vec<Range<usize>> {
-    let mut rows = Vec::new();
-    let mut start = 0;
-    for line in text.split('\n') {
-        let mut row_start = start;
-        let mut row_text = String::new();
-        let mut index = start;
-        for word in line.split_inclusive(' ') {
-            let word_len = word.chars().count();
-            let joined_text = format!("{row_text}{word}");
-            if painter.width(FACE, joined_text.trim_end()) <= max_width {
-                (row_text, index) = (joined_text, index + word_len);
-                continue;
-            }
-            if !row_text.is_empty() {
-                rows.push(row_start..index);
-                (row_start, row_text) = (index, String::new());
-            }
-            for char in word.chars() {
-                row_text.push(char);
-                if painter.width(FACE, row_text.trim_end()) > max_width && index > row_start {
-                    rows.push(row_start..index);
-                    (row_start, row_text) = (index, char.into());
-                }
-                index += 1;
-            }
-        }
-        rows.push(row_start..index);
-        start = index + 1;
-    }
+    let run = [FlowRun::new(FACE, text)];
+    let flow_rows = painter
+        .fonts
+        .flow(Flow::new(&run, max_width), painter.style.scale);
+    let mut end = 0;
+    let rows = flow_rows.iter().enumerate().map(|(index, row)| {
+        // Перед строкой, кроме первой, стоит перевод строки.
+        let start = end + usize::from(index > 0 && row.starts_line);
+        let pieces = row.pieces.iter();
+        end =
+            start + (pieces.map(|piece| text[piece.bytes.clone()].chars().count())).sum::<usize>();
 
-    rows
+        start..end
+    });
+
+    rows.collect()
 }
 
 #[cfg(test)]

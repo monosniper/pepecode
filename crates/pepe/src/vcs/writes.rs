@@ -8,7 +8,10 @@ use pepe_lib::vcs::{
     repository::Operation,
     stop::{StopSwitch, stop_signal},
 };
-use pepe_ui::text::{UiText, t};
+use pepe_ui::{
+    draw::parts::WorkLook,
+    text::{UiText, t},
+};
 
 use super::{
     Vcs,
@@ -19,7 +22,7 @@ use super::{
 use crate::{
     exec::{
         ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackingReader,
-        view::{WorkId, WorkLook, WorkRank, WorkView, Works},
+        view::{WorkId, WorkRank, WorkView, Works},
         work::{Answer, Query, WorkQueue},
     },
     status::msg::StatusMsg,

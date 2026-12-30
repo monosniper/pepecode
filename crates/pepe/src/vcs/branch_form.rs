@@ -3,7 +3,10 @@
 
 use std::time::Instant;
 
-use pepe_lib::vcs::{git::is_branch, repository::LocalBranch};
+use pepe_lib::{
+    editor::scroll::wheel_of,
+    vcs::{git::is_branch, repository::LocalBranch},
+};
 use pepe_ui::{
     draw::{
         DrawList, UiStyle,
@@ -34,6 +37,7 @@ use crate::{
     widget::{
         concat_actions,
         field::{self, Field},
+        scroll::BodyScroll,
         with_measuring_pen,
     },
 };
@@ -66,6 +70,7 @@ pub(super) struct BranchFormState {
     purpose: FormPurpose,
     field: Field,
     focus: BranchFormFocus,
+    scroll: BodyScroll,
 }
 
 /// Почему имя `name` не годится новой ветке.
@@ -147,6 +152,7 @@ impl Vcs {
             purpose,
             field,
             focus: BranchFormFocus::Name,
+            scroll: BodyScroll::default(),
         };
         self.branch_form.insert((), form, cx);
         cx.focus(FORM_AREA);
@@ -209,6 +215,7 @@ impl Vcs {
             accept: t(accept),
             can_accept: error.is_none() && !form.field.text().is_empty(),
             focus: form.focus,
+            scroll_top: form.scroll.top(),
         }))
     }
 
@@ -251,6 +258,18 @@ impl Vcs {
             let index = parts.iter().position(|part| *part == form.focus);
             let index = index.unwrap_or(0) as isize + step;
             form.focus = parts[index.rem_euclid(parts.len() as isize) as usize];
+        }
+        self.reveal_focus(cx);
+    }
+
+    /// Прокручивает тело низкого окошка к части, у которой клавиши.
+    fn reveal_focus(&mut self, cx: &mut Cx<Self>) {
+        let views = cx.views();
+        let shown = self.with_form_layout(&views, |_, form, layout| {
+            Some((layout.focus_span(form.focus)?, layout.body.clone()))
+        });
+        if let Some((form, (span, body))) = self.branch_form.get_mut(&(), cx).zip(shown.flatten()) {
+            form.scroll.reveal(span, &body);
         }
     }
 
@@ -463,6 +482,15 @@ impl Vcs {
                 spot: HitSpot::BranchForm(BranchFormSpot::Name),
                 ..
             } => self.with_name_field(at.x, cx, Field::drag_selection),
+            Input::Wheel { delta, phase, .. } => {
+                let line = cx.style().line() as f32;
+                let wheel = wheel_of(delta, phase, line.into());
+                let views = cx.views();
+                let body = self.with_form_layout(&views, |_, _, layout| layout.body.clone());
+                if let Some((form, body)) = self.branch_form.get_mut(&(), cx).zip(body) {
+                    form.scroll.wheel(wheel, line, &body);
+                }
+            }
             _ => {}
         }
     }

@@ -5,10 +5,10 @@ pub(crate) mod image;
 
 use std::sync::Arc;
 
-use super::{GhostButton, Painter, modal::wrap};
+use super::{GhostButton, Painter, Run};
 use crate::{
     draw::{
-        Face, FloatingShape, Icon, Item, PixelRect, Rect, Size, TooltipLabel,
+        Align, Face, Fit, FloatingShape, Icon, Item, PixelRect, Rect, Size, TooltipLabel,
         buttons::{BarButton, ZoomButton},
         icons::BADGE,
         parts::viewer::image::{
@@ -112,10 +112,9 @@ impl Painter<'_> {
         let gap = self.scaled(BAR_GAP);
         let text_right = button_rects.first().map_or(width as f32, |rect| rect.left) - gap;
         let mut left = self.scaled(BAR_LEFT);
-        let text_top = |face: Face| scale.centered(face, 0, height);
-        let name = (self.fonts).fit(Face::Strong, bar.name, text_right - left, scale);
-        self.out.text(&name, (left, text_top(Face::Strong)), text);
-        left += name.width();
+        let row_of = |edges| (edges, 0, height);
+        let name = (Face::Strong, bar.name);
+        left += self.write_row(name, row_of((left, text_right)), Fit::CutEnd, text);
         for detail in bar.details.iter().filter(|detail| !detail.is_empty()) {
             let dot_width = self.width(Face::Caption, "·");
             let detail_width = self.width(Face::Small, detail);
@@ -123,19 +122,17 @@ impl Painter<'_> {
                 break;
             }
             left += gap;
-            left += self.write(Face::Caption, "·", (left, text_top(Face::Caption)), dim);
+            let dot_row = row_of((left, text_right));
+            left += self.write_row((Face::Caption, "·"), dot_row, Fit::CutEnd, dim);
             left += gap;
-            left += self.write(Face::Small, detail, (left, text_top(Face::Small)), muted);
+            let detail_row = row_of((left, text_right));
+            left += self.write_row((Face::Small, detail), detail_row, Fit::CutEnd, muted);
         }
         if !bar.aside.is_empty() {
             let note_left = text_right - self.width(Face::Small, bar.aside);
             if note_left > left + gap {
-                self.write(
-                    Face::Small,
-                    bar.aside,
-                    (note_left, text_top(Face::Small)),
-                    dim,
-                );
+                let note_row = row_of((note_left, text_right));
+                self.write_row((Face::Small, bar.aside), note_row, Fit::CutEnd, dim);
             }
         }
         for (index, (rect, &(_, icon, label))) in button_rects.iter().zip(bar.actions).enumerate() {
@@ -151,8 +148,8 @@ impl Painter<'_> {
         }
     }
 
-    /// Рисует плашку сведений `text` в левом верхнем углу просмотра.
-    pub fn view_pill(&mut self, text: &str) {
+    /// Рисует плашку сведений `text` в левом верхнем углу просмотра шириной `width`.
+    pub fn view_pill(&mut self, text: &str, width: usize) {
         if !text.is_empty() {
             let scale = self.style.scale;
             let at = (self.scaled(PILL_MARGIN), scale.size(PILL_MARGIN) as i32);
@@ -161,7 +158,7 @@ impl Painter<'_> {
                 text,
                 hint: "",
             };
-            label.paint(self.out, self.style, self.fonts, at);
+            label.paint(self.out, (self.style, self.fonts), at, width);
         }
     }
 
@@ -184,36 +181,39 @@ impl Painter<'_> {
         let (error_color, dim, text, muted) = (theme.error, theme.dim, theme.text, theme.muted);
         let width = width as f32;
         let badge_side = scale.size(BADGE);
-        let title_height = scale.line(Face::Title);
-        let detail_height = scale.line(Face::Caption);
         let max_width = (width - 2.0 * self.scaled(NOTICE_PAD)).max(0.0);
-        let look = (self.style, self.fonts, Face::Caption);
-        let detail_lines = match &notice.detail[..] {
-            "" => Vec::new(),
-            detail => wrap(look, detail, max_width, 0.0),
+        let text_label = |run: Run| {
+            let frame = Rect {
+                left: (width - max_width) / 2.0,
+                top: 0,
+                width: max_width,
+                height: usize::MAX,
+            };
+            let label = (self.fonts).label(run.0, run.1, frame, Fit::Wrap, scale);
+
+            (label.in_own_height().aligned(Align::Center), frame)
         };
+        let title = text_label((Face::Title, &notice.title));
+        let detail =
+            (!notice.detail.is_empty()).then(|| text_label((Face::Caption, &notice.detail)));
         let total_height = badge_side
             + scale.size(BADGE_GAP)
-            + title_height
-            + match notice.detail.is_empty() {
-                true => 0,
-                false => scale.size(DETAIL_GAP) + detail_lines.len() * detail_height,
-            };
+            + title.0.height()
+            + (detail.as_ref()).map_or(0, |(label, _)| scale.size(DETAIL_GAP) + label.height());
         let mut next_top = (height as i32 - total_height as i32) / 2;
         let left = (width - badge_side as f32) / 2.0;
         let icon_color = if notice.is_error { error_color } else { dim };
         self.icon_badge((left, next_top), (notice.icon, icon_color));
         next_top += (badge_side + scale.size(BADGE_GAP)) as i32;
-        let mut write_line = |face, line: &str, top, color| {
-            let line = self.fonts.fit(face, line, max_width, scale);
-            let left = ((width - line.width()) / 2.0).max(0.0);
-            self.out.text(&line, (left, top), color);
-        };
-        write_line(Face::Title, &notice.title, next_top, text);
-        next_top += (title_height + scale.size(DETAIL_GAP)) as i32;
-        for line in &detail_lines {
-            write_line(Face::Caption, line.trim_end(), next_top, muted);
-            next_top += detail_height as i32;
+        for ((label, frame), color) in [(title, text)].into_iter().chain(detail.zip(Some(muted))) {
+            let height = label.height();
+            let place = Rect {
+                top: next_top,
+                height,
+                ..frame
+            };
+            self.out.label(&label.in_frame(place), color);
+            next_top += (height + scale.size(DETAIL_GAP)) as i32;
         }
     }
 }
@@ -404,13 +404,12 @@ impl Painter<'_> {
         self.ghost(ghost_button(percent, 6.0), text);
         let percent_rect = percent.1;
         let label = format!("{:.0}%", zoom * 100.0);
-        let text_left =
-            percent_rect.left + (percent_rect.width - self.width(Face::Mono, &label)) / 2.0;
-        let text_top = self
-            .style
-            .scale
-            .centered(Face::Mono, percent_rect.top, percent_rect.height);
-        self.write(Face::Mono, &label, (text_left, text_top), text);
+        let percent_row = (
+            (percent_rect.left, percent_rect.right()),
+            percent_rect.top,
+            percent_rect.height,
+        );
+        self.write_centered((Face::Mono, &label), percent_row, text);
         let divider_left = fit.1.left - self.scaled(RULE) / 2.0 - self.scaled(ZOOM_BAR_GAP) / 2.0;
         let border_color = self.raised_hair();
         let border = self.style.scale.size(1.0) as f32;
@@ -585,7 +584,10 @@ mod tests {
         );
         with_texts(
             |painter| painter.notice((300, 400), &notice(&"x".repeat(200))),
-            |texts| assert!(texts[1].text.ends_with('…')),
+            |texts| {
+                let rows: Vec<&str> = texts[1..].iter().map(|it| it.text).collect();
+                assert_eq!(rows.concat(), "x".repeat(200), "длинное слово режется");
+            },
         );
     }
 }

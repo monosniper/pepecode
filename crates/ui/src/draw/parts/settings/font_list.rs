@@ -4,7 +4,7 @@
 use super::{SettingsPart, SettingsSpot};
 use crate::{
     draw::{
-        Face, FieldLayout, FloatingShape, Icon, InputView, PixelRect, Rect, Size,
+        Face, FieldLayout, Fit, FloatingShape, Icon, InputView, PixelRect, Rect, Size,
         parts::{
             EMPTY_LIST_TEXT, FieldState, Painter, RowBackground, RowState, Surface,
             field::FieldBorder,
@@ -196,9 +196,10 @@ impl FontListLayout {
         let left = self.rect.left + painter.scaled(INSET + PAD);
         let group_height = scale.size(GROUP);
         let group_top = self.list_top - group_height as i32;
-        let title_top = scale.centered(Face::Label, group_top, group_height);
-        let title = t(UiText::MonospacedFonts);
-        painter.write(Face::Label, title, (left, title_top), theme.muted);
+        let right = self.rect.right() - painter.scaled(INSET + PAD);
+        let title = (Face::Label, t(UiText::MonospacedFonts));
+        let title_row = ((left, right), group_top, group_height);
+        painter.write_row(title, title_row, Fit::CutEnd, theme.muted);
 
         let row_height = scale.size(ROW);
         let list_height = self.page * row_height;
@@ -218,6 +219,9 @@ impl FontListLayout {
             let rows = view.fonts.iter().enumerate();
             for (index, font) in rows.skip(first).take(self.page + 1) {
                 let top = ((index as f32 - view.scroll) * row_height as f32).round() as i32;
+                if top >= list.height as i32 {
+                    break;
+                }
                 let rect = self.row_rect(painter, top);
                 let is_hovered = hovered == Some(SettingsPart::Font(index));
                 paint_font(painter, font, rect, (index == view.selected, is_hovered));
@@ -226,7 +230,7 @@ impl FontListLayout {
 
         let foot_top = self.list_top + list_height as i32;
         let line_top = foot_top + scale.size(INSET) as i32;
-        let line_edges = (left, self.rect.right() - painter.scaled(INSET + PAD));
+        let line_edges = (left, right);
         let line_color = painter.raised_hair();
         (painter.out).fill(line_edges, line_top, scale.size(1.0), line_color);
         let keys = &painter.style.keys;
@@ -235,15 +239,13 @@ impl FontListLayout {
             close: shown(keys.get(KeyAction::CommonCancel)),
         }
         .to_string();
-        let room = line_edges.1 - line_edges.0;
-        let note = painter.fonts.fit(Face::Caption, &note, room, scale);
-        let note_row = foot_top + scale.size(SEPARATOR) as i32;
-        let note_top = scale.centered(Face::Caption, note_row, scale.size(FOOT));
-        painter.out.text(&note, (left, note_top), theme.dim);
+        let note_top = foot_top + scale.size(SEPARATOR) as i32;
+        let note_row = (line_edges, note_top, scale.size(FOOT));
+        painter.write_row((Face::Caption, &note), note_row, Fit::CutEnd, theme.dim);
     }
 
     fn paint_field(&self, painter: &mut Painter, view: &FontListView) {
-        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let theme = painter.style.theme;
         let layout = self.field(painter);
         let rect = layout.rect;
         let state = FieldState {
@@ -255,13 +257,15 @@ impl FontListLayout {
         let icon_row = (rect.left + padding, rect.top, rect.height);
         painter.icon(Icon::Search, Size::S16, icon_row, theme.dim);
         if view.input.text.is_empty() {
-            let top = scale.centered(Face::Body, rect.top, rect.height);
-            let at = (layout.text.0 + painter.scaled(2.0), top);
-            painter.write(Face::Body, t(UiText::FindFont), at, theme.dim);
+            painter.field_hint(layout, t(UiText::FindFont));
         }
         let count = view.fonts.len().to_string();
-        let right = (rect.right() - padding, rect.top, rect.height);
-        painter.row_aside((Face::Small, &count), right, theme.dim);
+        let edges = (rect.left, rect.right() - padding);
+        painter.row_aside(
+            (Face::Small, &count),
+            (edges, rect.top, rect.height),
+            theme.dim,
+        );
     }
 }
 
@@ -290,7 +294,8 @@ fn paint_font(
     let mut right = rect.right() - padding;
     if !font.supports_ligatures {
         let aside = (Face::Small, t(UiText::NoLigatures));
-        right = painter.row_aside(aside, (right, rect.top, rect.height), theme.dim) - padding;
+        let row = ((left, right), rect.top, rect.height);
+        right = painter.row_aside(aside, row, theme.dim) - padding;
     }
     let text_left = left + painter.scaled(CHECK_ROOM);
     let name_top = rect.top + scale.size(NAME_TOP) as i32;
@@ -299,19 +304,18 @@ fn paint_font(
         true => theme.muted,
         false => theme.dim,
     };
-    for (text, size, top, color) in [
-        (&*font.label, NAME, name_top, theme.text),
-        (SAMPLE_TEXT, SAMPLE, sample_top, sample_color),
+    let bottom = rect.top + rect.height as i32;
+    for (text, size, (top, bottom), color) in [
+        (&*font.label, NAME, (name_top, sample_top), theme.text),
+        (SAMPLE_TEXT, SAMPLE, (sample_top, bottom), sample_color),
     ] {
-        let mut line = painter.fonts.sample(&font.family, size, text, scale);
-        let char_count = text.chars().count();
-        let room = right - text_left;
-        if line.width() > room {
-            // Все знаки одной ширины, поэтому сколько их поместится, видно сразу.
-            let fitting = (room / line.width() * char_count as f32).max(1.0) as usize;
-            let cut_text: String = text.chars().take(fitting - 1).chain(['…']).collect();
-            line = (painter.fonts).sample(&font.family, size, &cut_text, scale);
-        }
-        painter.out.text(&line, (text_left, top), color);
+        let frame = Rect {
+            left: text_left,
+            top,
+            width: right - text_left,
+            height: (bottom - top).max(0) as usize,
+        };
+        let label = painter.fonts.sample(&font.family, size, text, frame, scale);
+        painter.out.label(&label, color);
     }
 }

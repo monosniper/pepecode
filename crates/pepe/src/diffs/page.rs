@@ -393,9 +393,8 @@ impl Diffs {
             view.paint(painter, size);
             if view.rows.is_empty() || comparison.change_count() == 0 {
                 let label = t(UiText::NothingToCompare);
-                let left = (size.0 as f32 - painter.width(Face::Body, label)) / 2.0;
-                let top = style.scale.centered(Face::Body, 0, size.1);
-                painter.write(Face::Body, label, (left, top), style.theme.dim);
+                let row = ((0.0, size.0 as f32), 0, size.1);
+                painter.write_centered((Face::Body, label), row, style.theme.dim);
             }
             let thumb = comparison
                 .scrollbar(parts.body, style.scale.ui)

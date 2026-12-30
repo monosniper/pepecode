@@ -1,9 +1,10 @@
 //! Поверхности и отметки: окошки с тенью, затемнение вокруг окошка, кольцо фокуса, значок типа
 //! файла, подчёркивание символов.
 
-use super::Painter;
+use super::{Painter, Run};
 use crate::draw::{
-    FILL_ACTIVE, FILL_HOVER, Face, FloatingShape, HAIRLINE_ALPHA, Icon, Item, Rect,
+    Align, FILL_ACTIVE, FILL_HOVER, Fit, FloatingShape, HAIRLINE_ALPHA, Icon, Item, Label, Rect,
+    Row,
     canvas::blend,
     icons::file_look,
     overlays::{TOPLIGHT, is_dark},
@@ -85,27 +86,50 @@ impl Painter<'_> {
         )
     }
 
-    /// Подчёркивает символы `marks` подписи `full`, от которой показано `text`: вся она или
-    /// укороченная с одного края. `at` - откуда написано показанное.
-    pub fn underline(
+    /// Рисует текст `text` одной строкой посередине полосы `row`, как `write_row`, и подчёркивает
+    /// его символы `marks`. Возвращает ширину нарисованного.
+    pub fn write_marked(
         &mut self,
-        face: Face,
-        (text, full, marks): (&str, &str, &[usize]),
-        at: (f32, i32),
-    ) {
-        let marks = shown_marks(text, full, marks);
-        if marks.is_empty() {
-            return;
-        }
+        (run, marks): (Run, &[usize]),
+        row: Row,
+        fit: Fit,
+        color: u32,
+    ) -> f32 {
+        let frame = self.style.scale.row_frame(run.0, row);
+        let label = self.fonts.label(run.0, run.1, frame, fit, self.style.scale);
+
+        self.marked_label((run.1, marks), label, color)
+    }
+
+    /// То же, что `write_marked`, но текст прижат к правому краю полосы.
+    pub(super) fn write_marked_aside(
+        &mut self,
+        (run, marks): (Run, &[usize]),
+        row: Row,
+        fit: Fit,
+        color: u32,
+    ) -> f32 {
+        let frame = self.style.scale.row_frame(run.0, row);
+        let label = self.fonts.label(run.0, run.1, frame, fit, self.style.scale);
+
+        self.marked_label((run.1, marks), label.aligned(Align::Right), color)
+    }
+
+    /// Рисует надпись `label` текста `text`, подчёркивая его символы `marks`; возвращает её ширину.
+    fn marked_label(&mut self, (text, marks): (&str, &[usize]), label: Label, color: u32) -> f32 {
         let scale = self.style.scale;
-        let line = self.fonts.lay(face, text, scale);
-        let rule_top = at.1 + line.baseline().round() as i32 + scale.size(3.0) as i32 - 1;
-        for mark in marks {
-            let (left, right) = line.char_box(mark);
-            let edges = (at.0 + left, at.0 + right);
-            self.out
-                .fill(edges, rule_top, scale.size(1.0), self.style.theme.accent);
+        self.out.label(&label, color);
+        for (line, at) in label.lines() {
+            let rule_top = at.1 + line.baseline().round() as i32 + scale.size(3.0) as i32 - 1;
+            for mark in shown_marks(line.text(), text, marks) {
+                let (left, right) = line.char_box(mark);
+                let edges = (at.0 + left, at.0 + right);
+                self.out
+                    .fill(edges, rule_top, scale.size(1.0), self.style.theme.accent);
+            }
         }
+
+        label.width()
     }
 }
 

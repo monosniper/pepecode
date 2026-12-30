@@ -1,14 +1,12 @@
 //! Строки раздела экрана настроек: группы, пояснения, карточки и строки с управлением в рамке.
 //! Находит, что в них под указателем, и рисует их.
 
-use std::sync::Arc;
-
 use super::{
     BORDER_ALPHA, Rows, SettingsSpot, is_visible,
     rules::{self, RuleLayout, RuleLook, RuleSpot},
 };
 use crate::draw::{
-    FILL_HOVER, Face, HAIRLINE_ALPHA, Icon, Line, Rect, Size,
+    FILL_HOVER, Face, Fit, HAIRLINE_ALPHA, Icon, Paragraph, Rect, Run, Size,
     canvas::blend,
     parts::{
         Painter,
@@ -355,14 +353,18 @@ fn paint_row<A>(
     match &row.control {
         Control::Group => {
             let row_top = top as i32;
-            let row_left = frame.left;
-            let label_width =
-                painter.write(Face::Strong, &row.label, (row_left, row_top), theme.text);
+            let (left, right) = (frame.left, frame.left + frame.column);
+            let label = (Face::Strong, &*row.label);
+            let label_row = ((left, right), row_top, scale.line(Face::Strong));
+            let label_width = painter.write_row(label, label_row, Fit::CutEnd, theme.text);
             if !row.caption.is_empty() {
-                let at = (row_left + label_width + 8.0 * ui, row_top + ui as i32);
-                let max_width = frame.column - label_width - 8.0 * ui;
-                let caption = (painter.fonts).fit(Face::Caption, &row.caption, max_width, scale);
-                painter.out.text(&caption, at, theme.dim);
+                let caption_row = (
+                    (left + label_width + 8.0 * ui, right),
+                    row_top + ui as i32,
+                    scale.line(Face::Caption),
+                );
+                let caption = (Face::Caption, &*row.caption);
+                painter.write_row(caption, caption_row, Fit::CutEnd, theme.dim);
             }
         }
         Control::Note => {
@@ -380,14 +382,11 @@ fn paint_row<A>(
             let switch_left = rules::paint_switch(painter, switch, corner, part);
             // Подпись стоит посередине переключателя.
             let height = scale.size(28.0);
-            let label_top = scale.centered(Face::Strong, corner.1, height);
             let label_right = switch_left - 8.0 * ui;
-            let max_width = label_right - frame.left;
-            let label = (painter.fonts).fit(Face::Strong, &row.label, max_width, scale);
-            painter
-                .out
-                .text(&label, (frame.left, label_top), theme.text);
-            let edges = (frame.left + label.width() + 8.0 * ui, label_right);
+            let label_row = ((frame.left, label_right), corner.1, height);
+            let label = (Face::Strong, &*row.label);
+            let label_width = painter.write_row(label, label_row, Fit::CutEnd, theme.text);
+            let edges = (frame.left + label_width + 8.0 * ui, label_right);
             paint_caption(painter, &row.caption, edges, (corner.1, height));
         }
         Control::RuleHeads => {
@@ -462,14 +461,14 @@ fn paint_row<A>(
                     (row_top, row_height),
                 );
             } else {
-                let label = painter.fonts.fit(Face::Body, &row.label, max_width, scale);
-                let at = (label_left, scale.centered(Face::Body, row_top, row_height));
                 let color = match control {
                     Control::LockedToggle(_) => theme.disabled,
                     _ => theme.text,
                 };
-                painter.out.text(&label, at, color);
-                let caption_left = label_left + label.width() + 8.0 * ui;
+                let label_row = ((label_left, label_left + max_width), row_top, row_height);
+                let label = (Face::Body, &*row.label);
+                let label_width = painter.write_row(label, label_row, Fit::CutEnd, color);
+                let caption_left = label_left + label_width + 8.0 * ui;
                 let caption_right = label_left + max_width;
                 paint_caption(
                     painter,
@@ -506,24 +505,26 @@ fn paint_caption(
     (left, right): (f32, f32),
     (row_top, row_height): (i32, usize),
 ) {
-    let (scale, color) = (painter.style.scale, painter.style.theme.dim);
-    let mut next_left = left;
-    for (index, part) in caption.split('`').enumerate() {
-        if part.is_empty() || next_left >= right {
-            continue;
-        }
-        let face = match index % 2 {
-            0 => Face::Caption,
-            _ => Face::Mono,
-        };
-        let line = painter.fonts.fit(face, part, right - next_left, scale);
-        let at = (next_left, scale.centered(face, row_top, row_height));
-        painter.out.text(&line, at, color);
-        next_left += line.width();
-        if line.text() != part {
-            return;
-        }
+    let parts: Vec<Run> = (caption.split('`').enumerate())
+        .filter(|(_, part)| !part.is_empty())
+        .map(|(index, part)| match index % 2 {
+            0 => (Face::Caption, part),
+            _ => (Face::Mono, part),
+        })
+        .collect();
+    if parts.is_empty() || left >= right {
+        return;
     }
+    let paragraph = Paragraph::new(&parts).with_row_height(row_height);
+    let frame = Rect {
+        left,
+        top: row_top,
+        width: right - left,
+        height: row_height,
+    };
+    let scale = painter.style.scale;
+    let label = (painter.fonts).paragraph(paragraph, frame, Fit::CutEnd, scale);
+    painter.out.label(&label, painter.style.theme.dim);
 }
 
 /// Рисует подпись, а под ней пояснение не больше чем в две строки.
@@ -534,38 +535,28 @@ fn paint_stacked_texts(
     (row_top, row_height): (i32, usize),
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    let label = painter.fonts.fit(Face::Body, label, max_width, scale);
-    let lines = caption_lines(painter, caption, max_width);
     let (label_height, line_height) = (scale.line(Face::Body), scale.line(Face::Caption));
-    let texts_height = label_height + lines.len() * line_height;
-    let mut top = row_top + (row_height as i32 - texts_height as i32) / 2;
-    painter.out.text(&label, (left, top), theme.text);
-    top += label_height as i32;
-    for line in lines {
-        painter.out.text(&line, (left, top), theme.dim);
-        top += line_height as i32;
-    }
-}
-
-/// Пояснение, перенесённое по словам; второй строке, в которую не вошёл остаток, ставится
-/// многоточие.
-fn caption_lines(painter: &Painter, caption: &str, max_width: f32) -> Vec<Arc<Line>> {
-    let scale = painter.style.scale;
-    let fits = |text: &str| painter.width(Face::Caption, text) <= max_width;
-    if fits(caption) {
-        return vec![painter.fonts.lay(Face::Caption, caption, scale)];
-    }
-    let first_end = (caption.match_indices(' '))
-        .map(|(space, _)| space)
-        .take_while(|&space| fits(&caption[..space]))
-        .last();
-    let (first, rest) = caption.split_at(first_end.unwrap_or(0));
-
-    [first, rest.trim_start()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .map(|part| painter.fonts.fit(Face::Caption, part, max_width, scale))
-        .collect()
+    let frame = Rect {
+        left,
+        top: 0,
+        width: max_width,
+        height: 2 * line_height,
+    };
+    let caption = (painter.fonts)
+        .label(Face::Caption, caption, frame, Fit::Wrap, scale)
+        .in_own_height();
+    let texts_height = label_height + caption.height();
+    let top = row_top + (row_height as i32 - texts_height as i32) / 2;
+    let row = ((left, left + max_width), top, label_height);
+    painter.write_row((Face::Body, label), row, Fit::CutEnd, theme.text);
+    let caption_frame = Rect {
+        top: top + label_height as i32,
+        height: caption.height(),
+        ..frame
+    };
+    painter
+        .out
+        .label(&caption.in_frame(caption_frame), theme.dim);
 }
 
 /// Рисует выбор из списка: `is_selected` - строка выбрана клавишами, `is_open` - список раскрыт.
@@ -636,11 +627,9 @@ pub(super) fn paint_select_value(
         painter.icon(icon, Size::S16, row(text_left), icon_color);
         text_left += icon_width + painter.scaled(SELECT_GAP);
     }
-    // Ширина посчитана по тексту, и без запаса округление отрезало бы ему конец.
-    let room = chevron_left - painter.scaled(SELECT_GAP) - text_left + 0.5;
-    let text = painter.fonts.fit(Face::Body, text, room, scale);
-    let text_top = scale.centered(Face::Body, rect.top, rect.height);
-    painter.out.text(&text, (text_left, text_top), color);
+    let edges = (text_left, chevron_left - painter.scaled(SELECT_GAP));
+    let row = (edges, rect.top, rect.height);
+    painter.write_row((Face::Body, text), row, Fit::CutEnd, color);
 }
 
 /// Рисует управление строки между `left` и `right` с верхом `top`: `is_selected` - строка выбрана
@@ -674,11 +663,12 @@ pub(super) fn paint_control(
     let border_color = theme.control;
     match control {
         Control::LockedToggle(reason) => {
-            let reason_top = scale.centered(Face::Caption, top, height);
-            painter.write(Face::Caption, reason, (left, reason_top), theme.dim);
             let (switch_width, switch_height) = (SWITCH.0 * ui, scale.size(SWITCH.1));
             let switch_top = top + (height as i32 - switch_height as i32) / 2;
             let switch_left = right - switch_width;
+            let reason_row = ((left, switch_left), top, height);
+            let reason = (Face::Caption, &**reason);
+            painter.write_row(reason, reason_row, Fit::CutEnd, theme.dim);
             let track_color = blend(theme.background, theme.text, FILL_HOVER);
             let switch_border = blend(theme.background, theme.text, HAIRLINE_ALPHA);
             painter.bordered_rect(
@@ -755,8 +745,8 @@ pub(super) fn paint_control(
                 (radius, border),
                 (border_color, fill),
             );
-            let text_top = scale.centered(Face::Strong, top, height);
-            painter.write(Face::Strong, label, (left + padding, text_top), theme.text);
+            let row = ((left + padding, right - padding), top, height);
+            painter.write_row((Face::Strong, label), row, Fit::CutEnd, theme.text);
         }
         Control::Stepper(value, disabled) => {
             painter.bordered_rect(
@@ -796,13 +786,9 @@ pub(super) fn paint_control(
                 painter.icon(icon, Size::S16, (icon_left, top, height), color);
             }
             let value_width = painter.width(Face::Mono, value);
-            let text_top = scale.centered(Face::Mono, top, height);
-            painter.write(
-                Face::Mono,
-                value,
-                (center - value_width / 2.0, text_top),
-                theme.text,
-            );
+            let value_edges = (center - value_width / 2.0, center + value_width / 2.0);
+            let value_row = (value_edges, top, height);
+            painter.write_row((Face::Mono, value), value_row, Fit::CutEnd, theme.text);
         }
         Control::Segments(items, chosen_index) => {
             let segments_border_color = blend(theme.background, theme.text, HAIRLINE_ALPHA);
@@ -843,13 +829,8 @@ pub(super) fn paint_control(
                     }
                     _ => theme.muted,
                 };
-                let text_top = scale.centered(Face::Body, top, height);
-                painter.write(
-                    Face::Body,
-                    item,
-                    (segment_left + CONTROL_PAD * ui, text_top),
-                    color,
-                );
+                let edges = (segment_left + padding, segment_right - padding);
+                painter.write_row((Face::Body, item), (edges, top, height), Fit::CutEnd, color);
             }
         }
         Control::StatusIcon(is_on) => {

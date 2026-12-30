@@ -3,7 +3,7 @@
 
 use pepe_lib::lang::file_languages::FileRule;
 use pepe_ui::{
-    draw::parts::{Tone, VISIBLE_ROWS},
+    draw::parts::Tone,
     keys::KeyAction,
     text::{Phrase, UiText, Wording, t},
 };
@@ -1081,9 +1081,8 @@ fn long_question_about_changed_files_scrolls() {
         }
         h.key("Enter");
         h.settle();
-        let first_row = |h: &Harness| dialog(h).unwrap().first_row;
-        let last = LONG_LIST.len() - 1 - VISIBLE_ROWS;
-        assert_eq!(first_row(h), 0);
+        let scroll_top = |h: &Harness| dialog(h).unwrap().scroll_top;
+        assert_eq!(scroll_top(h), 0.0);
         let modal = AreaKey {
             component: ComponentId::Popup,
             area: AreaId::Modal,
@@ -1099,18 +1098,20 @@ fn long_question_about_changed_files_scrolls() {
         );
         let on_list = h.label(&modal, "f05.rs");
         h.wheel(on_list, 1.0);
-        assert_eq!(first_row(h), 1);
+        let step = scroll_top(h);
+        assert!(step > 0.0);
         h.key("PageDown");
-        assert_eq!(first_row(h), 1 + VISIBLE_ROWS);
+        let page = scroll_top(h) - step;
+        assert!(page > step);
         h.key("End");
-        assert_eq!(first_row(h), last);
+        let end = scroll_top(h);
         h.key("Down");
-        assert_eq!(first_row(h), last);
+        assert_eq!(scroll_top(h), end);
         assert!(h.rows(&modal).iter().any(|(_, text)| text == "f29.rs"));
         h.key("Up");
-        assert_eq!(first_row(h), last - 1);
+        assert!(0.0 < scroll_top(h) && scroll_top(h) < end);
         h.key("Home");
-        assert_eq!(first_row(h), 0);
+        assert_eq!(scroll_top(h), 0.0);
         h.key("Esc");
     });
 }

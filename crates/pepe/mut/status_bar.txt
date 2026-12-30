@@ -137,12 +137,8 @@
 
 # status_bar.7.26 нажимается любое сообщение
 @ status/bar.rs
--            notice_item = (text == internal_error()).then_some((
--                HitSpot::Notice,
--                (notice_left, left),
--                (0, height),
--            ));
-+            notice_item = Some((HitSpot::Notice, (notice_left, left), (0, height)));
+-                is_clickable: notice.text == internal_error(),
++                is_clickable: true,
 
 # status_bar.7.27 файл не открылся молча
 @ texts/files.rs
@@ -238,20 +234,20 @@
 
 # status_bar.8.07 крестик есть и у работы, которую остановить нельзя
 @ status/bar.rs
--            if activity.can_stop {
-+            if activity.can_stop || true {
+-                can_stop: work.can_stop,
++                can_stop: true,
 
 # status_bar.8.08 крестик виден без наведения
-@ status/bar.rs
--        if !is_hovered && self.hovered != Some(HitSpot::WorkIndicator) {
-+        if false {
+@ ../../ui/src/draw/parts/status.rs
+-            .filter(|_| is_hovered || hovered == Some(StatusSpot::Work))
++            .filter(|_| true)
 
 # status_bar.8.09 между подписью и крестиком просвет: по дороге крестик пропадает
-@ status/bar.rs
--                work_item = Some((HitSpot::WorkIndicator, (left, stop.1.1), (0, height)));
-+                work_item = Some((HitSpot::WorkIndicator, (left, right), (0, height)));
+@ ../../ui/src/draw/parts/status.rs
+-                let work_rect = whole_height((edges.0, stop.right()));
++                let work_rect = whole_height(edges);
 
 # status_bar.8.10 запрос на слияние стоит после сообщения и прыгает вместе с ним
 @ status/bar.rs
--        if let Some(request) = &self.request {
-+        if let Some(request) = self.request.as_ref().filter(|_| self.notice.is_none()) {
+-            request: request.as_deref(),
++            request: request.as_deref().filter(|_| notice.is_none()),

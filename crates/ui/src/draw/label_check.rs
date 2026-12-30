@@ -202,7 +202,8 @@ impl PlacedLabel<'_> {
 /// поместиться в рамку надписи, рамка - в часть, где она лежит (`ClipKind::Part`; без неё - в окно),
 /// а буквы двух надписей - не лежать друг на друге, если между ними не нарисовано непрозрачное.
 /// Рамка строки, которая сдвигается (`Fit::Scroll`), - само окно прокрутки (`ClipKind::Viewport`),
-/// а прочие рамки в таком окне обязаны быть хоть немного видны.
+/// а прочие рамки в таком окне обязаны быть хоть немного видны: прокрученное за его верх и низ в
+/// список не попадает.
 pub fn check_labels<'a>(
     lists: impl IntoIterator<Item = &'a DrawList>,
     size: (usize, usize),
@@ -528,12 +529,12 @@ mod tests {
 
     #[test]
     fn frame_in_a_viewport_is_partly_seen() {
-        let row = |top| framed(ClipKind::Viewport, frame(0.0, top, 90.0, 20), Fit::CutEnd);
-        for top in [-15, 0, 30] {
-            assert!(row(top).is_empty(), "{top}");
+        let label = |left| framed(ClipKind::Viewport, frame(left, 0, 90.0, 20), Fit::CutEnd);
+        for left in [-80.0, 0.0, 90.0] {
+            assert!(label(left).is_empty(), "{left}");
         }
-        for top in [-20, 40, 100] {
-            assert_eq!(row(top), ["окно"], "{top}");
+        for left in [-90.0, 100.0] {
+            assert_eq!(label(left), ["окно"], "{left}");
         }
     }
 

@@ -56,10 +56,8 @@
 прямоугольник	00181613
 текст "const word: string" JetBrains Mono 400	00ece9e5
 текст "Слово" Onest 400	00b8b5b1
-текст "из" Onest 560	00ece9e5
-текст "трёх" Onest 560	00ece9e5
-текст "букв," Onest 400	00b8b5b1
-текст "см." Onest 400	00b8b5b1
+текст "из трёх" Onest 560	00ece9e5
+текст " букв, см." Onest 400	00b8b5b1
 прямоугольник	00474442
 текст "length" JetBrains Mono 400	00ece9e5
 текст "." Onest 400	00b8b5b1

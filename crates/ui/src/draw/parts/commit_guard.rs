@@ -1,9 +1,13 @@
 //! Окошко над полем коммита: в индексе лежит сдвиг подмодуля. Называет подмодули, их записанный и
 //! текущий коммиты и предлагает убрать их из индекса.
 
-use super::{FilledButton, FilledButtonKind, GhostButton, Painter};
+use super::{
+    FilledButton, FilledButtonKind, Painter,
+    button::{PlainButton, narrowed},
+    window_body::WindowBody,
+};
 use crate::{
-    draw::{Face, FloatingShape, Icon, PixelRect, Rect, Size},
+    draw::{Face, Fit, FloatingShape, Icon, PixelRect, Rect, Row, Size},
     keys::KeyAction,
 };
 
@@ -37,6 +41,8 @@ pub struct CommitGuard<'a> {
     /// Надписи кнопок в порядке `CommitGuardButton::ALL`.
     pub labels: [&'a str; 3],
     pub focus: CommitGuardButton,
+    /// На сколько пикселей прокручено тело.
+    pub scroll_top: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +70,7 @@ pub fn shown_shift_count(count: usize) -> usize {
 /// Раскладка окошка в окне.
 pub struct CommitGuardLayout {
     pub rect: Rect,
+    pub body: WindowBody,
     /// Места кнопок в порядке `CommitGuardButton::ALL`.
     buttons: [Rect; 3],
     shows_key: bool,
@@ -75,11 +82,18 @@ impl CommitGuardLayout {
         let scale = painter.style.scale;
         let margin = painter.scaled(MARGIN);
         let line_count = 1 + guard.shifts.len() + usize::from(!guard.rest.is_empty());
-        let body = line_count * scale.size(LINE)
+        let content_height = line_count * scale.size(LINE)
             + line_count * scale.size(LINE_GAP)
             + scale.size(NOTE)
             + 2 * scale.size(PAD);
-        let height = 2 * scale.size(HEAD) + body;
+        let top = scale.size(MARGIN).min(at.1.max(0) as usize);
+        let max_body = (at.1.max(0) as usize).saturating_sub(top + 2 * scale.size(HEAD));
+        let body = WindowBody::new(
+            content_height,
+            max_body.max(scale.size(LINE)),
+            guard.scroll_top,
+        );
+        let height = 2 * scale.size(HEAD) + body.page() as usize;
         let max_width = (window.width as f32 - 2.0 * margin).max(1.0);
         let gap = painter.scaled(BUTTON_GAP);
         let button_widths = |shows_key| {
@@ -101,6 +115,9 @@ impl CommitGuardLayout {
         // Клавиша на кнопке пропадает там, где не помещается.
         let shows_key = foot_width(button_widths(true)) <= max_width;
         let widths = button_widths(shows_key);
+        let button_room = max_width - (foot_width(widths) - widths.iter().sum::<f32>());
+        let narrowed_widths = narrowed(widths.to_vec(), button_room);
+        let widths = [0, 1, 2].map(|button| narrowed_widths[button]);
         let width = (painter.scaled(WIDTH).max(foot_width(widths))).min(max_width);
         let rect = Rect {
             left: at.0.min(window.width as f32 - margin - width).max(0.0),
@@ -124,6 +141,7 @@ impl CommitGuardLayout {
 
         CommitGuardLayout {
             rect,
+            body: body.placed(rect, rect.top + scale.size(HEAD) as i32),
             buttons: [
                 place(cancel_left, cancel_width),
                 place(unstage_left - gap - commit_width, commit_width),
@@ -165,14 +183,17 @@ impl CommitGuardLayout {
             (left, rect.top, head),
             theme.warning,
         );
-        let title_at = (
+        let title_edges = (
             left + scale.icon(Size::S16) + painter.scaled(ICON_GAP),
-            scale.centered(Face::Strong, rect.top, head),
+            rect.right() - painter.scaled(PAD),
         );
-        painter.write(Face::Strong, guard.title, title_at, theme.text);
+        let row = (title_edges, rect.top, head);
+        painter.write_row((Face::Strong, guard.title), row, Fit::CutEnd, theme.text);
         let body_top = rect.top + head as i32;
         (painter.out).fill(inner_edges, body_top - border as i32, border, hair);
-        self.paint_body(painter, guard, (left, body_top + scale.size(PAD) as i32));
+        self.body.paint(painter, |painter, corner| {
+            self.paint_body(painter, guard, corner)
+        });
         let foot_top = rect.top + (rect.height - head) as i32;
         painter.out.fill(inner_edges, foot_top, border, hair);
         for (button, rect) in CommitGuardButton::ALL.into_iter().zip(self.buttons) {
@@ -181,23 +202,15 @@ impl CommitGuardLayout {
             let focus = guard.focus == button;
             let kind = match button {
                 CommitGuardButton::Cancel => {
-                    if focus {
-                        painter.focus_ring(rect, painter.scaled(6.0), theme.raised);
-                    }
-                    let ghost = GhostButton {
+                    painter.plain_button(PlainButton {
                         rect,
-                        radius: 6.0,
+                        label,
+                        padding: QUIET_PAD,
+                        color: theme.text,
                         surface: theme.raised,
                         hovered: is_hovered,
-                        is_on: false,
-                        disabled: false,
-                    };
-                    painter.ghost(ghost, theme.text);
-                    let at = (
-                        rect.left + painter.scaled(QUIET_PAD),
-                        scale.centered(Face::Strong, rect.top, rect.height),
-                    );
-                    painter.write(Face::Strong, label, at, theme.text);
+                        focus,
+                    });
                     continue;
                 }
                 CommitGuardButton::Commit => FilledButtonKind::Secondary,
@@ -217,49 +230,66 @@ impl CommitGuardLayout {
         }
     }
 
-    fn paint_body(&self, painter: &mut Painter, guard: &CommitGuard, (left, top): (f32, i32)) {
+    /// Рисует тело с левым верхним углом `corner`.
+    fn paint_body(&self, painter: &mut Painter, guard: &CommitGuard, corner: (f32, i32)) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let line = scale.size(LINE);
         let step = (line + scale.size(LINE_GAP)) as i32;
-        let right = self.rect.right() - painter.scaled(PAD);
-        let mut top = top;
-        let at = (left, scale.centered(Face::Body, top, line));
-        painter.write(Face::Body, guard.text, at, theme.text);
-        top += step;
-        let text_top = |top| scale.centered(Face::Mono, top, line);
-        let pad = painter.scaled(NAME_PAD);
-        for (path, shift) in guard.shifts {
-            let shift = format!("({shift})");
-            let room = right - left - 4.0 * pad - painter.width(Face::Mono, &shift);
-            let name = painter.fonts.fit_start(Face::Mono, path, room, scale);
-            let chip = (left, left + name.width() + 2.0 * pad);
-            let fill = painter.raised_hover();
-            painter.out.round(chip, (top, line), pad, fill);
-            painter
-                .out
-                .text(&name, (left + pad, text_top(top)), theme.text);
-            painter.write(
-                Face::Mono,
-                &shift,
-                (chip.1 + 2.0 * pad, text_top(top)),
-                theme.text,
-            );
-            top += step;
+        let left = corner.0 + painter.scaled(PAD);
+        let right = corner.0 + self.rect.width - painter.scaled(PAD);
+        let first_top = scale.size(PAD) as i32;
+        let texts = std::iter::once((guard.text, theme.text));
+        let rest = (!guard.rest.is_empty()).then_some((guard.rest, theme.muted));
+        let rest_index = 1 + guard.shifts.len();
+        let texts = texts.enumerate().chain(rest.map(|rest| (rest_index, rest)));
+        for (index, (text, color)) in texts {
+            let top = first_top + index as i32 * step;
+            if self.body.is_shown((top, line)) {
+                let row = ((left, right), corner.1 + top, line);
+                painter.write_row((Face::Body, text), row, Fit::CutEnd, color);
+            }
         }
-        if !guard.rest.is_empty() {
-            let at = (left, scale.centered(Face::Body, top, line));
-            painter.write(Face::Body, guard.rest, at, theme.muted);
-            top += step;
+        for (index, (path, shift)) in guard.shifts.iter().enumerate() {
+            let top = first_top + (1 + index) as i32 * step;
+            if self.body.is_shown((top, line)) {
+                let row = ((left, right), corner.1 + top, line);
+                paint_shift(painter, (path, shift), row);
+            }
         }
         let (note, commit) = guard.note;
         let note_row = scale.size(NOTE);
-        let note = painter.fonts.fit(Face::Caption, note, right - left, scale);
-        let note_top = scale.centered(Face::Caption, top, note_row);
-        painter.out.text(&note, (left, note_top), theme.muted);
-        let commit_top = scale.centered(Face::Mono, top, note_row);
-        let commit_left = left + note.width() + painter.width(Face::Caption, " ");
-        painter.write(Face::Mono, commit, (commit_left, commit_top), theme.muted);
+        let line_count = rest_index + usize::from(rest.is_some());
+        let top = first_top + line_count as i32 * step;
+        if self.body.is_shown((top, note_row)) {
+            let commit_width = painter.width(Face::Mono, commit);
+            let gap = painter.width(Face::Caption, " ");
+            let row = |edges| (edges, corner.1 + top, note_row);
+            let note_row = row((left, right - commit_width - gap));
+            let note_width =
+                painter.write_row((Face::Caption, note), note_row, Fit::CutEnd, theme.muted);
+            let commit_row = row((left + note_width + gap, right));
+            painter.write_row((Face::Mono, commit), commit_row, Fit::CutEnd, theme.muted);
+        }
     }
+}
+
+/// Рисует подмодуль: путь на фоне и его сдвиг.
+fn paint_shift(painter: &mut Painter, (path, shift): (&str, &str), row: Row) {
+    let theme = painter.style.theme;
+    let ((left, right), top, height) = row;
+    let shift = format!("({shift})");
+    let pad = painter.scaled(NAME_PAD);
+    let shift_width = painter.width(Face::Mono, &shift);
+    let max_right = (right - shift_width - 3.0 * pad).max(left + pad);
+    let path_width = (painter.width(Face::Mono, path)).min(max_right - left - pad);
+    let path_right = left + pad + path_width;
+    let fill = painter.raised_hover();
+    let chip = (left, path_right + pad);
+    painter.out.round(chip, (top, height), pad, fill);
+    let path_row = ((left + pad, path_right), top, height);
+    painter.write_row((Face::Mono, path), path_row, Fit::CutStart, theme.text);
+    let shift_row = ((chip.1 + 2.0 * pad, right), top, height);
+    painter.write_row((Face::Mono, &shift), shift_row, Fit::CutEnd, theme.text);
 }
 
 /// Клавиша на кнопке: Enter показан на основной, когда она выбрана.
@@ -286,6 +316,7 @@ mod tests {
             note: ("пояснение", "8e04b7d"),
             labels: ["Отмена", "Коммит со сдвигом", "Убрать подмодули из индекса"],
             focus: CommitGuardButton::Unstage,
+            scroll_top: 0.0,
         };
         for width in [500, 1200] {
             let mut out = DrawList::default();

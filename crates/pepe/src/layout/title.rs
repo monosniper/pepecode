@@ -3,18 +3,15 @@
 use std::sync::Arc;
 
 use pepe_ui::draw::{
-    DrawList, Face, Fonts, Icon, Item, PixelRect, Size, UiStyle,
+    DrawList, Face, Fit, Fonts, Icon, Item, PixelRect, Size, UiStyle,
     code::{FILL_ACTIVE, FILL_HOVER},
-    parts::spinner,
+    parts::{Painter, Run, spinner},
     title::{Heading, HeadingMark, MarkKind, RequestHeading, TitleBarLayout, TitleButton},
 };
 use pepe_ui::text::t;
 
 use super::view::TitleIconView;
 use crate::exec::input::HitSpot;
-
-/// Запас на округление ширины имени, которое помещается целиком.
-const ROUNDING: f32 = 0.01;
 
 pub(super) struct TitleBar<'a> {
     pub(super) heading: Heading<'a>,
@@ -124,14 +121,13 @@ impl TitleBar<'_> {
                 at: (icon_left as usize, height.saturating_sub(*size) / 2),
             });
         }
-        let name_width = right - left - TitleBarLayout::icons_widths(ui)[0] + ROUNDING;
-        let project = self.heading.project;
-        let name = (self.fonts).fit(Face::Strong, project, name_width, scale);
+        let name_width = right - left - TitleBarLayout::icons_widths(ui)[0];
         let name_left = icon_left + (TitleBarLayout::ICON + TitleBarLayout::GAP) * ui;
-        let top = scale.centered(Face::Strong, 0, height);
-        out.text(&name, (name_left, top), style.theme.text);
+        let name = (Face::Strong, self.heading.project);
+        let edges = (name_left, name_left + name_width);
+        let shown_width = self.write(name, edges, style.theme.text, out);
         let arrow_position = (
-            name_left + name.width() + TitleBarLayout::GAP * ui,
+            name_left + shown_width + TitleBarLayout::GAP * ui,
             scale.icon_top(Size::S16, 0, height),
         );
         out.icon(
@@ -140,6 +136,15 @@ impl TitleBar<'_> {
             arrow_position,
             style.theme.muted,
         );
+    }
+
+    /// Пишет текст `run` между краями `edges` посередине высоты заголовка. Возвращает ширину
+    /// написанного.
+    fn write(&self, run: Run, edges: (f32, f32), color: u32, out: &mut DrawList) -> f32 {
+        let (style, fonts) = (self.style, self.fonts);
+        let row = (edges, 0, self.area.height);
+
+        Painter { out, style, fonts }.write_row(run, row, Fit::CutEnd, color)
     }
 
     /// Цвет кнопок ветки и запроса; пока ветка переключается, они неактивны.
@@ -165,26 +170,24 @@ impl TitleBar<'_> {
             |mark: &HeadingMark| self.fonts.width(Face::Caption, &mark.text, scale) + gap;
         let marks_width: f32 = self.heading.marks.iter().map(mark_width).sum();
         let icons_width = TitleBarLayout::icons_widths(scale.ui)[1];
-        let name_width = right - left - icons_width - marks_width + ROUNDING;
-        let branch = self.heading.branch;
-        let name = self.fonts.fit(Face::Body, branch, name_width, scale);
+        let max_width = right - left - icons_width;
+        // Метки, рядом с которыми имени не осталось бы места, не показываются.
+        let (marks, name_width) = match max_width > marks_width {
+            true => (self.heading.marks, max_width - marks_width),
+            false => (&[][..], max_width),
+        };
         let name_left = icon_left + scale.icon(Size::S16) + gap;
-        out.text(
-            &name,
-            (name_left, scale.centered(Face::Body, 0, height)),
-            color,
-        );
-        let mut mark_left = name_left + name.width() + gap;
-        for mark in self.heading.marks {
+        let name = (Face::Body, self.heading.branch);
+        let shown_width = self.write(name, (name_left, name_left + name_width), color, out);
+        let mut mark_left = name_left + shown_width + gap;
+        for mark in marks {
             let color = match mark.kind {
                 MarkKind::Ahead => style.theme.added,
                 MarkKind::Behind => style.theme.info,
                 MarkKind::Merging => style.theme.conflict,
             };
-            let text = self.fonts.lay(Face::Caption, &mark.text, scale);
-            let top = scale.centered(Face::Caption, 0, height);
-            out.text(&text, (mark_left, top), color);
-            mark_left += text.width() + gap;
+            let edges = (mark_left, mark_left + mark_width(mark));
+            mark_left += self.write((Face::Caption, &mark.text), edges, color, out) + gap;
         }
         if self.heading.is_switching {
             let colors = (style.on_chrome(FILL_ACTIVE), style.theme.muted);
@@ -209,23 +212,26 @@ impl TitleBar<'_> {
         );
         let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
         let min_width = TitleBarLayout::request_width(&mut measure, scale.ui, heading);
-        let room = right - left - min_width - gap + ROUNDING;
-        let title = self.fonts.fit(Face::Body, heading.title, room, scale);
+        let title_width = right - left - min_width - gap;
         let mut text_left = icon_left + scale.icon(Size::S16) + gap;
-        let top = scale.centered(Face::Body, 0, height);
-        let number = self.fonts.lay(Face::Body, heading.number, scale);
-        let branches = self.fonts.lay(Face::Body, heading.branches, scale);
         let (text, dim) = (style.theme.text, style.theme.dim);
-        for (line, color) in [(&number, text), (&title, text), (&branches, dim)] {
-            out.text(line, (text_left, top), color);
-            if line.width() > 0.0 {
-                text_left += line.width() + gap;
+        let parts = [
+            (heading.number, None, text),
+            (heading.title, Some(title_width), text),
+            (heading.branches, None, dim),
+        ];
+        for (part, max_width, color) in parts {
+            let width = max_width.unwrap_or_else(|| self.fonts.width(Face::Body, part, scale));
+            let edges = (text_left, text_left + width.max(0.0));
+            let shown_width = self.write((Face::Body, part), edges, color, out);
+            if shown_width > 0.0 {
+                text_left += shown_width + gap;
             }
         }
     }
 
     /// Кнопка "Открыть MR" или "Закрыть MR".
-    fn request_button(&self, (left, _): (f32, f32), out: &mut DrawList) {
+    fn request_button(&self, (left, right): (f32, f32), out: &mut DrawList) {
         let Some(label) = self.heading.request_label() else {
             return;
         };
@@ -240,12 +246,8 @@ impl TitleBar<'_> {
         let color = self.button_color();
         out.icon(icon, Size::S16, (icon_left, icon_top), color);
         let text_left = icon_left + scale.icon(Size::S16) + TitleBarLayout::GAP * scale.ui;
-        let line = self.fonts.lay(Face::Body, t(label), scale);
-        out.text(
-            &line,
-            (text_left, scale.centered(Face::Body, 0, height)),
-            color,
-        );
+        let text_right = right - TitleBarLayout::PAD * scale.ui;
+        self.write((Face::Body, t(label)), (text_left, text_right), color, out);
     }
 
     /// Круглые кнопки окна.

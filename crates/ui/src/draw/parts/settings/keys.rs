@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     draw::{
-        ChipState, FILL_HOVER, FILL_SELECTED, Face, FieldLayout, Icon, InputView, PixelRect, Rect,
-        Size,
+        ChipState, FILL_HOVER, FILL_SELECTED, Face, FieldLayout, Fit, Icon, InputView, PixelRect,
+        Rect, Size,
         canvas::blend,
         parts::{
             FieldState, GhostButton, KEY_CHIP_HEIGHT, KeyChip, Painter,
@@ -297,10 +297,8 @@ fn key_spot_at(
         if row.problem.is_some() {
             let name_left = left + ROW_PAD * ui;
             let max_width = (layout.chips_left - name_left - 8.0 * ui).max(0.0);
-            let name_width = painter
-                .fonts
-                .fit(Face::Body, &row.name, max_width, painter.style.scale)
-                .width();
+            let name = (Face::Body, &*row.name);
+            let name_width = painter.fitted_width(name, max_width, Fit::CutEnd);
             let icon = Rect {
                 left: name_left + name_width + 6.0 * ui,
                 top: painter
@@ -423,12 +421,9 @@ fn paint_header(
         _ => None,
     };
     if let Some(placeholder) = placeholder {
-        let at = (
-            text_left,
-            scale.centered(Face::Body, field_top, field_height),
-        );
-        let placeholder = (painter.fonts).fit(Face::Body, placeholder, field.text.1, scale);
-        painter.out.text(&placeholder, at, theme.dim);
+        let edges = (text_left, text_left + field.text.1);
+        let row = (edges, field_top, field_height);
+        painter.write_row((Face::Body, placeholder), row, Fit::CutEnd, theme.dim);
     }
     if let KeySearch::Press(Some(label)) = &view.search {
         let chip_top = field_top + (field_height as i32 - scale.size(KEY_CHIP_HEIGHT) as i32) / 2;
@@ -511,13 +506,17 @@ fn paint_list(
         match line {
             KeyLineView::Group { name, context } if is_visible => {
                 let line_y = line_y as i32;
-                let name = painter.fonts.fit(Face::Strong, name, width, scale);
-                painter.out.text(&name, (left, line_y), theme.text);
-                let context_offset = name.width() + 8.0 * ui;
-                let room = width - context_offset;
-                let context = painter.fonts.fit(Face::Caption, context, room, scale);
-                let at = (left + context_offset, line_y + ui as i32);
-                painter.out.text(&context, at, theme.dim);
+                let right = left + width;
+                let name_row = ((left, right), line_y, scale.line(Face::Strong));
+                let name = (Face::Strong, &**name);
+                let name_width = painter.write_row(name, name_row, Fit::CutEnd, theme.text);
+                let context_row = (
+                    (left + name_width + 8.0 * ui, right),
+                    line_y + ui as i32,
+                    scale.line(Face::Caption),
+                );
+                let context = (Face::Caption, &**context);
+                painter.write_row(context, context_row, Fit::CutEnd, theme.dim);
             }
             KeyLineView::Group { .. } => {}
             KeyLineView::Act(row) if is_visible => {
@@ -562,19 +561,16 @@ fn paint_row(
         None => 0.0,
     };
     let max_width = (chip_left - name_left - problem_width - 8.0 * ui).max(0.0);
-    let name = painter.fonts.fit(Face::Body, &row.name, max_width, scale);
     let color = if row.is_changed {
         theme.accent
     } else {
         theme.text
     };
-    let text_top = scale.centered(Face::Body, top, height);
-    painter.out.text(&name, (name_left, text_top), color);
-    let name_width = name.width();
-    painter.underline(
-        Face::Body,
-        (name.text(), &row.name, &row.letters),
-        (name_left, text_top),
+    let name_width = painter.write_marked(
+        ((Face::Body, &row.name), &row.letters),
+        ((name_left, name_left + max_width), top, height),
+        Fit::CutEnd,
+        color,
     );
     if row.problem.is_some() {
         let icon_place = (

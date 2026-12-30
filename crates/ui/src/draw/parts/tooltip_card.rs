@@ -1,10 +1,9 @@
 //! Подсказка-карточка: значок с заголовком, строки "название - значение" и пояснение под чертой.
 
-use super::{
-    Painter,
-    runs::{Run, RunRows},
+use super::{Painter, Run};
+use crate::draw::{
+    Face, Fit, FloatingShape, Icon, Label, Paragraph, PixelRect, Rect, Size, overlays::anchor_by,
 };
-use crate::draw::{Face, FloatingShape, Icon, PixelRect, Rect, Size, overlays::anchor_by};
 
 /// Размеры при масштабе 1: ширина, поля, промежутки между частями и между строками, колонка
 /// названий и высоты рядов.
@@ -52,11 +51,12 @@ pub enum CardTone {
     Absent,
 }
 
+/// Содержимое карточки, разложенное в её ширину; место каждой надписи ставит `paint`.
 struct Rows {
-    title: RunRows,
+    title: Label,
     aside_width: f32,
-    values: Vec<RunRows>,
-    note: Option<RunRows>,
+    values: Vec<Label>,
+    note: Option<Label>,
     size: (f32, usize),
 }
 
@@ -65,13 +65,24 @@ impl TooltipCard {
         let scale = painter.style.scale;
         let width = painter.scaled(WIDTH).min(max_width);
         let content_width = width - painter.scaled(2.0 * PAD);
+        let rows = |runs: &[Run], width: f32, row_height: f32| {
+            let frame = Rect {
+                left: 0.0,
+                top: 0,
+                width: width.max(1.0),
+                height: usize::MAX,
+            };
+            let paragraph = Paragraph::new(runs).with_row_height(scale.size(row_height));
+
+            painter.fonts.paragraph(paragraph, frame, Fit::Wrap, scale)
+        };
         let aside_width = painter.width(Face::Caption, self.aside);
         let title_width =
             content_width - scale.icon(Size::S16) - aside_width - painter.scaled(2.0 * GAP);
         let (word, name) = &self.title;
         let word = format!("{word} ");
         let title_runs: [Run; 2] = [(Face::Body, &word), (Face::Mono, name)];
-        let title = RunRows::new(painter, &title_runs, title_width.max(1.0));
+        let title = rows(&title_runs, title_width, TITLE_ROW);
         let value_width = content_width - painter.scaled(LABEL + LABEL_GAP);
         let value_rows = |line: &CardLine| {
             let face = match line.tone {
@@ -79,21 +90,19 @@ impl TooltipCard {
                 CardTone::Code | CardTone::Changed => Face::Small,
             };
 
-            RunRows::new(painter, &[(face, &line.value)], value_width.max(1.0))
+            rows(&[(face, &line.value)], value_width, ROW)
         };
-        let values: Vec<RunRows> = self.lines.iter().map(value_rows).collect();
+        let values: Vec<Label> = self.lines.iter().map(value_rows).collect();
         let note_runs: Vec<Run> = (self.note.iter())
             .map(|&(is_code, text)| (if is_code { Face::Mono } else { Face::Caption }, text))
             .collect();
-        let note = (!note_runs.is_empty())
-            .then(|| RunRows::new(painter, &note_runs, content_width.max(1.0)));
-        let value_count: usize = values.iter().map(RunRows::count).sum();
+        let note = (!note_runs.is_empty()).then(|| rows(&note_runs, content_width, ROW));
         let mut height = scale.size(PAD_TOP) + scale.size(PAD);
-        height += title.count() * scale.size(TITLE_ROW) + scale.size(GAP);
-        height += value_count * scale.size(ROW);
+        height += title.height() + scale.size(GAP);
+        height += values.iter().map(Label::height).sum::<usize>();
         height += values.len().saturating_sub(1) * scale.size(LINE_GAP);
         if let Some(note) = &note {
-            height += 2 * scale.size(GAP) + note.count() * scale.size(ROW);
+            height += 2 * scale.size(GAP) + note.height();
         }
 
         Rows {
@@ -112,55 +121,48 @@ impl TooltipCard {
         let at = (target.left as f64, (target.top + target.height) as f64);
         let offset = painter.scaled(OFFSET) as i32;
         let rect = anchor_by(target.height, at, rows.size, window, (offset, margin));
-        self.paint(painter, rect, &rows);
+        self.paint(painter, rect, rows);
     }
 
-    fn paint(&self, painter: &mut Painter, rect: Rect, rows: &Rows) {
+    fn paint(&self, painter: &mut Painter, rect: Rect, rows: Rows) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         painter.float(rect, FloatingShape::Popup);
         let left = rect.left + painter.scaled(PAD);
         let right = rect.right() - painter.scaled(PAD);
-        let title_row = scale.size(TITLE_ROW);
         let mut top = rect.top + scale.size(PAD_TOP) as i32;
-        let title_height = rows.title.count() * title_row;
+        let title_height = rows.title.height();
         painter.icon(self.icon, Size::S16, (left, top, title_height), theme.muted);
         let title_left = left + scale.icon(Size::S16) + painter.scaled(GAP);
-        let title_colors = (theme.text, theme.text);
-        (rows.title).paint(painter, (title_left, top), (title_row, None), title_colors);
-        let aside_at = (
-            right - rows.aside_width,
-            scale.centered(Face::Caption, top, title_height),
-        );
-        painter.write(Face::Caption, self.aside, aside_at, theme.dim);
+        let title = rows.title.moved_to((title_left, top));
+        painter.out.label(&title, theme.text);
+        let row = ((right - rows.aside_width, right), top, title_height);
+        painter.write_row((Face::Caption, self.aside), row, Fit::CutEnd, theme.dim);
         top += (title_height + scale.size(GAP)) as i32;
         let row_height = scale.size(ROW);
         let value_left = left + painter.scaled(LABEL + LABEL_GAP);
-        for (index, (line, value)) in self.lines.iter().zip(&rows.values).enumerate() {
+        for (index, (line, value)) in self.lines.iter().zip(rows.values).enumerate() {
             if index > 0 {
                 top += scale.size(LINE_GAP) as i32;
             }
-            let label_at = (left, scale.centered(Face::Caption, top, row_height));
-            painter.write(Face::Caption, line.label, label_at, theme.dim);
+            let label_edges = (left, value_left - painter.scaled(LABEL_GAP));
+            let row = (label_edges, top, row_height);
+            painter.write_row((Face::Caption, line.label), row, Fit::CutEnd, theme.dim);
             let color = match line.tone {
                 CardTone::Code => theme.text,
                 CardTone::Changed => theme.modified,
                 CardTone::Absent => theme.dim,
             };
-            value.paint(
-                painter,
-                (value_left, top),
-                (row_height, None),
-                (color, color),
-            );
-            top += (value.count() * row_height) as i32;
+            let value = value.moved_to((value_left, top));
+            painter.out.label(&value, color);
+            top += value.height() as i32;
         }
-        if let Some(note) = &rows.note {
+        if let Some(note) = rows.note {
             top += scale.size(GAP) as i32;
             let hair = painter.raised_hair();
             painter.out.fill((left, right), top, scale.size(1.0), hair);
             top += scale.size(GAP) as i32;
-            let colors = (theme.muted, theme.muted);
-            note.paint(painter, (left, top), (row_height, None), colors);
+            let note = note.moved_to((left, top));
+            painter.out.label(&note, theme.muted);
         }
     }
 }

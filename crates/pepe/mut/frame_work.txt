@@ -2,9 +2,8 @@
 
 # frame_work.01 набор буквы раскладывает заново номера всех видимых строк
 @ texts/paint.rs
--        let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
+-        let number = (line + 1).to_string();
 +        let number = format!("{}{}", line + 1, self.editor().state());
-+        let number = (self.layout.fonts).lay(Face::Code, &number, scale);
 
 # frame_work.02 прокрутка раскладывает и рисует ряды ниже видимых
 @ texts/grid.rs
@@ -28,6 +27,5 @@
 
 # frame_work.05 номера строк раскладываются заново от ширины текста
 @ texts/paint.rs
--        let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
+-        let number = (line + 1).to_string();
 +        let number = format!("{}{}", line + 1, self.layout.width);
-+        let number = (self.layout.fonts).lay(Face::Code, &number, scale);

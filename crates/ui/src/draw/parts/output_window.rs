@@ -1,8 +1,8 @@
 //! Окошко с выводом программы: шапка с итогом, вывод моноширинным текстом и подвал с действиями.
 
-use super::{GhostButton, Painter};
+use super::{GhostButton, Painter, button::narrowed};
 use crate::draw::{
-    Face, FloatingShape, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size, canvas::blend,
+    Face, Fit, FloatingShape, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size, canvas::blend,
 };
 
 /// Размеры при масштабе 1: ширина, высота шапки и подвала, строка вывода, поля и видимые строки.
@@ -66,9 +66,13 @@ impl OutputLayout {
             .min(available.0 - 2.0 * painter.scaled(MARGIN.0));
         let foot_top = (height - px(FOOT)) as i32;
         let mut right = width - painter.scaled(FOOT_PAD);
-        let mut buttons: Vec<Rect> = (window.buttons.iter().rev())
-            .map(|label| {
-                let button_width = painter.solid_width(BUTTON, (None, label, None));
+        let widths = (window.buttons.iter())
+            .map(|label| painter.solid_width(BUTTON, (None, label, None)))
+            .collect();
+        let gaps = window.buttons.len().saturating_sub(1) as f32 * painter.scaled(BUTTON_GAP);
+        let widths = narrowed(widths, right - painter.scaled(PAD) - gaps);
+        let mut buttons: Vec<Rect> = (widths.into_iter().rev())
+            .map(|button_width| {
                 let rect = Rect {
                     left: right - button_width,
                     top: foot_top + (px(FOOT) - px(BUTTON)) as i32 / 2,
@@ -163,16 +167,12 @@ impl OutputLayout {
         let icon_row = (left, 0, header_height);
         painter.icon(Icon::Error, Size::S16, icon_row, theme.error);
         let detail_right = self.close.left - painter.scaled(GAP);
-        let detail_left = painter.row_aside(
-            (Face::Small, window.detail),
-            (detail_right, 0, header_height),
-            theme.dim,
-        );
         let title_left = left + scale.icon(Size::S16) + painter.scaled(GAP);
-        let max_width = detail_left - painter.scaled(GAP) - title_left;
-        let title = (painter.fonts).fit(Face::Strong, window.title, max_width, scale);
-        let at = (title_left, scale.centered(Face::Strong, 0, header_height));
-        painter.out.text(&title, at, theme.text);
+        let detail_row = ((title_left, detail_right), 0, header_height);
+        let detail_left = painter.row_aside((Face::Small, window.detail), detail_row, theme.dim);
+        let title_edges = (title_left, detail_left - painter.scaled(GAP));
+        let row = (title_edges, 0, header_height);
+        painter.write_row((Face::Strong, window.title), row, Fit::CutEnd, theme.text);
         let ghost = GhostButton {
             rect: self.close,
             radius: 4.0,
@@ -194,16 +194,14 @@ impl OutputLayout {
         let lines = window.lines.iter().skip(window.first_line).take(self.page);
         for (row, line) in lines.enumerate() {
             let top = first_top + (row * line_height) as i32;
-            let shown_line = (painter.fonts).fit(Face::Mono, line, right - left, scale);
-            let at = (left, scale.centered(Face::Mono, top, line_height));
-            painter.out.text(&shown_line, at, theme.text);
+            let row = ((left, right), top, line_height);
+            painter.write_row((Face::Mono, line), row, Fit::CutEnd, theme.text);
         }
         let foot_top = (height - footer_height) as i32;
         let note_right = (self.buttons.first()).map_or(right, |rect| rect.left);
-        let max_width = note_right - painter.scaled(GAP) - left;
-        let note = (painter.fonts).fit(Face::Caption, window.note, max_width, scale);
-        let at = (left, scale.centered(Face::Caption, foot_top, footer_height));
-        painter.out.text(&note, at, theme.dim);
+        let note_edges = (left, note_right - painter.scaled(GAP));
+        let row = (note_edges, foot_top, footer_height);
+        painter.write_row((Face::Caption, window.note), row, Fit::CutEnd, theme.dim);
         for (index, (label, &rect)) in window.buttons.iter().zip(&self.buttons).enumerate() {
             if window.focus == Some(index) {
                 painter.focus_ring(rect, painter.scaled(4.0), theme.raised);

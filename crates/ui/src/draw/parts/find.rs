@@ -289,19 +289,20 @@ impl FindLayout {
         }
         painter.switches(&self.switches, view.switches, hovered);
         let (counter_left, counter_width) = self.counter;
-        // Полпикселя - погрешность суммы, из которой сложена ширина счётчика.
-        let max_width = counter_width - painter.scaled(12.0) + 0.5;
-        let text = (painter.fonts).fit(Face::Small, &self.text, max_width, scale);
-        let at = (
-            counter_left + counter_width - painter.scaled(6.0) - text.width(),
-            scale.centered(Face::Small, rect.top, row_height),
-        );
         let color = if self.has_error {
             theme.error
         } else {
             theme.dim
         };
-        painter.out.text(&text, at, color);
+        let edges = (
+            counter_left + painter.scaled(6.0),
+            counter_left + counter_width - painter.scaled(6.0),
+        );
+        painter.row_aside(
+            (Face::Small, &self.text),
+            (edges, rect.top, row_height),
+            color,
+        );
         let border = scale.size(1.0);
         let divider_left = counter_left + counter_width + painter.scaled(2.0);
         let divider_height = scale.size(24.0);

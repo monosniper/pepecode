@@ -425,6 +425,10 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
             if shown_verdict.len() >= verdict.len() {
                 break;
             }
+            // Пробел на стыке строк не рисуется.
+            if !shown_verdict.is_empty() {
+                shown_verdict.push(' ');
+            }
             shown_verdict.push_str(text);
         }
         assert_eq!(shown_verdict, verdict, "{texts:?}");

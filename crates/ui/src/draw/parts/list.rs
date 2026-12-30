@@ -1,11 +1,12 @@
 //! Части списков: подложка, значок, подпись и кнопка строки, строка кода, надпись пустого списка,
 //! подвал и расчёт видимых строк.
 
-use std::sync::Arc;
-
-use super::{GhostButton, Painter, modal::wrap};
+use super::{GhostButton, Painter, Run};
 use crate::{
-    draw::{FILL_HOVER, Face, Icon, Line, LineColors, Rect, Size, canvas::blend, code::rows_from},
+    draw::{
+        Align, FILL_HOVER, Face, Fit, Icon, LineColors, Rect, Row, Size, canvas::blend,
+        code::rows_from,
+    },
     keys::KeyAction,
     syntax::Span,
     text::UiText,
@@ -88,21 +89,40 @@ impl Painter<'_> {
         x + self.scaled(ROW_ICON_ROOM)
     }
 
-    /// Рисует подпись, прижатую к правому краю `right` строки. Возвращает её левый край.
-    pub fn row_aside(
-        &mut self,
-        (face, text): (Face, &str),
-        (right, top, height): (f32, i32, usize),
-        color: u32,
-    ) -> f32 {
-        if text.is_empty() {
+    /// Рисует подпись, прижатую к правому краю полосы `row`. Возвращает её левый край.
+    pub fn row_aside(&mut self, run: Run, row: Row, color: u32) -> f32 {
+        self.aside_cut(run, row, Fit::CutEnd, color)
+    }
+
+    /// То же, что `row_aside`, но длинную подпись укорачивает правило `fit`.
+    pub(super) fn aside_cut(&mut self, run: Run, row: Row, fit: Fit, color: u32) -> f32 {
+        let right = row.0.1;
+        if run.1.is_empty() {
             return right;
         }
-        let left = right - self.width(face, text);
-        let at = (left, self.style.scale.centered(face, top, height));
-        self.write(face, text, at, color);
+        let scale = self.style.scale;
+        let label = (self.fonts)
+            .label(run.0, run.1, scale.row_frame(run.0, row), fit, scale)
+            .aligned(Align::Right);
+        self.out.label(&label, color);
 
-        left
+        right - label.width()
+    }
+
+    /// Рисует в полосе `row` имя и за ним приглушённую директорию: она занимает то, что осталось.
+    pub(super) fn name_and_dir(
+        &mut self,
+        (name, dir): (&str, &str),
+        (edges, top, height): Row,
+        (name_color, dir_color): (u32, u32),
+    ) {
+        let row = (edges, top, height);
+        let name_width = self.write_row((Face::Body, name), row, Fit::CutEnd, name_color);
+        let dir_edges = (edges.0 + name_width + self.scaled(DIR_GAP), edges.1);
+        if !dir.is_empty() && dir_edges.0 < dir_edges.1 {
+            let row = (dir_edges, top, height);
+            self.write_row((Face::Caption, dir), row, Fit::CutStart, dir_color);
+        }
     }
 
     /// Место кнопки у правого края `right` строки `row`.
@@ -132,15 +152,17 @@ impl Painter<'_> {
 
     /// Рисует надпись пустого списка посередине между краями `edges` в строке с верхом `top` и
     /// высотой `height`; длинная продолжается ниже.
-    pub fn list_empty(&mut self, (edges, top, height): ((f32, f32), i32, usize), text: &str) {
-        let (scale, room) = (self.style.scale, edges.1 - edges.0);
-        let mut top = scale.centered(Face::Body, top, height);
-        for line in wrap((self.style, self.fonts, Face::Body), text, room, 0.0) {
-            let line = self.fonts.fit(Face::Body, line.trim_end(), room, scale);
-            let left = edges.0 + ((room - line.width()) / 2.0).max(0.0);
-            self.out.text(&line, (left, top), self.style.theme.dim);
-            top += scale.line(Face::Body) as i32;
-        }
+    pub fn list_empty(&mut self, (edges, top, height): Row, text: &str) {
+        let scale = self.style.scale;
+        let frame = Rect {
+            height: usize::MAX,
+            ..scale.row_frame(Face::Body, (edges, top, height))
+        };
+        let label = (self.fonts)
+            .label(Face::Body, text, frame, Fit::Wrap, scale)
+            .in_own_height()
+            .aligned(Align::Center);
+        self.out.label(&label, self.style.theme.dim);
     }
 
     /// Рисует в полосе `edges` с верхом `top` и высотой `height` заголовок окошка и его сочетание;
@@ -148,14 +170,12 @@ impl Painter<'_> {
     pub(super) fn window_title(
         &mut self,
         (face, title, action): (Face, &str, KeyAction),
-        (edges, top, height): ((f32, f32), i32, usize),
+        (edges, top, height): Row,
         gap: f32,
     ) {
-        let scale = self.style.scale;
-        let title = self.fonts.fit(face, title, edges.1 - edges.0, scale);
-        let at = (edges.0, scale.centered(face, top, height));
-        self.out.text(&title, at, self.style.theme.text);
-        let key_left = edges.0 + title.width() + gap;
+        let (row, color) = ((edges, top, height), self.style.theme.text);
+        let title_width = self.write_row((face, title), row, Fit::CutEnd, color);
+        let key_left = edges.0 + title_width + gap;
         if key_left + self.kbd_width(action) <= edges.1 {
             self.kbd(action, (key_left, top, height), None);
         }
@@ -191,7 +211,6 @@ impl Painter<'_> {
         let edges = (rect.left, rect.right());
         self.out
             .fill(edges, rect.top, scale.size(1.0), border_color);
-        let top = scale.centered(Face::Caption, rect.top, rect.height);
         let mut next_left = rect.left + self.scaled(FOOT_PAD);
         for &(key, text) in keys {
             let gap = self.scaled(FOOT_GAP);
@@ -203,46 +222,12 @@ impl Painter<'_> {
                 continue;
             }
             next_left += key_width + self.scaled(4.0);
-            next_left += self.write(Face::Caption, text, (next_left, top), theme.dim)
+            let row = ((next_left, note_right), rect.top, rect.height);
+            next_left += self.write_row((Face::Caption, text), row, Fit::CutEnd, theme.dim)
                 + self.scaled(FOOT_GAP);
         }
-        let note = self
-            .fonts
-            .fit(Face::Caption, note, note_right - next_left, scale);
-        let note_top = scale.centered(Face::Caption, rect.top, rect.height);
-        self.out
-            .text(&note, (note_right - note.width(), note_top), theme.dim);
-    }
-
-    /// Раскладывает начало кода `text`, которое помещается в `max_width`: это не больше `max_chars`
-    /// символов, а табы и широкие знаки занимают и больше ячейки. На обрезанном краю ставится
-    /// многоточие. Возвращает строку и число символов в ней.
-    pub(super) fn lay_within(
-        &self,
-        text: &str,
-        (max_chars, max_width): (usize, f32),
-    ) -> (Arc<Line>, usize) {
-        let scale = self.style.scale;
-        let is_cut = text.chars().nth(max_chars).is_some();
-        let shown_text: String = text.chars().take(max_chars).collect();
-        let line = self.fonts.lay(Face::Mono, &shown_text, scale);
-        let len = shown_text.chars().count();
-        if len == 0 || !is_cut && line.width() <= max_width + 0.5 {
-            return (line, len);
-        }
-        let ellipsis_width = self.width(Face::Mono, "…");
-        let mut kept_len = (len - usize::from(is_cut)).min(len);
-        loop {
-            let mut kept_text: String = text.chars().take(kept_len).collect();
-            kept_text.push('…');
-            let line = self.fonts.lay(Face::Mono, &kept_text, scale);
-            if line.width() <= max_width + 0.5 || kept_len == 0 {
-                return (line, kept_len + 1);
-            }
-            // Лишнее измеряется, поэтому хватает одного-двух шагов.
-            let extra = (line.width() - max_width) / ellipsis_width.max(1.0);
-            kept_len = kept_len.saturating_sub((extra / 2.0).ceil().max(1.0) as usize);
-        }
+        let row = ((next_left, note_right), rect.top, rect.height);
+        self.row_aside((Face::Caption, note), row, theme.dim);
     }
 
     /// Рисует строку кода не шире `max_width`. Участки подсветки заданы в байтах, найденное - в
@@ -259,30 +244,42 @@ impl Painter<'_> {
         let max_chars = (max_width / cell).max(0.0) as usize;
         let hidden_len = hidden_prefix_len(match_range, max_chars);
         let rest = &text[byte(text, hidden_len)..];
-        let (line, shown_len) = self.lay_within(rest, (max_chars, max_width));
-        let (found_start, found_end) = (
-            match_range.0.saturating_sub(hidden_len),
-            match_range.1.saturating_sub(hidden_len).min(shown_len),
-        );
-        if found_end > found_start {
-            let rows = (top, scale.line(Face::Mono));
-            for (left, right) in line.char_ranges(found_start, found_end) {
-                let edges = (x + left, x + right);
-                self.out.round(edges, rows, self.scaled(2.0), theme.found);
+        let line_height = scale.line(Face::Mono);
+        let frame = Rect {
+            left: x,
+            top,
+            width: max_width.max(0.0),
+            height: line_height,
+        };
+        let label = (self.fonts).label(Face::Mono, rest, frame, Fit::CutEnd, scale);
+        for (line, at) in label.lines() {
+            let shown_len = line.text().chars().count();
+            let (found_start, found_end) = (
+                match_range.0.saturating_sub(hidden_len),
+                match_range.1.saturating_sub(hidden_len).min(shown_len),
+            );
+            if found_end > found_start {
+                for (left, right) in line.char_ranges(found_start, found_end) {
+                    let edges = (at.0 + left, at.0 + right);
+                    let rows = (at.1, line_height);
+                    self.out.round(edges, rows, self.scaled(2.0), theme.found);
+                }
             }
         }
         let tint = LineColors {
             spans: spans.into(),
             base: byte(text, hidden_len),
         };
-        self.out.code(&line, (x, top), theme.text, Some(tint));
+        self.out.code_label(&label, theme.text, Some(tint));
 
-        line.width()
+        label.width()
     }
 }
 
 /// Доля цвета `accent` поверх поверхности у выбранной строки (`snout-row`).
 pub(crate) const SELECTED_ALPHA: u32 = 0x29;
+/// Промежуток между именем и директорией.
+const DIR_GAP: f32 = 6.0;
 /// Место под значок в начале строки и промежуток после него, при масштабе 1.
 pub(crate) const ICON_WIDTH: f32 = 16.0;
 pub(crate) const ICON_GAP: f32 = 8.0;

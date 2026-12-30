@@ -3,10 +3,7 @@
 
 use super::{BlockDecoration, Document, Line, TextRun};
 use crate::{
-    draw::{
-        Face,
-        parts::{Painter, field::char_edge, markdown::CODE_PAD},
-    },
+    draw::parts::{Painter, field::char_edge},
     markdown::BlockKind,
 };
 
@@ -97,7 +94,6 @@ impl Document {
         scroll_top: f32,
         painter: &Painter,
     ) -> Option<MarkdownPosition> {
-        let scale = painter.style.scale.ui;
         let y = y + scroll_top;
         let is_above = |line: &Line| line.top + line.height <= y;
         let index = (self.lines.partition_point(is_above)).min(self.lines.len().checked_sub(1)?);
@@ -110,11 +106,7 @@ impl Document {
         let mut run_start = 0;
         for run in line.runs.iter().filter(|run| !run.is_list_marker) {
             let laid_run = painter.fonts.lay(run.face, &run.text, painter.style.scale);
-            let padding = match run.face == Face::ProseCode {
-                true => CODE_PAD * scale,
-                false => 0.0,
-            };
-            let left = line.left + run.x + padding;
+            let left = line.left + run.x;
             let run_len = run.text.chars().count();
             if x < left + laid_run.width() {
                 let nearest = (0..=run_len)
@@ -135,7 +127,6 @@ impl Document {
     /// Ссылка или текст под точкой `(x, y)` от угла области при прокрутке `scroll_top`. Ссылка
     /// важнее текста.
     pub fn hit_at(&self, (x, y): (f32, f32), scroll_top: f32, painter: &Painter) -> DocumentSpot {
-        let scale = painter.style.scale.ui;
         let y_at = |top: f32| (top - scroll_top).round();
         let contains = |x: f32, left: f32, width: f32, top: f32, height: f32| {
             let top = y_at(top);
@@ -152,10 +143,7 @@ impl Document {
             let mut edges = None::<(f32, f32)>;
             for run in &line.runs {
                 let laid_run = painter.fonts.lay(run.face, &run.text, painter.style.scale);
-                let mut left = line.left + run.x;
-                if run.face == Face::ProseCode {
-                    left += CODE_PAD * scale;
-                }
+                let left = line.left + run.x;
                 if let Some(url) = &run.url
                     && contains_point(left, laid_run.width())
                 {
