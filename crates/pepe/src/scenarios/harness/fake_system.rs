@@ -246,7 +246,7 @@ pub(super) struct FakeState {
     /// Каталог, который пользователь выберет в окошке системы.
     pub(super) chosen_folder: Option<PathBuf>,
     /// Что другая программа запишет в файл перед самой записью редактора.
-    pub(super) change_before_write: Option<String>,
+    pub(super) change_before_write: Option<(PathBuf, String)>,
     /// Почему не открываются окна выбора директории и программы.
     pub(super) file_dialog_error: Option<String>,
     /// Файл, который выберут в окне выбора программы.
@@ -539,8 +539,10 @@ impl System for FakeSystem {
         assert!(!snapshot.text().contains('§'), "запись упала");
         self.check_write(snapshot.path())?;
 
-        if let Some(text) = self.state().change_before_write.take() {
-            fs::write(snapshot.path(), text).unwrap();
+        let outside_change =
+            (self.state().change_before_write).take_if(|(path, _)| path == snapshot.path());
+        if let Some((path, text)) = outside_change {
+            fs::write(path, text).unwrap();
         }
         let backups = self.backups_dir();
 

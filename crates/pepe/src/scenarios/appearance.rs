@@ -11,7 +11,10 @@ use pepe_ui::{
 use serde_json::{Value, json};
 
 use super::{
-    harness::{Harness, default_capabilities, in_both_orders, window},
+    harness::{
+        Harness, default_capabilities, in_both_orders, in_both_orders_from,
+        in_both_orders_not_started, window,
+    },
     vcs::{both_repo, git},
 };
 use crate::{
@@ -266,18 +269,16 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         "src/inner.rs",
         "clean/x.rs",
     ];
-    for is_order_reversed in [false, true] {
-        pepe_core::local_revisions(1);
-        let mut h = Harness::not_started(&files, is_order_reversed);
+    in_both_orders_not_started(&files, |h| {
         std::fs::write(h.path(".gitignore"), "*.log\n").unwrap();
-        git(&h, &["init", "-q", "-b", "trunk"]);
+        git(h, &["init", "-q", "-b", "trunk"]);
         let mut arguments = vec!["add", "--"];
         arguments.extend(tracked);
-        git(&h, &arguments);
-        git(&h, &["commit", "-q", "-m", "начало"]);
+        git(h, &arguments);
+        git(h, &["commit", "-q", "-m", "начало"]);
         std::fs::write(h.path("edited.rs"), "y\n").unwrap();
         std::fs::write(h.path("src/inner.rs"), "y\n").unwrap();
-        git(&h, &["add", "--", "added.rs"]);
+        git(h, &["add", "--", "added.rs"]);
         h.begin();
         for name in ["kept.rs", "added.rs", "fresh.rs", "edited.rs"] {
             h.open(name, false);
@@ -287,27 +288,26 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         h.settle();
         let theme = &DEFAULT_STYLE.theme;
         let tabs = h.tab_bar(0);
-        assert_eq!(color(&h, &tabs, "edited.rs"), Some(theme.modified));
-        assert_eq!(color(&h, &tabs, "added.rs"), Some(theme.added));
-        assert_eq!(color(&h, &tabs, "fresh.rs"), Some(theme.untracked));
-        assert_eq!(color(&h, &tabs, "kept.rs"), Some(theme.muted));
-        assert_eq!(color(&h, &TREE, "edited.rs"), Some(theme.modified));
-        assert_eq!(color(&h, &TREE, "kept.rs"), Some(theme.text));
-        assert_eq!(color(&h, &TREE, "noise.log"), Some(theme.dim));
-        assert_eq!(color(&h, &TREE, "src"), Some(theme.modified), "директория");
+        assert_eq!(color(h, &tabs, "edited.rs"), Some(theme.modified));
+        assert_eq!(color(h, &tabs, "added.rs"), Some(theme.added));
+        assert_eq!(color(h, &tabs, "fresh.rs"), Some(theme.untracked));
+        assert_eq!(color(h, &tabs, "kept.rs"), Some(theme.muted));
+        assert_eq!(color(h, &TREE, "edited.rs"), Some(theme.modified));
+        assert_eq!(color(h, &TREE, "kept.rs"), Some(theme.text));
+        assert_eq!(color(h, &TREE, "noise.log"), Some(theme.dim));
+        assert_eq!(color(h, &TREE, "src"), Some(theme.modified), "директория");
         assert_eq!(
-            color(&h, &TREE, "clean"),
+            color(h, &TREE, "clean"),
             Some(theme.text),
             "чистая директория"
         );
         h.configure(|settings| settings.changed_folders = false);
         assert_eq!(
-            color(&h, &TREE, "src"),
+            color(h, &TREE, "src"),
             Some(theme.text),
             "без подсветки директорий"
         );
-        h.check();
-    }
+    });
 }
 
 /// Есть ли в тексте символ, который рисует шрифт значков: стрелка, рамка, дингбат, крестик.
@@ -665,11 +665,13 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
         ("p/node_modules/m.js", "x\n"),
         ("far.rs", "x\n"),
     ];
-    for is_order_reversed in [false, true] {
-        pepe_core::local_revisions(1);
+    let create = |is_order_reversed| {
         let dir = Harness::folder(files);
         let root = dir.join("p");
-        let mut h = Harness::with_root(dir, root, window(1600.0, 600.0), is_order_reversed);
+
+        Harness::with_root(dir, root, window(1600.0, 600.0), is_order_reversed)
+    };
+    in_both_orders_from(create, |h| {
         h.begin();
         for name in [
             "p/shown.rs",
@@ -692,15 +694,14 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
         });
         h.settle();
         let tabs = h.tab_bar(0);
-        let plain = color(&h, &tabs, "own.rs").expect("own.rs");
+        let plain = color(h, &tabs, "own.rs").expect("own.rs");
         assert_eq!(plain, DEFAULT_STYLE.theme.muted);
         let foreign = blend(plain, DEFAULT_STYLE.theme.foreign, 170);
         assert_ne!(foreign, plain);
         for name in ["lib.php", "m.js", "far.rs"] {
-            assert_eq!(color(&h, &tabs, name), Some(foreign), "{name}");
+            assert_eq!(color(h, &tabs, name), Some(foreign), "{name}");
         }
-        h.check();
-    }
+    });
 }
 
 /// Черта на границе панели файлов под указателем не выходит из зазора и не задевает редактор, даже

@@ -507,7 +507,9 @@ const TYPING_PATHS: &[(&str, super::panics::PanicCase, bool)] = &[
 fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) {
     h.settle();
     h.wait(20_000);
-    let is_on_disk = fs::read(h.path("a.rs")).unwrap_or_default().contains(&b'x');
+    // Вместе с набранным на диске и прежний текст, а не один знак.
+    let written = fs::read(h.path("a.rs")).unwrap_or_default();
+    let is_on_disk = written.contains(&b'x') && written.len() > 1;
     let is_in_text = h.text("a.rs").contains('x') && h.is_dirty("a.rs");
     if h.exec.should_close() {
         assert!(
@@ -624,7 +626,7 @@ fn change_right_before_the_write_is_not_overwritten() {
     in_both_orders(&[("a.rs", "alpha\n")], |h| {
         h.open("a.rs", false);
         h.key("x");
-        h.change_before_write("чужое\n");
+        h.change_before_write("a.rs", "чужое\n");
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "чужое\n");

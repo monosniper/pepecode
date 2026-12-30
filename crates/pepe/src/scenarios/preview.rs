@@ -629,8 +629,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             h.click_times(moved_divider, Button::Left, 2);
             assert_eq!(share(h), MAX_SHARE, "{divider_point:?}");
         }
-        // Точка над предпросмотром в стороне от границы ему не принадлежит: указатель и нажатие
-        // достаются области под ним.
+        // Точка над предпросмотром в стороне от границы ему не принадлежит.
         let point_above = Point {
             x: pane_rect.x + pane_rect.width / 2.0,
             y: pane_rect.y - 10.0,

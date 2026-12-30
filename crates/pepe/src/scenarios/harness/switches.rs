@@ -230,8 +230,8 @@ impl Harness {
     }
 
     /// Другая программа запишет `text` в файл между его проверкой и записью.
-    pub fn change_before_write(&self, text: &str) {
-        self.system.state().change_before_write = Some(text.into());
+    pub fn change_before_write(&self, name: &str, text: &str) {
+        self.system.state().change_before_write = Some((self.path(name), text.into()));
     }
 
     /// Окна выбора не открываются по причине `error`.
