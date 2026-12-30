@@ -7,7 +7,6 @@ use std::{
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -140,9 +139,9 @@ fn has_commits(root: &Path) -> bool {
     git::launch(root, &arguments, LOCAL_TIMEOUT).map_or(true, |result| result.success)
 }
 
-/// Файлы области проверки: изменённые и новые в git, а с `whole_project` - все отслеживаемые и
-/// новые. В каталоге без git список пуст, и проверяются только вкладки с правками. `None` - git не
-/// ответил, и область неизвестна.
+/// Файлы области проверки, каждый один раз: изменённые и новые в git, а с `whole_project` - все
+/// отслеживаемые и новые. В каталоге без git список пуст, и проверяются только вкладки с правками.
+/// `None` - git не ответил, и область неизвестна.
 fn files_to_check(root: &Path, whole_project: bool) -> Option<Vec<PathBuf>> {
     if !root
         .ancestors()
@@ -157,7 +156,14 @@ fn files_to_check(root: &Path, whole_project: bool) -> Option<Vec<PathBuf>> {
     };
     // До первого коммита сравнивать не с чем, и новыми считаются все файлы.
     let listing = match whole_project || !has_commits(root) {
-        true => output(&["ls-files", "-co", "--exclude-standard", "-z"])?,
+        // Без `--deduplicate` файл с конфликтом назван по разу на каждую свою версию.
+        true => output(&[
+            "ls-files",
+            "-co",
+            "--deduplicate",
+            "--exclude-standard",
+            "-z",
+        ])?,
         false => {
             let changed_names = output(&["diff", "--relative", "--name-only", "-z", "HEAD"])?;
 
@@ -447,7 +453,7 @@ fn run_check(
     };
     // Зависшая проверка по истечении срока убивается вместе с запущенными ею процессами.
     let words = crate::platform::low_priority(&shell::command(&command)?);
-    let mut command = Command::new(&words[0]);
+    let mut command = process::command(&words[0]);
     command.args(&words[1..]).current_dir(root);
     let watch = Watch {
         on_error_output: &|_| {},
@@ -976,6 +982,33 @@ mod tests {
         let mut files = files_to_check(&root, false).unwrap();
         files.sort();
         assert_eq!(files, [root.join("new.php"), root.join("staged.php")]);
+    }
+
+    /// Во время конфликта у файла в индексе три версии.
+    #[test]
+    fn file_with_a_conflict_is_checked_once() {
+        let root = crate::infra::util::TempDir::new("check-conflict");
+        let run = |arguments: &[&str]| {
+            let author = ["-c", "user.name=Т", "-c", "user.email=t@t"];
+
+            git::launch(&root, &[&author[..], arguments].concat(), LOCAL_TIMEOUT).unwrap()
+        };
+        let commit = |text: &str| {
+            fs::write(root.join("a.php"), text).unwrap();
+            run(&["add", "-A"]);
+            run(&["commit", "-qm", text]);
+        };
+        run(&["init", "-q", "-b", "main"]);
+        commit("0");
+        run(&["checkout", "-qb", "side"]);
+        commit("1");
+        run(&["checkout", "-q", "main"]);
+        commit("2");
+        assert!(!run(&["merge", "side"]).success, "конфликт");
+        for whole_project in [true, false] {
+            let files = files_to_check(&root, whole_project).unwrap();
+            assert_eq!(files, [root.join("a.php")]);
+        }
     }
 
     #[test]

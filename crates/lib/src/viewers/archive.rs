@@ -8,7 +8,7 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Component, Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     time::Duration,
 };
 
@@ -217,7 +217,7 @@ fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Unpa
     match format {
         Format::TarGz => Ok((Box::new(GzMembers::new(BufReader::new(file))), None)),
         Format::TarOther => {
-            let mut command = Command::new(unpack_program(path));
+            let mut command = process::command(unpack_program(path));
             command.arg("-dc");
             let process_log = ProcessLog::start(&command);
             let mut process = command
@@ -984,7 +984,7 @@ mod tests {
 
     /// `bytes`, сжатые системным xz: он нужен тестам.
     fn xz_of(bytes: &[u8]) -> Vec<u8> {
-        let mut xz = Command::new("xz")
+        let mut xz = std::process::Command::new("xz")
             .args(["-c", "--block-size=4096"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

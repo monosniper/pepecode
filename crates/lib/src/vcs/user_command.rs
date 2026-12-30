@@ -153,7 +153,7 @@ pub fn refusal_text<'a>(output: &'a str, log: &'a str) -> &'a str {
 }
 
 fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
-    let mut command = Command::new("git");
+    let mut command = process::command("git");
     command
         .args(["-c", "core.fsmonitor=false"])
         .args(arguments)

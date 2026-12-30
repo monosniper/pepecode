@@ -235,7 +235,7 @@ pub fn local_time(timeout: Duration) -> Result<String, Failure> {
 
 /// SHA-256 файла `file` шестнадцатеричной строкой; `timeout` ограничивает работу `sha256sum`.
 pub fn sha256(file: &Path, timeout: Duration) -> Result<String, Failure> {
-    let mut command = std::process::Command::new("sha256sum");
+    let mut command = process::command("sha256sum");
     command.arg(file);
     let output = process::output_of(command, None, timeout)?;
     let sum = output.split_whitespace().next().unwrap_or_default();

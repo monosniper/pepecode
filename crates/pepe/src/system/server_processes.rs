@@ -280,7 +280,7 @@ fn run_server(
     // У сервера пониженный приоритет, чтобы индексация не замедляла окно.
     let command = platform::low_priority(&start.command);
     let traffic = TrafficLog::start(&start.command);
-    let mut process = Command::new(&command[0]);
+    let mut process = process::command(&command[0]);
     let process = platform::own_group(&mut process)
         .args(&command[1..])
         .current_dir(&start.root)

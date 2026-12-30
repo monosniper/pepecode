@@ -57,12 +57,13 @@ pub fn read_start(mut output: impl Read, start: &Mutex<Vec<u8>>) {
     }
 }
 
-/// Итог завершившейся программы: успешно ли она вышла, её stdout и stderr.
-pub struct ProcessOutput {
+/// Итог завершившейся программы: успешно ли она вышла, её stdout и stderr. Вывод (`Output`) - текст
+/// или байты.
+pub struct ProcessOutput<Output = String> {
     pub success: bool,
     /// Код выхода; `None` - программу прервал сигнал.
     pub code: Option<i32>,
-    pub output: String,
+    pub output: Output,
     pub error_output: String,
 }
 
@@ -82,6 +83,25 @@ pub fn run(
     let command = command_in(program.as_ref(), arguments, directory);
 
     run_command(command, input, timeout)
+}
+
+/// То же, что `run`, но stdout возвращается байтами: по тексту не узнать, все ли они были текстом.
+pub fn run_for_bytes(
+    program: impl AsRef<OsStr>,
+    arguments: &[impl AsRef<OsStr>],
+    directory: Option<&Path>,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Result<ProcessOutput<Vec<u8>>, Failure> {
+    let command = command_in(program.as_ref(), arguments, directory);
+    let (status, output, error_output) = launch(command, input, timeout, OUTPUT)?;
+
+    Ok(ProcessOutput {
+        success: status.success(),
+        code: status.code(),
+        output,
+        error_output: String::from_utf8_lossy(&error_output).into_owned(),
+    })
 }
 
 /// То же, что `run`, для готовой команды.
@@ -201,7 +221,7 @@ enum ProcessEnd {
 /// Запрещает git и ssh спрашивать пароль: ответить на вопрос служебной команды некому.
 pub fn never_ask(command: &mut Command) {
     // Сообщения git редактор узнаёт по английским словам.
-    if command.get_program() == "git" {
+    if name_of(command) == "git" {
         command.env("LANGUAGE", "en");
     }
     command
@@ -211,12 +231,44 @@ pub fn never_ask(command: &mut Command) {
         .env("SSH_ASKPASS_REQUIRE", "never");
 }
 
+/// Команда, которая запускает программу `program`. Программу по одному имени она ищет только в
+/// полных путях PATH: пустой элемент и `.` значат текущий каталог, а он бывает и каталогом чужого
+/// проекта со своим файлом `git`.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    let program = program.as_ref();
+    let is_name = Path::new(program).file_name() == Some(program);
+    match is_name {
+        true => Command::new(in_path(program, &env::var_os("PATH").unwrap_or_default())),
+        false => Command::new(program),
+    }
+}
+
+/// Файл программы `name` в каталогах `path` (значение PATH). Если его нет ни в одном, возвращает путь,
+/// по которому он был бы: запуск скажет, что программы нет.
+fn in_path(name: &OsStr, path: &OsStr) -> PathBuf {
+    let files = || {
+        env::split_paths(path)
+            .filter(|directory| directory.is_absolute())
+            .map(|directory| directory.join(name))
+    };
+    let missing_file = || files().next().unwrap_or_else(|| Path::new("/").join(name));
+
+    (files().find(|file| crate::platform::is_executable(file))).unwrap_or_else(missing_file)
+}
+
+/// Имя программы команды без каталога, как его видит пользователь.
+fn name_of(command: &Command) -> &OsStr {
+    let program = command.get_program();
+
+    Path::new(program).file_name().unwrap_or(program)
+}
+
 fn command_in(
     program: &OsStr,
     arguments: &[impl AsRef<OsStr>],
     directory: Option<&Path>,
 ) -> Command {
-    let mut command = Command::new(program);
+    let mut command = command(program);
     command.args(arguments);
     if let Some(directory) = directory {
         command.current_dir(directory);
@@ -267,7 +319,7 @@ fn launch_unlogged(
     (timeout, max_output): (Duration, usize),
     watch: Option<&Watch>,
 ) -> Result<Option<RawOutput>, Failure> {
-    let program = command.get_program().to_owned();
+    let program = name_of(&command).to_owned();
     crate::platform::own_group(&mut command)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -450,7 +502,7 @@ pub fn output_of(
     input: Option<&str>,
     timeout: Duration,
 ) -> Result<String, Failure> {
-    let program = shown(command.get_program().display());
+    let program = shown(name_of(&command).display());
 
     output_or_failure(program, run_command(command, input, timeout)?)
 }
@@ -486,6 +538,22 @@ mod tests {
 
     use super::*;
     use crate::platform::shell::quoted;
+
+    /// Пустой элемент PATH и `.` - каталог, в котором программу запускают.
+    #[test]
+    fn program_from_the_current_directory_is_not_started() {
+        let name = "infra::process::tests::program_from_the_current_directory_is_not_started";
+        let project = crate::infra::util::TempDir::new("foreign-git");
+        crate::infra::util::write_program(&project.join("git"), "echo чужой");
+        if !crate::infra::util::is_rerun("PATH=:.:$PATH", name) {
+            return;
+        }
+        let version = call("git", &["--version"], Some(&project), None, LOCAL_TIMEOUT);
+        assert!(version.unwrap().starts_with("git version"));
+        let paths = env::join_paths(["", ".", "/nonexistent"]).unwrap();
+        let missing_file = in_path(OsStr::new("git"), &paths);
+        assert_eq!(missing_file, Path::new("/nonexistent/git"));
+    }
 
     #[test]
     fn git_speaks_english_and_other_programs_as_the_user() {
