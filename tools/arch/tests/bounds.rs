@@ -436,24 +436,43 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "",
     ),
     // Правило 6: действие без владельца.
-    ("src/exec/input.rs", "enum Action", "enum Renamed", "Н6:0"),
+    (
+        "src/exec/input.rs",
+        "enum Action",
+        "enum Renamed",
+        "crates/pepe/src/exec:Н6:0",
+    ),
     (
         "src/registry.rs",
         "Action::Quit => UnsavedChangesMsg::Quit.into(),",
         "Action::Quit => return None,",
-        "Н6:2",
+        "crates/pepe/src/exec/input.rs:Н6:2",
     ),
     (
         "src/registry.rs",
         "Action::Quit =>",
         "Action::Quit if is_ready() =>",
-        "Н6:2",
+        "crates/pepe/src/exec/input.rs:Н6:2",
     ),
     (
         "src/texts/mod.rs",
         "Action::Save, Action::Undo]",
         "Action::Save]; const OTHER: &[Action] = &[Action::Undo]",
-        "Н6:2",
+        "crates/pepe/src/exec/input.rs:Н6:2",
+    ),
+    // Действие названо иначе, но владелец у него есть.
+    (
+        "src/registry.rs",
+        "Action::Quit =>",
+        "action @ (input::Action::Quit) =>",
+        "",
+    ),
+    (
+        "src/texts/mod.rs",
+        "Action::Save, Action::Undo]",
+        "Action::Save]; impl Texts { const OTHER: Vec<Action> = vec![Action::Undo]; } \
+         const SECOND: Area = Area { actions: Self::OTHER }",
+        "",
     ),
     // Правило 7: системное вне слоя платформы.
     (
@@ -511,7 +530,7 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "../ui/src/draw/long_texts/surfaces.rs",
         "Modal => modal,",
         "",
-        "Н8:3",
+        "crates/ui/src/draw/parts/modal.rs:Н8:3",
     ),
     (
         "../ui/src/draw/long_texts/surfaces.rs",
@@ -611,12 +630,12 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "src/registry.rs",
         "Action::Quit =>",
         "Action::Save =>",
-        "Н6:2",
+        "crates/pepe/src/exec/input.rs:Н6:2",
     ),
 ];
 
 /// Нарушения, которые проверка нашла в дереве `VALID_SOURCES` с правкой `edit`: "Н1:строка файла"
-/// через пробел.
+/// через пробел. Если файл не тот, что правился, перед нарушением стоит его путь.
 fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     let name = format!("pepe-arch-{}-{number}", std::process::id());
     let root: PathBuf = std::env::temp_dir().join(name);
@@ -636,9 +655,17 @@ fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     fs::remove_dir_all(&root).unwrap();
     let errors = report.unwrap().errors;
 
-    let lines = errors
-        .iter()
-        .map(|finding| format!("{}:{}", finding.rule, finding.line));
+    let edited_file = edit.map(|(file, ..)| match file.strip_prefix("../") {
+        Some(file) => format!("crates/{file}"),
+        None => format!("crates/pepe/{file}"),
+    });
+    let lines = errors.iter().map(|finding| {
+        let line = format!("{}:{}", finding.rule, finding.line);
+        match edited_file.as_ref() == Some(&finding.file) {
+            true => line,
+            false => format!("{}:{line}", finding.file),
+        }
+    });
     lines.collect::<Vec<_>>().join(" ")
 }
 
@@ -657,15 +684,15 @@ fn each_fixture_gives_its_error() {
         assert!(
             VIOLATIONS
                 .iter()
-                .any(|(.., violation)| violation.starts_with(&format!("{rule}:"))),
+                .any(|(.., violations)| violations.contains(&format!("{rule}:"))),
             "нет образца {rule}"
         );
     }
 }
 
-/// Сам крейт `pepe` границ не нарушает.
+/// Исходники репозитория границ не нарушают.
 #[test]
-fn crate_is_clean() {
+fn repository_is_clean() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let errors = check(&root).unwrap().errors;
     assert!(errors.is_empty(), "{errors:#?}");

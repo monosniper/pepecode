@@ -792,6 +792,9 @@ impl<'ast> Visit<'ast> for WildcardFinder {
                 if let Some(guard) = &call_arguments.guard {
                     finder.visit_expr(guard);
                 }
+            } else {
+                // Не разобран - значит, не проверен.
+                self.lines.push(call.path.span().start().line);
             }
         } else {
             let arguments = Punctuated::<Expr, syn::Token![,]>::parse_terminated;
@@ -845,7 +848,7 @@ impl HandledActions {
             .iter()
             .map(|segment| segment.ident.to_string())
             .collect();
-        if let [type_name, name] = names.as_slice()
+        if let [.., type_name, name] = names.as_slice()
             && type_name == "Action"
         {
             self.0.insert(name.clone());
@@ -856,7 +859,15 @@ impl HandledActions {
         match pattern {
             Pat::Path(it) => self.add(&it.path),
             Pat::TupleStruct(it) => self.add(&it.path),
+            Pat::Struct(it) => self.add(&it.path),
             Pat::Or(it) => it.cases.iter().for_each(|it| self.pattern(it)),
+            Pat::Paren(it) => self.pattern(&it.pat),
+            Pat::Reference(it) => self.pattern(&it.pat),
+            Pat::Ident(it) => {
+                if let Some((_, pattern)) = &it.subpat {
+                    self.pattern(pattern);
+                }
+            }
             _ => {}
         }
     }
@@ -902,6 +913,11 @@ impl<'ast> Visit<'ast> for AreaActions {
         (self.constants).insert(constant.ident.to_string(), paths(&constant.expr));
         visit::visit_item_const(self, constant);
     }
+
+    fn visit_impl_item_const(&mut self, constant: &'ast syn::ImplItemConst) {
+        (self.constants).insert(constant.ident.to_string(), paths(&constant.expr));
+        visit::visit_impl_item_const(self, constant);
+    }
 }
 
 /// Все пути выражения `expression`.
@@ -911,6 +927,14 @@ fn paths(expression: &Expr) -> Vec<syn::Path> {
     impl<'ast> Visit<'ast> for Paths {
         fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
             self.0.push(path.path.clone());
+        }
+
+        /// Аргументы макроса через запятую, как у `vec!`.
+        fn visit_macro(&mut self, call: &'ast syn::Macro) {
+            let arguments = Punctuated::<Expr, syn::Token![,]>::parse_terminated;
+            if let Ok(arguments) = call.parse_body_with(arguments) {
+                self.0.extend(arguments.iter().flat_map(paths));
+            }
         }
     }
 
@@ -933,14 +957,14 @@ impl<'ast> Visit<'ast> for DefaultHandlers<'_> {
     }
 }
 
-/// `None`, `return None` или блок из одного такого выражения.
+/// `None`, `return None` или блок, который ими кончается.
 fn is_none(expression: &Expr) -> bool {
     match expression {
         Expr::Path(it) => it.path.is_ident("None"),
         Expr::Paren(it) => is_none(&it.expr),
         Expr::Return(it) => it.expr.as_ref().is_some_and(|value| is_none(value)),
         Expr::Block(it) => match it.block.stmts.as_slice() {
-            [Stmt::Expr(value, _)] => is_none(value),
+            [.., Stmt::Expr(value, _)] => is_none(value),
             _ => false,
         },
         _ => false,
@@ -1003,6 +1027,14 @@ fn graph(sources: &[Source], components: &Components) -> String {
         };
         let tokens = &source.tokens;
         let token_at = |index: usize| tokens.get(index).map_or("", |(token, _)| token);
+        // Последнее имя пути, который начинается с `index`.
+        let path_end = |mut index: usize| {
+            while token_at(index + 1) == ":" && token_at(index + 2) == ":" {
+                index += 3;
+            }
+
+            token_at(index)
+        };
         for index in 0..tokens.len() {
             let is_path = token_at(index + 1) == ":" && token_at(index + 2) == ":";
             let is_generic = is_path && token_at(index + 3) == "<";
@@ -1013,9 +1045,9 @@ fn graph(sources: &[Source], components: &Components) -> String {
                 _ if message_owner.is_some() => {
                     format!("шлёт {}", message_owner.map_or("", |it| it))
                 }
-                "ask" if is_generic => format!("спрашивает {}", token_at(index + 4)),
+                "ask" if is_generic => format!("спрашивает {}", path_end(index + 4)),
                 "read" | "ids" | "version" if is_generic => {
-                    format!("читает {}", token_at(index + 4))
+                    format!("читает {}", path_end(index + 4))
                 }
                 "place" if token_at(index + 1) == "(" => "читает Place".into(),
                 "ViewTypeId" if is_path => format!("следит за {}", token_at(index + 3)),
