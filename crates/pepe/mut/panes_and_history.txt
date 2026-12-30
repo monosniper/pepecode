@@ -469,8 +469,8 @@
 
 # panes_and_history.14.20 имя сжатой вкладки не укорочено
 @ ../../ui/src/draw/parts/tabs.rs
--        let line = self.fonts.fit(Face::Body, tab.name, max_width, scale);
-+        let line = self.fonts.fit(Face::Body, tab.name, 100.0 * max_width, scale);
+-        let row = ((left, close_left - self.scaled(GAP)), top, height);
++        let row = ((left, close_left + 1000.0), top, height);
 
 # panes_and_history.15.1 закрываются вкладки одной панели, а не всех
 @ panes/state.rs

@@ -2,7 +2,7 @@
 //! ними шевроны.
 
 use super::{GhostButton, Painter};
-use crate::draw::{Face, Fonts, Icon, Rect, Size, UiStyle};
+use crate::draw::{Face, Fit, Fonts, Icon, Rect, Size, UiStyle};
 
 /// Места кнопок частей `parts` в полосе шириной `width` и высотой `height`. Части, которые справа
 /// не помещаются, места не получают.
@@ -21,7 +21,7 @@ pub fn crumb_rects(
         if index > 0 {
             left += chevron_width;
         }
-        let button_width = (fonts.width(Face::Caption, part, scale) + 2.0 * padding).round();
+        let button_width = (fonts.width(Face::Caption, part, scale) + 2.0 * padding).ceil();
         if left + button_width > width {
             break;
         }
@@ -82,8 +82,9 @@ impl Painter<'_> {
                 false => self.style.theme.muted,
             };
             let color = self.ghost(ghost, idle_color);
-            let text_top = scale.centered(Face::Caption, rect.top, rect.height);
-            self.write(Face::Caption, part, (rect.left + padding, text_top), color);
+            let edges = (rect.left + padding, rect.right() - padding);
+            let row = (edges, rect.top, rect.height);
+            self.write_row((Face::Caption, part), row, Fit::CutEnd, color);
         }
     }
 }
