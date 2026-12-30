@@ -287,15 +287,19 @@ impl Texts {
             .collect();
         let old_line_count = line_gaps.iter().find_map(|it| it.old_line_count);
         let gap_columns = line_gaps.iter().map(|it| it.columns).max();
+        // Окошко изменения показывает себя само, а сравнение раздвигает и сворачивает строки вокруг
+        // места, на которое уже перешли.
+        let is_around_landing = line_gaps.iter().any(|it| !it.is_revealed);
         let is_new = revealed.is_some_and(|gap| !open_text.editor().gaps().contains(&gap));
         let visible_size = self.visible_size(path, cx);
         if let Some(open_text) = self.open_texts.get_mut(path, cx) {
-            open_text.set_old_numbers(old_line_count, now);
-            open_text.set_asked_folds(folds, now);
-            open_text.set_gaps(gaps, now);
+            let is_changed = open_text.set_line_gaps(old_line_count, folds, gaps, now);
             open_text.gap_columns = gap_columns.unwrap_or(0);
             if let Some((gap, visible_size)) = revealed.filter(|_| is_new).zip(visible_size) {
                 open_text.reveal_gap(gap, visible_size, now);
+            }
+            if is_changed && is_around_landing {
+                open_text.land_again(visible_size, now);
             }
         }
     }
@@ -342,7 +346,8 @@ impl Texts {
         };
         if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
             open_text.wraps = Some(!open_text.is_wrapped(&cx.views()));
-            self.update_layout(&path, false, cx);
+            // Без переноса рядов меньше: у конца текста верх сдвигается, и курсор не должен уйти.
+            self.update_layout(&path, true, cx);
         }
     }
 

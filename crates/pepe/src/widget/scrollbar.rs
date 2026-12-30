@@ -69,7 +69,8 @@ pub fn paint(
     });
 }
 
-/// Рисует отметку у правого края области `width` на `height`; `row` - ряд и число рядов.
+/// Рисует отметку у правого края области `width` на `height`; `row` - ряд и
+/// сколько рядов бывает вверху.
 pub fn mark(
     out: &mut DrawList,
     style: &UiStyle,
@@ -96,8 +97,8 @@ pub fn mark(
     out.fill(edges, top, style.scale.size(MARK_THICK), color);
 }
 
-/// Попадает ли точка `(x, y)` области `width` на `height` в отметку замечаний; `row` - ряд и число
-/// рядов. Указатель попадает и чуть выше и ниже самой отметки.
+/// Попадает ли точка `(x, y)` области `width` на `height` в отметку замечаний; `row` - ряд и
+/// сколько рядов бывает вверху. Указатель попадает и чуть выше и ниже самой отметки.
 pub fn is_on_mark(
     style: &UiStyle,
     (width, height): (usize, usize),

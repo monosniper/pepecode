@@ -91,8 +91,8 @@
 
 # scrolling.b.14 предела у конца файла нет
 @ texts/open.rs
--            max: self.editor.rows() as f64 - 1.0,
-+            max: self.editor.rows() as f64 + 10.0,
+-        max_top(self.editor.rows(), page) as f64
++        max_top(self.editor.rows(), page) as f64 + 10.0
 
 # scrolling.b.15 у предела плавная прокрутка замедляется: часть пути за ним забыта
 @ widget/scroll.rs
@@ -255,8 +255,8 @@
 
 # scrolling.b.46 видимый курсор остаётся за краем уменьшенной панели
 @ texts/open.rs
--        let was_caret_visible = is_place_changed
-+        let was_caret_visible = false && is_place_changed
+-        let was_caret_visible = keeps_caret
++        let was_caret_visible = false && keeps_caret
 
 # scrolling.b.47 смена места прокручивает к курсору, которого не было видно
 @ texts/open.rs
@@ -280,5 +280,21 @@
 
 # scrolling.b.51 прежние промежутки начинают плавную прокрутку заново
 @ texts/open.rs
--        if gaps != self.editor.gaps() {
-+        if true || gaps != self.editor.gaps() {
+-        if !is_same {
++        if true || !is_same {
+
+# scrolling.b.52 сравнение свернулось вокруг места перехода, а экран остался прежним
+@ texts/edit.rs
+-            if is_changed && is_around_landing {
++            if false && is_changed && is_around_landing {
+
+# scrolling.b.53 прокрутка после перехода его не отменяет
+@ texts/open.rs
+-        self.landing = None;
+         let grid = self.row_layout(rect, now, views).grid;
+
+# scrolling.b.54 после правки под последней строкой пустое окно
+@ texts/open.rs
+     pub(super) fn apply(&mut self, command: Command) {
+         self.edit(command);
+-        self.keep_filled();

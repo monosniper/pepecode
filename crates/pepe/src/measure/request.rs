@@ -100,12 +100,12 @@ pub(super) fn rows() -> Vec<Measure> {
     let Some(viewport) = window.headless.exec.read::<Viewport>(&path).cloned() else {
         return Vec::new();
     };
-    let (total, page) = (viewport.total as f64, viewport.rows.len() as f64);
+    let (end, page) = (viewport.max_top, viewport.rows.len() as f64);
     let steps = [("скролл", 3.3), ("страница", page)];
     let measures = steps.into_iter().map(|(name, step)| {
         let times = (0..FRAMES).map(|_| {
             let top = window.top(&path);
-            let target = (top + step) % total;
+            let target = (top + step) % end;
             window.timed(|window| window.edit(&path, Command::Scroll(target - top)))
         });
         let name = format!("файл запроса, {name}");

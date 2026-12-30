@@ -624,6 +624,19 @@ impl Diffs {
         });
     }
 
+    /// Строки кончились выше нижнего края страницы, хотя их хватает на всю: последняя встаёт у
+    /// этого края. Страница без места остаётся как была.
+    pub(super) fn keep_filled(&mut self, page: &PathBuf, cx: &mut Cx<Self>) {
+        let view_height = self.view_height(page, &cx.views());
+        let is_past_end =
+            |comparison: &Comparison| comparison.top > comparison.max_top(view_height);
+        if view_height > 0.0 && self.comparison.get(page).is_some_and(is_past_end) {
+            self.edit_comparison(page, cx, |comparison| {
+                comparison.top = comparison.max_top(view_height);
+            });
+        }
+    }
+
     /// Прокручивает вниз на путь `wheel` в пикселях.
     fn scroll(&mut self, path: &PathBuf, wheel: WheelInput, cx: &mut Cx<Self>) {
         let Some(parts) = self.parts(path, &cx.views()) else {

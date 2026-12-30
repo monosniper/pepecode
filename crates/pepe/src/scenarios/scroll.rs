@@ -6,7 +6,7 @@ use super::{
     vcs::both_repo,
 };
 use crate::{
-    exec::{ComponentId, view::Point},
+    exec::{ComponentId, place_of, view::Point},
     texts::view::{Caret, LineGaps, Viewport},
 };
 use pepe_lib::editor::scroll::{
@@ -45,6 +45,17 @@ fn scroll_position(h: &Harness, name: &str) -> (f64, f64) {
     let viewport = h.see::<Viewport>(&h.path(name)).unwrap();
 
     (viewport.top, viewport.left)
+}
+
+fn area_height(h: &Harness, name: &str) -> f64 {
+    place_of(&h.exec, &h.text_area(name)).unwrap().height
+}
+
+/// Самый нижний верх текста: под последним рядом меньше ряда пустого места.
+fn last_top(h: &Harness, name: &str) -> f64 {
+    let rows = h.see::<Viewport>(&h.path(name)).unwrap().total as f64;
+
+    rows - (area_height(h, name) / ROW_HEIGHT).floor()
 }
 
 fn decay_factor(ms: f64, decay: f64) -> f64 {
@@ -127,26 +138,56 @@ fn fingers_stop_the_wheel_where_it_is_drawn() {
     });
 }
 
+/// Текст, который помещается целиком, не прокручивается; а тот, что стоял у конца, остаётся
+/// заполненным, когда окно выросло и когда в нём удалили строки.
+#[test]
+fn window_under_the_last_line_is_never_empty() {
+    in_both_orders(&[("a.rs", &numbered_lines()), ("b.rs", "0\n1\n2")], |h| {
+        h.open("b.rs", false);
+        h.wheel(pointer_over(h, "b.rs"), 100.0);
+        h.wait(1000);
+        assert_eq!(scroll_position(h, "b.rs").0, 0.0);
+        h.open("a.rs", false);
+        h.wheel(pointer_over(h, "a.rs"), 100.0);
+        h.wait(1000);
+        assert_near(drawn_top(h, "a.rs"), last_top(h, "a.rs"));
+        let height = area_height(h, "a.rs");
+        h.resize(900.0, 900.0);
+        h.settle();
+        assert!(area_height(h, "a.rs") > height);
+        assert_near(drawn_top(h, "a.rs"), last_top(h, "a.rs"));
+        h.key("Ctrl+End");
+        for _ in 0..4 {
+            h.key("Shift+Up");
+        }
+        h.key("Delete");
+        assert_near(drawn_top(h, "a.rs"), last_top(h, "a.rs"));
+        h.key("Ctrl+A");
+        h.key("Delete");
+        assert_eq!(scroll_position(h, "a.rs").0, 0.0);
+    });
+}
+
 /// Плавная прокрутка доходит до предела с той же скоростью, что и без него, и останавливается.
 #[test]
 fn animation_hits_the_end_of_the_file() {
     in_both_orders(&[("a.rs", &numbered_lines())], |h| {
         h.open("a.rs", false);
         let point = pointer_over(h, "a.rs");
-        let last_row = LINE_COUNT as f64 - 1.0;
+        let last_top = last_top(h, "a.rs");
         h.wheel(point, 100.0);
-        assert_near(scroll_position(h, "a.rs").0, last_row);
+        assert_near(scroll_position(h, "a.rs").0, last_top);
         h.wait(20);
         assert_near(drawn_top(h, "a.rs"), 300.0 * (1.0 - remaining_share(20.0)));
         h.wait(60);
-        assert_near(drawn_top(h, "a.rs"), last_row);
+        assert_near(drawn_top(h, "a.rs"), last_top);
         // После упора в предел непройденного пути не осталось, поэтому назад текст прокручивается
         // сразу.
         h.wheel(point, -1.0);
         h.wait(16);
         assert_near(
             drawn_top(h, "a.rs"),
-            last_row - 3.0 * (1.0 - remaining_share(16.0)),
+            last_top - 3.0 * (1.0 - remaining_share(16.0)),
         );
         h.wheel(point, -100.0);
         h.wait(1000);

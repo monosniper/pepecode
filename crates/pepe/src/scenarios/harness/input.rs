@@ -37,6 +37,7 @@ use crate::{
         msg::{OpenParams, TextsMsg},
         view::{Caret, Text, Viewport},
     },
+    widget::scroll::{max_top, page_rows},
 };
 
 pub const ROW_HEIGHT: f64 = 20.0;
@@ -444,8 +445,13 @@ impl Harness {
         let views = self.exec.views();
         let style = views.style();
         let height = place.area().height;
-        let top =
-            pepe_ui::draw::scrollbar::mark_at((line, rows), (height, style.line()), style.scale.ui);
+        let page = page_rows(height, style.line());
+        let top_count = max_top(rows, page) + 1;
+        let top = pepe_ui::draw::scrollbar::mark_at(
+            (line, top_count),
+            (height, style.line()),
+            style.scale.ui,
+        );
         let thickness = style.scale.size(pepe_ui::draw::scrollbar::MARK_THICK) as f64;
 
         Point {

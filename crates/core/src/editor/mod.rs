@@ -573,8 +573,11 @@ impl Editor {
             Command::Saved(state) if !self.has_state(state) => return false,
             Command::Saved(state) => return self.mark_saved(state),
             // Остальные команды меняют курсор или текст и проходят общий конец функции.
-            Command::Fold(head, last) => self.fold(head, last),
-            Command::FoldTall { head, last, rows } => self.fold_tall(head, last, rows),
+            // Свёртка выше экрана не сдвигает то, что на нём видно.
+            Command::Fold(head, last) => self.keep_top(|editor| editor.fold(head, last)),
+            Command::FoldTall { head, last, rows } => {
+                self.keep_top(|editor| editor.fold_tall(head, last, rows))
+            }
             Command::Move { motion, select } => {
                 let keeps_goal = matches!(motion, Motion::Lines(_));
 

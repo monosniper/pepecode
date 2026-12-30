@@ -11,7 +11,7 @@ use pepe_ui::draw::{
     layout::SPACE,
     parts::{
         Document, DocumentSpot, ImageView, MarkdownPosition, Painter, PreviewSpot, TableText,
-        ViewerSpot, WideBlock, is_zoom_disabled,
+        ViewerSpot, WideBlock, is_zoom_disabled, table_page_rows,
     },
 };
 
@@ -23,8 +23,9 @@ use crate::{
         view::{Point, Rect},
     },
     panes::view::{PaneRects, text_area},
-    texts::view::{Caret, Text, Viewport},
+    texts::view::{Caret, Text, Viewport, ViewportView},
     widget::{
+        scroll::max_top,
         scrollbar::{self, ScrollbarAxis},
         with_measuring_pen,
     },
@@ -52,18 +53,26 @@ pub(super) fn divider_range(path: &Path, views: &ViewReader) -> Option<(f64, f64
     Some((text.x, rect.x + rect.width))
 }
 
-/// Какая доля текста `path` прокручена в `now`: отношение нарисованного верха к последнему ряду.
+/// Какая доля текста `path` прокручена в `now`: отношение нарисованного верха к самому нижнему.
 fn scroll_fraction(path: &PathBuf, views: &ViewReader, now: Instant) -> f32 {
     let Some(viewport) = views.read::<Viewport>(path) else {
         return 0.0;
     };
-    let last_row = (viewport.total.saturating_sub(1)).max(1) as f32;
     let top = viewport.top
         + viewport
             .vertical_animation
             .map_or(0.0, |animation| animation.offset(now));
 
-    (top as f32 / last_row).clamp(0.0, 1.0)
+    (top / viewport.max_top.max(1.0)).clamp(0.0, 1.0) as f32
+}
+
+/// До какого ряда прокручена таблица, в которой видно `page` рядов: до того же, что и текст, а у
+/// конца она догоняет его, чтобы последние строки были видны и в таблице.
+fn table_top(viewport: &ViewportView, page: usize) -> f64 {
+    let hidden_rows = max_top(viewport.total, page) as f64 - viewport.max_top;
+    let rows_to_end = viewport.max_top - viewport.top;
+
+    viewport.top + (hidden_rows - rows_to_end).max(0.0)
 }
 
 /// Markdown, разложенный по ширине предпросмотра.
@@ -297,7 +306,7 @@ pub(super) fn paint(
                 rows: viewport.total,
                 first: &line_of_row,
                 position: (caret.position.line, caret.position.column),
-                top: viewport.top,
+                top: table_top(viewport, table_page_rows(size.1, style.scale.ui)),
             };
             painter.part(content_rect, |painter| painter.table(size, &table));
         }

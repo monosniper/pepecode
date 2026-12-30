@@ -192,6 +192,8 @@ pub struct ViewportView {
     pub gaps: Vec<(usize, i32)>,
     /// Рядов во всём тексте.
     pub total: usize,
+    /// Самый нижний верх: последний ряд стоит у нижнего края.
+    pub max_top: f64,
 }
 
 impl ViewportView {

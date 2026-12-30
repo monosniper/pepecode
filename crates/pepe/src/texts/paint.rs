@@ -204,17 +204,18 @@ impl TextPainter<'_> {
     /// предупреждений.
     fn paint_scrollbar(&self, size: (usize, usize), alpha: u32, out: &mut DrawList) {
         let (style, editor) = (self.layout.style, self.editor());
+        let top_count = self.layout.top_count(size.1);
         let scrollbar = ScrollbarGeometry {
             height: size.1,
             line: self.layout.grid.line,
             scale: style.scale.ui,
-            rows: editor.rows(),
+            rows: top_count,
         };
         if let Some(thumb) = scrollbar.thumb(self.layout.top).filter(|_| alpha > 0) {
             scrollbar::paint(out, style, ScrollbarAxis::Vertical, size, thumb, alpha);
         }
         let mut paint_mark = |line, kind| {
-            scrollbar::mark(out, style, size, (editor.row_of(line), editor.rows()), kind);
+            scrollbar::mark(out, style, size, (editor.row_of(line), top_count), kind);
         };
         paint_mark(editor.caret_position().line, ScrollbarMark::Caret);
         for is_error in [false, true] {
