@@ -15,7 +15,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::Icon,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -30,7 +30,7 @@ use crate::{
     exec::{
         Cx, Reply,
         input::KeyAction,
-        view::{Point, WorkIndicator},
+        view::{Point, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
@@ -134,7 +134,7 @@ impl Vcs {
         }
         if crate::registry::edited(&cx.views()).next().is_some() {
             let save = cx.style().keys.get(KeyAction::FileSave);
-            let refusal = Phrase::SaveBeforeBranch(&save).to_string();
+            let refusal = Phrase::SaveBeforeBranch(shown(save)).to_string();
             cx.send(StatusMsg::Show(refusal));
 
             return false;
@@ -186,9 +186,9 @@ impl Vcs {
         let names = remotes.names().to_vec();
         let item = |remote: &String| {
             let (text, icon) = match action {
-                RemoteAction::Push => (Phrase::PushToRemote(remote), Icon::Send),
-                RemoteAction::Update => (Phrase::UpdateFrom(remote), Icon::ArrowDown),
-                RemoteAction::Fetch => (Phrase::FetchFrom(remote), Icon::Download),
+                RemoteAction::Push => (Phrase::PushToRemote(shown(remote)), Icon::Send),
+                RemoteAction::Update => (Phrase::UpdateFrom(shown(remote)), Icon::ArrowDown),
+                RemoteAction::Fetch => (Phrase::FetchFrom(shown(remote)), Icon::Download),
             };
 
             Item {
@@ -274,12 +274,12 @@ impl Vcs {
         let branch = &plan.target.name;
         let mut text = match plan.server_hash.is_some() {
             true => Phrase::PushTo {
-                branch,
-                upstream: &plan.target,
+                branch: shown(branch),
+                upstream: shown(&plan.target),
             },
             false => Phrase::PushNew {
-                branch,
-                remote: self.named_remote(&plan.target.remote),
+                branch: shown(branch),
+                remote: shown(self.named_remote(&plan.target.remote)),
             },
         }
         .to_string();
@@ -368,7 +368,7 @@ impl Vcs {
 
             system.git_for_user(root, &arguments, None, observer)
         });
-        let write = write.shown_as(WorkIndicator::Pushing);
+        let write = write.shown_as(UiText::WorkPushing);
         self.enqueue(write, Purpose::Push(plan), cx);
     }
 
@@ -447,7 +447,7 @@ impl Vcs {
             return;
         };
         self.close_toasts(ToastTopic::Update, cx);
-        let not_found = Phrase::BranchNotOnServer(self.named_remote(&remote)).to_string();
+        let not_found = Phrase::BranchNotOnServer(shown(self.named_remote(&remote))).to_string();
         let branch = RemoteBranch::new(remote, branch);
         let server_branch = branch.clone();
         let write = GitWrite::new(move |system, root, observer| {
@@ -470,9 +470,9 @@ impl Vcs {
             })
         });
         let write = write
-            .shown_as(WorkIndicator::Merging)
+            .shown_as(UiText::WorkMerging)
             .changing_files()
-            .after_download(WorkIndicator::Fetching, fetch_of(branch.remote.clone()));
+            .after_download(UiText::WorkFetching, fetch_of(branch.remote.clone()));
         self.enqueue(write, Purpose::Update(branch), cx);
     }
 
@@ -503,7 +503,11 @@ impl Vcs {
             (0, count) => {
                 let branch = &branch.name;
                 cx.send(StatusMsg::Done(
-                    Phrase::Updated { branch, count }.to_string(),
+                    Phrase::Updated {
+                        branch: shown(branch),
+                        count,
+                    }
+                    .to_string(),
                 ));
             }
             (ahead, behind) => {
@@ -548,9 +552,9 @@ impl Vcs {
         let pair = RemoteBranch::new(remote, branch);
         let write = GitWrite::new(move |system, root, _| merge(system, root, &pair.to_string()));
         let write = write
-            .shown_as(WorkIndicator::Merging)
+            .shown_as(UiText::WorkMerging)
             .changing_files()
-            .after_download(WorkIndicator::Fetching, fetch);
+            .after_download(UiText::WorkFetching, fetch);
         self.enqueue(write, Purpose::MergeServer { then_push_to }, cx);
     }
 
@@ -590,7 +594,7 @@ impl Vcs {
 
             Ok(result)
         });
-        let write = write.shown_as(WorkIndicator::Merging).changing_files();
+        let write = write.shown_as(UiText::WorkMerging).changing_files();
         self.enqueue(write, Purpose::Apply(operation), cx);
     }
 
@@ -667,7 +671,7 @@ impl Vcs {
 
             system.git_for_user(root, &fetch, None, observer)
         });
-        let write = write.shown_as(WorkIndicator::Fetching);
+        let write = write.shown_as(UiText::WorkFetching);
         self.enqueue(write, Purpose::ShowServerCommits(pair), cx);
     }
 
@@ -689,7 +693,7 @@ impl Vcs {
             Ok((last_commits(system, &root, &[&range])?, behind))
         });
         let query = query
-            .indicator(WorkIndicator::Fetching)
+            .shown(UiText::WorkFetching, WorkRank::Requested)
             .in_slot(SERVER_COMMITS);
         cx.query(query, VcsMsg::ServerCommits);
     }

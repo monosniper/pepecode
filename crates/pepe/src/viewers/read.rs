@@ -4,14 +4,19 @@
 use super::msg::{AfterInstall, ViewersMsg};
 use super::pdf::{PdfTab, frame_in};
 use super::{
-    ArchiveTab, PictureTab, TabContent, ViewerTab, Viewers, content_rect, failure_text,
+    ArchiveTab, PictureTab, TabContent, ViewerTab, Viewers, content_rect, read_failure,
     read_result, read_slot,
 };
 use super::{msg, pdf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
 use crate::{
     exec::{
         Cx, ViewReader,
-        view::WorkIndicator,
+        view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     requirements::{
@@ -23,6 +28,7 @@ use crate::{
     texts::view::{Text, content_kind},
     widget::list::ListScroll,
 };
+
 use pepe_lib::{
     vcs::lfs::Pointer,
     viewers::{
@@ -30,11 +36,7 @@ use pepe_lib::{
         kind::ContentKind,
     },
 };
-use pepe_ui::picture::Picture;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use pepe_ui::{picture::Picture, text::UiText};
 
 /// Чтение содержимого.
 impl Viewers {
@@ -112,7 +114,7 @@ impl Viewers {
                 });
                 let query = query
                     .in_slot(slot)
-                    .indicator(WorkIndicator::ReadingVideoFrame);
+                    .shown(UiText::WorkReadingVideoFrame, WorkRank::Requested);
                 let path = path.to_owned();
                 cx.query(query, move |answer| ViewersMsg::VideoFrameReady {
                     path: path.clone(),
@@ -311,7 +313,7 @@ impl Viewers {
         };
         let (listing, target) = match answer {
             Answer::Fresh(it) | Answer::Cached(it) => it,
-            Answer::Failed => (Err(failure_text(path)), String::new()),
+            Answer::Failed => (Err(read_failure(path).into()), String::new()),
         };
         let is_failed = listing.is_err();
         archive_tab.listing = Some(listing.map(Arc::new));

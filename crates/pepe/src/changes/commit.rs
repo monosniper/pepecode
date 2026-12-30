@@ -5,7 +5,7 @@ use std::path::Path;
 use pepe_lib::infra::process::LOCAL_TIMEOUT;
 use pepe_ui::{
     git_status::GitStatus,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -16,7 +16,6 @@ use super::{
 use crate::{
     exec::{
         Cx, Reply,
-        view::WorkIndicator,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::{
@@ -180,7 +179,7 @@ impl Changes {
                 result => result,
             })
         });
-        let write = write.shown_as(WorkIndicator::Committing);
+        let write = write.shown_as(UiText::WorkCommitting);
         cx.ask::<Vcs>(write, COMMIT, move |reply| {
             ChangesMsg::Committed(request.clone(), reply)
         });
@@ -236,7 +235,9 @@ impl Changes {
 
     fn commit_created(&mut self, request: CommitRequest, cx: &mut Cx<Self>) {
         let subject = request.message.lines().next().unwrap_or_default();
-        cx.send(StatusMsg::Done(Phrase::Committed(&subject).to_string()));
+        cx.send(StatusMsg::Done(
+            Phrase::Committed(shown(subject)).to_string(),
+        ));
         // Пока шёл коммит, сообщение могли начать заново: чужое не стирается.
         if self.written_message().as_deref() == Some(&*request.message) {
             self.set_message(self.prefix.clone(), cx);
@@ -531,7 +532,7 @@ impl Changes {
                 self.edit_message(cx, |message, _, _, _| message.insert(text));
             }
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
         }
     }
 }

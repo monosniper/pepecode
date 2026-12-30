@@ -9,7 +9,7 @@ use std::{
 };
 
 use pepe_lib::{files::untitled::is_untitled, infra::util::name};
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use crate::session::msg::SessionMsg;
 use crate::{
@@ -101,7 +101,7 @@ fn rows_of(files: &FileRevisions) -> Vec<(&PathBuf, u64)> {
 
 /// Вопрос о безымянном тексте `path`, вкладку которого закрывают одну.
 fn untitled_request(path: &Path, line_count: usize) -> PopupRequest {
-    let title = Phrase::SaveUntitledQuestion(&name(path)).to_string();
+    let title = Phrase::SaveUntitledQuestion(shown(name(path))).to_string();
     let text = Phrase::UntitledWillBeLost { lines: line_count }.to_string();
 
     PopupRequest::Question(PopupQuestion {

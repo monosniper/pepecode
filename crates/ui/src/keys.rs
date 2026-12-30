@@ -304,6 +304,12 @@ impl Context {
     }
 }
 
+impl fmt::Display for Context {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 macro_rules! define_actions {
     ($($act:ident $id:literal $group:ident,)*) => {
         /// Действие, которое можно вызвать сочетанием клавиш.
@@ -498,6 +504,12 @@ impl KeyAction {
     /// Имя действия в интерфейсе.
     pub fn name(self) -> &'static str {
         text::act(self)
+    }
+}
+
+impl fmt::Display for KeyAction {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.name())
     }
 }
 

@@ -17,7 +17,7 @@ use pepe_lib::{
         project_locations,
     },
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, Wording, t};
 
 use super::{
     Nav,
@@ -119,7 +119,11 @@ impl Nav {
             return;
         };
         if let Some(reason) = text.server_refusal() {
-            return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&reason).to_string()));
+            return cx.send(StatusMsg::Show(
+                Wording::from(UiText::ServerNotAsked)
+                    .because(reason)
+                    .to_string(),
+            ));
         }
         self.serial += 1;
         self.locations_request = Some((self.serial, false));
@@ -190,7 +194,7 @@ impl Nav {
         cx: &mut Cx<Self>,
     ) {
         match reason {
-            NoAnswerReason::Failed(error) => cx.send(StatusMsg::Fail(error)),
+            NoAnswerReason::Failed(error) => cx.send(StatusMsg::Fail(error.into())),
             NoAnswerReason::Stale
                 if Self::shown_path(cx).is_some_and(|path| path == request.path) =>
             {

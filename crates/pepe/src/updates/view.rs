@@ -4,6 +4,7 @@ use pepe_lib::{
     files::untitled::is_untitled,
     updates::{changelog::Release, local_time::LocalTime},
 };
+use pepe_ui::text::Wording;
 
 use crate::{
     exec::{
@@ -39,7 +40,7 @@ pub enum UpdateStatusView {
     Checking,
     Latest(CheckTime),
     /// Проверка по кнопке не удалась, с причиной с маленькой буквы.
-    CheckFailed(String),
+    CheckFailed(Wording),
     Available {
         number: String,
         /// Изменения последней версии.
@@ -60,7 +61,7 @@ pub enum UpdateStatusView {
         warning: RestartWarning,
     },
     /// Обновить не удалось, с причиной с маленькой буквы.
-    UpdateFailed(String),
+    UpdateFailed(Wording),
 }
 
 /// Когда проверяли; `None` во `time` - часы не прочитаны.

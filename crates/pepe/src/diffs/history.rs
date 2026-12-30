@@ -24,7 +24,7 @@ use pepe_ui::{
     },
     git_status::GitStatus,
     keys::{KeyAction, Mods},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -180,7 +180,7 @@ impl History {
             self.title(),
             Phrase::CommitCount(self.rows.len()).to_string(),
         );
-        let footer = Phrase::HistoryOf(&name).to_string();
+        let footer = Phrase::HistoryOf(shown(name)).to_string();
         let view = HistoryView {
             title: &title,
             counter: if self.commits.is_some() { &counter } else { "" },
@@ -597,7 +597,7 @@ impl Diffs {
                 FieldOutcome::Edited
             }),
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
         }
     }
 
@@ -776,7 +776,9 @@ impl Diffs {
                 }
             }
             Some(CommitMenuItem::CopyHash) => {
-                cx.send(StatusMsg::Done(Phrase::CopiedText(&hash).to_string()));
+                cx.send(StatusMsg::Done(
+                    Phrase::CopiedText(shown(&hash)).to_string(),
+                ));
                 cx.copy(hash);
             }
             Some(CommitMenuItem::Pick) => cx.send(VcsMsg::PickCommit(hash)),

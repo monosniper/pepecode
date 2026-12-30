@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Editor, TextPosition};
-use pepe_ui::text::{Phrase, UiText};
+use pepe_ui::text::UiText;
 
 use super::{Texts, caret_target, msg::TextsMsg, open::ScrollMode};
 use crate::{
@@ -96,9 +96,7 @@ impl Texts {
             Ok(Some(clipboard_text)) => clipboard_text,
             Ok(None) => return,
             Err(error) => {
-                let error = Phrase::Clipboard(&error).to_string();
-
-                return cx.send(StatusMsg::Fail(error));
+                return cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into()));
             }
         };
         let path = &requested_target.path;

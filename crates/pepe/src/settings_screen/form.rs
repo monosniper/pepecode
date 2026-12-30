@@ -1,9 +1,12 @@
 //! Собирает строки разделов для показа, определяет место экрана под указателем и прокручивает
 //! колонку раздела.
 
-use pepe_ui::draw::parts::{
-    ConnectionsView, about_extent, about_span, connections_extent, connections_span, form_extent,
-    keys_extent,
+use pepe_ui::{
+    draw::parts::{
+        ConnectionsView, about_extent, about_span, connections_extent, connections_span,
+        form_extent, keys_extent,
+    },
+    text::t,
 };
 
 use crate::widget::with_measuring_pen;

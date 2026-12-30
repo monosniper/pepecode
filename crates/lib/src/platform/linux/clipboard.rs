@@ -2,6 +2,8 @@
 
 use std::ffi::c_void;
 
+use crate::{infra::failure::Failure, text::UiText};
+
 /// Ответы библиотеки, означающие "вставлять нечего", а не ошибку.
 const EMPTY_ANSWERS: [&str; 2] = ["selection is empty", "supported mime-type is not found"];
 
@@ -25,11 +27,11 @@ impl SystemClipboard {
     }
 
     /// Ждёт программу, которая держит текст; `None` - вставлять нечего. Зовёт только один поток.
-    pub fn load(&self) -> Result<Option<String>, String> {
+    pub fn load(&self) -> Result<Option<String>, Failure> {
         match self.0.load() {
             Ok(text) => Ok(Some(text)),
             Err(error) if EMPTY_ANSWERS.contains(&error.to_string().as_str()) => Ok(None),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(Failure::new(UiText::SystemError, error)),
         }
     }
 }

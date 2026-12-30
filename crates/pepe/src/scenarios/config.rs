@@ -70,7 +70,7 @@ fn code_size_reset_is_stored_in_the_file() {
         let text = settings_text(h);
         assert!(text.contains("theme = forest"), "{text}");
         assert_eq!(settings::parse(&text).0.code_size, Some(FONT_SIZE));
-        assert_eq!(h.indicator(), "");
+        assert_eq!(h.shown_work(), None);
         // После записи применяется весь файл, поэтому тема - из него.
         assert_eq!(theme_name(h), "forest");
     });

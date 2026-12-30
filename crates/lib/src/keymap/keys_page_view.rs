@@ -1,16 +1,18 @@
 //! Собирает вид вкладки "Клавиши" для отрисовки (`KeysView`): поле поиска, сегменты, строки
 //! действий с плашками и окошко записи с итогом и кнопками.
 
-use pepe_ui::draw::{
-    ChipState,
-    parts::{
-        CheckTone, KeyChipView, KeyLineView, KeyRow, KeySearch, KeysView, RecordPopup,
-        ShortcutCheckView,
+use pepe_ui::{
+    draw::{
+        ChipState,
+        parts::{
+            CheckTone, KeyChipView, KeyLineView, KeyRow, KeySearch, KeysView, RecordPopup,
+            ShortcutCheckView,
+        },
+        work_counts::{CountedLayout, count_layout},
     },
-    work_counts::{CountedLayout, count_layout},
+    keys::{Context, KeyAction, Mods},
+    text::{Phrase, UiText, shown, t},
 };
-use pepe_ui::keys::{Context, KeyAction, Mods};
-use pepe_ui::text::{Phrase, UiText, t};
 
 use super::keys_page::{
     ALL, ChipData, ERRORS, KeyLine, KeymapInfo, KeysPage, RecordedInput, SearchInput,
@@ -80,7 +82,7 @@ impl<F: SearchInput> KeysPage<F> {
                     .collect();
                 let problem = (info.problems.iter())
                     .find(|(failed_action, _)| failed_action == action)
-                    .map(|(_, problem)| problem.clone());
+                    .map(|(_, problem)| problem.to_string());
                 KeyLineView::Act(KeyRow {
                     name: action.name().to_owned(),
                     letters: letters.clone(),
@@ -105,7 +107,7 @@ impl<F: SearchInput> KeysPage<F> {
             }
         };
         let empty = match self.by_press().flatten() {
-            Some(shortcut) => Phrase::NothingOn(&shortcut).to_string(),
+            Some(shortcut) => Phrase::NothingOn(shown(shortcut)).to_string(),
             None => t(UiText::NothingFound).to_owned(),
         };
         let popup = self.popup().and_then(|popup| {
@@ -179,7 +181,7 @@ impl<F: SearchInput> KeysPage<F> {
             }
             Some(ShortcutCheck::Collision(conflicting_actions)) => (
                 CheckTone::Warn,
-                Phrase::ShortcutTakenBy(&super::keys_page::names(conflicting_actions)).to_string(),
+                Phrase::ShortcutTakenBy(conflicting_actions.as_slice().into()).to_string(),
                 String::new(),
             ),
             Some(ShortcutCheck::Overlap(reason)) => {

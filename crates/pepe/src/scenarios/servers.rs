@@ -4,9 +4,10 @@
 use pepe_core::TextPosition;
 use pepe_lib::{
     diag::Problem,
+    infra::failure::Failure,
     lsp::{LocationKind, Progress, SignatureTrigger},
 };
-use pepe_ui::text::Phrase;
+use pepe_ui::text::{Phrase, UiText, Wording};
 use serde_json::{Value, json};
 
 use super::{
@@ -17,7 +18,7 @@ use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
         ComponentId, Reply,
-        view::{Activity, WorkIndicator, WorkIndicators},
+        view::{WorkRank, WorkView},
     },
     servers::{
         msg::{
@@ -26,6 +27,7 @@ use crate::{
         },
         view::{LanguageServer, LanguageServerView, Problems, ServerState, TYPING_DELAY},
     },
+    status::view::shown_work,
     system::{ServerAnswer, ServerEvent},
     texts::{
         msg::TextsMsg,
@@ -82,19 +84,17 @@ fn rust_server_state(h: &Harness) -> Option<ServerState> {
     server_view(h, Language::Rust).map(|it| it.state)
 }
 
-fn activity(h: &Harness) -> Option<(WorkIndicator, Option<u64>)> {
-    let activity_view = (*h.see::<Activity>(&ComponentId::Servers)?)?;
-
-    Some((activity_view.indicator, activity_view.percent))
+/// Показанная работа: подпись и доля.
+fn labeled_work(h: &Harness) -> Option<(UiText, Option<u64>)> {
+    shown_work(&h.exec.views()).map(|work| (work.label, work.percent))
 }
 
 fn is_querying(h: &Harness) -> bool {
-    let indicators = h.see::<WorkIndicators>(&()).unwrap();
+    let is_waiting =
+        |work: &WorkView| work.label == UiText::WorkDefining && work.rank == WorkRank::Requested;
 
-    indicators
-        .iter()
-        .any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer)
-        || activity(h).is_some_and(|(indicator, _)| indicator == WorkIndicator::QueryingServer)
+    h.query_works().contains(&UiText::WorkDefining)
+        || h.works_of(ComponentId::Servers).iter().any(is_waiting)
 }
 
 fn send_progress(h: &mut Harness, kind: Progress, token: &str, percent: Option<u64>) {
@@ -254,12 +254,15 @@ fn only_the_signs_of_the_server_ask_for_the_parameters() {
 fn error_of_the_server_is_not_remembered_and_does_not_follow_the_saved_answer() {
     in_both_orders(FILES, |h| {
         open_rust_file(h);
-        h.answers(DEFINITION, Err("языковой сервер: занят"));
+        h.answers(DEFINITION, Err("занят"));
         ask_server(h, "a.rs", DEFINITION_QUESTION());
         h.settle();
         assert_eq!(
             refusal_reason(h),
-            Some(NoAnswerReason::Failed("языковой сервер: занят".into()))
+            Some(NoAnswerReason::Failed(Failure::new(
+                UiText::ServerRefused,
+                "занят"
+            )))
         );
         h.answers(DEFINITION, Ok(json!([])));
         let reply_count = received_replies(h).len();
@@ -533,10 +536,7 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
     in_both_orders(FILES, |h| {
         open_rust_file(h);
         send_progress(h, Progress::Begin, "чтение", Some(10));
-        assert_eq!(
-            activity(h),
-            Some((WorkIndicator::ScanningProject, Some(10)))
-        );
+        assert_eq!(labeled_work(h), Some((UiText::WorkIndexing, Some(10))));
         assert!(!server_view(h, Language::Rust).unwrap().project_indexed);
         for kind in [
             QuestionKind::Hover(text_position(0, 0)),
@@ -554,22 +554,19 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         h.settle();
         assert!(h.take_requests(DEFINITION).is_empty());
         assert_eq!(
-            activity(h),
-            Some((WorkIndicator::ScanningProject, Some(10))),
+            labeled_work(h),
+            Some((UiText::WorkIndexing, Some(10))),
             "чтение важнее"
         );
 
         send_progress(h, Progress::Begin, "ещё", Some(50));
         assert_eq!(
-            activity(h),
-            Some((WorkIndicator::ScanningProject, Some(10))),
+            labeled_work(h),
+            Some((UiText::WorkIndexing, Some(10))),
             "доля первой работы"
         );
         send_progress(h, Progress::Report, "чтение", None);
-        assert_eq!(
-            activity(h),
-            Some((WorkIndicator::ScanningProject, Some(10)))
-        );
+        assert_eq!(labeled_work(h), Some((UiText::WorkIndexing, Some(10))));
         send_progress(h, Progress::End, "чтение", None);
         h.work();
         assert_eq!(
@@ -581,13 +578,13 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         // Следующая индексация вопросов уже не задерживает, а значок вопроса к серверу показан
         // вместо её значка.
         assert!(is_querying(h));
-        assert_eq!(activity(h), None);
+        assert_eq!(labeled_work(h), Some((UiText::WorkDefining, None)));
         h.settle();
-        assert_eq!(activity(h), Some((WorkIndicator::IndexingUsages, Some(50))));
+        assert_eq!(labeled_work(h), Some((UiText::WorkReferencing, Some(50))));
         send_progress(h, Progress::Report, "ещё", Some(70));
-        assert_eq!(activity(h), Some((WorkIndicator::IndexingUsages, Some(70))));
+        assert_eq!(labeled_work(h), Some((UiText::WorkReferencing, Some(70))));
         send_progress(h, Progress::End, "ещё", None);
-        assert_eq!(activity(h), None);
+        assert_eq!(labeled_work(h), None);
         ask_server(h, "a.rs", QuestionKind::Hover(text_position(0, 0)));
         h.settle();
         assert_eq!(refusal_reason(h), None);
@@ -822,9 +819,9 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
     for (initialize_result, expected_message) in [
         (
             Some(refusal),
-            "языковой сервер: нет лицензии: Ctrl+B запустит его заново",
+            "языковой сервер ответил отказом: Ctrl+B запустит его заново",
         ),
-        (None, "не удалось запустить"),
+        (None, "не удалось запустить \"x\""),
     ] {
         in_both_orders(FILES, |h| {
             h.set_initialize_result(None);
@@ -834,7 +831,7 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
                 Some(refusal_result) => {
                     h.signal(|| ServerEvent::from_initialize(&mut refusal_result.clone()))
                 }
-                None => h.signal(|| ServerEvent::NotStarted("не удалось запустить".into())),
+                None => h.signal(|| ServerEvent::NotStarted(Phrase::NotStarted("x".into()).into())),
             }
             h.receive_all();
             h.fail_server_start(Language::Rust);
@@ -871,7 +868,7 @@ fn command_not_found_waits_for_the_request() {
     in_both_orders(FILES, |h| {
         h.no_server(Some("нет сети"));
         open_rust_file(h);
-        assert_eq!(h.notice().unwrap().0, "нет сети");
+        assert_eq!(h.notice().unwrap().0, "языковой сервер не готов");
         assert_eq!(
             (h.server_start_count(), rust_server_state(h)),
             (0, Some(ServerState::Waits))
@@ -920,8 +917,10 @@ fn server_is_not_shown_large_and_binary_files() {
         h.key("Ctrl+B");
         h.settle();
         let megabytes = Language::Rust.served_limit() >> 20;
-        let reason = Phrase::FileTooLargeForServer(megabytes).to_string();
-        let refusal = Phrase::ServerNotAsked(&reason).to_string();
+        let reason = Phrase::FileTooLargeForServer(megabytes);
+        let refusal = Wording::from(UiText::ServerNotAsked)
+            .because(reason)
+            .to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(refusal.as_str()));
         std::fs::write(h.path("c.rs"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.open("c.rs", false);

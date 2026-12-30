@@ -20,8 +20,8 @@ use crate::{
             Action, Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture,
         },
         view::{
-            Activity, ActivityView, Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Place,
-            PlaceId, PlaceView, Point, Project, Rect, WorkIndicator,
+            Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Place, PlaceId, PlaceView,
+            Point, Project, Rect, WorkRank, WorkView, Works,
         },
         views_from_state,
         work::{
@@ -230,10 +230,10 @@ pub enum ObserverProbeMsg {
     SendForeverOnWritten,
     /// Оформить текст.
     Decorate(PathBuf, Box<TextDecorations>),
-    /// Показать, чем занят чужой процесс; `None` - ничем.
-    ShowActivity(Option<ActivityView>),
-    /// Начать работу со значком; имя - место запроса.
-    StartWork(WorkIndicator, &'static str),
+    /// Показать работы, за которыми следит сам компонент.
+    ShowWorks(Vec<WorkView>),
+    /// Начать запрос с подписью; имя - место запроса.
+    StartWork(UiText, &'static str),
     /// Отменить работу на месте запроса с этим именем.
     CancelWork(&'static str),
     /// Спросить цвета кусков файла.
@@ -278,7 +278,7 @@ pub struct ObserverProbe {
     drawer: TrackedMap<Drawer>,
     screen: TrackedMap<Screen>,
     decorations: TrackedMap<ProbeDecorations>,
-    activity: TrackedMap<ProbeActivity>,
+    works: TrackedMap<ProbeWorks>,
     file_list: TrackedMap<FileList>,
     question_on_edit: Option<QuestionKind>,
     asked_revisions: BTreeMap<PathBuf, u64>,
@@ -334,7 +334,7 @@ struct Line;
 struct Drawer(Option<&'static str>);
 struct Screen;
 struct ProbeDecorations(TextDecorations);
-struct ProbeActivity(ActivityView);
+struct ProbeWorks(Vec<WorkView>);
 
 /// Строки списка и список с выбранной строкой.
 struct FileList(Vec<String>, List);
@@ -386,7 +386,7 @@ views_from_state! { ObserverProbe {
         Area(SCREEN),
         Place(PlaceId { area: SCREEN, parent: SCREEN }),
     }
-    activity: ProbeActivity[id: ()] => { Activity(ComponentId::ObserverProbe) }
+    works: ProbeWorks[id: ()] => { Works(ComponentId::ObserverProbe) }
     file_list: FileList[id: ()] => {
         PanelList(ComponentId::ObserverProbe),
         Area(AreaKey { component: ComponentId::ObserverProbe, area: AreaId::PanelList }),
@@ -528,9 +528,9 @@ impl ObserverProbe {
     }
 }
 
-impl ComputeView<Activity> for ProbeActivity {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Option<ActivityView> {
-        Some(self.0)
+impl ComputeView<Works> for ProbeWorks {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Vec<WorkView> {
+        self.0.clone()
     }
 }
 
@@ -723,12 +723,11 @@ impl Component for ObserverProbe {
                     .decorations
                     .insert(path, ProbeDecorations(*decorations), cx)
             }
-            ObserverProbeMsg::ShowActivity(Some(activity)) => {
-                _ = self.activity.insert((), ProbeActivity(activity), cx)
+            ObserverProbeMsg::ShowWorks(works) => {
+                _ = self.works.insert((), ProbeWorks(works), cx);
             }
-            ObserverProbeMsg::ShowActivity(None) => _ = self.activity.remove(&(), cx),
-            ObserverProbeMsg::StartWork(indicator, slot) => {
-                let query = Query::new(WorkQueue::Reads, |_| ()).indicator(indicator);
+            ObserverProbeMsg::StartWork(label, slot) => {
+                let query = Query::new(WorkQueue::Reads, |_| ()).shown(label, WorkRank::Requested);
                 cx.query(query.in_slot(RequestSlot::new(slot)), |_| {
                     ObserverProbeMsg::Nothing
                 });

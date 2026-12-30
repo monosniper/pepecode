@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use crate::{platform::ScriptSample, text::UiText};
+use crate::{infra::failure::Failure, platform::ScriptSample, text::UiText};
 
 /// Коды, с которыми оболочка сообщает, что программу нельзя запустить или что её нет.
 const NOT_STARTED: RangeInclusive<i32> = 126..=127;
@@ -22,7 +22,7 @@ pub const CHECK_SAMPLE: Option<ScriptSample> = Some(ScriptSample {
 });
 
 /// Программа и аргументы, которые выполняют команду оболочки `command`.
-pub fn command(command: &OsStr) -> Result<Vec<OsString>, String> {
+pub fn command(command: &OsStr) -> Result<Vec<OsString>, Failure> {
     Ok(vec!["sh".into(), "-c".into(), command.to_owned()])
 }
 

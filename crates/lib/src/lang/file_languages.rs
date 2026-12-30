@@ -16,7 +16,7 @@ use crate::{
         path_pattern::{PathPattern, PatternError, PatternSyntax, lowercase},
         untitled::is_untitled,
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown},
     viewers::markdown_page::is_own_page,
 };
 
@@ -45,22 +45,22 @@ pub enum RuleProblem {
 
 impl RuleProblem {
     /// Причина словами.
-    pub fn text(&self) -> String {
+    pub fn wording(&self) -> Wording {
         let text = match self {
             RuleProblem::Pattern(PatternError::Empty) => UiText::EmptyPattern,
             RuleProblem::Pattern(PatternError::BadPart) => UiText::BadPatternPart,
             RuleProblem::Pattern(PatternError::UnclosedSet) => UiText::UnclosedPatternSet,
             RuleProblem::Pattern(PatternError::EmptySet) => UiText::EmptyPatternSet,
             RuleProblem::Pattern(PatternError::ReversedRange(start, end)) => {
-                return Phrase::ReversedPatternRange(start, end).to_string();
+                return Phrase::ReversedPatternRange(shown(start), shown(end)).into();
             }
             RuleProblem::NoLanguage => UiText::RuleWithoutLanguage,
             RuleProblem::UnknownLanguage(name) => {
-                return Phrase::NoSuchLanguage(name).to_string();
+                return Phrase::NoSuchLanguage(shown(name)).into();
             }
         };
 
-        t(text).to_owned()
+        text.into()
     }
 }
 

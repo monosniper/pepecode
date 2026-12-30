@@ -1,8 +1,11 @@
 //! Почему обновление не удалось.
 
-use std::{fmt, io};
+use std::io;
 
-use crate::text::{Phrase, UiText, t};
+use crate::{
+    infra::failure::Failure,
+    text::{Phrase, UiText},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum UpdateError {
@@ -20,14 +23,14 @@ pub enum UpdateError {
     NoCurl,
     NoSpace,
     /// Каталог закрыт для записи; причина от системы.
-    NoAccess(String),
+    NoAccess(Failure),
     /// Новая версия не запустилась на этой системе.
-    DoesNotStart(String),
+    DoesNotStart(Failure),
     /// Другая установка долго не кончается.
     Busy,
     /// Загрузку отменили.
     Cancelled,
-    Other(String),
+    Other(Failure),
 }
 
 impl From<io::Error> for UpdateError {
@@ -35,38 +38,31 @@ impl From<io::Error> for UpdateError {
         match error.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => UpdateError::NoSpace,
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
-                UpdateError::NoAccess(error.to_string())
+                UpdateError::NoAccess(Failure::new(UiText::VersionsNotWritable, error))
             }
-            _ => UpdateError::Other(error.to_string()),
+            _ => UpdateError::Other(error.into()),
         }
     }
 }
 
-/// Причина словами, без точки в конце.
-impl fmt::Display for UpdateError {
-    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
-        let text = match self {
+/// Почему не вышло, без точки в конце.
+impl From<UpdateError> for Failure {
+    fn from(error: UpdateError) -> Self {
+        let text = match error {
+            UpdateError::NoConnection(host) => return Phrase::NoConnectionTo(host.into()).into(),
+            UpdateError::NoAccess(failure) | UpdateError::Other(failure) => return failure,
+            UpdateError::DoesNotStart(failure) => return failure.of(UiText::VersionDoesNotStart),
             UpdateError::NotConfigured => UiText::UpdatesNotConfigured,
             UpdateError::NotInstalled => UiText::NotInstalledVersion,
-            UpdateError::NoConnection(host) => {
-                return write!(out, "{}", Phrase::NoConnectionTo(host));
-            }
             UpdateError::BadSignature => UiText::BadUpdateSignature,
             UpdateError::BadDescription => UiText::BadUpdateDescription,
             UpdateError::BadArchive => UiText::ChecksumMismatch,
             UpdateError::NoCurl => UiText::NoCurl,
             UpdateError::NoSpace => UiText::NoDiskSpace,
-            UpdateError::NoAccess(error) => {
-                return write!(out, "{}", Phrase::VersionsNotWritable(error));
-            }
-            UpdateError::DoesNotStart(error) => {
-                return write!(out, "{}", Phrase::VersionDoesNotStart(error));
-            }
             UpdateError::Busy => UiText::UpdateIsBusy,
             UpdateError::Cancelled => UiText::UpdateCancelled,
-            UpdateError::Other(error) => return out.write_str(error),
         };
 
-        out.write_str(t(text))
+        text.into()
     }
 }

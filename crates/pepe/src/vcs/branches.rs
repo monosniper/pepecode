@@ -33,7 +33,7 @@ use crate::{
         input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{
             Area, AreaId, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, OpenCause,
-            Place, PlaceView, Point, Project, Rect, Window, WorkIndicator,
+            Place, PlaceView, Point, Project, Rect, Window, WorkRank,
         },
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -191,7 +191,7 @@ impl Vcs {
         let dependency = crate::exec::work::DependsOn::File(self.root.clone());
         let query = query
             .cached_for(dependency, cache_key)
-            .indicator(WorkIndicator::LoadingBranches);
+            .shown(UiText::WorkBranching, WorkRank::Requested);
         cx.query(query.in_slot(REMOTE_BRANCHES), move |answer| {
             VcsMsg::RemoteBranches(remote.clone(), answer)
         });
@@ -354,7 +354,7 @@ impl Vcs {
             }
             Ok(Some(clip)) => self.form_pasted(number, &clip.text, cx),
             Ok(None) => {}
-            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
         }
     }
 

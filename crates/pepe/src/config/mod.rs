@@ -17,6 +17,7 @@ use pepe_lib::{
         SettingsScope, SettingsWrite, code_size,
     },
     files::disk::save::is_not_found,
+    infra::failure::Failure,
     infra::{
         dirs::{expand_home, shorten_home},
         panics::internal_error,
@@ -28,7 +29,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{CodeFontChoice, FONT_SIZE, Scale, UiStyle},
     keys::ShortcutLabels,
-    text::{LanguageChoice, Phrase, UiText, t},
+    text::{LanguageChoice, Phrase, UiText, Wording, shown, t},
 };
 use view::{
     ChangedFoldersSetting, CheckSettings, CheckSettingsView, CodeFontSetting, CurrentSettings,
@@ -626,12 +627,12 @@ impl Config {
 
     /// Первую ошибку разбора показывает в строке статуса, остальные и незнакомые ключи пишет в
     /// журнал.
-    fn report_problems(problems: Vec<String>, unknown_keys: &[String], cx: &mut Cx<Self>) {
+    fn report_problems(problems: Vec<Wording>, unknown_keys: &[Wording], cx: &mut Cx<Self>) {
         for problem in problems.iter().skip(1).chain(unknown_keys) {
             log!("{problem}");
         }
         if let Some(problem) = problems.into_iter().next() {
-            cx.send(StatusMsg::Show(problem));
+            cx.send(StatusMsg::Show(problem.to_string()));
         }
     }
 
@@ -681,7 +682,9 @@ impl Config {
         file.pending_saves = file.pending_saves.saturating_sub(1);
         match reply {
             Reply::Answered(DiskReply::Settings(Ok(text))) => file.saved_text = Some(text),
-            Reply::Answered(DiskReply::Settings(Err(error))) => cx.send(StatusMsg::Fail(error)),
+            Reply::Answered(DiskReply::Settings(Err(error))) => {
+                cx.send(StatusMsg::Fail(error.into()));
+            }
             Reply::Answered(DiskReply::ClosedFile(_)) | Reply::Withdrawn | Reply::ServiceReset => {}
         }
         if file.pending_saves > 0 {
@@ -728,7 +731,7 @@ impl Config {
         };
         settings.code_size = Some(size);
         self.set_settings(settings, cx);
-        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
+        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(shown(size)).to_string()));
         self.save_values(vec![("code_size".into(), Some(size.to_string()))], cx);
     }
 
@@ -863,11 +866,7 @@ impl Config {
             match system.read_settings(&file) {
                 Ok(text) => Ok(Some(text)),
                 Err(error) if is_not_found(&error) => Ok(missing.clone()),
-                Err(error) => {
-                    let (path, error) = (&file.display(), &error);
-
-                    Err(Phrase::NotRead { path, error }.to_string())
-                }
+                Err(error) => Err(Failure::from(error).of(Phrase::NotRead(shown(file.display())))),
             }
         });
         cx.query(query.in_slot(slots(scope).1), move |answer| {
@@ -880,7 +879,7 @@ impl Config {
     fn file_reread(
         &mut self,
         (scope, apply_count): (SettingsScope, u64),
-        answer: Answer<Result<Option<String>, String>>,
+        answer: Answer<Result<Option<String>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let file = self.file(scope);
@@ -893,7 +892,7 @@ impl Config {
             }
             Answer::Fresh(Ok(None)) | Answer::Cached(Ok(None)) => {}
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                cx.send(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error.into()));
             }
             Answer::Failed => cx.send(StatusMsg::Fail(internal_error().into())),
         }

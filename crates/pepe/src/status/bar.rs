@@ -17,14 +17,14 @@ use pepe_ui::{
 
 use super::{
     languages::LANGUAGES_AREA,
-    view::{NoticeView, STATUS_AREA, work_label},
+    view::{NoticeView, STATUS_AREA},
 };
 use crate::{
     config::view::Language,
     exec::{
         ViewReader,
         input::HitSpot,
-        view::{ActivityView, Area, Point, Project, Rect, WorkIndicator},
+        view::{Area, Point, Project, Rect, WorkLook, WorkView},
     },
     panes::view::ShownFiles,
     search::view::Prompt,
@@ -68,7 +68,7 @@ pub(super) struct Bar<'a> {
     text_summary: TextSummary,
     notice: Option<&'a NoticeView>,
     /// Идущая работа и кадр вращения её значка.
-    work_indicator: Option<(ActivityView, usize)>,
+    work_indicator: Option<(WorkView, usize)>,
     /// Метка об обновлении; стоит справа перед сведениями о тексте.
     update_mark: Option<&'a UpdateMark>,
     /// Что под указателем.
@@ -243,7 +243,7 @@ impl<'a> Bar<'a> {
     pub(super) fn new(
         rect: PixelRect,
         notice: Option<&'a NoticeView>,
-        indicator: Option<(ActivityView, usize)>,
+        indicator: Option<(WorkView, usize)>,
         views: &ViewReader<'a>,
     ) -> Self {
         let text_summary = TextSummary::for_shown_file(views).unwrap_or_default();
@@ -486,12 +486,12 @@ impl<'a> Bar<'a> {
     fn paint_work_indicator(
         &self,
         out: &mut DrawList,
-        activity: ActivityView,
+        activity: WorkView,
         spinner_frame: usize,
         (left, limit): (f32, f32),
     ) -> f32 {
         let (ui, muted) = (self.style.scale.ui, self.style.theme.muted);
-        if activity.indicator == WorkIndicator::PullingLfs {
+        if activity.look == WorkLook::Download {
             return self.paint_download(out, activity, (left, limit));
         }
         let (from, sweep) = match activity.percent {
@@ -514,7 +514,7 @@ impl<'a> Bar<'a> {
         let percent_width = percent.as_ref().map_or(0.0, |percent| {
             4.0 * ui + (self.fonts).width(Face::Small, percent, self.style.scale)
         });
-        let label = (Face::Caption, work_label(activity.indicator));
+        let label = (Face::Caption, t(activity.label));
         let label_edges = (label_left, limit - percent_width);
         let right = label_left + self.write_within(out, label, label_edges, muted);
         if let Some(percent) = &percent {
@@ -528,7 +528,7 @@ impl<'a> Bar<'a> {
     fn paint_download(
         &self,
         out: &mut DrawList,
-        activity: ActivityView,
+        activity: WorkView,
         (left, limit): (f32, f32),
     ) -> f32 {
         let (scale, height) = (self.style.scale, self.area.height);
@@ -539,7 +539,7 @@ impl<'a> Bar<'a> {
         let percent_label = format!("{percent}%");
         let (width, bar_height) = (DOWNLOAD_BAR.0 * scale.ui, scale.size(DOWNLOAD_BAR.1));
         let percent_width = self.fonts.width(Face::Small, &percent_label, scale);
-        let label = (Face::Caption, work_label(activity.indicator));
+        let label = (Face::Caption, t(activity.label));
         let label_edges = (left, limit - width - percent_width - 2.0 * gap);
         left += self.write_within(out, label, label_edges, color) + gap;
         let rows = ((height as i32 - bar_height as i32) / 2, bar_height);

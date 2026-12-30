@@ -9,7 +9,11 @@ use std::{
     time::Duration,
 };
 
-use crate::{files::RestoreError, text::Phrase};
+use crate::{
+    files::RestoreError,
+    infra::failure::Failure,
+    text::{Phrase, UiText, shown},
+};
 
 /// Читает шрифты системы из каталогов ОС по правилам `fontdb`. Читаются заголовки всех файлов
 /// шрифтов, поэтому вызывать её из UI-потока нельзя.
@@ -21,20 +25,16 @@ pub fn system_fonts() -> pepe_ui::draw::FontDatabase {
 }
 
 /// Открывает `target` (файл или ссылку) программой по умолчанию и не ждёт её завершения.
-pub fn open(target: &OsStr) -> Result<(), String> {
+pub fn open(target: &OsStr) -> Result<(), Failure> {
     debug_log!("run", "открыть {}", target.display());
-    open::that_detached_with_timeout(target, Duration::ZERO).map_err(|error| error.to_string())
+    open::that_detached_with_timeout(target, Duration::ZERO)
+        .map_err(|error| Failure::from(error).of(UiText::LinkNotOpened))
 }
 
 /// Убирает `path` в корзину; возвращает метку для `restore`, если корзина её даёт.
-pub fn trash(path: &Path) -> Result<Option<OsString>, String> {
-    trash::delete(path).map_err(|reason| {
-        Phrase::TrashFailed {
-            path: &path.display(),
-            reason: &reason,
-        }
-        .to_string()
-    })?;
+pub fn trash(path: &Path) -> Result<Option<OsString>, Failure> {
+    trash::delete(path)
+        .map_err(|error| Failure::new(Phrase::NotTrashed(shown(path.display())), error))?;
 
     // Метка - путь файла со сведениями об убранном; у только что убранного он самый новый.
     let modified = |id: &OsString| fs::metadata(id).and_then(|file| file.modified()).ok();
@@ -64,7 +64,8 @@ fn trash_ids(path: &Path) -> Vec<OsString> {
 /// Возвращает файл с меткой `id` из корзины на прежнее место.
 #[cfg(not(target_os = "macos"))]
 pub fn restore(id: &OsStr) -> Result<(), RestoreError> {
-    let failed = |error: trash::Error| RestoreError::Failed(error.to_string());
+    let failed =
+        |error: trash::Error| RestoreError::Failed(Failure::new(UiText::SystemError, error));
     let items = trash::os_limited::list().map_err(failed)?;
     let item = (items.into_iter())
         .find(|item| item.id == id)
@@ -81,5 +82,5 @@ fn trash_ids(_: &Path) -> Vec<OsString> {
 
 #[cfg(target_os = "macos")]
 pub fn restore(_: &OsStr) -> Result<(), RestoreError> {
-    Err(RestoreError::Failed(t(UiText::Unsupported).into()))
+    Err(RestoreError::Failed(UiText::Unsupported.into()))
 }

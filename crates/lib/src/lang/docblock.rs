@@ -4,7 +4,7 @@
 
 use crate::{
     lang::syntax::Language,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 /// Разметка Markdown описания объявления в строке `declaration`: докблока или строчных комментариев
@@ -432,7 +432,7 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
     let mut parts: Vec<String> = Vec::new();
     for tag in tags.iter().filter(|tag| tag.name == "deprecated") {
         parts.push(
-            Phrase::Deprecated(&single_line(&tag.text))
+            Phrase::Deprecated(shown(single_line(&tag.text)))
                 .to_string()
                 .trim_end()
                 .to_owned(),

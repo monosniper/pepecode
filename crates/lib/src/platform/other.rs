@@ -11,11 +11,16 @@ use std::{
 };
 
 use super::{FileChange, SaveDialog, WatchScope};
-use crate::infra::proxy::Proxy;
-use crate::text::{Phrase, UiText, t};
+use crate::{
+    infra::{failure::Failure, proxy::Proxy},
+    text::{Phrase, UiText, t},
+};
 
 fn unsupported() -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, t(UiText::Unsupported))
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        Failure::from(UiText::Unsupported),
+    )
 }
 
 /// Менеджер пакетов; здесь ставить программы средствами системы нечем.
@@ -35,7 +40,7 @@ pub fn package_installer(_: &str) -> Option<Vec<OsString>> {
 
 /// Хранилища секретов нет, и поставить его нельзя.
 pub mod secrets {
-    use crate::text::{UiText, t};
+    use crate::{infra::failure::Failure, text::UiText};
 
     pub const PROGRAM: Option<&str> = None;
 
@@ -43,16 +48,16 @@ pub mod secrets {
         false
     }
 
-    pub fn read(_: &str) -> Result<Option<String>, String> {
+    pub fn read(_: &str) -> Result<Option<String>, Failure> {
         Ok(None)
     }
 
-    pub fn save(_: &str, _: &str) -> Result<(), String> {
-        Err(t(UiText::Unsupported).into())
+    pub fn save(_: &str, _: &str) -> Result<(), Failure> {
+        Err(UiText::Unsupported.into())
     }
 
-    pub fn remove(_: &str) -> Result<(), String> {
-        Err(t(UiText::Unsupported).into())
+    pub fn remove(_: &str) -> Result<(), Failure> {
+        Err(UiText::Unsupported.into())
     }
 }
 
@@ -63,15 +68,12 @@ pub mod shell {
         path::Path,
     };
 
-    use crate::{
-        platform::ScriptSample,
-        text::{UiText, t},
-    };
+    use crate::{infra::failure::Failure, platform::ScriptSample, text::UiText};
 
     pub const CHECK_SAMPLE: Option<ScriptSample> = None;
 
-    pub fn command(_: &OsStr) -> Result<Vec<OsString>, String> {
-        Err(t(UiText::Unsupported).into())
+    pub fn command(_: &OsStr) -> Result<Vec<OsString>, Failure> {
+        Err(UiText::Unsupported.into())
     }
 
     pub fn is_failure(_: i32) -> bool {
@@ -113,8 +115,8 @@ impl SystemClipboard {
 
     pub fn store(&self, _: String) {}
 
-    pub fn load(&self) -> Result<Option<String>, String> {
-        Err(t(UiText::Unsupported).into())
+    pub fn load(&self) -> Result<Option<String>, Failure> {
+        Err(UiText::Unsupported.into())
     }
 }
 
@@ -138,7 +140,7 @@ pub const SYSTEM: Option<&str> = None;
 
 /// Показывает системное окно сохранения и ждёт ответа, поэтому вызывать её из UI-потока нельзя.
 /// `None` - пользователь отказался.
-pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, String> {
+pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, Failure> {
     let mut window = rfd::FileDialog::new()
         .set_title(t(UiText::SaveDialogTitle))
         .set_file_name(&dialog.name);
@@ -151,7 +153,7 @@ pub fn choose_save_path(dialog: &SaveDialog) -> Result<Option<PathBuf>, String> 
 
 /// Показывает системное окно выбора директории и ждёт ответа, поэтому вызывать её из UI-потока
 /// нельзя. `None` - пользователь отказался.
-pub fn choose_folder() -> Result<Option<PathBuf>, String> {
+pub fn choose_folder() -> Result<Option<PathBuf>, Failure> {
     let window = rfd::FileDialog::new().set_title(t(UiText::OpenFolder));
 
     Ok(window.pick_folder())
@@ -159,8 +161,9 @@ pub fn choose_folder() -> Result<Option<PathBuf>, String> {
 
 /// Показывает системное окно выбора файла программы `program` и ждёт ответа, поэтому вызывать её из
 /// UI-потока нельзя. `None` - пользователь отказался.
-pub fn choose_program(program: &str) -> Result<Option<PathBuf>, String> {
-    let window = rfd::FileDialog::new().set_title(Phrase::ChooseProgram(&program).to_string());
+pub fn choose_program(program: &str) -> Result<Option<PathBuf>, Failure> {
+    let window =
+        rfd::FileDialog::new().set_title(Phrase::ChooseProgram(program.into()).to_string());
 
     Ok(window.pick_file())
 }
@@ -170,7 +173,7 @@ pub fn choose_program(program: &str) -> Result<Option<PathBuf>, String> {
 pub struct Watcher;
 
 impl Watcher {
-    pub fn start(_: Proxy<Result<(Vec<FileChange>, bool), String>>) -> io::Result<Self> {
+    pub fn start(_: Proxy<Result<(Vec<FileChange>, bool), Failure>>) -> io::Result<Self> {
         Err(unsupported())
     }
 
@@ -285,8 +288,8 @@ pub fn local_time(_: Duration) -> Result<String, String> {
     Err(t(UiText::Unsupported).into())
 }
 
-pub fn sha256(_: &Path, _: Duration) -> Result<String, String> {
-    Err(t(UiText::Unsupported).into())
+pub fn sha256(_: &Path, _: Duration) -> Result<String, Failure> {
+    Err(UiText::Unsupported.into())
 }
 
 pub fn mode(_: &Path) -> io::Result<u32> {

@@ -3,8 +3,11 @@
 use std::{thread, time::Duration};
 
 use crate::{
-    infra::process::{LOCAL_TIMEOUT, call, run},
-    text::Phrase,
+    infra::{
+        failure::Failure,
+        process::{LOCAL_TIMEOUT, call, run},
+    },
+    text::{Phrase, UiText},
     vcs::{merge_requests::gitlab_answer, tokens::token},
 };
 
@@ -41,7 +44,7 @@ pub enum TokenStatus {
     /// GitLab не ответил, поэтому о токене ничего не известно.
     Unchecked {
         mask: String,
-        error: String,
+        failure: Failure,
     },
 }
 
@@ -103,10 +106,10 @@ fn token_status(host: &str, is_configured: bool) -> TokenStatus {
     let token = match token(host, is_configured) {
         Ok(Some(token)) => token,
         Ok(None) => return TokenStatus::Missing,
-        Err(error) => {
+        Err(failure) => {
             let mask = "…".to_owned();
 
-            return TokenStatus::Unchecked { mask, error };
+            return TokenStatus::Unchecked { mask, failure };
         }
     };
     let mask = masked(&token);
@@ -122,7 +125,11 @@ fn token_status(host: &str, is_configured: bool) -> TokenStatus {
 fn status_of(mask: String, answer: Result<(u16, String), String>) -> TokenStatus {
     let (code, body) = match answer {
         Ok(answer) => answer,
-        Err(error) => return TokenStatus::Unchecked { mask, error },
+        Err(error) => {
+            let failure = Failure::new(UiText::GitlabNoAnswer, error);
+
+            return TokenStatus::Unchecked { mask, failure };
+        }
     };
     let body = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
     match (code, body.get("active").and_then(|it| it.as_bool())) {
@@ -135,7 +142,7 @@ fn status_of(mask: String, answer: Result<(u16, String), String>) -> TokenStatus
         (200, Some(false)) | (401 | 403, _) => TokenStatus::Refused { mask },
         _ => TokenStatus::Unchecked {
             mask,
-            error: Phrase::HttpStatus(code).to_string(),
+            failure: Phrase::HttpStatus(code).into(),
         },
     }
 }

@@ -14,7 +14,7 @@ use pepe_ui::{
         parts::{ButtonKind, Focus, ModalLayout},
     },
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -210,8 +210,8 @@ pub(super) fn question_view(
     let focus = state.focus(question.primary);
     let note = match focus {
         Focus::Row(_) => Phrase::RowNotButton {
-            enter: &style.keys.get(KeyAction::ListAccept),
-            tab: &style.keys.get(KeyAction::FocusNext),
+            enter: shown(style.keys.get(KeyAction::ListAccept)),
+            tab: shown(style.keys.get(KeyAction::FocusNext)),
         }
         .to_string(),
         Focus::Button(_) => String::new(),

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_lib::config::settings::SettingsScope;
+use pepe_lib::{config::settings::SettingsScope, infra::failure::Failure};
 use pepe_ui::draw::CodeFontInfo;
 
 use crate::{
@@ -19,7 +19,7 @@ pub enum SettingsScreenMsg {
     /// Открыть правила "шаблон пути → язык" проекта или общие.
     ShowFileRules(SettingsScope),
     /// Браузер открыл ссылку или не смог.
-    LinkOpened(Answer<Result<(), String>>),
+    LinkOpened(Answer<Result<(), Failure>>),
     /// Узел GitLab из адреса удалённого этого проекта.
     RemoteRead(Option<PathBuf>, Answer<Option<String>>),
     /// Подключение к этому узлу GitLab проверено.
@@ -27,9 +27,9 @@ pub enum SettingsScreenMsg {
     /// Подключение к GitHub проверено.
     GithubChecked(Answer<GithubCheck>),
     /// Токен записан в связку ключей или не записался.
-    TokenSaved(u64, Answer<Result<(), String>>),
+    TokenSaved(u64, Answer<Result<(), Failure>>),
     /// Токен этого узла убран из связки ключей или остался в ней.
-    TokenForgotten(String, Answer<Result<(), String>>),
+    TokenForgotten(String, Answer<Result<(), Failure>>),
     /// Установка программы связки ключей закончилась.
     KeyringInstalled(Answer<InstallResult>),
     /// Моноширинные шрифты системы с этим номером набора (`Fonts::system_version`).

@@ -15,7 +15,7 @@ use crate::{
         file_undo::{FileOpResult, UndoStep, describe, fingerprint},
     },
     infra::util::name,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 pub fn read(dir: &Path) -> io::Result<Vec<DiskEntry>> {
@@ -61,23 +61,23 @@ pub fn refusal(path: &Path, error: &io::Error) -> String {
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into());
     match error.kind() {
-        io::ErrorKind::AlreadyExists => Phrase::Exists(&name).to_string(),
+        io::ErrorKind::AlreadyExists => Phrase::Exists(shown(name)).to_string(),
         io::ErrorKind::PermissionDenied => t(UiText::NoWriteRights).into(),
         _ => error.to_string(),
     }
 }
 
 /// Название действия `action` над `path` для отмены и строки статуса.
-pub fn act(action: UiText, path: &Path) -> String {
+pub fn act(action: UiText, path: &Path) -> Wording {
     Phrase::Act {
         act: action,
-        name: &name(path),
+        name: name(path).into(),
     }
-    .to_string()
+    .into()
 }
 
 /// Название переноса, переименования или копирования (`copy`) пар `pairs`.
-pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> String {
+pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> Wording {
     match (copy, pairs) {
         (true, _) => describe(UiText::ActCopying, pairs),
         (false, [(old_path, new_path)]) if old_path.parent() == new_path.parent() => {
@@ -138,14 +138,14 @@ pub fn rename_path(old_path: PathBuf, new_path: PathBuf) -> Result<Transfer, Str
 }
 
 /// Название удаления путей `paths`.
-pub fn trashed_what(paths: &[PathBuf]) -> String {
+pub fn trashed_what(paths: &[PathBuf]) -> Wording {
     match paths {
         [path] => act(UiText::ActDeleting, path),
         _ => Phrase::ActCount {
             act: UiText::ActDeleting,
             count: paths.len(),
         }
-        .to_string(),
+        .into(),
     }
 }
 
@@ -161,11 +161,11 @@ pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, Str
                 id,
             }),
             Ok(None) => {
-                let message = || Phrase::NoTrashUndo(&name(&path)).to_string();
+                let message = || Phrase::NoTrashUndo(shown(name(&path))).to_string();
                 notice.get_or_insert_with(message);
             }
             Err(error) => {
-                errors.push(error);
+                errors.push(error.into());
                 continue;
             }
         }

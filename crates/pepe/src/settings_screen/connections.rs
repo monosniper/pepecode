@@ -10,7 +10,7 @@ use pepe_ui::{
         ConnectionPart, ConnectionResult, ConnectionTone, ConnectionValue, ConnectionsView,
         Control, GithubView, SettingRow, TokenNotice, TokenView,
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::{
@@ -35,8 +35,7 @@ pub(super) struct GitlabState<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum KeyringInstall {
     Running,
-    /// Не удалась по этой причине; бывает пустой.
-    Failed(String),
+    Failed(Wording),
     /// Поставить можно только из терминала: команда скопирована.
     InTerminal,
 }
@@ -44,8 +43,8 @@ pub(super) enum KeyringInstall {
 /// Чего не сделала связка ключей и почему.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum TokenError {
-    NotSaved(String),
-    NotForgotten(String),
+    NotSaved(Wording),
+    NotForgotten(Wording),
 }
 
 /// Строка под полем токена: идущая установка, её отказ или нехватка программы связки ключей
@@ -71,10 +70,10 @@ pub(super) fn token_notice(
             None,
         ),
         (Some(KeyringInstall::Failed(error)), Some(program)) => fails(
-            Phrase::PackageNotInstalled {
-                package: &package.unwrap_or(&program.name),
-                error,
-            }
+            Wording::from(Phrase::PackageNotInstalled(shown(
+                package.unwrap_or(&program.name),
+            )))
+            .because(error.clone())
             .to_string(),
             UiText::Repeat,
         ),
@@ -83,17 +82,21 @@ pub(super) fn token_notice(
         }
         (_, Some(program)) => fails(
             Phrase::KeyringNeeds {
-                program: &program.name,
-                install: &program.install,
+                program: shown(&program.name),
+                install: shown(&program.install),
             }
             .to_string(),
             UiText::Install,
         ),
         (_, None) => notice(
             ConnectionTone::Fails,
-            match error? {
-                TokenError::NotSaved(error) => Phrase::TokenNotSaved(error).to_string(),
-                TokenError::NotForgotten(error) => Phrase::TokenNotForgotten(error).to_string(),
+            {
+                let (text, reason) = match error? {
+                    TokenError::NotSaved(reason) => (UiText::TokenNotSaved, reason),
+                    TokenError::NotForgotten(reason) => (UiText::TokenNotForgotten, reason),
+                };
+
+                Wording::from(text).because(reason.clone()).to_string()
             },
             None,
         ),
@@ -178,9 +181,11 @@ fn token_result(token: Option<&TokenStatus>) -> ConnectionResult {
         Some(TokenStatus::Refused { .. }) => {
             (ConnectionTone::Fails, t(UiText::TokenRefused).to_owned())
         }
-        Some(TokenStatus::Unchecked { error, .. }) => (
+        Some(TokenStatus::Unchecked { failure, .. }) => (
             ConnectionTone::Fails,
-            Phrase::TokenNotChecked(error).to_string(),
+            Wording::from(UiText::TokenNotChecked)
+                .because(failure.text.clone())
+                .to_string(),
         ),
     };
 
@@ -212,7 +217,7 @@ fn ssh_check(
         ),
         Some(Ok(user)) => (
             ConnectionTone::Works,
-            Phrase::SshWorks(user).to_string(),
+            Phrase::SshWorks(shown(user)).to_string(),
             UiText::Connected,
         ),
         Some(Err(error)) => {
@@ -245,9 +250,10 @@ fn github_view(check: Option<&GithubCheck>) -> GithubView {
             ConnectionTone::Checking,
             t(UiText::ConnectionChecking).to_owned(),
         ),
-        Some(GhLogin::SignedIn(login)) => {
-            (ConnectionTone::Works, Phrase::GhSignedIn(login).to_string())
-        }
+        Some(GhLogin::SignedIn(login)) => (
+            ConnectionTone::Works,
+            Phrase::GhSignedIn(shown(login)).to_string(),
+        ),
         Some(GhLogin::SignedOut) => (ConnectionTone::Quiet, t(UiText::GhSignedOut).to_owned()),
         Some(GhLogin::NotInstalled) => {
             (ConnectionTone::Quiet, t(UiText::GhNotInstalled).to_owned())

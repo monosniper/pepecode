@@ -8,6 +8,12 @@ use crate::{exec::Msg, system::System};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SubscriptionId(u64);
 
+impl From<SubscriptionId> for u64 {
+    fn from(id: SubscriptionId) -> Self {
+        id.0
+    }
+}
+
 /// Откуда подписка берёт значения.
 pub trait SubscriptionSource: Send + 'static {
     type Item: Send + 'static;

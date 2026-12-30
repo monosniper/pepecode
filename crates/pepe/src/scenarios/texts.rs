@@ -5,7 +5,7 @@ use pepe_core::{FileEncoding, TextPosition};
 use pepe_ui::{
     draw::parts::Tone,
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{UiText, Wording, t},
 };
 
 use super::harness::{ClipboardFailure, Harness, in_both_orders};
@@ -114,23 +114,23 @@ fn two_pastes_in_a_row_both_land() {
 fn clipboard_error_is_reported_as_it_is() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        let assert_error = |h: &Harness, error: &str| {
-            let message = Phrase::Clipboard(&error).to_string();
-            assert_eq!(h.notice(), Some((&*message, Tone::Error)));
+        let assert_error = |h: &Harness, reason: UiText| {
+            let message = Wording::from(UiText::Clipboard).because(reason);
+            assert_eq!(h.notice(), Some((&*message.to_string(), Tone::Error)));
         };
         h.break_clipboard(ClipboardFailure::Error("дисплей закрыт"));
         h.key("Ctrl+V");
         h.work();
-        assert_error(h, "дисплей закрыт");
+        assert_error(h, UiText::SystemError);
         h.key("Ctrl+F");
         h.key("Ctrl+V");
         h.work();
-        assert_error(h, "дисплей закрыт");
+        assert_error(h, UiText::SystemError);
         h.key("Esc");
         h.break_clipboard(ClipboardFailure::Panic);
         h.key("Ctrl+V");
         h.work();
-        assert_error(h, t(UiText::ClipboardStopped));
+        assert_error(h, UiText::ClipboardStopped);
         assert_eq!(h.text("a.txt"), FILES[0].1);
     });
 }

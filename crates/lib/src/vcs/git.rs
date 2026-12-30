@@ -74,7 +74,13 @@ pub fn launch(
 ) -> Result<ProcessOutput, String> {
     let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
 
-    process::run("git", &arguments, Some(directory), None, limit)
+    Ok(process::run(
+        "git",
+        &arguments,
+        Some(directory),
+        None,
+        limit,
+    )?)
 }
 
 /// Текстовый вывод служебной команды git `arguments` в каталоге `directory` со сроком `limit`.
@@ -84,12 +90,14 @@ pub fn run(
     limit: Duration,
 ) -> Result<String, String> {
     let guarded_arguments = guarded_arguments(directory, arguments, limit);
-    let output = guarded_arguments.and_then(|(guarded_arguments, limit)| {
-        process::call("git", &guarded_arguments, Some(directory), None, limit).map_err(Into::into)
-    });
+    let output = guarded_arguments
+        .map_err(String::from)
+        .and_then(|(guarded_arguments, limit)| {
+            process::call("git", &guarded_arguments, Some(directory), None, limit)
+        });
     let name = (arguments.get(command_index(arguments))).map_or(OsStr::new(""), AsRef::as_ref);
 
-    output.map_err(|error| format!("git {}: {}", name.display(), String::from(error)))
+    output.map_err(|error| format!("git {}: {}", name.display(), error))
 }
 
 /// То же, что `run`, но вывод возвращается байтами.
@@ -117,7 +125,7 @@ pub fn output_in_repository(
         Ok(output) => Ok(Some(output)),
         Err(OutputError::Refused(_)) => Ok(None),
         Err(OutputError::Failed(_)) if !is_installed() => Ok(None),
-        Err(OutputError::Failed(error)) => Err(error),
+        Err(OutputError::Failed(failure)) => Err(failure.into()),
     }
 }
 

@@ -22,7 +22,7 @@ use crate::system::{ClipboardRead, ClipboardText, System};
 pub(super) use delivery::Delivery;
 use pepe_ui::{
     draw::{DrawList, Fonts, UiStyle},
-    text::{UiText, t},
+    text::UiText,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]

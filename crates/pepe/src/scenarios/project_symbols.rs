@@ -336,7 +336,7 @@ fn refusal_and_death_of_the_server_are_told_in_the_window() {
         h.answers(METHOD, Err("занят"));
         type_and_pause(h, "run");
         h.settle();
-        assert!(shows(h, "занят"));
+        assert!(shows(h, t(UiText::ServerRefused)));
         h.answers(METHOD, Ok(json!([])));
         type_and_pause(h, "x");
         h.settle();

@@ -18,7 +18,7 @@ use pepe_ui::{
             ScopeListView, ScopeRow, ScopeSpot, scope_row_edges,
         },
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{Search, msg::SearchMsg, paint, view::SCOPE_LIST};
@@ -177,7 +177,7 @@ fn directory_rows(
     let (parent, typed_name) = split_typed(typed_path);
     let title = match parent {
         "" => t(UiText::ProjectRoot).to_owned(),
-        parent => Phrase::InsideDirectory(parent).to_string(),
+        parent => Phrase::InsideDirectory(shown(parent)).to_string(),
     };
     let mut rows = vec![Row::Title(title)];
     let completions = directories.completions(typed_path);

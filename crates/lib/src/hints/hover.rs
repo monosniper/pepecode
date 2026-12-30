@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use lsp_types::{HoverContents, MarkedString};
-use pepe_ui::text::Phrase;
+use pepe_ui::text::{Phrase, shown};
 
 use crate::lang::{
     languages::LinePattern,
@@ -123,7 +123,7 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             .filter(|char| !is_emoji(*char))
             .collect();
         let line_text = match source_line.trim_start().starts_with('\u{1F4E6}') {
-            true => Phrase::Package(&line_text.trim()).to_string(),
+            true => Phrase::Package(shown(line_text.trim())).to_string(),
             false => line_text,
         };
         let line_text = line_text.trim_end();

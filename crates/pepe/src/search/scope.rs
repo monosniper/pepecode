@@ -10,7 +10,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::parts::{DIRECTORY_FIELD, MASK_FIELD, ScopeSpot, ScopeView},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -114,8 +114,8 @@ impl ScopeFields {
         let path = (directory.as_ref()).map(|directory| directory.path.to_string_lossy());
 
         Phrase::SearchScope {
-            directory: path.as_deref().map(|path| (path, self.is_nested)),
-            mask: &self.active_mask(),
+            directory: path.as_deref().map(|path| (path.into(), self.is_nested)),
+            mask: shown(self.active_mask()),
         }
         .to_string()
     }

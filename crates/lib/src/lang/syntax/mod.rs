@@ -7,8 +7,6 @@ use std::{collections::HashMap, sync::Arc};
 use pepe_core::Snapshot;
 use tree_sitter::{Parser, Query};
 
-use crate::text::{UiText, t};
-
 mod byte_edits;
 mod custom_parsers;
 mod declarations;
@@ -22,6 +20,7 @@ pub use super::{
     language_chain::LanguageChain,
     languages::{Language, MAX_HIGHLIGHTED_SIZE},
 };
+use crate::{infra::failure::Failure, text::UiText};
 use custom_parsers::gettext;
 pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
 pub use structure::Folds;
@@ -30,8 +29,8 @@ pub use syntax_tree::{PreviousParse, SyntaxTree, parse_snapshot};
 /// Грамматика языка и её запросы подсветки по порядку предпочтения: сначала правила из описания
 /// языка, затем правила самой грамматики. Правило, которое не подходит к версии грамматики, не
 /// собирается - тогда подсветка берёт правила грамматики.
-fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2]), String> {
-    let rules = language.grammar().ok_or(t(UiText::NoGrammar))?;
+fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2]), Failure> {
+    let rules = language.grammar().ok_or(UiText::NoGrammar)?;
     let (grammar, grammar_highlights) = crate::lang::grammars::load(rules.name)?;
 
     Ok((grammar, highlight_sources(rules, &grammar_highlights)))
@@ -56,15 +55,15 @@ fn highlight_sources(rules: &GrammarRules, grammar_highlights: &str) -> [String;
 fn highlight_query(
     grammar: &tree_sitter::Language,
     sources: &[String; 2],
-) -> Result<Query, String> {
-    let mut failure = String::new();
+) -> Result<Query, Failure> {
+    let mut refusal = String::new();
     let query = sources.iter().find_map(|source| {
         Query::new(grammar, source)
-            .map_err(|error| failure = error.to_string())
+            .map_err(|error| refusal = error.to_string())
             .ok()
     });
 
-    query.ok_or(failure)
+    query.ok_or_else(|| Failure::new(UiText::HighlightRulesRefused, refusal))
 }
 
 /// Проверяет, что из правил языка `language` и правил `grammar_highlights` рядом с грамматикой
@@ -73,8 +72,8 @@ pub fn check_highlights(
     language: Language,
     grammar: &tree_sitter::Language,
     grammar_highlights: &str,
-) -> Result<(), String> {
-    let rules = language.grammar().ok_or(t(UiText::NoGrammar))?;
+) -> Result<(), Failure> {
+    let rules = language.grammar().ok_or(UiText::NoGrammar)?;
 
     highlight_query(grammar, &highlight_sources(rules, grammar_highlights)).map(drop)
 }
@@ -152,12 +151,12 @@ impl Injections {
 }
 
 impl Grammar {
-    fn new(language: Language) -> Result<Self, String> {
+    fn new(language: Language) -> Result<Self, Failure> {
         let (grammar, sources) = load_grammar(language)?;
         let mut parser = Parser::new();
         parser
             .set_language(&grammar)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Failure::new(UiText::GrammarRefused, error))?;
         let query = highlight_query(&grammar, &sources)?;
         let classes = query
             .capture_names()
@@ -175,7 +174,7 @@ impl Grammar {
 }
 
 /// Грамматики языков; каждая готовится, когда встретился первый текст на её языке.
-pub type Grammars = HashMap<Language, Result<Grammar, String>>;
+pub type Grammars = HashMap<Language, Result<Grammar, Failure>>;
 
 /// Итог разбора текста для окна.
 #[derive(Debug)]
@@ -192,7 +191,7 @@ pub fn parse(
     grammars: &mut Grammars,
     languages: impl Into<LanguageChain>,
     text: &[u8],
-) -> Result<ParseResult, String> {
+) -> Result<ParseResult, Failure> {
     let languages = languages.into();
     match parse_without_grammar(languages.main(), text) {
         Some(result) => Ok(result),

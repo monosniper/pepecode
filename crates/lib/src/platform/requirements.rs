@@ -14,10 +14,10 @@ use super::{
     install_hint, package_installer, package_of, system_package,
 };
 use crate::{
-    infra::process::ProcessOutput,
+    infra::{failure::Failure, process::ProcessOutput},
     lang::{grammars, syntax::Language},
     lsp::registry::{self, Install, ServerOverride},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 /// Страница установки cargo и rustup.
@@ -41,7 +41,7 @@ pub enum Purpose {
 #[derive(Debug, PartialEq)]
 pub enum InstallResult {
     Done,
-    Failed(String),
+    Failed(Failure),
     /// Поставить можно только из терминала этой командой.
     Terminal(String),
 }
@@ -96,16 +96,18 @@ impl MissingRequirement {
             installable,
             purpose,
         } = self;
-        let name_text = match installable {
-            Installable::Package { program, .. } => program.to_owned(),
+        let subject = match installable {
+            Installable::Package { program, .. } => program.into(),
             Installable::Server(name) => name.into(),
-            Installable::Grammar(name) => Phrase::GrammarOf(&grammars::file_name(name)).to_string(),
+            Installable::Grammar(name) => {
+                shown(Phrase::GrammarOf(shown(grammars::file_name(name))))
+            }
             Installable::Program(program) | Installable::Rust(program) => program.into(),
         };
 
         Phrase::NeedFor {
-            purpose: &purpose_text(purpose),
-            subject: &name_text,
+            purpose: purpose_text(purpose).into(),
+            subject,
         }
         .to_string()
     }
@@ -118,7 +120,7 @@ impl MissingRequirement {
         match (terminal, installable) {
             (Some(command), _) => (command.to_owned(), t(UiText::RunInTerminal)),
             (None, Installable::Package { package, .. }) => (
-                Phrase::SystemPackage(&package).to_string(),
+                Phrase::SystemPackage(shown(package)).to_string(),
                 t(UiText::PackageNote),
             ),
             (None, Installable::Program(program)) => {
@@ -249,15 +251,15 @@ pub fn mark_installed(requirements: &mut [Requirement], installable: Installable
     }
 }
 
-fn purpose_text(purpose: Purpose) -> String {
+fn purpose_text(purpose: Purpose) -> Wording {
     match purpose {
-        Purpose::Archive(extension) => Phrase::ForArchives(&extension).to_string(),
-        Purpose::Video => t(UiText::ForVideo).into(),
-        Purpose::Git => t(UiText::ForGit).into(),
-        Purpose::Lfs => t(UiText::ForLfs).into(),
-        Purpose::Download => t(UiText::ForDownload).into(),
-        Purpose::Server(title) => Phrase::ForServer(&title).to_string(),
-        Purpose::Highlight(title) => Phrase::ForHighlight(&title).to_string(),
+        Purpose::Archive(extension) => Phrase::ForArchives(extension.into()).into(),
+        Purpose::Video => UiText::ForVideo.into(),
+        Purpose::Git => UiText::ForGit.into(),
+        Purpose::Lfs => UiText::ForLfs.into(),
+        Purpose::Download => UiText::ForDownload.into(),
+        Purpose::Server(title) => Phrase::ForServer(title.into()).into(),
+        Purpose::Highlight(title) => Phrase::ForHighlight(title.into()).into(),
     }
 }
 
@@ -271,7 +273,7 @@ pub fn install(installable: Installable) -> InstallResult {
             install_hint(program, Some(package)),
         ),
         Installable::Program(program) => {
-            return InstallResult::Failed(install_hint(program, None));
+            return InstallResult::Failed(Phrase::InstallProgram(program.into()).into());
         }
         Installable::Grammar(_) => {
             let command = (tool("python3").zip(grammars_script()))
@@ -293,21 +295,24 @@ pub fn install(installable: Installable) -> InstallResult {
 
 /// Итог установки по тому, чем кончилась её программа. Пакет (`is_package`) ставит система от имени
 /// администратора: остановить её по сроку редактор не может.
-fn install_result(outcome: Result<ProcessOutput, String>, is_package: bool) -> InstallResult {
+fn install_result(outcome: Result<ProcessOutput, Failure>, is_package: bool) -> InstallResult {
     match outcome {
         Ok(result) if result.success => InstallResult::Done,
         Ok(result) => {
             let last_line = |text: &str| text.trim().lines().last().map(str::to_owned);
             let message = last_line(&result.error_output).or_else(|| last_line(&result.output));
 
-            InstallResult::Failed(message.unwrap_or_else(|| match result.code {
-                Some(code) => Phrase::ExitCode(code).to_string(),
-                None => t(UiText::ProcessKilled).to_owned(),
-            }))
+            let text: Wording = match result.code {
+                Some(code) => Phrase::ExitCode(code).into(),
+                None => UiText::ProcessKilled.into(),
+            };
+
+            InstallResult::Failed(Failure::new(text, message.unwrap_or_default()))
         }
-        Err(error) if is_package => {
-            InstallResult::Failed(Phrase::InstallMayGoOn(&error).to_string())
-        }
+        Err(Failure { text, detail }) if is_package => InstallResult::Failed(Failure {
+            text: Phrase::InstallMayGoOn(text.into()).into(),
+            detail,
+        }),
         Err(error) => InstallResult::Failed(error),
     }
 }
@@ -336,16 +341,16 @@ mod tests {
         let program = installable_program("own-tool");
         assert_eq!(program, Installable::Program("own-tool"));
         assert!(!program.is_installed_by_editor());
-        let hint = Phrase::InstallProgram(&"own-tool").to_string();
+        let hint = Phrase::InstallProgram("own-tool".into());
         let missing_requirement = MissingRequirement {
             installable: program,
             purpose: Purpose::Git,
         };
         assert_eq!(
             missing_requirement.dialog_text(None),
-            (hint.clone(), t(UiText::ManualInstallNote))
+            (hint.to_string(), t(UiText::ManualInstallNote))
         );
-        assert_eq!(install(program), InstallResult::Failed(hint));
+        assert_eq!(install(program), InstallResult::Failed(hint.into()));
     }
 
     /// `target/release/pepe` и `target/<система>/release/pepe` собраны из одних исходников.
@@ -367,15 +372,17 @@ mod tests {
 
     #[test]
     fn unstopped_installation_of_a_package_is_not_called_over() {
-        let failed = |is_package| match install_result(Err("нет ответа".into()), is_package)
-        {
-            InstallResult::Failed(message) => message,
-            other => panic!("{other:?}"),
+        let failed = |is_package| {
+            let outcome = Err(Phrase::NoAnswerIn("1".into()).into());
+            match install_result(outcome, is_package) {
+                InstallResult::Failed(failure) => failure.to_string(),
+                other => panic!("{other:?}"),
+            }
         };
-        assert_eq!(failed(false), "нет ответа");
+        assert_eq!(failed(false), "нет ответа за 1 с");
         assert_eq!(
             failed(true),
-            "нет ответа; установка могла продолжиться без редактора"
+            "нет ответа за 1 с; установка могла продолжиться без редактора"
         );
     }
 
@@ -391,12 +398,16 @@ mod tests {
             };
 
             match install_result(Ok(result), true) {
-                InstallResult::Failed(message) => message,
+                InstallResult::Failed(failure) => failure,
                 other => panic!("{other:?}"),
             }
         };
-        assert_eq!(failed("раз\nнет места\n"), "нет места");
-        assert_eq!(failed(""), Phrase::ExitCode(7).to_string());
+        let text = Phrase::ExitCode(7);
+        assert_eq!(
+            failed("раз\nнет места\n"),
+            Failure::new(text.clone(), "нет места")
+        );
+        assert_eq!(failed(""), text.into());
     }
 
     /// Программы Rust системным пакетом не ставятся, но без них сервер не поставить.

@@ -753,7 +753,7 @@
 @ disk/check.rs
 -                self.conflicts.remove(&path, cx);
                  if let Some(error) = error {
-                     let (path, error) = (&path.display(), &error);
+                     let failure = error.of(Phrase::NotRead(shown(path.display())));
 
 # exec_and_disk.3.45 сброс Texts не снимает отложенное закрытие
 @ unsaved_changes/mod.rs
@@ -913,7 +913,7 @@
 
 # exec_and_disk.4.07 взятое пишет отметку проверки файлов на диске
 @ disk/check.rs
-             cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
+             cx.send(StatusMsg::Fail(failure.into()));
          }
 +if let DiskState::ForeignContent { stamp, .. } = &disk_state {
 +conflict.disk_stamp = Some(*stamp);

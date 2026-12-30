@@ -5,7 +5,7 @@ use std::fs;
 
 use pepe_ui::{
     draw::parts::{Focus, Tone},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -115,10 +115,8 @@ fn changed_file_that_is_not_read_is_reported_once_or_asked_about_with_edits() {
         h.watched(&["a.rs"]);
         h.settle();
         let path = h.path("a.rs");
-        let error = Phrase::NotRead {
-            path: &path.display(),
-            error: &"нет прав",
-        };
+        let error =
+            Wording::from(Phrase::NotRead(shown(path.display()))).because(UiText::NoPermission);
         assert_eq!(h.notice(), Some((&*error.to_string(), Tone::Error)));
         assert_eq!((h.text("a.rs"), h.questions()), ("alpha\n".into(), 0));
         assert_eq!(h.reads(), read_count + 1);

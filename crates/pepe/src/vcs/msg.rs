@@ -4,12 +4,15 @@ use std::{
     sync::Arc,
 };
 
-use pepe_lib::vcs::{
-    merge_requests::{InfoRefusal, PreparedRequest, RequestInfo},
-    remotes::{RemoteBranch, Remotes},
-    repository::{Commit, LocalBranch, Operation},
-    stop::StopSignal,
-    unfinished_update::UpdateProgress,
+use pepe_lib::{
+    infra::failure::Failure,
+    vcs::{
+        merge_requests::{InfoRefusal, PreparedRequest, RequestInfo},
+        remotes::{RemoteBranch, Remotes},
+        repository::{Commit, LocalBranch, Operation},
+        stop::StopSignal,
+        unfinished_update::UpdateProgress,
+    },
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -19,7 +22,7 @@ use super::view::{ReviewedCommit, ReviewedFile};
 use crate::{
     exec::{
         Msg, QuestionId, Reply, Responder,
-        view::{OpenCause, WorkIndicator},
+        view::{OpenCause, WorkId, WorkLook},
         work::Answer,
     },
     popup::msg::PopupAnswer,
@@ -117,10 +120,10 @@ pub enum VcsMsg {
     /// Спросивший отменил запись.
     WriteWithdrawn(QuestionId),
     /// Ход записи с этим номером в процентах.
-    WriteProgress(u64, usize),
-    WriteFinished(u64, Answer<WriteResult>),
+    WriteProgress(WorkId, usize),
+    WriteFinished(WorkId, Answer<WriteResult>),
     /// Загрузка кончилась, и запись с этим номером начала менять репозиторий.
-    ChangeStarted(u64),
+    ChangeStarted(WorkId),
     /// Остановить идущую загрузку или отправку.
     StopWrite,
     /// Пришло, не прервано ли прежнее обновление ветки; после ответа делается само действие.
@@ -136,7 +139,7 @@ pub enum VcsMsg {
     /// Пришли коммиты сервера, которых нет в ветке, и сколько их всего.
     ServerCommits(Answer<Result<(Vec<Commit>, usize), String>>),
     /// Страница открыта программой системы или не открылась.
-    LinkOpened(Answer<Result<(), String>>),
+    LinkOpened(Answer<Result<(), Failure>>),
     /// Прочитанное из буфера обмена - окошку с этим номером.
     Pasted(u64, ClipboardRead),
     /// Колесо над шапкой или подвалом панели файлов: прокручивает список запроса.
@@ -202,9 +205,11 @@ type WriteFn = Box<dyn FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Se
 /// оставила бы их недописанными.
 pub struct GitWrite {
     /// Подпись в строке статуса; `None` - работа короткая, и её не показывают.
-    pub indicator: Option<WorkIndicator>,
+    pub label: Option<UiText>,
     /// Подпись первого шага, если она другая.
-    pub first_indicator: Option<WorkIndicator>,
+    pub first_label: Option<UiText>,
+    /// Как рисуется ход.
+    pub look: WorkLook,
     /// Меняет ли она файлы рабочей копии.
     pub changes_files: bool,
     /// Первый шаг, который можно прервать.
@@ -220,8 +225,9 @@ pub(super) const CHANGE_STARTED: usize = 101;
 impl GitWrite {
     fn with(stoppable_step: Option<WriteFn>, change: Option<WriteFn>) -> Self {
         GitWrite {
-            indicator: None,
-            first_indicator: None,
+            label: None,
+            first_label: None,
+            look: WorkLook::Ring,
             changes_files: false,
             stoppable_step,
             ends_when_sent: false,
@@ -255,15 +261,15 @@ impl GitWrite {
         }
     }
 
-    /// Ставит перед записью загрузку `run` с подписью `indicator`. Её можно прервать, и если она не
+    /// Ставит перед записью загрузку `run` с подписью `label`. Её можно прервать, и если она не
     /// удалась или остановлена, запись не начинается.
     pub fn after_download(
         self,
-        indicator: WorkIndicator,
+        label: UiText,
         run: impl FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send + 'static,
     ) -> Self {
         GitWrite {
-            first_indicator: Some(indicator),
+            first_label: Some(label),
             stoppable_step: Some(Box::new(run)),
             ..self
         }
@@ -315,9 +321,17 @@ impl GitWrite {
         }
     }
 
-    pub fn shown_as(self, indicator: WorkIndicator) -> Self {
+    pub fn shown_as(self, label: UiText) -> Self {
         GitWrite {
-            indicator: Some(indicator),
+            label: Some(label),
+            ..self
+        }
+    }
+
+    /// Рисует ход загрузкой: значок, полоса, проценты.
+    pub fn drawn_as_download(self) -> Self {
+        GitWrite {
+            look: WorkLook::Download,
             ..self
         }
     }
@@ -332,7 +346,7 @@ impl GitWrite {
 
 impl fmt::Debug for GitWrite {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "GitWrite({:?})", self.indicator)
+        write!(f, "GitWrite({:?})", self.label)
     }
 }
 
@@ -533,7 +547,7 @@ mod tests {
 
     #[test]
     fn only_the_download_can_be_stopped() {
-        let write = || GitWrite::new(step(20)).after_download(WorkIndicator::Fetching, step(10));
+        let write = || GitWrite::new(step(20)).after_download(UiText::WorkFetching, step(10));
         let stopped = Ok(UserResult::Stopped);
         assert_eq!(run(write(), 0), (done(), vec![10, CHANGE_STARTED, 20]));
         assert_eq!(run(write(), 10), (stopped.clone(), vec![10]));
@@ -551,7 +565,7 @@ mod tests {
 
             done()
         };
-        let write = GitWrite::new(step(20)).after_download(WorkIndicator::Fetching, download);
+        let write = GitWrite::new(step(20)).after_download(UiText::WorkFetching, download);
         assert_eq!(run(write, 10), (Ok(UserResult::Stopped), vec![10]));
     }
 

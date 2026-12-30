@@ -17,7 +17,7 @@ use pepe_ui::{
         },
     },
     keys::KeyAction,
-    text::{Phrase, UiText},
+    text::{Phrase, UiText, shown},
 };
 
 use super::*;
@@ -180,10 +180,10 @@ impl FileLanguageList {
             .flat_map(|group| group.items);
         let (title, plain_text) = match &self.stage {
             Stage::ThisFile { .. } => (
-                Phrase::OnlyThisFile(&name(&self.path)).to_string(),
+                Phrase::OnlyThisFile(shown(name(&self.path))).to_string(),
                 Some(LanguageItem::PlainText),
             ),
-            Stage::Rule(pattern) => (Phrase::AlwaysOpen(pattern).to_string(), None),
+            Stage::Rule(pattern) => (Phrase::AlwaysOpen(shown(pattern)).to_string(), None),
         };
 
         vec![LanguageGroup {
@@ -429,7 +429,7 @@ impl Status {
             }
             Ok(None) => {}
             Err(error) => {
-                let message = Phrase::Clipboard(&error).to_string();
+                let message = error.of(UiText::Clipboard).into();
                 self.show_notice(message, Tone::Error, cx);
             }
         }

@@ -446,7 +446,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
         h.click_at(link_point, Button::Left);
         h.settle();
         assert_eq!(h.browsed_links(), ["https://example.org"]);
-        let opening_message = Phrase::Opening(&"https://example.org").to_string();
+        let opening_message = Phrase::Opening("https://example.org".into()).to_string();
         assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(opening_message));
         let drag_end = label_point(h, "a.md", " и словом.", 0.5);
         h.advance_and_wake(DOUBLE_CLICK_TIME);

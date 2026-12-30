@@ -19,7 +19,7 @@ use pepe_ui::{
             is_zoom_disabled,
         },
     },
-    text::{CountNoun, Phrase, UiText, t},
+    text::{CountNoun, Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -187,7 +187,7 @@ impl ArchiveTab {
         facts.extend(bytes.map(size));
         if let Some(Ok(listing)) = &self.listing {
             facts.push(Phrase::Count(CountNoun::Files, listing.count).to_string());
-            facts.push(Phrase::AfterUnpack(&size(listing.size)).to_string());
+            facts.push(Phrase::AfterUnpack(shown(size(listing.size))).to_string());
         }
 
         facts.join(" · ")

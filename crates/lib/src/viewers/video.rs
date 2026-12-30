@@ -4,8 +4,11 @@
 use std::{ffi::OsStr, path::Path, time::Duration};
 
 use super::program_error;
-use crate::text::{UiText, t};
-use crate::{infra::process::output, viewers::picture::Picture};
+use crate::{
+    infra::{failure::Failure, process::output},
+    text::UiText,
+    viewers::picture::Picture,
+};
 
 /// Сколько ждать ffprobe и ffmpeg: на битом или сетевом файле они могут зависнуть.
 const VIDEO_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -22,7 +25,7 @@ pub fn is_video(path: &Path) -> bool {
 }
 
 /// Кадр видео и строка сведений ("2:35 · h264"). Вызывать не из UI-потока.
-pub fn open(path: &Path) -> Result<(Picture, String), String> {
+pub fn open(path: &Path) -> Result<(Picture, String), Failure> {
     let video = path.as_os_str();
     let probe_command = ["ffprobe", "-v", "error", "-select_streams", "v:0"].map(OsStr::new);
     let probe_options = [
@@ -42,7 +45,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         None,
         VIDEO_TOOL_TIMEOUT,
     )
-    .map_err(|error| program_error(error.into(), "ffprobe"))?;
+    .map_err(|error| program_error(error, "ffprobe"))?;
     let text = String::from_utf8_lossy(&probe_output);
     let field_value = |key: &str| {
         text.lines()
@@ -71,12 +74,13 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         None,
         VIDEO_TOOL_TIMEOUT,
     )
-    .map_err(|error| program_error(error.into(), "ffmpeg"))?;
+    .map_err(|error| program_error(error, "ffmpeg"))?;
     if frame.is_empty() {
-        return Err(t(UiText::FfmpegNoFrame).into());
+        return Err(UiText::FfmpegNoFrame.into());
     }
     let decode_frame = || crate::viewers::picture::png(&frame);
-    let picture = crate::infra::panics::guarded(t(UiText::VideoFrameNotParsed), decode_frame)?;
+    let picture = crate::infra::panics::guarded("", decode_frame)
+        .map_err(|error| Failure::new(UiText::VideoFrameNotParsed, error))?;
     let info = [duration_text(duration), codec]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -109,7 +113,7 @@ mod tests {
     use std::process::{Command, Stdio};
 
     use super::*;
-    use crate::infra::util::write_program;
+    use crate::{infra::util::write_program, text::Phrase};
 
     #[test]
     fn package_is_named_only_for_a_missing_program() {
@@ -123,16 +127,19 @@ mod tests {
         let programs = std::path::PathBuf::from(std::env::var_os("PATH").unwrap());
         let error = || open(Path::new("a.mp4")).unwrap_err();
         let package = "(пакет ffmpeg)";
-        assert!(error().contains(package), "нет ffprobe");
+        assert!(error().to_string().contains(package), "нет ffprobe");
         write_program(
             &programs.join("ffprobe"),
             "echo 'видео повреждено' >&2; exit 1",
         );
-        assert!(error().ends_with("видео повреждено"), "{}", error());
+        let failed = |program: &str, message: &str| {
+            Failure::new(Phrase::ProgramFailed(program.into()), message)
+        };
+        assert_eq!(error(), failed("ffprobe", "видео повреждено"));
         write_program(&programs.join("ffprobe"), "echo duration=2");
-        assert!(error().contains(package), "нет ffmpeg");
+        assert!(error().to_string().contains(package), "нет ffmpeg");
         write_program(&programs.join("ffmpeg"), "echo 'кадра нет' >&2; exit 1");
-        assert!(error().ends_with("кадра нет"), "{}", error());
+        assert_eq!(error(), failed("ffmpeg", "кадра нет"));
     }
 
     #[test]

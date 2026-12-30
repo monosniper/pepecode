@@ -6,6 +6,7 @@ use crate::{
     popup::msg::PopupAnswer,
     system::{InstallResult, Installable, Requirement},
 };
+use pepe_lib::infra::failure::Failure;
 
 /// О чём спрашивают.
 #[derive(Clone, Debug)]
@@ -55,5 +56,5 @@ pub enum RequirementsMsg {
     DialogAnswered(Reply<PopupAnswer>),
     /// Установка с этим номером закончилась.
     Installed(u64, work::Answer<InstallResult>),
-    Browsed(work::Answer<Result<(), String>>),
+    Browsed(work::Answer<Result<(), Failure>>),
 }

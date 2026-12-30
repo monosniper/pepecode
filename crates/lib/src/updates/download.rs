@@ -12,9 +12,9 @@ use std::{
 
 use super::{Description, UpdateError};
 use crate::{
-    infra::{process, process_log::ProcessLog},
+    infra::{failure::Failure, process, process_log::ProcessLog},
     platform::{self, own_group},
-    text::{UiText, t},
+    text::{Phrase, UiText},
 };
 
 /// Как часто сообщается ход загрузки и проверяется, нужна ли она ещё.
@@ -51,8 +51,11 @@ pub(super) fn refusal(code: Option<i32>, message: &str, url: &str) -> UpdateErro
         Some(TOO_LARGE) => UpdateError::BadArchive,
         // Узел не нашёлся (5, 6), не ответил (7, 28, 52) или связь оборвалась (18, 55, 56).
         Some(5 | 6 | 7 | 18 | 28 | 52 | 55 | 56) => UpdateError::NoConnection(host_of(url)),
-        Some(_) => UpdateError::Other(last_line.unwrap_or(t(UiText::NoExplanation)).into()),
-        None => UpdateError::Other(t(UiText::DownloadKilled).into()),
+        Some(_) => UpdateError::Other(Failure::new(
+            Phrase::ProgramFailed("curl".into()),
+            last_line.unwrap_or_default(),
+        )),
+        None => UpdateError::Other(UiText::DownloadKilled.into()),
     }
 }
 

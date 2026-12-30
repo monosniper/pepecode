@@ -1,7 +1,10 @@
 //! Запись нескольких файлов, когда один из них записать нельзя, изменения снаружи перед записью и
 //! паника `Disk` во время записи.
 
-use pepe_lib::platform::{mode, set_mode};
+use pepe_lib::{
+    infra::failure::Failure,
+    platform::{mode, set_mode},
+};
 use pepe_ui::text::{UiText, t};
 
 use super::harness::{BOUND_SHORTCUT, Harness, WriteFailure, in_both_orders};
@@ -50,7 +53,7 @@ fn write_refused_by_the_disk_keeps_the_edits_and_tells_why() {
             h.fail_writes(Some(failure));
             h.key("Ctrl+S");
             h.settle();
-            let reason = failure.error().to_string();
+            let reason = Failure::from(failure.error()).to_string();
             assert!(
                 h.notice().is_some_and(|(text, _)| text.contains(&reason)),
                 "{reason}: {:?}",
@@ -83,7 +86,7 @@ fn refused_watch_is_told_and_the_focus_finds_the_change() {
         h.refuse_watch("предел подписок");
         h.open("ro/b.rs", false);
         let (text, _) = h.notice().expect("сообщение об отказе");
-        assert!(text.contains("предел подписок"), "{text}");
+        assert_eq!(text, t(UiText::NotWatched));
         h.focus_window(false);
         h.rewrite("ro/b.rs", "снаружи\n");
         h.focus_window(true);

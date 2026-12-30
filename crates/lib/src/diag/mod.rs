@@ -3,6 +3,8 @@
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
+use crate::infra::failure::Failure;
+
 use lsp_types::Diagnostic;
 use pepe_core::TextPosition;
 
@@ -62,7 +64,7 @@ pub struct CheckProblem {
 pub struct CheckRun {
     pub check: String,
     /// Почему проверка не выполнена; `None` - выполнена по всем файлам.
-    pub failure: Option<String>,
+    pub failure: Option<Failure>,
     /// Файлы, о которых проверка из-за сбоя ничего не сказала.
     pub unchecked: HashSet<PathBuf>,
 }

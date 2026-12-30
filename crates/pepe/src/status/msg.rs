@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use pepe_lib::{config::settings::SettingsScope, lang::file_languages::FileRule};
 
-use crate::system::ClipboardRead;
+use crate::{exec::view::WorkId, system::ClipboardRead};
 
 /// Правило, которое добавили для показанного файла.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,4 +29,10 @@ pub enum StatusMsg {
     Done(String),
     /// Запомнить файл журнала: его открывает нажатие на сообщение о внутренней ошибке.
     Journal(PathBuf),
+}
+
+#[derive(Debug)]
+pub enum StatusEvent {
+    /// Пользователь просит остановить работу; останавливает её компонент, который её ведёт.
+    StopChosen(WorkId),
 }

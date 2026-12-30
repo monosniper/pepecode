@@ -1,6 +1,9 @@
 //! Буфер обмена: запись, чтение и память о том, что скопированы целые строки.
 
-use pepe_lib::infra::clipboard::{Clipboard, ClipboardHandle};
+use pepe_lib::infra::{
+    clipboard::{Clipboard, ClipboardHandle},
+    failure::Failure,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClipboardText {
@@ -19,7 +22,7 @@ impl From<String> for ClipboardText {
 }
 
 /// Итог чтения; `None` - вставлять нечего, ошибка - текст отказа системы.
-pub type ClipboardRead = Result<Option<ClipboardText>, String>;
+pub type ClipboardRead = Result<Option<ClipboardText>, Failure>;
 /// Ждёт ответа на просьбу прочитать буфер. Вызывать можно на любом потоке.
 pub type ClipboardReadFn = Box<dyn FnOnce() -> ClipboardRead + Send>;
 

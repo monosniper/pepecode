@@ -67,7 +67,7 @@ impl Servers {
             |language: Language| registry::entry(language.module(), server_overrides?);
         let Some(language) = language.filter(|&language| server_entry(language).is_some()) else {
             if let Some(language) = language.filter(|_| starts_server) {
-                let message = Phrase::NoServerFor(&language.id()).to_string();
+                let message = Phrase::NoServerFor(shown(language.id())).to_string();
                 cx.send(StatusMsg::Show(message));
             }
 

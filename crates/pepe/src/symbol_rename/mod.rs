@@ -23,13 +23,13 @@ use msg::{
 use pepe_core::{Command, Snapshot, TextPosition};
 use pepe_lib::{
     diag::{fixes::edits_from_end, marks::chars},
-    infra::panics::internal_error,
+    infra::failure::Failure,
     lsp::rename::{FileEdits, RenameTarget, UnsupportedEdit},
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle},
     keys::KeyAction,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use plan::{Edit, is_in_text};
@@ -46,7 +46,7 @@ use crate::{
         Component, ComponentId, Cx, Deadline, RedrawNeed, Reply, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
         input::{HitInfo, Input},
-        view::{Area, AreaId, AreaKey, FileQuestion, Place, PlaceId, Point, Rect, WorkIndicator},
+        view::{Area, AreaId, AreaKey, FileQuestion, Place, PlaceId, Point, Rect, WorkRank},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -112,7 +112,7 @@ struct PendingWrites {
     changed_files: Vec<ClosedFile>,
     /// В скольких файлах сделано.
     files: usize,
-    errors: Vec<String>,
+    errors: Vec<Failure>,
 }
 
 /// План, для файлов которого ещё ждут цветов.
@@ -148,12 +148,13 @@ views_from_state! { SymbolRename {
     }
 } }
 
-fn fail(reason: &str, cx: &mut Cx<SymbolRename>) {
-    cx.send(StatusMsg::Fail(Phrase::NotRenamed(&reason).to_string()));
+fn fail(reason: impl Into<Failure>, cx: &mut Cx<SymbolRename>) {
+    let failure = reason.into().of(UiText::SymbolNotRenamed);
+    cx.send(StatusMsg::Fail(failure.into()));
 }
 
 /// Почему сервер не ответил, словами; `None` - об этом уже сказано.
-fn refusal_text(reason: NoAnswerReason) -> Option<String> {
+fn refusal_of(reason: NoAnswerReason) -> Option<Failure> {
     let text = match reason {
         NoAnswerReason::NoServer | NoAnswerReason::NoProject => return None,
         NoAnswerReason::Failed(error) => return Some(error),
@@ -163,7 +164,7 @@ fn refusal_text(reason: NoAnswerReason) -> Option<String> {
         NoAnswerReason::Died => UiText::ServerDied,
     };
 
-    Some(t(text).to_owned())
+    Some(text.into())
 }
 
 /// Символы строки `line` от `start` до `end`.
@@ -234,7 +235,11 @@ impl SymbolRename {
             return;
         };
         if let Some(reason) = text.server_refusal() {
-            return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&reason).to_string()));
+            return cx.send(StatusMsg::Show(
+                Wording::from(UiText::ServerNotAsked)
+                    .because(reason)
+                    .to_string(),
+            ));
         }
         let request = RenameRequest {
             serial: self.serial,
@@ -292,12 +297,12 @@ impl SymbolRename {
                 answer
             }
             Reply::Answered(ServerResponse::Refused(reason)) => {
-                if let Some(reason) = refusal_text(reason) {
-                    fail(&reason, cx);
+                if let Some(reason) = refusal_of(reason) {
+                    fail(reason, cx);
                 }
                 return;
             }
-            Reply::ServiceReset => return fail(internal_error(), cx),
+            Reply::ServiceReset => return fail(UiText::InternalError, cx),
             Reply::Withdrawn => return,
         };
         let ServerAnswer::RenameTarget(target) = &*answer.answer else {
@@ -305,10 +310,10 @@ impl SymbolRename {
         };
         let is_same_text = |text: &&TextView| text.revision() == request.revision;
         let Some(text) = cx.read::<Text>(&request.path).filter(is_same_text) else {
-            return fail(t(UiText::FilesChangedMeanwhile), cx);
+            return fail(UiText::FilesChangedMeanwhile, cx);
         };
         let Some((start, name)) = name_at(&text.snapshot, request.at, target) else {
-            return fail(t(UiText::NothingToRename), cx);
+            return fail(UiText::NothingToRename, cx);
         };
         self.ask_places(&request, start, &name, cx);
         self.field
@@ -430,7 +435,8 @@ impl SymbolRename {
     }
 
     /// Показывает под полем, почему символ не переименован.
-    fn show_error(&mut self, error: String, cx: &mut Cx<Self>) {
+    fn show_error(&mut self, error: impl Into<Failure>, cx: &mut Cx<Self>) {
+        let error = error.into().into();
         if let Some(rename_field) = self.field.get_mut(&(), cx) {
             (rename_field.error, rename_field.is_waiting) = (Some(error), false);
         }
@@ -453,12 +459,12 @@ impl SymbolRename {
                 answer
             }
             Reply::Answered(ServerResponse::Refused(reason)) => {
-                let error = refusal_text(reason);
-                let error = error.unwrap_or_else(|| t(UiText::ServerDied).to_owned());
+                let error = refusal_of(reason);
+                let error = error.unwrap_or_else(|| UiText::ServerDied.into());
 
                 return self.show_error(error, cx);
             }
-            Reply::ServiceReset => return self.show_error(internal_error().into(), cx),
+            Reply::ServiceReset => return self.show_error(UiText::InternalError, cx),
             Reply::Withdrawn => return,
         };
         let ServerAnswer::Renamed(files) = &*answer.answer else {
@@ -466,14 +472,14 @@ impl SymbolRename {
         };
         let files = match files {
             Ok(files) if files.is_empty() => {
-                return self.show_error(t(UiText::NothingToRename).into(), cx);
+                return self.show_error(UiText::NothingToRename, cx);
             }
             Ok(files) => files.clone(),
             Err(UnsupportedEdit::FileOperation) => {
-                return self.show_error(t(UiText::RenameMovesFiles).into(), cx);
+                return self.show_error(UiText::RenameMovesFiles, cx);
             }
             Err(UnsupportedEdit::NotFile) => {
-                return self.show_error(t(UiText::RenamesOutsideFiles).into(), cx);
+                return self.show_error(UiText::RenamesOutsideFiles, cx);
             }
         };
         let is_outdated = |file: &FileEdits| {
@@ -485,12 +491,12 @@ impl SymbolRename {
                 })
         };
         if files.iter().any(is_outdated) {
-            return self.show_error(t(UiText::FilesChangedMeanwhile).into(), cx);
+            return self.show_error(UiText::FilesChangedMeanwhile, cx);
         }
         // Переименование, начатое в файле со стороны, дошло до файлов запроса на слияние.
         let views = cx.views();
         if files.iter().any(|file| is_in_request(&file.path, &views)) {
-            return self.show_error(t(UiText::RequestReadOnly).into(), cx);
+            return self.show_error(UiText::RequestReadOnly, cx);
         }
         let open_texts = files.iter().filter_map(|file| {
             // Вкладка не с текстом не правится: о таком файле скажет план.
@@ -504,7 +510,9 @@ impl SymbolRename {
         let query = Query::new(WorkQueue::Reads, move |system| {
             RenamePlan::new(system, files.clone(), &open_texts)
         });
-        let query = query.in_slot(PLAN).indicator(WorkIndicator::QueryingServer);
+        let query = query
+            .in_slot(PLAN)
+            .shown(UiText::WorkDefining, WorkRank::Requested);
         cx.query(query, move |answer| {
             SymbolRenameMsg::Planned(serial, answer)
         });
@@ -514,7 +522,7 @@ impl SymbolRename {
     fn planned(
         &mut self,
         serial: u64,
-        answer: Answer<Result<RenamePlan, String>>,
+        answer: Answer<Result<RenamePlan, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         if serial != self.serial || self.field.get(&()).is_none() {
@@ -524,7 +532,7 @@ impl SymbolRename {
             Answer::Fresh(Ok(plan)) => plan,
             Answer::Fresh(Err(error)) => return self.show_error(error, cx),
             Answer::Cached(_) | Answer::Failed => {
-                return self.show_error(internal_error().into(), cx);
+                return self.show_error(UiText::InternalError, cx);
             }
         };
         for file in plan.files.iter().rev() {
@@ -604,7 +612,9 @@ impl SymbolRename {
     fn prepare(&mut self, plan: RenamePlan, own_caret: (PathBuf, TextPosition), cx: &mut Cx<Self>) {
         let serial = self.serial;
         let query = Query::new(WorkQueue::Reads, move |_| plan.prepare_rename(&own_caret));
-        let query = query.in_slot(PLAN).indicator(WorkIndicator::Saving);
+        let query = query
+            .in_slot(PLAN)
+            .shown(UiText::WorkSaving, WorkRank::Requested);
         cx.query(query, move |answer| {
             SymbolRenameMsg::Prepared(serial, answer)
         });
@@ -622,7 +632,7 @@ impl SymbolRename {
             return;
         }
         let Answer::Fresh(rename) = answer else {
-            return fail(internal_error(), cx);
+            return fail(UiText::InternalError, cx);
         };
         let is_text_ready = |file: &RecordedFile| {
             let text = cx.read::<Text>(&file.path);
@@ -634,7 +644,7 @@ impl SymbolRename {
         let is_ready = rename.texts.iter().all(is_text_ready)
             && (rename.closed.iter()).all(|file| cx.read::<Text>(&file.entry().0).is_none());
         if !is_ready {
-            return fail(t(UiText::FilesChangedMeanwhile), cx);
+            return fail(UiText::FilesChangedMeanwhile, cx);
         }
         let is_shared = rename.texts.len() + rename.closed.len() > 1;
         self.writes = Some(PendingWrites {
@@ -703,7 +713,7 @@ impl SymbolRename {
             return;
         };
         let file = writes.files_to_write.remove(index);
-        let failure = |reason: &str| format!("{}: {reason}", path.display());
+        let failure = |reason: Failure| reason.of(Phrase::OfFile(shown(path.display())));
         match reply {
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Done(_))) => {
                 writes.files += 1;
@@ -724,24 +734,22 @@ impl SymbolRename {
                         ..file
                     }),
                     WritesPurpose::Restore { .. } => {
-                        let reason = t(UiText::FileChangedOnDisk).to_lowercase();
-                        writes.errors.push(failure(&reason));
+                        writes.errors.push(failure(UiText::ChangedOnDisk.into()));
                     }
                 }
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::ReadOnly { .. })) => {
-                let reason = t(UiText::FileIsReadOnly).to_lowercase();
-                writes.errors.push(failure(&reason));
+                writes.errors.push(failure(UiText::ReadOnlyFile.into()));
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Unencodable(character))) => {
-                let message = Phrase::Unencodable(&path.display(), character);
-                writes.errors.push(message.to_string());
+                let message = Phrase::Unencodable(shown(path.display()), character);
+                writes.errors.push(message.into());
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Failed(error))) => {
-                writes.errors.push(failure(&error));
+                writes.errors.push(failure(error));
             }
             Reply::Answered(DiskReply::Settings(_)) | Reply::Withdrawn | Reply::ServiceReset => {
-                writes.errors.push(failure(internal_error()));
+                writes.errors.push(failure(UiText::InternalError.into()));
             }
         }
         self.finish_writes(cx);
@@ -793,17 +801,12 @@ impl SymbolRename {
         };
         let done = self.done_text(&writes, cx);
         cx.send(match writes.errors.is_empty() {
-            true => StatusMsg::Done(done),
+            true => StatusMsg::Done(done.to_string()),
             false => {
-                let (done, errors) = (&done, &writes.errors.join(", "));
+                let done = done.into();
+                let text = |failures| Phrase::NotReplaced { done, failures };
 
-                StatusMsg::Fail(
-                    Phrase::NotReplaced {
-                        done,
-                        failed: errors,
-                    }
-                    .to_string(),
-                )
+                StatusMsg::Fail(Failure::joined(&writes.errors, text).into())
             }
         });
         if let Some(request) = self.waiting_restore.take() {
@@ -815,22 +818,20 @@ impl SymbolRename {
     }
 
     /// Итог записи одной строкой.
-    fn done_text(&self, writes: &PendingWrites, cx: &Cx<Self>) -> String {
+    fn done_text(&self, writes: &PendingWrites, cx: &Cx<Self>) -> Phrase {
         let files = writes.files;
-        let phrase = match writes.purpose {
+        match writes.purpose {
             WritesPurpose::Restore { is_redo: false } => Phrase::RenameUndone(files),
             WritesPurpose::Restore { is_redo: true } => Phrase::RenameRedone(files),
             WritesPurpose::Rename => Phrase::Renamed {
                 files,
                 // Одним разом отменяется только переименование в нескольких файлах.
                 undo: match self.records.contains_key(&writes.group) {
-                    true => cx.style().keys.get(KeyAction::EditUndo),
-                    false => "",
+                    true => shown(cx.style().keys.get(KeyAction::EditUndo)),
+                    false => "".into(),
                 },
             },
-        };
-
-        phrase.to_string()
+        }
     }
 
     fn overwrite_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
@@ -841,10 +842,11 @@ impl SymbolRename {
         if let Reply::Answered(PopupAnswer::Button { option: APPLY, .. }) = reply {
             return self.write_files(changed_files, cx);
         }
-        let reason = t(UiText::FileChangedOnDisk).to_lowercase();
-        let skipped_files = changed_files
-            .iter()
-            .map(|file| format!("{}: {reason}", file.path().display()));
+        let skipped_files = changed_files.iter().map(|file| {
+            let path = Phrase::OfFile(shown(file.path().display()));
+
+            Failure::from(UiText::ChangedOnDisk).of(path)
+        });
         writes.errors.extend(skipped_files);
         self.finish_writes(cx);
     }
@@ -893,7 +895,7 @@ impl Component for SymbolRename {
                     FieldOutcome::Edited
                 }),
                 Ok(_) => {}
-                Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+                Err(error) => cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into())),
             },
         }
     }

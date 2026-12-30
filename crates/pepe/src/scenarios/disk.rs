@@ -5,6 +5,7 @@ use std::fs;
 
 use pepe_core::FileEncoding;
 use pepe_lib::{config::settings, files::disk::save::is_temporary};
+use pepe_ui::text::UiText;
 
 use super::{
     harness::{Harness, in_both_orders},
@@ -255,11 +256,7 @@ fn settings_are_written_by_the_queue_of_the_texts() {
         let works = h.exec.take_works();
         let queues: Vec<WorkQueue> = works.iter().map(|it| it.queue()).collect();
         assert_eq!(queues, [WorkQueue::Writes]);
-        assert!(
-            h.indicator().contains("SavingSettings"),
-            "{}",
-            h.indicator()
-        );
+        assert_eq!(h.shown_work(), Some(UiText::WorkSavingSettings));
         let finished_works: Vec<_> = works.into_iter().map(|it| it.run(&*h.system)).collect();
         h.finish(finished_works);
         h.settle();

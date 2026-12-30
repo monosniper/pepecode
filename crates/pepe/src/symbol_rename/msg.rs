@@ -1,6 +1,7 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use pepe_core::{Snapshot, TextPosition};
+use pepe_lib::infra::failure::Failure;
 
 use crate::{
     disk::msg::{ClosedFileWrite, DiskReply},
@@ -106,7 +107,7 @@ pub enum RestoredFile {
     Ready(ClosedFile),
     /// Файл с тех пор изменён; число - сколько имён в нём уже не вернуть.
     Changed(ClosedFile, usize),
-    Failed(String),
+    Failed(Failure),
 }
 
 #[derive(Debug)]
@@ -123,7 +124,7 @@ pub enum SymbolRenameMsg {
         reply: Reply<ServerResponse>,
     },
     /// Правки разложены по открытым текстам и файлам.
-    Planned(u64, Answer<Result<RenamePlan, String>>),
+    Planned(u64, Answer<Result<RenamePlan, Failure>>),
     /// Сервер ответил, какие места затронет переименование, пока имя ещё набирают.
     PlacesForeseen {
         serial: u64,

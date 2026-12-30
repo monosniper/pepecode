@@ -11,6 +11,7 @@ use pepe_lib::{
         rescue_files,
     },
 };
+use pepe_ui::text::UiText;
 
 use super::harness::{Harness, in_both_orders, in_both_orders_from, in_both_orders_not_started};
 use crate::{
@@ -894,7 +895,7 @@ fn selected_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
         h.settle();
         assert!(
             h.notice()
-                .is_some_and(|(text, _)| text.contains("портала нет"))
+                .is_some_and(|(text, _)| text.contains("служба окон"))
         );
     });
 }
@@ -904,10 +905,8 @@ fn second_folder_choice_waits_for_the_first() {
     in_both_orders_from(welcome_window, |h| {
         h.key("Ctrl+O");
         let choosing_count = |h: &Harness| {
-            let indicators = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
-            let choosing = indicators.iter().filter(|(indicator, _)| {
-                *indicator == crate::registry::WorkIndicator::ChoosingFolder
-            });
+            let works = h.see::<crate::exec::view::QueryWorks>(&()).unwrap().iter();
+            let choosing = works.filter(|work| work.label == UiText::WorkChoosing);
 
             choosing.count()
         };

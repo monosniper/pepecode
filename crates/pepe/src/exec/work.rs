@@ -9,9 +9,13 @@ use std::{
     sync::{Arc, Weak, mpsc::Sender},
 };
 
+use pepe_ui::text::UiText;
+
 use super::{ComponentId, Msg, ask::QuestionId};
-pub use crate::registry::WorkIndicator;
-use crate::system::{ClipboardRead, System};
+use crate::{
+    exec::view::WorkRank,
+    system::{ClipboardRead, System},
+};
 pub use cache::{AnswerCache, AnswerCaches, CacheableAnswer, DependsOn, Invalidation};
 pub(super) use subscription::{BackgroundMessage, NewSubscription};
 pub use subscription::{Subscription, SubscriptionId, SubscriptionSender, SubscriptionSource};
@@ -125,6 +129,13 @@ impl RequestSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequestId(pub(super) u64);
 
+/// Чем запрос показан в строке состояния.
+#[derive(Clone, Copy, Debug)]
+pub struct ShownQuery {
+    pub(super) label: UiText,
+    pub(super) rank: WorkRank,
+}
+
 /// Право дать ответ процесса на отправленный ему вопрос.
 pub struct PendingReply<V> {
     id: RequestId,
@@ -209,7 +220,7 @@ pub struct Query<V> {
     slot: Option<RequestSlot>,
     must_finish: bool,
     stops_on_exit: bool,
-    indicator: Option<WorkIndicator>,
+    shown: Option<ShownQuery>,
     job: QueryJob<V>,
     cache_lookup: Option<LookupCacheFn<V>>,
 }
@@ -279,7 +290,7 @@ impl<V> Query<V> {
             slot: None,
             must_finish: queue == WorkQueue::Writes,
             stops_on_exit: false,
-            indicator: None,
+            shown: None,
             job,
             cache_lookup: None,
         }
@@ -311,10 +322,10 @@ impl<V> Query<V> {
         }
     }
 
-    /// Показывает значок `indicator`, пока работа не кончена и не отменена.
-    pub fn indicator(self, indicator: WorkIndicator) -> Self {
+    /// Показывает работу с подписью `label`, пока она не кончена и не отменена.
+    pub fn shown(self, label: UiText, rank: WorkRank) -> Self {
         Query {
-            indicator: Some(indicator),
+            shown: Some(ShownQuery { label, rank }),
             ..self
         }
     }
@@ -394,7 +405,7 @@ pub struct PreparedQuery {
     slot: Option<RequestSlot>,
     must_finish: bool,
     stops_on_exit: bool,
-    indicator: Option<WorkIndicator>,
+    shown: Option<ShownQuery>,
     begin: BeginFn,
     /// Сообщение владельцу об отказе.
     on_failure: Box<dyn FnOnce() -> Msg + Send>,
@@ -417,7 +428,7 @@ impl PreparedQuery {
             slot,
             must_finish,
             stops_on_exit,
-            indicator,
+            shown,
             job,
             cache_lookup,
         } = query;
@@ -487,7 +498,7 @@ impl PreparedQuery {
             slot,
             must_finish,
             stops_on_exit,
-            indicator,
+            shown,
             begin,
             on_failure: Box::new(move || failure_reply(Answer::Failed)),
         }
@@ -531,10 +542,10 @@ pub(super) enum WorkOp {
         owner: ComponentId,
         slot: RequestSlot,
     },
-    ShowIndicator {
+    Show {
         owner: ComponentId,
         slot: RequestSlot,
-        indicator: WorkIndicator,
+        shown: ShownQuery,
     },
     Subscribe(NewSubscription),
 }

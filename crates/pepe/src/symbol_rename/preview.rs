@@ -496,7 +496,7 @@ impl Preview {
         let key = painter.style.keys.get(KeyAction::CodeNextChange);
         let hint = match key {
             "" => String::new(),
-            key => Phrase::NextPlace(key).to_string(),
+            key => Phrase::NextPlace(key.into()).to_string(),
         };
 
         callback(&RenamePreview {

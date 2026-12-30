@@ -14,7 +14,7 @@ use crate::{
     },
     keys::KeyAction,
     picture::{Picture, shrink},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 /// Что на стартовом экране под указателем.
@@ -128,7 +128,7 @@ impl WelcomeLayout {
         let name_left = left + (LOGO + 12.0) * scale;
         let name_top = top as i32 + (17.0 * scale) as i32;
         painter.write(Face::Display, "PepeCode", (name_left, name_top), theme.text);
-        let version = Phrase::Version(version).to_string();
+        let version = Phrase::Version(shown(version)).to_string();
         let version_top = top as i32 + (53.0 * scale) as i32;
         painter.write(Face::Small, &version, (name_left, version_top), theme.dim);
         painter.solid(FilledButton {
@@ -148,7 +148,7 @@ impl WelcomeLayout {
         let heading_top = (top + HEADING_TOP * scale) as i32;
         let heading = t(UiText::RecentProjects);
         painter.write(Face::Title, heading, (left, heading_top), theme.text);
-        let hint = Phrase::OpenBy(&painter.style.keys.get(KeyAction::ListAccept)).to_string();
+        let hint = Phrase::OpenBy(shown(painter.style.keys.get(KeyAction::ListAccept))).to_string();
         let right = left + (COLUMN - 2.0 * SIDE) * scale;
         let hint_left = right - painter.width(Face::Caption, &hint);
         let hint_top = heading_top + (2.0 * scale) as i32;

@@ -5,7 +5,7 @@ use pepe_lib::infra::util::TempDir;
 use pepe_ui::{
     draw::parts::{Control, Tone},
     syntax::SCOPES,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 use serde_json::json;
 
@@ -127,7 +127,7 @@ fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
             copy_by_menu(h, file_row, copy_items[1]).as_deref(),
             Some("src\nb.rs")
         );
-        let message = Phrase::CopiedText(&"src, b.rs").to_string();
+        let message = Phrase::CopiedText("src, b.rs".into()).to_string();
         assert_eq!(h.notice().map(|it| it.0), Some(&*message));
     });
 }
@@ -365,7 +365,7 @@ fn skipped_entries_of_an_archive_are_reported() {
         h.settle();
         let (target, skipped_count) = (&"b", 1);
         let message = Phrase::UnpackedPartly {
-            target,
+            target: shown(target),
             skipped_count,
         }
         .to_string();

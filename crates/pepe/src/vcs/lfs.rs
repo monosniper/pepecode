@@ -11,7 +11,7 @@ use pepe_lib::{
     infra::{process::LOCAL_TIMEOUT, util::relative},
     vcs::lfs,
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use super::{
     Vcs,
@@ -23,7 +23,6 @@ use crate::{
     config::view::ToolCommands,
     exec::{
         ComputeView, Cx, TrackingReader,
-        view::WorkIndicator,
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     files::view::ExpandedFolders,
@@ -193,9 +192,10 @@ impl Vcs {
             replace_pointer(system, &file, &program, observer)
         });
         let write = write
-            .shown_as(WorkIndicator::PullingLfs)
+            .shown_as(UiText::WorkPullingLfs)
+            .drawn_as_download()
             .changing_files()
-            .after_download(WorkIndicator::PullingLfs, move |system, _, observer| {
+            .after_download(UiText::WorkPullingLfs, move |system, _, observer| {
                 let file = (&*fetched_file, &*fetch_program);
 
                 run(system, lfs::fetch_arguments, file, observer)
@@ -234,7 +234,7 @@ impl Vcs {
             Ok(UserResult::Done { .. }) => {
                 let path = relative(path, &self.root).display();
 
-                return cx.send(StatusMsg::Done(Phrase::LfsPulled(&path).to_string()));
+                return cx.send(StatusMsg::Done(Phrase::LfsPulled(shown(path)).to_string()));
             }
             Ok(UserResult::Stopped) => {
                 return cx.send(StatusMsg::Show(t(UiText::LfsCanceled).into()));

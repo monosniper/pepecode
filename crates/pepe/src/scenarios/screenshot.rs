@@ -322,7 +322,7 @@ fn check_contents(h: &Harness) {
 
     assert_eq!((h.notice(), h.title()), (None, None));
     assert!(h.problem_messages(SHOWN_FILE).is_empty());
-    assert_eq!(h.indicator(), "");
+    assert_eq!(h.shown_work(), None);
     assert_eq!(h.exec.views().style().theme, code_theme());
 }
 

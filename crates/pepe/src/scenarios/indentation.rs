@@ -53,7 +53,7 @@ fn typed_indent(h: &mut Harness, name: &str) -> String {
 /// Применяет текст файла настроек.
 fn apply_settings(h: &mut Harness, text: &str) {
     let (settings, problems) = pepe_lib::config::settings::parse(text);
-    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(problems, []);
     h.exec.send(ConfigMsg::Settings(Box::new(settings)));
     h.settle();
 }

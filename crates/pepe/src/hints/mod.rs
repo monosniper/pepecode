@@ -24,7 +24,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Painter},
     keys::KeyAction,
-    text::Phrase,
+    text::{Phrase, shown},
 };
 
 use crate::{
@@ -381,10 +381,10 @@ impl Component for Hints {
             HintsMsg::Link { path, line, url } => self.open_doc_link(&path, line, url, cx),
             HintsMsg::Docs { is_raw } => self.set_docs_raw(is_raw, cx),
             HintsMsg::Browsed(url, Answer::Cached(Ok(())) | Answer::Fresh(Ok(()))) => {
-                cx.send(StatusMsg::Show(Phrase::Opening(&url).to_string()));
+                cx.send(StatusMsg::Show(Phrase::Opening(shown(url)).to_string()));
             }
             HintsMsg::Browsed(_, Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
-                cx.send(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error.into()));
             }
             HintsMsg::Browsed(_, Answer::Failed) => {}
         }

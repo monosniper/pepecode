@@ -8,7 +8,7 @@ use pepe_lib::{
     infra::util::{path_after_move, relative},
     session::file_view_states::FileViewState,
 };
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use super::{
     Opening, Texts, is_unsaved, msg,
@@ -28,7 +28,7 @@ use crate::{
     },
     exec::{
         Cx,
-        view::{EDITOR, Place, PlaceId, Project, WorkIndicator},
+        view::{EDITOR, Place, PlaceId, Project, WorkRank},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     files::msg::FilesMsg,
@@ -53,7 +53,7 @@ fn report_rescued(path: &Path, is_replaced: bool, cx: &mut Cx<Texts>) {
             path: path.to_owned(),
         }),
         false => cx.send(StatusMsg::Fail(
-            Phrase::RescueNotText(&path.display()).to_string(),
+            Phrase::RescueNotText(shown(path.display())).to_string(),
         )),
     }
 }
@@ -182,7 +182,7 @@ impl Texts {
         self.read_editorconfig(cx);
         let root = cx.read::<Project>(&());
         let shown_path = root.map_or(&*target, |root| relative(&target, root));
-        let message = Phrase::SavedTo(&shown_path.display()).to_string();
+        let message = Phrase::SavedTo(shown(shown_path.display())).to_string();
         cx.send(StatusMsg::Done(message));
         let is_panel_shown = |width: &f32| *width != 0.0;
         if cx.read::<FilesPanelWidth>(&()).is_some_and(is_panel_shown) {
@@ -301,7 +301,7 @@ impl Texts {
         });
         let query = query
             .in_slot(opening_slot(&path))
-            .indicator(WorkIndicator::Opening);
+            .shown(UiText::WorkOpening, WorkRank::Requested);
         cx.query(query, move |answer| {
             let path = path.clone();
 
@@ -336,7 +336,7 @@ impl Texts {
         let read_result = match answer {
             Answer::Fresh(loaded_text) => loaded_text,
             Answer::Cached(_) | Answer::Failed => {
-                Err(Phrase::ReadFailed(&path.display()).to_string())
+                Err(Phrase::ReadFailed(shown(path.display())).to_string())
             }
         };
         let file = match read_result {

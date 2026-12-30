@@ -16,9 +16,9 @@ use std::{
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 
 use crate::{
-    infra::proxy::Proxy,
+    infra::{failure::Failure, proxy::Proxy},
     platform::{FileChange, WatchScope},
-    text::Phrase,
+    text::UiText,
 };
 
 /// Сколько поток ждёт продолжения пачки событий. `git checkout` и запись через временный файл дают
@@ -50,8 +50,8 @@ impl std::fmt::Debug for Watcher {
 impl Watcher {
     /// Запускает поток слежки, который присылает изменения пачками. В пачке каждый путь встречается
     /// один раз, а `true` означает, что очередь ядра переполнилась и часть событий потеряна. Если
-    /// слежка остановилась, приходит текст ошибки.
-    pub fn start(proxy: Proxy<Result<(Vec<FileChange>, bool), String>>) -> std::io::Result<Self> {
+    /// слежка остановилась, приходит неудача.
+    pub fn start(proxy: Proxy<Result<(Vec<FileChange>, bool), Failure>>) -> std::io::Result<Self> {
         let mut inotify = Inotify::init()?;
         let watched: WatchedDirs = Arc::default();
         let (watches, thread_watched) = (inotify.watches(), watched.clone());
@@ -68,8 +68,8 @@ impl Watcher {
                     Ok(events) => events,
                     Err(error) => {
                         log!("слежка за диском остановлена: {error}");
-                        let message = Phrase::WatchStopped(&error).to_string();
-                        let _ = proxy.send_event(Err(message));
+                        let failure = Failure::new(UiText::WatchStopped, error);
+                        let _ = proxy.send_event(Err(failure));
                         return;
                     }
                 };
@@ -235,7 +235,7 @@ mod tests {
         watcher.watch(&link, WatchScope::Location).unwrap();
         fs::write(dir.join("b"), "b").unwrap();
         let written = dir.join("b");
-        let is_written = |batch: Result<(Vec<FileChange>, bool), String>| {
+        let is_written = |batch: Result<(Vec<FileChange>, bool), Failure>| {
             (batch.unwrap().0.iter()).any(|change| change.path == written)
         };
         let wait = || batches.recv_timeout(Duration::from_secs(10)).unwrap();

@@ -5,6 +5,8 @@ use std::{
     path::Path,
 };
 
+use crate::infra::failure::Failure;
+
 pub mod disk;
 pub mod file_moves;
 pub mod file_ops;
@@ -14,7 +16,7 @@ pub mod untitled;
 
 pub trait Trash {
     /// Убирает `path` в корзину. Возвращает метку для `restore`, если корзина её даёт.
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, String>;
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure>;
     /// Возвращает убранное с меткой `id` на прежнее место.
     fn restore(&self, id: &OsStr) -> Result<(), RestoreError>;
 }
@@ -24,14 +26,14 @@ pub trait Trash {
 pub enum RestoreError {
     /// Записи с такой меткой в корзине нет.
     Missing,
-    Failed(String),
+    Failed(Failure),
 }
 
 #[derive(Debug)]
 pub struct SystemTrash;
 
 impl Trash for SystemTrash {
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
         crate::platform::trash(path)
     }
 
@@ -48,7 +50,7 @@ pub(crate) mod tests {
     pub struct NoTrash;
 
     impl Trash for NoTrash {
-        fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+        fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
             panic!("в корзину: {}", path.display())
         }
 

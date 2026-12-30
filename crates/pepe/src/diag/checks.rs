@@ -13,9 +13,9 @@ use pepe_lib::{
         CheckProblem, CheckResults, CheckRun,
         checks::{EDIT_PAUSE, applies_to, coalesce},
     },
-    infra::panics::internal_error,
+    infra::{failure::Failure, panics::internal_error},
 };
-use pepe_ui::text::Phrase;
+use pepe_ui::text::{Phrase, shown};
 
 use super::{CheckProblemsState, Diag, msg::DiagMsg};
 use crate::{
@@ -48,7 +48,7 @@ pub(super) struct CheckQueue {
     /// Ревизии открытых текстов, к которым относится идущее задание.
     checked_revisions: HashMap<PathBuf, u64>,
     /// О каком сбое каждой проверки уже сказано: пока причина та же, сообщение не повторяется.
-    reported_failures: HashMap<String, String>,
+    reported_failures: HashMap<String, Failure>,
 }
 
 impl CheckQueue {
@@ -249,8 +249,8 @@ impl Diag {
             };
             let reported_reason = reported_failures.insert(check.clone(), reason.clone());
             if reported_reason.as_ref() != Some(reason) {
-                let message = Phrase::CheckNotRun { check, reason };
-                cx.send(StatusMsg::Fail(message.to_string()));
+                let failure = reason.clone().of(Phrase::CheckNotRun(shown(check)));
+                cx.send(StatusMsg::Fail(failure.into()));
             }
         }
     }

@@ -12,7 +12,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{Item, TextDecorations, parts::Tone},
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, Wording, t},
 };
 use serde_json::{Value, json};
 
@@ -586,7 +586,7 @@ fn selected_fix_refused_by_the_server_is_not_applied() {
         h.settle();
         assert_eq!(h.take_requests("codeAction/resolve").len(), 1);
         assert_eq!(h.text("a.rs"), "fn a() {\n    b();\n}\n");
-        assert!(h.notice().unwrap().0.contains("занят"));
+        assert_eq!(h.notice().unwrap().0, t(UiText::ServerRefused));
         assert!(caret_tip_lines(h).is_empty());
     });
 }
@@ -688,7 +688,7 @@ fn refusal_to_fix_names_the_reason_of_the_server() {
         h.answers(ACTION, Err("разбор не удался"));
         h.key("Alt+Enter");
         h.settle();
-        assert!(h.notice().unwrap().0.contains("разбор не удался"));
+        assert_eq!(h.notice().unwrap().0, t(UiText::ServerRefused));
         assert!(caret_tip_lines(h).is_empty());
     });
 }
@@ -920,8 +920,9 @@ fn broken_check_keeps_its_problems_and_says_why_once() {
             [0, 1],
             "прежнее замечание едет за правками"
         );
-        let (check, reason) = (&"failing", &"нет памяти");
-        let failure = Phrase::CheckNotRun { check, reason }.to_string();
+        let failure = Wording::from(Phrase::CheckNotRun("failing".into()))
+            .because(Phrase::ExitCode(255))
+            .to_string();
         assert_eq!(h.notice(), Some((failure.as_str(), Tone::Error)));
         h.type_in("y");
         finish_checks(h);

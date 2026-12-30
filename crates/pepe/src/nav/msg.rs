@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use pepe_core::TextPosition;
 
 use pepe_lib::{
+    infra::failure::Failure,
     lsp::LocationKind,
     nav::{hierarchy::HierarchyStep, locations::LocationLine},
 };
@@ -67,5 +68,5 @@ pub enum NavMsg {
     /// Каталог пространства имён PHP или `None`, если он не нашёлся.
     Namespace(Answer<Option<PathBuf>>),
     /// Открылась ли ссылка в браузере.
-    Browsed(Answer<Result<(), String>>),
+    Browsed(Answer<Result<(), Failure>>),
 }

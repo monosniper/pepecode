@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use pepe_lib::{
     config::settings::{Settings, SettingsScope},
+    infra::failure::Failure,
     lang::file_languages::{AssignedLanguage, FileRule, RuleEdit},
 };
 
@@ -56,7 +57,7 @@ pub enum ConfigMsg {
     /// Файл настроек прочитан: сменился проект или сам файл, `Config` сброшен. Число -
     /// `apply_count`, при котором чтение начато; `None` вместо текста - файла нет, и настройки
     /// остаются прежними.
-    Reread(SettingsScope, u64, Answer<Result<Option<String>, String>>),
+    Reread(SettingsScope, u64, Answer<Result<Option<String>, Failure>>),
     /// Язык интерфейса из применённого текста уже действует.
     LanguageChanged,
 }

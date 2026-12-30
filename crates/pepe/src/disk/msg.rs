@@ -5,8 +5,8 @@ use std::{
 
 use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
 pub use pepe_lib::config::settings::SettingsWrite;
-use pepe_lib::infra::panics::internal_error;
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_lib::infra::failure::Failure;
+use pepe_ui::text::{Phrase, UiText, shown};
 
 use crate::{
     exec::{QuestionId, Reply, Responder, view::Point, work::Answer},
@@ -48,7 +48,7 @@ pub enum DiskMsg {
     /// Спросить в окне системы, под каким именем записать текст `path`.
     SaveAs(PathBuf),
     /// Файл выбран; `None` - пользователь передумал, ошибка - окно не открылось.
-    PlaceChosen(Answer<Result<Option<PathBuf>, String>>),
+    PlaceChosen(Answer<Result<Option<PathBuf>, Failure>>),
     /// Записать снимок текста `source` в файл, путь которого стоит в снимке.
     WriteAs {
         source: PathBuf,
@@ -71,7 +71,7 @@ pub enum DiskMsg {
     /// Замена в файле кончилась.
     FileReplaced {
         path: PathBuf,
-        answer: Answer<Result<usize, String>>,
+        answer: Answer<Result<usize, Failure>>,
     },
     /// Все получили итог записи ревизии `revision`: файл больше не пишется.
     WriteEnded {
@@ -116,7 +116,7 @@ pub enum DiskRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DiskReply {
     /// Новый текст файла настроек или описание ошибки.
-    Settings(Result<String, String>),
+    Settings(Result<String, Failure>),
     ClosedFile(WriteResult),
 }
 
@@ -170,7 +170,7 @@ pub enum DiskState {
     /// Файл не читается; `error` - причина, если о ней ещё не сообщали.
     Unreadable {
         stamp: FileStamp,
-        error: Option<String>,
+        error: Option<Failure>,
     },
 }
 
@@ -220,7 +220,7 @@ pub enum WriteResult {
     Refused(Option<FileStamp>),
     /// Не записан: символа нет в кодировке файла.
     Unencodable(char),
-    Failed(String),
+    Failed(Failure),
 }
 
 /// Чем кончилась запись под новым именем.
@@ -238,7 +238,7 @@ pub struct ReplaceSummary {
     pub count: usize,
     pub files: usize,
     /// Файлы, в которых заменить не удалось, с причиной.
-    pub errors: Vec<String>,
+    pub errors: Vec<Failure>,
     /// Файлов в проекте больше предела обхода: до остальных замена не дошла.
     pub is_truncated: bool,
 }
@@ -247,25 +247,21 @@ impl ReplaceSummary {
     /// Сообщение об итоге для строки статуса.
     pub fn status_message(&self) -> StatusMsg {
         let ReplaceSummary { count, files, .. } = *self;
-        let mut message = Phrase::Replaced { count, files }.to_string();
-        if self.is_truncated {
-            message = Phrase::ReplaceTruncated(&message).to_string();
-        }
+        let replaced = Phrase::Replaced { count, files };
+        let message = match self.is_truncated {
+            true => Phrase::ReplaceTruncated(replaced.into()),
+            false => replaced,
+        };
         if self.errors.is_empty() {
             return match self.is_truncated {
-                true => StatusMsg::Show(message),
-                false => StatusMsg::Done(message),
+                true => StatusMsg::Show(message.to_string()),
+                false => StatusMsg::Done(message.to_string()),
             };
         }
-        let (message, failures) = (&message, &self.errors.join(", "));
+        let done = message.into();
+        let text = |failures| Phrase::NotReplaced { done, failures };
 
-        StatusMsg::Fail(
-            Phrase::NotReplaced {
-                done: message,
-                failed: failures,
-            }
-            .to_string(),
-        )
+        StatusMsg::Fail(Failure::joined(&self.errors, text).into())
     }
 }
 
@@ -276,26 +272,20 @@ pub enum SaveFailure {
     ReadOnly,
     /// Символа нет в кодировке файла.
     Unencodable(char),
-    Io(String),
+    Io(Failure),
     Panicked,
 }
 
 impl SaveFailure {
-    /// Текст об ошибке записи файла `path`.
-    pub fn text(&self, path: &Path) -> String {
-        let path = &path.display();
+    /// Неудача записи файла `path`.
+    pub fn of(&self, path: &Path) -> Failure {
+        let path = shown(path.display());
         match self {
-            SaveFailure::ChangedOutside => Phrase::ChangedOutside(path).to_string(),
-            SaveFailure::ReadOnly => {
-                let error = &t(UiText::FileIsReadOnly).to_lowercase();
-
-                Phrase::NotSaved { path, error }.to_string()
-            }
-            SaveFailure::Unencodable(character) => {
-                Phrase::Unencodable(path, *character).to_string()
-            }
-            SaveFailure::Io(error) => Phrase::NotSaved { path, error }.to_string(),
-            SaveFailure::Panicked => internal_error().into(),
+            SaveFailure::ChangedOutside => Phrase::ChangedOutside(path).into(),
+            SaveFailure::ReadOnly => Failure::from(UiText::ReadOnlyFile).of(Phrase::NotSaved(path)),
+            SaveFailure::Unencodable(character) => Phrase::Unencodable(path, *character).into(),
+            SaveFailure::Io(failure) => failure.clone().of(Phrase::NotSaved(path)),
+            SaveFailure::Panicked => UiText::InternalError.into(),
         }
     }
 }

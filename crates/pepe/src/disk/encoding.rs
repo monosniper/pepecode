@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::{FileEncoding, IndentationLayer};
 use pepe_lib::infra::{panics::internal_error, util::name};
-use pepe_ui::text::{Phrase, UiText, t};
+use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use super::{
     Disk,
@@ -50,7 +50,11 @@ fn read_in_encoding(
     if buffer.encoding().without_bom() != encoding {
         let (path, encoding) = (&path.display(), &encoding.name());
 
-        return Err(Phrase::NotReadIn { path, encoding }.to_string());
+        return Err(Phrase::NotReadIn {
+            path: shown(path),
+            encoding: shown(encoding),
+        }
+        .to_string());
     }
 
     Ok(RereadFile {
@@ -87,7 +91,7 @@ fn encoding_dialog(
 /// Вопрос, перечитать ли правленый текст `path` в кодировке `encoding`.
 pub(super) fn reread_request(path: &Path, encoding: FileEncoding) -> PopupRequest {
     encoding_dialog(
-        Phrase::RereadIn(&encoding.name()).to_string(),
+        Phrase::RereadIn(shown(encoding.name())).to_string(),
         path,
         UiText::RereadLosesEdits,
         UiText::Reread,
@@ -99,7 +103,7 @@ pub(super) fn reread_request(path: &Path, encoding: FileEncoding) -> PopupReques
 pub(super) fn unencodable_request(path: &Path, sign: char, encoding: FileEncoding) -> PopupRequest {
     let title = Phrase::NotInEncoding {
         sign,
-        encoding: &encoding.name(),
+        encoding: shown(encoding.name()),
     };
     let (hint, confirm) = (UiText::UnencodableHint, UiText::SaveInUtf8);
 
@@ -322,7 +326,7 @@ impl Disk {
         }
         if !buffer.is_supported() {
             return cx.send(StatusMsg::Show(
-                Phrase::NoLongerText(&path.display()).to_string(),
+                Phrase::NoLongerText(shown(path.display())).to_string(),
             ));
         }
         cx.send(TextsMsg::Reload {

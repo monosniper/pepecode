@@ -11,8 +11,9 @@ use std::{
 };
 
 use crate::{
+    infra::failure::Failure,
     platform::SystemClipboard,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown},
 };
 
 /// Сколько при выходе ждать завершения потока буфера обмена.
@@ -23,8 +24,12 @@ const PASTE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Поток буфера уже завершился или ещё не получил дисплей.
 const THREAD_GONE: &str = "clipboard thread is gone or has no display";
 
-/// Итог чтения буфера: текст, `None`, если вставлять нечего, или текст ошибки.
-pub type PasteResult = Result<Option<String>, String>;
+fn thread_gone() -> Failure {
+    Failure::new(UiText::SystemError, THREAD_GONE)
+}
+
+/// Итог чтения буфера: текст, `None`, если вставлять нечего, или почему его не прочесть.
+pub type PasteResult = Result<Option<String>, Failure>;
 
 #[cfg_attr(feature = "tests", allow(dead_code))]
 enum Request {
@@ -233,10 +238,10 @@ fn serve(queue: mpsc::Receiver<Request>, read_limit: Duration) {
             Request::Paste(reply) => {
                 let sent = match &clipboard {
                     Some(_) if is_read_stuck() => {
-                        reply.send(Err(t(UiText::LastPasteWaits).into())).is_ok()
+                        reply.send(Err(UiText::LastPasteWaits.into())).is_ok()
                     }
                     Some(clipboard) => reads.send((Arc::clone(clipboard), reply)).is_ok(),
-                    None => reply.send(Err(THREAD_GONE.into())).is_ok(),
+                    None => reply.send(Err(thread_gone())).is_ok(),
                 };
                 if !sent {
                     crate::log!("буфер обмена: ответа на чтение не будет");
@@ -258,8 +263,10 @@ fn serve(queue: mpsc::Receiver<Request>, read_limit: Duration) {
 fn wait_for_paste(answer: &mpsc::Receiver<PasteResult>, limit: Duration) -> PasteResult {
     match answer.recv_timeout(limit) {
         Ok(result) => result,
-        Err(RecvTimeoutError::Timeout) => Err(Phrase::NoAnswerIn(&limit.as_secs_f64()).to_string()),
-        Err(RecvTimeoutError::Disconnected) => Err(THREAD_GONE.into()),
+        Err(RecvTimeoutError::Timeout) => {
+            Err(Phrase::NoAnswerIn(shown(limit.as_secs_f64())).into())
+        }
+        Err(RecvTimeoutError::Disconnected) => Err(thread_gone()),
     }
 }
 
@@ -336,7 +343,7 @@ mod tests {
         let first_paste = bench.paste();
         bench.read_starts.recv_timeout(LIMIT).unwrap();
         let refusal = wait_for_paste(&bench.paste(), LIMIT);
-        assert_eq!(refusal, Err(t(UiText::LastPasteWaits).into()));
+        assert_eq!(refusal, Err(UiText::LastPasteWaits.into()));
         bench.answer.send("чужой".into()).unwrap();
         assert_eq!(
             wait_for_paste(&first_paste, LIMIT),
@@ -378,7 +385,7 @@ mod tests {
         bench.requests.send(Request::Copy("мой".into())).unwrap();
         assert_eq!(bench.stored_texts.recv_timeout(LIMIT), Ok("мой".into()));
         let refusal = wait_for_paste(&paste_result, Duration::from_millis(20));
-        assert_eq!(refusal, Err("нет ответа за 0.02 с".into()));
+        assert_eq!(refusal, Err(Phrase::NoAnswerIn("0.02".into()).into()));
         assert_eq!(stop(&bench.requests), StopOutcome::TimedOut);
         bench.answer.send("чужой".into()).unwrap();
         assert_eq!(
@@ -387,10 +394,7 @@ mod tests {
         );
         bench.server.join().unwrap();
         assert_eq!(stop(&bench.requests), StopOutcome::Stopped);
-        assert_eq!(
-            wait_for_paste(&paste_result, LIMIT),
-            Err(THREAD_GONE.into())
-        );
+        assert_eq!(wait_for_paste(&paste_result, LIMIT), Err(thread_gone()));
     }
 
     #[test]
@@ -400,7 +404,7 @@ mod tests {
         let (reply, paste_results) = mpsc::channel();
         requests.send(Request::Paste(reply)).unwrap();
         let refusal = wait_for_paste(&paste_results, LIMIT);
-        assert_eq!(refusal, Err(THREAD_GONE.into()));
+        assert_eq!(refusal, Err(thread_gone()));
         assert_eq!(stop(&requests), StopOutcome::Stopped);
         server.join().unwrap();
     }

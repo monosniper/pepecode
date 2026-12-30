@@ -7,7 +7,7 @@ use pepe_ui::{
         DrawList, Icon, UiStyle,
         parts::{Painter, Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout},
     },
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown, t},
 };
 
 use super::{
@@ -125,7 +125,7 @@ pub(super) fn nothing_formats(
 ) -> FormatToast {
     let set_up = module.map(|module| {
         (
-            Phrase::SetUpFormatting(&what).to_string(),
+            Phrase::SetUpFormatting(shown(what)).to_string(),
             ToastAction::SetUp(module),
         )
     });
@@ -133,7 +133,7 @@ pub(super) fn nothing_formats(
 
     FormatToast {
         is_error: false,
-        title: Phrase::NothingFormats(&what).to_string(),
+        title: Phrase::NothingFormats(shown(what)).to_string(),
         note: reason.to_owned(),
         actions: set_up.into_iter().chain([close]).collect(),
         closes_at: Some(now + TOAST_TIME),

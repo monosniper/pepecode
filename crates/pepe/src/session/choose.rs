@@ -1,6 +1,7 @@
 //! Выбор проекта: открытие, выбор директории, недавние проекты, стартовый экран, меню проекта.
 
 use super::*;
+use crate::exec::view::{WorkRank, is_query_shown};
 
 impl Session {
     /// Открывает проект `root` в этом окне; о правках в прежнем спросит `UnsavedChanges`.
@@ -15,18 +16,14 @@ impl Session {
 
     /// Открывает системное окошко выбора директории, если оно ещё не открыто.
     pub(super) fn choose_folder(&mut self, cx: &mut Cx<Self>) {
-        let indicators = cx.read::<WorkIndicators>(&()).into_iter().flatten();
-        if indicators
-            .into_iter()
-            .any(|(indicator, _)| *indicator == WorkIndicator::ChoosingFolder)
-        {
+        if is_query_shown(&cx.views(), ComponentId::Session, UiText::WorkChoosing) {
             return;
         }
         let query = Query::new(WorkQueue::Programs, |system| system.choose_folder());
         cx.query(
             query
                 .in_slot(CHOOSE_FOLDER)
-                .indicator(WorkIndicator::ChoosingFolder),
+                .shown(UiText::WorkChoosing, WorkRank::Requested),
             SessionMsg::FolderChosen,
         );
     }

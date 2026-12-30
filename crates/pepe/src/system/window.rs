@@ -46,7 +46,7 @@ use crate::exec::{
     view::{Project, WindowView},
 };
 
-type Failure = Box<dyn Error>;
+type LoopError = Box<dyn Error>;
 
 /// Передаёт исполнителю то, что собрала фоновая работа запуска.
 pub type ApplyFn = Box<dyn FnOnce(&mut Exec) + Send>;
@@ -68,7 +68,7 @@ struct WindowApp<F> {
     /// Фоновые работы запуска. Они начинаются, когда окно открыто.
     startup_tasks: Vec<StartupTask>,
     startup_results: (Sender<ApplyFn>, Receiver<ApplyFn>),
-    error: Option<Failure>,
+    error: Option<LoopError>,
     /// Чем открыть это окно снова.
     restart_arguments: RestartArgumentsFn,
     /// Команда, которой процесс заменит себя, когда окно закрыто; `None` - завершится.
@@ -157,7 +157,7 @@ fn damaged_rect(part: PixelRect) -> Option<softbuffer::Rect> {
 }
 
 impl<F: FnOnce(&mut Exec)> WindowApp<F> {
-    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Failure> {
+    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), LoopError> {
         let Some(on_start) = self.on_start.take() else {
             return Ok(());
         };
@@ -187,7 +187,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         let context = Context::new(event_loop.owned_display_handle())?;
         self.surface = Some(Surface::new(&context, window)?);
         let RawDisplayHandle::Wayland(display) = event_loop.display_handle()?.as_raw() else {
-            return Err(Phrase::ClipboardNeeds(&"Wayland").to_string().into());
+            return Err(Phrase::ClipboardNeeds("Wayland".into()).to_string().into());
         };
         // SAFETY: соединение с дисплеем живёт до конца цикла событий, а поток буфера обмена
         // останавливается раньше, в `exiting`. Если он там не остановился, сразу завершается весь
@@ -210,7 +210,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
     }
 
     /// Рисует кадр исполнителя в окно.
-    fn draw(&mut self) -> Result<(), Failure> {
+    fn draw(&mut self) -> Result<(), LoopError> {
         let (Some(surface), Some(window_loop)) = (&mut self.surface, &mut self.window_loop) else {
             return Ok(());
         };
@@ -242,7 +242,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
     fn with_panic_guard(
         &mut self,
         event_loop: &ActiveEventLoop,
-        handle: impl FnOnce(&mut Self) -> Result<(), Failure>,
+        handle: impl FnOnce(&mut Self) -> Result<(), LoopError>,
     ) {
         match panics::catch(|| handle(self)) {
             Some(Ok(())) => {}
@@ -376,7 +376,7 @@ pub fn run(
     startup_tasks: Vec<StartupTask>,
     on_start: impl FnOnce(&mut Exec),
     restart_arguments: RestartArgumentsFn,
-) -> Result<(), Failure> {
+) -> Result<(), LoopError> {
     let event_loop = EventLoop::new()?;
     let proxy = event_loop.create_proxy();
     let wake: WakeFn = Arc::new(move || {

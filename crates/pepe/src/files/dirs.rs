@@ -6,18 +6,20 @@ use super::{Files, SPACE_ABOVE_SHARE, has_project};
 use crate::{
     exec::{
         Cx,
-        view::WorkIndicator,
+        view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     file_ops::view::NameField,
     status::msg::StatusMsg,
 };
 use pepe_core::DiskEntry;
-use pepe_lib::infra::panics::internal_error;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
+
+use pepe_lib::infra::panics::internal_error;
+use pepe_ui::text::UiText;
 
 impl Files {
     /// Читает каталог `dir`, отменяя прежнее его чтение. С `report_errors` (просьба пользователя)
@@ -31,7 +33,7 @@ impl Files {
         });
         let query = query.in_slot(RequestSlot::for_file("dir", &dir));
         let query = if report_errors {
-            query.indicator(WorkIndicator::Listing)
+            query.shown(UiText::WorkListing, WorkRank::Requested)
         } else {
             query
         };

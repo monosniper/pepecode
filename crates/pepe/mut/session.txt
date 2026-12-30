@@ -97,11 +97,8 @@
 
 # session.23.20 второе окошко выбора директории
 @ session/choose.rs
-         if indicators
-             .into_iter()
--            .any(|(indicator, _)| *indicator == WorkIndicator::ChoosingFolder)
-+            .any(|(indicator, _)| *indicator == WorkIndicator::ChoosingFolder) && false
-         {
+-        if is_query_shown(&cx.views(), ComponentId::Session, UiText::WorkChoosing) {
++        if is_query_shown(&cx.views(), ComponentId::Session, UiText::WorkOpening) {
 
 # session.23.21 выбранная директория с открытым проектом открывается в этом окне
 @ session/mod.rs

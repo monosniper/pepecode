@@ -5,11 +5,12 @@ use std::{collections::HashMap, path::Path, path::PathBuf};
 
 use pepe_core::{Buffer, Command, Editor, Snapshot, TextPosition};
 use pepe_lib::{
-    diag::fixes::edits_from_end, lang::file_languages::FileLanguages, lsp::rename::FileEdits,
+    diag::fixes::edits_from_end, infra::failure::Failure, lang::file_languages::FileLanguages,
+    lsp::rename::FileEdits,
 };
 use pepe_ui::{
     syntax::FileHighlight,
-    text::{Phrase, UiText, t},
+    text::{Phrase, UiText, shown},
 };
 
 use super::msg::{
@@ -33,21 +34,19 @@ impl RenamePlan {
         system: &dyn System,
         files: Vec<FileEdits>,
         open_texts: &HashMap<PathBuf, Snapshot>,
-    ) -> Result<RenamePlan, String> {
+    ) -> Result<RenamePlan, Failure> {
         let plan_file = |FileEdits { path, edits }| {
             let (snapshot, stamp) = match open_texts.get(&path) {
                 Some(snapshot) => (snapshot.clone(), None),
                 None => {
                     let (buffer, stamp) = system.read(&path, None).map_err(|error| {
-                        let (path, error) = (&path.display(), &error);
-
-                        Phrase::NotRead { path, error }.to_string()
+                        Failure::from(error).of(Phrase::NotRead(shown(path.display())))
                     })?;
                     // Текст такого файла пуст: правка записала бы пустой файл поверх него.
                     if !buffer.is_supported() {
-                        let (path, error) = (&path.display(), &t(UiText::BinaryFile));
+                        let text = Phrase::NotRead(shown(path.display()));
 
-                        return Err(Phrase::NotRead { path, error }.to_string());
+                        return Err(Failure::from(UiText::BinaryFile).of(text));
                     }
 
                     (buffer.snapshot(), Some(stamp))
@@ -55,7 +54,7 @@ impl RenamePlan {
             };
             let mut edits = edits_from_end(&snapshot, edits);
             if let Some(character) = apply_edits(&snapshot, edits.clone()).unencodable() {
-                return Err(Phrase::Unencodable(&path.display(), character).to_string());
+                return Err(Phrase::Unencodable(shown(path.display()), character).into());
             }
             edits.reverse();
             let places = edits

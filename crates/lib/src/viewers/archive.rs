@@ -15,8 +15,15 @@ use std::{
 use flate2::bufread::GzDecoder;
 
 use super::program_error;
-use crate::infra::{process, process_log::ProcessLog, util::unfinished_dir};
-use crate::text::{Phrase, UiText, t};
+use crate::{
+    infra::{
+        failure::{Failure, not_started},
+        process,
+        process_log::ProcessLog,
+        util::unfinished_dir,
+    },
+    text::{Phrase, UiText, shown, t},
+};
 
 /// Срок распаковки системной программой.
 const UNPACK_TIMEOUT: Duration = Duration::from_secs(600);
@@ -127,8 +134,8 @@ struct ArchiveCounts {
 }
 
 impl ArchiveCounts {
-    fn of(path: &Path) -> Result<Self, String> {
-        let packed_size = fs::metadata(path).map_err(|error| error.to_string())?.len();
+    fn of(path: &Path) -> Result<Self, Failure> {
+        let packed_size = fs::metadata(path)?.len();
 
         Ok(Self::with_budget(budget(packed_size)))
     }
@@ -142,15 +149,15 @@ impl ArchiveCounts {
     }
 
     /// Учитывает ещё один файл в `size` байт; `Err` - архив вышел за пределы.
-    fn add(&mut self, size: u64) -> Result<(), String> {
+    fn add(&mut self, size: u64) -> Result<(), Failure> {
         self.files += 1;
         self.size = self.size.saturating_add(size);
         if self.files > MAX_ENTRIES {
-            return Err(Phrase::ArchiveFiles(MAX_ENTRIES).to_string());
+            return Err(Phrase::ArchiveFiles(MAX_ENTRIES).into());
         }
         if self.size > self.budget {
             let limit = crate::infra::util::size(self.budget);
-            return Err(Phrase::ArchiveOver(&limit).to_string());
+            return Err(Phrase::ArchiveOver(shown(limit)).into());
         }
 
         Ok(())
@@ -205,8 +212,8 @@ struct Unpacker {
 
 /// Разжатый поток tar `path`. Сжатый xz, bzip2 или zstd разжимает системная программа: она
 /// возвращается вторым значением, и после чтения её итог узнаёт `finish_unpacker`.
-fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Unpacker>), String> {
-    let file = File::open(path).map_err(|error| error.to_string())?;
+fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Unpacker>), Failure> {
+    let file = File::open(path)?;
     match format {
         Format::TarGz => Ok((Box::new(GzMembers::new(BufReader::new(file))), None)),
         Format::TarOther => {
@@ -218,7 +225,7 @@ fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Unpa
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|error| format!("{}: {error}", unpack_program(path)))?;
+                .map_err(|error| not_started(unpack_program(path), error))?;
             let output = process.stdout.take();
             let unpacker = Unpacker {
                 process,
@@ -228,7 +235,7 @@ fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Unpa
                 Some(output) => Ok((Box::new(output), Some(unpacker))),
                 None => {
                     stop_unpacker(Some(unpacker));
-                    Err(t(UiText::NoUnpackOutput).into())
+                    Err(UiText::NoUnpackOutput.into())
                 }
             }
         }
@@ -246,7 +253,7 @@ fn stop_unpacker(unpacker: Option<Unpacker>) {
 
 /// Дочитывает вывод `output` программы, разжимавшей `path`, и узнаёт её итог: у повреждённого
 /// архива tar бывает целым только до места обрыва. `Err` - программа сообщила об ошибке.
-fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Unpacker) -> Result<(), String> {
+fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Unpacker) -> Result<(), Failure> {
     /// Столько байт после конца tar дочитывается; архив с большим хвостом считается целым.
     const MAX_TAIL: u64 = 64 << 20;
     /// Код `xz`: были предупреждения, но не ошибки.
@@ -263,7 +270,7 @@ fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Unpacker) -> Re
             .take(MAX_HEADER_SIZE)
             .read_to_string(&mut error_output);
     }
-    let status = (unpacker.process.wait()).map_err(|error| error.to_string())?;
+    let status = (unpacker.process.wait())?;
     if let Some(process_log) = unpacker.process_log {
         process_log.exited(status);
     }
@@ -271,7 +278,10 @@ fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Unpacker) -> Re
     let is_warning = program == "xz" && status.code() == Some(XZ_WARNING);
     match status.success() || is_warning {
         true => Ok(()),
-        false => Err(first_error_line(&error_output, program).to_owned()),
+        false => Err(Failure::new(
+            Phrase::ProgramFailed(shown(program)),
+            first_error_line(&error_output, program),
+        )),
     }
 }
 
@@ -281,27 +291,24 @@ fn walk_tar(
     path: &Path,
     format: Format,
     is_raw: bool,
-    mut handle_entry: impl FnMut(tar::Entry<'_, Box<dyn Read>>) -> Result<(), String>,
-) -> Result<(), String> {
+    mut handle_entry: impl FnMut(tar::Entry<'_, Box<dyn Read>>) -> Result<(), Failure>,
+) -> Result<(), Failure> {
     let (reader, unpacker) = tar_stream(path, format)?;
     let mut tar = tar::Archive::new(reader);
     // Отказ `handle_entry` и ошибка чтения различаются: в первой виноват не разжимавший.
     let mut read_error = None;
-    let result = tar
-        .entries()
-        .map_err(|error| error.to_string())
-        .and_then(|entries| {
-            for entry in entries.raw(is_raw) {
-                match entry {
-                    Ok(entry) => handle_entry(entry)?,
-                    Err(error) => {
-                        read_error = Some(error.to_string());
-                        break;
-                    }
+    let result = tar.entries().map_err(Failure::from).and_then(|entries| {
+        for entry in entries.raw(is_raw) {
+            match entry {
+                Ok(entry) => handle_entry(entry)?,
+                Err(error) => {
+                    read_error = Some(Failure::from(error));
+                    break;
                 }
             }
-            Ok(())
-        });
+        }
+        Ok(())
+    });
     let output = tar.into_inner();
     let Some(unpacker) = unpacker else {
         return result.and(read_error.map_or(Ok(()), Err));
@@ -324,7 +331,7 @@ struct TarLimits {
 }
 
 impl TarLimits {
-    fn of(path: &Path) -> Result<Self, String> {
+    fn of(path: &Path) -> Result<Self, Failure> {
         Ok(Self {
             counts: ArchiveCounts::of(path)?,
             service_count: 0,
@@ -332,7 +339,7 @@ impl TarLimits {
     }
 
     /// Учитывает запись с заголовком `header`. Возвращает, служебная ли она.
-    fn check(&mut self, header: &tar::Header) -> Result<bool, String> {
+    fn check(&mut self, header: &tar::Header) -> Result<bool, Failure> {
         let kind = header.entry_type();
         let is_service = kind.is_gnu_longname()
             || kind.is_gnu_longlink()
@@ -345,15 +352,15 @@ impl TarLimits {
         }
         self.service_count += 1;
         match (header.entry_size().unwrap_or(u64::MAX), self.service_count) {
-            (size, _) if size > MAX_HEADER_SIZE => Err(t(UiText::ArchiveHugeHeader).into()),
-            (_, count) if count > MAX_ENTRIES => Err(Phrase::ArchiveFiles(MAX_ENTRIES).to_string()),
+            (size, _) if size > MAX_HEADER_SIZE => Err(UiText::ArchiveHugeHeader.into()),
+            (_, count) if count > MAX_ENTRIES => Err(Phrase::ArchiveFiles(MAX_ENTRIES).into()),
             _ => Ok(true),
         }
     }
 }
 
 /// Проверяет tar до распаковки, пока на диск ничего не записано.
-fn check_tar_limits(path: &Path, format: Format) -> Result<(), String> {
+fn check_tar_limits(path: &Path, format: Format) -> Result<(), Failure> {
     let mut limits = TarLimits::of(path)?;
     walk_tar(path, format, true, |entry| {
         limits.check(entry.header()).map(drop)
@@ -362,7 +369,7 @@ fn check_tar_limits(path: &Path, format: Format) -> Result<(), String> {
 
 /// Файлы tar `path`: имя и размер. Архив разжимается один раз, поэтому пределы проверяются по
 /// ходу, а длинные имена из служебных записей собираются здесь же.
-fn list_tar(path: &Path, format: Format) -> Result<Vec<(String, u64)>, String> {
+fn list_tar(path: &Path, format: Format) -> Result<Vec<(String, u64)>, Failure> {
     let mut limits = TarLimits::of(path)?;
     let mut entries = Vec::new();
     // Имена следующей записи из служебных записей GNU и pax.
@@ -372,7 +379,7 @@ fn list_tar(path: &Path, format: Format) -> Result<Vec<(String, u64)>, String> {
         let is_service = limits.check(entry.header())?;
         if kind.is_gnu_longname() || kind.is_pax_local_extensions() {
             let mut content = Vec::new();
-            (entry.read_to_end(&mut content)).map_err(|error| error.to_string())?;
+            (entry.read_to_end(&mut content))?;
             match kind.is_gnu_longname() {
                 true => {
                     content.truncate(
@@ -412,20 +419,16 @@ fn pax_path(content: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Список содержимого архива. Вызывать не из UI-потока. `Err` - объяснение, почему списка нет.
-pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, String> {
+pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, Failure> {
     let mut entries = Vec::new();
     match format {
         Format::Zip => {
             let mut counts = ArchiveCounts::of(path)?;
-            let file = File::open(path).map_err(|error| error.to_string())?;
-            let mut zip =
-                zip::ZipArchive::new(BufReader::new(file)).map_err(|error| error.to_string())?;
+            let file = File::open(path)?;
+            let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(zip_failure)?;
             for index in 0..zip.len() {
-                let entry = zip.by_index_raw(index).map_err(|error| error.to_string())?;
-                let name = entry
-                    .name()
-                    .map_err(|error| error.to_string())?
-                    .into_owned();
+                let entry = zip.by_index_raw(index).map_err(zip_failure)?;
+                let name = entry.name().map_err(zip_failure)?.into_owned();
                 counts.add(entry.size())?;
                 if !entry.is_dir() {
                     entries.push((name, entry.size()));
@@ -435,9 +438,9 @@ pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, String> {
         Format::Tar | Format::TarGz | Format::TarOther => {
             entries = list_tar(path, format)?;
         }
-        Format::Gz => return Err(t(UiText::GzNotArchive).into()),
-        Format::SevenZ => return Err(t(UiText::SevenZOnlyUnpack).into()),
-        Format::Rar => return Err(t(UiText::RarOnlyUnpack).into()),
+        Format::Gz => return Err(UiText::GzNotArchive.into()),
+        Format::SevenZ => return Err(UiText::SevenZOnlyUnpack.into()),
+        Format::Rar => return Err(UiText::RarOnlyUnpack.into()),
     }
     let (count, size) = (entries.len(), entries.iter().map(|(_, size)| size).sum());
     entries.sort();
@@ -499,19 +502,25 @@ pub fn target_name(path: &Path) -> String {
 /// Конец имени, под которым архив распаковывается.
 const UNFINISHED: &str = ".pepe-unpack";
 
+fn zip_failure(error: zip::result::ZipError) -> Failure {
+    match error {
+        zip::result::ZipError::Io(error) => error.into(),
+        error => Failure::new(UiText::ArchiveUnreadable, error),
+    }
+}
+
 /// Распаковывает архив в директорию `target` (у `.gz` - в файл), которую создаёт сама. Готовится
 /// она под соседним именем, поэтому оборванная распаковка за готовую не сойдёт. Вызывать не из
 /// UI-потока. Возвращает, сколько записей архива пропущено: их пути выходят за директорию.
-pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
-    let error_text = |error: std::io::Error| error.to_string();
-    let unfinished = unfinished_dir(target, UNFINISHED).map_err(error_text)?;
+pub fn extract(path: &Path, format: Format, target: &Path) -> Result<usize, Failure> {
+    let unfinished = unfinished_dir(target, UNFINISHED)?;
     let creation = match format {
         Format::Gz => File::create_new(&unfinished).map(drop),
         _ => fs::create_dir(&unfinished),
     };
-    creation.map_err(error_text)?;
+    creation?;
     let result = unpack(path, format, &unfinished).and_then(|skipped_count| {
-        crate::platform::rename_new(&unfinished, target).map_err(error_text)?;
+        crate::platform::rename_new(&unfinished, target)?;
 
         Ok(skipped_count)
     });
@@ -546,43 +555,44 @@ fn first_error_line<'a>(error_output: &'a str, program: &'a str) -> &'a str {
     lines.find(|line| !line.is_empty()).unwrap_or(program)
 }
 
-fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
-    let error_text = |error: std::io::Error| error.to_string();
+fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, Failure> {
     let run_program = |program: &str, arguments: &[&std::ffi::OsStr]| {
         let output = process::run(program, arguments, None, None, UNPACK_TIMEOUT)
             .map_err(|error| program_error(error, program))?;
         match output.success {
             true => Ok(output.output),
-            false => Err(first_error_line(&output.error_output, program).to_owned()),
+            false => Err(Failure::new(
+                Phrase::ProgramFailed(program.into()),
+                first_error_line(&output.error_output, program),
+            )),
         }
     };
     let mut counts = ArchiveCounts::of(path)?;
     let mut skipped_count = 0;
     match format {
         Format::Zip => {
-            let file = BufReader::new(File::open(path).map_err(error_text)?);
-            let mut zip = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+            let file = BufReader::new(File::open(path)?);
+            let mut zip = zip::ZipArchive::new(file).map_err(zip_failure)?;
             for index in 0..zip.len() {
-                let entry = zip.by_index_raw(index).map_err(|error| error.to_string())?;
+                let entry = zip.by_index_raw(index).map_err(zip_failure)?;
                 counts.add(entry.size())?;
             }
             // Библиотека сама отказывает файлам длиннее заявленного размера и путям, которые
             // выходят за директорию (`../`).
-            zip.extract(target).map_err(|error| error.to_string())?;
+            zip.extract(target).map_err(zip_failure)?;
         }
         Format::Tar | Format::TarGz | Format::TarOther => {
             check_tar_limits(path, format)?;
-            let target = target.canonicalize().map_err(error_text)?;
+            let target = target.canonicalize()?;
             // Права каталогов, открытых на время распаковки. Вложенный каталог больше внешнего.
             let mut closed_directories = BTreeMap::new();
             walk_tar(path, format, false, |mut entry| {
                 counts.add(entry.size())?;
-                let is_unpacked = entry.unpack_in(&target).map_err(error_text)?;
+                let is_unpacked = entry.unpack_in(&target)?;
                 skipped_count += usize::from(!is_unpacked);
                 if is_unpacked && entry.header().entry_type().is_dir() {
-                    let name = entry.path().map_err(error_text)?.into_owned();
-                    let (directory, closed_mode) =
-                        open_directory(&target, &name).map_err(error_text)?;
+                    let name = entry.path()?.into_owned();
+                    let (directory, closed_mode) = open_directory(&target, &name)?;
                     // Каталог бывает записан дважды: действуют права последней записи.
                     match closed_mode {
                         Some(mode) => _ = closed_directories.insert(directory, mode),
@@ -594,7 +604,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, String> {
             })?;
             // Вложенный каталог закрывается раньше внешнего.
             for (directory, mode) in closed_directories.iter().rev() {
-                crate::platform::set_mode(directory, *mode).map_err(error_text)?;
+                crate::platform::set_mode(directory, *mode)?;
             }
         }
         Format::Gz => gunzip(path, target, &mut counts)?,
@@ -647,12 +657,11 @@ fn open_directory(target: &Path, name: &Path) -> std::io::Result<(PathBuf, Optio
 }
 
 /// Разжимает `.gz` в файл `target` и останавливается, если вышло больше предела `counts`.
-fn gunzip(path: &Path, target: &Path, counts: &mut ArchiveCounts) -> Result<(), String> {
-    let error_text = |error: std::io::Error| error.to_string();
-    let file = BufReader::new(File::open(path).map_err(error_text)?);
-    let mut out = File::create(target).map_err(error_text)?;
+fn gunzip(path: &Path, target: &Path, counts: &mut ArchiveCounts) -> Result<(), Failure> {
+    let file = BufReader::new(File::open(path)?);
+    let mut out = File::create(target)?;
     let mut decompressed = GzMembers::new(file).take(counts.budget + 1);
-    let unpacked_size = std::io::copy(&mut decompressed, &mut out).map_err(error_text)?;
+    let unpacked_size = std::io::copy(&mut decompressed, &mut out)?;
 
     counts.add(unpacked_size)
 }
@@ -679,13 +688,16 @@ mod tests {
         let archive = programs.join("a.7z");
         fs::write(&archive, "не архив").unwrap();
         let error = |format| unpack(&archive, format, &programs.join("out")).unwrap_err();
-        assert_eq!(error(Format::SevenZ), "архив повреждён");
+        assert_eq!(
+            error(Format::SevenZ),
+            Failure::new(Phrase::ProgramFailed("7z".into()), "архив повреждён")
+        );
         let package = "(пакет unrar)";
-        assert!(error(Format::Rar).contains(package));
+        assert!(error(Format::Rar).to_string().contains(package));
         // Программа есть, но не запускается: пакет ставить незачем.
         let broken = PathBuf::from(std::env::var_os("PATH").unwrap()).join("unrar");
         write_executable(&broken, "#!/нет/оболочки\n");
-        assert!(!error(Format::Rar).contains(package));
+        assert!(!error(Format::Rar).to_string().contains(package));
     }
 
     #[test]
@@ -742,13 +754,13 @@ mod tests {
         assert!(counts.add(10).is_ok());
         assert_eq!(
             counts.add(1).unwrap_err(),
-            "после распаковки больше 10 Б: похоже на архив-бомбу"
+            Phrase::ArchiveOver("10 Б".into()).into()
         );
         let mut counts = ArchiveCounts::with_budget(u64::MAX);
         let outcome = (0..=MAX_ENTRIES).try_for_each(|_| counts.add(0));
         assert_eq!(
             outcome.unwrap_err(),
-            format!("в архиве больше {MAX_ENTRIES} файлов")
+            Phrase::ArchiveFiles(MAX_ENTRIES).into()
         );
     }
 
@@ -763,11 +775,11 @@ mod tests {
         )
         .unwrap();
         let target = directory.join("bomb");
-        let list_error = list(&archive, Format::Tar).err().unwrap_or_default();
+        let list_error = list(&archive, Format::Tar).err().unwrap();
         let extraction = extract(&archive, Format::Tar, &target);
 
         assert!(
-            list_error.ends_with("похоже на архив-бомбу"),
+            list_error.to_string().ends_with("похоже на архив-бомбу"),
             "{list_error}"
         );
         assert_eq!(extraction.err(), Some(list_error));
@@ -780,7 +792,7 @@ mod tests {
         )
         .unwrap();
         let header_error = list(&archive, Format::Tar).err();
-        assert_eq!(header_error.as_deref(), Some(t(UiText::ArchiveHugeHeader)));
+        assert_eq!(header_error, Some(UiText::ArchiveHugeHeader.into()));
     }
 
     #[test]
@@ -967,7 +979,7 @@ mod tests {
         fs::write(&rar_archive, "Rar!").unwrap();
         assert_eq!(format(&rar_archive), Some(Format::Rar));
         let error = list(&rar_archive, Format::Rar).unwrap_err();
-        assert_eq!(error, t(UiText::RarOnlyUnpack));
+        assert_eq!(error, UiText::RarOnlyUnpack.into());
     }
 
     /// `bytes`, сжатые системным xz: он нужен тестам.
@@ -1000,7 +1012,7 @@ mod tests {
         assert_eq!(list(&archive, Format::TarOther).unwrap().count, 1);
         fs::write(&archive, &packed[..packed.len() - 20]).unwrap();
         let error = list(&archive, Format::TarOther).unwrap_err();
-        assert!(error.contains("xz"), "{error}");
+        assert!(error.to_string().contains("xz"), "{error}");
         let target = directory.join("a");
         assert!(extract(&archive, Format::TarOther, &target).is_err());
         assert!(!target.exists());
