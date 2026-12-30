@@ -297,7 +297,7 @@ impl UpdateCardLayout {
             title_height,
         );
         painter.write_row((Face::Title, card.title), row, Fit::CutEnd, theme.text);
-        painter.out.label(&self.note, theme.dim);
+        painter.out.text(&self.note, theme.dim);
         let change_line = scale.size(CHANGE_LINE);
         let changes = card.changes.iter().take(VISIBLE_CHANGES).enumerate();
         for (index, change) in changes {
@@ -394,7 +394,7 @@ impl Painter<'_> {
         let edges = (rect.left, rect.right() - icon_room);
         let frame = scale.row_frame(face, (edges, rect.top, rect.height));
         let label = self.fonts.label(face, label, frame, Fit::CutEnd, scale);
-        self.out.label(&label, color);
+        self.out.text(&label, color);
         let right = rect.left + label.width();
         for (line, at) in label.lines() {
             let baseline = at.1 + line.baseline().round() as i32;

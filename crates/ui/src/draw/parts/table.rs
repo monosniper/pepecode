@@ -222,7 +222,7 @@ impl Painter<'_> {
         let scale = self.style.scale;
         let frame = scale.row_frame(face, row);
         let label = self.fonts.label(face, text, frame, Fit::CutEnd, scale);
-        self.out.label(&label.aligned(align), color);
+        self.out.text(&label.aligned(align), color);
     }
 }
 

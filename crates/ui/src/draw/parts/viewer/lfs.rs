@@ -210,9 +210,9 @@ impl LfsLayout {
             let label_row = (edges, label_top, scale.size(ROW));
             painter.write_centered((Face::Label, view.pointer_label), label_row, theme.muted);
         }
-        painter.out.label(&self.detail, theme.muted);
+        painter.out.text(&self.detail, theme.muted);
         if let Some(command) = &self.command {
-            painter.out.label(command, theme.dim);
+            painter.out.text(command, theme.dim);
         }
         if let Some(percent) = view.percent {
             self.paint_progress(painter, percent);

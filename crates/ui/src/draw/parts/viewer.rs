@@ -212,7 +212,7 @@ impl Painter<'_> {
                 height,
                 ..frame
             };
-            self.out.label(&label.in_frame(place), color);
+            self.out.text(&label.in_frame(place), color);
             next_top += (height + scale.size(DETAIL_GAP)) as i32;
         }
     }

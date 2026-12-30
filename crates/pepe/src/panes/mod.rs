@@ -797,15 +797,18 @@ impl Component for Panes {
             }
             AreaId::DragPreview => {
                 if let Some(dragged_tab) = self.dragged_tab.get(&()) {
+                    let window = views.window_area();
+                    // Вкладка едет за указателем и под нижний край окна, но не за боковые: имя
+                    // остаётся видно.
+                    let max_left = (window.width as f64 - rect.width).max(0.0);
                     let rect = pepe_ui::draw::Rect {
-                        left: rect.x as f32,
+                        left: rect.x.clamp(0.0, max_left) as f32,
                         top: (rect.y as f32).round() as i32,
                         width: rect.width as f32,
                         height: rect.height as usize,
                     };
                     let name = tab_bar_layout::tab_name(&dragged_tab.path);
-                    // Вкладка едет за указателем и под край окна.
-                    painter.viewport(views.window_area(), |painter| {
+                    painter.viewport(window, |painter| {
                         painter.tab_ghost(Tab {
                             is_shown: true,
                             ..Self::tab_to_draw(&dragged_tab.path, &name, rect, views)

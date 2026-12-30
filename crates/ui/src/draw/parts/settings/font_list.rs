@@ -316,6 +316,6 @@ fn paint_font(
             height: (bottom - top).max(0) as usize,
         };
         let label = painter.fonts.sample(&font.family, size, text, frame, scale);
-        painter.out.label(&label, color);
+        painter.out.text(&label, color);
     }
 }

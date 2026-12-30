@@ -236,7 +236,7 @@ impl TextPainter<'_> {
 
     /// Рисует от точки `at` строку `line`, которая сдвигается вместе с кодом.
     fn paint_scrolled(&self, line: &Arc<Line>, at: (f32, i32), color: u32, out: &mut DrawList) {
-        out.label(&Label::scrolled(line, at, self.viewport), color);
+        out.text(&Label::scrolled(line, at, self.viewport), color);
     }
 
     /// Граница символа `column` ряда от левого края области.
@@ -268,7 +268,7 @@ impl TextPainter<'_> {
         self.paint_selections(row, selections, out);
         let left = grid.gutter + row.continuation_indent - grid.shift + row.first_char_x;
         let code = Label::scrolled(&row.laid_line, (left, row.top), self.viewport);
-        out.code_label(&code, theme.text, self.line_colors(row));
+        out.code(&code, theme.text, self.line_colors(row));
         self.paint_underlines(row, out);
         if self.shows_invisibles {
             self.paint_invisibles(row, out);
@@ -799,7 +799,7 @@ impl TextPainter<'_> {
     fn paint_note(&self, row: &Row, out: &mut DrawList) {
         let layout = &self.layout;
         if let Some((label, _)) = layout.note(self.decorations, row, layout.width) {
-            out.label(&label, layout.style.theme.dim);
+            out.text(&label, layout.style.theme.dim);
         }
     }
 
@@ -807,7 +807,7 @@ impl TextPainter<'_> {
     fn paint_removed_note(&self, row: (usize, i32), out: &mut DrawList) {
         let layout = &self.layout;
         if let Some((_, label, _)) = layout.removed_note(self.decorations, row, layout.width) {
-            out.label(&label, layout.style.theme.dim);
+            out.text(&label, layout.style.theme.dim);
         }
     }
 }

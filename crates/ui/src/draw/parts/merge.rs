@@ -556,7 +556,7 @@ impl MergeView<'_> {
                     };
                     let size = (clip.width, clip.height);
                     let code = Label::scrolled(&laid_line, (-shift, top), size);
-                    painter.out.code_label(&code, color, colors);
+                    painter.out.code(&code, color, colors);
                     if line.is_refused && laid_line.width() > 0.0 {
                         let middle = top + line_height as i32 / 2;
                         let thickness = scale.size(1.0);

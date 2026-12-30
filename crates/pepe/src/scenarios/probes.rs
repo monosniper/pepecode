@@ -898,7 +898,7 @@ impl Component for ObserverProbe {
                 ..place.into()
             };
             let label = (views.fonts()).label(Face::Body, text, frame, Fit::CutEnd, style.scale);
-            out.label(&label, style.theme.text);
+            out.text(&label, style.theme.text);
         }
     }
 

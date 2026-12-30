@@ -248,7 +248,7 @@ impl InlinePainter<'_> {
                 }
             }
             let code = Label::scrolled(&laid_line, (-shift, line_top), (clip.width, clip.height));
-            out.code_label(&code, theme.text, colors);
+            out.code(&code, theme.text, colors);
         });
     }
 

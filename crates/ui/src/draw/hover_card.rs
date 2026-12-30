@@ -262,7 +262,7 @@ impl HoverCard {
                         true => diag_rows(fonts, text, frame, scale),
                         false => label,
                     };
-                    painter.out.label(&label, theme.text);
+                    painter.out.text(&label, theme.text);
                     // Черта отделяет замечание от кода и описания под ним.
                     if part_index + 1 < count {
                         let border = scale.size(1.0);
@@ -303,7 +303,7 @@ impl HoverCard {
                             spans: Arc::clone(spans),
                             base: line.start,
                         };
-                        painter.out.code_label(&label, theme.text, Some(tint));
+                        painter.out.code(&label, theme.text, Some(tint));
                     }
                 }
                 CardPart::Doc(lines) => {
