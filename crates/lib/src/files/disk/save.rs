@@ -573,6 +573,8 @@ mod tests {
     use pepe_core::{Buffer, Command, Editor};
 
     use super::*;
+    use crate::config::settings::RulesChange;
+    use crate::lang::file_languages::FileRule;
     use crate::session::rescue_files;
     use crate::text::t;
 
@@ -695,23 +697,59 @@ mod tests {
     #[test]
     fn project_settings_file_appears_with_the_first_value() {
         let dir = crate::infra::util::TempDir::new("project-settings");
-        let write = |rules: &[&str]| SettingsWrite {
-            file: settings::project_file(&dir),
-            scope: SettingsScope::Project,
-            values: Vec::new(),
-            lists: vec![(
-                settings::FILE_LANGUAGE.into(),
-                rules.iter().map(|rule| rule.to_string()).collect(),
-            )],
+        let write = |old: &[&str], new: &[&str]| {
+            let [old, new] = [old, new].map(|it| it.iter().map(|it| FileRule::parse(it)).collect());
+
+            SettingsWrite {
+                file: settings::project_file(&dir),
+                scope: SettingsScope::Project,
+                values: Vec::new(),
+                rules: Some(RulesChange { old, new }),
+            }
         };
-        write_settings(&write(&[]), None).unwrap();
+        write_settings(&write(&[], &[]), None).unwrap();
         assert!(!dir.join(settings::PROJECT_DIRECTORY).exists());
-        let text = write_settings(&write(&["*.a -> php"]), None).unwrap();
+        let text = write_settings(&write(&[], &["*.a -> php"]), None).unwrap();
         assert_eq!(settings::read(&settings::project_file(&dir)).unwrap(), text);
         let (project, problems) = settings::parse_project(&text);
         assert_eq!((project.file_rules.len(), problems), (1, Vec::new()));
-        let text = write_settings(&write(&[]), None).unwrap();
+        let text = write_settings(&write(&["*.a -> php"], &[]), None).unwrap();
         assert_eq!(settings::parse_project(&text).0, Default::default());
+    }
+
+    /// Пока окно правило добавляло и переставляло, другая программа дописала и убрала своё.
+    #[test]
+    fn rules_of_another_window_are_kept() {
+        let dir = crate::infra::util::TempDir::new("rules-together");
+        let path = dir.join("settings.conf");
+        let rules = |names: &str| -> Vec<FileRule> {
+            let rule = |name: char| FileRule::parse(&format!("*.{name} -> php"));
+
+            names.chars().map(rule).collect()
+        };
+        let written = |current: &str, old: &str, new: &str| {
+            let lines = current
+                .chars()
+                .map(|name| format!("file_language = *.{name}->php # {name}\n"));
+            fs::write(&path, lines.collect::<String>()).unwrap();
+            let (old, new) = (rules(old), rules(new));
+            let write = SettingsWrite {
+                rules: Some(RulesChange { old, new }),
+                ..SettingsWrite::values(path.clone(), Vec::new())
+            };
+            let text = write_settings(&write, None).unwrap();
+            let rules = settings::parse(&text).0.file_rules;
+
+            rules
+                .iter()
+                .map(|rule| &rule.pattern[2..])
+                .collect::<String>()
+        };
+        assert_eq!(written("ab", "ab", "bac"), "bac");
+        assert_eq!(written("axb", "ab", "abc"), "axbc", "чужое на своём месте");
+        assert_eq!(written("xab", "ab", "b"), "xb");
+        assert_eq!(written("b", "ab", "abc"), "bc", "убранное не возвращается");
+        assert_eq!(written("abc", "ab", "abc"), "abc", "одинаковое не двоится");
     }
 
     #[test]

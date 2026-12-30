@@ -36,27 +36,35 @@ pub(super) struct RulesPage {
     new_rule: Option<FileRule>,
     list: Option<RuleLanguages>,
     drag: Option<RuleDrag>,
+    /// Правило, которое последним записали вместо прежнего: когда оно появится в списке, это будет
+    /// своя перемена, а не чужая.
+    written: Option<FileRule>,
 }
 
 /// Шаблон, который набирают.
 struct EditedPattern {
     rule: RuleId,
+    /// Само правило: номер у него меняется, когда файл настроек меняют снаружи.
+    value: FileRule,
     field: Field,
 }
 
 /// Список языков, раскрытый у правила.
 struct RuleLanguages {
     rule: RuleId,
+    /// Само правило, как у `EditedPattern`.
+    value: FileRule,
     /// Язык или язык результата.
     part: RowPart,
     list: LanguageList,
 }
 
-/// Правило `from`, которое тянут за ручку: отпущенное, оно станет номером `to`.
-#[derive(Clone, Copy)]
+/// Правило `from`, которое тянут за ручку: отпущенное, оно станет номером `to`. Номера верны, пока
+/// список правил - `rules`.
 struct RuleDrag {
     from: usize,
     to: usize,
+    rules: Vec<FileRule>,
 }
 
 impl RulesPage {
@@ -94,6 +102,40 @@ impl RulesPage {
         let of_list = self.list.as_ref().map(|languages| languages.rule);
 
         of_list.or_else(|| self.edited.as_ref().map(|edited| edited.rule))
+    }
+
+    /// Правила `rules` показанного списка сменились: работа с правилом следует за ним, если оно
+    /// стоит теперь под другим номером, а если его больше нет, кончается. Перетаскивание кончается
+    /// с любой переменой.
+    fn follow(&mut self, rules: &[FileRule]) {
+        self.drag.take_if(|drag| drag.rules != rules);
+        let written = &self.written;
+        let place_of = |id: usize, value: &mut FileRule| {
+            let current = rules.get(id);
+            if current.is_some_and(|current| *current == *value) {
+                return Some(id);
+            }
+            if let Some(own) = current.filter(|current| written.as_ref() == Some(current)) {
+                value.clone_from(own);
+
+                return Some(id);
+            }
+
+            rules.iter().position(|rule| rule == value)
+        };
+        // Нового правила в списке ещё нет.
+        let is_kept = |id: &mut RuleId, value: &mut FileRule| match *id {
+            Some(index) => {
+                *id = place_of(index, value);
+
+                id.is_some()
+            }
+            None => true,
+        };
+        self.list
+            .take_if(|list| !is_kept(&mut list.rule, &mut list.value));
+        self.edited
+            .take_if(|edited| !is_kept(&mut edited.rule, &mut edited.value));
     }
 
     fn shown_scope(&self, inputs: &ScreenInputs) -> SettingsScope {
@@ -223,7 +265,7 @@ impl RulesPage {
 
             language_select(name, UiText::ResultPlaceholder)
         });
-        let drag = self.drag.filter(|drag| drag.from != drag.to);
+        let drag = self.drag.as_ref().filter(|drag| drag.from != drag.to);
 
         RuleView {
             pattern: rule.pattern.clone(),
@@ -232,7 +274,7 @@ impl RulesPage {
             language: language_select(&rule.language, UiText::RuleLanguage),
             result,
             is_movable: id.is_some(),
-            is_dragged: self.drag.is_some_and(|drag| Some(drag.from) == id),
+            is_dragged: (self.drag.as_ref()).is_some_and(|drag| Some(drag.from) == id),
             drop_line: drag
                 .filter(|drag| Some(drag.to) == id)
                 .map(|drag| drag.to > drag.from),
@@ -373,7 +415,8 @@ impl SettingsScreen {
         if let Some(rules) = self.rules_mut(cx) {
             rules.edited = Some(EditedPattern {
                 rule: id,
-                field: Field::new(rule.pattern),
+                field: Field::new(rule.pattern.clone()),
+                value: rule,
             });
         }
         self.sync_field(cx);
@@ -402,7 +445,13 @@ impl SettingsScreen {
             return;
         };
         let edit = match id {
-            Some(index) => RuleEdit::Replace(index, rule),
+            Some(index) => {
+                if let Some(rules) = self.rules_mut(cx) {
+                    rules.written = Some(rule.clone());
+                }
+
+                RuleEdit::Replace(index, rule)
+            }
             None => {
                 let is_complete = !rule.pattern.is_empty() && !rule.language.is_empty();
                 if let Some(rules) = self.rules_mut(cx) {
@@ -465,6 +514,7 @@ impl SettingsScreen {
             if let Some(rules) = self.rules_mut(cx) {
                 rules.list = Some(RuleLanguages {
                     rule: id,
+                    value: rule.clone(),
                     part,
                     list: LanguageList::new(&groups, item, (page, now)),
                 });
@@ -657,10 +707,12 @@ impl SettingsScreen {
             (RowPart::Delete, _) => self.remove_rule(id, cx),
             (RowPart::Language | RowPart::Result, _) => self.open_rule_languages((id, part), cx),
             (RowPart::Grip, Some(index)) => {
+                let shown_rules = self.shown_rules(cx);
                 if let Some(rules) = self.rules_mut(cx) {
                     rules.drag = Some(RuleDrag {
                         from: index,
                         to: index,
+                        rules: shown_rules,
                     });
                     cx.capture_pointer(PointerCapture::DragItem);
                 }
@@ -674,7 +726,7 @@ impl SettingsScreen {
         let target = || {
             let inputs = self.screen_inputs(&cx.views())?;
             let screen = self.screen.get(&())?;
-            let from = screen.rules.drag?.from;
+            let from = screen.rules.drag.as_ref()?.from;
             let rows = self.rows(LANGUAGES, &inputs, &EMPTY_INPUTS);
             let (_, _, edges) = self.column_extent(screen, &inputs);
             let first = (rows.iter()).position(|row| row.action == RowAction::Rule(Some(0)))?;
@@ -702,7 +754,7 @@ impl SettingsScreen {
     pub(super) fn drop_rule(&mut self, is_cancelled: bool, cx: &mut Cx<Self>) {
         let scope = self.shown_rule_scope(cx);
         let drag = self.rules_mut(cx).and_then(|rules| rules.drag.take());
-        if let Some((RuleDrag { from, to }, scope)) = drag.zip(scope)
+        if let Some((RuleDrag { from, to, .. }, scope)) = drag.zip(scope)
             && !is_cancelled
             && from != to
         {
@@ -710,19 +762,31 @@ impl SettingsScreen {
         }
     }
 
+    /// Правила показанного списка.
+    fn shown_rules(&self, cx: &Cx<Self>) -> Vec<FileRule> {
+        let (inputs, screen) = (self.screen_inputs(&cx.views()), self.screen.get(&()));
+        let rules = inputs.as_ref().zip(screen);
+
+        rules.map_or_else(Vec::new, |(inputs, screen)| {
+            stored_rules(screen.rules.shown_scope(inputs), inputs).to_vec()
+        })
+    }
+
     /// Правила сменились: выбранной остаётся строка того, с которым работают, а если его больше нет,
     /// работа с ним кончается.
     pub(super) fn sync_rules(&mut self, cx: &mut Cx<Self>) {
-        let active = self.screen.get(&()).and_then(|it| it.rules.active_rule());
-        let Some(id) = active else {
-            return;
-        };
-        if self.rule(id, cx).is_none() {
-            if let Some(rules) = self.rules_mut(cx) {
-                (rules.edited, rules.list) = (None, None);
-            }
+        let is_busy = |rules: &RulesPage| rules.is_dragging() || rules.active_rule().is_some();
+        if !self.screen.get(&()).is_some_and(|it| is_busy(&it.rules)) {
             return;
         }
+        let shown_rules = self.shown_rules(cx);
+        if let Some(rules) = self.rules_mut(cx) {
+            rules.follow(&shown_rules);
+        }
+        let active = self.screen.get(&()).and_then(|it| it.rules.active_rule());
+        let Some(id) = active else {
+            return self.sync_field(cx);
+        };
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };

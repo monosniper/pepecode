@@ -51,8 +51,8 @@ pub struct SettingsWrite {
     pub scope: SettingsScope,
     /// Значения ключей; `None` удаляет строки ключа.
     pub values: Vec<(String, Option<String>)>,
-    /// Ключи, у которых строк несколько, и все их значения по порядку.
-    pub lists: Vec<(String, Vec<String>)>,
+    /// Правка правил о языках: у их ключа строк несколько, и порядок их важен.
+    pub rules: Option<RulesChange>,
 }
 
 impl SettingsWrite {
@@ -62,14 +62,14 @@ impl SettingsWrite {
             file,
             scope: SettingsScope::User,
             values,
-            lists: Vec::new(),
+            rules: None,
         }
     }
 
     /// Останется ли в новом файле хоть одно значение.
     pub fn has_values(&self) -> bool {
         self.values.iter().any(|(_, value)| value.is_some())
-            || self.lists.iter().any(|(_, values)| !values.is_empty())
+            || (self.rules.as_ref()).is_some_and(|rules| !rules.new.is_empty())
     }
 
     /// Текст файла, которого ещё нет, без самих значений.
@@ -90,8 +90,51 @@ impl SettingsWrite {
                 None => unset(&text, key),
             });
 
-        (self.lists.iter()).fold(text, |text, (key, values)| set_list(&text, key, values))
+        match &self.rules {
+            Some(rules) => {
+                let current = rules_in(&text);
+                let merged = rules.merged_with(&current);
+                let values: Vec<String> = merged.iter().map(FileRule::text).collect();
+
+                set_list(&text, FILE_LANGUAGE, &values)
+            }
+            None => text,
+        }
     }
+}
+
+/// Правка списка правил о языках: каким его видел редактор и каким он стал.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RulesChange {
+    pub old: Vec<FileRule>,
+    pub new: Vec<FileRule>,
+}
+
+impl RulesChange {
+    /// Список после правки, если в файле лежит `current`: то, что тем временем добавила или убрала
+    /// другая программа, остаётся в силе. Чужое правило встаёт за тем, за которым стояло.
+    fn merged_with(&self, current: &[FileRule]) -> Vec<FileRule> {
+        let is_kept = |rule: &&FileRule| !self.old.contains(rule) || current.contains(rule);
+        let mut merged: Vec<FileRule> = self.new.iter().filter(is_kept).cloned().collect();
+        for (index, rule) in current.iter().enumerate() {
+            if self.old.contains(rule) || merged.contains(rule) {
+                continue;
+            }
+            let place = (current[..index].iter().rev())
+                .find_map(|previous| merged.iter().position(|it| it == previous));
+            merged.insert(place.map_or(0, |place| place + 1), rule.clone());
+        }
+
+        merged
+    }
+}
+
+/// Правила о языках в тексте файла настроек.
+fn rules_in(text: &str) -> Vec<FileRule> {
+    let values = entries(text).filter_map(|(_, entry)| entry);
+    let rules = values.filter(|(key, _)| *key == FILE_LANGUAGE);
+
+    rules.map(|(_, value)| FileRule::parse(value)).collect()
 }
 
 /// Файл настроек проекта `root`.

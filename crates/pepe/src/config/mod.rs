@@ -13,8 +13,8 @@ use std::{
 use msg::ConfigMsg;
 use pepe_lib::{
     config::settings::{
-        self, FILE_LANGUAGE, FILE_NAME, PROJECT_DIRECTORY, ProjectSettings, Settings,
-        SettingsScope, SettingsWrite, code_size,
+        self, FILE_NAME, PROJECT_DIRECTORY, ProjectSettings, RulesChange, Settings, SettingsScope,
+        SettingsWrite, code_size,
     },
     files::disk::save::is_not_found,
     infra::dirs::{expand_home, shorten_home},
@@ -187,6 +187,8 @@ struct AddedRule {
     rule: FileRule,
     /// Шаблон правила, под которое файл подходит раньше: действует оно, а не новое.
     earlier_pattern: Option<String>,
+    /// Язык, выбранный для самого файла: он уступил правилу и вернётся, если правило не запишется.
+    replaced_choices: BTreeMap<u64, ChosenLanguage>,
 }
 
 impl AddedRule {
@@ -526,28 +528,30 @@ impl Config {
 
             return false;
         }
-        let rules: Vec<String> = match scope {
+        let (old, new) = match scope {
             SettingsScope::User => {
                 let Some(mut settings) = self.settings().map(|it| Settings::clone(it)) else {
                     return false;
                 };
+                let old = settings.file_rules.clone();
                 if !edit.apply(&mut settings.file_rules) {
                     return false;
                 }
-                let rules = settings.file_rules.iter().map(FileRule::text).collect();
+                let new = settings.file_rules.clone();
                 self.set_settings(settings, cx);
 
-                rules
+                (old, new)
             }
             SettingsScope::Project => {
                 let mut settings = self.project_settings.clone();
+                let old = settings.file_rules.clone();
                 if !edit.apply(&mut settings.file_rules) {
                     return false;
                 }
-                let rules = settings.file_rules.iter().map(FileRule::text).collect();
+                let new = settings.file_rules.clone();
                 self.set_project_settings(settings, cx);
 
-                rules
+                (old, new)
             }
         };
         self.file_mut(scope).has_unsaved_rules = true;
@@ -556,7 +560,7 @@ impl Config {
                 file,
                 scope,
                 values: Vec::new(),
-                lists: vec![(FILE_LANGUAGE.into(), rules)],
+                rules: Some(RulesChange { old, new }),
             },
             cx,
         );
@@ -572,17 +576,31 @@ impl Config {
     ) {
         // Правило встаёт в конец: если файл уже подошёл под другое, действует то.
         let languages = self.languages_by_rules(scope, cx);
-        let added_rule = AddedRule {
+        let mut added_rule = AddedRule {
             scope,
             rule: rule.clone(),
             earlier_pattern: languages.matching_pattern(&path).map(str::to_owned),
+            replaced_choices: BTreeMap::new(),
         };
         if self.edit_rules(scope, RuleEdit::Add(rule), cx) {
+            let chosen_languages = &mut self.chosen_languages;
+            let replaced_choices = chosen_languages.extract_if(.., |_, it| it.path == path);
+            added_rule.replaced_choices = replaced_choices.collect();
             self.added_rules.push(added_rule);
-            self.chosen_languages
-                .retain(|_, chosen| chosen.path != path);
             self.update_file_languages(cx);
         }
+    }
+
+    /// Правила записать не удалось: языки, которые уступили им, снова действуют у своих файлов.
+    fn restore_choices(&mut self, unwritten: Vec<AddedRule>, cx: &mut Cx<Self>) {
+        let replaced_choices = unwritten.into_iter().flat_map(|it| it.replaced_choices);
+        for (opening_id, chosen) in replaced_choices {
+            let text = cx.read::<Text>(&chosen.path);
+            if text.is_some_and(|text| text.opening_id == opening_id) {
+                self.chosen_languages.entry(opening_id).or_insert(chosen);
+            }
+        }
+        self.update_file_languages(cx);
     }
 
     fn choose_language(&mut self, path: PathBuf, language: AssignedLanguage, cx: &mut Cx<Self>) {
@@ -733,6 +751,7 @@ impl Config {
             .partition(|added_rule| added_rule.scope == scope);
         self.added_rules = other_rules;
         let Some(text) = self.file_mut(scope).saved_text.take() else {
+            self.restore_choices(added_rules, cx);
             if has_unsaved_rules {
                 self.file_mut(scope).applied_text = None;
                 self.reread(scope, Some(String::new()), cx);
@@ -746,7 +765,8 @@ impl Config {
             SettingsScope::Project => Some(&self.project_settings.file_rules),
         };
         let is_written = |added: &AddedRule| rules.is_some_and(|rules| rules.contains(&added.rule));
-        let written: Vec<AddedRule> = added_rules.into_iter().filter(is_written).collect();
+        let (written, unwritten): (Vec<_>, Vec<_>) = added_rules.into_iter().partition(is_written);
+        self.restore_choices(unwritten, cx);
         for added_rule in written {
             let origin = Origin::new(ComponentId::Config, UiText::RuleAdded);
             self.offers.offer(&origin, vec![added_rule.scope]);
@@ -793,11 +813,11 @@ impl Config {
         });
     }
 
-    /// Открывает вкладку файла настроек проекта. Сам по себе он не появляется, даже пустым.
+    /// Открывает вкладку файла настроек проекта. Сам по себе он не появляется, даже пустым. Если его
+    /// не удалось прочесть, почему, скажет вкладка.
     fn open_project_file(&self, cx: &mut Cx<Self>) {
-        let applied_text = self.project_file.applied_text.as_deref();
-        let has_text = applied_text.is_some_and(|text| !text.is_empty());
-        let Some(path) = self.project_file.path.clone().filter(|_| has_text) else {
+        let is_missing = self.project_file.applied_text.as_deref() == Some("");
+        let Some(path) = self.project_file.path.clone().filter(|_| !is_missing) else {
             return cx.refuse(UiText::NoProjectSettingsYet);
         };
         let params = OpenParams {
@@ -932,6 +952,8 @@ impl Config {
             }
             Answer::Fresh(Ok(None)) | Answer::Cached(Ok(None)) => {}
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
+                // Файла не было, а теперь он есть, хотя что в нём, неизвестно.
+                (self.file_mut(scope).applied_text).take_if(|text| text.is_empty());
                 cx.tell_failure(UiText::Settings, error);
             }
             Answer::Failed => cx.tell_failure(UiText::Settings, UiText::InternalError),

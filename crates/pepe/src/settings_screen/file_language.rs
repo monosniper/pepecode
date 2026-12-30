@@ -513,7 +513,13 @@ impl SettingsScreen {
             (KeySelection::AlwaysOpenAs, KeyAction::ListUp) => {
                 self.set_rule_menu(false, KeySelection::Language, cx);
             }
-            (KeySelection::AlwaysOpenAs, KeyAction::ListDown) => {}
+            // Из-под списка страница вверх считается от его последней строки.
+            (KeySelection::AlwaysOpenAs, KeyAction::ListPageUp) => {
+                self.set_rule_menu(false, KeySelection::Language, cx);
+                self.languages_action(action, cx);
+            }
+            (KeySelection::AlwaysOpenAs, KeyAction::ListDown | KeyAction::ListPageDown)
+            | (KeySelection::Pattern(_), KeyAction::ListPageUp | KeyAction::ListPageDown) => {}
             (_, KeyAction::CommonCancel) => self.close_languages(cx),
             (KeySelection::Language, KeyAction::ListAccept) => {
                 let row = list.list.selected();

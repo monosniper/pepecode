@@ -525,6 +525,118 @@ fn refused_rule_is_taken_back() {
     });
 }
 
+/// Язык, выбранный для файла, уступает правилу, а если правило не записалось, действует снова.
+#[test]
+fn chosen_language_returns_when_the_rule_is_refused() {
+    in_both_orders(&[("a.tpl", "слова\n")], |h| {
+        h.resize(1440.0, 900.0);
+        h.open("a.tpl", false);
+        click_language(h);
+        h.type_in("json");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(languages(h, "a.tpl"), [Language::Json]);
+        h.no_writes(true);
+        click_language(h);
+        h.click_label(&LIST, t(UiText::AlwaysOpenAs));
+        h.click_label(&LIST, "/*.tpl");
+        h.type_in("rust");
+        h.key("Enter");
+        assert_eq!(languages(h, "a.tpl"), [Language::Rust]);
+        h.work();
+        assert_eq!(patterns(h, SettingsScope::Project), Vec::<String>::new());
+        assert_eq!(languages(h, "a.tpl"), [Language::Json]);
+    });
+}
+
+/// Файл настроек есть, но не читается: редактор не говорит, что его нет, а открывает его, и вкладка
+/// называет причину.
+#[test]
+fn unread_project_file_is_not_called_missing() {
+    in_both_orders(&[("a.inc", "x\n")], |h| {
+        write_project_rules(h, &["*.md -> json"]);
+        h.no_reads(true);
+        h.watched(&[PROJECT_FILE]);
+        h.work();
+        show_rules(h);
+        click_text(h, &SCREEN, PROJECT_FILE);
+        h.work();
+        let (text, tone) = h.notice().unwrap();
+        assert_ne!(text, t(UiText::NoProjectSettingsYet));
+        assert_eq!(tone, Tone::Error);
+    });
+}
+
+/// Пока у правила раскрыт список языков, файл изменили снаружи: язык достаётся тому же правилу под
+/// его новым номером, а если правила больше нет, список закрывается.
+#[test]
+fn open_list_follows_its_rule() {
+    in_both_orders(&[("a.inc", "x\n")], |h| {
+        change_project_rules(h, &["a.* -> python", "*.inc -> rust"]);
+        show_rules(h);
+        click_part(h, "a.*", RowPart::Language);
+        change_project_rules(h, &["*.md -> json", "a.* -> python", "*.inc -> rust"]);
+        h.type_in("toml");
+        h.key("Enter");
+        h.work();
+        assert_eq!(
+            h.on_disk(PROJECT_FILE),
+            "file_language = *.md -> json\nfile_language = a.* -> toml\n\
+             file_language = *.inc -> rust\n"
+        );
+        click_part(h, "a.*", RowPart::Language);
+        change_project_rules(h, &["*.md -> json", "*.inc -> rust"]);
+        h.key("Enter");
+        h.work();
+        assert_eq!(
+            h.on_disk(PROJECT_FILE),
+            "file_language = *.md -> json\nfile_language = *.inc -> rust\n"
+        );
+    });
+}
+
+/// Пока правило тянут, файл изменили снаружи: под прежними номерами уже другие правила.
+#[test]
+fn drag_ends_when_the_rules_change() {
+    in_both_orders(&[("a.inc", "x\n")], |h| {
+        change_project_rules(h, &["a.* -> python", "*.inc -> rust"]);
+        show_rules(h);
+        let grip = rule_point(h, "a.*", RowPart::Grip);
+        let target = Point {
+            y: h.label(&SCREEN, "*.inc").y + 8.0,
+            ..grip
+        };
+        h.exec.press(grip, Button::Left);
+        h.exec.move_pointer(target);
+        change_project_rules(h, &["*.md -> json", "a.* -> python", "*.inc -> rust"]);
+        h.exec.release(target, Button::Left);
+        h.settle();
+        assert_eq!(
+            patterns(h, SettingsScope::Project),
+            ["*.md", "a.*", "*.inc"]
+        );
+    });
+}
+
+/// Страница вверх от пункта "Всегда открывать…" ведёт в список языков, и Enter выбирает язык.
+#[test]
+fn page_keys_leave_the_item_under_the_list() {
+    in_both_orders(&[("a.tpl", "слова\n")], |h| {
+        h.resize(1440.0, 900.0);
+        h.open("a.tpl", false);
+        click_language(h);
+        h.type_in("j");
+        for _ in 0..20 {
+            h.key("Down");
+        }
+        h.key("PageDown");
+        h.key("PageUp");
+        h.key("Enter");
+        h.settle();
+        assert!(!h.is_visible(&LIST), "язык выбран, и список закрыт");
+    });
+}
+
 /// Файл проекта ещё не прочитан: правило не добавляется, иначе запись стёрла бы то, что в нём есть.
 #[test]
 fn unread_project_file_is_not_overwritten() {
