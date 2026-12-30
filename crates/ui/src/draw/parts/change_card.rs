@@ -324,8 +324,6 @@ impl ChangeCard<'_> {
             painter.out.round(edges, rows, radius, fill);
         }
         let code = Label::scrolled(&line, (0.0, row_top), viewport);
-        painter
-            .out
-            .code_label(&code, theme.text, old.colors.clone());
+        painter.out.code(&code, theme.text, old.colors.clone());
     }
 }

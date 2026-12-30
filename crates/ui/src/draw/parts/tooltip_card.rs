@@ -134,7 +134,7 @@ impl TooltipCard {
         painter.icon(self.icon, Size::S16, (left, top, title_height), theme.muted);
         let title_left = left + scale.icon(Size::S16) + painter.scaled(GAP);
         let title = rows.title.moved_to((title_left, top));
-        painter.out.label(&title, theme.text);
+        painter.out.text(&title, theme.text);
         let row = ((right - rows.aside_width, right), top, title_height);
         painter.write_row((Face::Caption, self.aside), row, Fit::CutEnd, theme.dim);
         top += (title_height + scale.size(GAP)) as i32;
@@ -153,7 +153,7 @@ impl TooltipCard {
                 CardTone::Absent => theme.dim,
             };
             let value = value.moved_to((value_left, top));
-            painter.out.label(&value, color);
+            painter.out.text(&value, color);
             top += value.height() as i32;
         }
         if let Some(note) = rows.note {
@@ -162,7 +162,7 @@ impl TooltipCard {
             painter.out.fill((left, right), top, scale.size(1.0), hair);
             top += scale.size(GAP) as i32;
             let note = note.moved_to((left, top));
-            painter.out.label(&note, theme.muted);
+            painter.out.text(&note, theme.muted);
         }
     }
 }

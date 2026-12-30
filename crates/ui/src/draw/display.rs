@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{FloatingShape, Icon, Label, LabelRow, Line, PixelRect, Rect, Size};
+use super::{FloatingShape, Icon, LabelRow, PixelRect, Rect, Size};
 use crate::{draw::parts::viewer::image::ZoomState, picture::Picture, syntax::Span};
 
 /// Примитив. Места даны в пикселях от левого верхнего угла области, в которой он лежит.
@@ -211,28 +211,6 @@ impl DrawList {
         });
     }
 
-    /// Рисует строку без рамки (`Fit::Unbounded`) от точки `at` одним цветом. Верх точки - это верх
-    /// строки начертания.
-    pub fn text(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32) {
-        self.label(&Label::unbounded(line, at), color);
-    }
-
-    /// То же начертанием `font_style` (`theme::{ROMAN, ITALIC, BOLD}`).
-    pub fn styled_text(
-        &mut self,
-        line: &Arc<Line>,
-        at: (f32, i32),
-        (color, font_style): (u32, u8),
-    ) {
-        self.label_runs(&Label::unbounded(line, at), |_| (color, font_style));
-    }
-
-    /// Рисует строку кода без рамки (`Fit::Unbounded`): участки красятся цветами `tint`, остальное -
-    /// `color`.
-    pub fn code(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32, tint: Option<LineColors>) {
-        self.code_label(&Label::unbounded(line, at), color, tint);
-    }
-
     pub fn icon(&mut self, icon: Icon, size: Size, at: (f32, i32), color: u32) {
         self.push(Item::Icon {
             icon,
@@ -330,7 +308,7 @@ mod tests {
                     };
                     let scale = Scale::DEFAULT;
                     let label = fonts.label(Face::Body, "текст", frame, Fit::CutEnd, scale);
-                    out.label(&label, 0);
+                    out.text(&label, 0);
                 }
             };
             match is_viewport {

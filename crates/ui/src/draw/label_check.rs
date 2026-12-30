@@ -17,10 +17,10 @@ pub enum LabelFault {
         letters: Edges,
         frame: Edges,
     },
-    /// За край части, в которой лежит надпись, выходит её рамка, а у надписи без рамки - буквы.
+    /// Рамка надписи выходит за край части, в которой лежит.
     OutOfPart {
         text: String,
-        place: Edges,
+        frame: Edges,
         part: Edges,
     },
     /// Рамка надписи лежит мимо окна прокрутки, а у `Fit::Scroll` - не совпадает с ним.
@@ -106,34 +106,27 @@ impl Area {
     /// Проверяет, на своём ли месте строка `row`, буквы которой занимают `letters`.
     fn check(self, row: &LabelRow, letters: Edges) -> Option<LabelFault> {
         let text = row.line().text().to_owned();
-        let frame = row.frame().map(|rect| Edges {
+        let rect = row.frame();
+        let frame = Edges {
             left: self.corner.0 + rect.left,
             top: self.corner.1 + rect.top as f32,
             right: self.corner.0 + rect.right(),
             bottom: self.corner.1 + rect.top as f32 + rect.height as f32,
-        });
-        if let Some(frame) = frame.filter(|_| row.fit() != Fit::Scroll)
-            && !frame.holds(letters)
-        {
+        };
+        if row.fit() != Fit::Scroll && !frame.holds(letters) {
             return Some(LabelFault::OutOfFrame {
                 text,
                 letters,
                 frame,
             });
         }
-        match (self.kind, frame) {
-            (ClipKind::Part, _) => {
-                let place = frame.unwrap_or(letters);
-
-                (!self.edges.holds(place)).then_some(LabelFault::OutOfPart {
-                    text,
-                    place,
-                    part: self.edges,
-                })
-            }
-            // Рамка надписи без рамки - видимая часть окна прокрутки.
-            (ClipKind::Viewport, None) => None,
-            (ClipKind::Viewport, Some(frame)) => {
+        match self.kind {
+            ClipKind::Part => (!self.edges.holds(frame)).then_some(LabelFault::OutOfPart {
+                text,
+                frame,
+                part: self.edges,
+            }),
+            ClipKind::Viewport => {
                 let is_right = match row.fit() {
                     Fit::Scroll => frame.holds(self.edges) && self.edges.holds(frame),
                     _ => !self.edges.is_visible() || frame.intersection(self.edges).is_visible(),
@@ -396,8 +389,6 @@ fn overlaps(mut labels: Vec<PlacedLabel>, covers: &[(usize, Edges)]) -> Vec<Labe
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
     use crate::draw::{Face, Fonts, Label, Rect, Scale};
 
@@ -428,17 +419,21 @@ mod tests {
             .collect()
     }
 
-    fn code(fonts: &Fonts, text: &str) -> Arc<Line> {
-        fonts.lay(Face::Code, text, Scale::DEFAULT)
+    /// Надпись `text` в рамке по её размеру с левым верхним углом `corner`.
+    fn code(fonts: &Fonts, text: &str, corner: (f32, i32)) -> Label {
+        let whole = frame(0.0, 0, f32::MAX, usize::MAX);
+        let label = fonts.label(Face::Code, text, whole, Fit::CutEnd, Scale::DEFAULT);
+
+        label.moved_to(corner)
     }
 
     #[test]
     fn label_fits_its_part_whole() {
         let write = |kind: ClipKind, left: f32, top: i32| {
             faults(|list, fonts| {
-                let line = code(fonts, "abcd");
-                let draw = |list: &mut DrawList| list.text(&line, (left, top), 0);
-                let width = line.width().ceil() as usize;
+                let label = code(fonts, "abcd", (left, top));
+                let draw = |list: &mut DrawList| list.text(&label, 0);
+                let width = label.width().ceil() as usize;
                 match kind {
                     ClipKind::Part => list.part(rect(10, 10, width, 30), draw),
                     ClipKind::Viewport => list.viewport(rect(10, 10, width, 30), draw),
@@ -448,14 +443,18 @@ mod tests {
         assert!(write(ClipKind::Part, 0.0, 0).is_empty());
         for (left, top) in [(-1.0, 0), (2.0, 0), (0.0, -8), (0.0, 20), (500.0, 0)] {
             assert_eq!(write(ClipKind::Part, left, top), [["abcd"]], "{left} {top}");
-            assert!(write(ClipKind::Viewport, left, top).is_empty());
+            let is_beside = left == 500.0;
+            assert_eq!(
+                write(ClipKind::Viewport, left, top).len(),
+                usize::from(is_beside)
+            );
         }
     }
 
     #[test]
     fn window_and_outer_part_hold_labels_too() {
         // Вне частей надпись обязана поместиться в окно.
-        let label = |left| faults(|list, fonts| list.text(&code(fonts, "abcd"), (left, 0), 0));
+        let label = |left| faults(|list, fonts| list.text(&code(fonts, "abcd", (left, 0)), 0));
         assert!(label(0.0).is_empty());
         assert_eq!(label(SIZE.0 as f32 - 5.0), [["abcd"]]);
         // Вложенная часть шире внешней: надпись режет внешняя.
@@ -463,7 +462,7 @@ mod tests {
             faults(|list, fonts| {
                 list.part(rect(0, 0, outer_width, 30), |list| {
                     list.part(rect(0, 0, 300, 30), |list| {
-                        list.text(&code(fonts, "abcd"), (0.0, 0), 0);
+                        list.text(&code(fonts, "abcd", (0.0, 0)), 0);
                     });
                 });
             })
@@ -474,7 +473,7 @@ mod tests {
         let scrolled = faults(|list, fonts| {
             list.viewport(rect(0, 0, 20, 30), |list| {
                 list.part(rect(5, 10, 100, 30), |list| {
-                    list.text(&code(fonts, "abcd"), (0.0, 0), 0);
+                    list.text(&code(fonts, "abcd", (0.0, 0)), 0);
                 });
             });
         });
@@ -494,7 +493,7 @@ mod tests {
     fn framed(kind: ClipKind, frame: Rect, fit: Fit) -> Vec<&'static str> {
         let (fonts, mut list) = (Fonts::new(), DrawList::default());
         let label = fonts.label(Face::Code, "abcd efgh", frame, fit, Scale::DEFAULT);
-        let draw = |list: &mut DrawList| list.label(&label, 0);
+        let draw = |list: &mut DrawList| list.text(&label, 0);
         match kind {
             ClipKind::Part => list.part(rect(10, 10, 100, 40), draw),
             ClipKind::Viewport => list.viewport(rect(10, 10, 100, 40), draw),
@@ -522,9 +521,12 @@ mod tests {
             let wide = framed(ClipKind::Part, frame(0.0, 0, 150.0, 40), fit);
             assert_eq!(wide, ["часть"], "{fit:?}");
         }
-        // Правило, которое ширину рамки не держит.
-        let whole = framed(ClipKind::Part, frame(0.0, 0, 20.0, 40), Fit::Unbounded);
-        assert_eq!(whole, ["рамка"]);
+        // Раскладка шире рамки, в которую её поставили.
+        let wide = faults(|list, fonts| {
+            let label = code(fonts, "abcd", (0.0, 0));
+            list.text(&label.in_frame(frame(0.0, 0, 20.0, 40)), 0);
+        });
+        assert_eq!(wide, [["abcd"]]);
     }
 
     #[test]
@@ -542,11 +544,9 @@ mod tests {
     fn frame_of_a_scrolled_line_is_its_viewport() {
         let scrolled = |size| {
             let (fonts, mut list) = (Fonts::new(), DrawList::default());
-            let line = code(&fonts, &"long line ".repeat(9));
+            let line = fonts.lay(Face::Code, &"long line ".repeat(9), Scale::DEFAULT);
             let label = Label::scrolled(&line, (-30.0, -5), size);
-            list.viewport(rect(10, 10, 100, 40), |list| {
-                list.code_label(&label, 0, None)
-            });
+            list.viewport(rect(10, 10, 100, 40), |list| list.code(&label, 0, None));
 
             check_labels([&list], SIZE).len()
         };
@@ -560,7 +560,8 @@ mod tests {
         let label = |text: &str| {
             faults(|list, fonts| {
                 list.part(rect(0, 0, 40, 30), |list| {
-                    list.text(&code(fonts, text), (0.0, 0), 0);
+                    let label = code(fonts, text, (0.0, 0));
+                    list.text(&label.in_frame(frame(0.0, 0, 40.0, 30)), 0);
                 });
             })
         };
@@ -573,8 +574,8 @@ mod tests {
     fn letters_of_two_labels_do_not_meet() {
         let two = |left: f32, top: i32| {
             faults(|list, fonts| {
-                list.text(&code(fonts, "first"), (50.0, 50), 0);
-                list.text(&code(fonts, "second"), (left, top), 0);
+                list.text(&code(fonts, "first", (50.0, 50)), 0);
+                list.text(&code(fonts, "second", (left, top)), 0);
             })
         };
         let width = Fonts::new().width(Face::Code, "first", Scale::DEFAULT);
@@ -591,7 +592,7 @@ mod tests {
         for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [2, 1, 0]] {
             let faults = faults(|list, fonts| {
                 for (text, left) in order.map(|index| labels[index]) {
-                    list.text(&code(fonts, text), (left, 0), 0);
+                    list.text(&code(fonts, text, (left, 0)), 0);
                 }
             });
             assert_eq!(faults.len(), 1, "{order:?}: {faults:?}");
@@ -606,9 +607,10 @@ mod tests {
         let inlay = |shift: f32| {
             faults(|list, fonts| {
                 let cell = fonts.cell(Scale::DEFAULT);
-                let line = fonts.spread(&code(fonts, "call(value)"), &[(5, 6.0 * cell)]);
-                list.text(&line, (0.0, 0), 0);
-                list.text(&code(fonts, "name:"), (5.0 * cell + shift, 0), 0);
+                let line = fonts.lay(Face::Code, "call(value)", Scale::DEFAULT);
+                let line = fonts.spread(&line, &[(5, 6.0 * cell)]);
+                list.text(&Label::scrolled(&line, (0.0, 0), SIZE), 0);
+                list.text(&code(fonts, "name:", (5.0 * cell + shift, 0)), 0);
             })
         };
         assert!(inlay(0.0).is_empty());
@@ -616,8 +618,8 @@ mod tests {
         // Подпись между словами, разделёнными табами, лежит на пустом месте.
         let tabs = faults(|list, fonts| {
             let cell = fonts.cell(Scale::DEFAULT);
-            list.text(&code(fonts, "a\t\tb"), (0.0, 0), 0);
-            list.text(&code(fonts, "note"), (2.0 * cell, 0), 0);
+            list.text(&code(fonts, "a\t\tb", (0.0, 0)), 0);
+            list.text(&code(fonts, "note", (2.0 * cell, 0)), 0);
         });
         assert!(tabs.is_empty(), "{tabs:?}");
     }
@@ -626,9 +628,9 @@ mod tests {
     fn opaque_thing_between_two_labels_parts_them() {
         let covered = |cover: Item| {
             faults(|list, fonts| {
-                list.text(&code(fonts, "below"), (50.0, 50), 0);
+                list.text(&code(fonts, "below", (50.0, 50)), 0);
                 list.push(cover);
-                list.text(&code(fonts, "above"), (60.0, 50), 0);
+                list.text(&code(fonts, "above", (60.0, 50)), 0);
             })
         };
         let round = |edges| Item::Round {
@@ -654,8 +656,8 @@ mod tests {
         }
         // Закрывает только то, что нарисовано между надписями.
         let late = faults(|list, fonts| {
-            list.text(&code(fonts, "below"), (50.0, 50), 0);
-            list.text(&code(fonts, "above"), (60.0, 50), 0);
+            list.text(&code(fonts, "below", (50.0, 50)), 0);
+            list.text(&code(fonts, "above", (60.0, 50)), 0);
             list.push(round((40.0, 200.0)));
         });
         assert_eq!(late, [["below", "above"]]);
@@ -666,10 +668,10 @@ mod tests {
         let faults = faults(|list, fonts| {
             list.viewport(rect(0, 0, 200, 100), |list| {
                 list.viewport(rect(30, 0, 170, 100), |list| {
-                    list.text(&code(fonts, &"long line ".repeat(9)), (-55.0, 0), 0);
+                    list.text(&code(fonts, &"long line ".repeat(9), (-55.0, 0)), 0);
                 });
                 list.fill((0.0, 30.0), 0, 20, 0);
-                list.text(&code(fonts, "12"), (5.0, 0), 0);
+                list.text(&code(fonts, "12", (5.0, 0)), 0);
                 list.push(Item::Pill {
                     edges: (190, 198),
                     top: 0,
@@ -687,9 +689,9 @@ mod tests {
         // Строки списка у края окна прокрутки видны частично: под краем уже другая надпись.
         let faults = faults(|list, fonts| {
             list.viewport(rect(0, 0, 200, 50), |list| {
-                list.text(&code(fonts, "last row"), (0.0, 40), 0);
+                list.text(&code(fonts, "last row", (0.0, 40)), 0);
             });
-            list.text(&code(fonts, "footer"), (0.0, 50), 0);
+            list.text(&code(fonts, "footer", (0.0, 50)), 0);
         });
         assert!(faults.is_empty(), "{faults:?}");
     }
@@ -700,7 +702,7 @@ mod tests {
         let list = |text: &str| {
             let mut list = DrawList::default();
             list.part(rect(10, 10, 100, 30), |list| {
-                list.text(&code(&fonts, text), (0.0, 0), 0);
+                list.text(&code(&fonts, text, (0.0, 0)), 0);
             });
 
             list
