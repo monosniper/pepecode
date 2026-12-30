@@ -43,6 +43,8 @@ pub(super) enum ToastTopic {
     Merge,
     Branch,
     Request,
+    /// Новые коммиты открытого запроса.
+    NewCommits,
 }
 
 /// Заголовок. Хранится не текстом, чтобы сменить язык вместе с интерфейсом.
@@ -53,6 +55,7 @@ pub(super) enum ToastTitle {
     MergeStopped(usize),
     PickStopped(usize),
     RevertStopped(usize),
+    NewCommits { number: u64, count: usize },
 }
 
 impl fmt::Display for ToastTitle {
@@ -67,6 +70,11 @@ impl fmt::Display for ToastTitle {
             ToastTitle::MergeStopped(count) => Phrase::MergeStopped(*count).fmt(f),
             ToastTitle::PickStopped(count) => Phrase::PickStopped(*count).fmt(f),
             ToastTitle::RevertStopped(count) => Phrase::RevertStopped(*count).fmt(f),
+            ToastTitle::NewCommits { number, count } => Phrase::NewCommits {
+                number: *number,
+                count: *count,
+            }
+            .fmt(f),
         }
     }
 }
@@ -93,6 +101,8 @@ pub(super) enum ToastAction {
     ShowServerCommits(String),
     ResolveConflicts(Vec<String>),
     Abort(Operation),
+    /// Показать новые коммиты открытого запроса.
+    RefreshRequest,
 }
 
 impl ToastAction {
@@ -105,6 +115,7 @@ impl ToastAction {
             ToastAction::ShowServerCommits(_) => UiText::ShowServerCommits,
             ToastAction::ResolveConflicts(_) => UiText::ResolveConflicts,
             ToastAction::Abort(operation) => abort_label(*operation),
+            ToastAction::RefreshRequest => UiText::Update,
         }
     }
 }
@@ -285,6 +296,7 @@ impl Vcs {
                 cx.send(DiffsMsg::Merge(files.into_iter().next()))
             }
             Some(ToastAction::Abort(_)) => self.ask_abort(cx),
+            Some(ToastAction::RefreshRequest) => self.ask_refresh(cx),
         }
     }
 

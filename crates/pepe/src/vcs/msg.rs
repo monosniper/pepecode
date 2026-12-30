@@ -7,7 +7,7 @@ use std::{
 use pepe_lib::{
     infra::failure::Failure,
     vcs::{
-        merge_requests::{InfoRefusal, PreparedRequest, RequestInfo},
+        merge_requests::{InfoRefusal, PreparedRequest, RequestHead, RequestInfo},
         remotes::{RemoteBranch, Remotes},
         repository::{Commit, LocalBranch, Operation},
         stop::StopSignal,
@@ -45,6 +45,8 @@ pub enum VcsMsg {
     OpenRequests,
     /// Закрыть запрос на слияние: вернуть рабочую копию.
     CloseRequest,
+    /// Обновить открытый запрос.
+    RefreshRequest,
     /// Показать в панели изменения или коммиты открытого запроса.
     ShowRequest(PanelView),
     /// F7 на последнем изменении: показать следующий (1) или прошлый (-1) файл запроса.
@@ -59,7 +61,11 @@ pub enum VcsMsg {
     RequestInfoReceived(String, Answer<Result<Option<RequestInfo>, InfoRefusal>>),
     /// Запрос скачан или не скачался.
     RequestPrepared(Answer<Result<PreparedRequest, String>>),
-    /// Пришло свежее состояние запроса, открытого из кэша.
+    /// Пришёл последний коммит открытого запроса на сервере.
+    RequestHeadReceived(Answer<Result<RequestHead, InfoRefusal>>),
+    /// Скачаны новые коммиты открытого запроса; показан ещё прежний.
+    NewCommitsReceived(Answer<Result<NewCommits, String>>),
+    /// Пришло свежее состояние открытого запроса.
     RequestRefreshed(Answer<Result<PreparedRequest, String>>),
     /// Есть ли ещё в кэше недавний запрос.
     RequestChecked(PreparedRequest, Answer<bool>),
@@ -144,6 +150,15 @@ pub enum VcsMsg {
     Pasted(u64, ClipboardRead),
     /// Колесо над шапкой или подвалом панели файлов: прокручивает список запроса.
     Wheel((MouseScrollDelta, TouchPhase)),
+}
+
+/// Скачанный запрос `request` и чем он новее открытого.
+#[derive(Clone, Debug)]
+pub struct NewCommits {
+    pub request: PreparedRequest,
+    pub count: usize,
+    /// Автор последнего коммита и когда он сделан; пусто - новых нет.
+    pub last: String,
 }
 
 /// Вкладка панели файлов у открытого запроса на слияние.

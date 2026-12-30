@@ -5,6 +5,7 @@
 mod branch_actions;
 mod branch_form;
 mod branches;
+mod freshness;
 mod lfs;
 mod lines;
 pub mod msg;
@@ -71,6 +72,7 @@ use crate::{
 use branch_actions::BranchSwitch;
 use branch_form::{BranchFormState, FORM_AREA};
 use branches::{BRANCHES_AREA, Branches};
+use freshness::Freshness;
 use lfs::{FoundLfsPointers, Pull};
 use msg::{BranchChange, LocalBranches, RemoteAction, VcsMsg};
 use output::{OUTPUT_AREA, Output};
@@ -89,6 +91,7 @@ use writes::{Purpose, RunningWrite, WaitingWrites};
 
 const STATUS_DEADLINE: &str = "состояния файлов";
 const SCROLL_DEADLINE: &str = "движение списка";
+const REQUEST_CHECK_DEADLINE: &str = "проверка открытого запроса";
 const REQUEST_TITLE_DEADLINE: &str = "кадр загрузки названия запроса";
 
 const STATUSES: RequestSlot = RequestSlot::new("status");
@@ -121,6 +124,8 @@ pub struct Vcs {
     laid_out_request: Option<PreparedRequest>,
     /// Запрос только что открыли: его изменения ещё не показаны.
     has_unseen_review: bool,
+    /// Проверка, нет ли у открытого запроса нового на сервере.
+    freshness: Freshness,
     /// Вкладки запроса в панели файлов и показанная из них.
     request_tabs: TrackedMap<RequestTabs>,
     request_panel: TrackedMap<RequestPanel>,
@@ -526,6 +531,7 @@ impl Component for Vcs {
             VcsMsg::RequirementAnswered(reply) => self.requirement_answered(reply, cx),
             VcsMsg::OpenRequests => self.toggle_requests(cx),
             VcsMsg::CloseRequest => self.close_request(cx),
+            VcsMsg::RefreshRequest => self.ask_refresh(cx),
             VcsMsg::ShowRequest(view) => self.toggle_request_panel(view, cx),
             VcsMsg::NeighbourFile(path, step) => self.open_neighbour_file(Some(&path), step, cx),
             VcsMsg::RecentRequests(answer) => self.recent_requests_received(answer, cx),
@@ -535,6 +541,8 @@ impl Component for Vcs {
                 self.request_info_received(link, answer, cx)
             }
             VcsMsg::RequestPrepared(answer) => self.request_prepared(answer, cx),
+            VcsMsg::RequestHeadReceived(answer) => self.request_head_received(answer, cx),
+            VcsMsg::NewCommitsReceived(answer) => self.new_commits_received(answer, cx),
             VcsMsg::RequestRefreshed(answer) => self.request_refreshed(answer, cx),
             VcsMsg::RequestChecked(request, answer) => self.request_checked(request, answer, cx),
             VcsMsg::RequestLeft(request, reply) => self.request_left(request, reply, cx),
@@ -739,14 +747,18 @@ impl Component for Vcs {
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
             ViewId::Project(()) => self.project_changed(cx),
-            // Окно получило фокус: в репозитории могли что-то сделать вне редактора.
+            // Окно получило фокус: в репозитории и на сервере могли что-то сделать вне редактора.
             ViewId::Window(()) => {
                 let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 if focused && !std::mem::replace(&mut self.focused, focused) {
                     self.ask_local_branches(cx);
                     self.schedule_statuses(cx);
+                    self.check_request(cx);
                 }
                 self.focused = focused;
+                if !focused {
+                    self.schedule_check(cx);
+                }
             }
             ViewId::Text(path) => self.text_changed(path, cx),
             ViewId::ExpandedFolders(()) => self.ask_lfs_pointers(true, cx),
@@ -763,9 +775,12 @@ impl Component for Vcs {
         if self.status_deadline.is_some_and(|at| at <= cx.now) {
             self.ask_statuses(cx);
         }
+        if self.freshness.next_check.is_some_and(|at| at <= cx.now) {
+            self.check_request(cx);
+        }
     }
 
-    /// Когда спросить состояния файлов или нарисовать следующий кадр: плавной прокрутки списка.
+    /// Когда спросить состояния файлов или сервер запроса, или нарисовать следующий кадр: плавной прокрутки списка.
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let scroll_end = (self.branch_deadline(now))
             .or(self.panel_deadline(now))
@@ -786,7 +801,12 @@ impl Component for Vcs {
             redraw: RedrawNeed::AtDeadline,
             name: REQUEST_TITLE_DEADLINE,
         });
-        Deadline::nearest([scroll, status, title])
+        let check = self.freshness.next_check.map(|at| Deadline {
+            at,
+            redraw: RedrawNeed::Nothing,
+            name: REQUEST_CHECK_DEADLINE,
+        });
+        Deadline::nearest([scroll, status, title, check])
     }
 
     /// Сбрасывает отложенный вопрос, окошки и ждущие записи. Ветки, корень, сведения о строках,
@@ -823,6 +843,7 @@ impl Component for Vcs {
             ..Vcs::default()
         };
         self.schedule_statuses(cx);
+        self.schedule_check(cx);
         self.ask_review(cx);
         self.restore_branch_switch(cx);
         // Ответ отброшен, а копия уже могла переключиться: раскладка повторяется.

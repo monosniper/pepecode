@@ -447,6 +447,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::GitUndoCommit => ChangesMsg::AskLastCommit(LastCommitPurpose::Undo).into(),
         KeyAction::GitReview => VcsMsg::OpenRequests.into(),
         KeyAction::GitCloseRequest => VcsMsg::CloseRequest.into(),
+        KeyAction::GitRefreshRequest => VcsMsg::RefreshRequest.into(),
         KeyAction::GitRequestCommits => VcsMsg::ShowRequest(PanelView::Commits).into(),
         KeyAction::GitBranches => VcsMsg::OpenBranches(cause).into(),
         KeyAction::CodeNextChange => ChangesMsg::Jump(1).into(),

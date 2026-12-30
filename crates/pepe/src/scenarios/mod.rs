@@ -27,6 +27,7 @@ mod git_branches;
 mod git_changes;
 mod git_diff_gutter;
 mod git_diffs;
+mod git_freshness;
 mod git_head;
 mod git_history;
 mod git_lines;

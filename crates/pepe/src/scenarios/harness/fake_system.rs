@@ -1003,6 +1003,15 @@ impl System for FakeSystem {
         info
     }
 
+    fn request_head(
+        &self,
+        _: Option<&Path>,
+        request: &crate::system::MergeRequest,
+        _: &str,
+    ) -> Result<crate::system::RequestHead, crate::system::InfoRefusal> {
+        self.state().git.head(request)
+    }
+
     fn prepare_request(
         &self,
         _: Option<&Path>,
@@ -1017,9 +1026,9 @@ impl System for FakeSystem {
         _: Option<&Path>,
         request: &crate::system::MergeRequest,
         info: Option<crate::system::RequestInfo>,
-        _: &crate::system::ReviewCopy,
+        copy: &crate::system::ReviewCopy,
     ) -> Result<crate::system::PreparedRequest, String> {
-        self.state().git.prepare(request, info)
+        self.state().git.refresh(request, info, copy)
     }
 
     fn lay_out_request(

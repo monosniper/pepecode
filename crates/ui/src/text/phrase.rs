@@ -633,6 +633,13 @@ pub enum Phrase {
     NoRecentRequest(Arc<str>),
     FilesIn(usize),
     RequestInStatus(u64),
+    /// На сервере у запроса `number` новых коммитов `count`; ноль - прежние убрали или заменили.
+    NewCommits {
+        number: u64,
+        count: usize,
+    },
+    /// Запрос с этим номером обновлять нечем.
+    RequestIsFresh(u64),
     UntouchedInRequest(u64),
     SshWorks(Arc<str>),
     GhSignedIn(Arc<str>),
