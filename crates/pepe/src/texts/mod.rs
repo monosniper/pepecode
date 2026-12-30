@@ -604,8 +604,10 @@ impl Component for Texts {
             };
             let is_caret_target =
                 caret_target(views).is_some_and(|target| target == painted_target);
+            let area = rect.area();
             let painter = TextPainter {
                 layout: open_text.row_layout(rect, now, views),
+                viewport: (area.width, area.height),
                 rows: open_text.published_rows(path, rect, now, views),
                 decorations: &decorations(path, views),
                 preedit: open_text.preedit.as_ref(),
@@ -619,7 +621,7 @@ impl Component for Texts {
                     .then(|| open_text.scrollbar_alpha(now)),
                 hovered: views.hovered_spot(&area_key).filter(|_| is_caret_target),
             };
-            painter.paint(rect.area(), out);
+            painter.paint(area, out);
         }
     }
 

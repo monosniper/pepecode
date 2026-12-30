@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::{FilledButton, Painter, list::RowBackground};
 use crate::{
     draw::{
-        Face, Icon, Item, PixelRect, Rect,
+        Face, Fit, Icon, Item, PixelRect, Rect,
         buttons::EmptyItem,
         parts::{
             button::FilledButtonKind,
@@ -127,10 +127,15 @@ impl WelcomeLayout {
         }
         let name_left = left + (LOGO + 12.0) * scale;
         let name_top = top as i32 + (17.0 * scale) as i32;
-        painter.write(Face::Display, "PepeCode", (name_left, name_top), theme.text);
+        let right = self.edges.1;
+        let text_row = |face, left, top| ((left, right), top, painter.style.scale.line(face));
+        let name = (Face::Display, "PepeCode");
+        let name_row = text_row(name.0, name_left, name_top);
+        painter.write_row(name, name_row, Fit::CutEnd, theme.text);
         let version = Phrase::Version(shown(version)).to_string();
         let version_top = top as i32 + (53.0 * scale) as i32;
-        painter.write(Face::Small, &version, (name_left, version_top), theme.dim);
+        let version_row = text_row(Face::Small, name_left, version_top);
+        painter.write_row((Face::Small, &version), version_row, Fit::CutEnd, theme.dim);
         painter.solid(FilledButton {
             rect: self.button,
             kind: FilledButtonKind::Primary,
@@ -147,12 +152,20 @@ impl WelcomeLayout {
         }
         let heading_top = (top + HEADING_TOP * scale) as i32;
         let heading = t(UiText::RecentProjects);
-        painter.write(Face::Title, heading, (left, heading_top), theme.text);
         let hint = Phrase::OpenBy(shown(painter.style.keys.get(KeyAction::ListAccept))).to_string();
-        let right = left + (COLUMN - 2.0 * SIDE) * scale;
-        let hint_left = right - painter.width(Face::Caption, &hint);
         let hint_top = heading_top + (2.0 * scale) as i32;
-        painter.write(Face::Caption, &hint, (hint_left, hint_top), theme.dim);
+        let hint_row = (
+            (left, right - 16.0 * scale),
+            hint_top,
+            painter.style.scale.line(Face::Caption),
+        );
+        let hint_left = painter.row_aside((Face::Caption, &hint), hint_row, theme.dim);
+        let heading_row = (
+            (left, hint_left - 8.0 * scale),
+            heading_top,
+            painter.style.scale.line(Face::Title),
+        );
+        painter.write_row((Face::Title, heading), heading_row, Fit::CutEnd, theme.text);
         for (index, (rect, (path, label))) in self.rows.iter().zip(recent).enumerate() {
             let row_state = match selected == index + 1 {
                 true => RowState::Selected,
@@ -173,22 +186,16 @@ impl WelcomeLayout {
             let name = path
                 .file_name()
                 .map_or_else(|| label.clone(), |name| name.to_string_lossy().into_owned());
-            let max_width = self.edges.1 - self.edges.0 - (16.0 + ROW_BUTTON_ROOM) * scale;
-            let row_top = rect.top;
-            let name = painter
-                .fonts
-                .fit(Face::Strong, &name, max_width, painter.style.scale);
-            painter
-                .out
-                .text(&name, (left, row_top + (7.0 * scale) as i32), theme.text);
-            let label = painter
-                .fonts
-                .fit(Face::Small, label, max_width, painter.style.scale);
-            painter.out.text(
-                &label,
-                (left, row_top + (29.0 * scale) as i32),
-                row_colors.faint,
-            );
+            let text_right = left + self.edges.1 - self.edges.0 - (16.0 + ROW_BUTTON_ROOM) * scale;
+            for (run, offset, color) in [
+                ((Face::Strong, &*name), 7.0, theme.text),
+                ((Face::Small, &**label), 29.0, row_colors.faint),
+            ] {
+                let line_top = rect.top + (offset * scale) as i32;
+                let height = painter.style.scale.line(run.0);
+                let row = ((left, text_right), line_top, height);
+                painter.write_row(run, row, Fit::CutEnd, color);
+            }
         }
     }
 }

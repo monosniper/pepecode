@@ -6,7 +6,7 @@ use super::{
     field::FieldBorder,
 };
 use crate::{
-    draw::{Face, FieldLayout, Icon, InputView, Rect, Size},
+    draw::{Face, FieldLayout, Fit, Icon, InputView, Rect, Size},
     git_status::GitStatus,
     text::{UiText, t},
 };
@@ -72,7 +72,7 @@ pub fn request_filter(painter: &Painter, width: usize) -> (FieldLayout, usize) {
 
 impl Painter<'_> {
     pub fn request_filter(&mut self, width: usize, input: InputView, has_focus: bool) {
-        let (theme, scale) = (self.style.theme, self.style.scale);
+        let theme = self.style.theme;
         let (layout, _) = request_filter(self, width);
         let rect = layout.rect;
         let is_empty = input.text.is_empty();
@@ -84,9 +84,7 @@ impl Painter<'_> {
         let icon_row = (rect.left + self.scaled(PAD), rect.top, rect.height);
         self.icon(Icon::Search, Size::S16, icon_row, theme.dim);
         if is_empty {
-            let top = scale.centered(Face::Body, rect.top, rect.height);
-            let at = (layout.text.0 + self.scaled(2.0), top);
-            self.write(Face::Body, t(UiText::FilterByPath), at, theme.dim);
+            self.field_hint(layout, t(UiText::FilterByPath));
         }
     }
 
@@ -138,11 +136,11 @@ impl Painter<'_> {
                 let folder_left = left + scale.icon(Size::S12) + self.scaled(GAP);
                 self.icon(folder, Size::S16, (folder_left, top, height), theme.dim);
                 let text_left = folder_left + scale.icon(Size::S16) + self.scaled(GAP);
-                let count_left = self.row_aside((Face::Small, count), (right, top, height), faint);
-                let room = count_left - self.scaled(PAD) - text_left;
-                let label = self.fonts.fit(Face::Body, path, room, scale);
-                let at = (text_left, scale.centered(Face::Body, top, height));
-                self.out.text(&label, at, theme.text);
+                let row_of = |edges| (edges, top, height);
+                let count_row = row_of((text_left, right));
+                let count_left = self.row_aside((Face::Small, count), count_row, faint);
+                let row = row_of((text_left, count_left - self.scaled(PAD)));
+                self.write_row((Face::Body, path), row, Fit::CutEnd, theme.text);
             }
             RequestPanelRow::File {
                 name,
@@ -151,24 +149,17 @@ impl Painter<'_> {
             } => {
                 let color = status_color(&theme, *status);
                 let letter_left = right - self.scaled(LETTER);
-                let letter_top = scale.centered(Face::Small, top, height);
-                self.write(
-                    Face::Small,
-                    status_letter(*status),
-                    (letter_left, letter_top),
-                    color,
-                );
+                let row_of = |edges| (edges, top, height);
+                let letter = (Face::Small, status_letter(*status));
+                self.write_row(letter, row_of((letter_left, right)), Fit::CutEnd, color);
                 let totals_right = letter_left - self.scaled(GAP);
-                let totals_left = self.line_totals(*lines, (totals_right, top, height));
+                let totals_left = self.line_totals(*lines, ((left, totals_right), top, height));
                 let icon_left = left + self.scaled(FILE_LEFT) - scale.icon(Size::S16);
                 let (icon, icon_color) = self.file_icon(name, faint);
                 self.icon(icon, Size::S16, (icon_left, top, height), icon_color);
                 let name_left = left + self.scaled(FILE_LEFT + GAP);
-                let room = totals_left - self.scaled(PAD) - name_left;
-                let label = self.fonts.fit(Face::Body, name, room, scale);
-                let label_width = label.width();
-                let at = (name_left, scale.centered(Face::Body, top, height));
-                self.out.text(&label, at, color);
+                let name_row = row_of((name_left, totals_left - self.scaled(PAD)));
+                let label_width = self.write_row((Face::Body, name), name_row, Fit::CutEnd, color);
                 if *status == GitStatus::Deleted {
                     let middle = top + height as i32 / 2;
                     let edges = (name_left, name_left + label_width);
@@ -191,6 +182,6 @@ impl Painter<'_> {
         let widths = texts.iter().map(|text| self.width(Face::Small, text));
         let reserved = widths.sum::<f32>() + 2.0 * self.scaled(PAD);
         self.commit_row(row, (width as f32, top, height, reserved), marks);
-        self.line_totals(lines, (right, top, height));
+        self.line_totals(lines, ((0.0, right), top, height));
     }
 }

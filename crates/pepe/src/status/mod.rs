@@ -205,16 +205,19 @@ impl Status {
         }
     }
 
-    fn bar<'a>(&self, rect: Rect, now: Instant, views: &ViewReader<'a>) -> Bar<'a> {
+    /// Собирает строку на месте `rect` и передаёт её в `callback`.
+    fn with_bar<R>(
+        &self,
+        rect: Rect,
+        now: Instant,
+        views: &ViewReader,
+        callback: impl FnOnce(&Bar) -> R,
+    ) -> R {
         let spinner_frame = spinner_frame(self.indicator_since.unwrap_or(now), now) as usize;
         let notice = views.read::<Notice>(&()).and_then(Option::as_ref);
+        let work = shown_work(views).map(|work| (work, spinner_frame));
 
-        Bar::new(
-            rect.area(),
-            notice,
-            shown_work(views).map(|work| (work, spinner_frame)),
-            views,
-        )
+        Bar::with(rect.area(), notice, work, views, callback)
     }
 }
 
@@ -324,8 +327,9 @@ impl Component for Status {
         }
         if spot == HitSpot::Encoding {
             let bar_rect = cx.views().place(&STATUS_AREA).map(|(_, place)| place.rect);
-            let item_rect =
-                bar_rect.and_then(|rect| self.bar(rect, cx.now, &cx.views()).item_rect(spot));
+            let item_rect = bar_rect.and_then(|rect| {
+                self.with_bar(rect, cx.now, &cx.views(), |bar| bar.item_rect(spot))
+            });
             if let Some(rect) = item_rect {
                 let at = Point {
                     x: rect.x,
@@ -373,29 +377,32 @@ impl Component for Status {
             _ => {}
         }
         let bar_rect = views.place(&STATUS_AREA).map(|(_, place)| place.rect);
-        let bar = bar_rect.map(|rect| self.bar(rect, now, views));
-        let spot = bar.as_ref().and_then(|bar| bar.hit_spot(at));
+        let spot = bar_rect.and_then(|rect| {
+            self.with_bar(rect, now, views, |bar| {
+                let spot = bar.hit_spot(at)?;
+
+                Some((spot, bar.item_rect(spot)))
+            })
+        });
 
         let hit_info = match spot {
             // Ход работы только показывает: останавливает её крестик.
-            Some(HitSpot::WorkIndicator) => HitInfo {
+            Some((HitSpot::WorkIndicator, _)) => HitInfo {
                 spot: HitSpot::WorkIndicator,
                 ..HitInfo::default()
             },
-            Some(HitSpot::StopWork) => HitInfo {
+            Some((HitSpot::StopWork, place)) => HitInfo {
                 spot: HitSpot::StopWork,
                 cursor_icon: CursorIcon::Pointer,
                 keeps_focus: true,
-                tooltip: bar
-                    .and_then(|bar| bar.item_rect(HitSpot::StopWork))
-                    .map(|anchor| TooltipContent {
-                        text: TooltipText::Text(t(UiText::StopWork).into()),
-                        anchor,
-                    }),
+                tooltip: place.map(|anchor| TooltipContent {
+                    text: TooltipText::Text(t(UiText::StopWork).into()),
+                    anchor,
+                }),
                 ..HitInfo::default()
             },
             // Если список языков или меню кодировки уже открыты, нажатие туда же закрывает их.
-            Some(spot) => HitInfo {
+            Some((spot, _)) => HitInfo {
                 action: matches!(spot, HitSpot::Language | HitSpot::Encoding)
                     .then_some(Action::Menu),
                 cursor_icon: CursorIcon::Pointer,
@@ -420,7 +427,7 @@ impl Component for Status {
         match area {
             AreaId::FileLanguages => self.languages_paint(now, (style, views), out),
             AreaId::Toasts => self.rule_toast_paint(rect, (style, views), out),
-            _ => self.bar(rect, now, views).paint(out),
+            _ => self.with_bar(rect, now, views, |bar| bar.paint(out)),
         }
     }
 

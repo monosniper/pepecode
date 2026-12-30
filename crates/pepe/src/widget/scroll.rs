@@ -12,6 +12,7 @@ use pepe_lib::editor::{
         TOUCHPAD_SPEED, VELOCITY_DECAY, WHEEL_LINES, WheelInput, bar_alpha, fade, wheel_of,
     },
 };
+use pepe_ui::draw::parts::WindowBody;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,6 +183,37 @@ impl RowScroll {
                 0
             }
         }
+    }
+}
+
+/// Прокрутка тела окошка, которому мало высоты окна: в пикселях, без анимации.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BodyScroll {
+    top: f32,
+}
+
+impl BodyScroll {
+    pub fn top(&self) -> f32 {
+        self.top
+    }
+
+    /// Прокручивает тело `body` на `distance` пикселей, не дальше его краёв.
+    pub fn scroll_by(&mut self, distance: f32, body: &WindowBody) {
+        self.top = (self.top + distance).clamp(0.0, body.max_scroll());
+    }
+
+    /// Прокручивает тело колесом; `line` - высота строки.
+    pub fn wheel(&mut self, wheel: WheelInput, line: f32, body: &WindowBody) {
+        if let WheelInput::Notch(lines) | WheelInput::Fingers(lines) = wheel {
+            self.scroll_by(lines as f32 * line, body);
+        }
+    }
+
+    /// Прокручивает тело ровно настолько, чтобы была видна часть от `top` до `bottom`.
+    pub fn reveal(&mut self, (top, bottom): (f32, f32), body: &WindowBody) {
+        let lowest_top = (bottom - body.page()).min(top);
+        self.top = self.top.clamp(lowest_top, top);
+        self.scroll_by(0.0, body);
     }
 }
 

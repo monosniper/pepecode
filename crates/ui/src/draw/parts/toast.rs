@@ -1,8 +1,8 @@
 //! Уведомления в углу окна: значок, заголовок, пояснение и действия. Стоят стопкой, нижнее -
 //! последнее.
 
-use super::{FilledButton, FilledButtonKind, GhostButton, Painter, modal::wrap};
-use crate::draw::{Face, FloatingShape, Icon, Item, PixelRect, Rect, Size};
+use super::{FilledButton, FilledButtonKind, GhostButton, Painter};
+use crate::draw::{Face, Fit, FloatingShape, Icon, Item, Label, Paragraph, PixelRect, Rect, Size};
 
 /// Размеры при масштабе 1: ширина, поля (сверху, справа, слева), промежуток между колонками и
 /// между уведомлениями, строки заголовка и пояснения, высота кнопки и крестика.
@@ -15,6 +15,8 @@ const NOTE_LINE: f32 = 16.0;
 const NOTE_GAP: f32 = 2.0;
 const BUTTON: f32 = 24.0;
 const BUTTON_GAP: f32 = 4.0;
+/// Наименьшее поле до надписи кнопки.
+const MIN_BUTTON_PAD: f32 = 4.0;
 /// Место стопки: поля до правого края окна и до строки статуса.
 const MARGIN: f32 = 8.0;
 
@@ -55,8 +57,8 @@ pub enum ToastSpot {
 struct ToastLayout {
     top: i32,
     height: usize,
-    title: Vec<String>,
-    note: Vec<String>,
+    title: Label,
+    note: Option<Label>,
     close: Rect,
     buttons: Vec<Rect>,
 }
@@ -143,24 +145,37 @@ impl ToastLayout {
             height: scale.size(BUTTON),
         };
         let text_width = close.left - painter.scaled(GAP) - text_left;
-        let lines = |face, text: &str| match text.is_empty() {
-            true => Vec::new(),
-            false => wrap((painter.style, painter.fonts, face), text, text_width, 0.0),
+        let text = |(face, text), line_height: f32, top| {
+            let frame = Rect {
+                left: text_left,
+                top,
+                width: text_width,
+                height: usize::MAX,
+            };
+            let runs = [(face, text)];
+            let paragraph = Paragraph::new(&runs).with_row_height(scale.size(line_height));
+            let label = (painter.fonts).paragraph(paragraph, frame, Fit::Wrap, scale);
+
+            label.in_own_height()
         };
-        let (title, note) = (
-            lines(Face::Strong, toast.title),
-            lines(Face::Caption, toast.note),
-        );
-        let mut bottom = top + px(PAD) + title.len() as i32 * px(TITLE_LINE);
-        if !note.is_empty() {
-            bottom += px(NOTE_GAP) + note.len() as i32 * px(NOTE_LINE);
+        let title = text((Face::Strong, toast.title), TITLE_LINE, top + px(PAD));
+        let mut bottom = top + px(PAD) + title.height() as i32;
+        let note = (!toast.note.is_empty()).then(|| {
+            let note_top = bottom + px(NOTE_GAP);
+
+            text((Face::Caption, toast.note), NOTE_LINE, note_top)
+        });
+        if let Some(note) = &note {
+            bottom += px(NOTE_GAP) + note.height() as i32;
         }
         let mut buttons = Vec::new();
         // Ряд кнопок выступает влево на поле тихой кнопки; лишние переносятся.
         let row_left = text_left - painter.scaled(GAP);
+        let max_width = close.right() - row_left;
         let mut left = row_left;
         for (index, button) in toast.buttons.iter().enumerate() {
-            let width = painter.solid_width(BUTTON, (button.icon, &button.label, None));
+            let width =
+                (painter.solid_width(BUTTON, (button.icon, &button.label, None))).min(max_width);
             let is_over = left > row_left && left + width > close.left;
             if index == 0 {
                 bottom += px(GAP);
@@ -232,21 +247,12 @@ impl ToastLayout {
             ToastTone::Success => theme.success,
             ToastTone::Error => theme.error,
         };
-        let (title_line, note_line) = (scale.size(TITLE_LINE), scale.size(NOTE_LINE));
-        let mut top = self.top + scale.size(PAD) as i32;
-        let icon_row = (painter.scaled(PAD), top, title_line);
+        let top = self.top + scale.size(PAD) as i32;
+        let icon_row = (painter.scaled(PAD), top, scale.size(TITLE_LINE));
         painter.icon(toast.icon, Size::S16, icon_row, icon_color);
-        let left = painter.scaled(PAD + GAP) + scale.icon(Size::S16);
-        for line in &self.title {
-            let at = (left, scale.centered(Face::Strong, top, title_line));
-            painter.write(Face::Strong, line.trim_end(), at, theme.text);
-            top += title_line as i32;
-        }
-        top += scale.size(NOTE_GAP) as i32;
-        for line in &self.note {
-            let at = (left, scale.centered(Face::Caption, top, note_line));
-            painter.write(Face::Caption, line.trim_end(), at, theme.muted);
-            top += note_line as i32;
+        painter.out.label(&self.title, theme.text);
+        if let Some(note) = &self.note {
+            painter.out.label(note, theme.muted);
         }
         for (index, (button, &rect)) in toast.buttons.iter().zip(&self.buttons).enumerate() {
             let is_hovered = hovered == Some(ToastSpot::Button(index));
@@ -309,13 +315,16 @@ impl Painter<'_> {
         let icon_room = icon.map_or(0.0, |_| {
             self.solid_width(BUTTON, (icon, "", None)) - self.solid_width(BUTTON, (None, "", None))
         });
-        let padding = (rect.width - icon_room - self.width(Face::Strong, label)) / 2.0;
+        let label_width = self.width(Face::Strong, label);
+        let min_padding = self.scaled(MIN_BUTTON_PAD);
+        let padding = ((rect.width - icon_room - label_width) / 2.0).max(min_padding);
         let left = rect.left + padding;
         if let Some(icon) = icon {
             self.icon(icon, Size::S16, (left, rect.top, rect.height), color);
         }
-        let top = (self.style.scale).centered(Face::Strong, rect.top, rect.height);
-        self.write(Face::Strong, label, (left + icon_room, top), color);
+        let edges = (left + icon_room, rect.right() - padding);
+        let row = (edges, rect.top, rect.height);
+        self.write_row((Face::Strong, label), row, Fit::CutEnd, color);
     }
 }
 
@@ -351,8 +360,8 @@ mod tests {
             ..toast.clone()
         };
         let layout = ToastsLayout::new(&painter, &[toast, short]);
-        assert_eq!(layout.toasts[0].title.len(), 2);
-        assert_eq!(layout.toasts[1].title.len(), 1);
+        assert_eq!(layout.toasts[0].title.lines().len(), 2);
+        assert_eq!(layout.toasts[1].title.lines().len(), 1);
         for (index, toast) in layout.toasts.iter().enumerate() {
             for (button, rect) in toast.buttons.iter().enumerate() {
                 let at = (f64::from(rect.left + 2.0), f64::from(rect.top + 2));

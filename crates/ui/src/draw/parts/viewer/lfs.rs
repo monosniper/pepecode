@@ -2,12 +2,12 @@
 //! скачивания и сам указатель.
 
 use crate::draw::{
-    FILL_ACTIVE, Face, Icon, Item, Rect, Size,
+    Align, FILL_ACTIVE, Face, Fit, Icon, Item, Label, Paragraph, Rect, Run, Size,
     canvas::blend,
     icons::BADGE,
     parts::{
-        FilledButton, FilledButtonKind, GhostButton, Painter,
-        runs::{Run, RunRows},
+        FilledButton, FilledButtonKind, Painter,
+        button::{PlainButton, narrowed},
     },
 };
 
@@ -70,10 +70,10 @@ pub struct LfsLayout {
     width: f32,
     top: i32,
     title_top: i32,
-    detail: (RunRows, i32),
+    detail: Label,
     progress_top: i32,
     buttons: Vec<Rect>,
-    command: Option<(RunRows, i32)>,
+    command: Option<Label>,
     /// Верх надписи над текстом указателя и рамка текста.
     pointer: Option<(i32, Rect)>,
 }
@@ -92,8 +92,19 @@ impl LfsLayout {
         let width = width as f32;
         let max_width = (width - painter.scaled(2.0 * MARGIN)).max(1.0);
         let detail_width = painter.scaled(DETAIL_WIDTH).min(max_width);
-        let detail = RunRows::new(painter, &[(Face::Caption, view.detail)], detail_width);
-        let command = RunRows::new(painter, view.command, max_width);
+        let text = |runs: &[Run], width: f32| {
+            let frame = Rect {
+                left: 0.0,
+                top: 0,
+                width,
+                height: usize::MAX,
+            };
+            let paragraph = Paragraph::new(runs).with_row_height(scale.size(ROW));
+
+            painter.fonts.paragraph(paragraph, frame, Fit::Wrap, scale)
+        };
+        let detail = text(&[(Face::Caption, view.detail)], detail_width);
+        let command = text(view.command, max_width);
         let button_width = |(button, look, label): &(LfsButton, LfsButtonLook, &str)| match look {
             LfsButtonLook::Quiet => {
                 painter.width(Face::Strong, label) + painter.scaled(2.0 * QUIET_PAD)
@@ -102,8 +113,9 @@ impl LfsLayout {
         };
         let button_widths: Vec<f32> = view.buttons.iter().map(button_width).collect();
         let button_gap = painter.scaled(BUTTON_GAP);
-        let buttons_width = button_widths.iter().sum::<f32>()
-            + button_gap * button_widths.len().saturating_sub(1) as f32;
+        let gaps = button_gap * button_widths.len().saturating_sub(1) as f32;
+        let button_widths = narrowed(button_widths, width - gaps);
+        let buttons_width = button_widths.iter().sum::<f32>() + gaps;
         let pointer_lines = view.pointer.lines();
         let line_width = |line: &str| painter.width(Face::Mono, line);
         let text_width = pointer_lines.clone().map(line_width).fold(0.0, f32::max);
@@ -113,18 +125,18 @@ impl LfsLayout {
         // Части складываются сверху вниз от нуля, а потом целиком встают посередине.
         let title_top = scale.size(BADGE) as i32 + px(GAP);
         let detail_top = title_top + px(TITLE_ROW) + px(GAP);
-        let mut next_top = detail_top + detail.count() as i32 * px(ROW) + px(GAP + BUTTONS_TOP);
+        let mut next_top = detail_top + detail.height() as i32 + px(GAP + BUTTONS_TOP);
         let progress_top = next_top;
         if view.percent.is_some() {
             next_top += px(PROGRESS.1) + px(GAP);
         }
         let buttons_top = next_top;
         let command_top = buttons_top + px(BUTTON) + px(GAP);
-        let label_top = command_top + command.count() as i32 * px(ROW) + px(GAP + POINTER_TOP);
+        let label_top = command_top + command.height() as i32 + px(GAP + POINTER_TOP);
         let pointer_top = label_top + px(ROW) + px(GAP);
         let room = height as i32 - 2 * px(GAP);
         let has_pointer = pointer_top + pointer_height <= room;
-        let command_bottom = command_top + command.count() as i32 * px(ROW);
+        let command_bottom = command_top + command.height() as i32;
         let has_command = command_bottom <= room;
         let total_height = match (has_pointer, has_command) {
             (true, _) => pointer_top + pointer_height,
@@ -132,6 +144,19 @@ impl LfsLayout {
             (false, false) => buttons_top + px(BUTTON),
         };
         let shift = ((height as i32 - total_height) / 2).max(px(GAP));
+        // Строки надписи стоят посередине её места, а само место - посередине области.
+        let centered = |label: Label, label_width: f32, top: i32| {
+            let left = ((width - label_width) / 2.0).max(0.0);
+            let row_height = label.height();
+            let frame = Rect {
+                left,
+                top: top + shift,
+                width: label_width.min(width),
+                height: row_height,
+            };
+
+            label.in_frame(frame).aligned(Align::Center)
+        };
         let mut left = ((width - buttons_width) / 2.0).max(0.0);
         let buttons = button_widths.into_iter().map(|button_width| {
             let rect = Rect {
@@ -149,10 +174,10 @@ impl LfsLayout {
             width,
             top: shift,
             title_top: title_top + shift,
-            detail: (detail, detail_top + shift),
+            detail: centered(detail, detail_width, detail_top),
             progress_top: progress_top + shift,
             buttons: buttons.collect(),
-            command: has_command.then(|| (command, command_top + shift)),
+            command: has_command.then(|| centered(command, max_width, command_top)),
             pointer: has_pointer.then(|| {
                 let rect = Rect {
                     left: ((width - pointer_width) / 2.0).round(),
@@ -178,23 +203,16 @@ impl LfsLayout {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let badge_left = (self.width - scale.size(BADGE) as f32) / 2.0;
         painter.icon_badge((badge_left, self.top), (view.icon, theme.muted));
-        let mut write_centered = |face, text: &str, (top, height): (i32, usize), color| {
-            let line = painter.fonts.fit(face, text, self.width, scale);
-            let left = ((self.width - line.width()) / 2.0).max(0.0);
-            let at = (left, scale.centered(face, top, height));
-            painter.out.text(&line, at, color);
-        };
-        let title_row = (self.title_top, scale.size(TITLE_ROW));
-        write_centered(Face::Title, view.title, title_row, theme.text);
+        let edges = (0.0, self.width);
+        let title_row = (edges, self.title_top, scale.size(TITLE_ROW));
+        painter.write_centered((Face::Title, view.title), title_row, theme.text);
         if let Some((label_top, _)) = self.pointer {
-            let label_row = (label_top, scale.size(ROW));
-            write_centered(Face::Label, view.pointer_label, label_row, theme.muted);
+            let label_row = (edges, label_top, scale.size(ROW));
+            painter.write_centered((Face::Label, view.pointer_label), label_row, theme.muted);
         }
-        let detail = Some((&self.detail, theme.muted));
-        let command = (self.command.as_ref()).map(|command| (command, theme.dim));
-        for ((rows, top), color) in detail.into_iter().chain(command) {
-            let size = (scale.size(ROW), Some(self.width));
-            rows.paint(painter, (0.0, *top), size, (color, color));
+        painter.out.label(&self.detail, theme.muted);
+        if let Some(command) = &self.command {
+            painter.out.label(command, theme.dim);
         }
         if let Some(percent) = view.percent {
             self.paint_progress(painter, percent);
@@ -241,19 +259,15 @@ impl LfsLayout {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let kind = match look {
             LfsButtonLook::Quiet => {
-                let ghost = GhostButton {
+                return painter.plain_button(PlainButton {
                     rect,
-                    radius: 6.0,
+                    label,
+                    padding: QUIET_PAD,
+                    color: theme.text,
                     surface: theme.background,
                     hovered,
-                    is_on: false,
-                    disabled: false,
-                };
-                painter.ghost(ghost, theme.text);
-                let top = scale.centered(Face::Strong, rect.top, rect.height);
-                let left = rect.left + painter.scaled(QUIET_PAD);
-                painter.write(Face::Strong, label, (left, top), theme.text);
-                return;
+                    focus: false,
+                });
             }
             LfsButtonLook::Primary => FilledButtonKind::Primary,
             LfsButtonLook::Secondary | LfsButtonLook::Busy => FilledButtonKind::Secondary,
@@ -287,11 +301,12 @@ impl LfsLayout {
             sweep: sweep.max(MIN_SWEEP),
             color: theme.disabled,
         });
-        let at = (
+        let edges = (
             icon_left + icon_side + painter.scaled(BUTTON_GAP),
-            scale.centered(Face::Strong, rect.top, rect.height),
+            rect.right() - painter.scaled(BUTTON_GAP),
         );
-        painter.write(Face::Strong, label, at, theme.disabled);
+        let row = (edges, rect.top, rect.height);
+        painter.write_row((Face::Strong, label), row, Fit::CutEnd, theme.disabled);
     }
 
     fn paint_pointer(painter: &mut Painter, pointer: &str, rect: Rect) {
@@ -304,12 +319,11 @@ impl LfsLayout {
         );
         let row = scale.size(BOX_ROW);
         let left = rect.left + painter.scaled(BOX_PAD.0);
-        let room = rect.width - painter.scaled(2.0 * BOX_PAD.0);
+        let right = rect.right() - painter.scaled(BOX_PAD.0);
         for (index, line) in pointer.lines().enumerate() {
             let top = rect.top + scale.size(BOX_PAD.1) as i32 + (index * row) as i32;
-            let line = painter.fonts.fit(Face::Mono, line, room + 0.5, scale);
-            let at = (left, scale.centered(Face::Mono, top, row));
-            painter.out.text(&line, at, theme.muted);
+            let place = ((left, right), top, row);
+            painter.write_row((Face::Mono, line), place, Fit::CutEnd, theme.muted);
         }
     }
 }

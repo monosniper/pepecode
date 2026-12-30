@@ -5,7 +5,8 @@ use pepe_core::merge_result::MergeSide;
 
 use super::{FilledButton, FilledButtonKind, GhostButton, Painter, RowState, diff::MAX_LINE_LEN};
 use crate::draw::{
-    Face, FloatingShape, HAIRLINE_ALPHA, Icon, LineColors, LineFill, PixelRect, Rect, Size,
+    Face, Fit, FloatingShape, HAIRLINE_ALPHA, Icon, Label, LineColors, LineFill, PixelRect, Rect,
+    Size,
 };
 
 /// Размеры при масштабе 1: поля вокруг окна, шапка, ряд файлов, ряд с переходом, пояснения цветов,
@@ -350,15 +351,15 @@ impl MergeView<'_> {
                 (painter.scaled(COLUMN_RADIUS), border),
                 (color, theme.background),
             );
-            let label_top = painter
-                .style
-                .scale
-                .centered(Face::Label, column.top, layout.header);
-            let left = column.left + painter.scaled(PAD);
-            let room = column.width - painter.scaled(2.0 * PAD);
-            let label =
-                (painter.fonts).fit(Face::Label, self.columns[index], room, painter.style.scale);
-            painter.out.text(&label, (left, label_top), theme.muted);
+            let padding = painter.scaled(PAD);
+            let edges = (column.left + padding, column.right() - padding);
+            let row = (edges, column.top, layout.header);
+            painter.write_row(
+                (Face::Label, self.columns[index]),
+                row,
+                Fit::CutEnd,
+                theme.muted,
+            );
             let hair = painter.style.on_text(HAIRLINE_ALPHA);
             let hair_top = column.top + layout.header as i32 - border as i32;
             painter.out.fill(
@@ -378,13 +379,13 @@ impl MergeView<'_> {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let (rect, height) = (layout.rect, scale.size(HEADER));
         let left = rect.left + painter.scaled(PAD + 4.0);
-        let top = scale.centered(Face::Strong, rect.top, height);
-        let width = painter.write(Face::Strong, self.title, (left, top), theme.text);
-        let at = (
-            left + width + painter.scaled(8.0),
-            scale.centered(Face::Caption, rect.top, height),
-        );
-        painter.write(Face::Caption, self.note, at, theme.dim);
+        let right = (layout.button_rect(MergeSpot::Close)).map_or(rect.right(), |it| it.left)
+            - painter.scaled(8.0);
+        let row_of = |left| ((left, right), rect.top, height);
+        let title = (Face::Strong, self.title);
+        let width = painter.write_row(title, row_of(left), Fit::CutEnd, theme.text);
+        let note_row = row_of(left + width + painter.scaled(8.0));
+        painter.write_row((Face::Caption, self.note), note_row, Fit::CutEnd, theme.dim);
         let hair = painter.raised_hair();
         let border = scale.size(1.0);
         let hair_top = rect.top + (height - border) as i32;
@@ -415,10 +416,14 @@ impl MergeView<'_> {
                 painter.icon(Icon::Check, Size::S12, row, theme.success);
                 left += scale.icon(Size::S12) + painter.scaled(GAP);
             }
-            let top = scale.centered(Face::Label, tab.top, tab.height);
-            left += painter.write(Face::Label, file.name, (left, top), color) + painter.scaled(GAP);
-            let top = scale.centered(Face::Small, tab.top, tab.height);
-            painter.write(Face::Small, file.note, (left, top), theme.dim);
+            let note_width = painter.width(Face::Small, file.note);
+            let right = tab.right() - painter.scaled(8.0);
+            let row_of = |edges| (edges, tab.top, tab.height);
+            let name_row = row_of((left, right - note_width - painter.scaled(GAP)));
+            let name = (Face::Label, file.name);
+            left += painter.write_row(name, name_row, Fit::CutEnd, color) + painter.scaled(GAP);
+            let note = (Face::Small, file.note);
+            painter.write_row(note, row_of((left, right)), Fit::CutEnd, theme.dim);
         }
     }
 
@@ -453,19 +458,12 @@ impl MergeView<'_> {
         self.icon_button(painter, layout, (MergeSpot::Next, Icon::ArrowDown));
         let mut right = layout.rect.right();
         if let Some(previous) = layout.button_rect(MergeSpot::Previous) {
-            let width = painter.width(Face::Small, self.position);
-            right = previous.left - painter.scaled(GAP) - width;
-            let at = (right, scale.centered(Face::Small, top, height));
-            painter.write(Face::Small, self.position, at, theme.dim);
+            let row = ((left, previous.left - painter.scaled(GAP)), top, height);
+            right = painter.row_aside((Face::Small, self.position), row, theme.dim);
         }
-        let room = right - painter.scaled(GAP) - left;
-        if room > 0.0 {
-            let direction = (painter.fonts).fit(Face::Caption, self.direction, room, scale);
-            let direction_top = scale.centered(Face::Caption, top, height);
-            painter
-                .out
-                .text(&direction, (left, direction_top), theme.dim);
-        }
+        let direction_row = ((left, right - painter.scaled(GAP)), top, height);
+        let direction = (Face::Caption, self.direction);
+        painter.write_row(direction, direction_row, Fit::CutEnd, theme.dim);
         for (label, side) in [
             (self.take_all[0], MergeSide::Ours),
             (self.take_all[1], MergeSide::Theirs),
@@ -492,8 +490,8 @@ impl MergeView<'_> {
                 fill.color(&theme),
             );
             left += painter.scaled(SWATCH + GAP);
-            let at = (left, scale.centered(Face::Caption, top, height));
-            painter.write(Face::Caption, label, at, theme.dim);
+            let row = ((left, left + width), top, height);
+            painter.write_row((Face::Caption, label), row, Fit::CutEnd, theme.dim);
             left += width + painter.scaled(16.0);
         }
     }
@@ -524,16 +522,19 @@ impl MergeView<'_> {
                     painter.out.fill(edges, line.top, line_height, color);
                 }
                 let number = line.number.map_or(String::new(), |it| it.to_string());
-                let number_left = match side {
+                let number = (Face::Small, &*number);
+                let number_pad = painter.scaled(NUMBER_PAD);
+                match side {
                     MergeSide::Ours => {
-                        number_width
-                            - painter.scaled(NUMBER_PAD)
-                            - painter.width(Face::Small, &number)
+                        let edges = (0.0, number_width - number_pad);
+                        painter.row_aside(number, (edges, line.top, line_height), theme.dim);
                     }
-                    MergeSide::Theirs => text.0 + text.1 + painter.scaled(NUMBER_PAD),
-                };
-                let number_top = scale.centered(Face::Small, line.top, line_height);
-                painter.write(Face::Small, &number, (number_left, number_top), theme.dim);
+                    MergeSide::Theirs => {
+                        let edges = (text.0 + text.1 + number_pad, body.width as f32);
+                        let row = (edges, line.top, line_height);
+                        painter.write_row(number, row, Fit::CutEnd, theme.dim);
+                    }
+                }
                 let clip = PixelRect {
                     left: text.0 as usize,
                     top: line.top.max(0) as usize,
@@ -553,7 +554,9 @@ impl MergeView<'_> {
                         true => (theme.dim, None),
                         false => (theme.text, line.colors.clone()),
                     };
-                    (painter.out).code(&laid_line, (-shift, top), color, colors);
+                    let size = (clip.width, clip.height);
+                    let code = Label::scrolled(&laid_line, (-shift, top), size);
+                    painter.out.code_label(&code, color, colors);
                     if line.is_refused && laid_line.width() > 0.0 {
                         let middle = top + line_height as i32 / 2;
                         let thickness = scale.size(1.0);
@@ -646,11 +649,7 @@ impl MergeView<'_> {
         let abort = layout.button_rect(MergeSpot::Abort);
         let min_left = abort.map_or(rect.left, |abort| abort.right()) + gap;
         let max_right = done.left - gap;
-        let rest = (painter.fonts).fit(Face::Caption, self.rest, max_right - min_left, scale);
-        let at = (
-            max_right - rest.width(),
-            scale.centered(Face::Caption, top, height),
-        );
-        painter.out.text(&rest, at, theme.dim);
+        let rest_row = ((min_left, max_right), top, height);
+        painter.row_aside((Face::Caption, self.rest), rest_row, theme.dim);
     }
 }

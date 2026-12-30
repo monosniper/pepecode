@@ -3,12 +3,13 @@
 
 use std::ops::Range;
 
-use super::{DrawList, Face, Fit, Fonts, PixelRect, UiStyle, parts::Painter};
+use super::{DrawList, Face, Fit, Fonts, Label, PixelRect, Run, UiStyle, parts::Painter};
 use crate::draw::{
     Rect,
     canvas::{Canvas, ShadowMask},
     layout::DividerState,
 };
+use crate::theme::ROMAN;
 
 /// Подсказка параметров: подпись функции кодом, текущий параметр в ней (номера символов подписи) и
 /// приглушённая подпись справа (номер перегрузки).
@@ -19,26 +20,102 @@ pub struct Signature<'a> {
     pub hint: &'a str,
 }
 
-impl Signature<'_> {
-    fn hint_gap(&self, style: &UiStyle) -> f32 {
-        match self.hint {
+/// Строка окошка-подсказки: текст и приглушённая подпись справа от него.
+struct TooltipLine {
+    text: Label,
+    hint: Label,
+    gap: f32,
+}
+
+impl TooltipLine {
+    /// Раскладывает текст `runs` по правилу `fit` в `size`, а подпись `hint` - справа от первой его
+    /// строки. Сначала место достаётся подписи.
+    fn new(
+        (runs, hint): (&[Run], &str),
+        size: (f32, usize),
+        fit: Fit,
+        (style, fonts): (&UiStyle, &Fonts),
+    ) -> Self {
+        let scale = style.scale;
+        let gap = match hint {
             "" => 0.0,
-            _ => TOOLTIP_GAP * style.scale.ui,
-        }
+            _ => TOOLTIP_GAP * scale.ui,
+        };
+        let frame = |width: f32| Rect {
+            left: 0.0,
+            top: 0,
+            width: width.max(0.0),
+            height: size.1,
+        };
+        let hint = fonts.label(Face::Caption, hint, frame(size.0 - gap), Fit::CutEnd, scale);
+        let text = fonts.label_runs(runs, frame(size.0 - gap - hint.width()), fit, scale);
+
+        TooltipLine { text, hint, gap }
+    }
+
+    /// Размер окошка: строки с полями вокруг. У текста в одну строку его высота - `TOOLTIP_HEIGHT`.
+    fn box_size(&self, face: Face, style: &UiStyle) -> (f32, usize) {
+        let scale = style.scale;
+        let content = self.text.width() + self.gap + self.hint.width();
+        let more_rows = self.text.height().saturating_sub(scale.line(face));
+
+        (
+            (content + 2.0 * TOOLTIP_PAD * scale.ui).ceil(),
+            scale.size(TOOLTIP_HEIGHT) + more_rows,
+        )
+    }
+
+    /// Рисует окошко `rect` со строкой, первый ряд которой набран начертанием `face`; `color` - цвет
+    /// участка текста по его номеру.
+    fn paint(
+        self,
+        (out, style, fonts): (&mut DrawList, &UiStyle, &Fonts),
+        (rect, face): (Rect, Face),
+        color: impl Fn(usize) -> u32,
+    ) {
+        let (scale, dim) = (style.scale, style.theme.dim);
+        Painter { out, style, fonts }.float(rect, FloatingShape::Pill);
+        let left = rect.left + TOOLTIP_PAD * scale.ui;
+        let hint_left = left + self.text.width() + self.gap;
+        let row_height = scale.size(TOOLTIP_HEIGHT);
+        let text = (self.text).moved_to((left, scale.centered(face, rect.top, row_height)));
+        out.label_runs(&text, |run| (color(run), ROMAN));
+        let hint_top = scale.centered(Face::Caption, rect.top, row_height);
+        out.label(&self.hint.moved_to((hint_left, hint_top)), dim);
+    }
+}
+
+impl Signature<'_> {
+    /// Части подписи функции: до текущего параметра, он сам и после него.
+    fn parts(&self) -> [&str; 3] {
+        let label = self.label;
+        let byte_of = |column: usize| {
+            label
+                .char_indices()
+                .nth(column)
+                .map_or(label.len(), |(byte, _)| byte)
+        };
+        let (start, end) = (self.active.clone())
+            .map_or((0, 0), |range| (byte_of(range.start), byte_of(range.end)));
+
+        [&label[..start], &label[start..end], &label[end..]]
+    }
+
+    fn line(&self, max_size: (f32, usize), look: (&UiStyle, &Fonts)) -> TooltipLine {
+        let runs = self.parts().map(|part| (Face::Mono, part));
+
+        TooltipLine::new((&runs, self.hint), max_size, Fit::Wrap, look)
     }
 
     /// Место подсказки над строкой, низ которой - точка `at` (от угла области `rect`): так она не
-    /// закрывает набираемое. Если сверху не помещается, встаёт под строкой.
+    /// закрывает набираемое. Если сверху не помещается, встаёт под строкой. Подпись шире области
+    /// переносится.
     pub fn rect(&self, at: (f64, f64), rect: PixelRect, style: &UiStyle, fonts: &Fonts) -> Rect {
         let scale = style.scale;
         let (padding, gap) = (TOOLTIP_PAD * scale.ui, TOOLTIP_GAP * scale.ui);
-        let content_width = fonts.width(Face::Mono, self.label, scale)
-            + self.hint_gap(style)
-            + fonts.width(Face::Caption, self.hint, scale);
-        let (width, height) = (
-            (content_width + 2.0 * padding).round(),
-            scale.size(TOOLTIP_HEIGHT),
-        );
+        let max_size = (rect.width as f32 - 4.0 * padding, rect.height);
+        let line = self.line(max_size, (style, fonts));
+        let (width, height) = line.box_size(Face::Mono, style);
         let line_height = style.line() as i32;
         let top_above = at.1 as i32 - line_height - gap as i32 - height as i32;
         let top = match top_above >= 0 {
@@ -60,37 +137,16 @@ impl Signature<'_> {
 
     /// Рисует подсказку на месте `rect`: текущий параметр - цветом текста, остальное - приглушённо.
     pub fn paint(&self, out: &mut DrawList, style: &UiStyle, fonts: &Fonts, rect: Rect) {
-        let (scale, theme) = (style.scale, &style.theme);
-        let padding = TOOLTIP_PAD * scale.ui;
-        Painter { out, style, fonts }.float(rect, FloatingShape::Pill);
-        let label = self.label;
-        let byte_of = |column: usize| {
-            label
-                .char_indices()
-                .nth(column)
-                .map_or(label.len(), |(byte, _)| byte)
-        };
-        let (start, end) = (self.active.clone())
-            .map_or((0, 0), |range| (byte_of(range.start), byte_of(range.end)));
-        let parts = [
-            (&label[..start], theme.dim),
-            (&label[start..end], theme.text),
-            (&label[end..], theme.dim),
-        ];
-        let mut x = rect.left + padding;
-        let y = scale.centered(Face::Mono, rect.top, rect.height);
-        for (part, color) in parts.into_iter().filter(|(part, _)| !part.is_empty()) {
-            let line = fonts.lay(Face::Mono, part, scale);
-            out.text(&line, (x, y), color);
-            x += line.width();
-        }
-        let y = scale.centered(Face::Caption, rect.top, rect.height);
-        let line = fonts.lay(Face::Caption, self.hint, scale);
-        out.text(&line, (x + self.hint_gap(style), y), theme.dim);
+        let padding = TOOLTIP_PAD * style.scale.ui;
+        let line = self.line((rect.width - 2.0 * padding, rect.height), (style, fonts));
+        let (text, dim) = (style.theme.text, style.theme.dim);
+        let color = |part| if part == 1 { text } else { dim };
+        line.paint((out, style, fonts), (rect, Face::Mono), color);
     }
 }
 
-/// Всплывающая подсказка: текст и приглушённая подпись за ним. Пустая подпись не показывается.
+/// Всплывающая подсказка в одну строку: текст и приглушённая подпись за ним. Пустая подпись не
+/// показывается.
 #[derive(Clone, Copy, Debug)]
 pub struct TooltipLabel<'a> {
     pub face: Face,
@@ -99,68 +155,51 @@ pub struct TooltipLabel<'a> {
 }
 
 impl TooltipLabel<'_> {
-    fn hint_gap(&self, style: &UiStyle) -> f32 {
-        match self.hint {
-            "" => 0.0,
-            _ => TOOLTIP_GAP * style.scale.ui,
-        }
+    /// Раскладка подсказки, которая с полями по бокам не шире области шириной `width`.
+    fn line(&self, width: usize, (style, fonts): (&UiStyle, &Fonts)) -> TooltipLine {
+        let max_width = width as f32 - 4.0 * TOOLTIP_PAD * style.scale.ui;
+        let run = [(self.face, self.text)];
+
+        TooltipLine::new(
+            (&run, self.hint),
+            (max_width, usize::MAX),
+            Fit::CutEnd,
+            (style, fonts),
+        )
     }
 
-    /// Ширина подсказки до округления.
-    fn width(&self, style: &UiStyle, fonts: &Fonts) -> f32 {
-        let (text, hint) = (
-            fonts.width(self.face, self.text, style.scale),
-            fonts.width(Face::Caption, self.hint, style.scale),
-        );
-
-        text + self.hint_gap(style) + hint + 2.0 * TOOLTIP_PAD * style.scale.ui
-    }
-
-    /// Рисует подсказку с левым верхним углом `at`.
-    pub fn paint(&self, out: &mut DrawList, style: &UiStyle, fonts: &Fonts, at: (f32, i32)) {
-        let (scale, theme) = (style.scale, &style.theme);
-        let height = scale.size(TOOLTIP_HEIGHT);
-        let rect = Rect {
-            left: at.0.round(),
-            top: at.1,
-            width: self.width(style, fonts).round(),
-            height,
-        };
-        Painter { out, style, fonts }.float(rect, FloatingShape::Pill);
-        let mut left = rect.left + TOOLTIP_PAD * scale.ui;
-        let parts = [
-            (self.face, self.text, theme.text),
-            (Face::Caption, self.hint, theme.dim),
-        ];
-        for (face, text, color) in parts {
-            let line = fonts.lay(face, text, scale);
-            let at = (left, scale.centered(face, rect.top, height));
-            out.text(&line, at, color);
-            left += line.width() + self.hint_gap(style);
-        }
-    }
-
-    /// Рисует подсказку под местом `target` окна `window`. Если снизу не помещается, она встаёт над
-    /// строкой, низ которой совпадает с низом этого места.
-    pub fn draw_below(
+    /// Рисует подсказку с левым верхним углом `at` в области шириной `width`: у правого края она
+    /// сдвигается влево.
+    pub fn paint(
         &self,
         out: &mut DrawList,
-        style: &UiStyle,
-        fonts: &Fonts,
-        target: PixelRect,
-        window: PixelRect,
+        (style, fonts): (&UiStyle, &Fonts),
+        at: (f32, i32),
+        width: usize,
     ) {
-        let size = (
-            self.width(style, fonts).round(),
-            style.scale.size(TOOLTIP_HEIGHT),
-        );
-        let at = (target.left as f64, (target.top + target.height) as f64);
-        let offset_and_margin = (
-            (TOOLTIP_GAP * style.scale.ui) as i32,
-            TOOLTIP_PAD * style.scale.ui,
-        );
-        let rect = anchor_by(style.line(), at, size, window, offset_and_margin);
-        self.paint(out, style, fonts, (rect.left, rect.top));
+        let line = self.line(width, (style, fonts));
+        let max_right = width as f32 - TOOLTIP_PAD * style.scale.ui;
+        let max_left = max_right - line.box_size(self.face, style).0;
+        let left = at.0.min(max_left).max(0.0);
+        self.paint_line(line, out, (style, fonts), (left, at.1));
+    }
+
+    fn paint_line(
+        &self,
+        line: TooltipLine,
+        out: &mut DrawList,
+        (style, fonts): (&UiStyle, &Fonts),
+        (left, top): (f32, i32),
+    ) {
+        let (width, height) = line.box_size(self.face, style);
+        let rect = Rect {
+            left: left.round(),
+            top,
+            width,
+            height,
+        };
+        let color = style.theme.text;
+        line.paint((out, style, fonts), (rect, self.face), |_| color);
     }
 
     /// Рисует подсказку справа от места `target` окна `window`, посередине его высоты. Если справа
@@ -173,18 +212,16 @@ impl TooltipLabel<'_> {
         target: PixelRect,
         window: PixelRect,
     ) {
-        let height = style.scale.size(TOOLTIP_HEIGHT) as i32;
-        let (width, gap) = (
-            self.width(style, fonts).round(),
-            TOOLTIP_GAP * style.scale.ui,
-        );
+        let line = self.line(window.width, (style, fonts));
+        let gap = TOOLTIP_GAP * style.scale.ui;
+        let (width, height) = line.box_size(self.face, style);
         let right_side = target.right() as f32 + gap;
         let left = match right_side + width <= window.right() as f32 {
             true => right_side,
             false => (target.left as f32 - gap - width).max(0.0),
         };
-        let top = target.top as i32 + (target.height as i32 - height) / 2;
-        self.paint(out, style, fonts, (left, top));
+        let top = target.top as i32 + (target.height as i32 - height as i32) / 2;
+        self.paint_line(line, out, (style, fonts), (left, top));
     }
 }
 
@@ -208,7 +245,7 @@ pub fn text_tooltip(
     };
     let label = fonts.label(face, text, frame, Fit::Wrap, scale);
     let size = (
-        (label.width() + 2.0 * padding).round(),
+        (label.width() + 2.0 * padding).ceil(),
         label.height() + vertical_padding,
     );
     let at = (target.left as f64, target.bottom() as f64);
@@ -269,10 +306,7 @@ pub fn divider(
 
             (gap.left as f32 + offset, top)
         };
-        let margin = TOOLTIP_PAD * scale.ui;
-        let max_left = window_width as f32 - margin - tooltip.width(style, fonts).round();
-        let left = corner.0.min(max_left).max(0.0);
-        tooltip.paint(out, style, fonts, (left, corner.1));
+        tooltip.paint(out, (style, fonts), corner, window_width);
     }
 }
 
@@ -529,7 +563,7 @@ mod tests {
         };
         for scale in [1.0, 2.0] {
             let (_, _, top) = tooltip_place(scale, |label, out, style, fonts| {
-                label.draw_below(out, style, fonts, target, window)
+                text_tooltip(out, (style, fonts), label.text, (target, window))
             });
             assert_eq!(top, 30 + (TOOLTIP_GAP * scale) as i32);
         }

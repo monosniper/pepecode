@@ -10,7 +10,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Fonts, PixelRect, UiStyle,
+        Fonts, PixelRect, Scale, UiStyle,
         parts::{ButtonKind, Focus, ModalLayout},
     },
     keys::KeyAction,
@@ -28,17 +28,19 @@ use crate::{
     },
     widget::{
         floating::{Bounds, FloatingWindow},
-        scroll::RowScroll,
+        scroll::BodyScroll,
     },
 };
 
-/// Ширина окошка при масштабе 1: три ширины по выбору вопроса, для строк-путей и для вопроса о
+/// Предел ширины окошка при масштабе 1: три ширины по выбору вопроса, для строк-путей и для вопроса о
 /// файле.
 const SMALL_WIDTH: f32 = 380.0;
 const MEDIUM_WIDTH: f32 = 480.0;
 const WIDE_WIDTH: f32 = 520.0;
 const PATHS_WIDTH: f32 = 560.0;
 const FILE_QUESTION_WIDTH: f32 = 540.0;
+/// На сколько стрелка прокручивает тело окошка при масштабе 1.
+const SCROLL_STEP: f32 = 24.0;
 
 /// Что должен сделать владелец окошка после клавиши.
 #[derive(Debug, PartialEq)]
@@ -47,15 +49,13 @@ pub(super) enum DialogOutcome {
     Press(usize),
 }
 
-/// Состояние окошка: что выбрано клавишами и куда оно сдвинуто. Содержимое растягиваться не умеет,
+/// Состояние окошка: что выбрано клавишами, куда оно сдвинуто и на сколько прокручено. Содержимое растягиваться не умеет,
 /// поэтому размер у окошка один.
 #[derive(Debug)]
 pub(super) struct DialogState {
     focus: Option<Focus>,
     window: FloatingWindow,
-    /// Верхняя видимая строка списка.
-    first_row: usize,
-    wheel: RowScroll,
+    scroll: BodyScroll,
 }
 
 impl DialogState {
@@ -64,8 +64,7 @@ impl DialogState {
         DialogState {
             focus,
             window: FloatingWindow::default(),
-            first_row: 0,
-            wheel: RowScroll::default(),
+            scroll: BodyScroll::default(),
         }
     }
 
@@ -73,28 +72,31 @@ impl DialogState {
         self.focus.unwrap_or(Focus::Button(primary))
     }
 
-    /// Выполняет действие клавиши в окошке с видом `view`. `cancel` - вариант отказа, `checks` -
-    /// строки с флажками, которые можно переключить, `page` - сколько строк списка видно.
+    /// Выполняет действие клавиши в окошке с видом `view` и раскладкой `layout`. `cancel` - вариант
+    /// отказа, `checks` - строки с флажками, которые можно переключить. Стрелки, PageUp и PageDown
+    /// ходят по строкам с флажками, а когда выбрана кнопка - прокручивают тело.
     pub(super) fn act(
         &mut self,
         action: KeyAction,
         (view, cancel): (&DialogView, Option<usize>),
         checks: &mut [(String, bool)],
-        page: usize,
+        (layout, scale): (&ModalLayout, Scale),
     ) -> DialogOutcome {
-        let file_shift = match action {
-            KeyAction::ListUp => -1,
-            KeyAction::ListDown => 1,
-            KeyAction::ListPageUp => -(page as isize),
-            KeyAction::ListPageDown => page as isize,
-            KeyAction::ListFirst => isize::MIN,
-            KeyAction::ListLast => isize::MAX,
-            _ => 0,
+        let (body, step) = (&layout.body, SCROLL_STEP * scale.ui);
+        let distance = match action {
+            KeyAction::ListUp => -step,
+            KeyAction::ListDown => step,
+            KeyAction::ListPageUp => -body.page(),
+            KeyAction::ListPageDown => body.page(),
+            KeyAction::ListFirst => f32::MIN,
+            KeyAction::ListLast => f32::MAX,
+            _ => 0.0,
         };
-        if file_shift != 0 && !view.files.is_empty() {
-            self.scroll_rows(file_shift, view.files.len(), page);
+        if distance != 0.0 && matches!(view.focus, Focus::Button(_)) {
+            self.scroll.scroll_by(distance, body);
             return DialogOutcome::Nothing;
         }
+        let page = layout.page_rows(scale);
         match key(
             view.focus,
             Some(action),
@@ -104,8 +106,7 @@ impl DialogState {
             ModalAction::Moved(focus) => {
                 self.focus = Some(focus);
                 if let Focus::Row(row) = focus {
-                    let first_visible = (row + 1).saturating_sub(page);
-                    self.first_row = self.first_row.clamp(first_visible, row);
+                    self.scroll.reveal(layout.check_span(scale, row), body);
                 }
             }
             ModalAction::Press(option) => return DialogOutcome::Press(option),
@@ -115,16 +116,10 @@ impl DialogState {
         DialogOutcome::Nothing
     }
 
-    /// Листает список из `count` строк, из которых видно `page`, на `shift` строк.
-    fn scroll_rows(&mut self, shift: isize, count: usize, page: usize) {
-        let last = count.saturating_sub(page);
-        self.first_row = self.first_row.saturating_add_signed(shift).min(last);
-    }
-
-    /// Листает список из `count` строк, из которых видно `page`, колесом.
-    pub(super) fn wheel(&mut self, wheel: WheelInput, count: usize, page: usize) {
-        let rows = self.wheel.wheel(wheel);
-        self.scroll_rows(rows, count, page);
+    /// Прокручивает тело окошка с раскладкой `layout` колесом.
+    pub(super) fn wheel(&mut self, wheel: WheelInput, layout: &ModalLayout, scale: Scale) {
+        self.scroll
+            .wheel(wheel, SCROLL_STEP * scale.ui, &layout.body);
     }
 
     /// Нажали шапку, `clicks`-й раз подряд.
@@ -245,7 +240,7 @@ pub(super) fn question_view(
             })
             .chain(question.rows.iter().cloned())
             .collect(),
-        first_row: state.first_row,
+        scroll_top: state.scroll.top(),
         note,
         buttons,
         focus,
@@ -272,7 +267,7 @@ pub(super) fn file_question_view(question: &FileQuestionView, state: &DialogStat
         checks: Vec::new(),
         check_asides: Vec::new(),
         files: Vec::new(),
-        first_row: 0,
+        scroll_top: state.scroll.top(),
         note: String::new(),
         buttons: buttons(&popup_question, ButtonKind::Quiet),
         focus: state.focus(question.primary),

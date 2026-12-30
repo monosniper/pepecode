@@ -15,7 +15,8 @@ use pepe_lib::{
 use pepe_ui::draw::code::inline_diff::{InlinePainter, InlinePlace};
 use pepe_ui::{
     draw::{
-        DrawList, Face, Icon, Item, LineColors, PixelRect, Size, TextDecorations, UiStyle, blend,
+        DrawList, Face, Icon, Item, Label, Line, LineColors, PixelRect, Size, TextDecorations,
+        UiStyle, blend,
         code::{
             CARET_WIDTH, CHANGE_MARK_ALPHA, FILL_ACTIVE, FILL_SELECTED, FOLD, FOLD_BADGE_PAD,
             INLAY_MARGIN, INLAY_PAD, MARK, NUMBER_PAD, TEXT_PAD, folded_lines_label, folded_span,
@@ -91,6 +92,8 @@ pub(super) fn folded_label(
 /// Всё, из чего рисуется область текста.
 pub(super) struct TextPainter<'a> {
     pub(super) layout: RowLayout<'a>,
+    /// Размер окна прокрутки, в котором рисуют.
+    pub(super) viewport: (usize, usize),
     /// Ряды из вида `Viewport`, если они годятся для этой области; `None` - ряды нужно разложить.
     pub(super) rows: Option<&'a [Row]>,
     pub(super) decorations: &'a TextDecorations,
@@ -184,6 +187,7 @@ impl TextPainter<'_> {
                 preedit: layout.preedit.clone(),
                 ..*layout
             },
+            viewport: (width, rect.height),
             ..*self
         };
         let area = PixelRect {
@@ -229,6 +233,11 @@ impl TextPainter<'_> {
         self.layout.editor
     }
 
+    /// Рисует от точки `at` строку `line`, которая сдвигается вместе с кодом.
+    fn paint_scrolled(&self, line: &Arc<Line>, at: (f32, i32), color: u32, out: &mut DrawList) {
+        out.label(&Label::scrolled(line, at, self.viewport), color);
+    }
+
     /// Граница символа `column` ряда от левого края области.
     fn char_edge(&self, row: &Row, column: usize) -> f32 {
         self.layout.char_edge(row, column)
@@ -257,12 +266,8 @@ impl TextPainter<'_> {
         }
         self.paint_selections(row, selections, out);
         let left = grid.gutter + row.continuation_indent - grid.shift + row.first_char_x;
-        out.code(
-            &row.laid_line,
-            (left, row.top),
-            theme.text,
-            self.line_colors(row),
-        );
+        let code = Label::scrolled(&row.laid_line, (left, row.top), self.viewport);
+        out.code_label(&code, theme.text, self.line_colors(row));
         self.paint_underlines(row, out);
         if self.shows_invisibles {
             self.paint_invisibles(row, out);
@@ -276,7 +281,7 @@ impl TextPainter<'_> {
                 .fonts
                 .lay(Face::Code, &folded_label, style.scale);
             let left = self.layout.text_right(row) + grid.cell;
-            out.text(&line, (left, row.top), theme.dim);
+            self.paint_scrolled(&line, (left, row.top), theme.dim, out);
         }
         self.paint_carets(row, out);
     }
@@ -331,7 +336,7 @@ impl TextPainter<'_> {
             .laid_line
             .gap_left(caret.column - row.from, line.width());
         let left = self.layout.text_left(row) + gap_left;
-        out.text(line, (left, row.top), style.theme.text);
+        self.paint_scrolled(line, (left, row.top), style.theme.text, out);
         let thickness = style.scale.size(1.0);
         let top = row.top + (grid.line - 2 * thickness) as i32;
         out.fill(
@@ -561,7 +566,7 @@ impl TextPainter<'_> {
         );
         let text_left = left + ((width - line.width()) / 2.0).max(0.0);
         let top = scale.centered(Face::Inlay, row.top, grid.line);
-        out.text(&line, (text_left, top), style.theme.dim);
+        self.paint_scrolled(&line, (text_left, top), style.theme.dim, out);
     }
 
     /// Что рисует сравнение прямо в тексте, если оно показано.
@@ -641,9 +646,10 @@ impl TextPainter<'_> {
             return;
         }
         let icons_left = self.layout.icons_left();
-        let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
-        let left = icons_left - NUMBER_PAD * ui - number.width();
-        out.text(&number, (left, row.top), color);
+        let number = (line + 1).to_string();
+        let number_row = ((0.0, icons_left - NUMBER_PAD * ui), row.top, grid.line);
+        let fonts = self.layout.fonts;
+        Painter { out, style, fonts }.row_aside((Face::Code, &number), number_row, color);
         if let Some(inline) = inline {
             inline.paint_gutter(line, row.top, out);
         }
@@ -791,16 +797,16 @@ impl TextPainter<'_> {
     /// Рисует подпись после конца строки.
     fn paint_note(&self, row: &Row, out: &mut DrawList) {
         let layout = &self.layout;
-        if let Some((line, position)) = layout.note(self.decorations, row, layout.width) {
-            out.text(&line, position, layout.style.theme.dim);
+        if let Some((label, _)) = layout.note(self.decorations, row, layout.width) {
+            out.label(&label, layout.style.theme.dim);
         }
     }
 
     /// Рисует подпись удалённой строки `row`: её номер в прежнем тексте и верх ряда.
     fn paint_removed_note(&self, row: (usize, i32), out: &mut DrawList) {
         let layout = &self.layout;
-        if let Some((_, note, at)) = layout.removed_note(self.decorations, row, layout.width) {
-            out.text(&note, at, layout.style.theme.dim);
+        if let Some((_, label, _)) = layout.removed_note(self.decorations, row, layout.width) {
+            out.label(&label, layout.style.theme.dim);
         }
     }
 }

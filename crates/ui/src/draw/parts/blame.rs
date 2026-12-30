@@ -3,7 +3,7 @@
 use super::Painter;
 use crate::{
     blame::{Blame, Blames},
-    draw::{Face, PixelRect, canvas::blend},
+    draw::{Face, Fit, PixelRect, canvas::blend},
 };
 
 /// Подписанный ряд колонки.
@@ -39,24 +39,17 @@ impl Painter<'_> {
             self.out
                 .fill((0.0, width as f32), row_top, row_height, background);
             let day = blame.date();
-            let day_left = width as f32 - padding - self.fonts.width(Face::Small, &day, scale);
-            self.write(
-                Face::Small,
-                &day,
-                (day_left, scale.centered(Face::Small, row_top, row_height)),
-                theme.dim,
-            );
-            let max_width = day_left - 2.0 * padding;
-            let label = self
-                .fonts
-                .fit(Face::Caption, &blame.label, max_width, scale);
-            let at = (padding, scale.centered(Face::Caption, row_top, row_height));
-            self.out
-                .text(&label, at, if is_hovered { theme.text } else { theme.dim });
+            let row_of = |edges| (edges, row_top, row_height);
+            let day_row = row_of((padding, width as f32 - padding));
+            let day_left = self.row_aside((Face::Small, &day), day_row, theme.dim);
+            let color = if is_hovered { theme.text } else { theme.dim };
+            let label = (Face::Caption, &*blame.label);
+            let label_row = row_of((padding, day_left - padding));
+            let label_width = self.write_row(label, label_row, Fit::CutEnd, color);
             if is_hovered {
-                let end = at.0 + self.width(Face::Caption, label.text());
+                let edges = (padding, padding + label_width);
                 let top = row_top + (row_height - scale.size(3.0)) as i32;
-                self.out.fill((at.0, end), top, scale.size(1.0), theme.text);
+                self.out.fill(edges, top, scale.size(1.0), theme.text);
             }
         }
     }

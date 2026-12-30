@@ -88,16 +88,15 @@
 -            (KeyAction::CodeRename, has_server),
 +            (KeyAction::CodeRename, has_server || true),
 
-# symbol_rename.19 список файлов листается за конец
-@ popup/modal.rs
--        self.first_row = self.first_row.saturating_add_signed(shift).min(last);
-+        let _ = last;
-+        self.first_row = self.first_row.saturating_add_signed(shift);
+# symbol_rename.19 тело окошка прокручивается за конец
+@ widget/scroll.rs
+-        self.top = (self.top + distance).clamp(0.0, body.max_scroll());
++        self.top = (self.top + distance).max(0.0);
 
-# symbol_rename.20 колесо над списком файлов достаётся тексту
+# symbol_rename.20 колесо над телом окошка достаётся тексту
 @ popup/mod.rs
--            let is_over_list = view.is_scrollable(layout.page)
-+            let is_over_list = false && view.is_scrollable(layout.page)
+-            return Some(match layout.body.takes_wheel(point) {
++            return Some(match false {
 
 # symbol_rename.21 файл, который не прочитать, пропущен
 @ symbol_rename/mod.rs

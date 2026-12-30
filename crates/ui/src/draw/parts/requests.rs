@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     draw::{
-        FILL_ACTIVE, Face, FieldLayout, FloatingShape, Icon, InputView, PixelRect, Rect, Size,
+        FILL_ACTIVE, Face, FieldLayout, Fit, FloatingShape, Icon, InputView, PixelRect, Rect, Size,
         canvas::blend,
     },
     keys::KeyAction,
@@ -242,17 +242,16 @@ impl RequestsLayout {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let left = self.rect.left + painter.scaled(INSET + PAD);
         let height = scale.size(GROUP);
-        let at = (left, scale.centered(Face::Label, top, height));
-        let width = painter.write(Face::Label, label, at, theme.muted);
-        let at = (
-            left + width + painter.scaled(INSET),
-            scale.centered(Face::Small, top, height),
-        );
-        painter.write(Face::Small, count, at, theme.dim);
+        let right = self.rect.right() - painter.scaled(INSET + PAD);
+        let row_of = |left| ((left, right), top, height);
+        let label = (Face::Label, label);
+        let width = painter.write_row(label, row_of(left), Fit::CutEnd, theme.muted);
+        let count_row = row_of(left + width + painter.scaled(INSET));
+        painter.write_row((Face::Small, count), count_row, Fit::CutEnd, theme.dim);
     }
 
     fn paint_field(&self, painter: &mut Painter, view: &RequestsView) {
-        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let theme = painter.style.theme;
         let layout = self.field(painter);
         let rect = layout.rect;
         let state = FieldState {
@@ -264,9 +263,7 @@ impl RequestsLayout {
         let icon_row = (rect.left + painter.scaled(PAD), rect.top, rect.height);
         painter.icon(Icon::Merge, Size::S16, icon_row, theme.dim);
         if view.input.text.is_empty() {
-            let top = scale.centered(Face::Body, rect.top, rect.height);
-            let at = (layout.text.0 + painter.scaled(2.0), top);
-            painter.write(Face::Body, t(UiText::AskRequest), at, theme.dim);
+            painter.field_hint(layout, t(UiText::AskRequest));
         }
     }
 
@@ -289,11 +286,9 @@ impl RequestsLayout {
         painter.icon(icon, Size::S16, (left, rect.top, rect.height), theme.error);
         let left = left + scale.icon(Size::S16) + painter.scaled(PAD);
         let right = self.connections.map_or(rect.right(), |button| button.left);
-        let text = painter
-            .fonts
-            .fit(Face::Body, text, right - painter.scaled(PAD) - left, scale);
-        let top = scale.centered(Face::Body, rect.top, rect.height);
-        painter.out.text(&text, (left, top), theme.text);
+        let row_of = |edges| (edges, rect.top, rect.height);
+        let text_row = row_of((left, right - painter.scaled(PAD)));
+        painter.write_row((Face::Body, text), text_row, Fit::CutEnd, theme.text);
         if let Some(button) = self.connections {
             if hovered == Some(RequestsSpot::Connections) {
                 let inset = scale.size(INSET);
@@ -301,8 +296,10 @@ impl RequestsLayout {
                 let fill = blend(fill, theme.text, FILL_ACTIVE);
                 (painter.out).round((button.left, button.right()), rows, radius, fill);
             }
-            let at = (button.left + painter.scaled(PAD), top);
-            painter.write(Face::Body, t(UiText::SectionConnections), at, theme.text);
+            let padding = painter.scaled(PAD);
+            let label_row = row_of((button.left + padding, button.right() - padding));
+            let label = (Face::Body, t(UiText::SectionConnections));
+            painter.write_row(label, label_row, Fit::CutEnd, theme.text);
         }
     }
 
@@ -340,8 +337,9 @@ impl RequestsLayout {
         let number = format!("!{}", row.number);
         if row.is_new {
             let gap = painter.scaled(INSET);
-            let number_top = scale.centered(Face::Mono, title_rows.0, title_rows.1);
-            let width = painter.write(Face::Mono, &number, (left, number_top), faint);
+            let number_row = ((left, right), title_rows.0, title_rows.1);
+            let number = (Face::Mono, &*number);
+            let width = painter.write_row(number, number_row, Fit::CutEnd, faint);
             let title_left = left + width + gap;
             let title = (Face::Body, row.title, theme.text);
             Self::write_fitted(painter, title, (title_left, right), title_rows);
@@ -349,7 +347,6 @@ impl RequestsLayout {
 
             return Self::write_fitted(painter, link, (left, right), link_rows);
         }
-        let number_top = scale.centered(Face::Small, top, height);
         let sign = painter.width(Face::Small, "!");
         if row.matched_length > 0 {
             let digits: String = row.number.chars().take(row.matched_length).collect();
@@ -363,8 +360,9 @@ impl RequestsLayout {
                 theme.found,
             );
         }
-        painter.write(Face::Small, &number, (left, number_top), theme.dim);
         let text_left = left + painter.scaled(NUMBER);
+        let number_row = ((left, text_left), top, height);
+        painter.write_row((Face::Small, &number), number_row, Fit::CutEnd, theme.dim);
         let title = (Face::Body, row.title, theme.text);
         Self::write_fitted(painter, title, (text_left, right), title_rows);
         let link = (Face::Caption, row.link, theme.dim);
@@ -379,12 +377,8 @@ impl RequestsLayout {
         (left, right): (f32, f32),
         (top, height): (i32, usize),
     ) {
-        let scale = painter.style.scale;
-        let text = painter
-            .fonts
-            .fit(face, text, (right - left).max(0.0), scale);
-        let at = (left, scale.centered(face, top, height));
-        painter.out.text(&text, at, color);
+        let row = ((left, right), top, height);
+        painter.write_row((face, text), row, Fit::CutEnd, color);
     }
 
     /// Рисует у края `right` то, что стоит в строке справа, и возвращает правый край её текста.
@@ -410,8 +404,8 @@ impl RequestsLayout {
                 let text_left = right - painter.width(Face::Caption, text);
                 let left = text_left - gap - scale.icon(Size::S16);
                 painter.icon(icon, Size::S16, (left, top, height), faint);
-                let at = (text_left, scale.centered(Face::Caption, top, height));
-                painter.write(Face::Caption, text, at, faint);
+                let row = ((text_left, right), top, height);
+                painter.write_row((Face::Caption, text), row, Fit::CutEnd, faint);
 
                 left
             }
@@ -427,11 +421,8 @@ impl RequestsLayout {
                 (painter.out).round((left, right), (badge_top, badge_height), radius, fill);
                 let icon_place = (left + gap, top, height);
                 painter.icon(Icon::Database, Size::S12, icon_place, theme.muted);
-                let at = (
-                    left + 2.0 * gap + icon,
-                    scale.centered(Face::Label, top, height),
-                );
-                painter.write(Face::Label, label, at, theme.muted);
+                let row = ((left + 2.0 * gap + icon, right - gap), top, height);
+                painter.write_row((Face::Label, label), row, Fit::CutEnd, theme.muted);
 
                 left
             }

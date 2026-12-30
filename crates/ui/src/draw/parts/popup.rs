@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     draw::{
-        Face, FloatingShape, Fonts, Icon, PixelRect, Rect, UiStyle,
+        Face, Fit, FloatingShape, Fonts, Icon, PixelRect, Rect, UiStyle,
         parts::{
             list::{LIST_FOOTER_HEIGHT, ROW_ICON_ROOM},
             popup::view::{
@@ -28,6 +28,8 @@ use crate::{
 /// строки.
 const HEADER_PAD: f32 = 12.0;
 const NAME_GAP: f32 = 6.0;
+/// Уже этого место имени - на одно многоточие.
+const MIN_NAME: f32 = 16.0;
 const FORGET_GAP: f32 = 4.0;
 
 /// Раскладка списка.
@@ -229,11 +231,9 @@ impl PopupLayout {
             .map(|&filters_left| self.rect_in_area(filters_left).left);
         let right = filters_left.unwrap_or(self.rect.right()) - painter.scaled(GAP);
         let left = self.rect.left + painter.scaled(HEADER_PAD);
-        let title = painter
-            .fonts
-            .fit(Face::Caption, title, right - left, painter.style.scale);
+        let title_width = painter.width(Face::Caption, title).min(right - left);
 
-        (left + title.width() + painter.scaled(NAME_GAP), right)
+        (left + title_width + painter.scaled(NAME_GAP), right)
     }
 
     /// Что под точкой `at` и его место. `painter` должен быть с теми же стилем и шрифтами, с какими
@@ -354,21 +354,13 @@ impl PopupLayout {
         let header_height = scale.size(HEADER_HEIGHT);
         let (name_left, name_right) = self.name_edges(painter, title);
         let left = rect.left + painter.scaled(HEADER_PAD);
-        let title = painter
-            .fonts
-            .fit(Face::Caption, title, name_right - left, scale);
-        let at = (left, scale.centered(Face::Caption, rect.top, header_height));
-        painter.out.text(&title, at, theme.dim);
+        let row_of = |edges| (edges, rect.top, header_height);
+        let title_row = row_of((left, name_right));
+        painter.write_row((Face::Caption, title), title_row, Fit::CutEnd, theme.dim);
         // Имя, от которого осталось одно многоточие, не показывается.
-        let fitted_name = painter
-            .fonts
-            .fit(Face::Mono, name, name_right - name_left, scale);
-        if fitted_name.text() == name || fitted_name.text().chars().count() > 1 {
-            let at = (
-                name_left,
-                scale.centered(Face::Mono, rect.top, header_height),
-            );
-            painter.out.text(&fitted_name, at, theme.muted);
+        if name_right - name_left > painter.scaled(MIN_NAME) {
+            let name_row = row_of((name_left, name_right));
+            painter.write_row((Face::Mono, name), name_row, Fit::CutEnd, theme.muted);
         }
         for (index, (&(icon, _, is_on), &rect)) in filters.iter().zip(&self.filters).enumerate() {
             let ghost = GhostButton {
@@ -387,15 +379,17 @@ impl PopupLayout {
         painter
             .out
             .fill(edges, bottom, scale.size(1.0), border_color);
-        let at = (left, scale.centered(Face::Mono, bottom, header_height));
-        painter.write(Face::Mono, typed_text, at, theme.text);
-        let counter_left =
-            rect.right() - painter.scaled(HEADER_PAD) - painter.width(Face::Caption, counter);
-        let at = (
-            counter_left,
-            scale.centered(Face::Caption, bottom, header_height),
+        let row_of = |edges| (edges, bottom, header_height);
+        let right = rect.right() - painter.scaled(HEADER_PAD);
+        let counter = (Face::Caption, counter);
+        let counter_left = painter.row_aside(counter, row_of((left, right)), theme.dim);
+        let typed_row = row_of((left, counter_left - painter.scaled(GAP)));
+        painter.write_row(
+            (Face::Mono, typed_text),
+            typed_row,
+            Fit::CutStart,
+            theme.text,
         );
-        painter.write(Face::Caption, counter, at, theme.dim);
     }
 
     /// Рисует строку `index` списка на подложке `row_rect`.
@@ -508,13 +502,14 @@ impl PopupLayout {
                     row_colors.fill,
                 );
                 let letter = letter.to_string();
-                let letter_left =
-                    badge_left + (badge_width - painter.width(Face::Small, &letter)) / 2.0;
-                let at = (
-                    letter_left,
-                    scale.centered(Face::Small, badge_top, badge_side),
+                let letter_width = painter.width(Face::Small, &letter);
+                let letter_left = badge_left + (badge_width - letter_width) / 2.0;
+                let row = (
+                    (letter_left, letter_left + letter_width),
+                    badge_top,
+                    badge_side,
                 );
-                painter.write(Face::Small, &letter, at, color);
+                painter.write_row((Face::Small, &letter), row, Fit::CutEnd, color);
 
                 badge_left + badge_width + painter.scaled(GAP)
             }
@@ -530,7 +525,11 @@ fn paint_menu_text(
     (left, right, row_top, height): (f32, f32, i32, usize),
 ) {
     let scale = painter.style.scale;
-    let key_left = painter.row_aside((Face::Small, row.key), (right, row_top, height), faint);
+    let key_left = painter.row_aside(
+        (Face::Small, row.key),
+        ((left, right), row_top, height),
+        faint,
+    );
     let max_width = key_left
         - left
         - if row.key.is_empty() {
@@ -538,32 +537,25 @@ fn paint_menu_text(
         } else {
             painter.scaled(PAD)
         };
-    let (text_top, second_line) = match is_tall && !row.sub.is_empty() {
+    let edges = (left, left + max_width);
+    let (text_row, second_row) = match is_tall && !row.sub.is_empty() {
         true => {
-            let text_height = scale.line(Face::Body) + scale.line(Face::Caption);
-            let text_top = row_top + (height as i32 - text_height as i32) / 2;
+            let heights = (scale.line(Face::Body), scale.line(Face::Caption));
+            let text_top = row_top + (height as i32 - (heights.0 + heights.1) as i32) / 2;
+            let second_top = text_top + heights.0 as i32;
 
-            (text_top, Some(text_top + scale.line(Face::Body) as i32))
+            (
+                (edges, text_top, heights.0),
+                Some((edges, second_top, heights.1)),
+            )
         }
-        false => (scale.centered(Face::Body, row_top, height), None),
+        false => ((edges, row_top, height), None),
     };
-    let text = painter.fonts.fit(Face::Body, row.text, max_width, scale);
-    painter.out.text(&text, (left, text_top), color);
-    painter.underline(
-        Face::Body,
-        (text.text(), row.text, row.marks.0),
-        (left, text_top),
-    );
-    if let Some(text_top) = second_line {
-        let second_line = painter
-            .fonts
-            .fit_start(Face::Caption, row.sub, max_width, scale);
-        painter.out.text(&second_line, (left, text_top), faint);
-        painter.underline(
-            Face::Caption,
-            (second_line.text(), row.sub, row.marks.1),
-            (left, text_top),
-        );
+    let text = ((Face::Body, row.text), row.marks.0);
+    painter.write_marked(text, text_row, Fit::CutEnd, color);
+    if let Some(second_row) = second_row {
+        let sub = ((Face::Caption, row.sub), row.marks.1);
+        painter.write_marked(sub, second_row, Fit::CutStart, faint);
     }
 }
 
@@ -586,32 +578,32 @@ fn paint_location_text(
         // Строка кода бывает очень длинной, а дальше места под неё ширина ничего не меняет.
         Some(_) => {
             let max_chars = (max_width / painter.width(face, "0").max(1.0)).max(0.0) as usize;
+            let shown_text: String = row.text.chars().take(max_chars + 1).collect();
 
-            painter
-                .lay_within(row.text, (max_chars, max_width))
-                .0
-                .width()
+            painter.width(face, &shown_text).min(max_width)
         }
         None => painter.width(face, row.text),
     };
-    let path_max_width = aside_width(max_width, text_width);
-    let path = painter
-        .fonts
-        .fit_start(Face::Small, row.sub, path_max_width, scale);
-    let text_max_width = (max_width - path.width()).max(0.0);
-    let at = (left, scale.centered(face, row_top, height));
+    let row_of = |edges| (edges, row_top, height);
+    let path_width = (painter.width(Face::Small, row.sub)).min(aside_width(max_width, text_width));
+    let text_max_width = (max_width - path_width).max(0.0);
     match row.code {
         Some((spans, match_range)) => {
+            let at = (left, scale.centered(face, row_top, height));
             _ = painter.code_in_row((row.text, spans, match_range), at, text_max_width)
         }
-        None => paint_label(painter, face, row, (at, text_max_width)),
+        None => {
+            let text = ((face, row.text), row.marks.0);
+            let text_row = row_of((left, left + text_max_width));
+            painter.write_marked(text, text_row, Fit::CutEnd, painter.style.theme.text);
+        }
     }
-    let at = (
-        right - path.width(),
-        scale.centered(Face::Small, row_top, height),
+    painter.write_marked_aside(
+        ((Face::Small, row.sub), row.marks.1),
+        row_of((right - path_width, right)),
+        Fit::CutStart,
+        faint,
     );
-    painter.out.text(&path, at, faint);
-    painter.underline(Face::Small, (path.text(), row.sub, row.marks.1), at);
 }
 
 /// Место второй подписи справа в строке шириной `max_width`, где слева текст шириной `text_width`:
@@ -626,42 +618,16 @@ fn paint_completion_text(
     row: &PopupRow,
     (left, right, row_top, height): (f32, f32, i32, usize),
 ) {
-    let scale = painter.style.scale;
     let max_width = (right - left - painter.scaled(GAP)).max(0.0);
+    let row_of = |edges| (edges, row_top, height);
     let detail_max_width = aside_width(max_width, painter.width(Face::Mono, row.text));
-    let detail = painter
-        .fonts
-        .fit(Face::Small, row.sub, detail_max_width, scale);
-    let max_width = max_width - detail.width();
-    paint_label(
-        painter,
-        Face::Mono,
-        row,
-        (
-            (left, scale.centered(Face::Mono, row_top, height)),
-            max_width,
-        ),
-    );
+    let detail_width = painter.width(Face::Small, row.sub).min(detail_max_width);
+    let text_row = row_of((left, left + max_width - detail_width));
+    let text = ((Face::Mono, row.text), row.marks.0);
+    painter.write_marked(text, text_row, Fit::CutEnd, painter.style.theme.text);
     let color = painter.style.theme.syntax[HighlightKind::Type.index()];
-    let at = (
-        right - detail.width(),
-        scale.centered(Face::Small, row_top, height),
-    );
-    painter.out.text(&detail, at, color);
-}
-
-/// Рисует подпись строки не шире `max_width`, подчёркивая набранные символы.
-fn paint_label(
-    painter: &mut Painter,
-    face: Face,
-    row: &PopupRow,
-    (at, max_width): ((f32, i32), f32),
-) {
-    let text = painter
-        .fonts
-        .fit(face, row.text, max_width, painter.style.scale);
-    painter.out.text(&text, at, painter.style.theme.text);
-    painter.underline(face, (text.text(), row.text, row.marks.0), at);
+    let detail_row = row_of((right - detail_width, right));
+    painter.row_aside((Face::Small, row.sub), detail_row, color);
 }
 
 #[cfg(test)]

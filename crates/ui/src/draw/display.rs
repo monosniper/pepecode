@@ -134,6 +134,8 @@ pub struct LineColors {
 #[derive(Clone, Debug, Default)]
 pub struct DrawList {
     items: Vec<Item>,
+    /// Вложенные области, внутри которых сейчас рисуют: вид и высота.
+    clips: Vec<(ClipKind, usize)>,
     /// Место курсора, куда идёт набор: сколько примитивов было перед ним, левый край, верх, ширина
     /// и высота в той области, где он стоит.
     text_caret: Option<(usize, (f32, i32, f32, usize))>,
@@ -166,8 +168,22 @@ impl DrawList {
 
     fn clip(&mut self, (rect, kind): (PixelRect, ClipKind), draw: impl FnOnce(&mut DrawList)) {
         self.push(Item::BeginClip(rect, kind));
+        self.clips.push((kind, rect.height));
         draw(self);
+        self.clips.pop();
         self.push(Item::EndClip);
+    }
+
+    /// Прокручена ли надпись с рамкой `frame` за верх или низ окна прокрутки, в котором рисуют.
+    pub(super) fn is_scrolled_away(&self, frame: Rect) -> bool {
+        match self.clips.last() {
+            Some(&(ClipKind::Viewport, height)) => {
+                let bottom = i64::from(frame.top).saturating_add_unsigned(frame.height as u64);
+
+                frame.top as i64 >= height as i64 || bottom <= 0
+            }
+            _ => false,
+        }
     }
 
     pub fn fill(&mut self, edges: (f32, f32), top: i32, height: usize, color: u32) {
@@ -290,6 +306,43 @@ impl DrawList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::{Face, Fit, Fonts, Scale};
+
+    /// Надпись, прокрученная за верх или низ окна, в список не попадает, а видимая частично - есть.
+    #[test]
+    fn label_scrolled_out_of_a_viewport_is_left_out() {
+        let fonts = Fonts::new();
+        let area = PixelRect {
+            left: 0,
+            top: 0,
+            width: 100,
+            height: 40,
+        };
+        let shown_tops = |is_viewport: bool| {
+            let mut list = DrawList::default();
+            let draw = |out: &mut DrawList| {
+                for top in [-20, -19, 39, 40] {
+                    let frame = Rect {
+                        left: 0.0,
+                        top,
+                        width: 90.0,
+                        height: 20,
+                    };
+                    let scale = Scale::DEFAULT;
+                    let label = fonts.label(Face::Body, "текст", frame, Fit::CutEnd, scale);
+                    out.label(&label, 0);
+                }
+            };
+            match is_viewport {
+                true => list.viewport(area, draw),
+                false => list.part(area, draw),
+            }
+
+            list.texts().iter().map(|it| it.top).collect::<Vec<_>>()
+        };
+        assert_eq!(shown_tops(true), [-19, 39]);
+        assert_eq!(shown_tops(false), [-20, -19, 39, 40]);
+    }
 
     #[test]
     fn text_caret_is_told_in_window_pixels() {

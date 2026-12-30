@@ -10,7 +10,7 @@ use super::{
     view::{BODY_TOP, COLUMN},
 };
 use crate::draw::{
-    FILL_HOVER, Face, FieldLayout, Icon, InputView, PixelRect, Rect, Size,
+    FILL_HOVER, Face, FieldLayout, Fit, Icon, InputView, PixelRect, Rect, Size,
     canvas::blend,
     parts::{FieldBorder, FieldState, FilledButton, FilledButtonKind, Painter},
 };
@@ -295,7 +295,8 @@ impl ConnectionsLayout {
         Rect {
             left: self.field_left,
             top: self.link_top,
-            width: painter.link_width(Face::Caption, label),
+            width: (painter.link_width(Face::Caption, label))
+                .min((self.inner.1 - self.field_left).max(0.0)),
             height: painter.style.scale.size(HINT_LINE),
         }
     }
@@ -583,12 +584,8 @@ fn paint_github(
         painter.icon(icon, Size::S16, (text_left, line.top, line.height), color);
         text_left += scale.icon(Size::S16) + painter.scaled(RESULT_ICON_GAP);
     }
-    let max_width = (line.right() - text_left).max(0.0);
-    let text = painter
-        .fonts
-        .fit(Face::Body, &github.gh.text, max_width, scale);
-    let at = (text_left, scale.centered(Face::Body, line.top, line.height));
-    painter.out.text(&text, at, theme.muted);
+    let row = ((text_left, line.right()), line.top, line.height);
+    painter.write_row((Face::Body, &github.gh.text), row, Fit::CutEnd, theme.muted);
 }
 
 /// Шапка карточки: значок, название с подписью и значок состояния справа.
@@ -608,12 +605,9 @@ fn paint_card(
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
     let lead_top = layout.lead_top as i32 + shift;
-    let at = (
-        layout.card.left,
-        scale.centered(Face::Body, lead_top, scale.size(LEAD)),
-    );
-    let intro = (painter.fonts).fit(Face::Body, &view.intro, layout.card.width, scale);
-    painter.out.text(&intro, at, theme.muted);
+    let edges = (layout.card.left, layout.card.right());
+    let row = (edges, lead_top, scale.size(LEAD));
+    painter.write_row((Face::Body, &view.intro), row, Fit::CutEnd, theme.muted);
     let card = shifted_rect(layout.card, shift);
     paint_card_frame(painter, card);
     let head = Head {
@@ -659,33 +653,31 @@ fn paint_head(painter: &mut Painter, head: Head, (left, right): (f32, f32), head
         badge_icon_width + painter.width(Face::Caption, text)
     });
     let text_left = left + tile as f32 + painter.scaled(ITEM_GAP);
-    let max_width = (right - badge_width - painter.scaled(ITEM_GAP) - text_left).max(0.0);
+    let edges = (text_left, right - badge_width - painter.scaled(ITEM_GAP));
     let (title_height, caption_height) = (scale.size(TITLE_LINE), scale.size(CAPTION_LINE));
     let text_height = title_height + scale.size(CAPTION_GAP) + caption_height;
     let title_top = head_top + (head_height as i32 - text_height as i32) / 2;
-    let title = painter.fonts.fit(Face::Body, head.title, max_width, scale);
-    let at = (
-        text_left,
-        scale.centered(Face::Body, title_top, title_height),
-    );
-    painter.out.text(&title, at, theme.text);
+    let title_row = (edges, title_top, title_height);
+    painter.write_row((Face::Body, head.title), title_row, Fit::CutEnd, theme.text);
     let caption_top = title_top + (title_height + scale.size(CAPTION_GAP)) as i32;
-    let caption = (painter.fonts).fit(Face::Caption, head.caption, max_width, scale);
-    let at = (
-        text_left,
-        scale.centered(Face::Caption, caption_top, caption_height),
+    let caption_row = (edges, caption_top, caption_height);
+    painter.write_row(
+        (Face::Caption, head.caption),
+        caption_row,
+        Fit::CutEnd,
+        theme.dim,
     );
-    painter.out.text(&caption, at, theme.dim);
     if let Some((_, text)) = head.badge {
         let badge_left = right - badge_width;
         if let Some((icon, color)) = badge_icon {
             painter.icon(icon, Size::S12, (badge_left, head_top, head_height), color);
         }
-        let at = (
-            badge_left + badge_icon_width,
-            scale.centered(Face::Caption, head_top, head_height),
+        let row = (
+            (badge_left + badge_icon_width, right),
+            head_top,
+            head_height,
         );
-        painter.write(Face::Caption, text, at, theme.muted);
+        painter.write_row((Face::Caption, text), row, Fit::CutEnd, theme.muted);
     }
 }
 
@@ -741,25 +733,20 @@ fn paint_result(
     }
     let text_left = icon_left + scale.icon(Size::S16) + painter.scaled(RESULT_ICON_GAP);
     let right = text_right.unwrap_or(rect.right() - painter.scaled(RESULT_PAD));
-    let max_width = (right - text_left).max(0.0);
     let title_height = scale.size(TITLE_LINE);
     let title_top = rect.top + scale.size(RESULT_PAD) as i32;
-    let text = painter
-        .fonts
-        .fit(Face::Body, &result.text, max_width, scale);
-    let at = (
-        text_left,
-        scale.centered(Face::Body, title_top, title_height),
+    let row_of = |top, height| ((text_left, right), top, height);
+    let text = (Face::Body, &*result.text);
+    painter.write_row(
+        text,
+        row_of(title_top, title_height),
+        Fit::CutEnd,
+        theme.text,
     );
-    painter.out.text(&text, at, theme.text);
     if let Some(detail) = &result.detail {
         let detail_top = title_top + (title_height + scale.size(CAPTION_GAP)) as i32;
-        let detail = painter.fonts.fit(Face::Mono, detail, max_width, scale);
-        let at = (
-            text_left,
-            scale.centered(Face::Mono, detail_top, scale.size(CAPTION_LINE)),
-        );
-        painter.out.text(&detail, at, theme.dim);
+        let detail_row = row_of(detail_top, scale.size(CAPTION_LINE));
+        painter.write_row((Face::Mono, detail), detail_row, Fit::CutEnd, theme.dim);
     }
 }
 
@@ -773,15 +760,14 @@ fn paint_field<'a>(
     input: impl Fn(ConnectionPart) -> Option<InputView<'a>>,
     state: PartState,
 ) {
-    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let theme = painter.style.theme;
     let rect = shifted_rect(rect, shift);
-    let label_width = (layout.field_left - painter.scaled(ITEM_GAP) - layout.label_left).max(0.0);
-    let label = painter.fonts.fit(Face::Body, label, label_width, scale);
-    let at = (
+    let label_edges = (
         layout.label_left,
-        scale.centered(Face::Body, rect.top, rect.height),
+        layout.field_left - painter.scaled(ITEM_GAP),
     );
-    painter.out.text(&label, at, theme.muted);
+    let label_row = (label_edges, rect.top, rect.height);
+    painter.write_row((Face::Body, label), label_row, Fit::CutEnd, theme.muted);
     let (focus, hovered) = state(part as usize);
     let field = field_layout(painter, rect);
     let field_state = FieldState {
@@ -804,12 +790,9 @@ fn paint_field<'a>(
             };
             painter.field(field, input, field_state);
             if value.is_placeholder {
-                let text = (painter.fonts).fit(Face::Mono, &value.text, field.text.1, scale);
-                let at = (
-                    field.text.0,
-                    scale.centered(Face::Mono, rect.top, rect.height),
-                );
-                painter.out.text(&text, at, theme.dim);
+                let edges = (field.text.0, field.text.0 + field.text.1);
+                let row = (edges, rect.top, rect.height);
+                painter.write_row((Face::Mono, &value.text), row, Fit::CutEnd, theme.dim);
             }
         }
     }
@@ -824,16 +807,14 @@ fn paint_token_notes(
     state: PartState,
 ) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    let hint_width = (layout.inner.1 - layout.field_left).max(0.0);
-    let hint = painter
-        .fonts
-        .fit(Face::Caption, &token.hint, hint_width, scale);
-    let hint_top = layout.hint_top + shift;
-    let at = (
-        layout.field_left,
-        scale.centered(Face::Caption, hint_top, scale.size(HINT_LINE)),
+    let hint_edges = (layout.field_left, layout.inner.1);
+    let hint_row = (hint_edges, layout.hint_top + shift, scale.size(HINT_LINE));
+    painter.write_row(
+        (Face::Caption, &token.hint),
+        hint_row,
+        Fit::CutEnd,
+        theme.dim,
     );
-    painter.out.text(&hint, at, theme.dim);
     if let Some((notice, rect)) = token.notice.as_ref().zip(layout.notice) {
         let state = state(ConnectionPart::InstallKeyring as usize);
         paint_notice(painter, notice, shifted_rect(rect, shift), state);
@@ -863,7 +844,7 @@ fn paint_notice(
     rect: Rect,
     (focus, hovered): (bool, bool),
 ) {
-    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let theme = painter.style.theme;
     let mut text_right = rect.right();
     if let Some(label) = &notice.button {
         let button = ConnectionsLayout::notice_button(painter, rect, label);
@@ -884,13 +865,8 @@ fn paint_notice(
         ConnectionTone::Fails => theme.error,
         _ => theme.dim,
     };
-    let max_width = (text_right - rect.left).max(0.0);
-    let text = (painter.fonts).fit(Face::Caption, &notice.text, max_width, scale);
-    let at = (
-        rect.left,
-        scale.centered(Face::Caption, rect.top, rect.height),
-    );
-    painter.out.text(&text, at, color);
+    let row = ((rect.left, text_right), rect.top, rect.height);
+    painter.write_row((Face::Caption, &notice.text), row, Fit::CutEnd, color);
 }
 
 /// Кнопка опасного действия без рамки (`pc-btn-danger-quiet`): надпись цвета ошибки, под
@@ -901,7 +877,7 @@ fn paint_quiet_danger(
     rect: Rect,
     (focus, hovered): (bool, bool),
 ) {
-    let (theme, scale) = (painter.style.theme, painter.style.scale);
+    let theme = painter.style.theme;
     let radius = painter.scaled(6.0);
     if focus {
         painter.focus_ring(rect, radius, theme.background);
@@ -915,11 +891,10 @@ fn paint_quiet_danger(
             fill,
         );
     }
-    let at = (
-        rect.left + painter.scaled(BUTTON_PAD),
-        scale.centered(Face::Strong, rect.top, rect.height),
-    );
-    painter.write(Face::Strong, label, at, theme.error);
+    let padding = painter.scaled(BUTTON_PAD);
+    let edges = (rect.left + padding, rect.right() - padding);
+    let row = (edges, rect.top, rect.height);
+    painter.write_row((Face::Strong, label), row, Fit::CutEnd, theme.error);
 }
 
 #[cfg(test)]

@@ -43,7 +43,7 @@ pub use fonts::{
 };
 pub use geom::{PixelRect, Rect, scaled};
 pub use icons::{Icon, Size, file_icon, language_icon};
-pub use label::{CutLabel, Fit, Label, LabelRow};
+pub use label::{Align, CutLabel, Fit, Label, LabelRow, Paragraph, Run};
 pub use overlays::{FloatingShape, Signature, TooltipLabel, divider, text_tooltip};
 pub use parts::{ChipState, FieldLayout, InputView, NameColors, name_color};
 pub use raster::Raster;
@@ -60,6 +60,9 @@ pub struct Scale {
     /// Высота строки кода при масштабе 1: её задаёт шрифт кода (`Fonts::code_line`).
     pub code_line: f32,
 }
+
+/// Полоса, посередине которой стоит строка: левый и правый край, верх и высота.
+pub type Row = ((f32, f32), i32, usize);
 
 impl Scale {
     pub const DEFAULT: Scale = Scale {
@@ -86,6 +89,17 @@ impl Scale {
     /// Верх значка, стоящего посередине полосы с верхом `top` и высотой `height`.
     pub fn icon_top(self, size: Size, top: i32, height: usize) -> i32 {
         size.top(top, height, self.ui)
+    }
+
+    /// Рамка одной строки начертания `face` между краями `edges`, стоящей посередине полосы с верхом
+    /// `top` и высотой `height`. Полоса, на которую места не хватило, пустая.
+    pub fn row_frame(self, face: Face, (edges, top, height): Row) -> Rect {
+        Rect {
+            left: edges.0,
+            top: self.centered(face, top, height),
+            width: (edges.1 - edges.0).max(0.0),
+            height: self.line(face),
+        }
     }
 
     /// Верх строки начертания, стоящей посередине полосы с верхом `top` и высотой `height`.

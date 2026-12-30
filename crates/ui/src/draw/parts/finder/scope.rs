@@ -9,8 +9,8 @@ use super::super::{
 };
 use crate::{
     draw::{
-        FILL_ACTIVE, FILL_HOVER, Face, FieldLayout, HAIRLINE_ALPHA, Icon, InputView, Rect, Size,
-        canvas::blend,
+        FILL_ACTIVE, FILL_HOVER, Face, FieldLayout, Fit, HAIRLINE_ALPHA, Icon, InputView, Rect,
+        Size, canvas::blend,
     },
     keys::KeyAction,
     text::{UiText, t},
@@ -314,8 +314,13 @@ impl ScopeLayout {
             border_color,
         );
         if let Some(left) = self.mask_label {
-            let text_top = scale.centered(Face::Caption, self.row.top, self.row.height);
-            painter.write(Face::Caption, t(UiText::Mask), (left, text_top), theme.text);
+            let row = (
+                (left, self.mask.field.rect.left),
+                self.row.top,
+                self.row.height,
+            );
+            let label = (Face::Caption, t(UiText::Mask));
+            painter.write_row(label, row, Fit::CutEnd, theme.text);
         }
         self.paint_mask(painter, view, hovered);
         if self.is_shown(self.vendor) {
@@ -334,11 +339,10 @@ impl ScopeLayout {
         view: &ScopeView,
         hovered: Option<Result<usize, ScopeSpot>>,
     ) {
-        let (theme, scale) = (&painter.style.theme, painter.style.scale);
+        let theme = &painter.style.theme;
         let ButtonField { field, button } = self.mask;
         let rect = field.rect;
         let icon_place = (rect.left + painter.scaled(FIELD_PAD), rect.top, rect.height);
-        let text_top = scale.centered(field.face, rect.top, rect.height);
         let field_state = FieldState {
             focus: view.focus == Some(MASK_FIELD),
             hovered: hovered == Some(Ok(MASK_FIELD)),
@@ -346,8 +350,9 @@ impl ScopeLayout {
         };
         painter.field(field, view.mask, field_state);
         if view.mask.text.is_empty() {
-            let text = painter.fonts.fit(field.face, ANY_FILE, field.text.1, scale);
-            painter.out.text(&text, (field.text.0, text_top), theme.dim);
+            let edges = (field.text.0, field.text.0 + field.text.1);
+            let row = (edges, rect.top, rect.height);
+            painter.write_row((field.face, ANY_FILE), row, Fit::CutEnd, theme.dim);
         }
         painter.icon(Icon::Filter, Size::S16, icon_place, theme.dim);
         let is_hovered = hovered == Some(Err(ScopeSpot::RecentMasks));
@@ -396,9 +401,9 @@ impl Painter<'_> {
     fn option_label(&mut self, rect: Rect, width: f32, label: &str) {
         if rect.width > width {
             let label_left = rect.left + width + self.scaled(GAP);
-            let label_top = (self.style.scale).centered(Face::Caption, rect.top, rect.height);
+            let row = ((label_left, rect.right()), rect.top, rect.height);
             let color = self.style.theme.text;
-            self.write(Face::Caption, label, (label_left, label_top), color);
+            self.write_row((Face::Caption, label), row, Fit::CutEnd, color);
         }
     }
 
@@ -422,10 +427,9 @@ impl Painter<'_> {
         );
         let icon_left = rect.right() - self.scaled(PILL_RIGHT) - scale.icon(Size::S12);
         let text_left = rect.left + self.scaled(PILL_PAD);
-        let max_width = icon_left - self.scaled(TEXT_GAP) - text_left;
-        let text = self.fonts.fit(Face::Small, text, max_width, scale);
-        let text_top = scale.centered(Face::Small, rect.top, rect.height);
-        self.out.text(&text, (text_left, text_top), theme.text);
+        let edges = (text_left, icon_left - self.scaled(TEXT_GAP));
+        let row = (edges, rect.top, rect.height);
+        self.write_row((Face::Small, text), row, Fit::CutEnd, theme.text);
         let icon_color = if hovered { theme.text } else { theme.dim };
         let icon_place = (icon_left, rect.top, rect.height);
         self.icon(Icon::X, Size::S12, icon_place, icon_color);

@@ -9,6 +9,7 @@ use super::{BlockDecoration, Document, Line, TextRun, WideBlock, caption};
 use crate::{
     draw::{
         Face, Size,
+        label::{Flow, FlowPiece, FlowRun},
         parts::{
             Painter,
             markdown::{
@@ -84,6 +85,7 @@ impl Painter<'_> {
                                 url: None,
                             }],
                             left: block_left + padding_x,
+                            right: right - padding_x,
                             top,
                             height: line_height,
                             quoted: block.quoted,
@@ -168,6 +170,7 @@ impl Painter<'_> {
                         document.lines.push(Line {
                             runs,
                             left: line_left,
+                            right: line_left + max_width,
                             top,
                             height,
                             quoted: block.quoted,
@@ -215,58 +218,52 @@ impl Painter<'_> {
         })
     }
 
-    /// Переносит куски блока по словам на строки не шире `max_width` пикселей. `\n` начинает новую
-    /// строку всегда, а код в строке не рвётся. Вместе со строкой возвращается то, что ставится
-    /// перед ней при копировании.
-    fn wrap(&self, block: &Block, max_width: f32) -> Vec<(Vec<TextRun>, &'static str)> {
-        let code_padding = 2.0 * CODE_PAD * self.style.scale.ui;
-        let mut lines: Vec<(Vec<TextRun>, &'static str)> = vec![(Vec::new(), "")];
-        let mut x = 0.0;
-        for run in &block.runs {
-            let face = face_of(&block.kind, run.style);
-            let is_code = face == Face::ProseCode;
-            for (line_index, line_text) in run.text.split('\n').enumerate() {
-                if line_index > 0 {
-                    lines.push((Vec::new(), "\n"));
-                    x = 0.0;
-                }
-                let words: Vec<&str> = match is_code {
-                    true => vec![line_text],
-                    false => line_text.split_inclusive(' ').collect(),
-                };
-                for word in words.into_iter().filter(|word| !word.is_empty()) {
-                    let word_padding = if is_code { code_padding } else { 0.0 };
-                    let word_width = self.text_width(face, word) + word_padding;
-                    if x + word_width > max_width && x > 0.0 {
-                        lines.push((Vec::new(), ""));
-                        x = 0.0;
-                    }
-                    let line = &mut lines.last_mut().expect("строк всегда хотя бы одна").0;
-                    match line.last_mut() {
-                        Some(last)
-                            if last.face == face
-                                && last.style == run.style
-                                && last.url == run.url
-                                && !is_code =>
-                        {
-                            last.text.push_str(word);
-                        }
-                        _ => line.push(TextRun {
-                            text: word.to_owned(),
-                            face,
-                            style: run.style,
-                            x,
-                            is_list_marker: false,
-                            cell: false,
-                            url: run.url.clone(),
-                        }),
-                    }
-                    x += word_width;
-                }
-            }
+    /// Поля слева и справа от куска начертания `face`: у кода в строке под ним подложка.
+    pub(super) fn run_padding(&self, face: Face) -> f32 {
+        match face {
+            Face::ProseCode => CODE_PAD * self.style.scale.ui,
+            _ => 0.0,
         }
+    }
 
-        lines
+    /// Переносит куски блока на строки не шире `max_width` пикселей. `\n` начинает новую строку
+    /// всегда, а код в строке не рвётся, пока помещается. Вместе со строкой возвращается то, что
+    /// ставится перед ней при копировании.
+    fn wrap(&self, block: &Block, max_width: f32) -> Vec<(Vec<TextRun>, &'static str)> {
+        let runs: Vec<FlowRun> = (block.runs.iter())
+            .map(|run| {
+                let face = face_of(&block.kind, run.style);
+
+                FlowRun {
+                    padding: self.run_padding(face),
+                    is_solid: face == Face::ProseCode,
+                    ..FlowRun::new(face, &run.text)
+                }
+            })
+            .collect();
+        let rows = self
+            .fonts
+            .flow(Flow::new(&runs, max_width), self.style.scale);
+        let text_run = |piece: &FlowPiece| {
+            let run = &block.runs[piece.run];
+
+            TextRun {
+                text: run.text[piece.bytes.clone()].to_owned(),
+                face: runs[piece.run].face,
+                style: run.style,
+                x: piece.left,
+                is_list_marker: false,
+                cell: false,
+                url: run.url.clone(),
+            }
+        };
+        let lines = rows.iter().map(|row| {
+            let separator = if row.starts_line { "\n" } else { "" };
+
+            (row.pieces.iter().map(text_run).collect(), separator)
+        });
+
+        lines.collect()
     }
 
     /// Раскладывает строки таблицы `rows` между краями `left` и `right`, начиная с верха `top`.
@@ -304,7 +301,11 @@ impl Painter<'_> {
             for (column, cell) in row.iter().enumerate() {
                 let cell_width: f32 = cell
                     .iter()
-                    .map(|(text, run)| self.text_width(face_of(&block.kind, run.style), text))
+                    .map(|(text, run)| {
+                        let face = face_of(&block.kind, run.style);
+
+                        self.text_width(face, text) + 2.0 * self.run_padding(face)
+                    })
                     .sum();
                 if column_widths.len() <= column {
                     column_widths.push(0.0);
@@ -322,6 +323,7 @@ impl Painter<'_> {
                 let mut run_left = column_left;
                 for (part_index, (text, run)) in cell.iter().enumerate() {
                     let face = face_of(&block.kind, run.style);
+                    run_left += self.run_padding(face);
                     runs.push(TextRun {
                         text: (*text).to_owned(),
                         face,
@@ -331,7 +333,7 @@ impl Painter<'_> {
                         cell: column > 0 && part_index == 0,
                         url: run.url.clone(),
                     });
-                    run_left += self.text_width(face, text);
+                    run_left += self.text_width(face, text) + self.run_padding(face);
                 }
                 column_left += column_widths.get(column).copied().unwrap_or_default();
             }
@@ -347,6 +349,7 @@ impl Painter<'_> {
             document.lines.push(Line {
                 runs,
                 left,
+                right: left + width,
                 top,
                 height,
                 quoted: block.quoted,
