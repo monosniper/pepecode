@@ -27,7 +27,7 @@ use pepe_lib::{
     lsp::rename::{FileEdits, RenameTarget, UnsupportedEdit},
 };
 use pepe_ui::{
-    draw::{DrawList, UiStyle},
+    draw::{DrawList, UiStyle, parts::Tone},
     keys::KeyAction,
     text::{Phrase, UiText, Wording, shown, t},
 };
@@ -43,8 +43,8 @@ use crate::{
         msg::{AskedFile, ClosedFileWrite, DiskReply, DiskRequest, WriteResult},
     },
     exec::{
-        Component, ComponentId, Cx, Deadline, RedrawNeed, Reply, TrackedMap, ViewId, ViewReader,
-        ViewTypeId,
+        Component, ComponentId, Cx, Deadline, Event, RedrawNeed, Reply, TrackedMap, ViewId,
+        ViewReader, ViewTypeId,
         input::{HitInfo, Input},
         view::{Area, AreaId, AreaKey, FileQuestion, Place, PlaceId, Point, Rect, WorkRank},
         views_from_state,
@@ -63,7 +63,7 @@ use crate::{
         Servers,
         msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
     },
-    status::msg::{Origin, StatusMsg},
+    status::msg::{Notice, NoticeAction, Offers, Origin, StatusEvent, StatusMsg},
     system::ServerAnswer,
     texts::{
         msg::{JumpCause, TextsMsg},
@@ -135,6 +135,8 @@ pub struct SymbolRename {
     waiting_restore: Option<RestoreRequest>,
     /// Готовое переименование с этим номером ждёт, пока запишутся файлы прошлого.
     waiting_rename: Option<(u64, Answer<PreparedRename>)>,
+    /// Переименование, которое отменяет кнопка уведомления.
+    offers: Offers<u64>,
 }
 
 views_from_state! { SymbolRename {
@@ -684,8 +686,10 @@ impl SymbolRename {
                 cause: JumpCause::NoHistory,
             });
         }
-        if is_shared {
+        // У одного открытого текста отмена своя. Когда открытых нет, отменяет кнопка уведомления.
+        if is_shared || rename.texts.is_empty() {
             let record = RenameRecord {
+                has_open_texts: !rename.texts.is_empty(),
                 files: rename.texts,
                 is_undone: false,
             };
@@ -805,21 +809,42 @@ impl SymbolRename {
             );
         };
         let done = self.done_text(&writes, cx);
-        match writes.errors.is_empty() {
-            true => cx.tell_done(UiText::Rename, done),
+        let (tone, failure) = match writes.errors.is_empty() {
+            true => (Tone::Done, Failure::from(done)),
             false => {
                 let done = done.into();
                 let text = |failures| Phrase::NotReplaced { done, failures };
 
-                cx.tell_failure(UiText::Rename, Failure::joined(&writes.errors, text));
+                (Tone::Error, Failure::joined(&writes.errors, text))
             }
+        };
+        let origin = Origin::new(ComponentId::SymbolRename, UiText::Rename);
+        let mut notice = Notice {
+            tone,
+            ..Notice::failure(origin.clone(), failure)
+        };
+        // Клавишу отмены нажимают в тексте, а его среди изменённых нет.
+        let needs_button = writes.purpose == WritesPurpose::Rename
+            && self.records.contains_key(&writes.group)
+            && !self.is_undone_by_key(writes.group)
+            && writes.files > 0;
+        if needs_button {
+            notice.actions = vec![NoticeAction::new(UiText::RestoreName)];
         }
+        let offered_groups = needs_button.then_some(writes.group).into_iter().collect();
+        self.offers.offer(&origin, offered_groups);
+        cx.tell_notice(notice);
         if let Some(request) = self.waiting_restore.take() {
             self.restore(request, cx);
         }
         if let Some((serial, answer)) = self.waiting_rename.take() {
             self.apply(serial, answer, cx);
         }
+    }
+
+    /// Отменяет ли переименование `group` клавиша: о нём помнит история хотя бы одного текста.
+    fn is_undone_by_key(&self, group: u64) -> bool {
+        (self.records.get(&group)).is_some_and(|record| record.has_open_texts)
     }
 
     /// Итог записи одной строкой.
@@ -831,7 +856,7 @@ impl SymbolRename {
             WritesPurpose::Rename => Phrase::Renamed {
                 files,
                 // Одним разом отменяется только переименование в нескольких файлах.
-                undo: match self.records.contains_key(&writes.group) {
+                undo: match self.is_undone_by_key(writes.group) {
                     true => shown(cx.style().keys.get(KeyAction::EditUndo)),
                     false => "".into(),
                 },
@@ -902,6 +927,21 @@ impl Component for SymbolRename {
                 Ok(_) => {}
                 Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
             },
+        }
+    }
+
+    /// Нажата кнопка уведомления: переименование отменяется.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if let Event::Status(StatusEvent::ActionChosen { origin, action }) = event
+            && origin.component == ComponentId::SymbolRename
+            && let Some(group) = self.offers.chosen(origin, *action)
+        {
+            let request = RestoreRequest {
+                group,
+                path: PathBuf::new(),
+                is_redo: false,
+            };
+            self.restore(request, cx);
         }
     }
 
@@ -980,6 +1020,7 @@ impl Component for SymbolRename {
         *self = SymbolRename {
             serial: self.serial + 1,
             records: std::mem::take(&mut self.records),
+            offers: std::mem::take(&mut self.offers),
             ..SymbolRename::default()
         };
     }

@@ -23,6 +23,7 @@ use crate::{
         work::FinishedWork,
     },
     popup::view::{Dialog, DialogView, OpenMenu},
+    status::view::TOASTS_AREA,
     texts::{
         msg::{JumpCause, TextsMsg},
         view::Caret,
@@ -471,6 +472,31 @@ fn only_marked_places_are_replaced() {
         assert_eq!(disk_text(h, "b.rs"), FILES[1].1);
         assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
         assert_eq!(h.notice(), Some((&*renamed_message(2), Tone::Done)));
+    });
+}
+
+/// Изменились только закрытые файлы: нажать Ctrl+Z негде, и отменяет кнопка уведомления.
+#[test]
+fn rename_without_open_texts_is_undone_by_the_button() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        // Отметка файла `a.rs`, единственного открытого.
+        h.key("Up");
+        h.key("Space");
+        assert_shown(h, &checked_label(3, 2));
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        assert_eq!(disk_text(h, "b.rs"), "ы beta();\n");
+        let message = h.rows(&TOASTS_AREA).into_iter().map(|(_, text)| text);
+        let message = message.collect::<Vec<_>>().join(" ");
+        assert!(!message.contains("Ctrl+Z"), "{message}");
+        h.click_label(&TOASTS_AREA, t(UiText::RestoreName));
+        h.settle();
+        assert_eq!(disk_text(h, "b.rs"), FILES[1].1);
+        assert_eq!(disk_text(h, "src/c.rs"), FILES[2].1);
     });
 }
 

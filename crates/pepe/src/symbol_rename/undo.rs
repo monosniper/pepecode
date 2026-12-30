@@ -33,6 +33,8 @@ const RESTORE: RequestSlot = RequestSlot::new("rename undo");
 #[derive(Debug, Default)]
 pub(super) struct RenameRecord {
     pub(super) files: Vec<RecordedFile>,
+    /// Среди них были открытые тексты: в их истории есть общая правка.
+    pub(super) has_open_texts: bool,
     pub(super) is_undone: bool,
 }
 
