@@ -29,7 +29,7 @@ use crate::{
 };
 
 const LIST: AreaKey = AreaKey {
-    component: ComponentId::Status,
+    component: ComponentId::SettingsScreen,
     area: AreaId::FileLanguages,
 };
 const TOAST: AreaKey = AreaKey {

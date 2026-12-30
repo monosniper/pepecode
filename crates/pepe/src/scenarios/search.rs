@@ -26,11 +26,12 @@ use crate::{
         place_of,
         view::{AreaId, AreaKey, Point, PointerTarget, Rect, Tooltip},
     },
+    panes::view::search_preview_text,
     panes::view::{ShownFiles, text_area},
     search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
     texts::{
         msg::TextsMsg,
-        view::{Caret, Decorations, Text, Viewport, search_preview_text},
+        view::{Caret, Decorations, Text, Viewport},
     },
 };
 

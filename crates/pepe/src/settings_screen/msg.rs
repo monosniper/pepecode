@@ -4,7 +4,7 @@ use pepe_lib::{config::settings::SettingsScope, infra::failure::Failure};
 use pepe_ui::draw::CodeFontInfo;
 
 use crate::{
-    exec::{Reply, work::Answer},
+    exec::{Reply, view::Rect, work::Answer},
     popup::msg::PopupAnswer,
     system::{ClipboardRead, GithubStatus, GitlabStatus, InstallResult},
 };
@@ -36,6 +36,10 @@ pub enum SettingsScreenMsg {
     CodeFontsFound(u32, Answer<Vec<CodeFontInfo>>),
     /// Содержимое буфера обмена для вставки в поле.
     Pasted(PasteField, ClipboardRead),
+    /// Открыть список языков файла: его название языка в строке состояния стоит на этом месте.
+    ChooseFileLanguage(PathBuf, Rect),
+    /// Содержимое буфера обмена для поиска в списке языков файла.
+    FileLanguagePasted(ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".
     ResetAnswered(Reply<PopupAnswer>),
 }

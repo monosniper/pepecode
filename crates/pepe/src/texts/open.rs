@@ -1,5 +1,10 @@
 //! Открытый текст: его редактор, прокрутка, раскладка рядов и опубликованные виды.
 
+use crate::search::view::Prompt;
+use crate::status::view::StatusParts;
+use pepe_core::{IndentStyle, Indentation};
+use pepe_ui::draw::parts::{StatusPart, StatusSlot};
+use pepe_ui::text::{CountNoun, Phrase, shown};
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -864,6 +869,65 @@ impl ComputeView<Caret> for OpenText {
             cell: self.editor.cell_column(self.editor.caret_position()),
             selected: self.editor.selected_len(),
         }
+    }
+}
+
+impl ComputeView<StatusParts> for OpenText {
+    /// Сведения о тексте; о вкладке не с текстом говорит её просмотр.
+    fn compute_view(&self, _: &PathBuf, views: &mut TrackingReader) -> Vec<StatusPart> {
+        let buffer = self.editor.buffer();
+        if !buffer.is_supported() {
+            return Vec::new();
+        }
+        let line_break = match buffer.line_break() {
+            "\r\n" => "CRLF",
+            "\r" => "CR",
+            _ => "LF",
+        };
+        let Indentation {
+            style,
+            size,
+            tab_width,
+        } = self.editor.indentation();
+        let has_tabs = style == IndentStyle::Tabs;
+        let layout = Phrase::TextLayout {
+            line_break: line_break.into(),
+            has_tabs,
+            size: if has_tabs { tab_width } else { size },
+        };
+        let encoding = Phrase::EncodingIs(shown(buffer.encoding().name()));
+        let caret = self.editor.caret_position();
+        let position = Phrase::CaretAt {
+            line: caret.line + 1,
+            column: self.editor.cell_column(caret) + 1,
+        };
+        let selection = self.selection_phrase(views);
+        let selection = selection.map(|it| StatusPart::new(StatusSlot::Selection, it));
+        let parts = [
+            StatusPart::new(StatusSlot::Encoding, encoding).clickable(),
+            StatusPart::new(StatusSlot::TextLayout, layout),
+            StatusPart::new(StatusSlot::Position, position),
+        ];
+
+        selection.into_iter().chain(parts).collect()
+    }
+}
+
+impl OpenText {
+    /// Сколько стоит курсоров или сколько выделено; выделенное не показывается, пока открыта
+    /// строка поиска.
+    fn selection_phrase(&self, views: &mut TrackingReader) -> Option<Phrase> {
+        let count = self.editor.carets().count();
+        if count > 1 {
+            return Some(Phrase::Count(CountNoun::Carets, count));
+        }
+        let (start, end) = self.editor.selection()?;
+        let selected = Phrase::Selected {
+            chars: self.editor.selected_len(),
+            lines: end.line - start.line + 1,
+        };
+
+        views.read::<Prompt>(&()).is_none().then_some(selected)
     }
 }
 

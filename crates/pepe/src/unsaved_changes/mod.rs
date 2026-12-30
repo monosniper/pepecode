@@ -1,7 +1,6 @@
 //! Закрытие окна и вкладок и смена проекта, когда есть несохранённые правки.
 
 pub mod msg;
-pub mod view;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,7 +8,10 @@ use std::{
 };
 
 use pepe_lib::{files::untitled::is_untitled, infra::util::name};
-use pepe_ui::text::{Phrase, UiText, shown, t};
+use pepe_ui::{
+    draw::parts::Tone,
+    text::{Phrase, UiText, shown, t},
+};
 
 use crate::session::msg::SessionMsg;
 use crate::{
@@ -23,6 +25,7 @@ use crate::{
         Popup,
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
+    status::view::{StandingNotice, StandingNoticeView, StandingRank},
     texts::{msg::TextsMsg, view::Text},
     vcs::{
         msg::VcsMsg,
@@ -30,7 +33,6 @@ use crate::{
     },
 };
 use msg::{CanSwitchProject, UnsavedChangesMsg};
-use view::{ExitPending, ExitPendingView};
 
 /// Чего ждёт закрытие окна.
 enum ExitWait {
@@ -67,14 +69,20 @@ struct ProjectSwitch {
 }
 
 views_from_state! { UnsavedChanges {
-    exit_wait: ExitWait[id: ()] => { ExitPending(id) }
+    exit_wait: ExitWait[id: ()] => { StandingNotice(ComponentId::UnsavedChanges) }
 } }
 
-impl ComputeView<ExitPending> for ExitWait {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ExitPendingView {
-        match self {
-            ExitWait::WritesEnd(_) | ExitWait::Confirmed(..) => ExitPendingView::Files,
-            ExitWait::GitEnd(_) => ExitPendingView::Git,
+impl ComputeView<StandingNotice> for ExitWait {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> StandingNoticeView {
+        let text = match self {
+            ExitWait::WritesEnd(_) | ExitWait::Confirmed(..) => UiText::WindowClosesAfterSave,
+            ExitWait::GitEnd(_) => UiText::WindowClosesAfterGit,
+        };
+
+        StandingNoticeView {
+            rank: StandingRank::AboveNotices,
+            tone: Tone::Plain,
+            text: text.into(),
         }
     }
 }

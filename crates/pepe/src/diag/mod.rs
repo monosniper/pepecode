@@ -7,6 +7,9 @@ pub mod msg;
 mod problems;
 pub mod view;
 
+use crate::status::view::{StatusParts, StatusSubject};
+use pepe_ui::draw::parts::{StatusPart, StatusSlot};
+use pepe_ui::text::Phrase;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -74,7 +77,10 @@ pub struct Diag {
 }
 
 views_from_state! { Diag {
-    decorations: ProblemDecorations[path: PathBuf] => { Decorations((ComponentId::Diag, path)) }
+    decorations: ProblemDecorations[path: PathBuf] => {
+        Decorations((ComponentId::Diag, path)),
+        StatusParts((ComponentId::Diag, StatusSubject::File(path))),
+    }
     check_problems: CheckProblemsState[path: PathBuf] => { CheckProblems(path) }
     file_name_problems: FileNameProblems[id: ComponentId] => { FileDecorations(id) }
     hovered_problem: HoveredProblemState[id: ()] => { HoveredProblem(id) }
@@ -113,6 +119,22 @@ impl ComputeView<Decorations> for ProblemDecorations {
             problem_lines,
             ..TextDecorations::default()
         }
+    }
+}
+
+impl ComputeView<StatusParts> for ProblemDecorations {
+    /// Сколько в файле ошибок и предупреждений.
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> Vec<StatusPart> {
+        let decorations = views.read::<Decorations>(&(ComponentId::Diag, path.clone()));
+        let (errors, warnings) = decorations.map_or((0, 0), |it| it.problem_counts);
+        let counts = [
+            (StatusSlot::Errors, errors),
+            (StatusSlot::Warnings, warnings),
+        ];
+
+        (counts.into_iter().filter(|(_, count)| *count > 0))
+            .map(|(slot, count)| StatusPart::new(slot, Phrase::Number(count)))
+            .collect()
     }
 }
 

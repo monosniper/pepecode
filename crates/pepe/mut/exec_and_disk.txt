@@ -398,7 +398,7 @@
 
 # exec_and_disk.2.01 проверка файлов на диске после своего изменения не делается
 @ disk/mod.rs
-             self.pending_writes.remove(&path, cx);
+             self.writes_finished(cx);
          }
 -        self.check(&path, cx);
 
@@ -723,8 +723,7 @@
 
 # exec_and_disk.3.38 сброс Disk ждущего чтения не забывает
 @ disk/mod.rs
-             ..Disk::default()
-         };
+         self.writes_finished(cx);
 -        self.forget_reloads(cx);
 
 # exec_and_disk.3.39 сброс Texts проверки файлов на диске не просит

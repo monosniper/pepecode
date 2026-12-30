@@ -1,6 +1,7 @@
 //! Кодировка текста: меню над строкой статуса, где файл можно перечитать или сохранить в другой
 //! кодировке, и окошко о символе, которого в кодировке файла нет.
 
+use pepe_ui::draw::parts::StatusSlot;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{FileEncoding, IndentationLayer};
@@ -172,7 +173,7 @@ impl Disk {
         let request = MenuRequest {
             cause: Some(OpenCause {
                 action: Action::Menu,
-                spot: HitSpot::Encoding,
+                spot: HitSpot::StatusPart(StatusSlot::Encoding),
             }),
             anchor: Anchor::Point(point),
             items,

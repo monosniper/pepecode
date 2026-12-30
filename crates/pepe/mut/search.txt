@@ -266,9 +266,9 @@
 +            on_top: rect.is_some(),
 
 # search.14.49 строка статуса говорит о вкладке под окошком
-@ status/bar.rs
--        let file = current_text(views)?;
-+        let file = views.read::<crate::panes::view::ShownFiles>(&())?.active()?;
+@ status/view.rs
+-    let (views, file) = (*views, current_text(views));
++    let (views, file) = (*views, views.read::<crate::panes::view::ShownFiles>(&()).and_then(|it| it.active()));
 
 # search.14.50 цвета найденного не приходят
 @ search/grep.rs

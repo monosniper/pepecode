@@ -1,5 +1,13 @@
 //! Виды панелей: что в них показано, порядок вкладок, прямоугольники панелей, полос и текстов.
 
+use super::view::{current_text, text_of_place};
+use crate::exec::view::Project;
+use crate::status::view::StatusParts;
+use pepe_lib::{
+    files::untitled::untitled_number, infra::util::relative, viewers::markdown_page::is_own_page,
+};
+use pepe_ui::draw::parts::{StatusPart, StatusSlot};
+use pepe_ui::text::Phrase;
 use std::path::PathBuf;
 
 use pepe_lib::editor::split_tree::{PaneId, PanePlaces};
@@ -24,6 +32,38 @@ use crate::{
     preview::view::PreviewPane,
     vcs::view::{BlameColumn, blame_column_width},
 };
+
+impl ComputeView<StatusParts> for PanesState {
+    /// Путь показанного файла от корня проекта; у безымянного текста - его название.
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Vec<StatusPart> {
+        views.read::<ShownFiles>(&());
+        // Место предпросмотра поиска говорит, показан ли его текст поверх вкладок.
+        let places: Vec<_> = views.ids::<Place>().collect();
+        for place in places
+            .into_iter()
+            .filter(|place| text_of_place(place).is_some())
+        {
+            views.read::<Place>(place);
+        }
+        let Some(file) = current_text(&views.views()) else {
+            return Vec::new();
+        };
+        let path = match untitled_number(file) {
+            // Где лежит страница, пользователю неважно: её пишет сам редактор.
+            _ if is_own_page(file) => return Vec::new(),
+            Some(number) => Phrase::Untitled(number),
+            None => {
+                let root = views.read::<Project>(&());
+                let path = root.map_or(&**file, |root| relative(file, root));
+                let names: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+
+                Phrase::ShownPath(names.join(" / ").into())
+            }
+        };
+
+        vec![StatusPart::new(StatusSlot::Path, path)]
+    }
+}
 
 impl ComputeView<ShownFiles> for PanesState {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ShownFilesView {

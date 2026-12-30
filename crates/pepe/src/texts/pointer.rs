@@ -1,6 +1,7 @@
 //! Указатель над текстом: что под точкой, нажатия, выделение мышью, перетаскивание ползунка и
 //! размер кода.
 
+use crate::panes::view::search_preview_text;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -20,7 +21,7 @@ use super::{
     grid::RowLayout,
     msg::{JumpCause, OpenParams, TextsMsg},
     open::{OpenText, ScrollMode},
-    view::{Row, Text, decorations, search_preview_text},
+    view::{Row, Text, decorations},
 };
 use crate::{
     changes::msg::ChangesMsg,

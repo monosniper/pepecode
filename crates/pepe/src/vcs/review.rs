@@ -1,6 +1,10 @@
 //! Режим MR: запрос на слияние открыт вместо рабочей копии. Файлы проекта в нём - из каталога
 //! кэша, куда запрос скачан, а рабочая копия не меняется и возвращается, когда запрос закроют.
 
+use crate::panes::view::ShownFiles;
+use crate::status::view::StatusParts;
+use pepe_ui::draw::parts::{StatusPart, StatusSlot};
+use pepe_ui::text::Phrase;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -77,6 +81,27 @@ impl Review {
             files: Arc::default(),
             commits: Arc::default(),
         }
+    }
+}
+
+impl ComputeView<StatusParts> for Review {
+    /// Номер открытого запроса; если показанный файл он не меняет, это сказано рядом.
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Vec<StatusPart> {
+        let shown_files = views.read::<ShownFiles>(&());
+        let active_path = shown_files.and_then(|shown_files| shown_files.active());
+        let name = active_path.and_then(|path| path.strip_prefix(&self.copy.worktree).ok());
+        let is_untouched = name.is_some_and(|name| {
+            let name = name.to_string_lossy();
+
+            !self.files.iter().any(|file| file.file.path == name)
+        });
+        let number = self.request.number;
+        let request = match is_untouched {
+            true => Phrase::UntouchedInRequest(number),
+            false => Phrase::RequestInStatus(number),
+        };
+
+        vec![StatusPart::new(StatusSlot::Request, request)]
     }
 }
 

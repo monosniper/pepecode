@@ -45,6 +45,7 @@ use crate::{
         views_from_state,
         work::RequestSlot,
     },
+    panes::view::search_preview_text,
     popup::{
         msg::Anchor,
         view::{Dialog, OpenMenu, lay_list, page_at, place_list},
@@ -56,7 +57,7 @@ use crate::{
     system::ServerAnswer,
     texts::{
         msg::{CommandKind, TextsEvent, TextsMsg},
-        view::{Caret, Journal, Text, search_preview_text},
+        view::{Caret, Journal, Text},
     },
     widget::{
         list::{List, Rows},

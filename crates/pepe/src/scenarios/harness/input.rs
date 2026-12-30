@@ -25,6 +25,7 @@ use crate::{
     },
     file_ops::view::NAME,
     files::view::{FileTree, PANEL, TREE},
+    panes::view::search_preview_text,
     panes::view::{Tabs, tab_bar_area, text_area},
     popup::msg::{Anchor, PopupMsg},
     search::view::INPUT_LINE,
@@ -32,7 +33,7 @@ use crate::{
     system::store,
     texts::{
         msg::{OpenParams, TextsMsg},
-        view::{Caret, Text, Viewport, search_preview_text},
+        view::{Caret, Text, Viewport},
     },
 };
 

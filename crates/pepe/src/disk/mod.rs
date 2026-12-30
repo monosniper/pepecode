@@ -7,6 +7,8 @@ pub mod msg;
 mod save_as;
 pub mod view;
 
+use pepe_ui::draw::parts::Tone;
+use std::path::Path;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     path::PathBuf,
@@ -30,7 +32,10 @@ use crate::{
             WorkQueue,
         },
     },
-    status::msg::StatusMsg,
+    status::{
+        msg::StatusMsg,
+        view::{StandingNotice, StandingNoticeView, StandingRank},
+    },
     system::{FileStamp, Replacement, System, WatchEvent, WriteError},
     texts::{
         msg::TextsMsg,
@@ -48,6 +53,33 @@ const FULL_CHECK_DEADLINE: &str = "полная сверка";
 
 struct PendingWriteState {
     revision: u64,
+}
+
+/// Файлы, чья последняя запись не удалась, и почему. Меняются, когда кончились все записи.
+struct FailedWrites {
+    first: (PathBuf, SaveFailure),
+    count: usize,
+}
+
+impl ComputeView<StandingNotice> for FailedWrites {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> StandingNoticeView {
+        let (path, failure) = &self.first;
+        let first = failure.of(path).text;
+        let text = match self.count {
+            1 => first,
+            count => {
+                let first = first.into();
+
+                Phrase::NotWrittenFiles { first, count }.into()
+            }
+        };
+
+        StandingNoticeView {
+            rank: StandingRank::BelowNotices,
+            tone: Tone::Error,
+            text,
+        }
+    }
 }
 
 /// Почему о файле спрашивают.
@@ -92,6 +124,9 @@ pub struct Disk {
     /// Вопросы о файлах, по одному на путь.
     conflicts: TrackedMap<DiskConflict>,
     pending_writes: TrackedMap<PendingWriteState>,
+    failed_writes: TrackedMap<FailedWrites>,
+    /// Неудачи записей, пока идут другие.
+    write_failures: Vec<(PathBuf, SaveFailure)>,
     last_writes: HashMap<PathBuf, LastWrite>,
     unreadable: HashMap<PathBuf, FileStamp>,
     /// Идущая замена по проекту: сколько файлов ещё пишется и что уже сделано.
@@ -109,6 +144,7 @@ pub struct Disk {
 
 views_from_state! { Disk {
     pending_writes: PendingWriteState[path: PathBuf] => { PendingWrite(path) }
+    failed_writes: FailedWrites[id: ()] => { StandingNotice(ComponentId::Disk) }
     conflicts: DiskConflict[path: PathBuf] => { FileQuestion((ComponentId::Disk, path)) }
 } }
 
@@ -265,8 +301,7 @@ impl Disk {
         };
         self.last_writes.insert(path.clone(), last_write);
         let previous_content = previous_write.and_then(|it| it.content);
-        self.pending_writes
-            .insert(path.clone(), PendingWriteState { revision }, cx);
+        self.write_started(path.clone(), revision, cx);
         let text = cx.read::<Text>(&path);
         let previous_content =
             previous_content.filter(|it| text.is_some_and(|text| same_history(text)(it)));
@@ -349,6 +384,9 @@ impl Disk {
             path: path.clone(),
             revision,
         };
+        if let Some(failure) = &failure {
+            self.write_failed(&path, failure);
+        }
         if failure.is_some() {
             cx.emit(DiskEvent::Written { path, failure });
             cx.send(write_ended);
@@ -460,7 +498,33 @@ impl Disk {
         if self.pending_writes.get(&path).is_some_and(is_same_write) {
             self.pending_writes.remove(&path, cx);
         }
+        if self.pending_writes.ids().is_empty() {
+            self.writes_finished(cx);
+        }
         self.check(&path, cx);
+    }
+
+    /// Файл `path` пишется снова: чем кончится эта запись, важнее прежней ошибки.
+    fn write_started(&mut self, path: PathBuf, revision: u64, cx: &mut Cx<Self>) {
+        (self.write_failures).retain(|(failed_path, _)| *failed_path != path);
+        self.pending_writes
+            .insert(path, PendingWriteState { revision }, cx);
+    }
+
+    fn write_failed(&mut self, path: &Path, failure: &SaveFailure) {
+        failure.of(path).log_detail();
+        self.write_failures.push((path.to_owned(), failure.clone()));
+    }
+
+    /// Все записи кончились: их ошибки сменяют прежние.
+    fn writes_finished(&mut self, cx: &mut Cx<Self>) {
+        let mut write_failures = std::mem::take(&mut self.write_failures).into_iter();
+        let count = write_failures.len();
+        self.failed_writes.remove(&(), cx);
+        if let Some(first) = write_failures.next() {
+            let failed_writes = FailedWrites { first, count };
+            self.failed_writes.insert((), failed_writes, cx);
+        }
     }
 }
 
@@ -698,12 +762,15 @@ impl Component for Disk {
         *self = Disk {
             folder_watches: std::mem::take(&mut self.folder_watches),
             conflicts: std::mem::take(&mut self.conflicts),
+            failed_writes: std::mem::take(&mut self.failed_writes),
+            write_failures: std::mem::take(&mut self.write_failures),
             last_writes: std::mem::take(&mut self.last_writes),
             project_replace: self.project_replace.take(),
             full_check_at: Some(cx.now),
             focused: self.focused,
             ..Disk::default()
         };
+        self.writes_finished(cx);
         self.forget_reloads(cx);
     }
 }

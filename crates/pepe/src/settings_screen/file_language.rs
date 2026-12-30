@@ -2,6 +2,8 @@
 //! и до закрытия, а пункт "Всегда открывать такие файлы как…" ведёт к правилу: в меню выбирают
 //! шаблон и где хранить правило, затем в том же списке - язык.
 
+use std::{path::PathBuf, time::Instant};
+
 use pepe_lib::{
     config::settings::SettingsScope,
     files::untitled::is_untitled,
@@ -10,25 +12,34 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        self, Icon,
+        self, DrawList, Icon, UiStyle,
         parts::{
-            LanguageListFoot, LanguageListLayout, LanguageListSpot, LanguageListView,
-            RuleMenuLayout, RuleMenuSpot, RuleMenuView, RulePattern,
+            LanguageListFoot, LanguageListLayout, LanguageListSpot, LanguageListView, Painter,
+            RuleMenuLayout, RuleMenuSpot, RuleMenuView, RulePattern, StatusSlot,
         },
     },
     keys::KeyAction,
     text::{Phrase, UiText, shown},
 };
 
-use super::*;
+use super::{SettingsScreen, SettingsScreenMsg};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
-        input::{Context, PassThrough, TextInput},
-        view::{AreaKey, KeyHandling, OpenCause, Place, PlaceView, Window},
+        ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
+        input::{
+            Action, Button, Context, CursorIcon, HitInfo, HitSpot, Input, PassThrough,
+            PointerCapture, TextInput,
+        },
+        view::{
+            Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, OpenCause, Place, PlaceView,
+            Point, Rect, Window, WindowView,
+        },
     },
+    panes::view::current_text,
+    status::msg::StatusMsg,
     system::ClipboardRead,
-    texts::view::{Caret, Text, current_text},
+    texts::view::Text,
     widget::{
         concat_actions,
         field::{self, Field, FieldOutcome},
@@ -40,7 +51,7 @@ use crate::{
 };
 
 pub(super) const LANGUAGES_AREA: AreaKey = AreaKey {
-    component: ComponentId::Status,
+    component: ComponentId::SettingsScreen,
     area: AreaId::FileLanguages,
 };
 
@@ -57,9 +68,38 @@ const OWN_ACTIONS: &[KeyAction] = &[
 const ACTIONS: &[KeyAction] =
     &concat_actions::<{ OWN_ACTIONS.len() + field::ACTS.len() }>(&[OWN_ACTIONS, field::ACTS]);
 
+/// Место названия языка в строке состояния от правого нижнего угла окна: когда меняется размер окна,
+/// оно остаётся у этого угла.
+#[derive(Clone, Copy)]
+struct ItemPlace {
+    right: f64,
+    bottom: f64,
+    size: (f64, f64),
+}
+
+impl ItemPlace {
+    fn new(rect: Rect, window: &WindowView) -> Self {
+        ItemPlace {
+            right: window.width - rect.x,
+            bottom: window.height - rect.y,
+            size: (rect.width, rect.height),
+        }
+    }
+
+    fn rect(self, window: &WindowView) -> draw::Rect {
+        draw::Rect {
+            left: (window.width - self.right) as f32,
+            top: (window.height - self.bottom) as i32,
+            width: self.size.0 as f32,
+            height: self.size.1 as usize,
+        }
+    }
+}
+
 /// Раскрытый список языков файла `path`.
 pub(super) struct FileLanguageList {
     path: PathBuf,
+    item: ItemPlace,
     list: LanguageList,
     stage: Stage,
     /// Где хранить правило.
@@ -105,7 +145,7 @@ impl ComputeView<Area> for FileLanguageList {
             // Повторное нажатие на название языка закрывает список.
             cause: Some(OpenCause {
                 action: Action::Menu,
-                spot: HitSpot::Language,
+                spot: HitSpot::StatusPart(StatusSlot::Language),
             }),
             takes_focus: true,
             actions: ACTIONS,
@@ -121,10 +161,7 @@ impl ComputeView<Place> for FileLanguageList {
     /// Место охватывает и список, и меню правила слева от него.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         views.read::<Window>(&());
-        views.place(&STATUS_AREA);
-        // Место языка в строке зависит от всего, что стоит правее.
         views.read::<Text>(&self.path);
-        views.read::<Caret>(&self.path);
         let views = views.views();
         let Some(layouts) = self.layouts(&views) else {
             return PlaceView::default();
@@ -219,16 +256,7 @@ impl FileLanguageList {
     }
 
     fn layouts(&self, views: &ViewReader) -> Option<Layouts> {
-        let area = views.place(&STATUS_AREA)?.1.rect.area();
-        let item = Bar::with(area, None, None, views, |bar| {
-            bar.item_rect(HitSpot::Language)
-        })?;
-        let item = draw::Rect {
-            left: item.x as f32,
-            top: item.y as i32,
-            width: item.width as f32,
-            height: item.height as usize,
-        };
+        let item = self.item.rect(views.read::<Window>(&())?);
         let count = self.found(views).count();
         let has_menu = matches!(
             self.stage,
@@ -298,14 +326,16 @@ impl FileLanguageList {
     }
 }
 
-impl Status {
-    /// Открывает список языков показанного файла.
-    pub(super) fn open_languages(&mut self, cx: &mut Cx<Self>) {
-        let Some(path) = current_text(&cx.views()).cloned() else {
+impl SettingsScreen {
+    /// Открывает список языков показанного файла `path` над его языком в строке состояния, который
+    /// стоит на месте `item`.
+    pub(super) fn open_languages(&mut self, path: PathBuf, item: Rect, cx: &mut Cx<Self>) {
+        let Some(window) = cx.read::<Window>(&()) else {
             return;
         };
         let mut list = FileLanguageList {
             path,
+            item: ItemPlace::new(item, window),
             list: LanguageList::default(),
             stage: Stage::ThisFile {
                 is_menu_open: false,
@@ -314,7 +344,7 @@ impl Status {
             scope: SettingsScope::Project,
         };
         self.reset_list(&mut list, cx);
-        self.languages.insert((), list, cx);
+        self.file_language.insert((), list, cx);
     }
 
     /// Начинает список заново: поиск пуст, выбран нынешний язык.
@@ -327,21 +357,21 @@ impl Status {
     }
 
     fn close_languages(&mut self, cx: &mut Cx<Self>) {
-        self.languages.remove(&(), cx);
+        self.file_language.remove(&(), cx);
     }
 
     /// Файл, для которого открыт список, больше не показан: выбирать не для чего.
     pub(super) fn sync_languages(&mut self, cx: &mut Cx<Self>) {
         let shown = current_text(&cx.views());
-        if (self.languages.get(&())).is_some_and(|list| shown != Some(&list.path)) {
+        if (self.file_language.get(&())).is_some_and(|list| shown != Some(&list.path)) {
             self.close_languages(cx);
         }
     }
 
     /// Выбирает язык в строке `row`: для файла или для правила.
-    fn choose_language(&mut self, row: usize, cx: &mut Cx<Self>) {
+    fn choose_file_language(&mut self, row: usize, cx: &mut Cx<Self>) {
         let views = cx.views();
-        let Some(list) = self.languages.get(&()) else {
+        let Some(list) = self.file_language.get(&()) else {
             return;
         };
         let Some(item) = list.found(&views).item(row) else {
@@ -368,19 +398,19 @@ impl Status {
 
     /// Шаблон правила выбран: дальше в том же списке выбирают язык.
     fn choose_pattern(&mut self, index: usize, cx: &mut Cx<Self>) {
-        let patterns = (self.languages.get(&())).map(|list| list.patterns(&cx.views()));
+        let patterns = (self.file_language.get(&())).map(|list| list.patterns(&cx.views()));
         let Some(pattern) = patterns.and_then(|patterns| patterns.into_iter().nth(index)) else {
             return;
         };
-        if let Some(mut list) = self.languages.remove(&(), cx) {
+        if let Some(mut list) = self.file_language.remove(&(), cx) {
             list.stage = Stage::Rule(pattern.pattern);
             self.reset_list(&mut list, cx);
-            self.languages.insert((), list, cx);
+            self.file_language.insert((), list, cx);
         }
     }
 
     fn set_rule_menu(&mut self, is_open: bool, selection: KeySelection, cx: &mut Cx<Self>) {
-        if let Some(list) = self.languages.get_mut(&(), cx)
+        if let Some(list) = self.file_language.get_mut(&(), cx)
             && let Stage::ThisFile {
                 is_menu_open,
                 selected,
@@ -393,7 +423,7 @@ impl Status {
     fn query_changed(&mut self, cx: &mut Cx<Self>) {
         self.set_rule_menu(false, KeySelection::Language, cx);
         let views = cx.views();
-        if let Some(list) = self.languages.get_mut(&(), cx) {
+        if let Some(list) = self.file_language.get_mut(&(), cx) {
             let found = list.found(&views);
             list.list.query_changed(&found);
         }
@@ -413,7 +443,7 @@ impl Status {
             Input::Wheel { delta, phase, .. } => {
                 let (views, now) = (cx.views(), cx.now);
                 let line_height = cx.style().line() as f64;
-                if let Some(list) = self.languages.get_mut(&(), cx) {
+                if let Some(list) = self.file_language.get_mut(&(), cx) {
                     let page = list.layouts(&views).map_or(1, |layouts| layouts.list.page);
                     let count = list.found(&views).count();
                     (list.list).wheel((delta, phase), line_height, count, (page, now));
@@ -425,7 +455,7 @@ impl Status {
     }
 
     fn type_in_languages(&mut self, text: &TextInput, cx: &mut Cx<Self>) {
-        let list = self.languages.get_mut(&(), cx);
+        let list = self.file_language.get_mut(&(), cx);
         let outcome = list.map(|list| list.list.field_mut().insert_typed(text));
         if outcome == Some(FieldOutcome::Edited) {
             self.query_changed(cx);
@@ -435,15 +465,14 @@ impl Status {
     pub(super) fn language_pasted(&mut self, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
         match clipboard {
             Ok(Some(content)) => {
-                if let Some(list) = self.languages.get_mut(&(), cx) {
+                if let Some(list) = self.file_language.get_mut(&(), cx) {
                     list.list.field_mut().paste(&content.text);
                 }
                 self.query_changed(cx);
             }
             Ok(None) => {}
             Err(error) => {
-                let message = error.of(UiText::Clipboard).into();
-                self.show_notice(message, Tone::Error, cx);
+                cx.send(StatusMsg::Fail(error.of(UiText::Clipboard).into()));
             }
         }
     }
@@ -453,7 +482,7 @@ impl Status {
     /// возвращают к списку.
     fn languages_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let (views, now) = (cx.views(), cx.now);
-        let Some(list) = self.languages.get(&()) else {
+        let Some(list) = self.file_language.get(&()) else {
             return;
         };
         let selection = match list.stage {
@@ -489,7 +518,7 @@ impl Status {
             (_, KeyAction::CommonCancel) => self.close_languages(cx),
             (KeySelection::Language, KeyAction::ListAccept) => {
                 let row = list.list.selected();
-                self.choose_language(row, cx);
+                self.choose_file_language(row, cx);
             }
             _ => {
                 let found = list.found(&views);
@@ -499,14 +528,15 @@ impl Status {
                 if action == KeyAction::ListDown && has_foot && is_last {
                     return self.set_rule_menu(false, KeySelection::AlwaysOpenAs, cx);
                 }
-                let Some(list) = self.languages.get_mut(&(), cx) else {
+                let Some(list) = self.file_language.get_mut(&(), cx) else {
                     return;
                 };
                 if let Some(row) = row {
                     return list.list.select(row, found.count(), (page, now));
                 }
                 let field = list.list.field_mut();
-                let outcome = field.act_with_clipboard(action, StatusMsg::LanguagePasted, cx);
+                let outcome =
+                    field.act_with_clipboard(action, SettingsScreenMsg::FileLanguagePasted, cx);
                 if outcome == FieldOutcome::Edited {
                     self.query_changed(cx);
                 }
@@ -519,7 +549,7 @@ impl Status {
         if cx.views().project().is_none() {
             return;
         }
-        if let Some(list) = self.languages.get_mut(&(), cx) {
+        if let Some(list) = self.file_language.get_mut(&(), cx) {
             list.scope = scope.unwrap_or(match list.scope {
                 SettingsScope::User => SettingsScope::Project,
                 SettingsScope::Project => SettingsScope::User,
@@ -529,9 +559,9 @@ impl Status {
 
     fn press_languages(&mut self, spot: HitSpot, (at, clicks): (Point, usize), cx: &mut Cx<Self>) {
         match spot {
-            HitSpot::LanguageList(LanguageListSpot::Row(row)) => self.choose_language(row, cx),
+            HitSpot::LanguageList(LanguageListSpot::Row(row)) => self.choose_file_language(row, cx),
             HitSpot::LanguageList(LanguageListSpot::AlwaysOpenAs) => {
-                let list = self.languages.get(&());
+                let list = self.file_language.get(&());
                 let is_open = list.is_some_and(|list| {
                     matches!(
                         list.stage,
@@ -566,7 +596,7 @@ impl Status {
     fn press_language_field(&mut self, at: Point, clicks: Option<usize>, cx: &mut Cx<Self>) {
         let (views, style) = (cx.views(), cx.style());
         let fonts_and_scale = (views.fonts(), style.scale);
-        let Some(list) = self.languages.get_mut(&(), cx) else {
+        let Some(list) = self.file_language.get_mut(&(), cx) else {
             return;
         };
         let Some(layouts) = list.layouts(&views) else {
@@ -594,7 +624,7 @@ impl Status {
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
-        let list = self.languages.get(&())?;
+        let list = self.file_language.get(&())?;
         let layouts = list.layouts(views)?;
         let point = (at.x, at.y);
         let spot = with_measuring_pen(views.style(), views.fonts(), |painter| {
@@ -642,7 +672,7 @@ impl Status {
         (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
-        let list = self.languages.get(&());
+        let list = self.file_language.get(&());
         let Some((list, layouts)) = list.and_then(|list| Some((list, list.layouts(views)?))) else {
             return;
         };
@@ -662,6 +692,6 @@ impl Status {
     }
 
     pub(super) fn languages_animation_end(&self, now: Instant) -> Option<Instant> {
-        self.languages.get(&())?.list.animation_end(now)
+        self.file_language.get(&())?.list.animation_end(now)
     }
 }

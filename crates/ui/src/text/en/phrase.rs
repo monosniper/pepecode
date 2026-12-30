@@ -297,6 +297,34 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ExitCode(code) => write!(f, "exit code {code}"),
         Phrase::Seconds(seconds) => write!(f, "{seconds}s"),
         Phrase::PageOf { page, pages } => write!(f, "Page {page} of {pages}"),
+        Phrase::Number(number) => write!(f, "{number}"),
+        Phrase::ShownPath(name) | Phrase::EncodingIs(name) | Phrase::VersionNumber(name) => {
+            f.write_str(&name)
+        }
+        Phrase::LanguageIs { language, server } => {
+            f.write_str(&language)?;
+            server.map_or(Ok(()), |server| write!(f, " · {server}"))
+        }
+        Phrase::TextLayout {
+            line_break,
+            has_tabs,
+            size,
+        } => match has_tabs {
+            true => write!(f, "{line_break} · {} {size}", text(UiText::Tab)),
+            false => write!(f, "{line_break} · {size}"),
+        },
+        Phrase::CaretAt { line, column } => write!(f, "{line}:{column}"),
+        Phrase::PictureFacts {
+            width,
+            height,
+            video,
+            percent,
+        } => {
+            write!(f, "{width}x{height}")?;
+            video.map_or(Ok(()), |video| write!(f, " · {video}"))?;
+            percent.map_or(Ok(()), |percent| write!(f, " · {percent}%"))
+        }
+        Phrase::ContentInLfs(kind) => write!(f, "{kind} · LFS"),
         Phrase::Selected { chars, lines } => match lines {
             1 => write!(f, "{chars} selected"),
             _ => write!(f, "{chars} selected, {lines} lines"),

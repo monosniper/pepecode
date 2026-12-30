@@ -227,6 +227,30 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             page: COUNT,
             pages: COUNT
         },
+        Number(COUNT),
+        ShownPath(text.into()),
+        LanguageIs {
+            language: text.into(),
+            server: Some(text.into())
+        },
+        EncodingIs(text.into()),
+        TextLayout {
+            line_break: "CRLF".into(),
+            has_tabs: true,
+            size: COUNT
+        },
+        CaretAt {
+            line: COUNT,
+            column: COUNT
+        },
+        PictureFacts {
+            width: COUNT,
+            height: COUNT,
+            video: Some(text.into()),
+            percent: Some(COUNT)
+        },
+        ContentInLfs(text.into()),
+        VersionNumber(text.into()),
         Selected {
             chars: COUNT,
             lines: COUNT

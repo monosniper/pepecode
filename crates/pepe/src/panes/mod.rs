@@ -53,7 +53,10 @@ use crate::{
     layout::view::Favicon,
     popup::msg::PopupAnswer,
     search::view::is_searching,
-    status::msg::StatusMsg,
+    status::{
+        msg::StatusMsg,
+        view::{StatusParts, StatusSubject},
+    },
     texts::{
         msg::TextsMsg,
         view::{Caret, Text},
@@ -110,6 +113,7 @@ views_from_state! { Panes {
         Tabs(id),
         SplitLayout(id),
         PaneRects(id),
+        StatusParts((ComponentId::Panes, StatusSubject::Window)),
         Area(AreaKey { component: ComponentId::Panes, area: AreaId::Editor }),
     }
     tabs: TabState[path: PathBuf] => {

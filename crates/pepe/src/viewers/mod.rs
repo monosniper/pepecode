@@ -13,6 +13,9 @@ mod pdf;
 mod read;
 pub mod view;
 
+use crate::status::view::{StatusParts, StatusSubject};
+use pepe_lib::viewers::kind::media_type;
+use pepe_ui::draw::parts::{StatusPart, StatusSlot};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -147,9 +150,51 @@ pub struct Viewers {
 views_from_state! { Viewers {
     tabs: ViewerTab[path: PathBuf] => {
         ViewerContent(path),
+        StatusParts((ComponentId::Viewers, StatusSubject::File(path))),
         Area(AreaKey { component: ComponentId::Viewers, area: AreaId::Viewer(path) }),
     }
 } }
+
+impl ComputeView<StatusParts> for ViewerTab {
+    /// Страница документа, размер и масштаб картинки, длительность видео или вид содержимого,
+    /// которое лежит на сервере LFS.
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> Vec<StatusPart> {
+        let part = match views.read::<ViewerContent>(path) {
+            Some(ViewerContentView::Pdf {
+                pages: Some(pages),
+                current,
+                ..
+            }) => {
+                let (page, pages) = (current + 1, *pages);
+
+                StatusPart::new(StatusSlot::Position, Phrase::PageOf { page, pages })
+            }
+            Some(ViewerContentView::Picture {
+                size: (width, height),
+                scale,
+                video,
+                ..
+            }) => {
+                let facts = Phrase::PictureFacts {
+                    width: *width,
+                    height: *height,
+                    video: video.as_deref().map(Into::into),
+                    percent: scale.map(|scale| (scale * 100.0).round() as usize),
+                };
+
+                StatusPart::new(StatusSlot::Viewer, facts)
+            }
+            Some(ViewerContentView::Lfs { .. }) => {
+                let content = Phrase::ContentInLfs(media_type(path).into());
+
+                StatusPart::new(StatusSlot::Viewer, content)
+            }
+            _ => return Vec::new(),
+        };
+
+        vec![part]
+    }
+}
 
 impl ComputeView<ViewerContent> for ViewerTab {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> ViewerContentView {

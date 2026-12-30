@@ -116,6 +116,16 @@ impl Servers {
         }
     }
 
+    /// Заводит подпись языка открытому тексту и убирает её у закрытого.
+    pub(super) fn sync_language_label(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let is_known = self.language_labels.get(path).is_some();
+        match cx.read::<Text>(path).is_some() {
+            true if !is_known => _ = self.language_labels.insert(path.clone(), LanguageLabel, cx),
+            false if is_known => _ = self.language_labels.remove(path, cx),
+            _ => {}
+        }
+    }
+
     /// Текст сменился, появился или закрыт. Новый для сервера текст отправляется сразу, правка -
     /// после паузы набора.
     pub(super) fn text_changed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {

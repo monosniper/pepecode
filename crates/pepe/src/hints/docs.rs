@@ -28,10 +28,11 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     nav::msg::NavMsg,
+    panes::view::current_text,
     panes::view::{ShownFiles, text_area},
     texts::{
         msg::{DocblockChange, TextsMsg},
-        view::{Decorations, Journal, Text, current_text},
+        view::{Decorations, Journal, Text},
     },
 };
 

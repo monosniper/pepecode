@@ -21,11 +21,12 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
+    panes::view::search_preview_text,
     search::view::INPUT_LINE,
     status::msg::StatusMsg,
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
-        view::{Caret, Decorations, Text, TextView, search_preview_text},
+        view::{Caret, Decorations, Text, TextView},
     },
 };
 

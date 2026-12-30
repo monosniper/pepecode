@@ -34,8 +34,6 @@ pub enum UpdatesMsg {
     PageWritten(Answer<Result<PathBuf, String>>),
     /// Убрать плашку: дальше о версии напоминает метка в строке статуса.
     Postpone,
-    /// Показать плашку, а показанную убрать: нажатие на метку.
-    ToggleCard,
     /// В каталоге версий что-то сменилось.
     VersionsChanged(WatchEvent),
     /// На какую версию теперь ведёт команда `pepe`.

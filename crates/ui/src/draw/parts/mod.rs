@@ -138,8 +138,8 @@ pub use settings::view::{
 pub use settings::{SettingsLayout, SettingsSpot};
 pub use spinner::{SPINNER_FRAMES, spinner};
 pub use status::{
-    STATUS_BAR_HEIGHT, StatusBarLayout, StatusBarView, StatusItem, StatusNotice, StatusSpot,
-    StatusWork, Tone, WorkLook,
+    STATUS_BAR_HEIGHT, StatusBarLayout, StatusBarView, StatusNotice, StatusPart, StatusSlot,
+    StatusSpot, StatusWork, Tone, WorkLook,
 };
 pub use table::TableText;
 pub use tabs::{

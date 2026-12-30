@@ -1,13 +1,10 @@
 //! Сценарии строки статуса: сообщения, значок работы, сведения о показанном тексте, указатель над
 //! ней.
 
-use std::{fs, sync::Arc, time::Duration};
+use std::{fs, time::Duration};
 
 use pepe_ui::{
-    draw::{
-        TextDecorations,
-        parts::{Tone, WorkLook},
-    },
+    draw::parts::{Tone, WorkLook},
     text::{LanguageChoice, UiLanguage, UiText, t},
 };
 
@@ -26,10 +23,9 @@ use crate::{
     panes::view::ShownFiles,
     status::{
         msg::StatusMsg,
-        view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA, shown_work},
+        view::{NOTICE_LIFETIME, SPINNER_INTERVAL, STATUS_AREA, StandingNotice, shown_work},
     },
     texts::msg::{JumpCause, OpenParams, TextsMsg},
-    unsaved_changes::view::ExitPending,
 };
 
 /// Тексты, нарисованные в строке статуса, слева направо.
@@ -688,7 +684,10 @@ fn closing_that_waits_for_a_save_is_reported_over_everything() {
         h.key("Ctrl+S");
         show_message(h, "сказано");
         h.exec.close_requested();
-        assert!(h.see::<ExitPending>(&()).is_some());
+        assert!(
+            h.see::<StandingNotice>(&ComponentId::UnsavedChanges)
+                .is_some()
+        );
         assert_eq!(
             h.notice(),
             Some(("окно закроется, когда файлы запишутся", Tone::Plain))
@@ -709,7 +708,10 @@ fn press_or_wheel_cancels_the_closing_that_waits() {
             h.key("x");
             h.key("Ctrl+S");
             h.exec.close_requested();
-            assert!(h.see::<ExitPending>(&()).is_some());
+            assert!(
+                h.see::<StandingNotice>(&ComponentId::UnsavedChanges)
+                    .is_some()
+            );
             let point = h.at(&h.text_area("a.txt"), 0, 1);
             match is_wheel {
                 true => h.wheel(point, 1.0),
@@ -849,15 +851,6 @@ fn line_tells_about_the_shown_text() {
         h.key("Right");
         assert_eq!(status_texts(h)[1], "Rust");
 
-        let decorations = TextDecorations {
-            problems: Arc::new(vec![(0, 0, 1, true), (1, 0, 1, false), (2, 0, 1, false)]),
-            problem_counts: (1, 2),
-            ..TextDecorations::default()
-        };
-        let path = h.path(file_name);
-        h.exec
-            .send(ObserverProbeMsg::Decorate(path, Box::new(decorations)));
-        assert_eq!(status_texts(h)[1..4], ["1", "2", "Rust"]);
         h.open("b.txt", false);
         assert_eq!(
             status_texts(h),

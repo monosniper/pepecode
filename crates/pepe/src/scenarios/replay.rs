@@ -42,8 +42,9 @@ use crate::{
     },
     layout::msg::LayoutMsg,
     panes::view::ShownFiles,
+    panes::view::search_preview_text,
     popup::msg::PopupRequest,
-    texts::view::{Caret, Text, search_preview_text},
+    texts::view::{Caret, Text},
     updates::msg::UpdatesMsg,
     viewers::view::{ViewerContent, ViewerContentView},
 };

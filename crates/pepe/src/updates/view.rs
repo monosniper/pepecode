@@ -93,30 +93,6 @@ impl ViewType for UpdateStatus {
     type Value = UpdateStatusView;
 }
 
-/// Плашка и метка обновления.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct UpdateNoticeView {
-    pub is_card_open: bool,
-    /// Метка в строке статуса; `None` - её нет.
-    pub mark: Option<UpdateMark>,
-}
-
-/// О чём напоминает метка.
-#[derive(Clone, Debug, PartialEq)]
-pub enum UpdateMark {
-    /// О версии с этим номером.
-    Version(String),
-    Restart,
-}
-
-pub struct UpdateNotice;
-
-impl ViewType for UpdateNotice {
-    type Publisher = SinglePublisher<super::Updates>;
-    type Id = ();
-    type Value = UpdateNoticeView;
-}
-
 /// Версии новее запущенной с их изменениями, новые сверху.
 pub struct NewReleases;
 

@@ -22,6 +22,7 @@ mod unfinished;
 pub mod view;
 mod writes;
 
+use crate::status::view::{StatusParts, StatusSubject};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -195,7 +196,10 @@ views_from_state! { Vcs {
         Area(BRANCHES_AREA),
         Place(PlaceId { area: BRANCHES_AREA, parent: BRANCHES_AREA }),
     }
-    review: Review[id: ()] => { OpenedRequest(id) }
+    review: Review[id: ()] => {
+        OpenedRequest(id),
+        StatusParts((ComponentId::Vcs, StatusSubject::Window)),
+    }
     request_tabs: RequestTabs[id: ()] => { PanelTab(ComponentId::Vcs) }
     request_panel: RequestPanel[id: ()] => {
         PanelList(ComponentId::Vcs),

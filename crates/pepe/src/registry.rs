@@ -188,11 +188,12 @@ macro_rules! view_types {
             OpenMenu: open_menu = crate::popup::view::OpenMenu;
             QueryWorks: query_works = crate::exec::view::QueryWorks;
             Works: works = crate::exec::view::Works;
-            ExitPending: exit_pending = crate::unsaved_changes::view::ExitPending;
             LanguageServer: language_server = crate::servers::view::LanguageServer;
             ServerActivity: server_activity = crate::servers::view::ServerActivity;
             Environment: environment = crate::requirements::view::Environment;
             Notice: notice = crate::status::view::Notice;
+            StatusParts: status_parts = crate::status::view::StatusParts;
+            StandingNotice: standing_notice = crate::status::view::StandingNotice;
             ViewerContent: viewer_content = crate::viewers::view::ViewerContent;
             BranchLabel: branch_label = crate::vcs::view::BranchLabel;
             BlameColumn: blame_column = crate::vcs::view::BlameColumn;
@@ -213,7 +214,6 @@ macro_rules! view_types {
             SettingsWindow: settings_window = crate::settings_screen::view::SettingsWindow;
             SettingsKeys: settings_keys = crate::settings_screen::view::SettingsKeys;
             UpdateStatus: update_status = crate::updates::view::UpdateStatus;
-            UpdateNotice: update_notice = crate::updates::view::UpdateNotice;
             NewReleases: new_releases = crate::updates::view::NewReleases;
             #[cfg(test)] ActionCount: action_count = crate::scenarios::probes::ActionCount;
             #[cfg(test)] ObserverLog: observer_log = crate::scenarios::probes::ObserverLog;
@@ -265,7 +265,7 @@ pub enum AreaId {
     /// Экран вместо текста, пока файл открывается: клавиши правки не действуют.
     Opening,
     Status,
-    /// Список языков показанного файла над строкой статуса.
+    /// Список языков показанного файла: он стоит над строкой статуса.
     FileLanguages,
     FilesPanel,
     /// Дерево в панели файлов.

@@ -225,6 +225,37 @@ pub enum Phrase {
         page: usize,
         pages: usize,
     },
+    Number(usize),
+    /// Путь показанного файла от корня проекта, директории через " / ".
+    ShownPath(Arc<str>),
+    /// Язык текста и его работающий сервер.
+    LanguageIs {
+        language: Arc<str>,
+        server: Option<Arc<str>>,
+    },
+    EncodingIs(Arc<str>),
+    /// Перевод строки и отступ: табами или пробелами и его ширина.
+    TextLayout {
+        line_break: Arc<str>,
+        has_tabs: bool,
+        size: usize,
+    },
+    /// Строка и столбец курсора с единицы.
+    CaretAt {
+        line: usize,
+        column: usize,
+    },
+    /// Размер картинки, сведения о видео и масштаб в процентах.
+    PictureFacts {
+        width: usize,
+        height: usize,
+        video: Option<Arc<str>>,
+        percent: Option<usize>,
+    },
+    /// Вид содержимого, которое лежит в Git LFS.
+    ContentInLfs(Arc<str>),
+    /// Номер версии сам по себе: метка об обновлении.
+    VersionNumber(Arc<str>),
     Selected {
         chars: usize,
         lines: usize,

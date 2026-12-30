@@ -181,9 +181,9 @@
 +        ContentKind::Pdf => UiText::PictureUnreadable,
 
 # viewers.19.31 в строке статуса нет страницы PDF
-@ status/bar.rs
--            false => summary.with_viewer(file, views),
-+            false => summary,
+@ viewers/mod.rs
+-                StatusPart::new(StatusSlot::Position, Phrase::PageOf { page, pages })
++                StatusPart::new(StatusSlot::Position, Phrase::PageOf { page: page.min(0), pages: pages.min(0) })
 
 # viewers.19.32 место вида сменилось - видимое не просится
 @ viewers/mod.rs

@@ -2,7 +2,12 @@ use std::path::PathBuf;
 
 use pepe_lib::{config::settings::SettingsScope, lang::file_languages::FileRule};
 
-use crate::{exec::view::WorkId, system::ClipboardRead};
+use pepe_ui::draw::parts::StatusSlot;
+
+use crate::exec::{
+    ComponentId,
+    view::{Rect, WorkId},
+};
 
 /// Правило, которое добавили для показанного файла.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,8 +23,6 @@ pub struct AddedRule {
 pub enum StatusMsg {
     /// Правило языка, добавленное из строки статуса, записано.
     RuleAdded(AddedRule),
-    /// Содержимое буфера обмена для поиска в списке языков.
-    LanguagePasted(ClipboardRead),
     Show(String),
     /// Убрать сообщение.
     Clear,
@@ -35,4 +38,10 @@ pub enum StatusMsg {
 pub enum StatusEvent {
     /// Пользователь просит остановить работу; останавливает её компонент, который её ведёт.
     StopChosen(WorkId),
+    /// Нажаты сведения `slot`, которые публикует `component`; `place` - их место в окне.
+    PartChosen {
+        component: ComponentId,
+        slot: StatusSlot,
+        place: Rect,
+    },
 }

@@ -1,8 +1,6 @@
-//! Строка статуса: сообщение, значок идущей работы, сведения о показанном тексте, список языков
-//! над ней и уведомление о правиле языка.
+//! Строка статуса: сообщение, значок идущей работы и сведения, которые публикуют другие компоненты, а
+//! ещё уведомление о правиле языка. Раскладывает и рисует строку `StatusBarLayout`.
 
-mod bar;
-mod languages;
 pub mod msg;
 mod rule_toast;
 pub mod view;
@@ -10,56 +8,47 @@ mod work_log;
 
 use std::{path::PathBuf, time::Instant};
 
-use bar::Bar;
-use languages::{FileLanguageList, LANGUAGES_AREA};
 use msg::{StatusEvent, StatusMsg};
 use pepe_lib::infra::{log, panics::internal_error};
 use pepe_ui::{
     draw::{
-        DrawList, UiStyle,
-        parts::{Painter, Tone},
+        self, DrawList, UiStyle,
+        parts::{
+            Painter, StatusBarLayout, StatusBarView, StatusNotice, StatusPart, StatusSpot,
+            StatusWork, Tone,
+        },
     },
-    text::{Phrase, UiText, t},
+    text::{UiText, t},
 };
 use rule_toast::{RULE_TOAST, RuleToast};
 use view::{
-    NOTICE_LIFETIME, Notice, NoticeView, RULE_TOAST_TIME, STATUS_AREA, next_spinner_frame,
-    shown_work, spinner_frame, works,
+    NOTICE_LIFETIME, Notice, NoticeView, RULE_TOAST_TIME, STATUS_AREA, StandingNotice,
+    StandingNoticeView, StandingRank, next_spinner_frame, shown_parts, shown_work, spinner_frame,
+    standing_notice, works,
 };
 use work_log::LoggedWork;
 
 use crate::{
-    disk::{
-        msg::{DiskEvent, DiskMsg, SaveFailure},
-        view::PendingWrite,
-    },
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{
-            Action, Button, CursorIcon, HitInfo, HitSpot, Input, PointerCapture, TooltipContent,
-            TooltipText,
-        },
+        input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input, TooltipContent, TooltipText},
         view::{Area, AreaId, AreaKind, AreaView, Place, PlaceId, Point, Rect, WorkId},
         views_from_state,
     },
     highlighting::msg::HighlightingEvent,
     texts::msg::{OpenParams, TextsEvent, TextsMsg},
-    unsaved_changes::view::{ExitPending, ExitPendingView},
-    updates::msg::UpdatesMsg,
+    widget::with_measuring_pen,
 };
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
 const NOTICE_DEADLINE: &str = "конец сообщения";
 const TOAST_DEADLINE: &str = "конец уведомления о правиле";
-const LIST_DEADLINE: &str = "движение списка языков";
 
-/// Что показать: сообщение, а если его нет - неудавшуюся запись. Она видна, пока записи не
-/// удадутся.
+/// Сообщение, которое показывает строка.
 #[derive(Default)]
 struct StatusMessages {
     notice: Option<NoticeView>,
-    save_failures: Vec<(PathBuf, SaveFailure)>,
 }
 
 struct StatusArea;
@@ -67,12 +56,8 @@ struct StatusArea;
 pub struct Status {
     messages: TrackedMap<StatusMessages>,
     area: TrackedMap<StatusArea>,
-    /// Раскрытый список языков показанного файла.
-    languages: TrackedMap<FileLanguageList>,
     /// Уведомление о добавленном правиле языка.
     rule_toast: TrackedMap<RuleToast>,
-    /// Ошибки записей, которые ещё идут.
-    write_failures: Vec<(PathBuf, SaveFailure)>,
     /// С какого времени без перерыва показан значок работы: от него считаются кадры вращения.
     indicator_since: Option<Instant>,
     journal: Option<PathBuf>,
@@ -93,10 +78,6 @@ pub struct Status {
 views_from_state! { Status {
     messages: StatusMessages[id: ()] => { Notice(id) }
     area: StatusArea[id: ()] => { Area(STATUS_AREA) }
-    languages: FileLanguageList[id: ()] => {
-        Area(LANGUAGES_AREA),
-        Place(PlaceId { area: LANGUAGES_AREA, .. }) = PlaceId::self_placed(LANGUAGES_AREA),
-    }
     rule_toast: RuleToast[id: ()] => {
         Area(RULE_TOAST),
         Place(PlaceId { area: RULE_TOAST, .. }) = PlaceId::self_placed(RULE_TOAST),
@@ -105,33 +86,24 @@ views_from_state! { Status {
 
 impl ComputeView<Notice> for StatusMessages {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<NoticeView> {
-        let exit_notice = views.read::<ExitPending>(&()).map(|awaited| NoticeView {
-            text: t(match awaited {
-                ExitPendingView::Files => UiText::WindowClosesAfterSave,
-                ExitPendingView::Git => UiText::WindowClosesAfterGit,
-            })
-            .into(),
-            tone: Tone::Plain,
-        });
-        let write_failure = || {
-            let (path, failure) = self.save_failures.first()?;
-            let first = failure.of(path).text;
-            let text = match self.save_failures.len() {
-                1 => first.to_string(),
-                count => {
-                    let first = first.into();
+        let standing = {
+            let ids: Vec<_> = views.ids::<StandingNotice>().collect();
+            for id in ids {
+                views.read::<StandingNotice>(id);
+            }
 
-                    Phrase::NotWrittenFiles { first, count }.to_string()
-                }
-            };
-            let tone = Tone::Error;
-
-            Some(NoticeView { text, tone })
+            standing_notice(&views.views())
         };
+        let shown = |notice: &StandingNoticeView| NoticeView {
+            text: notice.text.to_string(),
+            tone: notice.tone,
+        };
+        let is_above = |notice: &&StandingNoticeView| notice.rank == StandingRank::AboveNotices;
+        let above = standing.as_ref().filter(is_above);
 
-        exit_notice
+        (above.map(shown))
             .or_else(|| self.notice.clone())
-            .or_else(write_failure)
+            .or_else(|| standing.as_ref().map(shown))
     }
 }
 
@@ -146,9 +118,7 @@ impl Default for Status {
         Status {
             messages: TrackedMap::with_initial([((), StatusMessages::default())]),
             area: TrackedMap::with_initial([((), StatusArea)]),
-            languages: TrackedMap::default(),
             rule_toast: TrackedMap::default(),
-            write_failures: Vec::new(),
             indicator_since: None,
             journal: None,
             logged_work: None,
@@ -185,14 +155,6 @@ impl Status {
         }
     }
 
-    /// Все записи кончились: их ошибки сменяют прежние.
-    fn writes_finished(&mut self, cx: &mut Cx<Self>) {
-        let write_failures = std::mem::take(&mut self.write_failures);
-        if let Some(messages) = self.messages.get_mut(&(), cx) {
-            messages.save_failures = write_failures;
-        }
-    }
-
     /// Сменились идущие работы. Новая убирает сообщение о прошлой, если начата действием
     /// пользователя: о только что сделанном оно видно и рядом с работой, которую сделанное вызвало.
     fn works_changed(&mut self, cx: &mut Cx<Self>) {
@@ -205,31 +167,120 @@ impl Status {
         }
     }
 
-    /// Собирает строку на месте `rect` и передаёт её в `callback`.
+    /// Собирает то, что показывает строка на месте `rect`, раскладывает и передаёт в `callback`.
     fn with_bar<R>(
         &self,
         rect: Rect,
         now: Instant,
         views: &ViewReader,
-        callback: impl FnOnce(&Bar) -> R,
+        callback: impl FnOnce(&StatusBarView, &StatusBarLayout) -> R,
     ) -> R {
         let spinner_frame = spinner_frame(self.indicator_since.unwrap_or(now), now) as usize;
         let notice = views.read::<Notice>(&()).and_then(Option::as_ref);
-        let work = shown_work(views).map(|work| (work, spinner_frame));
+        let view = StatusBarView {
+            parts: shown_parts(views).map(|(_, part)| part).collect(),
+            notice: notice.map(|notice| StatusNotice {
+                text: &notice.text,
+                tone: notice.tone,
+                is_clickable: notice.text == internal_error(),
+            }),
+            work: shown_work(views).map(|work| StatusWork {
+                label: t(work.label),
+                look: work.look,
+                percent: work.percent,
+                spinner_frame,
+                can_stop: work.can_stop,
+            }),
+        };
+        let area = rect.area();
+        let layout = with_measuring_pen(views.style(), views.fonts(), |painter| {
+            StatusBarLayout::new(painter, &view, (area.width, area.height))
+        });
 
-        Bar::with(rect.area(), notice, work, views, callback)
+        callback(&view, &layout)
     }
+
+    /// Нажимаемая часть строки под точкой окна `at` и её место в окне.
+    fn spot_at(&self, at: Point, now: Instant, views: &ViewReader) -> Option<(StatusSpot, Rect)> {
+        let bar = views.place(&STATUS_AREA)?.1.rect;
+
+        self.with_bar(bar, now, views, |_, layout| {
+            let spot = layout.under((at.x - bar.x, at.y - bar.y))?;
+
+            Some((spot, window_rect(layout.rect(spot)?, bar)))
+        })
+    }
+
+    /// Нажата часть `spot`; сведения разбирает тот, кто их публикует.
+    fn press(&mut self, spot: HitSpot, cx: &mut Cx<Self>) {
+        let views = cx.views();
+        match spot {
+            HitSpot::StatusPart(slot) => {
+                let mut parts = shown_parts(&views);
+                let component = parts.find_map(|(component, part)| {
+                    let StatusPart { slot: it, .. } = part;
+
+                    (*it == slot).then_some(component)
+                });
+                let place = views.place(&STATUS_AREA).and_then(|(_, bar)| {
+                    self.with_bar(bar.rect, cx.now, &views, |_, layout| {
+                        Some(window_rect(layout.rect(StatusSpot::Part(slot))?, bar.rect))
+                    })
+                });
+                if let Some((component, place)) = component.zip(place) {
+                    cx.emit(StatusEvent::PartChosen {
+                        component,
+                        slot,
+                        place,
+                    });
+                }
+            }
+            HitSpot::StopWork => {
+                if let Some(work) = shown_work(&views).filter(|work| work.can_stop) {
+                    cx.emit(StatusEvent::StopChosen(work.id));
+                }
+            }
+            HitSpot::Notice => {
+                if let Some(path) = self.journal.clone() {
+                    let params = OpenParams {
+                        show: true,
+                        ..OpenParams::default()
+                    };
+                    cx.send(TextsMsg::Open {
+                        path,
+                        at: None,
+                        params,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Место `rect`, отсчитанное от угла строки `bar`, в окне.
+fn window_rect(rect: draw::Rect, bar: Rect) -> Rect {
+    Rect::new(
+        bar.x + f64::from(rect.left),
+        bar.y + f64::from(rect.top),
+        f64::from(rect.width),
+        rect.height as f64,
+    )
+}
+
+fn spot_of(hit: HitSpot) -> Option<StatusSpot> {
+    Some(match hit {
+        HitSpot::Notice => StatusSpot::Notice,
+        HitSpot::WorkIndicator => StatusSpot::Work,
+        HitSpot::StopWork => StatusSpot::StopWork,
+        HitSpot::StatusPart(slot) => StatusSpot::Part(slot),
+        _ => return None,
+    })
 }
 
 impl Component for Status {
     const ID: ComponentId = ComponentId::Status;
-    const WATCHES: &'static [ViewTypeId] = &[
-        ViewTypeId::PendingWrite,
-        ViewTypeId::QueryWorks,
-        ViewTypeId::Works,
-        ViewTypeId::ShownFiles,
-        ViewTypeId::Text,
-    ];
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::QueryWorks, ViewTypeId::Works];
     type Msg = StatusMsg;
     type Event = StatusEvent;
 
@@ -237,7 +288,6 @@ impl Component for Status {
         match msg {
             StatusMsg::Clear => self.clear_notice(cx),
             StatusMsg::RuleAdded(added_rule) => self.show_added_rule(added_rule, cx),
-            StatusMsg::LanguagePasted(clipboard) => self.language_pasted(clipboard, cx),
             StatusMsg::Show(text) => self.show_notice(text, Tone::Plain, cx),
             StatusMsg::Fail(text) => self.show_notice(text, Tone::Error, cx),
             StatusMsg::Done(text) => self.show_notice(text, Tone::Done, cx),
@@ -271,27 +321,12 @@ impl Component for Status {
             Event::Highlighting(HighlightingEvent::Failed(text)) => {
                 self.show_notice(text.clone(), Tone::Error, cx)
             }
-            Event::Disk(DiskEvent::Written {
-                path,
-                failure: Some(failure),
-            }) => {
-                failure.of(path).log_detail();
-                self.write_failures.push((path.clone(), failure.clone()));
-            }
             _ => {}
         }
     }
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
-            ViewId::PendingWrite(_) if cx.ids::<PendingWrite>().next().is_none() => {
-                self.writes_finished(cx)
-            }
-            // Файл пишется снова: чем кончится эта запись, важнее прежней ошибки.
-            ViewId::PendingWrite(path) if cx.read::<PendingWrite>(path).is_some() => {
-                self.write_failures
-                    .retain(|(failed_path, _)| failed_path != path);
-            }
             ViewId::QueryWorks(()) | ViewId::Works(_) => {
                 self.works_changed(cx);
                 let shown_at = shown_work(&cx.views()).map(|_| cx.now);
@@ -301,66 +336,19 @@ impl Component for Status {
                     self.log_work(cx.now, &cx.views());
                 }
             }
-            ViewId::ShownFiles(()) | ViewId::Text(_) => self.sync_languages(cx),
             _ => {}
         }
     }
 
-    /// Нажатие на сообщение о внутренней ошибке открывает журнал, на язык - список языков, на
-    /// кодировку - её меню, на метку об обновлении - его плашку.
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        match area {
-            AreaId::FileLanguages => return self.languages_input(input, cx),
-            AreaId::Toasts => return self.rule_toast_input(input, cx),
+        match input {
+            _ if *area == AreaId::Toasts => self.rule_toast_input(input, cx),
+            Input::Pointer {
+                button: Button::Left,
+                spot,
+                ..
+            } => self.press(spot, cx),
             _ => {}
-        }
-        let Input::Pointer {
-            button: Button::Left,
-            spot,
-            ..
-        } = input
-        else {
-            return;
-        };
-        if spot == HitSpot::Language {
-            return self.open_languages(cx);
-        }
-        if spot == HitSpot::Encoding {
-            let bar_rect = cx.views().place(&STATUS_AREA).map(|(_, place)| place.rect);
-            let item_rect = bar_rect.and_then(|rect| {
-                self.with_bar(rect, cx.now, &cx.views(), |bar| bar.item_rect(spot))
-            });
-            if let Some(rect) = item_rect {
-                let at = Point {
-                    x: rect.x,
-                    y: rect.y + cx.style().line() as f64,
-                };
-                cx.send(DiskMsg::Encoding { at });
-            }
-            return;
-        }
-        if spot == HitSpot::StopWork {
-            if let Some(work) = shown_work(&cx.views()).filter(|work| work.can_stop) {
-                cx.emit(StatusEvent::StopChosen(work.id));
-            }
-            return;
-        }
-        if spot == HitSpot::UpdateMark {
-            return cx.send(UpdatesMsg::ToggleCard);
-        }
-        if spot != HitSpot::Notice {
-            return;
-        }
-        if let Some(path) = self.journal.clone() {
-            let params = OpenParams {
-                show: true,
-                ..OpenParams::default()
-            };
-            cx.send(TextsMsg::Open {
-                path,
-                at: None,
-                params,
-            });
         }
     }
 
@@ -371,42 +359,36 @@ impl Component for Status {
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
-        match area {
-            AreaId::FileLanguages => return self.languages_hit_test(at, now, views),
-            AreaId::Toasts => return self.rule_toast_hit_test(at, views),
-            _ => {}
+        if *area == AreaId::Toasts {
+            return self.rule_toast_hit_test(at, views);
         }
-        let bar_rect = views.place(&STATUS_AREA).map(|(_, place)| place.rect);
-        let spot = bar_rect.and_then(|rect| {
-            self.with_bar(rect, now, views, |bar| {
-                let spot = bar.hit_spot(at)?;
-
-                Some((spot, bar.item_rect(spot)))
-            })
-        });
-
-        let hit_info = match spot {
+        let hit_info = match self.spot_at(at, now, views) {
             // Ход работы только показывает: останавливает её крестик.
-            Some((HitSpot::WorkIndicator, _)) => HitInfo {
+            Some((StatusSpot::Work, _)) => HitInfo {
                 spot: HitSpot::WorkIndicator,
                 ..HitInfo::default()
             },
-            Some((HitSpot::StopWork, place)) => HitInfo {
+            Some((StatusSpot::StopWork, anchor)) => HitInfo {
                 spot: HitSpot::StopWork,
                 cursor_icon: CursorIcon::Pointer,
                 keeps_focus: true,
-                tooltip: place.map(|anchor| TooltipContent {
+                tooltip: Some(TooltipContent {
                     text: TooltipText::Text(t(UiText::StopWork).into()),
                     anchor,
                 }),
                 ..HitInfo::default()
             },
-            // Если список языков или меню кодировки уже открыты, нажатие туда же закрывает их.
-            Some((spot, _)) => HitInfo {
-                action: matches!(spot, HitSpot::Language | HitSpot::Encoding)
-                    .then_some(Action::Menu),
+            Some((StatusSpot::Notice, _)) => HitInfo {
+                spot: HitSpot::Notice,
                 cursor_icon: CursorIcon::Pointer,
-                spot,
+                ..HitInfo::default()
+            },
+            // Если список или меню, которое часть открывает, уже раскрыто, нажатие туда же
+            // закрывает его.
+            Some((StatusSpot::Part(slot), _)) => HitInfo {
+                action: Some(Action::Menu),
+                cursor_icon: CursorIcon::Pointer,
+                spot: HitSpot::StatusPart(slot),
                 ..HitInfo::default()
             },
             None => HitInfo::default(),
@@ -425,9 +407,16 @@ impl Component for Status {
         out: &mut DrawList,
     ) {
         match area {
-            AreaId::FileLanguages => self.languages_paint(now, (style, views), out),
             AreaId::Toasts => self.rule_toast_paint(rect, (style, views), out),
-            _ => self.with_bar(rect, now, views, |bar| bar.paint(out)),
+            _ => {
+                let hovered = views.hovered_spot(&STATUS_AREA).and_then(spot_of);
+                let fonts = views.fonts();
+                self.with_bar(rect, now, views, |view, layout| {
+                    Painter { out, style, fonts }.part(rect.area(), |painter| {
+                        layout.paint(painter, view, hovered);
+                    });
+                });
+            }
         }
     }
 
@@ -460,20 +449,14 @@ impl Component for Status {
             redraw: RedrawNeed::Nothing,
             name: TOAST_DEADLINE,
         });
-        let list = self.languages_animation_end(now).map(|at| Deadline {
-            at,
-            redraw: RedrawNeed::UntilDeadline,
-            name: LIST_DEADLINE,
-        });
 
-        Deadline::nearest([spinner, notice, toast, list])
+        Deadline::nearest([spinner, notice, toast])
     }
 
-    /// Убирает сообщение; ошибки записей остаются.
+    /// Убирает сообщение.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Status {
             messages: std::mem::take(&mut self.messages),
-            write_failures: std::mem::take(&mut self.write_failures),
             journal: self.journal.take(),
             works: std::mem::take(&mut self.works),
             ..Status::default()

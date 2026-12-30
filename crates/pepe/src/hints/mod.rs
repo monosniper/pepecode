@@ -39,6 +39,7 @@ use crate::{
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    panes::view::current_text,
     panes::view::text_area,
     popup::view::OpenMenu,
     servers::{
@@ -49,7 +50,7 @@ use crate::{
     system::ServerAnswer,
     texts::{
         msg::TextsEvent,
-        view::{Decorations, HoveredChar, Text, Viewport, current_text},
+        view::{Decorations, HoveredChar, Text, Viewport},
     },
 };
 use breadcrumbs::BreadcrumbsBar;

@@ -11,7 +11,7 @@ use pepe_lib::{
 use pepe_ui::text::{Phrase, UiText, shown};
 
 use super::{
-    Disk, LastWrite, PendingWriteState, SavedContent,
+    Disk, LastWrite, SavedContent,
     msg::{DiskEvent, DiskMsg, Overwrite, SaveFailure, SavedAs, WriteResult},
     write_snapshot,
 };
@@ -160,8 +160,7 @@ impl Disk {
             stamp: None,
         };
         self.last_writes.insert(target.clone(), last_write);
-        self.pending_writes
-            .insert(source.clone(), PendingWriteState { revision }, cx);
+        self.write_started(source.clone(), revision, cx);
         let query = Query::new(WorkQueue::Writes, move |system| {
             let is_new = matches!(system.stamp(snapshot.path()), Ok(None));
             let result = write_snapshot(system, &snapshot, Overwrite::default(), None);
@@ -219,6 +218,9 @@ impl Disk {
             path: source,
             revision,
         };
+        if let Some(failure) = &failure {
+            self.write_failed(&target, failure);
+        }
         if failure.is_some() {
             self.texts_to_place.clear();
             cx.emit(DiskEvent::Written {

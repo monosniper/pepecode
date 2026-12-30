@@ -15,8 +15,8 @@ use crate::{
     popup::view::Dialog,
     session::view::SAVE_INTERVAL,
     status::view::STATUS_AREA,
+    status::view::StandingNotice,
     texts::view::{Caret, Text},
-    unsaved_changes::view::ExitPending,
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
@@ -398,7 +398,10 @@ fn refused_dialog_drops_the_waiting_exit() {
         h.answer_save_dialog(Ok(None));
         h.key("Enter");
         h.settle();
-        assert!(h.see::<ExitPending>(&()).is_none());
+        assert!(
+            h.see::<StandingNotice>(&ComponentId::UnsavedChanges)
+                .is_none()
+        );
         assert_eq!(h.notice(), None);
         assert!(!h.exec.should_close());
         assert_eq!(h.on_disk("a.rs"), "xalpha\n");

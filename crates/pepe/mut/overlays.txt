@@ -7,8 +7,8 @@
 
 # overlays.05 кодировка при её меню открывает его заново
 @ status/mod.rs
--                action: matches!(spot, HitSpot::Language | HitSpot::Encoding)
-+                action: matches!(spot, HitSpot::Language)
+-                action: Some(Action::Menu),
++                action: (slot == pepe_ui::draw::parts::StatusSlot::Language).then_some(Action::Menu),
 
 # overlays.08 строку с фокусом не спрашивают
 @ exec/input/pointer.rs
