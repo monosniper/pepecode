@@ -46,8 +46,8 @@ struct CapturedPointer {
     last_autoscroll: Option<Instant>,
 }
 
-/// Место нажатия, по которому считают щелчки: область и `HitInfo::click_group`.
-type ClickTarget = (AreaKey, (usize, usize));
+/// Место нажатия, по которому считают щелчки: область, `HitInfo::click_group` и кнопка.
+type ClickTarget = (AreaKey, (usize, usize), Button);
 
 /// Окошко, мимо которого приходится нажатие.
 struct OverlayAbove {
@@ -358,7 +358,8 @@ impl Exec {
     /// Отправляет нажатие владельцу области под точкой.
     fn deliver_press(&mut self, (area, hit): (AreaKey, HitInfo), at: Point, button: Button) {
         let spot = hit.spot;
-        let clicks = (self.pointer).count_click(self.now, (area.clone(), hit.click_group), spot);
+        let target = (area.clone(), hit.click_group, button);
+        let clicks = (self.pointer).count_click(self.now, target, spot);
         if button == Button::Left {
             self.pointer.pressed = Some((area.clone(), spot, at));
         }
@@ -598,5 +599,25 @@ impl Exec {
                 Input::FocusChild(child.clone()),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::view::EDITOR;
+
+    /// Правый и сразу за ним левый щелчок в одно место - два разных, а не двойной.
+    #[test]
+    fn clicks_of_different_buttons_are_not_one_double_click() {
+        let mut pointer = PointerState::default();
+        let now = Instant::now();
+        let mut click = |button| {
+            let target = (EDITOR, (0, 0), button);
+
+            pointer.count_click(now, target, HitSpot::Unnamed)
+        };
+        assert_eq!(click(Button::Right), 1);
+        assert_eq!([click(Button::Left), click(Button::Left)], [1, 2]);
     }
 }
