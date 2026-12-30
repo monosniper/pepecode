@@ -150,7 +150,7 @@ pub enum HitSpot {
     /// Место вкладки "Изменения".
     Changes(ChangesSpot),
     /// Место окошка с выводом git.
-    GitOutput(OutputSpot),
+    Output(OutputSpot),
     /// Кнопка или ссылка плашки обновления.
     UpdateCard(UpdateCardSpot),
     /// Кнопка окошка по её номеру.

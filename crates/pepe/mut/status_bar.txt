@@ -39,12 +39,11 @@
 -        });
 +        let _ = (from, to, cause);
 
-# status_bar.7.08 сообщение переживает команду тексту
+# status_bar.7.08 ошибка переживает действие пользователя
 @ status/mod.rs
-             Event::Texts(TextsEvent::CommandDone { is_jump: false, .. } | TextsEvent::Saving)
-                 if !self.shows_internal_error =>
-             {
--                self.clear_notice(cx);
+                 if self.notice_ends_at.is_none() {
+-                    self.clear_notice(cx);
+                 }
 
 # status_bar.7.09 нажатие по сообщению журнала не открывает
 @ status/mod.rs
@@ -110,9 +109,9 @@
 
 # status_bar.7.20 отказ записи важнее сообщения
 @ status/mod.rs
--            .or_else(|| self.notice.clone())
+-            .or(own)
              .or_else(|| standing.as_ref().map(shown))
-+            .or_else(|| self.notice.clone())
++            .or(own)
 
 # status_bar.7.21 сообщение важнее закрытия окна
 @ unsaved_changes/mod.rs
@@ -121,10 +120,9 @@
 
 # status_bar.7.22 отказ подсветки не показан
 @ status/mod.rs
--            Event::Highlighting(HighlightingEvent::Failed(text)) => {
--                self.show_notice(text.clone(), Tone::Error, cx)
-+            Event::Highlighting(HighlightingEvent::Failed(_)) => {
-             }
+             Event::Highlighting(HighlightingEvent::Failed(text)) => {
+-                cx.send(StatusMsg::Fail(text.clone()));
++                let _ = text;
 
 # status_bar.7.23 паника кода вне компонентов не показана
 @ status/mod.rs
@@ -133,8 +131,8 @@
 
 # status_bar.7.26 нажимается любое сообщение
 @ status/mod.rs
--                is_clickable: notice.text == internal_error(),
-+                is_clickable: true,
+-                    is_clickable: notice.detail.is_some(),
++                    is_clickable: true,
 
 # status_bar.7.27 файл не открылся молча
 @ texts/files.rs
@@ -198,14 +196,14 @@
 +            size: if has_tabs { tab_width.min(4) } else { size },
 
 # status_bar.8.01 ошибка гаснет сама
-@ status/mod.rs
--            Tone::Error => None,
-+            Tone::Error => Some(cx.now + NOTICE_LIFETIME),
+@ status/view.rs
+-        Tone::Warning | Tone::Error => Placement::BarUntilInput,
++        Tone::Warning | Tone::Error => Placement::Bar(NOTICE_LIFETIME),
 
 # status_bar.8.02 сообщение не гаснет
-@ status/mod.rs
--            Tone::Plain | Tone::Done => Some(cx.now + NOTICE_LIFETIME),
-+            Tone::Plain | Tone::Done => Some(cx.now + NOTICE_LIFETIME * 100),
+@ status/view.rs
+-        Tone::Plain | Tone::Done => Placement::Bar(NOTICE_LIFETIME),
++        Tone::Plain | Tone::Done => Placement::Bar(NOTICE_LIFETIME * 100),
 
 # status_bar.8.03 новая работа не убирает сообщения о прошлой
 @ status/mod.rs
@@ -213,12 +211,12 @@
 
 # status_bar.8.04 сообщение убирает и работа, начатая не пользователем
 @ status/mod.rs
--        if has_started && self.is_notice_past {
-+        if has_started {
+-        if !started.is_empty() && self.is_notice_past {
++        if !started.is_empty() {
 
 # status_bar.8.05 сообщение убирает и конец работы
 @ status/mod.rs
--        if has_started && self.is_notice_past {
+-        if !started.is_empty() && self.is_notice_past {
 +        if self.is_notice_past {
 
 # status_bar.8.06 работу останавливает нажатие на её подпись
@@ -245,3 +243,41 @@
 @ ../../ui/src/draw/parts/status.rs
 -        let request = text_of(StatusSlot::Request).map_or((left, left), |request| {
 +        let request = text_of(StatusSlot::Request).filter(|_| view.notice.is_none()).map_or((left, left), |request| {
+
+# status_bar.9.01 уведомлением становится любая ошибка
+@ status/view.rs
+-        _ if !notice.actions.is_empty() => Placement::Toast,
++        _ if !notice.actions.is_empty() || notice.detail.is_some() => Placement::Toast,
+
+# status_bar.9.02 новое сообщение о том же деле встаёт рядом с прежним
+@ status/mod.rs
+-        self.withdraw(|origin| *origin == notice.origin, cx);
+
+# status_bar.9.03 дела с разными файлами - одно дело
+@ status/mod.rs
+-        self.withdraw(|origin| *origin == notice.origin, cx);
++        self.withdraw(|origin| origin.deed == notice.origin.deed, cx);
+
+# status_bar.9.04 начавшаяся работа не убирает уведомления о себе
+@ status/mod.rs
+-        self.withdraw(|origin| started.contains(origin), cx);
+
+# status_bar.9.05 показывающее действие закрывает уведомление
+@ status/toasts.rs
+-        if !action.keeps_notice {
++        if true {
+
+# status_bar.9.06 подробности пропадают с сообщением
+@ status/mod.rs
+     fn clear_notice(&mut self, cx: &mut Cx<Self>) {
++        self.last_detail = None;
+
+# status_bar.9.07 уведомления переходят в другой проект
+@ status/mod.rs
+         self.project = project;
+-        self.withdraw(|_| true, cx);
+
+# status_bar.9.08 окошко с выводом переходит в другой проект
+@ status/mod.rs
+-        self.output.remove(&(), cx);
+         self.last_detail = None;

@@ -25,7 +25,7 @@ use crate::{
     disk::msg::DiskEvent,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
-        TrackedMap, TrackingReader, UserInputKind, ViewId, ViewReader, ViewTypeId, view::Project,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId, view::Project,
         views_from_state,
     },
     file_ops::msg::FileOpsEvent,
@@ -379,7 +379,7 @@ impl Component for Diag {
             Event::Texts(TextsEvent::PointerMoved(pointer)) => {
                 self.pointer_moved(pointer.as_ref(), cx)
             }
-            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => {
+            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => {
                 _ = self.hovered_problem.remove(&(), cx)
             }
             Event::FileOps(FileOpsEvent::Moved { old, .. }) => self.files_moved(old, cx),

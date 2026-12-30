@@ -14,7 +14,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::{Icon, parts::ToastTone},
+    draw::{Icon, parts::Tone},
     text::{Phrase, UiText},
 };
 
@@ -209,7 +209,7 @@ impl Vcs {
         let toast = ToastState {
             topic: ToastTopic::NewCommits,
             icon: Icon::ArrowDown,
-            tone: ToastTone::Info,
+            tone: Tone::Plain,
             title: ToastTitle::NewCommits { number, count },
             note: ToastNote::Text(last),
             actions: vec![ToastAction::RefreshRequest],

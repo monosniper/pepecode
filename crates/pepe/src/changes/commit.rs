@@ -22,11 +22,11 @@ use crate::{
         Popup,
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
-    status::msg::StatusMsg,
+    status::msg::{OutputAction, ShownOutput, StatusMsg},
     system::{ClipboardRead, System, UserResult},
     vcs::{
         Vcs,
-        msg::{GitWrite, OutputAction, OutputState, VcsMsg, WriteResult},
+        msg::{GitWrite, VcsMsg, WriteResult},
     },
 };
 
@@ -206,14 +206,14 @@ impl Changes {
             Reply::Withdrawn | Reply::ServiceReset => return,
         };
         let Some(seconds) = seconds else {
-            let state = OutputState::of_git(UiText::CommitFailed, &log);
+            let output = ShownOutput::new(UiText::CommitFailed, log);
 
-            return cx.send(VcsMsg::ShowOutput(state));
+            return cx.send(StatusMsg::ShowOutput(output));
         };
         self.refused_commit = Some(request);
         let action = |label, make_msg| OutputAction { label, make_msg };
-        cx.send(VcsMsg::ShowOutput(OutputState {
-            detail: Phrase::Lasted(seconds).to_string(),
+        cx.send(StatusMsg::ShowOutput(ShownOutput {
+            aside: Some(Phrase::Lasted(seconds).into()),
             note: Some(UiText::CommitKept),
             actions: vec![
                 action(UiText::RepeatCommit, || {
@@ -229,7 +229,7 @@ impl Changes {
                     .into()
                 }),
             ],
-            ..OutputState::of_git(UiText::CommitRefusedByHook, &log)
+            ..ShownOutput::new(UiText::CommitRefusedByHook, log)
         }));
     }
 

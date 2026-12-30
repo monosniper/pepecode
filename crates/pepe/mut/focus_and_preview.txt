@@ -86,4 +86,3 @@
 @ files/mod.rs
 -            Input::Wheel { delta, phase, .. } if *area == AreaId::FilesPanel => {
 +            Input::Wheel { delta, phase, .. } if *area == AreaId::CollapsedPanel => {
-

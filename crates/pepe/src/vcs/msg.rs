@@ -16,15 +16,12 @@ use pepe_lib::{
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use pepe_ui::{
-    draw::parts::WorkLook,
-    text::{UiText, t},
-};
+use pepe_ui::{draw::parts::WorkLook, text::UiText};
 
 use super::view::{ReviewedCommit, ReviewedFile};
 use crate::{
     exec::{
-        Msg, QuestionId, Reply, Responder,
+        QuestionId, Reply, Responder,
         view::{OpenCause, WorkId},
         work::Answer,
     },
@@ -137,8 +134,6 @@ pub enum VcsMsg {
     StopWrite,
     /// Пришло, не прервано ли прежнее обновление ветки; после ответа делается само действие.
     UpdateChecked(Box<BranchChange>, Answer<Option<Box<UnfinishedUpdate>>>),
-    /// Показать вывод программы окошком.
-    ShowOutput(OutputState),
     /// Показать, что уйдёт на сервер, и отправить.
     Push,
     PushPlanned(Answer<Result<PushPlan, String>>),
@@ -433,35 +428,6 @@ pub enum RemoteQuestion {
     FinishUpdate(Box<UnfinishedUpdate>, Box<BranchChange>),
     /// Коммиты сервера только показаны.
     ServerCommits,
-}
-
-/// Действие окошка: надпись и сообщение, которое оно шлёт.
-#[derive(Debug)]
-pub struct OutputAction {
-    pub label: UiText,
-    pub make_msg: fn() -> Msg,
-}
-
-/// Что показать в окошке вывода.
-#[derive(Debug)]
-pub struct OutputState {
-    pub title: String,
-    pub detail: String,
-    pub lines: Vec<String>,
-    pub note: Option<UiText>,
-    pub actions: Vec<OutputAction>,
-}
-
-impl OutputState {
-    pub fn of_git(title: UiText, log: &str) -> Self {
-        OutputState {
-            title: t(title).into(),
-            detail: String::new(),
-            lines: log.lines().map(str::to_owned).collect(),
-            note: None,
-            actions: Vec::new(),
-        }
-    }
 }
 
 /// О чём спрашивает окошко про ветку.

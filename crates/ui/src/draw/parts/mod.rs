@@ -148,7 +148,7 @@ pub use tabs::{
 };
 pub use text_box::TextBoxLayout;
 pub use title_bar::TitleBar;
-pub use toast::{Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout};
+pub use toast::{Toast, ToastButton, ToastSpot, ToastsLayout};
 pub use tooltip_card::{CardLine, CardTone, TooltipCard};
 pub use update::{
     UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone, VISIBLE_CHANGES,

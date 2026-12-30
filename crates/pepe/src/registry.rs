@@ -32,6 +32,7 @@ use crate::{
     search::msg::{GrepStart, SearchMsg},
     session::msg::SessionMsg,
     settings_screen::msg::SettingsScreenMsg,
+    status::msg::StatusMsg,
     symbol_rename::msg::SymbolRenameMsg,
     texts::{
         msg::TextsMsg,
@@ -191,7 +192,7 @@ macro_rules! view_types {
             LanguageServer: language_server = crate::servers::view::LanguageServer;
             ServerActivity: server_activity = crate::servers::view::ServerActivity;
             Environment: environment = crate::requirements::view::Environment;
-            Notice: notice = crate::status::view::Notice;
+            BarNotice: bar_notice = crate::status::view::BarNotice;
             StatusParts: status_parts = crate::status::view::StatusParts;
             StandingNotice: standing_notice = crate::status::view::StandingNotice;
             ViewerContent: viewer_content = crate::viewers::view::ViewerContent;
@@ -258,10 +259,10 @@ pub enum AreaId {
     Tooltip,
     /// Плашка обновления редактора.
     UpdateCard,
-    /// Уведомления в углу окна: git и форматирования.
+    /// Уведомления в углу окна.
     Toasts,
-    /// Окошко с выводом git.
-    GitOutput,
+    /// Окошко с выводом программы или подробностями сообщения.
+    Output,
     /// Экран вместо текста, пока файл открывается: клавиши правки не действуют.
     Opening,
     Status,
@@ -453,6 +454,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::CodeNextChange => ChangesMsg::Jump(1).into(),
         KeyAction::CodePrevChange => ChangesMsg::Jump(-1).into(),
         KeyAction::ViewPreview => PreviewMsg::Toggle.into(),
+        KeyAction::ErrorDetails => StatusMsg::ShowLastDetail.into(),
         KeyAction::SettingsOpen | KeyAction::SettingsConnections => {
             let connections = key_action == KeyAction::SettingsConnections;
 

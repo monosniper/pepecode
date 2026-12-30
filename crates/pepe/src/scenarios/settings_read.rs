@@ -29,6 +29,7 @@ use crate::{
     popup::view::OpenMenu,
     search::view::TYPING_DELAY,
     settings_screen::view::{SCREEN, SettingsKeys},
+    status::view::NOTICE_LIFETIME,
     system::ProjectMatches,
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -164,8 +165,8 @@ fn same_settings_text_is_applied_once() {
             .notice()
             .map(|(settings_text, _)| settings_text.to_owned());
         assert!(message.is_some(), "о неизвестной теме");
-        h.key("Down");
-        assert_eq!(h.notice(), None, "сообщение снято");
+        h.advance_and_wake(NOTICE_LIFETIME);
+        assert_eq!(h.notice(), None, "сообщение погасло");
         let settings_file = h.settings_file();
         let revision = |h: &Harness| h.see::<Text>(&settings_file).unwrap().revision();
         let initial_revision = revision(h);

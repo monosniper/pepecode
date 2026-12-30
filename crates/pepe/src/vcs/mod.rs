@@ -9,7 +9,6 @@ mod freshness;
 mod lfs;
 mod lines;
 pub mod msg;
-mod output;
 mod project;
 mod remote;
 mod request_panel;
@@ -76,7 +75,6 @@ use branches::{BRANCHES_AREA, Branches};
 use freshness::Freshness;
 use lfs::{FoundLfsPointers, Pull};
 use msg::{BranchChange, LocalBranches, RemoteAction, VcsMsg};
-use output::{OUTPUT_AREA, Output};
 use request_panel::RequestPanel;
 use requests::{REQUESTS_AREA, Requests};
 use review::Review;
@@ -176,7 +174,6 @@ pub struct Vcs {
     /// Окошко с именем новой или прежней ветки.
     branch_form: TrackedMap<BranchFormState>,
     /// Окошко с выводом git.
-    output: TrackedMap<Output>,
     /// Последний ответ git о состояниях файлов вместе с веткой и начатым действием.
     repository: TrackedMap<RepositoryView>,
     compared_commit: TrackedMap<ComparedCommitView>,
@@ -220,10 +217,6 @@ views_from_state! { Vcs {
     branch_form: BranchFormState[id: ()] => {
         Area(FORM_AREA),
         Place(PlaceId { area: FORM_AREA, parent: FORM_AREA }),
-    }
-    output: Output[id: ()] => {
-        Area(OUTPUT_AREA),
-        Place(PlaceId { area: OUTPUT_AREA, parent: OUTPUT_AREA }),
     }
     repository: RepositoryView[id: ()] => { Repository(id) }
     lfs_pointers: FoundLfsPointers[id: ()] => { LfsPointers(id) }
@@ -585,7 +578,6 @@ impl Component for Vcs {
             VcsMsg::ChangeStarted(number) => self.change_started(number, cx),
             VcsMsg::UpdateChecked(action, answer) => self.update_checked(*action, answer, cx),
             VcsMsg::StopWrite => self.stop_write(cx),
-            VcsMsg::ShowOutput(state) => self.show_output(state, cx),
             VcsMsg::Push => self.start_remote_action(RemoteAction::Push, cx),
             VcsMsg::PushPlanned(answer) => self.push_planned(answer, cx),
             VcsMsg::Update => self.start_remote_action(RemoteAction::Update, cx),
@@ -629,7 +621,6 @@ impl Component for Vcs {
             (AreaId::PanelList, input) => self.panel_input(input, cx),
             (AreaId::Requests, input) => self.requests_input(input, cx),
             (AreaId::Toasts, input) => self.toast_input(input, cx),
-            (AreaId::GitOutput, input) => self.output_input(input, cx),
             (AreaId::Modal, input) => self.form_input(input, cx),
             (
                 AreaId::Blame(_),
@@ -686,7 +677,6 @@ impl Component for Vcs {
             AreaId::PanelList => Some(self.panel_hit_test(at, now, views)),
             AreaId::Requests => self.requests_hit_test(at, now, views),
             AreaId::Toasts => self.toast_hit_test(at, views),
-            AreaId::GitOutput => self.output_hit_test(at, views),
             AreaId::Modal => self.form_hit_test(at, views),
             AreaId::Blame(path) => Some(self.column_hit_test(path, at, views)),
             _ => None,
@@ -708,7 +698,6 @@ impl Component for Vcs {
                 AreaId::PanelList => self.panel_paint(now, (style, views), out),
                 AreaId::Requests => self.requests_paint(now, (style, views), out),
                 AreaId::Toasts => self.toast_paint(rect, now, (style, views), out),
-                AreaId::GitOutput => self.output_paint(rect, now, (style, views), out),
                 AreaId::Modal => self.form_paint(rect, now, (style, views), out),
                 _ => {}
             }
@@ -788,8 +777,7 @@ impl Component for Vcs {
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let scroll_end = (self.branch_deadline(now))
             .or(self.panel_deadline(now))
-            .or(self.requests_deadline(now))
-            .or(self.output_deadline(now));
+            .or(self.requests_deadline(now));
         let scroll = scroll_end.map(|at| Deadline {
             at,
             redraw: RedrawNeed::UntilDeadline,

@@ -29,7 +29,6 @@ use crate::{
     },
     files::view::{PANEL, TREE, panel_list_area},
     layout::view::WINDOW_BACKGROUND,
-    status::view::Notice,
     system::{
         InfoRefusal, MergeRequest, Object, Observer, PreparedRequest, RequestHead, ReviewCopy,
         UserResult,
@@ -735,8 +734,7 @@ fn f7_without_changes_says_so() {
         h.work();
         h.key("F7");
         assert_eq!(caret_line(h, "a.txt"), 0);
-        let message = h.see::<Notice>(&()).cloned().flatten().map(|it| it.text);
-        assert_eq!(message.as_deref(), Some(t(UiText::NoChangedLines)));
+        assert_eq!(h.notice(), Some((t(UiText::NoChangedLines), Tone::Plain)));
     });
 }
 

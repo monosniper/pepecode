@@ -28,7 +28,7 @@ impl Exec {
         }
         self.begin();
         self.pointer.note_key();
-        self.announce_user_input(UserInputKind::Key);
+        self.announce_user_input(UserInputKind::Key, self.text_input_area());
         let is_composing = matches!(input, TextInput::Preedit(_)) && !is_empty;
         if let Some(area) = self.text_input_area() {
             // Перед подтверждением система не обязана стирать неподтверждённое.

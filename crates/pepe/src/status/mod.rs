@@ -1,15 +1,18 @@
-//! Строка статуса: сообщение, значок идущей работы и сведения, которые публикуют другие компоненты, а
-//! ещё уведомление о правиле языка. Раскладывает и рисует строку `StatusBarLayout`.
+//! Строка статуса: сообщение, значок идущей работы и сведения, которые публикуют другие компоненты.
+//! Раскладывает и рисует её `StatusBarLayout`. Сообщения, с которыми можно что-то сделать, стоят
+//! уведомлениями в углу окна, а подробности любого открывает окошко с выводом.
 
 pub mod msg;
-mod rule_toast;
+mod output;
+mod toasts;
 pub mod view;
 mod work_log;
 
 use std::{path::PathBuf, time::Instant};
 
-use msg::{StatusEvent, StatusMsg};
-use pepe_lib::infra::{log, panics::internal_error};
+use msg::{Detail, Notice, Origin, ShownOutput, StatusEvent, StatusMsg};
+use output::{OUTPUT_AREA, Output};
+use pepe_lib::infra::log;
 use pepe_ui::{
     draw::{
         self, DrawList, UiStyle,
@@ -18,13 +21,13 @@ use pepe_ui::{
             StatusWork, Tone,
         },
     },
-    text::{UiText, t},
+    text::{UiText, Wording, t},
 };
-use rule_toast::{RULE_TOAST, RuleToast};
+use toasts::Toasts;
 use view::{
-    NOTICE_LIFETIME, Notice, NoticeView, RULE_TOAST_TIME, STATUS_AREA, StandingNotice,
-    StandingNoticeView, StandingRank, next_spinner_frame, shown_parts, shown_work, spinner_frame,
-    standing_notice, works,
+    BarNotice, NoticeView, Placement, STATUS_AREA, StandingNotice, StandingNoticeView,
+    StandingRank, TOASTS_AREA, next_spinner_frame, placement, shown_parts, shown_work,
+    spinner_frame, standing_notice, works,
 };
 use work_log::LoggedWork;
 
@@ -33,22 +36,28 @@ use crate::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input, TooltipContent, TooltipText},
-        view::{Area, AreaId, AreaKind, AreaView, Place, PlaceId, Point, Rect, WorkId},
+        view::{Area, AreaId, AreaKind, AreaView, Place, PlaceId, Point, Project, Rect, WorkId},
         views_from_state,
     },
     highlighting::msg::HighlightingEvent,
-    texts::msg::{OpenParams, TextsEvent, TextsMsg},
+    texts::msg::{OpenParams, TextsMsg},
     widget::with_measuring_pen,
 };
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
 const NOTICE_DEADLINE: &str = "конец сообщения";
-const TOAST_DEADLINE: &str = "конец уведомления о правиле";
+const OUTPUT_DEADLINE: &str = "прокрутка окошка с выводом";
 
 /// Сообщение, которое показывает строка.
 #[derive(Default)]
 struct StatusMessages {
-    notice: Option<NoticeView>,
+    notice: Option<Notice>,
+}
+
+/// Подробности последнего сообщения, у которого они были: его самого уже может не быть.
+struct LastDetail {
+    title: Wording,
+    detail: Detail,
 }
 
 struct StatusArea;
@@ -56,16 +65,17 @@ struct StatusArea;
 pub struct Status {
     messages: TrackedMap<StatusMessages>,
     area: TrackedMap<StatusArea>,
-    /// Уведомление о добавленном правиле языка.
-    rule_toast: TrackedMap<RuleToast>,
+    toasts: TrackedMap<Toasts>,
+    /// Открытое окошко с выводом.
+    output: TrackedMap<Output>,
+    last_detail: Option<LastDetail>,
     /// С какого времени без перерыва показан значок работы: от него считаются кадры вращения.
     indicator_since: Option<Instant>,
     journal: Option<PathBuf>,
     /// Показанная работа, о которой сказано в журнале; только в режиме отладки.
     logged_work: Option<LoggedWork>,
-    /// Показано сообщение о внутренней ошибке: команда из того же действия, что её вызвало,
-    /// сообщения не убирает.
-    shows_internal_error: bool,
+    /// Корень открытого проекта: сообщения о делах прежнего здесь ни к чему.
+    project: PathBuf,
     /// Когда сообщение погаснет само; ошибка ждёт действия пользователя.
     notice_ends_at: Option<Instant>,
     /// Пользователь что-то сделал после того, как появилось сообщение: начавшаяся теперь работа -
@@ -76,15 +86,19 @@ pub struct Status {
 }
 
 views_from_state! { Status {
-    messages: StatusMessages[id: ()] => { Notice(id) }
+    messages: StatusMessages[id: ()] => { BarNotice(id) }
     area: StatusArea[id: ()] => { Area(STATUS_AREA) }
-    rule_toast: RuleToast[id: ()] => {
-        Area(RULE_TOAST),
-        Place(PlaceId { area: RULE_TOAST, .. }) = PlaceId::self_placed(RULE_TOAST),
+    toasts: Toasts[id: ()] => {
+        Area(TOASTS_AREA),
+        Place(PlaceId { area: TOASTS_AREA, .. }) = PlaceId::self_placed(TOASTS_AREA),
+    }
+    output: Output[id: ()] => {
+        Area(OUTPUT_AREA),
+        Place(PlaceId { area: OUTPUT_AREA, .. }) = PlaceId::self_placed(OUTPUT_AREA),
     }
 } }
 
-impl ComputeView<Notice> for StatusMessages {
+impl ComputeView<BarNotice> for StatusMessages {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<NoticeView> {
         let standing = {
             let ids: Vec<_> = views.ids::<StandingNotice>().collect();
@@ -95,14 +109,20 @@ impl ComputeView<Notice> for StatusMessages {
             standing_notice(&views.views())
         };
         let shown = |notice: &StandingNoticeView| NoticeView {
-            text: notice.text.to_string(),
+            text: notice.text.clone(),
             tone: notice.tone,
+            detail: None,
         };
+        let own = self.notice.as_ref().map(|notice| NoticeView {
+            text: notice.text.clone(),
+            tone: notice.tone,
+            detail: notice.detail.as_ref().map(Detail::button),
+        });
         let is_above = |notice: &&StandingNoticeView| notice.rank == StandingRank::AboveNotices;
         let above = standing.as_ref().filter(is_above);
 
         (above.map(shown))
-            .or_else(|| self.notice.clone())
+            .or(own)
             .or_else(|| standing.as_ref().map(shown))
     }
 }
@@ -118,11 +138,13 @@ impl Default for Status {
         Status {
             messages: TrackedMap::with_initial([((), StatusMessages::default())]),
             area: TrackedMap::with_initial([((), StatusArea)]),
-            rule_toast: TrackedMap::default(),
+            toasts: TrackedMap::default(),
+            output: TrackedMap::default(),
+            last_detail: None,
             indicator_since: None,
             journal: None,
             logged_work: None,
-            shows_internal_error: false,
+            project: PathBuf::new(),
             notice_ends_at: None,
             is_notice_past: false,
             works: Vec::new(),
@@ -131,38 +153,116 @@ impl Default for Status {
 }
 
 impl Status {
-    fn show_notice(&mut self, text: String, tone: Tone, cx: &mut Cx<Self>) {
-        log!("сообщение: {text}");
-        self.shows_internal_error = false;
-        self.is_notice_past = false;
-        self.notice_ends_at = match tone {
-            Tone::Plain | Tone::Done => Some(cx.now + NOTICE_LIFETIME),
-            Tone::Error => None,
-        };
-        if let Some(messages) = self.messages.get_mut(&(), cx) {
-            messages.notice = Some(NoticeView { text, tone });
+    /// Показывает сообщение взамен прежнего о том же деле.
+    fn notify(&mut self, notice: Notice, cx: &mut Cx<Self>) {
+        log!("сообщение: {}", notice.text);
+        self.withdraw(|origin| *origin == notice.origin, cx);
+        if let Some(detail) = &notice.detail {
+            self.last_detail = Some(LastDetail {
+                title: notice.text.clone(),
+                detail: detail.clone(),
+            });
         }
+        self.notice_ends_at = match placement(&notice) {
+            Placement::Toast => return self.add_toast(notice, cx),
+            Placement::Bar(lifetime) => Some(cx.now + lifetime),
+            Placement::BarUntilInput => None,
+        };
+        self.is_notice_past = false;
+        if let Some(messages) = self.messages.get_mut(&(), cx) {
+            messages.notice = Some(notice);
+        }
+    }
+
+    /// Сообщение самой строки: о том, что случилось в редакторе, а не в деле компонента.
+    fn notify_own(&mut self, tone: Tone, text: UiText, cx: &mut Cx<Self>) {
+        self.notify(
+            Notice::new(Origin::new(ComponentId::Status, text), tone, text),
+            cx,
+        );
+    }
+
+    /// Внутренняя ошибка; подробности её - журнал.
+    fn notify_internal_error(&mut self, cx: &mut Cx<Self>) {
+        let text = UiText::InternalError;
+        let origin = Origin::new(ComponentId::Status, text);
+        let detail = self.journal.clone().map(|path| Detail::File {
+            button: UiText::OpenJournal,
+            path,
+        });
+        let notice = Notice {
+            detail,
+            ..Notice::new(origin, Tone::Error, text)
+        };
+        self.notify(notice, cx);
+    }
+
+    /// Убирает сообщения о делах, которые подходят под `is_dropped`.
+    fn withdraw(&mut self, is_dropped: impl Fn(&Origin) -> bool, cx: &mut Cx<Self>) {
+        let messages = self.messages.get(&());
+        let shown = messages.and_then(|messages| messages.notice.as_ref());
+        if shown.is_some_and(|notice| is_dropped(&notice.origin)) {
+            self.clear_notice(cx);
+        }
+        self.drop_toasts(is_dropped, cx);
     }
 
     fn clear_notice(&mut self, cx: &mut Cx<Self>) {
         self.notice_ends_at = None;
-        let has_notice = self
-            .messages
-            .get(&())
-            .is_some_and(|messages| messages.notice.is_some());
-        if has_notice && let Some(messages) = self.messages.get_mut(&(), cx) {
+        let messages = self.messages.get(&());
+        if messages.is_some_and(|messages| messages.notice.is_some())
+            && let Some(messages) = self.messages.get_mut(&(), cx)
+        {
             messages.notice = None;
         }
     }
 
-    /// Сменились идущие работы. Новая убирает сообщение о прошлой, если начата действием
-    /// пользователя: о только что сделанном оно видно и рядом с работой, которую сделанное вызвало.
+    /// Показывает подробности сообщения `title`: вывод - в окошке, файл - вкладкой.
+    fn show_detail(&mut self, title: Wording, detail: Detail, cx: &mut Cx<Self>) {
+        match detail {
+            Detail::Output { text, .. } => self.show_output(ShownOutput::new(title, text), cx),
+            Detail::File { path, .. } => cx.send(TextsMsg::Open {
+                path,
+                at: None,
+                params: OpenParams {
+                    show: true,
+                    ..OpenParams::default()
+                },
+            }),
+        }
+    }
+
+    fn show_last_detail(&mut self, cx: &mut Cx<Self>) {
+        match &self.last_detail {
+            Some(last) => self.show_detail(last.title.clone(), last.detail.clone(), cx),
+            None => self.notify_own(Tone::Plain, UiText::NoErrorDetails, cx),
+        }
+    }
+
+    /// Открыт другой проект: действия из прежних сообщений достались бы ему.
+    fn project_changed(&mut self, cx: &mut Cx<Self>) {
+        let project = cx.read::<Project>(&()).cloned().unwrap_or_default();
+        if project == self.project {
+            return;
+        }
+        self.project = project;
+        self.withdraw(|_| true, cx);
+        self.output.remove(&(), cx);
+        self.last_detail = None;
+    }
+
+    /// Сменились идущие работы. Новая убирает сообщения о том же деле, а начатая действием
+    /// пользователя - и сообщение строки: о только что сделанном оно видно и рядом с работой, которую
+    /// сделанное вызвало.
     fn works_changed(&mut self, cx: &mut Cx<Self>) {
         let views = cx.views();
-        let works: Vec<_> = works(&views).map(|work| work.id).collect();
-        let has_started = works.iter().any(|work| !self.works.contains(work));
-        self.works = works;
-        if has_started && self.is_notice_past {
+        let started = works(&views).filter(|work| !self.works.contains(&work.id));
+        let started: Vec<Origin> = started
+            .map(|work| Origin::new(work.id.component, work.label))
+            .collect();
+        self.works = works(&views).map(|work| work.id).collect();
+        self.withdraw(|origin| started.contains(origin), cx);
+        if !started.is_empty() && self.is_notice_past {
             self.clear_notice(cx);
         }
     }
@@ -176,14 +276,17 @@ impl Status {
         callback: impl FnOnce(&StatusBarView, &StatusBarLayout) -> R,
     ) -> R {
         let spinner_frame = spinner_frame(self.indicator_since.unwrap_or(now), now) as usize;
-        let notice = views.read::<Notice>(&()).and_then(Option::as_ref);
+        let notice = views.read::<BarNotice>(&()).and_then(Option::as_ref);
+        let notice_text = notice.map(|notice| notice.text.to_string());
         let view = StatusBarView {
             parts: shown_parts(views).map(|(_, part)| part).collect(),
-            notice: notice.map(|notice| StatusNotice {
-                text: &notice.text,
-                tone: notice.tone,
-                is_clickable: notice.text == internal_error(),
-            }),
+            notice: notice
+                .zip(notice_text.as_deref())
+                .map(|(notice, text)| StatusNotice {
+                    text,
+                    tone: notice.tone,
+                    is_clickable: notice.detail.is_some(),
+                }),
             work: shown_work(views).map(|work| StatusWork {
                 label: t(work.label),
                 look: work.look,
@@ -241,16 +344,11 @@ impl Status {
                 }
             }
             HitSpot::Notice => {
-                if let Some(path) = self.journal.clone() {
-                    let params = OpenParams {
-                        show: true,
-                        ..OpenParams::default()
-                    };
-                    cx.send(TextsMsg::Open {
-                        path,
-                        at: None,
-                        params,
-                    });
+                let messages = self.messages.get(&());
+                let notice = messages.and_then(|messages| messages.notice.as_ref());
+                let shown = notice.and_then(|it| Some((it.text.clone(), it.detail.clone()?)));
+                if let Some((title, detail)) = shown {
+                    self.show_detail(title, detail, cx);
                 }
             }
             _ => {}
@@ -280,46 +378,52 @@ fn spot_of(hit: HitSpot) -> Option<StatusSpot> {
 
 impl Component for Status {
     const ID: ComponentId = ComponentId::Status;
-    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::QueryWorks, ViewTypeId::Works];
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Project,
+        ViewTypeId::QueryWorks,
+        ViewTypeId::Works,
+    ];
     type Msg = StatusMsg;
     type Event = StatusEvent;
 
     fn handle(&mut self, msg: StatusMsg, cx: &mut Cx<Self>) {
         match msg {
+            StatusMsg::Notify(notice) => self.notify(notice, cx),
+            StatusMsg::Withdraw(origin) => self.withdraw(|it| *it == origin, cx),
+            StatusMsg::ShowOutput(shown) => self.show_output(shown, cx),
+            StatusMsg::ShowLastDetail => self.show_last_detail(cx),
             StatusMsg::Clear => self.clear_notice(cx),
-            StatusMsg::RuleAdded(added_rule) => self.show_added_rule(added_rule, cx),
-            StatusMsg::Show(text) => self.show_notice(text, Tone::Plain, cx),
-            StatusMsg::Fail(text) => self.show_notice(text, Tone::Error, cx),
-            StatusMsg::Done(text) => self.show_notice(text, Tone::Done, cx),
             StatusMsg::Journal(path) => self.journal = Some(path),
+            StatusMsg::Show(text) => self.notify(Notice::raw(Tone::Plain, text), cx),
+            StatusMsg::Fail(text) => self.notify(Notice::raw(Tone::Error, text), cx),
+            StatusMsg::Done(text) => self.notify(Notice::raw(Tone::Done, text), cx),
         }
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::UserInput(_)) => {
-                self.shows_internal_error = false;
-                self.is_notice_past = true;
-            }
-            Event::Texts(TextsEvent::CommandDone { is_jump: false, .. } | TextsEvent::Saving)
-                if !self.shows_internal_error =>
+            // Ввод в окошке поверх затемнения - ответ на другое, а в самой строке им открывают
+            // подробности сообщения.
+            Event::Exec(ExecEvent::UserInput(input))
+                if input.is_work_beyond(ComponentId::Status) =>
             {
-                self.clear_notice(cx);
+                self.is_notice_past = true;
+                if self.notice_ends_at.is_none() {
+                    self.clear_notice(cx);
+                }
             }
             Event::Exec(ExecEvent::ComponentPanicked(_) | ExecEvent::InternalError) => {
-                self.show_notice(internal_error().into(), Tone::Error, cx);
-                self.shows_internal_error = true;
+                self.notify_internal_error(cx);
             }
             Event::Exec(ExecEvent::RescueFailed) => {
-                self.show_notice(t(UiText::CopyNotWritten).into(), Tone::Error, cx);
-                self.shows_internal_error = true;
+                self.notify_own(Tone::Error, UiText::CopyNotWritten, cx);
             }
             Event::Exec(ExecEvent::ActionRefused(reason)) => {
-                self.show_notice(t(*reason).into(), Tone::Plain, cx)
+                self.notify_own(Tone::Plain, *reason, cx);
             }
             Event::Exec(ExecEvent::LanguageChanged) => self.clear_notice(cx),
             Event::Highlighting(HighlightingEvent::Failed(text)) => {
-                self.show_notice(text.clone(), Tone::Error, cx)
+                cx.send(StatusMsg::Fail(text.clone()));
             }
             _ => {}
         }
@@ -327,6 +431,7 @@ impl Component for Status {
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
+            ViewId::Project(()) => self.project_changed(cx),
             ViewId::QueryWorks(()) | ViewId::Works(_) => {
                 self.works_changed(cx);
                 let shown_at = shown_work(&cx.views()).map(|_| cx.now);
@@ -342,7 +447,8 @@ impl Component for Status {
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            _ if *area == AreaId::Toasts => self.rule_toast_input(input, cx),
+            _ if *area == AreaId::Toasts => self.toast_input(input, cx),
+            _ if *area == AreaId::Output => self.output_input(input, cx),
             Input::Pointer {
                 button: Button::Left,
                 spot,
@@ -359,8 +465,10 @@ impl Component for Status {
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
-        if *area == AreaId::Toasts {
-            return self.rule_toast_hit_test(at, views);
+        match area {
+            AreaId::Toasts => return self.toast_hit_test(at, views),
+            AreaId::Output => return self.output_hit_test(at, views),
+            _ => {}
         }
         let hit_info = match self.spot_at(at, now, views) {
             // Ход работы только показывает: останавливает её крестик.
@@ -407,7 +515,8 @@ impl Component for Status {
         out: &mut DrawList,
     ) {
         match area {
-            AreaId::Toasts => self.rule_toast_paint(rect, (style, views), out),
+            AreaId::Toasts => self.toast_paint(rect, (style, views), out),
+            AreaId::Output => self.output_paint(rect, now, (style, views), out),
             _ => {
                 let hovered = views.hovered_spot(&STATUS_AREA).and_then(spot_of);
                 let fonts = views.fonts();
@@ -423,10 +532,6 @@ impl Component for Status {
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         if self.notice_ends_at.is_some_and(|at| at <= cx.now) {
             self.clear_notice(cx);
-        }
-        let is_over = |toast: &RuleToast| toast.closes_at <= cx.now;
-        if self.rule_toast.get(&()).is_some_and(is_over) {
-            self.rule_toast.remove(&(), cx);
         }
     }
 
@@ -444,23 +549,27 @@ impl Component for Status {
             name: NOTICE_DEADLINE,
         });
 
-        let toast = self.rule_toast.get(&()).map(|toast| Deadline {
-            at: toast.closes_at,
-            redraw: RedrawNeed::Nothing,
-            name: TOAST_DEADLINE,
+        let output = self.output_deadline(now).map(|at| Deadline {
+            at,
+            redraw: RedrawNeed::UntilDeadline,
+            name: OUTPUT_DEADLINE,
         });
 
-        Deadline::nearest([spinner, notice, toast])
+        Deadline::nearest([spinner, notice, output])
     }
 
-    /// Убирает сообщение.
+    /// Убирает все сообщения и окошко.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Status {
             messages: std::mem::take(&mut self.messages),
+            toasts: std::mem::take(&mut self.toasts),
+            output: std::mem::take(&mut self.output),
             journal: self.journal.take(),
+            project: std::mem::take(&mut self.project),
             works: std::mem::take(&mut self.works),
             ..Status::default()
         };
-        self.clear_notice(cx);
+        self.withdraw(|_| true, cx);
+        self.output.remove(&(), cx);
     }
 }

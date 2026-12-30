@@ -133,7 +133,10 @@ impl Exec {
         self.begin();
         self.pointer.position = Some(at);
         self.drop_composition();
-        self.announce_user_input(UserInputKind::Press);
+        self.announce_user_input(
+            UserInputKind::Press,
+            area_stack::seen_area(&self.views(), at),
+        );
         match button {
             Button::Left | Button::Right => self.press_at(at, button),
             Button::Back | Button::Forward => {
@@ -192,7 +195,10 @@ impl Exec {
         }
         self.begin();
         self.pointer.position = Some(at);
-        self.announce_user_input(UserInputKind::Wheel);
+        self.announce_user_input(
+            UserInputKind::Wheel,
+            area_stack::seen_area(&self.views(), at),
+        );
         if let Some(area) = self.wheel_target(at) {
             self.push(Step::Input(area, Input::Wheel { at, delta, phase }));
         }

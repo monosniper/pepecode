@@ -226,11 +226,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
                 capitalized(&problem.to_string())
             )
         }
-        Phrase::EarlierRule(pattern) => {
-            write!(
-                f,
-                "Файл раньше подходит под правило {pattern}: действует оно"
-            )
+        Phrase::AddedRule {
+            pattern,
+            language,
+            earlier,
+        } => {
+            write!(f, "{pattern} → {language}")?;
+            match earlier {
+                Some(earlier) => write!(
+                    f,
+                    ". Файл раньше подходит под правило {earlier}: действует оно"
+                ),
+                None => Ok(()),
+            }
         }
         Phrase::LanguageListNote {
             accept,

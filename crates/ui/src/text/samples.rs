@@ -159,7 +159,11 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
         NoSuchLanguage(text.into()),
         ReversedPatternRange(text.into(), text.into()),
         RuleSkipped(words(text)),
-        EarlierRule(text.into()),
+        AddedRule {
+            pattern: text.into(),
+            language: text.into(),
+            earlier: Some(text.into())
+        },
         LanguageListNote {
             accept: text.into(),
             close: text.into(),

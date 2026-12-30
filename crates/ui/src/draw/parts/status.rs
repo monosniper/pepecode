@@ -41,15 +41,17 @@ const SPIN_FRAMES: usize = 12;
 const DOWNLOAD_BAR: (f32, f32) = (48.0, 3.0);
 const DOWNLOAD_GAP: f32 = 6.0;
 
-/// Тон сообщения в строке статуса (`pc-status-msg`).
+/// Тон сообщения: в строке статуса и в уведомлении.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tone {
     #[default]
     Plain,
-    /// Отказ или ошибка: цвет `error` и значок.
-    Error,
     /// Работа сделана: галочка цвета `success`.
     Done,
+    /// Сделано, но не всё так, как ждут: цвет `warning`.
+    Warning,
+    /// Отказ или ошибка: цвет `error` и значок.
+    Error,
 }
 
 /// Чем показан ход работы.
@@ -280,7 +282,9 @@ impl StatusBarLayout {
         let notice = view.notice.map_or((left, left), |notice| {
             let icon_room = match notice.tone {
                 Tone::Plain => 0.0,
-                Tone::Error | Tone::Done => scale.icon(Size::S16) + painter.scaled(NOTICE_GAP),
+                Tone::Done | Tone::Warning | Tone::Error => {
+                    scale.icon(Size::S16) + painter.scaled(NOTICE_GAP)
+                }
             };
             let notice_width = icon_room + painter.width(Face::Caption, notice.text);
             let edges = fitted(left, notice_width, work_left);
@@ -429,6 +433,7 @@ impl StatusBarLayout {
             Tone::Plain => (None, theme.muted),
             Tone::Error => (Some((Icon::Error, theme.error)), theme.error),
             Tone::Done => (Some((Icon::Check, theme.success)), theme.muted),
+            Tone::Warning => (Some((Icon::Warning, theme.warning)), theme.muted),
         };
         let text_left = icon.map_or(self.notice.0, |(icon, icon_color)| {
             self.paint_icon(painter, icon, self.notice, icon_color) + painter.scaled(NOTICE_GAP)

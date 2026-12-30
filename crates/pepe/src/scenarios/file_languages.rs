@@ -24,7 +24,7 @@ use crate::{
         view::{AreaId, AreaKey, Point, PointerTarget},
     },
     settings_screen::view::{SCREEN, SettingsState},
-    status::view::{RULE_TOAST_TIME, STATUS_AREA},
+    status::view::STATUS_AREA,
     texts::view::{Decorations, Text},
 };
 
@@ -460,8 +460,8 @@ fn rule_from_the_status_bar_goes_last_and_is_told_about() {
     );
 }
 
-/// То же клавишами и для всех проектов. Уведомление гаснет само, а о правиле, которое заслонено
-/// прежним, говорит.
+/// То же клавишами и для всех проектов. Уведомление стоит, пока его не закроют, а следующее его
+/// заменяет: о правиле, которое заслонено прежним, оно говорит.
 #[test]
 fn rule_for_all_projects_is_made_by_keys() {
     in_both_orders(&[("a.tpl", "слова\n")], |h| {
@@ -484,8 +484,11 @@ fn rule_for_all_projects_is_made_by_keys() {
         assert!(!h.path(PROJECT_FILE).exists());
         assert_eq!(languages(h, "a.tpl"), [Language::Python]);
         assert!(h.is_visible(&TOAST));
-        h.advance_and_wake(RULE_TOAST_TIME);
-        assert!(!h.is_visible(&TOAST));
+        h.wait(60_000);
+        assert!(
+            h.is_visible(&TOAST),
+            "действие ждёт, пока уведомление не закроют"
+        );
         add_rule(h, "rust");
         assert_eq!(patterns(h, SettingsScope::User), ["*.tpl", "*.tpl"]);
         assert_eq!(languages(h, "a.tpl"), [Language::Python]);
@@ -494,6 +497,10 @@ fn rule_for_all_projects_is_made_by_keys() {
         assert!(
             note.collect::<Vec<_>>().len() > 3,
             "сказано о прежнем правиле"
+        );
+        assert!(
+            !shows(h, &TOAST, "→ Python"),
+            "прежнее уведомление заменено"
         );
     });
 }

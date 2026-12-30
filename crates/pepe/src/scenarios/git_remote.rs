@@ -31,8 +31,8 @@ const TOASTS: AreaKey = AreaKey {
     area: AreaId::Toasts,
 };
 const OUTPUT: AreaKey = AreaKey {
-    component: ComponentId::Vcs,
-    area: AreaId::GitOutput,
+    component: ComponentId::Status,
+    area: AreaId::Output,
 };
 const MODAL: AreaKey = AreaKey {
     component: ComponentId::Popup,

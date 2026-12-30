@@ -2,6 +2,8 @@ A | ранжирование:; строка: Файл "a" [false, false, false] 
 Shift+A | ранжирование:; строка: Файл "A" [false, false, false] замена в фокусе false
 Ctrl+Shift+B | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
 Ctrl+Alt+Shift+B | ветки:; работа: Branching; список:; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+E | статус: ошибок с подробностями не было
+Ctrl+Alt+Shift+E | статус: ошибок с подробностями не было
 Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false

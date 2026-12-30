@@ -125,7 +125,6 @@ impl Vcs {
         self.forget_waiting_writes(cx);
         self.branch_switch = self.running_switch();
         self.toasts.remove(&(), cx);
-        self.output.remove(&(), cx);
         self.forget_repo(cx);
         self.git_watches.clear();
         self.submodule_watches.clear();

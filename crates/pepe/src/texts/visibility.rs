@@ -2,13 +2,13 @@
 //! остановка анимаций.
 
 use pepe_core::WrappedLines;
-use pepe_ui::text::{UiText, t};
+use pepe_ui::text::UiText;
 
 use super::view::edit_refusal;
 use super::*;
 use crate::{
     exec::work::{Answer, Query, WorkQueue},
-    status::view::{Notice, NoticeView},
+    status::view::{BarNotice, NoticeView},
 };
 
 impl Texts {
@@ -132,10 +132,10 @@ impl Texts {
         let Some(refusal) = edit_refusal(path, &cx.views()) else {
             return false;
         };
-        let is_told = |notice: &NoticeView| notice.text == t(UiText::RequestReadOnly);
+        let is_told = |notice: &NoticeView| notice.text == UiText::RequestReadOnly.into();
         match refusal {
             UiText::RequestReadOnly => {
-                if !(cx.read::<Notice>(&()).and_then(Option::as_ref)).is_some_and(is_told) {
+                if !(cx.read::<BarNotice>(&()).and_then(Option::as_ref)).is_some_and(is_told) {
                     cx.refuse(refusal);
                 }
             }

@@ -47,6 +47,7 @@ use crate::{
         Servers,
         msg::{QuestionKind, ServerQuestion, ServerResponse},
     },
+    status::msg::StatusEvent,
     system::{Inlays, ServerAnswer, ServerEvent, ServerReply, ServerStart, System},
     texts::{
         msg::{CommandKind, OpenParams, TextsEvent, TextsMsg},
@@ -141,6 +142,8 @@ pub struct ObserverLogView {
     pub write_answers: Vec<Reply<DiskReply>>,
     /// Ответы о смене проекта по порядку.
     pub project_switch_answers: Vec<Reply<bool>>,
+    /// Действия, выбранные в уведомлениях компонента, по порядку: дело и номер.
+    pub chosen_actions: Vec<(UiText, usize)>,
 }
 
 pub struct ObserverLog;
@@ -809,6 +812,13 @@ impl Component for ObserverProbe {
                 let action_count = cx.read::<ActionCount>(&()).copied();
                 if let Some(log) = self.log_mut(cx) {
                     log.action_counts.push(action_count);
+                }
+            }
+            Event::Status(StatusEvent::ActionChosen { origin, action })
+                if origin.component == ComponentId::ObserverProbe =>
+            {
+                if let Some(log) = self.log_mut(cx) {
+                    log.chosen_actions.push((origin.deed, *action));
                 }
             }
             Event::Exec(ExecEvent::ActionRefused(reason)) => {

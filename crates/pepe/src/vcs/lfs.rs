@@ -15,7 +15,7 @@ use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use super::{
     Vcs,
-    msg::{GitWrite, OutputState, VcsMsg, WriteResult},
+    msg::{GitWrite, VcsMsg, WriteResult},
     view::{LfsPointers, LfsPull, LfsPullView},
     writes::Purpose,
 };
@@ -26,7 +26,7 @@ use crate::{
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     files::view::ExpandedFolders,
-    status::msg::StatusMsg,
+    status::msg::{ShownOutput, StatusMsg},
     system::{FoundPointers, Observer, System, UserResult},
 };
 
@@ -257,7 +257,8 @@ impl Vcs {
             Ok(UserResult::Refused { output, log }) => format!("{output}{log}"),
             Err(error) => error,
         };
-        self.show_output(OutputState::of_git(UiText::LfsMissingTitle, &log), cx);
+        let output = ShownOutput::new(UiText::LfsMissingTitle, log);
+        cx.send(StatusMsg::ShowOutput(output));
     }
 
     /// Открыт другой проект: скачивания прежнего здесь больше не видны.

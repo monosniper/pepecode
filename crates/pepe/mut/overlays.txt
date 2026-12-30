@@ -58,11 +58,6 @@
 -                        click_through || is_resize_border || is_in_input_line && is_question(view);
 +                    let is_click_through = click_through || is_resize_border;
 
-# overlays.19 переход очищает строку статуса
-@ status/mod.rs
--            Event::Texts(TextsEvent::CommandDone { is_jump: false, .. } | TextsEvent::Saving)
-+            Event::Texts(TextsEvent::CommandDone { .. } | TextsEvent::Saving)
-
 # overlays.20 строка поиска отдаёт фокус нажатием в дерево
 @ exec/input/pointer.rs
 -            }) => !is_text,

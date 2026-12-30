@@ -1770,8 +1770,7 @@ fn toasts(stage: &mut Stage, text: &str) {
         icon,
     });
     let toast = |note, buttons| Toast {
-        icon: Icon::Error,
-        tone: ToastTone::Error,
+        tone: Tone::Error,
         title: text,
         note,
         buttons,

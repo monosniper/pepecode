@@ -28,6 +28,7 @@ use crate::{
         msg::StatusMsg,
         view::{SPINNER_INTERVAL, STATUS_AREA},
     },
+    status::view::NOTICE_LIFETIME,
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -560,15 +561,15 @@ fn files_of_the_request_are_not_edited() {
             "Ctrl+Alt+L",
             "Shift+F6",
         ] {
-            // Движение курсора убирает прежнее сообщение.
             h.key("Right");
+            h.advance_and_wake(NOTICE_LIFETIME);
             assert_eq!(h.notice(), None, "{keys}");
             press(h, keys);
             assert_eq!(h.notice(), Some((refusal, Tone::Plain)), "{keys}");
             assert_eq!(h.text("app/a.txt"), text, "{keys}");
         }
         assert!(!h.is_dirty("app/a.txt"));
-        h.key("Right");
+        h.advance_and_wake(NOTICE_LIFETIME);
         h.compose("ё", 1);
         h.commit("ё");
         assert_eq!(h.text("app/a.txt"), text, "IME");

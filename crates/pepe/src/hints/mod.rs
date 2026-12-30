@@ -33,7 +33,7 @@ use crate::{
     diag::view::HoveredProblem,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
-        TrackedMap, TrackingReader, UserInputKind, ViewId, ViewReader, ViewTypeId,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{Button, CursorIcon, HitInfo, HitSpot, Input, Mods},
         view::{Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, Point, Rect},
         views_from_state,
@@ -394,7 +394,7 @@ impl Component for Hints {
     /// Клавиша убирает подсказку о слове и отменяет вопрос о нём; набор спрашивает о параметрах.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear_hover(cx),
+            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => self.clear_hover(cx),
             Event::Texts(TextsEvent::CommandDone {
                 path, command_kind, ..
             }) => self.handle_typing(path, command_kind, cx),

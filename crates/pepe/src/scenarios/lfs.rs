@@ -288,7 +288,7 @@ fn closed_tab_does_not_stop_the_download() {
 /// Отказ сервера показан целиком, а команда, которая ничего не скачала, удачей не считается.
 #[test]
 fn failed_download_keeps_the_stub_and_shows_why() {
-    let output = AreaKey::new(ComponentId::Vcs, AreaId::GitOutput);
+    let output = AreaKey::new(ComponentId::Status, AreaId::Output);
     both_repo(FILES, |h| {
         let name = "img/empty.png";
         h.open(name, false);

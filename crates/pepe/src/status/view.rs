@@ -5,9 +5,10 @@ use std::{
 
 use pepe_ui::{
     draw::parts::{StatusPart, Tone},
-    text::Wording,
+    text::{UiText, Wording},
 };
 
+use super::msg::Notice;
 use crate::{
     exec::{
         AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,
@@ -36,22 +37,45 @@ pub const STATUS_AREA: AreaKey = AreaKey {
     area: AreaId::Status,
 };
 
+pub const TOASTS_AREA: AreaKey = AreaKey {
+    component: ComponentId::Status,
+    area: AreaId::Toasts,
+};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoticeView {
-    pub text: String,
+    pub text: Wording,
     pub tone: Tone,
+    /// Подпись подробностей, если они есть: их открывает нажатие на сообщение.
+    pub detail: Option<UiText>,
 }
 
 /// Сколько видно сообщение, которое не об ошибке.
 pub(crate) const NOTICE_LIFETIME: Duration = Duration::from_secs(5);
 
-/// Сколько видно уведомление о добавленном правиле языка.
-pub(crate) const RULE_TOAST_TIME: Duration = Duration::from_secs(8);
+/// Где показать сообщение и сколько.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Placement {
+    /// Уведомлением, пока его не закроют: от пользователя ждут решения.
+    Toast,
+    /// В строке, пока не пройдёт это время.
+    Bar(Duration),
+    /// В строке, пока пользователь не возьмётся за другое.
+    BarUntilInput,
+}
+
+pub(super) fn placement(notice: &Notice) -> Placement {
+    match notice.tone {
+        _ if !notice.actions.is_empty() => Placement::Toast,
+        Tone::Plain | Tone::Done => Placement::Bar(NOTICE_LIFETIME),
+        Tone::Warning | Tone::Error => Placement::BarUntilInput,
+    }
+}
 
 /// Сообщение строки статуса; `None`, если его нет.
-pub struct Notice;
+pub struct BarNotice;
 
-impl ViewType for Notice {
+impl ViewType for BarNotice {
     type Publisher = SinglePublisher<super::Status>;
     type Id = ();
     type Value = Option<NoticeView>;

@@ -151,8 +151,12 @@ pub enum Phrase {
     ReversedPatternRange(Arc<str>, Arc<str>),
     /// Почему правило не действует; причина начинается со строчной буквы.
     RuleSkipped(Arc<Wording>),
-    /// Файл раньше подходит под правило с этим шаблоном.
-    EarlierRule(Arc<str>),
+    /// Добавленное правило языка; `earlier` - шаблон правила, под которое файл подходит раньше.
+    AddedRule {
+        pattern: Arc<str>,
+        language: Arc<str>,
+        earlier: Option<Arc<str>>,
+    },
     /// Подвал списка языков: клавиши и сколько строк ниже видимых.
     LanguageListNote {
         accept: Arc<str>,

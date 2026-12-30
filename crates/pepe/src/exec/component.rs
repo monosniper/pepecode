@@ -124,13 +124,38 @@ impl From<Never> for Event {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UserInputKind {
     Key,
+    /// Нажат один модификатор: само по себе это ничего не делает.
+    Modifier,
     Press,
     Wheel,
 }
 
+/// Ввод пользователя до того, как он достался области.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserInput {
+    pub kind: UserInputKind,
+    /// Область под указателем или с фокусом; `None` - её закрывает затемнение, меню или окошко.
+    pub uncovered_area: Option<AreaKey>,
+}
+
+impl UserInput {
+    pub fn is_key(&self) -> bool {
+        matches!(self.kind, UserInputKind::Key | UserInputKind::Modifier)
+    }
+
+    /// Взялся ли пользователь за что-то в окне помимо того, чем занят компонент `component`.
+    /// Прокрутка и ответ окошку - не новое дело.
+    pub fn is_work_beyond(&self, component: ComponentId) -> bool {
+        let is_action = matches!(self.kind, UserInputKind::Key | UserInputKind::Press);
+        let area = self.uncovered_area.as_ref();
+
+        is_action && area.is_some_and(|area| area.component != component)
+    }
+}
+
 #[derive(Debug)]
 pub enum ExecEvent {
-    UserInput(UserInputKind),
+    UserInput(UserInput),
     /// Действие невозможно, с причиной для пользователя.
     ActionRefused(UiText),
     ComponentPanicked(ComponentId),

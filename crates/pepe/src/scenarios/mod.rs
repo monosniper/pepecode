@@ -55,6 +55,7 @@ mod long_names;
 mod look;
 mod menus;
 mod nav;
+mod notices;
 mod pane_limits;
 mod pane_sideways;
 mod panics;

@@ -409,8 +409,8 @@ fn message_goes_out_by_itself_and_an_error_stays() {
     });
 }
 
-/// Работа, которую начал пользователь, убирает сообщение о прошлой, даже ошибку. Работа, начатая
-/// сама вслед за сообщением, его не трогает.
+/// Работа, которую начал пользователь, убирает сообщение о прошлой. Работа, начатая сама вслед за
+/// сообщением, его не трогает, а нажатие в самой строке - не новое дело.
 #[test]
 fn new_work_clears_the_message_about_the_past_one() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
@@ -424,26 +424,28 @@ fn new_work_clears_the_message_about_the_past_one() {
             h.exec
                 .send(ObserverProbeMsg::StartWork(UiText::WorkCopying, "следом"));
             assert!(h.notice().is_some(), "начата не пользователем");
-            h.click_at(
-                Point {
-                    x: 2.0,
-                    y: HEIGHT - 10.0,
-                },
-                Button::Left,
-            );
+            let in_status = Point {
+                x: 2.0,
+                y: HEIGHT - 10.0,
+            };
+            h.click_at(in_status, Button::Left);
+            h.exec
+                .send(ObserverProbeMsg::StartWork(UiText::WorkFetching, "сама"));
+            assert!(h.notice().is_some(), "нажатие в строке");
             h.exec.send(ObserverProbeMsg::CancelWork("прежняя"));
-            assert!(h.notice().is_some(), "нажатие и конец работы");
+            assert!(h.notice().is_some(), "конец работы");
+            h.key("Down");
             h.exec
                 .send(ObserverProbeMsg::StartWork(UiText::WorkReplacing, "новая"));
             assert_eq!(h.notice(), None);
-            for name in ["следом", "новая"] {
+            for name in ["следом", "сама", "новая"] {
                 h.exec.send(ObserverProbeMsg::CancelWork(name));
             }
         }
     });
 }
 
-/// Клавиша, которая только закрыла вопрос, работы не начала, и сообщение остаётся.
+/// Клавиша, которая только закрыла вопрос, - ответ на него, а не новое дело: остаётся и ошибка.
 #[test]
 fn answer_without_a_work_keeps_the_message() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
@@ -451,21 +453,24 @@ fn answer_without_a_work_keeps_the_message() {
         h.key("x");
         h.key("Ctrl+W");
         assert!(h.title().is_some());
-        show_message(h, "сказано");
+        h.exec.send(StatusMsg::Fail("отказ".into()));
         h.key("Esc");
         h.settle();
         assert_eq!(h.title(), None);
-        assert_eq!(h.notice(), Some(("сказано", Tone::Plain)));
+        assert_eq!(h.notice(), Some(("отказ", Tone::Error)));
     });
 }
 
+/// Ошибка видна, пока пользователь не взялся за другое; прокрутка - не другое дело. Обычное
+/// сообщение гаснет само.
 #[test]
-fn message_lives_until_the_next_act() {
+fn error_lives_until_the_next_act() {
     let text = "строка\n".repeat(100);
     in_both_orders(&[("a.txt", &text)], |h| {
         h.open("a.txt", false);
         let text_area = h.text_area("a.txt");
-        show_message(h, "сказано");
+        let fail = |h: &mut Harness| h.exec.send(StatusMsg::Fail("сказано".into()));
+        fail(h);
         h.point("a.txt", 2, 2);
         h.change_on_disk("a.txt", "с диска\n");
         assert_eq!(h.notice().unwrap().0, "сказано");
@@ -476,13 +481,13 @@ fn message_lives_until_the_next_act() {
         let actions: [&dyn Fn(&mut Harness); 2] =
             [&|h| h.key("Down"), &|h| h.click(&text_area, 0, 0)];
         for action in actions {
-            show_message(h, "сказано");
+            fail(h);
             action(h);
             assert_eq!(h.notice(), None);
+            show_message(h, "сказано");
+            action(h);
+            assert_eq!(h.notice(), Some(("сказано", Tone::Plain)));
         }
-        // Сообщение, которое показало само действие, остаётся.
-        h.exec.send(StatusMsg::Done("готово".into()));
-        assert_eq!(h.notice(), Some(("готово", Tone::Done)));
     });
 }
 
@@ -569,7 +574,7 @@ fn file_that_is_no_longer_text_is_reported() {
             "{text}"
         );
         assert_eq!((tone, h.text("a.txt")), (Tone::Plain, "раз\n".into()));
-        h.key("Down");
+        h.advance_and_wake(NOTICE_LIFETIME);
         h.watched(&["a.txt"]);
         h.settle();
         assert_eq!((h.notice(), h.questions()), (None, 0));
@@ -625,7 +630,7 @@ fn refused_save_is_reported_until_a_save_succeeds() {
             "действие не снимает"
         );
         show_message(h, "сказано");
-        h.key("Down");
+        h.advance_and_wake(NOTICE_LIFETIME);
         assert_eq!(h.notice(), Some((&*single_error, Tone::Error)));
 
         let paths = vec![h.path("a.txt"), h.path("b.txt")];
@@ -693,7 +698,7 @@ fn closing_that_waits_for_a_save_is_reported_over_everything() {
             Some(("окно закроется, когда файлы запишутся", Tone::Plain))
         );
         h.key("Down");
-        assert_eq!(h.notice(), None);
+        assert_eq!(h.notice(), Some(("сказано", Tone::Plain)));
         h.settle();
         assert!(!h.exec.should_close(), "действие отменило закрытие");
     });

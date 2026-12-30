@@ -22,6 +22,8 @@ Ctrl+Shift+D | вкладки: a.php*+; курсоры: 2:2; меню:; текс
 Alt+Shift+D | меню:
 Ctrl+Alt+Shift+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
 Ctrl+Super+D | вкладки: a.php*+; курсоры: 2:2; меню:; текст: "alpha beta\nfoo bar foo\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+E | меню:; статус: ошибок с подробностями не было
+Ctrl+Alt+Shift+E | меню:; статус: ошибок с подробностями не было
 Ctrl+F | меню:; строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | меню:; строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | меню:; строка: Найти в проекте "" [false, false, false] замена в фокусе false

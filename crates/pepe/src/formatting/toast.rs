@@ -5,9 +5,9 @@ use std::time::Instant;
 use pepe_ui::{
     draw::{
         DrawList, Icon, UiStyle,
-        parts::{Painter, Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout},
+        parts::{Painter, Toast, ToastButton, ToastSpot, ToastsLayout, Tone},
     },
-    text::{Phrase, UiText, shown, t},
+    text::{Phrase, UiText, Wording, shown, t},
 };
 
 use super::{
@@ -22,13 +22,13 @@ use crate::{
         view::{Area, AreaKind, AreaView, Place, PlaceView, Point, Rect},
     },
     settings_screen::msg::SettingsScreenMsg,
-    status::view::STATUS_AREA,
+    status::{
+        msg::{ShownOutput, StatusMsg},
+        view::STATUS_AREA,
+    },
     texts::msg::{JumpCause, TextsMsg},
     updates::view::UPDATE_CARD,
-    vcs::{
-        msg::{OutputState, VcsMsg},
-        view::TOASTS_AREA,
-    },
+    vcs::view::TOASTS_AREA,
     widget::{corner_above, with_measuring_pen},
 };
 
@@ -64,13 +64,12 @@ impl FormatToast {
             icon: matches!(action, ToastAction::ShowOutput { .. }).then_some(Icon::Terminal),
         };
         let buttons: Vec<ToastButton> = self.actions.iter().map(button).collect();
-        let (icon, tone) = match self.is_error {
-            true => (Icon::Error, ToastTone::Error),
-            false => (Icon::Warning, ToastTone::Warning),
+        let tone = match self.is_error {
+            true => Tone::Error,
+            false => Tone::Warning,
         };
 
         callback(&[Toast {
-            icon,
             tone,
             title: &self.title,
             note: &self.note,
@@ -165,13 +164,10 @@ impl Formatting {
             }
             // Вывод только показывают: решение остаётся за уведомлением.
             Some(ToastAction::ShowOutput { title, output }) => {
-                cx.send(VcsMsg::ShowOutput(OutputState {
-                    title,
-                    detail: String::new(),
-                    lines: output.lines().map(str::to_owned).collect(),
-                    note: None,
-                    actions: Vec::new(),
-                }));
+                cx.send(StatusMsg::ShowOutput(ShownOutput::new(
+                    Wording::Raw(title.into()),
+                    output,
+                )));
             }
         }
     }

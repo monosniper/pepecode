@@ -325,8 +325,8 @@ fn program_error_names_the_line_and_shows_the_output() {
         h.click_label(&TOAST, t(UiText::ProgramOutput));
         h.settle();
         let output = AreaKey {
-            component: ComponentId::Vcs,
-            area: AreaId::GitOutput,
+            component: ComponentId::Status,
+            area: AreaId::Output,
         };
         let row_texts: Vec<String> = h.rows(&output).into_iter().map(|(_, text)| text).collect();
         assert!(

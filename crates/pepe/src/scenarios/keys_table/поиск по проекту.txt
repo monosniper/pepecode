@@ -6,6 +6,8 @@ Alt+C | строка: Найти в проекте "foo" [true, false, false] з
 Alt+Shift+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
 Alt+D | директории проекта:; строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
 Alt+Shift+D | директории проекта:; строка: Найти в проекте "foo" везде [false, false, false] замена в фокусе false
+Ctrl+Alt+E | статус: ошибок с подробностями не было
+Ctrl+Alt+Shift+E | статус: ошибок с подробностями не было
 Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
 Ctrl+Shift+F | строка:

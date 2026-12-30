@@ -90,7 +90,7 @@
 
 # requests.19 запрет правки назван на каждую букву
 @ texts/visibility.rs
--                if !(cx.read::<Notice>(&()).and_then(Option::as_ref)).is_some_and(is_told) {
+-                if !(cx.read::<BarNotice>(&()).and_then(Option::as_ref)).is_some_and(is_told) {
 +                if true {
 
 # requests.20 файлы запроса меняются из дерева

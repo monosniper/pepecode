@@ -48,7 +48,7 @@ use crate::{
         vcs::git_command,
     },
     servers::view::{LanguageServer, Outline, Problems},
-    status::view::Notice,
+    status::view::BarNotice,
     texts::{
         msg::{OpenParams, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -1378,9 +1378,9 @@ fn stopped_download_starts_no_merge() {
         git_work(exec).is_none()
     });
     assert!(asked_at.elapsed() < Duration::from_secs(10), "git завершён");
-    let notice = project.window_loop.exec.read::<Notice>(&()).unwrap();
-    let text = notice.as_ref().map(|notice| &*notice.text);
-    assert_eq!(text, Some(t(UiText::OperationStopped)));
+    let notice = project.window_loop.exec.read::<BarNotice>(&()).unwrap();
+    let text = notice.as_ref().map(|notice| notice.text.to_string());
+    assert_eq!(text.as_deref(), Some(t(UiText::OperationStopped)));
     assert_eq!(head_subject(&project), "начало");
     assert_eq!(project.on_disk("b.txt"), "прежняя б\n");
 }

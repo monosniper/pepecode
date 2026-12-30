@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, time::Instant};
 use super::{
     input::Context,
     published::ViewReader,
-    view::{Area, AreaKey, AreaKind, EDITOR, Place, ROOT, Rect, StackView},
+    view::{Area, AreaKey, AreaKind, EDITOR, Place, Point, ROOT, Rect, Stack, StackView},
 };
 
 pub(super) struct AreaStack {
@@ -88,6 +88,7 @@ const CORNERS_LEVEL: usize = 1;
 const INPUT_LINE_LEVEL: usize = 2;
 const FRAME_LEVEL: usize = 3;
 const CARD_LEVEL: usize = 4;
+const BACKDROP_LEVEL: usize = 5;
 const RESIZE_BORDER_LEVEL: usize = 11;
 
 /// Уровень области в порядке наложения. Фон окна ниже затемнения и окошек: окошко и экран настроек
@@ -109,12 +110,38 @@ fn level(views: &ViewReader, area: &AreaKey) -> usize {
             above_backdrop: true,
             ..
         } => 6,
-        AreaKind::Backdrop => 5,
+        AreaKind::Backdrop => BACKDROP_LEVEL,
         AreaKind::Card => CARD_LEVEL,
         AreaKind::InputLine { .. } => INPUT_LINE_LEVEL,
         AreaKind::PaneCorners => CORNERS_LEVEL,
         AreaKind::Pane => 0,
     }
+}
+
+/// Не закрыта ли область затемнением, меню или окошком.
+pub(super) fn is_uncovered(views: &ViewReader, area: &AreaKey) -> bool {
+    let covering =
+        |area: &AreaKey| (BACKDROP_LEVEL..RESIZE_BORDER_LEVEL).contains(&level(views, area));
+
+    !ancestors(views, area).iter().any(covering)
+}
+
+/// Верхняя область под точкой `at`, которую видно пользователю: фон и край окна, углы панелей
+/// лежат поверх остальных, но ничего не показывают.
+pub(super) fn seen_area(views: &ViewReader, at: Point) -> Option<AreaKey> {
+    let stack = views.read::<Stack>(&())?;
+    let is_seen = |area: &&AreaKey| {
+        let kind = views.read::<Area>(area).map(|view| &view.kind);
+        let place = views.place(area).map(|(_, place)| place.rect);
+
+        place.is_some_and(|rect| rect.contains(at))
+            && !matches!(
+                kind,
+                Some(AreaKind::ResizeBorder | AreaKind::WindowBackground | AreaKind::PaneCorners)
+            )
+    };
+
+    stack.order.iter().find(is_seen).cloned()
 }
 
 /// Видна ли область: и она, и её предки опубликованы и имеют непустые места.

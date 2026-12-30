@@ -3,7 +3,7 @@
 //! их.
 
 use super::{
-    FilledButton, FilledButtonKind, GhostButton, Painter,
+    FilledButton, FilledButtonKind, GhostButton, Painter, Tone,
     button::{narrowed, narrowed_heights},
 };
 use crate::{
@@ -27,15 +27,6 @@ const MIN_BUTTON_PAD: f32 = 4.0;
 /// Место стопки: поля до правого края окна и до строки статуса.
 const MARGIN: f32 = 8.0;
 
-/// О чём уведомление: цвет значка.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToastTone {
-    Info,
-    Warning,
-    Success,
-    Error,
-}
-
 /// Действие уведомления.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToastButton {
@@ -46,8 +37,7 @@ pub struct ToastButton {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast<'a> {
-    pub icon: Icon,
-    pub tone: ToastTone,
+    pub tone: Tone,
     pub title: &'a str,
     pub note: &'a str,
     /// Действия слева направо; первое - с рамкой.
@@ -340,15 +330,15 @@ impl ToastLayout {
 
     fn paint_content(&self, painter: &mut Painter, toast: &Toast, hovered: Option<ToastSpot>) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
-        let icon_color = match toast.tone {
-            ToastTone::Info => theme.info,
-            ToastTone::Warning => theme.warning,
-            ToastTone::Success => theme.success,
-            ToastTone::Error => theme.error,
+        let (icon, icon_color) = match toast.tone {
+            Tone::Plain => (Icon::Info, theme.info),
+            Tone::Done => (Icon::CheckCircle, theme.success),
+            Tone::Warning => (Icon::Warning, theme.warning),
+            Tone::Error => (Icon::Error, theme.error),
         };
         let top = self.top + scale.size(PAD) as i32;
         let icon_row = (painter.scaled(PAD), top, scale.size(TITLE_LINE));
-        painter.icon(toast.icon, Size::S16, icon_row, icon_color);
+        painter.icon(icon, Size::S16, icon_row, icon_color);
         painter.out.text(&self.title, theme.text);
         if let Some(note) = &self.note {
             painter.out.text(note, theme.muted);
@@ -449,8 +439,7 @@ mod tests {
             icon: None,
         });
         let toast = Toast {
-            icon: Icon::CloudOff,
-            tone: ToastTone::Error,
+            tone: Tone::Error,
             title: "Отправка отклонена: на сервере есть новые коммиты",
             note: "origin/x",
             buttons: &labels,

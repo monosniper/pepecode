@@ -6,7 +6,7 @@ use super::{
     CommitGuard, CommitGuardButton, CommitGuardLayout, DiffHeader, DiffHeaderLayout, FindLayout,
     FindView, Focus, HistoryLayout, HistoryView, InputView, LfsButton, LfsButtonLook, LfsLayout,
     LfsView, ModalDialog, ModalFile, ModalLayout, NoFilesLayout, OutputLayout, OutputWindow,
-    Painter, RowAside, Run, Toast, ToastButton, ToastTone, ToastsLayout, TooltipCard, UpdateButton,
+    Painter, RowAside, Run, Toast, ToastButton, ToastsLayout, Tone, TooltipCard, UpdateButton,
     UpdateCard, UpdateCardLayout, UpdateTone,
 };
 use crate::{
@@ -433,8 +433,7 @@ fn cards_hold_long_texts() {
         icon: Some(Icon::Merge),
     });
     let toast = Toast {
-        icon: Icon::Error,
-        tone: ToastTone::Error,
+        tone: Tone::Error,
         title: LONG_NAME,
         note: LONG_TEXT,
         buttons: &toast_buttons,
