@@ -340,6 +340,15 @@ pub struct TrackingReader<'a> {
 }
 
 impl<'a> TrackingReader<'a> {
+    /// Чтение теми же функциями, которыми вычисляются виды, вне вычисления: запомненное никому не
+    /// нужно.
+    pub fn untracked(views: ViewReader<'a>) -> Self {
+        TrackingReader {
+            views,
+            dependencies: Vec::new(),
+        }
+    }
+
     /// Чтение без запоминания: для того, что уже прочитано через `self`.
     pub fn views(&self) -> ViewReader<'a> {
         self.views

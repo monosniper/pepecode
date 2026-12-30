@@ -6,6 +6,9 @@ indent = 4
 format = "prettier"
 range_format = true
 
+[names]
+builtin_types = ["Boolean", "Float", "ID", "Int", "String"]
+
 [grammar]
 crate = "tree-sitter-graphql"
 version = "0.3.0"

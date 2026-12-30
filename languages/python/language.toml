@@ -7,6 +7,10 @@ line_comment = "#"
 indent = 4
 imports = ["import_statement"]
 
+[names]
+builtin_types = ["Any", "bool", "bytes", "complex", "dict", "False", "float", "frozenset", "int", "list", "None", "object", "set", "str", "True", "tuple", "type"]
+import_words = ["from", "import"]
+
 [grammar]
 crate = "tree-sitter-python"
 version = "0.25.0"

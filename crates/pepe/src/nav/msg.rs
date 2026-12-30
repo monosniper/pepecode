@@ -25,6 +25,17 @@ pub struct CtrlWord {
     pub end: usize,
 }
 
+/// Объявления имени `name` из подсказки о слове, которое стоит в тексте `path` в месте `at`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundDeclarations {
+    pub name: String,
+    /// Столбцы - в единицах UTF-16.
+    pub locations: Vec<(PathBuf, TextPosition)>,
+    pub path: PathBuf,
+    pub at: (usize, usize),
+    pub in_other_pane: bool,
+}
+
 /// Вопрос о местах: его номер, вид и место в тексте, о котором спросили.
 #[derive(Clone, Debug)]
 pub struct LocationsRequest {
@@ -46,6 +57,8 @@ pub enum NavMsg {
     /// Найти определения, реализации или использования имени в этом месте показанного текста; при
     /// `None` - у курсора.
     FindLocations(LocationKind, Option<TextPosition>),
+    /// Перейти к найденным объявлениям: к одному сразу, а из нескольких выбирают в списке.
+    OpenDeclarations(FoundDeclarations),
     /// Нажат значок у строки: у метода он ведёт к родителям или наследникам, у интерфейса - к
     /// реализациям.
     MethodIconPressed { path: PathBuf, line: usize },

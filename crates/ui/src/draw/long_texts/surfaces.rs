@@ -682,7 +682,7 @@ fn hover_card(stage: &mut Stage, text: &str) {
         return;
     };
     let rect = card.rect((20.0, 20.0), area, stage.style);
-    stage.scrolled_frame(|painter| card.paint(painter, rect, true));
+    stage.scrolled_frame(|painter| card.paint(painter, rect, true, Some(0)));
 }
 
 /// Картинка с панелью масштаба: её подписи меняет только язык.

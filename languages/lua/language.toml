@@ -6,6 +6,9 @@ line_comment = "--"
 block_comment = ["--[[", "]]"]
 indent = 4
 
+[names]
+builtin_types = ["any", "boolean", "false", "function", "integer", "nil", "number", "string", "table", "thread", "true", "userdata"]
+
 [grammar]
 crate = "tree-sitter-lua"
 version = "0.5.0"

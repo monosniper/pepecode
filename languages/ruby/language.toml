@@ -6,6 +6,10 @@ icon = "logo-ruby"
 line_comment = "#"
 indent = 4
 
+[names]
+builtin_types = ["false", "nil", "self", "true"]
+separator = "::"
+
 [grammar]
 crate = "tree-sitter-ruby"
 version = "0.23.1"

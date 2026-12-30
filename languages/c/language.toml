@@ -6,6 +6,9 @@ line_comment = "//"
 block_comment = ["/*", "*/"]
 indent = 4
 
+[names]
+builtin_types = ["bool", "char", "double", "float", "int", "long", "short", "signed", "size_t", "unsigned", "void", "NULL"]
+
 [grammar]
 crate = "tree-sitter-c"
 version = "0.24.2"

@@ -43,6 +43,7 @@ const KEYS: &[&str] = &[
     "library_dirs",
     "build_dirs",
     "hover",
+    "names",
     "formatter",
     "grammar",
     "server",
@@ -52,6 +53,12 @@ const KEYS: &[&str] = &[
 const TEMPLATE_KEYS: &[&str] = &["open", "close", "text", "order", "extensions"];
 const CONTENT_KEYS: &[&str] = &["first_line", "any_line", "extensions"];
 const HOVER_KEYS: &[&str] = &["hidden", "wrapper"];
+const NAMES_KEYS: &[&str] = &[
+    "builtin_types",
+    "separator",
+    "import_words",
+    "namespace_word",
+];
 const FORMATTER_KEYS: &[&str] = &[
     "name",
     "order",
@@ -116,6 +123,7 @@ impl Folder {
         }
         for (key, known_keys) in [
             ("hover", HOVER_KEYS),
+            ("names", NAMES_KEYS),
             ("template", TEMPLATE_KEYS),
             ("content", CONTENT_KEYS),
         ] {
@@ -431,7 +439,7 @@ fn generated(folders: &[Folder]) -> String {
             out,
             "    Description {{\n        name: {:?},\n        title: {:?},\n        server_id: {:?},\n        \
              module: Language::{module},\n        comment: {},\n        indentation: {},\n        \
-             parser: {},\n        format: {},\n        formatter: {},\n        has_range_format: {},\n        hover: {},\n        has_docblocks: {},\n        doc_line_comments: &{:?},\n        nodes: NodeKinds {{ imports: &{:?}, \
+             parser: {},\n        format: {},\n        formatter: {},\n        has_range_format: {},\n        hover: {},\n        names: {},\n        has_docblocks: {},\n        doc_line_comments: &{:?},\n        nodes: NodeKinds {{ imports: &{:?}, \
              interfaces: &{:?}, methods: &{:?} }},\n        grammar: {},\n        template: {},\n        content: {},\n    }},",
             folder.name,
             required(&folder.name, &folder.table, "name"),
@@ -447,6 +455,7 @@ fn generated(folders: &[Folder]) -> String {
             option(formatters.usual(folder)),
             folder.flag("range_format"),
             hover(folder),
+            names(folder),
             folder.flag("docblocks"),
             folder.texts("doc_line_comment"),
             folder.texts("imports"),
@@ -552,6 +561,20 @@ fn hover(folder: &Folder) -> String {
         "HoverRules {{ hidden: &[{}], wrapper: &[{}] }}",
         patterns("hidden"),
         patterns("wrapper")
+    )
+}
+
+/// Как в языке пишутся имена типов.
+fn names(folder: &Folder) -> String {
+    let no_rules = Table::new();
+    let table = folder.subtable("names").unwrap_or(&no_rules);
+
+    format!(
+        "NameRules {{ builtin_types: &{:?}, separator: {:?}, import_words: &{:?}, namespace_word: {:?} }}",
+        texts(&folder.name, table, "builtin_types"),
+        text(&folder.name, table, "separator").unwrap_or("."),
+        texts(&folder.name, table, "import_words"),
+        text(&folder.name, table, "namespace_word"),
     )
 }
 

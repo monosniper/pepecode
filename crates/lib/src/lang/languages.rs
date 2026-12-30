@@ -24,6 +24,7 @@ struct Description {
     formatter: Option<&'static Formatter>,
     has_range_format: bool,
     hover: HoverRules,
+    names: NameRules,
     has_docblocks: bool,
     /// Знаки строчных комментариев документации (`///` Rust).
     doc_line_comments: &'static [&'static str],
@@ -103,6 +104,19 @@ pub struct HoverRules {
     /// Обёртка, которую сервер добавляет к объявлению ради разбора. Если в блоке нет ничего, кроме
     /// неё, она остаётся.
     pub wrapper: &'static [LinePattern],
+}
+
+/// Как в языке пишутся имена типов: по этому имя из подсказки сервера становится полным.
+#[derive(Clone, Copy, Debug)]
+pub struct NameRules {
+    /// Встроенные типы и значения: объявления в файлах у них нет.
+    pub builtin_types: &'static [&'static str],
+    /// Знак между частями полного имени.
+    pub separator: &'static str,
+    /// Слова, с которых начинается подключение имён.
+    pub import_words: &'static [&'static str],
+    /// Слово перед пространством имён файла.
+    pub namespace_word: Option<&'static str>,
 }
 
 /// Образец строки кода; отступ и пробелы в конце строки не важны.
@@ -372,6 +386,11 @@ impl Language {
     /// Что не показывать из ответа сервера в подсказке о слове.
     pub fn hover_rules(self) -> HoverRules {
         self.description().hover
+    }
+
+    /// Как пишутся имена типов.
+    pub fn name_rules(self) -> NameRules {
+        self.description().names
     }
 
     /// Оформляются ли докблоки языка.

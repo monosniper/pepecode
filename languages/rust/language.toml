@@ -13,6 +13,11 @@ interfaces = ["trait_item"]
 methods = ["function_signature_item", "function_item"]
 format = "rustfmt"
 
+[names]
+builtin_types = ["bool", "char", "f32", "f64", "false", "i8", "i16", "i32", "i64", "i128", "isize", "Self", "self", "str", "true", "u8", "u16", "u32", "u64", "u128", "usize"]
+separator = "::"
+import_words = ["use"]
+
 [formatter]
 name = "rustfmt"
 order = 1

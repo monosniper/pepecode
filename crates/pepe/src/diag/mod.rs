@@ -33,6 +33,7 @@ use crate::{
     },
     file_ops::msg::FileOpsEvent,
     files::view::{FileDecorations, FileDecorationsView},
+    hints::view::{is_modifier_over_card, is_over_hover_card},
     servers::view::{Problems, ProblemsView},
     status::view::{StatusParts, StatusSubject},
     system::FileStamp,
@@ -73,6 +74,8 @@ pub struct Diag {
     check_problems: TrackedMap<CheckProblemsState>,
     file_name_problems: TrackedMap<FileNameProblems>,
     hovered_problem: TrackedMap<HoveredProblemState>,
+    /// Указатель перешёл с замечания на само окошко подсказки: оно остаётся, пока он там.
+    is_problem_held: bool,
     queue: CheckQueue,
     /// Последний вопрос об исправлениях; ответы на прежние отбрасываются.
     fix_request: Option<FixRequest>,
@@ -194,6 +197,7 @@ impl Default for Diag {
             check_problems: TrackedMap::default(),
             file_name_problems: TrackedMap::with_initial([(ComponentId::Diag, FileNameProblems)]),
             hovered_problem: TrackedMap::default(),
+            is_problem_held: false,
             queue: CheckQueue::default(),
             fix_request: None,
             shown_fixes: Vec::new(),
@@ -245,8 +249,12 @@ impl Diag {
     }
 
     /// Показывает замечания символа или отметки строки под указателем. Пока текст подсказки
-    /// прежний, она остаётся на месте.
+    /// прежний или указатель на ней самой, она остаётся на месте.
     fn pointer_moved(&mut self, pointer: Option<&TextPointer>, cx: &mut Cx<Self>) {
+        self.is_problem_held = pointer.is_none() && is_over_hover_card(&cx.views());
+        if self.is_problem_held {
+            return;
+        }
         let hovered_problem = pointer.and_then(|pointer| {
             let text = match (pointer.problem_mark, pointer.hovered_char) {
                 (Some(line), _) => problems::mark_text(&pointer.path, line, &cx.views()),
@@ -361,6 +369,7 @@ impl Component for Diag {
         ViewTypeId::Text,
         ViewTypeId::Project,
         ViewTypeId::CheckSettings,
+        ViewTypeId::PointerTarget,
     ];
     type Msg = DiagMsg;
     type Event = crate::exec::Never;
@@ -369,6 +378,7 @@ impl Component for Diag {
         match msg {
             DiagMsg::Fixes { path } => self.request_fixes(&path, cx),
             DiagMsg::Mark { path, line } => Self::jump_to_problem(&path, line, cx),
+            DiagMsg::HideHoveredProblem => _ = self.hovered_problem.remove(&(), cx),
             DiagMsg::ChecksFinished { generation, answer } => {
                 self.checks_finished(generation, answer, cx)
             }
@@ -383,7 +393,9 @@ impl Component for Diag {
             Event::Texts(TextsEvent::PointerMoved(pointer)) => {
                 self.pointer_moved(pointer.as_ref(), cx)
             }
-            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => {
+            Event::Exec(ExecEvent::UserInput(input))
+                if input.is_key() && !is_modifier_over_card(input, &cx.views()) =>
+            {
                 _ = self.hovered_problem.remove(&(), cx)
             }
             Event::FileOps(FileOpsEvent::Moved { old, .. }) => self.files_moved(old, cx),
@@ -406,6 +418,12 @@ impl Component for Diag {
         match view_id {
             ViewId::Text(path) => self.text_changed(path, cx),
             ViewId::Project(()) => self.project_changed(cx),
+            ViewId::PointerTarget(()) => {
+                if self.is_problem_held && !is_over_hover_card(&cx.views()) {
+                    self.is_problem_held = false;
+                    self.hovered_problem.remove(&(), cx);
+                }
+            }
             ViewId::CheckSettings(()) => {
                 let version = cx.views().version::<CheckSettings>(&());
                 if std::mem::replace(&mut self.checks_version, version) != version {

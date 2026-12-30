@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::lsp::LocationKind;
 use pepe_ui::{project_files::is_outside_project, text::UiText};
 
+pub mod declarations;
 pub mod hierarchy;
 pub mod links;
 pub mod locations;

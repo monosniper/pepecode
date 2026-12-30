@@ -7,6 +7,7 @@ mod declaration_doc;
 mod docs;
 mod inlays;
 pub mod msg;
+mod names;
 mod signature;
 pub mod view;
 
@@ -18,7 +19,10 @@ use std::{
 };
 
 use pepe_lib::{
-    hints::hover::{HOVER_DELAY, HOVER_RETRY_DELAYS, InfoLine, lines, markdown, may_have_code},
+    hints::{
+        hover::{HOVER_DELAY, HOVER_RETRY_DELAYS, InfoLine, lines, markdown, may_have_code},
+        hover_names::HoverName,
+    },
     lang::syntax::Language,
 };
 use pepe_ui::{
@@ -34,7 +38,7 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Button, CursorIcon, HitInfo, HitSpot, Input, Mods},
+        input::{Button, HitInfo, HitSpot, Input, Mods},
         view::{Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, Point, Rect},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -53,22 +57,19 @@ use crate::{
     },
 };
 use breadcrumbs::BreadcrumbsBar;
-use card::{card, card_path};
 use declaration_doc::DeclarationDoc;
 use docs::DocblocksState;
 use inlays::InlayState;
 use msg::{HintsMsg, HoveredWord};
 use signature::{SIGNATURE_REQUEST, SignatureState, signature_hint_view, signature_widget};
-use view::{Breadcrumbs, Hover, HoverView, InlayHints, InlayHintsView, SignatureHint};
+use view::{
+    Breadcrumbs, HOVER_CARD, Hover, HoverView, InlayHints, InlayHintsView, SignatureHint,
+    is_modifier_over_card, is_over_hover_card,
+};
 
 const HOVER_REQUEST: RequestSlot = RequestSlot::new("hover");
 const HOVER_LINES_REQUEST: RequestSlot = RequestSlot::new("hover lines");
 const HOVER_DEADLINE: &str = "подсказка у слова";
-
-const CARD_AREA: AreaKey = AreaKey {
-    component: ComponentId::Hints,
-    area: AreaId::InfoPopup,
-};
 
 const SIGNATURE_AREA: AreaKey = AreaKey {
     component: ComponentId::Hints,
@@ -83,6 +84,8 @@ pub struct Hints {
     /// Сколько раз вопрос о слове уже повторяли.
     hover_retries: usize,
     hover: TrackedMap<HoverState>,
+    /// Имя из подсказки, объявление которого ищется.
+    searched_name: Option<HoverName>,
     /// Описание над объявлением слова, если сервер его не прислал.
     declaration_doc: Option<DeclarationDoc>,
     /// Окошко подсказки о слове и замечания; когда оно есть, решает `update_card`.
@@ -111,8 +114,8 @@ struct HoverCardAnchor(Option<(PathBuf, (usize, usize))>);
 views_from_state! { Hints {
     hover: HoverState[id: ()] => { Hover(id) }
     card: HoverCardAnchor[id: ()] => {
-        Area(CARD_AREA),
-        Place(PlaceId { area: CARD_AREA, parent: CARD_AREA }),
+        Area(HOVER_CARD),
+        Place(PlaceId { area: HOVER_CARD, parent: HOVER_CARD }),
     }
     signature: SignatureState[id: ()] => {
         SignatureHint(id),
@@ -185,7 +188,7 @@ impl Hints {
         if word == self.word {
             return;
         }
-        let is_over_card = cx.views().hovered_spot(&CARD_AREA).is_some();
+        let is_over_card = is_over_hover_card(&cx.views());
         if word.is_none() && is_over_card && self.card.get(&()).is_some() {
             return;
         }
@@ -199,6 +202,7 @@ impl Hints {
         cx.cancel(HOVER_REQUEST);
         cx.cancel(HOVER_LINES_REQUEST);
         self.forget_declaration_doc(cx);
+        self.forget_searched_name(cx);
         (self.word, self.hover_deadline, self.hover_retries) = (None, None, 0);
         self.hover.remove(&(), cx);
         self.update_card(cx);
@@ -318,6 +322,8 @@ impl Hints {
             return self.update_card(cx);
         }
         let view = HoverView {
+            declarations: self.known_declarations(&word),
+            word: Self::word_text(&word, cx),
             path: word.path,
             at: (word.line, word.column),
             text,
@@ -352,6 +358,7 @@ impl Component for Hints {
         ViewTypeId::Place,
         ViewTypeId::Style,
         ViewTypeId::Project,
+        ViewTypeId::Hover,
         ViewTypeId::HoveredProblem,
         ViewTypeId::OpenMenu,
         ViewTypeId::CompletionList,
@@ -369,6 +376,8 @@ impl Component for Hints {
             }
             HintsMsg::DeclarationFound(word, reply) => self.declaration_found(word, reply, cx),
             HintsMsg::DeclarationRead(word, answer) => self.declaration_doc_read(word, answer, cx),
+            HintsMsg::NameFound(name, reply) => self.name_found(name, reply, cx),
+            HintsMsg::NameLocated(name, answer) => self.name_located(name, answer, cx),
             HintsMsg::Signature(trigger) => self.ask_signature(trigger, cx),
             HintsMsg::SignatureAnswered(position, reply) => {
                 self.signature_answered(position, reply, cx)
@@ -393,9 +402,14 @@ impl Component for Hints {
     }
 
     /// Клавиша убирает подсказку о слове и отменяет вопрос о нём; набор спрашивает о параметрах.
+    /// Модификатор, нажатый над самой подсказкой, её не убирает: с ним щёлкают по именам в ней.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => self.clear_hover(cx),
+            Event::Exec(ExecEvent::UserInput(input))
+                if input.is_key() && !is_modifier_over_card(input, &cx.views()) =>
+            {
+                self.clear_hover(cx)
+            }
             Event::Texts(TextsEvent::CommandDone {
                 path, command_kind, ..
             }) => self.handle_typing(path, command_kind, cx),
@@ -417,6 +431,8 @@ impl Component for Hints {
         }
         match view_id {
             ViewId::HoveredChar(()) | ViewId::HeldModifiers(()) => self.update_hovered_word(cx),
+            // Под стоящим указателем могло оказаться другое имя.
+            ViewId::Hover(()) => self.search_hovered_name(cx),
             ViewId::HoveredProblem(()) | ViewId::OpenMenu(()) | ViewId::CompletionList(()) => {
                 self.update_card(cx)
             }
@@ -469,6 +485,11 @@ impl Component for Hints {
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match (area, input) {
             (AreaId::InfoPopup, Input::Leave(_)) => self.update_hovered_word(cx),
+            (AreaId::InfoPopup, Input::Enter(_)) => {
+                // Вопрос о прежнем имени больше не нужен, а отказ о нынешнем - повод спросить снова.
+                self.forget_searched_name(cx);
+                self.search_hovered_name(cx);
+            }
             (
                 AreaId::InfoPopup,
                 Input::Pointer {
@@ -476,12 +497,7 @@ impl Component for Hints {
                     spot: HitSpot::Row(index),
                     ..
                 },
-            ) => {
-                let links = self.links(&cx.views());
-                if let Some((_, url)) = links.into_iter().nth(index) {
-                    Self::browse(url, cx);
-                }
-            }
+            ) => self.follow_name(index, cx),
             (
                 AreaId::Breadcrumbs(path),
                 Input::Pointer {
@@ -505,7 +521,7 @@ impl Component for Hints {
     }
 
     /// Карточка и подсказка параметров не пропускают указатель к тексту под ними; нажимаются в них
-    /// только ссылки.
+    /// только ссылки и имена, у которых есть объявление.
     fn hit_test(
         &self,
         area: &AreaId,
@@ -518,20 +534,8 @@ impl Component for Hints {
             AreaId::Breadcrumbs(path) => return Some(Self::breadcrumb_hit(path, point, views)),
             _ => {}
         }
-        let x_range = |rect: &pepe_ui::draw::Rect| rect.left..rect.left + rect.width;
-        let y_range = |rect: &pepe_ui::draw::Rect| rect.top..rect.top + rect.height as i32;
-        let link_index = self.links(views).into_iter().position(|(rect, _)| {
-            x_range(&rect).contains(&(point.x as f32)) && y_range(&rect).contains(&(point.y as i32))
-        });
 
-        Some(match link_index {
-            Some(index) => HitInfo {
-                spot: HitSpot::Row(index),
-                cursor_icon: CursorIcon::Pointer,
-                ..HitInfo::default()
-            },
-            None => HitInfo::default(),
-        })
+        Some(self.name_hit(point, views))
     }
 
     fn paint(
@@ -546,17 +550,17 @@ impl Component for Hints {
         if let AreaId::Breadcrumbs(path) = area {
             return Self::paint_breadcrumbs(path, rect, (style, views), out);
         }
-        let (hover, problem) = (views.read::<Hover>(&()), views.read::<HoveredProblem>(&()));
-        let path = match area {
-            AreaId::InfoPopup => card_path(hover, problem),
-            AreaId::Signature => self
-                .signature
-                .get(&())
-                .map(|signature| &signature.position.path),
-            _ => None,
-        };
-        let Some((_, text_place)) = path.and_then(|path| views.place(&text_area(path.clone())))
+        if *area == AreaId::InfoPopup {
+            return self.paint_card((style, views), out);
+        }
+        let Some(signature) = self
+            .signature
+            .get(&())
+            .filter(|_| *area == AreaId::Signature)
         else {
+            return;
+        };
+        let Some((_, text_place)) = views.place(&text_area(signature.position.path.clone())) else {
             return;
         };
         let (text_rect, fonts) = (text_place.rect, views.fonts());
@@ -567,19 +571,9 @@ impl Component for Hints {
             height: rect.height as usize,
         };
         let mut painter = Painter { out, style, fonts };
-        painter.part(text_rect.area(), |painter| match area {
-            AreaId::InfoPopup => {
-                if let Some((card, is_error)) = card((hover, problem), text_rect, (style, fonts)) {
-                    card.paint(painter, popup_rect, is_error);
-                }
-            }
-            _ => {
-                let Some(signature) = self.signature.get(&()) else {
-                    return;
-                };
-                let view = signature_hint_view(signature);
-                signature_widget(&view).paint(painter.out, style, fonts, popup_rect);
-            }
+        painter.part(text_rect.area(), |painter| {
+            let view = signature_hint_view(signature);
+            signature_widget(&view).paint(painter.out, style, fonts, popup_rect);
         });
     }
 

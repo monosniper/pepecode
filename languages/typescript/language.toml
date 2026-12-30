@@ -16,6 +16,10 @@ format = "server"
 formatter = "javascript"
 range_format = true
 
+[names]
+builtin_types = ["any", "bigint", "boolean", "false", "never", "null", "number", "object", "string", "symbol", "this", "true", "undefined", "unknown", "void"]
+import_words = ["import"]
+
 [grammar]
 crate = "tree-sitter-typescript"
 version = "0.23.2"

@@ -51,6 +51,7 @@ impl QuestionKind {
             QuestionKind::Locations(..)
                 | QuestionKind::Target(_)
                 | QuestionKind::Hover(_)
+                | QuestionKind::Symbols(_)
                 | QuestionKind::PrepareRename(_)
                 | QuestionKind::Rename { .. }
                 | QuestionKind::TypeHierarchy(_)
@@ -91,6 +92,7 @@ impl QuestionKind {
             QuestionKind::Locations(LocationKind::References, _) => !features.references,
             QuestionKind::Locations(LocationKind::Implementation, _) => !features.implementation,
             QuestionKind::Hover(_) => !features.hover,
+            QuestionKind::Symbols(_) => !features.project_symbols,
             QuestionKind::Complete(_) => !features.completion,
         };
 
@@ -448,6 +450,7 @@ pub(super) fn query(
                 ServerAnswer::Hover(lsp::parse::<HoverRequest>(result).flatten())
             })
         }
+        QuestionKind::Symbols(name) => project_symbols(subscription, name),
         QuestionKind::Complete(position) => {
             let params = CompletionParams {
                 text_document_position: position_params(text, position),

@@ -75,7 +75,8 @@
 
 # diagnostics.15.15 клавиша не снимает подсказку замечания
 @ diag/mod.rs
-             Event::Exec(ExecEvent::UserInput(input)) if input.is_key() => {
+                 if input.is_key() && !is_modifier_over_card(input, &cx.views()) =>
+             {
 -                _ = self.hovered_problem.remove(&(), cx)
              }
 
