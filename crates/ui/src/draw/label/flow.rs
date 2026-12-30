@@ -327,10 +327,13 @@ impl RowSetter<'_> {
     }
 }
 
+/// Участок в ключе кэша: начертание, текст, поля в битах `f32` и целый ли он.
+type RunKey = (Face, Box<str>, u32, bool);
+
 /// Всё, от чего зависит набор строк; размеры - в битах `f32`.
 #[derive(PartialEq, Eq, Hash)]
 pub(super) struct FlowKey {
-    runs: Box<[(Face, Box<str>, u32, bool)]>,
+    runs: Box<[RunKey]>,
     sizes: [u32; 5],
     breaks_after_comma: bool,
     max_rows: usize,

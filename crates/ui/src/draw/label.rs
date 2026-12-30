@@ -757,9 +757,9 @@ impl LabelSetter<'_> {
 
     /// Столько ли в тексте символов, что целиком его незачем и раскладывать.
     fn is_far_longer(&self) -> bool {
-        let chars = self.runs.iter().flat_map(|(_, text)| text.chars());
+        let mut chars = self.runs.iter().flat_map(|(_, text)| text.chars());
 
-        chars.skip(self.enough_chars()).next().is_some()
+        chars.nth(self.enough_chars()).is_some()
     }
 
     /// Строка из текста, который намного длиннее рамки: раскладывается только видимый край.
