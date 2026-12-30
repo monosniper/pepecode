@@ -29,7 +29,6 @@ pub(crate) mod popup;
 pub(crate) mod rename_preview;
 mod request_panel;
 mod requests;
-pub(crate) mod runs;
 mod segments;
 pub(crate) mod settings;
 mod spinner;
@@ -45,7 +44,9 @@ pub(crate) mod tooltip_card;
 pub(crate) mod update;
 pub(crate) mod viewer;
 pub(crate) mod welcome;
+mod window_body;
 
+pub use crate::draw::Run;
 pub use crate::draw::overlays::anchor_by;
 pub use blame::{AuthorRow, blame_time_range};
 pub use branch_form::{BranchForm, BranchFormFocus, BranchFormLayout, BranchFormSpot};
@@ -99,7 +100,7 @@ pub use markdown::{Document, DocumentSpot, PreviewSpot, WideBlock};
 pub use merge::{MergeLayout, MergeLine, MergeMark, MergeSpot, MergeTab, MergeView};
 pub use modal::{
     ButtonKind, Check, Focus, ModalDialog, ModalFile, ModalLayout, ModalSpot, RowAside,
-    VISIBLE_ROWS, clamp_shifted,
+    clamp_shifted,
 };
 pub use output_window::{OutputLayout, OutputSpot, OutputWindow};
 pub use popup::PopupLayout;
@@ -114,7 +115,6 @@ pub use requests::{
     RequestAside, RequestRow, RequestsLayout, RequestsSpot, RequestsView, request_row_edges,
     request_row_height,
 };
-pub use runs::Run;
 pub use settings::about::{
     AboutControl, AboutRow, AboutStatus, AboutView, about_extent, about_span,
 };
@@ -154,8 +154,9 @@ pub use viewer::lfs::{LfsButton, LfsButtonLook, LfsLayout, LfsView};
 pub use viewer::pdf::{PdfPages, PdfStrip};
 pub use viewer::{Notice, ViewerBar, ViewerSpot, is_zoom_disabled};
 pub use welcome::{WelcomeLayout, WelcomeSpot};
+pub use window_body::WindowBody;
 
-use super::{DrawList, Face, Fonts, Icon, Item, Size, UiStyle};
+use super::{Align, DrawList, Face, Fit, Fonts, Icon, Item, Rect, Row, Size, UiStyle};
 
 /// Чем рисуют элементы: список, в который складываются примитивы, стиль и шрифты.
 pub struct Painter<'a> {
@@ -189,6 +190,37 @@ impl Painter<'_> {
         self.out.text(&line, at, color);
 
         line.width()
+    }
+
+    /// Рисует текст `text` в рамке `frame`: лишнее переносит или заменяет многоточием правило `fit`.
+    /// Возвращает ширину нарисованного.
+    pub fn write_in(&mut self, (face, text): Run, frame: Rect, fit: Fit, color: u32) -> f32 {
+        let label = self.fonts.label(face, text, frame, fit, self.style.scale);
+        self.out.label(&label, color);
+
+        label.width()
+    }
+
+    /// Рисует текст `text` одной строкой посередине полосы `row` от её левого края. Возвращает
+    /// ширину нарисованного.
+    pub fn write_row(&mut self, run: Run, row: Row, fit: Fit, color: u32) -> f32 {
+        self.write_in(run, self.style.scale.row_frame(run.0, row), fit, color)
+    }
+
+    /// То же, что `write_row`, но текст стоит посередине между краями полосы.
+    pub fn write_centered(&mut self, (face, text): Run, row: Row, color: u32) {
+        let scale = self.style.scale;
+        let frame = scale.row_frame(face, row);
+        let label = self.fonts.label(face, text, frame, Fit::CutEnd, scale);
+        self.out.label(&label.aligned(Align::Center), color);
+    }
+
+    /// Ширина текста, укороченного по правилу `fit` до `max_width`: столько займёт он в полосе.
+    pub fn fitted_width(&self, (face, text): Run, max_width: f32, fit: Fit) -> f32 {
+        let scale = self.style.scale;
+        let frame = scale.row_frame(face, ((0.0, max_width), 0, 0));
+
+        self.fonts.label(face, text, frame, fit, scale).width()
     }
 
     /// Рисует волну под текстом с замечанием, от края до края над нижним краем `bottom`: ошибку -

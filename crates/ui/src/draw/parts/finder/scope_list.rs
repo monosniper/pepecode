@@ -2,7 +2,7 @@
 
 use super::super::{Painter, RowBackground, RowState, Surface, list::ROW_ICON_ROOM};
 use crate::{
-    draw::{Face, FloatingShape, Icon, PixelRect, Rect, Size, UiStyle},
+    draw::{Face, Fit, FloatingShape, Icon, PixelRect, Rect, Size, UiStyle},
     keys::KeyAction,
     text::{UiText, t},
 };
@@ -263,8 +263,8 @@ fn paint_keys(painter: &mut Painter, rect: Rect, footer: ScopeListFooter) {
             break;
         }
         left += painter.kbd(key, (left, top, height), None) + painter.scaled(4.0);
-        let text_top = scale.centered(Face::Caption, top, height);
-        left += painter.write(Face::Caption, t(label), (left, text_top), dim)
+        let row = ((left, rect.right() - painter.scaled(PAD)), top, height);
+        left += painter.write_row((Face::Caption, t(label)), row, Fit::CutEnd, dim)
             + painter.scaled(KEYS_GAP);
     }
 }
@@ -278,12 +278,14 @@ fn paint_mask_notes(painter: &mut Painter, rect: Rect) {
         (UiText::SeveralMasks, "*.php, *.twig"),
         (UiText::ExcludedMask, "!*Test.php"),
     ] {
-        let mut left = rect.left + painter.scaled(PAD + ROW_PAD);
-        let label_top = scale.centered(Face::Caption, top, line_height);
-        left +=
-            painter.write(Face::Caption, t(label), (left, label_top), dim) + painter.scaled(4.0);
-        let example_top = scale.centered(Face::Mono, top, line_height);
-        painter.write(Face::Mono, example, (left, example_top), dim);
+        let left = rect.left + painter.scaled(PAD + ROW_PAD);
+        let right = rect.right() - painter.scaled(PAD);
+        let row_of = |edges| (edges, top, line_height);
+        let label = (Face::Caption, t(label));
+        let label_width = painter.write_row(label, row_of((left, right)), Fit::CutEnd, dim);
+        let example_left = left + label_width + painter.scaled(4.0);
+        let example = (Face::Mono, example);
+        painter.write_row(example, row_of((example_left, right)), Fit::CutEnd, dim);
         top += (line_height + scale.size(NOTE_GAP)) as i32;
     }
 }
@@ -336,12 +338,12 @@ fn paint_row(
         ScopeRow::Title(title) => {
             // Поле над заголовком - 6, под ним - 2.
             let line_top = top + scale.size(TITLE_TOP) as i32;
-            let text_top = scale.centered(Face::Label, line_top, scale.size(NOTE_LINE));
-            painter.write(Face::Label, title, (left, text_top), theme.muted);
+            let row = ((left, right), line_top, scale.size(NOTE_LINE));
+            painter.write_row((Face::Label, title), row, Fit::CutEnd, theme.muted);
         }
         ScopeRow::Note(note) => {
-            let text_top = scale.centered(Face::Caption, top, height);
-            painter.write(Face::Caption, note, (left, text_top), theme.dim);
+            let row = ((left, right), top, height);
+            painter.write_row((Face::Caption, note), row, Fit::CutEnd, theme.dim);
         }
         ScopeRow::Directory {
             path,
@@ -349,13 +351,16 @@ fn paint_row(
             aside,
         } => {
             let text_left = painter.row_icon(Icon::Folder, (left, top, height), faint);
-            let aside_left = painter.row_aside((Face::Small, aside), (right, top, height), faint);
-            let max_width = aside_left - painter.scaled(ROW_PAD) - text_left;
-            let text = painter.fonts.fit_start(Face::Mono, path, max_width, scale);
-            let at = (text_left, scale.centered(Face::Mono, top, height));
-            painter.out.text(&text, at, theme.text);
+            let row_of = |edges| (edges, top, height);
+            let aside_row = row_of((text_left, right));
+            let aside_left = painter.row_aside((Face::Small, aside), aside_row, faint);
             let letters: Vec<usize> = (0..typed_length).collect();
-            painter.underline(Face::Mono, (text.text(), path, &letters), at);
+            painter.write_marked(
+                ((Face::Mono, path), &letters),
+                row_of((text_left, aside_left - painter.scaled(ROW_PAD))),
+                Fit::CutStart,
+                theme.text,
+            );
         }
         ScopeRow::Mask {
             text,
@@ -366,11 +371,11 @@ fn paint_row(
                 painter.icon(Icon::Check, Size::S16, (left, top, height), theme.text);
             }
             let text_left = left + painter.scaled(ROW_ICON_ROOM);
-            let aside_left = painter.row_aside((Face::Small, aside), (right, top, height), faint);
-            let max_width = aside_left - text_left;
-            let text = painter.fonts.fit(Face::Mono, text, max_width, scale);
-            let at = (text_left, scale.centered(Face::Mono, top, height));
-            painter.out.text(&text, at, theme.text);
+            let row_of = |edges| (edges, top, height);
+            let aside_row = row_of((text_left, right));
+            let aside_left = painter.row_aside((Face::Small, aside), aside_row, faint);
+            let row = row_of((text_left, aside_left));
+            painter.write_row((Face::Mono, text), row, Fit::CutEnd, theme.text);
         }
         ScopeRow::Node {
             name,
@@ -393,11 +398,8 @@ fn paint_row(
             };
             let icon_left = left + painter.scaled(ARROW);
             let text_left = painter.row_icon(icon, (icon_left, top, height), faint);
-            let text = painter
-                .fonts
-                .fit(Face::Body, name, right - text_left, scale);
-            let at = (text_left, scale.centered(Face::Body, top, height));
-            painter.out.text(&text, at, theme.text);
+            let row = ((text_left, right), top, height);
+            painter.write_row((Face::Body, name), row, Fit::CutEnd, theme.text);
         }
     }
 }

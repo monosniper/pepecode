@@ -508,7 +508,13 @@ impl Fonts {
 
     /// Образец `text`, написанный семейством `family` с лигатурами: кегль и высота строки `size`
     /// при масштабе 1. Если семейство не подходит, образец написан шрифтом кода.
-    pub fn sample(&self, family: &str, size: (f32, f32), text: &str, scale: Scale) -> Arc<Line> {
+    pub(super) fn sample_line(
+        &self,
+        family: &str,
+        size: (f32, f32),
+        text: &str,
+        scale: Scale,
+    ) -> Arc<Line> {
         let Inner {
             system,
             code_face,

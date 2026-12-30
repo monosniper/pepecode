@@ -10,8 +10,8 @@ use super::{
     FieldState, GhostButton, Painter, RowBackground, RowState, Surface, status_letter, visible_rows,
 };
 use crate::draw::{
-    DrawList, Face, FieldLayout, Fonts, HAIRLINE_ALPHA, Icon, NameColors, PixelRect, Rect, Scale,
-    Size, UiStyle,
+    DrawList, Face, FieldLayout, Fit, Fonts, HAIRLINE_ALPHA, Icon, NameColors, PixelRect, Rect,
+    Scale, Size, UiStyle,
     layout::SPACE,
     name_color,
     parts::{
@@ -255,16 +255,13 @@ impl Painter<'_> {
             };
             let color = self.ghost(button, theme.muted);
             let left = rect.left + self.scaled(SEGMENT_PAD);
-            let text_top = |face: Face| scale.centered(face, rect.top, rect.height);
-            let label_width = self.write(Face::Label, label, (left, text_top(Face::Label)), color);
+            let row_of = |left| ((left, rect.right()), rect.top, rect.height);
+            let label = (Face::Label, &**label);
+            let label_width = self.write_row(label, row_of(left), Fit::CutEnd, color);
             if let Some(count) = count {
-                let left = left + label_width + self.scaled(GAP);
-                self.write(
-                    Face::Small,
-                    &count.to_string(),
-                    (left, text_top(Face::Small)),
-                    theme.dim,
-                );
+                let count = count.to_string();
+                let row = row_of(left + label_width + self.scaled(GAP));
+                self.write_row((Face::Small, &count), row, Fit::CutEnd, theme.dim);
             }
         }
         if let Some(rect) = layout.add {
@@ -470,14 +467,12 @@ impl Painter<'_> {
                 let place = ((text_left + wanted, name_right), (top, row_height));
                 name_right = self.node_mark(node_mark, place, faint);
             }
-            let name = self
-                .fonts
-                .fit(Face::Body, &name, name_right - text_left, scale);
-            let name_top = scale.centered(Face::Body, top, row_height);
-            self.out.text(&name, (text_left, name_top), color);
+            let row = ((text_left, name_right), top, row_height);
+            let name_width = self.write_row((Face::Body, &name), row, Fit::CutEnd, color);
             if let Some(error) = worst_problem_under(flagged, &node.path, node.dir) {
+                let name_top = scale.centered(Face::Body, top, row_height);
                 let bottom = name_top + scale.line(Face::Body) as i32;
-                self.wave((text_left, text_left + name.width()), bottom, error);
+                self.wave((text_left, text_left + name_width), bottom, error);
             }
         }
     }
@@ -511,11 +506,12 @@ impl Painter<'_> {
         }
         if !letter.is_empty() {
             let inset = (self.scaled(LETTER) - self.width(Face::Small, letter)) / 2.0;
-            self.row_aside((Face::Small, letter), (right - inset, top, height), color);
+            let row = ((left, right - inset), top, height);
+            self.row_aside((Face::Small, letter), row, color);
             right -= letter_room;
         }
 
-        self.row_aside((Face::Mark, t(label)), (right, top, height), color) - gap
+        self.row_aside((Face::Mark, t(label)), ((left, right), top, height), color) - gap
     }
 
     fn tree_field(
@@ -543,7 +539,7 @@ impl Painter<'_> {
         (left, top, row_height): (f32, i32, usize),
         edit: TreeEdit,
     ) {
-        let (theme, scale) = (&self.style.theme, self.style.scale);
+        let theme = &self.style.theme;
         self.icon(
             Icon::Warning,
             Size::S16,
@@ -551,11 +547,9 @@ impl Painter<'_> {
             theme.error,
         );
         let left = left + self.scaled(ICON + GAP);
-        let max_width = width as f32 - self.scaled(SPACE) - left;
-        let text = edit.error.unwrap_or_default();
-        let line = self.fonts.fit(Face::Caption, text, max_width, scale);
-        let text_top = scale.centered(Face::Caption, top, row_height);
-        self.out.text(&line, (left, text_top), theme.error);
+        let row = ((left, width as f32 - self.scaled(SPACE)), top, row_height);
+        let text = (Face::Caption, edit.error.unwrap_or_default());
+        self.write_row(text, row, Fit::CutEnd, theme.error);
     }
 }
 

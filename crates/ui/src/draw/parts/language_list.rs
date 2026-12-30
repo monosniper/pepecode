@@ -7,7 +7,7 @@ use super::{
     segments::{SEGMENT_INSET, SegmentState},
 };
 use crate::{
-    draw::{Face, FieldLayout, FloatingShape, Icon, InputView, PixelRect, Rect, Size},
+    draw::{Face, FieldLayout, Fit, FloatingShape, Icon, InputView, PixelRect, Rect, Size},
     keys::KeyAction,
     text::{Phrase, UiText, shown, t},
 };
@@ -309,6 +309,9 @@ impl LanguageListLayout {
             let rows = view.rows.iter().enumerate();
             for (index, row) in rows.skip(first).take(self.page + 1) {
                 let top = ((index as f32 - view.scroll) * row_height as f32).round() as i32;
+                if top >= list.height as i32 {
+                    break;
+                }
                 let rect = self.row_rect(painter, top);
                 let is_hovered = hovered == Some(LanguageListSpot::Row(index));
                 match row {
@@ -326,7 +329,7 @@ impl LanguageListLayout {
     }
 
     fn paint_field(&self, painter: &mut Painter, view: &LanguageListView) {
-        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let theme = painter.style.theme;
         let layout = self.field(painter);
         let rect = layout.rect;
         let state = FieldState {
@@ -338,13 +341,15 @@ impl LanguageListLayout {
         let icon_row = (rect.left + padding, rect.top, rect.height);
         painter.icon(Icon::Search, Size::S16, icon_row, theme.dim);
         if view.input.text.is_empty() {
-            let top = scale.centered(Face::Body, rect.top, rect.height);
-            let at = (layout.text.0 + painter.scaled(2.0), top);
-            painter.write(Face::Body, t(UiText::FindLanguage), at, theme.dim);
+            painter.field_hint(layout, t(UiText::FindLanguage));
         }
         let count = view.language_count().to_string();
-        let right = (rect.right() - padding, rect.top, rect.height);
-        painter.row_aside((Face::Small, &count), right, theme.dim);
+        let edges = (rect.left, rect.right() - padding);
+        painter.row_aside(
+            (Face::Small, &count),
+            (edges, rect.top, rect.height),
+            theme.dim,
+        );
     }
 
     fn paint_foot(
@@ -396,11 +401,9 @@ impl LanguageListLayout {
                     colors.faint,
                 );
                 let text_left = left + icon_width + painter.scaled(ICON_GAP);
-                let text_top = scale.centered(Face::Body, rect.top, rect.height);
-                let room = chevron_left - text_left;
-                let label = t(UiText::AlwaysOpenAs);
-                let label = painter.fonts.fit(Face::Body, label, room, scale);
-                painter.out.text(&label, (text_left, text_top), theme.text);
+                let row = ((text_left, chevron_left), rect.top, rect.height);
+                let label = (Face::Body, t(UiText::AlwaysOpenAs));
+                painter.write_row(label, row, Fit::CutEnd, theme.text);
             }
         }
     }
@@ -419,20 +422,19 @@ fn paint_separator(painter: &mut Painter, rect: Rect, top: i32) {
 /// Пояснение под чертой, место которой начинается на высоте `foot_top`.
 fn paint_note(painter: &mut Painter, note: &str, (left, foot_top, room): (f32, i32, f32)) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    let note = painter.fonts.fit(Face::Caption, note, room, scale);
     let top = foot_top + scale.size(SEPARATOR) as i32;
-    let text_top = scale.centered(Face::Caption, top, scale.size(NOTE));
-    painter.out.text(&note, (left, text_top), theme.dim);
+    let row = ((left, left + room), top, scale.size(NOTE));
+    painter.write_row((Face::Caption, note), row, Fit::CutEnd, theme.dim);
 }
 
 fn paint_group(painter: &mut Painter, title: &str, rect: Rect) {
     let (theme, scale) = (painter.style.theme, painter.style.scale);
-    let room = rect.width - 2.0 * painter.scaled(PAD);
-    let title = painter.fonts.fit(Face::Label, title, room, scale);
+    let padding = painter.scaled(PAD);
     // Заголовок ближе к своим строкам, чем к чужим.
-    let top = scale.centered(Face::Label, rect.top, rect.height) + scale.size(2.0) as i32;
-    let at = (rect.left + painter.scaled(PAD), top);
-    painter.out.text(&title, at, theme.muted);
+    let top = rect.top + scale.size(2.0) as i32;
+    let edges = (rect.left + padding, rect.right() - padding);
+    let row = (edges, top, rect.height);
+    painter.write_row((Face::Label, title), row, Fit::CutEnd, theme.muted);
 }
 
 fn paint_language(
@@ -467,12 +469,12 @@ fn paint_language(
     let row = (left, rect.top, rect.height);
     painter.icon(language.icon, Size::S16, row, icon_color);
     left += scale.icon(Size::S16) + painter.scaled(ICON_GAP);
-    let right = (rect.right() - padding, rect.top, rect.height);
+    let row_of = |edges| (edges, rect.top, rect.height);
+    let aside_row = row_of((left, rect.right() - padding));
     let aside = (Face::Small, &*language.aside);
-    let right = painter.row_aside(aside, right, colors.faint) - padding;
-    let name = (painter.fonts).fit(Face::Body, &language.name, right - left, scale);
-    let top = scale.centered(Face::Body, rect.top, rect.height);
-    painter.out.text(&name, (left, top), theme.text);
+    let right = painter.row_aside(aside, aside_row, colors.faint) - padding;
+    let name = (Face::Body, &*language.name);
+    painter.write_row(name, row_of((left, right)), Fit::CutEnd, theme.text);
 }
 
 /// Пункт меню правила: какие файлы оно назовёт.
@@ -618,13 +620,12 @@ impl RuleMenuLayout {
             let left = icon_left + scale.icon(Size::S16) + painter.scaled(ICON_GAP);
             let line = scale.size(18.0);
             let texts_top = rect.top + (rect.height as i32 - 2 * line as i32) / 2;
-            let label_top = scale.centered(Face::Body, texts_top, line);
-            let label = t(pattern.label);
-            painter.write(Face::Body, label, (left, label_top), theme.text);
-            let room = rect.right() - padding - left;
-            let text = (painter.fonts).fit(Face::Mono, &pattern.pattern, room, scale);
-            let text_top = scale.centered(Face::Mono, texts_top + line as i32, line);
-            painter.out.text(&text, (left, text_top), colors.faint);
+            let row_of = |top| ((left, rect.right() - padding), top, line);
+            let label = (Face::Body, t(pattern.label));
+            painter.write_row(label, row_of(texts_top), Fit::CutEnd, theme.text);
+            let text = (Face::Mono, &*pattern.pattern);
+            let text_row = row_of(texts_top + line as i32);
+            painter.write_row(text, text_row, Fit::CutEnd, colors.faint);
         }
         paint_separator(painter, self.rect, self.separator_top);
         let second_group = group(self.scope_top - scale.size(ROW) as i32);
@@ -702,8 +703,9 @@ impl Painter<'_> {
         let left = rect.left + self.segment_width(label)
             - self.scaled(super::segments::SEGMENT_PAD)
             + self.scaled(COUNT_GAP);
-        let top = (self.style.scale).centered(Face::Small, rect.top, rect.height);
-        self.write(Face::Small, count, (left, top), self.style.theme.dim);
+        let row = ((left, rect.right()), rect.top, rect.height);
+        let color = self.style.theme.dim;
+        self.write_row((Face::Small, count), row, Fit::CutEnd, color);
     }
 }
 

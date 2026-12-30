@@ -452,7 +452,7 @@ pub(in crate::draw) mod tests {
     #[test]
     fn sample_is_written_in_its_own_font() {
         let fonts = fonts_with(BUILT_IN_CODE_FONT, false);
-        let sample = |family: &str| fonts.sample(family, (12.0, 16.0), "a =>", Scale::DEFAULT);
+        let sample = |family: &str| fonts.sample_line(family, (12.0, 16.0), "a =>", Scale::DEFAULT);
         let tall = sample(TALL);
         assert_eq!(&*tall.layout.drawn_family(), TALL);
         assert_eq!(tall.layout.glyphs.len(), 3, "образец - с лигатурами");

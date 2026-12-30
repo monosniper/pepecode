@@ -2,12 +2,12 @@
 
 use std::path::Path;
 
-use pepe_lib::vcs::submodules::short_hash;
+use pepe_lib::{editor::scroll::wheel_of, vcs::submodules::short_hash};
 use pepe_ui::{
     draw::{
         self, DrawList, UiStyle,
         parts::{
-            ChangesLayout, CommitGuard, CommitGuardButton, CommitGuardLayout, Painter,
+            ChangesLayout, CommitGuard, CommitGuardButton, CommitGuardLayout, Painter, WindowBody,
             shown_shift_count,
         },
     },
@@ -37,6 +37,7 @@ use crate::{
         Vcs,
         msg::{GitWrite, WriteResult},
     },
+    widget::scroll::BodyScroll,
 };
 
 pub(super) const GUARD: AreaKey = AreaKey {
@@ -48,6 +49,8 @@ const UNSTAGE: RequestSlot = RequestSlot::new("unstage submodules");
 
 const ACTIONS: &[KeyAction] = &[
     KeyAction::ListAccept,
+    KeyAction::ListUp,
+    KeyAction::ListDown,
     KeyAction::ButtonPress,
     KeyAction::ChoicePrev,
     KeyAction::ChoiceNext,
@@ -78,6 +81,7 @@ pub(super) struct Guard {
     request: CommitRequest,
     shifts: Vec<StagedShift>,
     focus: CommitGuardButton,
+    scroll: BodyScroll,
 }
 
 impl Guard {
@@ -114,6 +118,7 @@ impl Guard {
             note,
             labels: [t(UiText::Dismiss), t(UiText::CommitWithShift), t(unstage)],
             focus: self.focus,
+            scroll_top: self.scroll.top(),
         })
     }
 
@@ -225,6 +230,7 @@ impl Changes {
             request,
             shifts,
             focus: CommitGuardButton::Unstage,
+            scroll: BodyScroll::default(),
         };
         self.guard.insert((), guard, cx);
     }
@@ -286,6 +292,20 @@ impl Changes {
         }
     }
 
+    /// Прокручивает тело низкого окошка через `scroll`.
+    fn scroll_guard(
+        &mut self,
+        cx: &mut Cx<Self>,
+        scroll: impl FnOnce(&mut BodyScroll, &WindowBody),
+    ) {
+        let views = cx.views();
+        let body = (self.guard.get(&()))
+            .map(|guard| guard.with_layout(&views, |_, _, layout| layout.body.clone()));
+        if let Some((guard, body)) = self.guard.get_mut(&(), cx).zip(body) {
+            scroll(&mut guard.scroll, &body);
+        }
+    }
+
     pub(super) fn guard_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         let Some(focus) = self.guard.get(&()).map(|guard| guard.focus) else {
             return;
@@ -308,20 +328,40 @@ impl Changes {
                 spot: HitSpot::CommitGuard(button),
                 ..
             } => self.press_guard(button, cx),
+            Input::Wheel { delta, phase, .. } => {
+                let line = cx.style().line() as f32;
+                let wheel = wheel_of(delta, phase, line.into());
+                self.scroll_guard(cx, |scroll, body| scroll.wheel(wheel, line, body));
+            }
+            Input::Action(KeyAction::ListUp, _) => {
+                let step = cx.style().line() as f32;
+                self.scroll_guard(cx, |scroll, body| scroll.scroll_by(-step, body));
+            }
+            Input::Action(KeyAction::ListDown, _) => {
+                let step = cx.style().line() as f32;
+                self.scroll_guard(cx, |scroll, body| scroll.scroll_by(step, body));
+            }
             _ => {}
         }
     }
 
     pub(super) fn guard_hit_test(&self, at: Point, views: &ViewReader) -> Option<HitInfo> {
         let guard = self.guard.get(&())?;
-        let button = guard.with_layout(views, |_, _, layout| layout.under((at.x, at.y)));
+        let (button, takes_wheel) = guard.with_layout(views, |_, _, layout| {
+            let point = (at.x, at.y);
+
+            (layout.under(point), layout.body.takes_wheel(point))
+        });
         let hit = button.map_or_else(HitInfo::default, |button| HitInfo {
             spot: HitSpot::CommitGuard(button),
             cursor_icon: CursorIcon::Pointer,
             ..HitInfo::default()
         });
 
-        Some(hit.with_wheel_to_text())
+        Some(match takes_wheel {
+            true => hit,
+            false => hit.with_wheel_to_text(),
+        })
     }
 
     pub(super) fn guard_paint(&self, (style, views): (&UiStyle, &ViewReader), out: &mut DrawList) {

@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     draw::{
-        Face, FieldLayout, FloatingShape, HAIRLINE_ALPHA, Icon, InputView, PixelRect, Rect, Size,
-        UiStyle, canvas::blend,
+        Face, FieldLayout, Fit, FloatingShape, HAIRLINE_ALPHA, Icon, InputView, PixelRect, Rect,
+        Size, UiStyle, canvas::blend,
     },
     keys::KeyAction,
     text::{UiText, t},
@@ -242,7 +242,7 @@ impl BranchesLayout {
     }
 
     fn paint_field(&self, painter: &mut Painter, input: InputView) {
-        let (theme, scale) = (painter.style.theme, painter.style.scale);
+        let theme = painter.style.theme;
         let layout = self.field(painter);
         let rect = layout.rect;
         let state = FieldState {
@@ -254,9 +254,7 @@ impl BranchesLayout {
         let icon_row = (rect.left + painter.scaled(PAD), rect.top, rect.height);
         painter.icon(Icon::Search, Size::S16, icon_row, theme.dim);
         if is_empty {
-            let top = scale.centered(Face::Body, rect.top, rect.height);
-            let at = (layout.text.0 + painter.scaled(2.0), top);
-            painter.write(Face::Body, t(UiText::BranchOrAction), at, theme.dim);
+            painter.field_hint(layout, t(UiText::BranchOrAction));
         }
     }
 }
@@ -302,13 +300,13 @@ impl Painter<'_> {
                 (self.out).fill((left, right), middle, scale.size(1.0), color);
             }
             BranchLine::Group(title) => {
-                let at = (left, scale.centered(Face::Label, top, height));
-                self.write(Face::Label, title, at, theme.muted);
+                let row = ((left, right), top, height);
+                self.write_row((Face::Label, title), row, Fit::CutEnd, theme.muted);
             }
             BranchLine::More(text) => {
                 let left = left + scale.icon(Size::S16) + self.scaled(GAP);
-                let at = (left, scale.centered(Face::Caption, top, height));
-                self.write(Face::Caption, text, at, theme.dim);
+                let row = ((left, right), top, height);
+                self.write_row((Face::Caption, text), row, Fit::CutEnd, theme.dim);
             }
             BranchLine::Action {
                 icon,
@@ -320,12 +318,18 @@ impl Painter<'_> {
                 let text_left = left + scale.icon(Size::S16) + self.scaled(GAP);
                 let shortcut = key.map_or("", |key| self.style.keys.get(key));
                 let aside = if note.is_empty() { shortcut } else { note };
-                let aside_left =
-                    self.row_aside((Face::Small, aside), (right, top, height), theme.dim);
-                let room = aside_left - self.scaled(PAD) - text_left;
-                let label = self.fonts.fit(Face::Body, label, room, scale);
-                let at = (text_left, scale.centered(Face::Body, top, height));
-                self.out.text(&label, at, theme.text);
+                let aside_left = self.row_aside(
+                    (Face::Small, aside),
+                    ((text_left, right), top, height),
+                    theme.dim,
+                );
+                let edges = (text_left, aside_left - self.scaled(PAD));
+                self.write_row(
+                    (Face::Body, label),
+                    (edges, top, height),
+                    Fit::CutEnd,
+                    theme.text,
+                );
             }
             BranchLine::Branch(branch) => {
                 self.branch_row(branch, (left, right, top, height), marks);
@@ -367,13 +371,15 @@ impl Painter<'_> {
             right = button.left;
         }
         let gap = self.scaled(4.0);
+        let text_left = left + scale.icon(Size::S16) + self.scaled(GAP);
         for (arrow, count, color) in [
             ('↓', branch.behind, theme.info),
             ('↑', branch.ahead, theme.added),
         ] {
             if count > 0 {
                 let text = format!("{arrow}{count}");
-                right = self.row_aside((Face::Small, &text), (right, top, height), color) - gap;
+                let row = ((text_left, right), top, height);
+                right = self.row_aside((Face::Small, &text), row, color) - gap;
             }
         }
         let note = match () {
@@ -381,13 +387,15 @@ impl Painter<'_> {
             () if branch.is_in_worktree => t(UiText::InWorktree),
             () => "",
         };
-        let note_left = self.row_aside((Face::Caption, note), (right, top, height), theme.dim);
-        let text_left = left + scale.icon(Size::S16) + self.scaled(GAP);
-        let room = note_left - self.scaled(PAD) - text_left;
-        let name = self.fonts.fit(Face::Mono, branch.name, room, scale);
-        let at = (text_left, scale.centered(Face::Mono, top, height));
-        self.out.text(&name, at, theme.text);
-        self.underline(Face::Mono, (name.text(), branch.name, branch.marks), at);
+        let row = ((text_left, right), top, height);
+        let note_left = self.row_aside((Face::Caption, note), row, theme.dim);
+        let edges = (text_left, note_left - self.scaled(PAD));
+        self.write_marked(
+            ((Face::Mono, branch.name), branch.marks),
+            (edges, top, height),
+            Fit::CutEnd,
+            theme.text,
+        );
     }
 }
 

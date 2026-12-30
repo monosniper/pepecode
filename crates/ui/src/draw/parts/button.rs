@@ -2,7 +2,7 @@
 
 use super::Painter;
 use crate::{
-    draw::{FILL_ACTIVE, FILL_HOVER, Face, Icon, Rect, Size, canvas::blend},
+    draw::{FILL_ACTIVE, FILL_HOVER, Face, Fit, Icon, Rect, Size, canvas::blend},
     keys::KeyAction,
 };
 
@@ -44,7 +44,60 @@ pub(super) struct QuietButton<'a> {
     pub key: KeyAction,
 }
 
+/// Кнопка окошка без рамки: одна надпись с полями `padding` при масштабе 1.
+#[derive(Clone, Copy)]
+pub(super) struct PlainButton<'a> {
+    pub rect: Rect,
+    pub label: &'a str,
+    pub padding: f32,
+    pub color: u32,
+    pub surface: u32,
+    pub hovered: bool,
+    /// Выбрана клавишами.
+    pub focus: bool,
+}
+
+/// Ширины кнопок ряда, которому дано не больше `max_width`: в тесном ряду самые широкие становятся
+/// одинаковыми, а те, что уже них, остаются прежними.
+pub(super) fn narrowed(widths: Vec<f32>, max_width: f32) -> Vec<f32> {
+    let mut max_width = max_width.max(0.0);
+    let mut sorted_widths = widths.clone();
+    sorted_widths.sort_by(f32::total_cmp);
+    let mut limit = f32::INFINITY;
+    for (index, width) in sorted_widths.iter().enumerate() {
+        let share = max_width / (sorted_widths.len() - index) as f32;
+        if *width > share {
+            limit = share;
+            break;
+        }
+        max_width -= width;
+    }
+
+    widths.into_iter().map(|width| width.min(limit)).collect()
+}
+
 impl Painter<'_> {
+    /// Рисует кнопку окошка без рамки.
+    pub(super) fn plain_button(&mut self, button: PlainButton) {
+        let (rect, surface) = (button.rect, button.surface);
+        if button.focus {
+            self.focus_ring(rect, self.scaled(PLAIN_RADIUS), surface);
+        }
+        let ghost = GhostButton {
+            rect,
+            radius: PLAIN_RADIUS,
+            surface,
+            hovered: button.hovered,
+            is_on: false,
+            disabled: false,
+        };
+        self.ghost(ghost, button.color);
+        let padding = self.scaled(button.padding);
+        let edges = (rect.left + padding, rect.right() - padding);
+        let row = (edges, rect.top, rect.height);
+        self.write_row((Face::Strong, button.label), row, Fit::CutEnd, button.color);
+    }
+
     /// Рисует подложку кнопки по её состоянию. Возвращает цвет значка или надписи на ней: в покое
     /// это `idle_color`.
     pub fn ghost(&mut self, ghost: GhostButton, idle_color: u32) -> u32 {
@@ -96,11 +149,9 @@ impl Painter<'_> {
         } = ghost.rect;
         let x = left + self.scaled(LABELED_PAD);
         self.icon(icon, Size::S16, (x, top, height), color);
-        let scale = self.style.scale;
-        let x = x + scale.icon(Size::S16) + self.scaled(GAP);
-        let label = (self.fonts).fit(face, label, ghost.rect.right() - x, scale);
-        self.out
-            .text(&label, (x, scale.centered(face, top, height)), color);
+        let x = x + self.style.scale.icon(Size::S16) + self.scaled(GAP);
+        let row = ((x, ghost.rect.right()), top, height);
+        self.write_row((face, label), row, Fit::CutEnd, color);
     }
 
     /// Ширина кнопки с заливкой, высота которой при масштабе 1 - `height`.
@@ -150,14 +201,19 @@ impl Painter<'_> {
             _ => self.out.round(edges, rows, radius, fill),
         }
         let is_large = rect.height >= scale.size(LARGE);
-        let mut x = rect.left + self.scaled(if is_large { SOLID_PAD.1 } else { SOLID_PAD.0 });
+        let padding = self.scaled(if is_large { SOLID_PAD.1 } else { SOLID_PAD.0 });
+        let mut x = rect.left + padding;
         if let Some(icon) = solid.icon {
             self.icon(icon, Size::S16, (x, rect.top, rect.height), color);
             x += scale.icon(Size::S16) + self.scaled(GAP);
         }
-        let at = (x, scale.centered(Face::Strong, rect.top, rect.height));
-        x += self.write(Face::Strong, solid.label, at, color);
-        if let Some(key) = solid.key {
+        let content_right = rect.right() - padding;
+        let (key, key_room) = self.key_of_a_button(solid.key, GAP, {
+            content_right - x - self.width(Face::Strong, solid.label)
+        });
+        let row = ((x, content_right - key_room), rect.top, rect.height);
+        x += self.write_row((Face::Strong, solid.label), row, Fit::CutEnd, color);
+        if let Some(key) = key {
             let button_fill =
                 (solid.kind == FilledButtonKind::Primary && !solid.disabled).then_some(fill);
             self.kbd(
@@ -165,6 +221,23 @@ impl Painter<'_> {
                 (x + self.scaled(GAP), rect.top, rect.height),
                 button_fill,
             );
+        }
+    }
+
+    /// Клавиша `key` кнопки, у которой после надписи осталось `room` пикселей, и сколько она занимает
+    /// вместе с промежутком `gap`. Если места ей мало, клавиши нет: надпись важнее.
+    fn key_of_a_button(
+        &self,
+        key: Option<KeyAction>,
+        gap: f32,
+        room: f32,
+    ) -> (Option<KeyAction>, f32) {
+        let key_width = key.map_or(0.0, |key| self.kbd_width(key));
+        let key_room = self.scaled(gap) + key_width;
+
+        match key_width > 0.0 && key_room <= room + ROUNDING {
+            true => (key, key_room),
+            false => (None, 0.0),
         }
     }
 
@@ -204,10 +277,16 @@ impl Painter<'_> {
             self.icon(icon, Size::S16, (left, rect.top, rect.height), text);
             left += scale.icon(Size::S16) + self.scaled(QUIET_GAP);
         }
-        let text_top = scale.centered(Face::Label, rect.top, rect.height);
-        left += self.write(Face::Label, button.label, (left, text_top), text);
-        let key_left = left + self.scaled(QUIET_GAP);
-        self.kbd(button.key, (key_left, rect.top, rect.height), None);
+        let right = rect.right() - self.scaled(LABELED_PAD);
+        let (key, key_room) = self.key_of_a_button(Some(button.key), QUIET_GAP, {
+            right - left - self.width(Face::Label, button.label)
+        });
+        let row = ((left, right - key_room), rect.top, rect.height);
+        left += self.write_row((Face::Label, button.label), row, Fit::CutEnd, text);
+        if let Some(key) = key {
+            let key_left = left + self.scaled(QUIET_GAP);
+            self.kbd(key, (key_left, rect.top, rect.height), None);
+        }
     }
 
     /// Рисует переключатель `rect` с кругом стороной `knob`.
@@ -309,15 +388,8 @@ impl Painter<'_> {
                 theme.dim
             }
         };
-        self.write(
-            Face::Small,
-            key,
-            (
-                x + padding,
-                scale.centered(Face::Small, key_top, key_height),
-            ),
-            color,
-        );
+        let row = ((x + padding, x + width - padding), key_top, key_height);
+        self.write_row((Face::Small, key), row, Fit::CutEnd, color);
 
         width
     }
@@ -341,6 +413,9 @@ pub(crate) const LABELED_PAD: f32 = 8.0;
 /// Размеры кнопки с заливкой: скругление (`radius-md`), с какой высоты она считается большой
 /// (`pc-btn-lg`), поля обычной и большой.
 pub(crate) const SOLID_RADIUS: f32 = 6.0;
+const PLAIN_RADIUS: f32 = 6.0;
+/// Погрешность суммы, из которой сложена ширина кнопки.
+const ROUNDING: f32 = 0.5;
 pub(crate) const LARGE: f32 = 32.0;
 pub(crate) const SOLID_PAD: (f32, f32) = (12.0, 16.0);
 /// Сторона флажка при масштабе 1.
@@ -361,3 +436,18 @@ pub(crate) const KBD: f32 = 18.0;
 pub(crate) const KBD_PAD: f32 = 4.0;
 /// Доля цвета надписи у клавиши на основной кнопке (`opacity: .7`).
 pub(crate) const KBD_ON_PRIMARY_ALPHA: u32 = 0xb3;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widest_buttons_of_a_tight_row_give_their_room_first() {
+        assert_eq!(narrowed(vec![30.0, 90.0], 120.0), [30.0, 90.0]);
+        assert_eq!(narrowed(vec![30.0, 90.0], 100.0), [30.0, 70.0]);
+        assert_eq!(narrowed(vec![100.0, 20.0, 90.0], 120.0), [50.0, 20.0, 50.0]);
+        assert_eq!(narrowed(vec![30.0, 90.0], 20.0), [10.0, 10.0]);
+        assert_eq!(narrowed(vec![30.0], -5.0), [0.0]);
+        assert!(narrowed(Vec::new(), 10.0).is_empty());
+    }
+}

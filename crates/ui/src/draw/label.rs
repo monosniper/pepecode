@@ -20,8 +20,8 @@ pub enum Fit {
     CutEnd,
     /// Одна строка, лишнее в начале заменяет многоточие: у путей важен конец.
     CutStart,
-    /// Слова переносятся на следующую строку, слово шире рамки режется по графемам, `\n` начинает
-    /// строку. Если строк больше, чем входит в рамку, последняя кончается многоточием.
+    /// Слова переносятся на следующую строку, слово шире рамки режется после `/` и `-`, а где и этого
+    /// мало - по графемам, `\n` начинает строку. Если строк больше, чем входит в рамку, последняя кончается многоточием.
     Wrap,
     /// Строка сдвигается под рамкой, которая совпадает с окном прокрутки (`ClipKind::Viewport`):
     /// лишнее отрезает растр.
@@ -31,7 +31,48 @@ pub enum Fit {
     Unbounded,
 }
 
-/// Готовая надпись. Сделать её можно только раскладкой: `Fonts::label`, `Fonts::label_runs`,
+/// Куда прижаты строки надписи, которые уже рамки.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// Участок текста, набранный одним начертанием.
+pub type Run<'a> = (Face, &'a str);
+
+/// Абзац: участки разных начертаний, которые идут подряд, и то, как стоят его строки.
+#[derive(Clone, Copy, Debug)]
+pub struct Paragraph<'a> {
+    pub runs: &'a [Run<'a>],
+    /// Высота строки в пикселях: текст стоит посередине неё. Без неё - высота строки начертания.
+    pub row_height: Option<usize>,
+    /// Сколько места в начале первой строки занято другим.
+    pub indent: f32,
+}
+
+impl<'a> Paragraph<'a> {
+    /// Абзац из `runs` со строками обычной высоты.
+    pub fn new(runs: &'a [(Face, &'a str)]) -> Self {
+        Paragraph {
+            runs,
+            row_height: None,
+            indent: 0.0,
+        }
+    }
+
+    /// Тот же абзац со строками высотой `height`.
+    pub fn with_row_height(self, height: usize) -> Self {
+        Paragraph {
+            row_height: Some(height),
+            ..self
+        }
+    }
+}
+
+/// Готовая надпись. Сделать её можно только раскладкой: `Fonts::label`, `Fonts::paragraph`,
 /// `Label::scrolled`. Между кадрами её не хранят: раскладки помнит кэш шрифтов.
 #[derive(Clone, Debug)]
 pub struct Label {
@@ -39,6 +80,7 @@ pub struct Label {
     /// Рамка в координатах области; у `Fit::Unbounded` её нет.
     frame: Option<Rect>,
     fit: Fit,
+    align: Align,
 }
 
 #[derive(Clone, Debug)]
@@ -60,6 +102,17 @@ pub(super) struct LaidText {
 }
 
 impl LaidText {
+    /// Та же строка, сдвинутая вправо на `indent`.
+    fn shifted(mut self, indent: f32) -> LaidText {
+        self.width += indent;
+        for piece in &mut self.pieces {
+            piece.at.0 += indent;
+            piece.row_width = self.width;
+        }
+
+        self
+    }
+
     /// Ставит строку `row` под остальными.
     fn add(&mut self, row: LaidText) {
         let top = self.height as i32;
@@ -79,6 +132,8 @@ struct Piece {
     line: Arc<Line>,
     at: (f32, i32),
     run: usize,
+    /// Ширина всей строки.
+    row_width: f32,
 }
 
 impl Label {
@@ -95,6 +150,7 @@ impl Label {
             text: LabelText::Line(Arc::clone(line), at),
             frame: Some(frame),
             fit: Fit::Scroll,
+            align: Align::Left,
         }
     }
 
@@ -104,13 +160,13 @@ impl Label {
             text: LabelText::Line(Arc::clone(line), at),
             frame: None,
             fit: Fit::Unbounded,
+            align: Align::Left,
         }
     }
 
     /// Та же надпись в рамке по её тексту с левым верхним углом `corner`: так ставят надпись, по
-    /// размеру которой подобрали место. У `Fit::Scroll` рамка другой не бывает.
+    /// размеру которой подобрали место.
     pub fn moved_to(self, corner: (f32, i32)) -> Self {
-        debug_assert_ne!(self.fit, Fit::Scroll);
         let frame = Rect {
             left: corner.0,
             top: corner.1,
@@ -118,10 +174,23 @@ impl Label {
             height: self.height(),
         };
 
+        self.in_frame(frame)
+    }
+
+    /// Та же раскладка в рамке `frame`, в которую она помещается. У `Fit::Scroll` рамка другой не
+    /// бывает.
+    pub fn in_frame(self, frame: Rect) -> Self {
+        debug_assert_ne!(self.fit, Fit::Scroll);
+
         Label {
             frame: Some(frame),
             ..self
         }
+    }
+
+    /// Та же надпись, строки которой прижаты к `align`.
+    pub fn aligned(self, align: Align) -> Self {
+        Label { align, ..self }
     }
 
     /// Ширина самой длинной строки.
@@ -153,6 +222,23 @@ impl Label {
         }
     }
 
+    /// Та же надпись, рамка которой по высоте равна тексту.
+    pub fn in_own_height(self) -> Self {
+        let height = self.height();
+
+        Label {
+            frame: self.frame.map(|frame| Rect { height, ..frame }),
+            ..self
+        }
+    }
+
+    /// Куски строк и их места в области, по порядку чтения.
+    pub(super) fn lines(&self) -> Vec<(Arc<Line>, (f32, i32))> {
+        let rows = self.rows(|_| (0, ROMAN));
+
+        rows.map(|row| (row.line, row.at)).collect()
+    }
+
     /// Строки надписи для списка рисования; `look` - цвет и начертание (`theme::{ROMAN, ITALIC,
     /// BOLD}`) участка по его номеру.
     fn rows(&self, look: impl Fn(usize) -> (u32, u8)) -> impl Iterator<Item = LabelRow> {
@@ -170,11 +256,19 @@ impl Label {
             LabelText::Line(line, at) => (Some(row(line, *at, look(0))), None),
             LabelText::Rows(rows) => (None, Some(rows)),
         };
-        let corner = self.frame.map_or((0.0, 0), |frame| (frame.left, frame.top));
+        let (corner, width) = self.frame.map_or(((0.0, 0), 0.0), |frame| {
+            ((frame.left, frame.top), frame.width)
+        });
         let pieces = laid_text.into_iter().flat_map(|text| &text.pieces);
 
         line.into_iter().chain(pieces.map(move |piece| {
-            let at = (corner.0 + piece.at.0, corner.1 + piece.at.1);
+            let room = (width - piece.row_width).max(0.0);
+            let shift = match self.align {
+                Align::Left => 0.0,
+                Align::Center => room / 2.0,
+                Align::Right => room,
+            };
+            let at = (corner.0 + shift + piece.at.0, corner.1 + piece.at.1);
 
             row(&piece.line, at, look(piece.run))
         }))
@@ -240,7 +334,7 @@ impl LabelRow {
 }
 
 impl DrawList {
-    /// Рисует надпись одним цветом.
+    /// Рисует надпись одним цветом. Прокрученная за верх или низ окна прокрутки в список не попадает.
     pub fn label(&mut self, label: &Label, color: u32) {
         self.label_runs(label, |_| (color, ROMAN));
     }
@@ -248,6 +342,12 @@ impl DrawList {
     /// Рисует надпись из участков: `look` - цвет и начертание (`theme::{ROMAN, ITALIC, BOLD}`)
     /// участка по его номеру.
     pub fn label_runs(&mut self, label: &Label, look: impl Fn(usize) -> (u32, u8)) {
+        if label
+            .frame
+            .is_some_and(|frame| self.is_scrolled_away(frame))
+        {
+            return;
+        }
         for row in label.rows(look) {
             self.push(Item::Text(row));
         }
@@ -349,6 +449,8 @@ struct LabelKey {
     /// Высота рамки, если все строки в неё не входят.
     height: Option<usize>,
     fit: Fit,
+    /// Высота строки абзаца и отступ первой в битах `f32`.
+    rows: (Option<usize>, u32),
     /// Масштаб интерфейса и размер кода в битах `f32`.
     scale: (u32, u32),
     /// Номер вида шрифтов (`Fonts::version`).
@@ -384,12 +486,61 @@ impl Fonts {
 
     /// Надпись из участков `runs` разных начертаний, которые идут подряд.
     pub fn label_runs(&self, runs: &[(Face, &str)], frame: Rect, fit: Fit, scale: Scale) -> Label {
-        let text = self.laid_text(runs, (frame.width, frame.height), fit, scale);
+        self.paragraph(Paragraph::new(runs), frame, fit, scale)
+    }
+
+    /// Надпись из абзаца `paragraph`.
+    pub fn paragraph(&self, paragraph: Paragraph, frame: Rect, fit: Fit, scale: Scale) -> Label {
+        let text = self.laid_text(paragraph, (frame.width, frame.height), fit, scale);
 
         Label {
             text: LabelText::Rows(text),
             frame: Some(frame),
             fit,
+            align: Align::Left,
+        }
+    }
+
+    /// Образец `text`, написанный семейством `family` в рамке `frame`: кегль и высота строки `size`
+    /// при масштабе 1. Лишнее в конце заменяет многоточие.
+    pub fn sample(
+        &self,
+        family: &str,
+        size: (f32, f32),
+        text: &str,
+        frame: Rect,
+        scale: Scale,
+    ) -> Label {
+        let mut line = self.sample_line(family, size, text, scale);
+        let is_cut = line.width() > frame.width + ROUNDING;
+        if is_cut {
+            // Все знаки одной ширины, поэтому сколько их поместится, видно сразу.
+            let char_count = text.chars().count() as f32;
+            let fitting = (frame.width / line.width() * char_count).max(0.0) as usize;
+            let cut_text: String = match fitting {
+                0 => String::new(),
+                _ => text.chars().take(fitting - 1).chain(['…']).collect(),
+            };
+            line = self.sample_line(family, size, &cut_text, scale);
+        }
+        let (width, height) = (line.width(), frame.height);
+        let text = LaidText {
+            pieces: vec![Piece {
+                line,
+                at: (0.0, 0),
+                run: 0,
+                row_width: width,
+            }],
+            width,
+            height,
+            full_text: is_cut.then(|| text.into()),
+        };
+
+        Label {
+            text: LabelText::Rows(Arc::new(text)),
+            frame: Some(frame),
+            fit: Fit::CutEnd,
+            align: Align::Left,
         }
     }
 
@@ -401,16 +552,16 @@ impl Fonts {
         fit: Fit,
         scale: Scale,
     ) -> Arc<Line> {
-        let laid_text = self.laid_text(&[run], (width, 0), fit, scale);
+        let laid_text = self.laid_text(Paragraph::new(&[run]), (width, 0), fit, scale);
 
         Arc::clone(&laid_text.pieces[0].line)
     }
 
-    /// Раскладка участков `runs` в рамку размера `(width, height)`. Пока текст помещается, от размера
+    /// Раскладка абзаца в рамку размера `(width, height)`. Пока текст помещается, от размера
     /// рамки она не зависит, и в кэше она одна.
     fn laid_text(
         &self,
-        runs: &[(Face, &str)],
+        paragraph: Paragraph,
         (width, height): (f32, usize),
         fit: Fit,
         scale: Scale,
@@ -422,7 +573,9 @@ impl Fonts {
                 code_line: self.code_line(),
                 ..scale
             },
-            runs,
+            runs: paragraph.runs,
+            row_height: paragraph.row_height,
+            indent: paragraph.indent,
             width,
         };
         if fit == Fit::Wrap {
@@ -433,8 +586,12 @@ impl Fonts {
                 false => all_rows,
             };
         }
+        let is_cut_fit = matches!(fit, Fit::CutEnd | Fit::CutStart);
+        if is_cut_fit && setter.is_far_longer() {
+            return setter.kept(fit, Some(width), None, || setter.cut_long(fit));
+        }
         let whole_line = setter.kept(Fit::Scroll, None, None, || setter.whole_line());
-        let is_cut = matches!(fit, Fit::CutEnd | Fit::CutStart) && whole_line.width > width;
+        let is_cut = is_cut_fit && whole_line.width > width + ROUNDING;
 
         match is_cut {
             true => setter.kept(fit, Some(width), None, || setter.cut(&whole_line, fit)),
@@ -449,6 +606,8 @@ struct Letter {
     bytes: Range<usize>,
     width: f32,
     is_space: bool,
+    /// После неё слово шире строки режется раньше, чем по другим.
+    is_joint: bool,
 }
 
 /// Раскладывает участки `runs` в рамку ширины `width`.
@@ -456,6 +615,9 @@ struct LabelSetter<'a> {
     fonts: &'a Fonts,
     scale: Scale,
     runs: &'a [(Face, &'a str)],
+    row_height: Option<usize>,
+    /// Сколько места в начале первой строки занято другим.
+    indent: f32,
     width: f32,
 }
 
@@ -474,6 +636,7 @@ impl LabelSetter<'_> {
             width: width.map(f32::to_bits),
             height,
             fit,
+            rows: (self.row_height, self.indent.to_bits()),
             scale: (self.scale.ui.to_bits(), self.scale.code.to_bits()),
             fonts_version: self.fonts.version(),
             language: language(),
@@ -507,6 +670,7 @@ impl LabelSetter<'_> {
                 bytes: byte..byte + grapheme.text.len(),
                 width: line.width_of(first_column, column),
                 is_space: grapheme.text.chars().all(char::is_whitespace),
+                is_joint: matches!(grapheme.text, "/" | "-"),
             }
         });
 
@@ -533,18 +697,26 @@ impl LabelSetter<'_> {
             let at = (width, 0);
             width += line.width();
             height = height.max(self.line_height(run));
-            pieces.push(Piece { line, at, run });
+            pieces.push(Piece {
+                line,
+                at,
+                run,
+                row_width: 0.0,
+            });
         }
+        let row_height = self.row_height.unwrap_or(height);
+        let shift = (row_height as i32 - height as i32) / 2;
         let baselines = pieces.iter().map(|piece| piece.line.baseline());
         let baseline = baselines.fold(0.0, f32::max);
         for piece in &mut pieces {
-            piece.at.1 = (baseline - piece.line.baseline()).round() as i32;
+            piece.at.1 = shift + (baseline - piece.line.baseline()).round() as i32;
+            piece.row_width = width;
         }
 
         LaidText {
             pieces,
             width,
-            height,
+            height: row_height,
             full_text: None,
         }
     }
@@ -571,14 +743,67 @@ impl LabelSetter<'_> {
         )
     }
 
+    /// Сколько символов заведомо не меньше, чем входит в рамку.
+    fn enough_chars(&self) -> usize {
+        ((self.width / MIN_LETTER_WIDTH).max(0.0) as usize).saturating_add(1)
+    }
+
+    /// Столько ли в тексте символов, что целиком его незачем и раскладывать.
+    fn is_far_longer(&self) -> bool {
+        let chars = self.runs.iter().flat_map(|(_, text)| text.chars());
+
+        chars.skip(self.enough_chars()).next().is_some()
+    }
+
+    /// Строка из текста, который намного длиннее рамки: раскладывается только видимый край.
+    fn cut_long(&self, fit: Fit) -> LaidText {
+        let mut left_count = self.enough_chars();
+        let mut runs: Vec<Vec<Letter>> = Vec::new();
+        let order: Vec<usize> = match fit {
+            Fit::CutStart => (0..self.runs.len()).rev().collect(),
+            _ => (0..self.runs.len()).collect(),
+        };
+        for run in order {
+            let (face, text) = self.runs[run];
+            let (start, part) = match fit {
+                Fit::CutStart => {
+                    let start = (text.char_indices().rev())
+                        .take(left_count)
+                        .last()
+                        .map_or(text.len(), |(start, _)| start);
+
+                    (start, &text[start..])
+                }
+                _ => {
+                    let end = text.char_indices().nth(left_count);
+
+                    (0, &text[..end.map_or(text.len(), |(end, _)| end)])
+                }
+            };
+            left_count -= part.chars().count();
+            let line = self.fonts.lay_apart(face, part, self.scale);
+            runs.push(self.letters(run, start, &line));
+        }
+        if fit == Fit::CutStart {
+            runs.reverse();
+        }
+
+        self.cut_letters(&runs.into_iter().flatten().collect::<Vec<_>>(), fit)
+    }
+
     /// Строка `whole_line`, лишнее в которой заменено многоточием.
     fn cut(&self, whole_line: &LaidText, fit: Fit) -> LaidText {
         let letters = (whole_line.pieces.iter())
             .flat_map(|piece| self.letters(piece.run, 0, &piece.line))
             .collect::<Vec<_>>();
+
+        self.cut_letters(&letters, fit)
+    }
+
+    fn cut_letters(&self, letters: &[Letter], fit: Fit) -> LaidText {
         let row = match fit {
-            Fit::CutStart => self.cut_start(&letters),
-            _ => self.cut_end(&letters),
+            Fit::CutStart => self.cut_start(letters),
+            _ => self.cut_end(letters, self.width),
         };
 
         LaidText {
@@ -595,15 +820,16 @@ impl LabelSetter<'_> {
         lines.map(|line| line.width()).collect()
     }
 
-    /// Строка из начала графем `letters` и многоточия. Пустая, если не помещается и оно.
-    fn cut_end(&self, letters: &[Letter]) -> LaidText {
+    /// Строка не шире `width` из начала графем `letters` и многоточия. Пустая, если не помещается и
+    /// оно.
+    fn cut_end(&self, letters: &[Letter], width: f32) -> LaidText {
         let ellipsis_widths = self.ellipsis_widths();
         let mut kept_width: f32 = letters.iter().map(|letter| letter.width).sum();
         for kept_count in (0..=letters.len()).rev() {
             let (kept_letters, cut_letters) = letters.split_at(kept_count);
             kept_width -= cut_letters.first().map_or(0.0, |letter| letter.width);
             let run = (kept_letters.last().or(letters.first())).map_or(0, |letter| letter.run);
-            if kept_width + ellipsis_widths[run] > self.width {
+            if kept_width + ellipsis_widths[run] > width {
                 continue;
             }
             let mut texts = self.texts(kept_letters);
@@ -613,7 +839,7 @@ impl LabelSetter<'_> {
             }
             let row = self.row(texts);
             // Рядом с многоточием буква бывает другой ширины.
-            if row.width <= self.width {
+            if row.width <= width {
                 return row;
             }
         }
@@ -683,31 +909,34 @@ impl LabelSetter<'_> {
 
             return laid_text;
         }
+        let mut indent = self.indent;
         // Последняя вошедшая строка: в неё встаёт многоточие, если за ней есть ещё.
-        let mut last_row: Option<(&[Letter], LaidText)> = None;
+        let mut last_row: Option<(&[Letter], f32, LaidText)> = None;
         for (letters, run) in &paragraphs {
             let mut start = 0;
             loop {
-                let (row_letters, end, row) = self.next_row(&letters[start..], *run);
-                let taken_height = last_row.as_ref().map_or(0, |(_, row)| row.height);
+                let (row_letters, end, row) = self.next_row(&letters[start..], (*run, indent));
+                let taken_height = last_row.as_ref().map_or(0, |(.., row)| row.height);
                 let bottom = laid_text.height + taken_height + row.height;
                 if height.is_some_and(|height| bottom > height) {
-                    if let Some((letters, _)) = last_row {
-                        laid_text.add(self.cut_end(letters));
+                    if let Some((letters, indent, _)) = last_row {
+                        let row = self.cut_end(letters, self.width - indent);
+                        laid_text.add(row.shifted(indent));
                     }
 
                     return laid_text;
                 }
-                if let Some((_, row)) = last_row.replace((row_letters, row)) {
+                if let Some((.., row)) = last_row.replace((row_letters, indent, row)) {
                     laid_text.add(row);
                 }
+                indent = 0.0;
                 start += end;
                 if start >= letters.len() {
                     break;
                 }
             }
         }
-        if let Some((_, row)) = last_row {
+        if let Some((.., row)) = last_row {
             laid_text.add(row);
         }
 
@@ -715,11 +944,19 @@ impl LabelSetter<'_> {
     }
 
     /// Следующая строка абзаца `letters`: её графемы без пробелов в конце, сколько графем она
-    /// заняла вместе с ними и раскладка. Пустая набрана начертанием участка `run`.
-    fn next_row<'l>(&self, letters: &'l [Letter], run: usize) -> (&'l [Letter], usize, LaidText) {
-        let mut width = self.width;
+    /// заняла вместе с ними и раскладка. Пустая набрана начертанием участка `run`. В начале строки
+    /// `indent` пикселей занято: если в остаток не входит и первое слово, она пустая.
+    fn next_row<'l>(
+        &self,
+        letters: &'l [Letter],
+        (run, indent): (usize, f32),
+    ) -> (&'l [Letter], usize, LaidText) {
+        let mut width = self.width - indent;
         loop {
-            let end = row_end(letters, width);
+            let end = match row_end(letters, width) {
+                (_, true) if indent > 0.0 => 0,
+                (end, _) => end,
+            };
             let is_word = |letter: &Letter| !letter.is_space;
             let word_end = letters[..end].iter().rposition(is_word);
             let row_letters = &letters[..word_end.map_or(0, |last| last + 1)];
@@ -729,36 +966,46 @@ impl LabelSetter<'_> {
             }
             let row = self.row(texts);
             // Отдельная строка бывает чуть шире своего места в абзаце: у крайних букв нет соседей.
-            let excess = row.width - self.width;
+            let excess = row.width + indent - self.width;
             if excess <= ROUNDING || row_letters.len() < 2 {
-                return (row_letters, end, row);
+                return (row_letters, end, row.shifted(indent));
             }
             width -= excess;
         }
     }
 }
 
+/// Уже этого букв не бывает и в самом мелком начертании.
+const MIN_LETTER_WIDTH: f32 = 1.5;
 /// Погрешность суммы ширин.
 const ROUNDING: f32 = 0.01;
 
-/// Сколько графем абзаца `letters` занимает строка не шире `width`. Она кончается после пробела, а
-/// если слово в ней одно - на последней поместившейся графеме.
-fn row_end(letters: &[Letter], width: f32) -> usize {
-    let (mut right, mut has_word, mut word_end) = (0.0, false, None);
+/// Сколько графем абзаца `letters` занимает строка не шире `width` и разрезано ли в ней слово. Она
+/// кончается после пробела, а если слово в ней одно - после последнего поместившегося `/` или `-`,
+/// без них - на последней поместившейся графеме.
+fn row_end(letters: &[Letter], width: f32) -> (usize, bool) {
+    let (mut right, mut has_word) = (0.0, false);
+    let (mut word_end, mut part_end) = (None, None);
     for (index, letter) in letters.iter().enumerate() {
         if letter.is_space {
             if has_word {
                 word_end = Some(index + 1);
             }
         } else if index > 0 && right + letter.width > width + ROUNDING {
-            return word_end.unwrap_or(index);
+            return match word_end {
+                Some(end) => (end, false),
+                None => (part_end.unwrap_or(index), true),
+            };
         } else {
             has_word = true;
+        }
+        if letter.is_joint {
+            part_end = Some(index + 1);
         }
         right += letter.width;
     }
 
-    letters.len()
+    (letters.len(), false)
 }
 
 #[cfg(test)]

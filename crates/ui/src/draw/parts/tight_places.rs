@@ -2,8 +2,12 @@
 //! низким место ни было.
 
 use super::{
-    DiffHeader, DiffHeaderLayout, FindLayout, FindView, HistoryLayout, HistoryView, InputView,
-    LfsButton, LfsButtonLook, LfsLayout, LfsView, NoFilesLayout, Painter, Run,
+    BranchForm, BranchFormFocus, BranchFormLayout, ButtonKind, CardLine, CardTone, Check,
+    CommitGuard, CommitGuardButton, CommitGuardLayout, DiffHeader, DiffHeaderLayout, FindLayout,
+    FindView, Focus, HistoryLayout, HistoryView, InputView, LfsButton, LfsButtonLook, LfsLayout,
+    LfsView, ModalDialog, ModalFile, ModalLayout, NoFilesLayout, OutputLayout, OutputWindow,
+    Painter, RowAside, Run, Toast, ToastButton, ToastTone, ToastsLayout, TooltipCard, UpdateButton,
+    UpdateCard, UpdateCardLayout, UpdateTone,
 };
 use crate::{
     draw::{
@@ -236,5 +240,196 @@ fn size_of_a_dragged_divider_stays_in_the_window() {
             list.items().iter().filter(|item| has_surface(item)).count(),
             2
         );
+    }
+}
+
+const LONG_NAME: &str =
+    "очень_длинное_имя_файла_без_единого_пробела_которое_не_помещается_ни_в_одно_окошко.rs";
+const LONG_TEXT: &str = "Файл изменён на диске, а во вкладке есть несохранённые правки: их можно \
+    записать поверх или взять текст с диска вместо них.";
+
+/// Размеры окна для окошек: от едва пригодного до просторного.
+fn window_sizes() -> impl Iterator<Item = (usize, usize)> {
+    let heights = [180, 240, 330, 800];
+
+    heights
+        .into_iter()
+        .flat_map(|height| [130, 200, 300, 450, 800].map(|width| (width, height)))
+}
+
+#[test]
+fn dialogs_fit_a_small_window() {
+    let checks = [true, false].map(|is_checked| Check {
+        name: LONG_NAME,
+        dir: "src/очень/длинная/директория",
+        is_checked,
+        aside: "нет на диске",
+        is_muted: false,
+    });
+    let file = ModalFile {
+        icon: None,
+        name: LONG_NAME,
+        dir: "src/очень/длинная/директория",
+        aside: RowAside::Lines(1200, 34),
+    };
+    let files = [file; 20];
+    let buttons = [
+        ("Не сохранять", ButtonKind::Danger),
+        ("Отменить", ButtonKind::Secondary),
+        ("Сохранить все отмеченные файлы", ButtonKind::Primary),
+    ];
+    for (checks, files) in [(&checks[..], &files[..0]), (&[], &files), (&[], &[])] {
+        for (title, name, scroll_top) in [("Правки", "", 0.0), (LONG_TEXT, LONG_NAME, 40.0)] {
+            let dialog = ModalDialog {
+                width: 560.0,
+                warning: true,
+                title,
+                close: true,
+                name,
+                text: LONG_TEXT,
+                checks,
+                files,
+                scroll_top,
+                note: LONG_TEXT,
+                buttons: &buttons,
+                focus: Focus::Button(2),
+                shift: (0.0, 0.0),
+            };
+            let texts = buttons.map(|(label, _)| label);
+            fits_everywhere(window_sizes(), &texts, |painter, size| {
+                let look = (painter.style, painter.fonts);
+                ModalLayout::new(look, &dialog, area(size)).paint(painter, &dialog, None);
+            });
+        }
+    }
+}
+
+#[test]
+fn branch_form_fits_a_small_window() {
+    for (scroll_top, error, fix) in [(0.0, "", ""), (60.0, LONG_TEXT, "Заменить пробелы")]
+    {
+        let form = BranchForm {
+            title: "Новая ветка от выбранной",
+            base: Some(("От ветки", LONG_NAME, "свежая с сервера")),
+            name_label: "Имя",
+            input: EMPTY_INPUT,
+            error,
+            fix,
+            check: Some(("Переключиться на неё", true)),
+            note: LONG_TEXT,
+            cancel: "Отменить",
+            accept: "Создать",
+            can_accept: true,
+            focus: BranchFormFocus::Name,
+            scroll_top,
+        };
+        fits_everywhere(
+            window_sizes(),
+            &["Отменить", "Создать"],
+            |painter, size| {
+                BranchFormLayout::new(painter, &form, area(size)).paint(painter, &form, None);
+            },
+        );
+    }
+}
+
+#[test]
+fn commit_guard_fits_a_small_window() {
+    let shifts = vec![(LONG_NAME.to_owned(), "3f9a1c2 → 8e04b7d".to_owned()); 6];
+    for scroll_top in [0.0, 30.0, 1000.0] {
+        let guard = CommitGuard {
+            title: "Сдвиг подмодуля в индексе",
+            text: "В коммит попадёт сдвиг подмодулей",
+            shifts: &shifts,
+            rest: "и ещё 2",
+            note: ("Так бывает после обновления ветки:", "8e04b7d"),
+            labels: ["Отмена", "Коммит со сдвигом", "Убрать подмодули из индекса"],
+            focus: CommitGuardButton::Unstage,
+            scroll_top,
+        };
+        let texts = [guard.title, "Коммит со сдвигом"];
+        fits_everywhere(window_sizes(), &texts, |painter, size| {
+            let at = (12.0, size.1 as i32 - 20);
+            CommitGuardLayout::new(painter, &guard, at, area(size)).paint(painter, &guard, None);
+        });
+    }
+}
+
+#[test]
+fn output_window_fits_a_small_window() {
+    let lines = vec![LONG_TEXT.to_owned(); 40];
+    let buttons = ["Повторить без проверки".to_owned(), "Закрыть".to_owned()];
+    let window = OutputWindow {
+        title: LONG_TEXT,
+        detail: "код 128",
+        lines: &lines,
+        first_line: 3,
+        note: LONG_TEXT,
+        buttons: &buttons,
+        focus: Some(0),
+    };
+    fits_everywhere(
+        window_sizes(),
+        &["Закрыть", "код 128"],
+        |painter, size| {
+            let layout = OutputLayout::new(painter, &window, (size.0 as f32, size.1 as f32));
+            let place = layout.place(painter, size.1 as f32);
+            layout.paint(painter, &window, place, None);
+        },
+    );
+}
+
+/// Уведомления, плашка обновления и карточка подсказки одной ширины, а тексты в них длинные.
+#[test]
+fn cards_hold_long_texts() {
+    let size = (420, 700);
+    let toast_buttons = ["Слить и отправить", LONG_TEXT].map(|label| ToastButton {
+        label: label.into(),
+        icon: Some(Icon::Merge),
+    });
+    let toast = Toast {
+        icon: Icon::Error,
+        tone: ToastTone::Error,
+        title: LONG_NAME,
+        note: LONG_TEXT,
+        buttons: &toast_buttons,
+    };
+    let changes = [LONG_TEXT.to_owned(), LONG_NAME.to_owned()];
+    let update = UpdateCard {
+        tone: UpdateTone::News,
+        title: LONG_TEXT,
+        note: LONG_NAME,
+        changes: &changes,
+        progress: Some(0.5),
+        link: Some(LONG_TEXT),
+        has_close: true,
+        buttons: vec![
+            UpdateButton::secondary(LONG_NAME),
+            UpdateButton::primary("Да"),
+        ],
+    };
+    let card = TooltipCard {
+        icon: Icon::LogoGit,
+        title: ("Подмодуль", LONG_NAME.into()),
+        aside: "не скачан",
+        lines: vec![CardLine {
+            label: "Очень длинное название",
+            value: LONG_NAME.into(),
+            tone: CardTone::Code,
+        }],
+        note: vec![(false, LONG_TEXT)],
+    };
+    for draw in [
+        &(|painter: &mut Painter| {
+            let toasts = [toast.clone(), toast.clone()];
+            let layout = ToastsLayout::new(painter, &toasts);
+            layout.paint(painter, &toasts, (10, 10), None);
+        }) as &dyn Fn(&mut Painter),
+        &|painter| UpdateCardLayout::new(painter, &update).paint(painter, &update, (10, 10), None),
+        &|painter| card.draw_below(painter, area((200, 20)), area(size)),
+    ] {
+        let (list, faults) = drawn(size, draw);
+        assert_eq!(faults, []);
+        assert!(list.texts().len() > 3);
     }
 }

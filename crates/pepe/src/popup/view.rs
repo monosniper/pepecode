@@ -37,13 +37,14 @@ pub struct DialogView {
     pub check_asides: Vec<(String, bool)>,
     /// Файлы и прочие строки, которые только показывают.
     pub files: Vec<QuestionRow>,
-    /// Верхняя видимая строка с флажком или файл.
-    pub first_row: usize,
+    /// На сколько пикселей прокручено тело.
+    pub scroll_top: f32,
     /// Подсказка под строками с флажками.
     pub note: String,
     pub buttons: Vec<(String, ButtonKind)>,
     /// Кнопка или строка, выбранная клавишами.
     pub focus: Focus,
+    /// Предел ширины при масштабе 1.
     pub width: f32,
     pub warning: bool,
     /// Есть ли крестик.
@@ -53,17 +54,6 @@ pub struct DialogView {
 }
 
 impl DialogView {
-    /// Сколько строк в списке окошка.
-    pub(super) fn row_count(&self) -> usize {
-        self.checks.len().max(self.files.len())
-    }
-
-    /// Листается ли список окошка: файлы - всегда, строки с флажками - когда видны не
-    /// все, а только `page`.
-    pub(super) fn is_scrollable(&self, page: usize) -> bool {
-        !self.files.is_empty() || self.checks.len() > page
-    }
-
     pub(super) fn with<R>(&self, callback: impl FnOnce(&ModalDialog) -> R) -> R {
         let asides = self
             .check_asides
@@ -102,7 +92,7 @@ impl DialogView {
             text: &self.text,
             checks: &checks,
             files: &files,
-            first_row: self.first_row,
+            scroll_top: self.scroll_top,
             note: &self.note,
             buttons: &buttons,
             focus: self.focus,
