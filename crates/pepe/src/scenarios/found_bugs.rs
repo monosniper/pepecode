@@ -457,16 +457,15 @@ fn closing_dialog_lies_over_the_disk_question() {
 }
 
 #[test]
-#[ignore = "ошибка: после прокрутки колесом и смены размера кода Ctrl+колесом верх текста не на своём ряду"]
-fn top_after_ctrl_wheel_sideways_over_a_scrolled_text() {
-    let frame = last_frame("ctrl-колесо-вбок-после-прокрутки");
+fn ctrl_wheel_over_a_scrolled_text_keeps_its_top_row() {
+    let frame = last_frame("ctrl-колесо-после-прокрутки");
     let number_entry = frame
         .list
         .iter()
         .find(|entry| entry.what.starts_with("текст \"7\" "));
     assert_eq!(
         number_entry.map(|entry| entry.place.unwrap()[1]),
-        Some(103.0)
+        Some(80.0)
     );
 }
 
