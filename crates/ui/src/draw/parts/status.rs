@@ -162,8 +162,10 @@ impl StatusBarLayout {
         let counters_width = counters_width(painter, view.problems);
         let work_width = (view.work).map_or(0.0, |work| work_width(painter, work) + gap);
         let position_right = (width - painter.scaled(PAD)).max(left);
+        // Месту курсора - не больше половины того, что не занято счётчиками.
+        let position_room = (position_right - left - counters_width).max(0.0);
         let position_width = painter.width(Face::Caption, view.position);
-        let position_left = (position_right - position_width).max(left + counters_width);
+        let position_left = position_right - position_width.min(position_room / 2.0);
         let position = (position_left.min(position_right), position_right);
 
         let mut spots = Vec::new();

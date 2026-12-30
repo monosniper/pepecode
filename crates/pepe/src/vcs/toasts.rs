@@ -24,12 +24,12 @@ use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
         input::{Button, CursorIcon, HitInfo, HitSpot, Input},
-        view::{Area, AreaKind, AreaView, Place, PlaceView, Point, Rect, Window},
+        view::{Area, AreaKind, AreaView, Place, PlaceView, Point, Rect},
         work::{Query, WorkQueue},
     },
     status::view::STATUS_AREA,
     updates::view::UPDATE_CARD,
-    widget::with_measuring_pen,
+    widget::{corner_above, with_measuring_pen},
 };
 
 /// Больше стольких уведомлений разом не бывает: новое вытесняет самое старое.
@@ -183,9 +183,14 @@ impl Toasts {
         callback(&toasts)
     }
 
-    fn layout(&self, painter: &Painter) -> ToastsLayout {
-        self.with(|toasts| ToastsLayout::new(painter, toasts))
+    fn layout(&self, painter: &Painter, corner: (f32, f32)) -> ToastsLayout {
+        self.with(|toasts| ToastsLayout::new(painter, toasts, corner))
     }
+}
+
+/// Угол над строкой статуса, а если открыта плашка обновления - над ней.
+fn corner(views: &mut TrackingReader) -> (f32, f32) {
+    corner_above(views, &[&UPDATE_CARD, &STATUS_AREA])
 }
 
 impl ComputeView<Area> for Toasts {
@@ -195,21 +200,11 @@ impl ComputeView<Area> for Toasts {
 }
 
 impl ComputeView<Place> for Toasts {
-    /// Над строкой статуса, а если открыта плашка обновления - над ней.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         views.read::<Style>(&());
-        let Some(window) = views.read::<Window>(&()).copied() else {
-            return PlaceView::default();
-        };
-        let status_top =
-            (views.place(&STATUS_AREA)).map_or(window.height, |(_, place)| place.rect.y);
-        let card_top = views
-            .place(&UPDATE_CARD)
-            .filter(|(_, place)| !place.rect.is_empty())
-            .map(|(_, place)| place.rect.y);
-        let corner = (window.width as f32, card_top.unwrap_or(status_top) as f32);
+        let corner = corner(views);
         let rect = with_measuring_pen(views.style(), views.fonts(), |painter| {
-            self.layout(painter).place(painter, corner)
+            self.layout(painter, corner).place(painter, corner)
         });
 
         Rect::from(rect).into()
@@ -305,7 +300,9 @@ impl Vcs {
         let rect = views.place(&TOASTS_AREA)?.1.rect;
         let at = (at.x - rect.x, at.y - rect.y);
         let (index, spot) = with_measuring_pen(views.style(), views.fonts(), |painter| {
-            toasts.layout(painter).under(at)
+            toasts
+                .layout(painter, corner(&mut views.as_tracking()))
+                .under(at)
         })?;
 
         Some(match spot {
@@ -335,8 +332,10 @@ impl Vcs {
         let fonts = views.fonts();
         let painter = &mut Painter { out, style, fonts };
         let area = rect.area();
-        toasts.with(|views| {
-            ToastsLayout::new(painter, views).paint(painter, views, (area.left, area.top), hovered);
+        let corner = corner(&mut views.as_tracking());
+        toasts.with(|toasts| {
+            let layout = ToastsLayout::new(painter, toasts, corner);
+            layout.paint(painter, toasts, (area.left, area.top), hovered);
         });
     }
 }

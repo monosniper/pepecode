@@ -269,7 +269,10 @@ impl ConnectionsLayout {
     /// Место кнопки повторной проверки в плашке ключа SSH `ssh`.
     fn check_button(painter: &Painter, ssh: Rect, label: &str) -> Rect {
         let scale = painter.style.scale;
-        let width = painter.solid_width(SMALL_BUTTON, (Some(Icon::RotateCcw), label, None));
+        // В узкой плашке кнопка занимает не больше половины: остальное - итогу проверки.
+        let width = painter
+            .solid_width(SMALL_BUTTON, (Some(Icon::RotateCcw), label, None))
+            .min(ssh.width / 2.0);
         let height = scale.size(SMALL_BUTTON);
 
         Rect {
@@ -283,6 +286,7 @@ impl ConnectionsLayout {
     /// Кнопка справа в строке под полем токена.
     fn notice_button(painter: &Painter, notice: Rect, label: &str) -> Rect {
         let width = painter.solid_width(SMALL_BUTTON, (None, label, None));
+        let width = width.min(notice.width / 2.0);
 
         Rect {
             left: notice.right() - width,
@@ -303,6 +307,7 @@ impl ConnectionsLayout {
 
     fn disconnect(&self, painter: &Painter, label: &str) -> Option<Rect> {
         let width = painter.width(Face::Strong, label) + painter.scaled(2.0 * BUTTON_PAD);
+        let width = width.min(self.inner.1 - self.inner.0);
 
         Some(Rect {
             left: self.inner.1 - width,
@@ -653,6 +658,7 @@ fn paint_head(painter: &mut Painter, head: Head, (left, right): (f32, f32), head
         badge_icon_width + painter.width(Face::Caption, text)
     });
     let text_left = left + tile as f32 + painter.scaled(ITEM_GAP);
+    let badge_width = badge_width.min(((right - text_left) / 2.0).max(0.0));
     let edges = (text_left, right - badge_width - painter.scaled(ITEM_GAP));
     let (title_height, caption_height) = (scale.size(TITLE_LINE), scale.size(CAPTION_LINE));
     let text_height = title_height + scale.size(CAPTION_GAP) + caption_height;

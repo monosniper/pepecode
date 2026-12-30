@@ -2,35 +2,37 @@
 
 use std::sync::Arc;
 
-use pepe_ui::draw::{
-    DrawList, Face, Fit, Fonts, Icon, Item, PixelRect, Size, UiStyle,
-    code::{FILL_ACTIVE, FILL_HOVER},
-    parts::{Painter, Run, spinner},
-    title::{Heading, HeadingMark, MarkKind, RequestHeading, TitleBarLayout, TitleButton},
+use super::{Painter, Run, spinner};
+use crate::{
+    draw::{
+        DrawList, FILL_ACTIVE, FILL_HOVER, Face, Fit, Fonts, Icon, Item, PixelRect, Size, UiStyle,
+        title::{Heading, HeadingMark, MarkKind, RequestHeading, TitleBarLayout, TitleButton},
+    },
+    text::t,
 };
-use pepe_ui::text::t;
 
-use super::view::TitleIconView;
-use crate::exec::input::HitSpot;
-
-pub(super) struct TitleBar<'a> {
-    pub(super) heading: Heading<'a>,
-    pub(super) maximized: bool,
-    pub(super) area: PixelRect,
-    pub(super) style: &'a UiStyle,
-    pub(super) fonts: &'a Fonts,
+/// Заголовок окна на своём месте.
+pub struct TitleBar<'a> {
+    pub heading: Heading<'a>,
+    pub maximized: bool,
+    pub area: PixelRect,
+    pub style: &'a UiStyle,
+    pub fonts: &'a Fonts,
 }
+
+/// Значок приложения: сторона и точки.
+type TitlePicture<'a> = (usize, &'a Arc<[u32]>);
 
 impl TitleBar<'_> {
     /// Левый и правый край кнопок проекта и ветки, считая от левого края заголовка.
-    pub(super) fn button_edges(&self) -> [(f32, f32); 3] {
+    pub fn button_edges(&self) -> [(f32, f32); 3] {
         let scale = self.style.scale;
         let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
 
         TitleBarLayout::button_edges(&mut measure, (self.area.width, scale.ui), self.heading)
     }
 
-    pub(super) fn button_at(&self, (x, y): (f32, f32)) -> Option<TitleButton> {
+    pub fn button_at(&self, (x, y): (f32, f32)) -> Option<TitleButton> {
         let (ui, title_height) = (self.style.scale.ui, self.area.height);
         let contains = |left: f32, right: f32, (top, height): (i32, usize)| {
             (left..right).contains(&x) && (top as f32..(top as usize + height) as f32).contains(&y)
@@ -66,10 +68,10 @@ impl TitleBar<'_> {
 
     /// Рисует заголовок; `hovered` - что в нём под указателем, `spinner_frame` - кадр вращения
     /// кольца у ветки, на которую идёт переключение.
-    pub(super) fn paint(
+    pub fn paint(
         &self,
-        icon: Option<&TitleIconView>,
-        hovered: Option<HitSpot>,
+        icon: Option<TitlePicture>,
+        hovered: Option<TitleButton>,
         spinner_frame: u32,
         out: &mut DrawList,
     ) {
@@ -85,10 +87,10 @@ impl TitleBar<'_> {
                     out.round(edges, vertical_span, radius, fill);
                 }
             };
-            backdrop(project, hovered == Some(HitSpot::MenuButton));
+            backdrop(project, hovered == Some(TitleButton::Project));
             let is_enabled = !self.heading.is_switching;
-            backdrop(branch, is_enabled && hovered == Some(HitSpot::Branch));
-            let request_spots = [HitSpot::OpenRequest, HitSpot::CloseRequest];
+            backdrop(branch, is_enabled && hovered == Some(TitleButton::Branch));
+            let request_spots = [TitleButton::OpenRequest, TitleButton::CloseRequest];
             backdrop(
                 request,
                 is_enabled && hovered.is_some_and(|spot| request_spots.contains(&spot)),
@@ -110,15 +112,15 @@ impl TitleBar<'_> {
     }
 
     /// Кнопка проекта: значок приложения, имя, стрелка.
-    fn project(&self, (left, right): (f32, f32), icon: Option<&TitleIconView>, out: &mut DrawList) {
+    fn project(&self, (left, right): (f32, f32), icon: Option<TitlePicture>, out: &mut DrawList) {
         let (style, height) = (self.style, self.area.height);
         let (scale, ui) = (style.scale, style.scale.ui);
         let icon_left = left + TitleBarLayout::PAD * ui;
-        if let Some(TitleIconView { size, pixels }) = icon {
+        if let Some((size, pixels)) = icon {
             out.push(Item::Picture {
                 pixels: Arc::clone(pixels),
-                width: *size,
-                at: (icon_left as usize, height.saturating_sub(*size) / 2),
+                width: size,
+                at: (icon_left as usize, height.saturating_sub(size) / 2),
             });
         }
         let name_width = right - left - TitleBarLayout::icons_widths(ui)[0];
@@ -251,7 +253,7 @@ impl TitleBar<'_> {
     }
 
     /// Круглые кнопки окна.
-    fn window(&self, hovered: Option<HitSpot>, out: &mut DrawList) {
+    fn window(&self, hovered: Option<TitleButton>, out: &mut DrawList) {
         let (style, PixelRect { width, height, .. }) = (self.style, self.area);
         let (scale, theme) = (style.scale, &style.theme);
         let (top, diameter) = TitleBarLayout::window_button(height, scale.ui);
@@ -259,13 +261,13 @@ impl TitleBar<'_> {
             let center = TitleBarLayout::center(index, width, scale.ui);
             let radius = diameter as f32 / 2.0;
             let edges = (center - radius, center + radius);
-            let (spot, icon) = match button {
-                TitleButton::Minimize => (HitSpot::Minimize, Icon::WinMin),
-                TitleButton::Maximize if self.maximized => (HitSpot::Maximize, Icon::WinRestore),
-                TitleButton::Maximize => (HitSpot::Maximize, Icon::WinMax),
-                _ => (HitSpot::CloseButton, Icon::X),
+            let icon = match button {
+                TitleButton::Minimize => Icon::WinMin,
+                TitleButton::Maximize if self.maximized => Icon::WinRestore,
+                TitleButton::Maximize => Icon::WinMax,
+                _ => Icon::X,
             };
-            let (fill, color) = match hovered == Some(spot) {
+            let (fill, color) = match hovered == Some(button) {
                 true => (FILL_ACTIVE, theme.text),
                 false => (FILL_HOVER, theme.muted),
             };

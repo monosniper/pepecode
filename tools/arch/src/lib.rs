@@ -1,11 +1,14 @@
 //! `pepe-arch` проверяет по исходникам, что `crates/pepe` не нарушает границ между модулями, а
-//! системные программы и пути названы только в слое платформы.
+//! системные программы и пути названы только в слое платформы, а каждая рисующая часть `pepe-ui`
+//! проходит перебор длинными текстами.
 //! Исходники разбирает `syn`.
 
 mod bounds;
+mod surfaces;
 mod system_names;
 
 pub use bounds::{RULES, Report, check};
+pub use surfaces::unused_elements;
 
 /// Нарушение правила `rule` в строке `line` файла `file`.
 #[derive(Clone, Debug)]

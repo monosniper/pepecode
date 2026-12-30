@@ -20,10 +20,10 @@ use crate::{
     exec::{
         ViewReader,
         input::{CursorIcon, HitInfo, HitSpot},
-        view::{Point, Rect, RunningVersion, Window},
+        view::{Point, Rect, RunningVersion},
     },
     status::view::STATUS_AREA,
-    widget::with_measuring_pen,
+    widget::{corner_above, with_measuring_pen},
 };
 
 /// Тексты плашки: сама она ссылается на них.
@@ -163,17 +163,18 @@ fn with_card<R>(
     use_card(&card)
 }
 
+/// Угол окна над строкой статуса.
+fn corner(views: &ViewReader) -> (f32, f32) {
+    corner_above(&mut views.as_tracking(), &[&STATUS_AREA])
+}
+
 /// Место плашки над строкой статуса у правого края окна.
 pub(super) fn place(status: &UpdateStatusView, views: &ViewReader) -> Rect {
-    let Some(window) = views.read::<Window>(&()) else {
-        return Rect::default();
-    };
-    let status_top = (views.place(&STATUS_AREA)).map_or(window.height, |(_, place)| place.rect.y);
-    let corner = (window.width as f32, status_top as f32);
+    let corner = corner(views);
 
     with_measuring_pen(views.style(), views.fonts(), |painter| {
         with_card(status, views, |card| {
-            UpdateCardLayout::new(painter, card)
+            UpdateCardLayout::new(painter, card, corner)
                 .place(painter, corner)
                 .into()
         })
@@ -187,7 +188,7 @@ pub(super) fn hit_info(status: &UpdateStatusView, at: Point, views: &ViewReader)
 
         with_measuring_pen(views.style(), views.fonts(), |painter| {
             with_card(status, views, |card| {
-                UpdateCardLayout::new(painter, card).under(card, at)
+                UpdateCardLayout::new(painter, card, corner(views)).under(card, at)
             })
         })
     });
@@ -235,7 +236,7 @@ pub(super) fn paint(
         _ => None,
     };
     with_card(status, views, |card| {
-        let layout = UpdateCardLayout::new(painter, card);
+        let layout = UpdateCardLayout::new(painter, card, corner(views));
         layout.paint(painter, card, (area.left, area.top), hovered);
     });
 }

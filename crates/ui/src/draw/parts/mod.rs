@@ -39,6 +39,7 @@ pub(crate) mod tabs;
 pub(crate) mod text_box;
 #[cfg(test)]
 mod tight_places;
+pub(crate) mod title_bar;
 pub(crate) mod toast;
 pub(crate) mod tooltip_card;
 pub(crate) mod update;
@@ -146,6 +147,7 @@ pub use tabs::{
     tab_width,
 };
 pub use text_box::TextBoxLayout;
+pub use title_bar::TitleBar;
 pub use toast::{Toast, ToastButton, ToastSpot, ToastTone, ToastsLayout};
 pub use tooltip_card::{CardLine, CardTone, TooltipCard};
 pub use update::{

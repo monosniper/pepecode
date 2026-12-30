@@ -577,8 +577,8 @@ fn nested_splits_come_back_with_the_session() {
 /// Панели сеанса, которые меньше наименьшей, встают наименьшими, в сеансе прежнего вида тоже.
 #[test]
 fn tiny_panes_of_the_session_grow_to_the_limit() {
-    let min_width = crate::panes::view::MIN_PANE_WIDTH as usize;
-    let min_height = crate::panes::view::MIN_PANE_HEIGHT as usize;
+    let min_width = pepe_ui::draw::layout::MIN_PANE_WIDTH as usize;
+    let min_height = pepe_ui::draw::layout::MIN_PANE_HEIGHT as usize;
     let sessions = [
         "tab <проект>/a.rs\npane 1 <проект>/b.rs\npane 2 <проект>/c.rs\nshown <проект>/c.rs\n\
          splits (right 0.01 * 0.99 (down 0.98 * 0.02 *))\n",

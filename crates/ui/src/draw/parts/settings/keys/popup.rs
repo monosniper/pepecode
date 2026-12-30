@@ -7,6 +7,7 @@ use crate::{
         parts::{
             FilledButton, FilledButtonKind, GhostButton, KEY_CHIP_HEIGHT, KeyChip, Painter,
             anchor_by,
+            button::narrowed,
             settings::{
                 keys::view::{
                     CHIP_GAP, KeyChipView, KeyLineView, KeySpot, KeysView, column_edges,
@@ -59,8 +60,13 @@ pub(super) fn anchor(
     Some((anchor.0, anchor.1 + list_top as f64))
 }
 
-/// Текст итога, перенесённый по ширине окошка; место ему ставит `paint_popup`.
-fn verdict_label(painter: &Painter, verdict: &ShortcutCheckView) -> Label {
+/// Текст итога, перенесённый по ширине окошка `width`, не выше `max_height`; место ему ставит
+/// `paint_popup`.
+fn verdict_label(
+    painter: &Painter,
+    verdict: &ShortcutCheckView,
+    (width, max_height): (f32, usize),
+) -> Label {
     let scale = painter.style.scale;
     let icon_width = match verdict.tone {
         CheckTone::Hint => 0.0,
@@ -69,13 +75,15 @@ fn verdict_label(painter: &Painter, verdict: &ShortcutCheckView) -> Label {
     let frame = Rect {
         left: 0.0,
         top: 0,
-        width: painter.scaled(WIDTH - 2.0 * PAD) - icon_width,
-        height: usize::MAX,
+        width: width - painter.scaled(2.0 * PAD) - icon_width,
+        height: max_height,
     };
     let runs = [(Face::Body, &*verdict.text)];
     let paragraph = Paragraph::new(&runs).with_row_height(scale.size(VERDICT));
 
-    (painter.fonts).paragraph(paragraph, frame, Fit::Wrap, scale)
+    let label = (painter.fonts).paragraph(paragraph, frame, Fit::Wrap, scale);
+
+    label.in_own_height()
 }
 
 /// Место окошка записи на экране настроек размера `(width, height)` и текст итога в нём.
@@ -86,22 +94,22 @@ fn popup_rect(
     (width, height): (f32, usize),
 ) -> (Rect, Option<Label>) {
     let ui = painter.style.scale.ui;
-    let text = (popup.verdict.as_ref()).map(|verdict| verdict_label(painter, verdict));
     let verdict_height = popup.verdict.as_ref().map_or(0.0, |verdict| {
         let note_height = if verdict.note.is_empty() { 0.0 } else { NOTE };
         VERDICT_GAP + note_height
     });
-    let text_height = text.as_ref().map_or(0, Label::height);
     let buttons_height = if popup.buttons {
         BUTTONS_GAP + BUTTON
     } else {
         0.0
     };
-    let popup_height = painter
-        .style
-        .scale
-        .size(2.0 * PAD + NAME + CHIPS + verdict_height + buttons_height)
-        + text_height;
+    let scale = painter.style.scale;
+    let popup_height = scale.size(2.0 * PAD + NAME + CHIPS + verdict_height + buttons_height);
+    let popup_width = (WIDTH * ui).min(width - 2.0 * MARGIN * ui).max(1.0);
+    let max_text_height = (height.saturating_sub(popup_height)).max(scale.size(VERDICT));
+    let text = (popup.verdict.as_ref())
+        .map(|verdict| verdict_label(painter, verdict, (popup_width, max_text_height)));
+    let popup_height = popup_height + text.as_ref().map_or(0, Label::height);
     let offset = (4.0 * ui) as i32;
     let screen = PixelRect {
         left: 0,
@@ -112,9 +120,9 @@ fn popup_rect(
     let rect = anchor_by(
         painter.style.line(),
         at,
-        (WIDTH * ui, popup_height),
+        (popup_width, popup_height),
         screen,
-        (offset, 8.0 * ui),
+        (offset, MARGIN * ui),
     );
 
     (rect, text)
@@ -143,28 +151,38 @@ fn record_popup_layout(
     let chip_top = next_top + (scale.size(CHIPS) as i32 - scale.size(KEY_CHIP_HEIGHT) as i32) / 2;
     let mut chip_left = left;
     let mut chips = Vec::new();
-    for (index, chip) in popup.chips.iter().enumerate() {
+    let chip_gap = CHIP_GAP * ui;
+    let key_chip = |index: usize, chip_left: f32, max_width: f32| {
+        let chip = &popup.chips[index];
         let state = chip_state(popup, index, chip.state);
-        let is_editable = state != ChipState::Recording;
-        let key_chip = KeyChip {
+
+        KeyChip {
             label: &chip.label,
             state,
             at: (chip_left, chip_top),
             surface: 0,
             hovered: false,
             remove_hovered: false,
-            removable: is_editable,
-        };
-        let width = key_chip.width(painter);
+            removable: state != ChipState::Recording,
+            max_width,
+        }
+    };
+    // Плашкам достаётся ряд без "+" за ними.
+    let room = rect.width - 2.0 * padding - (ADD * ui + chip_gap * popup.chips.len() as f32);
+    let widths = (0..popup.chips.len())
+        .map(|index| key_chip(index, 0.0, f32::INFINITY).width(painter))
+        .collect();
+    for (index, width) in narrowed(widths, room).into_iter().enumerate() {
+        let key_chip = key_chip(index, chip_left, width);
         let chip_rect = Rect {
             left: chip_left,
             top: chip_top,
             width,
             height: scale.size(KEY_CHIP_HEIGHT),
         };
-        let is_pressable = state != ChipState::Recording;
+        let is_pressable = key_chip.state != ChipState::Recording;
         chips.push((chip_rect, key_chip.remove_button(painter), is_pressable));
-        chip_left += width + CHIP_GAP * ui;
+        chip_left += width + chip_gap;
     }
     let add = Rect {
         left: chip_left,
@@ -185,8 +203,14 @@ fn record_popup_layout(
         next_top += (BUTTONS_GAP * ui) as i32;
         let mut right = rect.right() - padding;
         let height = scale.size(BUTTON);
-        if let Some((label, _)) = &popup.confirm {
-            let width = painter.solid_width(BUTTON, (None, label, Some(KeyAction::ListAccept)));
+        let button_width = |label, key| painter.solid_width(BUTTON, (None, label, Some(key)));
+        let confirm_width = (popup.confirm.as_ref())
+            .map_or(0.0, |(label, _)| button_width(label, KeyAction::ListAccept));
+        let cancel_width = button_width(t(UiText::Cancel), KeyAction::CommonCancel);
+        let room = right - left - 8.0 * ui;
+        let widths = narrowed(vec![confirm_width, cancel_width], room);
+        if popup.confirm.is_some() {
+            let width = widths[0];
             right -= width;
             confirm = Some(Rect {
                 left: right,
@@ -196,12 +220,10 @@ fn record_popup_layout(
             });
             right -= 8.0 * ui;
         }
-        let label = t(UiText::Cancel);
-        let width = painter.solid_width(BUTTON, (None, label, Some(KeyAction::CommonCancel)));
         cancel = Some(Rect {
-            left: right - width,
+            left: right - widths[1],
             top: next_top,
-            width,
+            width: widths[1],
             height,
         });
     }
@@ -292,6 +314,7 @@ pub(super) fn paint_popup(
             hovered: matches!(hovered, Some(KeySpot::PopupChip(hovered_chip) | KeySpot::PopupRemove(hovered_chip)) if hovered_chip == index),
             remove_hovered: hovered == Some(KeySpot::PopupRemove(index)),
             removable: is_removable,
+            max_width: chip_rect.width,
         };
         key_chip.paint(painter);
     }
@@ -370,6 +393,8 @@ pub(super) fn paint_popup(
 /// кнопок, промежутки перед итогом и кнопками, сторона "+".
 pub(crate) const WIDTH: f32 = 360.0;
 pub(crate) const PAD: f32 = 12.0;
+/// Поле между окошком и краем экрана настроек.
+const MARGIN: f32 = 8.0;
 pub(crate) const NAME: f32 = 20.0;
 pub(crate) const CHIPS: f32 = 32.0;
 pub(crate) const VERDICT: f32 = 20.0;

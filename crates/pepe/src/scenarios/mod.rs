@@ -51,6 +51,7 @@ mod language;
 mod late_results;
 mod lfs;
 mod lines;
+mod long_names;
 mod look;
 mod menus;
 mod nav;

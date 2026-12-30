@@ -471,6 +471,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             Phrase::Capitalized(failure)
         ),
         Phrase::More(count) => write!(f, "Ещё {count}"),
+        Phrase::ToastsWait(count) => {
+            let noun = plural(count, ["уведомление", "уведомления", "уведомлений"]);
+            let verb = plural(count, ["ждёт", "ждут", "ждут"]);
+            write!(f, "Ещё {count} {noun} {verb} места")
+        }
         Phrase::VersionOf(number, (year, month, day)) => {
             write!(f, "Версия {number} от {day} {} {year}", month_name(month))
         }

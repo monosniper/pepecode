@@ -3,7 +3,6 @@
 mod geometry;
 mod labels;
 pub mod msg;
-mod title;
 pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -15,11 +14,11 @@ use pepe_ui::{
     draw::{
         self, DrawList, Item, UiStyle,
         code::FILL_SELECTED,
+        parts::TitleBar,
         title::{TitleBarLayout, TitleButton},
     },
     picture::{Picture, shrink},
 };
-use title::TitleBar;
 use view::{
     DEFAULT_PANEL_WIDTH, Favicon, FaviconView, FilesPanelWidth, HeadingTexts, MIN_PANEL_WIDTH,
     PANE_CORNERS, RESIZE_BORDER, TOOLTIP, TitleIcon, TitleIconView, WINDOW_BACKGROUND,
@@ -54,6 +53,20 @@ use geometry::{
 };
 
 const SWITCH_DEADLINE: &str = "кадр переключения ветки";
+
+/// Кнопка заголовка, у которой указатель стоит в `spot`.
+fn title_button(spot: HitSpot) -> Option<TitleButton> {
+    Some(match spot {
+        HitSpot::MenuButton => TitleButton::Project,
+        HitSpot::Branch => TitleButton::Branch,
+        HitSpot::OpenRequest => TitleButton::OpenRequest,
+        HitSpot::CloseRequest => TitleButton::CloseRequest,
+        HitSpot::Minimize => TitleButton::Minimize,
+        HitSpot::Maximize => TitleButton::Maximize,
+        HitSpot::CloseButton => TitleButton::Close,
+        _ => return None,
+    })
+}
 
 struct Icon(Arc<Picture>);
 
@@ -317,7 +330,9 @@ impl Component for Layout {
                 let texts = HeadingTexts::new(views);
                 if let Some(title) = title_bar(&texts, views) {
                     let icon = views.read::<TitleIcon>(&());
+                    let icon = icon.map(|icon| (icon.size, &icon.pixels));
                     let hovered = views.hovered_spot(&WINDOW_BACKGROUND);
+                    let hovered = hovered.and_then(title_button);
                     let since = texts.switching_since();
                     let frame = since.map_or(0, |since| spinner_frame(since, now));
                     title.paint(icon, hovered, frame, out);

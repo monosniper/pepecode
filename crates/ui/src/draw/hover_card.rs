@@ -50,6 +50,30 @@ fn card_blocks<'a>(rows: &'a [InfoRow<'a>]) -> Vec<CardBlock<'a>> {
         .collect()
 }
 
+impl CardPart {
+    /// Поля части над строками и под ними, вместе, и высота строки.
+    fn sizes(&self, scale: Scale) -> (usize, usize) {
+        let padding = 2 * (PADDING.0 * scale.ui) as usize;
+
+        match self {
+            CardPart::Diag(..) => (padding + scale.size(1.0), scale.size(DIAG_LINE_HEIGHT)),
+            CardPart::Code(_) => (padding, scale.line(Face::Mono)),
+            CardPart::Doc(_) => (padding + scale.size(4.0), scale.line(Face::Body)),
+        }
+    }
+
+    fn height(&self, scale: Scale) -> usize {
+        let (padding, line_height) = self.sizes(scale);
+        let lines = match self {
+            CardPart::Diag(_, row_count) => *row_count,
+            CardPart::Code(code) => code.len(),
+            CardPart::Doc(lines) => lines.len(),
+        };
+
+        padding + lines * line_height
+    }
+}
+
 /// Разложенная карточка: части и её размер.
 pub struct HoverCard {
     parts: Vec<CardPart>,
@@ -59,13 +83,13 @@ pub struct HoverCard {
 
 impl HoverCard {
     /// Раскладывает строки `rows` и замечание `problem` (текст и ошибка ли это) в карточку для
-    /// области шириной `area_width`. Описание и замечание не шире 580, а код занимает столько,
-    /// сколько нужно самой длинной строке, но не дальше края области. Если показать нечего,
-    /// возвращает `None`.
+    /// области размера `(area_width, area_height)`. Описание и замечание не шире 580, а код занимает
+    /// столько, сколько нужно самой длинной строке, но не дальше края области. Строк видно столько,
+    /// сколько помещается по высоте. Если показать нечего, возвращает `None`.
     pub fn lay(
         rows: &[InfoRow],
         problem: Option<(&str, bool)>,
-        area_width: usize,
+        (area_width, area_height): (usize, usize),
         (scale, fonts): (Scale, &Fonts),
     ) -> Option<HoverCard> {
         let ui = scale.ui;
@@ -119,25 +143,32 @@ impl HoverCard {
         }
         // Пустые строки в конце описания не нужны, а всего в карточке не больше `MAX_LINES` строк.
         let mut remaining_lines = MAX_LINES;
+        let mut remaining_height = area_height;
         for part in &mut parts {
+            let (padding, line_height) = part.sizes(scale);
+            let fitting_lines = remaining_height.saturating_sub(padding) / line_height.max(1);
+            let max_lines = remaining_lines.min(fitting_lines);
             let lines = match part {
                 CardPart::Diag(_, row_count) => {
-                    *row_count = (*row_count).min(remaining_lines);
+                    *row_count = (*row_count).min(max_lines);
                     *row_count
                 }
                 CardPart::Doc(lines) => {
                     while lines.last().is_some_and(Vec::is_empty) {
                         lines.pop();
                     }
-                    lines.truncate(remaining_lines);
+                    lines.truncate(max_lines);
                     lines.len()
                 }
                 CardPart::Code(code) => {
-                    code.truncate(remaining_lines);
+                    code.truncate(max_lines);
                     code.len()
                 }
             };
             remaining_lines -= lines;
+            if lines > 0 {
+                remaining_height -= padding + lines * line_height;
+            }
         }
         parts.retain(|part| match part {
             CardPart::Diag(_, row_count) => *row_count > 0,
@@ -149,24 +180,9 @@ impl HoverCard {
             width,
             height: 0,
         };
-        let height = (card.parts.iter())
-            .map(|part| card.part_height(part, scale))
-            .sum();
+        let height = (card.parts.iter()).map(|part| part.height(scale)).sum();
 
         (height > 0).then_some(HoverCard { height, ..card })
-    }
-
-    fn part_height(&self, part: &CardPart, scale: Scale) -> usize {
-        let padding = 2 * (PADDING.0 * scale.ui) as usize;
-        match part {
-            CardPart::Diag(_, row_count) => {
-                padding + row_count * scale.size(DIAG_LINE_HEIGHT) + scale.size(1.0)
-            }
-            CardPart::Code(code) => padding + code.len() * scale.line(Face::Mono),
-            CardPart::Doc(lines) => {
-                padding + lines.len() * scale.line(Face::Body) + scale.size(4.0)
-            }
-        }
     }
 
     /// Место карточки под словом, левый нижний угол которого - `at` (от угла области `rect`). Если
@@ -212,7 +228,7 @@ impl HoverCard {
                     }
                 }
             }
-            top += self.part_height(part, scale) as i32;
+            top += part.height(scale) as i32;
         }
 
         links
@@ -237,7 +253,7 @@ impl HoverCard {
         let count = self.parts.len();
         for (part_index, part) in self.parts.iter().enumerate() {
             let part_top = next_top;
-            let part_height = self.part_height(part, scale);
+            let part_height = part.height(scale);
             match part {
                 CardPart::Diag(text, row_count) => {
                     let (severity_icon, color) = match is_error {
@@ -440,7 +456,13 @@ mod tests {
     use super::*;
 
     fn card(row: InfoRow, area_width: usize) -> HoverCard {
-        HoverCard::lay(&[row], None, area_width, (Scale::DEFAULT, &Fonts::new())).unwrap()
+        HoverCard::lay(
+            &[row],
+            None,
+            (area_width, 1000),
+            (Scale::DEFAULT, &Fonts::new()),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -478,7 +500,7 @@ mod tests {
             colors: &[],
             code: false,
         });
-        let card = HoverCard::lay(&rows, None, 900, (Scale::DEFAULT, &fonts)).unwrap();
+        let card = HoverCard::lay(&rows, None, (900, 1000), (Scale::DEFAULT, &fonts)).unwrap();
         let CardPart::Doc(lines) = &card.parts[0] else {
             panic!("описание");
         };
@@ -491,7 +513,13 @@ mod tests {
         let fonts = Fonts::new();
         let words = "слово ".repeat(100);
         let lay = |rows: &[InfoRow]| {
-            HoverCard::lay(rows, Some((&words, true)), 2000, (Scale::DEFAULT, &fonts)).unwrap()
+            HoverCard::lay(
+                rows,
+                Some((&words, true)),
+                (2000, 1000),
+                (Scale::DEFAULT, &fonts),
+            )
+            .unwrap()
         };
         let card = lay(&[]);
         assert!(

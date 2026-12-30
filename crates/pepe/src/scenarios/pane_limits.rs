@@ -1,6 +1,7 @@
 //! Сценарии пределов: наименьший размер панели при перетаскивании границы, разрезе, броске вкладки и
 //! уменьшении окна, а также полоса вкладок узкой панели.
 
+use pepe_ui::draw::layout::{MIN_PANE_HEIGHT, MIN_PANE_WIDTH};
 use pepe_ui::{
     draw::parts::{TAB_ROWS, Tone, tab_row_top},
     keys::KeyAction,
@@ -14,9 +15,7 @@ use crate::{
         place_of,
         view::{AreaKey, Point, Rect, WindowView},
     },
-    panes::view::{
-        DropPreview, EDGE_SHARE, MIN_PANE_HEIGHT, MIN_PANE_WIDTH, SplitLayout, Tabs, pane_limits,
-    },
+    panes::view::{DropPreview, EDGE_SHARE, SplitLayout, Tabs, pane_limits},
 };
 
 const FILES: &[(&str, &str)] = &[

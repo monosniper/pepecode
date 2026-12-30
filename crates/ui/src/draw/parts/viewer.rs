@@ -5,7 +5,10 @@ pub(crate) mod image;
 
 use std::sync::Arc;
 
-use super::{GhostButton, Painter, Run};
+use super::{
+    GhostButton, Painter, Run,
+    button::{narrowed, narrowed_heights},
+};
 use crate::{
     draw::{
         Align, Face, Fit, FloatingShape, Icon, Item, PixelRect, Rect, Size, TooltipLabel,
@@ -64,9 +67,12 @@ impl Painter<'_> {
         let button_height = scale.size(BUTTON);
         let top = (height as i32 - button_height as i32) / 2;
         let mut right = width as f32 - self.scaled(BAR_RIGHT);
-        let mut rects: Vec<_> = (bar.actions.iter().rev())
-            .map(|&(_, _, label)| {
-                let button_width = self.labeled_width(Face::Caption, label);
+        let widths =
+            (bar.actions.iter()).map(|(.., label)| self.labeled_width(Face::Caption, label));
+        // В узкой полосе кнопки занимают не больше половины: остальное - имени.
+        let widths = narrowed(widths.collect(), width as f32 / 2.0);
+        let mut rects: Vec<_> = (widths.into_iter().rev())
+            .map(|button_width| {
                 right -= button_width;
                 let rect = Rect {
                     left: right,
@@ -182,38 +188,57 @@ impl Painter<'_> {
         let width = width as f32;
         let badge_side = scale.size(BADGE);
         let max_width = (width - 2.0 * self.scaled(NOTICE_PAD)).max(0.0);
-        let text_label = |run: Run| {
-            let frame = Rect {
-                left: (width - max_width) / 2.0,
-                top: 0,
-                width: max_width,
-                height: usize::MAX,
-            };
-            let label = (self.fonts).label(run.0, run.1, frame, Fit::Wrap, scale);
+        let runs: [Run; 2] = [
+            (Face::Title, &notice.title),
+            (Face::Caption, &notice.detail),
+        ];
+        let text_labels = |max_heights: [usize; 2]| {
+            [0, 1].map(|index| {
+                let frame = Rect {
+                    left: (width - max_width) / 2.0,
+                    top: 0,
+                    width: max_width,
+                    height: max_heights[index],
+                };
+                let (face, text) = runs[index];
 
-            (label.in_own_height().aligned(Align::Center), frame)
+                (self.fonts).label(face, text, frame, Fit::Wrap, scale)
+            })
         };
-        let title = text_label((Face::Title, &notice.title));
-        let detail =
-            (!notice.detail.is_empty()).then(|| text_label((Face::Caption, &notice.detail)));
-        let total_height = badge_side
-            + scale.size(BADGE_GAP)
-            + title.0.height()
-            + (detail.as_ref()).map_or(0, |(label, _)| scale.size(DETAIL_GAP) + label.height());
+        let has_detail = !notice.detail.is_empty();
+        let detail_gap = if has_detail {
+            scale.size(DETAIL_GAP)
+        } else {
+            0
+        };
+        let badge_room = badge_side + scale.size(BADGE_GAP);
+        // В низком месте значок уступает заголовку, а длинные тексты кончаются многоточием.
+        let has_badge = badge_room + detail_gap + 2 * scale.line(Face::Title) <= height;
+        let badge_room = if has_badge { badge_room } else { 0 };
+        let mut heights = text_labels([usize::MAX; 2]).map(|label| label.height());
+        if !has_detail {
+            heights[1] = 0;
+        }
+        let heights = narrowed_heights(heights, height.saturating_sub(badge_room + detail_gap));
+        let labels = text_labels(heights).map(|label| label.in_own_height().aligned(Align::Center));
+        let heights = [
+            labels[0].height(),
+            if has_detail { labels[1].height() } else { 0 },
+        ];
+        let total_height = badge_room + heights[0] + detail_gap + heights[1];
         let mut next_top = (height as i32 - total_height as i32) / 2;
-        let left = (width - badge_side as f32) / 2.0;
-        let icon_color = if notice.is_error { error_color } else { dim };
-        self.icon_badge((left, next_top), (notice.icon, icon_color));
-        next_top += (badge_side + scale.size(BADGE_GAP)) as i32;
-        for ((label, frame), color) in [(title, text)].into_iter().chain(detail.zip(Some(muted))) {
-            let height = label.height();
-            let place = Rect {
-                top: next_top,
-                height,
-                ..frame
-            };
-            self.out.text(&label.in_frame(place), color);
-            next_top += (height + scale.size(DETAIL_GAP)) as i32;
+        if has_badge {
+            let left = (width - badge_side as f32) / 2.0;
+            let icon_color = if notice.is_error { error_color } else { dim };
+            self.icon_badge((left, next_top), (notice.icon, icon_color));
+            next_top += badge_room as i32;
+        }
+        for ((label, height), color) in labels.into_iter().zip(heights).zip([text, muted]) {
+            if height > 0 {
+                let left = (width - label.width()) / 2.0;
+                self.out.text(&label.moved_to((left, next_top)), color);
+            }
+            next_top += (height + detail_gap) as i32;
         }
     }
 }

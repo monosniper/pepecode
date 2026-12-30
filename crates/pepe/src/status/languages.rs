@@ -243,8 +243,8 @@ impl FileLanguageList {
             views.fonts(),
             |painter| {
                 let list = LanguageListLayout::above(painter, item, count);
-                let pattern_count = self.patterns(views).len();
-                let menu = has_menu.then(|| RuleMenuLayout::new(painter, list.rect, pattern_count));
+                let patterns = (self.patterns(views).len(), self.selected_pattern());
+                let menu = has_menu.then(|| RuleMenuLayout::new(painter, list.rect, patterns));
 
                 Layouts { list, menu }
             },
@@ -276,6 +276,17 @@ impl FileLanguageList {
         };
 
         show(&list, &menu)
+    }
+
+    /// Выбранный клавишами шаблон меню правила.
+    fn selected_pattern(&self) -> Option<usize> {
+        match self.stage {
+            Stage::ThisFile {
+                selected: KeySelection::Pattern(index),
+                ..
+            } => Some(index),
+            _ => None,
+        }
     }
 
     /// Чьим будет правило: без проекта - только общим.

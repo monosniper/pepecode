@@ -92,19 +92,28 @@ impl LfsLayout {
         let width = width as f32;
         let max_width = (width - painter.scaled(2.0 * MARGIN)).max(1.0);
         let detail_width = painter.scaled(DETAIL_WIDTH).min(max_width);
-        let text = |runs: &[Run], width: f32| {
+        let text = |runs: &[Run], (width, height): (f32, usize)| {
             let frame = Rect {
                 left: 0.0,
                 top: 0,
                 width,
-                height: usize::MAX,
+                height,
             };
             let paragraph = Paragraph::new(runs).with_row_height(scale.size(ROW));
 
             painter.fonts.paragraph(paragraph, frame, Fit::Wrap, scale)
         };
-        let detail = text(&[(Face::Caption, view.detail)], detail_width);
-        let command = text(view.command, max_width);
+        // Пояснению в низком месте достаётся то, что осталось от заголовка и кнопок.
+        let title_top = scale.size(BADGE) as i32 + px(GAP);
+        let detail_top = title_top + px(TITLE_ROW) + px(GAP);
+        let mut foot_height = px(GAP + BUTTONS_TOP) + px(BUTTON);
+        if view.percent.is_some() {
+            foot_height += px(PROGRESS.1) + px(GAP);
+        }
+        let detail_room = height as i32 - 2 * px(GAP) - detail_top - foot_height;
+        let detail_size = (detail_width, detail_room.max(px(ROW)) as usize);
+        let detail = text(&[(Face::Caption, view.detail)], detail_size);
+        let command = text(view.command, (max_width, usize::MAX));
         let button_width = |(button, look, label): &(LfsButton, LfsButtonLook, &str)| match look {
             LfsButtonLook::Quiet => {
                 painter.width(Face::Strong, label) + painter.scaled(2.0 * QUIET_PAD)
@@ -123,8 +132,6 @@ impl LfsLayout {
         let pointer_height = pointer_lines.count() as i32 * px(BOX_ROW) + 2 * px(BOX_PAD.1);
 
         // Части складываются сверху вниз от нуля, а потом целиком встают посередине.
-        let title_top = scale.size(BADGE) as i32 + px(GAP);
-        let detail_top = title_top + px(TITLE_ROW) + px(GAP);
         let mut next_top = detail_top + detail.height() as i32 + px(GAP + BUTTONS_TOP);
         let progress_top = next_top;
         if view.percent.is_some() {

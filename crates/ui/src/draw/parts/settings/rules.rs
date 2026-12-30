@@ -13,7 +13,7 @@ use crate::{
         parts::{
             FieldBorder, FieldState, GhostButton, Painter,
             segments::SegmentState,
-            settings::view::{RULE, RULE_PROBLEM},
+            settings::view::{MAX_CONTROL_SHARE, RULE, RULE_PROBLEM},
         },
     },
     text::{UiText, t},
@@ -73,10 +73,17 @@ impl RuleLayout {
         };
         let right = left + width;
         let delete_left = right - painter.scaled(DELETE_COLUMN);
-        let result_width = painter.scaled(RESULT).min(width * MAX_RESULT_SHARE);
+        // Доли считаются от всей строки, но вместе с шаблоном выборы не шире того, что осталось от
+        // ручки, стрелки, кнопки удаления и промежутков.
+        let fixed_width = painter.scaled(2.0 * GRIP + DELETE_COLUMN + 4.0 * GAP);
+        let room = (width - fixed_width).max(0.0);
+        let share = |max_width: f32, share: f32| {
+            painter.scaled(max_width).min(width * share).min(room / 3.0)
+        };
+        let result_width = share(RESULT, MAX_RESULT_SHARE);
         let result_left = delete_left - gap - result_width;
         let arrow_left = result_left - gap - painter.scaled(GRIP);
-        let language_width = painter.scaled(LANGUAGE).min(width * MAX_LANGUAGE_SHARE);
+        let language_width = share(LANGUAGE, MAX_LANGUAGE_SHARE);
         let language_left = arrow_left - gap - language_width;
         let pattern_left = left + painter.scaled(GRIP) + gap;
         let delete = column(delete_left, painter.scaled(DELETE), DELETE);
@@ -294,27 +301,28 @@ pub(super) fn paint_heads(painter: &mut Painter, layout: &RuleLayout, (top, heig
     }
 }
 
-/// Рамка переключателя группы и его сегменты; переключатель прижат к правому краю `right`.
+/// Рамка переключателя группы и его сегменты; переключатель прижат к правому краю ряда `edges`.
 fn switch_segments(
     painter: &Painter,
     switch: &RuleSwitch,
-    (right, top): (f32, i32),
+    ((left, right), top): ((f32, f32), i32),
 ) -> (Rect, [Rect; 2]) {
     let counts = switch.counts.map(|count| count.to_string());
     let items = [
         (t(UiText::ForThisProject), &*counts[0]),
         (t(UiText::ForAllProjects), &*counts[1]),
     ];
-    let (frame, _) = painter.segments_at((0.0, top), items);
+    let max_width = (right - left) * MAX_CONTROL_SHARE;
+    let (frame, _) = painter.segments_at(((0.0, top), max_width), items);
 
-    painter.segments_at((right - frame.width, top), items)
+    painter.segments_at(((right - frame.width, top), max_width), items)
 }
 
 /// Сегмент под точкой `at`.
 pub(super) fn switch_under(
     painter: &Painter,
     switch: &RuleSwitch,
-    corner: (f32, i32),
+    corner: ((f32, f32), i32),
     at: (f64, f64),
 ) -> Option<RowPart> {
     let (_, segments) = switch_segments(painter, switch, corner);
@@ -327,7 +335,7 @@ pub(super) fn switch_under(
 pub(super) fn paint_switch(
     painter: &mut Painter,
     switch: &RuleSwitch,
-    corner: (f32, i32),
+    corner: ((f32, f32), i32),
     (is_focused, hovered): (bool, Option<RowPart>),
 ) -> f32 {
     let (frame, segments) = switch_segments(painter, switch, corner);
@@ -351,14 +359,19 @@ pub(super) fn paint_switch(
     frame.left
 }
 
-/// Кнопка нового правила в строке с левым краем `left` и верхом `top`.
-pub(super) fn add_button(painter: &Painter, label: &str, (left, top): (f32, i32)) -> Rect {
+/// Кнопка нового правила в строке с краями `(left, right)` и верхом `top`.
+pub(super) fn add_button(
+    painter: &Painter,
+    label: &str,
+    ((left, right), top): ((f32, f32), i32),
+) -> Rect {
     let scale = painter.style.scale;
+    let left = left - painter.scaled(OUTSET);
 
     Rect {
-        left: left - painter.scaled(OUTSET),
+        left,
         top: top + scale.size(ADD_TOP) as i32,
-        width: painter.labeled_width(Face::Label, label),
+        width: (painter.labeled_width(Face::Label, label)).min((right - left).max(0.0)),
         height: scale.size(ADD),
     }
 }
@@ -393,6 +406,7 @@ pub(super) fn file_link(
 ) -> Rect {
     let scale = painter.style.scale;
     let label = painter.width(Face::Caption, t(UiText::RulesStoredIn));
+    let label = label.min(width / 2.0);
     let path_left = left + label + painter.scaled(6.0 - LINK_PAD);
     let icon_room = scale.icon(Size::S16) + painter.scaled(GAP + 2.0 * LINK_PAD);
     let room = (left + width - path_left - icon_room).max(0.0);

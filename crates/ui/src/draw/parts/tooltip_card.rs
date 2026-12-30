@@ -1,6 +1,6 @@
 //! Подсказка-карточка: значок с заголовком, строки "название - значение" и пояснение под чертой.
 
-use super::{Painter, Run};
+use super::{Painter, Run, button::narrowed};
 use crate::draw::{
     Face, Fit, FloatingShape, Icon, Label, Paragraph, PixelRect, Rect, Size, overlays::anchor_by,
 };
@@ -61,63 +61,83 @@ struct Rows {
 }
 
 impl TooltipCard {
-    fn rows(&self, painter: &Painter, max_width: f32) -> Rows {
+    /// Раскладывает строки карточки не больше `max_size`: в низком окне последние строки теряют самые
+    /// высокие части.
+    fn rows(&self, painter: &Painter, (max_width, max_height): (f32, usize)) -> Rows {
         let scale = painter.style.scale;
         let width = painter.scaled(WIDTH).min(max_width);
         let content_width = width - painter.scaled(2.0 * PAD);
-        let rows = |runs: &[Run], width: f32, row_height: f32| {
+        let rows = |runs: &[Run], width: f32, (row_height, max_height): (f32, usize)| {
             let frame = Rect {
                 left: 0.0,
                 top: 0,
                 width: width.max(1.0),
-                height: usize::MAX,
+                height: max_height,
             };
             let paragraph = Paragraph::new(runs).with_row_height(scale.size(row_height));
 
             painter.fonts.paragraph(paragraph, frame, Fit::Wrap, scale)
         };
-        let aside_width = painter.width(Face::Caption, self.aside);
+        // Имя важнее состояния: тому - не больше трети ряда.
+        let aside_width = painter
+            .width(Face::Caption, self.aside)
+            .min(content_width / 3.0);
         let title_width =
             content_width - scale.icon(Size::S16) - aside_width - painter.scaled(2.0 * GAP);
         let (word, name) = &self.title;
         let word = format!("{word} ");
         let title_runs: [Run; 2] = [(Face::Body, &word), (Face::Mono, name)];
-        let title = rows(&title_runs, title_width, TITLE_ROW);
+        let title = |max_height| rows(&title_runs, title_width, (TITLE_ROW, max_height));
         let value_width = content_width - painter.scaled(LABEL + LABEL_GAP);
-        let value_rows = |line: &CardLine| {
+        let value = |line: &CardLine, max_height| {
             let face = match line.tone {
                 CardTone::Absent => Face::Caption,
                 CardTone::Code | CardTone::Changed => Face::Small,
             };
 
-            rows(&[(face, &line.value)], value_width, ROW)
+            rows(&[(face, &line.value)], value_width, (ROW, max_height))
         };
-        let values: Vec<Label> = self.lines.iter().map(value_rows).collect();
         let note_runs: Vec<Run> = (self.note.iter())
             .map(|&(is_code, text)| (if is_code { Face::Mono } else { Face::Caption }, text))
             .collect();
-        let note = (!note_runs.is_empty()).then(|| rows(&note_runs, content_width, ROW));
-        let mut height = scale.size(PAD_TOP) + scale.size(PAD);
-        height += title.height() + scale.size(GAP);
-        height += values.iter().map(Label::height).sum::<usize>();
-        height += values.len().saturating_sub(1) * scale.size(LINE_GAP);
-        if let Some(note) = &note {
-            height += 2 * scale.size(GAP) + note.height();
+        let note_label = |max_height| rows(&note_runs, content_width, (ROW, max_height));
+        let has_note = !note_runs.is_empty();
+        let mut gaps = scale.size(PAD_TOP) + scale.size(PAD) + scale.size(GAP);
+        gaps += self.lines.len().saturating_sub(1) * scale.size(LINE_GAP);
+        if has_note {
+            gaps += 2 * scale.size(GAP);
         }
+        let mut heights = vec![title(usize::MAX).height() as f32];
+        let values = self.lines.iter().map(|line| value(line, usize::MAX));
+        heights.extend(values.map(|label| label.height() as f32));
+        if has_note {
+            heights.push(note_label(usize::MAX).height() as f32);
+        }
+        let max_heights = narrowed(heights, max_height.saturating_sub(gaps) as f32);
+        let max_heights: Vec<usize> = max_heights.iter().map(|height| *height as usize).collect();
+        let title = title(max_heights[0]).in_own_height();
+        let values = self.lines.iter().zip(&max_heights[1..]);
+        let values: Vec<Label> = values
+            .map(|(line, max_height)| value(line, *max_height).in_own_height())
+            .collect();
+        let note = max_heights.last().filter(|_| has_note);
+        let note = note.map(|max_height| note_label(*max_height).in_own_height());
+        let texts = values.iter().chain(&note).map(Label::height).sum::<usize>();
 
         Rows {
+            size: (width, gaps + title.height() + texts),
             title,
             aside_width,
             values,
             note,
-            size: (width, height),
         }
     }
 
     /// Рисует карточку под местом `target` окна `window`, а если снизу не помещается - над ним.
     pub fn draw_below(&self, painter: &mut Painter, target: PixelRect, window: PixelRect) {
         let margin = painter.scaled(MARGIN);
-        let rows = self.rows(painter, window.width as f32 - 2.0 * margin);
+        let max_size = (window.width as f32 - 2.0 * margin, window.height);
+        let rows = self.rows(painter, max_size);
         let at = (target.left as f64, (target.top + target.height) as f64);
         let offset = painter.scaled(OFFSET) as i32;
         let rect = anchor_by(target.height, at, rows.size, window, (offset, margin));

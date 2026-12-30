@@ -156,7 +156,7 @@
 +            let mut parts = PaneParts::new(whole.unwrap_or_default(), style.scale.ui, rows);
 
 # text_view.3a.32 кнопка заголовка нажимается мимо своего круга
-@ layout/title.rs
+@ ../../ui/src/draw/parts/title_bar.rs
 -            contains(center - radius, center + radius, window_button_span).then_some(button)
 +            contains(center - 3.0 * radius, center + radius, window_button_span).then_some(button)
 

@@ -4,9 +4,29 @@
 use std::fs;
 use std::path::PathBuf;
 
-use pepe_arch::{RULES, check};
+use pepe_arch::{RULES, check, unused_elements};
 
+/// Файлы от `crates/pepe` и, с `../`, соседних крейтов.
 const VALID_SOURCES: &[(&str, &str)] = &[
+    (
+        "../ui/src/draw/parts/modal.rs",
+        "pub struct ModalLayout;
+impl ModalLayout {
+    pub fn paint(&self, painter: &mut Painter) {}
+    fn width(&self) -> f32 { 0.0 }
+}
+impl Painter<'_> {
+    pub fn files_head(&mut self) {}
+    pub fn width(&self) -> f32 { 0.0 }
+    fn inner(&mut self) {}
+}
+",
+    ),
+    (
+        "../ui/src/draw/long_texts/surfaces.rs",
+        "define_surfaces! { Modal => modal, FilesHead => files_head, }
+",
+    ),
     (
         "src/exec/input.rs",
         "use crate::registry::default_handler;
@@ -448,6 +468,37 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "pub trait System {} const SHELL: &str = \"/bin/sh\";",
         "",
     ),
+    // Правило 8: рисующая часть вне перебора длинными текстами.
+    (
+        "../ui/src/draw/long_texts/surfaces.rs",
+        "Modal => modal,",
+        "",
+        "Н8:3",
+    ),
+    (
+        "../ui/src/draw/long_texts/surfaces.rs",
+        "Modal => modal,",
+        "Modal => modal, Toasts => toasts,",
+        "Н8:1",
+    ),
+    (
+        "../ui/src/draw/parts/modal.rs",
+        "    fn inner(",
+        "    pub fn inner(",
+        "Н8:9",
+    ),
+    (
+        "../ui/src/draw/parts/modal.rs",
+        "    fn inner(",
+        "    pub fn check_box(",
+        "",
+    ),
+    (
+        "../ui/src/draw/parts/modal.rs",
+        "pub struct ModalLayout;",
+        "pub fn tooltip(out: &mut DrawList) {} pub struct ModalLayout;",
+        "Н8:1",
+    ),
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),
     (
         "src/registry.rs",
@@ -511,4 +562,5 @@ fn crate_is_clean() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let errors = check(&root).unwrap().errors;
     assert!(errors.is_empty(), "{errors:#?}");
+    assert_eq!(unused_elements(&root), Ok(Vec::new()));
 }
