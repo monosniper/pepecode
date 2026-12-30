@@ -404,8 +404,10 @@ fn wheel_after_an_outside_delete_keeps_the_text() {
         .list
         .iter()
         .find(|entry| entry.what.starts_with("текст \"третий "));
-    assert!(line_entry.is_some());
-    assert_ne!(line_entry.map(|entry| entry.place.unwrap()[1]), Some(80.0));
+    // Вверху экрана - строка, до которой докрутило колесо.
+    let line_entry = line_entry.expect("текст виден");
+    assert!(line_entry.what.starts_with("текст \"третий 4\" "));
+    assert_eq!(line_entry.place.unwrap()[1], 80.0);
 }
 
 /// Вопрос о файле пропускает нажатия к строкам ввода, поэтому двойное нажатие на ветку при нём
