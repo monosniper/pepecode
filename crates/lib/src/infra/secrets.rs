@@ -26,7 +26,7 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         // Имя и пароль в адресе: токен бывает и вместо имени.
         r#"(://)[^/\s"'\\]+@"#,
         r"(?i)([?&](?:\w+_)?token=)[^&\s]+",
-        r#"((?:(?i:[\w-]*(?:password|passwd|secret|api[_-]?key|licen[cs]e[_-]?key|(?:access|auth)[_-]?token))|[A-Z0-9_]+_TOKEN)[\\"']*\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"?|[\\"']+[^"'\\]+|[^\s"'\\&,;]+)"#,
+        r#"((?:(?i:[\w-]*(?:password|passwd|passphrase|secret|(?:api|licen[cs]e|private|secret|secret[_-]?access)[_-]?key|(?:access|auth)[_-]?token))|[A-Z0-9_]+_TOKEN)[\\"']*\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"?|[\\"']+[^"'\\]+|[^\s"'\\&,;]+)"#,
     ];
 
     patterns
@@ -90,6 +90,11 @@ mod tests {
             r#"{"licenceKey":"Zx81secret"}"#,
             r#"{"password":"слово \"Zx81secret"}"#,
             "client_secret = Zx81secret",
+            "AWS_SECRET_ACCESS_KEY=Zx81secret make",
+            r#"SECRET_KEY = "Zx81secret""#,
+            r#"{"privateKey":"Zx81secret"}"#,
+            "private_key: Zx81secret",
+            "passphrase=Zx81secret",
         ] {
             let clean_text = without_secrets(text);
             assert!(!clean_text.contains("Zx81secret"), "{clean_text}");
