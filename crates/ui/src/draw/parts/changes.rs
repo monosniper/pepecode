@@ -511,11 +511,14 @@ impl ChangesLayout {
         let height = scale.size(BUTTON);
         let left = painter.scaled(SPACE + GROUP_PAD);
         let right = button.map_or(self.width, |rect| rect.left);
-        let row_of = |left| ((left, right), top, height);
+        let row_of = |left, right| ((left, right), top, height);
         let label = (Face::Label, label);
-        let width = painter.write_row(label, row_of(left), Fit::CutEnd, theme.muted);
-        let count = count.to_string();
-        let count_row = row_of(left + width + painter.scaled(DIR_GAP));
+        // Число важнее конца подписи.
+        let (count, gap) = (count.to_string(), painter.scaled(DIR_GAP));
+        let label_right = right - gap - painter.width(Face::Small, &count);
+        let label_row = row_of(left, label_right.max(left));
+        let width = painter.write_row(label, label_row, Fit::CutEnd, theme.muted);
+        let count_row = row_of(left + width + gap, right);
         painter.write_row((Face::Small, &count), count_row, Fit::CutEnd, theme.dim);
         if let Some((icon, rect)) = icon.zip(button) {
             painter.icon_button(
@@ -782,6 +785,36 @@ mod tests {
         let button = layout.row_button(&painter, &group, 0).unwrap();
         let spot = at(button.left + 1.0, button.top + 1, Some((0, &group, 0)));
         assert_eq!(spot, Some(ChangesSpot::RowButton(0)));
+    }
+
+    /// Подпись группы уступает место своему числу: и в самой узкой панели оно видно.
+    #[test]
+    fn long_title_of_a_group_keeps_its_count() {
+        let (fonts, mut out) = (Fonts::new(), DrawList::default());
+        let mut painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let area = PixelRect {
+            left: 0,
+            top: 0,
+            width: 120,
+            height: 800,
+        };
+        let layout = ChangesLayout::new(&painter, area, ("", "", false));
+        let label = "Новые файлы, показаны не все";
+        let row = ChangeRow::Group {
+            label,
+            count: 1234,
+            button: Some(Icon::Plus),
+        };
+        let button = layout.row_button(&painter, &row, 0);
+        let parts = (Some(Icon::Plus), button, None);
+        layout.paint_group(&mut painter, (label, 1234), 0, parts);
+        let texts = out.texts();
+        assert!(texts.iter().any(|it| it.text == "1234"));
+        assert!(texts.iter().any(|it| it.text.ends_with('…')));
     }
 
     /// Имя, директория и сведения справа не налезают друг на друга даже в узкой панели.
