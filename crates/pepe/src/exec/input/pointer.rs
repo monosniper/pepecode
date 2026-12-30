@@ -603,6 +603,7 @@ impl Exec {
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_methods, reason = "часы тестов")]
 mod tests {
     use super::*;
     use crate::exec::view::EDITOR;
