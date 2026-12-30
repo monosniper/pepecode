@@ -280,7 +280,7 @@ impl Painter<'_> {
                         .label_runs(&[run_text], frame, Fit::CutEnd, self.style.scale)
                 }
             };
-            (self.out).label_runs(&label, |_| (color, font_style));
+            (self.out).text_runs(&label, |_| (color, font_style));
             if style.link || style.strike {
                 let rule_top = match style.link {
                     true => y + line_height as i32 - (4.0 * scale) as i32,

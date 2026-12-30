@@ -50,7 +50,7 @@ use pepe_lib::updates::{
 pub use pepe_lib::vcs::{
     connections::{GhLogin, GithubStatus, GitlabStatus, TokenStatus},
     git::MergeRequest,
-    merge_requests::{InfoRefusal, PreparedRequest, RequestInfo},
+    merge_requests::{InfoRefusal, PreparedRequest, RequestHead, RequestInfo},
     objects::Object,
     points::SavedPoint,
     review_copies::ReviewCopy,
@@ -338,6 +338,13 @@ pub trait System: Trash + Send + Sync {
         gitlab: &str,
         on_asked: &dyn Fn(),
     ) -> Result<Option<RequestInfo>, InfoRefusal>;
+    /// Последний коммит запроса на сервере; сам запрос не скачивается.
+    fn request_head(
+        &self,
+        root: Option<&Path>,
+        request: &MergeRequest,
+        gitlab: &str,
+    ) -> Result<RequestHead, InfoRefusal>;
     /// Скачивает запрос на слияние; `info` - сведения GitLab.
     fn prepare_request(
         &self,

@@ -911,6 +911,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::FilesIn(value) => write!(f, "{value} {}", plural(value, forms(CountNoun::Files))),
         Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
+        Phrase::NewCommits { number, count: 0 } => write!(f, "В !{number} сменились коммиты"),
+        Phrase::NewCommits { number, count } => write!(f, "В !{number} новые коммиты: {count}"),
+        Phrase::RequestIsFresh(value) => write!(f, "В !{value} нет ничего нового"),
         Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · файл не менялся в MR"),
         Phrase::SshWorks(value) => write!(f, "Ключ SSH работает · вход как {value}"),
         Phrase::GhSignedIn(value) => write!(f, "gh: вход как {value}"),

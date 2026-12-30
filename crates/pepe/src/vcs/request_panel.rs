@@ -32,7 +32,7 @@ use crate::{
     },
     files::{
         msg::FilesMsg,
-        view::{PanelList, PanelListView, PanelTabView, panel_list_area},
+        view::{PanelList, PanelListView, PanelTabView, TREE, panel_list_area},
     },
     panes::view::ShownFiles,
     widget::{
@@ -71,8 +71,6 @@ pub(super) struct RequestPanel {
     view: PanelView,
     rows: Vec<Row>,
     list: List,
-    /// Свёрнутые директории.
-    collapsed: BTreeSet<String>,
     filter: Field,
     has_filter: bool,
     /// Вкладку открыли сами: клавиши переходят в неё.
@@ -235,21 +233,47 @@ impl Vcs {
         takes_focus: bool,
         cx: &mut Cx<Self>,
     ) {
+        self.insert_request_panel(view, takes_focus, cx);
+        self.select_shown_file(cx);
+    }
+
+    /// Показывает вкладку такой, какой её оставили: директория показанного файла `shown_name`
+    /// остаётся свёрнутой, а файл не из запроса панели не закрывает.
+    pub(super) fn restore_request_panel(
+        &mut self,
+        view: PanelView,
+        shown_name: Option<String>,
+        cx: &mut Cx<Self>,
+    ) {
+        self.insert_request_panel(view, false, cx);
+        // Вкладки сеанса встают по одной, и до нужной видны другие.
+        let shown_path = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
+        let is_shown = |name: &String| shown_path == Some(&self.root.join(name));
+        self.awaited_file = shown_name.clone().filter(|name| !is_shown(name));
+        let is_listed = |name: &String| {
+            let (folder, _) = folder_and_name(name);
+            let review = self.review();
+
+            review.is_some_and(|review| {
+                review.files.iter().any(|it| it.file.path == *name)
+                    && !(review.collapsed_folders.iter()).any(|folders| folders.contains(folder))
+            })
+        };
+        match shown_name {
+            Some(name) if !is_listed(&name) => self.followed_file = Some(name),
+            _ => self.select_shown_file(cx),
+        }
+    }
+
+    fn insert_request_panel(&mut self, view: PanelView, takes_focus: bool, cx: &mut Cx<Self>) {
         let Some(review) = self.review() else {
             return;
         };
         let is_large = review.files.len() > MANY_FILES;
-        let folders = review.files.iter().filter(|_| is_large);
-        let folders = folders.map(|it| folder_and_name(&it.file.path).0.to_owned());
-        let old = self
-            .request_panel
-            .get(&())
-            .filter(|panel| panel.view == view);
         let panel = RequestPanel {
             view,
             rows: Vec::new(),
             list: List::new(0),
-            collapsed: (old.map(|old| old.collapsed.clone())).unwrap_or_else(|| folders.collect()),
             filter: Field::new(""),
             has_filter: is_large && view == PanelView::Files,
             takes_focus,
@@ -258,9 +282,16 @@ impl Vcs {
                 PanelView::Commits => review.commits.len(),
             },
         };
+        if view == PanelView::Files && review.collapsed_folders.is_none() {
+            let folders = review.files.iter().filter(|_| is_large);
+            let folders = folders.map(|it| folder_and_name(&it.file.path).0.to_owned());
+            let folders = folders.collect();
+            if let Some(review) = self.review.get_mut(&(), cx) {
+                review.collapsed_folders = Some(folders);
+            }
+        }
         self.request_panel.insert((), panel, cx);
         self.update_panel_rows(cx);
-        self.select_shown_file(cx);
     }
 
     /// Составляет строки заново.
@@ -269,13 +300,14 @@ impl Vcs {
             return;
         };
         let (files, commit_count) = (review.files.clone(), review.commits.len());
+        let collapsed_folders = review.collapsed_folders.clone().unwrap_or_default();
         if let Some(panel) = self.request_panel.get_mut(&(), cx) {
             panel.count = match panel.view {
                 PanelView::Files => files.len(),
                 PanelView::Commits => commit_count,
             };
             panel.rows = match panel.view {
-                PanelView::Files => rows(&files, &panel.collapsed, panel.filter.text()),
+                PanelView::Files => rows(&files, &collapsed_folders, panel.filter.text()),
                 PanelView::Commits => Vec::new(),
             };
             let last = panel.row_count().saturating_sub(1);
@@ -291,6 +323,10 @@ impl Vcs {
         let shown_path = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
         let name = shown_path.and_then(|path| path.strip_prefix(&self.root).ok());
         let name = name.map(|name| name.to_string_lossy().into_owned());
+        if self.awaited_file.is_some() && self.awaited_file != name {
+            return;
+        }
+        self.awaited_file = None;
         if self.followed_file == name {
             return;
         }
@@ -331,12 +367,8 @@ impl Vcs {
             return;
         };
         let (folder, _) = folder_and_name(&name);
-        if panel.collapsed.contains(folder) {
-            let folder = folder.to_owned();
-            if let Some(panel) = self.request_panel.get_mut(&(), cx) {
-                panel.collapsed.remove(&folder);
-            }
-            self.update_panel_rows(cx);
+        if (review.collapsed_folders.iter()).any(|folders| folders.contains(folder)) {
+            self.toggle_folder(folder.to_owned(), cx);
         }
         let panel = self.request_panel.get(&());
         let row = panel.and_then(|it| it.rows.iter().position(|row| *row == Row::File(file)));
@@ -349,7 +381,9 @@ impl Vcs {
         let Some(panel) = self.request_panel.get(&()) else {
             return;
         };
-        let area = (cx.views().place(&PANEL)).map_or_else(Default::default, |it| it.1.rect.area());
+        // Списка, который только что показали, ещё нет в окне: он встанет на место дерева.
+        let place = cx.views().place(&PANEL).or(cx.views().place(&TREE));
+        let area = place.map_or_else(Default::default, |it| it.1.rect.area());
         let (row, _, height) = with_measuring_pen(cx.style(), cx.fonts(), |painter| {
             panel.list_size(painter, (area.width, area.height))
         });
@@ -399,15 +433,21 @@ impl Vcs {
                 self.open_reviewed_file(&file, is_aside, cx);
             }
             Some(Row::Folder(folder, _)) => {
-                if let Some(panel) = self.request_panel.get_mut(&(), cx)
-                    && !panel.collapsed.remove(&folder)
-                {
-                    panel.collapsed.insert(folder);
-                }
-                self.update_panel_rows(cx);
+                self.toggle_folder(folder, cx);
             }
             None => {}
         }
+    }
+
+    /// Сворачивает развёрнутую директорию списка и разворачивает свёрнутую.
+    fn toggle_folder(&mut self, folder: String, cx: &mut Cx<Self>) {
+        if let Some(review) = self.review.get_mut(&(), cx) {
+            let collapsed_folders = review.collapsed_folders.get_or_insert_default();
+            if !collapsed_folders.remove(&folder) {
+                collapsed_folders.insert(folder);
+            }
+        }
+        self.update_panel_rows(cx);
     }
 
     fn edit_filter(
@@ -586,7 +626,8 @@ impl Vcs {
 
                             RequestPanelRow::Folder {
                                 path,
-                                is_open: !panel.collapsed.contains(path),
+                                is_open: !(review.collapsed_folders.iter())
+                                    .any(|folders| folders.contains(path)),
                                 count: &count,
                             }
                         }

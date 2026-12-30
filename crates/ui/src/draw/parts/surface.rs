@@ -118,7 +118,7 @@ impl Painter<'_> {
     /// Рисует надпись `label` текста `text`, подчёркивая его символы `marks`; возвращает её ширину.
     fn marked_label(&mut self, (text, marks): (&str, &[usize]), label: Label, color: u32) -> f32 {
         let scale = self.style.scale;
-        self.out.label(&label, color);
+        self.out.text(&label, color);
         for (line, at) in label.lines() {
             let rule_top = at.1 + line.baseline().round() as i32 + scale.size(3.0) as i32 - 1;
             for mark in shown_marks(line.text(), text, marks) {

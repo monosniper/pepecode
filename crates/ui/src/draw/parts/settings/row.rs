@@ -524,7 +524,7 @@ fn paint_caption(
     };
     let scale = painter.style.scale;
     let label = (painter.fonts).paragraph(paragraph, frame, Fit::CutEnd, scale);
-    painter.out.label(&label, painter.style.theme.dim);
+    painter.out.text(&label, painter.style.theme.dim);
 }
 
 /// Рисует подпись, а под ней пояснение не больше чем в две строки.
@@ -556,7 +556,7 @@ fn paint_stacked_texts(
     };
     painter
         .out
-        .label(&caption.in_frame(caption_frame), theme.dim);
+        .text(&caption.in_frame(caption_frame), theme.dim);
 }
 
 /// Рисует выбор из списка: `is_selected` - строка выбрана клавишами, `is_open` - список раскрыт.

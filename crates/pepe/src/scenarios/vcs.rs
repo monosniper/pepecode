@@ -31,7 +31,8 @@ use crate::{
     layout::view::WINDOW_BACKGROUND,
     status::view::Notice,
     system::{
-        InfoRefusal, MergeRequest, Object, Observer, PreparedRequest, ReviewCopy, UserResult,
+        InfoRefusal, MergeRequest, Object, Observer, PreparedRequest, RequestHead, ReviewCopy,
+        UserResult,
     },
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -176,6 +177,38 @@ impl Git {
         self.calls.push(format!("info {}", request.number));
 
         self.info.clone()
+    }
+
+    /// Голова запроса `prepared` и сведения `info`; без `prepared` связи нет.
+    pub fn head(&mut self, request: &MergeRequest) -> Result<RequestHead, InfoRefusal> {
+        self.calls.push(format!("head {}", request.number));
+        let info = self.info.clone()?;
+        let Some(Ok(prepared)) = &self.prepared else {
+            return Err(InfoRefusal::NoConnection);
+        };
+
+        Ok(RequestHead {
+            commit: prepared.head.clone(),
+            info,
+        })
+    }
+
+    /// Скачивает запрос и ставит копию на его голову, если она сменилась.
+    pub fn refresh(
+        &mut self,
+        request: &MergeRequest,
+        info: Option<RequestInfo>,
+        copy: &ReviewCopy,
+    ) -> Result<PreparedRequest, String> {
+        let prepared = self.prepare(request, info)?;
+        let arguments = ["rev-parse", "HEAD"];
+        let old_head = pepe_lib::vcs::git::run(&copy.worktree, &arguments, GIT_LIMIT)?;
+        if old_head.trim() != prepared.head {
+            let arguments = ["checkout", "-q", "--detach", &prepared.head];
+            pepe_lib::vcs::user_command::call_for_user(&copy.worktree, &arguments, GIT_LIMIT)?;
+        }
+
+        Ok(prepared)
     }
 
     /// Скачанный запрос `prepared` со сведениями `info`.

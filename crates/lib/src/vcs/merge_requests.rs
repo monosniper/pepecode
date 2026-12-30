@@ -39,6 +39,15 @@ pub struct RequestInfo {
     pub target: String,
 }
 
+/// Что сервер знает о запросе сейчас, без скачивания.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RequestHead {
+    /// Последний коммит запроса.
+    pub commit: String,
+    /// Название и ветки; `None` - GitLab о них не спрошен.
+    pub info: Option<RequestInfo>,
+}
+
 /// Почему название и ветки запроса неизвестны.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InfoRefusal {
@@ -180,11 +189,66 @@ fn info(answer: &str) -> Option<RequestInfo> {
     })
 }
 
+/// Последний коммит запроса вместе с названием и ветками по ответу GitLab `answer`.
+fn head(answer: &str) -> Option<RequestHead> {
+    let info = info(answer)?;
+    let answer: serde_json::Value = serde_json::from_str(answer).ok()?;
+
+    Some(RequestHead {
+        commit: answer.get("sha")?.as_str()?.to_owned(),
+        info: Some(info),
+    })
+}
+
 /// Спрашивает GitLab о запросе. Без токена ответа нет; отказ сети или сервера - ошибка.
 pub fn ask_info(
     request: &MergeRequest,
     token: Option<&str>,
 ) -> Result<Option<RequestInfo>, InfoRefusal> {
+    ask(request, token, info)
+}
+
+/// Спрашивает у сервера последний коммит запроса: у GitLab, а без токена или без его ответа - у git.
+/// Ничего не скачивается.
+pub fn ask_head(
+    root: Option<&Path>,
+    request: &MergeRequest,
+    token: Option<&str>,
+) -> Result<RequestHead, InfoRefusal> {
+    match ask(request, token, head) {
+        Ok(Some(head)) => return Ok(head),
+        Err(InfoRefusal::NoConnection) => return Err(InfoRefusal::NoConnection),
+        Ok(None) | Err(_) => {}
+    }
+    let from_git = || {
+        let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
+        let (repository, remote) = repository(root, request, &cache)?;
+
+        remote_head(&repository, &remote, &request.reference)
+    };
+    let commit = from_git().map_err(InfoRefusal::Other)?;
+
+    Ok(RequestHead { commit, info: None })
+}
+
+/// Коммит, на который ссылка `reference` указывает на сервере `remote`.
+fn remote_head(repository: &Path, remote: &str, reference: &str) -> Result<String, String> {
+    let output = git::run(
+        repository,
+        &["ls-remote", remote, reference],
+        GIT_NETWORK_TIMEOUT,
+    )?;
+    let commit = output.split('\t').next().filter(|it| !it.is_empty());
+
+    (commit.map(str::to_owned)).ok_or_else(|| t(UiText::RequestNotFound).to_owned())
+}
+
+/// Ответ GitLab о запросе, разобранный `parse`; без токена его нет.
+fn ask<T>(
+    request: &MergeRequest,
+    token: Option<&str>,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<Option<T>, InfoRefusal> {
     let Some(token) = token else {
         return Ok(None);
     };
@@ -198,7 +262,7 @@ pub fn ask_info(
     let (code, answer) = gitlab_answer(&address, &header, Duration::from_secs(6), INFO_TIMEOUT)
         .map_err(InfoRefusal::of_error)?;
 
-    info(&answer)
+    parse(&answer)
         .filter(|_| code == 200)
         .map(Some)
         .ok_or_else(|| InfoRefusal::of_status(code))
@@ -762,6 +826,11 @@ mod tests {
         assert_eq!(info(answer).unwrap().title, "Отзыв");
         assert_eq!(info(r#"{"message": "401 Unauthorized"}"#), None);
         assert_eq!(info("<html>"), None);
+        assert_eq!(head(answer), None, "коммит не назван");
+        let answer = answer.replace('}', r#", "sha": "abc"}"#);
+        let head = head(&answer).unwrap();
+        assert_eq!(head.commit, "abc");
+        assert_eq!(head.info, info(&answer));
     }
 
     /// Запрос скачивается с сервера, а рабочая копия проекта остаётся прежней.
@@ -808,8 +877,12 @@ mod tests {
             "2\n"
         );
         assert!(!project.join("a").exists());
+        let head = remote_head(&project, "upstream", &request.reference);
+        assert_eq!(head.as_ref(), Ok(&prepared.head));
         let missing_request =
             git::parse_merge_request("https://git.x/a/b/-/merge_requests/8").unwrap();
+        let error = remote_head(&project, "upstream", &missing_request.reference).unwrap_err();
+        assert_eq!(error, t(UiText::RequestNotFound));
         let error = fetch(&cache, (&project, "upstream"), &missing_request, None).unwrap_err();
         assert!(error.contains("couldn't find remote ref"), "{error}");
         run(&server, &["checkout", "-q", "--orphan", "own"]);

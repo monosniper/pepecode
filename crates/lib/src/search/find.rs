@@ -3,21 +3,26 @@
 
 use pepe_core::{Query, Snapshot, TextPosition};
 
-/// Выделенный `selection` текст `snapshot`, если он в одну строку.
+/// Выделенное длиннее искомым не становится.
+const MAX_SELECTED_CHARS: usize = 1000;
+
+/// Выделенный `selection` текст `snapshot`, если он в одну строку и не длиннее `MAX_SELECTED_CHARS`.
 pub fn selected_line(
     selection: Option<(TextPosition, TextPosition)>,
     snapshot: &Snapshot,
 ) -> Option<String> {
     let (start, end) = selection?;
+    if start.line != end.line || end.column - start.column > MAX_SELECTED_CHARS {
+        return None;
+    }
     let line = snapshot.line(start.line);
 
-    (start.line == end.line)
-        .then(|| {
-            line.chars()
-                .skip(start.column)
-                .take(end.column - start.column)
-        })
-        .map(Iterator::collect)
+    Some(
+        line.chars()
+            .skip(start.column)
+            .take(end.column - start.column)
+            .collect(),
+    )
 }
 
 /// Номер вхождения, к которому перейти от курсора в месте `position` (строка, столбец). При `step`
@@ -53,7 +58,30 @@ pub fn swaps_in_line(
 
 #[cfg(test)]
 mod tests {
+    use pepe_core::Buffer;
+
     use super::*;
+    use crate::infra::util::TempDir;
+
+    #[test]
+    fn only_a_short_selection_in_one_line_is_searched() {
+        let directory = TempDir::new("selected-line");
+        let path = directory.join("a.txt");
+        let long_line = "x".repeat(2 * MAX_SELECTED_CHARS);
+        std::fs::write(&path, format!("раз два\n{long_line}")).unwrap();
+        let snapshot = Buffer::open(&path).unwrap().snapshot();
+        let selected = |start: (usize, usize), end: (usize, usize)| {
+            let position = |(line, column)| TextPosition { line, column };
+
+            selected_line(Some((position(start), position(end))), &snapshot)
+        };
+        assert_eq!(selected((0, 4), (0, 7)).as_deref(), Some("два"));
+        assert_eq!(selected((0, 4), (1, 2)), None);
+        let longest = selected((1, 1), (1, 1 + MAX_SELECTED_CHARS)).unwrap();
+        assert_eq!(longest.chars().count(), MAX_SELECTED_CHARS);
+        assert_eq!(selected((1, 0), (1, 1 + MAX_SELECTED_CHARS)), None);
+        assert_eq!(selected_line(None, &snapshot), None);
+    }
 
     #[test]
     fn search_steps_over_matches_in_a_circle() {

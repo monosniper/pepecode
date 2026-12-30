@@ -382,3 +382,35 @@
 @ ../../lib/src/search/files.rs
 -        self.visit(self.scope.base(), false);
 +        self.visit(self.scope.base(), self.scope.has_vendor);
+
+# search.16.1 выделенное не выделено в поле: набор дописывает к нему
+@ search/line.rs
+-                StartQuery::Selected(text) => Field::new_selected(text),
++                StartQuery::Selected(text) => Field::new(text),
+
+# search.16.2 символ проекта по выделенному не ищется, пока его не правят
+@ search/symbols.rs
+             cx,
+         );
+-        self.schedule_symbol_search(cx);
+
+# search.16.3 выделенный класс ищется с обратными чертами
+@ search/find.rs
+-            SearchKind::File => selected_file_query(&selected_text)?,
++            SearchKind::File => selected_text,
+
+# search.16.4 выделенные пробелы - имя символа
+@ search/find.rs
+-            SearchKind::Symbol | SearchKind::FileSymbol if selected_text.trim().is_empty() => {
++            SearchKind::Symbol | SearchKind::FileSymbol if selected_text.is_empty() => {
+
+# search.16.5 выделенное спрашивают после закрытия поиска по проекту
+@ search/files.rs
+-        let query = self.query_from_selection(SearchKind::File, cx);
+         self.close(cx);
++        let query = self.query_from_selection(SearchKind::File, cx);
+
+# search.16.6 имя без расширения файла не находит
+@ ../../lib/src/search/files.rs
+-                file_part == *typed_part || *index == 0 && stem == Some(**typed_part)
++                file_part == *typed_part || *index == 0 && stem.is_none()

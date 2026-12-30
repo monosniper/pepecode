@@ -520,7 +520,7 @@ impl DiffView<'_> {
                 }
             }
             let code = Label::scrolled(&laid_line, (-shift, line_top), (clip.width, clip.height));
-            painter.out.code_label(&code, theme.text, colors);
+            painter.out.code(&code, theme.text, colors);
         });
         let is_hovered =
             matches!(self.hovered, Some(DiffSpot::Removed { line: it, .. }) if it == line);

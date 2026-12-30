@@ -6,7 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::{CaretRange, Command, Editor, TextPosition};
+use pepe_core::{
+    CaretRange, Command, Editor, TextPosition,
+    diff::{LineChange, new_line},
+};
 
 /// Состояние показа файла. В `carets` главный курсор стоит последним; `top` - верх области: позиция
 /// в тексте и доля ряда; `left` - сдвиг вправо в ширинах символа; `folds` - свёртки: первая строка
@@ -20,9 +23,9 @@ pub struct FileViewState {
 }
 
 impl FileViewState {
-    /// Состояние редактора `editor`. `None` - запоминать нечего: файл показан с самого начала или
-    /// это не текст.
-    pub fn of(editor: &Editor) -> Option<Self> {
+    /// Состояние редактора `editor` без свёрток `asked_folds`: их сделал не пользователь. `None` -
+    /// запоминать нечего: файл показан с самого начала или это не текст.
+    pub fn of(editor: &Editor, asked_folds: &[(usize, usize)]) -> Option<Self> {
         let state = Self {
             carets: editor.carets().collect(),
             top: editor.top_position(),
@@ -31,6 +34,7 @@ impl FileViewState {
             folds: (editor.folds().iter())
                 .filter(|fold| fold.rows == 1)
                 .map(|fold| (fold.head, fold.last))
+                .filter(|fold| !asked_folds.contains(fold))
                 .collect(),
         };
         let file_start = TextPosition { line: 0, column: 0 };
@@ -44,6 +48,29 @@ impl FileViewState {
             && state.folds.is_empty();
 
         (editor.buffer().is_supported() && !is_default).then_some(state)
+    }
+
+    /// То же место в тексте, который отличается изменениями `changes`.
+    pub fn moved(&self, changes: &[LineChange]) -> Self {
+        let position = |position: TextPosition| TextPosition {
+            line: new_line(changes, position.line),
+            ..position
+        };
+        let carets = self.carets.iter().map(|range| CaretRange {
+            anchor: position(range.anchor),
+            position: position(range.position),
+        });
+        let folds = self
+            .folds
+            .iter()
+            .map(|&(head, last)| (new_line(changes, head), new_line(changes, last)));
+
+        FileViewState {
+            carets: carets.collect(),
+            top: (position(self.top.0), self.top.1),
+            left: self.left,
+            folds: folds.filter(|(head, last)| head < last).collect(),
+        }
     }
 
     /// Возвращает состояние редактору `editor`. Если файл с тех пор стал короче, позиция за его

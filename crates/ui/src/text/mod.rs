@@ -427,6 +427,7 @@ pub enum UiText {
     NoCacheDir,
     AllReviewsBusy,
     RequestNotOpened,
+    RequestNotRefreshed,
     ProcessKilled,
     NoProject,
     CacheNoParent,

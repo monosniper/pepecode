@@ -184,7 +184,7 @@ impl RenameField {
                 },
             });
             let code = Label::scrolled(&laid_line, (left, row.top), size);
-            painter.out.code_label(&code, theme.text, tint);
+            painter.out.code(&code, theme.text, tint);
             left += laid_line.width();
         }
     }

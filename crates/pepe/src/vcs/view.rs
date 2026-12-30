@@ -33,6 +33,9 @@ use crate::{
 /// Сколько ждать после изменения: изменения подряд дают один вопрос о состояниях файлов.
 pub(crate) const STATUS_DELAY: Duration = Duration::from_millis(300);
 
+/// Через сколько после прошлой проверки спросить сервер, нет ли в открытом запросе нового.
+pub(crate) const REQUEST_CHECK_INTERVAL: Duration = Duration::from_secs(120);
+
 /// Ширина колонки авторов при масштабе 1 и пределы, до которых её можно растянуть и сжать.
 pub(crate) const AUTHORS_WIDTH: f32 = 160.0;
 pub(crate) const AUTHORS_MIN: f32 = 80.0;
@@ -139,7 +142,12 @@ pub struct OpenedRequestView {
     /// Проект, который вернётся, когда запрос закроют.
     pub home: PathBuf,
     pub worktree: PathBuf,
+    pub link: String,
+    /// Последний коммит запроса.
+    pub head: String,
     pub files: Arc<Vec<ReviewedFile>>,
+    /// Директории, свёрнутые в списке файлов; `None` - список ещё не показывали.
+    pub collapsed_folders: Option<BTreeSet<String>>,
 }
 
 pub struct OpenedRequest;

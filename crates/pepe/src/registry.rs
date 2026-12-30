@@ -160,6 +160,7 @@ macro_rules! view_types {
             TextViewState: text_view_state = crate::texts::view::TextViewState;
             ClosedFileState: closed_file_state = crate::session::view::ClosedFileState;
             RecentProjects: recent_projects = crate::session::view::RecentProjects;
+            SavedReview: saved_review = crate::session::view::SavedReview;
             Decorations: decorations = crate::texts::view::Decorations;
             PendingWrite: pending_write = crate::disk::view::PendingWrite;
             Problems: problems = crate::servers::view::Problems;
@@ -205,6 +206,7 @@ macro_rules! view_types {
             ChangedFiles: changed_files = crate::changes::view::ChangedFiles;
             FilesSincePoint: files_since_point = crate::changes::view::FilesSincePoint;
             InlineHeader: inline_header = crate::changes::view::InlineHeader;
+            UnfoldedLines: unfolded_lines = crate::changes::view::UnfoldedLines;
             ComparedCommit: compared_commit = crate::vcs::view::ComparedCommit;
             PreviewPane: preview_pane = crate::preview::view::PreviewPane;
             PreviewState: preview_state = crate::preview::view::PreviewState;
@@ -447,6 +449,7 @@ pub(crate) fn default_handler(action: Action, spot: HitSpot, area: AreaKey) -> O
         KeyAction::GitUndoCommit => ChangesMsg::AskLastCommit(LastCommitPurpose::Undo).into(),
         KeyAction::GitReview => VcsMsg::OpenRequests.into(),
         KeyAction::GitCloseRequest => VcsMsg::CloseRequest.into(),
+        KeyAction::GitRefreshRequest => VcsMsg::RefreshRequest.into(),
         KeyAction::GitRequestCommits => VcsMsg::ShowRequest(PanelView::Commits).into(),
         KeyAction::GitBranches => VcsMsg::OpenBranches(cause).into(),
         KeyAction::CodeNextChange => ChangesMsg::Jump(1).into(),

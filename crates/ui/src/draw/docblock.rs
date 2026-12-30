@@ -222,7 +222,7 @@ pub(crate) fn paint_run(
             colors.fill,
         );
     }
-    out.label_runs(&text, |_| (color, font_style));
+    out.text_runs(&text, |_| (color, font_style));
     if let RunStyle::Link(_) = &run.style {
         let underline_top = top + height as i32 - scale.size(2.0) as i32;
         out.fill((x, x + width), underline_top, scale.size(1.0), theme.info);

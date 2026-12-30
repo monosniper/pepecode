@@ -176,6 +176,20 @@ pub fn commits_with_totals(output: &str) -> Vec<(FileCommit, (usize, usize))> {
     commits.collect()
 }
 
+/// Команда, которая перечисляет коммиты запроса на слияние с головой `head` и предком `base`,
+/// которых не было при прежней голове `old_head`: новые первыми. День назван вместе со временем.
+pub fn new_commits_command(head: &str, base: &str, old_head: &str) -> Vec<String> {
+    let (old_head, base) = (format!("^{old_head}"), format!("^{base}"));
+    let date = "--date=format-local:%d.%m.%Y %H:%M";
+
+    with_format(&["log"], &[date, head, &old_head, &base, "--"])
+}
+
+/// Коммиты из вывода `new_commits_command`.
+pub fn new_commits(output: &str) -> Vec<FileCommit> {
+    records(output).map(|(commit, _)| commit).collect()
+}
+
 /// Строки из шапки изменения: "12,3" или "12".
 fn hunk_range(text: &str) -> Option<Range<usize>> {
     let (start, count) = text.split_once(',').unwrap_or((text, "1"));
@@ -304,5 +318,44 @@ mod tests {
         assert_eq!(old_lines(&changes, &(2..3)), Some(1..2), "изменённая");
         assert_eq!(old_lines(&changes, &(0..1)), None, "новая");
         assert_eq!(old_lines(&changes, &(0..5)), Some(0..4));
+    }
+
+    /// Новые коммиты запроса - те, которых не было при прежней голове, без коммитов ветки, в
+    /// которую он идёт.
+    #[test]
+    fn new_commits_of_a_request_leave_out_the_target_branch() {
+        let root = TempDir::new("new-commits");
+        let run = |arguments: &[&str]| {
+            let author = ["-c", "user.name=Автор", "-c", "user.email=t@t"];
+
+            crate::vcs::git::run(
+                &root,
+                &[&author[..], arguments].concat(),
+                Duration::from_secs(20),
+            )
+            .unwrap()
+        };
+        let commit = |name: &str| {
+            run(&["commit", "-q", "--allow-empty", "-m", name]);
+            run(&["rev-parse", "HEAD"]).trim().to_owned()
+        };
+        run(&["init", "-q", "-b", "main"]);
+        commit("начало");
+        run(&["checkout", "-q", "-b", "x"]);
+        let old_head = commit("показан");
+        run(&["checkout", "-q", "main"]);
+        let base = commit("чужой");
+        run(&["checkout", "-q", "x"]);
+        run(&["merge", "-q", "-m", "слияние", "main"]);
+        let head = commit("последний");
+        let subjects = |head: &str, base: &str, old_head: &str| -> Vec<String> {
+            let command = new_commits_command(head, base, old_head);
+            let command: Vec<&str> = command.iter().map(String::as_str).collect();
+            let commits = new_commits(&run(&command)).into_iter();
+
+            commits.map(|it| it.commit.subject).collect()
+        };
+        assert_eq!(subjects(&head, &base, &old_head), ["последний", "слияние"]);
+        assert!(subjects(&old_head, &base, &head).is_empty());
     }
 }

@@ -43,6 +43,7 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::GitBranches => "Ветки",
         KeyAction::GitReview => "Открыть MR",
         KeyAction::GitCloseRequest => "Закрыть MR",
+        KeyAction::GitRefreshRequest => "Обновить MR",
         KeyAction::GitRequestCommits => "Коммиты MR",
         KeyAction::GitBlame => "Авторы строк",
         KeyAction::GitPush => "Отправить ветку",

@@ -374,7 +374,6 @@ impl Editor {
         (self.caret_position, self.anchor) = (position, position);
         self.other_carets.clear();
         self.folds.clear();
-        self.top = self.top.min((self.buffer.line_count() - 1) as f64);
     }
 
     pub fn indentation(&self) -> Indentation {
@@ -524,9 +523,14 @@ impl Editor {
                 return is_changed;
             }
             Command::Reload(buffer) => {
+                let (top_position, row_part) = self.top_position();
                 self.reload(buffer);
                 self.shift_gaps(old_revision);
                 self.rewrap();
+                // Свёртки, промежутки и переносы стали другими: верх остаётся на той же строке, а не
+                // на том же ряду.
+                let top = self.row_at(self.clamp(top_position)) as f64 + row_part;
+                self.top = top.min((self.rows() - 1) as f64);
                 self.refresh_goal_columns();
 
                 return true;

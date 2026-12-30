@@ -218,4 +218,20 @@ mod tests {
         editor.apply(Command::Gaps(Vec::new()));
         assert_eq!(editor.top(), 20.5);
     }
+
+    /// Перечитанный текст остаётся на той же строке, хотя рядов над ней стало другое число.
+    #[test]
+    fn reload_keeps_the_top_line() {
+        let read = || buffer("gaps-reload", "а\n".repeat(40));
+        let mut editor = Editor::new(read());
+        editor.apply(Command::Gaps(vec![gap(5, 7)]));
+        editor.apply(Command::Fold(10, 13));
+        let top = editor.row_of(20) as f64 + 0.5;
+        editor.apply(Command::Scroll(top));
+        assert_eq!(top, 24.5);
+        editor.apply(Command::Reload(read()));
+        assert_eq!(editor.top(), 20.5);
+        editor.apply(Command::Gaps(vec![gap(5, 7)]));
+        assert_eq!(editor.top(), 27.5);
+    }
 }

@@ -18,16 +18,15 @@
 -            cx.send(SessionMsg::Open(review.home.clone()));
 +            cx.send(SessionMsg::Open(review.request.worktree.clone()));
 
-# requests.05 сеанс каталога запроса читается
+# requests.05 сеанс каталога запроса читается вместо сеанса запроса
 @ session/storage.rs
-     pub(super) fn read_session(&self, root: PathBuf, cx: &mut Cx<Self>) {
--        if self.review_root.as_ref() == Some(&root) {
-+        if false {
+-        let (session, review) = (session_file(&root), self.review.clone());
++        let (session, review) = (session_file(&root), None::<OpenedReview>);
 
 # requests.06 запрос попадает в недавние проекты
 @ session/storage.rs
--        if root.as_os_str().is_empty() || self.review_root.as_ref() == Some(&root) {
-+        if root.as_os_str().is_empty() {
+-            return self.read_session(root, cx);
++            self.read_session(root.clone(), cx);
 
 # requests.07 F7 с последнего изменения остаётся в файле
 @ changes/inline.rs
@@ -41,7 +40,7 @@
 
 # requests.09 развёрнутое сворачивается снова
 @ changes/inline.rs
--                inline.expanded_lines.insert(lines);
+-                known_text.expanded_lines.insert(lines);
 +                let _ = lines;
 
 # requests.10 удалённые строки места не занимают
@@ -80,8 +79,8 @@
 
 # requests.17 кольцо у названия не вращается
 @ vcs/mod.rs
--        Deadline::nearest([scroll, status, title])
-+        Deadline::nearest([scroll, status])
+-        Deadline::nearest([scroll, status, title, check])
++        Deadline::nearest([scroll, status, check])
 
 # requests.18 файлы запроса правятся
 @ texts/view.rs
@@ -107,3 +106,75 @@
 @ texts/open.rs
 -        self.asked_folds = self.asked_folds.iter().filter_map(new_place).collect();
 +        let _ = new_place;
+
+# requests.23 сервер спрашивают и без фокуса
+@ vcs/freshness.rs
+-        if !self.focused || self.freshness.step.is_some() {
++        if self.freshness.step.is_some() {
+@ vcs/freshness.rs
+-        let is_needed = self.focused && self.review().is_some() && self.freshness.step.is_none();
++        let is_needed = self.review().is_some() && self.freshness.step.is_none();
+
+# requests.24 проверок бывает несколько сразу
+@ vcs/freshness.rs
+-        if !self.focused || self.freshness.step.is_some() {
++        if !self.focused {
+
+# requests.25 о тех же коммитах говорят снова
+@ vcs/freshness.rs
+-        self.freshness.announced_head = Some(request.head);
++        let _ = request.head;
+
+# requests.26 следующая проверка не назначена
+@ vcs/freshness.rs
+-        self.freshness.step = None;
+-        self.schedule_check(cx);
+         let head = match answer {
++        self.freshness.step = None;
+
+# requests.27 закрытый запрос оставляет начатое обновление
+@ vcs/review.rs
+         self.request_tabs.remove(&(), cx);
+-        self.forget_checks(cx);
+         match review {
+
+# requests.28 сеанс запроса помнит каталог прежней копии
+@ session/reviews.rs
+-    let text = &moved(text, root, &opened_review.root);
++    let text = &moved(text, root, root);
+
+# requests.29 вкладка файла, который запрос больше не меняет, открывается
+@ session/reviews.rs
+-        drop_left_files(&mut session, (opened_review, &mut changed_tabs), system);
+
+# requests.30 курсор остаётся под прежним номером строки
+@ session/reviews.rs
+-        follow_head(&mut session, (opened_review, old_head), system);
+
+# requests.31 развёрнутое остаётся под прежними номерами строк
+@ changes/lines.rs
+-                changes.expanded_lines = changes.expanded_lines.moved(&shift);
++                let _ = shift;
+
+# requests.32 сеанс прежнего запроса не записан до переключения копии
+@ vcs/review.rs
+-            cx.send(SessionMsg::LeaveReview);
+
+# requests.33 после отказа переключить копию запрос больше не помнится
+@ vcs/review.rs
+                 self.laid_out_request = None;
+-                cx.send(SessionMsg::KeepReview);
+
+# requests.34 после обновления при открытии вкладки ушедших файлов остаются
+@ vcs/freshness.rs
+-        self.closes_left_files |= closes_left_files;
+
+# requests.35 панель запроса закрывается, пока встают вкладки сеанса
+@ vcs/request_panel.rs
+-        if self.awaited_file.is_some() && self.awaited_file != name {
++        if false {
+
+# requests.36 свёртки неизменённого сдвигают верх текста
+@ texts/open.rs
+-        if are_changed {
++        if false {

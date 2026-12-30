@@ -33,6 +33,8 @@ pub(super) enum AfterSave {
     Exit(AfterExit),
     /// Открыть проект с этим корнем.
     OpenProject(PathBuf),
+    /// Не писать сеанс запроса на слияние, пока копия просмотра переключается.
+    LeaveReview,
 }
 
 /// Содержимое файла окна: признак, что оно развёрнуто, или размер. `None`, если размер неизвестен.
@@ -167,7 +169,7 @@ impl Session {
 
     /// Содержимое файла сеанса: порядок частей постоянный, места закрытых файлов стоят до мест
     /// открытых. `is_last` - проект закрывается.
-    fn session_text(&self, views: &ViewReader, is_last: bool) -> Vec<u8> {
+    pub(super) fn session_text(&self, views: &ViewReader, is_last: bool) -> Vec<u8> {
         let mut text = layout_lines(views, is_last);
         text.extend(scope_lines(views));
         let pane_count = views.read::<Tabs>(&()).map_or(0, |tabs| tabs.panes.len());
@@ -199,13 +201,29 @@ impl Session {
         let window = cx.read::<Window>(&()).and_then(window_text);
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         files.extend(window.map(|window| (PathBuf::from(WINDOW), window)));
+        let is_last = !matches!(after_save, AfterSave::Nothing);
+        let mut review = None;
         if let Some(root) = self.project().filter(|_| self.is_read) {
-            let is_last = !matches!(after_save, AfterSave::Nothing);
-            files.push((session_file(root), self.session_text(&cx.views(), is_last)));
+            match &self.review {
+                Some(opened_review) => {
+                    let text = self.review_text(opened_review, &cx.views(), is_last);
+                    review = text.map(|text| (opened_review.link.clone(), text));
+                }
+                None => files.push((session_file(root), self.session_text(&cx.views(), is_last))),
+            }
         }
-        if files != self.saved_files {
-            self.saved_files.clone_from(&files);
-            let job = move |system: &dyn crate::system::System| system.write_state(&files);
+        let review_file = review
+            .iter()
+            .map(|(link, text)| (link.into(), text.clone()));
+        let saved_files: Vec<_> = files.iter().cloned().chain(review_file).collect();
+        if saved_files != self.saved_files {
+            self.saved_files = saved_files;
+            let job = move |system: &dyn crate::system::System| {
+                let is_review_written =
+                    review.is_none_or(|(link, text)| reviews::write(system, &link, &text));
+
+                system.write_state(&files) && is_review_written
+            };
             cx.query(
                 Query::new(WorkQueue::Writes, job).in_slot(SAVE_SESSION),
                 SessionMsg::SessionWritten,
@@ -223,9 +241,11 @@ impl Session {
             }
             AfterSave::OpenProject(root) => {
                 // Чужой код серверам языка доверять нельзя.
-                cx.send(ServersMsg::Review(self.review_root.as_ref() == Some(&root)));
+                let is_review = (self.pending_review.as_ref()).is_some_and(|it| it.root == root);
+                cx.send(ServersMsg::Review(is_review));
                 cx.set_project(root);
             }
+            AfterSave::LeaveReview => self.is_review_left = true,
         }
     }
 
@@ -239,7 +259,10 @@ impl Session {
             return;
         }
         self.root = Some(root.clone());
+        let pending_review = self.pending_review.take();
+        self.review = pending_review.filter(|review| review.root == root);
         (self.is_read, self.is_restoring, self.pending_rescued) = (false, false, Vec::new());
+        self.forget_review(cx);
         self.restored_copies.clear();
         self.restoring_copies.clear();
         self.unavailable_tabs.clear();
@@ -261,8 +284,11 @@ impl Session {
             root: requested_root.clone(),
             answer,
         });
-        if root.as_os_str().is_empty() || self.review_root.as_ref() == Some(&root) {
+        if root.as_os_str().is_empty() {
             return self.settle_layout(cx);
+        }
+        if self.review.is_some() {
+            return self.read_session(root, cx);
         }
         let promoted_root = root.clone();
         let job = move |system: &dyn crate::system::System| {
@@ -277,16 +303,20 @@ impl Session {
         self.read_session(root, cx);
     }
 
-    /// Читает файл сеанса проекта `root`; у запроса на слияние его нет.
+    /// Читает файл сеанса проекта `root` или сеанс запроса на слияние, открытого в этом каталоге.
     pub(super) fn read_session(&self, root: PathBuf, cx: &mut Cx<Self>) {
-        if self.review_root.as_ref() == Some(&root) {
-            return;
-        }
-        let session = (session_file(&root), root.clone());
+        let (session, review) = (session_file(&root), self.review.clone());
         let query = Query::new(WorkQueue::Programs, move |system| {
-            let text = system.read_state(&session.0)?.unwrap_or_default();
+            let session = match &review {
+                Some(review) => reviews::read(system, review)?,
+                None => {
+                    let text = system.read_state(&session)?.unwrap_or_default();
 
-            Ok(Box::new(parse_session(&text, system)))
+                    parse_session(&text, system)
+                }
+            };
+
+            Ok(Box::new(session))
         })
         .in_slot(READ_SESSION);
         cx.query(query, move |answer| SessionMsg::Read {
@@ -313,6 +343,7 @@ impl Session {
             Answer::Fresh(Ok(session)) | Answer::Cached(Ok(session)) => *session,
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
                 cx.send(StatusMsg::Fail(error));
+                self.publish_review(SavedReviewView::default(), cx);
 
                 return self.settle_layout(cx);
             }
@@ -328,6 +359,7 @@ impl Session {
             wraps,
             recent_scopes,
             file_view_states,
+            review,
         } = session;
         self.unavailable_tabs = unavailable_tabs;
         self.add_saved_file_states(file_view_states, cx);
@@ -348,7 +380,10 @@ impl Session {
         if recent_scopes != RecentScopesView::default() {
             cx.send(SearchMsg::RestoreRecentScopes(recent_scopes));
         }
-        cx.send(SessionMsg::Restored(root));
+        cx.send(SessionMsg::Restored {
+            root,
+            review: Box::new(review),
+        });
     }
 
     /// Добавляет места из прошлого сеанса; они считаются более давними, чем запомненные до его
@@ -406,7 +441,7 @@ impl Session {
     }
 
     /// Забывает места файлов прежнего проекта.
-    fn forget_file_states(&mut self, cx: &mut Cx<Self>) {
+    pub(super) fn forget_file_states(&mut self, cx: &mut Cx<Self>) {
         let paths: Vec<PathBuf> = self
             .file_states
             .iter()
@@ -683,7 +718,7 @@ pub(super) fn rescue_question(names: &[String]) -> PopupQuestion {
 
 /// Разбирает содержимое файла сеанса. Вкладки файлов, которых больше нет, пропускаются. Если дерево
 /// разрезов не разобралось, вкладки всех панелей остаются в первой.
-fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSession {
+pub(super) fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSession {
     let lines = || text.split(|&byte| byte == b'\n');
     let paths_of = |kind: &str| {
         let paths =
@@ -789,5 +824,6 @@ fn parse_session(text: &[u8], system: &dyn crate::system::System) -> SavedSessio
             directories: texts_of(DIRECTORY_LINE),
         },
         file_view_states: file_view_states(text),
+        review: SavedReviewView::default(),
     }
 }
