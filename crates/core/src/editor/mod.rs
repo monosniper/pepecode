@@ -712,13 +712,13 @@ impl Editor {
 
     /// Делает целью каждого курсора ячейку ряда экрана, в которой он стоит.
     fn refresh_goal_columns(&mut self) {
-        self.goal_column = self.row_column(self.caret_position);
-        let goal_columns: Vec<usize> = (self.other_carets.iter())
-            .map(|caret| self.row_column(caret.position))
-            .collect();
-        for (caret, goal_column) in self.other_carets.iter_mut().zip(goal_columns) {
+        let others = self.other_carets.iter().map(|caret| caret.position);
+        let positions: Vec<TextPosition> = others.chain([self.caret_position]).collect();
+        let mut goal_columns = self.row_columns(&positions).into_iter();
+        for (caret, goal_column) in self.other_carets.iter_mut().zip(&mut goal_columns) {
             caret.goal_column = goal_column;
         }
+        self.goal_column = goal_columns.next().unwrap_or(0);
     }
 
     /// Снимает выделение и ставит курсор на символ с номером `index`.

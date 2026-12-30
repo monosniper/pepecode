@@ -387,19 +387,37 @@ impl Editor {
     /// Ячейка места `position` от начала его ряда на экране, вместе с отступом продолжения. К ней
     /// курсор стремится при движении по рядам. Табы в ряду продолжения считаются от его начала.
     pub fn row_column(&self, position: TextPosition) -> usize {
-        let (start, indent) = match self.row_in_line(position) {
-            0 => (0, 0),
-            row_index => (
-                self.breaks(position.line)[row_index - 1],
-                self.continuation_indent(position.line),
-            ),
-        };
+        self.row_columns(&[position])[0]
+    }
 
-        cells::advance(
-            &self.buffer.line(position.line, start..position.column),
-            indent,
-            self.indentation.tab_width,
-        )
+    /// То же для каждого из мест `positions`. Место, перед которым в его ряду есть другое, считается
+    /// от него: у множества курсоров одной длинной строки она проходится один раз.
+    pub(super) fn row_columns(&self, positions: &[TextPosition]) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..positions.len()).collect();
+        order.sort_unstable_by_key(|&index| (positions[index].line, positions[index].column));
+        let mut columns = vec![0; positions.len()];
+        let mut previous: Option<(TextPosition, usize)> = None;
+        for index in order {
+            let position = positions[index];
+            let row_index = self.row_in_line(position);
+            let (start, indent) = match row_index {
+                0 => (0, 0),
+                row_index => (
+                    self.breaks(position.line)[row_index - 1],
+                    self.continuation_indent(position.line),
+                ),
+            };
+            let is_in_row =
+                |known: &TextPosition| known.line == position.line && known.column >= start;
+            let (from, cell) = previous
+                .filter(|(known, _)| is_in_row(known))
+                .map_or((start, indent), |(known, cell)| (known.column, cell));
+            let text = self.buffer.line(position.line, from..position.column);
+            columns[index] = cells::advance(&text, cell, self.indentation.tab_width);
+            previous = Some((position, columns[index]));
+        }
+
+        columns
     }
 
     /// Ячейка места `position` от начала строки, без подсказок: этот номер колонки показывают
@@ -778,6 +796,49 @@ mod tests {
         assert_eq!(line_breaks("\t\tab", 9), [3]);
         // Пробелы в конце строки нового ряда не дают.
         assert_eq!(line_breaks("abcde   ", 5), []);
+    }
+
+    #[test]
+    fn columns_counted_together_are_those_counted_alone() {
+        let mut editor = Editor::new(buffer(
+            "wrap-columns",
+            "\tаб 漢字\t слово 😀 e\u{301}!\n  b\tc\n",
+        ));
+        for width in [0, 12] {
+            editor.wrap(width);
+            let mut positions = Vec::new();
+            for line in 0..editor.buffer().line_count() {
+                let text = editor.buffer().line(line, 0..usize::MAX).into_owned();
+                let starts = cells::graphemes(&text, 0, TAB_WIDTH).map(|it| it.column);
+                positions.extend(starts.map(|column| TextPosition { line, column }));
+            }
+            positions.reverse();
+            positions.swap(0, 3);
+            let alone: Vec<usize> = positions.iter().map(|&it| editor.row_column(it)).collect();
+            assert_eq!(editor.row_columns(&positions), alone, "{width}");
+        }
+    }
+
+    /// Курсоры одной длинной строки обходятся одним проходом по ней, сколько бы их ни было.
+    #[test]
+    fn many_carets_of_a_long_line_cost_one_pass() {
+        let line = "ab, ".repeat(250_000);
+        let editor = Editor::new(buffer("wrap-carets", &line));
+        let place = |index: usize| TextPosition {
+            line: 0,
+            column: index * 100,
+        };
+        let positions: Vec<TextPosition> = (0..10_000).map(place).collect();
+        let time_of = |positions: &[TextPosition]| {
+            let started_at = std::time::Instant::now();
+            std::hint::black_box(editor.row_columns(positions));
+
+            started_at.elapsed()
+        };
+        let alone = time_of(&positions[9_999..]);
+        let together = time_of(&positions);
+        // По отдельности они стоили бы тысяч проходов.
+        assert!(together < alone * 200, "{together:?} против {alone:?}");
     }
 
     /// Строки файла кончаются и одиночным `\r`, а большой текст переносят несколько потоков.
