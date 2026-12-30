@@ -747,7 +747,7 @@ impl Editor {
     }
 
     fn len(&self, line: usize) -> usize {
-        self.buffer.content(line).len_chars()
+        self.buffer.line_len(line)
     }
 }
 

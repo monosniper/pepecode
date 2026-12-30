@@ -795,12 +795,15 @@ fn word_in(line: RopeSlice<'_>, column: usize) -> Option<(usize, usize)> {
         return None;
     }
     let len_after = line.chars_at(column).take_while(|&ch| is_word(ch)).count();
+    if len_after == 0 {
+        return None;
+    }
     let mut chars_before = line.chars_at(column);
     let len_before = std::iter::from_fn(|| chars_before.prev())
         .take_while(|&ch| is_word(ch))
         .count();
 
-    (len_after > 0).then_some((column - len_before, column + len_after))
+    Some((column - len_before, column + len_after))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -816,7 +819,10 @@ pub(crate) mod tests {
 
     /// Буфер файла с байтами `content`.
     pub(crate) fn buffer(name: &str, content: impl AsRef<[u8]>) -> Buffer {
-        let path = std::env::temp_dir().join(format!("pepe-core-{}-{name}", std::process::id()));
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("pepe-core-{}-{number}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
         std::fs::write(&path, content).unwrap();
         let buffer = Buffer::open(&path).unwrap();
         std::fs::remove_file(&path).unwrap();

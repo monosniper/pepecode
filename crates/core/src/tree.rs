@@ -180,11 +180,18 @@ impl Tree {
 
     /// Выделенные строки по порядку дерева.
     pub fn marked_nodes(&self) -> Vec<&Node> {
+        self.marked().collect()
+    }
+
+    /// Выделена ли не одна строка.
+    pub fn has_several_marked(&self) -> bool {
+        self.marked().nth(1).is_some()
+    }
+
+    fn marked(&self) -> impl Iterator<Item = &Node> {
         let nodes = self.nodes.iter();
 
-        nodes
-            .filter(|node| self.marked_paths.contains(&node.path))
-            .collect()
+        nodes.filter(|node| self.marked_paths.contains(&node.path))
     }
 
     /// Строка каталога, в котором лежит строка `index`.
