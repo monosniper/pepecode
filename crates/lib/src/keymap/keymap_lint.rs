@@ -10,6 +10,8 @@ use std::{
 const ALLOWED: &[(&str, usize)] = &[
     // Окно узнаёт кнопки мыши по их именам, но действия им назначает раскладка.
     ("crates/pepe/src/system/window_loop.rs", 2),
+    // Тест тесных мест: сочетание в стиле и подсказке - образец данных.
+    ("crates/ui/src/draw/parts/tight_places.rs", 1),
     ("crates/ui/src/text/ru/mod.rs", 2),
 ];
 
