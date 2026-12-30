@@ -565,8 +565,8 @@ impl Updates {
     }
 
     /// Команда `pepe` ведёт на версию `linked_version`: новее запущенной - ждёт перезапуска, а если
-    /// её вернули на прежнюю, перезапускаться незачем. Разговор о версии ещё новее идёт своим
-    /// чередом.
+    /// её вернули на прежнюю, перезапускаться незачем, и вышедшую версию снова предлагают поставить.
+    /// Разговор о версии ещё новее идёт своим чередом.
     fn handle_linked_version(&mut self, linked_version: Option<Version>, cx: &mut Cx<Self>) {
         let (Some(linked_version), Some(running_version)) =
             (linked_version, running_version(&cx.views()))
@@ -584,7 +584,11 @@ impl Updates {
                 cx.cancel(DOWNLOAD);
                 self.set_stage(Stage::Ready(linked_version), true, cx);
             }
-            Stage::Ready(_) => self.set_stage(Stage::Nothing, false, cx),
+            Stage::Ready(_) => {
+                let latest = self.state.get(&()).and_then(|state| state.latest.clone());
+                let stage = latest.map_or(Stage::Nothing, Stage::Available);
+                self.set_stage(stage, false, cx);
+            }
             _ => {}
         }
     }
@@ -732,7 +736,15 @@ impl Component for Updates {
                 // Сохранённый ответ мог быть прочитан до установки.
                 let is_final = !matches!(answer, Answer::Cached(_));
                 if let Answer::Fresh(linked) | Answer::Cached(linked) = answer {
+                    let was_ready = matches!(self.stage(), Stage::Ready(_));
                     self.handle_linked_version(linked, cx);
+                    // Версию ставило другое окно, а проверка этого окна о ней ещё не знала.
+                    if was_ready
+                        && matches!(self.stage(), Stage::Nothing)
+                        && let Some(state) = self.state.get_mut(&(), cx)
+                    {
+                        state.last_check = LastCheck::Never;
+                    }
                 }
                 if is_final {
                     self.finish_installation(cx);

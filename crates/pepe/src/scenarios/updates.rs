@@ -501,8 +501,23 @@ fn version_installed_by_another_window_is_noticed() {
         h.link_from_outside(NEW);
         assert!(!h.is_card_open(), "о том же второй раз не говорится");
         h.link_from_outside(RUNNING);
+        assert_eq!(h.update_status(), available(NEW, &["Одно"], 1));
+        assert!(!h.is_card_open());
+    });
+}
+
+/// О версии, которую поставило и убрало другое окно, проверка этого окна не знала: последней
+/// запущенная не названа.
+#[test]
+fn removed_version_nobody_checked_is_not_forgotten() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(RUNNING, &[]));
+        h.start_updates();
         assert!(matches!(h.update_status(), UpdateStatusView::Latest(_)));
-        assert_eq!((h.is_card_open(), h.update_mark()), (false, None));
+        h.link_from_outside(NEW);
+        assert_eq!(h.update_status(), ready(NEW, RestartWarning::Nothing));
+        h.link_from_outside(RUNNING);
+        assert_eq!(h.update_status(), UpdateStatusView::NotChecked);
     });
 }
 
