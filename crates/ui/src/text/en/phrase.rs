@@ -764,9 +764,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::UpdateHasEdits(count) => write!(
             f,
-            "The update cannot be finished: {count} {} hold neither the old nor the new version. \
-             Revert the edits in them or move them elsewhere, then repeat the action.",
-            files_word(count)
+            "The update cannot be finished: {count} {} neither the old nor the new version. \
+             Revert the edits in {them} or move {them} elsewhere, then repeat the action.",
+            plural(count, "file holds", "files hold"),
+            them = plural(count, "it", "them")
         ),
         Phrase::Diverged { ahead, behind } => write!(
             f,
@@ -982,5 +983,36 @@ fn server(remote: &str) -> &str {
     match remote {
         "" => "the server",
         _ => remote,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn number_of_files_agrees_with_the_words_after_it() {
+        /// Фраза по-английски, каким бы ни был язык теста.
+        struct English(usize);
+
+        impl fmt::Display for English {
+            fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+                phrase(Phrase::UpdateHasEdits(self.0), f)
+            }
+        }
+
+        let text = |count| English(count).to_string();
+        assert!(text(1).contains("1 file holds neither"), "{}", text(1));
+        assert!(
+            text(1).contains("the edits in it or move it"),
+            "{}",
+            text(1)
+        );
+        assert!(text(2).contains("2 files hold neither"), "{}", text(2));
+        assert!(
+            text(2).contains("the edits in them or move them"),
+            "{}",
+            text(2)
+        );
     }
 }
