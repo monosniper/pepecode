@@ -301,6 +301,7 @@ impl Vcs {
         self.publish_heading(cx);
         self.publish_repository(None, cx);
         self.publish_compared_commit(cx);
+        self.drop_unsearched_pointers(cx);
         self.update_rows(true, cx);
         if self.local_branches.has_repo() {
             self.require_git(cx);

@@ -67,3 +67,13 @@
 @ vcs/project.rs
 -                for path in paths.iter().map(PathBuf::as_path).chain(folders) {
 +                for path in paths.iter().map(PathBuf::as_path).chain(folders).take(paths.len()) {
+
+# submodules_lfs.15 указатели остаются без репозитория до следующего известия
+@ vcs/project.rs
+-        self.drop_unsearched_pointers(cx);
+
+# submodules_lfs.16 запоздавший ответ возвращает указатели пропавшего репозитория
+@ vcs/lfs.rs
+         // Пока указатели искали, репозиторий мог пропасть.
+-        if !self.searches_lfs_pointers() {
++        if false {
