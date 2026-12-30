@@ -393,11 +393,11 @@ fn program_can_be_chosen_by_its_path() {
             .to_string();
         assert_eq!(h.notice().map(|it| it.0), Some(&*message));
         h.fail_file_dialog(None);
-        h.choose_program(Some("/opt/lfs/tool".into()));
+        h.choose_program(Some("/opt/lfs #1/tool".into()));
         click(h, name, UiText::ChooseProgramPath);
         h.settle();
         let program = &h.see::<ToolCommands>(&()).unwrap().git_lfs;
-        assert_eq!(program, "/opt/lfs/tool");
+        assert_eq!(program, "/opt/lfs #1/tool");
         assert_eq!(state(h, name), Some(LfsStateView::Missing));
         h.git(|git| git.lfs.content = Some(png()));
         click(h, name, UiText::LfsDownload);
@@ -405,7 +405,10 @@ fn program_can_be_chosen_by_its_path() {
         let [call] = &pulls(h)[..] else {
             panic!("{:?}", pulls(h));
         };
-        assert!(call.contains("alias.chosen-lfs=!'/opt/lfs/tool'"), "{call}");
+        assert!(
+            call.contains("alias.chosen-lfs=!'/opt/lfs #1/tool'"),
+            "{call}"
+        );
         assert_eq!(state(h, name), None);
     });
 }

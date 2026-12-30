@@ -491,7 +491,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), LineErro
             };
         }
         "ligatures" => settings.ligatures = switch(UiText::Ligatures, value)?,
-        "git_lfs" => settings.git_lfs = value.to_owned(),
+        "git_lfs" => settings.git_lfs = unquoted_path(value),
         "wrap" => settings.wrap = switch(UiText::WrapSetting, value)?,
         "indent" | "tab_width" => indent(&mut settings.indentation, key, value)?,
         "inlay_hints" => settings.inlays = switch(UiText::InlayHints, value)?,
@@ -841,6 +841,36 @@ fn strip_comment(value: &str) -> &str {
     value
 }
 
+/// Путь `path` значением настройки: в кавычках, если без них он прочитался бы иначе.
+pub fn quoted_path(path: &str) -> String {
+    let is_plain = strip_comment(path) == path && path.trim() == path && !path.starts_with('"');
+    match is_plain {
+        true => path.to_owned(),
+        false => format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\"")),
+    }
+}
+
+/// Путь из значения настройки, записанного `quoted_path` или руками.
+fn unquoted_path(value: &str) -> String {
+    let inner = value
+        .strip_prefix('"')
+        .filter(|rest| quoted_len(rest, '"') == Some(rest.len()))
+        .map(|rest| &rest[..rest.len() - 1]);
+    let Some(inner) = inner else {
+        return value.to_owned();
+    };
+    let mut path = String::new();
+    let mut chars = inner.chars();
+    while let Some(char) = chars.next() {
+        path.push(match char {
+            '\\' => chars.next().unwrap_or('\\'),
+            char => char,
+        });
+    }
+
+    path
+}
+
 /// Длина текста в кавычках вместе с закрывающей; `text` начинается за открывающей. `None` - кавычка
 /// не закрыта. В двойных кавычках `\` убирает смысл следующего знака, как в оболочке.
 fn quoted_len(text: &str, quote: char) -> Option<usize> {
@@ -888,6 +918,23 @@ mod tests {
         for bad in ["checks.scope = x\n", "gitlab = -x\n", "gitlab = a/b\n"] {
             assert_eq!(of(bad).1.len(), 1, "{bad}");
         }
+    }
+
+    /// Решётка, кавычки и пробелы в имени каталога - часть пути, а не комментарий.
+    #[test]
+    fn any_path_is_read_back_as_it_was_written() {
+        for path in [
+            "/opt/lfs",
+            "/o p/git-lfs",
+            "/a #1/git-lfs",
+            "/don't #1/\"x\"\\/git-lfs",
+            "\"/a\"",
+            "/a ",
+        ] {
+            let text = set("", "git_lfs", &quoted_path(path));
+            assert_eq!(parse(&text).0.git_lfs, path, "{text}");
+        }
+        assert_eq!(quoted_path("/o p/git-lfs"), "/o p/git-lfs");
     }
 
     #[test]

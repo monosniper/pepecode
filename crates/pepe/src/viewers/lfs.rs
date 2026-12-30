@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_lib::{
+    config::settings::quoted_path,
     infra::{
         failure::Failure,
         util::{part_of_size, size},
@@ -241,7 +242,7 @@ impl Viewers {
     ) {
         match answer {
             Answer::Fresh(Ok(Some(path))) | Answer::Cached(Ok(Some(path))) => {
-                let path = path.to_string_lossy().into_owned();
+                let path = quoted_path(&path.to_string_lossy());
                 cx.send(ConfigMsg::Store(vec![(PROGRAM_SETTING.into(), Some(path))]));
             }
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
