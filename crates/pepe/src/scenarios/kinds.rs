@@ -424,6 +424,9 @@ impl System for PanickingSystem {
     ) -> Result<Option<RequestInfo>, InfoRefusal> {
         panic_always()
     }
+    fn is_request_closed(&self, _: &MergeRequest, _: &str) -> Result<Option<bool>, InfoRefusal> {
+        panic_always()
+    }
     fn request_head(
         &self,
         _: Option<&Path>,

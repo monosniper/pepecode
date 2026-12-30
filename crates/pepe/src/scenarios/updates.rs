@@ -29,7 +29,7 @@ use crate::{
     session::view::SAVE_INTERVAL,
     settings_screen::view::SCREEN,
     status::view::STATUS_AREA,
-    system::{EMPTY_WINDOW_FLAG, UpdateSetup},
+    system::{EMPTY_WINDOW_FLAG, REQUEST_FLAG, UpdateSetup},
     texts::view::Text,
     updates::{
         msg::UpdatesMsg,
@@ -732,8 +732,8 @@ fn restart_waits_for_the_write() {
     }
 }
 
-/// Перезапущенный редактор открывает то же: проект, а без проекта - показанный файл. Вместо запроса
-/// на слияние открывается проект, из которого его открыли.
+/// Перезапущенный редактор открывает то же: проект, а без проекта - показанный файл. Запрос на
+/// слияние передаётся ссылкой вместе с проектом, из которого его открыли.
 #[test]
 fn restart_opens_the_same_window() {
     let words = |h: &Harness| -> Vec<String> {
@@ -761,7 +761,8 @@ fn restart_opens_the_same_window() {
             super::vcs::review_window(files, &[("a.txt", "y\n")], is_order_reversed)
         },
         |h| {
-            assert_eq!(words(h), [path_text(h.state_file("дом"))]);
+            let home = path_text(h.state_file("дом"));
+            assert_eq!(words(h), [REQUEST_FLAG, super::vcs::REQUEST_LINK, &home]);
         },
     );
 }

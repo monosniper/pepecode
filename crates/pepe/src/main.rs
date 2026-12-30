@@ -10,8 +10,9 @@ use pepe::{
     config::msg::ConfigMsg,
     exec::{ComponentId, Exec},
     layout::msg::LayoutMsg,
+    session::msg::SessionMsg,
     status::msg::{Notice, Origin, StatusMsg},
-    system::{self, ApplyFn, Launch, StartupTask},
+    system::{self, ApplyFn, Launch, LeftReview, StartupTask},
     texts::msg::{OpenParams, TextsMsg},
     updates::{msg::UpdatesMsg, view::restart_arguments},
 };
@@ -143,6 +144,11 @@ fn main() -> ExitCode {
                 exec.send(StatusMsg::Notify(Notice::new(origin, Tone::Plain, problem)));
             }
             exec.send(UpdatesMsg::Start);
+            match launch.review {
+                LeftReview::Skip => {}
+                LeftReview::Remembered => exec.send(SessionMsg::RestoreReview(None)),
+                LeftReview::Link(link) => exec.send(SessionMsg::RestoreReview(Some(link))),
+            }
             if let Some(path) = launch.file {
                 let params = OpenParams {
                     show: true,

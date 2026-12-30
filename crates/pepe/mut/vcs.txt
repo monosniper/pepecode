@@ -271,8 +271,8 @@
 
 # vcs.23.04 о правках в открытом запросе не спрашивают
 @ vcs/review.rs
--        if !self.review().is_some_and(is_replaced) {
-+        if !self.review().is_some_and(is_replaced) || true {
+-        if !(self.review()).is_some_and(|review| is_replaced(review, &request)) {
++        if !(self.review()).is_some_and(|review| is_replaced(review, &request)) || true {
 
 # vcs.19.01 переключение не видно в заголовке
 @ vcs/branch_actions.rs

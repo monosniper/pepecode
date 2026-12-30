@@ -548,24 +548,38 @@ impl OpenText {
         }
     }
 
-    /// Сворачивает то, что просят другие компоненты, и разворачивает то, о чём больше не просят.
+    /// Сворачивает то, что просят другие компоненты, и разворачивает то, о чём больше не просят. Верх
+    /// области просмотра остаётся на той же строке.
     pub(super) fn set_asked_folds(&mut self, folds: Vec<(usize, usize)>, now: Instant) {
+        let (top_position, row_part) = self.editor.top_position();
         let is_folded = |editor: &Editor, fold: &(usize, usize)| {
             editor.folds().iter().any(|it| (it.head, it.last) == *fold)
         };
+        let mut are_changed = false;
         let old = std::mem::take(&mut self.asked_folds);
         for fold in old.iter().filter(|fold| !folds.contains(fold)) {
             if is_folded(&self.editor, fold) {
                 self.run_keeping_scroll(Command::Fold(fold.0, fold.1), now);
+                are_changed = true;
             }
         }
         for &(head, last) in &folds {
             if !is_folded(&self.editor, &(head, last)) {
                 let rows = 1;
                 self.run_keeping_scroll(Command::FoldTall { head, last, rows }, now);
+                are_changed = true;
             }
         }
         self.asked_folds = folds;
+        if are_changed {
+            let top = self.editor.row_at(top_position) as f64 + row_part;
+            self.shift((0.0, top - self.editor.top()));
+        }
+    }
+
+    /// Состояние показа, с которым файл откроют снова.
+    pub(super) fn view_state(&self) -> Option<FileViewState> {
+        FileViewState::of(&self.editor, &self.asked_folds)
     }
 
     /// Видимые строки свёрток, о которых просили, а команда их развернула.
@@ -933,7 +947,7 @@ impl OpenText {
 
 impl ComputeView<TextViewState> for OpenText {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Option<FileViewState> {
-        FileViewState::of(&self.editor)
+        self.view_state()
     }
 }
 

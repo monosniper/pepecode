@@ -52,7 +52,7 @@ use pepe_ui::draw::parts::DiffTabSpot;
 use points::SincePoint;
 use rows::{Group, Row, files, rows};
 use tab::{Part, Tab};
-use view::{ChangedFiles, FilesSincePoint, InlineHeader};
+use view::{ChangedFiles, FilesSincePoint, InlineHeader, UnfoldedLines};
 
 const SCROLL_DEADLINE: &str = "движение списка изменений";
 
@@ -120,6 +120,7 @@ views_from_state! { Changes {
     texts: TextChanges[path: PathBuf] => {
         Decorations((ComponentId::Changes, path)),
         LineGaps((ComponentId::Changes, path)),
+        UnfoldedLines(path),
     }
     headers: Header[path: PathBuf] => {
         InlineHeader(path),

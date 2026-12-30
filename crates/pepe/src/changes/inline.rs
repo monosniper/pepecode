@@ -10,7 +10,7 @@ use std::{
 
 use pepe_core::{
     Gap, Snapshot,
-    diff::{ExpandedLines, LineChange, line_totals, old_line, unchanged_folds},
+    diff::{LineChange, line_totals, old_line, unchanged_folds},
 };
 use pepe_ui::{
     draw::{
@@ -57,8 +57,6 @@ const OLD_COLORS: &str = "request colors";
 /// Сравнение, показанное в тексте файла.
 pub(super) struct Inline {
     pub(super) diff: Arc<InlineDiff>,
-    /// Развёрнутые строки без изменений.
-    expanded_lines: ExpandedLines,
 }
 
 impl Inline {
@@ -169,14 +167,7 @@ impl Changes {
         let caret = cx.read::<Caret>(path);
         let caret_line = caret.map_or(0, |caret| caret.position.line);
         let folds = unchanged_folds(&changes, line_count, CONTEXT);
-        // Развёрнутое помнится строками прежнего текста: в другом под их номерами другие строки.
-        let mut expanded_lines = (known_text.inline.as_ref())
-            .filter(|inline| {
-                is_same(&inline.diff.old, &old) || inline.diff.old.text() == old.text()
-            })
-            .map_or_else(ExpandedLines::default, |inline| {
-                inline.expanded_lines.clone()
-            });
+        let mut expanded_lines = known_text.expanded_lines.clone();
         let hides_caret = |(head, last): &(usize, usize)| (head + 1..=*last).contains(&caret_line);
         if is_new {
             // Файл открыли на этом месте: оно остаётся видно.
@@ -208,10 +199,8 @@ impl Changes {
         if (known_text.inline.as_ref()).is_none_or(|inline| inline.diff != diff)
             && let Some(known_text) = self.texts.get_mut(path, cx)
         {
-            known_text.inline = Some(Inline {
-                diff,
-                expanded_lines,
-            });
+            known_text.expanded_lines = expanded_lines;
+            known_text.inline = Some(Inline { diff });
         }
         if self.headers.get(path).is_none() {
             self.headers.insert(path.clone(), Header, cx);
@@ -259,18 +248,21 @@ impl Changes {
 
     /// Текст развернул строки без изменений под строкой `head`.
     pub(super) fn handle_unfold(&mut self, path: &PathBuf, head: usize, cx: &mut Cx<Self>) {
-        self.edit_inline(path, cx, |inline| {
+        let Some(known_text) = self.texts.get_mut(path, cx) else {
+            return;
+        };
+        if let Some(inline) = &mut known_text.inline {
             let (unfolded, folds): (Vec<_>, Vec<_>) =
                 (inline.diff.folds.iter()).partition(|fold| fold.0 == head);
             for fold in unfolded {
                 let lines = hidden_old_lines(&inline.diff.changes, fold);
-                inline.expanded_lines.insert(lines);
+                known_text.expanded_lines.insert(lines);
             }
             inline.diff = Arc::new(InlineDiff {
                 folds,
                 ..(*inline.diff).clone()
             });
-        });
+        }
     }
 
     /// F7 и Shift+F7 в файле запроса: к следующему (`step` 1) или прошлому (-1) изменению, а с

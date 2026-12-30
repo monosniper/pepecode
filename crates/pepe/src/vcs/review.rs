@@ -2,7 +2,7 @@
 //! кэша, куда запрос скачан, а рабочая копия не меняется и возвращается, когда запрос закроют.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -29,6 +29,7 @@ use super::{
     REVIEWED, Vcs,
     msg::{PanelView, ReviewContents, VcsMsg},
     offers::{Offer, origin},
+    request_restore::LEFT_REQUEST,
     view::{OpenedRequest, OpenedRequestView, ReviewedCommit, ReviewedFile},
 };
 use crate::{
@@ -42,7 +43,10 @@ use crate::{
     },
     files::view::FileDecorationsView,
     panes::view::ShownFiles,
-    session::msg::SessionMsg,
+    session::{
+        msg::{OpenedReview, SessionMsg},
+        view::SavedReview,
+    },
     status::{msg::Notice, view::StatusParts},
     system::{ReviewCopy, System},
     texts::{
@@ -68,6 +72,12 @@ pub(super) struct Review {
     pub(super) copy: Arc<ReviewCopy>,
     pub(super) files: Arc<Vec<ReviewedFile>>,
     pub(super) commits: Arc<Vec<ReviewedCommit>>,
+    /// Файлы и коммиты прочитаны: пустой список - не ожидание.
+    pub(super) is_read: bool,
+    /// Файлы, которые запрос менял до обновления, начатого при открытии.
+    left_files: BTreeSet<String>,
+    /// Директории, свёрнутые в списке файлов; `None` - список ещё не показывали.
+    pub(super) collapsed_folders: Option<BTreeSet<String>>,
 }
 
 impl Review {
@@ -78,6 +88,9 @@ impl Review {
             copy,
             files: Arc::default(),
             commits: Arc::default(),
+            is_read: false,
+            left_files: BTreeSet::new(),
+            collapsed_folders: None,
         }
     }
 }
@@ -103,6 +116,16 @@ impl ComputeView<StatusParts> for Review {
     }
 }
 
+/// Запрос `request` в копии просмотра `root` для сеанса.
+fn session_review(root: &Path, request: &PreparedRequest) -> OpenedReview {
+    OpenedReview {
+        root: root.to_owned(),
+        link: request.link.clone(),
+        head: request.head.clone(),
+        base: request.base.clone(),
+    }
+}
+
 impl ComputeView<OpenedRequest> for Review {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> OpenedRequestView {
         OpenedRequestView {
@@ -110,9 +133,17 @@ impl ComputeView<OpenedRequest> for Review {
             info: self.request.info.clone(),
             home: self.home.clone(),
             worktree: self.copy.worktree.clone(),
+            link: self.request.link.clone(),
+            head: self.request.head.clone(),
             files: Arc::clone(&self.files),
+            collapsed_folders: self.collapsed_folders.clone(),
         }
     }
+}
+
+/// Встанет ли запрос `request` на место открытого `review` в той же копии просмотра.
+fn is_replaced(review: &Review, request: &PreparedRequest) -> bool {
+    review.request.repository == request.repository && review.request.link != request.link
 }
 
 fn contents(system: &dyn System, root: &Path, base: &str) -> Result<ReviewContents, Failure> {
@@ -257,11 +288,10 @@ impl Vcs {
     pub(super) fn open_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
         // Название спросит обновление открытого запроса.
         cx.cancel(REQUEST_INFO);
+        // Выбранный запрос важнее того, с которым окно закрыли.
+        cx.cancel(LEFT_REQUEST);
         self.remember_request(&request, cx);
-        let is_replaced = |review: &Review| {
-            review.request.repository == request.repository && review.request.link != request.link
-        };
-        if !self.review().is_some_and(is_replaced) {
+        if !(self.review()).is_some_and(|review| is_replaced(review, &request)) {
             return self.lay_out_request(request, cx);
         }
         cx.ask::<UnsavedChanges>(CanSwitchProject, LEFT, move |reply| {
@@ -289,6 +319,9 @@ impl Vcs {
     /// Раскладывает запрос в копии просмотра: своей, если окно её уже занимает.
     pub(super) fn lay_out_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkViewing, cx);
+        if self.review().is_some_and(|it| is_replaced(it, &request)) {
+            cx.send(SessionMsg::LeaveReview);
+        }
         self.laid_out_request = Some(request.clone());
         let holder = self.review().or(self.pending_review.as_ref());
         let current = holder.map(|review| Arc::clone(&review.copy));
@@ -320,24 +353,24 @@ impl Vcs {
             Err(error) => {
                 self.tell_request_refusal(error.of(UiText::RequestNotOpened), cx);
                 self.laid_out_request = None;
+                cx.send(SessionMsg::KeepReview);
 
                 return;
             }
         };
         if self.root == copy.worktree && self.review().is_some() {
             self.replace_request(request, cx);
-            self.laid_out_request = None;
 
-            return;
+            return cx.send(VcsMsg::RequestShown);
         }
         let home = self
             .review()
             .map_or(&self.root, |review| &review.home)
             .clone();
-        let root = copy.worktree.clone();
+        let opened_review = session_review(&copy.worktree, &request);
         self.pending_review = Some(Review::new(request, home, copy));
-        cx.send(SessionMsg::OpenReview(root));
-        self.laid_out_request = None;
+        cx.send(SessionMsg::OpenReview(opened_review));
+        cx.send(VcsMsg::RequestShown);
     }
 
     /// Копия, открытая в этом окне, переключена на `request`: файлы на диске уже его.
@@ -349,9 +382,14 @@ impl Vcs {
         if is_unseen {
             let paths = cx.ids::<Text>().cloned().collect();
             cx.send(TextsMsg::CloseDiscarding { paths });
+            cx.send(SessionMsg::ReplaceReview(session_review(
+                &self.root, &request,
+            )));
             self.forget_checks(cx);
             self.request_panel.remove(&(), cx);
             self.request_tabs.remove(&(), cx);
+        } else {
+            cx.send(SessionMsg::KeepReview);
         }
         self.forget_new_commits(cx);
         let new = request.head.clone();
@@ -362,6 +400,8 @@ impl Vcs {
         // Тот же запрос открыт снова: прежние файлы и коммиты видны, пока не прочитаны новые.
         if is_unseen {
             (review.files, review.commits) = (Arc::default(), Arc::default());
+            (review.is_read, review.collapsed_folders) = (false, None);
+            review.left_files.clear();
         }
         self.files_replaced(old, new, cx);
         self.review_changed(cx);
@@ -430,7 +470,14 @@ impl Vcs {
         let Some(review) = self.review.get_mut(&(), cx) else {
             return;
         };
-        (review.files, review.commits) = (Arc::new(contents.files), Arc::new(contents.commits));
+        let old_files = std::mem::replace(&mut review.files, Arc::new(contents.files));
+        review.commits = Arc::new(contents.commits);
+        review.is_read = true;
+        if self.closes_left_files {
+            review
+                .left_files
+                .extend(old_files.iter().map(|it| it.file.path.clone()));
+        }
         let statuses =
             (review.files.iter()).map(|it| (self.root.join(&it.file.path), it.file.status));
         let decorations = FileDecorationsView::Git {
@@ -443,11 +490,67 @@ impl Vcs {
         }
         self.publish_request_tabs(cx);
         self.update_panel_rows(cx);
-        // Запрос только что открыли: видны его изменения и первый из файлов.
-        if std::mem::take(&mut self.has_unseen_review) {
-            self.show_request_panel(PanelView::Files, false, cx);
-            self.open_neighbour_file(None, 1, cx);
+        self.show_opened_request(cx);
+    }
+
+    /// Запрос только что открыли: видно то, на чём его оставили, а если его не смотрели или вкладок
+    /// не осталось - изменения и первый из файлов. Ждёт и ответа git, и сеанса.
+    pub(super) fn show_opened_request(&mut self, cx: &mut Cx<Self>) {
+        self.close_left_files(cx);
+        let review = self.review().filter(|review| review.is_read);
+        let saved_review = cx.read::<SavedReview>(&()).filter(|saved_review| {
+            review.is_some_and(|review| review.request.link == saved_review.link)
+        });
+        let Some(saved_review) = saved_review.filter(|_| self.has_unseen_review).cloned() else {
+            return;
+        };
+        self.has_unseen_review = false;
+        if let Some(review) = self.review.get_mut(&(), cx) {
+            review.collapsed_folders = saved_review.collapsed_folders;
         }
+        if !saved_review.has_tabs {
+            self.show_request_panel(PanelView::Files, false, cx);
+
+            return self.open_neighbour_file(None, 1, cx);
+        }
+        if let Some(view) = saved_review.panel {
+            let shown_name = saved_review.shown_path.as_deref();
+            let shown_name = shown_name.and_then(|path| self.name_in_request(path));
+            self.restore_request_panel(view, shown_name, cx);
+        }
+    }
+
+    /// Имя файла `path` в запросе; `None` - он лежит вне копии просмотра.
+    fn name_in_request(&self, path: &Path) -> Option<String> {
+        let name = path.strip_prefix(&self.root).ok()?;
+
+        Some(name.to_string_lossy().into_owned())
+    }
+
+    /// Запрос открыли прежним и сразу обновили: закрывает вкладки файлов, которых в нём больше нет.
+    /// Ждёт и нового списка файлов, и вкладок сеанса.
+    fn close_left_files(&mut self, cx: &mut Cx<Self>) {
+        let review = self.review().filter(|review| review.is_read);
+        let saved_review = cx.read::<SavedReview>(&());
+        let Some((review, saved_review)) = review.zip(saved_review) else {
+            return;
+        };
+        if !self.closes_left_files {
+            return;
+        }
+        let known_files = review.left_files.iter().map(|name| self.root.join(name));
+        let mut left_files: BTreeSet<PathBuf> = known_files.collect();
+        left_files.extend(saved_review.changed_tabs.iter().cloned());
+        for file in review.files.iter() {
+            let path = self.root.join(&file.file.path);
+            match file.file.status {
+                GitStatus::Deleted => _ = left_files.insert(path),
+                _ => _ = left_files.remove(&path),
+            }
+        }
+        self.closes_left_files = false;
+        let paths = left_files.into_iter().collect();
+        cx.send(TextsMsg::CloseDiscarding { paths });
     }
 
     /// F7 на последнем изменении файла `path`: открывает следующий (`step` 1) или прошлый (-1)

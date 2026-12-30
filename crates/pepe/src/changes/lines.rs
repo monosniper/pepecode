@@ -8,7 +8,7 @@ use std::{
 
 use pepe_core::{
     Buffer, FileEncoding, Gap, Snapshot, TAB_WIDTH, TextPosition,
-    diff::{self, LineChange},
+    diff::{self, ExpandedLines, LineChange},
 };
 use pepe_lib::{
     infra::failure::Failure,
@@ -22,7 +22,8 @@ use pepe_ui::{
 use super::{
     Changes,
     inline::Inline,
-    msg::{ChangesMsg, OldText},
+    msg::{ChangesMsg, OldText, ReadOldText},
+    view::{UnfoldedLines, UnfoldedLinesView},
 };
 use crate::{
     exec::{
@@ -30,7 +31,8 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
-    system::GitOutput,
+    session::view::SavedReview,
+    system::{GitOutput, System},
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
         view::{Caret, Decorations, Journal, LineGaps, LineGapsView, Text},
@@ -43,6 +45,33 @@ use crate::{
 const OLD_TEXT: &str = "old text";
 const COMPARISON: &str = "comparison";
 const OLD_BLAMES: &str = "old blame";
+
+/// Прежний текст, к строкам которого относится развёрнутое.
+enum UnfoldedIn {
+    Text(Snapshot),
+    /// Файл в коммите прошлого просмотра.
+    Commit(String),
+}
+
+/// Что прочитано из репозитория: `name` - `коммит:путь`.
+fn read_old_text(
+    system: &dyn System,
+    (toplevel, name): (&Path, &str),
+    (file, encoding): (&Path, FileEncoding),
+) -> Result<OldText, Failure> {
+    Ok(match system.git_object(toplevel, name)? {
+        Object::Bytes(bytes) => {
+            let buffer = Buffer::decoded(file, &bytes, Some(encoding));
+
+            match buffer.is_supported() {
+                true => OldText::Known(buffer.snapshot()),
+                false => OldText::Unreadable,
+            }
+        }
+        Object::Missing => OldText::Missing,
+        Object::TooLarge => OldText::Unreadable,
+    })
+}
 
 /// Изменения одного открытого текста.
 pub(super) struct TextChanges {
@@ -64,11 +93,31 @@ pub(super) struct TextChanges {
     pub(super) card: Option<(usize, usize)>,
     /// Сравнение, показанное прямо в тексте: только у запроса на слияние.
     pub(super) inline: Option<Inline>,
+    /// Развёрнутые строки без изменений: номера в `compared_old`, а пока его нет, в прежнем тексте
+    /// прошлого просмотра.
+    pub(super) expanded_lines: ExpandedLines,
+    /// Коммит прошлого просмотра; `None` - файл в нём не показывали.
+    saved_base: Option<String>,
+    /// Чем `old` отличается от текста, к которому относятся `expanded_lines`, пока он не сравнён.
+    old_shift: Vec<LineChange>,
     /// Авторы строк прежнего текста: нужны только сравнению прямо в тексте.
     pub(super) old_blames: CommittedBlames,
 }
 
 impl TextChanges {
+    /// С каким текстом сверить новый прежний текст, чтобы развёрнутое осталось развёрнутым; `None` -
+    /// сверять незачем.
+    fn unfolded_in(&self) -> Option<UnfoldedIn> {
+        if let Some(compared_old) = &self.compared_old {
+            return (self.inline.is_some()).then(|| UnfoldedIn::Text(compared_old.clone()));
+        }
+        let (commit, name) = self.source.0.split_once(':')?;
+        let saved_base = self.saved_base.as_ref().filter(|base| *base != commit)?;
+
+        (!self.expanded_lines.ranges().is_empty())
+            .then(|| UnfoldedIn::Commit(format!("{saved_base}:{name}")))
+    }
+
     /// Файл прежнего текста, с которым найдены изменения; `None` - прежний текст вот-вот сменится.
     fn compared_file(&self, toplevel: PathBuf) -> Option<CommittedFile> {
         let is_same_old = match (&self.old, &self.compared_old) {
@@ -83,6 +132,17 @@ impl TextChanges {
             toplevel,
             commit: commit.to_owned(),
             name: name.to_owned(),
+        })
+    }
+}
+
+impl ComputeView<UnfoldedLines> for TextChanges {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Option<UnfoldedLinesView> {
+        let (base, _) = self.source.0.split_once(':')?;
+
+        self.inline.is_some().then(|| UnfoldedLinesView {
+            base: base.to_owned(),
+            lines: self.expanded_lines.clone(),
         })
     }
 }
@@ -204,6 +264,7 @@ impl Changes {
             text.snapshot.line_count(),
         );
         let Some(known_text) = self.texts.get(path) else {
+            let saved = (cx.read::<SavedReview>(&())).and_then(|it| it.unfolded.get(path));
             let changes = TextChanges {
                 source,
                 old: None,
@@ -215,6 +276,9 @@ impl Changes {
                 is_first: true,
                 card: None,
                 inline: None,
+                expanded_lines: saved.map_or_else(ExpandedLines::default, |it| it.lines.clone()),
+                saved_base: saved.map(|it| it.base.clone()),
+                old_shift: Vec::new(),
                 old_blames: CommittedBlames::default(),
             };
             self.texts.insert(path.clone(), changes, cx);
@@ -269,22 +333,26 @@ impl Changes {
             return;
         };
         let (toplevel, source) = (compared_commit.toplevel, changes.source.clone());
+        let unfolded_in = changes.unfolded_in();
         let file = path.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let (name, encoding) = source;
+            let read = |name: &str| read_old_text(system, (&toplevel, name), (&file, encoding));
+            let text = read(&name)?;
+            // Без текста, к которому относится развёрнутое, оно остаётся под прежними номерами.
+            let unfolded_in = unfolded_in.and_then(|it| match it {
+                UnfoldedIn::Text(text) => Some(text),
+                UnfoldedIn::Commit(name) => match read(&name) {
+                    Ok(OldText::Known(text)) => Some(text),
+                    _ => None,
+                },
+            });
+            let shift = match (&unfolded_in, &text) {
+                (Some(unfolded_in), OldText::Known(text)) => diff::line_changes(unfolded_in, text),
+                _ => Vec::new(),
+            };
 
-            Ok(match system.git_object(&toplevel, &name)? {
-                Object::Bytes(bytes) => {
-                    let buffer = Buffer::decoded(&file, &bytes, Some(encoding));
-
-                    match buffer.is_supported() {
-                        true => OldText::Known(buffer.snapshot()),
-                        false => OldText::Unreadable,
-                    }
-                }
-                Object::Missing => OldText::Missing,
-                Object::TooLarge => OldText::Unreadable,
-            })
+            Ok(ReadOldText { text, shift })
         });
         let (path, source) = (path.clone(), changes.source.0.clone());
         let slot = RequestSlot::for_file(OLD_TEXT, &path);
@@ -299,7 +367,7 @@ impl Changes {
         &mut self,
         path: PathBuf,
         source: String,
-        answer: Answer<Result<OldText, Failure>>,
+        answer: Answer<Result<ReadOldText, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let is_wanted = (self.texts.get(&path)).is_some_and(|it| it.source.0 == source);
@@ -309,7 +377,7 @@ impl Changes {
         match answer {
             Answer::Cached(Ok(old)) | Answer::Fresh(Ok(old)) => {
                 if let Some(changes) = self.texts.get_mut(&path, cx) {
-                    changes.old = Some(old);
+                    (changes.old, changes.old_shift) = (Some(old.text), old.shift);
                 }
                 self.compare(&path, cx);
             }
@@ -443,6 +511,10 @@ impl Changes {
             && let Some(changes) = self.texts.get_mut(&path, cx)
         {
             (changes.changes, changes.is_first) = (Arc::new(line_changes), false);
+            if !is_same_old {
+                let shift = std::mem::take(&mut changes.old_shift);
+                changes.expanded_lines = changes.expanded_lines.moved(&shift);
+            }
             changes.compared_old = Some(old);
         }
         self.sync_inline(&path, cx);
@@ -454,13 +526,14 @@ impl Changes {
     }
 
     /// У запроса на слияние курсор показанного файла, если его ещё не двигали, переходит на первое
-    /// изменение.
+    /// изменение. Файл, который показывали в прошлом просмотре, открывается на своём месте.
     fn show_first_change(&self, path: &PathBuf, cx: &mut Cx<Self>) {
         let start = TextPosition { line: 0, column: 0 };
         let is_review = (cx.read::<ComparedCommit>(&())).is_some_and(|it| it.is_review);
         let is_shown = Self::shown_path(cx).as_ref() == Some(path);
         let is_untouched = (cx.read::<Caret>(path)).is_some_and(|caret| caret.position == start);
-        let first = self.texts.get(path).and_then(|it| it.changes.first());
+        let known_text = self.texts.get(path).filter(|it| it.saved_base.is_none());
+        let first = known_text.and_then(|it| it.changes.first());
         let Some(change) = first.filter(|_| is_review && is_shown && is_untouched) else {
             return;
         };

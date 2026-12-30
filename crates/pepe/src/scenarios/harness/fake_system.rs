@@ -1007,6 +1007,14 @@ impl System for FakeSystem {
         info
     }
 
+    fn is_request_closed(
+        &self,
+        request: &crate::system::MergeRequest,
+        _: &str,
+    ) -> Result<Option<bool>, crate::system::InfoRefusal> {
+        self.state().git.is_closed(request)
+    }
+
     fn request_head(
         &self,
         _: Option<&Path>,

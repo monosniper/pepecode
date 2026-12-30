@@ -282,8 +282,11 @@ impl Vcs {
             cx.tell(UiText::WorkViewing, Phrase::RequestIsFresh(fresh.number));
         }
         let new = fresh.head.clone();
+        let closes_left_files = !is_asked && old.head != new;
+        self.closes_left_files |= closes_left_files;
         if let Some(review) = self.review.get_mut(&(), cx) {
             review.request = fresh;
+            review.is_read &= !closes_left_files;
         }
         self.files_replaced(old.head, new, cx);
         self.review_changed(cx);
@@ -301,6 +304,7 @@ impl Vcs {
             cx.cancel(slot);
         }
         self.freshness = Freshness::default();
+        (self.closes_left_files, self.awaited_file) = (false, None);
         self.forget_new_commits(cx);
     }
 }

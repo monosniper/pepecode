@@ -68,7 +68,7 @@ fn scenario_settings(command: &str) -> Box<Settings> {
 pub struct Harness {
     pub exec: Exec,
     pub system: Arc<FakeSystem>,
-    is_order_reversed: bool,
+    pub is_order_reversed: bool,
     /// Точка прошлого щелчка.
     last_press: Option<Point>,
 }
