@@ -672,7 +672,7 @@ mod tests {
             make_special(&job.from.join("inner/s")).unwrap();
             let mut steps = Vec::new();
             let error = transfer_one(&job, true, &mut steps, &trash).unwrap_err();
-            assert_eq!(error.detail.as_deref(), Some(ERROR));
+            assert_eq!(error.to_string(), ERROR);
             assert_eq!(fs::read_to_string(&job.to).unwrap(), "old");
             assert_eq!(steps, []);
             // Корзина не вернула файл сразу: его вернёт отмена.
@@ -681,7 +681,7 @@ mod tests {
                 ..trash
             };
             let error = transfer_one(&job, true, &mut steps, &closed_trash).unwrap_err();
-            assert_eq!(error.detail.as_deref(), Some(ERROR));
+            assert_eq!(error.to_string(), ERROR);
             assert!(!job.to.exists(), "остаток копии удалён");
             let trash = FolderTrash {
                 place: job.to.clone(),
