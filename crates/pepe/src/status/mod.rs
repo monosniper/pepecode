@@ -402,13 +402,13 @@ impl Component for Status {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            // Ввод в окошке поверх затемнения - ответ на другое, а в самой строке им открывают
-            // подробности сообщения.
+            // В самой строке открывают подробности сообщения. Ответ окошку поверх затемнения может
+            // начать новую работу, но сам - ещё не другое дело: ошибка остаётся.
             Event::Exec(ExecEvent::UserInput(input))
-                if input.is_work_beyond(ComponentId::Status) =>
+                if input.is_action_beyond(ComponentId::Status) =>
             {
                 self.is_notice_past = true;
-                if self.notice_ends_at.is_none() {
+                if input.uncovered_area.is_some() && self.notice_ends_at.is_none() {
                     self.clear_notice(cx);
                 }
             }

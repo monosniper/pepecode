@@ -273,10 +273,10 @@
 +self.scroll.position = row as f64;
      }
 
-# popups.6.49 клавиша в окошке снимает ошибку строки статуса
-@ exec/input/keys.rs
--        self.announce_user_input(kind, Some(self.key_target()));
-+        self.announce_user_input(kind, Some(crate::exec::view::EDITOR));
+# popups.6.49 ответ окошку снимает ошибку строки статуса
+@ status/mod.rs
+-                if input.uncovered_area.is_some() && self.notice_ends_at.is_none() {
++                if self.notice_ends_at.is_none() {
 
 # popups.6.50 затемнение ошибку строки статуса не бережёт
 @ exec/area_stack.rs

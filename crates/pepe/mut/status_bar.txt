@@ -41,7 +41,7 @@
 
 # status_bar.7.08 ошибка переживает действие пользователя
 @ status/mod.rs
-                 if self.notice_ends_at.is_none() {
+                 if input.uncovered_area.is_some() && self.notice_ends_at.is_none() {
 -                    self.clear_notice(cx);
                  }
 
@@ -281,3 +281,8 @@
 @ status/mod.rs
 -        self.output.remove(&(), cx);
          self.last_detail = None;
+
+# status_bar.9.09 работа, начатая ответом окошку, сообщения не убирает
+@ exec/component.rs
+-        is_action && area.is_none_or(|area| area.component != component)
++        is_action && area.is_some_and(|area| area.component != component)

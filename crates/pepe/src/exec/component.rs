@@ -143,13 +143,13 @@ impl UserInput {
         matches!(self.kind, UserInputKind::Key | UserInputKind::Modifier)
     }
 
-    /// Взялся ли пользователь за что-то в окне помимо того, чем занят компонент `component`.
-    /// Прокрутка и ответ окошку - не новое дело.
-    pub fn is_work_beyond(&self, component: ComponentId) -> bool {
+    /// Действует ли пользователь где-то кроме областей компонента `component`. Прокрутка - не
+    /// действие.
+    pub fn is_action_beyond(&self, component: ComponentId) -> bool {
         let is_action = matches!(self.kind, UserInputKind::Key | UserInputKind::Press);
         let area = self.uncovered_area.as_ref();
 
-        is_action && area.is_some_and(|area| area.component != component)
+        is_action && area.is_none_or(|area| area.component != component)
     }
 }
 
