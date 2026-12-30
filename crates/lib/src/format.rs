@@ -160,9 +160,10 @@ fn message_of(output: &str) -> &str {
     without_place.map_or(message, |(message, _)| message)
 }
 
-fn error_of(output: &ProcessOutput) -> FormatError {
+fn error_of(output: &ProcessOutput<Vec<u8>>) -> FormatError {
+    let own_output = String::from_utf8_lossy(&output.output);
     let text = match output.error_output.trim().is_empty() {
-        true => &output.output,
+        true => &*own_output,
         false => &output.error_output,
     };
     let reason: Wording = match output.code {
@@ -175,6 +176,17 @@ fn error_of(output: &ProcessOutput) -> FormatError {
         line: line_of(text),
         output: text.trim_end().to_owned(),
     }
+}
+
+/// Отформатированный текст из вывода программы `output` вместо `text`. Пустой вывод и вывод не в
+/// UTF-8 текстом не становятся: первый стёр бы его, а второй испортил бы буквы.
+fn formatted_text(output: Vec<u8>, text: &str) -> Result<String, FormatError> {
+    let formatted = String::from_utf8(output).map_err(|_| UiText::FormatNotUtf8)?;
+    if formatted.trim().is_empty() && !text.trim().is_empty() {
+        return Err(UiText::FormatNoOutput.into());
+    }
+
+    Ok(formatted)
 }
 
 /// Каталоги от каталога файла `path` до корня проекта `root`; без проекта - только первый.
@@ -305,7 +317,7 @@ fn run_formatter(
     let run = |file: &Path, input: Option<&str>| {
         let arguments = arguments(program, job, file);
         let directory = work_directory(program, job);
-        let result = process::run(location, &arguments, directory, input, LOCAL_TIMEOUT)?;
+        let result = process::run_for_bytes(location, &arguments, directory, input, LOCAL_TIMEOUT)?;
         let has_failed = (program.failure).is_some_and(|words| result.error_output.contains(words));
 
         match result.success && !has_failed {
@@ -314,7 +326,7 @@ fn run_formatter(
         }
     };
     match program.input {
-        FormatterInput::Stdin => run(path, Some(text)),
+        FormatterInput::Stdin => formatted_text(run(path, Some(text))?, text),
         FormatterInput::Copy => {
             let directory = CopyDirectory::create()?;
             // Имя у копии прежнее: на него смотрят правила программы.
@@ -322,7 +334,7 @@ fn run_formatter(
             fs::write(&copy, text)?;
             run(&copy, None)?;
 
-            Ok(fs::read_to_string(&copy)?)
+            formatted_text(fs::read(&copy)?, text)
         }
     }
 }
@@ -343,10 +355,11 @@ pub fn format(job: &FormatJob, home: &Path) -> Result<String, FormatError> {
             let words = shell::command(command.as_ref())?;
             let (program, arguments) = (&words[0], &words[1..]);
             let input = Some(text.as_str());
-            let result = process::run(program, arguments, path.parent(), input, LOCAL_TIMEOUT)?;
+            let result =
+                process::run_for_bytes(program, arguments, path.parent(), input, LOCAL_TIMEOUT)?;
 
             match result.success {
-                true => Ok(result.output),
+                true => formatted_text(result.output, &text),
                 false => Err(error_of(&result)),
             }
         }
@@ -562,6 +575,29 @@ mod tests {
         );
         let silent = command("exit 3").unwrap_err();
         assert_eq!(silent.failure, Phrase::ExitCode(3).into());
+    }
+
+    /// Команда, которая правит сам файл, ничего не печатает, а вывод бывает и не текстом.
+    #[test]
+    fn output_that_is_not_the_text_does_not_replace_it() {
+        let root = TempDir::new("format-output");
+        let format = |text: &str, command: &str| {
+            format(
+                &job(&root, "a.go", text, FormatSource::Command(command.into())),
+                &root,
+            )
+        };
+        let failure = |text: UiText| Err(FormatError::from(text));
+        for silent in ["true", "cat > {file}", "echo"] {
+            assert_eq!(
+                format("a", silent),
+                failure(UiText::FormatNoOutput),
+                "{silent}"
+            );
+        }
+        assert_eq!(format(" \n", "true"), Ok(String::new()), "стирать нечего");
+        let cp1251 = r"printf '\357\360\350'";
+        assert_eq!(format("a", cp1251), failure(UiText::FormatNotUtf8));
     }
 
     #[test]

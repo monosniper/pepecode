@@ -566,6 +566,8 @@ done
         UiText::RequestNotRefreshed => "MR not refreshed",
         UiText::NoCacheDir => "cache folder not found: HOME is not set",
         UiText::ProcessKilled => "the program was killed by a signal",
+        UiText::FormatNoOutput => "the program printed nothing",
+        UiText::FormatNotUtf8 => "the program output is not UTF-8",
         UiText::NoProject => "No folder is open",
         UiText::CacheNoParent => "the cache folder has no parent",
         UiText::GhNotInstalled => "gh is not installed",

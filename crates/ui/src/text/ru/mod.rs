@@ -568,6 +568,8 @@ done
         UiText::RequestNotRefreshed => "MR не обновлён",
         UiText::NoCacheDir => "не найдена директория кэша: не задан HOME",
         UiText::ProcessKilled => "программу прервал сигнал",
+        UiText::FormatNoOutput => "программа ничего не вывела",
+        UiText::FormatNotUtf8 => "вывод программы не в UTF-8",
         UiText::NoProject => "директория не открыта",
         UiText::CacheNoParent => "у директории кэша нет родителя",
         UiText::GhNotInstalled => "gh не установлен",

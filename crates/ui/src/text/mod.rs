@@ -183,6 +183,8 @@ define_texts! {
     FormatOff,
     FormatterChoice,
     FormatSourceLabel,
+    FormatNoOutput,
+    FormatNotUtf8,
     SetUp,
     OnSave,
     Collapse,
