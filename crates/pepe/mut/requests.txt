@@ -133,7 +133,7 @@
          let head = match answer {
 +        self.freshness.step = None;
 
-# requests.27 закрытый запрос оставляет проверку
+# requests.27 закрытый запрос оставляет начатое обновление
 @ vcs/review.rs
          self.request_tabs.remove(&(), cx);
 -        self.forget_checks(cx);

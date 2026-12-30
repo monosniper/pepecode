@@ -248,6 +248,22 @@ fn closed_request_is_not_checked() {
     });
 }
 
+/// Запрос закрыли, пока он обновлялся: об отказе говорить уже не о чем.
+#[test]
+fn refresh_of_a_closed_request_is_forgotten() {
+    both_reviews(|h| {
+        h.git(|git| git.prepared = Some(Err("нет связи".into())));
+        refresh_by_command(h);
+        let works = h.run_works();
+        h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
+        h.settle();
+        h.finish(works);
+        h.settle();
+        assert!(h.see::<OpenedRequest>(&()).is_none());
+        assert!(!h.is_visible(&TOASTS_AREA));
+    });
+}
+
 /// Пока сервер не ответил, второй раз его не спрашивают.
 #[test]
 fn checks_go_one_at_a_time() {
