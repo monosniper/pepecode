@@ -125,13 +125,7 @@ fn matches(mask: &str, name: &str) -> bool {
     let mut alternatives = Vec::new();
     expand(mask, &mut alternatives);
 
-    // `/**/` подходит и одной косой черте: между каталогами может не быть ни одного.
-    let direct_paths: Vec<String> = (alternatives.iter())
-        .filter(|alternative| alternative.contains("/**/"))
-        .map(|alternative| alternative.replace("/**/", "/"))
-        .collect();
-
-    alternatives.iter().chain(&direct_paths).any(|alternative| {
+    alternatives.iter().any(|alternative| {
         let (mask, name) = match alternative.contains('/') {
             true => (alternative.trim_start_matches('/'), name),
             false => (
@@ -227,12 +221,26 @@ fn split_options(inner: &str) -> Vec<String> {
 
 /// Подходит ли маске без фигурных скобок текст `name`: `*` - любые символы, кроме `/`, `**` -
 /// любые, `?` - один, кроме `/`, `[ab]`, `[a-z]` и `[!ab]` - один из названных или не из них.
+/// `/**/` подходит и одной косой черте: между каталогами может не быть ни одного.
 fn matches_glob(mask: &[char], name: &[char]) -> bool {
     // Какие начала `name` подходят прочитанной части маски.
     let mut matching_prefixes = vec![false; name.len() + 1];
     matching_prefixes[0] = true;
     let mut index = 0;
     while index < mask.len() {
+        if mask[index..].starts_with(&['/', '*', '*', '/']) {
+            // Первая косая черта подошла, а где-то дальше или она же сама - вторая.
+            let mut is_after_slash = false;
+            let mut next_prefixes = vec![false; name.len() + 1];
+            for end in 1..=name.len() {
+                let is_slash = name[end - 1] == '/';
+                is_after_slash |= matching_prefixes[end - 1] && is_slash;
+                next_prefixes[end] = is_after_slash && is_slash;
+            }
+            matching_prefixes = next_prefixes;
+            index += 4;
+            continue;
+        }
         let is_any_path = mask[index..].starts_with(&['*', '*']);
         if mask[index] == '*' {
             for end in 1..=name.len() {
@@ -335,6 +343,12 @@ mod tests {
             ("a/**.rs", "a/c/b.rs", true),
             ("a/**/b.rs", "a/c/d/b.rs", true),
             ("a/**/b.rs", "a/b.rs", true),
+            ("a/**/b/**/c.rs", "a/x/b/c.rs", true),
+            ("a/**/b/**/c.rs", "a/b/x/y/c.rs", true),
+            ("a/**/b/**/c.rs", "a/b/c.rs", true),
+            ("a/**/b/**/c.rs", "a/c.rs", false),
+            ("a/**/b.rs", "ab.rs", false),
+            ("a/**/b.rs", "a/xb.rs", false),
             ("?.rs", "b.rs", true),
             ("?.rs", "bb.rs", false),
             ("[ab].rs", "b.rs", true),
