@@ -10,6 +10,7 @@ use pepe_ui::{
 use super::{
     git_diffs::page_words,
     harness::Harness,
+    resets::hold,
     vcs::{both_repo, git, refresh, words, write},
 };
 use crate::{
@@ -26,7 +27,7 @@ use crate::{
     requirements::msg::RequirementsMsg,
     status::view::STATUS_AREA,
     system::InstallResult,
-    vcs::view::{LfsPointers, LfsPull},
+    vcs::view::{LfsPointers, LfsPull, STATUS_DELAY},
     viewers::view::{LfsStateView, ViewerContent, ViewerContentView, viewer_area},
 };
 
@@ -428,19 +429,56 @@ fn only_shown_folders_are_searched_for_pointers() {
         write(h, "table.md", "обычный\n");
         h.watched_as(&[("table.md", false)]);
         h.settle();
-        h.advance_and_wake(crate::vcs::view::STATUS_DELAY);
+        h.advance_and_wake(STATUS_DELAY);
         h.settle();
         assert!(!known(h, "table.md"));
         assert!(known(h, "img/empty.png"));
         write(h, "img/new.png", POINTER);
         h.watched(&["img/new.png"]);
         h.settle();
-        h.advance_and_wake(crate::vcs::view::STATUS_DELAY);
+        h.advance_and_wake(STATUS_DELAY);
         h.settle();
         assert!(known(h, "img/new.png"));
         h.click_row("img");
         h.settle();
         assert!(!known(h, "img/new.png"));
+    });
+}
+
+/// Репозиторий пропал - каталог `.git` унесли: указателей больше нет сразу, а не после следующего
+/// известия, и запоздавший ответ о них ничего не возвращает.
+#[test]
+fn pointers_are_forgotten_with_the_repository() {
+    both_repo(FILES, |h| {
+        let is_marked = |h: &Harness| shows(h, &TREE, t(UiText::LfsRowMark));
+        let (git_dir, moved_dir) = (h.path(".git"), h.path("унесли"));
+        refresh(h);
+        assert!(is_marked(h));
+        // О пропаже узнаёт вопрос о ветках: окно снова получило фокус.
+        std::fs::rename(&git_dir, &moved_dir).unwrap();
+        h.return_to_window();
+        h.check();
+        assert_eq!(h.see::<LfsPointers>(&()), None);
+        assert!(!is_marked(h));
+
+        std::fs::rename(&moved_dir, &git_dir).unwrap();
+        h.return_to_window();
+        h.settle();
+        assert!(is_marked(h), "репозиторий вернулся");
+        // Пока ищут новый указатель, репозиторий снова пропадает.
+        write(h, "new.md", POINTER);
+        h.watched(&["new.md"]);
+        h.settle();
+        h.advance_and_wake(STATUS_DELAY);
+        let search = hold(h, "lfs-pointers");
+        std::fs::rename(&git_dir, &moved_dir).unwrap();
+        h.return_to_window();
+        h.settle();
+        let found = search.run(&*h.system);
+        h.finish(vec![found]);
+        h.settle();
+        assert_eq!(h.see::<LfsPointers>(&()), None);
+        assert!(!is_marked(h));
     });
 }
 

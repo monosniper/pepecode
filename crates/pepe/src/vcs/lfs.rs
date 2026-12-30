@@ -117,12 +117,23 @@ fn replace_pointer(
 }
 
 impl Vcs {
+    /// Ищут ли в проекте указатели: без репозитория и в запросе на слияние - нет.
+    fn searches_lfs_pointers(&self) -> bool {
+        self.has_project() && self.local_branches.has_repo() && self.review().is_none()
+    }
+
+    /// Убирает указатели, если искать их больше негде: репозиторий пропал.
+    pub(super) fn drop_unsearched_pointers(&mut self, cx: &mut Cx<Self>) {
+        if !self.searches_lfs_pointers() {
+            self.lfs_pointers.remove(&(), cx);
+        }
+    }
+
     /// Ищет указатели в корне проекта и в раскрытых директориях: во всех заново или, с `only_new`,
     /// только в тех, где ещё не искали.
     pub(super) fn ask_lfs_pointers(&mut self, only_new: bool, cx: &mut Cx<Self>) {
-        let has_repo = self.has_project() && self.local_branches.has_repo();
-        if !has_repo || self.review().is_some() {
-            _ = self.lfs_pointers.remove(&(), cx);
+        self.drop_unsearched_pointers(cx);
+        if !self.searches_lfs_pointers() {
             return;
         }
         let expanded = cx.read::<ExpandedFolders>(&()).into_iter().flatten();
@@ -168,6 +179,10 @@ impl Vcs {
         else {
             return;
         };
+        // Пока указатели искали, репозиторий мог пропасть.
+        if !self.searches_lfs_pointers() {
+            return;
+        }
         let is_shown = folder == self.root
             || (cx.read::<ExpandedFolders>(&())).is_some_and(|folders| folders.contains(&folder));
         let known = self.lfs_pointers.get(&()).map(|found| &found.by_folder);
