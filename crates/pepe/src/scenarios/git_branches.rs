@@ -566,6 +566,53 @@ fn unmerged_branch_is_deleted_only_after_consent() {
     });
 }
 
+/// Две ветки на одном коммите удалили подряд: вторая ждала очереди и стала единственной с ним.
+#[test]
+fn last_branch_with_its_commits_is_kept() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "-b", "alone"]);
+        commit(h, "a.txt", "1\n", "один");
+        git(h, &["branch", "twin"]);
+        git(h, &["checkout", "-q", "trunk"]);
+        refresh(h);
+        press(h, "Ctrl+Shift+B");
+        h.type_in("alone");
+        press(h, "Right");
+        h.click_label(&MENU, t(UiText::Delete));
+        let checked_deletion = h.run_works();
+        h.finish(checked_deletion);
+        git(h, &["branch", "-D", "twin"]);
+        h.settle();
+        assert!(git_output(h, &["branch"]).contains("alone"));
+        let reason = t(UiText::BranchBecameTheOnlyOne);
+        assert!(h.notice().is_some_and(|(text, _)| text.contains(reason)));
+    });
+}
+
+/// Проверка перед удалением относится к ветке своего проекта: в другом такая же остаётся.
+#[test]
+fn deletion_is_not_carried_to_another_project() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "лишняя"]);
+        let other_root = h.path("другой");
+        git(h, &["clone", "-q", ".", "другой"]);
+        git(h, &["-C", "другой", "branch", "лишняя"]);
+        refresh(h);
+        press(h, "Ctrl+Shift+B");
+        h.type_in("лишняя");
+        press(h, "Right");
+        h.click_label(&MENU, t(UiText::Delete));
+        let checked_deletion = h.run_works();
+        h.exec.set_project(other_root);
+        h.finish(checked_deletion);
+        h.settle();
+        for project in [".", "другой"] {
+            let branches = git_output(h, &["-C", project, "branch"]);
+            assert!(branches.contains("лишняя"), "{project}: {branches}");
+        }
+    });
+}
+
 /// Защищённую ветку не переименовать и не удалить, а открытую - не удалить.
 #[test]
 fn menu_offers_only_what_is_allowed() {
@@ -611,6 +658,27 @@ fn branch_is_merged_into_the_current_one() {
         press(h, "Enter");
         assert_eq!(h.on_disk("a.txt"), "с dev\n");
         assert_eq!(h.notice(), Some((t(UiText::MergeDone), Tone::Done)));
+    });
+}
+
+/// Тег с именем ветки сливаться вместо неё не должен.
+#[test]
+fn branch_is_merged_even_when_a_tag_has_its_name() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "-b", "dev"]);
+        commit(h, "a.txt", "с dev\n", "dev");
+        git(h, &["checkout", "-q", "trunk"]);
+        git(h, &["tag", "dev", "trunk"]);
+        commit(h, "b.txt", "своё\n", "своё");
+        refresh(h);
+        choose(h, t(UiText::MergeItem));
+        h.type_in("dev");
+        press(h, "Enter");
+        assert_eq!(h.on_disk("a.txt"), "с dev\n");
+        assert_eq!(
+            git_output(h, &["log", "-1", "--format=%s"]),
+            "Merge branch 'dev'"
+        );
     });
 }
 

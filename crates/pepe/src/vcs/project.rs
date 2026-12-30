@@ -23,9 +23,9 @@ use pepe_ui::{
 
 use super::{
     LOCAL_BRANCHES, REQUIREMENT_REQUEST, STATUS_DELAY, STATUSES, Vcs,
-    branch_actions::{BRANCH_QUESTION, COMPARED},
+    branch_actions::{BRANCH_MENU, BRANCH_QUESTION, COMPARED, DELETE_CHECK},
     msg::{LocalBranches, VcsMsg},
-    remote::SERVER_COMMITS,
+    remote::{DIALOG, PUSH_PLAN, REMOTE_MENU, SERVER_COMMITS},
     request_restore::LEFT_REQUEST,
     review::LAID_OUT,
     submodules::{colored_names, repository_status},
@@ -119,7 +119,7 @@ impl Vcs {
         self.git_requirement_asked = false;
         self.branches.remove(&(), cx);
         self.branch_form.remove(&(), cx);
-        self.requests.remove(&(), cx);
+        self.close_requests(cx);
         cx.cancel(LAID_OUT);
         cx.cancel(LEFT_REQUEST);
         self.laid_out_request = None;
@@ -132,11 +132,20 @@ impl Vcs {
         self.submodule_watches.clear();
         self.forget_lfs(cx);
         self.forget_remote_branches(cx);
-        cx.cancel(COMPARED);
-        // Вопрос о правках относился к ветке прежнего проекта.
-        cx.cancel(BRANCH_QUESTION);
-        cx.cancel(SERVER_COMMITS);
-        cx.cancel(UPDATE_CHECK);
+        // Проверки, меню и вопросы относились к веткам прежнего проекта.
+        for slot in [
+            COMPARED,
+            BRANCH_MENU,
+            BRANCH_QUESTION,
+            DELETE_CHECK,
+            PUSH_PLAN,
+            SERVER_COMMITS,
+            DIALOG,
+            REMOTE_MENU,
+            UPDATE_CHECK,
+        ] {
+            cx.cancel(slot);
+        }
         self.ask_local_branches(cx);
         self.publish_compared_commit(cx);
         self.ask_review(cx);

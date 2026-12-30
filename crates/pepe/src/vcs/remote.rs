@@ -44,10 +44,10 @@ use crate::{
     system::{Observer, System, UserResult},
 };
 
-const PUSH_PLAN: RequestSlot = RequestSlot::new("push-plan");
+pub(super) const PUSH_PLAN: RequestSlot = RequestSlot::new("push-plan");
 pub(super) const SERVER_COMMITS: RequestSlot = RequestSlot::new("server-commits");
-const DIALOG: RequestSlot = RequestSlot::new("remote-dialog");
-const REMOTE_MENU: RequestSlot = RequestSlot::new("remote-menu");
+pub(super) const DIALOG: RequestSlot = RequestSlot::new("remote-dialog");
+pub(super) const REMOTE_MENU: RequestSlot = RequestSlot::new("remote-menu");
 
 /// Сколько коммитов перечисляет окошко; об остальных говорит последняя строка.
 const MAX_SHOWN_COMMITS: usize = 100;
@@ -520,7 +520,8 @@ impl Vcs {
         // На сервере могло появиться новое с тех пор, как ветку забирали.
         let fetch = fetch_of(remote.clone());
         let pair = RemoteBranch::new(remote, branch);
-        let write = GitWrite::new(move |system, root, _| merge(system, root, &pair.to_string()));
+        let source = MergeSource::remote(&pair);
+        let write = GitWrite::new(move |system, root, _| merge(system, root, &source));
         let write = write
             .shown_as(UiText::WorkMerging)
             .changing_files()
@@ -546,20 +547,22 @@ impl Vcs {
     pub(super) fn apply_commit(&mut self, operation: Operation, hash: String, cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkMerging, cx);
         let write = GitWrite::new(move |system, root, observer| {
-            let arguments = match operation {
-                Operation::Revert => ["revert", "--no-edit", &hash],
-                _ => ["cherry-pick", "--allow-empty", &hash],
+            let (arguments, head) = match operation {
+                Operation::Revert => (["revert", "--no-edit", &hash], "REVERT_HEAD"),
+                _ => (["cherry-pick", "--allow-empty", &hash], "CHERRY_PICK_HEAD"),
             };
             let result = system.git_for_user(root, &arguments, None, observer)?;
             let result = with_conflicts(system, root, result);
             // Повторять нечего: git ждёт, что делать с пустым коммитом, а в ветке уже всё есть.
-            let is_empty = matches!(&result, UserResult::Refused { output, log }
-                if output.is_empty() && !log.contains("error: "));
+            let is_empty = matches!(&result, UserResult::Refused { output, .. } if output.is_empty())
+                && is_stopped_on_empty(system, root, head);
             if is_empty {
                 let skip = [arguments[0], "--skip"];
-                system.git_for_user(root, &skip, None, observer)?;
 
-                return Err(UiText::NothingToApply.into());
+                return match system.git_for_user(root, &skip, None, observer)? {
+                    UserResult::Done { .. } => Err(UiText::NothingToApply.into()),
+                    refusal => Ok(refusal),
+                };
             }
 
             Ok(result)
@@ -761,13 +764,68 @@ fn fetch_of(
     }
 }
 
+/// Ветка, которую сливают в текущую.
+pub(super) struct MergeSource {
+    /// Имя, каким ветку называет пользователь.
+    name: String,
+    /// Полное имя: под коротким git сначала ищет тег.
+    reference: String,
+    /// Сообщение слияния, когда короткое имя значит не эту ветку.
+    message: String,
+}
+
+impl MergeSource {
+    pub(super) fn local(name: &str) -> Self {
+        MergeSource {
+            name: name.to_owned(),
+            reference: format!("refs/heads/{name}"),
+            message: format!("Merge branch '{name}'"),
+        }
+    }
+
+    pub(super) fn remote(branch: &RemoteBranch) -> Self {
+        MergeSource {
+            name: branch.to_string(),
+            reference: branch.reference(),
+            message: format!("Merge remote-tracking branch '{branch}'"),
+        }
+    }
+}
+
 /// Сливает `source` в текущую ветку. Если слияние остановил конфликт, вывод отказа - имена файлов с
 /// конфликтами через нулевой байт.
-pub(super) fn merge(system: &dyn System, root: &Path, source: &str) -> WriteResult {
-    let arguments = ["merge", "--no-edit", source];
+pub(super) fn merge(system: &dyn System, root: &Path, source: &MergeSource) -> WriteResult {
+    let commit_of = |name: &str| {
+        let commit = format!("{name}^{{commit}}");
+        let arguments = ["rev-parse", "--verify", "-q", &commit];
+
+        system.git(root, &arguments, LOCAL_TIMEOUT).ok()
+    };
+    // По короткому имени git сам пишет в сообщении, что и куда слито, но так же может называться
+    // и тег.
+    let is_name_exact = commit_of(&source.name) == commit_of(&source.reference);
+    let arguments = match is_name_exact {
+        true => vec!["merge", "--no-edit", &source.name],
+        false => vec![
+            "merge",
+            "--no-edit",
+            "-m",
+            &source.message,
+            &source.reference,
+        ],
+    };
     let merge_result = system.git_for_user(root, &arguments, None, &Observer::NONE)?;
 
     Ok(with_conflicts(system, root, merge_result))
+}
+
+/// Остановился ли перенос или отмена коммита на том, что записывать нечего: начатое (`head` - файл,
+/// который его помнит) есть, а индекс не отличается от последнего коммита.
+fn is_stopped_on_empty(system: &dyn System, root: &Path, head: &str) -> bool {
+    let is_done = |arguments: &[&str]| system.git(root, arguments, LOCAL_TIMEOUT).is_ok();
+
+    is_done(&["rev-parse", "--verify", "-q", head])
+        && is_done(&["diff", "--cached", "--quiet", "HEAD"])
 }
 
 /// Подставляет в отказ `result` имена файлов с конфликтами.

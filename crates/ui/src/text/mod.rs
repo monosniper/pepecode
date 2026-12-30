@@ -699,6 +699,7 @@ define_texts! {
     MergeAccept,
     RunAction,
     BranchMoved,
+    BranchBecameTheOnlyOne,
     RevertChange,
     NextChange,
     PreviousChange,

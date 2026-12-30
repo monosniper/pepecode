@@ -151,6 +151,30 @@ fn push_shows_the_commits_and_sends_them() {
     });
 }
 
+/// Проект сменили, пока git считал, что отправить: в новом окошко отправки не появляется.
+#[test]
+fn push_of_the_former_project_is_not_offered() {
+    in_both_orders_with_server(|h, _| {
+        commit(h, "a.txt", "1\n", "правка");
+        let other_root = h.path("другой");
+        std::fs::create_dir_all(&other_root).unwrap();
+        git(h, &["-C", "другой", "init", "-q"]);
+        h.key("Ctrl+Shift+K");
+        let push_plan = h.run_works();
+        h.exec.set_project(other_root.clone());
+        h.finish(push_plan);
+        h.settle();
+        assert!(dialog(h).is_none());
+        h.exec.set_project(h.path(""));
+        h.settle();
+        press(h, "Ctrl+Shift+K");
+        assert!(dialog(h).is_some());
+        h.exec.set_project(other_root);
+        h.settle();
+        assert!(dialog(h).is_none(), "и открытое закрывается");
+    });
+}
+
 #[test]
 fn cancelled_push_sends_nothing() {
     in_both_orders_with_server(|h, _| {

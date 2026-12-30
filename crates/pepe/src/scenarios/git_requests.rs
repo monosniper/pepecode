@@ -224,6 +224,29 @@ fn recent_requests_are_found_by_number() {
     });
 }
 
+/// Пока выбранный запрос ищется в кэше, окошко закрыли: открывать его уже не надо.
+#[test]
+fn request_chosen_before_closing_is_not_opened() {
+    both_requests(|h| {
+        h.click_label(&WINDOW_BACKGROUND, t(UiText::CloseRequest));
+        h.settle();
+        press(h, "Ctrl+Shift+M");
+        h.key("Enter");
+        let found_in_cache = h.run_works();
+        h.key("Esc");
+        h.finish(found_in_cache);
+        h.settle();
+        assert_eq!(opened_number(h), None);
+        press(h, "Ctrl+Shift+M");
+        h.key("Enter");
+        let found_in_cache = h.run_works();
+        h.type_in("4");
+        h.finish(found_in_cache);
+        h.settle();
+        assert_eq!(opened_number(h), None, "набрали другое");
+    });
+}
+
 /// Запрос, который тем временем открыли в другом окне, остаётся среди недавних.
 #[test]
 fn requests_of_another_window_stay_recent() {

@@ -27,7 +27,7 @@ use super::{
         WriteResult,
     },
     offers::refused,
-    remote::merge,
+    remote::{MergeSource, merge},
     writes::Purpose,
 };
 use crate::{
@@ -47,10 +47,10 @@ use crate::{
     system::{Observer, System, UserResult},
 };
 
-const BRANCH_MENU: RequestSlot = RequestSlot::new("branch-menu");
+pub(super) const BRANCH_MENU: RequestSlot = RequestSlot::new("branch-menu");
 pub(super) const BRANCH_QUESTION: RequestSlot = RequestSlot::new("branch-question");
 pub(super) const COMPARED: RequestSlot = RequestSlot::new("compared branch");
-const DELETE_CHECK: RequestSlot = RequestSlot::new("branch-delete-check");
+pub(super) const DELETE_CHECK: RequestSlot = RequestSlot::new("branch-delete-check");
 
 /// Варианты окошка о правках.
 const CARRY: usize = 2;
@@ -297,8 +297,8 @@ impl Vcs {
                 CARRY | LEAVE => self.switch(name, remote, false, cx),
                 _ => {}
             },
-            BranchQuestion::Delete { name, hash } if option == 1 => {
-                self.delete_branch(name, hash, cx);
+            BranchQuestion::Delete { name, count, hash } if option == 1 => {
+                self.delete_branch(name, (count, hash), cx);
             }
             BranchQuestion::Delete { .. } => {}
         }
@@ -470,21 +470,11 @@ impl Vcs {
         let root = self.root.clone();
         let checked_name = name.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
+            let count = unique_commits(system, &root, &checked_name)?;
             let reference = format!("refs/heads/{checked_name}");
-            let exclusion = format!("--exclude={checked_name}");
-            let count = [
-                "rev-list",
-                "--count",
-                &reference,
-                "--not",
-                &exclusion,
-                "--branches",
-                "--remotes",
-            ];
-            let count = system.git(&root, &count, LOCAL_TIMEOUT)?;
             let hash = system.git(&root, &["rev-parse", "--short", &reference], LOCAL_TIMEOUT)?;
 
-            Ok((count.trim().parse().unwrap_or(0), hash.trim().to_owned()))
+            Ok((count, hash.trim().to_owned()))
         });
         cx.query(query.in_slot(DELETE_CHECK), move |answer| {
             VcsMsg::DeletionChecked(name.clone(), answer)
@@ -507,7 +497,7 @@ impl Vcs {
             Answer::Failed => return cx.tell_failure(UiText::WorkSwitching, UiText::InternalError),
         };
         if count == 0 {
-            return self.delete_branch(name, hash, cx);
+            return self.delete_branch(name, (count, hash), cx);
         }
         let question = PopupQuestion {
             title: t(UiText::DeleteBranchTitle).into(),
@@ -525,10 +515,13 @@ impl Vcs {
             warning: true,
             ..PopupQuestion::default()
         };
-        self.ask_about_branch(BranchQuestion::Delete { name, hash }, question, cx);
+        let deletion = BranchQuestion::Delete { name, count, hash };
+        self.ask_about_branch(deletion, question, cx);
     }
 
-    fn delete_branch(&mut self, name: String, hash: String, cx: &mut Cx<Self>) {
+    /// Удаляет ветку `name`, пока она стоит на коммите `hash`, а коммитов, которых нет в других, у
+    /// неё не больше `count`.
+    fn delete_branch(&mut self, name: String, (count, hash): (usize, String), cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkSwitching, cx);
         let (branch, expected) = (name.clone(), hash.clone());
         let write = GitWrite::new(move |system, root, observer| {
@@ -537,6 +530,10 @@ impl Vcs {
             let now = system.git(root, &["rev-parse", "--short", &reference], LOCAL_TIMEOUT)?;
             if now.trim() != expected {
                 return Err(UiText::BranchMoved.into());
+            }
+            // Ветку с теми же коммитами могли удалить раньше, пока эта ждала очереди.
+            if unique_commits(system, root, &branch)? > count {
+                return Err(UiText::BranchBecameTheOnlyOne.into());
             }
 
             // Без `-D` git сверялся бы с парой ветки, а она к этому времени проверена.
@@ -599,8 +596,8 @@ impl Vcs {
     pub(super) fn merge_branch(&mut self, branch: &ListedBranch, cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkMerging, cx);
         let source = match &branch.remote {
-            Some(remote) => RemoteBranch::new(remote, &branch.name).to_string(),
-            None => branch.name.clone(),
+            Some(remote) => MergeSource::remote(&RemoteBranch::new(remote, &branch.name)),
+            None => MergeSource::local(&branch.name),
         };
         let write = GitWrite::new(move |system, root, _| merge(system, root, &source));
         let write = write.shown_as(UiText::WorkMerging).changing_files();
@@ -760,4 +757,22 @@ impl Vcs {
             BranchMenuItem::Delete => self.check_deletion(branch.name, cx),
         }
     }
+}
+
+/// Сколько коммитов ветки `name` нет ни в одной другой, своей или с сервера.
+fn unique_commits(system: &dyn System, root: &Path, name: &str) -> Result<usize, Failure> {
+    let reference = format!("refs/heads/{name}");
+    let exclusion = format!("--exclude={name}");
+    let arguments = [
+        "rev-list",
+        "--count",
+        &reference,
+        "--not",
+        &exclusion,
+        "--branches",
+        "--remotes",
+    ];
+    let count = system.git(root, &arguments, LOCAL_TIMEOUT)?;
+
+    Ok(count.trim().parse().unwrap_or(0))
 }

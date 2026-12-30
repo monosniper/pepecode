@@ -318,10 +318,7 @@ impl Vcs {
     /// Открывает окошко, а открытое закрывает. Репозиторий проекту не нужен: запрос скачивается в
     /// кэш. Без проекта и пока переключается ветка, ничего не делает.
     pub(super) fn toggle_requests(&mut self, cx: &mut Cx<Self>) {
-        if self.requests.remove(&(), cx).is_some()
-            || !self.has_project()
-            || self.branch_switch.is_some()
-        {
+        if self.close_requests(cx) || !self.has_project() || self.branch_switch.is_some() {
             return;
         }
         self.opened_count += 1;
@@ -574,6 +571,14 @@ impl Vcs {
         }
     }
 
+    /// Закрывает окошко; `false` - оно и не было открыто. Выбранный в нём запрос, который ещё ищется в
+    /// кэше, уже не открывается.
+    pub(super) fn close_requests(&mut self, cx: &mut Cx<Self>) -> bool {
+        cx.cancel(CACHED);
+
+        self.requests.remove(&(), cx).is_some()
+    }
+
     fn edit_request_list(
         &mut self,
         cx: &mut Cx<Self>,
@@ -612,6 +617,8 @@ impl Vcs {
         let old_text = popup.field.text().to_owned();
         edit(&mut popup.field, cx);
         if popup.field.text() != old_text {
+            // Выбрать успели из прежнего списка.
+            cx.cancel(CACHED);
             self.update_requests(cx);
         }
     }
@@ -641,7 +648,7 @@ impl Vcs {
         };
         match action {
             KeyAction::CommonCancel | KeyAction::GitReview => {
-                _ = self.requests.remove(&(), cx);
+                _ = self.close_requests(cx);
             }
             KeyAction::ListAccept => self.submit_request(cx),
             _ => {
@@ -685,7 +692,7 @@ impl Vcs {
         match input {
             Input::Action(action, _) => self.request_action(action, cx),
             Input::Text(text) => self.edit_request_field(cx, |field, _| field.insert_typed(&text)),
-            Input::Close => _ = self.requests.remove(&(), cx),
+            Input::Close => _ = self.close_requests(cx),
             Input::Pointer {
                 at,
                 button: Button::Left,
@@ -699,7 +706,7 @@ impl Vcs {
                     self.submit_request(cx);
                 }
                 RequestsSpot::Connections => {
-                    self.requests.remove(&(), cx);
+                    self.close_requests(cx);
                     cx.send(SettingsScreenMsg::Toggle { connections: true });
                 }
                 RequestsSpot::Field => {

@@ -460,8 +460,12 @@ pub enum BranchQuestion {
         remote: Option<String>,
         has_leave: bool,
     },
-    /// Удалить ли ветку, чьих коммитов больше нигде нет.
-    Delete { name: String, hash: String },
+    /// Удалить ли ветку, у которой `count` коммитов, каких больше нигде нет.
+    Delete {
+        name: String,
+        count: usize,
+        hash: String,
+    },
 }
 
 /// Ветка в списке окошка.
