@@ -12,6 +12,7 @@ use crate::{
     panes::msg::TabOrder,
     popup::msg::PopupAnswer,
     search::view::RecentScopesView,
+    session::view::SavedReviewView,
     system::RescuedFiles,
 };
 
@@ -21,9 +22,16 @@ pub enum SessionMsg {
     Exit(AfterExit),
     /// Открыть проект `root` в этом окне; о правках прежнего спросит `UnsavedChanges`.
     Open(PathBuf),
-    /// Открыть каталог запроса на слияние `root`: сеанса у него нет, и среди недавних проектов его
-    /// не бывает.
-    OpenReview(PathBuf),
+    /// Открыть запрос на слияние: его сеанс хранится по ссылке, а среди недавних проектов его
+    /// копии просмотра не бывает.
+    OpenReview(OpenedReview),
+    /// Копия просмотра вот-вот переключится на другой запрос: записать сеанс прежнего, пока его
+    /// файлы на месте.
+    LeaveReview,
+    /// Копия просмотра осталась у прежнего запроса.
+    KeepReview,
+    /// В той же копии просмотра теперь другой запрос, а вкладки прежнего закрыты.
+    ReplaceReview(OpenedReview),
     /// `UnsavedChanges` ответил, можно ли сменить проект на `root`.
     SwitchAnswered { root: PathBuf, reply: Reply<bool> },
     /// Прочитан сеанс проекта `root`.
@@ -32,7 +40,11 @@ pub enum SessionMsg {
         answer: Answer<Result<Box<SavedSession>, String>>,
     },
     /// Прочитанный сеанс проекта `root` восстановлен: паника не отбросила отправленное компонентам.
-    Restored(PathBuf),
+    /// Остальное о запросе на слияние - `review`.
+    Restored {
+        root: PathBuf,
+        review: Box<SavedReviewView>,
+    },
     /// Прочитан список недавних проектов: каталог и подпись каждого.
     Recent(Answer<Vec<(PathBuf, String)>>),
     /// После сбоя осталась аварийная копия файлов проекта `root`.
@@ -76,6 +88,16 @@ pub enum SessionMsg {
     },
 }
 
+/// Запрос на слияние, открытый в копии просмотра `root`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenedReview {
+    pub root: PathBuf,
+    pub link: String,
+    /// Последний коммит запроса и ревизия, от которой считаются его изменения.
+    pub head: String,
+    pub base: String,
+}
+
 /// Прочитанный сеанс проекта.
 #[derive(Debug, Default)]
 pub struct SavedSession {
@@ -94,4 +116,6 @@ pub struct SavedSession {
     pub recent_scopes: RecentScopesView,
     /// Места файлов от давних к новым.
     pub file_view_states: Vec<(PathBuf, FileViewState)>,
+    /// Остальное о запросе на слияние; у проекта пусто.
+    pub review: SavedReviewView,
 }

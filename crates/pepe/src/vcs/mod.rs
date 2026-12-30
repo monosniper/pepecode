@@ -124,6 +124,12 @@ pub struct Vcs {
     laid_out_request: Option<PreparedRequest>,
     /// Запрос только что открыли: его изменения ещё не показаны.
     has_unseen_review: bool,
+    /// Запрос обновился сразу после открытия: вкладки файлов, которых в нём больше нет, закроются,
+    /// когда придёт новый список.
+    closes_left_files: bool,
+    /// Файл открытого запроса, который покажет сеанс: пока он не показан, панель запроса не следит
+    /// за показанным.
+    awaited_file: Option<String>,
     /// Проверка, нет ли у открытого запроса нового на сервере.
     freshness: Freshness,
     /// Вкладки запроса в панели файлов и показанная из них.
@@ -491,6 +497,7 @@ impl Component for Vcs {
         ViewTypeId::Text,
         ViewTypeId::ShownFiles,
         ViewTypeId::ExpandedFolders,
+        ViewTypeId::SavedReview,
     ];
     type Msg = VcsMsg;
     type Event = crate::exec::Never;
@@ -536,6 +543,7 @@ impl Component for Vcs {
             VcsMsg::NeighbourFile(path, step) => self.open_neighbour_file(Some(&path), step, cx),
             VcsMsg::RecentRequests(answer) => self.recent_requests_received(answer, cx),
             VcsMsg::RequestsKept => {}
+            VcsMsg::RequestShown => self.laid_out_request = None,
             VcsMsg::RequestInfoAsked(link) => self.request_info_asked(&link, cx),
             VcsMsg::RequestInfoReceived(link, answer) => {
                 self.request_info_received(link, answer, cx)
@@ -760,6 +768,7 @@ impl Component for Vcs {
                     self.schedule_check(cx);
                 }
             }
+            ViewId::SavedReview(()) => self.show_opened_request(cx),
             ViewId::Text(path) => self.text_changed(path, cx),
             ViewId::ExpandedFolders(()) => self.ask_lfs_pointers(true, cx),
             ViewId::ShownFiles(()) => {
@@ -818,6 +827,7 @@ impl Component for Vcs {
             pending_review: self.pending_review.take(),
             laid_out_request: self.laid_out_request.take(),
             has_unseen_review: self.has_unseen_review,
+            closes_left_files: self.closes_left_files,
             request_tabs: std::mem::take(&mut self.request_tabs),
             recent_requests: std::mem::take(&mut self.recent_requests),
             local_branches: std::mem::take(&mut self.local_branches),

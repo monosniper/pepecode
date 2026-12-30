@@ -58,6 +58,8 @@ pub enum VcsMsg {
     RecentRequests(Answer<Vec<PreparedRequest>>),
     /// Список недавних записан.
     RequestsKept,
+    /// Разложенный запрос показан: паника не отбросила отправленное компонентам.
+    RequestShown,
     /// GitLab спрошен о названии запроса по ссылке: токен для этого есть.
     RequestInfoAsked(String),
     /// Пришли название и ветки запроса по ссылке от GitLab; `None` - токена нет.

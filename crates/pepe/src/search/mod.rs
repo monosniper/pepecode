@@ -25,7 +25,7 @@ use std::{
 use files::{FileSearch, RANK_FILES, SCAN_PROJECT};
 use find::{TextMatches, TextSearch};
 use grep::{Backdrop, PreviewedFile, ProjectSearch};
-use line::{SearchLine, SearchMode};
+use line::{SearchLine, SearchMode, StartQuery};
 use msg::{AfterSearch, SearchMsg};
 use pepe_core::{SearchFlags, Snapshot};
 use pepe_lib::{keymap::Gesture, search::directories::ProjectDirectories};
@@ -155,7 +155,7 @@ impl Search {
     fn open(
         &mut self,
         cause: OpenCause,
-        (text, replacement): (String, Option<String>),
+        (query, replacement): (StartQuery, Option<String>),
         mode: SearchMode,
         cx: &mut Cx<Self>,
     ) {
@@ -164,7 +164,7 @@ impl Search {
             .line
             .get(&())
             .map_or(self.saved_search.flags, |it| it.flags);
-        let line = SearchLine::new((self.opened_count, cause), text, replacement, flags, mode);
+        let line = SearchLine::new((self.opened_count, cause), query, replacement, flags, mode);
         let keeps_matches = matches!(line.mode, SearchMode::Find(_));
         if matches!(line.mode, SearchMode::Grep(_)) {
             self.backdrop.insert((), Backdrop, cx);

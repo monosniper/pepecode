@@ -599,7 +599,8 @@ impl OpenText {
         !is_same
     }
 
-    /// Сворачивает то, что просят другие компоненты, и разворачивает то, о чём больше не просят.
+    /// Сворачивает то, что просят другие компоненты, и разворачивает то, о чём больше не просят. Верх
+    /// области просмотра остаётся на той же строке: его держат сами команды свёрток.
     fn set_asked_folds(&mut self, folds: Vec<(usize, usize)>) {
         let is_folded = |editor: &Editor, fold: &(usize, usize)| {
             editor.folds().iter().any(|it| (it.head, it.last) == *fold)
@@ -617,6 +618,11 @@ impl OpenText {
             }
         }
         self.asked_folds = folds;
+    }
+
+    /// Состояние показа, с которым файл откроют снова.
+    pub(super) fn view_state(&self) -> Option<FileViewState> {
+        FileViewState::of(&self.editor, &self.asked_folds)
     }
 
     /// Видимые строки свёрток, о которых просили, а команда их развернула.
@@ -929,7 +935,7 @@ impl ComputeView<Caret> for OpenText {
 
 impl ComputeView<TextViewState> for OpenText {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Option<FileViewState> {
-        FileViewState::of(&self.editor)
+        self.view_state()
     }
 }
 
