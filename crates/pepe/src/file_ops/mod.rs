@@ -435,7 +435,7 @@ impl FileOps {
             }
         }
         for effect in outcome.effects {
-            self.apply_result(None, effect, cx);
+            self.apply_result(None, effect, false, cx);
         }
         let operation = operation_name.into();
         match outcome.error {
@@ -454,18 +454,19 @@ impl FileOps {
         cx: &mut Cx<Self>,
     ) {
         match answer {
-            Answer::Fresh(Ok(result)) => self.apply_result(name, result, cx),
+            Answer::Fresh(Ok(result)) => self.apply_result(name, result, true, cx),
             Answer::Fresh(Err(error)) => self.show_refusal(name, error, cx),
             _ => self.show_refusal(name, UiText::InternalError.into(), cx),
         }
     }
 
     /// Действие на диске сделано: добавляет запись в историю отмены и сообщает о перемене текстам и
-    /// дереву.
+    /// дереву. С `opens_created` созданный файл открывается: его только что попросили создать.
     fn apply_result(
         &mut self,
         name: Option<NameFieldNumber>,
         result: FileOpResult,
+        opens_created: bool,
         cx: &mut Cx<Self>,
     ) {
         match result {
@@ -478,7 +479,7 @@ impl FileOps {
                     changed_paths,
                     paths_to_select,
                 });
-                if !is_dir {
+                if !is_dir && opens_created {
                     let (at, show) = (None, true);
                     let params = OpenParams {
                         show,
@@ -529,10 +530,14 @@ impl FileOps {
                 for path in &paths {
                     log!("убран в корзину {}", path.display());
                 }
-                if !errors.is_empty() {
-                    cx.tell_failure(UiText::ToTrash, Failure::several(&errors));
-                } else if let Some(notice) = notice {
-                    cx.tell(UiText::ToTrash, notice);
+                match (errors.is_empty(), notice) {
+                    (true, None) => {}
+                    (true, Some(notice)) => cx.tell(UiText::ToTrash, notice),
+                    (false, None) => cx.tell_failure(UiText::ToTrash, Failure::several(&errors)),
+                    // Что из удалённого не вернуть, важно и тогда, когда удалилось не всё.
+                    (false, Some(notice)) => {
+                        cx.tell_failure(UiText::ToTrash, Failure::several(&errors).of(notice));
+                    }
                 }
                 self.history.record(trashed_what(&paths), undo);
                 // Текст, в котором тем временем появились правки, не закрывается: больше их нигде

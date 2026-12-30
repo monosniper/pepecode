@@ -1035,6 +1035,43 @@ fn trash_without_labels_warns_that_undo_is_impossible() {
     });
 }
 
+/// Один файл удалён без возможности отмены, а другой остался: сказано о том и о другом.
+#[test]
+fn trash_tells_both_of_the_refusal_and_of_the_lost_undo() {
+    in_both_orders(FILES, |h| {
+        h.hide_trash_ids();
+        select_row(h, "a.txt");
+        h.key("Shift+Down");
+        h.key("Delete");
+        std::fs::remove_file(h.path("b.txt")).unwrap();
+        press_key(h, "Enter");
+        assert!(!exists(h, "a.txt"));
+        let text = notice_text(h).unwrap();
+        assert!(
+            text.starts_with("a.txt в корзине, но отмена вернуть его не сможет: "),
+            "{text}"
+        );
+    });
+}
+
+/// Возвращённые из корзины файлы вкладок не открывают: до удаления их не было.
+#[test]
+fn restored_files_are_not_opened() {
+    in_both_orders(FILES, |h| {
+        select_row(h, "a.txt");
+        h.key("Shift+Down");
+        h.key("Delete");
+        press_key(h, "Enter");
+        assert!(!exists(h, "a.txt") && !exists(h, "b.txt"));
+        press_key(h, "Ctrl+Z");
+        assert!(exists(h, "a.txt") && exists(h, "b.txt"));
+        assert_eq!(
+            (h.text("a.txt"), h.text("b.txt")),
+            ("<закрыт>".into(), "<закрыт>".into())
+        );
+    });
+}
+
 #[test]
 fn cut_and_copied_are_pasted_into_the_selected_folder() {
     in_both_orders(FILES, |h| {
