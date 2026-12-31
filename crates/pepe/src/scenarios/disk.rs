@@ -524,8 +524,12 @@ fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) 
         );
         return;
     }
+    // Взятое с диска - целиком версия с диска: пустым или обрезанным текст не остаётся.
+    let is_disk_text = discards_typing
+        && !h.is_dirty("a.rs")
+        && fs::read(h.path("a.rs")).is_ok_and(|bytes| bytes == h.text("a.rs").as_bytes());
     assert!(
-        discards_typing || is_on_disk || is_in_text,
+        is_disk_text || is_on_disk || is_in_text,
         "{case_name}: набранное пропало"
     );
     if !h.path("a.rs").exists() {

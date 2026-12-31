@@ -519,6 +519,7 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
         for _ in RUSSIAN.chars() {
             h.key("Backspace");
         }
+        let emptied = h.text("a.rs");
         h.key("a");
         h.key("Ctrl+S");
         h.settle();
@@ -527,7 +528,11 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
         h.save_from_outside("a.rs");
         assert_eq!(encoding(h), initial_encoding);
         h.key("Ctrl+Z");
-        assert_ne!(h.text("a.rs"), "a", "история правок цела");
+        assert_eq!(h.text("a.rs"), emptied, "история правок цела");
+        for _ in RUSSIAN.chars() {
+            h.key("Ctrl+Z");
+        }
+        assert_eq!(h.text("a.rs"), RUSSIAN);
     });
 }
 
@@ -702,13 +707,13 @@ fn file_deleted_before_it_is_taken_is_checked_again() {
 
             h.see::<Dialog>(&question_area).unwrap().title.clone()
         };
-        let initial_title = dialog_title(h);
+        assert_eq!(dialog_title(h), t(UiText::FileChangedOnDisk));
         fs::remove_file(h.path("a.rs")).unwrap();
         h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
-        assert_ne!(dialog_title(h), initial_title);
+        assert_eq!(dialog_title(h), t(UiText::FileDeletedFromDisk));
     });
 }
 

@@ -496,6 +496,22 @@ fn shortcut_recorded_for_the_tree_works_in_it() {
     });
 }
 
+/// Правый край списка: дальше него строка действия `action` на указатель не отвечает.
+fn list_right(h: &mut Harness, action: KeyAction) -> f64 {
+    let (_, at) = spot_in_row(h, action, |_| true);
+    let is_in_list = |h: &mut Harness, x: &usize| {
+        let at = Point { x: *x as f64, ..at };
+
+        matches!(
+            spot_under(h, at),
+            Some(SettingsSpot::Spot(SettingsPart::Keys(_)))
+        )
+    };
+    let right = (0..WIDTH as usize).rev().find(|x| is_in_list(h, x));
+
+    right.expect("строка списка") as f64 + 1.0
+}
+
 /// В узком окне заголовок группы не вылезает за край списка.
 #[test]
 fn title_of_a_group_stays_in_the_list() {
@@ -507,17 +523,17 @@ fn title_of_a_group_stays_in_the_list() {
         let is_context = |text: &str| text.starts_with("в редакторе") && text.ends_with('…');
         let title = rows.iter().find(|(_, text)| is_context(text));
         let title = title.unwrap_or_else(|| panic!("{rows:?}")).0;
-        let screen = h.exec.views().place(&SCREEN).unwrap().1.rect;
+        let list_right = list_right(h, KeyAction::CodeSignature);
         assert!(
-            title.x + title.width <= screen.x + screen.width,
-            "{title:?}"
+            title.x + title.width <= list_right,
+            "{title:?} {list_right}"
         );
     });
 }
 
 /// Нажатие в пустое место окошка записи его не закрывает: набранное ждёт согласия.
 #[test]
-fn press_between_the_chips_keeps_the_record() {
+fn press_in_an_empty_place_keeps_the_record() {
     in_both_orders(FILES, |h| {
         open_keys_tab(h);
         h.type_in(KeyAction::CodeSignature.name());
@@ -529,6 +545,17 @@ fn press_between_the_chips_keeps_the_record() {
         let taken_message = Phrase::ShortcutTakenBy([KeyAction::CodeDefinition].into()).to_string();
         let message_point = h.label(&SCREEN, &taken_message);
         click(h, message_point);
+        assert!(is_drawn(h, &taken_message), "{:?}", screen_texts(h));
+        // В ряду с набранным сочетанием справа от него пусто.
+        let rows = h.rows(&SCREEN).into_iter();
+        let above = rows.filter(|(rect, text)| text == "Ctrl+B" && rect.y < message_point.y);
+        let chips = above.map(|(rect, _)| rect);
+        let chip = (chips.max_by(|a, b| a.y.total_cmp(&b.y))).expect("набранное сочетание");
+        let empty_place = Point {
+            x: chip.x + chip.width + 60.0,
+            y: chip.y + chip.height / 2.0,
+        };
+        click(h, empty_place);
         assert!(is_drawn(h, &taken_message), "{:?}", screen_texts(h));
     });
 }

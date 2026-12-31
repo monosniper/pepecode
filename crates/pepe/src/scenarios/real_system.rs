@@ -1016,10 +1016,7 @@ fn language_server_is_notified_asked_and_put_out() {
         hint.is_some_and(|hint| hint.text.contains("место 0:"))
     });
     let hint = format!("{:?}", project.window_loop.exec.read::<Hover>(&()));
-    assert!(
-        !hint.contains("место 0:2") && !hint.contains("место 0:3"),
-        "{hint}"
-    );
+    assert!(hint.contains("место 0:4"), "{hint}");
 
     // Замечание к другой версии пришло раньше подсказки.
     assert!(has_problem(&project.window_loop.exec, "я😀 имя"));

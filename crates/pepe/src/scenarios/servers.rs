@@ -696,6 +696,10 @@ fn hierarchy_does_not_send_the_text() {
         let requests = h.take_requests("textDocument/documentSymbol");
         let uri = json!(pepe_lib::lsp::uri(&h.path("b.rs")));
         assert_eq!(requests.last().unwrap()["textDocument"]["uri"], uri);
+        assert!(
+            h.take_notices().is_empty(),
+            "закрытый текст серверу не отправлен"
+        );
     });
 }
 

@@ -716,6 +716,9 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
             let layout = *h.see::<WindowLayout>(&()).unwrap();
             let panes = &h.see::<SplitLayout>(&()).unwrap().panes;
             assert_eq!(panes.len() > 1, has_two_panes, "две панели");
+            let active_name = if has_two_panes { "b.rs" } else { "a.rs" };
+            let has_focus = h.focus() == h.text_area(active_name);
+            assert!(has_focus || !has_two_panes, "активна правая панель");
             let divider = layout.panel_divider.expect("зазор панели файлов");
             let at = Point {
                 x: divider.left as f64 + divider.width as f64 / 2.0,

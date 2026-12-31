@@ -727,7 +727,8 @@ fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
         h.grammars_restored();
         ask_colors(h, "a.rs", false);
         h.settle();
-        assert_eq!((h.parsed().len(), answered_line_counts(h).len()), (1, 8));
+        assert_eq!(h.parsed(), ["a.rs"]);
+        assert_eq!(answered_line_counts(h)[7..], [Some(2)]);
     });
 }
 

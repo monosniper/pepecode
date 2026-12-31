@@ -1478,6 +1478,8 @@ fn rescue_of_the_previous_project_found_late_is_not_asked_about() {
             &h.state_file("recovery").join(session_name(&root)),
             rescue_files::decode_utf8,
         );
+        let rescued_paths = rescued_files.files.iter().map(|file| file.path.clone());
+        assert_eq!(rescued_paths.collect::<Vec<_>>(), [h.path("a.rs")]);
         h.exec.send(SessionMsg::Open(create_other_project(h)));
         h.settle();
         let answer = crate::exec::work::Answer::Fresh(rescued_files);
