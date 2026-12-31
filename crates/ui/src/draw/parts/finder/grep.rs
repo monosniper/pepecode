@@ -102,7 +102,7 @@ impl GrepLayout {
             query.rect.width -= cut_width;
             query.text.1 = (query.text.1 - cut_width).max(0.0);
             let label = (None, t(UiText::ReplaceAll), None);
-            let width = painter.solid_width(full_field.height as f32, label);
+            let width = painter.solid_width(FIELD, label);
             // В узком окне кнопка, которой не хватило места, пропадает.
             let has_button = width <= full_field.width;
             let width = if has_button { width } else { 0.0 };
@@ -844,6 +844,71 @@ pub(crate) fn grep_body(scale: f32, height: usize) -> usize {
 mod tests {
     use super::*;
     use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, InputView, Item};
+
+    /// Подпись "Заменить все" помещается в кнопку и при мелком шрифте.
+    #[test]
+    fn replace_all_is_whole_at_any_font_size() {
+        let fonts = Fonts::new();
+        let input = || InputView {
+            text: "id",
+            caret: None,
+            selection: None,
+            preedit: None,
+        };
+        for font_size in 8..=32 {
+            let view = GrepView {
+                input: input(),
+                replace: Some(input()),
+                on_replace: false,
+                switches: [false; 3],
+                bad: false,
+                focus: true,
+                count: 0,
+                row_at: &|_| unreachable!("строк нет"),
+                top: 0.0,
+                selected: 0,
+                status: "",
+                scope: ScopeView {
+                    directory: None,
+                    is_directory_wrong: false,
+                    is_nested: true,
+                    mask: input(),
+                    is_mask_wrong: false,
+                    has_vendor: false,
+                    focus: None,
+                },
+                summary: "",
+                is_scope_pending: false,
+                empty: "",
+                suggestion: None,
+                truncation_note: "",
+                place: None,
+            };
+            let shape = GrepShape {
+                has_replace: true,
+                has_directory: false,
+                status: "",
+                summary: "",
+            };
+            let mut style = DEFAULT_STYLE.clone();
+            style.scale.ui = font_size as f32 / 13.0;
+            let mut out = DrawList::default();
+            let painter = &mut Painter {
+                out: &mut out,
+                style: &style,
+                fonts: &fonts,
+            };
+            let area = PixelRect {
+                left: 0,
+                top: 0,
+                width: 3000,
+                height: 2000,
+            };
+            GrepLayout::new(painter, area, shape).paint(painter, &view, None);
+            let is_label = |label: &str| out.texts().iter().any(|it| it.text == label);
+            assert!(is_label(t(UiText::ReplaceAll)), "{font_size}");
+        }
+    }
 
     /// Указатель на флажке - всё ещё на строке: её подсветка не гаснет.
     #[test]

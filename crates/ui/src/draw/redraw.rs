@@ -615,7 +615,9 @@ mod tests {
             for scrim in [None, Some(Item::Scrim(None))] {
                 let items: Vec<Item> = [background(1)].into_iter().chain(scrim).collect();
                 let look = (&DEFAULT_STYLE, &fonts);
-                raster.redraw(vec![list_of(&items)], look, &mut [], size, 0);
+                let changed = raster.redraw(vec![list_of(&items)], look, &mut [], size, 0);
+                let is_empty = |area: &PixelRect| area.width == 0 || area.height == 0;
+                assert!(changed.iter().all(is_empty), "{size:?}: {changed:?}");
             }
         }
     }

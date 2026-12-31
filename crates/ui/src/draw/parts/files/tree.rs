@@ -183,7 +183,11 @@ pub fn name_color(
 ) -> u32 {
     match statuses.of(path) {
         Some(status) if status != GitStatus::Ignored => status_color(theme, status),
-        None if is_dir && colors_folders && statuses.changed_inside(path) => theme.modified,
+        None | Some(GitStatus::Ignored)
+            if is_dir && colors_folders && statuses.changed_inside(path) =>
+        {
+            theme.modified
+        }
         _ if crate::project_files::is_outside_project(path, root) => {
             foreign_color(theme, base_color)
         }
@@ -216,6 +220,37 @@ mod tests {
         let foreign = foreign_color(&theme, theme.text);
         assert_eq!(color("/p/vendor", false), foreign, "папки не красятся");
         assert_eq!(color("/p/vendor/b", true), foreign);
+    }
+
+    /// Отслеживаемый файл под игнорируемой директорией удалён из индекса: git называет и её, и его.
+    #[test]
+    fn ignored_folder_with_changes_is_coloured_as_changed() {
+        #[derive(Debug)]
+        struct IgnoredFolder;
+
+        impl PathStatuses for IgnoredFolder {
+            fn of(&self, path: &Path) -> Option<GitStatus> {
+                (path == Path::new("/p/out")).then_some(GitStatus::Ignored)
+            }
+
+            fn changed_inside(&self, directory: &Path) -> bool {
+                directory == Path::new("/p/out")
+            }
+        }
+
+        let theme = Theme::DARK;
+        let color = |is_dir, colors_folders| {
+            let names = NameColors {
+                root: Path::new("/p"),
+                statuses: &IgnoredFolder,
+                colors_folders,
+            };
+
+            name_color(&theme, names, (Path::new("/p/out"), is_dir), theme.text)
+        };
+        assert_eq!(color(true, true), theme.modified);
+        assert_eq!(color(true, false), theme.dim, "папки не красятся");
+        assert_eq!(color(false, true), theme.dim, "сам файл игнорируется");
     }
 
     /// Соседний каталог с тем же началом имени в замечания каталога не входит.

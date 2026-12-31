@@ -511,11 +511,11 @@ mod tests {
     use super::*;
     use crate::draw::{DEFAULT_STYLE, Item, PixelRect};
 
-    /// Левый и правый край и верх подсказки, нарисованной `draw` при масштабе `scale`.
+    /// Левый и правый край, верх и низ подсказки, нарисованной `draw` при масштабе `scale`.
     fn tooltip_place(
         scale: f32,
         draw: impl FnOnce(&TooltipLabel, &mut DrawList, &UiStyle, &Fonts),
-    ) -> (f32, f32, i32) {
+    ) -> (f32, f32, (i32, i32)) {
         let (mut out, fonts) = (DrawList::default(), Fonts::new());
         let mut style = DEFAULT_STYLE.clone();
         style.scale.ui = scale;
@@ -526,7 +526,9 @@ mod tests {
         };
         draw(&label, &mut out, &style, &fonts);
         let mut places = out.items().iter().filter_map(|item| match item {
-            Item::Shadow { edges, top, .. } => Some((edges.0, edges.1, *top)),
+            Item::Shadow {
+                edges, top, height, ..
+            } => Some((edges.0, edges.1, (*top, top + *height as i32))),
             _ => None,
         });
 
@@ -541,7 +543,7 @@ mod tests {
             width: 800,
             height: 400,
         };
-        let tooltip_edges = |left| {
+        let tooltip_edges = |scale, left| {
             let target = PixelRect {
                 left,
                 top: 100,
@@ -549,14 +551,18 @@ mod tests {
                 height: 24,
             };
 
-            tooltip_place(1.0, |label, out, style, fonts| {
+            tooltip_place(scale, |label, out, style, fonts| {
                 label.draw_beside(out, style, fonts, target, window)
             })
         };
-        assert_eq!(tooltip_edges(100).0, 124.0 + TOOLTIP_GAP);
-        let (left, right, _) = tooltip_edges(760);
-        assert!(left > 0.0);
-        assert_eq!(right, 760.0 - TOOLTIP_GAP);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let gap = TOOLTIP_GAP * scale;
+            let expected_left = (124.0 + gap).round();
+            assert_eq!(tooltip_edges(scale, 100).0, expected_left, "{scale}");
+            let (left, right, _) = tooltip_edges(scale, 760);
+            assert!(left > 0.0);
+            assert_eq!(right, (760.0 - gap).round(), "{scale}");
+        }
     }
 
     #[test]
@@ -574,18 +580,24 @@ mod tests {
             height: 400,
         };
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            let top = |target| {
-                let (_, _, top) = tooltip_place(scale, |label, out, style, fonts| {
+            let rows = |target| {
+                let (_, _, rows) = tooltip_place(scale, |label, out, style, fonts| {
                     text_tooltip(out, (style, fonts), label.text, (target, window))
                 });
 
-                top
+                rows
             };
             let gap = (TOOLTIP_GAP * scale) as i32;
-            assert_eq!(top(target), 30 + gap);
-            // У нижнего края места нет, и подсказка стоит над целью.
-            let low_target = PixelRect { top: 375, ..target };
-            assert!(top(low_target) < 375 - gap, "{scale}");
+            assert_eq!(rows(target).0, 30 + gap);
+            // У нижнего края места нет, и подсказка стоит над строкой цели.
+            let mut style = DEFAULT_STYLE.clone();
+            style.scale.ui = scale;
+            let low_target = PixelRect {
+                top: 390 - style.line(),
+                height: style.line(),
+                ..target
+            };
+            assert_eq!(rows(low_target).1, low_target.top as i32 - gap, "{scale}");
         }
     }
 

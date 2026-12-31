@@ -449,7 +449,7 @@ fn cards_hold_long_texts() {
         note: LONG_NAME,
         changes: &changes,
         progress: Some(0.5),
-        link: Some(LONG_TEXT),
+        total_changes: Some(1_000_000),
         has_close: true,
         buttons: vec![
             UpdateButton::secondary(LONG_NAME),

@@ -490,9 +490,11 @@ impl DiffView<'_> {
         let text = shown_line(&text);
         let words = pair.map(|pair| {
             let other_text = Lines::get(other.text, pair);
-            let (words, _) = word_changes(&text, &other_text);
-
-            words
+            // Из равных сопоставлений слов выбор зависит от направления, а у обеих сторон он один.
+            match kind {
+                LineKind::Old | LineKind::SameOld => word_changes(&text, &other_text).0,
+                LineKind::Same | LineKind::New => word_changes(&other_text, &text).1,
+            }
         });
         let (added, deleted) = theme.changed_words();
         let word_fill = if kind == LineKind::Old {
@@ -623,7 +625,7 @@ impl DiffView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts};
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, Item};
     use pepe_core::Buffer;
 
     /// Короткая удалённая строка прокручена за свой конец: подпись не ложится на номера строк.
@@ -677,6 +679,76 @@ mod tests {
         let line_width = 2.0 * cell;
         assert_eq!(note_left(500.0), note_left(f64::from(line_width)));
         assert!((note_left(0.0) - note_left(500.0) - line_width).abs() < 1.0);
+    }
+
+    /// Слова, отмеченные у прежней и у новой строки, - одна и та же замена: переставленное слово
+    /// отмечено с обеих сторон.
+    #[test]
+    fn both_sides_mark_the_same_change_of_words() {
+        let fonts = Fonts::new();
+        let text = |text: &str| {
+            Buffer::decoded(std::path::Path::new("a"), text.as_bytes(), None).snapshot()
+        };
+        for (old, new) in [
+            ("pub async fn load()", "async pub fn load()"),
+            ("static const int a;", "const static int a;"),
+        ] {
+            let (old_text, new_text) = (text(old), text(new));
+            let rows = [
+                DiffRow::Old {
+                    line: 0,
+                    pair: Some(0),
+                    change: 0,
+                },
+                DiffRow::New {
+                    line: 0,
+                    pair: Some(0),
+                    change: 0,
+                },
+            ];
+            let edges = diff_row_edges(&DEFAULT_STYLE, &rows);
+            let side = |text| DiffSide { text, colors: None };
+            let view = DiffView {
+                old: side(&old_text),
+                new: side(&new_text),
+                first_line: 0,
+                rows: &rows,
+                edges: &edges,
+                is_split: false,
+                top: 0.0,
+                left: 0.0,
+                tab_width: 4,
+                revert_label: None,
+                hovered: None,
+                removed_note: None,
+            };
+            let mut out = DrawList::default();
+            let painter = &mut Painter {
+                out: &mut out,
+                style: &DEFAULT_STYLE,
+                fonts: &fonts,
+            };
+            view.paint(painter, (900, 400));
+            let (added, deleted) = DEFAULT_STYLE.theme.changed_words();
+            let cell = fonts.cell(DEFAULT_STYLE.scale);
+            // Отметки слов в символах строки: место кода отсчитывается от его начала.
+            let marked = |color: u32| -> Vec<Range<usize>> {
+                let column = |x: f32| (x / cell).round() as usize;
+
+                (out.items().iter())
+                    .filter_map(|item| match item {
+                        Item::Round {
+                            edges, color: it, ..
+                        } if *it == color => Some(column(edges.0)..column(edges.1)),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let (expected_old, expected_new) = word_changes(old, new);
+            assert!(!expected_old.is_empty() && !expected_new.is_empty());
+            assert_eq!(marked(deleted), expected_old, "{old}");
+            assert_eq!(marked(added), expected_new, "{new}");
+        }
     }
 
     fn change(old: Range<usize>, new: Range<usize>) -> LineChange {

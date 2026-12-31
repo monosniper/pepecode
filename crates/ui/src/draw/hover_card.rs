@@ -552,6 +552,15 @@ mod tests {
             panic!("описание");
         };
         assert_eq!(lines.len(), 3, "строки таблицы не перенесены");
+        let first_right = (lines.iter())
+            .map(|line| {
+                line[0].x + fonts.width(line[0].face, line[0].text.trim_end(), Scale::DEFAULT)
+            })
+            .fold(0.0, f32::max);
+        for line in lines {
+            let second_left = line.iter().find(|run| run.x > line[0].x).unwrap().x;
+            assert!(second_left > first_right, "{second_left} {first_right}");
+        }
     }
 
     /// Длинное замечание и описание переносятся по ширине прозы, даже если код шире неё.
@@ -595,6 +604,11 @@ mod tests {
         };
         assert!(problem_rows(&card) > Some(1));
         assert_eq!(problem_rows(&card), problem_rows(&lay(&[])));
+        assert!(
+            card.parts
+                .iter()
+                .any(|part| matches!(part, CardPart::Doc(_)))
+        );
         for part in &card.parts {
             let width = match part {
                 CardPart::Diag(..) => continue,

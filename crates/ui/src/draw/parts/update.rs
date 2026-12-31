@@ -2,9 +2,12 @@
 //! и раздела настроек "О программе".
 
 use super::{GhostButton, Painter, button::narrowed};
-use crate::draw::{
-    FILL_HOVER, Face, Fit, FloatingShape, Icon, Item, Label, Paragraph, PixelRect, Rect, Size,
-    canvas::blend,
+use crate::{
+    draw::{
+        FILL_HOVER, Face, Fit, FloatingShape, Icon, Item, Label, Paragraph, PixelRect, Rect, Size,
+        canvas::blend,
+    },
+    text::{Phrase, UiText, t},
 };
 
 /// Размеры плашки по макету при масштабе 1: ширина, поля, левый край текста после значка,
@@ -100,7 +103,9 @@ pub struct UpdateCard<'a> {
     pub changes: &'a [String],
     /// Доля сделанного.
     pub progress: Option<f32>,
-    pub link: Option<&'a str>,
+    /// Сколько изменений в новых версиях всего: ссылка ведёт к ним и говорит, сколько не вошло в
+    /// плашку. `None` - ссылки нет.
+    pub total_changes: Option<usize>,
     pub has_close: bool,
     /// Кнопки слева направо; ряд прижат к правому краю.
     pub buttons: Vec<UpdateButton<'a>>,
@@ -123,8 +128,17 @@ pub struct UpdateCardLayout {
     changes_top: i32,
     progress_top: i32,
     close: Option<Rect>,
-    link: Option<Rect>,
+    /// Подпись ссылки и её место.
+    link: Option<(String, Rect)>,
     buttons: Vec<Rect>,
+}
+
+/// Подпись ссылки, когда в плашку не вошло `hidden_count` изменений.
+fn link_label(hidden_count: usize) -> String {
+    match hidden_count {
+        0 => t(UiText::WhatsNew).into(),
+        _ => Phrase::More(hidden_count).to_string(),
+    }
 }
 
 impl UpdateCardLayout {
@@ -184,15 +198,18 @@ impl UpdateCardLayout {
         }
         let foot_top = top + px(FOOT_GAP);
         // Ссылка и кнопки делят один ряд: в тесном сужаются самые длинные.
+        let link_label = (card.total_changes)
+            .map(|total| link_label(total.saturating_sub(change_count as usize)));
         let mut widths: Vec<f32> = (card.buttons.iter())
             .map(|button| painter.update_button_width(button.label))
             .collect();
         widths.extend(
-            card.link
+            link_label
+                .iter()
                 .map(|label| painter.link_width(Face::Caption, label)),
         );
         let gaps = widths.len().saturating_sub(1) as f32 * painter.scaled(BUTTON_GAP);
-        let row_left = match card.link {
+        let row_left = match link_label {
             Some(_) => text_left,
             None => painter.scaled(PAD),
         };
@@ -212,11 +229,15 @@ impl UpdateCardLayout {
             })
             .collect();
         buttons.reverse();
-        let link = card.link.and(widths.last()).map(|&width| Rect {
-            left: text_left,
-            top: foot_top,
-            width,
-            height: scale.size(BUTTON),
+        let link = link_label.zip(widths.last()).map(|(label, &width)| {
+            let rect = Rect {
+                left: text_left,
+                top: foot_top,
+                width,
+                height: scale.size(BUTTON),
+            };
+
+            (label, rect)
         });
 
         UpdateCardLayout {
@@ -251,7 +272,7 @@ impl UpdateCardLayout {
         if self.close.as_ref().is_some_and(is_under) {
             return Some(UpdateCardSpot::Close);
         }
-        if self.link.as_ref().is_some_and(is_under) {
+        if self.link.as_ref().is_some_and(|(_, rect)| is_under(rect)) {
             return Some(UpdateCardSpot::Link);
         }
         let button = self.buttons.iter().position(is_under)?;
@@ -345,9 +366,9 @@ impl UpdateCardLayout {
                 painter.out.round(edges, rows, radius, theme.accent);
             }
         }
-        if let Some((label, rect)) = card.link.zip(self.link) {
+        if let Some((label, rect)) = &self.link {
             let is_hovered = hovered == Some(UpdateCardSpot::Link);
-            painter.link(Face::Caption, label, rect, is_hovered);
+            painter.link(Face::Caption, label, *rect, is_hovered);
         }
         for (index, (button, rect)) in card.buttons.iter().zip(&self.buttons).enumerate() {
             let is_hovered = hovered == Some(UpdateCardSpot::Button(index));
@@ -490,7 +511,7 @@ mod tests {
             note: "У вас 1.0.0-beta.1",
             changes,
             progress: None,
-            link: Some("Что нового"),
+            total_changes: Some(changes.len()),
             has_close: true,
             buttons: vec![
                 UpdateButton::secondary("Позже"),
@@ -521,6 +542,31 @@ mod tests {
         });
     }
 
+    /// Ссылка говорит о каждом изменении, которого в плашке нет, даже если оно не вошло по высоте.
+    #[test]
+    fn link_counts_every_change_that_is_not_shown() {
+        with_painter(|painter| {
+            let changes: Vec<String> = (0..5).map(|number| format!("пункт {number}")).collect();
+            let link = |shown: usize, total: usize, height: f32| {
+                let card = UpdateCard {
+                    total_changes: Some(total),
+                    ..card(&changes[..shown])
+                };
+                let layout = UpdateCardLayout::new(painter, &card, (WINDOW.0, height));
+
+                (layout.change_count, layout.link.unwrap().0)
+            };
+            let news = || t(UiText::WhatsNew).to_owned();
+            let more = |count| Phrase::More(count).to_string();
+            assert_eq!(link(5, 7, WINDOW.1), (3, more(4)));
+            assert_eq!(link(3, 3, WINDOW.1), (3, news()));
+            let full_height = 184.0 + 2.0 * MARGIN.1;
+            assert_eq!(link(3, 3, full_height), (3, news()));
+            assert_eq!(link(3, 3, full_height - 1.0), (2, more(1)));
+            assert_eq!(link(3, 3, 120.0), (0, more(3)));
+        });
+    }
+
     #[test]
     fn spots_are_found_by_a_point() {
         with_painter(|painter| {
@@ -534,7 +580,10 @@ mod tests {
             };
             let spot = |rect: Rect| layout.under(&card, middle(rect));
             assert_eq!(spot(layout.close.unwrap()), Some(UpdateCardSpot::Close));
-            assert_eq!(spot(layout.link.unwrap()), Some(UpdateCardSpot::Link));
+            assert_eq!(
+                spot(layout.link.as_ref().unwrap().1),
+                Some(UpdateCardSpot::Link)
+            );
             for (index, &rect) in layout.buttons.iter().enumerate() {
                 assert_eq!(spot(rect), Some(UpdateCardSpot::Button(index)));
             }
@@ -555,9 +604,12 @@ mod tests {
             let place = layout.place(painter, (1200.0, 690.0));
             assert_eq!(place.left + place.width, 1200 - 18);
             assert_eq!(place.top + place.height, 690 - 12);
-            // Плашка больше окна: её угол с заголовком виден, остальное уходит за край.
-            let narrow = layout.place(painter, (300.0, 50.0));
-            assert_eq!((narrow.left, narrow.top), (0, 0));
+            // Плашка выше окна: её угол с заголовком виден, остальное уходит за край.
+            let low_window = (300.0, 50.0);
+            let low_layout = UpdateCardLayout::new(painter, &card, low_window);
+            assert!(low_layout.size.1 as f32 > low_window.1);
+            let narrow = low_layout.place(painter, low_window);
+            assert_eq!((narrow.left, narrow.top), (18, 0));
         });
     }
 }

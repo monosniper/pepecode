@@ -512,6 +512,16 @@ mod tests {
         let text = "слово ".repeat(1000);
         let lines = wrap_code((&fonts, SCALE), &text, 200.0);
         assert_eq!(lines.len(), MAX_LINES);
+        // Слова разные, поэтому каждое разложено само: сколько их, видно по счётчику.
+        let laid_count = |word_count: usize| {
+            let words: Vec<String> = (0..word_count).map(|number| format!("w{number}")).collect();
+            let fonts = Fonts::new();
+            crate::draw::work_counts::take_work_counts();
+            wrap_code((&fonts, SCALE), &words.join(" "), 200.0);
+
+            crate::draw::work_counts::take_work_counts().laid_lines
+        };
+        assert_eq!(laid_count(2000), laid_count(1000));
     }
 
     #[test]

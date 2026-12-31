@@ -3,7 +3,7 @@
 
 use super::{
     FieldState, FilledButton, FilledButtonKind, GhostButton, InputView, Painter, RowBackground,
-    RowState, Surface, TextBoxLayout,
+    RowState, Surface, TextBoxLayout, button::LARGE,
 };
 use crate::{
     draw::{Face, Fit, HAIRLINE_ALPHA, Icon, PixelRect, Rect, Size, UiStyle, layout::SPACE},
@@ -702,7 +702,11 @@ impl Painter<'_> {
     /// Рисует кнопку шире её содержимого: надпись и клавиша `key` стоят посередине. Клавиша
     /// пропадает, если не помещается.
     pub(crate) fn centered_solid(&mut self, button: FilledButton, key: Option<KeyAction>) {
-        let height = button.rect.height as f32 / self.style.scale.ui;
+        // Ту же высоту сравнивает с этим пределом `solid`: в точках, а не до округления.
+        let height = match button.rect.height >= self.style.scale.size(LARGE) {
+            true => LARGE,
+            false => 0.0,
+        };
         let mut key = key;
         let mut width = self.solid_width(height, (button.icon, button.label, key));
         if width > button.rect.width {
@@ -744,6 +748,46 @@ mod tests {
             button: Some(Icon::Plus),
             icon: None,
             note: "",
+        }
+    }
+
+    /// Содержимое кнопки во всю ширину меряется так же, как рисуется: надпись не сокращена ни при
+    /// каком размере шрифта.
+    #[test]
+    fn label_of_a_wide_button_is_whole_at_any_font_size() {
+        let fonts = Fonts::new();
+        for font_size in 8..=32 {
+            let mut style = DEFAULT_STYLE.clone();
+            style.scale.ui = font_size as f32 / 13.0;
+            let height = style.scale.size(LARGE);
+            let mut out = DrawList::default();
+            let mut painter = Painter {
+                out: &mut out,
+                style: &style,
+                fonts: &fonts,
+            };
+            let button = FilledButton {
+                rect: Rect {
+                    left: 0.0,
+                    top: 0,
+                    width: 1000.0,
+                    height,
+                },
+                kind: FilledButtonKind::Primary,
+                surface: 0,
+                hovered: false,
+                disabled: false,
+                focus: false,
+                icon: None,
+                label: "Закоммитить",
+                key: None,
+            };
+            painter.centered_solid(button, None);
+            let texts = out.texts();
+            assert!(
+                texts.iter().any(|it| it.text == "Закоммитить"),
+                "{font_size}"
+            );
         }
     }
 

@@ -1436,7 +1436,7 @@ fn settings_view<'a, A>(text: &'a str, scroll: f32, body: Body<'a, A>) -> Settin
     }
 }
 
-/// Раскрытые списки шрифтов и языков над строками `rows`.
+/// Раскрытые списки шрифтов и языков над строками `rows` и правимый шаблон правила.
 fn settings_lists(stage: &mut Stage, text: &str, rows: &[SettingRow]) {
     let area = stage.area();
     let rect = settings_area(stage.window, stage.style.scale.ui);
@@ -1462,6 +1462,37 @@ fn settings_lists(stage: &mut Stage, text: &str, rows: &[SettingRow]) {
         ..settings_view(text, 0.0, Body::Rows(rows))
     };
     stage.frame(|painter| SettingsLayout::new(area, rect).paint(painter, &view, None));
+    // Правила стоят не с начала: содержимое прокручено к ним.
+    let languages = languages(text);
+    let is_rule = |row: &SettingRow| matches!(row.control, Control::Rule(_));
+    for (row, _) in rows.iter().enumerate().filter(|(_, row)| is_rule(row)) {
+        let scroll = form_extent(stage.style.scale.ui, &rows[..row], rect).0;
+        let list = || LanguageListView {
+            input: input(text),
+            rows: &languages,
+            selected: Some(1),
+            scroll: 0.0,
+            foot: LanguageListFoot::Keys,
+            has_checks: true,
+        };
+        let edited = SettingsView {
+            selected: row,
+            editing: Some(input(text)),
+            ..settings_view(text, scroll, Body::Rows(rows))
+        };
+        let with_list = |part| SettingsView {
+            selected: row,
+            languages: Some((row, part, list())),
+            ..settings_view(text, scroll, Body::Rows(rows))
+        };
+        for view in [
+            edited,
+            with_list(RowPart::Language),
+            with_list(RowPart::Result),
+        ] {
+            stage.frame(|painter| SettingsLayout::new(area, rect).paint(painter, &view, None));
+        }
+    }
 }
 
 /// Поле поиска клавиш: нажатое сочетание, ожидание нажатия, набранный текст и пустое поле.
@@ -1719,10 +1750,10 @@ fn tabs(stage: &mut Stage, text: &str) {
         width: stage.window.0,
         has_arrows: false,
     };
-    let name_width = stage.fonts.width(Face::Body, text, stage.style.scale);
+    let name = shown_name(text.as_bytes());
+    let name_width = (stage.fonts).width(Face::Body, &name.text, stage.style.scale);
     let rects = tab_rects(strip, &[tab_width(name_width, ui); 3]);
     let area = stage.area();
-    let name = shown_name(text.as_bytes());
     stage.scrolled_frame(|painter| {
         let tabs = rects.iter().map(|&(row, left, width)| {
             let rect = Rect {
@@ -1938,14 +1969,17 @@ fn tree(stage: &mut Stage, text: &str) {
 fn update_card(stage: &mut Stage, text: &str) {
     let changes = [text.to_owned(), text.to_owned()];
     let (width, height) = stage.window;
-    for (changes, progress, link) in [(&changes[..], None, Some(text)), (&[], Some(0.5), None)] {
+    for (changes, progress, total_changes) in [
+        (&changes[..], None, Some(crate::text::samples::COUNT)),
+        (&[], Some(0.5), None),
+    ] {
         let card = UpdateCard {
             tone: UpdateTone::News,
             title: text,
             note: text,
             changes,
             progress,
-            link,
+            total_changes,
             has_close: true,
             buttons: vec![UpdateButton::secondary(text), UpdateButton::primary(text)],
         };

@@ -4,10 +4,7 @@
 use pepe_ui::{
     draw::{
         DrawList, UiStyle,
-        parts::{
-            Painter, UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone,
-            VISIBLE_CHANGES,
-        },
+        parts::{Painter, UpdateButton, UpdateCard, UpdateCardLayout, UpdateCardSpot, UpdateTone},
     },
     text::{Phrase, UiText, shown, t},
 };
@@ -31,7 +28,6 @@ use crate::{
 struct CardTexts {
     title: String,
     note: String,
-    link: String,
 }
 
 fn restart_note(warning: RestartWarning) -> &'static str {
@@ -43,22 +39,10 @@ fn restart_note(warning: RestartWarning) -> &'static str {
 
 fn texts(status: &UpdateStatusView, running_version: &str) -> CardTexts {
     match status {
-        UpdateStatusView::Available {
-            number,
-            changes,
-            change_count,
-        } => {
-            let hidden_count = change_count.saturating_sub(changes.len().min(VISIBLE_CHANGES));
-
-            CardTexts {
-                title: Phrase::VersionIsOut(shown(number)).to_string(),
-                note: Phrase::YouHaveVersion(shown(running_version)).to_string(),
-                link: match hidden_count {
-                    0 => t(UiText::WhatsNew).into(),
-                    _ => Phrase::More(hidden_count).to_string(),
-                },
-            }
-        }
+        UpdateStatusView::Available { number, .. } => CardTexts {
+            title: Phrase::VersionIsOut(shown(number)).to_string(),
+            note: Phrase::YouHaveVersion(shown(running_version)).to_string(),
+        },
         UpdateStatusView::Downloading {
             number,
             downloaded_size,
@@ -70,17 +54,14 @@ fn texts(status: &UpdateStatusView, running_version: &str) -> CardTexts {
                 total: megabytes(*size),
             }
             .to_string(),
-            ..CardTexts::default()
         },
         UpdateStatusView::Installing(number) => CardTexts {
             title: Phrase::InstallationOf(shown(number)).to_string(),
             note: t(UiText::UnpackingVersion).into(),
-            ..CardTexts::default()
         },
         UpdateStatusView::Ready { number, warning } => CardTexts {
             title: Phrase::VersionInstalled(shown(number)).to_string(),
             note: restart_note(*warning).into(),
-            ..CardTexts::default()
         },
         UpdateStatusView::UpdateFailed(reason) => CardTexts {
             title: t(UiText::UpdateFailed).into(),
@@ -89,7 +70,6 @@ fn texts(status: &UpdateStatusView, running_version: &str) -> CardTexts {
                 version: shown(running_version),
             }
             .to_string(),
-            ..CardTexts::default()
         },
         UpdateStatusView::NotConfigured
         | UpdateStatusView::FromSources
@@ -115,16 +95,20 @@ fn with_card<R>(
         note: &texts.note,
         changes: &[],
         progress: None,
-        link: None,
+        total_changes: None,
         has_close: true,
         buttons: Vec::new(),
     };
     let later_button = UpdateButton::secondary(t(UiText::Later));
     let cancel = UpdateButton::secondary(t(UiText::CancelDownload));
     match status {
-        UpdateStatusView::Available { changes, .. } => {
+        UpdateStatusView::Available {
+            changes,
+            change_count,
+            ..
+        } => {
             card.changes = changes;
-            card.link = Some(&texts.link);
+            card.total_changes = Some(*change_count);
             card.buttons = vec![later_button, UpdateButton::primary(t(UiText::Update))];
         }
         UpdateStatusView::Downloading {
@@ -249,42 +233,34 @@ mod tests {
     fn every_state_has_its_title_and_note() {
         let number = || "1.0.1".to_owned();
         let of = |status| {
-            let CardTexts { title, note, link } = texts(&status, "1.0.0");
+            let CardTexts { title, note } = texts(&status, "1.0.0");
 
-            [title, note, link]
+            [title, note]
         };
-        let available = |change_count| UpdateStatusView::Available {
+        let available = UpdateStatusView::Available {
             number: number(),
             changes: vec![String::new(); 5],
-            change_count,
+            change_count: 7,
         };
-        assert_eq!(
-            of(available(7)),
-            ["Вышла версия 1.0.1", "У вас 1.0.0", "Ещё 4"]
-        );
-        assert_eq!(
-            of(available(3)),
-            ["Вышла версия 1.0.1", "У вас 1.0.0", "Что нового"]
-        );
+        assert_eq!(of(available), ["Вышла версия 1.0.1", "У вас 1.0.0"]);
         let downloading = UpdateStatusView::Downloading {
             number: number(),
             downloaded_size: 3 << 20,
             size: (15 << 20) + 1,
         };
-        assert_eq!(of(downloading), ["Загрузка 1.0.1", "3 из 16 МБ", ""]);
+        assert_eq!(of(downloading), ["Загрузка 1.0.1", "3 из 16 МБ"]);
         assert_eq!(
             of(UpdateStatusView::Installing(number())),
-            ["Установка 1.0.1", "Распаковка и проверка", ""]
+            ["Установка 1.0.1", "Распаковка и проверка"]
         );
         let ready = UpdateStatusView::Ready {
             number: number(),
             warning: RestartWarning::Tabs,
         };
         let warning = t(UiText::RestartLosesTabs);
-        assert_eq!(of(ready), ["Версия 1.0.1 установлена", warning, ""]);
-        let [title, note, link] = of(UpdateStatusView::UpdateFailed(UiText::NoDiskSpace.into()));
+        assert_eq!(of(ready), ["Версия 1.0.1 установлена", warning]);
+        let [title, note] = of(UpdateStatusView::UpdateFailed(UiText::NoDiskSpace.into()));
         assert_eq!(title, "Не удалось обновить");
         assert!(note.starts_with("Нет места") && note.contains("1.0.0"));
-        assert_eq!(link, "");
     }
 }
