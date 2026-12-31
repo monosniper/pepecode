@@ -51,6 +51,7 @@ struct RequestTexts {
     title: String,
     branches: String,
     refresh_label: String,
+    refresh_mark: String,
     /// Подсказка кнопки "Обновить MR".
     refresh_note: String,
     has_unseen_commits: bool,
@@ -86,6 +87,11 @@ impl HeadingTexts {
                 title: info.title.clone(),
                 branches,
                 refresh_label,
+                refresh_mark: match request.unseen_commit_count {
+                    Some(0) => "↓".to_owned(),
+                    Some(count) => format!("↓{count}"),
+                    None => String::new(),
+                },
                 refresh_note,
                 has_unseen_commits: request.unseen_commit_count.is_some(),
             }
@@ -119,6 +125,7 @@ impl HeadingTexts {
                 title: &request.title,
                 branches: &request.branches,
                 refresh_label: &request.refresh_label,
+                refresh_mark: &request.refresh_mark,
                 has_unseen_commits: request.has_unseen_commits,
             }),
         }

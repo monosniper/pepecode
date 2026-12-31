@@ -15,6 +15,8 @@ const BUTTON: f32 = 28.0;
 const PAD: f32 = 8.0;
 const GAP: f32 = 6.0;
 const ICON: f32 = 20.0;
+/// Сколько места остаётся названию запроса рядом с кнопкой, у которой есть надпись.
+const REQUEST_TITLE: f32 = 160.0;
 /// Круглые кнопки окна: сторона, шаг между центрами, отступ от правого края.
 const WINDOW_BUTTON_SIZE: f32 = 24.0;
 const WINDOW_BUTTON_STEP: f32 = 36.0;
@@ -81,6 +83,8 @@ pub struct RequestHeading<'a> {
     pub branches: &'a str,
     /// Надпись кнопки, которая проверяет запрос или показывает его новые коммиты.
     pub refresh_label: &'a str,
+    /// То же для тесного заголовка: стоит рядом со значком; пусто - остаётся один значок.
+    pub refresh_mark: &'a str,
     /// На сервере есть коммиты, которые не показаны.
     pub has_unseen_commits: bool,
 }
@@ -148,12 +152,26 @@ impl TitleBarLayout {
         2.0 * PAD * scale + Size::S16.width(scale) + texts
     }
 
+    /// Ширина кнопки со значком и надписью `label`; без надписи - с одним значком.
+    pub fn text_button_width(
+        measure: &mut dyn FnMut(Face, &str) -> f32,
+        scale: f32,
+        label: &str,
+    ) -> f32 {
+        let text = match label {
+            "" => 0.0,
+            label => 2.0 * GAP * scale + measure(Face::Body, label),
+        };
+
+        2.0 * PAD * scale + Size::S16.width(scale) + text
+    }
+
     /// Левый и правый край кнопки проекта, кнопки ветки или плашки запроса, кнопки, которая
     /// открывает или закрывает запрос, и кнопки, которая его обновляет, в заголовке шириной `width`.
     /// Если кнопки нет, её края совпадают. Кнопки не заходят на кнопки окна: длинным именам
     /// достаётся поровну, а короткое место уступает. Кнопка обновления стоит между плашкой запроса и
-    /// его закрытием, а если с ней плашке не хватает места, её нет. `measure` измеряет ширину текста
-    /// начертанием.
+    /// его закрытием; если названию запроса тесно, вместо надписи у неё метка, а если плашке не
+    /// хватает места и так, кнопки нет. `measure` измеряет ширину текста начертанием.
     pub fn button_edges(
         measure: &mut dyn FnMut(Face, &str) -> f32,
         (width, scale): (usize, f32),
@@ -162,12 +180,13 @@ impl TitleBarLayout {
         let left = LEFT * scale;
         let window_left = window_center(0, width, scale) - WINDOW_BUTTON_SIZE / 2.0 * scale;
         let room = window_left - left - 2.0 * GAP * scale;
-        let mut text_button = |label: &str| {
-            (2.0 * PAD + 2.0 * GAP) * scale + Size::S16.width(scale) + measure(Face::Body, label)
-        };
-        let request_button = (heading.request_label()).map_or(0.0, |label| text_button(t(label)));
-        let refresh_button =
-            (heading.request).map_or(0.0, |request| text_button(request.refresh_label));
+        let request_button = (heading.request_label()).map_or(0.0, |label| {
+            Self::text_button_width(measure, scale, t(label))
+        });
+        let refresh_buttons = heading.request.map_or([0.0; 2], |request| {
+            [request.refresh_label, request.refresh_mark]
+                .map(|label| Self::text_button_width(measure, scale, label))
+        });
         let icons_widths = Self::icons_widths(scale);
         let mut full_width = |face, name: &str, icons_width: f32| match name {
             "" => 0.0,
@@ -210,9 +229,16 @@ impl TitleBarLayout {
             )
         };
         let names_room = room - request_button;
-        let (widths, refresh_width) = match names_widths(names_room - refresh_button) {
-            (_, 0.0) => (names_widths(names_room), 0.0),
-            widths => (widths, refresh_button),
+        let [labelled, marked] = refresh_buttons;
+        let roomy_width = branch_full.min(branch_least + REQUEST_TITLE * scale);
+        let labelled_widths = names_widths(names_room - labelled);
+        let marked_widths = names_widths(names_room - marked);
+        let (widths, refresh_width) = if labelled_widths.1 >= roomy_width {
+            (labelled_widths, labelled)
+        } else if marked_widths.1 > 0.0 {
+            (marked_widths, marked)
+        } else {
+            (names_widths(names_room), 0.0)
         };
         let (project_width, branch_width) = widths;
         let branch_left = left + project_width + GAP * scale;
@@ -283,6 +309,7 @@ mod tests {
                     title: "название",
                     branches: "ветка → trunk",
                     refresh_label,
+                    refresh_mark: "↓2",
                     has_unseen_commits: false,
                 }),
             };
@@ -291,17 +318,26 @@ mod tests {
             TitleBarLayout::button_edges(measure, (width, 1.0), heading)
         };
         let is_shown = |edges: (f32, f32)| edges.1 > edges.0;
-        let label = "Обновить MR";
-        let mut narrow_count = 0;
+        let label = "Обновить ↓2";
+        let measure = &mut |_: Face, text: &str| 10.0 * text.chars().count() as f32;
+        let widths = [label, "↓2", ""].map(|label| match label {
+            "" => 0.0,
+            label => TitleBarLayout::text_button_width(measure, 1.0, label),
+        });
+        let mut seen = [0; 3];
         for width in 100..1500 {
             let [_, request, close, refresh] = edges(width, label);
             let window_left = window_center(0, width, 1.0) - WINDOW_BUTTON_SIZE / 2.0;
             assert!(!is_shown(close) || close.1 < window_left, "{width}");
             assert_eq!((request.1, refresh.1), (refresh.0, close.0), "{width}");
             assert!(!is_shown(refresh) || is_shown(close), "{width}");
-            narrow_count += usize::from(is_shown(close) && !is_shown(refresh));
+            if is_shown(close) {
+                let width = refresh.1 - refresh.0;
+                let look = widths.iter().position(|it| (it - width).abs() < 0.01);
+                seen[look.expect("надпись, метка или ничего")] += 1;
+            }
         }
-        assert!(narrow_count > 0);
+        assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
         assert!(is_shown(edges(1400, label)[3]));
     }
 

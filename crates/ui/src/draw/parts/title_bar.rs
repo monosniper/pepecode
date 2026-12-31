@@ -251,13 +251,24 @@ impl TitleBar<'_> {
         self.text_button(edges, (icon, t(label)), self.button_color(), out);
     }
 
-    /// Кнопка "Обновить MR"; когда есть что показать, она выделена цветом.
+    /// Кнопка "Обновить MR"; когда есть что показать, она выделена цветом. В тесноте вместо надписи
+    /// у неё метка.
     fn refresh_button(&self, edges: (f32, f32), heading: RequestHeading, out: &mut DrawList) {
         let color = match heading.has_unseen_commits {
             true => self.style.theme.info,
             false => self.button_color(),
         };
-        self.text_button(edges, (Icon::RotateCcw, heading.refresh_label), color, out);
+        let mut measure = |face, text: &str| self.fonts.width(face, text, self.style.scale);
+        let labelled = TitleBarLayout::text_button_width(
+            &mut measure,
+            self.style.scale.ui,
+            heading.refresh_label,
+        );
+        let label = match edges.1 - edges.0 + 0.5 < labelled {
+            true => heading.refresh_mark,
+            false => heading.refresh_label,
+        };
+        self.text_button(edges, (Icon::RotateCcw, label), color, out);
     }
 
     /// Кнопка со значком и надписью.

@@ -1738,6 +1738,7 @@ fn title_bar(stage: &mut Stage, text: &str) {
         title: text,
         branches: text,
         refresh_label: text,
+        refresh_mark: text,
         has_unseen_commits: true,
     };
     let bar = area((stage.window.0, title_height(stage.style.scale.ui)));
