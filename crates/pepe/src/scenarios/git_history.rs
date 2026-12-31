@@ -113,11 +113,35 @@ fn selected_lines_have_their_own_history() {
         assert!(has(h, "История строки 3"), "{:?}", page_words(h));
         assert!(has(h, "вторая строка") && !has(h, "пятая строка"));
         assert!(has(h, "2 коммита"));
-        assert!(has(h, "г") && !has(h, "д"), "видны только строки рядом");
+        let words = page_words(h);
+        assert!(
+            has(h, "г") && !has(h, "д"),
+            "видны только строки рядом: {words:?}"
+        );
         click(h, DiffTabSpot::History(HistorySpot::File));
         assert!(has(h, "пятая строка") && has(h, "4 коммита"));
         click(h, DiffTabSpot::History(HistorySpot::Lines));
         assert!(!has(h, "пятая строка"));
+    });
+}
+
+/// Имя, которое новый git берёт в кавычки, и его настройки правок истории строк не мешают.
+#[test]
+fn history_of_lines_survives_an_odd_name_and_the_settings_of_diff() {
+    const NAME: &str = "мой \\ файл.txt";
+    both_repo(&[(NAME, "а\nб\nв\nг\nд\nе\n")], |h| {
+        h.resize(1200.0, 800.0);
+        git(h, &["config", "diff.noprefix", "true"]);
+        write(h, NAME, "а\nБ\nв\nг\nд\nе\n");
+        commit(h, "вторая строка");
+        refresh(h);
+        h.open(NAME, false);
+        h.settle();
+        show(h, HistoryOf::Line(1));
+        let words = page_words(h);
+        assert!(has(h, "вторая строка") && has(h, "2 коммита"), "{words:?}");
+        assert!(has(h, "б") && has(h, "Б") && has(h, "г"), "{words:?}");
+        assert!(!has(h, "е"), "видны только строки рядом: {words:?}");
     });
 }
 

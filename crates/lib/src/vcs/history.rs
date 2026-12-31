@@ -1,7 +1,7 @@
 //! История файла и его строк: команды git и разбор их вывода. Переименования история проходит
 //! насквозь.
 
-use std::{iter::Peekable, ops::Range, slice::Split};
+use std::{borrow::Cow, iter::Peekable, ops::Range, slice::Split};
 
 use pepe_core::diff::LineChange;
 use pepe_ui::git_status::GitStatus;
@@ -59,10 +59,12 @@ pub(super) fn file_args(path: &RepoPath) -> GitArgs {
 }
 
 /// Команда, которая перечисляет коммиты, менявшие строки `lines` (с нуля) файла `path` в коммите
-/// `commit`.
+/// `commit`. С git 2.54 настройки пользователя меняют приставки имён, а вместо строк файла, который
+/// git счёл двоичным, стоит одна фраза: ключи возвращают прежний вид.
 pub(super) fn lines_args(commit: &str, path: &RepoPath, lines: &Range<usize>) -> GitArgs {
     let range = format!("-L{},{}:", lines.start + 1, lines.end.max(lines.start + 1));
-    let args = log_args().word_with_path(&range, path);
+    let args = log_args().options(&["--text", "--src-prefix=a/", "--dst-prefix=b/"]);
+    let args = args.word_with_path(&range, path);
     let args = args.word(format!("--max-count={MAX_COMMITS}"));
 
     args.revisions(&[commit]).without_paths()
@@ -228,19 +230,71 @@ pub(super) fn line_commits(output: &GitOutput) -> Vec<FileCommit> {
 
 type LineRanges = (Range<usize>, Range<usize>);
 
-/// Прежний и новый путь и строки из правки, которую напечатал `git log -L`. Имена в её шапке стоят
-/// как есть, без кавычек, поэтому новое кончается там, где начинается шапка изменения. Имя с
-/// `\n@@ -` внутри не разобрать.
+/// Прежний и новый путь и строки из правки, которую напечатал `git log -L`. Новое имя кончается там,
+/// где начинается шапка изменения. Имя с `\n@@ -` внутри старый git пишет как есть, и его не
+/// разобрать.
 fn changed_lines(patch: &[u8]) -> Option<(Option<RepoPath>, Option<RepoPath>, Option<LineRanges>)> {
-    let (_, header) = split_at(patch, b"\n--- ")?;
+    let (start, header) = split_at(patch, b"\n--- ")?;
     let (old, header) = split_at(header, b"\n+++ ")?;
     let (new, hunk) = split_at(header, b"\n@@ -")?;
-    let path = |name: &[u8], side: &[u8]| RepoPath::from_git(name.strip_prefix(side)?);
+    // Строку с хешами содержимого пишет только новый git.
+    let last_line = start.rsplit(|&byte| byte == b'\n').next();
+    let is_plain = !last_line.is_some_and(|line| line.starts_with(b"index "));
+    let path = |name: &[u8], side: &[u8]| {
+        let name = header_name(name, is_plain)?;
+
+        RepoPath::from_git(name.strip_prefix(side)?)
+    };
     let (ranges, _) = split_at(hunk, b" @@")?;
     let ranges = std::str::from_utf8(ranges).ok()?.split_once(" +");
     let ranges = ranges.and_then(|(old, new)| Some((hunk_range(old)?, hunk_range(new)?)));
 
     Some((path(old, b"a/"), path(new, b"b/"), ranges))
+}
+
+/// Имя файла вместе с приставкой из шапки правки. Старый git пишет его как есть (`is_plain`), а
+/// новый - как в любой правке: имя с особыми знаками берёт в кавычки, а после имени с пробелом
+/// ставит табуляцию.
+fn header_name(name: &[u8], is_plain: bool) -> Option<Cow<'_, [u8]>> {
+    if is_plain {
+        return Some(name.into());
+    }
+    let name = name.strip_suffix(b"\t").unwrap_or(name);
+    match name.strip_prefix(b"\"") {
+        Some(quoted) => unquoted(quoted.strip_suffix(b"\"")?).map(Cow::Owned),
+        None => Some(name.into()),
+    }
+}
+
+/// Байты имени, которое git взял в кавычки: `\"`, `\n`, `\321`. `None` - git так не пишет.
+fn unquoted(quoted: &[u8]) -> Option<Vec<u8>> {
+    let mut bytes = quoted.iter().copied();
+    let mut name = Vec::with_capacity(quoted.len());
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            name.push(byte);
+            continue;
+        }
+        name.push(match bytes.next()? {
+            b'a' => 0x07,
+            b'b' => 0x08,
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'v' => 0x0b,
+            b'f' => 0x0c,
+            b'r' => b'\r',
+            sign @ (b'"' | b'\\') => sign,
+            first @ b'0'..=b'3' => {
+                let mut digit = || bytes.next().filter(|it| matches!(it, b'0'..=b'7'));
+                let (second, third) = (digit()?, digit()?);
+
+                (first - b'0') << 6 | (second - b'0') << 3 | (third - b'0')
+            }
+            _ => return None,
+        });
+    }
+
+    Some(name)
 }
 
 /// Части `bytes` до первого `separator` и после него.
@@ -467,6 +521,82 @@ mod tests {
         let totals: Vec<LineTotals> = commits.iter().map(|(_, totals)| *totals).collect();
         let count = crate::vcs::test_repository::ODD_NAMES.len();
         assert_eq!(totals, [(count, 0), (0, 0)]);
+    }
+
+    /// Шапку `log -L` git до 2.54 и после него пишет по-разному. Обе разбираются, какой бы git ни
+    /// стоял на машине.
+    #[test]
+    fn names_of_line_history_are_read_from_any_git() {
+        let names_of = |header: &str| {
+            let patch = format!("\ndiff --git {header}\n@@ -2,1 +3,2 @@\n-а\n+б\n+в\n");
+            let (old, new, lines) = changed_lines(patch.as_bytes()).unwrap();
+            assert_eq!(lines, Some((1..2, 2..4)), "{header}");
+
+            (old, new)
+        };
+        let both = |name: &[u8]| (Some(odd_path(name)), Some(odd_path(name)));
+        let plain = |name: &str| format!("a/{name} b/{name}\n--- a/{name}\n+++ b/{name}");
+        let with_hashes = |old: &str, new: &str| {
+            format!("{old} {new}\nindex d1a2a68..5f8739c 100644\n--- {old}\n+++ {new}")
+        };
+        for name in ["x", "с пробелом", "tab t\t", "\"q\"", "\\321", "a\nb"] {
+            assert_eq!(names_of(&plain(name)), both(name.as_bytes()), "{name:?}");
+        }
+        for (written, name) in [("x", &b"x"[..]), ("с пробелом\t", "с пробелом".as_bytes())]
+        {
+            let header = with_hashes(&format!("a/{written}"), &format!("b/{written}"));
+            assert_eq!(names_of(&header), both(name), "{written:?}");
+        }
+        for (written, name) in [
+            (r"\321\204.txt", "ф.txt".as_bytes()),
+            (r"\377\001", b"\xff\x01"),
+            (r#"\"q\\ \""#, b"\"q\\ \""),
+            (r"\a\b\t\n\v\f\r", b"\x07\x08\t\n\x0b\x0c\r"),
+        ] {
+            for end in ["", "\t"] {
+                let header = with_hashes(
+                    &format!("\"a/{written}\"{end}"),
+                    &format!("\"b/{written}\"{end}"),
+                );
+                assert_eq!(names_of(&header), both(name), "{written:?}");
+            }
+        }
+        let added = with_hashes("/dev/null", r#""b/\321\204""#);
+        assert_eq!(names_of(&added), (None, Some(odd_path("ф".as_bytes()))));
+        for broken in [r"\", r"\x", r"\32", r"\389", r"\777"] {
+            assert_eq!(unquoted(broken.as_bytes()), None, "{broken}");
+        }
+    }
+
+    /// Ни настройки пользователя, ни содержимое, которое git счёл двоичным, историю строк не прячут.
+    #[test]
+    fn line_history_does_not_depend_on_the_settings_of_diff() {
+        let repository = OddRepository::new("history-settings");
+        let root = &repository.root;
+        fs::write(root.join(".gitattributes"), "a.txt -diff\n").unwrap();
+        fs::write(root.join("f"), b"a\0\nb\n").unwrap();
+        repository.commit("нулевой байт");
+        fs::write(root.join("f"), b"a\0\nB\n").unwrap();
+        fs::write(root.join("a.txt"), "a.txt\nправка\n").unwrap();
+        repository.commit("правка");
+        for (key, value) in [
+            ("diff.noprefix", "true"),
+            ("diff.noprefix", "false"),
+            ("diff.mnemonicPrefix", "true"),
+            ("diff.srcPrefix", "x/"),
+            ("diff.dstPrefix", "y/"),
+            ("core.quotePath", "false"),
+        ] {
+            git(root, &["config", key, value]);
+            for name in [&b"f"[..], b"a.txt"] {
+                let path = odd_path(name);
+                let commits = ask(root, queries::line_history("HEAD", &path, &(1..2)));
+                assert_eq!(commits[0].commit.subject, "правка", "{key} {path:?}");
+                assert_eq!(commits[0].path, Some(path.clone()), "{key}");
+                assert_eq!(commits[0].old_path, Some(path), "{key}");
+                assert_eq!(commits[0].lines, Some((1..2, 1..2)), "{key}");
+            }
+        }
     }
 
     #[test]
