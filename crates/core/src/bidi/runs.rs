@@ -1,4 +1,4 @@
-//! Участки строки, которые читают в одну сторону, по порядку на экране (UAX #9). Строку без знаков,
+//! Участки строки, которые читают в одну сторону, и их порядок на экране (UAX #9). Строку без знаков,
 //! которые сами задают направление, проходит `simple_runs`: длинная строка считается заново на
 //! каждую букву, и общий алгоритм в кадр не помещается. Остальные считает `unicode-bidi`.
 
@@ -10,11 +10,11 @@ use unicode_bidi::{
 
 use super::Direction;
 
-/// Участок: символы текста и читают ли его справа налево.
-pub(super) type Run = (Range<usize>, bool);
+/// Участок одного уровня: символы текста и сам уровень, нечётный - справа налево.
+pub(super) type Run = (Range<usize>, u8);
 
-/// Участки текста `text`, направление которого - `direction`.
-pub(super) fn visual_runs(text: &str, direction: Direction) -> Vec<Run> {
+/// Участки текста `text`, направление которого - `direction`, в порядке символов.
+pub(super) fn level_runs(text: &str, direction: Direction) -> Vec<Run> {
     simple_runs(text, direction).unwrap_or_else(|| all_runs(text, direction))
 }
 
@@ -24,19 +24,75 @@ fn all_runs(text: &str, direction: Direction) -> Vec<Run> {
         Direction::RightToLeft => Level::rtl(),
     };
     let info = BidiInfo::new_with_data_source(&BidiClasses, text, Some(level));
-    // Внутри строки бывают разделители абзацев, кроме перевода строки: участки идут друг за другом.
-    let runs = info.paragraphs.iter().flat_map(|paragraph| {
-        let (levels, runs) = info.visual_runs(paragraph, paragraph.range.clone());
+    let mut runs: Vec<Run> = Vec::new();
+    let mut column = 0;
+    for paragraph in &info.paragraphs {
+        let levels = info.reordered_levels(paragraph, paragraph.range.clone());
+        // Уровни названы по байтам.
+        for (byte, _) in text[paragraph.range.clone()].char_indices() {
+            let level = levels[paragraph.range.start + byte].number();
+            match runs.last_mut() {
+                Some((columns, last_level)) if *last_level == level => columns.end += 1,
+                _ => runs.push((column..column + 1, level)),
+            }
+            column += 1;
+        }
+    }
 
-        (runs.into_iter()).map(move |run| (run.clone(), levels[run.start].is_rtl()))
-    });
+    runs
+}
 
-    // Из байтов - в номера символов.
-    let starts: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
-    let column = |byte: usize| starts.partition_point(|&start| start < byte);
+/// Участки `runs` ряда экрана, в котором от строки стоят только символы `columns`: их `text`, а
+/// направление строки - `direction`. Уровни считаются по всей строке, а порядок и пробелы на конце -
+/// по ряду.
+pub(super) fn row_runs(
+    runs: &[Run],
+    columns: Range<usize>,
+    text: &str,
+    direction: Direction,
+) -> Vec<Run> {
+    let is_space = |ch: &char| {
+        use BidiClass::{BN, FSI, LRE, LRI, LRO, PDF, PDI, RLE, RLI, RLO, WS};
 
-    runs.map(|(bytes, is_right_to_left)| (column(bytes.start)..column(bytes.end), is_right_to_left))
-        .collect()
+        matches!(
+            bidi_class(*ch),
+            WS | BN | FSI | LRI | PDI | RLI | LRE | LRO | RLE | RLO | PDF
+        )
+    };
+    let text_end = columns.end - text.chars().rev().take_while(is_space).count();
+    let first = runs.partition_point(|(run, _)| run.end <= columns.start);
+    let mut row_runs: Vec<Run> = (runs[first..].iter())
+        .map(|(run, level)| (run.start.max(columns.start)..run.end.min(text_end), *level))
+        .take_while(|(run, _)| run.start < run.end)
+        .collect();
+    if text_end < columns.end {
+        // Пробелы на конце ряда идут в направлении строки (L1).
+        row_runs.push((text_end..columns.end, base_level(direction)));
+    }
+    for (run, _) in &mut row_runs {
+        *run = run.start - columns.start..run.end - columns.start;
+    }
+
+    row_runs
+}
+
+fn base_level(direction: Direction) -> u8 {
+    match direction {
+        Direction::LeftToRight => 0,
+        Direction::RightToLeft => 1,
+    }
+}
+
+/// Ставит участки, которые идут в порядке символов, в тот порядок, в каком они стоят на экране (L2).
+pub(super) fn put_in_visual_order(runs: &mut [Run]) {
+    let highest = runs.iter().map(|(_, level)| *level).max().unwrap_or(0);
+    for lowest in (1..=highest).rev() {
+        for run_group in runs.chunk_by_mut(|one, next| (one.1 >= lowest) == (next.1 >= lowest)) {
+            if run_group[0].1 >= lowest {
+                run_group.reverse();
+            }
+        }
+    }
 }
 
 /// Классы bidi: у символов из двух байт UTF-8 - из таблицы по номеру, а не поиском.
@@ -99,7 +155,7 @@ fn simple_runs(text: &str, direction: Direction) -> Option<Vec<Run>> {
         classes[start..(end + 1).min(original.len())].fill(base);
     }
 
-    Some(in_visual_order(&pieces.ends, &classes, direction))
+    Some(runs_of(&pieces.ends, &classes, direction))
 }
 
 /// Классы кусков `pieces` без невидимых знаков после правил W, N0-N2: остаются буквы и числа.
@@ -355,12 +411,12 @@ fn level(class: BidiClass, direction: Direction) -> u8 {
     }
 }
 
-/// Участки одного уровня в том порядке, в каком они стоят на экране (L2).
-fn in_visual_order(ends: &[usize], classes: &[BidiClass], direction: Direction) -> Vec<Run> {
+/// Участки одного уровня в порядке символов.
+fn runs_of(ends: &[usize], classes: &[BidiClass], direction: Direction) -> Vec<Run> {
     let (mut start, mut passed_count) = (0, 0);
-    let level_runs =
+    let same_level =
         classes.chunk_by(|one, next| level(*one, direction) == level(*next, direction));
-    let mut runs: Vec<(Range<usize>, u8)> = level_runs
+    same_level
         .map(|run| {
             passed_count += run.len();
             let columns = start..ends[passed_count - 1];
@@ -368,17 +424,6 @@ fn in_visual_order(ends: &[usize], classes: &[BidiClass], direction: Direction) 
 
             (columns, level(run[0], direction))
         })
-        .collect();
-    for lowest in [2, 1] {
-        for run_group in runs.chunk_by_mut(|one, next| (one.1 >= lowest) == (next.1 >= lowest)) {
-            if run_group[0].1 >= lowest {
-                run_group.reverse();
-            }
-        }
-    }
-
-    (runs.into_iter())
-        .map(|(columns, level)| (columns, level % 2 == 1))
         .collect()
 }
 
@@ -409,6 +454,75 @@ mod tests {
             for direction in [Direction::LeftToRight, Direction::RightToLeft] {
                 let runs = simple_runs(&text, direction).unwrap();
                 assert_eq!(runs, all_runs(&text, direction), "{text:?} {direction:?}");
+            }
+        }
+    }
+
+    /// Ряд перенесённой строки стоит так, как велит общий алгоритм: уровни - от всей строки.
+    #[test]
+    fn rows_are_those_of_the_whole_algorithm() {
+        let mut seed = 7_usize;
+        let mut next = |limit: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+
+            (seed >> 33) % limit
+        };
+        let isolates = ["\u{2067}", "\u{2069}", "\u{202b}", "\u{202c}"];
+        for round in 0..20_000 {
+            let mut signs: Vec<&str> = (0..2 + round % 8)
+                .map(|_| SIGNS[next(SIGNS.len())])
+                .collect();
+            if round % 4 == 0 {
+                signs.extend(isolates);
+            }
+            let text: String = (0..1 + next(24))
+                .map(|_| signs[next(signs.len())])
+                .collect();
+            let starts: Vec<usize> = (text.char_indices().map(|(byte, _)| byte))
+                .chain([text.len()])
+                .collect();
+            let start = next(starts.len() - 1);
+            let columns = start..start + 1 + next(starts.len() - start - 1);
+            let bytes = starts[columns.start]..starts[columns.end];
+            // Невидимый знак в начале ряда `unicode-bidi` относит к началу строки, а не к прошлому ряду.
+            let is_visible = |ch: char| {
+                use BidiClass::{BN, LRE, LRO, PDF, RLE, RLO};
+
+                !matches!(bidi_class(ch), BN | LRE | LRO | PDF | RLE | RLO)
+            };
+            if !text[bytes.clone()].starts_with(is_visible) {
+                continue;
+            }
+            for (direction, base) in [
+                (Direction::LeftToRight, Level::ltr()),
+                (Direction::RightToLeft, Level::rtl()),
+            ] {
+                let info = BidiInfo::new_with_data_source(&BidiClasses, &text, Some(base));
+                let (levels, runs) = info.visual_runs(&info.paragraphs[0], bytes.clone());
+                let mut expected: Vec<usize> = Vec::new();
+                for run in runs {
+                    let mut run_columns: Vec<usize> = (columns.clone())
+                        .filter(|&column| run.contains(&starts[column]))
+                        .map(|column| column - columns.start)
+                        .collect();
+                    if levels[run.start].is_rtl() {
+                        run_columns.reverse();
+                    }
+                    expected.extend(run_columns);
+                }
+                let line_runs = level_runs(&text, direction);
+                let row_text = &text[bytes.clone()];
+                let mut runs = row_runs(&line_runs, columns.clone(), row_text, direction);
+                put_in_visual_order(&mut runs);
+                let shown = runs.into_iter().flat_map(|(run, level)| {
+                    let mut run_columns: Vec<usize> = run.collect();
+                    if level % 2 == 1 {
+                        run_columns.reverse();
+                    }
+
+                    run_columns
+                });
+                assert_eq!(shown.collect::<Vec<_>>(), expected, "{text:?} {columns:?}");
             }
         }
     }

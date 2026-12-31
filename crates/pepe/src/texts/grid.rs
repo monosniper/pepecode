@@ -321,10 +321,17 @@ impl<'a> RowLayout<'a> {
             0 => 0,
             _ => from_cell - inlay_cells(inlays_between(editor, line, 0, from)),
         };
-        let order = (direction.is_some() && to - from > MAX_WHOLE_LINE_LEN)
-            .then(|| editor.line_order(line).filter(|_| editor.wrap_width() == 0))
+        let is_wrapped = editor.wrap_width() > 0;
+        let order = (direction.is_some() && (is_wrapped || to - from > MAX_WHOLE_LINE_LEN))
+            .then(|| editor.line_order(line))
             .flatten();
         let laid_line = match order {
+            // Ряд читается по всей строке: направление числа зависит и от букв прошлых рядов.
+            Some(order) if is_wrapped => {
+                let (row, all_cells) = (order.row(from..to), 0..u32::MAX as usize);
+
+                (self.fonts).lay_visible(&row, all_cells, self.style.scale)
+            }
             Some(order) => {
                 let cells = self.visible_cells(line);
 

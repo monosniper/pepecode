@@ -4,13 +4,17 @@
 mod mirrored_signs;
 mod runs;
 
-use std::{borrow::Cow, ops::Range, sync::Arc};
+use std::{
+    borrow::Cow,
+    ops::Range,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use unicode_bidi::{BidiClass, bidi_class};
 
 use crate::cells::{graphemes, is_simple_script, segmented_end, single_letter_size};
 use mirrored_signs::MIRRORED;
-use runs::visual_runs;
+use runs::{Run, level_runs, put_in_visual_order, row_runs};
 
 /// Направление строки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -161,17 +165,17 @@ type PlacedRun = (Range<usize>, Range<u32>);
 
 /// Места графем текста `text` в порядке символов, если его направление - `direction`.
 pub fn place(text: &str, tab_width: usize, direction: Direction) -> Vec<PlacedGrapheme> {
-    place_runs(text, tab_width, direction).0
+    place_runs(text, tab_width, level_runs(text, direction)).0
 }
 
-/// Места графем и участки, то и другое - в порядке символов.
+/// Места графем и участки `runs`, то и другое - в порядке символов.
 fn place_runs(
     text: &str,
     tab_width: usize,
-    direction: Direction,
+    mut runs: Vec<Run>,
 ) -> (Vec<PlacedGrapheme>, Vec<PlacedRun>) {
     let mut placed_graphemes = logical_places(text, tab_width);
-    let runs = visual_runs(text, direction);
+    put_in_visual_order(&mut runs);
     let mut in_text: Vec<usize> = (0..runs.len()).collect();
     in_text.sort_unstable_by_key(|&index| runs[index].0.start);
     // Участок идёт до начала следующего. Сначала известна только его ширина.
@@ -192,9 +196,10 @@ fn place_runs(
         places[index] = (graphemes, cells);
     }
     let mut run_left = 0;
-    for ((_, is_right_to_left), (graphemes, cells)) in runs.iter().zip(&mut places) {
+    for ((_, level), (graphemes, cells)) in runs.iter().zip(&mut places) {
+        let is_right_to_left = level % 2 == 1;
         for grapheme in &mut placed_graphemes[graphemes.clone()] {
-            grapheme.is_right_to_left = *is_right_to_left;
+            grapheme.is_right_to_left = is_right_to_left;
             grapheme.left = run_left
                 + match is_right_to_left {
                     true => cells.end - (grapheme.cell + grapheme.width),
@@ -210,7 +215,7 @@ fn place_runs(
 }
 
 /// Строка, в которой есть письмо справа налево, и места её графем на экране.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct LineOrder {
     pub text: Arc<str>,
     pub tab_width: usize,
@@ -219,20 +224,61 @@ pub struct LineOrder {
     pub placed_graphemes: Vec<PlacedGrapheme>,
     /// Участки в порядке символов.
     runs: Vec<PlacedRun>,
+    /// Уровни участков строки.
+    levels: Vec<Run>,
+    /// Ряды перенесённой строки, которые спрашивали: символы строки и их места в ряду.
+    rows: Mutex<Vec<(Range<usize>, Arc<LineOrder>)>>,
 }
 
 impl LineOrder {
     pub fn new(text: Arc<str>, tab_width: usize, direction: Direction) -> Self {
-        let (placed_graphemes, runs) =
-            place_runs(&without_paragraph_breaks(&text), tab_width, direction);
+        let levels = level_runs(&without_paragraph_breaks(&text), direction);
+
+        Self::with_levels(text, tab_width, direction, levels)
+    }
+
+    fn with_levels(
+        text: Arc<str>,
+        tab_width: usize,
+        direction: Direction,
+        levels: Vec<Run>,
+    ) -> Self {
+        let shown_text = without_paragraph_breaks(&text);
+        let (placed_graphemes, runs) = place_runs(&shown_text, tab_width, levels.clone());
 
         LineOrder {
             placed_graphemes,
             runs,
+            levels,
+            rows: Mutex::default(),
             text,
             tab_width,
             direction,
         }
+    }
+
+    /// Порядок ряда, в котором от перенесённой строки стоят символы `columns`. Направление букв и
+    /// чисел в нём - то же, что во всей строке, а переставляются они в пределах ряда. Посчитанное
+    /// помнится, пока ряды не разделили иначе.
+    pub fn row(&self, columns: Range<usize>) -> Arc<LineOrder> {
+        let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, row)) = rows.iter().find(|(it, _)| *it == columns) {
+            return Arc::clone(row);
+        }
+        let byte_of = |column: usize| {
+            let index = (self.placed_graphemes).partition_point(|it| (it.column as usize) < column);
+            let grapheme = self.placed_graphemes.get(index);
+
+            grapheme.map_or(self.text.len(), |it| it.byte as usize)
+        };
+        let text = &self.text[byte_of(columns.start)..byte_of(columns.end)];
+        let levels = row_runs(&self.levels, columns.clone(), text, self.direction);
+        let row = Self::with_levels(text.into(), self.tab_width, self.direction, levels);
+        let row = Arc::new(row);
+        rows.retain(|(it, _)| it.end <= columns.start || columns.end <= it.start);
+        rows.push((columns, Arc::clone(&row)));
+
+        row
     }
 
     /// Ячейка курсора перед символом `column`; за концом текста - у края, где строка кончается.
@@ -416,6 +462,30 @@ mod tests {
         // Буква с огласовкой - одно место.
         assert_eq!(caret("שׁל", 1, right), 2);
         assert_eq!(caret("שׁל", 2, right), 1);
+    }
+
+    /// Число после арабской буквы читается по ней, даже если буква осталась в прошлом ряду.
+    #[test]
+    fn row_of_a_wrapped_line_remembers_the_letters_before_it() {
+        for text in ["مرحبا 123-456", "abc مرحبا 123-456", "مرحبا\t123-456"] {
+            let line = LineOrder::new(text.into(), TAB_WIDTH, direction(text.chars()));
+            let length = text.chars().count();
+            let row = line.row(length - 7..length);
+            let shown = |order: &LineOrder, columns: Range<usize>| -> String {
+                let chars: Vec<char> = order.text.chars().collect();
+                let mut graphemes = order.placed_graphemes[columns].to_vec();
+                graphemes.sort_by_key(|grapheme| grapheme.left);
+
+                graphemes
+                    .iter()
+                    .map(|it| chars[it.column as usize])
+                    .collect()
+            };
+            assert_eq!(&*row.text, "123-456");
+            assert_eq!(shown(&row, 0..7), "456-123", "{text}");
+            assert_eq!(shown(&row, 0..7), shown(&line, length - 7..length));
+            assert!(Arc::ptr_eq(&row, &line.row(length - 7..length)));
+        }
     }
 
     #[test]
