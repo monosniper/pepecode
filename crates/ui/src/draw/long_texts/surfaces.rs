@@ -183,6 +183,14 @@ impl Surface {
         Surface::TextTooltip,
         Surface::UpdateCard,
     ];
+    /// Где код стоит внутри текста.
+    pub(super) const OF_CODE_IN_TEXT: &[Surface] = &[
+        Surface::Docblock,
+        Surface::HoverCard,
+        Surface::Lfs,
+        Surface::Markdown,
+        Surface::MarkdownPage,
+    ];
     /// Где подписи без подстановок стоят в тесноте.
     pub(super) const OF_TEXTS: &[Surface] = &[
         Surface::Branches,
@@ -517,7 +525,9 @@ fn doc_block(stage: &mut Stage, text: &str) {
     let block = DocBlock {
         head: 0,
         last: 3,
-        text: format!("{text}\n\n- `{text}`\n- [{text}](https://example.com)\n"),
+        text: format!(
+            "{text}\n\n- `{text}`\n- [{text}](https://example.com)\n\n```\n{text}\n```\n"
+        ),
     };
     let [buffer, _] = versions(text);
     let area = stage.area();
@@ -669,14 +679,19 @@ fn history(stage: &mut Stage, text: &str) {
 }
 
 fn hover_card(stage: &mut Stage, text: &str) {
-    let row = |code| InfoRow {
+    let row = |text, code| InfoRow {
         text,
         colors: &[],
         code,
     };
     let area = stage.area();
     let look = (stage.style.scale, stage.fonts);
-    let rows = [row(true), row(false)];
+    let doc_with_code = format!("{text} `{text}` {text}");
+    let rows = [
+        row(text, true),
+        row(text, false),
+        row(&doc_with_code, false),
+    ];
     let Some(card) = HoverCard::lay(&rows, Some((text, true)), (area.width, area.height), look)
     else {
         return;
@@ -806,8 +821,15 @@ fn lfs(stage: &mut Stage, text: &str) {
         (LfsButton::Download, LfsButtonLook::Primary, text),
         (LfsButton::Download, LfsButtonLook::Secondary, text),
     ];
+    let scale = stage.style.scale;
+    // Самая низкая панель без ряда вкладок и полосы просмотра.
+    let low_window = (stage.window.0, scale.size(68.0));
     let window = stage.window;
-    for percent in [None, Some(100)] {
+    let sizes = [window, low_window];
+    for (percent, size) in [None, Some(100)]
+        .into_iter()
+        .flat_map(|percent| sizes.map(|size| (percent, size)))
+    {
         let view = LfsView {
             icon: Icon::Image,
             title: text,
@@ -819,7 +841,9 @@ fn lfs(stage: &mut Stage, text: &str) {
             pointer: text,
         };
         stage.frame(|painter| {
-            LfsLayout::new(painter, window, &view).paint(painter, &view, None);
+            painter.part(area(size), |painter| {
+                LfsLayout::new(painter, size, &view).paint(painter, &view, None);
+            });
         });
     }
 }
