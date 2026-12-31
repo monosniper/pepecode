@@ -625,8 +625,8 @@ fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), LineE
         "" => check.command = value.to_owned(),
         "files" => {
             let extensions = value
-                .split([',', ' '])
-                .map(|extension| extension.trim_start_matches("*.").trim());
+                .split(|char: char| char == ',' || char.is_whitespace())
+                .map(|extension| extension.trim_start_matches("*."));
             check.extensions = extensions
                 .filter(|extension| !extension.is_empty())
                 .map(str::to_owned)
@@ -680,18 +680,29 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), LineError>
 
 /// Годится ли `value` именем узла с портом или без; пустое значит, что узла нет.
 fn is_host(value: &str) -> bool {
-    let is_allowed = |char: char| char.is_alphanumeric() || ".-:".contains(char);
+    let is_allowed = |char: char| char.is_alphanumeric() || ".-".contains(char);
+    let (name, port) = value
+        .split_once(':')
+        .map_or((value, None), |(name, port)| (name, Some(port)));
+    // Разбор числа принял бы и знак.
+    let is_port = |port: &str| {
+        port.bytes().all(|byte| byte.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port > 0)
+    };
 
-    value.chars().all(is_allowed) && !value.starts_with('-')
+    name.chars().all(is_allowed)
+        && !name.starts_with('-')
+        && port.is_none_or(|port| !name.is_empty() && is_port(port))
 }
 
 /// Узел из набранного: годится и адрес из браузера. `None` - узла в нём нет.
 pub fn typed_host(typed_text: &str) -> Option<&str> {
     let text = typed_text.trim();
     let address = text.split_once("://").map_or(text, |(_, address)| address);
-    let host = address.split('/').next().unwrap_or_default();
+    let host = address.split(['/', '?', '#']).next().unwrap_or_default();
+    let is_missing = host.is_empty() && !text.is_empty();
 
-    is_host(host).then_some(host)
+    (is_host(host) && !is_missing).then_some(host)
 }
 
 /// Читает значение переключателя `subject`: `on` или `off`, иначе ошибка.
@@ -1385,12 +1396,40 @@ mod tests {
             " git.x.ru/ ",
             "https://git.x.ru/a/b",
             "ssh://git.x.ru",
+            "https://git.x.ru?tab=1",
+            "https://git.x.ru#top",
         ] {
             assert_eq!(typed_host(text), Some("git.x.ru"), "{text}");
         }
         assert_eq!(typed_host("https://git.x.ru:8443"), Some("git.x.ru:8443"));
         assert_eq!(typed_host(""), Some(""));
-        assert_eq!(typed_host("git x"), None);
+        // Адрес без узла - не просьба очистить поле.
+        for text in [
+            "git x",
+            "https://",
+            "/a/b",
+            ":",
+            ":80",
+            "git.x.ru:",
+            "git.x.ru:abc",
+        ] {
+            assert_eq!(typed_host(text), None, "{text}");
+        }
+        for text in [
+            "git.x.ru:0",
+            "git.x.ru:+80",
+            "git.x.ru:65536",
+            "git.x.ru:80:80",
+        ] {
+            assert_eq!(typed_host(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn extensions_of_a_check_are_split_by_any_space() {
+        let (settings, errors) = parse("check.a = x\ncheck.a.files = *.rs,\t*.ts\t*.js, css\n");
+        assert_eq!(errors, []);
+        assert_eq!(settings.checks[0].extensions, ["rs", "ts", "js", "css"]);
     }
 
     /// Значение стёрли, а комментарий строки остался: он не становится значением.
