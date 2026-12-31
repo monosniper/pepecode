@@ -5,7 +5,10 @@ use pepe_core::{
     diff::LineChange,
     merge_result::{MergeSide, ResultBlock},
 };
-use pepe_lib::{infra::failure::Failure, vcs::history::FileCommit};
+use pepe_lib::{
+    infra::failure::Failure,
+    vcs::{history::FileCommit, path::RepoPath},
+};
 use pepe_ui::git_status::GitStatus;
 
 use crate::{
@@ -28,14 +31,14 @@ pub enum DiffsMsg {
     /// Пришли цвета прежней версии или новой.
     Colored(PathBuf, u64, Side, Reply<FileLineColors>),
     /// Открыть окно "Слияние" на файле; `None` - на первом с конфликтами.
-    Merge(Option<String>),
+    Merge(Option<RepoPath>),
     MergeInfo(Answer<Option<MergeInfo>>),
     /// Прочитаны версии файла с конфликтом.
-    ConflictRead(String, Answer<Result<Box<ConflictVersions>, Failure>>),
+    ConflictRead(RepoPath, Answer<Result<Box<ConflictVersions>, Failure>>),
     /// Пришли цвета своей версии файла (0) или их (1).
-    MergeColored(String, usize, Reply<FileLineColors>),
+    MergeColored(RepoPath, usize, Reply<FileLineColors>),
     /// Решённый файл отмечен в индексе.
-    Solved(String, Reply<WriteResult>),
+    Solved(RepoPath, Reply<WriteResult>),
     /// Пришёл список файлов, которые отличаются в двух коммитах.
     FilesListed(
         PathBuf,
@@ -112,9 +115,9 @@ impl ComparedSource {
 /// Изменённый файл: пути - от корня репозитория.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComparedFile {
-    pub path: String,
+    pub path: RepoPath,
     /// Прежний путь переименованного.
-    pub original: Option<String>,
+    pub original: Option<RepoPath>,
     pub status: GitStatus,
 }
 

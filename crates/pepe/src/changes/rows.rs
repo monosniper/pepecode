@@ -2,9 +2,8 @@
 
 use std::path::Path;
 
-use pepe_core::{shown_name, split_file_name};
-
 use pepe_lib::vcs::{
+    path::RepoPath,
     status::{StatusEntry, SubmoduleCommits},
     submodules::{self, Submodule, short_hash},
 };
@@ -93,9 +92,9 @@ impl CommitShift {
 pub(super) struct ChangedFile {
     pub(super) group: Group,
     /// Путь от корня репозитория.
-    pub(super) path: String,
+    pub(super) path: RepoPath,
     /// Прежний путь переименованного.
-    pub(super) original: Option<String>,
+    pub(super) original: Option<RepoPath>,
     pub(super) status: GitStatus,
     pub(super) lines: (usize, usize),
     /// В индексе файл не целиком.
@@ -162,11 +161,11 @@ impl Row {
                 button: group.button(),
             },
             Row::File(file) => {
-                let (dir, name) = split_file_name(file.path.as_bytes());
+                let (dir, name) = file.path.shown_parts();
 
                 ChangeRow::File(ChangedFileRow {
-                    name: shown_name(name),
-                    dir: shown_name(dir.strip_suffix(b"/").unwrap_or(dir)),
+                    name,
+                    dir,
                     status: file.status,
                     lines: file.lines,
                     badge: match file.is_partial {
@@ -224,11 +223,8 @@ pub(super) fn files(
                 files.push(file(Group::Conflicts, GitStatus::Conflict, unstaged_lines));
             }
             Some(GitStatus::Untracked) => {
-                let is_inside = |path: &str| {
-                    path.strip_prefix(&entry.path)
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-                };
-                let untracked_files = (totals.untracked.iter()).filter(|(path, _)| is_inside(path));
+                let untracked_files =
+                    (totals.untracked.iter()).filter(|(path, _)| path.starts_with(&entry.path));
                 let untracked_files: Vec<ChangedFile> = untracked_files
                     .map(|(path, count)| ChangedFile {
                         path: path.clone(),
@@ -243,7 +239,8 @@ pub(super) fn files(
             Some(status) => {
                 let file = file(Group::Modified, status, unstaged_lines);
                 files.push(shifted(file, &|commits| {
-                    let submodule = submodules::at(submodules, &toplevel.join(&entry.path));
+                    let root = entry.path.on_disk(toplevel);
+                    let submodule = root.and_then(|root| submodules::at(submodules, &root));
                     let commit = submodule.and_then(Submodule::commit);
 
                     CommitShift {
@@ -326,7 +323,7 @@ mod tests {
     fn row_labels(rows: &[Row]) -> Vec<String> {
         let label = |row: &Row| match row {
             Row::Group(group, count, _) => format!("{group:?} {count}"),
-            Row::File(file) => file.path.clone(),
+            Row::File(file) => file.path.shown().into_text(),
         };
 
         rows.iter().map(label).collect()

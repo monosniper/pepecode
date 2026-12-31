@@ -31,6 +31,15 @@ impl<'a> ShownName<'a> {
         self.text.into_owned()
     }
 
+    /// Директория с косой чертой после неё; пустая, то есть корень, остаётся пустой.
+    pub fn with_slash(mut self) -> Self {
+        if !self.text.is_empty() {
+            self.text.to_mut().push('/');
+        }
+
+        self
+    }
+
     /// То же имя без копии текста.
     pub fn borrowed(&self) -> ShownName<'_> {
         ShownName {
@@ -118,13 +127,6 @@ pub fn shown_name(bytes: &[u8]) -> ShownName<'_> {
     }
 }
 
-/// Директория пути `path` вместе с чертой после неё и имя файла.
-pub fn split_file_name(path: &[u8]) -> (&[u8], &[u8]) {
-    let name_start = path.iter().rposition(|&byte| byte == b'/');
-
-    path.split_at(name_start.map_or(0, |index| index + 1))
-}
-
 /// Путь или имя `path` с диска, как его показывать.
 pub fn visible_path(path: &(impl AsRef<OsStr> + ?Sized)) -> ShownName<'_> {
     shown_name(path.as_ref().as_encoded_bytes())
@@ -191,8 +193,8 @@ mod tests {
         assert_eq!(shown_name(b"a").parts().count(), 1);
         assert_eq!(shown_name(b"").parts().count(), 0);
         assert_eq!(visible_path("a\tb").to_string(), r"a\tb");
-        assert_eq!(split_file_name(b"a/\xff/b"), (&b"a/\xff/"[..], &b"b"[..]));
-        assert_eq!(split_file_name(b"b"), (&b""[..], &b"b"[..]));
+        assert_eq!(shown_name(b"a").with_slash().text, "a/");
+        assert_eq!(shown_name(b"").with_slash().text, "");
         assert_eq!(shown_name(b"\n").into_owned().into_text(), r"\n");
     }
 }

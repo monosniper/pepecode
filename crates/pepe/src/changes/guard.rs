@@ -2,6 +2,10 @@
 
 use std::path::Path;
 
+use super::index::path_input;
+
+use pepe_lib::vcs::path::RepoPath;
+
 use pepe_lib::{editor::scroll::wheel_of, vcs::submodules::short_hash};
 use pepe_ui::{
     draw::{
@@ -69,7 +73,7 @@ const BOTTOM: f32 = 150.0;
 /// Сдвинутый в индексе подмодуль: путь и коммиты, записанный и новый.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct StagedShift {
-    path: String,
+    path: RepoPath,
     old: String,
     new: String,
 }
@@ -89,7 +93,7 @@ impl Guard {
         let shift_text = |shift: &StagedShift| {
             let (old, new) = (short_hash(&shift.old), short_hash(&shift.new));
 
-            (shift.path.clone(), format!("{old} → {new}"))
+            (shift.path.shown().into_text(), format!("{old} → {new}"))
         };
         let shifts: Vec<_> = self.shifts[..shown_count].iter().map(shift_text).collect();
         let rest = match self.shifts.len() - shown_count {
@@ -263,9 +267,7 @@ impl Changes {
         let Some(root) = self.toplevel() else {
             return;
         };
-        let input: String = (shifts.iter())
-            .flat_map(|shift| [shift.path.as_str(), "\0"])
-            .collect();
+        let input = path_input(shifts.iter().map(|shift| &shift.path));
         let command = path_command("reset", &["-q"]);
         let write = GitWrite::new(move |system, _, observer| {
             system.git_for_user(Path::new(&root), &command, Some(&input), observer)

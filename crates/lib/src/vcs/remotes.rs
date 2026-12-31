@@ -3,6 +3,7 @@
 use std::{collections::HashMap, fmt, path::Path};
 
 use super::{
+    args::GitArgs,
     git,
     output::{GitOutput, reference_name},
     queries,
@@ -111,6 +112,20 @@ impl RemoteBranch {
     pub fn refspec(&self) -> String {
         format!("+refs/heads/{}:{}", self.name, self.reference())
     }
+}
+
+/// Команда, которая спрашивает у сервера `remote` его ветки.
+pub fn server_branches_args(remote: &str) -> GitArgs {
+    GitArgs::new("ls-remote").option("--heads").word(remote)
+}
+
+/// Ветки сервера `remote` из вывода `server_branches_args`: в строке хеш и ссылка.
+pub fn server_branches(output: &GitOutput, remote: &str) -> Vec<RemoteBranch> {
+    let names = (output.references()).filter_map(|line| line.split_once("\trefs/heads/"));
+
+    names
+        .map(|(_, name)| RemoteBranch::new(remote, name))
+        .collect()
 }
 
 /// Имя ветки вместе с именем репозитория: `upstream/main`.

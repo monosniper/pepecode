@@ -29,6 +29,10 @@ use std::{
     time::Instant,
 };
 
+use pepe_lib::vcs::path::RepoPath;
+
+use crate::system::{GitArgs, GitOutput};
+
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
@@ -133,14 +137,14 @@ pub struct Vcs {
     closes_left_files: bool,
     /// Файл открытого запроса, который покажет сеанс: пока он не показан, панель запроса не следит
     /// за показанным.
-    awaited_file: Option<String>,
+    awaited_file: Option<RepoPath>,
     /// Проверка, нет ли у открытого запроса нового на сервере.
     freshness: Freshness,
     /// Вкладки запроса в панели файлов и показанная из них.
     request_tabs: TrackedMap<RequestTabs>,
     request_panel: TrackedMap<RequestPanel>,
     /// Показанный файл, за которым панель уже последовала.
-    followed_file: Option<String>,
+    followed_file: Option<RepoPath>,
     /// Окошко "Открыть MR" и недавние запросы.
     requests: TrackedMap<Requests>,
     recent_requests: Vec<PreparedRequest>,
@@ -338,12 +342,12 @@ impl ComputeView<Place> for BlameColumnState {
 
 /// Вывод команды git; `None`, если она не удалась (каталог вне репозитория, программы нет, вышел
 /// срок).
-fn git_output(system: &dyn System, dir: &Path, arguments: &[&str]) -> GitAnswer {
-    GitAnswer(system.git(dir, arguments, LOCAL_TIMEOUT).ok())
+fn git_output(system: &dyn System, dir: &Path, args: &GitArgs) -> GitAnswer {
+    GitAnswer(system.git_query(dir, args, LOCAL_TIMEOUT).ok())
 }
 
 /// Вывод git; `None`, если команда не удалась или работа не исполнена.
-fn output_or_none(answer: Answer<GitAnswer>) -> Option<String> {
+fn output_or_none(answer: Answer<GitAnswer>) -> Option<GitOutput> {
     match answer {
         Answer::Cached(GitAnswer(output)) | Answer::Fresh(GitAnswer(output)) => output,
         Answer::Failed => None,
@@ -481,10 +485,9 @@ impl Vcs {
     /// Файл текста `path` в коммите, с которым его сравнивают.
     fn compared_file(path: &Path, cx: &Cx<Self>) -> Option<CommittedFile> {
         let compared_commit = compared_commit_of(path, &cx.views())?;
-        let name = path.strip_prefix(&compared_commit.toplevel).ok()?;
 
         Some(CommittedFile {
-            name: name.to_str()?.to_owned(),
+            name: RepoPath::of(&compared_commit.toplevel, path)?,
             toplevel: compared_commit.toplevel,
             commit: compared_commit.commit,
         })
@@ -579,9 +582,7 @@ impl Component for Vcs {
             VcsMsg::BaseChosen(bases, reply) => self.base_chosen(&bases, reply, cx),
             VcsMsg::BranchAnswered(subject, reply) => self.branch_answered(subject, reply, cx),
             VcsMsg::DeletionChecked(name, answer) => self.deletion_checked(name, answer, cx),
-            VcsMsg::KnownRemoteBranches(remote, answer) => {
-                self.known_branches_received(&remote, answer, cx);
-            }
+            VcsMsg::KnownRemoteBranches(answer) => self.known_branches_received(answer, cx),
             VcsMsg::RemoteBranches(remote, answer) => {
                 self.remote_branches_received(&remote, answer, cx);
             }

@@ -1,9 +1,17 @@
 //! Вопросы к git: команда вместе с разбором её вывода. Любой вопрос, в ответе на который есть пути,
 //! задаётся с ключом `-z` и описан здесь. Команду исполняет тот, кто спрашивает.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, ops::Range, path::PathBuf};
 
-use super::{args::GitArgs, output::GitOutput, path::RepoPath, remotes::Remotes};
+use super::{
+    args::GitArgs,
+    history::{self, FileCommit},
+    output::GitOutput,
+    path::RepoPath,
+    remotes::{RemoteBranch, Remotes},
+    status::{self, FileChange, LineTotals, StatusEntry},
+    submodules::{self, SubmoduleSettings},
+};
 use crate::{
     infra::failure::Failure,
     text::{Phrase, shown},
@@ -114,8 +122,20 @@ pub(super) fn unreachable_head() -> Query<String> {
     word(args)
 }
 
+/// Ветки удалённого `remote`, какими они были при последней загрузке.
+pub fn fetched_branches(remote: &str) -> Query<Vec<RemoteBranch>> {
+    let args = GitArgs::new("for-each-ref").option("--format=%(refname)");
+    let remote = remote.to_owned();
+
+    Query::new(args.word(format!("refs/remotes/{remote}")), move |output| {
+        let branch = |reference| RemoteBranch::of_reference(&remote, reference);
+
+        Some(output.references().filter_map(branch).collect())
+    })
+}
+
 /// Каталог git рабочей копии.
-pub(super) fn git_dir() -> Query<PathBuf> {
+pub fn git_dir() -> Query<PathBuf> {
     path_of("--git-dir")
 }
 
@@ -158,6 +178,129 @@ pub fn prefix() -> Query<PathBuf> {
     let args = GitArgs::new("rev-parse").option("--show-prefix");
 
     Query::new(args, |output| Some(output.path().unwrap_or_default()))
+}
+
+/// Состояния файлов рабочей копии. Индекс вопрос не блокирует: иначе git писал бы в `.git` и будил
+/// слежку за ним.
+fn status_args() -> GitArgs {
+    let options = ["--porcelain=v2", "-z", "--ignored=matching"];
+
+    GitArgs::new("status")
+        .common_option("--no-optional-locks")
+        .options(&options)
+}
+
+pub fn status() -> Query<Vec<StatusEntry>> {
+    Query::new(status_args(), |output| Some(status::entries(output)))
+}
+
+/// Коммит, на котором стоит рабочая копия, и состояния её файлов.
+pub fn status_with_commit() -> Query<(Option<String>, Vec<StatusEntry>)> {
+    Query::new(status_args().option("--branch"), |output| {
+        Some((submodules::current_commit(output), status::entries(output)))
+    })
+}
+
+/// Подмодули, записанные в индексе, и их коммиты. Путь из `.gitmodules` бывает прежним или ведёт за
+/// корень, а в индексе он настоящий.
+pub fn recorded_submodules() -> Query<Vec<(RepoPath, String)>> {
+    let args = GitArgs::new("ls-files").options(&["-s", "-z"]);
+
+    Query::new(args, |output| Some(submodules::recorded_commits(output)))
+}
+
+/// Что записано о подмодулях в `.gitmodules`.
+pub fn submodule_settings() -> Query<SubmoduleSettings> {
+    let args = GitArgs::new("config").options(&[
+        "-z",
+        "--file",
+        submodules::FILE_NAME,
+        "--get-regexp",
+        r"^submodule\..*\.(path|url)$",
+    ]);
+
+    Query::new(args, |output| Some(SubmoduleSettings::parse(output)))
+}
+
+/// Сколько строк изменено в файлах: в индексе против последнего коммита (`is_staged`) или в рабочей
+/// копии против индекса.
+pub fn index_totals(is_staged: bool) -> Query<BTreeMap<RepoPath, LineTotals>> {
+    let args = GitArgs::new("diff").options(&["--numstat", "-z"]);
+    let args = match is_staged {
+        true => args.option("--cached"),
+        false => args,
+    };
+
+    Query::new(args, |output| Some(status::line_totals(output)))
+}
+
+/// Файлы с конфликтами.
+pub fn conflicts() -> Query<Vec<RepoPath>> {
+    let args = GitArgs::new("diff").options(&["--name-only", "--diff-filter=U", "-z"]);
+
+    Query::new(args, |output| {
+        Some(output.records().filter_map(RepoPath::from_git).collect())
+    })
+}
+
+/// Новые файлы, которых git не игнорирует, по одному.
+pub fn untracked() -> Query<Vec<RepoPath>> {
+    let args = GitArgs::new("ls-files").options(&["--others", "--exclude-standard", "-z"]);
+
+    Query::new(args, |output| {
+        Some(output.records().filter_map(RepoPath::from_git).collect())
+    })
+}
+
+/// Чем отличаются файлы двух ревизий: у переименованного файла прежний путь удалён, а новый добавлен.
+pub fn changes_between(old: &str, new: &str) -> Query<Vec<FileChange>> {
+    let args = between("--name-status", (old, new));
+
+    Query::new(args, |output| Some(status::file_changes(output.records())))
+}
+
+/// Сколько строк изменено в файлах, которые отличаются в двух ревизиях.
+pub fn totals_between(old: &str, new: &str) -> Query<BTreeMap<RepoPath, LineTotals>> {
+    let args = between("--numstat", (old, new));
+
+    Query::new(args, |output| Some(status::line_totals(output)))
+}
+
+fn between(format: &'static str, (old, new): (&str, &str)) -> GitArgs {
+    let args = GitArgs::new("diff").options(&["--no-renames", "-z", format]);
+
+    args.revisions(&[old, new]).without_paths()
+}
+
+/// Коммиты, менявшие файл `path`, новые первыми. Переименования история проходит насквозь.
+pub fn file_history(path: &RepoPath) -> Query<Vec<FileCommit>> {
+    let asked_path = path.clone();
+
+    Query::new(history::file_args(path), move |output| {
+        Some(history::file_commits(output, &asked_path))
+    })
+}
+
+/// Коммиты, менявшие строки `lines` (с нуля) файла `path` в коммите `commit`.
+pub fn line_history(commit: &str, path: &RepoPath, lines: &Range<usize>) -> Query<Vec<FileCommit>> {
+    Query::new(history::lines_args(commit, path, lines), |output| {
+        Some(history::line_commits(output))
+    })
+}
+
+/// Коммиты после `base`, старые первыми, и сколько строк добавил и удалил каждый.
+pub fn commits_after(base: &str) -> Query<Vec<(FileCommit, LineTotals)>> {
+    Query::new(history::commits_after_args(base), |output| {
+        Some(history::commits_with_totals(output))
+    })
+}
+
+/// Коммиты запроса на слияние с головой `head` и предком `base`, которых не было при прежней голове
+/// `old_head`: новые первыми.
+pub fn new_commits(head: &str, base: &str, old_head: &str) -> Query<Vec<FileCommit>> {
+    Query::new(history::new_commits_args(head, base, old_head), |output| {
+        Some(history::commits(output))
+    })
 }
 
 /// Новые файлы рабочей копии, которых git не игнорирует; `None` - в ней есть и другие правки.

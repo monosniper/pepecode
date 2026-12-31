@@ -1,15 +1,29 @@
 //! Файлы с необычными именами: байты не из UTF-8, переводы строк, знаки направления письма.
 
-use std::fs;
+use std::{fs, path::Path};
 
-use pepe_lib::platform::os_str;
-use pepe_ui::draw::DEFAULT_STYLE;
+use pepe_lib::{
+    platform::os_str,
+    vcs::{
+        path::RepoPath,
+        test_repository::{odd_path, odd_paths, write_odd_files},
+    },
+};
+use pepe_ui::{
+    draw::DEFAULT_STYLE,
+    git_status::{GitStatus, PathStatuses},
+};
 
 use super::{
     harness::{Harness, in_both_orders},
-    vcs::{text_color, words},
+    vcs::{git, git_command, press, refresh, text_color, words},
 };
-use crate::files::view::TREE;
+use crate::{
+    changes::view::ChangedFiles,
+    exec::ComponentId,
+    files::view::{FileDecorations, FileDecorationsView, TREE},
+    vcs::view::Repository,
+};
 
 /// Каталог с файлами `names`, показанный в дереве.
 fn tree_with(h: &mut Harness, names: &[&[u8]]) {
@@ -37,4 +51,104 @@ fn tree_shows_every_sign_of_a_name() {
         assert_eq!(text_color(h, &TREE, r"\n"), Some(theme.escape()));
         assert_eq!(text_color(h, &TREE, r"back\slash"), Some(theme.text));
     });
+}
+
+/// Исполняет сценарий в репозитории, где в первом коммите лежат все необычные имена.
+fn odd_repo(scenario: impl Fn(&mut Harness)) {
+    for is_order_reversed in [false, true] {
+        pepe_core::local_revisions(1);
+        let mut h = Harness::not_started(&[], is_order_reversed);
+        write_odd_files(&h.path(""));
+        git(&h, &["init", "-q", "-b", "trunk"]);
+        git(&h, &["add", "-A"]);
+        git(&h, &["commit", "-q", "-m", "начало"]);
+        h.begin();
+        h.resize(1000.0, 900.0);
+        scenario(&mut h);
+        h.check();
+    }
+}
+
+fn append(h: &Harness, path: &RepoPath) {
+    let file = path.on_disk(&h.path("")).unwrap();
+    let text = [&fs::read(&file).unwrap()[..], b"+\n"].concat();
+    fs::write(file, text).unwrap();
+}
+
+/// Состояние пути `path`, по которому красится его имя.
+fn status_of(h: &Harness, path: &Path) -> Option<GitStatus> {
+    match h.see::<FileDecorations>(&ComponentId::Vcs)? {
+        FileDecorationsView::Git { statuses, .. } => statuses.of(path),
+        FileDecorationsView::Problems(_) => None,
+    }
+}
+
+#[test]
+fn every_name_is_listed_and_coloured_by_its_own_state() {
+    odd_repo(|h| {
+        odd_paths().iter().for_each(|path| append(h, path));
+        refresh(h);
+        press(h, "Ctrl+K");
+        let files = h.see::<ChangedFiles>(&()).unwrap();
+        let listed: Vec<RepoPath> = files.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(listed, odd_paths());
+        for path in odd_paths() {
+            let file = path.on_disk(&h.path("")).unwrap();
+            assert_eq!(status_of(h, &file), Some(GitStatus::Modified), "{path:?}");
+        }
+    });
+    // Правка одного из двух файлов, чьи имена выглядят одинаково, другого не красит.
+    odd_repo(|h| {
+        let (composed, decomposed) = ("\u{e9}.txt", "e\u{301}.txt");
+        append(h, &composed.into());
+        refresh(h);
+        assert_eq!(status_of(h, &h.path(composed)), Some(GitStatus::Modified));
+        assert_eq!(status_of(h, &h.path(decomposed)), None);
+    });
+}
+
+/// Путь подмодуля берётся из индекса: записанный в `.gitmodules` бывает прежним, а чужой репозиторий
+/// может записать там и путь за своим корнем.
+#[test]
+fn submodule_is_found_where_the_index_says() {
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(&[("a.txt", "а\n")], is_order_reversed);
+        let project = h.path("");
+        let run = |directory: &Path, arguments: &[&str]| {
+            let output = git_command(directory, arguments).output().unwrap();
+            assert!(output.status.success(), "{arguments:?}: {output:?}");
+        };
+        git(&h, &["init", "-q", "-b", "trunk"]);
+        let odd_name = os_str(b"sub mod\xff").unwrap();
+        for submodule in [project.join(odd_name), project.join("sub")] {
+            fs::create_dir(&submodule).unwrap();
+            fs::write(submodule.join("in.txt"), "1\n").unwrap();
+            run(&submodule, &["init", "-q"]);
+            run(&submodule, &["add", "-A"]);
+            run(&submodule, &["commit", "-q", "-m", "внутри"]);
+        }
+        let settings = "[submodule \"a.b\"]\n path = sub/\n url = b\n\
+                        [submodule \"out\"]\n path = ../x\n url = o\n";
+        fs::write(h.path(".gitmodules"), settings).unwrap();
+        git(&h, &["add", "-A"]);
+        git(&h, &["commit", "-q", "-m", "начало"]);
+        h.begin();
+        fs::write(project.join(odd_name).join("in.txt"), "2\n").unwrap();
+        refresh(&mut h);
+        let repository = h.see::<Repository>(&()).unwrap();
+        let known: Vec<_> = (repository.submodules.iter())
+            .map(|it| (it.path.clone(), it.root.clone(), &*it.url))
+            .collect();
+        let odd_path = odd_path(b"sub mod\xff");
+        assert_eq!(
+            known,
+            [
+                ("sub".into(), project.join("sub"), "b"),
+                (odd_path, project.join(odd_name), ""),
+            ]
+        );
+        let inner_file = project.join(odd_name).join("in.txt");
+        assert_eq!(status_of(&h, &inner_file), Some(GitStatus::Modified));
+        h.check();
+    }
 }

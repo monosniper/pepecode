@@ -8,12 +8,14 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Snapshot, diff::line_changes, shown_name, split_file_name};
+use pepe_core::{Buffer, Snapshot, diff::line_changes};
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
-        history::{FileCommit, file_command, file_commits, line_commits, lines_command, old_lines},
-        objects::Object,
+        history::{FileCommit, old_lines},
+        objects::{Object, ObjectRef},
+        path::RepoPath,
+        queries,
     },
     viewers::markdown_page::{GitPage, is_own_page},
 };
@@ -86,10 +88,10 @@ pub(super) const ACTIONS: &[KeyAction] =
 #[derive(Clone, Debug)]
 pub(super) struct Subject {
     /// Путь от корня репозитория и полный.
-    name: String,
+    name: RepoPath,
     file: PathBuf,
     /// Имя в последнем коммите, если с тех пор файл переименован.
-    original: Option<String>,
+    original: Option<RepoPath>,
     lines: Option<(Range<usize>, LinesOf)>,
 }
 
@@ -173,7 +175,7 @@ impl History {
         now: Instant,
         hovered: Option<HistorySpot>,
     ) {
-        let name = shown_name(split_file_name(self.subject.name.as_bytes()).1);
+        let (_, name) = self.subject.name.shown_parts();
         let (title, counter) = (
             self.title(),
             Phrase::CommitCount(self.rows.len()).to_string(),
@@ -236,28 +238,30 @@ fn read(
     is_of_lines: bool,
 ) -> Result<Vec<FileCommit>, Failure> {
     let name = subject.original.as_ref().unwrap_or(&subject.name);
-    let call = |arguments: Vec<String>| {
-        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-
-        system.git(root, &arguments, LOCAL_TIMEOUT)
+    let line_history = |commit: &str, name: &RepoPath, lines: &Range<usize>| {
+        system.ask_git(
+            root,
+            &queries::line_history(commit, name, lines),
+            LOCAL_TIMEOUT,
+        )
     };
     let Some((lines, lines_of)) = subject.lines.as_ref().filter(|_| is_of_lines) else {
-        return Ok(file_commits(&call(file_command(name))?, name));
+        return system.ask_git(root, &queries::file_history(name), LOCAL_TIMEOUT);
     };
     let text = match lines_of {
         LinesOf::Text(text) => text,
         LinesOf::Commit(CommittedFile { commit, name, .. }) => {
-            return Ok(line_commits(&call(lines_command(commit, name, lines))?));
+            return line_history(commit, name, lines);
         }
     };
-    let committed_text = match system.git_object(root, &format!("HEAD:{name}"))? {
-        Object::Bytes(bytes) => Buffer::decoded(Path::new(name), &bytes, Some(text.encoding())),
+    let committed_text = match system.git_object_ref(root, &ObjectRef::in_commit("HEAD", name))? {
+        Object::Bytes(bytes) => Buffer::decoded(&subject.file, &bytes, Some(text.encoding())),
         Object::Missing | Object::TooLarge => return Ok(Vec::new()),
     };
     // Git считает строки последнего коммита, а не текста с правками.
     let changes = line_changes(&committed_text.snapshot(), text);
     match old_lines(&changes, lines) {
-        Some(lines) => Ok(line_commits(&call(lines_command("HEAD", name, &lines))?)),
+        Some(lines) => line_history("HEAD", name, &lines),
         None => Err(UiText::LinesNotCommitted.into()),
     }
 }
@@ -273,8 +277,7 @@ impl Diffs {
             return cx.refuse(UiText::NoHistory);
         };
         let toplevel = cx.read::<ComparedCommit>(&()).map(|it| it.toplevel.clone());
-        let name = toplevel.and_then(|root| Some(path.strip_prefix(root).ok()?.to_owned()));
-        let Some(name) = name.map(|name| name.to_string_lossy().into_owned()) else {
+        let Some(name) = toplevel.and_then(|root| RepoPath::of(&root, &path)) else {
             return cx.refuse(UiText::NoHistory);
         };
         let text = cx.read::<Text>(&path).filter(|text| text.is_supported);
@@ -321,8 +324,11 @@ impl Diffs {
             .into_iter()
             .find(|it| it.original.as_ref() == Some(&file.name));
         let name = renamed_file.map_or_else(|| file.name.clone(), |it| it.path.clone());
+        let Some(path) = name.on_disk(&file.toplevel) else {
+            return cx.refuse(UiText::NoHistory);
+        };
         let subject = Subject {
-            file: file.toplevel.join(&name),
+            file: path,
             name,
             original: renamed_file.map(|_| file.name.clone()),
             lines: Some((line..line + 1, LinesOf::Commit(file))),
@@ -354,11 +360,6 @@ impl Diffs {
         let Some(subject) = self.pending_history.take() else {
             return;
         };
-        let file = ComparedFile {
-            path: String::new(),
-            original: None,
-            status: GitStatus::Modified,
-        };
         let source = ComparedSource::Commits {
             old: None,
             new: String::new(),
@@ -372,7 +373,7 @@ impl Diffs {
             field: Field::new(""),
             list: List::new(0),
         };
-        let mut comparison = Comparison::new(source, file);
+        let mut comparison = Comparison::new(source, None);
         comparison.history = Some(history);
         self.comparison.insert(page.clone(), comparison, cx);
         cx.send(TextsMsg::Open {
@@ -471,10 +472,8 @@ impl Diffs {
             return self.show_note(page, note, cx);
         };
         let source = source_of(selected);
-        let file = ComparedFile {
-            path: selected.path.clone(),
-            original: selected.old_path.clone(),
-            status: GitStatus::Modified,
+        let Some(file) = file_of(selected) else {
+            return;
         };
         let lines = selected.lines.clone();
         self.edit_comparison(page, cx, |comparison| {
@@ -685,11 +684,7 @@ impl Diffs {
     fn show_commit(&mut self, selected: &FileCommit, cx: &mut Cx<Self>) {
         let request = CompareRequest {
             source: source_of(selected),
-            file: Some(ComparedFile {
-                path: selected.path.clone(),
-                original: selected.old_path.clone(),
-                status: GitStatus::Modified,
-            }),
+            file: file_of(selected),
             start_at: StartAt::First,
             keeps_focus: false,
         };
@@ -785,6 +780,15 @@ impl Diffs {
             }
         }
     }
+}
+
+/// Файл, чью историю показывают, каким его назвал коммит.
+fn file_of(commit: &FileCommit) -> Option<ComparedFile> {
+    Some(ComparedFile {
+        path: commit.path.clone()?,
+        original: commit.old_path.clone(),
+        status: GitStatus::Modified,
+    })
 }
 
 /// Что поменял коммит: он против прежнего.

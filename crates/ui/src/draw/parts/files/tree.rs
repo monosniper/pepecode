@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     draw::{InputView, canvas::blend, parts::changes::status_color},
-    git_status::{GitStatus, GitStatuses, SubmoduleState},
+    git_status::{GitStatus, PathStatuses, SubmoduleState},
     text::UiText,
     theme::Theme,
 };
@@ -157,7 +157,7 @@ pub enum FilesHeaderSpot {
 pub struct NameColors<'a> {
     /// Корень проекта.
     pub root: &'a Path,
-    pub statuses: &'a GitStatuses,
+    pub statuses: &'a dyn PathStatuses,
     /// Красить ли директории, внутри которых есть изменения.
     pub colors_folders: bool,
 }
@@ -194,16 +194,15 @@ pub fn name_color(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use super::*;
+    use crate::git_status::ChangedFile;
 
     /// Чужой проекту файл, изменённый в git, виден и под свёрнутой директорией.
     #[test]
     fn foreign_folder_with_changes_is_coloured_as_any_other() {
         let (theme, root) = (Theme::DARK, Path::new("/p"));
-        let changed = [("/p/vendor/a/x.php".into(), GitStatus::Modified)];
-        let statuses = GitStatuses::new(root, changed, HashSet::new());
+        let changed_file = Path::new("/p/vendor/a/x.php");
+        let statuses = ChangedFile(changed_file, GitStatus::Modified);
         let color = |path: &str, colors_folders| {
             let names = NameColors {
                 root,

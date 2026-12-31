@@ -3,13 +3,14 @@
 
 use std::path::Path;
 
+use super::index::path_input;
+
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
-        git::statuses,
+        path::RepoPath,
         points::{POINT_LIFETIME_DAYS, POINTS_COMMAND, SavedPoint, points},
-        status::{line_totals, of_letter},
-        submodules,
+        queries, submodules,
     },
 };
 use pepe_ui::{
@@ -84,32 +85,18 @@ fn files_since(
     commit: &str,
 ) -> Result<Vec<FileSincePoint>, Failure> {
     let tree = system.working_tree(root, git_dir)?;
-    let diff = |format: &str| {
-        let arguments = [
-            "diff-tree",
-            "-r",
-            "--no-renames",
-            "-z",
-            format,
-            commit,
-            &tree,
-        ];
-
-        system.git(root, &arguments, LOCAL_TIMEOUT)
-    };
-    let (names, totals) = (diff("--name-status")?, diff("--numstat")?);
-    let totals: std::collections::BTreeMap<&str, (usize, usize)> =
-        line_totals(&totals).into_iter().collect();
-    let files = statuses(&names)
-        .into_iter()
-        .map(|(letter, path)| FileSincePoint {
-            file: ComparedFile {
-                path: path.to_owned(),
-                original: None,
-                status: of_letter(letter),
-            },
-            lines: totals.get(path).copied().unwrap_or_default(),
-        });
+    let changes = queries::changes_between(commit, &tree);
+    let changes = system.ask_git(root, &changes, LOCAL_TIMEOUT)?;
+    let totals = queries::totals_between(commit, &tree);
+    let totals = system.ask_git(root, &totals, LOCAL_TIMEOUT)?;
+    let files = changes.into_iter().map(|change| FileSincePoint {
+        lines: totals.get(&change.path).copied().unwrap_or_default(),
+        file: ComparedFile {
+            path: change.path,
+            original: None,
+            status: change.status,
+        },
+    });
 
     Ok(files.collect())
 }
@@ -126,7 +113,9 @@ fn restore(
     let is_new = |it: &FileSincePoint| it.file.status == GitStatus::Added;
     let (new, old): (Vec<_>, Vec<_>) = files.into_iter().partition(is_new);
     for new in new {
-        system.trash(&root.join(&new.file.path))?;
+        if let Some(path) = new.file.path.on_disk(root) {
+            system.trash(&path)?;
+        }
     }
     let done = UserResult::Done {
         output: String::new(),
@@ -135,7 +124,7 @@ fn restore(
     if old.is_empty() {
         return Ok(done);
     }
-    let paths: String = old.iter().flat_map(|it| [&*it.file.path, "\0"]).collect();
+    let paths = path_input(old.iter().map(|it| &it.file.path));
     let source = format!("--source={commit}");
     let command = [
         "--literal-pathspecs",
@@ -329,9 +318,9 @@ impl Changes {
         {
             let repository = self.repository.as_ref();
             // Строки у подмодуля не считаются, а в точке записан только его коммит.
-            let shift_of = |path: &str| {
+            let shift_of = |path: &RepoPath| {
                 let repository = repository?;
-                let root = repository.toplevel.join(path);
+                let root = path.on_disk(&repository.toplevel)?;
                 let submodule = submodules::at(&repository.submodules, &root)?;
 
                 Some(CommitShift {

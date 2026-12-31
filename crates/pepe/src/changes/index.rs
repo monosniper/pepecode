@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use pepe_lib::{
     editor::tabs::PathForm,
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
-    vcs::status::line_totals,
+    vcs::{path::RepoPath, queries},
 };
 use pepe_ui::{
     git_status::GitStatus,
@@ -50,33 +50,29 @@ pub(super) fn path_command(name: &'static str, options: &[&'static str]) -> Vec<
     [&["--literal-pathspecs", name], options, &paths_from_input].concat()
 }
 
-fn totals(system: &dyn System, root: &Path) -> Option<ChangeTotals> {
-    let diff = |options: &[&str]| {
-        let arguments = [&["diff", "--numstat", "-z"], options].concat();
-        let output = system.git(root, &arguments, LOCAL_TIMEOUT).ok()?;
-        let totals = line_totals(&output).into_iter();
+/// Пути `paths` для ввода команды `path_command`.
+pub(super) fn path_input<'a>(paths: impl IntoIterator<Item = &'a RepoPath>) -> String {
+    let names = paths.into_iter().map(RepoPath::lossy_text);
 
-        Some(
-            totals
-                .map(|(path, lines)| (path.to_owned(), lines))
-                .collect(),
-        )
+    names.flat_map(|name| [name, "\0".into()]).collect()
+}
+
+fn totals(system: &dyn System, root: &Path) -> Option<ChangeTotals> {
+    let totals = |is_staged| {
+        let query = queries::index_totals(is_staged);
+
+        system.ask_git(root, &query, LOCAL_TIMEOUT).ok()
     };
-    let list = ["ls-files", "--others", "--exclude-standard", "-z"];
-    let untracked = system.git(root, &list, LOCAL_TIMEOUT).ok()?;
-    let mut names = untracked.split_terminator('\0');
-    let paths: Vec<PathBuf> = (names.by_ref())
-        .take(super::view::MAX_UNTRACKED)
-        .map(PathBuf::from)
-        .collect();
-    let is_untracked_cut = names.next().is_some();
-    let counts = system.line_counts(root, &paths);
-    let names = paths.iter().map(|path| path.to_string_lossy().into_owned());
+    let untracked = system.ask_git(root, &queries::untracked(), LOCAL_TIMEOUT);
+    let mut untracked = untracked.ok()?;
+    let is_untracked_cut = untracked.len() > super::view::MAX_UNTRACKED;
+    untracked.truncate(super::view::MAX_UNTRACKED);
+    let counts = system.line_counts(root, &untracked);
 
     Some(ChangeTotals {
-        staged: diff(&["--cached"])?,
-        unstaged: diff(&[])?,
-        untracked: names.zip(counts).collect(),
+        staged: totals(true)?,
+        unstaged: totals(false)?,
+        untracked: untracked.into_iter().zip(counts).collect(),
         is_untracked_cut,
     })
 }
@@ -114,7 +110,7 @@ impl Changes {
     }
 
     fn file_path(&self, file: &ChangedFile) -> Option<PathBuf> {
-        Some(self.toplevel()?.join(&file.path))
+        file.path.on_disk(&self.toplevel()?)
     }
 
     /// Показывает изменения выбранного файла во вкладке "Сравнение", а файл с конфликтом - в окне
@@ -219,7 +215,7 @@ impl Changes {
         let entries = (self.repository.iter().filter(|_| is_cut))
             .flat_map(|repository| repository.entries.iter())
             .filter(|entry| entry.unstaged == Some(GitStatus::Untracked));
-        let folders: Vec<String> = entries.map(|entry| entry.path.clone()).collect();
+        let folders: Vec<RepoPath> = entries.map(|entry| entry.path.clone()).collect();
         self.move_paths(group, &files, folders, cx);
     }
 
@@ -233,7 +229,7 @@ impl Changes {
         &mut self,
         group: Group,
         files: &[ChangedFile],
-        more_paths: Vec<String>,
+        more_paths: Vec<RepoPath>,
         cx: &mut Cx<Self>,
     ) {
         if group.button().is_none() || files.is_empty() {
@@ -248,12 +244,11 @@ impl Changes {
         };
         // У переименованного в индексе два имени: новое добавлено, а прежнее удалено.
         let paths = files.iter().flat_map(|file| {
-            let original = file.original.as_deref().filter(|_| !is_staging);
+            let original = file.original.as_ref().filter(|_| !is_staging);
 
-            [Some(&*file.path), original].into_iter().flatten()
+            [Some(&file.path), original].into_iter().flatten()
         });
-        let paths = paths.chain(more_paths.iter().map(String::as_str));
-        let input: String = paths.flat_map(|path| [path, "\0"]).collect();
+        let input = path_input(paths.chain(&more_paths));
         let command = match is_staging {
             true => path_command("add", &["-A"]),
             false => path_command("reset", &["-q"]),
@@ -285,7 +280,7 @@ impl Changes {
 
     pub(super) fn index_changed(&mut self, reply: Reply<WriteResult>, cx: &mut Cx<Self>) {
         let failure = match reply {
-            Reply::Answered(Ok(UserResult::Refused { output, log })) => {
+            Reply::Answered(Ok(UserResult::Refused { output, log, .. })) => {
                 Failure::new(UiText::IndexNotChanged, refusal_text(&output, &log))
             }
             Reply::Answered(Err(error)) => error.of(UiText::IndexNotChanged),
@@ -315,7 +310,7 @@ impl Changes {
         };
         let question = PopupQuestion {
             title: t(UiText::RevertFileTitle).into(),
-            name: file.path.rsplit('/').next().unwrap_or_default().into(),
+            name: file.path.shown_parts().1.into_text(),
             text: t(note).into(),
             options: vec![
                 QuestionOption::new(t(UiText::Dismiss)),
@@ -335,7 +330,7 @@ impl Changes {
 
     pub(super) fn revert_answered(
         &mut self,
-        path: String,
+        path: RepoPath,
         reply: Reply<PopupAnswer>,
         cx: &mut Cx<Self>,
     ) {
@@ -352,38 +347,32 @@ impl Changes {
             return;
         };
         let (root, git_dir) = (repository.toplevel.clone(), repository.git_dir.clone());
-        let reason = Phrase::BeforeFileRevert(shown(&file.path)).to_string();
+        let reason = Phrase::BeforeFileRevert(shown(file.path.shown())).to_string();
         let write = GitWrite::new(move |system, _, observer| {
             let point = system.make_point(&root, &git_dir, &reason, observer)?;
             if point.is_none() {
                 return Ok(UserResult::Stopped);
             }
-            let paths = [Some(&*file.path), file.original.as_deref()];
-            let input = |paths: &[Option<&str>]| -> String {
-                (paths.iter().flatten())
-                    .flat_map(|path| [*path, "\0"])
-                    .collect()
-            };
+            let paths = [Some(&file.path), file.original.as_ref()];
+            let paths = path_input(paths.into_iter().flatten());
             let unstage = path_command("reset", &["-q"]);
-            let unstage_result =
-                system.git_for_user(&root, &unstage, Some(&input(&paths)), observer)?;
+            let unstage_result = system.git_for_user(&root, &unstage, Some(&paths), observer)?;
             if !matches!(unstage_result, UserResult::Done { .. }) {
                 return Ok(unstage_result);
             }
-            if file.is_new || file.original.is_some() {
-                system.trash(&root.join(&file.path))?;
+            if let Some(path) = file.path.on_disk(&root)
+                && (file.is_new || file.original.is_some())
+            {
+                system.trash(&path)?;
             }
             // Прежнее содержимое есть у прежнего имени: у нового файла возвращать нечего.
-            let old_name = file
-                .original
-                .as_deref()
-                .or((!file.is_new).then_some(&*file.path));
+            let old_name = (file.original.as_ref()).or((!file.is_new).then_some(&file.path));
             let Some(old_name) = old_name else {
                 return Ok(unstage_result);
             };
             let restore = path_command("checkout", &["HEAD"]);
 
-            system.git_for_user(&root, &restore, Some(&input(&[Some(old_name)])), observer)
+            system.git_for_user(&root, &restore, Some(&path_input([old_name])), observer)
         });
         cx.ask::<Vcs>(write.changing_files(), REVERT, ChangesMsg::Reverted);
     }

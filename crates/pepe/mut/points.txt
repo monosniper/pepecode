@@ -23,8 +23,8 @@
 
 # points.04 новые с точки файлы при откате остаются
 @ changes/points.rs
--        system.trash(&root.join(&new.file.path))?;
-+        let _ = (root, new);
+-            system.trash(&path)?;
++            let _ = path;
 
 # points.05 откат к точке меняет индекс
 @ changes/points.rs

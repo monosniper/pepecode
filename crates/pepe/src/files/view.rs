@@ -1,7 +1,8 @@
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use pepe_core::Node;
-use pepe_ui::{git_status::GitStatuses, keys::KeyAction, text::UiText};
+use pepe_lib::vcs::git_statuses::GitStatuses;
+use pepe_ui::{keys::KeyAction, text::UiText};
 
 use crate::exec::{
     AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,

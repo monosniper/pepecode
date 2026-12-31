@@ -14,7 +14,11 @@ use pepe_core::{
 };
 use pepe_lib::{
     infra::{failure::Failure, panics::internal_error, process::LOCAL_TIMEOUT},
-    vcs::{git::statuses, objects::Object, status::of_letter},
+    vcs::{
+        objects::{Object, ObjectRef},
+        path::RepoPath,
+        queries,
+    },
     viewers::markdown_page::GitPage,
 };
 use pepe_ui::{
@@ -23,7 +27,6 @@ use pepe_ui::{
         UiStyle,
         parts::{DiffRow, diff_row_edges, diff_rows, shown_cells},
     },
-    git_status::GitStatus,
     syntax::FileHighlight,
     text::{Phrase, UiText, shown, t},
 };
@@ -74,7 +77,8 @@ const CHANGE_SHARE: f64 = 0.25;
 /// Открытое сравнение.
 pub(super) struct Comparison {
     pub(super) source: ComparedSource,
-    pub(super) file: ComparedFile,
+    /// `None` - какие файлы сравнивать, ещё не известно или таких нет.
+    pub(super) file: Option<ComparedFile>,
     /// Файлы, по которым ходит F7.
     pub(super) files: Arc<Vec<ComparedFile>>,
     /// Номер последнего вопроса: ответы на прежние не нужны.
@@ -105,6 +109,12 @@ pub(super) struct Comparison {
     shown_changes: Range<usize>,
     /// Список коммитов слева: есть только у вкладки "История".
     pub(super) history: Option<History>,
+}
+
+/// Пути прежней и новой версии файла.
+struct VersionFiles {
+    old: PathBuf,
+    new: PathBuf,
 }
 
 pub(super) enum Content {
@@ -138,7 +148,7 @@ impl ComparedTexts {
 }
 
 impl Comparison {
-    pub(super) fn new(source: ComparedSource, file: ComparedFile) -> Self {
+    pub(super) fn new(source: ComparedSource, file: Option<ComparedFile>) -> Self {
         Comparison {
             source,
             file,
@@ -324,9 +334,9 @@ impl Comparison {
     }
 
     fn file_index(&self) -> Option<usize> {
-        let is_same = |file: &ComparedFile| file.path == self.file.path;
+        let path = &self.file.as_ref()?.path;
 
-        self.files.iter().position(is_same)
+        self.files.iter().position(|file| file.path == *path)
     }
 }
 
@@ -334,16 +344,17 @@ impl Comparison {
 fn committed_version(
     system: &dyn System,
     root: &Path,
-    (commit, name): (&str, &str),
+    (commit, name): (&str, &RepoPath),
     encoding: Option<pepe_core::FileEncoding>,
 ) -> Result<Version, Failure> {
-    Ok(
-        match system.git_object(root, &format!("{commit}:{name}"))? {
-            Object::Bytes(bytes) => readable(Buffer::decoded(Path::new(name), &bytes, encoding)),
-            Object::Missing => Version::Missing,
-            Object::TooLarge => Version::Unreadable,
-        },
-    )
+    let object = system.git_object_ref(root, &ObjectRef::in_commit(commit, name))?;
+    let path = name.on_disk(root).unwrap_or_default();
+
+    Ok(match object {
+        Object::Bytes(bytes) => readable(Buffer::decoded(&path, &bytes, encoding)),
+        Object::Missing => Version::Missing,
+        Object::TooLarge => Version::Unreadable,
+    })
 }
 
 fn readable(buffer: Buffer) -> Version {
@@ -382,22 +393,13 @@ fn compared_files(
 ) -> Result<Vec<ComparedFile>, Failure> {
     // У первого коммита прежнего нет: он сравнивается с пустым деревом.
     const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-    let arguments = [
-        "diff",
-        "--name-status",
-        "--no-renames",
-        "-z",
-        old.unwrap_or(EMPTY_TREE),
-        new,
-    ];
-    let output = system.git(root, &arguments, LOCAL_TIMEOUT)?;
-    let files = statuses(&output)
-        .into_iter()
-        .map(|(letter, path)| ComparedFile {
-            path: path.to_owned(),
-            original: None,
-            status: of_letter(letter),
-        });
+    let query = queries::changes_between(old.unwrap_or(EMPTY_TREE), new);
+    let changes = system.ask_git(root, &query, LOCAL_TIMEOUT)?;
+    let files = changes.into_iter().map(|change| ComparedFile {
+        path: change.path,
+        original: None,
+        status: change.status,
+    });
 
     Ok(files.collect())
 }
@@ -444,11 +446,6 @@ impl Diffs {
             .or_else(|| known_files.first().cloned());
         let old = self.comparison.remove(&path, cx);
         let is_split = old.as_ref().is_some_and(|old| old.is_split) || self.is_split;
-        let file = file.unwrap_or(ComparedFile {
-            path: String::new(),
-            original: None,
-            status: GitStatus::Modified,
-        });
         let comparison = Comparison {
             files: known_files,
             is_split,
@@ -493,7 +490,9 @@ impl Diffs {
         let (_, comparison) = self.open_comparison()?;
         let toplevel = &views.read::<ComparedCommit>(&())?.toplevel;
 
-        (comparison.source.is_working_copy()).then(|| toplevel.join(&comparison.file.path))
+        let file = (comparison.file.as_ref()).filter(|_| comparison.source.is_working_copy())?;
+
+        file.path.on_disk(toplevel)
     }
 
     fn ask_files(&self, page: &Path, (old, new): (Option<String>, String), cx: &mut Cx<Self>) {
@@ -531,7 +530,7 @@ impl Diffs {
         let files = match result {
             Ok(files) => files,
             // Файл уже показан, и сравнение остаётся; без него показать нечего, кроме причины.
-            Err(error) if !comparison.file.path.is_empty() => {
+            Err(error) if comparison.file.is_some() => {
                 return cx.tell_failure(UiText::ComparisonTab, error);
             }
             Err(error) => return self.show_note(page, error.full_text(), cx),
@@ -541,8 +540,8 @@ impl Diffs {
         let mut opens_first = false;
         self.edit_comparison(page, cx, |comparison| {
             comparison.files = Arc::new(files);
-            opens_first = comparison.file.path.is_empty();
-            if let Some(first) = first.filter(|_| opens_first) {
+            opens_first = comparison.file.is_none();
+            if opens_first {
                 comparison.file = first;
             }
         });
@@ -566,19 +565,19 @@ impl Diffs {
         let Some(comparison) = self.comparison.get(page) else {
             return;
         };
-        if comparison.file.path.is_empty() {
+        let Some(file) = comparison.file.clone() else {
             // Файлы двух коммитов ещё не перечислены.
             if comparison.source.is_working_copy() {
                 self.show_note(page, t(UiText::NothingToCompare).into(), cx);
             }
             return;
-        }
-        let (root, file) = (compared_commit.toplevel.clone(), comparison.file.clone());
+        };
+        let root = compared_commit.toplevel.clone();
         let old_name = file.original.clone().unwrap_or_else(|| file.path.clone());
-        let committed_file = |toplevel: &Path, commit: &str, name: &str| CommittedFile {
+        let committed_file = |toplevel: &Path, commit: &str, name: &RepoPath| CommittedFile {
             toplevel: toplevel.to_owned(),
             commit: commit.to_owned(),
-            name: name.to_owned(),
+            name: name.clone(),
         };
         let (query, committed_files) = match comparison.source.clone() {
             ComparedSource::Commits { old, new } => {
@@ -605,14 +604,13 @@ impl Diffs {
                     ComparedSource::SincePoint(commit) => commit,
                     _ => compared_commit.commit.clone(),
                 };
-                let path = root.join(&file.path);
+                let Some(path) = file.path.on_disk(&root) else {
+                    return self.show_note(page, t(UiText::NameNotWritable).into(), cx);
+                };
                 // У файла подмодуля прежняя версия - в его репозитории.
                 let own = compared_commit_of(&path, &cx.views());
                 let own = own.filter(|own| own.toplevel != root);
-                let own_name = own
-                    .as_ref()
-                    .and_then(|own| path.strip_prefix(&own.toplevel).ok());
-                let own_name = own_name.map(|name| name.to_string_lossy().into_owned());
+                let own_name = (own.as_ref()).and_then(|own| RepoPath::of(&own.toplevel, &path));
                 let (root, commit, old_name) = match own.zip(own_name) {
                     Some((own, name)) => (own.toplevel, own.commit, name),
                     None => (root, commit, old_name),
@@ -676,7 +674,7 @@ impl Diffs {
         let Some(comparison) = self.comparison.get(page) else {
             return;
         };
-        let file = PathBuf::from(&comparison.file.path);
+        let file = self.version_files(comparison, &cx.views()).new;
         let empty = || Buffer::empty(&file).snapshot();
         let is_missing = [&versions.old, &versions.new].map(|it| matches!(it, Version::Missing));
         self.edit_comparison(page, cx, |comparison| {
@@ -696,6 +694,22 @@ impl Diffs {
             (Version::Missing, Version::Text(new)) => (empty(), new),
         };
         self.compare_texts(page, (old, new), serial, cx);
+    }
+
+    /// Где лежали бы версии сравниваемого файла: по пути узнаётся язык. У прежней он свой: при
+    /// переименовании расширение бывает другим.
+    fn version_files(&self, comparison: &Comparison, views: &ViewReader) -> VersionFiles {
+        let toplevel = views.read::<ComparedCommit>(&()).map(|it| &*it.toplevel);
+        let on_disk = |name: &RepoPath| name.on_disk(toplevel.unwrap_or(Path::new("")));
+        let file = comparison.file.as_ref();
+        let old_name = file.map(|file| file.original.as_ref().unwrap_or(&file.path));
+
+        VersionFiles {
+            old: old_name.and_then(on_disk).unwrap_or_default(),
+            new: file
+                .and_then(|file| on_disk(&file.path))
+                .unwrap_or_default(),
+        }
     }
 
     /// Сопоставляет версии в фоне; пока ответа нет, показано прежнее.
@@ -778,12 +792,10 @@ impl Diffs {
         let Some(comparison) = self.comparison.get(page) else {
             return;
         };
-        let file = &comparison.file;
-        // Язык прежней версии - по прежнему имени: при переименовании расширение бывает другим.
-        let old_name = file.original.as_ref().unwrap_or(&file.path);
+        let files = self.version_files(comparison, &cx.views());
         let sides = [
-            (Side::Old, OLD_COLORS, PathBuf::from(old_name)),
-            (Side::New, NEW_COLORS, PathBuf::from(&file.path)),
+            (Side::Old, OLD_COLORS, files.old),
+            (Side::New, NEW_COLORS, files.new),
         ];
         for ((side, slot, path), text) in sides.into_iter().zip(texts) {
             let request = FileColorsRequest {
@@ -957,6 +969,7 @@ impl Diffs {
         cx: &mut Cx<Self>,
     ) {
         self.edit_comparison(page, cx, |comparison| {
+            let file = Some(file);
             if comparison.file != file {
                 comparison.forget_texts();
             }

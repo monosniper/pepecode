@@ -1,26 +1,18 @@
-//! Подмодули репозитория: разбирает `.gitmodules` и записанные в индексе коммиты, сравнивает
-//! записанный коммит с текущим.
+//! Подмодули репозитория: какие записаны в индексе и на каких коммитах, адреса из `.gitmodules`,
+//! сравнение записанного коммита с текущим.
 
 use std::path::{Path, PathBuf};
 
 use pepe_ui::git_status::SubmoduleState;
 
-use super::status::StatusEntry;
+use super::{
+    output::GitOutput,
+    path::RepoPath,
+    status::{SUBMODULE_MODE, StatusEntry},
+};
+use crate::platform;
 
 pub const FILE_NAME: &str = ".gitmodules";
-
-/// Команда, которая печатает пути и адреса подмодулей из `.gitmodules`; разбирает её `listed`.
-pub const LIST_COMMAND: [&str; 6] = [
-    "config",
-    "--file",
-    FILE_NAME,
-    "-z",
-    "--get-regexp",
-    r"^submodule\..*\.(path|url)$",
-];
-
-/// Начало команды, которая печатает, что записано в индексе по путям, стоящим за ней.
-pub const INDEX_COMMAND: [&str; 5] = ["--literal-pathspecs", "ls-files", "-s", "-z", "--"];
 
 /// Подмодуль на диске.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +20,7 @@ pub struct Submodule {
     /// Его корень на диске.
     pub root: PathBuf,
     /// Путь от корня репозитория, в котором он записан.
-    pub path: String,
+    pub path: RepoPath,
     pub url: String,
     /// Коммит, записанный в последнем коммите основного репозитория, а у нового подмодуля - в
     /// индексе.
@@ -105,52 +97,95 @@ pub fn short_hash(hash: &str) -> &str {
     hash.get(..LEN).unwrap_or(hash)
 }
 
-/// Пути и адреса подмодулей из вывода `LIST_COMMAND`.
-pub fn listed(output: &str) -> Vec<(String, String)> {
-    let mut submodules: Vec<(&str, Option<&str>, &str)> = Vec::new();
-    for record in output.split_terminator('\0') {
-        let (key, value) = record.split_once('\n').unwrap_or((record, ""));
-        let Some((name, variable)) = key.rsplit_once('.') else {
-            continue;
-        };
-        let index = submodules
-            .iter()
-            .position(|(known_name, ..)| *known_name == name);
-        let index = index.unwrap_or_else(|| {
-            submodules.push((name, None, ""));
+/// Записи `.gitmodules` о подмодулях.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubmoduleSettings(Vec<SubmoduleSetting>);
 
-            submodules.len() - 1
-        });
-        match variable {
-            "path" => submodules[index].1 = Some(value),
-            _ => submodules[index].2 = value,
-        }
-    }
-    let submodules = submodules.into_iter();
-
-    submodules
-        .filter_map(|(_, path, url)| Some((path?.trim_end_matches('/').to_owned(), url.to_owned())))
-        .collect()
+#[derive(Clone, Debug, Default, PartialEq)]
+struct SubmoduleSetting {
+    name: Vec<u8>,
+    /// `None` - путь не записан или ведёт за корень репозитория.
+    path: Option<RepoPath>,
+    url: String,
 }
 
-/// Коммиты подмодулей из вывода `INDEX_COMMAND`: путь и хеш. Прочие файлы пропускаются.
-pub fn recorded_commits(output: &str) -> Vec<(&str, &str)> {
-    let records = output.split_terminator('\0').filter_map(|record| {
-        let (fields, path) = record.split_once('\t')?;
-        let hash = fields.strip_prefix("160000 ")?.split(' ').next()?;
+impl SubmoduleSettings {
+    /// Разбирает настройки: записи "ключ, перевод строки, значение". В имени подмодуля бывают точки,
+    /// поэтому ключ - это `submodule.`, имя и название настройки в конце.
+    pub(super) fn parse(output: &GitOutput) -> Self {
+        let mut settings: Vec<SubmoduleSetting> = Vec::new();
+        for record in output.records() {
+            let key_end = record.iter().position(|&byte| byte == b'\n');
+            let (key, value) = record.split_at(key_end.unwrap_or(record.len()));
+            let value = value.strip_prefix(b"\n").unwrap_or(value);
+            let Some(key) = key.strip_prefix(b"submodule.") else {
+                continue;
+            };
+            let (name, is_path) = match (key.strip_suffix(b".path"), key.strip_suffix(b".url")) {
+                (Some(name), _) => (name, true),
+                (None, Some(name)) => (name, false),
+                (None, None) => continue,
+            };
+            let index = settings.iter().position(|setting| setting.name == name);
+            let index = index.unwrap_or_else(|| {
+                settings.push(SubmoduleSetting {
+                    name: name.to_owned(),
+                    ..SubmoduleSetting::default()
+                });
 
-        Some((path, hash))
+                settings.len() - 1
+            });
+            match is_path {
+                true => {
+                    let path = value.strip_prefix(b"./").unwrap_or(value);
+                    settings[index].path = RepoPath::from_git(path);
+                }
+                false => settings[index].url = String::from_utf8_lossy(value).into_owned(),
+            }
+        }
+
+        SubmoduleSettings(settings)
+    }
+
+    /// Адрес подмодуля `path` с каталогом git `git_dir`. Записанный путь бывает прежним, если
+    /// подмодуль перенесли без правки `.gitmodules`: тогда его имя говорит каталог git.
+    pub fn url_of(&self, path: &RepoPath, git_dir: Option<&Path>) -> String {
+        let has_name = |setting: &&SubmoduleSetting| {
+            let name = Some(&*setting.name).and_then(platform::os_str);
+
+            (git_dir.zip(name))
+                .is_some_and(|(git_dir, name)| git_dir.ends_with(Path::new("modules").join(name)))
+        };
+        let settings = || self.0.iter();
+        let setting = settings().find(|setting| setting.path.as_ref() == Some(path));
+        let setting = setting.or_else(|| settings().find(has_name));
+
+        setting.map_or_else(String::new, |setting| setting.url.clone())
+    }
+}
+
+/// Коммиты подмодулей из вывода `git ls-files -s -z`: путь и хеш. Прочие файлы пропускаются.
+pub(super) fn recorded_commits(output: &GitOutput) -> Vec<(RepoPath, String)> {
+    let records = output.records().filter_map(|record| {
+        let record = record.strip_prefix(SUBMODULE_MODE)?.strip_prefix(b" ")?;
+        let tab = record.iter().position(|&byte| byte == b'\t')?;
+        let hash = record[..tab].split(|&byte| byte == b' ').next()?;
+
+        Some((
+            RepoPath::from_git(&record[tab + 1..])?,
+            std::str::from_utf8(hash).ok()?.to_owned(),
+        ))
     });
 
     records.collect()
 }
 
 /// Текущий коммит из вывода `git status --porcelain=v2 --branch -z`; `None` - коммитов нет.
-pub fn current_commit(output: &str) -> Option<&str> {
-    let mut records = output.split('\0');
-    let commit = records.find_map(|record| record.strip_prefix("# branch.oid "))?;
+pub(super) fn current_commit(output: &GitOutput) -> Option<String> {
+    let mut records = output.records();
+    let commit = records.find_map(|record| record.strip_prefix(b"# branch.oid "))?;
 
-    (commit != "(initial)").then_some(commit)
+    (commit != b"(initial)").then(|| String::from_utf8_lossy(commit).into_owned())
 }
 
 #[cfg(test)]
@@ -175,29 +210,40 @@ mod tests {
         }
     }
 
+    fn settings(output: &str) -> SubmoduleSettings {
+        SubmoduleSettings::parse(&output.as_bytes().to_vec().into())
+    }
+
     #[test]
-    fn paths_and_urls_come_in_pairs() {
-        let output = "submodule.a.b.path\nlib/a b\0submodule.a.b.url\ngit@h:x.git\0\
-                      submodule.no-path.url\nu\0submodule.c.path\nc/\0";
-        assert_eq!(
-            listed(output),
-            [
-                ("lib/a b".to_owned(), "git@h:x.git".to_owned()),
-                ("c".to_owned(), String::new()),
-            ]
+    fn url_is_found_by_the_path_or_by_the_name() {
+        let settings = settings(
+            "submodule.a.b.path\nlib/a b\0submodule.a.b.url\ngit@h:x.git\0\
+             submodule.no-path.url\nu\0submodule.c.path\n./c/\0submodule.c.url\nc\0\
+             submodule.out.path\n../x\0submodule.out.url\nout\0",
         );
+        let url = |path: &str, git_dir: Option<&str>| {
+            settings.url_of(&path.into(), git_dir.map(Path::new))
+        };
+        assert_eq!(url("lib/a b", None), "git@h:x.git");
+        assert_eq!(url("c", None), "c", "путь записан с точкой и косой чертой");
+        assert_eq!(url("moved", Some("/r/.git/modules/a.b")), "git@h:x.git");
+        assert_eq!(url("moved", Some("/r/.git/modules/x")), "");
+        assert_eq!(url("x", None), "", "путь за корнем ничей");
     }
 
     #[test]
     fn only_commits_are_taken_from_the_index() {
-        let output = "160000 1234 0\tlib/a b\0\
-                      100644 5678 0\tfile\0";
-        assert_eq!(recorded_commits(output), [("lib/a b", "1234")]);
+        let output = |text: &[u8]| GitOutput::from(text.to_vec());
+        let index = output(b"160000 1234 0\tlib/a\tb\xff\x00100644 5678 0\tfile\0");
         assert_eq!(
-            current_commit("# branch.oid 99\0# branch.head x\0"),
+            recorded_commits(&index),
+            [(RepoPath::from_git(b"lib/a\tb\xff").unwrap(), "1234".into())]
+        );
+        assert_eq!(
+            current_commit(&output(b"# branch.oid 99\0# branch.head x\0")).as_deref(),
             Some("99")
         );
-        assert_eq!(current_commit("# branch.oid (initial)\0"), None);
+        assert_eq!(current_commit(&output(b"# branch.oid (initial)\0")), None);
         assert_eq!(short_hash("0123456789"), "0123456");
         assert_eq!(short_hash("012"), "012");
     }

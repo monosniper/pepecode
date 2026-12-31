@@ -5,6 +5,8 @@ use std::{
     time::Duration,
 };
 
+use pepe_lib::vcs::path::RepoPath;
+
 use pepe_lib::session::file_view_states::FileViewState;
 
 use crate::{
@@ -69,7 +71,7 @@ pub struct SavedReviewView {
     /// Показанная вкладка панели файлов; `None` - дерево проекта или свёрнутая панель.
     pub panel: Option<PanelView>,
     /// Директории, свёрнутые в списке файлов запроса; `None` - список не показывали.
-    pub collapsed_folders: Option<BTreeSet<String>>,
+    pub collapsed_folders: Option<BTreeSet<RepoPath>>,
     /// Вкладки файлов, которые запрос менял.
     pub changed_tabs: BTreeSet<PathBuf>,
     /// Развёрнутые строки файлов, чьё сравнение показывали.

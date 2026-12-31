@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::shown_name;
+use pepe_lib::vcs::path::RepoPath;
 
 use pepe_ui::{
     draw::{
@@ -65,7 +65,7 @@ const ACTIONS: &[KeyAction] =
 /// Строка дерева: директория или файл с этим номером.
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
-    Folder(String, usize),
+    Folder(RepoPath, usize),
     File(usize),
 }
 
@@ -81,31 +81,35 @@ pub(super) struct RequestPanel {
     count: usize,
 }
 
-fn folder_and_name(path: &str) -> (&str, &str) {
-    path.rsplit_once('/').unwrap_or(("", path))
-}
-
 /// Номера файлов по директориям: в этом порядке их показывает дерево и обходит F7.
 pub(super) fn file_order(files: &[ReviewedFile]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..files.len()).collect();
-    order.sort_by_key(|&index| folder_and_name(&files[index].file.path));
+    order.sort_by_cached_key(|&index| {
+        let path = &files[index].file.path;
+
+        (path.parent(), path.clone())
+    });
 
     order
 }
 
-fn rows(files: &[ReviewedFile], collapsed: &BTreeSet<String>, query: &str) -> Vec<Row> {
+fn rows(files: &[ReviewedFile], collapsed: &BTreeSet<RepoPath>, query: &str) -> Vec<Row> {
     let query = query.trim().trim_start_matches('*').to_lowercase();
-    let is_shown = |index: &usize| files[*index].file.path.to_lowercase().contains(&query);
-    let mut folders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let is_shown = |index: &usize| {
+        let path = files[*index].file.path.shown().text;
+
+        query.is_empty() || path.to_lowercase().contains(&query)
+    };
+    let mut folders: BTreeMap<Option<RepoPath>, Vec<usize>> = BTreeMap::new();
     for index in file_order(files).into_iter().filter(is_shown) {
-        let (folder, _) = folder_and_name(&files[index].file.path);
+        let folder = files[index].file.path.parent();
         folders.entry(folder).or_default().push(index);
     }
     let rows = folders.into_iter().flat_map(|(folder, files)| {
         // Файлы корня стоят без директории, а найденное видно и в свёрнутой.
-        let is_root = folder.is_empty();
-        let is_open = is_root || !query.is_empty() || !collapsed.contains(folder);
-        let header = (!is_root).then(|| Row::Folder(folder.to_owned(), files.len()));
+        let is_collapsed = folder.as_ref().is_some_and(|it| collapsed.contains(it));
+        let is_open = !query.is_empty() || !is_collapsed;
+        let header = folder.map(|folder| Row::Folder(folder, files.len()));
         let files = files.into_iter().filter(move |_| is_open).map(Row::File);
 
         header.into_iter().chain(files)
@@ -244,21 +248,20 @@ impl Vcs {
     pub(super) fn restore_request_panel(
         &mut self,
         view: PanelView,
-        shown_name: Option<String>,
+        shown_name: Option<RepoPath>,
         cx: &mut Cx<Self>,
     ) {
         self.insert_request_panel(view, false, cx);
         // Вкладки сеанса встают по одной, и до нужной видны другие.
         let shown_path = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
-        let is_shown = |name: &String| shown_path == Some(&self.root.join(name));
+        let shown_path = shown_path.and_then(|path| self.name_in_request(path));
+        let is_shown = |name: &RepoPath| shown_path.as_ref() == Some(name);
         self.awaited_file = shown_name.clone().filter(|name| !is_shown(name));
-        let is_listed = |name: &String| {
-            let (folder, _) = folder_and_name(name);
-            let review = self.review();
+        let is_listed = |name: &RepoPath| {
+            self.review().is_some_and(|review| {
+                let is_known = review.files.iter().any(|it| it.file.path == *name);
 
-            review.is_some_and(|review| {
-                review.files.iter().any(|it| it.file.path == *name)
-                    && !(review.collapsed_folders.iter()).any(|folders| folders.contains(folder))
+                is_known && !review.is_collapsed(name.parent().as_ref())
             })
         };
         match shown_name {
@@ -286,7 +289,7 @@ impl Vcs {
         };
         if view == PanelView::Files && review.collapsed_folders.is_none() {
             let folders = review.files.iter().filter(|_| is_large);
-            let folders = folders.map(|it| folder_and_name(&it.file.path).0.to_owned());
+            let folders = folders.filter_map(|it| it.file.path.parent());
             let folders = folders.collect();
             if let Some(review) = self.review.get_mut(&(), cx) {
                 review.collapsed_folders = Some(folders);
@@ -323,8 +326,7 @@ impl Vcs {
     /// дереву проекта.
     pub(super) fn follow_shown_file(&mut self, cx: &mut Cx<Self>) {
         let shown_path = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
-        let name = shown_path.and_then(|path| path.strip_prefix(&self.root).ok());
-        let name = name.map(|name| name.to_string_lossy().into_owned());
+        let name = shown_path.and_then(|path| self.name_in_request(path));
         if self.awaited_file.is_some() && self.awaited_file != name {
             return;
         }
@@ -358,19 +360,16 @@ impl Vcs {
         else {
             return;
         };
-        if panel.view != PanelView::Files || !path.starts_with(&self.root) {
+        let name = self.name_in_request(&path);
+        let Some(name) = name.filter(|_| panel.view == PanelView::Files) else {
             return;
-        }
-        let name = path
-            .strip_prefix(&self.root)
-            .unwrap_or(&path)
-            .to_string_lossy();
+        };
         let Some(file) = review.files.iter().position(|it| it.file.path == name) else {
             return;
         };
-        let (folder, _) = folder_and_name(&name);
-        if (review.collapsed_folders.iter()).any(|folders| folders.contains(folder)) {
-            self.toggle_folder(folder.to_owned(), cx);
+        let folder = (name.parent()).filter(|folder| review.is_collapsed(Some(folder)));
+        if let Some(folder) = folder {
+            self.toggle_folder(folder, cx);
         }
         let panel = self.request_panel.get(&());
         let row = panel.and_then(|it| it.rows.iter().position(|row| *row == Row::File(file)));
@@ -442,7 +441,7 @@ impl Vcs {
     }
 
     /// Сворачивает развёрнутую директорию списка и разворачивает свёрнутую.
-    fn toggle_folder(&mut self, folder: String, cx: &mut Cx<Self>) {
+    fn toggle_folder(&mut self, folder: RepoPath, cx: &mut Cx<Self>) {
         if let Some(review) = self.review.get_mut(&(), cx) {
             let collapsed_folders = review.collapsed_folders.get_or_insert_default();
             if !collapsed_folders.remove(&folder) {
@@ -627,9 +626,8 @@ impl Vcs {
                             };
 
                             RequestPanelRow::Folder {
-                                path: shown_name(path.as_bytes()),
-                                is_open: !(review.collapsed_folders.iter())
-                                    .any(|folders| folders.contains(path)),
+                                path: path.shown(),
+                                is_open: !review.is_collapsed(Some(path)),
                                 count: &count,
                             }
                         }
@@ -637,7 +635,7 @@ impl Vcs {
                             let file = &review.files[*index];
 
                             RequestPanelRow::File {
-                                name: shown_name(folder_and_name(&file.file.path).1.as_bytes()),
+                                name: file.file.path.shown_parts().1,
                                 status: file.file.status,
                                 lines: file.lines,
                             }

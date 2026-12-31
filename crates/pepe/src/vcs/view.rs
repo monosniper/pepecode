@@ -5,6 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pepe_lib::vcs::path::RepoPath;
+
 use pepe_lib::vcs::{
     git::{self, Blames},
     history::FileCommit,
@@ -80,7 +82,7 @@ pub fn names<'a>(views: &ViewReader<'a>) -> Option<NameColors<'a>> {
 
     Some(NameColors {
         root,
-        statuses,
+        statuses: &**statuses,
         colors_folders,
     })
 }
@@ -140,7 +142,7 @@ pub struct OpenedRequestView {
     pub head: String,
     pub files: Arc<Vec<ReviewedFile>>,
     /// Директории, свёрнутые в списке файлов; `None` - список ещё не показывали.
-    pub collapsed_folders: Option<BTreeSet<String>>,
+    pub collapsed_folders: Option<BTreeSet<RepoPath>>,
 }
 
 pub struct OpenedRequest;
@@ -211,7 +213,7 @@ pub struct CommittedFile {
     /// Хеш коммита.
     pub commit: String,
     /// Путь файла в этом коммите от корня.
-    pub name: String,
+    pub name: RepoPath,
 }
 
 impl CommittedFile {
@@ -223,16 +225,16 @@ impl CommittedFile {
             commit,
             name,
         } = self.clone();
-        let question = format!("blame {commit} {:?}", toplevel.join(&name));
+        let question = format!("blame {commit} {:?}", name.on_disk(&toplevel));
 
         Query::revalidating(
             WorkQueue::Git,
             (DependsOn::Nothing, question),
             move |system, known| {
                 known.unwrap_or_else(|| {
-                    let arguments = ["blame", "--porcelain", &commit, "--", &name];
+                    let args = git::blame_args(Some(&commit), &name);
 
-                    super::git_output(system, &toplevel, &arguments)
+                    super::git_output(system, &toplevel, &args)
                 })
             },
         )

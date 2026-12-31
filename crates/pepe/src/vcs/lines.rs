@@ -2,6 +2,10 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use pepe_lib::vcs::path::RepoPath;
+
+use crate::system::GitOutput;
+
 use pepe_lib::vcs::git;
 use pepe_ui::draw::TextDecorations;
 
@@ -75,12 +79,15 @@ impl Vcs {
         }
         let file = path.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
-                return GitAnswer(Some(String::new()));
+            // Репозиторий у файла свой, если он лежит в подмодуле: git спрашивают в его директории.
+            let place = file
+                .parent()
+                .and_then(|dir| Some((dir, RepoPath::of(dir, &file)?)));
+            let Some((dir, name)) = place else {
+                return GitAnswer(Some(GitOutput::default()));
             };
-            let name = name.to_string_lossy();
 
-            git_output(system, dir, &["blame", "--porcelain", "--", &name])
+            git_output(system, dir, &git::blame_args(None, &name))
         });
         let query = query.cached_for(DependsOn::File(path.clone()), BLAME.into());
         let path = path.clone();

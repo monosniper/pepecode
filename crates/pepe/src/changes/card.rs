@@ -3,6 +3,8 @@
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
+use pepe_lib::vcs::path::RepoPath;
+
 use pepe_core::{
     Command, Snapshot,
     diff::{self, ChangeKind, LineChange, Lines},
@@ -368,7 +370,7 @@ impl Changes {
             return;
         };
         let toplevel = cx.read::<ComparedCommit>(&()).map(|it| &it.toplevel);
-        let name = toplevel.and_then(|toplevel| card.path.strip_prefix(toplevel).ok()?.to_str());
+        let name = toplevel.and_then(|toplevel| RepoPath::of(toplevel, &card.path));
         let Some(name) = name else {
             return;
         };
@@ -376,7 +378,7 @@ impl Changes {
         let known_file =
             files.and_then(|files| files.iter().find(|file| file.path == name).cloned());
         let file = known_file.unwrap_or(ComparedFile {
-            path: name.to_owned(),
+            path: name,
             original: None,
             status: GitStatus::Modified,
         });

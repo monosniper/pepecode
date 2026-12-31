@@ -1,39 +1,29 @@
 //! Состояние репозитория вместе с подмодулями: у каждого свой git, поэтому состояния его файлов и
 //! текущий коммит спрашиваются в нём самом.
 
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::Path;
 
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
-        status::{RepositoryStatus, STATUS_COMMAND, StatusEntry, entries, name_statuses},
-        submodules::{
-            Checkout, FILE_NAME, INDEX_COMMAND, LIST_COMMAND, Submodule, current_commit, listed,
-            recorded_commits,
-        },
+        queries,
+        status::{RepositoryStatus, StatusEntry},
+        submodules::{Checkout, FILE_NAME, Submodule},
     },
 };
-use pepe_ui::git_status::GitStatuses;
 
 use crate::system::System;
 
 /// Спрашивает git о проекте `root` и о подмодулях его репозитория; `None` - git не ответил.
 pub(super) fn repository_status(system: &dyn System, root: &Path) -> Option<RepositoryStatus> {
-    let toplevel = system.git(root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT);
-    let toplevel = PathBuf::from(toplevel.ok()?.trim_end());
-    let output = system.git(root, &STATUS_COMMAND, LOCAL_TIMEOUT).ok()?;
-    let entries = entries(&output);
+    let toplevel = system.ask_git(root, &queries::toplevel(), LOCAL_TIMEOUT);
+    let toplevel = toplevel.ok()?;
+    let entries = system
+        .ask_git(root, &queries::status(), LOCAL_TIMEOUT)
+        .ok()?;
     let submodules = submodules_of(system, &toplevel, &entries);
 
-    Some(RepositoryStatus {
-        toplevel,
-        entries: Arc::new(entries),
-        submodules: Arc::new(submodules),
-    })
+    Some(RepositoryStatus::new(toplevel, entries, submodules))
 }
 
 fn exists(system: &dyn System, path: &Path) -> bool {
@@ -45,37 +35,36 @@ fn submodules_of(system: &dyn System, toplevel: &Path, entries: &[StatusEntry]) 
     if !exists(system, &toplevel.join(FILE_NAME)) {
         return Vec::new();
     }
-    let git = |arguments: &[&str]| {
-        let output = system.git(toplevel, arguments, LOCAL_TIMEOUT);
-
-        output.unwrap_or_default()
-    };
-    let listed = listed(&git(&LIST_COMMAND));
-    if listed.is_empty() {
+    let recorded = system.ask_git(toplevel, &queries::recorded_submodules(), LOCAL_TIMEOUT);
+    let recorded = recorded.unwrap_or_default();
+    if recorded.is_empty() {
         return Vec::new();
     }
-    let paths: Vec<&str> = listed.iter().map(|(path, _)| path.as_str()).collect();
-    let index = git(&[&INDEX_COMMAND[..], &paths].concat());
-    let recorded_commits = recorded_commits(&index);
+    let settings = system.ask_git(toplevel, &queries::submodule_settings(), LOCAL_TIMEOUT);
+    let settings = settings.unwrap_or_default();
     let mut submodules = Vec::new();
-    for (path, url) in &listed {
-        let Some((_, staged)) = recorded_commits.iter().find(|(it, _)| it == path) else {
+    for (path, staged) in recorded {
+        let Some(root) = path.on_disk(toplevel) else {
             continue;
         };
         // Коммит в индексе уже может быть сдвинут, а записан тот, что в последнем коммите.
-        let entry = entries.iter().find(|entry| entry.path == *path);
+        let entry = entries.iter().find(|entry| entry.path == path);
         let committed = entry.and_then(|entry| entry.commits.as_ref()?.head.clone());
-        let root = toplevel.join(path);
         let checkout = checkout(system, &root);
+        let git_dir = match &checkout {
+            Checkout::Present { git_dir, .. } => git_dir.as_deref(),
+            Checkout::Missing => None,
+        };
+        let url = settings.url_of(&path, git_dir);
         let nested = match &checkout {
             Checkout::Present { entries, .. } => submodules_of(system, &root, entries),
             Checkout::Missing => Vec::new(),
         };
         submodules.push(Submodule {
             root,
-            path: path.clone(),
-            url: url.clone(),
-            recorded: committed.unwrap_or_else(|| (*staged).to_owned()),
+            path,
+            url,
+            recorded: committed.unwrap_or(staged),
             checkout,
         });
         submodules.extend(nested);
@@ -89,26 +78,13 @@ fn checkout(system: &dyn System, root: &Path) -> Checkout {
     if !exists(system, &root.join(".git")) {
         return Checkout::Missing;
     }
-    let status_command = [&STATUS_COMMAND[..], &["--branch"]].concat();
-    let output = system.git(root, &status_command, LOCAL_TIMEOUT);
-    let output = output.unwrap_or_default();
-    let git_dir = system.git(root, &["rev-parse", "--absolute-git-dir"], LOCAL_TIMEOUT);
+    let status = system.ask_git(root, &queries::status_with_commit(), LOCAL_TIMEOUT);
+    let (commit, entries) = status.unwrap_or_default();
+    let git_dir = system.ask_git(root, &queries::git_dir(), LOCAL_TIMEOUT);
 
     Checkout::Present {
-        commit: current_commit(&output).map(str::to_owned),
-        git_dir: git_dir.ok().map(|dir| dir.trim_end().into()),
-        entries: entries(&output),
+        commit,
+        git_dir: git_dir.ok(),
+        entries,
     }
-}
-
-/// Состояния для цвета имён в проекте `root`: у файлов подмодуля - из его репозитория.
-pub(super) fn colored_names(root: &Path, status: &RepositoryStatus) -> GitStatuses {
-    let own = name_statuses(&status.toplevel, &status.entries);
-    let inner = (status.submodules.iter())
-        .flat_map(|submodule| name_statuses(&submodule.root, submodule.entries()));
-    let submodule_roots: HashSet<_> = (status.submodules.iter())
-        .map(|submodule| submodule.root.clone())
-        .collect();
-
-    GitStatuses::new(root, own.chain(inner), submodule_roots)
 }

@@ -164,19 +164,15 @@ impl Changes {
             let result = system.git_for_user(&root, &arguments, input, observer)?;
 
             Ok(match result {
-                UserResult::Refused { output, log } if !is_refused_by_git(&output, &log) => {
+                UserResult::Refused { output, log, .. } if !is_refused_by_git(&output, &log) => {
                     // Место обычного вывода занимает время: хук пишет в сообщения об ошибках.
                     let seconds = system.now().duration_since(started_at).as_secs_f64();
 
-                    UserResult::Refused {
-                        output: format!("{seconds}"),
-                        log: format!("{output}{log}"),
-                    }
+                    UserResult::refused(format!("{seconds}"), format!("{output}{log}"))
                 }
-                UserResult::Refused { output, log } => UserResult::Refused {
-                    output: String::new(),
-                    log: format!("{output}{log}"),
-                },
+                UserResult::Refused { output, log, .. } => {
+                    UserResult::refused(String::new(), format!("{output}{log}"))
+                }
                 result => result,
             })
         });
@@ -200,7 +196,7 @@ impl Changes {
             Reply::Answered(Ok(UserResult::Stopped)) => {
                 return cx.tell(UiText::WorkCommitting, UiText::OperationStopped);
             }
-            Reply::Answered(Ok(UserResult::Refused { output, log })) => {
+            Reply::Answered(Ok(UserResult::Refused { output, log, .. })) => {
                 (output.parse::<f64>().ok(), log)
             }
             Reply::Answered(Err(error)) => {

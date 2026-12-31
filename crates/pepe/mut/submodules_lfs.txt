@@ -42,8 +42,8 @@
 
 # submodules_lfs.09 команда, которая ничего не скачала, считается удачной
 @ vcs/lfs.rs
--        UserResult::Done { output, log } if is_pointer() => UserResult::Refused {
-+        UserResult::Done { output, log } if is_pointer() && false => UserResult::Refused {
+-        UserResult::Done { output, log } if is_pointer() => {
++        UserResult::Done { output, log } if is_pointer() && false => {
 
 # submodules_lfs.10 ждущее скачивание не уходит из очереди
 @ vcs/lfs.rs

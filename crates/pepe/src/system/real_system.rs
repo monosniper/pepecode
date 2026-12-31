@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pepe_lib::vcs::path::RepoPath;
+
 use crate::system::{GitArgs, GitOutput, ObjectRef};
 
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
@@ -482,7 +484,7 @@ impl System for RealSystem {
         pepe_lib::vcs::points::make(toplevel, git_dir, reason, observer.is_needed)
     }
 
-    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {
+    fn line_counts(&self, root: &Path, paths: &[RepoPath]) -> Vec<usize> {
         status::line_counts(root, paths)
     }
 

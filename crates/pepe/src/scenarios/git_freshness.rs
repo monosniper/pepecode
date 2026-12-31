@@ -470,7 +470,7 @@ fn panic_while_refreshing_is_mended_by_the_next_check() {
                 h.settle();
             }
             let files = &h.see::<OpenedRequest>(&()).unwrap().files;
-            let has_new_file = files.iter().any(|it| it.file.path == "b.txt");
+            let has_new_file = files.iter().any(|it| it.file.path == "b.txt".into());
             assert!(has_new_file, "{checkpoint}: {files:?}");
             assert!(!is_told(h, 1), "{checkpoint}");
         });

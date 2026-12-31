@@ -1,7 +1,6 @@
 //! Рисующие части для перебора: каждая - со всеми своими надписями, и в каждой - данный текст.
 
 use std::{
-    collections::HashSet,
     ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
@@ -26,7 +25,7 @@ use crate::{
         text_tooltip,
         title::{Heading, HeadingMark, MarkKind, RequestHeading, title_height},
     },
-    git_status::{GitStatus, GitStatuses, SubmoduleState},
+    git_status::{ChangedFile, GitStatus, SubmoduleState},
     keys::KeyAction,
     markdown,
     picture::Picture,
@@ -1869,7 +1868,7 @@ fn tree(stage: &mut Stage, text: &str) {
         vec![entry(&name, true), entry(&format!("{name}.rs"), false)],
     );
     let file = root.join(format!("{name}.rs"));
-    let statuses = GitStatuses::new(&root, [(file.clone(), GitStatus::Conflict)], HashSet::new());
+    let statuses = ChangedFile(&file, GitStatus::Conflict);
     let names = NameColors {
         root: &root,
         statuses: &statuses,

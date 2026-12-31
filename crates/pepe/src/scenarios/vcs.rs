@@ -106,7 +106,7 @@ impl Lfs {
             return UserResult::Stopped;
         }
         if !self.refusal.is_empty() {
-            return UserResult::Refused { output, log };
+            return UserResult::refused(output, log);
         }
 
         UserResult::Done { output, log }

@@ -109,10 +109,11 @@ fn replace_pointer(
 
     // Без настроенных фильтров `git lfs checkout` пропускает файл, но отказом это не считает.
     Ok(match result {
-        UserResult::Done { output, log } if is_pointer() => UserResult::Refused {
-            output: String::new(),
-            log: format!("{}\n\n{output}{log}", t(UiText::LfsStillPointer)),
-        },
+        UserResult::Done { output, log } if is_pointer() => {
+            let log = format!("{}\n\n{output}{log}", t(UiText::LfsStillPointer));
+
+            UserResult::refused(String::new(), log)
+        }
         result => result,
     })
 }
@@ -255,7 +256,7 @@ impl Vcs {
             Ok(UserResult::Stopped) => {
                 return cx.tell(UiText::WorkPullingLfs, UiText::LfsCanceled);
             }
-            Ok(UserResult::Refused { output, log }) => format!("{output}{log}"),
+            Ok(UserResult::Refused { output, log, .. }) => format!("{output}{log}"),
             Err(error) => error.raw_text(),
         };
         let output = ShownOutput::new(UiText::LfsMissingTitle, log);

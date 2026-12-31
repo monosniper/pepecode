@@ -31,6 +31,7 @@ use pepe_lib::{
         Description, SignedDescription, UpdateError, Version, app_version::AppVersion,
         local_time::LocalTime,
     },
+    vcs::path::RepoPath,
     viewers::{
         self,
         archive::{self, ArchiveContents, Format},
@@ -1029,7 +1030,7 @@ impl System for FakeSystem {
         pepe_lib::vcs::points::make(toplevel, git_dir, reason, observer.is_needed)
     }
 
-    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize> {
+    fn line_counts(&self, root: &Path, paths: &[RepoPath]) -> Vec<usize> {
         pepe_lib::vcs::status::line_counts(root, paths)
     }
 

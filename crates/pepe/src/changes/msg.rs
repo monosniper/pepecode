@@ -1,4 +1,7 @@
-use pepe_lib::{infra::failure::Failure, vcs::points::SavedPoint};
+use pepe_lib::{
+    infra::failure::Failure,
+    vcs::{path::RepoPath, points::SavedPoint, status::LineTotals},
+};
 use std::{collections::BTreeMap, path::PathBuf};
 
 use pepe_core::{Snapshot, diff::LineChange};
@@ -46,7 +49,7 @@ pub enum ChangesMsg {
     PastMessages(Answer<Vec<String>>),
     /// Пришло сообщение, которое git заготовил для начатого слияния.
     MergeMessage(Answer<Option<String>>),
-    RevertAnswered(String, Reply<PopupAnswer>),
+    RevertAnswered(RepoPath, Reply<PopupAnswer>),
     Reverted(Reply<WriteResult>),
     /// Колесо над шапкой или подвалом панели: прокручивает список.
     Wheel((MouseScrollDelta, TouchPhase)),
@@ -59,7 +62,7 @@ pub enum ChangesMsg {
     /// Пришёл прежний текст файла, который git знает как `source`.
     OldText {
         path: PathBuf,
-        source: String,
+        source: OldTextSource,
         answer: Answer<Result<ReadOldText, Failure>>,
     },
     /// Текст `revision` сравнен с прежним.
@@ -90,6 +93,13 @@ pub enum ChangesMsg {
     Pasted(ClipboardRead),
 }
 
+/// Где лежит прежний текст файла: коммит и имя, под которым файл в нём записан.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldTextSource {
+    pub commit: String,
+    pub name: RepoPath,
+}
+
 /// Прочитанный прежний текст.
 #[derive(Clone, Debug)]
 pub struct ReadOldText {
@@ -112,10 +122,10 @@ pub enum OldText {
 /// корня репозитория.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChangeTotals {
-    pub staged: BTreeMap<String, (usize, usize)>,
-    pub unstaged: BTreeMap<String, (usize, usize)>,
+    pub staged: BTreeMap<RepoPath, LineTotals>,
+    pub unstaged: BTreeMap<RepoPath, LineTotals>,
     /// Новые файлы: `git status` называет новую директорию целиком.
-    pub untracked: BTreeMap<String, usize>,
+    pub untracked: BTreeMap<RepoPath, usize>,
     /// Новых файлов больше, чем в `untracked`.
     pub is_untracked_cut: bool,
 }
@@ -124,7 +134,7 @@ pub struct ChangeTotals {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileSincePoint {
     pub file: ComparedFile,
-    pub lines: (usize, usize),
+    pub lines: LineTotals,
 }
 
 /// Зачем ставится точка.

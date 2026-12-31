@@ -145,10 +145,7 @@ fn switch(
             run(&["stash", "pop", "-q", "--index"])?;
         }
 
-        return Ok(UserResult::Refused {
-            output: String::new(),
-            log: error.raw_text(),
-        });
+        return Ok(UserResult::refused(String::new(), error.raw_text()));
     }
     let Some(stash) = stashed_edits(system, root, name) else {
         return Ok(done());
@@ -224,12 +221,12 @@ impl Vcs {
             return self.switch(name, remote, false, cx);
         }
         let row = |entry: &StatusEntry| {
-            let (dir, name) = entry.path.rsplit_once('/').unwrap_or(("", &entry.path));
+            let (dir, name) = entry.path.shown_parts();
 
             QuestionRow {
                 icon: None,
-                name: name.into(),
-                detail: dir.into(),
+                name: name.into_text(),
+                detail: dir.into_text(),
                 aside: QuestionAside::Text(
                     pepe_ui::draw::parts::status_letter(entry.status()).into(),
                 ),

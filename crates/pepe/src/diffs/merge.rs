@@ -18,7 +18,11 @@ use pepe_core::{
 };
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
-    vcs::{objects::Object, repository::Operation},
+    vcs::{
+        objects::{Object, ObjectRef},
+        path::RepoPath,
+        repository::Operation,
+    },
 };
 use pepe_ui::{
     draw::{LineFill, TextDecorations},
@@ -72,12 +76,12 @@ pub(super) struct MergeWindow {
     /// К показанному файлу пришли назад: когда он прочитан, показывается последний конфликт.
     starts_at_last: bool,
     /// Файл, у которого нажали "Готово": он записывается, и его текст должен остаться этой ревизии.
-    finishing: Option<(String, u64)>,
+    finishing: Option<(RepoPath, u64)>,
 }
 
 pub(super) struct MergeFile {
     /// Путь от корня репозитория и полный.
-    pub(super) name: String,
+    pub(super) name: RepoPath,
     pub(super) path: PathBuf,
     pub(super) is_solved: bool,
     pub(super) merge: Option<FileMerge>,
@@ -274,11 +278,16 @@ fn whole_text(text: &Snapshot, new: String) -> Command {
 fn conflict_versions(
     system: &dyn System,
     root: &Path,
-    (name, encoding): (&str, Option<FileEncoding>),
+    (name, encoding): (&RepoPath, Option<FileEncoding>),
 ) -> Result<Box<ConflictVersions>, Failure> {
-    let read = |stage: usize| {
-        let object = system.git_object(root, &format!(":{stage}:{name}"))?;
-        let path = Path::new(name);
+    let path = &name.on_disk(root).unwrap_or_default();
+    let read = |stage: u8| {
+        let path_in_index = name.clone();
+        let object = ObjectRef::InIndex {
+            stage,
+            path: path_in_index,
+        };
+        let object = system.git_object_ref(root, &object)?;
 
         match object {
             Object::Bytes(bytes) => {
@@ -297,7 +306,7 @@ fn conflict_versions(
     let (result_text, blocks) = merged_text(&base, &ours, &theirs);
 
     Ok(Box::new(ConflictVersions {
-        merged_text: Buffer::decoded(Path::new(name), result_text.as_bytes(), None).snapshot(),
+        merged_text: Buffer::decoded(path, result_text.as_bytes(), None).snapshot(),
         base,
         ours,
         theirs,
@@ -349,7 +358,7 @@ fn merge_info(system: &dyn System, root: &Path, operation: Operation) -> Option<
 
 impl Diffs {
     /// Открывает окно на файле `name` или на первом из файлов с конфликтами.
-    pub(super) fn open_merge(&mut self, name: Option<String>, cx: &mut Cx<Self>) {
+    pub(super) fn open_merge(&mut self, name: Option<RepoPath>, cx: &mut Cx<Self>) {
         let Some(repository) = cx.read::<Repository>(&()).cloned() else {
             return;
         };
@@ -358,11 +367,13 @@ impl Diffs {
             .iter()
             .filter(|file| file.status == GitStatus::Conflict);
         let files: Vec<MergeFile> = conflicts
-            .map(|file| MergeFile {
-                name: file.path.clone(),
-                path: repository.toplevel.join(&file.path),
-                is_solved: false,
-                merge: None,
+            .filter_map(|file| {
+                Some(MergeFile {
+                    name: file.path.clone(),
+                    path: file.path.on_disk(&repository.toplevel)?,
+                    is_solved: false,
+                    merge: None,
+                })
             })
             .collect();
         if files.is_empty() {
@@ -372,7 +383,10 @@ impl Diffs {
             .iter()
             .position(|file| Some(&file.name) == name.as_ref());
         let operation = repository.operation.unwrap_or(Operation::Merge);
-        let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
+        let names = files
+            .iter()
+            .map(|file| (file.name.clone(), file.path.clone()));
+        let names: Vec<(RepoPath, PathBuf)> = names.collect();
         let window = MergeWindow {
             files,
             shown_index: shown_index.unwrap_or(0),
@@ -390,8 +404,7 @@ impl Diffs {
             merge_info(system, &root, operation)
         });
         cx.query(query.in_slot(INFO), DiffsMsg::MergeInfo);
-        for name in names {
-            let path = repository.toplevel.join(&name);
+        for (name, path) in names {
             let encoding = cx.read::<Text>(&path).map(|text| text.snapshot.encoding());
             let root = repository.toplevel.clone();
             let slot = RequestSlot::for_file(CONFLICT, &path);
@@ -474,14 +487,17 @@ impl Diffs {
 
     pub(super) fn conflict_read(
         &mut self,
-        name: String,
+        name: RepoPath,
         answer: Answer<Result<Box<ConflictVersions>, Failure>>,
         cx: &mut Cx<Self>,
     ) {
         let versions = match answer {
             Answer::Cached(Ok(versions)) | Answer::Fresh(Ok(versions)) => versions,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                return cx.tell_failure(UiText::MergeTitle, error.of(Phrase::OfFile(shown(name))));
+                return cx.tell_failure(
+                    UiText::MergeTitle,
+                    error.of(Phrase::OfFile(shown(name.shown()))),
+                );
             }
             Answer::Failed => return,
         };
@@ -533,7 +549,7 @@ impl Diffs {
 
     pub(super) fn merge_colored(
         &mut self,
-        name: String,
+        name: RepoPath,
         side: usize,
         reply: Reply<FileLineColors>,
         cx: &mut Cx<Self>,
@@ -845,7 +861,7 @@ impl Diffs {
         let name = file.name.clone();
         let takes_deletion = file.merge.as_ref().is_some_and(|it| it.takes_deletion);
         let is_deleted = takes_deletion && text.snapshot.text().is_empty();
-        let paths = format!("{name}\0");
+        let paths = format!("{}\0", name.lossy_text());
         let write = GitWrite::new(move |system, root, observer| {
             let action: &[&str] = match is_deleted {
                 true => &["rm", "-f", "-q"],
@@ -869,7 +885,7 @@ impl Diffs {
     /// слияния.
     pub(super) fn handle_solve_result(
         &mut self,
-        name: String,
+        name: RepoPath,
         reply: Reply<WriteResult>,
         cx: &mut Cx<Self>,
     ) {

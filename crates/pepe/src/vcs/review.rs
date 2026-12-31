@@ -2,26 +2,31 @@
 //! кэша, куда запрос скачан, а рабочая копия не меняется и возвращается, когда запрос закроют.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+use pepe_lib::vcs::path::RepoPath;
+
+use pepe_lib::vcs::objects::has_object;
+
+use pepe_lib::vcs::git_statuses::GitStatuses;
+
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
-        git::{MergeRequest, statuses},
-        history::{commits_after_command, commits_with_totals},
+        git::MergeRequest,
         merge_requests::{
             GIT_NETWORK_TIMEOUT, InfoRefusal, PreparedRequest, RECENT_FILE, RequestInfo,
             plain_link, recent, recent_text, with_recent,
         },
-        status::{line_totals, of_letter},
+        queries,
     },
 };
 use pepe_ui::{
     draw::parts::{StatusPart, StatusSlot},
-    git_status::{GitStatus, GitStatuses},
+    git_status::GitStatus,
     text::{Phrase, UiText},
 };
 
@@ -76,9 +81,9 @@ pub(super) struct Review {
     /// Файлы и коммиты прочитаны: пустой список - не ожидание.
     pub(super) is_read: bool,
     /// Файлы, которые запрос менял до обновления, начатого при открытии.
-    left_files: BTreeSet<String>,
+    left_files: BTreeSet<RepoPath>,
     /// Директории, свёрнутые в списке файлов; `None` - список ещё не показывали.
-    pub(super) collapsed_folders: Option<BTreeSet<String>>,
+    pub(super) collapsed_folders: Option<BTreeSet<RepoPath>>,
 }
 
 impl Review {
@@ -96,17 +101,22 @@ impl Review {
     }
 }
 
+impl Review {
+    /// Свёрнута ли директория `folder` в списке файлов; корень не сворачивается.
+    pub(super) fn is_collapsed(&self, folder: Option<&RepoPath>) -> bool {
+        (self.collapsed_folders.as_ref().zip(folder))
+            .is_some_and(|(folders, folder)| folders.contains(folder))
+    }
+}
+
 impl ComputeView<StatusParts> for Review {
     /// Номер открытого запроса; если показанный файл он не меняет, это сказано рядом.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Vec<StatusPart> {
         let shown_files = views.read::<ShownFiles>(&());
         let active_path = shown_files.and_then(|shown_files| shown_files.active());
-        let name = active_path.and_then(|path| path.strip_prefix(&self.copy.worktree).ok());
-        let is_untouched = name.is_some_and(|name| {
-            let name = name.to_string_lossy();
-
-            !self.files.iter().any(|file| file.file.path == name)
-        });
+        let name = active_path.and_then(|path| RepoPath::of(&self.copy.worktree, path));
+        let is_untouched =
+            name.is_some_and(|name| !self.files.iter().any(|file| file.file.path == name));
         let number = self.request.number;
         let request = match is_untouched {
             true => Phrase::UntouchedInRequest(number),
@@ -149,28 +159,20 @@ fn is_replaced(review: &Review, request: &PreparedRequest) -> bool {
 
 fn contents(system: &dyn System, root: &Path, base: &str) -> Result<ReviewContents, Failure> {
     // Каталог запроса бывает частичным клоном: недостающее git дочитывает с сервера.
-    let diff = |format: &str| {
-        let arguments = ["diff", "--no-renames", "-z", format, base, "HEAD"];
-
-        system.git(root, &arguments, GIT_NETWORK_TIMEOUT)
-    };
-    let (names, totals) = (diff("--name-status")?, diff("--numstat")?);
-    let totals: std::collections::BTreeMap<&str, (usize, usize)> =
-        line_totals(&totals).into_iter().collect();
-    let files = statuses(&names)
-        .into_iter()
-        .map(|(letter, path)| ReviewedFile {
-            file: ComparedFile {
-                path: path.to_owned(),
-                original: None,
-                status: of_letter(letter),
-            },
-            lines: totals.get(path).copied().unwrap_or_default(),
-        });
-    let command = commits_after_command(base);
-    let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    let log = system.git(root, &command, GIT_NETWORK_TIMEOUT)?;
-    let commits = commits_with_totals(&log).into_iter();
+    let changes = queries::changes_between(base, "HEAD");
+    let changes = system.ask_git(root, &changes, GIT_NETWORK_TIMEOUT)?;
+    let totals = queries::totals_between(base, "HEAD");
+    let totals = system.ask_git(root, &totals, GIT_NETWORK_TIMEOUT)?;
+    let files = changes.into_iter().map(|change| ReviewedFile {
+        lines: totals.get(&change.path).copied().unwrap_or_default(),
+        file: ComparedFile {
+            path: change.path,
+            original: None,
+            status: change.status,
+        },
+    });
+    let commits = system.ask_git(root, &queries::commits_after(base), GIT_NETWORK_TIMEOUT)?;
+    let commits = commits.into_iter();
     let commits = commits.map(|(commit, lines)| ReviewedCommit { commit, lines });
 
     Ok(ReviewContents {
@@ -484,11 +486,14 @@ impl Vcs {
                 .left_files
                 .extend(old_files.iter().map(|it| it.file.path.clone()));
         }
-        let statuses =
-            (review.files.iter()).map(|it| (self.root.join(&it.file.path), it.file.status));
+        let statuses = review
+            .files
+            .iter()
+            .map(|it| (&it.file.path, it.file.status));
+        let statuses = GitStatuses::default().with_repository(&self.root, statuses);
         let decorations = FileDecorationsView::Git {
             root: self.root.clone(),
-            statuses: Arc::new(GitStatuses::new(&self.root, statuses, HashSet::new())),
+            statuses: Arc::new(statuses),
         };
         if self.file_decorations.get(&ComponentId::Vcs) != Some(&decorations) {
             self.file_decorations
@@ -527,10 +532,8 @@ impl Vcs {
     }
 
     /// Имя файла `path` в запросе; `None` - он лежит вне копии просмотра.
-    fn name_in_request(&self, path: &Path) -> Option<String> {
-        let name = path.strip_prefix(&self.root).ok()?;
-
-        Some(name.to_string_lossy().into_owned())
+    pub(super) fn name_in_request(&self, path: &Path) -> Option<RepoPath> {
+        RepoPath::of(&self.root, path)
     }
 
     /// Запрос открыли прежним и сразу обновили: закрывает вкладки файлов, которых в нём больше нет.
@@ -544,11 +547,14 @@ impl Vcs {
         if !self.closes_left_files {
             return;
         }
-        let known_files = review.left_files.iter().map(|name| self.root.join(name));
+        let known_files = review.left_files.iter();
+        let known_files = known_files.filter_map(|name| name.on_disk(&self.root));
         let mut left_files: BTreeSet<PathBuf> = known_files.collect();
         left_files.extend(saved_review.changed_tabs.iter().cloned());
         for file in review.files.iter() {
-            let path = self.root.join(&file.file.path);
+            let Some(path) = file.file.path.on_disk(&self.root) else {
+                continue;
+            };
             match file.file.status {
                 GitStatus::Deleted => _ = left_files.insert(path),
                 _ => _ = left_files.remove(&path),
@@ -571,7 +577,7 @@ impl Vcs {
         let files = files.unwrap_or_default();
         let file_order = super::request_panel::file_order(&files);
         let current = path.and_then(|path| {
-            let name = path.strip_prefix(&self.root).ok()?.to_string_lossy();
+            let name = self.name_in_request(path)?;
 
             file_order
                 .iter()
@@ -612,8 +618,11 @@ impl Vcs {
                 cx,
             );
         }
+        let Some(path) = file.file.path.on_disk(&self.root) else {
+            return cx.tell_failure(UiText::WorkViewing, UiText::NameNotWritable);
+        };
         cx.send(TextsMsg::Open {
-            path: self.root.join(&file.file.path),
+            path,
             at: None,
             params: OpenParams {
                 in_other_pane: is_aside,
@@ -644,10 +653,10 @@ impl Vcs {
 /// Есть ли ещё коммиты запроса в его репозитории.
 pub(super) fn is_cached(system: &dyn System, request: &PreparedRequest) -> bool {
     let has = |revision: &str| {
-        let arguments = ["cat-file", "-e", revision];
+        let args = has_object(revision);
 
         system
-            .git(&request.repository, &arguments, LOCAL_TIMEOUT)
+            .git_query(&request.repository, &args, LOCAL_TIMEOUT)
             .is_ok()
     };
     let is_known = !request.repository.as_os_str().is_empty() && !request.head.is_empty();

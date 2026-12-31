@@ -9,7 +9,6 @@ use std::{
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
-        git::statuses,
         queries,
         remotes::RemoteBranch,
         repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
@@ -30,7 +29,7 @@ use super::{
     remote::{DIALOG, PUSH_PLAN, REMOTE_MENU, SERVER_COMMITS},
     request_restore::LEFT_REQUEST,
     review::LAID_OUT,
-    submodules::{colored_names, repository_status},
+    submodules::repository_status,
     unfinished::UPDATE_CHECK,
     view::{BranchLabelView, ComparedCommitView, RepositoryView},
 };
@@ -119,9 +118,11 @@ fn rewritten_files(toplevel: &Path, old: &[StatusEntry], new: &[StatusEntry]) ->
     }
 
     (changes.into_iter())
-        .map(|(path, existence_changed)| FileChange {
-            path: toplevel.join(path),
-            existence_changed,
+        .filter_map(|(path, existence_changed)| {
+            Some(FileChange {
+                path: path.on_disk(toplevel)?,
+                existence_changed,
+            })
         })
         .collect()
 }
@@ -362,15 +363,17 @@ impl Vcs {
         let root = self.root.clone();
         let project = root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let arguments = ["diff", "--no-renames", "--name-status", "-z", &old, &new];
-            let output = system.git(&root, &arguments, LOCAL_TIMEOUT);
-            let output = output.unwrap_or_default();
-            let changes = statuses(&output)
-                .into_iter()
-                .map(|(letter, path)| FileChange {
-                    path: toplevel.join(path),
-                    existence_changed: matches!(letter, "A" | "D"),
-                });
+            let query = queries::changes_between(&old, &new);
+            let changes = system.ask_git(&root, &query, LOCAL_TIMEOUT);
+            let changes = (changes.unwrap_or_default().into_iter()).filter_map(|change| {
+                Some(FileChange {
+                    path: change.path.on_disk(&toplevel)?,
+                    existence_changed: matches!(
+                        change.status,
+                        GitStatus::Added | GitStatus::Deleted
+                    ),
+                })
+            });
 
             changes.collect::<Vec<_>>()
         });
@@ -455,13 +458,11 @@ impl Vcs {
             }
         }
         let status = status.unwrap_or_else(|| {
-            Arc::new(RepositoryStatus {
-                toplevel: PathBuf::new(),
-                entries: Arc::default(),
-                submodules: Arc::default(),
-            })
+            let (entries, submodules) = (Vec::new(), Vec::new());
+
+            Arc::new(RepositoryStatus::new(PathBuf::new(), entries, submodules))
         });
-        let statuses = Arc::new(colored_names(&self.root, &status));
+        let statuses = Arc::clone(&status.by_path);
         self.watch_submodules(&status, cx);
         self.publish_repository(Some(&status), cx);
         let decorations = FileDecorationsView::Git {

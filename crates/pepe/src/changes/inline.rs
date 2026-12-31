@@ -8,10 +8,11 @@ use std::{
     time::Instant,
 };
 
+use pepe_lib::vcs::path::RepoPath;
+
 use pepe_core::{
     Gap, ShownName, Snapshot,
     diff::{LineChange, line_totals, old_line, unchanged_folds},
-    shown_name, split_file_name,
 };
 use pepe_ui::{
     draw::{
@@ -330,8 +331,8 @@ impl Changes {
     fn header_text(&self, path: &PathBuf, views: &ViewReader) -> Option<HeaderText> {
         let changes = &self.texts.get(path)?.changes;
         let worktree = &views.read::<OpenedRequest>(&())?.worktree;
-        let name = path.strip_prefix(worktree).unwrap_or(path);
-        let (dir, name) = split_file_name(name.as_os_str().as_encoded_bytes());
+        let name = RepoPath::of(worktree, path)?;
+        let (dir, name) = name.shown_parts();
         let line = views
             .read::<Caret>(path)
             .map_or(0, |caret| caret.position.line);
@@ -341,8 +342,8 @@ impl Changes {
             .unwrap_or(0);
 
         Some(HeaderText {
-            dir: shown_name(dir).into_owned(),
-            name: shown_name(name).into_owned(),
+            dir: dir.with_slash().into_owned(),
+            name: name.into_owned(),
             lines: line_totals(changes),
             position: format!("{} / {}", index + 1, changes.len()),
         })

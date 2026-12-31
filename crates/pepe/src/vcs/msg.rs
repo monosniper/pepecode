@@ -138,7 +138,7 @@ pub enum VcsMsg {
     /// Пришло, сколько коммитов есть только на этой ветке, и её последний.
     DeletionChecked(String, Answer<Result<(usize, String), Failure>>),
     /// Пришли ветки удалённого с этим именем, известные локально.
-    KnownRemoteBranches(String, Answer<GitAnswer>),
+    KnownRemoteBranches(Answer<Option<Vec<RemoteBranch>>>),
     /// Пришли ветки удалённого с этим именем от его сервера.
     RemoteBranches(String, Answer<GitAnswer>),
     /// Выбрано, с каким из удалённых сделать действие.

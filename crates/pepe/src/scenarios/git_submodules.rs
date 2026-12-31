@@ -376,7 +376,7 @@ fn shift_is_a_row_of_the_changes_and_goes_to_the_index_like_a_file() {
             Some(DEFAULT_STYLE.theme.modified)
         );
         let compared = h.see::<ChangedFiles>(&()).unwrap();
-        let compared: Vec<&str> = compared.iter().map(|file| file.path.as_str()).collect();
+        let compared: Vec<_> = compared.iter().map(|file| file.path.shown().text).collect();
         assert_eq!(compared, ["a.txt"], "сравнение листает только файлы");
         let tabs = h.tabs();
         h.click_label(&TAB, "sub");
@@ -563,7 +563,7 @@ fn nested_submodules_have_their_own_states() {
             toggle(h, name);
         }
         let submodules = &h.see::<Repository>(&()).unwrap().submodules;
-        let paths: Vec<&str> = submodules.iter().map(|it| it.path.as_str()).collect();
+        let paths: Vec<_> = submodules.iter().map(|it| it.path.shown().text).collect();
         assert_eq!(paths, ["libs/sub", "inner"]);
         let theme = &DEFAULT_STYLE.theme;
         assert_eq!(text_color(h, &TREE, "in.txt"), Some(theme.modified));

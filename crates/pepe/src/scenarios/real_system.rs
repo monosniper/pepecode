@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pepe_ui::git_status::PathStatuses;
+
 use pepe_lib::{
     config::settings::{Check, Settings},
     infra::{
@@ -384,7 +386,7 @@ fn programs_of_a_foreign_git_config_are_not_run() {
 
             decorations.into_iter().any(|id| {
                 matches!(exec.read::<FileDecorations>(id), Some(FileDecorationsView::Git { statuses, .. })
-                    if statuses.of(&path).is_some())
+                    if PathStatuses::of(&**statuses, &path).is_some())
             })
         });
         project.wait_until_idle();

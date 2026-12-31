@@ -55,6 +55,11 @@ impl RepoPath {
         &self.0
     }
 
+    /// Путь строкой для тех, кто ещё передаёт его git словом: байты не из UTF-8 в ней заменены.
+    pub fn lossy_text(&self) -> String {
+        String::from_utf8_lossy(&self.0).into_owned()
+    }
+
     /// Путь для показа.
     pub fn shown(&self) -> ShownName<'_> {
         shown_name(&self.0)

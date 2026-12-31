@@ -7,12 +7,13 @@
 
 # changes.02 из индекса убирается только новое имя переименованного
 @ changes/index.rs
--            let original = file.original.as_deref().filter(|_| !is_staging);
-+            let original = file.original.as_deref().filter(|_| is_staging);
+-            let original = file.original.as_ref().filter(|_| !is_staging);
++            let original = file.original.as_ref().filter(|_| is_staging);
 
 # changes.03 новый файл при откате удаляется мимо корзины
 @ changes/index.rs
--                system.trash(&root.join(&file.path))?;
+-                system.trash(&path)?;
++                let _ = path;
 
 # changes.04 отправленный коммит дополняется без предупреждения
 @ changes/commit.rs
@@ -63,8 +64,8 @@
 
 # changes.13 переименованный файл сравнивается с новым именем
 @ changes/lines.rs
--        let old_name = (entry.and_then(|entry| entry.original.as_deref())).unwrap_or(name);
-+        let old_name = (entry.and_then(|entry| entry.original.as_deref()).filter(|_| false)).unwrap_or(name);
+-        let old_name = entry.and_then(|entry| entry.original.clone());
++        let old_name = entry.and_then(|entry| entry.original.clone()).filter(|_| false);
 
 # changes.14 окошко остаётся, когда его изменения больше нет
 @ changes/card.rs

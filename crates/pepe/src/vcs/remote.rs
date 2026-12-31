@@ -8,6 +8,7 @@ use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     log,
     vcs::{
+        queries,
         remote::{RemoteRefusal, new_request_link, refusal},
         remotes::RemoteBranch,
         repository::{COMMIT_FORMAT, Commit, Operation, commits, is_protected},
@@ -378,7 +379,7 @@ impl Vcs {
                 return cx.tell(UiText::WorkPushing, UiText::OperationStopped);
             }
             // Хук pre-push пишет в обычный вывод.
-            Ok(UserResult::Refused { output, log }) => format!("{output}{log}"),
+            Ok(UserResult::Refused { output, log, .. }) => format!("{output}{log}"),
             Err(error) => {
                 let failure = error.of(UiText::PushFailed);
 
@@ -553,7 +554,7 @@ impl Vcs {
             let result = system.git_for_user(root, &arguments, None, observer)?;
             let result = with_conflicts(system, root, result);
             // Повторять нечего: git ждёт, что делать с пустым коммитом, а в ветке уже всё есть.
-            let is_empty = matches!(&result, UserResult::Refused { output, .. } if output.is_empty())
+            let is_empty = matches!(&result, UserResult::Refused { conflicts, .. } if conflicts.is_empty())
                 && is_stopped_on_empty(system, root, head);
             if is_empty {
                 let skip = [arguments[0], "--skip"];
@@ -592,9 +593,7 @@ impl Vcs {
             Ok(UserResult::Stopped) => {
                 return cx.tell(UiText::WorkMerging, UiText::OperationStopped);
             }
-            Ok(UserResult::Refused { output, .. }) if !output.is_empty() => {
-                let conflicts: Vec<String> =
-                    output.split_terminator('\0').map(str::to_owned).collect();
+            Ok(UserResult::Refused { conflicts, .. }) if !conflicts.is_empty() => {
                 let count = conflicts.len();
                 let stopped = match operation {
                     Operation::Merge | Operation::Rebase | Operation::Am => {
@@ -603,7 +602,8 @@ impl Vcs {
                     Operation::CherryPick => Phrase::PickStopped(count),
                     Operation::Revert => Phrase::RevertStopped(count),
                 };
-                let files = Phrase::FileNames(conflicts.iter().map(shown).collect());
+                let files =
+                    Phrase::FileNames(conflicts.iter().map(|path| shown(path.shown())).collect());
                 let text = Wording::from(stopped).because(files);
                 let notice = Notice::new(origin(UiText::WorkMerging), Tone::Error, text);
                 let offers = vec![Offer::ResolveConflicts(conflicts), Offer::Abort(operation)];
@@ -791,8 +791,7 @@ impl MergeSource {
     }
 }
 
-/// Сливает `source` в текущую ветку. Если слияние остановил конфликт, вывод отказа - имена файлов с
-/// конфликтами через нулевой байт.
+/// Сливает `source` в текущую ветку.
 pub(super) fn merge(system: &dyn System, root: &Path, source: &MergeSource) -> WriteResult {
     let commit_of = |name: &str| {
         let commit = format!("{name}^{{commit}}");
@@ -827,21 +826,22 @@ fn is_stopped_on_empty(system: &dyn System, root: &Path, head: &str) -> bool {
         && is_done(&["diff", "--cached", "--quiet", "HEAD"])
 }
 
-/// Подставляет в отказ `result` имена файлов с конфликтами.
+/// Называет в отказе `result` файлы с конфликтами.
 pub(super) fn with_conflicts(system: &dyn System, root: &Path, result: UserResult) -> UserResult {
-    let UserResult::Refused { log, output } = result else {
+    let UserResult::Refused { log, output, .. } = result else {
         return result;
     };
-    let arguments = ["diff", "--name-only", "--diff-filter=U", "-z"];
-    let names = system.git(root, &arguments, LOCAL_TIMEOUT);
+    let conflicts = system.ask_git(root, &queries::conflicts(), LOCAL_TIMEOUT);
+    let conflicts = conflicts.unwrap_or_else(|error| {
+        log!("файлы с конфликтами неизвестны: {error}");
+
+        Vec::new()
+    });
 
     UserResult::Refused {
-        output: names.unwrap_or_else(|error| {
-            log!("файлы с конфликтами неизвестны: {error}");
-
-            String::new()
-        }),
-        // О конфликте git пишет в обычный вывод.
+        conflicts,
+        output: String::new(),
+        // Часть отказов git пишет в обычный вывод.
         log: match log.trim().is_empty() {
             true => output,
             false => log,

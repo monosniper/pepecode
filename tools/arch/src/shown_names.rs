@@ -23,13 +23,7 @@ const LOGS: &[&str] = &["log", "debug_log"];
 
 /// Файлы, где путь переводят в строку не для показа: файл и причина.
 const ALLOWED: &[(&str, &str)] = &[
-    ("crates/pepe/src/changes/index.rs", GIT_PATH),
-    ("crates/pepe/src/diffs/comparison.rs", GIT_PATH),
-    ("crates/pepe/src/diffs/history.rs", GIT_PATH),
     ("crates/pepe/src/vcs/lfs.rs", GIT_PATH),
-    ("crates/pepe/src/vcs/lines.rs", GIT_PATH),
-    ("crates/pepe/src/vcs/request_panel.rs", GIT_PATH),
-    ("crates/pepe/src/vcs/review.rs", GIT_PATH),
     ("crates/pepe/src/vcs/view.rs", GIT_PATH),
 ];
 const GIT_PATH: &str = "путь от корня репозитория, который git получает строкой";

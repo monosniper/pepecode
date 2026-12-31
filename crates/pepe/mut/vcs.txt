@@ -118,8 +118,8 @@
 
 # vcs.18.24 ветки с сервера заменяются известными локально, пришедшими позже
 @ vcs/branches.rs
--        let Some(output) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
-+        let Some(output) = output_or_none(answer) else {
+-            && !self.has_remote_branches
++
 
 # vcs.18.26 текущая ветка не отмечена в окошке перехода
 @ vcs/branches/rows.rs

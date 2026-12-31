@@ -27,6 +27,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pepe_lib::vcs::path::RepoPath;
+
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::config::settings::SettingsWrite;
 pub use pepe_lib::diag::{
@@ -98,7 +100,7 @@ use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSen
 
 /// Вывод команды git; `None` - команда не удалась. Такой ответ не сохраняется.
 #[derive(Clone, Debug, PartialEq)]
-pub struct GitAnswer(pub Option<String>);
+pub struct GitAnswer(pub Option<GitOutput>);
 
 /// Состояние репозитория вместе с подмодулями; `None` - git не ответил. Такой ответ не сохраняется.
 #[derive(Clone, Debug, PartialEq)]
@@ -359,7 +361,7 @@ pub trait System: Trash + Send + Sync {
         observer: &Observer,
     ) -> Result<Option<SavedPoint>, Failure>;
     /// Сколько строк в каждом из файлов `paths`, пути от `root`; у двоичных и огромных - ноль.
-    fn line_counts(&self, root: &Path, paths: &[PathBuf]) -> Vec<usize>;
+    fn line_counts(&self, root: &Path, paths: &[RepoPath]) -> Vec<usize>;
     /// Переключает проект `root` на ветку `name`. С `remote` заводит её от уже загруженной ветки
     /// этого удалённого. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), Failure>;

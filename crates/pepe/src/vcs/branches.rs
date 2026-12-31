@@ -8,7 +8,11 @@ use std::time::Instant;
 
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
-    vcs::{merge_requests::GIT_NETWORK_TIMEOUT, remotes::RemoteBranch},
+    vcs::{
+        merge_requests::GIT_NETWORK_TIMEOUT,
+        queries,
+        remotes::{self, RemoteBranch},
+    },
 };
 use pepe_ui::{
     draw::{
@@ -165,27 +169,22 @@ impl Vcs {
         }
         self.has_remote_branches = false;
         let (root, remote) = (self.root.clone(), self.local_branches.remote().to_owned());
-        let references = format!("refs/remotes/{remote}");
-        let query = Query::new(WorkQueue::Git, move |system| {
-            let arguments = ["for-each-ref", "--format=%(refname)", &references];
-
-            GitAnswer(system.git(&root, &arguments, LOCAL_TIMEOUT).ok())
-        });
         let known_remote = remote.clone();
+        let query = Query::new(WorkQueue::Git, move |system| {
+            let query = queries::fetched_branches(&known_remote);
+
+            system.ask_git(&root, &query, LOCAL_TIMEOUT).ok()
+        });
         cx.query(query.in_slot(KNOWN_BRANCHES), move |answer| {
-            VcsMsg::KnownRemoteBranches(known_remote.clone(), answer)
+            VcsMsg::KnownRemoteBranches(answer)
         });
         let (root, asked_remote) = (self.root.clone(), remote.clone());
         let cache_key = format!("ls-remote {remote}");
         let query = Query::new(WorkQueue::Git, move |system| {
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
-            let output = system.git(
-                &root,
-                &["ls-remote", "--heads", &asked_remote],
-                GIT_NETWORK_TIMEOUT,
-            );
+            let args = remotes::server_branches_args(&asked_remote);
 
-            GitAnswer(output.ok())
+            GitAnswer(system.git_query(&root, &args, GIT_NETWORK_TIMEOUT).ok())
         });
         let dependency = crate::exec::work::DependsOn::File(self.root.clone());
         let query = query
@@ -210,17 +209,15 @@ impl Vcs {
 
     pub(super) fn known_branches_received(
         &mut self,
-        remote: &str,
-        answer: Answer<GitAnswer>,
+        answer: Answer<Option<Vec<RemoteBranch>>>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(output) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
-            return;
-        };
-        self.remote_branches = (output.lines())
-            .filter_map(|reference| RemoteBranch::of_reference(remote, reference))
-            .collect();
-        self.update_rows(true, cx);
+        if let Answer::Cached(Some(branches)) | Answer::Fresh(Some(branches)) = answer
+            && !self.has_remote_branches
+        {
+            self.remote_branches = branches;
+            self.update_rows(true, cx);
+        }
     }
 
     pub(super) fn remote_branches_received(
@@ -233,12 +230,7 @@ impl Vcs {
         let Some(output) = output_or_none(answer) else {
             return;
         };
-        let names = output
-            .lines()
-            .filter_map(|line| line.split_once("\trefs/heads/"));
-        self.remote_branches = (names.into_iter())
-            .map(|(_, name)| RemoteBranch::new(remote, name))
-            .collect();
+        self.remote_branches = remotes::server_branches(&output, remote);
         self.has_remote_branches = true;
         self.update_rows(true, cx);
     }

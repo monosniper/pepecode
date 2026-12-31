@@ -3,7 +3,7 @@
 
 use pepe_lib::{
     infra::failure::Failure,
-    vcs::{remote::RemoteRefusal, repository::Operation},
+    vcs::{path::RepoPath, remote::RemoteRefusal, repository::Operation},
 };
 use pepe_ui::text::{UiText, Wording};
 
@@ -27,7 +27,7 @@ pub(super) enum Offer {
     /// Слить ветку с сервера с этим именем и отправить снова.
     MergeAndPush(String),
     ShowServerCommits(String),
-    ResolveConflicts(Vec<String>),
+    ResolveConflicts(Vec<RepoPath>),
     Abort(Operation),
     /// Показать новые коммиты открытого запроса.
     RefreshRequest,

@@ -2,7 +2,8 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use pepe_core::{Command, ShownName, diff::line_totals, shown_name, split_file_name};
+use pepe_core::{Command, ShownName, diff::line_totals};
+use pepe_lib::vcs::path::RepoPath;
 use pepe_lib::{
     editor::{list::scroll_lines, scroll::WheelInput},
     keymap::Gesture,
@@ -99,12 +100,13 @@ impl HeaderText {
                 is_of_commit: commit.is_some(),
             };
         }
-        let (dir, name) = split_file_name(comparison.file.path.as_bytes());
+        let path = comparison.file.as_ref().map(|file| &file.path);
+        let (dir, name) = path.map(RepoPath::shown_parts).unwrap_or_default();
         let count = comparison.change_count();
 
         HeaderText {
-            dir: shown_name(dir).into_owned(),
-            name: shown_name(name).into_owned(),
+            dir: dir.with_slash().into_owned(),
+            name: name.into_owned(),
             lines: (comparison.texts()).map_or((0, 0), |texts| line_totals(&texts.changes)),
             position: match count {
                 0 => String::new(),

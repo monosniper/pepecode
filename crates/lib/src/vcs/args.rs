@@ -13,9 +13,20 @@ use crate::{
     text::{Phrase, UiText, shown},
 };
 
+/// Подкоманды, которые читают пути из ввода (`--pathspec-from-file`): так нет ни предела длины
+/// командной строки, ни вопроса, где кончаются ключи. Прочие получают пути после `--`.
+const PATHS_IN_INPUT: &[&str] = &[
+    "add", "checkout", "commit", "reset", "restore", "rm", "stash",
+];
+
 /// Подкоманды, которые ключа `--end-of-options` не знают: git до 2.44 принял бы его за ревизию или
 /// путь.
 const NO_END_OF_OPTIONS: &[&str] = &["blame", "checkout", "commit-tree", "reset"];
+
+/// Знак, с которым git берёт путь буквально: `*`, `[id]` и `:` в имени - просто знаки. Общий ключ
+/// `--literal-pathspecs` не годится: git передаёт его хукам, и их собственные шаблоны перестают
+/// работать.
+const LITERAL: &[u8] = b":(literal)";
 
 /// Команда git вместе с тем, что она прочтёт из ввода.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +49,13 @@ impl GitArgs {
             input: None,
             unwritable: None,
         }
+    }
+
+    /// Ключ самого git, а не подкоманды.
+    pub(in crate::vcs) fn common_option(mut self, option: &'static str) -> Self {
+        self.common.push(option.into());
+
+        self
     }
 
     pub(in crate::vcs) fn option(self, option: &'static str) -> Self {
@@ -83,6 +101,25 @@ impl GitArgs {
         self
     }
 
+    /// Файлы и директории, которых касается команда.
+    pub(in crate::vcs) fn paths<'a>(self, paths: impl IntoIterator<Item = &'a RepoPath>) -> Self {
+        if PATHS_IN_INPUT.contains(&self.subcommand) {
+            let mut input = Vec::new();
+            for path in paths {
+                for part in [LITERAL, path.bytes(), b"\0"] {
+                    input.extend_from_slice(part);
+                }
+            }
+
+            return self
+                .options(&["--pathspec-from-file=-", "--pathspec-file-nul"])
+                .input(input);
+        }
+        let args = self.without_paths();
+
+        (paths.into_iter()).fold(args, |args, path| args.path_word(LITERAL, path))
+    }
+
     /// Слово из `start` и пути `path`.
     fn path_word(mut self, start: &[u8], path: &RepoPath) -> Self {
         match platform::os_str(&[start, path.bytes()].concat()) {
@@ -115,6 +152,12 @@ impl GitArgs {
             let setting = ["-c".into(), OsString::from(setting)];
             self.common.splice(0..0, setting);
         }
+
+        self
+    }
+
+    pub(in crate::vcs) fn input(mut self, input: impl Into<Vec<u8>>) -> Self {
+        self.input = Some(input.into());
 
         self
     }
@@ -154,6 +197,28 @@ mod tests {
 
     fn words(args: &GitArgs) -> Vec<&str> {
         args.arguments().filter_map(OsStr::to_str).collect()
+    }
+
+    #[test]
+    fn paths_go_to_the_input_or_after_the_dashes() {
+        let paths = ["*.rs", "-n"].map(RepoPath::from);
+        let add = GitArgs::new("add").option("-A").paths(&paths);
+        assert_eq!(
+            words(&add),
+            ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]
+        );
+        assert_eq!(
+            add.input_bytes(),
+            Some(&b":(literal)*.rs\0:(literal)-n\0"[..])
+        );
+        let diff = GitArgs::new("diff").option("-z").paths(&paths);
+        assert_eq!(
+            words(&diff),
+            ["diff", "-z", "--", ":(literal)*.rs", ":(literal)-n"]
+        );
+        assert_eq!(diff.input_bytes(), None);
+        let blame = GitArgs::new("blame").file(&"-n".into());
+        assert_eq!(words(&blame), ["blame", "--", "-n"]);
     }
 
     #[test]

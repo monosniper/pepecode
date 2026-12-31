@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use super::{args::GitArgs, git, lfs};
+use super::{args::GitArgs, git, lfs, path::RepoPath};
 use crate::{
     infra::{
         failure::Failure,
@@ -37,9 +37,22 @@ pub enum UserResult {
     Refused {
         output: String,
         log: String,
+        /// Файлы с конфликтами, если на них остановилось слияние, повтор или отмена коммита.
+        conflicts: Vec<RepoPath>,
     },
     /// Команду остановили.
     Stopped,
+}
+
+impl UserResult {
+    /// Отказ, в котором конфликтов нет.
+    pub fn refused(output: String, log: String) -> Self {
+        UserResult::Refused {
+            output,
+            log,
+            conflicts: Vec::new(),
+        }
+    }
 }
 
 /// Кто следит за идущей командой.
@@ -139,7 +152,7 @@ fn run_once(
             let log = without_progress(&error_output);
             match success {
                 true => UserResult::Done { output, log },
-                false => UserResult::Refused { output, log },
+                false => UserResult::refused(output, log),
             }
         }
     })
@@ -153,7 +166,7 @@ pub fn call_for_user(
 ) -> Result<String, Failure> {
     match run_for_user(directory, arguments, None, limit, &Observer::NONE)? {
         UserResult::Done { output, .. } => Ok(output),
-        UserResult::Refused { output, log } => {
+        UserResult::Refused { output, log, .. } => {
             let refused = Phrase::ProgramFailed(shown("git"));
 
             Err(Failure::new(refused, refusal_text(&output, &log)))

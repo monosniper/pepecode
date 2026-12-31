@@ -13,7 +13,11 @@ use pepe_core::{
 };
 use pepe_lib::{
     infra::failure::Failure,
-    vcs::{objects::Object, submodules},
+    vcs::{
+        objects::{Object, ObjectRef},
+        path::RepoPath,
+        submodules,
+    },
 };
 use pepe_ui::{
     draw::{LineFill, TextDecorations, parts::ChangeCardLayout},
@@ -23,7 +27,7 @@ use pepe_ui::{
 use super::{
     Changes,
     inline::Inline,
-    msg::{ChangesMsg, OldText, ReadOldText},
+    msg::{ChangesMsg, OldText, OldTextSource, ReadOldText},
     view::{UnfoldedLines, UnfoldedLinesView},
 };
 use crate::{
@@ -51,16 +55,18 @@ const OLD_BLAMES: &str = "old blame";
 enum UnfoldedIn {
     Text(Snapshot),
     /// Файл в коммите прошлого просмотра.
-    Commit(String),
+    Commit(OldTextSource),
 }
 
-/// Что прочитано из репозитория: `name` - `коммит:путь`.
+/// Прежний текст `source` файла `file` из репозитория с корнем `toplevel`.
 fn read_old_text(
     system: &dyn System,
-    (toplevel, name): (&Path, &str),
+    (toplevel, source): (&Path, &OldTextSource),
     (file, encoding): (&Path, FileEncoding),
 ) -> Result<OldText, Failure> {
-    Ok(match system.git_object(toplevel, name)? {
+    let object = ObjectRef::in_commit(&source.commit, &source.name);
+
+    Ok(match system.git_object_ref(toplevel, &object)? {
         Object::Bytes(bytes) => {
             let buffer = Buffer::decoded(file, &bytes, Some(encoding));
 
@@ -76,8 +82,8 @@ fn read_old_text(
 
 /// Изменения одного открытого текста.
 pub(super) struct TextChanges {
-    /// Как прежний текст назван у git и в какой кодировке он прочитан.
-    source: (String, FileEncoding),
+    /// Где лежит прежний текст и в какой кодировке он прочитан.
+    source: (OldTextSource, FileEncoding),
     /// `None` - git ещё не ответил.
     pub(super) old: Option<OldText>,
     /// Добавлен ли в индекс файл, которого в коммите нет: только тогда он весь отмечен новым.
@@ -112,11 +118,15 @@ impl TextChanges {
         if let Some(compared_old) = &self.compared_old {
             return (self.inline.is_some()).then(|| UnfoldedIn::Text(compared_old.clone()));
         }
-        let (commit, name) = self.source.0.split_once(':')?;
+        let OldTextSource { commit, name } = &self.source.0;
         let saved_base = self.saved_base.as_ref().filter(|base| *base != commit)?;
 
-        (!self.expanded_lines.ranges().is_empty())
-            .then(|| UnfoldedIn::Commit(format!("{saved_base}:{name}")))
+        (!self.expanded_lines.ranges().is_empty()).then(|| {
+            UnfoldedIn::Commit(OldTextSource {
+                commit: saved_base.clone(),
+                name: name.clone(),
+            })
+        })
     }
 
     /// Файл прежнего текста, с которым найдены изменения; `None` - прежний текст вот-вот сменится.
@@ -127,22 +137,20 @@ impl TextChanges {
             }
             _ => false,
         };
-        let (commit, name) = self.source.0.split_once(':').filter(|_| is_same_old)?;
+        let OldTextSource { commit, name } = self.source.0.clone();
 
-        Some(CommittedFile {
+        is_same_old.then_some(CommittedFile {
             toplevel,
-            commit: commit.to_owned(),
-            name: name.to_owned(),
+            commit,
+            name,
         })
     }
 }
 
 impl ComputeView<UnfoldedLines> for TextChanges {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Option<UnfoldedLinesView> {
-        let (base, _) = self.source.0.split_once(':')?;
-
         self.inline.is_some().then(|| UnfoldedLinesView {
-            base: base.to_owned(),
+            base: self.source.0.commit.clone(),
             lines: self.expanded_lines.clone(),
         })
     }
@@ -226,16 +234,16 @@ impl Changes {
         }
     }
 
-    /// Как git назовёт прежний текст файла и есть ли файл в индексе; `None` - файл не из этой
+    /// Где лежит прежний текст файла и есть ли файл в индексе; `None` - файл не из этой
     /// рабочей копии. Файл подмодуля принадлежит его репозиторию.
-    fn old_text_name(&self, path: &Path, cx: &Cx<Self>) -> Option<(String, bool)> {
+    fn old_text_source(&self, path: &Path, cx: &Cx<Self>) -> Option<(OldTextSource, bool)> {
         let views = cx.views();
         let compared_commit = compared_commit_of(path, &views)?;
-        let name = path.strip_prefix(&compared_commit.toplevel).ok()?;
-        if name.starts_with(".git") {
+        let name = RepoPath::of(&compared_commit.toplevel, path)?;
+        // Каталог git бывает и файлом: у рабочей копии.
+        if path.starts_with(compared_commit.toplevel.join(".git")) {
             return None;
         }
-        let name = name.to_str()?;
         let repository = self.repository.as_ref();
         let submodule = repository.and_then(|it| submodules::containing(&it.submodules, path));
         let entries = match submodule {
@@ -244,21 +252,26 @@ impl Changes {
         };
         let entry = entries.iter().find(|entry| entry.path == name);
         // У переименованного файла прежний текст лежит под прежним именем.
-        let old_name = (entry.and_then(|entry| entry.original.as_deref())).unwrap_or(name);
+        let old_name = entry.and_then(|entry| entry.original.clone());
         let is_tracked =
             compared_commit.is_review || entry.is_some_and(|entry| entry.staged.is_some());
 
-        Some((format!("{}:{old_name}", compared_commit.commit), is_tracked))
+        let source = OldTextSource {
+            commit: compared_commit.commit,
+            name: old_name.unwrap_or(name),
+        };
+
+        Some((source, is_tracked))
     }
 
     fn sync_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let text = cx.read::<Text>(path).filter(|text| text.is_supported);
-        let Some((text, (name, is_tracked))) = text.zip(self.old_text_name(path, cx)) else {
+        let Some((text, (source, is_tracked))) = text.zip(self.old_text_source(path, cx)) else {
             self.texts.remove(path, cx);
             self.sync_inline(path, cx);
             return self.sync_card(path, cx);
         };
-        let source = (name, text.snapshot.encoding());
+        let source = (source, text.snapshot.encoding());
         let (revision, history_start, line_count) = (
             text.revision(),
             text.history_start,
@@ -337,13 +350,15 @@ impl Changes {
         let unfolded_in = changes.unfolded_in();
         let file = path.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let (name, encoding) = source;
-            let read = |name: &str| read_old_text(system, (&toplevel, name), (&file, encoding));
-            let text = read(&name)?;
+            let (source, encoding) = source;
+            let read = |source: &OldTextSource| {
+                read_old_text(system, (&toplevel, source), (&file, encoding))
+            };
+            let text = read(&source)?;
             // Без текста, к которому относится развёрнутое, оно остаётся под прежними номерами.
             let unfolded_in = unfolded_in.and_then(|it| match it {
                 UnfoldedIn::Text(text) => Some(text),
-                UnfoldedIn::Commit(name) => match read(&name) {
+                UnfoldedIn::Commit(source) => match read(&source) {
                     Ok(OldText::Known(text)) => Some(text),
                     _ => None,
                 },
@@ -367,7 +382,7 @@ impl Changes {
     pub(super) fn old_text_received(
         &mut self,
         path: PathBuf,
-        source: String,
+        source: OldTextSource,
         answer: Answer<Result<ReadOldText, Failure>>,
         cx: &mut Cx<Self>,
     ) {

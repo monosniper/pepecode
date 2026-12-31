@@ -5,6 +5,10 @@
 
 use std::sync::Arc;
 
+use pepe_lib::vcs::path::RepoPath;
+
+use pepe_lib::vcs::objects::ObjectRef;
+
 use pepe_core::{Buffer, diff::line_changes};
 use pepe_lib::{
     infra::failure::Failure,
@@ -12,7 +16,7 @@ use pepe_lib::{
         OPEN_REVIEWS_FILE, REVIEWS_FILE, moved, open_review, parse_ranges, ranges_text, review,
         with_open_review, with_review,
     },
-    vcs::{merge_requests::GIT_NETWORK_TIMEOUT, objects::Object},
+    vcs::{merge_requests::GIT_NETWORK_TIMEOUT, objects::Object, queries},
 };
 
 use super::{
@@ -125,8 +129,8 @@ fn parse_review(text: &[u8], opened_review: &OpenedReview, system: &dyn System) 
     let has_list = text
         .split(|&byte| byte == b'\n')
         .any(|line| line == LISTED_LINE.as_bytes());
-    let collapsed_folders =
-        values(text, COLLAPSED_LINE).map(|folder| String::from_utf8_lossy(folder).into_owned());
+    let collapsed_folders = (values(text, COLLAPSED_LINE).filter_map(os_str))
+        .filter_map(|folder| RepoPath::of(Path::new(""), Path::new(folder)));
     let panel = word(PANEL_LINE);
     session.review = SavedReviewView {
         link: opened_review.link.clone(),
@@ -153,11 +157,15 @@ fn changed_files(
     root: &Path,
     (old, new): (&str, &str),
 ) -> Option<BTreeSet<PathBuf>> {
-    let arguments = ["diff", "--no-renames", "--name-only", "-z", old, new];
-    let names = system.git(root, &arguments, GIT_NETWORK_TIMEOUT).ok()?;
-    let names = names.split('\0').filter(|name| !name.is_empty());
+    let query = queries::changes_between(old, new);
+    let changes = system.ask_git(root, &query, GIT_NETWORK_TIMEOUT).ok()?;
+    let files = changes.into_iter();
 
-    Some(names.map(|name| root.join(name)).collect())
+    Some(
+        files
+            .filter_map(|change| change.path.on_disk(root))
+            .collect(),
+    )
 }
 
 /// Переносит места файлов, записанные при голове запроса `old_head`, вслед за их строками. Прежней
@@ -174,8 +182,8 @@ fn follow_head(
             continue;
         }
         let text = |revision: &str| {
-            let name = path.strip_prefix(root).ok()?.to_str()?;
-            match system.git_object(root, &format!("{revision}:{name}")) {
+            let object = ObjectRef::in_commit(revision, &RepoPath::of(root, path)?);
+            match system.git_object_ref(root, &object) {
                 Ok(Object::Bytes(bytes)) => Some(Buffer::decoded(
                     path,
                     &bytes,
@@ -252,11 +260,11 @@ impl Session {
         }
         if let Some(folders) = &request.collapsed_folders {
             text.extend(format!("{LISTED_LINE}\n").into_bytes());
-            let folders = folders.iter().map(Path::new);
-            text.extend(folders.flat_map(|folder| entry(COLLAPSED_LINE, folder)));
+            let folders = folders.iter().filter_map(|it| it.on_disk(Path::new("")));
+            text.extend(folders.flat_map(|folder| entry(COLLAPSED_LINE, &folder)));
         }
         let changed_files: BTreeSet<PathBuf> = (request.files.iter())
-            .map(|file| opened_review.root.join(&file.file.path))
+            .filter_map(|file| file.file.path.on_disk(&opened_review.root))
             .collect();
         let open_texts: BTreeSet<&PathBuf> = views.ids::<Text>().collect();
         for path in open_texts {

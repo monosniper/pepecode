@@ -9,6 +9,7 @@ pub mod args;
 mod config_overrides;
 pub mod connections;
 pub mod git;
+pub mod git_statuses;
 pub mod history;
 pub mod lfs;
 pub mod merge_requests;

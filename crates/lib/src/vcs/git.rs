@@ -16,7 +16,8 @@ use std::{
 };
 
 use super::{
-    args::GitArgs, config_overrides, output::GitOutput, queries::Query, user_command::refusal_text,
+    args::GitArgs, config_overrides, output::GitOutput, path::RepoPath, queries::Query,
+    user_command::refusal_text,
 };
 use crate::{
     infra::{
@@ -238,8 +239,18 @@ pub fn command(
     Ok((command, limit))
 }
 
-/// Разбирает вывод `git blame --porcelain`.
-pub fn blame(porcelain: &str) -> Blames {
+/// Команда, которая печатает авторов строк файла `name` в коммите `commit`, а без него - в рабочей
+/// копии.
+pub fn blame_args(commit: Option<&str>, name: &RepoPath) -> GitArgs {
+    let args = GitArgs::new("blame").option("--porcelain");
+
+    args.revisions(commit.as_slice()).file(name)
+}
+
+/// Разбирает вывод `blame_args`. Имена файлов в нём git пишет в кавычках, и берутся из него не они, а
+/// слова: автор и тема коммита.
+pub fn blame(output: &GitOutput) -> Blames {
+    let porcelain = &*output.text();
     // Поля коммита git печатает один раз, перед первой его строкой. Готовая запись общая для всех
     // его строк.
     let mut commits: HashMap<&str, (Blame, Option<Arc<Blame>>)> = HashMap::new();
@@ -418,22 +429,6 @@ pub fn host_and_path(address: &str) -> Option<(&str, &str)> {
     };
 
     (!host.is_empty() && !path.is_empty()).then_some((host, path))
-}
-
-/// Изменённые файлы из вывода `git diff --name-status -z`: буква состояния и путь от корня
-/// репозитория. У переименования и копии берётся новый путь.
-pub fn statuses(output: &str) -> Vec<(&str, &str)> {
-    let mut parts = output.split('\0').filter(|part| !part.is_empty());
-    let mut files = Vec::new();
-    while let (Some(status), Some(mut path)) = (parts.next(), parts.next()) {
-        if status.starts_with(['R', 'C']) {
-            let Some(new_path) = parts.next() else { break };
-            path = new_path;
-        }
-        files.push((status, path));
-    }
-
-    files
 }
 
 /// Номера строк нового текста, которых коснулась правка, из вывода `git diff -U0`; `count` - число
@@ -675,7 +670,7 @@ mod tests {
             let project = self.directory.join("project");
             let review = self.path("review");
             let calls: [&[&str]; 16] = [
-                &crate::vcs::status::STATUS_COMMAND,
+                &STATUS,
                 &["diff", "--relative", "--name-only", "-z", "HEAD"],
                 &["diff", "-U0", "HEAD", "--", "a"],
                 &["show", "HEAD:./a"],
@@ -697,6 +692,14 @@ mod tests {
             }
         }
     }
+
+    const STATUS: [&str; 5] = [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--ignored=matching",
+    ];
 
     /// Настройки `.git/config`, которые запускают программы: ключ, значение (`@` - путь программы)
     /// и адрес origin, если настройка действует только с ним.
@@ -745,11 +748,7 @@ mod tests {
         hostile.set("project", "filter.f.clean", &format!("{program} cat"));
         hostile.set("project", "filter.f.required", "true");
         let project = hostile.directory.join("project");
-        let status = run(
-            &project,
-            &crate::vcs::status::STATUS_COMMAND,
-            process::LOCAL_TIMEOUT,
-        );
+        let status = run(&project, &STATUS, process::LOCAL_TIMEOUT);
         assert!(status.unwrap().ends_with(" a\0"));
         assert!(!hostile.has_program_run());
     }
@@ -916,6 +915,7 @@ mod tests {
              {zero} 3 3 1\nauthor Not Committed Yet\nauthor-time 1700000500\nsummary Version of a.rs\n\tновая строка\n",
             zero = "0".repeat(40)
         );
+        let blame = |porcelain: &str| blame(&porcelain.as_bytes().to_vec().into());
         let lines = blame(&porcelain);
 
         assert_eq!(lines.len(), 3);
@@ -1052,18 +1052,5 @@ mod tests {
             host_and_path("git@github.com:xfoo/bar.git").unwrap().1,
             "foo/bar"
         );
-    }
-
-    #[test]
-    fn changed_files_are_read_from_the_nul_separated_listing() {
-        assert_eq!(
-            statuses("M\0src/a.rs\0A\0доки/файл с пробелом.md\0"),
-            [("M", "src/a.rs"), ("A", "доки/файл с пробелом.md")]
-        );
-        assert_eq!(
-            statuses("R100\0old.rs\0new.rs\0M\0b.rs\0"),
-            [("R100", "new.rs"), ("M", "b.rs")]
-        );
-        assert_eq!(statuses(""), []);
     }
 }

@@ -22,6 +22,10 @@ impl GitOutput {
         self.0.is_empty()
     }
 
+    pub(in crate::vcs) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     /// Записи вывода с ключом `-z`: каждая кончается нулевым байтом.
     pub(in crate::vcs) fn records(&self) -> impl Iterator<Item = &[u8]> {
         let records = self.0.strip_suffix(b"\0").unwrap_or(&self.0);

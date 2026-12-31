@@ -9,8 +9,8 @@ use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
         git::{MergeRequest, parse_merge_request},
-        history::{new_commits, new_commits_command},
         merge_requests::{InfoRefusal, PreparedRequest, RequestHead, RequestInfo},
+        queries,
     },
 };
 use pepe_ui::{
@@ -69,9 +69,8 @@ fn download_new_commits(
     old_head: &str,
 ) -> Result<NewCommits, Failure> {
     let request = system.prepare_request(Some(repository), request, info)?;
-    let command = new_commits_command(&request.head, &request.base, old_head);
-    let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    let commits = new_commits(&system.git(&request.repository, &command, LOCAL_TIMEOUT)?);
+    let query = queries::new_commits(&request.head, &request.base, old_head);
+    let commits = system.ask_git(&request.repository, &query, LOCAL_TIMEOUT)?;
     let last = commits.first();
 
     Ok(NewCommits {

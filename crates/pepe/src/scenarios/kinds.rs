@@ -18,6 +18,7 @@ use pepe_lib::{
     lsp::registry::ServerEntry,
     search::{files::ProjectFiles, scope::SearchScope},
     updates::{Description, SignedDescription, UpdateError, Version},
+    vcs::path::RepoPath,
     viewers::{
         archive::{ArchiveContents, Format},
         pdf::Document,
@@ -436,7 +437,7 @@ impl System for PanickingSystem {
     ) -> Result<Option<crate::system::SavedPoint>, Failure> {
         panic_always()
     }
-    fn line_counts(&self, _: &Path, _: &[PathBuf]) -> Vec<usize> {
+    fn line_counts(&self, _: &Path, _: &[RepoPath]) -> Vec<usize> {
         panic_always()
     }
     fn checkout(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), Failure> {
