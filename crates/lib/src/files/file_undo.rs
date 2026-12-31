@@ -9,7 +9,7 @@ use std::{
 
 use crate::{
     files::{
-        RestoreError, Trash,
+        RestoreError, Restorer, Trash,
         file_moves::{MoveError, is_taken, move_one},
     },
     infra::{failure::Failure, panics, util::name},
@@ -132,9 +132,10 @@ fn run_with(
         error: None,
     };
     let mut steps = record.steps.into_iter();
+    let restore = trash.restorer();
     for step in steps.by_ref() {
         // Паника одного шага не теряет сделанного до него.
-        let result = panics::catch(|| run_step(&step, trash, move_path));
+        let result = panics::catch(|| run_step(&step, (trash, &restore), move_path));
         match result.unwrap_or_else(|| Err(StepRefusal::for_now(UiText::InternalError))) {
             Ok(result) => {
                 outcome.effects.push(result.effect);
@@ -193,7 +194,7 @@ impl StepRefusal {
 /// заняли, не трогает.
 fn run_step(
     step: &UndoStep,
-    trash: &dyn Trash,
+    (trash, restore): (&dyn Trash, &Restorer),
     move_path: MoveFn,
 ) -> Result<StepResult, StepRefusal> {
     let exists = |path: &Path| path.symlink_metadata().is_ok();
@@ -267,7 +268,7 @@ fn run_step(
             if exists(path) {
                 return Err(StepRefusal::for_now(Phrase::PlaceTaken(name(path).into())));
             }
-            trash.restore(id).map_err(|error| match error {
+            restore(id).map_err(|error| match error {
                 RestoreError::Missing => {
                     StepRefusal::forever(Phrase::NotInTrash(name(path).into()))
                 }
@@ -344,6 +345,40 @@ mod tests {
             vec![step("x", "y"), step("b", "c")]
         );
         assert_eq!(outcome.error.unwrap().to_string(), "x уже не на месте");
+    }
+
+    /// Корзина читается один раз на всю отмену, сколько бы файлов ни возвращалось.
+    #[test]
+    fn trash_is_read_once_for_all_restored_files() {
+        struct CountingTrash(std::cell::Cell<usize>);
+
+        impl Trash for CountingTrash {
+            fn discard(&self, _: &Path) -> Result<(), Failure> {
+                Ok(())
+            }
+
+            fn labels(&self, paths: &[PathBuf]) -> Vec<Option<std::ffi::OsString>> {
+                vec![None; paths.len()]
+            }
+
+            fn restorer(&self) -> Restorer<'_> {
+                self.0.update(|count| count + 1);
+
+                Box::new(|_| Ok(()))
+            }
+        }
+
+        let steps = (0..3).map(|number| UndoStep::Restore {
+            path: format!("/нет такого каталога/{number}").into(),
+            id: number.to_string().into(),
+        });
+        let record = UndoRecord {
+            operation_name: UiText::ActDeleting.into(),
+            steps: steps.collect(),
+        };
+        let trash = CountingTrash(std::cell::Cell::new(0));
+        assert_eq!(run(record, true, &trash).effects.len(), 3);
+        assert_eq!(trash.0.get(), 1);
     }
 
     /// Перенос между дисками: копия уже на прежнем месте, а новое удалено не до конца.
@@ -443,8 +478,8 @@ mod tests {
                 vec![None; paths.len()]
             }
 
-            fn restore(&self, _: &std::ffi::OsStr) -> Result<(), RestoreError> {
-                Err(self.0.clone())
+            fn restorer(&self) -> Restorer<'_> {
+                Box::new(|_| Err(self.0.clone()))
             }
         }
 

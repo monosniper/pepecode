@@ -276,13 +276,13 @@
 
 # files.8.57 заменённый файл после неудачи остаётся в корзине
 @ ../../lib/src/files/file_moves.rs
--                && trash.restore(id).is_ok()
-+                && trash.restore(id).is_ok() && false
+-                && trash.restorer()(id).is_ok()
++                && trash.restorer()(id).is_ok() && false
 
 # files.8.58 не вернувшийся из корзины файл не вернёт и отмена
 @ ../../lib/src/files/file_moves.rs
--                && trash.restore(id).is_ok()
-+                && trash.restore(id).is_ok() | true
+-                && trash.restorer()(id).is_ok()
++                && trash.restorer()(id).is_ok() | true
 
 # files.8.59 имя копии теряет байты не в UTF-8
 @ ../../lib/src/files/file_moves.rs

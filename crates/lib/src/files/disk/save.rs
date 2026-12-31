@@ -941,10 +941,11 @@ mod tests {
             write(&snapshot, false, None, None),
             Err(WriteError::ReadOnly)
         ));
-        assert!(
-            write(&snapshot, true, None, None).is_err(),
-            "копии негде лежать"
-        );
+        let refusal = write(&snapshot, true, None, None);
+        let Err(WriteError::Io(refusal)) = refusal else {
+            panic!("копии негде лежать: {refusal:?}");
+        };
+        assert_eq!(refusal.to_string(), t(UiText::NoHome));
         assert_eq!(
             fs::read_to_string(&hard_link).unwrap(),
             "длинный прежний текст"
@@ -1002,7 +1003,8 @@ mod tests {
         let path = directory.join("файл.txt");
         fs::write(&path, "прежний").unwrap();
         let result = replace(&path, None, |writer| writer.write_all(&[b'x'; 64 << 10]));
-        assert!(result.is_err());
+        let refusal = result.map_err(|error| error.kind());
+        assert_eq!(refusal, Err(io::ErrorKind::FileTooLarge));
         assert_eq!(fs::read_to_string(&path).unwrap(), "прежний");
         assert_eq!(names(&directory), ["файл.txt"]);
     }

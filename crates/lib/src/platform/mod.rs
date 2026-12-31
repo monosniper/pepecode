@@ -22,7 +22,7 @@
 //! - буфер обмена даёт дисплей окна (`SystemClipboard`), на Linux - Wayland;
 //! - файл или ссылку программой по умолчанию открывает крейт `open` (`open`);
 //! - в корзину убирает и из неё возвращает крейт `trash`: на Linux это корзина freedesktop, на
-//!   Windows - системная, а на macOS возврата нет (`trash`, `restore`);
+//!   Windows - системная, а на macOS возврата нет (`trash`, `restorer`);
 //! - шрифты системы находит `fontdb` в каталогах шрифтов каждой ОС (`system_fonts`);
 //! - за каталогами следит inotify (`Watcher`, `WatchScope`, `FileChange`);
 //! - приоритет процесса понижает `nice` (`low_priority`);
@@ -79,7 +79,7 @@ use std::path::{Path, PathBuf};
 
 use crate::text::UiText;
 
-pub use desktop::{open, restore, system_fonts, trash, trash_labels};
+pub use desktop::{open, restorer, system_fonts, trash, trash_labels};
 pub use locale::ui_language;
 pub use packages::{PackageName, install_hint, system_package};
 pub use system::{

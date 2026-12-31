@@ -228,7 +228,10 @@ mod tests {
     use super::*;
     use std::{cell::Cell, ffi::OsString};
 
-    use crate::{files::RestoreError, infra::util::TempDir};
+    use crate::{
+        files::{RestoreError, Restorer},
+        infra::util::TempDir,
+    };
 
     /// Корзина, которая считает, сколько раз читали её список. Путь `b` в неё не идёт, а у `c` нет
     /// метки.
@@ -252,8 +255,8 @@ mod tests {
             paths.iter().map(label).collect()
         }
 
-        fn restore(&self, _: &std::ffi::OsStr) -> Result<(), RestoreError> {
-            Err(RestoreError::Missing)
+        fn restorer(&self) -> Restorer<'_> {
+            Box::new(|_| Err(RestoreError::Missing))
         }
     }
 

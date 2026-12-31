@@ -79,7 +79,8 @@ impl Transfer {
                     policy => policy,
                 };
             }
-            if job.policy != CollisionPolicy::Skip {
+            // Пропущенный путь и копия этого места не занимают.
+            if !matches!(job.policy, CollisionPolicy::Skip | CollisionPolicy::Copy) {
                 destinations.insert(job.to.clone());
             }
         }
@@ -433,7 +434,7 @@ fn transfer_with(
         (Err(MoveError::NotMoved(_)), _) => {
             // Место осталось свободным: заменённый файл возвращается сразу, без отмены.
             if let Some(id) = &replaced_id
-                && trash.restore(id).is_ok()
+                && trash.restorer()(id).is_ok()
             {
                 undo.pop();
             }
@@ -501,7 +502,7 @@ pub fn can_drop(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
 mod tests {
     use super::*;
     use crate::{
-        files::{RestoreError, tests::NoTrash},
+        files::{RestoreError, Restorer, tests::NoTrash},
         infra::util::TempDir,
     };
 
@@ -592,6 +593,31 @@ mod tests {
         assert_eq!(transfer.jobs[2].policy, CollisionPolicy::Replace);
     }
 
+    /// Копия ложится под другим именем и места не занимает: следующий одноимённый путь заменяет
+    /// прежний файл, как и велено.
+    #[test]
+    fn copy_does_not_take_the_place_of_the_next_path() {
+        for (first_answer, second_policy) in [
+            (CollisionPolicy::Copy, CollisionPolicy::Replace),
+            (CollisionPolicy::Skip, CollisionPolicy::Replace),
+            (CollisionPolicy::Replace, CollisionPolicy::Copy),
+        ] {
+            let job = |from: &str| TransferItem {
+                from: from.into(),
+                to: "/d/a".into(),
+                policy: CollisionPolicy::Taken,
+            };
+            let mut transfer = Transfer {
+                copy: false,
+                jobs: vec![job("/x/a"), job("/y/a")],
+            };
+            transfer.answer(first_answer, false);
+            transfer.answer(CollisionPolicy::Replace, false);
+            let policies = [transfer.jobs[0].policy, transfer.jobs[1].policy];
+            assert_eq!(policies, [first_answer, second_policy]);
+        }
+    }
+
     /// Корзина-каталог: метка убранного - имя файла в нём.
     struct FolderTrash {
         folder: TempDir,
@@ -611,9 +637,11 @@ mod tests {
             names.map(|name| name.map(ToOwned::to_owned)).collect()
         }
 
-        fn restore(&self, id: &std::ffi::OsStr) -> Result<(), RestoreError> {
-            fs::rename(self.folder.join(id), &self.place)
-                .map_err(|error| RestoreError::Failed(error.into()))
+        fn restorer(&self) -> Restorer<'_> {
+            Box::new(|id| {
+                fs::rename(self.folder.join(id), &self.place)
+                    .map_err(|error| RestoreError::Failed(error.into()))
+            })
         }
     }
 
@@ -789,7 +817,11 @@ mod tests {
         let copy = dir.join("copy");
         copy_all(&source, &copy, false).unwrap();
         assert_ne!(modified(copy.join("a.rs")), time);
-        let has_attribute = crate::platform::set_attribute(&source.join("a.rs"), "v").is_ok();
+        let has_attribute = match crate::platform::set_attribute(&source.join("a.rs"), "v") {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => false,
+            Err(error) => panic!("атрибут не записан: {error}"),
+        };
         copy_and_remove(&source, &destination, |from| fs::remove_dir_all(from)).unwrap();
         assert!(!source.exists());
         for name in ["a.rs", "inner/read-only.rs"] {

@@ -26,9 +26,13 @@ pub trait Trash {
 
         Ok(self.labels(&[path.to_owned()]).pop().flatten())
     }
-    /// Возвращает убранное с меткой `id` на прежнее место.
-    fn restore(&self, id: &OsStr) -> Result<(), RestoreError>;
+    /// Возврат убранного: по метке ставит его на прежнее место. Корзина читается целиком и один раз,
+    /// при первом возврате, поэтому на одну отмену берётся один такой возврат.
+    fn restorer(&self) -> Restorer<'_>;
 }
+
+/// Возвращает из корзины убранное с меткой.
+pub type Restorer<'a> = Box<dyn Fn(&OsStr) -> Result<(), RestoreError> + 'a>;
 
 /// Почему корзина не вернула убранное.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,14 +54,45 @@ impl Trash for SystemTrash {
         crate::platform::trash_labels(paths)
     }
 
-    fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
-        crate::platform::restore(id)
+    fn restorer(&self) -> Restorer<'_> {
+        Box::new(crate::platform::restorer())
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Один возврат читает корзину один раз и возвращает по меткам любое убранное до него.
+    #[test]
+    fn restorer_reads_the_trash_once() {
+        let name = "files::tests::restorer_reads_the_trash_once";
+        let data = crate::infra::util::TempDir::new("trash-data");
+        let prefix = format!("XDG_DATA_HOME='{}'", data.display());
+        if !crate::infra::util::is_rerun(&prefix, name) {
+            return;
+        }
+        // Корзина в каталоге данных служит только его диску.
+        let folder = PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap()).join("files");
+        std::fs::create_dir(&folder).unwrap();
+        let paths = ["a", "b", "c"].map(|name| folder.join(name));
+        let trashed = |path: &PathBuf| {
+            std::fs::write(path, "x").unwrap();
+
+            SystemTrash.trash(path).unwrap().expect("метка")
+        };
+        let labels = [trashed(&paths[0]), trashed(&paths[1])];
+        let restore = SystemTrash.restorer();
+        for (path, label) in paths.iter().zip(&labels) {
+            restore(label).unwrap();
+            assert!(path.exists());
+        }
+        // Убранного после чтения в списке нет, а новый возврат его находит.
+        let label = trashed(&paths[2]);
+        assert_eq!(restore(&label), Err(RestoreError::Missing));
+        SystemTrash.restorer()(&label).unwrap();
+        assert!(paths[2].exists());
+    }
 
     /// Корзина тестов, в которых в неё ничего не должно попасть.
     pub struct NoTrash;
@@ -71,8 +106,8 @@ pub(crate) mod tests {
             panic!("метки: {paths:?}")
         }
 
-        fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
-            panic!("из корзины: {}", id.display())
+        fn restorer(&self) -> Restorer<'_> {
+            Box::new(|id| panic!("из корзины: {}", id.display()))
         }
     }
 }

@@ -4,6 +4,7 @@
 
 use pepe_core::visible_path;
 use std::{
+    cell::OnceCell,
     collections::HashMap,
     ffi::{OsStr, OsString},
     fs,
@@ -39,7 +40,7 @@ pub fn trash(path: &Path) -> Result<(), Failure> {
         .map_err(|error| Failure::new(Phrase::NotTrashed(shown(visible_path(path))), error))
 }
 
-/// Метки для `restore` у только что убранных `paths`, по порядку. Список корзины читается один раз:
+/// Метки для `restorer` у только что убранных `paths`, по порядку. Список корзины читается один раз:
 /// в нём бывают тысячи записей.
 #[cfg(not(target_os = "macos"))]
 pub fn trash_labels(paths: &[PathBuf]) -> Vec<Option<OsString>> {
@@ -68,17 +69,28 @@ pub fn trash_labels(paths: &[PathBuf]) -> Vec<Option<OsString>> {
     paths.iter().map(label).collect()
 }
 
-/// Возвращает файл с меткой `id` из корзины на прежнее место.
+/// Возвращает файл с меткой из корзины на прежнее место. Список корзины читается один раз, при
+/// первом возврате: в нём бывают тысячи записей.
 #[cfg(not(target_os = "macos"))]
-pub fn restore(id: &OsStr) -> Result<(), RestoreError> {
+pub fn restorer() -> impl Fn(&OsStr) -> Result<(), RestoreError> {
     let failed =
         |error: trash::Error| RestoreError::Failed(Failure::new(UiText::SystemError, error));
-    let items = trash::os_limited::list().map_err(failed)?;
-    let item = (items.into_iter())
-        .find(|item| item.id == id)
-        .ok_or(RestoreError::Missing)?;
+    let known_items = OnceCell::new();
 
-    trash::os_limited::restore_all([item]).map_err(failed)
+    move |id| {
+        let items = match known_items.get() {
+            Some(items) => items,
+            None => {
+                let items = trash::os_limited::list().map_err(failed)?;
+                let by_label = items.into_iter().map(|item| (item.id.clone(), item));
+
+                known_items.get_or_init(|| by_label.collect::<HashMap<_, _>>())
+            }
+        };
+        let item = items.get(id).ok_or(RestoreError::Missing)?;
+
+        trash::os_limited::restore_all([item.clone()]).map_err(failed)
+    }
 }
 
 /// Корзина macOS не показывает свой список и не возвращает файлы.
@@ -88,6 +100,6 @@ pub fn trash_labels(paths: &[PathBuf]) -> Vec<Option<OsString>> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn restore(_: &OsStr) -> Result<(), RestoreError> {
-    Err(RestoreError::Failed(UiText::Unsupported.into()))
+pub fn restorer() -> impl Fn(&OsStr) -> Result<(), RestoreError> {
+    |_| Err(RestoreError::Failed(UiText::Unsupported.into()))
 }
