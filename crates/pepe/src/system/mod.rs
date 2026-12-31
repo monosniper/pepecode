@@ -368,17 +368,20 @@ pub trait System: Trash + Send + Sync {
         info: Option<RequestInfo>,
     ) -> Result<PreparedRequest, Failure>;
     /// Скачивает свежее состояние запроса и кладёт его в копию `copy`, если она ещё показывает его.
+    /// `places` - проект, из которого запрос открыт, и репозиторий открытого запроса.
     fn refresh_request(
         &self,
-        root: Option<&Path>,
+        places: (&Path, &Path),
         request: &MergeRequest,
         info: Option<RequestInfo>,
         copy: &ReviewCopy,
     ) -> Result<PreparedRequest, Failure>;
-    /// Раскладывает скачанный запрос в копии просмотра; `current` - копия, занятая этим окном.
+    /// Раскладывает скачанный запрос, открытый из проекта `project`, в копии просмотра; `current` -
+    /// копия, занятая этим окном.
     fn lay_out_request(
         &self,
         request: &PreparedRequest,
+        project: &Path,
         current: Option<Arc<ReviewCopy>>,
     ) -> Result<Arc<ReviewCopy>, Failure>;
     /// Открывает ещё одно окно редактора с проектом `root` и ждёт, пока его закроют.

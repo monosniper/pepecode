@@ -23,6 +23,7 @@ use crate::{
         input::{Button, CursorIcon, HitSpot},
         view::{Point, PointerTarget},
     },
+    preview::view::preview_area,
     settings_screen::view::{SCREEN, SettingsState},
     texts::view::Viewport,
 };
@@ -251,6 +252,43 @@ fn docblock_height_follows_the_font() {
         h.settle();
         let tall_rows = block_rows(h, "vendor/lib.php");
         assert!(tall_rows < usual_rows, "{tall_rows} < {usual_rows}");
+    });
+}
+
+/// Код внутри текста - в докблоке, в подсказке о слове и в просмотре Markdown - остаётся в строке
+/// текста и с высоким шрифтом кода: надписи каждого кадра сверяет проверка кадра.
+#[test]
+fn inline_code_stays_in_its_row_with_a_tall_font() {
+    let docblock = DOCBLOCK.replace(
+        "Описание.",
+        "Описание с `кодом` в строке.\n     *\n     *     let a = 1;",
+    );
+    let files = [
+        ("vendor/lib.php", &*docblock),
+        (
+            "a.md",
+            "# Имя `код`\n\nтекст `код` текст\n\n| a `b` | c |\n|---|---|\n| `d` | e |\n",
+        ),
+        ("a.rs", "alpha beta\n"),
+    ];
+    in_both_orders(&files, |h| {
+        bring_fonts(h);
+        enable_php(h);
+        set_font(h, TALL, false);
+        h.open("vendor/lib.php", false);
+        h.settle();
+        let docblock_rows = h.rows(&h.text_area("vendor/lib.php"));
+        assert!(docblock_rows.iter().any(|(_, text)| text == "кодом"));
+        h.open("a.md", false);
+        h.settle();
+        let preview_rows = h.rows(&preview_area(h.path("a.md")));
+        assert!(preview_rows.iter().any(|(_, text)| text == "код"));
+        h.set_reply_mark(" `код`");
+        h.open("a.rs", false);
+        h.point("a.rs", 0, 0);
+        h.settle();
+        assert!(h.hint().is_some());
+        h.check();
     });
 }
 

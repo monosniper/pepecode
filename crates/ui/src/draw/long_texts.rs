@@ -15,6 +15,7 @@ use surfaces::{Stage, Surface};
 
 use super::{
     DEFAULT_STYLE, Fonts, Scale, UiStyle,
+    fonts::code_font::tests::{TALL, fonts_with},
     label_check::LabelFault,
     layout::{MIN_PANE_HEIGHT, MIN_PANE_WIDTH},
     parts::STATUS_BAR_HEIGHT,
@@ -46,13 +47,15 @@ fn windows(scale: Scale) -> [(usize, usize); 3] {
     ]
 }
 
-/// Стиль окна в масштабе `ui`, в котором у каждого действия есть длинное сочетание.
-fn style(ui: f32) -> UiStyle {
+/// Стиль окна в масштабе `ui` со строкой кода высотой `code_line`, в котором у каждого действия есть
+/// длинное сочетание.
+fn style(ui: f32, code_line: f32) -> UiStyle {
     let shortcut = Shortcut::new(Mods::CTRL.with(Mods::SHIFT), KeyName::Backslash);
 
     UiStyle {
         scale: Scale {
             ui,
+            code_line,
             ..DEFAULT_STYLE.scale
         },
         keys: ShortcutLabels::new(KeyAction::ALL.iter().map(|action| (*action, shortcut))),
@@ -62,16 +65,16 @@ fn style(ui: f32) -> UiStyle {
 
 /// Рисует части `surfaces` с каждым текстом из `texts` на обоих языках, во всех масштабах и окнах.
 /// Отказы - по одному на часть и вид отказа, с числом таких же.
-fn faults(surfaces: &[Surface], texts: fn() -> Vec<String>) -> String {
+fn faults(surfaces: &[Surface], texts: fn() -> Vec<String>, new_fonts: fn() -> Fonts) -> String {
     let next_surface = AtomicUsize::new(0);
     let sweep = || {
-        let mut fonts = Fonts::new();
+        let mut fonts = new_fonts();
         let mut found = Vec::new();
         while let Some(surface) = surfaces.get(next_surface.fetch_add(1, Ordering::Relaxed)) {
             for language in [UiLanguage::Russian, UiLanguage::English] {
                 set_language(language);
                 let texts = texts();
-                for style in SCALES.map(style) {
+                for style in SCALES.map(|ui| style(ui, fonts.code_line())) {
                     for text in &texts {
                         for window in windows(style.scale) {
                             let mut stage = Stage::new((&style, &fonts), window);
@@ -113,7 +116,16 @@ fn faults(surfaces: &[Surface], texts: fn() -> Vec<String>) -> String {
 
 #[test]
 fn every_surface_holds_long_substitutions() {
-    let faults = faults(Surface::ALL, long_samples);
+    let faults = faults(Surface::ALL, long_samples, Fonts::new);
+    assert!(faults.is_empty(), "{faults}");
+}
+
+/// Код внутри текста остаётся в его строке, даже если строка у шрифта кода выше.
+#[test]
+fn code_in_a_tall_font_fits_the_row_of_its_text() {
+    let faults = faults(Surface::OF_CODE_IN_TEXT, long_samples, || {
+        fonts_with(TALL, false)
+    });
     assert!(faults.is_empty(), "{faults}");
 }
 
@@ -125,7 +137,7 @@ fn every_phrase_fits_the_messages() {
 
         phrases.map(|phrase| phrase.to_string()).collect()
     };
-    let faults = faults(Surface::OF_MESSAGES, texts);
+    let faults = faults(Surface::OF_MESSAGES, texts, Fonts::new);
     assert!(faults.is_empty(), "{faults}");
 }
 
@@ -133,6 +145,6 @@ fn every_phrase_fits_the_messages() {
 #[test]
 fn every_text_fits_the_tight_places() {
     let texts = || UiText::ALL.iter().map(|text| t(*text).to_owned()).collect();
-    let faults = faults(Surface::OF_TEXTS, texts);
+    let faults = faults(Surface::OF_TEXTS, texts, Fonts::new);
     assert!(faults.is_empty(), "{faults}");
 }

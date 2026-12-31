@@ -454,7 +454,7 @@ impl System for PanickingSystem {
     }
     fn refresh_request(
         &self,
-        _: Option<&Path>,
+        _: (&Path, &Path),
         _: &MergeRequest,
         _: Option<RequestInfo>,
         _: &ReviewCopy,
@@ -464,6 +464,7 @@ impl System for PanickingSystem {
     fn lay_out_request(
         &self,
         _: &PreparedRequest,
+        _: &Path,
         _: Option<Arc<ReviewCopy>>,
     ) -> Result<Arc<ReviewCopy>, Failure> {
         panic_always()

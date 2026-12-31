@@ -186,6 +186,20 @@ impl Servers {
         self.processes.insert(command, process, cx);
     }
 
+    /// Останавливает все серверы и готовит нужные открытым текстам заново.
+    pub(super) fn restart(&mut self, cx: &mut Cx<Self>) {
+        for command in self.processes.ids() {
+            self.remove_process(&command, cx);
+        }
+        for module in self.modules.ids() {
+            let is_deferred = |it: &LanguageModule| it.stage == ServerStage::Deferred;
+            if self.modules.get(&module).is_some_and(is_deferred) {
+                self.set_stage(module, ServerStage::Idle, cx);
+            }
+        }
+        self.prepare_all(cx);
+    }
+
     /// Готовит серверы языков всех открытых текстов.
     pub(super) fn prepare_all(&mut self, cx: &mut Cx<Self>) {
         let mut languages: Vec<Language> =

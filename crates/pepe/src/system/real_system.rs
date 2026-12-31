@@ -529,20 +529,21 @@ impl System for RealSystem {
 
     fn refresh_request(
         &self,
-        root: Option<&Path>,
+        places: (&Path, &Path),
         request: &MergeRequest,
         info: Option<RequestInfo>,
         copy: &ReviewCopy,
     ) -> Result<PreparedRequest, Failure> {
-        merge_requests::refresh(root, request, info, copy)
+        merge_requests::refresh(places, request, info, copy)
     }
 
     fn lay_out_request(
         &self,
         request: &PreparedRequest,
+        project: &Path,
         current: Option<Arc<ReviewCopy>>,
     ) -> Result<Arc<ReviewCopy>, Failure> {
-        review_copies::lay_out(request, current)
+        review_copies::lay_out(request, project, current)
     }
 
     fn open_window(&self, root: &Path) -> Result<(), Failure> {

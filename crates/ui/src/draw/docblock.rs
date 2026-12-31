@@ -202,8 +202,25 @@ pub(crate) fn paint_run(
 ) {
     let (theme, scale) = (&style.theme, style.scale);
     let x = left + run.x;
-    let frame = scale.row_frame(run.face, ((x, right + ROUNDING), top, height));
-    let text = fonts.label(run.face, run.text.trim_end(), frame, Fit::CutEnd, scale);
+    let row = ((x, right + ROUNDING), top, height);
+    let run_text = run.text.trim_end();
+    let text = match run.style {
+        RunStyle::Code | RunStyle::Block => {
+            let faces = (run.face, info_style.body);
+
+            fonts.code_in_text(
+                faces,
+                run_text,
+                scale.row_frame(info_style.body, row),
+                scale,
+            )
+        }
+        _ => {
+            let frame = scale.row_frame(run.face, row);
+
+            fonts.label(run.face, run_text, frame, Fit::CutEnd, scale)
+        }
+    };
     let width = text.width();
     let (color, font_style) = match &run.style {
         RunStyle::Plain => (colors.plain, ROMAN),

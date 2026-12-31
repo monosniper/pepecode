@@ -185,9 +185,9 @@
 -        seconds if seconds > 1.0 => seconds.ceil(),
 
 # vcs.18.48 каталог на дефис принимается за ключ git
-@ ../../lib/src/vcs/merge_requests.rs
--            &["check-ignore", "-q", "--", &relative],
-+            &["check-ignore", "-q", &relative],
+@ ../../lib/src/vcs/review_dependencies.rs
+-                &["check-ignore", "-q", "--", &path],
++                &["check-ignore", "-q", &path],
 
 # vcs.21.01 замена на сервере не сверяет, что там лежит
 @ vcs/remote.rs
@@ -370,10 +370,35 @@
 +        let can_stop = write.can_stop();
 
 # vcs.41.01 ссылки прежних версий не на своём месте остаются в копии просмотра
-@ ../../lib/src/vcs/merge_requests.rs
--    remove_misplaced_links(repository, &toplevel, worktree);
+@ ../../lib/src/vcs/review_dependencies.rs
+-        let mut has_removed = self.remove_misplaced(worktree)?;
++        let mut has_removed = false;
 
 # vcs.41.02 ссылка прежней версии не на своём месте принята за правку пользователя
-@ ../../lib/src/vcs/merge_requests.rs
--        is_dependency_link(&[&toplevel, repository], worktree, path).then(|| worktree.join(path))
-+        is_dependency_link(&[&toplevel], worktree, path).then(|| worktree.join(path))
+@ ../../lib/src/vcs/review_dependencies.rs
+-    let mut roots = vec![toplevel, repository.to_owned()];
++    let mut roots = vec![toplevel];
+
+# vcs.41.03 у запроса из клона зависимостей проекта нет
+@ ../../lib/src/vcs/review_dependencies.rs
+-        let source = if project == repository || has_commit(project, &request.base) {
++        let source = if project == repository {
+
+# vcs.41.04 ссылки на другой каталог проекта приняты за правку пользователя
+@ ../../lib/src/vcs/review_dependencies.rs
+-    roots.extend(read_source(worktree));
+
+# vcs.41.05 сервер, запущенный до ссылок, остаётся без зависимостей
+@ vcs/review.rs
+-        if copy.take_new_dependencies() && self.root == copy.worktree {
++        if copy.take_new_dependencies() && false {
+
+# vcs.41.06 после обновления запроса сервер остаётся без зависимостей
+@ vcs/freshness.rs
+-        if (self.review()).is_some_and(|review| review.copy.take_new_dependencies()) {
++        if (self.review()).is_some_and(|review| review.copy.take_new_dependencies() && false) {
+
+# vcs.41.07 новые коммиты скачиваются не туда, где лежит копия
+@ vcs/freshness.rs
+-            system.refresh_request((&project, &repository), &request, info, &copy)
++            system.refresh_request((&project, &project), &request, info, &copy)

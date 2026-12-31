@@ -57,6 +57,9 @@ pub struct Git {
     pub review: Result<PathBuf, Failure>,
     /// Ответ GitLab о запросе; `Ok(None)` - токена нет.
     pub info: Result<Option<RequestInfo>, InfoRefusal>,
+    pub dependencies: Dependencies,
+    /// Репозиторий, для которого запрос в последний раз обновляли.
+    pub refreshed_in: Option<PathBuf>,
     /// Запрос на сервере закрыт или слит.
     pub is_request_closed: bool,
     /// Проекты запущенных окон.
@@ -212,10 +215,12 @@ impl Git {
     /// Скачивает запрос и ставит копию на его голову, если она сменилась.
     pub fn refresh(
         &mut self,
-        request: &MergeRequest,
-        info: Option<RequestInfo>,
+        opened_repository: &Path,
+        (request, info): (&MergeRequest, Option<RequestInfo>),
         copy: &ReviewCopy,
     ) -> Result<PreparedRequest, Failure> {
+        self.refreshed_in = Some(opened_repository.to_owned());
+        self.dependencies.link(copy);
         let prepared = self.prepare(request, info)?;
         let arguments = ["rev-parse", "HEAD"];
         let old_head = pepe_lib::vcs::git::run(&copy.worktree, &arguments, GIT_LIMIT)?;
@@ -247,13 +252,49 @@ impl Git {
     }
 
     /// Ставит каталог `review` на голову запроса, как настоящая копия просмотра.
-    pub fn lay_out(&mut self, request: &PreparedRequest) -> Result<Arc<ReviewCopy>, Failure> {
+    pub fn lay_out(
+        &mut self,
+        request: &PreparedRequest,
+        project: &Path,
+    ) -> Result<Arc<ReviewCopy>, Failure> {
         self.calls.push(format!("lay out {}", request.number));
+        self.dependencies.projects.push(project.to_owned());
         let worktree = self.review.clone()?;
         let arguments = ["checkout", "-q", "--detach", &request.head];
         pepe_lib::vcs::user_command::call_for_user(&worktree, &arguments, GIT_LIMIT)?;
 
-        Ok(Arc::new(ReviewCopy::unlocked(worktree)))
+        let copy = ReviewCopy::unlocked(worktree);
+        self.dependencies.link(&copy);
+
+        Ok(Arc::new(copy))
+    }
+
+    /// Запущен сервер языка для каталога `root`.
+    pub fn server_started(&mut self, root: &Path) {
+        let has_link = |name: &str| root.join(name).is_symlink();
+        let served = self.dependencies.link.map(has_link);
+        self.dependencies.served.extend(served);
+    }
+}
+
+/// Ссылка на зависимости в копии просмотра.
+#[derive(Default)]
+pub struct Dependencies {
+    /// Имя ссылки, которой в копии не хватает: её ставит следующая раскладка или обновление.
+    pub link: Option<&'static str>,
+    /// Стояла ли ссылка при каждом запуске сервера языка.
+    pub served: Vec<bool>,
+    /// Из какого проекта брались зависимости при каждой раскладке.
+    pub projects: Vec<PathBuf>,
+}
+
+impl Dependencies {
+    fn link(&self, copy: &ReviewCopy) {
+        let link = self.link.map(|name| copy.worktree.join(name));
+        if let Some(link) = link.filter(|link| !link.is_symlink()) {
+            std::os::unix::fs::symlink("/", link).unwrap();
+            copy.set_new_dependencies();
+        }
     }
 }
 
@@ -267,6 +308,8 @@ impl Default for Git {
             info: Ok(None),
             is_request_closed: false,
             launches: Vec::new(),
+            dependencies: Dependencies::default(),
+            refreshed_in: None,
             lfs: Lfs::default(),
             objects: Objects::default(),
         }

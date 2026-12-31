@@ -696,6 +696,7 @@ impl System for FakeSystem {
         let mut state = self.state();
         state.started_server_count += 1;
         state.server_starts.push(start.clone());
+        state.git.server_started(&start.root);
         state.failed_servers.remove(&first_language(&start));
         let capabilities = match &state.recording {
             Some(recording) => {
@@ -1091,20 +1092,23 @@ impl System for FakeSystem {
 
     fn refresh_request(
         &self,
-        _: Option<&Path>,
+        (_, opened_repository): (&Path, &Path),
         request: &crate::system::MergeRequest,
         info: Option<crate::system::RequestInfo>,
         copy: &crate::system::ReviewCopy,
     ) -> Result<crate::system::PreparedRequest, Failure> {
-        self.state().git.refresh(request, info, copy)
+        self.state()
+            .git
+            .refresh(opened_repository, (request, info), copy)
     }
 
     fn lay_out_request(
         &self,
         request: &crate::system::PreparedRequest,
+        project: &Path,
         _: Option<std::sync::Arc<crate::system::ReviewCopy>>,
     ) -> Result<std::sync::Arc<crate::system::ReviewCopy>, Failure> {
-        self.state().git.lay_out(request)
+        self.state().git.lay_out(request, project)
     }
 
     fn open_window(&self, root: &Path) -> Result<(), Failure> {

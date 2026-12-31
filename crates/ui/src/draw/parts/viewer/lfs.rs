@@ -14,6 +14,8 @@ use crate::draw::{
 /// Размеры при масштабе 1: промежуток между частями, ряд заголовка, наибольшая ширина пояснения и
 /// его ряд, добавочные отступы, кнопки, полоса хода и рамка указателя.
 const GAP: f32 = 12.0;
+/// До скольких точек сжимается промежуток `GAP`, прежде чем заглушка теряет строки пояснения.
+const MIN_GAP: f32 = 3.0;
 const TITLE_ROW: f32 = 22.0;
 const DETAIL_WIDTH: f32 = 440.0;
 const ROW: f32 = 16.0;
@@ -65,17 +67,87 @@ pub struct LfsView<'a> {
 }
 
 /// Места частей заглушки от угла её области. В низкой области нет текста указателя, а если мало и
-/// этого - команды.
+/// этого - команды. Дальше сжимаются промежутки, пояснение кончается многоточием, и последними
+/// уступают место значок, полоса хода, пояснение и заголовок. Кнопки видны всегда.
 pub struct LfsLayout {
     width: f32,
-    top: i32,
-    title_top: i32,
-    detail: Label,
-    progress_top: i32,
+    badge_top: Option<i32>,
+    title_top: Option<i32>,
+    detail: Option<Label>,
+    progress_top: Option<i32>,
     buttons: Vec<Rect>,
     command: Option<Label>,
     /// Верх надписи над текстом указателя и рамка текста.
     pointer: Option<(i32, Rect)>,
+}
+
+/// Что над кнопками и какой высоты; `None` - части нет или ей не хватило места.
+#[derive(Clone, Copy)]
+struct Head {
+    badge: Option<i32>,
+    title: Option<i32>,
+    detail: Option<i32>,
+    progress: Option<i32>,
+}
+
+impl Head {
+    fn heights(self) -> [Option<i32>; 4] {
+        [self.badge, self.title, self.detail, self.progress]
+    }
+
+    /// Высота частей без промежутков.
+    fn height(self) -> i32 {
+        self.heights().into_iter().flatten().sum()
+    }
+
+    /// Высота промежутков, если `GAP` - это `gap` пикселей: под каждой частью, над кнопками и поля
+    /// сверху и снизу. Над кнопками, а с полосой хода - над ней, промежуток больше.
+    fn gaps(self, gap: i32, buttons_gap: i32) -> i32 {
+        let count = self.heights().into_iter().flatten().count() as i32;
+
+        match count {
+            0 => 0,
+            _ => (count + 2) * gap + buttons_gap,
+        }
+    }
+
+    /// То, что от частей остаётся в месте высотой `room` вместе с наименьшими промежутками `min_gaps`
+    /// (как у `gaps`), а в самом тесном - без промежутков. Пояснение теряет строки высотой `row`, но не последнюю.
+    fn fitted(self, room: i32, min_gaps: (i32, i32), row: i32) -> Self {
+        let without_badge = Head {
+            badge: None,
+            ..self
+        };
+        let without_progress = Head {
+            progress: None,
+            ..without_badge
+        };
+        let only_title = Head {
+            detail: None,
+            ..without_progress
+        };
+        let cases = [
+            (self, min_gaps),
+            (without_badge, min_gaps),
+            (without_badge, (0, 0)),
+            (without_progress, (0, 0)),
+            (only_title, (0, 0)),
+        ];
+        let fitting = cases.into_iter().find_map(|(head, (gap, buttons_gap))| {
+            let gaps = head.gaps(gap, buttons_gap);
+            let height = head.height() + gaps;
+            let excess = (height - room).max(0);
+            let detail = (head.detail).map(|height| height.min((height - excess).max(row)));
+            let head = Head { detail, ..head };
+
+            (head.height() + gaps <= room).then_some(head)
+        });
+
+        fitting.unwrap_or(Head {
+            title: None,
+            ..only_title
+        })
+    }
 }
 
 fn button_icon(button: LfsButton) -> Option<Icon> {
@@ -99,20 +171,37 @@ impl LfsLayout {
                 width,
                 height,
             };
-            let paragraph = Paragraph::new(runs).with_row_height(scale.size(ROW));
+            // Команды стоят в строках пояснения, каким бы высоким ни был шрифт кода.
+            let paragraph = Paragraph {
+                base_face: Some(Face::Caption),
+                ..Paragraph::new(runs).with_row_height(scale.size(ROW))
+            };
 
             painter.fonts.paragraph(paragraph, frame, Fit::Wrap, scale)
         };
-        // Пояснению в низком месте достаётся то, что осталось от заголовка и кнопок.
-        let title_top = scale.size(BADGE) as i32 + px(GAP);
-        let detail_top = title_top + px(TITLE_ROW) + px(GAP);
-        let mut foot_height = px(GAP + BUTTONS_TOP) + px(BUTTON);
-        if view.percent.is_some() {
-            foot_height += px(PROGRESS.1) + px(GAP);
-        }
-        let detail_room = height as i32 - 2 * px(GAP) - detail_top - foot_height;
-        let detail_size = (detail_width, detail_room.max(px(ROW)) as usize);
-        let detail = text(&[(Face::Caption, view.detail)], detail_size);
+        let caption = [(Face::Caption, view.detail)];
+        let height = height as i32;
+        let whole_head = Head {
+            badge: Some(scale.size(BADGE) as i32),
+            title: Some(px(TITLE_ROW)),
+            detail: Some(text(&caption, (detail_width, usize::MAX)).height() as i32),
+            progress: view.percent.map(|_| px(PROGRESS.1)),
+        };
+        let buttons_gap = px(GAP + BUTTONS_TOP) - px(GAP);
+        let min_gaps = (px(MIN_GAP), buttons_gap * px(MIN_GAP) / px(GAP));
+        let head = whole_head.fitted(height - px(BUTTON), min_gaps, px(ROW));
+        let detail = (head.detail).map(|height| text(&caption, (detail_width, height as usize)));
+        let head = Head {
+            detail: detail.as_ref().map(|label| label.height() as i32),
+            ..head
+        };
+        // Промежутки сжимаются одинаково.
+        let gap_room = height - px(BUTTON) - head.height();
+        let full_gaps = head.gaps(px(GAP), buttons_gap);
+        let gap = |size: f32| match full_gaps <= gap_room {
+            true => px(size),
+            false => px(size) * gap_room.max(0) / full_gaps,
+        };
         let command = text(view.command, (max_width, usize::MAX));
         let button_width = |(button, look, label): &(LfsButton, LfsButtonLook, &str)| match look {
             LfsButtonLook::Quiet => {
@@ -132,25 +221,33 @@ impl LfsLayout {
         let pointer_height = pointer_lines.count() as i32 * px(BOX_ROW) + 2 * px(BOX_PAD.1);
 
         // Части складываются сверху вниз от нуля, а потом целиком встают посередине.
-        let mut next_top = detail_top + detail.height() as i32 + px(GAP + BUTTONS_TOP);
-        let progress_top = next_top;
-        if view.percent.is_some() {
-            next_top += px(PROGRESS.1) + px(GAP);
-        }
+        let mut next_top = 0;
+        let mut place = |part: Option<i32>, gap: i32| {
+            let part_height = part?;
+            let top = next_top;
+            next_top += part_height + gap;
+
+            Some(top)
+        };
+        let badge_top = place(head.badge, gap(GAP));
+        let title_top = place(head.title, gap(GAP));
+        let detail_top = place(head.detail, gap(GAP + BUTTONS_TOP));
+        let progress_top = place(head.progress, gap(GAP));
         let buttons_top = next_top;
         let command_top = buttons_top + px(BUTTON) + px(GAP);
-        let label_top = command_top + command.height() as i32 + px(GAP + POINTER_TOP);
-        let pointer_top = label_top + px(ROW) + px(GAP);
-        let room = height as i32 - 2 * px(GAP);
-        let has_pointer = pointer_top + pointer_height <= room;
         let command_bottom = command_top + command.height() as i32;
-        let has_command = command_bottom <= room;
+        let label_top = command_bottom + px(GAP + POINTER_TOP);
+        let pointer_top = label_top + px(ROW) + px(GAP);
+        let room = height - 2 * px(GAP);
+        // Место, освобождённое значком, команде не достаётся.
+        let has_command = head.badge.is_some() && command_bottom <= room;
+        let has_pointer = has_command && pointer_top + pointer_height <= room;
         let total_height = match (has_pointer, has_command) {
             (true, _) => pointer_top + pointer_height,
             (false, true) => command_bottom,
             (false, false) => buttons_top + px(BUTTON),
         };
-        let shift = ((height as i32 - total_height) / 2).max(px(GAP));
+        let shift = ((height - total_height) / 2).max(0);
         // Строки надписи стоят посередине её места, а само место - посередине области.
         let centered = |label: Label, label_width: f32, top: i32| {
             let left = ((width - label_width) / 2.0).max(0.0);
@@ -179,10 +276,10 @@ impl LfsLayout {
 
         LfsLayout {
             width,
-            top: shift,
-            title_top: title_top + shift,
-            detail: centered(detail, detail_width, detail_top),
-            progress_top: progress_top + shift,
+            badge_top: badge_top.map(|top| top + shift),
+            title_top: title_top.map(|top| top + shift),
+            detail: (detail.zip(detail_top)).map(|(label, top)| centered(label, detail_width, top)),
+            progress_top: progress_top.map(|top| top + shift),
             buttons: buttons.collect(),
             command: has_command.then(|| centered(command, max_width, command_top)),
             pointer: has_pointer.then(|| {
@@ -209,20 +306,26 @@ impl LfsLayout {
     pub fn paint(&self, painter: &mut Painter, view: &LfsView, hovered: Option<LfsButton>) {
         let (theme, scale) = (painter.style.theme, painter.style.scale);
         let badge_left = (self.width - scale.size(BADGE) as f32) / 2.0;
-        painter.icon_badge((badge_left, self.top), (view.icon, theme.muted));
+        if let Some(top) = self.badge_top {
+            painter.icon_badge((badge_left, top), (view.icon, theme.muted));
+        }
         let edges = (0.0, self.width);
-        let title_row = (edges, self.title_top, scale.size(TITLE_ROW));
-        painter.write_centered((Face::Title, view.title), title_row, theme.text);
+        if let Some(top) = self.title_top {
+            let title_row = (edges, top, scale.size(TITLE_ROW));
+            painter.write_centered((Face::Title, view.title), title_row, theme.text);
+        }
         if let Some((label_top, _)) = self.pointer {
             let label_row = (edges, label_top, scale.size(ROW));
             painter.write_centered((Face::Label, view.pointer_label), label_row, theme.muted);
         }
-        painter.out.text(&self.detail, theme.muted);
+        if let Some(detail) = &self.detail {
+            painter.out.text(detail, theme.muted);
+        }
         if let Some(command) = &self.command {
             painter.out.text(command, theme.dim);
         }
-        if let Some(percent) = view.percent {
-            self.paint_progress(painter, percent);
+        if let Some((top, percent)) = self.progress_top.zip(view.percent) {
+            self.paint_progress(painter, top, percent);
         }
         for ((button, look, label), &rect) in view.buttons.iter().zip(&self.buttons) {
             let is_hovered = hovered == Some(*button);
@@ -238,7 +341,7 @@ impl LfsLayout {
         }
     }
 
-    fn paint_progress(&self, painter: &mut Painter, percent: usize) {
+    fn paint_progress(&self, painter: &mut Painter, top: i32, percent: usize) {
         let theme = painter.style.theme;
         let (width, height) = (
             painter.scaled(PROGRESS.0).min(self.width),
@@ -247,7 +350,7 @@ impl LfsLayout {
         let left = (self.width - width) / 2.0;
         let track = blend(theme.background, theme.text, FILL_ACTIVE);
         let radius = painter.scaled(2.0).min(height as f32 / 2.0);
-        let rows = (self.progress_top, height);
+        let rows = (top, height);
         painter.out.round((left, left + width), rows, radius, track);
         let done_width = width * percent.min(100) as f32 / 100.0;
         if done_width > 0.0 {
@@ -338,7 +441,84 @@ impl LfsLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts};
+    use crate::draw::{
+        DEFAULT_STYLE, DrawList, Fonts, PixelRect,
+        layout::{MIN_PANE_HEIGHT, MIN_PANE_WIDTH, PaneParts},
+    };
+
+    /// Высота области заглушки в самой низкой панели.
+    fn min_height(painter: &Painter) -> usize {
+        let scale = painter.style.scale;
+        let pane = PixelRect {
+            width: scale.size(MIN_PANE_WIDTH),
+            height: scale.size(MIN_PANE_HEIGHT),
+            ..PixelRect::default()
+        };
+        let page = PaneParts::new(pane, scale.ui, 1).page;
+
+        painter.viewer_parts(page).1.height
+    }
+
+    /// Чем ниже область, тем меньше промежутки, потом короче пояснение, а кнопки видны целиком
+    /// всегда. Обрезанное пояснение помнит весь текст.
+    #[test]
+    fn low_place_squeezes_the_gaps_then_the_detail_and_keeps_the_buttons() {
+        let fonts = Fonts::new();
+        let mut out = DrawList::default();
+        let painter = &mut Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let command = [(Face::Mono, "git lfs pull --include a.png")];
+        let detail = "на диске указатель, содержимое на сервере ".repeat(4);
+        let buttons = [(LfsButton::Download, LfsButtonLook::Primary, "Скачать")];
+        let mut previous: Option<(i32, usize)> = None;
+        for percent in [None, Some(36)] {
+            let view = LfsView {
+                icon: Icon::Image,
+                title: "Файл LFS не скачан",
+                detail: &detail,
+                percent,
+                buttons: &buttons,
+                command: &command,
+                pointer_label: "Указатель на диске",
+                pointer: POINTER,
+            };
+            let min_height = min_height(painter);
+            let whole_layout = LfsLayout::new(painter, (400, 800), &view);
+            let whole_height = whole_layout.detail.unwrap().height();
+            for height in (min_height..=220).rev() {
+                let layout = LfsLayout::new(painter, (400, height), &view);
+                let button = layout.buttons[0];
+                assert_eq!(button.height, BUTTON as usize);
+                assert!(button.top >= 0 && button.top as usize + button.height <= height);
+                let label = layout.detail.as_ref().expect("пояснение видно");
+                assert!(layout.title_top.is_some(), "{height}");
+                assert_eq!(label.is_cut(), label.height() < whole_height, "{height}");
+                if let Some(badge_top) = layout.badge_top {
+                    let title_top = layout.title_top.unwrap();
+                    let gap = title_top - badge_top - BADGE as i32;
+                    assert!(
+                        (MIN_GAP as i32..=GAP as i32).contains(&gap),
+                        "{height}: {gap}"
+                    );
+                    if let Some((previous_gap, previous_height)) = previous {
+                        // Строки уходят, только когда промежутки сжаты до предела.
+                        let is_shortened = label.height() < previous_height;
+                        assert!(
+                            !is_shortened || previous_gap <= MIN_GAP as i32 + 1,
+                            "{height}"
+                        );
+                    }
+                    previous = Some((gap, label.height()));
+                }
+            }
+            previous = None;
+            let layout = LfsLayout::new(painter, (400, min_height), &view);
+            assert!(layout.badge_top.is_none() && layout.detail.unwrap().is_cut());
+        }
+    }
 
     const POINTER: &str = "version https://git-lfs.github.com/spec/v1\noid sha256:4d\nsize 5";
 
@@ -368,7 +548,7 @@ mod tests {
         let missing = view(None, &buttons);
         let size = (1150, 766);
         let layout = LfsLayout::new(painter, size, &missing);
-        assert_eq!(layout.top + 110, 334);
+        assert_eq!(layout.badge_top, Some(334 - 110));
         assert_eq!(layout.buttons[0].top + 110, 448);
         assert_eq!(layout.pointer.unwrap().1.top + 110, 568);
         let center = |rect: Rect| (f64::from(rect.left) + 9.0, f64::from(rect.top) + 9.0);
