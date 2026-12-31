@@ -585,6 +585,7 @@ mod tests {
         assert_eq!(text(&editor), "xaxbx\ncd\nxef");
         // Отмена убирает перевод строки сразу у всех курсоров.
         editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "x\nax\nbx\n\ncd\nx\nef");
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "xaxbx\ncd\nxef");
         assert_eq!(carets(&editor), [(0, 1), (0, 3), (0, 5), (2, 1)]);
@@ -683,6 +684,7 @@ mod tests {
         editor.apply(Command::InsertLine("1\n3\n".into()));
         assert_eq!(text(&editor), "1\n2\n3\n4");
         editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "2\n4");
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "1\n2\n3\n4");
     }
