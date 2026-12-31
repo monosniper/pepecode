@@ -15,6 +15,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use super::secrets::without_secrets;
+
 /// Файл журнала в каталоге состояния.
 pub const FILE_NAME: &str = "pepe.log";
 
@@ -119,8 +121,16 @@ pub fn flush() {
     }
 }
 
-/// Добавляет в лог строку с временем UTC и текстом. До вызова `start` ничего не делает.
+/// Добавляет в лог строку с временем UTC и текстом, вырезав из него секреты. До вызова `start`
+/// ничего не делает.
 pub fn write(message: Arguments) {
+    if WRITER.get().is_some() {
+        write_clean(&without_secrets(&message.to_string()));
+    }
+}
+
+/// Добавляет в лог строку с текстом `message`, в котором секретов уже нет.
+fn write_clean(message: &str) {
     if let Some(writer) = WRITER.get() {
         let since_epoch = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -145,10 +155,10 @@ macro_rules! log {
 /// Пишет строку отладки с меткой части `part`: `lsp >`, `work`, `git`. Секреты вырезает, переводы
 /// строк записывает как `\n`. Зовётся через `debug_log!`.
 pub fn write_debug(part: &str, message: Arguments) {
-    let message = super::secrets::without_secrets(&message.to_string())
+    let message = without_secrets(&message.to_string())
         .replace('\n', "\\n")
         .replace('\r', "\\r");
-    write(format_args!("{part} {message}"));
+    write_clean(&format!("{part} {message}"));
 }
 
 /// Пишет строку в лог только в режиме отладки: `debug_log!("git", "код {code}")`. В обычном режиме
