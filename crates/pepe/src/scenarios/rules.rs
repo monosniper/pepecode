@@ -1801,6 +1801,8 @@ fn unreachable_file_changes_nothing() {
         h.settle();
         assert_eq!(question_title(h, "d/e.rs"), initial_title);
         set_mode(0o755);
+        // С "Позже" на выбранном месте "Записать своё" - через одну кнопку влево.
+        h.key("Left");
         h.key("Left");
         h.key("Enter");
         h.settle();
