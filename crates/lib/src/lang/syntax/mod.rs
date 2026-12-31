@@ -337,24 +337,94 @@ mod tests {
             .any(|(part, kind)| part == text && (*kind == class || base_class(*kind) == class.0))
     }
 
-    /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.
-    const HELIX_UNFIT: [Language; 2] = [Language::Xml, Language::Cpp];
-
+    /// Свои правила подсветки и вставок каждого языка подходят к закреплённой версии его грамматики:
+    /// правила самой грамматики вместо них не берутся.
     #[test]
-    fn every_language_has_a_working_query_and_helix_rules_fit() {
-        let mut unfit_rules = Vec::new();
+    fn own_rules_of_every_language_fit_its_grammar() {
         for language in Language::ALL {
-            let Ok((grammar, [helix_rules, _])) = load_grammar(language) else {
-                assert!(language.grammar().is_none(), "{language:?}");
+            let Some(rules) = language.grammar() else {
                 continue;
             };
+            let (grammar, grammar_highlights) = crate::lang::grammars::load(rules.name).unwrap();
+            let refusals = refused_rules(language, &grammar, &grammar_highlights);
+            assert_eq!(refusals, [], "{language:?}");
             assert!(Grammar::new(language).is_ok(), "{language:?}");
-            if Query::new(&grammar, &helix_rules).is_err() {
-                unfit_rules.push(language);
-                assert!(language.needs_grammar_highlights(&grammar), "{language:?}");
-            }
         }
-        assert_eq!(unfit_rules, HELIX_UNFIT);
+    }
+
+    #[test]
+    fn xml_is_colored_by_its_own_rules() {
+        let text = "<?xml version=\"1.0\" encoding='UTF-8'?>\n\
+            <!DOCTYPE note SYSTEM \"note.dtd\" [\n\
+            <!ELEMENT note (to, from?)>\n\
+            <!ATTLIST to id ID #REQUIRED kind (a|b) \"a\">\n\
+            <!ENTITY who \"Имя\">\n\
+            ]>\n\
+            <!-- заметка -->\n\
+            <x:note id=\"1\">раз &lt; <to/></x:note>\n\
+            <?php echo ?>\n";
+        assert_colored(
+            &[Language::Xml],
+            text,
+            &[
+                (0, "xml", "tag"),
+                (0, "version", "attribute"),
+                (0, "\"1.0\"", "string"),
+                (0, "'UTF-8'", "string"),
+                (1, "DOCTYPE", "keyword"),
+                (1, "note", "variable"),
+                (1, "SYSTEM", "constant"),
+                (1, "\"note.dtd\"", "string"),
+                (2, "ELEMENT", "keyword"),
+                (2, "from", "variable"),
+                (3, "id", "attribute"),
+                (3, "ID", "type.builtin"),
+                (3, "#REQUIRED", "keyword.directive"),
+                (3, "b", "string"),
+                (4, "who", "constant"),
+                (4, "\"Имя\"", "string"),
+                (6, "<!-- заметка -->", "comment"),
+                (7, "x:note", "tag"),
+                (7, "id", "attribute"),
+                (7, "\"1\"", "string"),
+                (7, "&lt;", "string.special.symbol"),
+                (7, "to", "tag"),
+                (8, "php", "tag"),
+            ],
+        );
+        assert_colored(
+            &[Language::Xml],
+            "<a><![CDATA[ x <b> ]]></a>\n",
+            &[(0, "CDATA", "keyword"), (0, " x <b> ", "markup.raw")],
+        );
+    }
+
+    /// Виды - из своих правил: у правил грамматики они общее (`keyword` вместо `keyword.directive`).
+    #[test]
+    fn cpp_is_colored_by_its_own_rules() {
+        let text = "#include <vector>\n\
+            template <typename T>\n\
+            class Shape { public: virtual ~Shape() = default; int side_; };\n\
+            int main() { return many == nullptr ? Color::Red : a::twice(1); }\n";
+        assert_colored(
+            &[Language::Cpp],
+            text,
+            &[
+                (0, "#include", "keyword.directive"),
+                (0, "<vector>", "string"),
+                (1, "template", "keyword.storage.type"),
+                (2, "class", "keyword.storage.type"),
+                (2, "virtual", "keyword"),
+                (2, "side_", "variable.other.member"),
+                (3, "int", "type.builtin"),
+                (3, "main", "function"),
+                (3, "return", "keyword.control.return"),
+                (3, "nullptr", "constant.builtin"),
+                (3, "Color", "namespace"),
+                (3, "Red", "type.enum.variant"),
+                (3, "twice", "function"),
+            ],
+        );
     }
 
     #[test]
