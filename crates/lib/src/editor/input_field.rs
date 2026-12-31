@@ -457,9 +457,16 @@ impl Field {
         }
     }
 
-    /// Идёт ли текст справа налево. Стрелка влево ведёт в нём к следующей букве.
+    /// Идёт ли справа налево строка с курсором: у каждой строки поля направление своё. Стрелка влево
+    /// ведёт в такой строке к следующей букве.
     fn is_right_to_left(&self) -> bool {
-        line_direction(&self.text) == Some(Direction::RightToLeft)
+        let (head, tail) = self.text.split_at(byte(&self.text, self.caret));
+        let start = head.rfind('\n').map_or(0, |newline| newline + 1);
+        let end = tail
+            .find('\n')
+            .map_or(self.text.len(), |len| head.len() + len);
+
+        line_direction(&self.text[start..end]) == Some(Direction::RightToLeft)
     }
 
     /// Граница слова от позиции `index`: с `forward` - конец следующего слова, иначе начало
@@ -557,6 +564,22 @@ mod tests {
         ] {
             key(&mut field, shortcut);
             assert_eq!(field.caret, caret, "{shortcut}");
+        }
+    }
+
+    #[test]
+    fn arrows_follow_the_direction_of_the_line_with_the_caret() {
+        for (text, caret) in [("שלום\nabc", 6), ("abc\nשלום", 1)] {
+            let mut field = Field::new(text.into());
+            field.place(caret, false);
+            key(&mut field, "Right");
+            assert_eq!(field.caret, caret + 1, "{text:?}");
+        }
+        for (text, caret) in [("שלום\nabc", 1), ("abc\nשלום", 6)] {
+            let mut field = Field::new(text.into());
+            field.place(caret, false);
+            key(&mut field, "Right");
+            assert_eq!(field.caret, caret - 1, "{text:?}");
         }
     }
 
