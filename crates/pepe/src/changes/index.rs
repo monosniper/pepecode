@@ -348,7 +348,7 @@ impl Changes {
             if let Some(path) = file.path.on_disk(&root)
                 && (file.is_new || file.original.is_some())
             {
-                system.trash(&path)?;
+                system.discard(&path)?;
             }
             // Прежнее содержимое есть у прежнего имени: у нового файла возвращать нечего.
             let old_name = (file.original.as_ref()).or((!file.is_new).then_some(&file.path));

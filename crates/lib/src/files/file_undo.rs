@@ -22,6 +22,7 @@ pub enum FileOpResult {
     /// Создан файл или каталог (`true`); третье поле - шаги отмены.
     Created(PathBuf, bool, Vec<UndoStep>),
     /// Пути перенесены или скопированы (`copy`): пары прежнего и нового пути, ошибки, шаги отмены.
+    /// Пара бывает и с ошибкой: на новом месте путь целиком, а прежнее очищено не до конца.
     Transferred {
         copy: bool,
         pairs: Vec<(PathBuf, PathBuf)>,
@@ -434,8 +435,12 @@ mod tests {
         struct BrokenTrash(RestoreError);
 
         impl Trash for BrokenTrash {
-            fn trash(&self, _: &Path) -> Result<Option<std::ffi::OsString>, Failure> {
-                Ok(None)
+            fn discard(&self, _: &Path) -> Result<(), Failure> {
+                Ok(())
+            }
+
+            fn labels(&self, paths: &[PathBuf]) -> Vec<Option<std::ffi::OsString>> {
+                vec![None; paths.len()]
             }
 
             fn restore(&self, _: &std::ffi::OsStr) -> Result<(), RestoreError> {

@@ -181,7 +181,11 @@ fn panic_always<T>() -> T {
 }
 
 impl Trash for PanickingSystem {
-    fn trash(&self, _: &Path) -> Result<Option<OsString>, Failure> {
+    fn discard(&self, _: &Path) -> Result<(), Failure> {
+        panic_always()
+    }
+
+    fn labels(&self, _: &[PathBuf]) -> Vec<Option<OsString>> {
         panic_always()
     }
 

@@ -151,8 +151,12 @@ impl RealSystem {
 }
 
 impl Trash for RealSystem {
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
-        SystemTrash.trash(path)
+    fn discard(&self, path: &Path) -> Result<(), Failure> {
+        SystemTrash.discard(path)
+    }
+
+    fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>> {
+        SystemTrash.labels(paths)
     }
 
     fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {

@@ -79,7 +79,7 @@ use std::path::{Path, PathBuf};
 
 use crate::text::UiText;
 
-pub use desktop::{open, restore, system_fonts, trash};
+pub use desktop::{open, restore, system_fonts, trash, trash_labels};
 pub use locale::ui_language;
 pub use packages::{PackageName, install_hint, system_package};
 pub use system::{

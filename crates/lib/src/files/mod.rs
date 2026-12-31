@@ -2,7 +2,7 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use crate::infra::failure::Failure;
@@ -15,8 +15,17 @@ pub mod path_pattern;
 pub mod untitled;
 
 pub trait Trash {
+    /// Убирает `path` в корзину.
+    fn discard(&self, path: &Path) -> Result<(), Failure>;
+    /// Метки для `restore` у только что убранных `paths`, по порядку; `None` - корзина её не даёт.
+    /// Корзина ради них читается целиком, поэтому спрашивают о всех путях сразу.
+    fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>>;
     /// Убирает `path` в корзину. Возвращает метку для `restore`, если корзина её даёт.
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure>;
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
+        self.discard(path)?;
+
+        Ok(self.labels(&[path.to_owned()]).pop().flatten())
+    }
     /// Возвращает убранное с меткой `id` на прежнее место.
     fn restore(&self, id: &OsStr) -> Result<(), RestoreError>;
 }
@@ -33,8 +42,12 @@ pub enum RestoreError {
 pub struct SystemTrash;
 
 impl Trash for SystemTrash {
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
+    fn discard(&self, path: &Path) -> Result<(), Failure> {
         crate::platform::trash(path)
+    }
+
+    fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>> {
+        crate::platform::trash_labels(paths)
     }
 
     fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
@@ -50,8 +63,12 @@ pub(crate) mod tests {
     pub struct NoTrash;
 
     impl Trash for NoTrash {
-        fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
+        fn discard(&self, path: &Path) -> Result<(), Failure> {
             panic!("в корзину: {}", path.display())
+        }
+
+        fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>> {
+            panic!("метки: {paths:?}")
         }
 
         fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {

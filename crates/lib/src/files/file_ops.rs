@@ -155,24 +155,25 @@ pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, Fai
     let (mut trashed_paths, mut errors, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     let mut notice = None;
     for path in paths {
-        match trash.trash(&path) {
-            Ok(Some(id)) => undo.push(UndoStep::Restore {
-                path: path.clone(),
-                id,
-            }),
-            Ok(None) => {
-                let message = || Phrase::NoTrashUndo(shown(name(&path)));
-                notice.get_or_insert_with(message);
-            }
-            Err(error) => {
-                errors.push(error);
-                continue;
-            }
+        match trash.discard(&path) {
+            Ok(()) => trashed_paths.push(path),
+            Err(error) => errors.push(error),
         }
-        trashed_paths.push(path);
     }
     if trashed_paths.is_empty() {
         return Err(Failure::several(&errors));
+    }
+    for (path, label) in trashed_paths.iter().zip(trash.labels(&trashed_paths)) {
+        match label {
+            Some(id) => undo.push(UndoStep::Restore {
+                path: path.clone(),
+                id,
+            }),
+            None => {
+                let message = || Phrase::NoTrashUndo(shown(name(path)));
+                notice.get_or_insert_with(message);
+            }
+        }
     }
 
     Ok(FileOpResult::Trashed {
@@ -189,7 +190,10 @@ pub fn transfer_paths(transfer: Transfer, trash: &dyn Trash) -> FileOpResult {
     let (mut pairs, mut errors, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     for job in &jobs {
         match transfer_one(job, copy, &mut undo, trash) {
-            Ok(Some(destination)) => pairs.push((job.from.clone(), destination)),
+            Ok(Some(transferred)) => {
+                pairs.push((job.from.clone(), transferred.destination));
+                errors.extend(transferred.remains);
+            }
             Ok(None) => {}
             Err(error) => errors.push(error),
         }
@@ -207,7 +211,60 @@ pub fn transfer_paths(transfer: Transfer, trash: &dyn Trash) -> FileOpResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infra::util::TempDir;
+    use std::{cell::Cell, ffi::OsString};
+
+    use crate::{files::RestoreError, infra::util::TempDir};
+
+    /// Корзина, которая считает, сколько раз читали её список. Путь `b` в неё не идёт, а у `c` нет
+    /// метки.
+    #[derive(Default)]
+    struct CountingTrash {
+        list_count: Cell<usize>,
+    }
+
+    impl Trash for CountingTrash {
+        fn discard(&self, path: &Path) -> Result<(), Failure> {
+            match path.ends_with("b") {
+                true => Err(UiText::NoDiskSpace.into()),
+                false => Ok(()),
+            }
+        }
+
+        fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>> {
+            self.list_count.update(|count| count + 1);
+            let label = |path: &PathBuf| (!path.ends_with("c")).then(|| path.clone().into());
+
+            paths.iter().map(label).collect()
+        }
+
+        fn restore(&self, _: &std::ffi::OsStr) -> Result<(), RestoreError> {
+            Err(RestoreError::Missing)
+        }
+    }
+
+    #[test]
+    fn trash_is_listed_once_for_all_paths() {
+        let trash_bin = CountingTrash::default();
+        let result = trash(["a", "b", "c", "d"].map(PathBuf::from).into(), &trash_bin);
+        let FileOpResult::Trashed {
+            paths,
+            errors,
+            undo,
+            notice,
+        } = result.unwrap()
+        else {
+            panic!("не удаление");
+        };
+        assert_eq!(trash_bin.list_count.get(), 1);
+        assert_eq!(paths, ["a", "c", "d"].map(PathBuf::from));
+        assert_eq!(errors, [Failure::from(UiText::NoDiskSpace)]);
+        let restored = |name: &str| UndoStep::Restore {
+            path: name.into(),
+            id: name.into(),
+        };
+        assert_eq!(undo, [restored("a"), restored("d")]);
+        assert_eq!(notice, Some(Phrase::NoTrashUndo("c".into())));
+    }
 
     #[test]
     fn failed_creation_leaves_no_folders_of_its_own() {

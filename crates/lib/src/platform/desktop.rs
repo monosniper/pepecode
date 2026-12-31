@@ -4,9 +4,10 @@
 
 use pepe_core::visible_path;
 use std::{
+    collections::HashMap,
     ffi::{OsStr, OsString},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -32,34 +33,39 @@ pub fn open(target: &OsStr) -> Result<(), Failure> {
         .map_err(|error| Failure::from(error).of(UiText::LinkNotOpened))
 }
 
-/// Убирает `path` в корзину; возвращает метку для `restore`, если корзина её даёт.
-pub fn trash(path: &Path) -> Result<Option<OsString>, Failure> {
+/// Убирает `path` в корзину.
+pub fn trash(path: &Path) -> Result<(), Failure> {
     trash::delete(path)
-        .map_err(|error| Failure::new(Phrase::NotTrashed(shown(visible_path(path))), error))?;
-
-    // Метка - путь файла со сведениями об убранном; у только что убранного он самый новый.
-    let modified = |id: &OsString| fs::metadata(id).and_then(|file| file.modified()).ok();
-
-    Ok(trash_ids(path).into_iter().max_by_key(modified))
+        .map_err(|error| Failure::new(Phrase::NotTrashed(shown(visible_path(path))), error))
 }
 
-/// Метки всех удалённых в корзину файлов, которые лежали по пути `path`.
+/// Метки для `restore` у только что убранных `paths`, по порядку. Список корзины читается один раз:
+/// в нём бывают тысячи записей.
 #[cfg(not(target_os = "macos"))]
-fn trash_ids(path: &Path) -> Vec<OsString> {
-    let real_path = (path.parent().and_then(|dir| fs::canonicalize(dir).ok()))
-        .zip(path.file_name())
-        .map(|(dir, name)| dir.join(name));
+pub fn trash_labels(paths: &[PathBuf]) -> Vec<Option<OsString>> {
     let items = trash::os_limited::list()
         .inspect_err(|error| log!("список корзины не прочитан, отмены удаления нет: {error}"))
         .unwrap_or_default();
+    let mut labels_by_path: HashMap<PathBuf, Vec<OsString>> = HashMap::new();
+    for item in items {
+        let labels = labels_by_path.entry(item.original_path()).or_default();
+        labels.push(item.id);
+    }
+    // Метка - путь файла со сведениями об убранном; у только что убранного он самый новый.
+    let modified = |id: &&OsString| fs::metadata(id).and_then(|file| file.modified()).ok();
+    let label = |path: &PathBuf| {
+        let real_path = (path.parent().and_then(|dir| fs::canonicalize(dir).ok()))
+            .zip(path.file_name())
+            .map(|(dir, name)| dir.join(name))
+            .filter(|real_path| real_path != path);
+        let labels = [Some(path), real_path.as_ref()].into_iter().flatten();
 
-    (items.into_iter())
-        .filter(|item| {
-            let original_path = item.original_path();
-            original_path == path || Some(&original_path) == real_path.as_ref()
-        })
-        .map(|item| item.id)
-        .collect()
+        (labels.filter_map(|path| labels_by_path.get(path)).flatten())
+            .max_by_key(modified)
+            .cloned()
+    };
+
+    paths.iter().map(label).collect()
 }
 
 /// Возвращает файл с меткой `id` из корзины на прежнее место.
@@ -77,8 +83,8 @@ pub fn restore(id: &OsStr) -> Result<(), RestoreError> {
 
 /// Корзина macOS не показывает свой список и не возвращает файлы.
 #[cfg(target_os = "macos")]
-fn trash_ids(_: &Path) -> Vec<OsString> {
-    Vec::new()
+pub fn trash_labels(paths: &[PathBuf]) -> Vec<Option<OsString>> {
+    vec![None; paths.len()]
 }
 
 #[cfg(target_os = "macos")]

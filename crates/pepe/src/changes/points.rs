@@ -113,7 +113,7 @@ fn restore(
     let (new, old): (Vec<_>, Vec<_>) = files.into_iter().partition(is_new);
     for new in new {
         if let Some(path) = new.file.path.on_disk(root) {
-            system.trash(&path)?;
+            system.discard(&path)?;
         }
     }
     let done = UserResult::Done {

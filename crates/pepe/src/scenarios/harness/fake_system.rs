@@ -353,7 +353,7 @@ impl FakeSystem {
 
 /// Корзина лежит рядом с проектом: в каталоге метки хранятся прежний путь и сам убранный файл.
 impl Trash for FakeSystem {
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
+    fn discard(&self, path: &Path) -> Result<(), Failure> {
         let mut state = self.state();
         if state.trash_fails {
             return Err(Phrase::NotTrashed(shown(path.display())).into());
@@ -366,7 +366,29 @@ impl Trash for FakeSystem {
         fs::write(entry_dir.join("откуда"), path.to_str().unwrap()).unwrap();
         fs::rename(path, entry_dir.join("что"))?;
 
-        Ok((!self.state().trash_hides_ids).then(|| id.into()))
+        Ok(())
+    }
+
+    fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>> {
+        let (count, hides_ids) = {
+            let state = self.state();
+
+            (state.trashed_count, state.trash_hides_ids)
+        };
+        let label = |path: &PathBuf| {
+            let is_from_here = |id: &String| {
+                let old_path = fs::read_to_string(self.trash_dir().join(id).join("откуда"));
+
+                old_path.is_ok_and(|old_path| Path::new(&old_path) == path)
+            };
+            let ids = (1..=count).rev().map(|number| number.to_string());
+
+            ids.filter(|_| !hides_ids)
+                .find(is_from_here)
+                .map(Into::into)
+        };
+
+        paths.iter().map(label).collect()
     }
 
     fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {

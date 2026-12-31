@@ -343,14 +343,38 @@ fn copy_and_remove(
     remove(from).map_err(MoveError::SourceRemains)
 }
 
-/// Переносит или копирует путь `job` и возвращает его новое место; `Ok(None)` - путь пропущен. Шаги
-/// отмены дописываются в `undo` в обратном порядке.
+/// Путь, который лежит на новом месте целиком.
+#[derive(Debug, PartialEq)]
+pub struct TransferredPath {
+    pub destination: PathBuf,
+    /// Почему прежнее место перенесённого очищено не до конца.
+    pub remains: Option<Failure>,
+}
+
+/// Есть ли в `path` всё, что лежит в его копии `copy`.
+fn has_all_of(path: &Path, copy: &Path) -> bool {
+    let is_there = |path: &Path| path.symlink_metadata().is_ok();
+    if copy.is_symlink() || !copy.is_dir() {
+        return is_there(path);
+    }
+    let Ok(entries) = fs::read_dir(copy) else {
+        return false;
+    };
+
+    is_there(path)
+        && entries.into_iter().all(|entry| {
+            entry.is_ok_and(|entry| has_all_of(&path.join(entry.file_name()), &entry.path()))
+        })
+}
+
+/// Переносит или копирует путь `job`; `Ok(None)` - путь пропущен. Шаги отмены дописываются в `undo`
+/// в обратном порядке.
 pub fn transfer_one(
     job: &TransferItem,
     copy: bool,
     undo: &mut Vec<UndoStep>,
     trash: &dyn Trash,
-) -> Result<Option<PathBuf>, Failure> {
+) -> Result<Option<TransferredPath>, Failure> {
     let place = |from: &Path, to: &Path| match copy {
         true => copy_all(from, to, false).map_err(MoveError::NotMoved),
         false => move_one(from, to),
@@ -365,7 +389,7 @@ fn transfer_with(
     copy: bool,
     (undo, trash): (&mut Vec<UndoStep>, &dyn Trash),
     place: impl FnOnce(&Path, &Path) -> Result<(), MoveError>,
-) -> Result<Option<PathBuf>, Failure> {
+) -> Result<Option<TransferredPath>, Failure> {
     let is_dir = job.from.is_dir();
     let (real_from, real_to) = (real_path(&job.from), real_path(&job.to));
     // Директория назначения может лежать внутри копируемой и под другим именем, через ссылку.
@@ -418,15 +442,29 @@ fn transfer_with(
             from: destination.clone(),
             to: job.from.clone(),
         }),
-        // Источник остался хотя бы частью: возвращать на его место нечего, лишней стала копия.
+        // От прежнего места осталась часть: остальное есть только в копии, и убирать её нельзя.
+        // Заменённый файл возвращать тоже некуда, он остаётся в корзине.
+        (Err(MoveError::SourceRemains(_)), _) if !has_all_of(&job.from, &destination) => {
+            if replaced_id.is_some() {
+                undo.pop();
+            }
+        }
+        // Прежнее место цело: лишней стала копия.
         (Ok(()), true) | (Err(MoveError::SourceRemains(_)), _) => undo.push(UndoStep::Trash {
             path: destination.clone(),
             mark: fingerprint(&destination),
         }),
     }
 
+    let transferred = |remains| {
+        Ok(Some(TransferredPath {
+            destination: destination.clone(),
+            remains,
+        }))
+    };
     match result {
-        Ok(()) => Ok(Some(destination)),
+        Ok(()) => transferred(None),
+        Err(error @ MoveError::SourceRemains(_)) => transferred(Some(error.failure(&job.from))),
         Err(MoveError::NotMoved(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
             Err(Phrase::Exists(shown(crate::infra::util::name(&destination))).into())
         }
@@ -466,6 +504,14 @@ mod tests {
         files::{RestoreError, tests::NoTrash},
         infra::util::TempDir,
     };
+
+    /// Итог удавшегося переноса или копирования.
+    fn placed(destination: PathBuf) -> Result<Option<TransferredPath>, Failure> {
+        Ok(Some(TransferredPath {
+            destination,
+            remains: None,
+        }))
+    }
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(PathBuf::from).collect()
@@ -508,11 +554,11 @@ mod tests {
         let source = dir.join(crate::platform::os_str(b"a\xff.rs").unwrap());
         fs::write(&source, "a").unwrap();
         let jobs = check(plan(&[source], &dir, true).unwrap());
-        let copy = transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash).unwrap();
+        let copy = transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash);
         let name = [b"a\xff", " копия".as_bytes(), b".rs"].concat();
         assert_eq!(
             copy,
-            Some(dir.join(crate::platform::os_str(&name).unwrap()))
+            placed(dir.join(crate::platform::os_str(&name).unwrap()))
         );
         assert_eq!(fs::read_dir(&*dir).unwrap().count(), 2);
     }
@@ -553,11 +599,16 @@ mod tests {
     }
 
     impl Trash for FolderTrash {
-        fn trash(&self, path: &Path) -> Result<Option<std::ffi::OsString>, Failure> {
-            let name = path.file_name().unwrap().to_owned();
-            fs::rename(path, self.folder.join(&name)).unwrap();
+        fn discard(&self, path: &Path) -> Result<(), Failure> {
+            fs::rename(path, self.folder.join(path.file_name().unwrap())).unwrap();
 
-            Ok(Some(name))
+            Ok(())
+        }
+
+        fn labels(&self, paths: &[PathBuf]) -> Vec<Option<std::ffi::OsString>> {
+            let names = paths.iter().map(|path| path.file_name());
+
+            names.map(|name| name.map(ToOwned::to_owned)).collect()
         }
 
         fn restore(&self, id: &std::ffi::OsStr) -> Result<(), RestoreError> {
@@ -605,7 +656,10 @@ mod tests {
         let place = |from: &Path, to: &Path| {
             copy_and_remove(from, to, |_| Err(io::Error::other("источник занят")))
         };
-        let error = transfer_with(&job, false, (&mut steps, &trash), place).unwrap_err();
+        let result = transfer_with(&job, false, (&mut steps, &trash), place);
+        let transferred = result.unwrap().unwrap();
+        assert_eq!(transferred.destination, job.to);
+        let error = transferred.remains.unwrap();
         assert!(error.full_text().contains("не до конца"), "{error}");
         assert!(job.to.join("inner/a.rs").exists(), "копия полная");
         // Корзина хранит убранное по имени: копия ложится рядом с прежним файлом.
@@ -618,6 +672,30 @@ mod tests {
         undo(steps, &trash);
         assert_eq!(fs::read_to_string(&job.to).unwrap(), "old");
         assert!(job.from.join("inner/a.rs").exists());
+    }
+
+    /// Часть прежнего места уже стёрта: отмена не трогает единственную полную копию.
+    #[test]
+    fn only_full_copy_is_not_undone_away() {
+        for policy in [CollisionPolicy::Replace, CollisionPolicy::Copy] {
+            let (_dir, mut job, trash) = replacing("moves-lost");
+            job.policy = policy;
+            fs::write(job.from.join("b.rs"), "b").unwrap();
+            let mut steps = Vec::new();
+            let place = |from: &Path, to: &Path| {
+                copy_and_remove(from, to, |from| {
+                    fs::remove_file(from.join("b.rs"))?;
+
+                    Err(io::Error::other("источник занят"))
+                })
+            };
+            let result = transfer_with(&job, false, (&mut steps, &trash), place);
+            let transferred = result.unwrap().unwrap();
+            assert!(transferred.remains.is_some());
+            assert!(transferred.destination.join("b.rs").exists());
+            assert!(transferred.destination.join("inner/a.rs").exists());
+            assert_eq!(steps, [], "{policy:?}");
+        }
     }
 
     #[test]
@@ -768,7 +846,7 @@ mod tests {
         assert_eq!(jobs[0].policy, CollisionPolicy::Free);
         assert_eq!(
             transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash),
-            Ok(Some(destination.join("src")))
+            placed(destination.join("src"))
         );
         assert_eq!(
             fs::read_to_string(destination.join("src/inner/a.rs")).unwrap(),
@@ -781,7 +859,7 @@ mod tests {
         jobs[0].policy = CollisionPolicy::Copy;
         assert_eq!(
             transfer_one(&jobs[0], false, &mut Vec::new(), &NoTrash),
-            Ok(Some(destination.join("a копия.rs")))
+            placed(destination.join("a копия.rs"))
         );
         assert!(!moved_file.exists());
         assert_eq!(fs::read_to_string(destination.join("a.rs")).unwrap(), "old");
@@ -789,7 +867,7 @@ mod tests {
         let jobs = check(plan(&[destination.join("a.rs")], &destination, true).unwrap());
         assert_eq!(
             transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash),
-            Ok(Some(destination.join("a копия 2.rs")))
+            placed(destination.join("a копия 2.rs"))
         );
         // Пропущенный путь не трогается: ни сам файл, ни занятое место.
         let contents = |directory: &Path| {
