@@ -568,6 +568,14 @@ impl System for FakeSystem {
         let mut state = self.state();
         state.parsed_files.push(file_name.into_owned());
         state.partial_parse_count += usize::from(request.previous.is_some());
+        let is_set_broken = state.is_grammar_set_broken;
+        if let Some((_, missing_since, is_told)) = &mut state.missing_grammar
+            && is_set_broken
+            && missing_since.is_some_and(|since| since < installation)
+        {
+            // Набор не восстановлен: и новые разборы отказывают, каждый по разу.
+            (*missing_since, *is_told) = (Some(installation), false);
+        }
         if let Some((language, missing_since, is_told)) = &mut state.missing_grammar
             && *language == request.languages.main()
             && *missing_since.get_or_insert(installation) == installation

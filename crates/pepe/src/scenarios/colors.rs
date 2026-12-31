@@ -446,6 +446,23 @@ fn grammars_that_cannot_be_restored_are_reported_once() {
 fn failure_during_the_check_is_told_after_it() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.refuse_parse(Language::Rust);
+        h.ask_open("a.rs", false);
+        let parses = work_without_parses(h);
+        let finished_works = run_works(h, parses);
+        h.exec.send(HighlightingMsg::CheckGrammars);
+        h.finish(finished_works);
+        assert_eq!(h.notice(), None, "сверка ещё идёт");
+        h.settle();
+        assert_eq!(h.notice(), Some((t(UiText::NoGrammar), Tone::Error)));
+        assert_eq!(h.grammar_restores(), 0);
+    });
+}
+
+/// Сверку, прерванную сбросом, начинают снова.
+#[test]
+fn check_goes_on_after_the_reset() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
+        h.refuse_parse(Language::Rust);
         h.exec.send(HighlightingMsg::CheckGrammars);
         h.exec.panic_component(ComponentId::Highlighting);
         h.open("a.rs", false);

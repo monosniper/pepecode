@@ -340,6 +340,7 @@ impl Harness {
 
     /// Набор грамматик восстановлен: прежние разборы не годятся.
     pub fn grammars_restored(&mut self) {
+        self.system.state().is_grammar_set_broken = false;
         let check = GrammarCheck {
             faults: Vec::new(),
             restoring: Some(Ok(())),
