@@ -345,7 +345,7 @@ mod tests {
             let Some(rules) = language.grammar() else {
                 continue;
             };
-            let (grammar, grammar_highlights) = crate::lang::grammars::load(rules.name).unwrap();
+            let (grammar, grammar_highlights) = crate::lang::grammars::load(rules).unwrap();
             let refusals = refused_rules(language, &grammar, &grammar_highlights);
             assert_eq!(refusals, [], "{language:?}");
             assert!(Grammar::new(language).is_ok(), "{language:?}");
