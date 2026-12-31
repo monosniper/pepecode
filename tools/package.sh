@@ -3,7 +3,8 @@
 # Запуск: tools/package.sh <каталог>. Печатает путь архива.
 #
 # Номер версии берётся из Cargo.toml, коммит - из git: с незакоммиченными правками архив не
-# собирается. Нужны cargo, tar, objdump и всё, что нужно tools/grammars.py.
+# собирается. Грамматики кладёт рядом с программой её сборка, а здесь они проверяются: набор, в котором
+# чего-то нет, не выпускается. Нужны cargo, tar, objdump и всё, что нужно tools/grammars.py.
 #
 # Переменные окружения:
 #   MAX_GLIBC - новейшая glibc, которую программе и грамматикам можно требовать, по умолчанию 2.35
@@ -30,7 +31,8 @@ PEPE_COMMIT=$commit cargo build --release --locked -p pepe >&2
 target=$(cargo metadata --format-version 1 --no-deps --locked |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 install -m 755 "$target/release/pepe" "$directory/pepe"
-tools/grammars.py "$directory/grammars" >&2
+cp -r "$target/release/grammars" "$directory/grammars"
+cargo run --release --locked -p pepe-lib --example check_grammars -- "$directory/grammars" >&2
 python3 tools/release.py glibc "${MAX_GLIBC:-2.35}" "$directory/pepe" "$directory"/grammars/*.so >&2
 printed=$("$directory/pepe" --version)
 if [ "$printed" != "pepe $version ($commit)" ]; then

@@ -290,11 +290,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CheckCode(name) => write!(f, "Code of {name}"),
         Phrase::Missing(count) => write!(f, "Missing: {count}"),
         Phrase::NeedFor { purpose, subject } => write!(f, "{subject} is required for {purpose}"),
-        Phrase::GrammarOf(name) => write!(f, "{name} grammar"),
         Phrase::SystemPackage(package) => write!(f, "{package} package"),
         Phrase::ForArchives(extension) => write!(f, "{extension} archives"),
         Phrase::ForServer(title) => write!(f, "{title} code insight"),
-        Phrase::ForHighlight(title) => write!(f, "{title} highlighting"),
         Phrase::KeyringNeeds { program, install } => {
             write!(f, "The keyring needs {program}: {install}")
         }
@@ -658,8 +656,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::ChangedCount(count) => write!(f, "Changed: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Deprecated.** {text}"),
-        Phrase::NoGrammarFile(name) => {
-            write!(f, "no {name} grammar; {}", text(UiText::InstallGrammars))
+        Phrase::NoGrammarFile(name) => write!(f, "no {name} grammar file"),
+        Phrase::GrammarMismatch(name) => {
+            write!(f, "{name} grammar file is damaged or of another version")
         }
         Phrase::GrammarFailed(name) => write!(f, "{name} grammar failed to load"),
         Phrase::GrammarAbi {
@@ -669,11 +668,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             max,
         } => write!(
             f,
-            "{name} grammar: ABI version {abi}, the editor reads {min}-{max}; {}",
-            text(UiText::InstallGrammars)
+            "{name} grammar: ABI version {abi}, the editor reads {min}-{max}"
         ),
         Phrase::Package(name) => write!(f, "package: {name}"),
         Phrase::HighlightFailed(language) => write!(f, "No {language} highlighting"),
+        Phrase::HighlightOff(languages) => write!(f, "Highlighting is off ({languages})"),
         Phrase::NeedPackage { program, package } => {
             write!(f, "{program} not found ({package} package)")
         }

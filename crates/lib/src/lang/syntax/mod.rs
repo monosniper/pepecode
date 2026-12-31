@@ -31,7 +31,7 @@ pub use syntax_tree::{PreviousParse, SyntaxTree, parse_snapshot};
 /// собирается - тогда подсветка берёт правила грамматики.
 fn load_grammar(language: Language) -> Result<(tree_sitter::Language, [String; 2]), Failure> {
     let rules = language.grammar().ok_or(UiText::NoGrammar)?;
-    let (grammar, grammar_highlights) = crate::lang::grammars::load(rules.name)?;
+    let (grammar, grammar_highlights) = crate::lang::grammars::load(rules)?;
 
     Ok((grammar, highlight_sources(rules, &grammar_highlights)))
 }

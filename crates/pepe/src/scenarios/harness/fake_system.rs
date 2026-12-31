@@ -18,6 +18,7 @@ use pepe_lib::{
         failure::{Failure, not_started},
         log,
     },
+    lang::languages::GrammarRules,
     lsp::{registry::ServerEntry, server_progress::WorkTokens},
     platform::environment,
     search::{
@@ -50,10 +51,10 @@ use crate::{
     exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
     system::{
         self, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
-        FormatError, FormatJob, GrammarPool, HighlightRequest, InstallResult, Installable, Object,
-        Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement, Requirement,
-        RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart, System, SystemClipboard,
-        UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
+        FormatError, FormatJob, GrammarFault, GrammarPool, HighlightRequest, InstallResult,
+        Installable, Object, Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement,
+        Requirement, RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart, System,
+        SystemClipboard, UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
     },
 };
 
@@ -167,6 +168,11 @@ pub(super) struct FakeState {
     /// Язык, чьей грамматики нет, номер установки, при которой её не нашли, и сказано ли об этом
     /// обычному разбору: дальше текст без цветов.
     pub(super) missing_grammar: Option<(Language, Option<u64>, bool)>,
+    /// Находит ли сверка набора пропавшую грамматику (`missing_grammar`).
+    pub(super) is_grammar_set_broken: bool,
+    /// Почему набор грамматик не восстановить.
+    pub(super) grammar_restore_error: Option<Failure>,
+    pub(super) grammar_restore_count: usize,
     /// Имена разобранных файлов по порядку.
     pub(super) parsed_files: Vec<String>,
     /// Имена программ, которых на машине нет.
@@ -846,8 +852,9 @@ impl System for FakeSystem {
             let find_program =
                 |name: &str| is_installed(name).then(|| Path::new("/usr/bin").join(name));
             let file_exists = |path: &Path| path.extension().is_some_and(|it| it == "so");
-            let grammar_path =
-                |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
+            let grammar_path = |rules: &GrammarRules| {
+                Some(Path::new("/d/grammars").join(format!("{}.so", rules.name)))
+            };
 
             return environment::check_environment(
                 git_lfs,
@@ -864,8 +871,10 @@ impl System for FakeSystem {
         let find_program = |name: &str| is_installed(name).then(|| Path::new("/bin").join(name));
         // Файлы каталога данных - установленные серверы.
         let file_exists = |path: &Path| is_installed(&path.file_stem().unwrap().to_string_lossy());
-        let grammar_path = |name: &str| {
-            is_installed(name).then(|| Path::new("/data/grammars").join(format!("{name}.so")))
+        let grammar_path = |rules: &GrammarRules| {
+            let path = Path::new("/data/grammars").join(format!("{}.so", rules.name));
+
+            is_installed(rules.name).then_some(path)
         };
 
         environment::check_environment(
@@ -877,6 +886,33 @@ impl System for FakeSystem {
             grammar_path,
             Path::new("/data"),
         )
+    }
+
+    fn grammar_faults(&self) -> Vec<GrammarFault> {
+        let state = self.state();
+        let missing_grammar = state.missing_grammar.as_ref();
+
+        (missing_grammar
+            .filter(|_| state.is_grammar_set_broken)
+            .iter())
+        .map(|(language, ..)| GrammarFault {
+            languages: vec![*language],
+            failure: UiText::NoGrammar.into(),
+        })
+        .collect()
+    }
+
+    fn restore_grammars(&self) -> Result<(), Failure> {
+        let mut state = self.state();
+        state.grammar_restore_count += 1;
+        match state.grammar_restore_error.clone() {
+            Some(error) => Err(error),
+            None => {
+                state.is_grammar_set_broken = false;
+
+                Ok(())
+            }
+        }
     }
 
     fn install(&self, installable: Installable) -> InstallResult {

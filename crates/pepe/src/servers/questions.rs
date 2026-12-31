@@ -252,7 +252,7 @@ impl Servers {
 
         matches!(
             stage,
-            Some(ServerStage::AwaitingPermission | ServerStage::Providing)
+            Some(ServerStage::AwaitingPrograms | ServerStage::Providing)
         ) || command.is_some_and(|command| self.processes.get(command).is_some())
     }
 }

@@ -1,8 +1,7 @@
 //! Собирает описания языков `languages/<язык>/language.toml` в перечисление `Language` и таблицы
-//! при нём. Результат - `OUT_DIR/languages.rs`, его подключает `lang/languages.rs`. Для тестов
-//! (возможность `tests`) собирает и грамматики - тем же `tools/grammars.py`, что при установке.
-//! Версии крейтов грамматик записывает в сборку: с ними сверяется метка установленных грамматик
-//! (`lang::grammars`).
+//! при нём. Результат - `OUT_DIR/languages.rs`, его подключает `lang/languages.rs`. Там же - версии
+//! грамматик: с ними сверяются метки собранных (`lang::grammars`). Сами грамматики собирает
+//! `tools/grammars.py` в `grammars` рядом с программой.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -282,42 +281,51 @@ fn main() {
     let out_directory = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     fs::write(out_directory.join("languages.rs"), generated(&folders))
         .expect("запись languages.rs");
-    println!(
-        "cargo:rustc-env=PEPE_GRAMMAR_VERSIONS={}",
-        grammar_versions(&folders)
-    );
+    let grammars = profile_directory(&out_directory).join("grammars");
+    build_grammars(&root, &grammars);
+    // Программа ищет грамматики рядом с собой, а у тестов, которые лежат глубже, путь вшит.
     if env::var_os("CARGO_FEATURE_TESTS").is_some() {
-        build_grammars(&root, &out_directory.join("grammars"));
+        println!("cargo:rustc-env=PEPE_GRAMMARS={}", grammars.display());
     }
 }
 
-/// Крейты грамматик с версиями через пробел, по порядку имён. То же пишет `tools/grammars.py`.
-fn grammar_versions(folders: &[Folder]) -> String {
-    let versions: BTreeSet<String> = (folders.iter())
-        .filter_map(|folder| {
-            let grammar = folder.grammar()?;
-            // Без крейта исходники грамматики лежат рядом с описанием.
-            let source = text(&folder.name, grammar, "crate").unwrap_or(&folder.name);
+/// Каталог, куда cargo кладёт программу: в нём лежит `build`, а внутри - `OUT_DIR`.
+fn profile_directory(out_directory: &Path) -> &Path {
+    let build = (out_directory.ancestors()).find(|path| path.file_name() == Some("build".as_ref()));
 
-            Some(format!(
-                "{source}@{}",
-                required(&folder.name, grammar, "version")
-            ))
-        })
-        .collect();
-
-    Vec::from_iter(versions).join(" ")
+    (build.and_then(Path::parent)).expect("OUT_DIR не внутри каталога build")
 }
 
+/// Собирает грамматики в `directory`. Собранное из того же и целое остаётся как есть.
 fn build_grammars(root: &Path, directory: &Path) {
     let script = root.join("tools/grammars.py");
     println!("cargo:rerun-if-changed={}", script.display());
-    let status = Command::new("python3").arg(&script).arg(directory).status();
-    let is_built = status.is_ok_and(|status| status.success());
+    println!("cargo:rerun-if-env-changed=CC");
+    let output = (Command::new("python3").arg(&script).arg(directory).output())
+        .unwrap_or_else(|error| panic!("грамматикам нужна программа python3: {error}"));
     assert!(
-        is_built,
-        "tools/grammars.py не собрал грамматики для тестов"
+        output.status.success(),
+        "tools/grammars.py не собрал грамматики:\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
+    // Удалённый или изменённый руками файл набора собирает следующая сборка. Время у файлов - как у
+    // скрипта: свежее собственного запуска cargo принял бы за правку и собрал бы крейт ещё раз.
+    let time = fs::metadata(&script).and_then(|metadata| metadata.modified());
+    let time = time.expect("время tools/grammars.py");
+    for entry in fs::read_dir(directory).expect("каталог грамматик") {
+        let path = entry.expect("каталог грамматик").path();
+        let file = fs::File::open(&path).expect("файл грамматики");
+        file.set_modified(time).expect("время файла грамматики");
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+}
+
+/// Версия грамматики `grammar` из директории `folder`: крейт, а без крейта - язык, и его версия. То
+/// же пишет в метку `tools/grammars.py`.
+fn grammar_version(folder: &Folder, grammar: &Table) -> String {
+    let source = text(&folder.name, grammar, "crate").unwrap_or(&folder.name);
+
+    format!("{source}@{}", required(&folder.name, grammar, "version"))
 }
 
 fn generated(folders: &[Folder]) -> String {
@@ -412,10 +420,12 @@ fn generated(folders: &[Folder]) -> String {
             let grammar = folder.grammar();
             let grammar =
                 grammar.unwrap_or_else(|| panic!("{}: нет своей грамматики", folder.name));
+            let name = text(&folder.name, grammar, "name").unwrap_or(&folder.name);
 
-            text(&folder.name, grammar, "name")
-                .unwrap_or(&folder.name)
-                .to_owned()
+            format!(
+                "name: {name:?}, version: {:?}",
+                grammar_version(folder, grammar)
+            )
         };
         let grammar = grammar_folder.map(|owner| {
             let nested_owner = match folder.table.contains_key("nested") {
@@ -427,7 +437,7 @@ fn generated(folders: &[Folder]) -> String {
                 .collect();
 
             format!(
-                "GrammarRules {{ name: {:?}, highlights: {}, extra_highlights: {}, injections: {}, nested: &[{}] }}",
+                "GrammarRules {{ {}, highlights: {}, extra_highlights: {}, injections: {}, nested: &[{}] }}",
                 own_grammar(owner),
                 folder.rules("highlights.scm", owner),
                 folder.rules("highlights-extra.scm", owner),

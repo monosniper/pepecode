@@ -222,11 +222,9 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             purpose: words(text),
             subject: text.into()
         },
-        GrammarOf(text.into()),
         SystemPackage(text.into()),
         ForArchives(text.into()),
         ForServer(text.into()),
-        ForHighlight(text.into()),
         KeyringNeeds {
             program: text.into(),
             install: text.into()
@@ -453,6 +451,7 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
         OverriddenIn(COUNT),
         Deprecated(text.into()),
         NoGrammarFile(text.into()),
+        GrammarMismatch(text.into()),
         GrammarFailed(text.into()),
         GrammarAbi {
             name: text.into(),
@@ -462,6 +461,7 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
         },
         Package(text.into()),
         HighlightFailed(text.into()),
+        HighlightOff(text.into()),
         NeedPackage {
             program: text.into(),
             package: text.into()

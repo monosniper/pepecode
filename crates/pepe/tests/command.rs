@@ -6,7 +6,12 @@
     reason = "тест запускает саму программу и пишет её настройки"
 )]
 
-use std::process::{Command, Output};
+use std::{
+    path::Path,
+    process::{Command, Output},
+};
+
+use pepe_lib::lang::{grammars, languages::Language};
 
 fn answer(flag: &str, locale: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pepe"))
@@ -63,4 +68,15 @@ fn refused_launch_speaks_the_language_of_the_settings() {
         "{chosen}"
     );
     assert_ne!(of_system, chosen);
+}
+
+/// Сборка кладёт рядом с программой грамматики всех языков, и каждая - той версии, что в описании.
+#[test]
+fn grammars_of_every_language_lie_next_to_the_program() {
+    let directory = Path::new(env!("CARGO_BIN_EXE_pepe")).with_file_name("grammars");
+    for (rules, _) in Language::grammars() {
+        if let Err(error) = grammars::installed(&directory, rules) {
+            panic!("{}: {}", rules.name, error.full_text());
+        }
+    }
 }

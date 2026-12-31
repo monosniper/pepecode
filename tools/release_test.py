@@ -435,7 +435,6 @@ class Install(Directory):
         (project / "tools").mkdir(parents=True)
         shutil.copy(ROOT / "install.sh", project)
         shutil.copytree(ROOT / "assets", project / "assets")
-        script(project / "tools/grammars.py", "")
         script(self.dir / "bin/cargo", 'echo "$* $PEPE_COMMIT" >> "$HOME/cargo"')
         self.install("--archive", make_archive(self.dir, f"pepe {NUMBER} (0123abc)"))
         environment = {"PATH": f"{self.dir}/bin:{os.environ['PATH']}", "HOME": str(self.home)}

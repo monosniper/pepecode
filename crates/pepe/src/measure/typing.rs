@@ -119,9 +119,7 @@ pub(super) fn rows() -> Vec<Measure> {
         let decorations =
             (window.headless.exec).read::<Decorations>(&(ComponentId::Highlighting, path.clone()));
         if decorations.is_none_or(|it| it.syntax_colors.is_none()) {
-            super::report_incomplete(format_args!(
-                "набор, {sample_name}: нет подсветки, грамматики ставит tools/grammars.py"
-            ));
+            super::report_incomplete(format_args!("набор, {sample_name}: нет подсветки"));
             continue;
         }
         for (place, position) in [("середина", middle), ("конец", Some(end))] {
