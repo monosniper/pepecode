@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      # Компилятор C для грамматик tree-sitter в тестах - в образе; Wayland грузится dlopen.
+      # Компилятор C для грамматик tree-sitter - в образе; Wayland грузится dlopen.
       # Версия Rust и составляющие - из rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -40,6 +40,24 @@ jobs:
       - run: python3 tools/release_test.py
       - run: cargo test --workspace
 
+  release:
+    # Сборка выпуска кладёт рядом с программой грамматики всех языков, тех же версий, что в описаниях,
+    # и пакет - тоже.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y brotli
+      - run: cargo build --release --locked -p pepe
+      - run: cargo run --release --locked -p pepe-lib --example check_grammars -- target/release/grammars
+      # Архив для этой же системы, поэтому и glibc - её.
+      - run: MAX_GLIBC=2.39 tools/package.sh dist
+      - run: |
+          mkdir unpacked
+          tar -xzf dist/pepe-*.tar.gz -C unpacked --strip-components=1
+          target/release/examples/check_grammars unpacked/grammars
+
   measure:
     # Отдельно от check: не удлиняет его, а тесты не портят время замеров.
     runs-on: ubuntu-24.04
@@ -51,8 +69,6 @@ jobs:
       - run: >-
           sudo apt-get update && sudo apt-get install -y --allow-downgrades
           fonts-noto-color-emoji=2.047-0ubuntu0.24.04.1 fonts-noto-cjk=1:20230817+repack1-3 brotli
-      # Без них группы grammars и highlighting ничего не разбирают.
-      - run: python3 tools/grammars.py
       # Все группы. Пороги с запасом: время на общей машине скачет.
       - run: cargo run --profile measure -p pepe --features measure -- --measure
         env:

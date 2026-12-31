@@ -1,13 +1,7 @@
 //! Определяет по итогу проверки окружения (`environment`), чего не хватает действию редактора, и
-//! ставит недостающее: системный пакет - командой, которую даёт реализация системы (`package_installer`), грамматики - через
-//! `tools/grammars.py`.
+//! ставит системные пакеты - командой, которую даёт реализация системы (`package_installer`).
 
-use std::{
-    collections::HashSet,
-    ffi::OsString,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{ffi::OsString, path::PathBuf, time::Duration};
 
 use super::{
     environment::{self, Kind, Requirement},
@@ -15,7 +9,7 @@ use super::{
 };
 use crate::{
     infra::{failure::Failure, process::ProcessOutput},
-    lang::{grammars, syntax::Language},
+    lang::syntax::Language,
     lsp::registry::{self, Install, ServerOverride},
     text::{Phrase, UiText, Wording, shown, t},
 };
@@ -35,7 +29,6 @@ pub enum Purpose {
     Download,
     /// Запустить языковой сервер языка с этим названием.
     Server(&'static str),
-    Highlight(&'static str),
 }
 
 #[derive(Debug, PartialEq)]
@@ -56,10 +49,6 @@ pub enum Installable {
     },
     /// Программа, которую средствами системы не поставить: редактор только говорит, что она нужна.
     Program(&'static str),
-    /// Языковой сервер с именем из проверки окружения; его ставит редактор.
-    Server(&'static str),
-    /// Грамматика подсветки `<имя>.so`: ставит `tools/grammars.py`.
-    Grammar(&'static str),
     /// `cargo` или `rustup`: редактор только показывает ссылку на инструкцию.
     Rust(&'static str),
 }
@@ -69,10 +58,7 @@ impl Installable {
     pub fn setup_page(self) -> Option<&'static str> {
         match self {
             Installable::Rust(_) => Some(RUST_SETUP),
-            Installable::Package { .. }
-            | Installable::Program(_)
-            | Installable::Server(_)
-            | Installable::Grammar(_) => None,
+            Installable::Package { .. } | Installable::Program(_) => None,
         }
     }
 
@@ -98,10 +84,6 @@ impl MissingRequirement {
         } = self;
         let subject = match installable {
             Installable::Package { program, .. } => program.into(),
-            Installable::Server(name) => name.into(),
-            Installable::Grammar(name) => {
-                shown(Phrase::GrammarOf(shown(grammars::file_name(name))))
-            }
             Installable::Program(program) | Installable::Rust(program) => program.into(),
         };
 
@@ -127,7 +109,6 @@ impl MissingRequirement {
                 (install_hint(program, None), t(UiText::ManualInstallNote))
             }
             (None, Installable::Rust(_)) => (RUST_SETUP.into(), t(UiText::RustSetupNote)),
-            (None, _) => (String::new(), t(UiText::OwnInstallNote)),
         }
     }
 }
@@ -144,19 +125,6 @@ pub fn installable_program(program: &'static str) -> Installable {
 /// Не найдена ли программа `name` при проверке `requirements`.
 pub fn is_missing(requirements: &[Requirement], name: &str) -> bool {
     (requirements.iter()).any(|requirement| requirement.name == name && requirement.path.is_none())
-}
-
-/// Имя грамматики языка `language`, если при проверке `requirements` её не нашли.
-pub fn lacking_grammar(requirements: &[Requirement], language: Language) -> Option<&'static str> {
-    let module = language.module();
-    let missing_requirement = (requirements.iter())
-        .filter(|requirement| requirement.kind == Kind::Grammar && requirement.path.is_none())
-        .find(|requirement| requirement.modules.contains(&module))?;
-    let names = Language::grammars().into_iter().map(|(name, _)| name);
-
-    names
-        .into_iter()
-        .find(|name| *name == missing_requirement.name)
 }
 
 /// Первая программа из `programs`, которой не хватает для `purpose`.
@@ -178,13 +146,12 @@ pub fn first_missing(
 /// Сколько ждать установки пакета или сборки грамматик.
 pub const PACKAGE_INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-/// Чего не хватает языковому серверу языка `language`: системного пакета, разрешения на установку
-/// (`allowed` - имена разрешённых серверов) или программ для установки.
+/// Чего не хватает языковому серверу языка `language`: системного пакета или программ, которыми его
+/// ставит редактор. Сам сервер редактор ставит без вопроса.
 pub fn lacking_server(
     requirements: &[Requirement],
     language: Language,
     overrides: &[ServerOverride],
-    allowed: &HashSet<&'static str>,
 ) -> Option<MissingRequirement> {
     let module = language.module();
     let entry =
@@ -198,10 +165,7 @@ pub fn lacking_server(
     if !is_missing {
         return None;
     }
-    let (name, purpose) = (
-        registry::interned(&entry.name),
-        Purpose::Server(language.title()),
-    );
+    let purpose = Purpose::Server(language.title());
     if let Install::Package(names) = &entry.install {
         let program = registry::interned(entry.program_word());
         let installable = match system_package(names) {
@@ -211,13 +175,6 @@ pub fn lacking_server(
             },
             None => Installable::Program(program),
         };
-        return Some(MissingRequirement {
-            installable,
-            purpose,
-        });
-    }
-    if !allowed.contains(name) {
-        let installable = Installable::Server(name);
         return Some(MissingRequirement {
             installable,
             purpose,
@@ -239,8 +196,6 @@ pub fn mark_installed(requirements: &mut [Requirement], installable: Installable
             Installable::Package { program, package } => {
                 requirement.install == install_hint(program, Some(package))
             }
-            Installable::Grammar(_) => requirement.kind == Kind::Grammar,
-            Installable::Server(name) => requirement.name == name,
             Installable::Program(_) | Installable::Rust(_) => false,
         };
         if installed {
@@ -259,15 +214,12 @@ fn purpose_text(purpose: Purpose) -> Wording {
         Purpose::Lfs => UiText::ForLfs.into(),
         Purpose::Download => UiText::ForDownload.into(),
         Purpose::Server(title) => Phrase::ForServer(title.into()).into(),
-        Purpose::Highlight(title) => Phrase::ForHighlight(title.into()).into(),
     }
 }
 
-/// Ставит `installable` (системный пакет или грамматики). Вызывать только из фонового потока.
+/// Ставит `installable`, если это системный пакет. Вызывать только из фонового потока.
 pub fn install(installable: Installable) -> InstallResult {
-    let home = crate::platform::home().unwrap_or_default();
-    let tool = |name: &str| crate::infra::process::tool(name, &home);
-    let (command, terminal): (Option<Vec<OsString>>, String) = match installable {
+    let (command, terminal) = match installable {
         Installable::Package { program, package } => (
             package_installer(package),
             install_hint(program, Some(package)),
@@ -275,14 +227,7 @@ pub fn install(installable: Installable) -> InstallResult {
         Installable::Program(program) => {
             return InstallResult::Failed(Phrase::InstallProgram(program.into()).into());
         }
-        Installable::Grammar(_) => {
-            let command = (tool("python3").zip(grammars_script()))
-                .map(|(python, script)| vec![python.into(), script.into()]);
-            (command, "tools/grammars.py".into())
-        }
-        Installable::Server(_) | Installable::Rust(_) => {
-            return InstallResult::Done;
-        }
+        Installable::Rust(_) => return InstallResult::Done,
     };
     let Some((program, arguments)) = command.as_deref().and_then(<[OsString]>::split_first) else {
         return InstallResult::Terminal(terminal);
@@ -290,45 +235,37 @@ pub fn install(installable: Installable) -> InstallResult {
     let outcome =
         crate::infra::process::run(program, arguments, None, None, PACKAGE_INSTALL_TIMEOUT);
 
-    install_result(outcome, matches!(installable, Installable::Package { .. }))
+    package_result(outcome)
 }
 
-/// Итог установки по тому, чем кончилась её программа. Пакет (`is_package`) ставит система от имени
-/// администратора: остановить её по сроку редактор не может.
-fn install_result(outcome: Result<ProcessOutput, Failure>, is_package: bool) -> InstallResult {
-    match outcome {
-        Ok(result) if result.success => InstallResult::Done,
-        Ok(result) => {
-            let last_line = |text: &str| text.trim().lines().last().map(str::to_owned);
-            let message = last_line(&result.error_output).or_else(|| last_line(&result.output));
-
-            let text: Wording = match result.code {
-                Some(code) => Phrase::ExitCode(code).into(),
-                None => UiText::ProcessKilled.into(),
-            };
-
-            InstallResult::Failed(Failure::new(text, message.unwrap_or_default()))
-        }
-        Err(Failure { text, detail }) if is_package => InstallResult::Failed(Failure {
+/// Итог установки пакета. Его ставит система от имени администратора: остановить её по сроку
+/// редактор не может.
+fn package_result(outcome: Result<ProcessOutput, Failure>) -> InstallResult {
+    let is_stopped = outcome.is_err();
+    match installer_result(outcome) {
+        Ok(()) => InstallResult::Done,
+        Err(Failure { text, detail }) if is_stopped => InstallResult::Failed(Failure {
             text: Phrase::InstallMayGoOn(text.into()).into(),
             detail,
         }),
-        Err(error) => InstallResult::Failed(error),
+        Err(failure) => InstallResult::Failed(failure),
     }
 }
 
-/// Путь к `tools/grammars.py` в исходниках, из которых собран редактор.
-fn grammars_script() -> Option<PathBuf> {
-    script_above(&std::env::current_exe().ok()?.canonicalize().ok()?)
-}
+/// Чем кончилась программа установки; причина её отказа - последняя строка вывода.
+pub(crate) fn installer_result(outcome: Result<ProcessOutput, Failure>) -> Result<(), Failure> {
+    let result = outcome?;
+    if result.success {
+        return Ok(());
+    }
+    let last_line = |text: &str| text.trim().lines().last().map(str::to_owned);
+    let message = last_line(&result.error_output).or_else(|| last_line(&result.output));
+    let text: Wording = match result.code {
+        Some(code) => Phrase::ExitCode(code).into(),
+        None => UiText::ProcessKilled.into(),
+    };
 
-/// Скрипт грамматик исходников, внутри которых собрана программа `binary`: каталог сборки бывает
-/// вложен в `target` глубже обычного.
-fn script_above(binary: &Path) -> Option<PathBuf> {
-    let is_source = |directory: &&Path| directory.join("languages/rust/language.toml").is_file();
-    let script = (binary.ancestors().find(is_source))?.join("tools/grammars.py");
-
-    script.is_file().then_some(script)
+    Err(Failure::new(text, message.unwrap_or_default()))
 }
 
 #[cfg(test)]
@@ -353,35 +290,16 @@ mod tests {
         assert_eq!(install(program), InstallResult::Failed(hint.into()));
     }
 
-    /// `target/release/pepe` и `target/<система>/release/pepe` собраны из одних исходников.
-    #[test]
-    fn script_of_grammars_is_found_from_any_depth() {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .unwrap();
-        let script = Some(source.join("tools/grammars.py"));
-        for binary in [
-            "target/release/pepe",
-            "target/x86_64-unknown-linux-gnu/release/pepe",
-        ] {
-            assert_eq!(script_above(&source.join(binary)), script, "{binary}");
-        }
-        assert_eq!(script_above(Path::new("/usr/bin/pepe")), None);
-    }
-
     #[test]
     fn unstopped_installation_of_a_package_is_not_called_over() {
-        let failed = |is_package| {
-            let outcome = Err(Phrase::NoAnswerIn("1".into()).into());
-            match install_result(outcome, is_package) {
-                InstallResult::Failed(failure) => failure.to_string(),
-                other => panic!("{other:?}"),
-            }
+        let outcome = || Err(Phrase::NoAnswerIn("1".into()).into());
+        let failure = installer_result(outcome()).unwrap_err();
+        assert_eq!(failure.to_string(), "нет ответа за 1 с");
+        let InstallResult::Failed(failure) = package_result(outcome()) else {
+            panic!("установка не остановлена");
         };
-        assert_eq!(failed(false), "нет ответа за 1 с");
         assert_eq!(
-            failed(true),
+            failure.to_string(),
             "нет ответа за 1 с; установка могла продолжиться без редактора"
         );
     }
@@ -397,7 +315,7 @@ mod tests {
                 error_output: " \n".into(),
             };
 
-            match install_result(Ok(result), true) {
+            match package_result(Ok(result)) {
                 InstallResult::Failed(failure) => failure,
                 other => panic!("{other:?}"),
             }

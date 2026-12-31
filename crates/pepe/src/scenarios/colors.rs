@@ -180,7 +180,7 @@ fn edits_are_parsed_from_the_previous_tree() {
         }
         assert!(h.partial_parse_count() >= steps.len());
         let count = h.partial_parse_count();
-        h.exec.send(HighlightingMsg::Restart);
+        h.grammars_restored();
         h.settle();
         assert_eq!(h.partial_parse_count(), count, "грамматики сменились");
         same_as_whole(h);
@@ -349,7 +349,7 @@ fn text_with_the_keys_goes_before_the_neighbour() {
         // После установки грамматик о цветах спрашивают оба текста.
         for name in ["a.rs", "b.rs"] {
             h.click(&h.text_area(name), 0, 0);
-            h.exec.send(HighlightingMsg::Restart);
+            h.grammars_restored();
             assert_eq!(h.run_works().len(), 2);
             assert_eq!(h.parsed()[0], name);
             h.settle();
@@ -381,7 +381,7 @@ fn language_switched_off_takes_the_colours_away() {
 }
 
 #[test]
-fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
+fn missing_grammar_leaves_the_text_plain_until_it_is_restored() {
     in_both_orders(&[("a.rs", CODE), ("b.rs", CODE)], |h| {
         h.no_grammar(Language::Rust);
         h.open("a.rs", false);
@@ -393,10 +393,82 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         for name in ["a.rs", "b.rs"] {
             assert!(decorations(h, name).is_none() || spans(h, name, 1).is_empty());
         }
-        h.exec.send(HighlightingMsg::Restart);
+        h.exec.send(HighlightingMsg::CheckGrammars);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         assert_eq!(folds(h, "b.rs"), [(0, 1), (3, 4)]);
+    });
+}
+
+/// Повреждённый набор восстанавливается в фоне: ход видно в строке состояния, а окошка и сообщений
+/// нет. Целый набор только сверяется.
+#[test]
+fn broken_grammars_are_restored_in_the_background() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
+        h.exec.send(HighlightingMsg::CheckGrammars);
+        h.settle();
+        assert_eq!((h.grammar_restores(), h.notice()), (0, None));
+        h.no_grammar(Language::Rust);
+        h.exec.send(HighlightingMsg::CheckGrammars);
+        h.ask_open("a.rs", false);
+        let finished_works = h.run_works();
+        assert!(!h.query_works().contains(&UiText::WorkRestoringGrammars));
+        h.finish(finished_works);
+        assert!(h.query_works().contains(&UiText::WorkRestoringGrammars));
+        h.settle();
+        assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
+        assert_eq!((h.title(), h.notice()), (None, None));
+        assert_eq!((h.grammar_restores(), h.query_works()), (1, vec![]));
+    });
+}
+
+/// Набор не восстановить: об этом говорит одно сообщение, а не каждый файл, и окошка нет.
+#[test]
+fn grammars_that_cannot_be_restored_are_reported_once() {
+    in_both_orders(&[("a.rs", CODE), ("b.rs", CODE)], |h| {
+        h.no_grammar(Language::Rust);
+        h.refuse_grammar_restore(UiText::ReinstallEditor.into());
+        h.exec.send(HighlightingMsg::CheckGrammars);
+        h.open("a.rs", false);
+        let expected_text = "подсветка выключена (Rust): переустановите PepeCode";
+        assert_eq!(h.notice(), Some((expected_text, Tone::Error)));
+        assert_eq!(h.title(), None);
+        h.key("x");
+        h.open("b.rs", false);
+        h.settle();
+        assert_eq!((h.notice(), h.title()), (None, None));
+        assert_eq!(h.grammar_restores(), 1);
+    });
+}
+
+/// Разбор отказал, пока набор сверялся, а набор цел: ошибка не теряется.
+#[test]
+fn failure_during_the_check_is_told_after_it() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
+        h.refuse_parse(Language::Rust);
+        h.ask_open("a.rs", false);
+        let parses = work_without_parses(h);
+        let finished_works = run_works(h, parses);
+        h.exec.send(HighlightingMsg::CheckGrammars);
+        h.finish(finished_works);
+        assert_eq!(h.notice(), None, "сверка ещё идёт");
+        h.settle();
+        assert_eq!(h.notice(), Some((t(UiText::NoGrammar), Tone::Error)));
+        assert_eq!(h.grammar_restores(), 0);
+    });
+}
+
+/// Сверку, прерванную сбросом, начинают снова.
+#[test]
+fn check_goes_on_after_the_reset() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
+        h.refuse_parse(Language::Rust);
+        h.exec.send(HighlightingMsg::CheckGrammars);
+        h.exec.panic_component(ComponentId::Highlighting);
+        h.open("a.rs", false);
+        h.settle();
+        assert_eq!(h.notice(), Some((t(UiText::NoGrammar), Tone::Error)));
+        assert_eq!(h.grammar_restores(), 0);
     });
 }
 
@@ -422,13 +494,13 @@ fn missing_grammar_is_reported_after_a_foreign_text_too() {
 }
 
 #[test]
-fn installation_during_a_parse_does_not_trust_its_answer() {
+fn restoring_during_a_parse_does_not_trust_its_answer() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.no_grammar(Language::Rust);
         h.ask_open("a.rs", false);
         let parses = work_without_parses(h);
         let finished_works = run_works(h, parses);
-        h.exec.send(HighlightingMsg::Restart);
+        h.grammars_restored();
         h.finish(finished_works);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
@@ -652,7 +724,7 @@ fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
         assert_eq!(answered_line_counts(h)[5..], [Some(7), Some(2)]);
         assert_eq!(h.parsed(), ["a.rs"]);
         // После установки грамматик прежние цвета не годятся.
-        h.exec.send(HighlightingMsg::Restart);
+        h.grammars_restored();
         ask_colors(h, "a.rs", false);
         h.settle();
         assert_eq!((h.parsed().len(), answered_line_counts(h).len()), (1, 8));

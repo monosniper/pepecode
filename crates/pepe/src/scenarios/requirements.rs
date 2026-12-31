@@ -88,39 +88,19 @@ const PRESENT: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Pre
 const INSTALLED: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Installed);
 const DECLINED: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Declined);
 
-/// Пользователь отказался ставить сервер: сервера нет, и до перезапуска о нём не спрашивают.
+/// Сервер, который редактор ставит сам, ставится в фоне: окошка нет, ход - в строке состояния.
 #[test]
-fn missing_server_is_asked_about_and_the_refusal_is_remembered() {
+fn missing_server_is_installed_without_a_question() {
     in_both_orders(FILES, |h| {
         configure_without(h, NO_PHP);
-        h.open("a.php", false);
-        let dialog_text = dialog_text(h);
-        assert!(
-            dialog_text.starts_with("Для подсказок PHP нужен PHPantom\n"),
-            "{dialog_text}"
-        );
-        assert_eq!(
-            (h.server_lookups(), php_server_state(h)),
-            (vec![], Some(ServerState::Waits))
-        );
-        h.key("Esc");
-        h.settle();
+        h.ask_open("a.php", false);
+        while php_server_state(h) != Some(ServerState::Preparing) {
+            let finished_works = h.run_works();
+            assert!(!finished_works.is_empty(), "сервер не готовится");
+            h.finish(finished_works);
+        }
         assert_eq!(h.title(), None);
-        h.open("b.php", false);
-        h.key("x");
-        h.settle();
-        assert_eq!((h.title(), h.server_lookups()), (None, vec![]));
-    });
-}
-
-#[test]
-fn allowed_server_is_installed_and_started() {
-    in_both_orders(FILES, |h| {
-        configure_without(h, NO_PHP);
-        h.open("a.php", false);
-        h.key("Enter");
-        assert_eq!(php_server_state(h), Some(ServerState::Preparing));
-        assert_eq!(h.query_works(), [UiText::WorkProviding]);
+        assert!(h.query_works().contains(&UiText::WorkProviding));
         h.settle();
         assert_eq!(h.server_lookups(), ["PHPantom"]);
         assert_eq!(h.server_lookup_roots(), [h.starts()[0].root.clone()]);
@@ -128,21 +108,27 @@ fn allowed_server_is_installed_and_started() {
             (php_server_state(h), h.query_works()),
             (Some(ServerState::Running), vec![])
         );
+        assert_eq!(h.title(), None);
         h.set_missing_programs(&[]);
     });
 }
 
-/// Для установки сервера нужна программа, которой тоже нет: сначала ставится она, затем сервер.
+/// Для установки сервера нужна программа, которую ставит система: о ней спрашивают, и от неё можно
+/// отказаться до перезапуска.
 #[test]
-fn tool_of_the_installation_is_asked_about_after_the_permission() {
+fn tool_of_the_installation_is_asked_about() {
+    let missing_programs = &["phpantom_lsp", "PHPantom", "curl"];
     in_both_orders(FILES, |h| {
-        configure_without(h, &["phpantom_lsp", "PHPantom", "curl"]);
+        configure_without(h, missing_programs);
         h.open("a.php", false);
-        h.key("Enter");
         assert!(
             dialog_text(h).contains("нужен curl\nпакет curl\n"),
             "{}",
             dialog_text(h)
+        );
+        assert_eq!(
+            (h.server_lookups(), php_server_state(h)),
+            (vec![], Some(ServerState::Waits))
         );
         h.set_missing_programs(NO_PHP);
         h.key("Enter");
@@ -158,6 +144,17 @@ fn tool_of_the_installation_is_asked_about_after_the_permission() {
             (1, Some(ServerState::Running))
         );
         h.set_missing_programs(&[]);
+    });
+    in_both_orders(FILES, |h| {
+        configure_without(h, missing_programs);
+        h.open("a.php", false);
+        h.key("Esc");
+        h.settle();
+        assert_eq!(h.title(), None);
+        h.open("b.php", false);
+        h.key("x");
+        h.settle();
+        assert_eq!((h.title(), h.server_lookups()), (None, vec![]));
     });
 }
 
@@ -317,7 +314,6 @@ fn repeated_settings_do_not_ask_about_the_server_again() {
     in_both_orders(FILES, |h| {
         configure_without(h, &["rust-analyzer", "rustup"]);
         h.open("a.rs", false);
-        h.key("Enter");
         assert!(dialog_text(h).contains(RUST_SETUP), "{}", dialog_text(h));
         h.key("Enter");
         h.settle();
@@ -327,38 +323,6 @@ fn repeated_settings_do_not_ask_about_the_server_again() {
         assert_eq!(h.title(), None);
         h.open("b.rs", false);
         assert!(dialog_text(h).contains(RUST_SETUP), "{}", dialog_text(h));
-    });
-}
-
-/// О недостающей грамматике открытого текста спрашивают без запроса, а после её установки текст
-/// разбирается заново.
-#[test]
-fn missing_grammar_of_the_open_text_is_asked_about() {
-    in_both_orders(FILES, |h| {
-        h.open("a.rs", false);
-        h.parsed();
-        recheck_without(h, &["rust"]);
-        assert!(
-            dialog_text(h).starts_with("Для подсветки Rust нужен файл грамматики rust.so"),
-            "{}",
-            dialog_text(h)
-        );
-        h.set_missing_programs(&[]);
-        h.key("Enter");
-        h.settle();
-        assert_eq!(h.installs(), [Installable::Grammar("rust")]);
-        assert_eq!(h.parsed(), ["a.rs"]);
-        assert_eq!(h.title(), None);
-    });
-    in_both_orders(FILES, |h| {
-        recheck_without(h, &["rust"]);
-        assert_eq!(h.title(), None, "таких текстов нет");
-        h.open("a.rs", false);
-        assert!(h.title().is_some());
-        h.key("Esc");
-        h.key("x");
-        h.settle();
-        assert_eq!(h.title(), None);
     });
 }
 
@@ -433,7 +397,7 @@ fn row_of_the_environment_is_copied() {
 #[test]
 fn reset_keeps_what_was_decided() {
     in_both_orders(FILES, |h| {
-        configure_without(h, &["ffmpeg", "phpantom_lsp", "PHPantom"]);
+        configure_without(h, &["ffmpeg", "phpantom_lsp", "PHPantom", "curl"]);
         ask(h, video_question());
         h.key("Esc");
         h.open("a.php", false);
@@ -441,7 +405,7 @@ fn reset_keeps_what_was_decided() {
         let surveys = h.surveys();
         h.exec.panic_component(ComponentId::Requirements);
         h.settle();
-        assert!(dialog_text(h).contains("PHPantom"), "спрошено снова");
+        assert!(dialog_text(h).contains("curl"), "спрошено снова");
         ask(h, video_question());
         assert_eq!(requirement_answers(h), [DECLINED, DECLINED]);
         assert_eq!(h.surveys(), surveys);
@@ -477,7 +441,7 @@ fn question_outlives_the_panicked_popup() {
 fn changed_command_is_checked_before_the_answer() {
     in_both_orders(FILES, |h| {
         let surveys = h.surveys();
-        h.set_missing_programs(&["нет-такого", "rust-analyzer"]);
+        h.set_missing_programs(&["нет-такого", "rust-analyzer", "cargo"]);
         h.configure(|it| {
             let server = &mut it.servers[Language::Rust.module()];
             server.command = "нет-такого --stdio".into();
@@ -486,7 +450,10 @@ fn changed_command_is_checked_before_the_answer() {
         ask(h, RequirementQuestion::Server(Language::Rust));
         assert_eq!(h.surveys(), surveys + 1);
         assert_eq!(requirement_answers(h), []);
-        assert!(h.title().is_some(), "сервера нет, и об этом спрошено");
+        assert!(
+            h.title().is_some(),
+            "ставить сервер нечем, и об этом спрошено"
+        );
     });
 }
 

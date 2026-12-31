@@ -1,25 +1,24 @@
-//! Проверяет, какие нужные программы есть в системе, и, когда какой-то не хватает, предлагает её
-//! установить. Окошки показываются по одному; об отменённом до перезапуска больше не спрашивает.
+//! Проверяет, какие нужные программы есть в системе, и, когда не хватает той, которую редактор сам
+//! поставить не может, спрашивает о ней: пакет системы ставится с паролем администратора, а cargo -
+//! самим пользователем. Окошки показываются по одному; об отменённом до перезапуска больше не
+//! спрашивает.
 
 pub mod msg;
 pub mod view;
 
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
-    path::PathBuf,
     sync::Arc,
 };
 
 use pepe_lib::{
     lsp::registry::{self, ServerOverride},
-    platform::requirements::{
-        self, MissingRequirement, first_missing, lacking_grammar, lacking_server,
-    },
+    platform::requirements::{self, MissingRequirement, first_missing, lacking_server},
 };
 use pepe_ui::text::{Phrase, UiText, shown, t};
 
 use crate::{
-    config::view::{Language, ToolCommands},
+    config::view::ToolCommands,
     exec::{
         Component, ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackedMap,
         TrackingReader, ViewId, ViewTypeId,
@@ -27,15 +26,13 @@ use crate::{
         views_from_state,
         work::{self, Query, RequestSlot, WorkQueue},
     },
-    highlighting::msg::HighlightingMsg,
     popup::{
         Popup,
         msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     system::{InstallResult, Installable, Requirement},
-    texts::view::Text,
 };
-use msg::{Purpose, RequirementAnswer, RequirementQuestion, RequirementsMsg};
+use msg::{RequirementAnswer, RequirementQuestion, RequirementsMsg};
 use view::Environment;
 
 const ENVIRONMENT_CHECK: RequestSlot = RequestSlot::new("survey");
@@ -50,15 +47,13 @@ const CONFIRM_BUTTON: usize = 1;
 #[derive(Clone, Debug)]
 enum QuestionSubject {
     ComponentQuestion(RequirementQuestion),
-    /// Грамматика языка открытого текста.
-    Grammar(Language),
     /// Команда установки для терминала.
     Terminal(MissingRequirement, String),
 }
 
 struct PendingQuestion {
     subject: QuestionSubject,
-    /// `None` - вопрос задал сам `Requirements` или спросивший его отменил.
+    /// `None` - спросивший его отменил.
     responder: Option<Responder<Requirements>>,
 }
 
@@ -74,8 +69,6 @@ struct EnvironmentReport(Option<Arc<[Requirement]>>);
 pub struct Requirements {
     /// От чего пользователь отказался: до перезапуска об этом не спрашивают.
     declined_requirements: HashSet<MissingRequirement>,
-    /// Серверы языков, которые пользователь разрешил установить.
-    allowed_servers: HashSet<&'static str>,
     report: TrackedMap<EnvironmentReport>,
     is_check_running: bool,
     /// Для каких настроек серверов и пути `git-lfs` запущена последняя проверка.
@@ -88,8 +81,6 @@ pub struct Requirements {
     /// Идущие установки по номеру.
     installations: BTreeMap<u64, (MissingRequirement, PendingQuestion)>,
     install_number: u64,
-    /// Номер открытия и язык текста, грамматику которого уже проверили.
-    checked_texts: BTreeMap<PathBuf, (u64, Option<Language>)>,
 }
 
 views_from_state! { Requirements {
@@ -106,7 +97,6 @@ impl Default for Requirements {
     fn default() -> Self {
         Requirements {
             declined_requirements: HashSet::new(),
-            allowed_servers: HashSet::new(),
             report: TrackedMap::with_initial([((), EnvironmentReport(None))]),
             is_check_running: false,
             checked_tools: None,
@@ -115,7 +105,6 @@ impl Default for Requirements {
             open_dialog: None,
             installations: BTreeMap::new(),
             install_number: 0,
-            checked_texts: BTreeMap::new(),
         }
     }
 }
@@ -207,18 +196,7 @@ impl Requirements {
                 purpose,
             }) => first_missing(requirements, &[program], *purpose),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
-                lacking_server(
-                    requirements,
-                    *language,
-                    &tools.servers,
-                    &self.allowed_servers,
-                )
-            }
-            QuestionSubject::Grammar(language) => {
-                lacking_grammar(requirements, *language).map(|name| MissingRequirement {
-                    installable: Installable::Grammar(name),
-                    purpose: Purpose::Highlight(language.title()),
-                })
+                lacking_server(requirements, *language, &tools.servers)
             }
             QuestionSubject::Terminal(..) => None,
         };
@@ -280,10 +258,6 @@ impl Requirements {
                 cx.query(query, RequirementsMsg::Browsed);
                 answer_question(question, RequirementAnswer::Declined, cx);
             }
-            (CONFIRM_BUTTON, false, Installable::Server(name)) => {
-                self.allowed_servers.insert(name);
-                self.pending_questions.push_front(question);
-            }
             (CONFIRM_BUTTON, false, _) => {
                 self.start_installation(missing_requirement, question, cx);
             }
@@ -330,9 +304,6 @@ impl Requirements {
         match result {
             InstallResult::Done => {
                 self.mark_installed(missing_requirement.installable, cx);
-                if let Installable::Grammar(_) = missing_requirement.installable {
-                    cx.send(HighlightingMsg::Restart);
-                }
                 answer_question(question, RequirementAnswer::Installed, cx);
             }
             InstallResult::Failed(error) => {
@@ -390,7 +361,7 @@ impl Requirements {
         })
     }
 
-    /// Сохраняет итог проверки и по нему разбирает вопросы и грамматики открытых текстов.
+    /// Сохраняет итог проверки и по нему разбирает вопросы.
     fn apply_report(&mut self, answer: work::Answer<Vec<Requirement>>, cx: &mut Cx<Self>) {
         self.is_check_running = false;
         self.is_report_outdated = false;
@@ -399,33 +370,7 @@ impl Requirements {
         {
             report.0 = Some(requirements.into());
         }
-        for path in cx.ids::<Text>() {
-            self.queue_grammar(path, cx);
-        }
         self.ask_next(cx);
-    }
-
-    /// Ставит в очередь вопрос о грамматике языка текста `path`, если его ещё нет.
-    fn queue_grammar(&mut self, path: &PathBuf, cx: &Cx<Self>) {
-        let Some(language) = cx.read::<Text>(path).and_then(|text| text.language()) else {
-            return;
-        };
-        let is_same_grammar = |question: &PendingQuestion| match question.subject {
-            QuestionSubject::Grammar(asked) => asked == language,
-            _ => false,
-        };
-        let active_questions = self.open_dialog.iter().chain(self.installations.values());
-        let mut questions = self
-            .pending_questions
-            .iter()
-            .chain(active_questions.map(|(_, question)| question));
-        if !questions.any(is_same_grammar) {
-            let subject = QuestionSubject::Grammar(language);
-            self.pending_questions.push_back(PendingQuestion {
-                subject,
-                responder: None,
-            });
-        }
     }
 
     /// Спросивший отменил вопрос: убирает его из очереди и закрывает его окошко. Начатая установка
@@ -457,11 +402,7 @@ impl Requirements {
 
 impl Component for Requirements {
     const ID: ComponentId = ComponentId::Requirements;
-    const WATCHES: &'static [ViewTypeId] = &[
-        ViewTypeId::Project,
-        ViewTypeId::ToolCommands,
-        ViewTypeId::Text,
-    ];
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Project, ViewTypeId::ToolCommands];
     type Msg = RequirementsMsg;
     type Event = crate::exec::Never;
 
@@ -522,21 +463,6 @@ impl Component for Requirements {
 
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         match view_id {
-            ViewId::Text(path) => {
-                let text = cx.read::<Text>(path);
-                let Some(opening) = text.map(|text| (text.opening_id, text.language())) else {
-                    self.checked_texts.remove(path);
-                    return;
-                };
-                if self.checked_texts.get(path) == Some(&opening) {
-                    return;
-                }
-                self.checked_texts.insert(path.clone(), opening);
-                if self.requirements().is_some() {
-                    self.queue_grammar(path, cx);
-                    self.ask_next(cx);
-                }
-            }
             ViewId::Project(()) if self.requirements().is_none() => self.check(cx),
             // Проверка, идущая или конченная, относится к прежним командам: начинаем новую.
             ViewId::ToolCommands(()) if self.is_check_outdated(cx) => {
@@ -548,11 +474,10 @@ impl Component for Requirements {
         }
     }
 
-    /// Итог проверки, отказы и разрешения сохраняются, а прерванная проверка начинается заново.
+    /// Итог проверки и отказы сохраняются, а прерванная проверка начинается заново.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Requirements {
             declined_requirements: std::mem::take(&mut self.declined_requirements),
-            allowed_servers: std::mem::take(&mut self.allowed_servers),
             report: std::mem::take(&mut self.report),
             checked_tools: self.checked_tools.take(),
             is_report_outdated: self.is_report_outdated,

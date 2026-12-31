@@ -4,13 +4,15 @@ use std::{fs, path::PathBuf, time::Duration};
 
 use pepe_lib::{
     format::FormatJob,
+    infra::failure::Failure,
     session::rescue_files::{WindowCopies, decode_utf8, read_all},
 };
 
 use super::*;
 use crate::{
     config::view::Language,
-    exec::work::SubscriptionSender,
+    exec::work::{Answer, SubscriptionSender},
+    highlighting::msg::{GrammarCheck, HighlightingMsg},
     system::{FileChange, InstallResult, Installable, RescuedFile, WatchEvent, store},
 };
 
@@ -318,9 +320,38 @@ impl Harness {
         std::mem::take(&mut self.system.state().read_files)
     }
 
-    /// Грамматики языка нет, пока её не установят.
+    /// Грамматики языка нет, пока набор не восстановят.
     pub fn no_grammar(&self, language: Language) {
-        self.system.state().missing_grammar = Some((language, None, false));
+        let mut state = self.system.state();
+        state.missing_grammar = Some((language, None, false));
+        state.is_grammar_set_broken = true;
+    }
+
+    /// Разбор на языке не удаётся, хотя сверка набора грамматик ничего не находит.
+    pub fn refuse_parse(&self, language: Language) {
+        self.no_grammar(language);
+        self.system.state().is_grammar_set_broken = false;
+    }
+
+    /// Набор грамматик не восстановить по этой причине.
+    pub fn refuse_grammar_restore(&self, error: Failure) {
+        self.system.state().grammar_restore_error = Some(error);
+    }
+
+    /// Набор грамматик восстановлен: прежние разборы не годятся.
+    pub fn grammars_restored(&mut self) {
+        self.system.state().is_grammar_set_broken = false;
+        let check = GrammarCheck {
+            faults: Vec::new(),
+            restoring: Some(Ok(())),
+        };
+        self.exec
+            .send(HighlightingMsg::GrammarsChecked(Answer::Fresh(check)));
+    }
+
+    /// Сколько раз восстанавливали набор грамматик.
+    pub fn grammar_restores(&self) -> usize {
+        self.system.state().grammar_restore_count
     }
 
     /// Имена файлов, разобранных с прошлого вызова, по порядку.

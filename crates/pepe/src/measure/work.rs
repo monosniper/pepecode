@@ -129,7 +129,7 @@ pub(super) fn ranking() -> Vec<Measure> {
     out
 }
 
-/// Установленные грамматики (`tools/grammars.py`): открытие файла каждого языка до конца работ -
+/// Грамматики рядом с программой: открытие файла каждого языка до конца работ -
 /// чтение, загрузка грамматики, первая подсветка, кадр. В файле Rust - код `pepe-lib`, в
 /// остальных - "x".
 pub(super) fn grammars() -> Vec<Measure> {
@@ -162,7 +162,7 @@ pub(super) fn grammars() -> Vec<Measure> {
         if !seen_grammars.insert(grammar.name) {
             continue;
         }
-        assert_grammar(grammar.name);
+        assert_grammar(grammar);
         let name = format!("грамматика {}: загрузка и первая подсветка", grammar.name);
         out.push(Measure::of(name, vec![elapsed], GRAMMAR, Percentile::P50));
     }

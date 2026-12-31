@@ -1,6 +1,6 @@
 //! Окружение редактора: внешние программы и файлы, без которых не работают его функции, и как их
 //! поставить. Системный пакет программы называет реализация системы (`package_of`), языковой сервер ставится способом из его записи в реестре,
-//! грамматика - скриптом редактора.
+//! а грамматики приходят вместе с редактором.
 
 use std::{
     fmt,
@@ -9,7 +9,7 @@ use std::{
 
 use super::{install_hint, package_of, secrets};
 use crate::{
-    lang::syntax::Language,
+    lang::{languages::GrammarRules, syntax::Language},
     lsp::registry::ServerEntry,
     text::{Phrase, UiText, shown, t},
     vcs::lfs,
@@ -34,7 +34,7 @@ pub struct Requirement {
     pub modules: Vec<usize>,
     /// Где найден; `None` - не найден.
     pub path: Option<PathBuf>,
-    /// Команда установки, а если поставить программу нечем - подсказка (`install_hint`).
+    /// Команда установки, а если поставить нечем - подсказка (`install_hint`).
     pub install: String,
 }
 
@@ -79,7 +79,7 @@ pub(super) const RUST: [&str; 2] = ["cargo", "rustup"];
 
 /// Собирает всё, что нужно редактору, и отмечает, что из этого найдено. `git_lfs` - путь программы
 /// `git-lfs` из настроек (пустой - искать её), `servers` - записи реестра языковых серверов,
-/// `find_program` ищет программу, а `find_grammar` - грамматику по имени, `is_executable`
+/// `find_program` ищет программу, а `find_grammar` - грамматику, `is_executable`
 /// проверяет, можно ли запустить файл, `file_exists` - есть ли он, `data` - каталог данных
 /// редактора с серверами и грамматиками.
 pub fn check_environment(
@@ -88,7 +88,7 @@ pub fn check_environment(
     find_program: impl Fn(&str) -> Option<PathBuf>,
     is_executable: impl Fn(&Path) -> bool,
     file_exists: impl Fn(&Path) -> bool,
-    find_grammar: impl Fn(&str) -> Option<PathBuf>,
+    find_grammar: impl Fn(&GrammarRules) -> Option<PathBuf>,
     data: &Path,
 ) -> Vec<Requirement> {
     let module = |name: &str| {
@@ -172,14 +172,14 @@ pub fn check_environment(
             install: entry.install_command(&servers_dir),
         });
     }
-    for (name, languages) in Language::grammars() {
+    for (rules, languages) in Language::grammars() {
         requirements.push(Requirement {
-            name: name.to_owned(),
+            name: rules.name.to_owned(),
             kind: Kind::Grammar,
             purpose: RequirementPurpose::Highlight(languages[0].title()),
             modules: languages.iter().map(|language| language.module()).collect(),
-            path: find_grammar(name),
-            install: "tools/grammars.py".into(),
+            path: find_grammar(rules),
+            install: t(UiText::ReinstallEditor).into(),
         });
     }
 
@@ -201,8 +201,9 @@ mod tests {
                 .then(|| PathBuf::from("/usr/bin").join(name))
         };
         let file_exists = |_: &Path| false;
-        let find_grammar =
-            |name: &str| (name == "php").then(|| PathBuf::from("/d/grammars/php.so"));
+        let find_grammar = |rules: &GrammarRules| {
+            (rules.name == "php").then(|| PathBuf::from("/d/grammars/php.so"))
+        };
 
         let servers =
             crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);

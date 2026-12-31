@@ -26,7 +26,12 @@ use std::{
 };
 
 use pepe_core::Command;
-use pepe_lib::keymap::{Bindings, key_press::press};
+use pepe_lib::{
+    config::settings::Settings,
+    keymap::{Bindings, key_press::press},
+    lang::languages::GrammarRules,
+    lsp::registry::Install,
+};
 use pepe_ui::{
     keys::KeyAction,
     measure::{self, time},
@@ -90,10 +95,10 @@ pub fn run() -> ExitCode {
     exit_code
 }
 
-/// Проверяет, что грамматика `name` установлена: без неё замер подсветки мерил бы пустую работу.
-fn assert_grammar(name: &str) {
-    if let Err(error) = pepe_lib::lang::grammars::load(name) {
-        panic!("грамматика {name}: {error}");
+/// Проверяет, что грамматика `rules` загружается: без неё замер подсветки мерил бы пустую работу.
+fn assert_grammar(rules: &GrammarRules) {
+    if let Err(error) = pepe_lib::lang::grammars::load(rules) {
+        panic!("грамматика {}: {error}", rules.name);
     }
 }
 
@@ -119,7 +124,12 @@ impl MeasuredWindow {
             focused: true,
         };
         let mut headless = HeadlessWindow::new(root.to_owned(), state.to_owned(), view);
-        headless.exec.send(ConfigMsg::Settings(Box::default()));
+        let mut settings = Box::<Settings>::default();
+        // Система настоящая: недостающие серверы она бы скачала и поставила.
+        for server in &mut settings.servers {
+            server.install = Some(Install::Nothing);
+        }
+        headless.exec.send(ConfigMsg::Settings(settings));
         let home = headless.system.home();
         headless.exec.send(ConfigMsg::SettingsPath {
             file: None,

@@ -86,8 +86,8 @@ const TYPING_DEADLINE: &str = "пауза набора";
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ServerStage {
     Idle,
-    /// Ждём ответа `Requirements`, можно ли устанавливать.
-    AwaitingPermission,
+    /// Ждём ответа `Requirements`, есть ли чем устанавливать.
+    AwaitingPrograms,
     /// Команда ищется или устанавливается.
     Providing,
     /// Сервер не установился, не начал работу или сразу упал. Его запустят вопрос о местах, другая
@@ -660,7 +660,7 @@ impl Component for Servers {
             let is_preparing = |language_module: &LanguageModule| {
                 matches!(
                     language_module.stage,
-                    ServerStage::AwaitingPermission | ServerStage::Providing
+                    ServerStage::AwaitingPrograms | ServerStage::Providing
                 )
             };
             if self.modules.get(&module).is_some_and(is_preparing) {
