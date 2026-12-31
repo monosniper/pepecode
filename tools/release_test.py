@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Проверяет сценарии выпуска и установки: tools/release.py, tools/release.sh, install.sh. Вместо
-gh, minisign и curl у release.sh - подставные программы: в сеть ничего не уходит."""
+"""Проверяет сценарии выпуска, сборки и установки: tools/release.py, tools/release.sh, install.sh,
+сборку одной грамматики в tools/grammars.py. Вместо gh, minisign и curl у release.sh - подставные программы: в сеть ничего не уходит."""
 import base64
 import fcntl
 import hashlib
@@ -52,6 +52,23 @@ class Directory(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.dir = pathlib.Path(temporary.name)
+
+
+class Grammar(Directory):
+    def test_compiler_is_taken_with_its_arguments(self):
+        source = self.dir / "source"
+        source.mkdir()
+        (source / "parser.c").write_text("int answer(void) { return ANSWER; }\n")
+        code = ("import grammars, pathlib, sys; "
+                "grammars.build('own', pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]))")
+        for compiler, reason in [("cc -DANSWER=1", None), ("env 'cc' -DANSWER=1", None),
+                                 ("нет-такого-cc -DANSWER=1", "программы нет-такого-cc нет")]:
+            result = run("python3", "-c", code, source, self.dir, cwd=ROOT / "tools",
+                         env={**os.environ, "CC": compiler, "PYTHONDONTWRITEBYTECODE": "1"})
+            library = self.dir / "own.so"
+            self.assertEqual(library.exists(), reason is None, (compiler, result.stderr))
+            self.assertIn(reason or "", result.stderr)
+            library.unlink(missing_ok=True)
 
 
 class Helper(Directory):
