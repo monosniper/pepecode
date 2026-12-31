@@ -66,9 +66,6 @@ use crate::{
     },
 };
 
-#[cfg(test)]
-pub(crate) use line::ACTS;
-
 const BACKDROP: AreaKey = AreaKey {
     component: ComponentId::Search,
     area: AreaId::Backdrop,

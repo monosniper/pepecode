@@ -179,16 +179,6 @@ const NO_REPEAT_ACTIONS: &[KeyAction] = &[
     KeyAction::FindOpen,
 ];
 
-/// Действия всех видов строки: для теста раскладки клавиш.
-#[cfg(test)]
-pub(crate) const ACTS: [&[KeyAction]; 5] = [
-    FIND_ACTIONS,
-    GREP_ACTIONS,
-    FILE_ACTIONS,
-    SYMBOL_ACTIONS,
-    FILE_SYMBOL_ACTIONS,
-];
-
 impl SearchLine {
     pub(super) fn new(
         (number, cause): (u64, OpenCause),
