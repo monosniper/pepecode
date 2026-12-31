@@ -275,6 +275,51 @@ fn save_does_not_wait_for_the_permission() {
     });
 }
 
+/// Разрешение даётся одному каталогу: файлу вне проекта, который ждал его вместе с файлом проекта,
+/// его не хватает, и о нём спрашивают отдельно.
+#[test]
+fn permission_is_asked_for_every_directory() {
+    for allows_first in [true, false] {
+        in_both_orders(FILES, |h| {
+            let outside = h.state_file("чужое/o.rs");
+            std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+            std::fs::write(&outside, original("a.rs")).unwrap();
+            let outside = outside.to_str().unwrap();
+            h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+            h.set_project_code(ProjectCode::Settings(h.path(".prettierrc.js")));
+            format_on_save(h);
+            for name in ["a.rs", outside] {
+                h.open(name, false);
+                h.key(" ");
+            }
+            // Оба файла записываются, пока вопроса ещё нет.
+            h.key("Ctrl+S");
+            h.ask_open("a.rs", false);
+            h.key("Ctrl+S");
+            h.settle();
+            assert!(h.format_jobs().is_empty(), "ещё не разрешено");
+            let formatted_names = |h: &Harness| -> Vec<&str> {
+                let is_formatted = |name: &&str| h.text(name) == FORMATTED;
+
+                ["a.rs", outside].into_iter().filter(is_formatted).collect()
+            };
+            let button = match allows_first {
+                true => UiText::ProjectProgramAllow,
+                false => UiText::ProjectProgramRefuse,
+            };
+            h.click_label(&MODAL, t(button));
+            h.settle();
+            let first_names = formatted_names(h);
+            assert_eq!(first_names.len(), usize::from(allows_first));
+            assert!(h.is_visible(&MODAL), "о втором каталоге спрашивают");
+            h.click_label(&MODAL, t(UiText::ProjectProgramAllow));
+            h.settle();
+            assert_eq!(formatted_names(h).len(), 1 + first_names.len());
+            assert!(!h.is_visible(&MODAL));
+        });
+    }
+}
+
 /// Уже отформатированный текст не меняется, и отменять нечего.
 #[test]
 fn formatted_text_stays_untouched() {

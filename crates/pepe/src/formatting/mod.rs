@@ -125,6 +125,8 @@ pub struct Formatting {
     notes_after_save: BTreeMap<PathBuf, Failure>,
     /// Что отформатировать, когда пользователь решит, запускать ли программы проекта.
     awaited_formats: Vec<AwaitedFormat>,
+    /// Каталог, о котором открыт вопрос.
+    asked_directory: Option<PathBuf>,
 }
 
 views_from_state! { Formatting {} }
@@ -173,12 +175,13 @@ impl Formatting {
     }
 
     /// Форматирует текст `path` или его строки `lines`. `permission` - только что решённое, запускать
-    /// ли программы проекта: оно запоминается.
+    /// ли программы проекта: оно запоминается. Относится оно только к названному с ним
+    /// каталогу.
     fn start(
         &mut self,
         path: &PathBuf,
         lines: Option<Range<usize>>,
-        (purpose, permission): (Purpose, Option<bool>),
+        (purpose, permission): (Purpose, Option<(PathBuf, bool)>),
         cx: &mut Cx<Self>,
     ) {
         let Some(text) = cx.read::<Text>(path) else {
@@ -239,10 +242,12 @@ impl Formatting {
         let query = Query::new(WorkQueue::Programs, move |system| {
             if let Some(code) = system.project_code(&job) {
                 let directory = job.trusted_directory();
-                if let Some(is_allowed) = permission {
+                let new_decision = (permission.as_ref())
+                    .and_then(|(owner, is_allowed)| (owner == directory).then_some(*is_allowed));
+                if let Some(is_allowed) = new_decision {
                     permissions::store(system, directory, is_allowed);
                 }
-                let decision = permission.or_else(|| {
+                let decision = new_decision.or_else(|| {
                     let stored = permissions::stored(system, directory);
                     // Прежний отказ не даёт форматировать совсем: команда спрашивает снова, иначе
                     // его было бы не отменить.
@@ -252,7 +257,11 @@ impl Formatting {
                 });
                 match decision {
                     Some(is_allowed) => job.runs_project_programs = is_allowed,
-                    None => return Ok(ProgramAnswer::NeedsPermission(code)),
+                    None => {
+                        let directory = directory.to_owned();
+
+                        return Ok(ProgramAnswer::NeedsPermission { code, directory });
+                    }
                 }
             }
             let formatted = system.format(&job)?;
@@ -424,8 +433,8 @@ impl Formatting {
         };
         let edits = match result {
             Ok(ProgramAnswer::Edits(edits)) => edits,
-            Ok(ProgramAnswer::NeedsPermission(code)) => {
-                return self.ask_permission((path, run), &code, cx);
+            Ok(ProgramAnswer::NeedsPermission { code, directory }) => {
+                return self.await_permission((path, run), (code, directory), cx);
             }
             Err(error) => return self.refuse(&path, &run, Refusal::Failed(error), cx),
         };
@@ -463,25 +472,17 @@ impl Formatting {
         }
     }
 
-    /// Спрашивает, исполнять ли код проекта `code`. Запись файла ответа не ждёт: он пишется как есть,
-    /// а после ответа форматируется и пишется снова.
-    fn ask_permission(
+    /// Форматирование ждёт решения, исполнять ли код `code` проекта `directory`. Запись файла ответа
+    /// не ждёт: он пишется как есть, а после ответа форматируется и пишется снова.
+    fn await_permission(
         &mut self,
         (path, run): (PathBuf, Run),
-        code: &ProjectCode,
+        (code, directory): (ProjectCode, PathBuf),
         cx: &mut Cx<Self>,
     ) {
-        let (title, text, not_allowed) = match code {
-            ProjectCode::Program(_) => (
-                UiText::ProjectProgramTitle,
-                UiText::ProjectProgramText,
-                UiText::ProjectProgramNotAllowed,
-            ),
-            ProjectCode::Settings(_) => (
-                UiText::ProjectSettingsTitle,
-                UiText::ProjectSettingsText,
-                UiText::ProjectSettingsNotAllowed,
-            ),
+        let not_allowed = match code {
+            ProjectCode::Program(_) => UiText::ProjectProgramNotAllowed,
+            ProjectCode::Settings(_) => UiText::ProjectSettingsNotAllowed,
         };
         let is_save = matches!(run.purpose, Purpose::Save(_));
         if is_save {
@@ -493,7 +494,29 @@ impl Formatting {
             path,
             lines: run.lines,
             is_save,
+            code,
+            directory: directory.clone(),
         });
+        // О другом каталоге спросят после ответа.
+        if (self.asked_directory.as_ref()).is_none_or(|asked| *asked == directory) {
+            self.ask_permission(cx);
+        }
+    }
+
+    /// Спрашивает, исполнять ли код проекта, которого ждёт форматирование. Разрешение даётся одному
+    /// каталогу, поэтому о другом спрашивают, когда об этом уже решено.
+    fn ask_permission(&mut self, cx: &mut Cx<Self>) {
+        let is_asked = |awaited: &&AwaitedFormat| {
+            (self.asked_directory.as_ref()).is_none_or(|asked| *asked == awaited.directory)
+        };
+        let Some(awaited) = self.awaited_formats.iter().rfind(is_asked) else {
+            return;
+        };
+        let code = &awaited.code;
+        let (title, text) = match code {
+            ProjectCode::Program(_) => (UiText::ProjectProgramTitle, UiText::ProjectProgramText),
+            ProjectCode::Settings(_) => (UiText::ProjectSettingsTitle, UiText::ProjectSettingsText),
+        };
         let root = cx.views().project();
         let shown_path = root.and_then(|root| code.path().strip_prefix(root).ok());
         let question = PopupQuestion {
@@ -509,6 +532,7 @@ impl Formatting {
             warning: true,
             ..PopupQuestion::default()
         };
+        self.asked_directory = Some(awaited.directory.clone());
         cx.ask::<Popup>(
             PopupRequest::Question(question),
             PERMISSION,
@@ -516,20 +540,35 @@ impl Formatting {
         );
     }
 
-    /// Решено, исполнять ли код проекта: форматируется всё, что этого ждало. Без решения не
-    /// меняется ничего, и в следующий раз вопрос задаётся снова.
+    /// Решено, исполнять ли код проекта, о котором спрашивали: форматируется всё, что ждало этого
+    /// решения. Без решения не меняется ничего, и в следующий раз вопрос задаётся снова. Следом
+    /// спрашивают о другом проекте, если форматирование ждёт и его.
     fn permission_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
+        let Some(directory) = self.asked_directory.take() else {
+            return;
+        };
         let awaited_formats = std::mem::take(&mut self.awaited_formats);
         let permission = match reply {
-            Reply::Answered(PopupAnswer::Button { option: ALLOW, .. }) => true,
-            Reply::Answered(PopupAnswer::Button { option: REFUSE, .. }) => false,
+            Reply::Answered(PopupAnswer::Button { option, .. }) => match option {
+                ALLOW => Some(true),
+                REFUSE => Some(false),
+                _ => None,
+            },
             _ => return,
+        };
+        let (decided_formats, other_formats): (Vec<_>, Vec<_>) =
+            (awaited_formats.into_iter()).partition(|awaited| awaited.directory == directory);
+        self.awaited_formats = other_formats;
+        self.ask_permission(cx);
+        let Some(is_allowed) = permission else {
+            return;
         };
         for AwaitedFormat {
             path,
             lines,
             is_save,
-        } in awaited_formats
+            ..
+        } in decided_formats
         {
             if edit_refusal(&path, &cx.views()).is_some() {
                 continue;
@@ -538,7 +577,12 @@ impl Formatting {
                 true => Purpose::Save(Overwrite::default()),
                 false => Purpose::Asked,
             };
-            self.start(&path, lines, (purpose, Some(permission)), cx);
+            self.start(
+                &path,
+                lines,
+                (purpose, Some((directory.clone(), is_allowed))),
+                cx,
+            );
         }
     }
 

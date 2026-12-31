@@ -14,8 +14,12 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum ProgramAnswer {
     Edits(TextEdits),
-    /// Форматирование исполнило бы код проекта, а можно ли это, пользователь не решил.
-    NeedsPermission(ProjectCode),
+    /// Форматирование исполнило бы код проекта с каталогом `directory`, а можно ли это,
+    /// пользователь не решил.
+    NeedsPermission {
+        code: ProjectCode,
+        directory: PathBuf,
+    },
 }
 
 /// Форматирование, которое ждёт разрешения запускать программу проекта.
@@ -25,6 +29,9 @@ pub struct AwaitedFormat {
     pub lines: Option<Range<usize>>,
     /// Файл записывают: после форматирования он пишется ещё раз.
     pub is_save: bool,
+    /// Что исполнилось бы и каталог проекта, которому нужно разрешение.
+    pub code: ProjectCode,
+    pub directory: PathBuf,
 }
 
 #[derive(Debug)]
