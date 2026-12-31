@@ -40,7 +40,7 @@ use pepe_lib::{
         app_version::AppVersion, changelog, local_time::LocalTime,
     },
     vcs::{
-        connections, git, merge_requests,
+        commands, connections, git, merge_requests,
         objects::Objects,
         remotes::RemoteBranch,
         review_copies, status, tokens,
@@ -497,19 +497,12 @@ impl System for RealSystem {
     }
 
     fn checkout(&self, root: &Path, name: &str, remote: Option<&str>) -> Result<(), Failure> {
-        let run =
-            |arguments: &[&str]| user_command::call_for_user(root, arguments, CHECKOUT_TIMEOUT);
-        let result = match remote {
-            Some(remote) => {
-                let branch = RemoteBranch::new(remote, name);
-
-                run(&["checkout", "-b", name, "--track", &branch.to_string()])
-            }
-            // Без `--` имя удалённой ветки, которое совпало с файлом, вернуло бы файл из индекса.
-            None => run(&["checkout", name, "--"]),
+        let command = match remote {
+            Some(remote) => commands::track_branch(&RemoteBranch::new(remote, name)),
+            None => commands::switch_branch(name),
         };
 
-        result.map(drop)
+        user_command::call(root, &command, CHECKOUT_TIMEOUT).map(drop)
     }
 
     fn request_info(

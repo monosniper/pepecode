@@ -1,7 +1,7 @@
 //! Команды git, о которых просит пользователь: что они меняют и какие пути, ветки и сообщения
 //! получают. Исполняет их `user_command`.
 
-use super::{args::GitArgs, path::RepoPath};
+use super::{args::GitArgs, path::RepoPath, remotes::RemoteBranch, repository::Operation};
 
 /// Добавляет файлы в индекс такими, какие они на диске, вместе с удалёнными.
 pub fn stage<'a>(paths: impl IntoIterator<Item = &'a RepoPath>) -> GitArgs {
@@ -26,6 +26,20 @@ pub fn restore_worktree<'a>(
     let args = GitArgs::new("restore").word(format!("--source={commit}"));
 
     args.option("--worktree").paths(paths)
+}
+
+/// Возвращает файлы и в индексе, и на диске к коммиту `commit`.
+pub fn restore_at<'a>(commit: &str, paths: impl IntoIterator<Item = &'a RepoPath>) -> GitArgs {
+    let args = GitArgs::new("restore").word(format!("--source={commit}"));
+
+    args.options(&["--staged", "--worktree"]).paths(paths)
+}
+
+/// Записывает в индекс файлы такими, какие они на диске; удалённые из него пропадают.
+pub fn index_as_on_disk<'a>(paths: impl IntoIterator<Item = &'a RepoPath>) -> GitArgs {
+    let args = GitArgs::new("update-index").options(&["--add", "--remove", "--replace"]);
+
+    args.names_in_input(paths)
 }
 
 /// Удаляет файлы и из индекса, и с диска.
@@ -68,15 +82,151 @@ pub fn undo_commit(has_parent: bool) -> GitArgs {
     }
 }
 
+/// Отправляет ветку в одноимённую на сервере и делает её парой. С `expected` заменяет ту, если она
+/// всё ещё на этом коммите.
+pub fn push(target: &RemoteBranch, expected: Option<&str>) -> GitArgs {
+    let RemoteBranch { remote, name } = target;
+    let args = GitArgs::new("push").options(&["--progress", "-u"]);
+    let args = match expected {
+        Some(commit) => args.word(format!("--force-with-lease=refs/heads/{name}:{commit}")),
+        None => args,
+    };
+
+    args.word(remote)
+        .word(format!("refs/heads/{name}:refs/heads/{name}"))
+}
+
+/// Загружает ветки удалённого `remote`.
+pub fn fetch(remote: &str) -> GitArgs {
+    fetch_args().word(remote)
+}
+
+/// Загружает ветки удалённого `remote` и забывает удалённые на нём.
+pub fn fetch_with_deletions(remote: &str) -> GitArgs {
+    fetch_args().option("--prune").word(remote)
+}
+
+/// Загружает одну ветку сервера вместе с метками её коммитов или без них.
+pub fn fetch_branch(branch: &RemoteBranch, has_tags: bool) -> GitArgs {
+    let args = match has_tags {
+        true => fetch_args(),
+        false => fetch_args().option("--no-tags"),
+    };
+
+    args.word(&branch.remote).word(branch.refspec())
+}
+
+fn fetch_args() -> GitArgs {
+    GitArgs::new("fetch").option("--progress")
+}
+
+/// Сливает `revision` в текущую ветку; без `message` сообщение пишет сам git.
+pub fn merge(revision: &str, message: Option<&str>) -> GitArgs {
+    let args = GitArgs::new("merge").option("--no-edit");
+    let args = match message {
+        Some(message) => args.option("-m").word(message),
+        None => args,
+    };
+
+    args.revisions(&[revision])
+}
+
+/// Перематывает текущую ветку на `revision`.
+pub fn fast_forward(revision: &str) -> GitArgs {
+    let args = GitArgs::new("merge").options(&["--ff-only", "-q"]);
+
+    args.revisions(&[revision])
+}
+
+/// Повторяет коммит `commit` в текущей ветке, даже если он пуст.
+pub fn cherry_pick(commit: &str) -> GitArgs {
+    let args = GitArgs::new("cherry-pick").option("--allow-empty");
+
+    args.revisions(&[commit])
+}
+
+/// Отменяет коммит `commit` новым коммитом.
+pub fn revert(commit: &str) -> GitArgs {
+    let args = GitArgs::new("revert").option("--no-edit");
+
+    args.revisions(&[commit])
+}
+
+/// Пропускает коммит, на котором остановилось действие `operation`.
+pub fn skip(operation: Operation) -> GitArgs {
+    GitArgs::new(operation.subcommand()).option("--skip")
+}
+
+/// Прерывает действие `operation` и возвращает всё как было.
+pub fn abort(operation: Operation) -> GitArgs {
+    GitArgs::new(operation.subcommand()).option("--abort")
+}
+
+/// Откладывает правки рабочей копии вместе с новыми файлами под подписью `message`.
+pub fn stash(message: &str) -> GitArgs {
+    let options = ["push", "-q", "--include-untracked", "-m"];
+
+    GitArgs::new("stash").options(&options).word(message)
+}
+
+/// Возвращает отложенные правки `stash`, а без имени - последние.
+pub fn return_stash(stash: Option<&str>) -> GitArgs {
+    let args = GitArgs::new("stash").options(&["pop", "-q", "--index"]);
+
+    stash.into_iter().fold(args, GitArgs::word)
+}
+
+/// Заводит ветку `name` на коммите `start`; с `switches` переходит на неё.
+pub fn create_branch(name: &str, start: &str, switches: bool) -> GitArgs {
+    match switches {
+        true => GitArgs::new("checkout")
+            .options(&["-q", "--no-track", "-b"])
+            .word(name)
+            .revisions(&[start]),
+        false => GitArgs::new("branch")
+            .option("--no-track")
+            .revisions(&[name, start]),
+    }
+}
+
+/// Переходит на свою ветку `name`.
+pub fn switch_branch(name: &str) -> GitArgs {
+    // Без `--` имя удалённой ветки, которое совпало с файлом, вернуло бы файл из индекса.
+    GitArgs::new("checkout").revisions(&[name]).without_paths()
+}
+
+/// Заводит свою ветку, которая следит за веткой сервера `branch`, и переходит на неё.
+pub fn track_branch(branch: &RemoteBranch) -> GitArgs {
+    let args = GitArgs::new("checkout").options(&["--track", "-b"]);
+
+    args.word(&branch.name).revisions(&[&branch.to_string()])
+}
+
+pub fn rename_branch(old_name: &str, name: &str) -> GitArgs {
+    let args = GitArgs::new("branch").option("-m");
+
+    args.revisions(&[old_name, name])
+}
+
+/// Удаляет ветку, даже если её коммитов нет в других.
+pub fn delete_branch(name: &str) -> GitArgs {
+    let args = GitArgs::new("branch").options(&["-q", "-D"]);
+
+    args.revisions(&[name])
+}
+
 #[cfg(test)]
 mod tests {
     use std::{fs, slice};
 
     use super::*;
     use crate::{
-        infra::util::write_program,
+        infra::{process::LOCAL_TIMEOUT, util::write_program},
         vcs::{
-            test_repository::{ODD_NAMES, OddRepository, git, git_line, odd_path, text_of},
+            git as git_program, queries,
+            test_repository::{
+                ODD_NAMES, OddRepository, git, git_line, odd_path, odd_paths, text_of,
+            },
             user_command::{Observer, USER_TIMEOUT, UserResult, execute_for_user},
         },
     };
@@ -156,5 +306,66 @@ mod tests {
         done(&repository, undo_commit(true));
         let expected = [b"a.txt", &b"x.rs"[..]].map(odd_path);
         assert_eq!(staged(&repository), expected);
+    }
+
+    /// Ветку с именем на `-` git не заводит, но она бывает на сервере и остаётся после чужих
+    /// программ: ни одна команда и ни один вопрос не принимают её за ключ.
+    #[test]
+    fn branch_named_like_an_option_is_a_branch() {
+        let repository = OddRepository::new("commands-branch");
+        let root = &repository.root;
+        let line = |arguments: &[&str]| git_line(root, arguments);
+        let first = line(&["rev-parse", "HEAD"]);
+        repository.edit_all("правка");
+        let second = repository.commit("второй");
+        for reference in ["refs/heads/-x", "refs/remotes/origin/-x"] {
+            line(&["update-ref", reference, &first]);
+        }
+        let branch = RemoteBranch::new("origin", "-x");
+        let ask = |query| git_program::answer(root, &query, LOCAL_TIMEOUT).unwrap();
+        for name in ["-x", &branch.to_string(), &branch.reference()] {
+            assert_eq!(ask(queries::commit(name)), first, "{name}");
+            assert_eq!(ask(queries::merge_base("HEAD", name)), first, "{name}");
+            let distance = git_program::answer(root, &queries::distance(name), LOCAL_TIMEOUT);
+            assert_eq!(distance, Ok((1, 0)), "{name}");
+        }
+        let commits = queries::last_commits("-x", 5);
+        let commits = git_program::answer(root, &commits, LOCAL_TIMEOUT).unwrap();
+        assert_eq!(commits[0].hash, first);
+
+        done(&repository, create_branch("y", "-x", false));
+        done(&repository, create_branch("z", "refs/heads/-x", true));
+        assert_eq!(line(&["rev-parse", "HEAD"]), first);
+        done(&repository, create_branch("w", &second, false));
+        done(&repository, switch_branch("main"));
+        done(&repository, merge("-x", None));
+        done(&repository, fast_forward("origin/-x"));
+        done(&repository, rename_branch("-x", "x"));
+        done(&repository, delete_branch("x"));
+        let left = git_program::answer(root, &queries::local_branches(), LOCAL_TIMEOUT).unwrap();
+        let mut left: Vec<String> = left.into_iter().map(|branch| branch.name).collect();
+        left.sort();
+        assert_eq!(left, ["main", "w", "y", "z"]);
+    }
+
+    /// Прерванная перемотка: в индекс уходят только названные файлы, а не похожие на их имена.
+    #[test]
+    fn interrupted_update_is_finished_by_the_named_files() {
+        let repository = OddRepository::new("commands-update");
+        let first = git_line(&repository.root, &["rev-parse", "HEAD"]);
+        repository.edit_all("правка");
+        let second = repository.commit("второй");
+        let changes = queries::tree_changes(&first, &second);
+        let changes = git_program::answer(&repository.root, &changes, LOCAL_TIMEOUT).unwrap();
+        assert_eq!(changes.into_keys().collect::<Vec<_>>(), odd_paths());
+        git(&repository.root, &["reset", "-q", "--hard", &first]);
+        let names = [&b"*.rs"[..], b"-n", b"a\nb.txt", b"\xff\xfe/\xd1\x84.txt"];
+        let mut paths = names.map(odd_path);
+        paths.sort();
+        done(&repository, restore_at(&second, &paths));
+        assert_eq!(staged(&repository), paths);
+        git(&repository.root, &["reset", "-q"]);
+        done(&repository, index_as_on_disk(&paths));
+        assert_eq!(staged(&repository), paths);
     }
 }

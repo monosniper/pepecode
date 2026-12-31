@@ -609,6 +609,7 @@ define_texts! {
     NothingToPush,
     NothingToUpdate,
     NoCurrentBranch,
+    BranchNotUtf8,
     DivergedTitle,
     MergeFromServer,
     OperationStopped,

@@ -31,7 +31,7 @@ use pepe_lib::{
         requirements::{self as installation, InstallResult},
         secrets,
     },
-    vcs::queries,
+    vcs::{queries, repository::CurrentBranch},
 };
 use pepe_ui::{
     draw::{
@@ -662,6 +662,7 @@ impl SettingsScreen {
         };
         let query = Query::new(WorkQueue::Programs, move |system| {
             let branch = system.ask_git(&root, &queries::current_branch(), LOCAL_TIMEOUT);
+            let branch = branch.ok().and_then(CurrentBranch::name);
             let remotes = system.ask_git(&root, &queries::remotes(), LOCAL_TIMEOUT);
             let remotes = remotes.unwrap_or_default();
             let url = queries::remote_url(remotes.of(&branch.unwrap_or_default()));

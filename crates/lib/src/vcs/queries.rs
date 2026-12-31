@@ -3,6 +3,8 @@
 
 use std::{collections::BTreeMap, ops::Range, path::PathBuf};
 
+use pepe_core::shown_name;
+
 use super::{
     args::GitArgs,
     history::{self, FileCommit},
@@ -10,8 +12,10 @@ use super::{
     path::RepoPath,
     points::{self, SavedPoint},
     remotes::{RemoteBranch, Remotes},
+    repository::{self, Commit, CurrentBranch, LocalBranch},
     status::{self, FileChange, LineTotals, StatusEntry},
     submodules::{self, SubmoduleSettings},
+    unfinished_update::{self, TreeChanges},
 };
 use crate::{
     infra::failure::Failure,
@@ -58,10 +62,60 @@ fn word(args: GitArgs) -> Query<String> {
 }
 
 /// Ветка, на которой стоит HEAD, без `refs/heads/`. Если он стоит на коммите, git отказывает молча.
-pub fn current_branch() -> Query<String> {
+pub fn current_branch() -> Query<CurrentBranch> {
     let args = GitArgs::new("symbolic-ref").options(&["--short", "-q", "HEAD"]);
 
-    word(args)
+    Query::new(args, |output| {
+        let name = output.bytes().trim_ascii_end();
+
+        Some(match std::str::from_utf8(name) {
+            Ok(name) => CurrentBranch::Named(name.to_owned()),
+            Err(_) => CurrentBranch::NotUtf8(shown_name(name).into_owned()),
+        })
+    })
+}
+
+/// Локальные ветки, от свежих к старым.
+pub fn local_branches() -> Query<Vec<LocalBranch>> {
+    let options = ["--sort=-committerdate", repository::LOCAL_BRANCH_FORMAT];
+    let args = GitArgs::new("for-each-ref").options(&options);
+
+    Query::new(args.option("refs/heads"), |output| {
+        Some(repository::local_branches(output))
+    })
+}
+
+/// Ветка, на которую сервер `remote` указывает сам. Если он не указывает ни на какую, git
+/// отказывает молча.
+pub fn pointed_branch(remote: &str) -> Query<Option<RemoteBranch>> {
+    let head = RemoteBranch::new(remote, "HEAD").reference();
+    let args = GitArgs::new("symbolic-ref")
+        .option("-q")
+        .revisions(&[&head]);
+
+    remote_branch(args, remote)
+}
+
+/// Ветка `main` сервера `remote`, а без неё - `master`.
+pub fn usual_main_branch(remote: &str) -> Query<Option<RemoteBranch>> {
+    let args = GitArgs::new("for-each-ref").options(&["--count=1", "--format=%(refname)"]);
+    let reference = |name| RemoteBranch::new(remote, name).reference();
+
+    remote_branch(
+        args.word(reference("main")).word(reference("master")),
+        remote,
+    )
+}
+
+/// Ветка сервера `remote`, чью ссылку называет команда `args`.
+fn remote_branch(args: GitArgs, remote: &str) -> Query<Option<RemoteBranch>> {
+    let remote = remote.to_owned();
+
+    Query::new(args, move |output| {
+        let reference = output.references().next();
+
+        Some(reference.and_then(|it| RemoteBranch::of_reference(&remote, it)))
+    })
 }
 
 /// Хеш, на который указывает `revision`. Когда его нет, git отказывает молча
@@ -70,6 +124,34 @@ pub fn commit(revision: &str) -> Query<String> {
     let args = GitArgs::new("rev-parse").options(&["-q", "--verify"]);
 
     word(args.revisions(&[revision]))
+}
+
+/// Короткий хеш, на который указывает `revision`.
+pub fn short_commit(revision: &str) -> Query<String> {
+    let args = GitArgs::new("rev-parse").options(&["-q", "--verify", "--short"]);
+
+    word(args.revisions(&[revision]))
+}
+
+/// Стоял ли коммит `old` среди предков `new`: если нет, git отказывает.
+pub fn is_ancestor(old: &str, new: &str) -> Query<()> {
+    let args = GitArgs::new("merge-base").option("--is-ancestor");
+
+    Query::new(args.revisions(&[old, new]), |_| Some(()))
+}
+
+/// Совпадает ли индекс с последним коммитом: если нет, git отказывает.
+pub fn is_index_committed() -> Query<()> {
+    let args = GitArgs::new("diff").options(&["--cached", "--quiet", "HEAD"]);
+
+    Query::new(args.without_paths(), |_| Some(()))
+}
+
+/// Есть ли в рабочей копии правки или новые файлы.
+pub fn is_changed() -> Query<bool> {
+    let args = GitArgs::new("status").options(&["--porcelain", "--no-renames", "-z"]);
+
+    Query::new(args, |output| Some(!output.is_empty()))
 }
 
 /// Общий предок двух ревизий; без него git отказывает молча.
@@ -407,6 +489,102 @@ pub fn new_commits(head: &str, base: &str, old_head: &str) -> Query<Vec<FileComm
     })
 }
 
+/// Сколько коммитов есть только в HEAD и только в `revision`.
+pub fn distance(revision: &str) -> Query<(usize, usize)> {
+    let args = GitArgs::new("rev-list").options(&["--left-right", "--count"]);
+    let args = args.revisions(&[&format!("HEAD...{revision}")]);
+
+    Query::new(args.without_paths(), |output| {
+        let (own, other) = output.line()?.split_once('\t')?;
+
+        Some((own.parse().ok()?, other.parse().ok()?))
+    })
+}
+
+/// Сколько коммитов в `range`.
+pub fn commit_count(range: &str) -> Query<usize> {
+    let args = count_args().revisions(&[range]).without_paths();
+
+    Query::new(args, count)
+}
+
+/// Сколько коммитов HEAD нет ни в одной ветке удалённого `remote`.
+pub fn unsent_count(remote: &str) -> Query<usize> {
+    Query::new(history::unsent(count_args(), remote), count)
+}
+
+/// Сколько коммитов своей ветки `name` нет ни в одной другой, своей или с сервера.
+pub fn unique_count(name: &str) -> Query<usize> {
+    let args = count_args().word(format!("refs/heads/{name}"));
+    let args = args.option("--not").word(format!("--exclude={name}"));
+
+    Query::new(args.options(&["--branches", "--remotes"]), count)
+}
+
+fn count_args() -> GitArgs {
+    GitArgs::new("rev-list").option("--count")
+}
+
+fn count(output: &GitOutput) -> Option<usize> {
+    output.line()?.parse().ok()
+}
+
+/// Последние коммиты из `range`, не больше `count`: новые первыми.
+pub fn last_commits(range: &str, count: usize) -> Query<Vec<Commit>> {
+    listed_commits(history::last_commits_args(range, count))
+}
+
+/// Последние коммиты HEAD, которых нет ни в одной ветке удалённого `remote`, не больше `count`.
+pub fn unsent_commits(remote: &str, count: usize) -> Query<Vec<Commit>> {
+    listed_commits(history::unsent_commits_args(remote, count))
+}
+
+fn listed_commits(args: GitArgs) -> Query<Vec<Commit>> {
+    Query::new(args, |output| {
+        let commits = history::commits(output).into_iter();
+
+        Some(commits.map(|commit| commit.commit).collect())
+    })
+}
+
+/// Коммиты, на которых ссылка `reference` стояла последние `count` раз. Без журнала ссылки git их не
+/// знает.
+pub fn former_commits(reference: &str, count: usize) -> Query<Vec<String>> {
+    let args = GitArgs::new("log").options(&["-g", "--format=%H"]);
+    let args = args.word(format!("-n{count}")).revisions(&[reference]);
+
+    Query::new(args.without_paths(), |output| {
+        Some(output.references().map(str::to_owned).collect())
+    })
+}
+
+/// Чем отличается дерево `new` от `old`.
+pub fn tree_changes(old: &str, new: &str) -> Query<TreeChanges> {
+    let options = ["-r", "-z", "--raw", "--no-renames", "--no-abbrev"];
+    let args = GitArgs::new("diff-tree").options(&options);
+
+    Query::new(args.revisions(&[old, new]), |output| {
+        Some(unfinished_update::tree_changes(output))
+    })
+}
+
+/// Записи `git stash`, новые первыми: имя и заголовок.
+pub fn stashes() -> Query<Vec<(String, String)>> {
+    let args = GitArgs::new("stash").options(&["list", "-z", "--format=%gd%x00%gs"]);
+
+    Query::new(args, |output| {
+        let fields: Vec<&[u8]> = output.records().collect();
+        let word = |field: &[u8]| String::from_utf8_lossy(field).into_owned();
+        let stashes = fields.as_chunks().0.iter();
+
+        Some(
+            stashes
+                .map(|[name, title]| (word(name), word(title)))
+                .collect(),
+        )
+    })
+}
+
 /// Новые файлы рабочей копии, которых git не игнорирует; `None` - в ней есть и другие правки.
 pub(super) fn untracked_only() -> Query<Option<Vec<RepoPath>>> {
     let args = GitArgs::new("status").options(&["--porcelain", "-z", "--untracked-files=all"]);
@@ -457,9 +635,18 @@ mod tests {
 
     #[test]
     fn answer_that_is_not_understood_is_a_failure() {
-        let query = current_branch();
+        let query = remote_url("origin");
         let failure = query.parse(&b"\xff\n".to_vec().into()).unwrap_err();
-        assert!(failure.to_string().contains("git symbolic-ref"));
-        assert_eq!(query.parse(&b"main\n".to_vec().into()), Ok("main".into()));
+        assert!(failure.to_string().contains("git remote"));
+        assert_eq!(query.parse(&b"/s\n".to_vec().into()), Ok("/s".into()));
+    }
+
+    #[test]
+    fn branch_not_in_utf8_is_known_but_not_named() {
+        let branch = |output: &[u8]| current_branch().parse(&output.to_vec().into()).unwrap();
+        assert_eq!(branch(b"main\n").name(), Some("main".into()));
+        let odd_branch = branch(b"x\xff\n");
+        assert_eq!(odd_branch, CurrentBranch::NotUtf8(shown_name(b"x\xff")));
+        assert_eq!(odd_branch.name(), None);
     }
 }

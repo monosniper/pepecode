@@ -9,22 +9,8 @@ use crate::{
     infra::failure::Failure,
     platform::running_commands,
     text::{Phrase, UiText, shown},
-    vcs::git,
+    vcs::{git, output::GitOutput, path::RepoPath},
 };
-
-/// Аргументы команды, которая сравнивает деревья `old` и `new`; вывод разбирает `tree_changes`.
-pub fn tree_changes_command<'a>(old: &'a str, new: &'a str) -> [&'a str; 8] {
-    [
-        "diff-tree",
-        "-r",
-        "-z",
-        "--raw",
-        "--no-renames",
-        "--no-abbrev",
-        old,
-        new,
-    ]
-}
 
 /// Файл в дереве git: права и хеш содержимого.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,15 +20,17 @@ pub struct TreeFile {
 }
 
 /// Файлы, которые различаются в двух деревьях, и каковы они в новом; `None` - там файла нет.
-pub type TreeChanges = BTreeMap<String, Option<TreeFile>>;
+pub type TreeChanges = BTreeMap<RepoPath, Option<TreeFile>>;
 
 /// Права, которыми git обозначает отсутствие файла.
 const NO_FILE: &str = "000000";
 
-pub fn tree_changes(output: &str) -> TreeChanges {
-    let mut fields = output.split_terminator('\0');
+/// Отличия деревьев из вывода `git diff-tree --raw -z`.
+pub(super) fn tree_changes(output: &GitOutput) -> TreeChanges {
+    let mut fields = output.records();
     let mut changes = TreeChanges::new();
     while let (Some(versions), Some(path)) = (fields.next(), fields.next()) {
+        let versions = String::from_utf8_lossy(versions);
         let mut versions = versions.split(' ');
         let (Some(mode), Some(hash)) = (versions.nth(1), versions.nth(1)) else {
             continue;
@@ -51,7 +39,9 @@ pub fn tree_changes(output: &str) -> TreeChanges {
             mode: mode.to_owned(),
             hash: hash.to_owned(),
         });
-        changes.insert(path.to_owned(), file);
+        if let Some(path) = RepoPath::from_git(path) {
+            changes.insert(path, file);
+        }
     }
 
     changes
@@ -61,12 +51,12 @@ pub fn tree_changes(output: &str) -> TreeChanges {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UpdateProgress {
     /// Файлы, которые уже такие, как в новом коммите.
-    pub written: Vec<String>,
+    pub written: Vec<RepoPath>,
     /// Файлы, на которых запись оборвалась: прежний удалён, а новый не записан или записан не до
     /// конца. Своего содержимого в них нет.
-    pub cut_off: Vec<String>,
+    pub cut_off: Vec<RepoPath>,
     /// Файлы, которые меняет обновление, но в них не прежняя и не новая версия.
-    pub foreign: Vec<String>,
+    pub foreign: Vec<RepoPath>,
     /// Сколько файлов изменено помимо обновления: оно их не касается.
     pub untouched_count: usize,
     /// Сколько файлов меняет обновление.
@@ -138,7 +128,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::infra::util::TempDir;
+    use crate::{infra::util::TempDir, vcs::test_repository::odd_path};
 
     /// Замок убитой команды убирается, а пока git в рабочей копии работает - нет. Служебный
     /// процесс чтения объектов замков не держит.
@@ -188,7 +178,7 @@ mod tests {
         let files = files.iter().map(|&(path, hash)| {
             let file = (!hash.is_empty()).then(|| file(hash));
 
-            (path.to_owned(), file)
+            (RepoPath::from(path), file)
         });
 
         files.collect()
@@ -197,19 +187,19 @@ mod tests {
     #[test]
     fn raw_difference_is_read_with_deleted_files() {
         let (old, new, none) = ("a".repeat(40), "b".repeat(40), "0".repeat(40));
-        let output = format!(
-            ":100644 100755 {old} {new} M\0один два.txt\0:100644 000000 {old} {none} D\0нет\0"
-        );
+        let start = format!(":100644 100755 {old} {new} M\0");
+        let end = format!("\0:100644 000000 {old} {none} D\0нет\0");
+        let output = [start.as_bytes(), b"\xff\n.txt", end.as_bytes()].concat();
         let changed = TreeFile {
             mode: "100755".into(),
             hash: new,
         };
         let expected = [
-            ("один два.txt".to_owned(), Some(changed)),
-            ("нет".to_owned(), None),
+            (odd_path(b"\xff\n.txt"), Some(changed)),
+            ("нет".into(), None),
         ];
-        assert_eq!(tree_changes(&output), expected.into());
-        assert_eq!(tree_changes(""), TreeChanges::new());
+        assert_eq!(tree_changes(&output.into()), expected.into());
+        assert_eq!(tree_changes(&GitOutput::default()), TreeChanges::new());
     }
 
     #[test]

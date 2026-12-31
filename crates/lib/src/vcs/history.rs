@@ -85,6 +85,28 @@ pub(super) fn new_commits_args(head: &str, base: &str, old_head: &str) -> GitArg
     args.revisions(&revisions).without_paths()
 }
 
+/// Команда, которая перечисляет не больше `count` последних коммитов из `range`.
+pub(super) fn last_commits_args(range: &str, count: usize) -> GitArgs {
+    let args = log_args().word(format!("-n{count}"));
+
+    args.revisions(&[range]).without_paths()
+}
+
+/// Команда, которая перечисляет не больше `count` последних коммитов ветки, которых нет ни в одной
+/// ветке удалённого `remote`.
+pub(super) fn unsent_commits_args(remote: &str, count: usize) -> GitArgs {
+    let args = log_args().word(format!("-n{count}"));
+
+    unsent(args, remote)
+}
+
+/// Называет команде `args` коммиты HEAD, которых нет ни в одной ветке удалённого `remote`.
+pub(super) fn unsent(args: GitArgs, remote: &str) -> GitArgs {
+    let args = args.options(&["HEAD", "--not"]);
+
+    args.word(format!("--remotes={remote}")).without_paths()
+}
+
 /// Вывод `git log` по частям между нулевыми байтами. Где кончается коммит, видно по числу полей, а
 /// что идёт за ним - по виду первой части: искать в выводе знак конца нельзя, любой бывает и в
 /// имени файла, и в теме.

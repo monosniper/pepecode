@@ -6,7 +6,10 @@ use std::{path::Path, time::Instant};
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
+        args::GitArgs,
+        commands,
         git::is_silent_refusal,
+        queries,
         remote::refusal,
         remotes::RemoteBranch,
         repository::{Operation, is_protected},
@@ -82,18 +85,11 @@ fn done() -> UserResult {
     }
 }
 
-/// Загрузка одной ветки сервера с ключами `options`: рабочей копии и своих веток она не меняет.
+/// Загрузка одной ветки сервера командой `fetch`: рабочей копии и своих веток она не меняет.
 fn fetch_branch(
-    branch: RemoteBranch,
-    options: &'static [&'static str],
+    fetch: GitArgs,
 ) -> impl FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send + 'static {
-    move |system, root, observer| {
-        let refspec = branch.refspec();
-        let source = [&*branch.remote, &refspec];
-        let fetch = [&["fetch", "--progress"], options, &source].concat();
-
-        system.git_for_user(root, &fetch, None, observer)
-    }
+    move |system, root, observer| system.git_command_for_user(root, &fetch, observer)
 }
 
 /// Подпись, под которой правки ветки ждут в `git stash`.
@@ -104,16 +100,14 @@ fn stash_message(branch: &str) -> String {
 /// Имя записи `git stash` с правками ветки `branch`, самой новой. Прежние версии git называют в её
 /// заголовке только последнюю часть имени ветки.
 fn stashed_edits(system: &dyn System, root: &Path, branch: &str) -> Option<String> {
-    let list = ["stash", "list", "--format=%gd%x00%gs"];
-    let output = system.git(root, &list, LOCAL_TIMEOUT).ok()?;
+    let stashes = system.ask_git(root, &queries::stashes(), LOCAL_TIMEOUT);
     let message = stash_message(branch);
     let last_part = branch.rsplit('/').next().unwrap_or(branch);
     let titles = [branch, last_part].map(|name| format!("On {name}: {message}"));
 
-    (output.lines())
-        .filter_map(|line| line.split_once('\0'))
-        .find(|(_, title)| titles.iter().any(|it| it == title))
-        .map(|(name, _)| name.to_owned())
+    (stashes.ok()?.into_iter())
+        .find(|(_, title)| titles.contains(title))
+        .map(|(name, _)| name)
 }
 
 /// Чем кончилось переключение для правок ветки, на которую вернулись.
@@ -130,11 +124,9 @@ fn switch(
     (from, name, remote): (&str, &str, Option<&str>),
     leaves_edits: bool,
 ) -> WriteResult {
-    let run = |arguments: &[&str]| system.git_for_user(root, arguments, None, observer);
+    let run = |command: &GitArgs| system.git_command_for_user(root, command, observer);
     if leaves_edits {
-        let message = stash_message(from);
-        let stash = ["stash", "push", "-q", "--include-untracked", "-m", &message];
-        let stashed = run(&stash)?;
+        let stashed = run(&commands::stash(&stash_message(from)))?;
         if !matches!(stashed, UserResult::Done { .. }) {
             return Ok(stashed);
         }
@@ -142,7 +134,7 @@ fn switch(
     if let Err(error) = system.checkout(root, name, remote) {
         // Ветка прежняя: её правки возвращаются на место.
         if leaves_edits {
-            run(&["stash", "pop", "-q", "--index"])?;
+            run(&commands::return_stash(None))?;
         }
 
         return Ok(UserResult::refused(String::new(), error.raw_text()));
@@ -150,7 +142,7 @@ fn switch(
     let Some(stash) = stashed_edits(system, root, name) else {
         return Ok(done());
     };
-    let pop_result = run(&["stash", "pop", "-q", "--index", &stash])?;
+    let pop_result = run(&commands::return_stash(Some(&stash)))?;
     let outcome = match pop_result {
         UserResult::Done { .. } => EDITS_BACK.to_owned(),
         UserResult::Refused { .. } | UserResult::Stopped => format!("{EDITS_WAIT}{stash}"),
@@ -324,9 +316,8 @@ impl Vcs {
         });
         let mut write = write.shown_as(UiText::WorkSwitching).changing_files();
         if let Some(remote) = fetched_from {
-            let branch = RemoteBranch::new(remote, name.clone());
-            write =
-                write.after_download(UiText::WorkFetching, fetch_branch(branch, &["--no-tags"]));
+            let fetch = commands::fetch_branch(&RemoteBranch::new(remote, name.clone()), false);
+            write = write.after_download(UiText::WorkFetching, fetch_branch(fetch));
         }
         self.start_branch_switch(name.clone(), cx);
         self.enqueue(write, Purpose::Switch(name), cx);
@@ -405,7 +396,6 @@ impl Vcs {
             return;
         }
         self.withdraw(UiText::WorkSwitching, cx);
-        let new_name = name.clone();
         let (start, fetched_branch) = match base {
             BranchBase::Current => ("HEAD".to_owned(), None),
             BranchBase::Local(branch) => (format!("refs/heads/{branch}"), None),
@@ -413,20 +403,19 @@ impl Vcs {
                 (branch.reference(), Some(branch))
             }
         };
+        let create = commands::create_branch(&name, &start, switches);
         let write = GitWrite::new(move |system, root, observer| {
-            let command: &[&str] = match switches {
-                true => &["checkout", "-q", "--no-track", "-b", &new_name, &start],
-                false => &["branch", "--no-track", &new_name, &start],
-            };
-
-            system.git_for_user(root, command, None, observer)
+            system.git_command_for_user(root, &create, observer)
         });
         let mut write = write.shown_as(UiText::WorkSwitching);
         if changes_files {
             write = write.changing_files();
         }
         if let Some(branch) = fetched_branch {
-            write = write.after_download(UiText::WorkFetching, fetch_branch(branch, &[]));
+            write = write.after_download(
+                UiText::WorkFetching,
+                fetch_branch(commands::fetch_branch(&branch, true)),
+            );
         }
         if switches {
             self.start_branch_switch(name.clone(), cx);
@@ -447,11 +436,9 @@ impl Vcs {
 
     pub(super) fn rename_branch(&mut self, old_name: String, name: String, cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkSwitching, cx);
-        let new_name = name.clone();
+        let rename = commands::rename_branch(&old_name, &name);
         let write = GitWrite::new(move |system, root, observer| {
-            let command = ["branch", "-m", &old_name, &new_name];
-
-            system.git_for_user(root, &command, None, observer)
+            system.git_command_for_user(root, &rename, observer)
         });
         self.enqueue(write, Purpose::Rename(name), cx);
     }
@@ -467,11 +454,11 @@ impl Vcs {
         let root = self.root.clone();
         let checked_name = name.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let count = unique_commits(system, &root, &checked_name)?;
-            let reference = format!("refs/heads/{checked_name}");
-            let hash = system.git(&root, &["rev-parse", "--short", &reference], LOCAL_TIMEOUT)?;
+            let count = queries::unique_count(&checked_name);
+            let count = system.ask_git(&root, &count, LOCAL_TIMEOUT)?;
+            let hash = queries::short_commit(&format!("refs/heads/{checked_name}"));
 
-            Ok((count, hash.trim().to_owned()))
+            Ok((count, system.ask_git(&root, &hash, LOCAL_TIMEOUT)?))
         });
         cx.query(query.in_slot(DELETE_CHECK), move |answer| {
             VcsMsg::DeletionChecked(name.clone(), answer)
@@ -523,18 +510,18 @@ impl Vcs {
         let (branch, expected) = (name.clone(), hash.clone());
         let write = GitWrite::new(move |system, root, observer| {
             // Пока окошко было открыто, на ветке могли появиться новые коммиты.
-            let reference = format!("refs/heads/{branch}");
-            let now = system.git(root, &["rev-parse", "--short", &reference], LOCAL_TIMEOUT)?;
-            if now.trim() != expected {
+            let now = queries::short_commit(&format!("refs/heads/{branch}"));
+            if system.ask_git(root, &now, LOCAL_TIMEOUT)? != expected {
                 return Err(UiText::BranchMoved.into());
             }
             // Ветку с теми же коммитами могли удалить раньше, пока эта ждала очереди.
-            if unique_commits(system, root, &branch)? > count {
+            let unique_count = queries::unique_count(&branch);
+            if system.ask_git(root, &unique_count, LOCAL_TIMEOUT)? > count {
                 return Err(UiText::BranchBecameTheOnlyOne.into());
             }
 
             // Без `-D` git сверялся бы с парой ветки, а она к этому времени проверена.
-            system.git_for_user(root, &["branch", "-q", "-D", &branch], None, observer)
+            system.git_command_for_user(root, &commands::delete_branch(&branch), observer)
         });
         self.enqueue(write, Purpose::Delete { name, hash }, cx);
     }
@@ -558,11 +545,9 @@ impl Vcs {
     /// "Получить из ...": обновляет ветки сервера `remote`, не трогая рабочую копию.
     pub(super) fn fetch(&mut self, remote: String, cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkFetching, cx);
-        let fetched_from = remote.clone();
+        let fetch = commands::fetch_with_deletions(&remote);
         let write = GitWrite::stoppable(move |system, root, observer| {
-            let fetch = ["fetch", "--progress", "--prune", &fetched_from];
-
-            system.git_for_user(root, &fetch, None, observer)
+            system.git_command_for_user(root, &fetch, observer)
         });
         let write = write.shown_as(UiText::WorkFetching);
         self.enqueue(write, Purpose::Fetch(remote), cx);
@@ -611,18 +596,17 @@ impl Vcs {
         let remote = remote.unwrap_or(self.local_branches.remote()).to_owned();
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let verify = ["rev-parse", "-q", "--verify", &reference];
-            let new = match system.git(&root, &verify, LOCAL_TIMEOUT) {
-                Ok(commit) => commit.trim().to_owned(),
+            let new = match system.ask_git(&root, &queries::commit(&reference), LOCAL_TIMEOUT) {
+                Ok(commit) => commit,
                 Err(error) if is_silent_refusal("rev-parse", &error) => {
                     return Err(Phrase::BranchNotFetched(shown(remote)).into());
                 }
                 Err(error) => return Err(error),
             };
             // У веток без общего предка он пуст: тогда новым считается всё.
-            let ancestor = system.git(&root, &["merge-base", "HEAD", &new], LOCAL_TIMEOUT);
-            let ancestor = match ancestor {
-                Ok(ancestor) => Some(ancestor.trim().to_owned()),
+            let ancestor = queries::merge_base("HEAD", &new);
+            let ancestor = match system.ask_git(&root, &ancestor, LOCAL_TIMEOUT) {
+                Ok(ancestor) => Some(ancestor),
                 Err(error) if is_silent_refusal("merge-base", &error) => None,
                 Err(error) => return Err(error),
             };
@@ -754,22 +738,4 @@ impl Vcs {
             BranchMenuItem::Delete => self.check_deletion(branch.name, cx),
         }
     }
-}
-
-/// Сколько коммитов ветки `name` нет ни в одной другой, своей или с сервера.
-fn unique_commits(system: &dyn System, root: &Path, name: &str) -> Result<usize, Failure> {
-    let reference = format!("refs/heads/{name}");
-    let exclusion = format!("--exclude={name}");
-    let arguments = [
-        "rev-list",
-        "--count",
-        &reference,
-        "--not",
-        &exclusion,
-        "--branches",
-        "--remotes",
-    ];
-    let count = system.git(root, &arguments, LOCAL_TIMEOUT)?;
-
-    Ok(count.trim().parse().unwrap_or(0))
 }

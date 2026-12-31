@@ -31,8 +31,8 @@
 
 # diffs.07 ветка сравнивается с текущей, а не с общим предком
 @ vcs/branch_actions.rs
--            let ancestor = system.git(&root, &["merge-base", "HEAD", &new], LOCAL_TIMEOUT);
-+            let ancestor = system.git(&root, &["rev-parse", "HEAD"], LOCAL_TIMEOUT);
+-            let ancestor = queries::merge_base("HEAD", &new);
++            let ancestor = queries::commit("HEAD");
 
 # diffs.08 развёрнутое не разворачивается
 @ diffs/comparison.rs

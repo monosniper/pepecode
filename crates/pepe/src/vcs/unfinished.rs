@@ -8,10 +8,14 @@ use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     log,
     vcs::{
+        args::GitArgs,
+        commands,
         objects::{Object, ObjectRef},
+        path::RepoPath,
+        queries,
         remote::refusal,
         remotes::RemoteBranch,
-        unfinished_update::{TreeChanges, progress, tree_changes, tree_changes_command},
+        unfinished_update::{UpdateProgress, progress},
     },
 };
 use pepe_ui::text::{Phrase, UiText, shown, t};
@@ -28,33 +32,22 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     popup::msg::{PopupQuestion, QuestionAside, QuestionOption, QuestionRow},
-    system::{System, UserResult},
+    system::{Observer, System, UserResult},
 };
 
 pub(super) const UPDATE_CHECK: RequestSlot = RequestSlot::new("unfinished-update");
 
 /// Сколько прежних мест ветки сервера проверяется: после прерванного обновления её могли забрать
 /// ещё раз, и целью было одно из них.
-const CHECKED_TARGETS: &str = "-n10";
+const CHECKED_TARGETS: usize = 10;
 
 /// Сколько файлов перечисляет окошко.
 const MAX_SHOWN_FILES: usize = 100;
 
 fn commit_of(system: &dyn System, root: &Path, name: &str) -> Option<String> {
-    let commit = system.git(root, &["rev-parse", "-q", "--verify", name], LOCAL_TIMEOUT);
-
-    Some(commit.ok()?.trim().to_owned())
-}
-
-fn changes_between(
-    system: &dyn System,
-    root: &Path,
-    old: &str,
-    new: &str,
-) -> Result<TreeChanges, Failure> {
-    let output = system.git(root, &tree_changes_command(old, new), LOCAL_TIMEOUT)?;
-
-    Ok(tree_changes(&output))
+    system
+        .ask_git(root, &queries::commit(name), LOCAL_TIMEOUT)
+        .ok()
 }
 
 /// Начинается ли содержимое `whole` с содержимого `start`; оба названы хешами.
@@ -80,41 +73,38 @@ fn find(
     else {
         return Ok(None);
     };
-    let status = ["status", "--porcelain", "--no-renames", "-z"];
-    if system.git(root, &status, LOCAL_TIMEOUT)?.is_empty() {
+    if !system.ask_git(root, &queries::is_changed(), LOCAL_TIMEOUT)? {
         return Ok(None);
     }
     let reference = pair.reference();
-    let former = [
-        "log",
-        "-g",
-        CHECKED_TARGETS,
-        "--format=%H",
-        &reference,
-        "--",
-    ];
+    let former = queries::former_commits(&reference, CHECKED_TARGETS);
     // Без журнала ссылки известно только нынешнее место.
-    let former = system.git(root, &former, LOCAL_TIMEOUT).unwrap_or_default();
+    let former = system.ask_git(root, &former, LOCAL_TIMEOUT);
     let mut targets: Vec<String> = commit_of(system, root, &reference).into_iter().collect();
-    for target in former.lines() {
-        if !targets.iter().any(|known| known == target) {
-            targets.push(target.to_owned());
+    for target in former.unwrap_or_default() {
+        if !targets.contains(&target) {
+            targets.push(target);
         }
     }
     let is_ahead = |target: &String| {
-        let arguments = ["merge-base", "--is-ancestor", &head, target];
+        let is_ancestor = queries::is_ancestor(&head, target);
 
-        *target != head && system.git(root, &arguments, LOCAL_TIMEOUT).is_ok()
+        *target != head && system.ask_git(root, &is_ancestor, LOCAL_TIMEOUT).is_ok()
     };
     targets.retain(is_ahead);
     if targets.is_empty() {
         return Ok(None);
     }
     let copy = system.working_tree(root, git_dir)?;
-    let copy = changes_between(system, root, &head, &copy)?;
+    let changes_since = |target: &str| {
+        let changes = queries::tree_changes(&head, target);
+
+        system.ask_git(root, &changes, LOCAL_TIMEOUT)
+    };
+    let copy = changes_since(&copy)?;
     let mut closest: Option<Box<UnfinishedUpdate>> = None;
     for target in targets {
-        let changes = changes_between(system, root, &head, &target)?;
+        let changes = changes_since(&target)?;
         let progress = progress(&copy, &changes, |start, whole| {
             is_start_of(system, root, start, whole)
         });
@@ -125,12 +115,12 @@ fn find(
         if written_count == 0 || !is_certain && !is_closer {
             continue;
         }
-        let range = format!("{head}..{target}");
-        let count = system.git(root, &["rev-list", "--count", &range, "--"], LOCAL_TIMEOUT)?;
+        let count = queries::commit_count(&format!("{head}..{target}"));
+        let commit_count = system.ask_git(root, &count, LOCAL_TIMEOUT)?;
         closest = Some(Box::new(UnfinishedUpdate {
             branch: pair.name.clone(),
             target,
-            commit_count: count.trim().parse().unwrap_or(0),
+            commit_count,
             progress,
         }));
         if is_certain {
@@ -139,10 +129,6 @@ fn find(
     }
 
     Ok(closest)
-}
-
-fn joined(paths: &[String]) -> String {
-    paths.iter().flat_map(|path| [&**path, "\0"]).collect()
 }
 
 /// Доводит обновление `expected` до конца. Записанные файлы попадают в индекс такими, какие они
@@ -162,42 +148,26 @@ fn finish(
     if !found.progress.foreign.is_empty() {
         return Err(UiText::FilesChangedSince.into());
     }
-    let run = |arguments: &[&str], paths: Option<&str>| {
-        system.git_for_user(root, arguments, paths, &crate::system::Observer::NONE)
-    };
-    let source = format!("--source={}", found.target);
-    let restore = [
-        "--literal-pathspecs",
-        "restore",
-        &source,
-        "--staged",
-        "--worktree",
-        "--pathspec-from-file=-",
-        "--pathspec-file-nul",
-    ];
-    let add = [
-        "update-index",
-        "-z",
-        "--add",
-        "--remove",
-        "--replace",
-        "--stdin",
-    ];
+    let run = |command: &GitArgs| system.git_command_for_user(root, command, &Observer::NONE);
+    let UpdateProgress {
+        written, cut_off, ..
+    } = &found.progress;
+    let restore = commands::restore_at(&found.target, cut_off);
     let steps = [
-        (&restore[..], &found.progress.cut_off),
-        (&add[..], &found.progress.written),
+        (restore, cut_off),
+        (commands::index_as_on_disk(written), written),
     ];
-    for (arguments, paths) in steps {
+    for (command, paths) in steps {
         if paths.is_empty() {
             continue;
         }
-        let result = run(arguments, Some(&joined(paths)))?;
+        let result = run(&command)?;
         if !matches!(result, UserResult::Done { .. }) {
             return Ok(result);
         }
     }
 
-    run(&["merge", "--ff-only", "-q", &found.target], None)
+    run(&commands::fast_forward(&found.target))
 }
 
 impl Vcs {
@@ -370,14 +340,14 @@ impl Vcs {
 }
 
 /// Строки окошка о файлах; если их больше, чем перечислено, последняя говорит, сколько всего.
-fn file_rows(paths: &[String]) -> Vec<QuestionRow> {
-    let row = |path: &String| {
-        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+fn file_rows(paths: &[RepoPath]) -> Vec<QuestionRow> {
+    let row = |path: &RepoPath| {
+        let (folder, name) = path.shown_parts();
 
         QuestionRow {
             icon: None,
-            name: name.to_owned(),
-            detail: folder.to_owned(),
+            name: name.into_text(),
+            detail: folder.into_text(),
             aside: QuestionAside::Text(String::new()),
         }
     };

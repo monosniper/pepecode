@@ -15,17 +15,23 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::{DEFAULT_STYLE, parts::MergeSpot},
+    draw::{
+        DEFAULT_STYLE, LineFill,
+        parts::{MergeSpot, Tone},
+    },
     git_status::{GitStatus, PathStatuses},
     keys::KeyAction,
-    text::{UiText, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
     git_diffs::{has, page_words},
     git_merge::{MERGE, click},
     harness::{Harness, in_both_orders},
-    vcs::{git, git_command, git_output, git_refused, press, refresh, text_color, words},
+    vcs::{
+        both_repo, git, git_command, git_output, git_refused, head, open_review, press, refresh,
+        text_color, words,
+    },
 };
 use crate::{
     changes::view::ChangedFiles,
@@ -38,17 +44,22 @@ use crate::{
         view::{AreaId, AreaKey},
     },
     files::view::{FileDecorations, FileDecorationsView, TREE, panel_list_area},
+    layout::view::WINDOW_BACKGROUND,
     texts::{
         msg::{OpenParams, TextsMsg},
         view::Decorations,
     },
-    vcs::view::Repository,
+    vcs::view::{OpenedRequest, Repository},
 };
 
 const TAB: AreaKey = panel_list_area(ComponentId::Changes);
 const MENU: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Menu,
+};
+const BRANCHES: AreaKey = AreaKey {
+    component: ComponentId::Vcs,
+    area: AreaId::InputLine,
 };
 const MODAL: AreaKey = AreaKey {
     component: ComponentId::Popup,
@@ -386,5 +397,77 @@ fn conflict_is_solved_in_the_file_with_that_name() {
         assert_eq!(git_output(h, &["ls-files", "-u"]), "");
         assert!(!h.is_visible(&MERGE));
         assert_eq!(staged(h), paths);
+    });
+}
+
+/// Ветку с именем не в UTF-8 видно в заголовке. Уйти с неё можно, а отправить её редактор не берётся.
+#[test]
+fn branch_not_in_utf8_is_shown_and_left() {
+    both_repo(&[("a.txt", "а\n")], |h| {
+        let head = [b"ref: refs/heads/x", &b"\xff"[..], b"\n"].concat();
+        fs::write(h.path(".git/HEAD"), head).unwrap();
+        git(h, &["update-ref", "HEAD", "refs/heads/trunk"]);
+        refresh(h);
+        let title = words(h, &WINDOW_BACKGROUND);
+        assert!(title.contains(&r"x\xFF".into()), "{title:?}");
+        press(h, "Ctrl+Shift+K");
+        assert_eq!(h.notice(), Some((t(UiText::BranchNotUtf8), Tone::Plain)));
+        press(h, "Ctrl+Shift+B");
+        assert!(!words(h, &BRANCHES).concat().contains("xFF"));
+        h.type_in("trunk");
+        press(h, "Enter");
+        assert_eq!(git_output(h, &["branch", "--show-current"]), "trunk");
+        assert!(words(h, &WINDOW_BACKGROUND).contains(&"trunk".into()));
+    });
+}
+
+/// Ветка сервера с именем на `-` видна и сливается, а своей такую git завести не даёт.
+#[test]
+fn branch_named_like_an_option_is_merged() {
+    both_repo(&[("a.txt", "а\n")], |h| {
+        git(h, &["checkout", "-q", "-b", "next"]);
+        fs::write(h.path("a.txt"), "новая\n").unwrap();
+        git(h, &["commit", "-q", "-am", "следующий"]);
+        git(h, &["checkout", "-q", "trunk"]);
+        git(h, &["remote", "add", "origin", "/нет"]);
+        git(h, &["update-ref", "refs/remotes/origin/-x", "next"]);
+        refresh(h);
+        let choose = |h: &mut Harness, item: &str| {
+            press(h, "Ctrl+Shift+B");
+            h.type_in("-x");
+            press(h, "Right");
+            h.click_label(&MENU, item);
+            h.settle();
+        };
+        choose(h, &Phrase::MergeInto("-x".into()).to_string());
+        assert_eq!(h.on_disk("a.txt"), "новая\n");
+        choose(h, t(UiText::SwitchItem));
+        let refusal = Phrase::BadBranchName("-x".into()).to_string();
+        assert_eq!(h.notice(), Some((&*refusal, Tone::Plain)));
+        assert_eq!(git_output(h, &["branch", "--show-current"]), "trunk");
+    });
+}
+
+/// Запрос на слияние, в котором меняются все необычные имена: каждый файл назван и открывается
+/// вместе со своей прежней версией.
+#[test]
+fn every_file_of_a_request_is_listed_and_opened() {
+    odd_repo(|h| {
+        commit_texts(h);
+        let base = head(h);
+        odd_paths().iter().for_each(|path| append(h, path));
+        git(h, &["commit", "-q", "-a", "-m", "ветка"]);
+        open_review(h, &base);
+        let request = h.see::<OpenedRequest>(&()).unwrap();
+        let files = request.files.iter().map(|it| it.file.path.clone());
+        assert_eq!(files.collect::<Vec<_>>(), odd_paths());
+        for name in READ_NAMES {
+            let path = odd_path(name);
+            let file = open(h, &path);
+            let decorations = h.see::<Decorations>(&(ComponentId::Changes, file));
+            let added_lines = decorations.map(|it| it.line_fills.to_vec());
+            let expected = vec![(2..3, LineFill::Added)];
+            assert_eq!(added_lines, Some(expected), "{path:?}");
+        }
     });
 }

@@ -199,7 +199,10 @@ pub struct ReviewContents {
 /// действие, корень рабочей копии и каталоги, в которых git всё это хранит.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LocalBranches {
+    /// Открытая ветка; пустая строка - открыт отдельный коммит или ветка `unnamed_branch`.
     pub current_branch: String,
+    /// Открытая ветка, имя которой не в UTF-8, каким его показывают.
+    pub unnamed_branch: Option<Arc<str>>,
     pub locals: Vec<LocalBranch>,
     pub operation: Option<Operation>,
     pub toplevel: PathBuf,
@@ -222,6 +225,13 @@ impl LocalBranches {
 
     pub fn current(&self) -> Option<&LocalBranch> {
         (self.locals.iter()).find(|branch| branch.name == self.current_branch)
+    }
+
+    /// Имя открытой ветки, каким его показывают.
+    pub fn shown_branch(&self) -> String {
+        let unnamed_branch = self.unnamed_branch.as_ref();
+
+        unnamed_branch.map_or_else(|| self.current_branch.clone(), |name| name.to_string())
     }
 
     /// Удалённый репозиторий, с которым обменивается текущая ветка.

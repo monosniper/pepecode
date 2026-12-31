@@ -127,6 +127,20 @@ impl GitArgs {
         (paths.into_iter()).fold(args, |args, path| args.path_word(LITERAL, path))
     }
 
+    /// Пути, которые подкоманда берёт из ввода с ключами `-z --stdin` как есть, а не как шаблоны.
+    pub(in crate::vcs) fn names_in_input<'a>(
+        self,
+        paths: impl IntoIterator<Item = &'a RepoPath>,
+    ) -> Self {
+        let mut input = Vec::new();
+        for path in paths {
+            input.extend_from_slice(path.bytes());
+            input.push(0);
+        }
+
+        self.options(&["-z", "--stdin"]).input(input)
+    }
+
     /// Слово из `start` и пути `path`.
     fn path_word(mut self, start: &[u8], path: &RepoPath) -> Self {
         match platform::os_str(&[start, path.bytes()].concat()) {
@@ -226,6 +240,9 @@ mod tests {
         assert_eq!(diff.input_bytes(), None);
         let blame = GitArgs::new("blame").file(&"-n".into());
         assert_eq!(words(&blame), ["blame", "--", "-n"]);
+        let index = GitArgs::new("update-index").names_in_input(&paths);
+        assert_eq!(words(&index), ["update-index", "-z", "--stdin"]);
+        assert_eq!(index.input_bytes(), Some(&b"*.rs\0-n\0"[..]));
     }
 
     #[test]

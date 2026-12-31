@@ -737,6 +737,7 @@ done
         UiText::NothingToPush => "nothing to push: every commit is on the server",
         UiText::NothingToUpdate => "the branch is up to date",
         UiText::NoCurrentBranch => "a commit is checked out, not a branch",
+        UiText::BranchNotUtf8 => "the branch name isn't UTF-8: only a terminal can change it",
         UiText::DivergedTitle => "The Branch Has Diverged",
         UiText::MergeFromServer => "Merge from Server",
         UiText::OperationStopped => "stopped",

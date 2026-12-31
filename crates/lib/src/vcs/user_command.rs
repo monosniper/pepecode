@@ -159,7 +159,7 @@ fn run_once(
 }
 
 /// То же, что `execute_for_user`, без наблюдения: вывод команды или текст отказа.
-pub(super) fn call(directory: &Path, args: &GitArgs, limit: Duration) -> Result<String, Failure> {
+pub fn call(directory: &Path, args: &GitArgs, limit: Duration) -> Result<String, Failure> {
     output_of(execute_for_user(directory, args, limit, &Observer::NONE)?)
 }
 

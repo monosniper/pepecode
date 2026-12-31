@@ -190,9 +190,9 @@
 +                let check = GitArgs::new("check-ignore").option("-q").word_with_path("", &path);
 
 # vcs.21.01 замена на сервере не сверяет, что там лежит
-@ vcs/remote.rs
--            .map(|hash| format!("--force-with-lease=refs/heads/{name}:{hash}"));
-+            .map(|_| "--force".to_owned());
+@ ../../lib/src/vcs/commands.rs
+-        Some(commit) => args.word(format!("--force-with-lease=refs/heads/{name}:{commit}")),
++        Some(_) => args.word("--force"),
 
 # vcs.21.02 защищённую ветку предлагают заменить на сервере
 @ vcs/remote.rs
@@ -201,15 +201,15 @@
 
 # vcs.21.03 ветка уходит в ту, за которой следит
 @ vcs/remote.rs
--    let reference = branch.reference();
-+    let reference = format!("{}@{{upstream}}", branch.name);
+-    let commit = queries::commit(&branch.reference());
++    let commit = queries::commit(&format!("{}@{{upstream}}", branch.name));
 
 # vcs.21.04 разошедшаяся ветка сливается без вопроса
 @ vcs/remote.rs
 -            if ahead == 0 && behind > 0 {
--                let merge = ["merge", "--ff-only", "-q", &pair];
+-                let merge = commands::fast_forward(&pair);
 +            if behind > 0 {
-+                let merge = ["merge", "--no-edit", "-q", &pair];
++                let merge = commands::merge(&pair, None);
 
 # vcs.21.05 сбой компонента обрывает идущую запись
 @ vcs/mod.rs
@@ -217,17 +217,17 @@
 
 # vcs.22.01 после отказа переключить правки остаются в stash
 @ vcs/branch_actions.rs
--            run(&["stash", "pop", "-q", "--index"])?;
+-            run(&commands::return_stash(None))?;
 
 # vcs.22.02 чужая запись stash с похожей подписью принимается за свою
 @ vcs/branch_actions.rs
--        .find(|(_, title)| titles.iter().any(|it| it == title))
+-        .find(|(_, title)| titles.contains(title))
 +        .find(|(_, title)| titles.iter().any(|_| title.contains(&*message)))
 
 # vcs.22.03 новые файлы не уходят вместе с правками
-@ vcs/branch_actions.rs
--    let stash = ["stash", "push", "-q", "--include-untracked", "-m", &message];
-+    let stash = ["stash", "push", "-q", "-m", &message];
+@ ../../lib/src/vcs/commands.rs
+-    let options = ["push", "-q", "--include-untracked", "-m"];
++    let options = ["push", "-q", "-m"];
 
 # vcs.22.04 несмерженная ветка удаляется без вопроса
 @ vcs/branch_actions.rs
@@ -241,13 +241,13 @@
 
 # vcs.22.05 удаляется ветка, на которой появились новые коммиты
 @ vcs/branch_actions.rs
--            if now.trim() != expected {
-+            if now.trim() != expected && false {
+-            if system.ask_git(root, &now, LOCAL_TIMEOUT)? != expected {
++            if system.ask_git(root, &now, LOCAL_TIMEOUT)? != expected && false {
 
 # vcs.22.06 новая ветка следит за основной
-@ vcs/branch_actions.rs
--                true => &["checkout", "-q", "--no-track", "-b", &new_name, &start],
-+                true => &["checkout", "-q", "-b", &new_name, &start],
+@ ../../lib/src/vcs/commands.rs
+-            .options(&["-q", "--no-track", "-b"])
++            .options(&["-q", "-b"])
 
 # vcs.22.07 защищённую ветку предлагают удалить
 @ vcs/branch_actions.rs
@@ -342,13 +342,13 @@
 
 # vcs.40.07 прерванное обновление не узнаётся
 @ vcs/project.rs
--            let is_at_original_head = head.is_ok() && head == original_head;
-+            let is_at_original_head = head.is_err() && head == original_head;
+-            let is_at_original_head = head.is_some() && head == original_head;
++            let is_at_original_head = head.is_none() && head == original_head;
 
 # vcs.40.08 цель прерванного обновления - только нынешнее место ветки сервера
 @ vcs/unfinished.rs
--        if !targets.iter().any(|known| known == target) {
-+        if false && !targets.iter().any(|known| known == target) {
+-        if !targets.contains(&target) {
++        if false && !targets.contains(&target) {
 
 # vcs.40.09 правка, сделанная под окошком, не проверяется
 @ vcs/unfinished.rs

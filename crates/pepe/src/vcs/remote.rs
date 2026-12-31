@@ -8,10 +8,10 @@ use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     log,
     vcs::{
-        queries,
+        commands, queries,
         remote::{RemoteRefusal, new_request_link, refusal},
         remotes::RemoteBranch,
-        repository::{COMMIT_FORMAT, Commit, Operation, commits, is_protected},
+        repository::{Commit, Operation, is_protected},
     },
 };
 use pepe_ui::{
@@ -60,47 +60,24 @@ const REPLACE: usize = 2;
 
 /// Последний известный коммит ветки сервера.
 fn server_hash(system: &dyn System, root: &Path, branch: &RemoteBranch) -> Option<String> {
-    let reference = branch.reference();
-    let arguments = ["rev-parse", "--verify", "-q", &reference];
-    let hash = system.git(root, &arguments, LOCAL_TIMEOUT).ok()?;
+    let commit = queries::commit(&branch.reference());
 
-    Some(hash.trim().to_owned())
-}
-
-/// Сколько коммитов есть только у нас и только в `pair` с сервера.
-fn distance(system: &dyn System, root: &Path, pair: &str) -> Result<(usize, usize), Failure> {
-    let range = format!("HEAD...{pair}");
-    let arguments = ["rev-list", "--left-right", "--count", &range, "--"];
-    let output = system.git(root, &arguments, LOCAL_TIMEOUT)?;
-    let mut counts = (output.split_whitespace()).map(|count| count.parse().unwrap_or(0));
-
-    Ok((counts.next().unwrap_or(0), counts.next().unwrap_or(0)))
-}
-
-fn last_commits(system: &dyn System, root: &Path, range: &[&str]) -> Result<Vec<Commit>, Failure> {
-    let limit = format!("-n{MAX_SHOWN_COMMITS}");
-    let arguments = [&["log", COMMIT_FORMAT, &limit], range, &["--"]].concat();
-
-    Ok(commits(&system.git(root, &arguments, LOCAL_TIMEOUT)?))
+    system.ask_git(root, &commit, LOCAL_TIMEOUT).ok()
 }
 
 fn push_plan(system: &dyn System, root: &Path, target: RemoteBranch) -> Result<PushPlan, Failure> {
     let server_hash = server_hash(system, root, &target);
-    let (commits, ahead, behind) = match &server_hash {
-        Some(hash) => {
-            let (ahead, behind) = distance(system, root, hash)?;
-            let range = format!("{hash}..HEAD");
-
-            (last_commits(system, root, &[&range])?, ahead, behind)
-        }
+    let commits = match &server_hash {
+        Some(hash) => queries::last_commits(&format!("{hash}..HEAD"), MAX_SHOWN_COMMITS),
+        None => queries::unsent_commits(&target.remote, MAX_SHOWN_COMMITS),
+    };
+    let commits = system.ask_git(root, &commits, LOCAL_TIMEOUT)?;
+    let (ahead, behind) = match &server_hash {
+        Some(hash) => system.ask_git(root, &queries::distance(hash), LOCAL_TIMEOUT)?,
         None => {
-            let known = format!("--remotes={}", target.remote);
-            let range = ["HEAD", "--not", &known];
-            let arguments = [&["rev-list", "--count"], &range[..], &["--"]].concat();
-            let count = system.git(root, &arguments, LOCAL_TIMEOUT)?;
-            let ahead = count.trim().parse().unwrap_or(0);
+            let count = queries::unsent_count(&target.remote);
 
-            (last_commits(system, root, &range)?, ahead, 0)
+            (system.ask_git(root, &count, LOCAL_TIMEOUT)?, 0)
         }
     };
 
@@ -145,6 +122,11 @@ impl Vcs {
             return None;
         }
         if self.review().is_some() {
+            return None;
+        }
+        if self.local_branches.unnamed_branch.is_some() {
+            cx.refuse(UiText::BranchNotUtf8);
+
             return None;
         }
         let branch = self.local_branches.current_branch.clone();
@@ -344,17 +326,11 @@ impl Vcs {
     /// видел пользователь.
     fn push(&mut self, plan: PushPlan, replaces: bool, cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkPushing, cx);
-        let RemoteBranch { remote, name } = plan.target.clone();
-        let reference = format!("refs/heads/{name}:refs/heads/{name}");
-        let lease = (plan.server_hash.as_ref())
-            .filter(|_| replaces && !is_protected(&name))
-            .map(|hash| format!("--force-with-lease=refs/heads/{name}:{hash}"));
+        let expected =
+            (plan.server_hash.as_deref()).filter(|_| replaces && !is_protected(&plan.target.name));
+        let push = commands::push(&plan.target, expected);
         let write = GitWrite::push(move |system, root, observer| {
-            let mut arguments = vec!["push", "--progress", "-u"];
-            arguments.extend(lease.as_deref());
-            arguments.extend([&*remote, &reference]);
-
-            system.git_for_user(root, &arguments, None, observer)
+            system.git_command_for_user(root, &push, observer)
         });
         let write = write.shown_as(UiText::WorkPushing);
         self.enqueue(write, Purpose::Push(plan), cx);
@@ -421,10 +397,11 @@ impl Vcs {
                 return Err(not_found.into());
             }
             let pair = server_branch.to_string();
-            let (ahead, behind) = distance(system, root, &pair)?;
+            let distance = queries::distance(&pair);
+            let (ahead, behind) = system.ask_git(root, &distance, LOCAL_TIMEOUT)?;
             if ahead == 0 && behind > 0 {
-                let merge = ["merge", "--ff-only", "-q", &pair];
-                let merge_result = system.git_for_user(root, &merge, None, observer)?;
+                let merge = commands::fast_forward(&pair);
+                let merge_result = system.git_command_for_user(root, &merge, observer)?;
                 if !matches!(merge_result, UserResult::Done { .. }) {
                     return Ok(merge_result);
                 }
@@ -547,19 +524,19 @@ impl Vcs {
     pub(super) fn apply_commit(&mut self, operation: Operation, hash: String, cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkMerging, cx);
         let write = GitWrite::new(move |system, root, observer| {
-            let (arguments, head) = match operation {
-                Operation::Revert => (["revert", "--no-edit", &hash], "REVERT_HEAD"),
-                _ => (["cherry-pick", "--allow-empty", &hash], "CHERRY_PICK_HEAD"),
+            let (command, head) = match operation {
+                Operation::Revert => (commands::revert(&hash), "REVERT_HEAD"),
+                _ => (commands::cherry_pick(&hash), "CHERRY_PICK_HEAD"),
             };
-            let result = system.git_for_user(root, &arguments, None, observer)?;
+            let result = system.git_command_for_user(root, &command, observer)?;
             let result = with_conflicts(system, root, result);
             // Повторять нечего: git ждёт, что делать с пустым коммитом, а в ветке уже всё есть.
             let is_empty = matches!(&result, UserResult::Refused { conflicts, .. } if conflicts.is_empty())
                 && is_stopped_on_empty(system, root, head);
             if is_empty {
-                let skip = [arguments[0], "--skip"];
+                let skip = commands::skip(operation);
 
-                return match system.git_for_user(root, &skip, None, observer)? {
+                return match system.git_command_for_user(root, &skip, observer)? {
                     UserResult::Done { .. } => Err(UiText::NothingToApply.into()),
                     refusal => Ok(refusal),
                 };
@@ -630,18 +607,9 @@ impl Vcs {
             return;
         };
         let pair = RemoteBranch::new(remote, branch);
-        let fetched = pair.clone();
+        let fetch = commands::fetch_branch(&pair, false);
         let write = GitWrite::stoppable(move |system, root, observer| {
-            let refspec = fetched.refspec();
-            let fetch = [
-                "fetch",
-                "--progress",
-                "--no-tags",
-                &fetched.remote,
-                &refspec,
-            ];
-
-            system.git_for_user(root, &fetch, None, observer)
+            system.git_command_for_user(root, &fetch, observer)
         });
         let write = write.shown_as(UiText::WorkFetching);
         self.enqueue(write, Purpose::ShowServerCommits(pair), cx);
@@ -661,10 +629,11 @@ impl Vcs {
         }
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let (_, behind) = distance(system, &root, &pair.to_string())?;
-            let range = format!("HEAD..{pair}");
+            let distance = queries::distance(&pair.to_string());
+            let (_, behind) = system.ask_git(&root, &distance, LOCAL_TIMEOUT)?;
+            let commits = queries::last_commits(&format!("HEAD..{pair}"), MAX_SHOWN_COMMITS);
 
-            Ok((last_commits(system, &root, &[&range])?, behind))
+            Ok((system.ask_git(&root, &commits, LOCAL_TIMEOUT)?, behind))
         });
         let query = query
             .shown(UiText::WorkFetching, WorkRank::Requested)
@@ -733,7 +702,7 @@ impl Vcs {
                 return Ok(UserResult::Stopped);
             }
 
-            system.git_for_user(root, &operation.abort_command(), None, observer)
+            system.git_command_for_user(root, &commands::abort(operation), observer)
         });
         let write = write.changing_files();
         self.enqueue(write, Purpose::Abort, cx);
@@ -759,7 +728,7 @@ fn fetch_of(
     remote: String,
 ) -> impl FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send + 'static {
     move |system, root, observer| {
-        system.git_for_user(root, &["fetch", "--progress", &remote], None, observer)
+        system.git_command_for_user(root, &commands::fetch(&remote), observer)
     }
 }
 
@@ -794,25 +763,18 @@ impl MergeSource {
 /// Сливает `source` в текущую ветку.
 pub(super) fn merge(system: &dyn System, root: &Path, source: &MergeSource) -> WriteResult {
     let commit_of = |name: &str| {
-        let commit = format!("{name}^{{commit}}");
-        let arguments = ["rev-parse", "--verify", "-q", &commit];
+        let commit = queries::commit(&format!("{name}^{{commit}}"));
 
-        system.git(root, &arguments, LOCAL_TIMEOUT).ok()
+        system.ask_git(root, &commit, LOCAL_TIMEOUT).ok()
     };
     // По короткому имени git сам пишет в сообщении, что и куда слито, но так же может называться
     // и тег.
     let is_name_exact = commit_of(&source.name) == commit_of(&source.reference);
-    let arguments = match is_name_exact {
-        true => vec!["merge", "--no-edit", &source.name],
-        false => vec![
-            "merge",
-            "--no-edit",
-            "-m",
-            &source.message,
-            &source.reference,
-        ],
+    let command = match is_name_exact {
+        true => commands::merge(&source.name, None),
+        false => commands::merge(&source.reference, Some(&source.message)),
     };
-    let merge_result = system.git_for_user(root, &arguments, None, &Observer::NONE)?;
+    let merge_result = system.git_command_for_user(root, &command, &Observer::NONE)?;
 
     Ok(with_conflicts(system, root, merge_result))
 }
@@ -820,10 +782,10 @@ pub(super) fn merge(system: &dyn System, root: &Path, source: &MergeSource) -> W
 /// Остановился ли перенос или отмена коммита на том, что записывать нечего: начатое (`head` - файл,
 /// который его помнит) есть, а индекс не отличается от последнего коммита.
 fn is_stopped_on_empty(system: &dyn System, root: &Path, head: &str) -> bool {
-    let is_done = |arguments: &[&str]| system.git(root, arguments, LOCAL_TIMEOUT).is_ok();
+    let is_started = system.ask_git(root, &queries::commit(head), LOCAL_TIMEOUT);
+    let is_index_committed = queries::is_index_committed();
 
-    is_done(&["rev-parse", "--verify", "-q", head])
-        && is_done(&["diff", "--cached", "--quiet", "HEAD"])
+    is_started.is_ok() && (system.ask_git(root, &is_index_committed, LOCAL_TIMEOUT)).is_ok()
 }
 
 /// Называет в отказе `result` файлы с конфликтами.

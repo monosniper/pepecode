@@ -740,6 +740,7 @@ done
         UiText::NothingToPush => "отправлять нечего: все коммиты уже на сервере",
         UiText::NothingToUpdate => "ветка уже обновлена",
         UiText::NoCurrentBranch => "открыт отдельный коммит, а не ветка",
+        UiText::BranchNotUtf8 => "имя ветки не в UTF-8: такая ветка меняется только в терминале",
         UiText::DivergedTitle => "Ветка разошлась с сервером",
         UiText::MergeFromServer => "Слить с сервера",
         UiText::OperationStopped => "остановлено",

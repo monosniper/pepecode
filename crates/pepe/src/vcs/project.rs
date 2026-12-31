@@ -6,12 +6,14 @@ use std::{
     sync::Arc,
 };
 
+use pepe_ui::text::shown;
+
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
         queries,
         remotes::RemoteBranch,
-        repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
+        repository::{CurrentBranch, operation},
         status::{RepositoryStatus, StatusEntry},
         submodules::Submodule,
     },
@@ -56,17 +58,12 @@ use crate::{
 /// worktree` свой каталог и общий, у проекта из подкаталога репозитория - каталог предка. Пусто -
 /// репозитория нет.
 fn git_dirs(system: &dyn System, root: &Path) -> Vec<PathBuf> {
-    let arguments = [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-        "--git-common-dir",
-    ];
-    if let Ok(output) = system.git(root, &arguments, LOCAL_TIMEOUT) {
-        let mut dirs: Vec<PathBuf> = output.lines().map(PathBuf::from).collect();
-        dirs.dedup();
+    let ask = |query| system.ask_git(root, &query, LOCAL_TIMEOUT);
+    if let Ok(git_dir) = ask(queries::git_dir()) {
+        let common_dir = ask(queries::common_dir()).ok();
+        let common_dir = common_dir.filter(|common_dir| *common_dir != git_dir);
 
-        return dirs;
+        return [git_dir].into_iter().chain(common_dir).collect();
     }
     // Программы git может не быть, или она слишком старая, а говорят об этом, только если
     // репозиторий есть.
@@ -78,21 +75,11 @@ fn git_dirs(system: &dyn System, root: &Path) -> Vec<PathBuf> {
 
 /// Основная ветка сервера `remote`: та, на которую он указывает сам, `main` или `master`.
 fn main_branch(system: &dyn System, root: &Path, remote: &str) -> Option<RemoteBranch> {
-    let reference = |name| RemoteBranch::new(remote, name).reference();
-    let head = ["symbolic-ref", "-q", &reference("HEAD")];
-    if let Ok(name) = system.git(root, &head, LOCAL_TIMEOUT) {
-        return RemoteBranch::of_reference(remote, name.trim());
-    }
-    let known = [
-        "for-each-ref",
-        "--count=1",
-        "--format=%(refname)",
-        &reference("main"),
-        &reference("master"),
-    ];
-    let name = system.git(root, &known, LOCAL_TIMEOUT).ok()?;
+    let ask = |query| system.ask_git(root, &query, LOCAL_TIMEOUT);
 
-    RemoteBranch::of_reference(remote, name.trim())
+    ask(queries::pointed_branch(remote))
+        .or_else(|_| ask(queries::usual_main_branch(remote)))
+        .ok()?
 }
 
 struct GitWatch(PathBuf);
@@ -252,7 +239,7 @@ impl Vcs {
                 marks: Vec::new(),
             },
             None => BranchLabelView {
-                branch: self.local_branches.current_branch.clone(),
+                branch: self.local_branches.shown_branch(),
                 switching_since: None,
                 marks: self.marks(),
             },
@@ -269,42 +256,38 @@ impl Vcs {
         }
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let current_branch = system.git(
-                &root,
-                &["symbolic-ref", "--short", "-q", "HEAD"],
-                LOCAL_TIMEOUT,
-            );
-            let head = system.git(
-                &root,
-                &["rev-parse", "-q", "--verify", "HEAD"],
-                LOCAL_TIMEOUT,
-            );
-            let original_head = system.git(
-                &root,
-                &["rev-parse", "-q", "--verify", "ORIG_HEAD"],
-                LOCAL_TIMEOUT,
-            );
-            let is_at_original_head = head.is_ok() && head == original_head;
-            let branches = system.git(&root, &LOCAL_BRANCHES_COMMAND, LOCAL_TIMEOUT);
+            let commit = |revision| {
+                let commit = queries::commit(revision);
+
+                system.ask_git(&root, &commit, LOCAL_TIMEOUT).ok()
+            };
+            let (head, original_head) = (commit("HEAD"), commit("ORIG_HEAD"));
+            let is_at_original_head = head.is_some() && head == original_head;
+            let locals = system.ask_git(&root, &queries::local_branches(), LOCAL_TIMEOUT);
             let git_dirs = git_dirs(system, &root);
             let exists = |path: &Path| system.stamp(path).is_ok_and(|stamp| stamp.is_some());
             let toplevel = match git_dirs.is_empty() {
                 true => Err(UiText::NoRepository.into()),
-                false => system.git(&root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT),
+                false => system.ask_git(&root, &queries::toplevel(), LOCAL_TIMEOUT),
             };
-
-            let current_branch = current_branch.unwrap_or_default().trim().to_owned();
+            let head_branch = system.ask_git(&root, &queries::current_branch(), LOCAL_TIMEOUT);
+            let (current_branch, unnamed_branch) = match head_branch {
+                Ok(CurrentBranch::Named(name)) => (name, None),
+                Ok(CurrentBranch::NotUtf8(name)) => (String::new(), Some(shown(name))),
+                Err(_) => (String::new(), None),
+            };
             let remotes = system.ask_git(&root, &queries::remotes(), LOCAL_TIMEOUT);
             let remotes = remotes.unwrap_or_default();
 
             LocalBranches {
-                locals: local_branches(&branches.unwrap_or_default()),
+                locals: locals.unwrap_or_default(),
                 operation: (git_dirs.first()).and_then(|git_dir| operation(git_dir, exists)),
-                toplevel: toplevel.map_or_else(|_| root.clone(), |it| it.trim_end().into()),
-                head: head.ok().map(|head| head.trim().to_owned()),
+                toplevel: toplevel.unwrap_or_else(|_| root.clone()),
+                head,
                 is_at_original_head,
                 main_branch: main_branch(system, &root, remotes.of(&current_branch)),
                 current_branch,
+                unnamed_branch,
                 remotes,
                 git_dirs,
             }
