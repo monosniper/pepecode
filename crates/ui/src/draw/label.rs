@@ -52,6 +52,9 @@ pub struct Paragraph<'a> {
     pub row_height: Option<usize>,
     /// Сколько места в начале первой строки занято другим.
     pub indent: f32,
+    /// Начертание, на базовой линии и в высоте строки которого стоят строки. Без него их даёт
+    /// самое высокое из начертаний участков.
+    pub base_face: Option<Face>,
 }
 
 impl<'a> Paragraph<'a> {
@@ -61,6 +64,7 @@ impl<'a> Paragraph<'a> {
             runs,
             row_height: None,
             indent: 0.0,
+            base_face: None,
         }
     }
 
@@ -442,6 +446,7 @@ struct LabelKey {
     rows: (Option<usize>, u32),
     /// Масштаб интерфейса и размер кода в битах `f32`.
     scale: (u32, u32),
+    base_face: Option<Face>,
     /// Номер вида шрифтов (`Fonts::version`).
     fonts_version: u32,
     language: UiLanguage,
@@ -489,6 +494,31 @@ impl Fonts {
     /// Надпись из участков `runs` разных начертаний, которые идут подряд.
     pub fn label_runs(&self, runs: &[(Face, &str)], frame: Rect, fit: Fit, scale: Scale) -> Label {
         self.paragraph(Paragraph::new(runs), frame, fit, scale)
+    }
+
+    /// Базовая линия строки начертания `face`. У текста, набранного запасным шрифтом, раскладка
+    /// даёт другую, а место букв в строке от их шрифта не зависит.
+    pub(super) fn baseline(&self, face: Face, scale: Scale) -> f32 {
+        self.lay(face, "x", scale).baseline()
+    }
+
+    /// Код начертания `face` внутри текста начертания `base_face`: одна строка в рамке `frame`,
+    /// высота которой - строка текста. Код стоит на базовой линии текста, поэтому остаётся в его
+    /// строке, какими бы высокими ни были подъём и спуск шрифта кода.
+    pub(super) fn code_in_text(
+        &self,
+        (face, base_face): (Face, Face),
+        text: &str,
+        frame: Rect,
+        scale: Scale,
+    ) -> Label {
+        let runs = [(face, text)];
+        let paragraph = Paragraph {
+            base_face: Some(base_face),
+            ..Paragraph::new(&runs)
+        };
+
+        self.paragraph(paragraph, frame, Fit::CutEnd, scale)
     }
 
     /// Надпись из абзаца `paragraph`.
@@ -570,6 +600,7 @@ impl Fonts {
             runs: paragraph.runs,
             row_height: paragraph.row_height,
             indent: paragraph.indent,
+            base_face: paragraph.base_face,
             width,
         };
         if fit == Fit::Wrap {
@@ -602,6 +633,7 @@ struct LabelSetter<'a> {
     row_height: Option<usize>,
     /// Сколько места в начале первой строки занято другим.
     indent: f32,
+    base_face: Option<Face>,
     width: f32,
 }
 
@@ -622,6 +654,7 @@ impl LabelSetter<'_> {
             fit,
             rows: (self.row_height, self.indent.to_bits()),
             scale: (self.scale.ui.to_bits(), self.scale.code.to_bits()),
+            base_face: self.base_face,
             fonts_version: self.fonts.version(),
             language: language(),
         };
@@ -665,23 +698,27 @@ impl LabelSetter<'_> {
         self.aligned_row(pieces, width)
     }
 
-    /// Базовая линия строки начертанием участка `run`. У текста, набранного запасным шрифтом,
-    /// раскладка даёт другую, а место букв в строке от их шрифта не зависит.
-    fn baseline(&self, run: usize) -> f32 {
-        let letter = self.fonts.lay(self.runs[run].0, "x", self.scale);
-
-        letter.baseline()
-    }
-
     /// Строка шириной `width` из кусков: участок, раскладка и левый край. Они стоят на одной
-    /// базовой линии.
+    /// базовой линии - начертания `base_face`, а без него самой низкой из своих.
     fn aligned_row(&self, pieces: Vec<(usize, Arc<Line>, f32)>, width: f32) -> LaidText {
         let heights = pieces.iter().map(|&(run, ..)| self.line_height(run));
-        let height = heights.max().unwrap_or(0);
+        let height = match self.base_face {
+            Some(face) => self.scale.line(face),
+            None => heights.max().unwrap_or(0),
+        };
         let row_height = self.row_height.unwrap_or(height);
         let shift = (row_height as i32 - height as i32) / 2;
-        let baselines = pieces.iter().map(|&(run, ..)| self.baseline(run));
-        let baseline = baselines.fold(0.0, f32::max);
+        let baseline_of = |face| self.fonts.baseline(face, self.scale);
+        let baseline = match self.base_face {
+            Some(face) => baseline_of(face),
+            None => {
+                let baselines = pieces
+                    .iter()
+                    .map(|&(run, ..)| baseline_of(self.runs[run].0));
+
+                baselines.fold(0.0, f32::max)
+            }
+        };
         let pieces = pieces.into_iter().map(|(run, line, left)| {
             let top = shift + (baseline - line.baseline()).round() as i32;
 
@@ -920,7 +957,13 @@ const ROUNDING: f32 = 0.01;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{draw::FontDatabase, theme::BOLD};
+    use crate::{
+        draw::{
+            FontDatabase,
+            fonts::code_font::tests::{TALL, fonts_with},
+        },
+        theme::BOLD,
+    };
 
     const FACE: Face = Face::Body;
 
@@ -1073,6 +1116,29 @@ mod tests {
         let whole = label(&fonts, text, frame(room, 3 * line_height), Fit::Wrap);
         assert_eq!(texts(&whole), ["одинокий", "два три", "четыре"]);
         assert!(!whole.is_cut());
+    }
+
+    /// Шрифт кода с большим подъёмом не выводит буквы из строки текста, в которой стоит код.
+    #[test]
+    fn code_stays_in_the_row_of_the_text_around_it() {
+        for fonts in [Fonts::new(), fonts_with(TALL, false)] {
+            for (face, base_face) in [
+                (Face::DocCode, Face::Doc),
+                (Face::Mono, Face::Body),
+                (Face::ProseCode, Face::Prose),
+            ] {
+                let row = frame(200.0, Scale::DEFAULT.line(base_face));
+                let code = fonts.code_in_text((face, base_face), "код", row, Scale::DEFAULT);
+                assert_eq!(code.height(), row.height);
+                let [code_row] = &drawn_rows(&code)[..] else {
+                    panic!("строка не одна");
+                };
+                let top = (code_row.at.1 - row.top) as f32;
+                let baseline = top + code_row.line.baseline();
+                let text_baseline = fonts.baseline(base_face, Scale::DEFAULT);
+                assert!((baseline - text_baseline).abs() <= 0.5, "{face:?}");
+            }
+        }
     }
 
     #[test]

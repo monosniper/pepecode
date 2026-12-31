@@ -105,7 +105,7 @@ fn stub_of_an_lfs_file_fits_a_low_pane() {
         pointer_label: "Указатель на диске",
         pointer,
     };
-    let heights = [220, 260, 300, 450, 800];
+    let heights = [60, 68, 90, 110, 130, 150, 174, 220, 260, 300, 450, 800];
     let sizes = [220, 600]
         .into_iter()
         .flat_map(|width| heights.map(|height| (width, height)));

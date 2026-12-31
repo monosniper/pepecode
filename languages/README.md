@@ -8,6 +8,10 @@ runtime/queries/*/highlights.scm, ревизия ffcec2edeb99), лицензия
 (https://github.com/tree-sitter-grammars/tree-sitter-puppet, queries/highlights.scm), лицензия MIT,
 приведены к тем же видам подсветки.
 
+В Helix грамматика XML другая, а грамматика C++ новее закреплённых в `language.toml`. `xml/highlights.scm`
+написан заново для узлов tree-sitter-xml 0.7.0 с прежними видами подсветки, а из `cpp/highlights.scm`
+убраны знаки C++26 (`^^`, `[: :]`), которых в tree-sitter-cpp 0.23.4 нет.
+
 Правила `erb/highlights.scm`, `gotmpl/highlights.scm` и `nginx/highlights.scm` написаны для PepeCode;
 вторые - по правилам самой грамматики.
 
