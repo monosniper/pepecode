@@ -43,7 +43,8 @@ impl Editor {
     }
 
     /// Заменяет подсказки текста на `inlays` и заново переносит строки, у которых они сменились.
-    /// Возвращает, сменились ли подсказки.
+    /// Возвращает, сменились ли подсказки. Курсор, у которого сдвинулось начало ряда, стремится к
+    /// новой ячейке; у остальных цель прежняя: подсказки приходят и посреди движения по рядам.
     pub(super) fn set_inlays(&mut self, mut inlays: Vec<Inlay>) -> bool {
         inlays.sort_by_key(|inlay| inlay.at);
         if inlays == self.inlays {
@@ -58,7 +59,18 @@ impl Editor {
         changed_lines.retain(|&line| {
             inlays_on_line(&old_inlays, line) != inlays_on_line(&self.inlays, line)
         });
+        let positions: Vec<TextPosition> = self.carets().map(|caret| caret.position).collect();
+        let old_columns = self.row_columns(&positions);
         self.rewrap_lines(&changed_lines);
+        let columns = self.row_columns(&positions);
+        let goal_columns = (self.other_carets.iter_mut())
+            .map(|caret| &mut caret.goal_column)
+            .chain([&mut self.goal_column]);
+        for (goal_column, (old, new)) in goal_columns.zip(old_columns.into_iter().zip(columns)) {
+            if old != new {
+                *goal_column = new;
+            }
+        }
 
         true
     }
@@ -105,6 +117,45 @@ mod tests {
             (editor.breaks(0), editor.breaks(1)),
             (&[5, 10][..], &[6][..])
         );
+    }
+
+    /// Подсказка сдвинула начало ряда с курсором: стрелка вниз ведёт в ту же ячейку экрана.
+    #[test]
+    fn arrow_goes_straight_after_an_inlay_moves_the_row() {
+        let mut editor = wrapped("inlay-goal", "aaaa bbbb cccc\nabcdefghij", 12);
+        let move_down = || Command::Move {
+            motion: Motion::Lines(1),
+            select: false,
+        };
+        editor.apply(Command::SetCaret {
+            caret_position: TextPosition { line: 0, column: 7 },
+            select: false,
+        });
+        editor.apply(Command::ToggleCaret(TextPosition { line: 0, column: 4 }));
+        editor.apply(Command::Inlays(vec![inlay(0, 5, "xy:")]));
+        // Второй и третий ряд сдвинуты на две ячейки: "bb|bb" и "aaaa|" стоят в четвёртой.
+        assert_eq!(editor.breaks(0), [5, 10]);
+        editor.apply(move_down());
+        let columns: Vec<usize> = editor.carets().map(|caret| caret.position.column).collect();
+        assert_eq!(columns, [12, 7]);
+    }
+
+    /// Подсказки, пришедшие, пока курсор идёт через короткую строку, его цели не меняют.
+    #[test]
+    fn inlays_of_other_rows_keep_the_goal_of_the_caret() {
+        let mut editor = wrapped("inlay-kept-goal", "abcdefgh\nx\nabcdefgh", 12);
+        let move_down = || Command::Move {
+            motion: Motion::Lines(1),
+            select: false,
+        };
+        editor.apply(Command::SetCaret {
+            caret_position: TextPosition { line: 0, column: 6 },
+            select: false,
+        });
+        editor.apply(move_down());
+        editor.apply(Command::Inlays(vec![inlay(1, 0, "x:")]));
+        editor.apply(move_down());
+        assert_eq!(editor.caret_position().column, 6);
     }
 
     #[test]
