@@ -144,8 +144,9 @@ impl Objects {
     /// Содержимое `name` (`HEAD:путь`, `:0:путь`, хеш) из репозитория с каталогом `repository`.
     /// Ответа ждёт не дольше `limit`.
     pub fn read(&self, repository: &Path, name: &str, limit: Duration) -> Reply {
-        // Имена разделяет перевод строки, поэтому о таком файле процесс не спросить.
-        if name.contains('\n') {
+        // Имена разделяет перевод строки, а возврат каретки перед ним git срезает: о таком файле
+        // процесс не спросить.
+        if name.contains('\n') || name.ends_with('\r') {
             return Ok(
                 match git::output_in_repository(repository, &["cat-file", "blob", name], limit)? {
                     Some(bytes) if bytes.len() > MAX_OBJECT_SIZE => Object::TooLarge,
@@ -239,6 +240,26 @@ mod tests {
         assert_eq!(read(":0:пусто"), text("полно"), "индекс читается заново");
         let last_id = objects.0.lock().unwrap()[0].1.child.as_ref().unwrap().id();
         assert_eq!(first_id, last_id);
+    }
+
+    /// Имя, которое кончается на возврат каретки, - другой файл, а не соседний без него.
+    #[test]
+    fn name_with_a_trailing_carriage_return_is_its_own_file() {
+        let root = repository("objects-return");
+        for (name, text) in [
+            ("f", "без возврата"),
+            ("f\r", "с возвратом"),
+            ("g\rh", "внутри"),
+        ] {
+            fs::write(root.join(name), text).unwrap();
+        }
+        call_for_user(&root, &["add", "-A"], LOCAL_TIMEOUT).unwrap();
+        let objects = Objects::default();
+        let read = |name| objects.read(&root, name, LOCAL_TIMEOUT);
+        assert_eq!(read(":0:f"), text("без возврата"));
+        assert_eq!(read(":0:f\r"), text("с возвратом"));
+        assert_eq!(read(":0:g\rh"), text("внутри"));
+        assert_eq!(read("HEAD:f\r"), Ok(Object::Missing));
     }
 
     #[test]
