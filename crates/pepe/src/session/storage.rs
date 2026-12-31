@@ -856,3 +856,26 @@ pub(super) fn parse_session(text: &[u8], system: &dyn crate::system::System) -> 
         review: SavedReviewView::default(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Одинаковые имена и файлы вне проекта в вопросе различимы: ответ стирает копии совсем.
+    #[test]
+    fn files_of_the_question_are_told_apart() {
+        let names = |root: &str, paths: &[&str]| {
+            let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+
+            rescue_names(&paths.iter().collect::<Vec<_>>(), Path::new(root))
+        };
+        assert_eq!(
+            names(
+                "/p",
+                &["/p/a.rs", "/p/a/mod.rs", "/p/b/mod.rs", "/etc/a.conf"]
+            ),
+            ["a.rs", "a/mod.rs", "b/mod.rs", "/etc/a.conf"]
+        );
+        assert_eq!(names("", &["/p/a.rs"]), ["/p/a.rs"]);
+    }
+}

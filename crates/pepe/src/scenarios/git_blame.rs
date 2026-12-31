@@ -21,7 +21,7 @@ use crate::{
         view::{AreaId, AreaKey, Point, PointerTarget, Tooltip},
     },
     panes::view::ShownFiles,
-    texts::view::Caret,
+    texts::view::{Caret, Viewport},
 };
 
 const OLD: &str = "один\nдва\nтри\nчетыре\nпять\n";
@@ -51,10 +51,19 @@ fn two_authors(is_order_reversed: bool) -> Harness {
 
 /// Тот же файл, открытый в запросе на слияние: его коммит превращает `BASE` в `NEW`.
 fn both_reviewed(scenario: impl Fn(&mut Harness, &str)) {
+    both_reviewed_with("", scenario);
+}
+
+/// То же, а в конец обоих текстов дописано `tail`.
+fn both_reviewed_with(tail: &str, scenario: impl Fn(&mut Harness, &str)) {
     for is_order_reversed in [false, true] {
         let mut h = two_authors(is_order_reversed);
+        if !tail.is_empty() {
+            write(&h, "a.txt", &format!("{BASE}{tail}"));
+            commit(&h, "Анна Белова", "хвост");
+        }
         let base = head(&h);
-        write(&h, "a.txt", NEW);
+        write(&h, "a.txt", &format!("{NEW}{tail}"));
         commit(&h, "Анна Белова", "правка");
         h.begin();
         open_review(&mut h, &base);
@@ -172,6 +181,32 @@ fn removed_line_under_the_pointer_is_signed_and_pressed_as_text() {
         let caret = h.see::<Caret>(&h.path("a.txt")).unwrap();
         assert!(caret.selection.is_some());
         assert_eq!(caret.position.line, 3);
+    });
+}
+
+/// Текст прокрутили вбок дальше конца удалённой строки: подпись не ложится на номера строк.
+#[test]
+fn note_of_a_removed_line_scrolled_away_stays_in_the_text() {
+    both_reviewed_with(&"-".repeat(400), |h, _| {
+        h.configure(|settings| settings.wrap = false);
+        let text = h.text_area("a.txt");
+        let gutter = h.see::<Viewport>(&h.path("a.txt")).unwrap().grid.gutter;
+        let line = h.label(&text, "два Петра");
+        for _ in 0..40 {
+            h.wheel_sideways(line, 1.0);
+        }
+        h.wait(2000);
+        h.exec.move_pointer(line);
+        h.settle();
+        let left = h.see::<Viewport>(&h.path("a.txt")).unwrap().left;
+        assert!(left > 10.0, "{left}");
+        let area_left = h.exec.views().place(&text).unwrap().1.rect.x;
+        let rows = h.rows(&text);
+        let note = rows
+            .iter()
+            .find(|(_, word)| word.starts_with("Пётр Орлов, "));
+        let note = note.unwrap_or_else(|| panic!("{rows:?}")).0;
+        assert!(note.x >= area_left + f64::from(gutter), "{note:?}");
     });
 }
 

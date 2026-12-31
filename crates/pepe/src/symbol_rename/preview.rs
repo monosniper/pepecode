@@ -885,6 +885,32 @@ mod tests {
     use super::*;
     use pepe_ui::syntax::HighlightKind;
 
+    /// Таб в предпросмотре - как во вкладке: у открытого файла из его отступа, у закрытого - из
+    /// `.editorconfig`, а без него - принятый в языке.
+    #[test]
+    fn tab_is_as_wide_as_in_the_editor() {
+        let files = [
+            (".editorconfig", "root = true\n[*.rs]\ntab_width = 7\n"),
+            ("a.rs", "\ta\n"),
+        ];
+        let mut h = crate::scenarios::harness::Harness::new(&files, false);
+        let planned_file = |h: &crate::scenarios::harness::Harness, name: &str| PlannedFile {
+            path: h.path(name),
+            snapshot: Buffer::decoded(&h.path(name), b"\ta\n", None).snapshot(),
+            stamp: None,
+            editorconfig: crate::system::System::editorconfig(&*h.system, &h.path(name)),
+            places: Vec::new(),
+        };
+        let width = |h: &crate::scenarios::harness::Harness, name: &str| {
+            tab_width(&planned_file(h, name), &h.exec.views())
+        };
+        assert_eq!(width(&h, "a.rs"), 7);
+        h.open("a.rs", false);
+        h.settle();
+        assert_eq!(width(&h, "a.rs"), 7);
+        assert_eq!(width(&h, "b.txt"), TAB_WIDTH);
+    }
+
     /// Цвета сдвигаются вместе с кодом после имени, а имя красится целиком.
     #[test]
     fn colors_follow_the_replaced_name() {

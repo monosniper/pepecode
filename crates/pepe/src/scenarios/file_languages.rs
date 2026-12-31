@@ -18,8 +18,9 @@ use crate::{
         msg::ConfigMsg,
         view::{CurrentSettings, Language},
     },
+    disk::msg::DiskReply,
     exec::{
-        ComponentCall, ComponentId,
+        ComponentCall, ComponentId, Reply,
         input::{Button, CursorIcon, HitSpot},
         view::{AreaId, AreaKey, Point, PointerTarget},
     },
@@ -501,6 +502,24 @@ fn rule_for_all_projects_is_made_by_keys() {
             !shows(h, &TOAST, "→ Python"),
             "прежнее уведомление заменено"
         );
+    });
+}
+
+/// Правило прежнего проекта дописалось, когда открыт уже другой: к нынешнему оно не относится.
+#[test]
+fn late_write_of_the_former_project_is_not_applied() {
+    in_both_orders(&[("a.tpl", "слова\n")], |h| {
+        change_project_rules(h, &["*.inc -> python"]);
+        let reply = DiskReply::Settings(Ok("file_language = *.zz -> rust\n".into()));
+        let stored = |file| ConfigMsg::Stored {
+            scope: SettingsScope::Project,
+            file,
+            reply: Reply::Answered(reply.clone()),
+        };
+        h.exec.send(stored("/прежний/.pepe/settings.conf".into()));
+        assert_eq!(patterns(h, SettingsScope::Project), ["*.inc"]);
+        h.exec.send(stored(h.path(PROJECT_FILE)));
+        assert_eq!(patterns(h, SettingsScope::Project), ["*.zz"]);
     });
 }
 

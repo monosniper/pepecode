@@ -230,6 +230,22 @@ mod tests {
         assert_eq!(stamp(1_796_258_467, 123), "2026-12-03 00:41:07.123");
     }
 
+    /// Секрет вырезается из всякой строки: ошибка git называет адрес вместе с паролем.
+    #[test]
+    fn ordinary_line_has_no_secrets() {
+        let name = "infra::log::tests::ordinary_line_has_no_secrets";
+        if !crate::infra::util::is_rerun("", name) {
+            return;
+        }
+        let state = crate::infra::util::TempDir::new("log-secrets");
+        start(Some(state.to_path_buf()));
+        log!("не скачано: https://oauth2:Zx81secret@gitlab.com/a/b.git");
+        flush();
+        let text = fs::read_to_string(state.join(FILE_NAME)).unwrap();
+        assert!(text.contains("https://***gitlab.com/a/b.git"), "{text}");
+        assert!(!text.contains("Zx81secret"), "{text}");
+    }
+
     #[test]
     fn long_line_keeps_its_start_and_length() {
         assert_eq!(cut("короткая".into()), "короткая");

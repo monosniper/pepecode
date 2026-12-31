@@ -839,3 +839,86 @@ pub(crate) fn grep_body(scale: f32, height: usize) -> usize {
 
     height.saturating_sub(fixed_height)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts, InputView, Item};
+
+    /// Указатель на флажке - всё ещё на строке: её подсветка не гаснет.
+    #[test]
+    fn row_stays_lit_under_its_check() {
+        let fonts = Fonts::new();
+        let row_at = |_: usize| GrepRow::File {
+            name: "a.rs",
+            dir: "src",
+            count: 1,
+            is_checked: Some(true),
+        };
+        let input = || InputView {
+            text: "id",
+            caret: None,
+            selection: None,
+            preedit: None,
+        };
+        let view = GrepView {
+            input: input(),
+            replace: Some(input()),
+            on_replace: false,
+            switches: [false; 3],
+            bad: false,
+            focus: true,
+            count: 2,
+            row_at: &row_at,
+            top: 0.0,
+            selected: 0,
+            status: "",
+            scope: ScopeView {
+                directory: None,
+                is_directory_wrong: false,
+                is_nested: true,
+                mask: input(),
+                is_mask_wrong: false,
+                has_vendor: false,
+                focus: None,
+            },
+            summary: "",
+            is_scope_pending: false,
+            empty: "",
+            suggestion: None,
+            truncation_note: "",
+            place: None,
+        };
+        let shape = GrepShape {
+            has_replace: true,
+            has_directory: false,
+            status: "",
+            summary: "",
+        };
+        // Широкие подложки: подсветка выбранной строки и той, что под указателем.
+        let wide_fills = |hovered| {
+            let mut out = DrawList::default();
+            let painter = &mut Painter {
+                out: &mut out,
+                style: &DEFAULT_STYLE,
+                fonts: &fonts,
+            };
+            let area = PixelRect {
+                left: 0,
+                top: 0,
+                width: 1200,
+                height: 800,
+            };
+            GrepLayout::new(painter, area, shape).paint(painter, &view, hovered);
+            let is_wide = |item: &&Item| {
+                matches!(item, Item::Round { edges, height, .. }
+                    if edges.1 - edges.0 > 200.0 && *height < 40)
+            };
+
+            out.items().iter().filter(is_wide).count()
+        };
+        let lit = wide_fills(Some(FinderSpot::Line(1)));
+        assert_eq!(lit, wide_fills(None) + 1);
+        assert_eq!(wide_fills(Some(FinderSpot::Check(1))), lit);
+    }
+}

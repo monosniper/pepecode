@@ -11,7 +11,9 @@ use pepe_core::DiskEntry;
 use crate::{
     files::{
         Trash,
-        file_moves::{CollisionPolicy, Transfer, TransferItem, is_taken, transfer_one},
+        file_moves::{
+            CollisionPolicy, Transfer, TransferItem, TransferredPath, is_taken, transfer_one,
+        },
         file_undo::{FileOpResult, UndoStep, describe, fingerprint},
     },
     infra::{failure::Failure, util::name},
@@ -186,10 +188,23 @@ pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, Fai
 
 /// Переносит или копирует пути `transfer`; шаги отмены возвращает в обратном порядке.
 pub fn transfer_paths(transfer: Transfer, trash: &dyn Trash) -> FileOpResult {
+    let copy = transfer.copy;
+
+    transfer_each(transfer, |job, undo| transfer_one(job, copy, undo, trash))
+}
+
+/// `transfer_paths`, который каждый путь переносит функцией `transfer_path`.
+fn transfer_each(
+    transfer: Transfer,
+    transfer_path: impl Fn(
+        &TransferItem,
+        &mut Vec<UndoStep>,
+    ) -> Result<Option<TransferredPath>, Failure>,
+) -> FileOpResult {
     let Transfer { copy, jobs } = transfer;
     let (mut pairs, mut errors, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     for job in &jobs {
-        match transfer_one(job, copy, &mut undo, trash) {
+        match transfer_path(job, &mut undo) {
             Ok(Some(transferred)) => {
                 pairs.push((job.from.clone(), transferred.destination));
                 errors.extend(transferred.remains);
@@ -240,6 +255,33 @@ mod tests {
         fn restore(&self, _: &std::ffi::OsStr) -> Result<(), RestoreError> {
             Err(RestoreError::Missing)
         }
+    }
+
+    /// Прежнее место не очищено, но на новом путь лежит целиком: об ошибке сказано, а вкладки
+    /// переезжают.
+    #[test]
+    fn path_whose_source_remains_is_moved_and_told_about() {
+        let job = |name: &str| TransferItem {
+            from: name.into(),
+            to: format!("new/{name}").into(),
+            policy: CollisionPolicy::Free,
+        };
+        let transfer = Transfer {
+            copy: false,
+            jobs: vec![job("a"), job("b")],
+        };
+        let result = transfer_each(transfer, |job, _| {
+            Ok(Some(TransferredPath {
+                destination: job.to.clone(),
+                remains: job.from.ends_with("a").then(|| UiText::NoDiskSpace.into()),
+            }))
+        });
+        let FileOpResult::Transferred { pairs, errors, .. } = result else {
+            panic!("не перенос");
+        };
+        let pair = |name: &str| (name.into(), format!("new/{name}").into());
+        assert_eq!(pairs, [pair("a"), pair("b")]);
+        assert_eq!(errors, [Failure::from(UiText::NoDiskSpace)]);
     }
 
     #[test]

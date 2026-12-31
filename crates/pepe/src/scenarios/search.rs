@@ -1174,6 +1174,32 @@ fn not_replaced_message(count: usize, files: usize, failure: Wording) -> String 
     .to_string()
 }
 
+/// Пока буфер обмена читался, фокус ушёл в другое поле: вставка достаётся тому, где её просили.
+#[test]
+fn paste_goes_to_the_field_where_it_was_asked() {
+    in_both_orders(REPLACE_FILES, |h| {
+        prepare_replace(h);
+        h.copy_from_outside("вставка");
+        h.key("Ctrl+A");
+        h.key("Ctrl+V");
+        let (text, replacement) = {
+            let prompt = h.prompt().unwrap();
+
+            (prompt.text.clone(), prompt.replacement.clone())
+        };
+        let is_replace = h.prompt().unwrap().focused_field == 1;
+        h.key("Tab");
+        assert_ne!(h.prompt().unwrap().focused_field, usize::from(is_replace));
+        h.settle();
+        let prompt = h.prompt().unwrap();
+        let expected = match is_replace {
+            true => (text, Some("вставка".to_owned())),
+            false => ("вставка".to_owned(), replacement),
+        };
+        assert_eq!((prompt.text.clone(), prompt.replacement.clone()), expected);
+    });
+}
+
 /// Без списка файлов замена не начинается: угаданный список задел бы файлы не из найденного.
 #[test]
 fn project_replace_without_the_list_of_files_changes_nothing() {
