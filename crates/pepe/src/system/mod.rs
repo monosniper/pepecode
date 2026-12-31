@@ -376,6 +376,14 @@ pub trait System: Trash + Send + Sync {
         info: Option<RequestInfo>,
         copy: &ReviewCopy,
     ) -> Result<PreparedRequest, Failure>;
+    /// Сверяет в копии `copy` ссылки на зависимости проекта `project`, из которого запрос открыт;
+    /// голова копии прежняя.
+    fn check_dependencies(
+        &self,
+        copy: &ReviewCopy,
+        request: &PreparedRequest,
+        project: &Path,
+    ) -> Result<(), Failure>;
     /// Раскладывает скачанный запрос, открытый из проекта `project`, в копии просмотра; `current` -
     /// копия, занятая этим окном.
     fn lay_out_request(

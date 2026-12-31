@@ -537,6 +537,15 @@ impl System for RealSystem {
         merge_requests::refresh(places, request, info, copy)
     }
 
+    fn check_dependencies(
+        &self,
+        copy: &ReviewCopy,
+        request: &PreparedRequest,
+        project: &Path,
+    ) -> Result<(), Failure> {
+        copy.check_dependencies(request, project)
+    }
+
     fn lay_out_request(
         &self,
         request: &PreparedRequest,

@@ -280,7 +280,7 @@ impl Git {
 /// Ссылка на зависимости в копии просмотра.
 #[derive(Default)]
 pub struct Dependencies {
-    /// Имя ссылки, которой в копии не хватает: её ставит следующая раскладка или обновление.
+    /// Имя ссылки, которой в копии не хватает: её ставит следующая раскладка, обновление или сверка.
     pub link: Option<&'static str>,
     /// Стояла ли ссылка при каждом запуске сервера языка.
     pub served: Vec<bool>,
@@ -289,7 +289,7 @@ pub struct Dependencies {
 }
 
 impl Dependencies {
-    fn link(&self, copy: &ReviewCopy) {
+    pub fn link(&self, copy: &ReviewCopy) {
         let link = self.link.map(|name| copy.worktree.join(name));
         if let Some(link) = link.filter(|link| !link.is_symlink()) {
             std::os::unix::fs::symlink("/", link).unwrap();

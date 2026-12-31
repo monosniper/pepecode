@@ -127,9 +127,6 @@ pub struct Vcs {
     laid_out_request: Option<PreparedRequest>,
     /// Запрос только что открыли: его изменения ещё не показаны.
     has_unseen_review: bool,
-    /// Запрос обновился сразу после открытия: вкладки файлов, которых в нём больше нет, закроются,
-    /// когда придёт новый список.
-    closes_left_files: bool,
     /// Файл открытого запроса, который покажет сеанс: пока он не показан, панель запроса не следит
     /// за показанным.
     awaited_file: Option<String>,
@@ -558,6 +555,7 @@ impl Component for Vcs {
             VcsMsg::RequestHeadReceived(answer) => self.request_head_received(answer, cx),
             VcsMsg::NewCommitsReceived(answer) => self.new_commits_received(answer, cx),
             VcsMsg::RequestRefreshed(answer) => self.request_refreshed(answer, cx),
+            VcsMsg::DependenciesChecked(answer) => self.dependencies_checked(answer, cx),
             VcsMsg::RequestChecked(request, answer) => self.request_checked(request, answer, cx),
             VcsMsg::RequestLeft(request, reply) => self.request_left(request, reply, cx),
             VcsMsg::RequestLaidOut(request, answer) => self.request_laid_out(request, answer, cx),
@@ -833,7 +831,6 @@ impl Component for Vcs {
             pending_review: self.pending_review.take(),
             laid_out_request: self.laid_out_request.take(),
             has_unseen_review: self.has_unseen_review,
-            closes_left_files: self.closes_left_files,
             request_tabs: std::mem::take(&mut self.request_tabs),
             recent_requests: std::mem::take(&mut self.recent_requests),
             local_branches: std::mem::take(&mut self.local_branches),

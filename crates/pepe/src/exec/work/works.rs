@@ -197,8 +197,11 @@ impl Works {
                 let requests = self.requests.values_mut();
                 let of_slot =
                     requests.filter(|it| it.owner == owner && it.slot.as_ref() == Some(&slot));
-                for request in of_slot.filter(|it| it.shown.is_none()) {
-                    request.shown = Some((shown, system.now()));
+                for request in of_slot {
+                    let since = request
+                        .shown
+                        .map_or_else(|| system.now(), |(_, since)| since);
+                    request.shown = Some((shown, since));
                 }
             }
             WorkOp::Subscribe(new_subscription) => {

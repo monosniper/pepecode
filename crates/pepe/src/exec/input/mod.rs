@@ -79,9 +79,10 @@ pub enum HitSpot {
     MenuButton,
     /// Кнопка ветки в заголовке.
     Branch,
-    /// Кнопки "Открыть MR" и "Закрыть MR".
+    /// Кнопки "Открыть MR", "Закрыть MR" и "Обновить MR".
     OpenRequest,
     CloseRequest,
+    RefreshRequest,
     /// Место окна предпросмотра переименования.
     RenamePreview(RenamePreviewSpot),
     /// Место окошка "Открыть MR".

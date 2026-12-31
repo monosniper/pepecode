@@ -2,9 +2,13 @@
 //! а запущенный раньше - запускается заново.
 
 use pepe_lib::vcs::merge_requests::RECENT_FILE;
-use pepe_ui::keys::KeyAction;
+use pepe_ui::{
+    keys::KeyAction,
+    text::{UiText, t},
+};
 
 use super::{
+    git_freshness::push,
     git_review_session::{close_request, closed_window, open_request},
     harness::Harness,
     vcs::{REQUEST_LINK, review_window},
@@ -16,6 +20,7 @@ use crate::{
     },
     registry::default_handler,
     session::msg::SessionMsg,
+    status::view::TOASTS_AREA,
 };
 
 const LINK: &str = "vendor";
@@ -100,6 +105,36 @@ fn dependencies_come_from_the_project_and_commits_from_the_repository_of_the_cop
         open_request(h, REQUEST_LINK);
         let projects = h.git(|git| std::mem::take(&mut git.dependencies.projects));
         assert_eq!(projects, vec![home; 3]);
+        assert_eq!(h.git(|git| git.refreshed_in.clone()), None, "не просили");
+        push(h, &[("b.txt", "б\n")]);
+        refresh(h);
+        refresh(h);
         assert_eq!(h.git(|git| git.refreshed_in.clone()), Some(h.path("")));
     });
+}
+
+/// Новые коммиты показаны по просьбе - кнопкой или из уведомления: ссылки при этом сверены, и сервер
+/// запущен заново. До согласия копия прежняя.
+#[test]
+fn agreed_refresh_links_the_dependencies() {
+    for is_by_toast in [false, true] {
+        both_reviews(|h| {
+            open_request(h, REQUEST_LINK);
+            std::fs::remove_file(h.path(LINK)).unwrap();
+            served(h);
+            push(h, &[("b.txt", "б\n")]);
+            refresh(h);
+            assert!(served(h).is_empty());
+            assert!(!h.path("b.txt").exists() && !h.path(LINK).is_symlink());
+            match is_by_toast {
+                true => {
+                    h.click_label(&TOASTS_AREA, t(UiText::Update));
+                    h.settle();
+                }
+                false => refresh(h),
+            }
+            assert!(h.path("b.txt").exists());
+            assert_eq!(served(h), [true]);
+        });
+    }
 }

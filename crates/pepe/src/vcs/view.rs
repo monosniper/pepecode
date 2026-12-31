@@ -136,8 +136,10 @@ pub struct OpenedRequestView {
     pub home: PathBuf,
     pub worktree: PathBuf,
     pub link: String,
-    /// Последний коммит запроса.
+    /// Последний показанный коммит запроса.
     pub head: String,
+    /// Сколько на сервере коммитов новее; ноль - прежние убрали или заменили, `None` - нового нет.
+    pub unseen_commit_count: Option<usize>,
     pub files: Arc<Vec<ReviewedFile>>,
     /// Директории, свёрнутые в списке файлов; `None` - список ещё не показывали.
     pub collapsed_folders: Option<BTreeSet<String>>,
