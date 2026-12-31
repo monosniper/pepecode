@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
     time::Duration,
@@ -128,13 +128,16 @@ pub fn coalesce(jobs: impl Iterator<Item = CheckJob>) -> (Option<CheckJob>, Opti
 
 /// Проверяет ли `check` файл `path`: она включена, а расширение файла есть в её списке.
 pub fn applies_to(check: &Check, path: &Path) -> bool {
-    let extension = path.extension().and_then(|extension| extension.to_str());
+    let name = crate::platform::bytes(path.file_name().unwrap_or_default());
+    // Расширение бывает и составным: `blade.php`.
+    let has_extension = |extension: &String| {
+        let stem = name.strip_suffix(extension.as_bytes());
+        let stem = stem.and_then(|name| name.strip_suffix(b"."));
 
-    check.enabled
-        && (check.extensions.is_empty()
-            || extension.is_some_and(|extension| {
-                check.extensions.iter().any(|allowed| allowed == extension)
-            }))
+        stem.is_some_and(|stem| !stem.is_empty())
+    };
+
+    check.enabled && (check.extensions.is_empty() || check.extensions.iter().any(has_extension))
 }
 
 /// Есть ли в репозитории `root` хоть один коммит. Если git не ответил, считается, что есть.
@@ -418,18 +421,13 @@ fn run_check(
     if !is_needed() {
         return Err(stopped());
     }
-    let quoted_paths: Vec<OsString> = paths.iter().map(|path| shell::quoted_path(path)).collect();
-    let files = quoted_paths.join(OsStr::new(" "));
     let home = crate::platform::home().unwrap_or_default();
     let command = crate::infra::dirs::expand_home_in_shell(&check.command, &home);
     let command = match command.contains("{files}") {
-        true => command
-            .split("{files}")
-            .map(OsStr::new)
-            .collect::<Vec<_>>()
-            .join(&*files),
-        false => [OsStr::new(&command), &files].join(OsStr::new(" ")),
+        true => command,
+        false => format!("{command} {{files}}"),
     };
+    let command = shell::with_paths(&command, "{files}", paths);
     // Зависшая проверка по истечении срока убивается вместе с запущенными ею процессами.
     let words = crate::platform::low_priority(&shell::command(&command)?);
     let mut command = process::command(&words[0]);
@@ -753,7 +751,7 @@ mod tests {
         target.path = root.join(name);
         fs::write(&target.path, "<?php\n").unwrap();
         let path = target.path.clone();
-        let checks = [php_check("grep -Hn php {files}")];
+        let checks = [php_check("grep -Hn php \"{files}\"")];
         let results = inspect(&root, &checks, vec![target], (false, 1), &|| true);
         assert_eq!(results.runs[0].failure, None);
         assert_eq!(results.problems_by_file[0].0, path);
@@ -901,6 +899,27 @@ mod tests {
     }
 
     #[test]
+    fn check_takes_files_by_the_whole_extension() {
+        let check = |extensions: &[&str]| Check {
+            extensions: extensions.iter().map(|&it| it.to_owned()).collect(),
+            ..php_check("true")
+        };
+        for (extensions, name, is_taken) in [
+            (&["php"][..], "/p/a.php", true),
+            (&["php"], "/p/a.blade.php", true),
+            (&["blade.php"], "/p/a.blade.php", true),
+            (&["blade.php"], "/p/a.php", false),
+            (&["php"], "/p/a.xphp", false),
+            (&["php"], "/p/.php", false),
+            (&["php", "sh"], "/p/a.sh", true),
+            (&[], "/p/a", true),
+        ] {
+            let is_applied = applies_to(&check(extensions), Path::new(name));
+            assert_eq!(is_applied, is_taken, "{extensions:?} {name}");
+        }
+    }
+
+    #[test]
     fn broken_check_names_the_reason_and_its_files() {
         let root = crate::infra::util::TempDir::new("check-broken");
         let file = root.join("a.php");
@@ -915,7 +934,10 @@ mod tests {
             ("pepe-no-such-linter", "pepe-no-such-linter"),
             ("echo 'нет памяти' >&2; exit 255; :", "нет памяти"),
             ("kill -SEGV $$; :", t(UiText::ProcessKilled)),
-            ("echo {files}:1: x; sh -c 'kill -SEGV $$'; exit $?; :", ""),
+            (
+                "echo {files}:1: x; sh -c 'kill -SEGV $$'; exit $?; :",
+                "139",
+            ),
             ("exit 139; :", "139"),
         ] {
             let (check_run, problems) = run(command);

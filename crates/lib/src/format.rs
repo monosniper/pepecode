@@ -3,7 +3,7 @@
 //! говорят описания языков (`Formatter`).
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs,
     ops::Range,
     path::{Path, PathBuf},
@@ -16,7 +16,7 @@ use crate::{
     infra::{
         failure::Failure,
         process::{self, LOCAL_TIMEOUT, ProcessOutput},
-        util::read_regular,
+        util::{quoted_words, read_regular},
     },
     lang::languages::{FORMATTERS, Formatter, FormatterInput, Language, ProjectValue},
     platform::shell,
@@ -53,13 +53,14 @@ impl FormatSource {
     }
 
     /// Имя программы или команды для показа; у сервера и выключенного имени нет.
-    pub fn program_name(&self) -> Option<&str> {
+    pub fn program_name(&self) -> Option<String> {
         match self {
-            FormatSource::Program(program) => Some(program.name),
+            FormatSource::Program(program) => Some(program.name.to_owned()),
             FormatSource::Command(command) => {
-                let program = command.split_whitespace().next().unwrap_or_default();
+                let program = quoted_words(command, "").into_iter().flatten().next();
+                let program = program.unwrap_or_default();
 
-                Some(program.rsplit('/').next().unwrap_or(program))
+                Some(program.rsplit('/').next().unwrap_or_default().to_owned())
             }
             FormatSource::Server | FormatSource::Off => None,
         }
@@ -453,9 +454,7 @@ pub fn format(job: &FormatJob, home: &Path) -> Result<String, FormatError> {
         }
         FormatSource::Command(command) => {
             let command = crate::infra::dirs::expand_home_in_shell(command, home);
-            let file = shell::quoted_path(path);
-            let parts: Vec<&OsStr> = command.split("{file}").map(OsStr::new).collect();
-            let words = shell::command(&parts.join(file.as_os_str()))?;
+            let words = shell::command(&shell::with_paths(&command, "{file}", &[path]))?;
             let (program, arguments) = (&words[0], &words[1..]);
             let input = Some(text.as_str());
             let result =
@@ -642,7 +641,7 @@ mod tests {
             ),
         ] {
             assert_eq!(FormatSource::parse(value), source);
-            assert_eq!(source.program_name(), name);
+            assert_eq!(source.program_name().as_deref(), name);
         }
         let default = FormatSetting::default();
         let rustfmt = Some(program("rustfmt"));
@@ -770,7 +769,9 @@ mod tests {
         };
         assert_eq!(command("tr a b"), Ok("b".into()));
         let path = root.join("имя с пробелом.sql").display().to_string();
-        assert_eq!(command("printf %s {file}"), Ok(path));
+        for place in ["{file}", "\"{file}\"", "'{file}'"] {
+            assert_eq!(command(&format!("printf %s {place}")), Ok(path.clone()));
+        }
         let error = command("echo плохо >&2; exit 3").unwrap_err();
         assert_eq!(
             (error.failure.detail.as_deref(), &*error.output),

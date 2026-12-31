@@ -37,7 +37,7 @@ pub(super) fn server_name(language: Language, views: &ViewReader) -> Option<Stri
 /// Имя того, чем форматируется язык: программа или сервер.
 pub(super) fn source_name(source: &FormatSource, language: Language, views: &ViewReader) -> String {
     match source.program_name() {
-        Some(name) => name.to_owned(),
+        Some(name) => name,
         None => server_name(language, views).unwrap_or_default(),
     }
 }

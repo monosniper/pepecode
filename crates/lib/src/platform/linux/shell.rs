@@ -1,10 +1,14 @@
 //! Команды оболочки `sh`: запуск, запись слов и готовые команды для терминала.
 
+mod path_words;
+
 use std::{
     ffi::{OsStr, OsString},
     ops::RangeInclusive,
     path::Path,
 };
+
+pub use path_words::with_paths;
 
 use crate::{infra::failure::Failure, platform::ScriptSample, text::UiText};
 
@@ -27,6 +31,11 @@ pub const CHECK_SAMPLE: Option<ScriptSample> = Some(ScriptSample {
 /// Командная ли оболочка программа `name`.
 pub fn is_shell(name: &str) -> bool {
     SHELLS.contains(&name)
+}
+
+/// Стоит ли за ключом `word` оболочки ещё одна команда. Ключи бывают слитными: `-ec`.
+pub fn is_command_flag(word: &str) -> bool {
+    word.starts_with('-') && !word.starts_with("--") && word.ends_with('c')
 }
 
 /// Программа и аргументы, которые выполняют команду оболочки `command`.

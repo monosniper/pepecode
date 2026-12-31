@@ -172,7 +172,7 @@ pub fn lacking_server(
     }
     let purpose = Purpose::Server(language.title());
     if let Install::Package(names) = &entry.install {
-        let program = registry::interned(entry.program_word());
+        let program = registry::interned(&entry.program_word());
         let installable = match system_package(names) {
             Some(package) => Installable::Package {
                 program,

@@ -194,6 +194,38 @@ pub fn create_private(path: &Path) -> io::Result<fs::File> {
     crate::platform::owner_only(fs::File::options().write(true).create_new(true)).open(path)
 }
 
+/// Слова команды `text`, как их поделила бы оболочка: кавычки и `\\` убраны. Знак из `separators` вне
+/// кавычек кончает одну команду и начинает следующую; слова каждой - отдельно.
+pub fn quoted_words(text: &str, separators: &str) -> Vec<Vec<String>> {
+    let (mut commands, mut words, mut word) = (Vec::new(), Vec::new(), None::<String>);
+    let mut quote = None;
+    let mut chars = text.chars();
+    while let Some(char) = chars.next() {
+        match (quote, char) {
+            (Some(open), _) if char == open => quote = None,
+            (None, '"' | '\'') => {
+                quote = Some(char);
+                word.get_or_insert_default();
+            }
+            (None, '\\') => word.get_or_insert_default().extend(chars.next()),
+            // В двойных кавычках черта действует только перед этими знаками, иначе остаётся.
+            (Some('"'), '\\') if chars.clone().next().is_some_and(|it| "$`\"\\".contains(it)) => {
+                word.get_or_insert_default().extend(chars.next());
+            }
+            (None, _) if separators.contains(char) => {
+                words.extend(word.take());
+                commands.push(std::mem::take(&mut words));
+            }
+            (None, _) if char.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(char),
+        }
+    }
+    words.extend(word);
+    commands.push(words);
+
+    commands
+}
+
 /// Соседнее с `target` место, в котором он готовится: `.<имя>.<процесс><ending>`. Каталоги и файлы,
 /// которые остались от оборванной подготовки, удаляются: их процессов уже нет.
 pub fn unfinished_dir(target: &Path, ending: &str) -> io::Result<PathBuf> {
@@ -319,6 +351,23 @@ pub fn is_rerun(shell_prefix: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_are_split_as_by_the_shell() {
+        let words = |text| quoted_words(text, "").remove(0);
+        assert_eq!(
+            words(r#"a "b c" 'd "e' f\ g"#),
+            ["a", "b c", "d \"e", "f g"]
+        );
+        assert_eq!(
+            words(r#"--x="1 2" "" "a\"b\c""#),
+            ["--x=1 2", "", r#"a"b\c"#]
+        );
+        assert_eq!(words("  "), [""; 0]);
+        assert_eq!(words("a;b"), ["a;b"]);
+        let commands = quoted_words("a b;c 'd;e' | f", ";|");
+        assert_eq!(commands, [vec!["a", "b"], vec!["c", "d;e"], vec!["f"]]);
+    }
 
     #[test]
     fn shown_path_is_name_and_folder_from_the_root() {

@@ -626,7 +626,7 @@ fn check(settings: &mut Settings, subkey: &str, value: &str) -> Result<(), LineE
         "files" => {
             let extensions = value
                 .split(|char: char| char == ',' || char.is_whitespace())
-                .map(|extension| extension.trim_start_matches("*."));
+                .map(|extension| extension.trim_start_matches('*').trim_start_matches('.'));
             check.extensions = extensions
                 .filter(|extension| !extension.is_empty())
                 .map(str::to_owned)
@@ -690,8 +690,13 @@ fn is_host(value: &str) -> bool {
             && port.parse::<u16>().is_ok_and(|port| port > 0)
     };
 
+    // Одна точка в конце - полное имя узла, а пустых частей в середине не бывает.
+    let labels = name.strip_suffix('.').unwrap_or(name);
+    let has_empty_label = !name.is_empty() && labels.split('.').any(str::is_empty);
+
     name.chars().all(is_allowed)
         && !name.starts_with('-')
+        && !has_empty_label
         && port.is_none_or(|port| !name.is_empty() && is_port(port))
 }
 
@@ -1402,6 +1407,7 @@ mod tests {
             assert_eq!(typed_host(text), Some("git.x.ru"), "{text}");
         }
         assert_eq!(typed_host("https://git.x.ru:8443"), Some("git.x.ru:8443"));
+        assert_eq!(typed_host("git.x.ru."), Some("git.x.ru."));
         assert_eq!(typed_host(""), Some(""));
         // Адрес без узла - не просьба очистить поле.
         for text in [
@@ -1419,6 +1425,10 @@ mod tests {
             "git.x.ru:0",
             "git.x.ru:+80",
             "git.x.ru:65536",
+            ".",
+            ".git.x.ru",
+            "git..x.ru",
+            "git.x.ru..",
             "git.x.ru:80:80",
         ] {
             assert_eq!(typed_host(text), None, "{text}");
@@ -1427,9 +1437,11 @@ mod tests {
 
     #[test]
     fn extensions_of_a_check_are_split_by_any_space() {
-        let (settings, errors) = parse("check.a = x\ncheck.a.files = *.rs,\t*.ts\t*.js, css\n");
+        let (settings, errors) =
+            parse("check.a = x\ncheck.a.files = *.rs,\t.ts\t*.blade.php, css\n");
         assert_eq!(errors, []);
-        assert_eq!(settings.checks[0].extensions, ["rs", "ts", "js", "css"]);
+        let extensions = ["rs", "ts", "blade.php", "css"];
+        assert_eq!(settings.checks[0].extensions, extensions);
     }
 
     /// Значение стёрли, а комментарий строки остался: он не становится значением.

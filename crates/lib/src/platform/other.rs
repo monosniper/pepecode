@@ -76,6 +76,14 @@ pub mod shell {
         false
     }
 
+    pub fn is_command_flag(_: &str) -> bool {
+        false
+    }
+
+    pub fn with_paths(command: &str, _: &str, _: &[&Path]) -> OsString {
+        command.into()
+    }
+
     pub fn command(_: &OsStr) -> Result<Vec<OsString>, Failure> {
         Err(UiText::Unsupported.into())
     }

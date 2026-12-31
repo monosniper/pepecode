@@ -18,7 +18,7 @@ use serde_json::Value;
 pub use install::find_or_install;
 
 use crate::{
-    infra::{dirs::expand_home, failure::Failure},
+    infra::{dirs::expand_home, failure::Failure, util::quoted_words},
     lang::languages::{Language, SERVERS, ServerDescription, ServerInstall},
     lsp::Program,
     platform::PackageName,
@@ -323,9 +323,17 @@ impl ServerEntry {
         titles.join(", ")
     }
 
-    /// Программа команды запуска, как она записана.
-    pub fn program_word(&self) -> &str {
-        self.command.split_whitespace().next().unwrap_or_default()
+    /// Программа команды запуска.
+    pub fn program_word(&self) -> String {
+        self.words().into_iter().next().unwrap_or_default()
+    }
+
+    /// Слова команды запуска. Слово с пробелом, например путь, записывают в кавычках.
+    fn words(&self) -> Vec<String> {
+        quoted_words(&self.command, "")
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// Готовая команда запуска, если программа и файлы в каталоге сервера `dir` на месте; иначе
@@ -340,8 +348,10 @@ impl ServerEntry {
         is_executable: &dyn Fn(&Path) -> bool,
         file_exists: &dyn Fn(&Path) -> bool,
     ) -> Result<Program, Failure> {
-        let mut words = self.command.split_whitespace();
-        let program_word = words.next().ok_or(text::UiText::EmptyServerCommand)?;
+        let words = self.words();
+        let (program_word, arguments) = words
+            .split_first()
+            .ok_or(text::UiText::EmptyServerCommand)?;
         let program = match program_word.strip_prefix("{dir}/") {
             Some(relative_path) => {
                 let name = Path::new(relative_path)
@@ -357,9 +367,9 @@ impl ServerEntry {
             }
             None => find_program(program_word),
         };
-        let program = program.ok_or_else(|| Phrase::NoProgram(program_word.into()))?;
+        let program = program.ok_or_else(|| Phrase::NoProgram(shown(program_word)))?;
         let mut command = vec![program.into_os_string()];
-        for word in words {
+        for word in arguments {
             let path = match word.contains("{dir}") {
                 true => expand_dir(word, dir),
                 false => expand_home(word, home),
@@ -472,6 +482,28 @@ mod tests {
         let go = module("go").unwrap();
         custom[go].install = Some(Install::Npm(vec![VersionedPackage::new("x", "1.0.0")]));
         assert_eq!(entry(go, &custom), None);
+    }
+
+    /// Путь с пробелом в команде сервера записывают в кавычках.
+    #[test]
+    fn quoted_path_is_one_word_of_the_server_command() {
+        let mut server = entry(module("php").unwrap(), &custom()).unwrap();
+        server.command = r#""/мои программы/lsp" --root '~/мой код' "{dir}/a b""#.into();
+        assert_eq!(server.program_word(), "/мои программы/lsp");
+        let command = server.located(
+            Path::new("/серверы"),
+            Path::new("/home/u"),
+            &|_| None,
+            &|path| path == Path::new("/мои программы/lsp"),
+            &|path| path == Path::new("/серверы/a b"),
+        );
+        let words = [
+            "/мои программы/lsp",
+            "--root",
+            "/home/u/мой код",
+            "/серверы/a b",
+        ];
+        assert_eq!(command, Ok(words.map(OsString::from).into()));
     }
 
     #[test]
