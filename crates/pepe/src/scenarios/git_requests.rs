@@ -15,7 +15,7 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, KeyAction},
+        input::{Button, CursorIcon, KeyAction},
         panic_injection, place_of,
         view::{AreaId, AreaKey, Point},
     },
@@ -171,6 +171,60 @@ fn changed_files_stand_in_folders() {
             "изменения запроса вместо изменений проекта"
         );
     });
+}
+
+/// Фильтр над файлами запроса - обычное поле: указатель ставит в нём курсор и выделяет набранное.
+#[test]
+fn filter_of_the_files_takes_the_pointer() {
+    let names: Vec<String> = (0..60).map(|number| format!("f{number:02}.txt")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, "а\n")).collect();
+    let changed: Vec<(&str, &str)> = names.iter().map(|name| (&**name, "б\n")).collect();
+    for is_order_reversed in [false, true] {
+        pepe_core::local_revisions(1);
+        let mut h = review_window(&files, &changed, is_order_reversed);
+        h.resize(1200.0, 800.0);
+        h.click_label(&PANEL, t(UiText::RequestChanges));
+        h.settle();
+        let hint = h.label(&LIST, t(UiText::FilterByPath));
+        h.exec.move_pointer(hint);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
+        h.click_at(hint, Button::Left);
+        h.type_in("9.txt");
+        h.settle();
+        let has = |h: &Harness, text: &str| words(h, &LIST).contains(&text.to_owned());
+        assert!(has(&h, "9.txt") && has(&h, "f19.txt") && !has(&h, "f11.txt"));
+        // Щелчок ставит курсор в начало набранного.
+        let typed = h.exec.views().place(&LIST).unwrap().1.rect;
+        let start = Point {
+            x: typed.x + 30.0,
+            y: hint.y,
+        };
+        h.wait(1000);
+        h.click_at(start, Button::Left);
+        h.type_in("1");
+        h.settle();
+        assert!(
+            has(&h, "19.txt") && !has(&h, "f29.txt"),
+            "{:?}",
+            words(&h, &LIST)
+        );
+        // Протяжка до конца выделяет всё, и набор его заменяет.
+        let end = Point {
+            x: typed.x + typed.width - 30.0,
+            ..start
+        };
+        h.exec.press(start, Button::Left);
+        h.exec.move_pointer(end);
+        h.exec.release(end, Button::Left);
+        h.type_in("f05");
+        h.settle();
+        assert!(
+            has(&h, "f05.txt") && !has(&h, "f19.txt"),
+            "{:?}",
+            words(&h, &LIST)
+        );
+        h.check();
+    }
 }
 
 #[test]

@@ -85,6 +85,8 @@ pub enum HitSpot {
     RefreshRequest,
     /// Место окна предпросмотра переименования.
     RenamePreview(RenamePreviewSpot),
+    /// Поле фильтра над файлами открытого запроса.
+    RequestFilter,
     /// Место окошка "Открыть MR".
     Requests(RequestsSpot),
     CloseButton,

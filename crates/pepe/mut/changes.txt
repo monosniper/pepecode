@@ -2,8 +2,13 @@
 
 # changes.01 файл с несохранёнными правками уходит в индекс прежним
 @ changes/index.rs
--        if is_staging && self.refuse_unsaved(files, cx) {
-+        if false && self.refuse_unsaved(files, cx) {
+-        if is_staging && (self.refuse_unsaved(files, cx) || self.refuse_unsaved_in(&more_paths, cx))
++        if is_staging && self.refuse_unsaved_in(&more_paths, cx)
+
+# changes.19 файл с несохранёнными правками, которого нет в списке, уходит в индекс прежним
+@ changes/index.rs
+-        if is_staging && (self.refuse_unsaved(files, cx) || self.refuse_unsaved_in(&more_paths, cx))
++        if is_staging && self.refuse_unsaved(files, cx)
 
 # changes.02 из индекса убирается только новое имя переименованного
 @ changes/index.rs

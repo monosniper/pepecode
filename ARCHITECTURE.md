@@ -64,7 +64,7 @@
 |---|---|---|
 | установка программ | `package_of`, `system_package`, `install_hint`, `package_installer` | apt, пароль спрашивает pkexec (`linux/packages.rs`) |
 | секреты | `secrets`: `read`, `save`, `remove`, `is_available`, `PROGRAM` | связка ключей через `secret-tool` (`linux/secrets.rs`) |
-| командная оболочка | `shell`: `command`, `quoted`, `is_failure`, `CHECK_SAMPLE`, команды для терминала | `sh` (`linux/shell.rs`) |
+| командная оболочка | `shell`: `command`, `quoted`, `with_paths`, `is_failure`, `CHECK_SAMPLE`, команды для терминала | `sh` (`linux/shell.rs`) |
 | буфер обмена | `SystemClipboard` | Wayland (`linux/clipboard.rs`) |
 | окна системы | `choose_folder`, `choose_program`, `choose_save_path` | xdg-desktop-portal |
 | процессы | `own_group`, `terminate_group`, `kill_group`, `low_priority`, `replace_process`, `running_programs`, `running_commands` | сигналы, `nice`, `/proc` |

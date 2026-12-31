@@ -8,7 +8,7 @@ use super::{CountNoun, LfsKind, Phrase, UiText, Wording};
 use crate::keys::{Context, KeyAction};
 
 /// Число подстановок: длиннее не бывает. Единицу оставляют фразы, которые считают с нуля.
-const COUNT: usize = usize::MAX - 1;
+pub(crate) const COUNT: usize = usize::MAX - 1;
 
 /// Имя в сто двадцать знаков без единого пробела.
 pub(crate) fn long_name() -> String {
@@ -90,6 +90,7 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
         },
         DirectoryWithNested(text.into()),
         Page(COUNT),
+        PageNotDrawn(COUNT),
         FoldedLines(COUNT),
         Count(CountNoun::Constants, COUNT),
         OfTotalHidden {
@@ -605,6 +606,12 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             old: COUNT,
             new: COUNT
         },
+        ChangeExtent {
+            first: COUNT - 1,
+            last: COUNT,
+            old: COUNT,
+            new: COUNT
+        },
         UnchangedLines(COUNT),
         SolvedOf {
             solved_count: COUNT,
@@ -643,10 +650,18 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             number: u64::MAX,
             count: COUNT
         },
+        NewCommits {
+            number: u64::MAX,
+            count: 0
+        },
         RefreshRequest(COUNT),
         NewCommitsToShow {
             number: u64::MAX,
             count: COUNT
+        },
+        NewCommitsToShow {
+            number: u64::MAX,
+            count: 0
         },
         RequestIsFresh(u64::MAX),
         UntouchedInRequest(u64::MAX),

@@ -12,7 +12,7 @@ use pepe_lib::{
         queries,
         remote::refusal,
         remotes::RemoteBranch,
-        repository::{Operation, is_protected},
+        repository::{CurrentBranch, Operation, is_protected},
         status::StatusEntry,
     },
 };
@@ -25,6 +25,7 @@ use pepe_ui::{
 
 use super::{
     Vcs,
+    branches::Branches,
     msg::{
         BranchBase, BranchChange, BranchMenuItem, BranchQuestion, GitWrite, ListedBranch, VcsMsg,
         WriteResult,
@@ -132,12 +133,31 @@ fn switch(
         }
     }
     if let Err(error) = system.checkout(root, name, remote) {
-        // Ветка прежняя: её правки возвращаются на место.
-        if leaves_edits {
-            run(&commands::return_stash(None))?;
-        }
+        let refused = Ok(UserResult::refused(String::new(), error.raw_text()));
+        let Some(stash) = (leaves_edits.then(|| stashed_edits(system, root, from))).flatten()
+        else {
+            return refused;
+        };
+        // Ветка прежняя - её правки возвращаются на место. Но git отказывает и тогда, когда ветку уже
+        // сменил (хук post-checkout): правки прежней ветки на новую не ложатся.
+        let current = system.ask_git(root, &queries::current_branch(), LOCAL_TIMEOUT);
+        let is_same_branch =
+            (current.ok().and_then(CurrentBranch::name)).is_some_and(|current| current == from);
+        let is_returned = is_same_branch
+            && matches!(
+                run(&commands::return_stash(Some(&stash))),
+                Ok(UserResult::Done { .. })
+            );
 
-        return Ok(UserResult::refused(String::new(), error.raw_text()));
+        return match is_returned {
+            true => refused,
+            false => {
+                let words = Wording::from(UiText::EditsNotReturned)
+                    .because(Phrase::EditsInStash(shown(stash)));
+
+                Err(Failure::new(words, error.raw_text()))
+            }
+        };
     }
     let Some(stash) = stashed_edits(system, root, name) else {
         return Ok(done());
@@ -640,6 +660,11 @@ impl Vcs {
         let is_free = !branch.is_current && !branch.is_in_worktree;
         let is_own = branch.remote.is_none();
         let is_protected = is_protected(&branch.name);
+        // Enter в списке делает то, ради чего его открыли.
+        let accepted_item = match self.branches.get(&()).is_some_and(Branches::is_for_merge) {
+            true => BranchMenuItem::Merge,
+            false => BranchMenuItem::Switch,
+        };
         let entries = [
             (
                 BranchMenuItem::Switch,
@@ -684,7 +709,7 @@ impl Vcs {
                 let item = Item {
                     text,
                     icon: Some(ItemIcon::Action(icon)),
-                    key: (kind == BranchMenuItem::Switch).then_some(KeyAction::ListAccept),
+                    key: (kind == accepted_item).then_some(KeyAction::ListAccept),
                     ..Item::default()
                 };
 

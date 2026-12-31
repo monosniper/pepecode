@@ -524,6 +524,7 @@ impl Component for Changes {
             tab: std::mem::take(&mut self.tab),
             segment: std::mem::take(&mut self.segment),
             message: self.message.take(),
+            shown_past: self.shown_past.take(),
             prefix: std::mem::take(&mut self.prefix),
             index_request_count: self.index_request_count,
             texts: std::mem::take(&mut self.texts),

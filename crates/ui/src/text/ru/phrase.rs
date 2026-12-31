@@ -93,6 +93,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::DirectoryWithNested(path) => write!(f, "{path}, с вложенными"),
         Phrase::Page(page) => write!(f, "стр. {page}"),
+        Phrase::PageNotDrawn(number) => write!(f, "Страница {number} не нарисована"),
         Phrase::FoldedLines(hidden_count) => write!(
             f,
             "… {hidden_count} {}",
@@ -825,7 +826,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::UpdateHasEdits(count) => write!(
             f,
             "Довести обновление до конца нельзя: в {count} {} не прежняя и не новая версия. \
-             Откатите правки в них или перенесите в другое место и повторите действие.",
+             Откатите эти правки или перенесите их в другое место и повторите действие.",
             plural(count, ["файле", "файлах", "файлах"])
         ),
         Phrase::Diverged { ahead, behind } => write!(

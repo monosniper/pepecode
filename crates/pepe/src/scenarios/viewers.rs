@@ -9,7 +9,7 @@ use pepe_ui::{
         buttons::ZoomButton,
         parts::{Tone, ViewerSpot, ZoomState},
     },
-    text::{LanguageChoice, UiLanguage, UiText, t, text_in},
+    text::{LanguageChoice, Phrase, UiLanguage, UiText, t, text_in},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -979,6 +979,37 @@ fn wheel_scrolls_the_part_under_the_pointer() {
         h.wait(1000);
         h.settle();
         assert!(pdf_position(h, "a.pdf").unwrap().2 > 0.0, "страницы уехали");
+    });
+}
+
+/// Испорченная страница не рисуется, и на её месте об этом сказано, а не показан вечно пустой лист.
+#[test]
+fn page_that_is_not_drawn_says_so() {
+    in_both_orders(PDF_FILES, |h| {
+        write_pdfs(h);
+        h.break_page(Some(0));
+        h.open("a.pdf", false);
+        let label = Phrase::PageNotDrawn(1).to_string();
+        let drawn_texts = |h: &Harness| -> Vec<String> {
+            let area = viewer_area(h.path("a.pdf"));
+            let draw_list = h.exec.drawn(&area).next().expect("вид нарисован");
+
+            (draw_list.texts().iter())
+                .map(|it| it.text.to_owned())
+                .collect()
+        };
+        assert!(drawn_texts(h).contains(&label), "{:?}", drawn_texts(h));
+        h.pages();
+        h.settle();
+        assert!(h.pages().is_empty(), "без прокрутки не повторяется");
+        // Вернувшись к странице, её рисуют снова.
+        h.break_page(None);
+        for keys in ["Ctrl+End", "Ctrl+Home"] {
+            h.key(keys);
+            h.wait(1000);
+            h.settle();
+        }
+        assert!(!drawn_texts(h).contains(&label), "{:?}", drawn_texts(h));
     });
 }
 

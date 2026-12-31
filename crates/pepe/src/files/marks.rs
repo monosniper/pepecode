@@ -66,6 +66,7 @@ fn card(submodule: &Submodule, views: &ViewReader) -> TooltipCard {
             SubmoduleState::Recorded => UiText::SubmoduleRecorded,
             SubmoduleState::Shifted => UiText::SubmoduleShifted,
             SubmoduleState::Missing => UiText::SubmoduleMissing,
+            SubmoduleState::Unknown => UiText::SubmoduleUnknown,
         }),
         lines: vec![
             line(UiText::SubmoduleUrl, &submodule.url, CardTone::Code),
@@ -79,6 +80,7 @@ fn card(submodule: &Submodule, views: &ViewReader) -> TooltipCard {
         note: match state {
             SubmoduleState::Recorded => Vec::new(),
             SubmoduleState::Shifted => vec![(false, t(UiText::SubmoduleShiftNote))],
+            SubmoduleState::Unknown => vec![(false, t(UiText::SubmoduleUnknownNote))],
             SubmoduleState::Missing => vec![
                 (false, t(UiText::SubmoduleMissingNote)),
                 (false, " "),

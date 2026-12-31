@@ -706,7 +706,7 @@ impl Vcs {
 
             system.git_for_user(root, &commands::abort(operation), observer)
         });
-        let write = write.changing_files();
+        let write = write.shown_as(UiText::WorkMerging).changing_files();
         self.enqueue(write, Purpose::Abort, cx);
     }
 

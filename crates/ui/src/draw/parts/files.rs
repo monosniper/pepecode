@@ -516,6 +516,9 @@ impl Painter<'_> {
                 status_letter(GitStatus::Modified),
             ),
             NodeMark::Submodule(SubmoduleState::Missing) => (UiText::SubmoduleMissing, faint, ""),
+            NodeMark::Submodule(SubmoduleState::Unknown) => {
+                (UiText::SubmoduleUnknown, theme.warning, "")
+            }
             NodeMark::LfsPointer => (UiText::LfsRowMark, faint, ""),
         };
         let gap = self.scaled(GAP);

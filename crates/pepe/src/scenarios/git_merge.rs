@@ -340,7 +340,9 @@ fn merge_is_aborted_from_the_window() {
         click(h, MergeSpot::Abort);
         assert!(h.is_visible(&MODAL) && h.is_visible(&MERGE));
         h.click_label(&MODAL, t(UiText::AbortMerge));
+        assert_eq!(h.shown_work(), Some(UiText::WorkMerging), "ход виден");
         h.settle();
+        assert_eq!(h.shown_work(), None);
         refresh(h);
         assert!(!h.is_visible(&MERGE));
         assert_eq!(std::fs::read_to_string(h.path("a.txt")).unwrap(), OURS);

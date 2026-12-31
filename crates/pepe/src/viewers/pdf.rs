@@ -65,6 +65,8 @@ pub(super) struct PdfTab {
     /// Просьбы без ответа. Просьба о странице, которую нельзя нарисовать, остаётся здесь, чтобы не
     /// повторяться.
     pending_requests: BTreeSet<PageRequest>,
+    /// Страницы, которые нарисовать не удалось.
+    failed_pages: BTreeSet<usize>,
     /// Страница в середине видимой части.
     pub(super) current: usize,
     /// Страница, к которой последний раз прокрутились миниатюры.
@@ -102,6 +104,7 @@ impl PdfTab {
             thumbnail_pictures: HashMap::new(),
             thumbnail_width: 0,
             pending_requests: BTreeSet::new(),
+            failed_pages: BTreeSet::new(),
             current: 0,
             thumbnails_page: None,
             updated_at: None,
@@ -262,11 +265,25 @@ impl PdfTab {
         }
     }
 
-    /// Запоминает нарисованную страницу. Картинка отбрасывается, если документ с тех пор перечитан
-    /// или у миниатюр уже другая ширина.
-    pub(super) fn page_ready(&mut self, document: &Document, job: PageRequest, picture: Picture) {
+    /// Запоминает нарисованную страницу; `None` - нарисовать её не удалось. Картинка отбрасывается,
+    /// если документ с тех пор перечитан или у миниатюр уже другая ширина.
+    pub(super) fn page_ready(
+        &mut self,
+        document: &Document,
+        job: PageRequest,
+        picture: Option<Picture>,
+    ) {
         if *document != self.document {
             return;
+        }
+        let Some(picture) = picture else {
+            if !job.thumb {
+                self.failed_pages.insert(job.page);
+            }
+            return;
+        };
+        if !job.thumb {
+            self.failed_pages.remove(&job.page);
         }
         let picture = Arc::new(picture);
         match job.thumb {
@@ -334,6 +351,7 @@ impl PdfTab {
         let pages = PdfPages {
             page_spans: &page_spans,
             page_pictures: &self.page_pictures,
+            failed_pages: &self.failed_pages,
             left: frame.left,
             width: frame.width,
             top: self.pages_scroll.drawn_top(now) * line,

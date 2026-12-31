@@ -56,6 +56,8 @@ pub enum Phrase {
     /// Директория, в которой откроется поиск.
     DirectoryWithNested(Arc<str>),
     Page(usize),
+    /// Страница с этим номером не нарисована: она испорчена.
+    PageNotDrawn(usize),
     FoldedLines(usize),
     Count(CountNoun, usize),
     OfTotalHidden {

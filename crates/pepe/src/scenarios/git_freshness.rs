@@ -696,6 +696,8 @@ fn reopened_request_stays_at_its_head() {
         let recent = h.state_file(RECENT_FILE);
         let text = std::fs::read_to_string(&recent).unwrap();
         let fresh_head = prepared(h).head;
+        assert_ne!(opened.head, fresh_head);
+        assert!(text.contains(&opened.head), "{text}");
         std::fs::write(&recent, text.replace(&opened.head, &fresh_head)).unwrap();
         open_request(h, "48");
         assert!(is_at(h, &opened.head));

@@ -222,7 +222,8 @@ impl Changes {
             return;
         }
         let is_staging = group != Group::Staged;
-        if is_staging && self.refuse_unsaved(files, cx) {
+        if is_staging && (self.refuse_unsaved(files, cx) || self.refuse_unsaved_in(&more_paths, cx))
+        {
             return;
         }
         let Some(root) = self.toplevel() else {
@@ -256,6 +257,25 @@ impl Changes {
             text.is_some_and(|text| text.is_dirty)
         };
         let has_unsaved = files.iter().any(is_dirty);
+
+        Self::tell_unsaved(has_unsaved, cx)
+    }
+
+    /// То же для путей `folders`, которые git добавит со всем, что в них лежит.
+    fn refuse_unsaved_in(&self, folders: &[RepoPath], cx: &mut Cx<Self>) -> bool {
+        let Some(root) = self.toplevel().filter(|_| !folders.is_empty()) else {
+            return false;
+        };
+        let folders: Vec<PathBuf> = folders.iter().filter_map(|it| it.on_disk(&root)).collect();
+        let has_unsaved = cx.ids::<Text>().any(|path| {
+            folders.iter().any(|folder| path.starts_with(folder))
+                && cx.read::<Text>(path).is_some_and(|text| text.is_dirty)
+        });
+
+        Self::tell_unsaved(has_unsaved, cx)
+    }
+
+    fn tell_unsaved(has_unsaved: bool, cx: &mut Cx<Self>) -> bool {
         if has_unsaved {
             let save = cx.style().keys.get(KeyAction::FileSave);
             cx.tell(UiText::Changes, Phrase::SaveBeforeBranch(shown(save)));

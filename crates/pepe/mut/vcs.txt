@@ -217,7 +217,13 @@
 
 # vcs.22.01 после отказа переключить правки остаются в stash
 @ vcs/branch_actions.rs
--            run(&commands::return_stash(None))?;
+-        let is_returned = is_same_branch
++        let is_returned = false
+
+# vcs.22.31 правки прежней ветки ложатся на новую, если хук переключения отказал
+@ vcs/branch_actions.rs
+-        let is_returned = is_same_branch
++        let is_returned = true
 
 # vcs.22.02 чужая запись stash с похожей подписью принимается за свою
 @ vcs/branch_actions.rs

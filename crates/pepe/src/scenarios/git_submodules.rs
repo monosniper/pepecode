@@ -228,6 +228,28 @@ fn shifted_submodule_names_both_commits() {
     });
 }
 
+/// Каталог git у подмодуля пропал: он не выглядит чистым, а карточка говорит, что ответа нет.
+#[test]
+fn submodule_without_an_answer_is_not_taken_for_a_clean_one() {
+    both(|h| {
+        toggle(h, "libs");
+        let link = h.path("libs/sub/.git");
+        let old_link = std::fs::read(&link).unwrap();
+        std::fs::write(&link, "gitdir: /нет такого каталога\n").unwrap();
+        refresh(h);
+        assert_eq!(state(h), Some(SubmoduleState::Unknown));
+        let label = t(UiText::SubmoduleUnknown);
+        assert!(has_text(h, &TREE, label));
+        let card = tooltip_card(h, "libs/sub").expect("подсказка подмодуля");
+        assert_eq!(card.aside, label);
+        assert_eq!(card.lines[2].value, t(UiText::SubmoduleUnknownCommit));
+        assert_eq!(card.note, [(false, t(UiText::SubmoduleUnknownNote))]);
+        std::fs::write(&link, old_link).unwrap();
+        refresh(h);
+        assert_eq!(state(h), Some(SubmoduleState::Recorded));
+    });
+}
+
 #[test]
 fn submodule_that_was_not_fetched_does_not_open() {
     both(|h| {

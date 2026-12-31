@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     exec::{
-        ComponentId,
+        ComponentCall, ComponentId,
         input::{Button, CursorIcon, HitSpot, Preedit, TextInput},
         place_of,
         view::{AreaId, AreaKey, Point, PointerTarget, Tooltip},
@@ -329,6 +329,23 @@ fn past_messages_are_walked_and_the_draft_returns() {
         assert!(message(h).contains("начало"));
         press(h, "Alt+Up");
         assert!(message(h).contains("начало"), "старше нет");
+        press(h, "Alt+Down");
+        press(h, "Alt+Down");
+        assert!(message(h).contains("черновик"), "{}", message(h));
+    });
+}
+
+/// Паника, пока листают прошлые сообщения, отложенного черновика не теряет.
+#[test]
+fn draft_survives_a_panic_among_the_past_messages() {
+    both_repo(FILES, |h| {
+        press(h, "Ctrl+K");
+        h.type_in("черновик");
+        press(h, "Alt+Up");
+        assert!(!message(h).contains("черновик"));
+        h.panic_at(ComponentId::Changes, ComponentCall::Input, 0);
+        press(h, "Alt+Up");
+        h.assert_panicked();
         press(h, "Alt+Down");
         press(h, "Alt+Down");
         assert!(message(h).contains("черновик"), "{}", message(h));
@@ -712,6 +729,37 @@ fn intended_file_is_reverted_as_a_new_one() {
         click(h, &MODAL, t(UiText::RevertFileButton));
         assert!(!h.path("новый.txt").exists());
         assert!(status(h).is_empty());
+    });
+}
+
+/// Правки не записаны в файле, до которого список не дошёл: в индекс не попадает ничего.
+#[test]
+fn unsaved_file_beyond_the_list_stops_the_staging() {
+    let count = crate::changes::view::MAX_UNTRACKED + 50;
+    both_repo(FILES, |h| {
+        std::fs::create_dir(h.path("много")).unwrap();
+        for number in 0..count {
+            std::fs::write(h.path(&format!("много/{number:05}")), "").unwrap();
+        }
+        let hidden = format!("много/{:05}", count - 1);
+        h.open(&hidden, false);
+        h.type_in("правка");
+        open_list(h);
+        assert!(!words(h, &TAB).contains(&hidden));
+        let button = hover_button(h, t(UiText::GroupUntrackedCut));
+        h.click_at(button, Button::Left);
+        h.settle();
+        assert_eq!(staged(h), 0);
+        let save = h.exec.views().style().keys.get(KeyAction::FileSave);
+        let refusal = Phrase::SaveBeforeBranch(save.into()).to_string();
+        assert_eq!(h.notice().map(|(text, _)| text), Some(&*refusal));
+        h.open(&hidden, false);
+        press(h, "Ctrl+S");
+        open_list(h);
+        let button = hover_button(h, t(UiText::GroupUntrackedCut));
+        h.click_at(button, Button::Left);
+        h.settle();
+        assert_eq!(staged(h), count);
     });
 }
 

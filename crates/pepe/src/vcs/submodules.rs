@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use pepe_core::visible_path;
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
@@ -36,7 +37,15 @@ fn submodules_of(system: &dyn System, toplevel: &Path, entries: &[StatusEntry]) 
         return Vec::new();
     }
     let recorded = system.ask_git(toplevel, &queries::recorded_submodules(), LOCAL_TIMEOUT);
-    let recorded = recorded.unwrap_or_default();
+    let recorded = recorded.unwrap_or_else(|error| {
+        log!(
+            "подмодули {} неизвестны: {}",
+            visible_path(toplevel),
+            error.full_text()
+        );
+
+        Vec::new()
+    });
     if recorded.is_empty() {
         return Vec::new();
     }
@@ -52,13 +61,13 @@ fn submodules_of(system: &dyn System, toplevel: &Path, entries: &[StatusEntry]) 
         let committed = entry.and_then(|entry| entry.commits.as_ref()?.head.clone());
         let checkout = checkout(system, &root);
         let git_dir = match &checkout {
-            Checkout::Present { git_dir, .. } => git_dir.as_deref(),
+            Checkout::Present { git_dir, .. } | Checkout::Unknown { git_dir } => git_dir.as_deref(),
             Checkout::Missing => None,
         };
         let url = settings.url_of(&path, git_dir);
         let nested = match &checkout {
             Checkout::Present { entries, .. } => submodules_of(system, &root, entries),
-            Checkout::Missing => Vec::new(),
+            Checkout::Missing | Checkout::Unknown { .. } => Vec::new(),
         };
         submodules.push(Submodule {
             root,
@@ -79,12 +88,23 @@ fn checkout(system: &dyn System, root: &Path) -> Checkout {
         return Checkout::Missing;
     }
     let status = system.ask_git(root, &queries::status_with_commit(), LOCAL_TIMEOUT);
-    let (commit, entries) = status.unwrap_or_default();
-    let git_dir = system.ask_git(root, &queries::git_dir(), LOCAL_TIMEOUT);
+    let git_dir = system
+        .ask_git(root, &queries::git_dir(), LOCAL_TIMEOUT)
+        .ok();
+    match status {
+        Ok((commit, entries)) => Checkout::Present {
+            commit,
+            git_dir,
+            entries,
+        },
+        Err(error) => {
+            log!(
+                "состояние подмодуля {} неизвестно: {}",
+                visible_path(root),
+                error.full_text()
+            );
 
-    Checkout::Present {
-        commit,
-        git_dir: git_dir.ok(),
-        entries,
+            Checkout::Unknown { git_dir }
+        }
     }
 }

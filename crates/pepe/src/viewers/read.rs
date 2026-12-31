@@ -358,7 +358,7 @@ impl Viewers {
         self.settle(path, cx);
     }
 
-    /// Нарисована страница или миниатюра. Если вкладку уже закрыли, картинка отбрасывается.
+    /// Нарисована страница или миниатюра, или этого не вышло. Если вкладку уже закрыли, картинка отбрасывается.
     pub(super) fn page_ready(
         &mut self,
         path: &PathBuf,
@@ -370,7 +370,7 @@ impl Viewers {
             Answer::Fresh(picture) | Answer::Cached(picture) => picture,
             Answer::Failed => None,
         };
-        if let Some((pdf_tab, picture)) = self.pdf_tab_mut(path, cx).zip(picture) {
+        if let Some(pdf_tab) = self.pdf_tab_mut(path, cx) {
             pdf_tab.page_ready(document, job, picture);
         }
     }

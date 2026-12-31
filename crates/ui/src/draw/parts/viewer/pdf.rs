@@ -1,6 +1,6 @@
 //! Просмотр PDF: страницы и полоса миниатюр.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::{
@@ -11,11 +11,13 @@ use crate::{
 
 impl Painter<'_> {
     /// Рисует страницы `pages` во всё место `(width, height)` на фоне `inset`, обводя каждую
-    /// линией. Пока страница не нарисована в нужной ширине, вместо неё стоит белый лист с номером.
+    /// линией. Пока страница не нарисована в нужной ширине, вместо неё стоит белый лист с номером, а если
+    /// нарисовать её не удалось, лист говорит об этом.
     pub fn pdf(&mut self, (area_width, height): (usize, usize), pages: PdfPages) {
         let PdfPages {
             page_spans: rows,
             page_pictures,
+            failed_pages,
             left,
             width,
             top,
@@ -54,7 +56,11 @@ impl Painter<'_> {
                 let page_edges = (left as f32, (left + page_width) as f32);
                 self.out
                     .fill(page_edges, row_top as i32, page_height, 0xffffff);
-                let label = Phrase::Page(page + 1).to_string();
+                let label = match failed_pages.contains(&page) {
+                    true => Phrase::PageNotDrawn(page + 1),
+                    false => Phrase::Page(page + 1),
+                };
+                let label = label.to_string();
                 let row = (page_edges, row_top as i32, page_height);
                 self.write_centered((Face::Small, &label), row, 0x808080);
                 continue;
@@ -183,6 +189,8 @@ pub struct PdfPages<'a> {
     pub page_spans: &'a [PageSpan],
     /// Нарисованные страницы: для какой ширины страниц нарисована и её картинка.
     pub page_pictures: &'a HashMap<usize, (usize, Arc<Picture>)>,
+    /// Страницы, которые нарисовать не удалось.
+    pub failed_pages: &'a BTreeSet<usize>,
     /// Левый край и ширина страниц.
     pub left: usize,
     pub width: usize,

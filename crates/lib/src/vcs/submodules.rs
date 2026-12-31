@@ -33,6 +33,8 @@ pub struct Submodule {
 pub enum Checkout {
     /// Подмодуль не инициализирован, его директория пуста.
     Missing,
+    /// Подмодуль на месте, но о своих файлах его git не ответил.
+    Unknown { git_dir: Option<PathBuf> },
     Present {
         /// Текущий коммит; `None` - git его не назвал.
         commit: Option<String>,
@@ -48,13 +50,13 @@ impl Submodule {
     pub fn commit(&self) -> Option<&str> {
         match &self.checkout {
             Checkout::Present { commit, .. } => commit.as_deref(),
-            Checkout::Missing => None,
+            Checkout::Missing | Checkout::Unknown { .. } => None,
         }
     }
 
     pub fn git_dir(&self) -> Option<&PathBuf> {
         match &self.checkout {
-            Checkout::Present { git_dir, .. } => git_dir.as_ref(),
+            Checkout::Present { git_dir, .. } | Checkout::Unknown { git_dir } => git_dir.as_ref(),
             Checkout::Missing => None,
         }
     }
@@ -62,13 +64,14 @@ impl Submodule {
     pub fn entries(&self) -> &[StatusEntry] {
         match &self.checkout {
             Checkout::Present { entries, .. } => entries,
-            Checkout::Missing => &[],
+            Checkout::Missing | Checkout::Unknown { .. } => &[],
         }
     }
 
     pub fn state(&self) -> SubmoduleState {
         match (&self.checkout, self.commit()) {
             (Checkout::Missing, _) => SubmoduleState::Missing,
+            (Checkout::Unknown { .. }, _) => SubmoduleState::Unknown,
             (_, Some(commit)) if commit != self.recorded => SubmoduleState::Shifted,
             _ => SubmoduleState::Recorded,
         }
@@ -256,6 +259,8 @@ mod tests {
         assert_eq!(state(present(Some("b"))), SubmoduleState::Shifted);
         assert_eq!(state(present(None)), SubmoduleState::Recorded);
         assert_eq!(state(Checkout::Missing), SubmoduleState::Missing);
+        let unknown = Checkout::Unknown { git_dir: None };
+        assert_eq!(state(unknown), SubmoduleState::Unknown);
     }
 
     #[test]

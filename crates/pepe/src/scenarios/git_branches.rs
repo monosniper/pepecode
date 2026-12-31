@@ -236,6 +236,73 @@ fn edits_left_on_a_branch_come_back_with_it() {
     });
 }
 
+/// Ветку уже сменили, но хук переключения отказал: правки прежней ветки на новую не ложатся, и
+/// сказано, где они ждут.
+#[test]
+fn edits_wait_for_their_branch_when_the_switch_ends_with_a_refusal() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        let hook = h.path(".git/hooks/post-checkout");
+        pepe_lib::infra::util::write_program(&hook, "echo отказ хука >&2; exit 1");
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        click(h, &MODAL, t(UiText::LeaveOnBranch));
+        assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("dev", FILES[0].1));
+        assert!(git_output(h, &["stash", "list"]).contains("pepe: trunk"));
+        let (text, tone) = h.notice().expect("сказано, где правки");
+        assert!(text.contains(t(UiText::SwitchFailed)), "{text}");
+        assert!(text.contains("stash@{0}"), "{text}");
+        assert_eq!(tone, Tone::Error);
+        std::fs::remove_file(hook).unwrap();
+        refresh(h);
+        choose(h, "trunk");
+        assert_eq!(h.on_disk("a.txt"), "правка\n");
+    });
+}
+
+/// Переключиться не вышло, ветка прежняя: оставленные на ней правки сразу возвращаются.
+#[test]
+fn edits_come_back_at_once_when_the_branch_is_not_left() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "dev");
+        git(h, &["branch", "-D", "dev"]);
+        click(h, &MODAL, t(UiText::LeaveOnBranch));
+        assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("trunk", "правка\n"));
+        assert_eq!(git_output(h, &["stash", "list"]), "");
+        assert_eq!(h.notice(), Some((t(UiText::SwitchFailed), Tone::Error)));
+    });
+}
+
+/// Клавиша Enter стоит в меню ветки у того, что она делает в списке: у переключения, а когда ветку
+/// выбирают для слияния, - у него.
+#[test]
+fn menu_names_enter_at_what_it_does() {
+    both_repo(FILES, |h| {
+        git(h, &["branch", "dev"]);
+        refresh(h);
+        let merge = Phrase::MergeInto("dev".into()).to_string();
+        for (is_for_merge, expected) in [(false, t(UiText::SwitchItem)), (true, &*merge)] {
+            press(h, "Ctrl+Shift+B");
+            if is_for_merge {
+                click(h, &BRANCHES, t(UiText::MergeItem));
+            }
+            h.type_in("dev");
+            press(h, "Right");
+            let menu = h.see::<OpenMenu>(&()).expect("меню ветки");
+            let with_enter = menu.items.iter().filter(|item| item.key.is_some());
+            let texts: Vec<&str> = with_enter.map(|item| item.text.as_str()).collect();
+            assert_eq!(texts, [expected]);
+            for _ in 0..3 {
+                press(h, "Esc");
+            }
+        }
+    });
+}
+
 /// Правки мешают переключению: git отказывает, правки и ветка на месте.
 /// Правки не вернулись: подсказка называет их запись, а не верхнюю.
 #[test]

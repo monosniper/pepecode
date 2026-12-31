@@ -105,6 +105,13 @@ pub(super) struct Branches {
     counts: (usize, usize),
 }
 
+impl Branches {
+    /// Выбирают ли ветку, чтобы слить её в текущую.
+    pub(super) fn is_for_merge(&self) -> bool {
+        self.purpose == Purpose::Merge
+    }
+}
+
 impl Vcs {
     /// Открывает окошко по действию `cause`, а открытое закрывает. В окне просмотра его нет: ветку
     /// там не сменить. Нет его и пока идёт переключение.

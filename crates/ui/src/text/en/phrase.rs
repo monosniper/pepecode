@@ -81,6 +81,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::DirectoryWithNested(path) => write!(f, "{path}, with subdirectories"),
         Phrase::Page(page) => write!(f, "Page {page}"),
+        Phrase::PageNotDrawn(number) => write!(f, "Page {number} could not be drawn"),
         Phrase::FoldedLines(hidden_count) => {
             write!(
                 f,

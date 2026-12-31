@@ -10,12 +10,12 @@ use pepe_lib::vcs::path::RepoPath;
 
 use pepe_ui::{
     draw::{
-        DrawList, FieldLayout, UiStyle,
+        DrawList, FieldLayout, Fonts, Scale, UiStyle,
         parts::{
             CommitRow, Painter, RequestPanelRow, RowState, request_filter, request_row_heights,
         },
     },
-    keys::KeyAction,
+    keys::{KeyAction, Mods},
     text::{Phrase, UiText, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -29,8 +29,8 @@ use crate::{
     diffs::msg::{CompareRequest, ComparedFile, ComparedSource, DiffsMsg, StartAt},
     exec::{
         ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
-        input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input},
-        view::{Area, AreaKey, AreaKind, AreaView, KeyHandling, Point, Stack},
+        input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, PointerCapture},
+        view::{Area, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Point, Stack},
     },
     files::{
         msg::FilesMsg,
@@ -533,8 +533,47 @@ impl Vcs {
                 }
                 self.open_panel_row(is_aside, cx);
             }
+            Input::Pointer {
+                at,
+                button: Button::Left,
+                spot: HitSpot::RequestFilter,
+                clicks,
+            } => {
+                let modifiers = cx.read::<HeldModifiers>(&());
+                let is_shift_held = modifiers.is_some_and(|it| it.has(Mods::SHIFT));
+                self.with_filter(at, cx, |field, pointer, fonts| {
+                    field.press(pointer, (clicks, is_shift_held), fonts);
+                });
+                cx.capture_pointer(PointerCapture::FieldSelection);
+            }
+            Input::Drag {
+                at,
+                spot: HitSpot::RequestFilter,
+                ..
+            } => self.with_filter(at, cx, Field::drag_selection),
             Input::Wheel { delta, phase, .. } => self.panel_wheel((delta, phase), cx),
             _ => {}
+        }
+    }
+
+    /// Вызывает `apply` с полем фильтра, точкой `at` в нём и шрифтами.
+    fn with_filter(
+        &mut self,
+        at: Point,
+        cx: &mut Cx<Self>,
+        apply: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
+    ) {
+        let Some((panel, (_, place))) = (self.request_panel.get(&())).zip(cx.views().place(&PANEL))
+        else {
+            return;
+        };
+        let (left, width) = (place.rect.x, place.rect.area().width);
+        let layout = with_measuring_pen(cx.style(), cx.fonts(), |painter| {
+            panel.filter_layout(painter, width).0
+        });
+        let (fonts, scale) = (cx.fonts(), cx.style().scale);
+        if let Some((panel, layout)) = self.request_panel.get_mut(&(), cx).zip(layout) {
+            apply(&mut panel.filter, (at.x - left, layout), (fonts, scale));
         }
     }
 
@@ -554,15 +593,22 @@ impl Vcs {
             return HitInfo::default();
         };
         let area = place.rect.area();
-        let (row, top, height) = with_measuring_pen(views.style(), views.fonts(), |painter| {
-            panel.list_size(painter, (area.width, area.height))
-        });
+        let ((row, top, height), filter) =
+            with_measuring_pen(views.style(), views.fonts(), |painter| {
+                let filter = panel.filter_layout(painter, area.width).0;
+
+                (panel.list_size(painter, (area.width, area.height)), filter)
+            });
         let y = at.y - place.rect.y;
-        if y < top as f64 {
+        if filter.is_some_and(|filter| filter.rect.contains((at.x - place.rect.x, y))) {
             return HitInfo {
+                spot: HitSpot::RequestFilter,
                 cursor_icon: CursorIcon::Text,
                 ..HitInfo::default()
             };
+        }
+        if y < top as f64 {
+            return HitInfo::default();
         }
         let count = panel.row_count();
 
