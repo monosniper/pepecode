@@ -1,5 +1,5 @@
-//! Проверяет каталог грамматик: каждая грамматика редактора загружается из него так же, как в
-//! редакторе, и у каждого языка есть правила подсветки, которые к ней подходят. О своих правилах
+//! Проверяет каталог грамматик: каждая грамматика редактора есть в нём, собрана из версии, которую
+//! называет описание языка, и загружается так же, как в редакторе, а у каждого языка есть правила подсветки, которые к ней подходят. О своих правилах
 //! языка, которые к ней не подошли, только предупреждает: редактор обходится без них.
 //! Запуск: check_grammars <каталог>. Код выхода 1 - какая-то не загрузилась.
 
@@ -16,12 +16,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let (mut loaded_count, mut failed_count) = (0, 0);
-    if grammars::is_outdated(Path::new(&directory)) {
-        eprintln!("грамматики собраны не из тех версий, что ждёт редактор");
-        failed_count += 1;
-    }
-    for (name, languages) in Language::grammars() {
-        match grammars::installed(Path::new(&directory), name) {
+    for (expected, languages) in Language::grammars() {
+        let name = expected.name;
+        match grammars::installed(Path::new(&directory), expected) {
             Ok((grammar, rules))
                 if rules.trim().is_empty()
                     && languages

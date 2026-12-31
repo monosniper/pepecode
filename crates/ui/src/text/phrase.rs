@@ -219,11 +219,9 @@ pub enum Phrase {
         subject: Arc<str>,
     },
     /// Файл грамматики с этим именем.
-    GrammarOf(Arc<str>),
     SystemPackage(Arc<str>),
     ForArchives(Arc<str>),
     ForServer(Arc<str>),
-    ForHighlight(Arc<str>),
     /// Нет программы, через которую доступна связка ключей: её имя и как её поставить.
     KeyringNeeds {
         program: Arc<str>,
@@ -495,6 +493,8 @@ pub enum Phrase {
     OverriddenIn(usize),
     Deprecated(Arc<str>),
     NoGrammarFile(Arc<str>),
+    /// Файл грамматики не той версии или повреждён.
+    GrammarMismatch(Arc<str>),
     GrammarFailed(Arc<str>),
     GrammarAbi {
         name: Arc<str>,
@@ -504,6 +504,8 @@ pub enum Phrase {
     },
     Package(Arc<str>),
     HighlightFailed(Arc<str>),
+    /// Языки, подсветка которых выключена до исправления набора грамматик.
+    HighlightOff(Arc<str>),
     /// Нет программы, которую ставит этот системный пакет.
     NeedPackage {
         program: Arc<str>,

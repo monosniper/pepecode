@@ -313,11 +313,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::CheckCode(name) => write!(f, "Код проверки {name}"),
         Phrase::Missing(count) => write!(f, "Не хватает для работы: {count}"),
         Phrase::NeedFor { purpose, subject } => write!(f, "Для {purpose} нужен {subject}"),
-        Phrase::GrammarOf(name) => write!(f, "файл грамматики {name}"),
         Phrase::SystemPackage(package) => write!(f, "пакет {package}"),
         Phrase::ForArchives(extension) => write!(f, "архивов {extension}"),
         Phrase::ForServer(title) => write!(f, "подсказок {title}"),
-        Phrase::ForHighlight(title) => write!(f, "подсветки {title}"),
         Phrase::KeyringNeeds { program, install } => {
             write!(f, "Связке ключей нужна {program}: {install}")
         }
@@ -703,12 +701,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::ChangedCount(count) => write!(f, "Изменено: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Устарело.** {text}"),
-        Phrase::NoGrammarFile(name) => {
-            write!(
-                f,
-                "нет грамматики {name}; {}",
-                text(UiText::InstallGrammars)
-            )
+        Phrase::NoGrammarFile(name) => write!(f, "нет файла грамматики {name}"),
+        Phrase::GrammarMismatch(name) => {
+            write!(f, "файл грамматики {name} не той версии или повреждён")
         }
         Phrase::GrammarFailed(name) => write!(f, "грамматика {name} не загружена"),
         Phrase::GrammarAbi {
@@ -718,11 +713,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             max,
         } => write!(
             f,
-            "грамматика {name}: версия ABI {abi}, редактор читает {min}-{max}; {}",
-            text(UiText::InstallGrammars)
+            "грамматика {name}: версия ABI {abi}, редактор читает {min}-{max}"
         ),
         Phrase::Package(name) => write!(f, "пакет: {name}"),
         Phrase::HighlightFailed(language) => write!(f, "нет подсветки {language}"),
+        Phrase::HighlightOff(languages) => write!(f, "подсветка выключена ({languages})"),
         Phrase::NeedPackage { program, package } => {
             write!(f, "нет программы {program} (пакет {package})")
         }

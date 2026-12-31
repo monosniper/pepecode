@@ -57,7 +57,6 @@ from_source() {
     PEPE_COMMIT=$(git describe --always --dirty --exclude '*' 2> /dev/null || true)
     export PEPE_COMMIT
     nice -n 15 cargo build --release -j 3 -p pepe
-    tools/grammars.py
     mkdir -p "$bin"
     link "$PWD/target/release/pepe" "$bin/pepe-dev"
     ready=$(mktemp)

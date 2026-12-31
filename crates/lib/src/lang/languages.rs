@@ -61,8 +61,10 @@ pub struct ContentSigns {
 
 /// Грамматика языка и правила для неё.
 pub struct GrammarRules {
-    /// Имя, под которым грамматику знает `grammars::load`.
+    /// Имя файлов грамматики и её символа.
     pub name: &'static str,
+    /// Из чего она собрана: крейт, а без крейта - язык, и его версия.
+    pub version: &'static str,
     /// Правила подсветки, подробнее правил самой грамматики.
     pub highlights: &'static str,
     /// Добавка и к ним, и к правилам самой грамматики.
@@ -409,15 +411,15 @@ impl Language {
     }
 
     /// Имена грамматик и языки, которые ими пользуются: сначала языки со своим модулем настроек.
-    pub fn grammars() -> Vec<(&'static str, Vec<Self>)> {
-        let mut grammars: Vec<(&str, Vec<Self>)> = Vec::new();
+    pub fn grammars() -> Vec<(&'static GrammarRules, Vec<Self>)> {
+        let mut grammars: Vec<(&GrammarRules, Vec<Self>)> = Vec::new();
         for language in Self::ALL {
-            let Some(GrammarRules { name, .. }) = language.grammar() else {
+            let Some(rules) = language.grammar() else {
                 continue;
             };
-            match (grammars.iter_mut()).find(|(grammar_name, _)| grammar_name == name) {
+            match (grammars.iter_mut()).find(|(grammar, _)| grammar.name == rules.name) {
                 Some((_, languages)) => languages.push(language),
-                None => grammars.push((name, vec![language])),
+                None => grammars.push((rules, vec![language])),
             }
         }
 

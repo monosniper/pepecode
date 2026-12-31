@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Собирает грамматики tree-sitter по описаниям `languages/<язык>/language.toml` и ставит их
-редактору. От каждой в каталоге появляются библиотека `<имя>.so` с символом `tree_sitter_<имя>`,
-правила подсветки `<имя>.scm` и `<имя>.version` - из чего она собрана: собранная из того же заново
-не собирается. В файле `versions` - версии всех крейтов: по ним редактор узнаёт, что грамматики
-устарели. Исходники берутся из крейтов тех версий, что названы в описаниях, а у грамматики без
-крейта - из директории языка.
+"""Собирает грамматики tree-sitter по описаниям `languages/<язык>/language.toml`. От каждой в каталоге
+появляются библиотека `<имя>.so` с символом `tree_sitter_<имя>`, правила подсветки `<имя>.scm` и метка
+`<имя>.version`. В первой строке метки - версия и размер библиотеки: по ним редактор узнаёт, что
+грамматика та, которую он ждёт. Дальше - суммы того, из чего она собрана, и самих файлов: целая
+грамматика, собранная из того же, заново не собирается. Исходники берутся из крейтов тех версий, что
+названы в описаниях, а у грамматики без крейта - из директории языка.
 
-Запуск: tools/grammars.py [каталог], по умолчанию $XDG_DATA_HOME/pepe/grammars
-(~/.local/share/pepe/grammars). `tools/grammars.py --versions` только печатает версии. Нужны python
-3.11 (или модуль tomli у прежнего), cargo и компилятор C (`cc` или $CC); для SQL - модуль brotli у
-python3 или программа `brotli`.
+Запускает его сборка редактора (`crates/lib/build.rs`), она кладёт грамматики в `grammars` рядом с
+программой, и сам редактор, когда набор повреждён.
+
+Запуск: tools/grammars.py <каталог>. Нужны python 3.11 (или модуль tomli у прежнего), cargo и
+компилятор C (`cc` или $CC); для SQL - модуль brotli у python3 или программа `brotli`.
 """
 import concurrent.futures
+import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -30,6 +33,8 @@ except ImportError:
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COMPILER_FLAGS = ["-shared", "-fPIC", "-O2", "-s", "-std=c11", "-w"]
+# Файлы одной грамматики.
+EXTENSIONS = [".so", ".scm", ".version"]
 
 
 def read_grammars():
@@ -54,17 +59,14 @@ def crate_versions(grammars):
     return versions
 
 
-def versions_label(grammars):
-    """Крейты грамматик, а без крейта - языки, с версиями через пробел. То же считает
-    crates/lib/build.rs."""
-    versions = crate_versions(grammars)
-    versions.update((language, grammar["version"]) for language, grammar in grammars.items()
-                    if "crate" not in grammar)
-    return " ".join(sorted(f"{source}@{version}" for source, version in versions.items()))
+def version_label(language, grammar):
+    """Версия грамматики: крейт, а без крейта - язык, и его версия. То же считает crates/lib/build.rs."""
+    return f"{grammar.get('crate', language)}@{grammar['version']}"
 
 
 def find_packages(grammars):
     """Сведения cargo о крейтах грамматик по имени крейта; недостающие крейты он скачивает."""
+    cargo = os.environ.get("CARGO") or shutil.which("cargo") or sys.exit("нет cargo")
     versions = crate_versions(grammars)
     dependencies = "".join(f'"{crate}" = "={version}"\n' for crate, version in versions.items())
     with tempfile.TemporaryDirectory() as project:
@@ -72,11 +74,14 @@ def find_packages(grammars):
         manifest.write_text('[package]\nname = "grammars"\nversion = "0.0.0"\nedition = "2021"\n[lib]\n'
                             f'path = "lib.rs"\n[workspace]\n[dependencies]\n{dependencies}')
         manifest.with_name("lib.rs").touch()
-        command = ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(manifest)]
+        command = [cargo, "metadata", "--format-version", "1", "--manifest-path", str(manifest)]
         # Скачанное раньше находится без сети.
         metadata = subprocess.run([*command, "--offline"], cwd=ROOT, capture_output=True, text=True)
         if metadata.returncode:
-            metadata = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
+            metadata = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+        if metadata.returncode:
+            sys.exit("исходников грамматик нет в кэше cargo, и скачать их не вышло: для первой сборки "
+                     "этих версий нужна сеть")
     packages = json.loads(metadata.stdout)["packages"]
     return {package["name"]: package for package in packages
             if versions.get(package["name"]) == package["version"]}
@@ -96,67 +101,115 @@ def directory_of(language, grammar, crates):
     return crates[grammar["crate"]] if "crate" in grammar else ROOT / "languages" / language
 
 
-def build(grammar, source_path, temporary):
-    name = grammar["name"]
+def build(name, source_path, temporary):
     parser = source_path / "parser.c"
     if not parser.exists():
         parser = temporary / f"{name}.parser.c"
         decompress_brotli(source_path / "parser.c.br", parser)
     files = [str(parser)] + [str(source_path / "scanner.c")] * (source_path / "scanner.c").exists()
-    library = temporary / f"{name}.so"
-    command = [os.environ.get("CC", "cc"), *COMPILER_FLAGS, "-I", str(source_path), *files,
-               "-o", str(library)]
-    subprocess.run(["nice", "-n", "15", *command], check=True)
+    compiler = os.environ.get("CC", "cc")
+    shutil.which(compiler) or sys.exit(f"нужен компилятор C: программы {compiler} нет")
+    command = [compiler, *COMPILER_FLAGS, "-I", str(source_path), *files, "-o", str(temporary / f"{name}.so")]
+    if subprocess.run(["nice", "-n", "15", *command]).returncode:
+        sys.exit(f"грамматика {name} не собралась")
 
 
-def highlights(owner, grammars, crates):
-    """Правила подсветки самой грамматики. `<язык>:<путь>` - файл из крейта другого языка."""
-    texts = []
+def highlight_files(owner, grammars):
+    """Файлы правил подсветки самой грамматики: язык, из чьих исходников файл, и путь в них.
+    `<язык>:<путь>` - файл из исходников другого языка."""
     for path in grammars[owner].get("highlights", []):
         language, _, path = path.rpartition(":")
-        language = language or owner
-        texts.append((directory_of(language, grammars[language], crates) / path).read_text(encoding="utf-8"))
-    return "\n".join(texts)
+        yield language or owner, path
+
+
+def checksum(contents):
+    return hashlib.sha256(contents).hexdigest()
+
+
+def recipe(language, grammars):
+    """Сумма всего, от чего зависят файлы грамматики. Крейт закреплён версией, а у исходников из
+    директории языка считается содержимое."""
+    grammar = grammars[language]
+    parts = [grammar["name"], grammar["source"], COMPILER_FLAGS]
+    used_paths = [(language, grammar["source"]), *highlight_files(language, grammars)]
+    for owner, path in used_paths:
+        parts.append([version_label(owner, grammars[owner]), path])
+        if "crate" not in grammars[owner]:
+            path = ROOT / "languages" / owner / path
+            files = sorted(path.rglob("*")) if path.is_dir() else [path]
+            parts += [[str(file.relative_to(ROOT)), checksum(file.read_bytes())]
+                      for file in files if file.is_file()]
+    return checksum(json.dumps(parts).encode())
+
+
+def stamp(language, grammars, directory):
+    """Метка грамматики, файлы которой лежат в `directory`."""
+    grammar = grammars[language]
+    library, rules = [(directory / f"{grammar['name']}{extension}").read_bytes()
+                      for extension in EXTENSIONS[:2]]
+    return (f"{version_label(language, grammar)} {len(library)}\n{recipe(language, grammars)}\n"
+            f"{checksum(library)} {checksum(rules)}\n")
+
+
+def is_ready(language, grammars, directory):
+    """Собрана ли грамматика из того, что в описании, и целы ли её файлы."""
+    try:
+        label = (directory / f"{grammars[language]['name']}.version").read_text(encoding="utf-8")
+        return label == stamp(language, grammars, directory)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def remove_others(grammars, directory):
+    """Убирает грамматики языков, которых больше нет."""
+    names = {grammar["name"] for grammar in grammars.values()}
+    for label in directory.glob("*.version"):
+        if label.stem not in names:
+            for extension in EXTENSIONS:
+                label.with_suffix(extension).unlink(missing_ok=True)
 
 
 def main():
-    grammars = read_grammars()
-    if sys.argv[1:] == ["--versions"]:
-        print(versions_label(grammars))
-        return
-    data_directory = os.environ.get("XDG_DATA_HOME", "")
-    if not os.path.isabs(data_directory):
-        data_directory = os.path.expanduser("~/.local/share")
-    directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else f"{data_directory}/pepe/grammars")
+    if len(sys.argv) != 2:
+        sys.exit("запуск: tools/grammars.py <каталог>")
+    directory = pathlib.Path(sys.argv[1])
     directory.mkdir(parents=True, exist_ok=True)
-    crates = {name: pathlib.Path(package["manifest_path"]).parent
-              for name, package in find_packages(grammars).items()}
-    with tempfile.TemporaryDirectory(dir=directory) as temporary:
-        temporary = pathlib.Path(temporary)
+    # Замок держится до конца процесса: два запуска в один каталог идут по очереди.
+    lock = os.open(directory, os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    grammars = read_grammars()
+    remove_others(grammars, directory)
+    outdated = [language for language in grammars if not is_ready(language, grammars, directory)]
+    if outdated:
+        crates = {name: pathlib.Path(package["manifest_path"]).parent
+                  for name, package in find_packages(grammars).items()}
+        # Время у файлов - как у скрипта: свежее собственного запуска cargo принял бы за правку и собрал
+        # бы редактор ещё раз. Изменённое руками остаётся заметным.
+        time = pathlib.Path(__file__).stat().st_mtime_ns
+        # Каталог прерванного запуска остаётся: замок говорит, что он ничей.
+        temporary = directory / ".build"
+        shutil.rmtree(temporary, ignore_errors=True)
+        temporary.mkdir()
 
         def install(language):
             grammar = grammars[language]
             name = grammar["name"]
-            version = f"{grammar.get('crate', language)} {grammar['version']} {grammar['source']} {COMPILER_FLAGS}\n"
-            stamp, library = directory / f"{name}.version", directory / f"{name}.so"
-            is_built = library.exists() and stamp.exists() and stamp.read_text() == version
-            if not is_built:
-                build(grammar, directory_of(language, grammar, crates) / grammar["source"], temporary)
-            (temporary / f"{name}.scm").write_text(highlights(language, grammars, crates), encoding="utf-8")
+            build(name, directory_of(language, grammar, crates) / grammar["source"], temporary)
+            texts = [(directory_of(owner, grammars[owner], crates) / path).read_text(encoding="utf-8")
+                     for owner, path in highlight_files(language, grammars)]
+            (temporary / f"{name}.scm").write_text("\n".join(texts), encoding="utf-8")
+            (temporary / f"{name}.version").write_text(stamp(language, grammars, temporary), encoding="utf-8")
             # Файл заменяется, а не перезаписывается: открытый редактор держит прежний отображённым в
-            # память.
-            os.replace(temporary / f"{name}.scm", directory / f"{name}.scm")
-            if not is_built:
-                os.replace(temporary / f"{name}.so", library)
-                stamp.write_text(version)
+            # память. Метка - последней: до неё грамматика не считается готовой.
+            for extension in EXTENSIONS:
+                os.utime(temporary / f"{name}{extension}", ns=(time, time))
+                os.replace(temporary / f"{name}{extension}", directory / f"{name}{extension}")
 
-        with concurrent.futures.ThreadPoolExecutor(3) as pool:
-            list(pool.map(install, grammars))
-        (temporary / "versions").write_text(versions_label(grammars) + "\n")
-        os.replace(temporary / "versions", directory / "versions")
-    print(f"грамматик: {len(grammars)}, каталог: {directory}")
+        with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("NUM_JOBS", 3))) as pool:
+            list(pool.map(install, outdated))
+        shutil.rmtree(temporary)
+    print(f"грамматик: {len(grammars)}, собрано: {len(outdated)}, каталог: {directory}")
 
 
 if __name__ == "__main__":
-    shutil.which("cargo") or sys.exit("нет cargo")
     main()

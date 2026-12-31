@@ -9,6 +9,7 @@ use std::{env, ffi::OsString, process::ExitCode};
 use pepe::{
     config::msg::ConfigMsg,
     exec::{ComponentId, Exec},
+    highlighting::msg::HighlightingMsg,
     layout::msg::LayoutMsg,
     session::msg::SessionMsg,
     status::msg::{Notice, Origin, StatusMsg},
@@ -19,7 +20,6 @@ use pepe::{
 use pepe_lib::{
     config::settings,
     infra::{log, panics},
-    lang::grammars,
     session::projects,
     updates::app_version::AppVersion,
     viewers::picture,
@@ -53,21 +53,6 @@ fn favicon() -> StartupTask {
         Box::new(move |exec| {
             if let Some(picture) = picture {
                 exec.send(LayoutMsg::Favicon(picture));
-            }
-        })
-    })
-}
-
-/// Говорит, что установленные грамматики устарели.
-fn grammar_check() -> StartupTask {
-    Box::new(|_| -> ApplyFn {
-        let are_outdated = grammars::are_outdated();
-
-        Box::new(move |exec| {
-            if are_outdated {
-                let origin = Origin::new(ComponentId::Highlighting, UiText::InstallGrammars);
-                let notice = Notice::failure(origin, UiText::GrammarsOutdated);
-                exec.send(StatusMsg::Notify(notice));
             }
         })
     })
@@ -131,7 +116,7 @@ fn main() -> ExitCode {
     let result = system::run(
         launch.root,
         state,
-        vec![favicon(), fonts(), grammar_check()],
+        vec![favicon(), fonts()],
         |exec| {
             exec.send(ConfigMsg::Settings(Box::new(settings)));
             exec.send(ConfigMsg::SettingsPath {
@@ -143,6 +128,7 @@ fn main() -> ExitCode {
                 let origin = Origin::new(ComponentId::Config, UiText::Settings);
                 exec.send(StatusMsg::Notify(Notice::new(origin, Tone::Plain, problem)));
             }
+            exec.send(HighlightingMsg::CheckGrammars);
             exec.send(UpdatesMsg::Start);
             match launch.review {
                 LeftReview::Skip => {}

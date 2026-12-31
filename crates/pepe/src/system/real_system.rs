@@ -63,13 +63,13 @@ use serde_json::Value;
 
 use super::{
     CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp, FormatError,
-    FormatJob, GithubStatus, GitlabStatus, GrammarPool, HighlightRequest, InfoRefusal,
-    InstallResult, Installable, MergeRequest, Object, Observer, ParseResult, PreparedRequest,
-    ProjectMatches, ProjectQuery, Replacement, RequestHead, RequestInfo, Requirement, RescuedFiles,
-    ReviewCopy, SaveDialog, SavedPoint, ServerEvent, ServerStart, System, UnpackedArchive,
-    UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError, clipboard::SystemClipboard,
-    folder_watcher::FolderWatcher, is_web_address, project, server_processes::ServerProcesses,
-    store,
+    FormatJob, GithubStatus, GitlabStatus, GrammarFault, GrammarPool, HighlightRequest,
+    InfoRefusal, InstallResult, Installable, MergeRequest, Object, Observer, ParseResult,
+    PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestHead, RequestInfo,
+    Requirement, RescuedFiles, ReviewCopy, SaveDialog, SavedPoint, ServerEvent, ServerStart,
+    System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
+    clipboard::SystemClipboard, folder_watcher::FolderWatcher, is_web_address, project,
+    server_processes::ServerProcesses, store,
 };
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
@@ -380,6 +380,14 @@ impl System for RealSystem {
             grammars::available,
             &data,
         )
+    }
+
+    fn grammar_faults(&self) -> Vec<GrammarFault> {
+        grammars::faults()
+    }
+
+    fn restore_grammars(&self) -> Result<(), Failure> {
+        grammars::restore()
     }
 
     fn install(&self, installable: Installable) -> InstallResult {

@@ -43,10 +43,10 @@ use crate::{
     preview::view::{PreviewPane, preview_area},
     system::{
         CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
-        FormatError, FormatJob, HighlightRequest, InfoRefusal, InstallResult, Installable,
-        MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery, Replacement,
-        RequestHead, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog, ServerEvent,
-        ServerStart, System, Trash, UnpackedArchive, WatchEvent, WriteError,
+        FormatError, FormatJob, GrammarFault, HighlightRequest, InfoRefusal, InstallResult,
+        Installable, MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
+        Replacement, RequestHead, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog,
+        ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent, WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -354,6 +354,12 @@ impl System for PanickingSystem {
         panic_always()
     }
     fn check_environment(&self, _: &str, _: &[ServerEntry]) -> Vec<Requirement> {
+        panic_always()
+    }
+    fn grammar_faults(&self) -> Vec<GrammarFault> {
+        panic_always()
+    }
+    fn restore_grammars(&self) -> Result<(), Failure> {
         panic_always()
     }
     fn install(&self, _: Installable) -> InstallResult {

@@ -58,8 +58,33 @@
 
 # highlighting.5.13 об отказе сказано на каждый разбор
 @ highlighting/mod.rs
--                if self.reported_failures.insert(request.languages.main()) {
-+                if self.reported_failures.insert(request.languages.main()) || true {
+-        if self.reported_failures.insert(language) {
++        if self.reported_failures.insert(language) || true {
+
+# highlighting.5.40 ошибка разбора во время сверки набора потеряна
+@ highlighting/mod.rs
+-                    GrammarSet::Checking => _ = self.held_failures.insert(language, error),
++                    GrammarSet::Checking => {}
+
+# highlighting.5.41 о невосстановимом наборе говорит ещё и каждый файл
+@ highlighting/mod.rs
+-                    GrammarSet::Broken => {}
++                    GrammarSet::Broken => self.report_failure(language, error, cx),
+
+# highlighting.5.42 после восстановления тексты не разобраны
+@ highlighting/mod.rs
+-                self.restart(cx);
+                 match faults.is_empty() {
+
+# highlighting.5.43 хода восстановления не видно
+@ highlighting/mod.rs
+-            true => query.shown(UiText::WorkRestoringGrammars, WorkRank::Background),
++            true => query,
+
+# highlighting.5.44 сброс обрывает сверку
+@ highlighting/mod.rs
+-        if self.grammar_set == GrammarSet::Checking {
++        if self.grammar_set == GrammarSet::Checking && false {
 
 # highlighting.5.14 о запаниковавшем разборе не сказано
 @ highlighting/mod.rs

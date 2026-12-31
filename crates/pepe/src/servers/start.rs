@@ -28,8 +28,9 @@ impl Servers {
         }
     }
 
-    /// Готовит сервер языка; без проекта серверы не нужны. Если команда известна, запускает её; на сервер, который устанавливает
-    /// редактор, сначала спрашивает разрешения у `Requirements`; остальные ищет в системе.
+    /// Готовит сервер языка; без проекта серверы не нужны. Если команда известна, запускает её; о
+    /// сервере, который ставит редактор, сначала спрашивает `Requirements`, есть ли чем его ставить;
+    /// остальные ищет в системе.
     pub(super) fn prepare(&mut self, language: Language, cx: &mut Cx<Self>) {
         if cx.views().project().is_none() {
             return;
@@ -60,7 +61,7 @@ impl Servers {
         match registry::entry(module, &tools.servers) {
             Some(entry) if entry.install == Install::Nothing => self.find_program(module, cx),
             Some(_) => {
-                self.set_stage(module, ServerStage::AwaitingPermission, cx);
+                self.set_stage(module, ServerStage::AwaitingPrograms, cx);
                 let question = RequirementQuestion::Server(language);
                 cx.ask::<Requirements>(question, request_slot(module), move |reply| {
                     ServersMsg::RequirementAnswered(module, reply)
@@ -106,7 +107,7 @@ impl Servers {
         if self
             .modules
             .get(&module)
-            .is_none_or(|language_module| language_module.stage != ServerStage::AwaitingPermission)
+            .is_none_or(|language_module| language_module.stage != ServerStage::AwaitingPrograms)
         {
             return;
         }

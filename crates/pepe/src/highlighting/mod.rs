@@ -1,5 +1,6 @@
 //! Разбор текстов: подсветка, места свёртки и значки реализаций. После правки они сдвигаются вместе
-//! с текстом и стоят так, пока не готов свежий разбор.
+//! с текстом и стоят так, пока не готов свежий разбор. Здесь же сверяется при запуске набор грамматик:
+//! повреждённый восстанавливается в фоне.
 
 pub mod msg;
 pub mod view;
@@ -21,21 +22,31 @@ use pepe_lib::{
         },
     },
 };
-use pepe_ui::{draw::TextDecorations, text::UiText};
+use pepe_ui::{
+    draw::TextDecorations,
+    text::{Phrase, UiText},
+};
 
 use crate::{
     config::view::{Language, LanguageChain, Languages, LanguagesView},
     exec::{
         Component, ComponentId, ComputeView, Cx, Never, QuestionId, Reply, Responder, Service,
-        TrackedMap, TrackingReader, ViewId, ViewTypeId, views_from_state,
+        TrackedMap, TrackingReader, ViewId, ViewTypeId,
+        view::WorkRank,
+        views_from_state,
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
-    system::{FileColors, HighlightRequest, ParseResult, System},
+    system::{FileColors, GrammarFault, HighlightRequest, ParseResult, System},
     texts::view::{Decorations, Journal, Text},
 };
-use msg::{FileColorsRequest, FileLineColors, HighlightingMsg};
+use msg::{FileColorsRequest, FileLineColors, GrammarCheck, HighlightingMsg};
 use view::{ParsedTree, ParsedTreeView};
+
+const GRAMMAR_CHECK: RequestSlot = RequestSlot::new("grammars");
+
+/// Сколько языков без подсветки названо в сообщении.
+const MAX_NAMED_LANGUAGES: usize = 3;
 
 #[derive(Default)]
 pub struct Highlighting {
@@ -47,6 +58,21 @@ pub struct Highlighting {
     grammar_generation: u64,
     /// Языки, об ошибке которых уже сказано в строке статуса.
     reported_failures: BTreeSet<Language>,
+    grammar_set: GrammarSet,
+    /// Ошибки разбора, которые ждут конца сверки набора.
+    held_failures: BTreeMap<Language, Failure>,
+}
+
+/// Что известно о наборе грамматик.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum GrammarSet {
+    /// Не сверен или цел: об ошибке разбора говорится.
+    #[default]
+    Whole,
+    /// Сверяется или восстанавливается.
+    Checking,
+    /// Восстановить не вышло, и об этом сказано: ошибки разбора - о том же.
+    Broken,
 }
 
 /// Что известно о тексте ревизии `revision`: итог разбора, сдвинутый за правками.
@@ -122,6 +148,27 @@ impl ParsedText {
             *interface_names = Arc::new(shift_interface_names(interface_names, changes));
         }
     }
+}
+
+/// Почему набор не восстановлен: языки без подсветки и причина, а в подробностях - что не так с
+/// каждой грамматикой.
+fn restore_failure(faults: &[GrammarFault], restoring: Result<(), Failure>) -> Failure {
+    let titles: Vec<&str> = (faults.iter())
+        .flat_map(|fault| fault.languages.iter().map(|language| language.title()))
+        .collect();
+    let mut shown_titles = titles[..titles.len().min(MAX_NAMED_LANGUAGES)].join(", ");
+    if titles.len() > MAX_NAMED_LANGUAGES {
+        let rest = Phrase::AndMore(titles.len() - MAX_NAMED_LANGUAGES);
+        shown_titles = format!("{shown_titles} {rest}");
+    }
+    let reason = restoring.err();
+    let details: Vec<String> = (reason.iter())
+        .chain(faults.iter().map(|fault| &fault.failure))
+        .map(Failure::full_text)
+        .collect();
+    let reason = reason.map_or_else(|| faults[0].failure.text.clone(), |reason| reason.text);
+
+    Failure::new(reason, details.join("\n")).of(Phrase::HighlightOff(shown_titles.into()))
 }
 
 fn request_slot(path: &Path) -> RequestSlot {
@@ -314,8 +361,11 @@ impl Highlighting {
                 }
             }
             Err(error) => {
-                if self.reported_failures.insert(request.languages.main()) {
-                    cx.tell_failure(UiText::HighlightStyle, error);
+                let language = request.languages.main();
+                match self.grammar_set {
+                    GrammarSet::Whole => self.report_failure(language, error, cx),
+                    GrammarSet::Checking => _ = self.held_failures.insert(language, error),
+                    GrammarSet::Broken => {}
                 }
                 if self.trees.get(&path).is_none() {
                     self.trees.insert(path, ParsedTreeView(None), cx);
@@ -324,7 +374,66 @@ impl Highlighting {
         }
     }
 
-    /// Грамматики установлены: все тексты разбираются заново.
+    /// Говорит об ошибке разбора языка один раз.
+    fn report_failure(&mut self, language: Language, error: Failure, cx: &mut Cx<Self>) {
+        if self.reported_failures.insert(language) {
+            cx.tell_failure(UiText::HighlightStyle, error);
+        }
+    }
+
+    /// Сверяет набор грамматик, а с `is_restoring` перед этим восстанавливает его.
+    fn check_grammars(&mut self, is_restoring: bool, cx: &mut Cx<Self>) {
+        self.grammar_set = GrammarSet::Checking;
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            let restoring = is_restoring.then(|| system.restore_grammars());
+
+            GrammarCheck {
+                faults: system.grammar_faults(),
+                restoring,
+            }
+        });
+        let query = query.in_slot(GRAMMAR_CHECK);
+        let query = match is_restoring {
+            true => query.shown(UiText::WorkRestoringGrammars, WorkRank::Background),
+            false => query,
+        };
+        cx.query(query, HighlightingMsg::GrammarsChecked);
+    }
+
+    /// Повреждённый набор восстанавливается один раз. Если это не помогло, об этом говорит одно
+    /// сообщение, а языки негодных грамматик остаются без подсветки.
+    fn grammars_checked(
+        &mut self,
+        GrammarCheck { faults, restoring }: GrammarCheck,
+        cx: &mut Cx<Self>,
+    ) {
+        let held_failures = std::mem::take(&mut self.held_failures);
+        match restoring {
+            None if faults.is_empty() => {
+                self.grammar_set = GrammarSet::Whole;
+                for (language, error) in held_failures {
+                    self.report_failure(language, error, cx);
+                }
+            }
+            None => self.check_grammars(true, cx),
+            Some(restoring) => {
+                self.grammar_set = match faults.is_empty() {
+                    true => GrammarSet::Whole,
+                    false => GrammarSet::Broken,
+                };
+                self.restart(cx);
+                match faults.is_empty() {
+                    true => log!("набор грамматик восстановлен"),
+                    false => cx.tell_failure(
+                        UiText::WorkRestoringGrammars,
+                        restore_failure(&faults, restoring),
+                    ),
+                }
+            }
+        }
+    }
+
+    /// Грамматики сменились: все тексты разбираются заново.
     fn restart(&mut self, cx: &mut Cx<Self>) {
         self.grammar_generation += 1;
         self.reported_failures.clear();
@@ -447,7 +556,14 @@ impl Component for Highlighting {
                 revision,
                 answer,
             } => self.store_parse_result(path, revision, answer, cx),
-            HighlightingMsg::Restart => self.restart(cx),
+            HighlightingMsg::CheckGrammars => self.check_grammars(false, cx),
+            HighlightingMsg::GrammarsChecked(answer) => {
+                let check = match answer {
+                    Answer::Cached(check) | Answer::Fresh(check) => check,
+                    Answer::Failed => GrammarCheck::default(),
+                };
+                self.grammars_checked(check, cx);
+            }
             HighlightingMsg::Ask(question, responder) => self.color_file(question, responder, cx),
             // Ответ уже дан или его даст очередь работ, поэтому отменять нечего.
             HighlightingMsg::Withdrawn(_) => {}
@@ -463,12 +579,16 @@ impl Component for Highlighting {
     }
 
     /// Известное остаётся, а тексты разбираются заново.
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Highlighting {
             parsed_texts: std::mem::take(&mut self.parsed_texts),
             trees: std::mem::take(&mut self.trees),
             grammar_generation: self.grammar_generation,
+            grammar_set: self.grammar_set,
             ..Highlighting::default()
         };
+        if self.grammar_set == GrammarSet::Checking {
+            self.check_grammars(false, cx);
+        }
     }
 }

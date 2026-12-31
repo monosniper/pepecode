@@ -6,7 +6,7 @@ use pepe_ui::syntax::FileHighlight;
 
 use crate::{
     exec::{QuestionId, Responder, work::Answer},
-    system::ParseResult,
+    system::{GrammarFault, ParseResult},
 };
 
 /// Вопрос о цветах строк файла, куски которого показаны вне его вкладки. На вопрос, заданный
@@ -23,6 +23,15 @@ pub struct FileColorsRequest {
 /// Цвета по строкам. `None` - цветов нет: язык неизвестен, файл не читается или слишком велик.
 pub type FileLineColors = Option<Arc<FileHighlight>>;
 
+/// Итог сверки набора грамматик.
+#[derive(Debug, Default)]
+pub struct GrammarCheck {
+    /// Чего не хватает.
+    pub faults: Vec<GrammarFault>,
+    /// Чем кончилось восстановление перед сверкой; `None` - набор только сверяли.
+    pub restoring: Option<Result<(), Failure>>,
+}
+
 #[derive(Debug)]
 pub enum HighlightingMsg {
     /// Разобран текст ревизии `revision`.
@@ -31,8 +40,9 @@ pub enum HighlightingMsg {
         revision: u64,
         answer: Answer<Result<ParseResult, Failure>>,
     },
-    /// Установлены грамматики: все тексты нужно разобрать заново.
-    Restart,
+    /// Сверить набор грамматик с описаниями языков; повреждённый восстанавливается в фоне.
+    CheckGrammars,
+    GrammarsChecked(Answer<GrammarCheck>),
     Ask(FileColorsRequest, Responder<super::Highlighting>),
     /// Спросивший отменил вопрос.
     Withdrawn(QuestionId),

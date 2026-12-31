@@ -212,7 +212,7 @@
 -            let is_preparing = |language_module: &LanguageModule| {
 -                matches!(
 -                    language_module.stage,
--                    ServerStage::AwaitingPermission | ServerStage::Providing
+-                    ServerStage::AwaitingPrograms | ServerStage::Providing
 -                )
 -            };
 +            let is_preparing = |language_module: &LanguageModule| matches!(language_module.stage, ServerStage::Deferred) && false;
@@ -295,11 +295,6 @@
 -                self.declined_requirements.insert(missing_requirement);
 +                let _ = missing_requirement;
 
-# servers.9.56 разрешение ставить не помнится
-@ requirements/mod.rs
--                self.allowed_servers.insert(name);
-+                let _ = name;
-
 # servers.9.57 поставленное до проверки не найдено
 @ requirements/mod.rs
 -            requirements::mark_installed(&mut updated_requirements, installable);
@@ -309,10 +304,6 @@
              *requirements = updated_requirements.into();
          }
 -        self.check(cx);
-
-# servers.9.59 поставленная грамматика разбору не сказана
-@ requirements/mod.rs
--                    cx.send(HighlightingMsg::Restart);
 
 # servers.9.60 команда для терминала не скопирована
 @ requirements/mod.rs
@@ -335,11 +326,6 @@
 @ requirements/mod.rs
 -            ViewId::ToolCommands(()) if self.is_check_outdated(cx) => {
 +            ViewId::ToolCommands(()) if self.is_check_outdated(cx) && self.install_number > 99 => {
-
-# servers.9.64 грамматику открытого файла не спрашивают
-@ requirements/mod.rs
--                    self.queue_grammar(path, cx);
-                     self.ask_next(cx);
 
 # servers.9.65 отменённый вопрос оставляет окошко
 @ requirements/mod.rs

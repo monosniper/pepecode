@@ -405,6 +405,11 @@ fn recheck_environment(h: &mut Harness) {
     h.settle();
 }
 
+/// Меняет в настройках имя сервера: окружение проверяется для новых команд.
+fn rename_server(h: &mut Harness) {
+    h.configure(|settings| settings.servers[Language::Python.module()].name = "свой".into());
+}
+
 /// Отдаёт фокус дереву и возвращает его тексту.
 fn visit_tree(h: &mut Harness) {
     for key in ["Alt+1", "Down", "Esc"] {
@@ -673,13 +678,13 @@ fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, 
             ComponentId::Config
             | ComponentId::Panes
             | ComponentId::Texts
-            | ComponentId::Requirements
             | ComponentId::Servers
             | ComponentId::Highlighting
             | ComponentId::Status
             | ComponentId::Diag,
             ComponentCall::Changed,
         ) => (do_nothing, open_file),
+        (ComponentId::Requirements, ComponentCall::Changed) => (open_text, rename_server),
         (ComponentId::Disk, ComponentCall::Changed) => (open_disk_question, close_discarding),
         (ComponentId::History, ComponentCall::Changed) => (open_two_panes, switch_project),
         (ComponentId::Hints, ComponentCall::Changed) => (open_with_hint, type_letter),

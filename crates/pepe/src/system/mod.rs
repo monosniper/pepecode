@@ -71,6 +71,7 @@ use pepe_lib::viewers::{
 pub use pepe_lib::{
     files::Trash,
     files::disk::save::{FileStamp, WriteError},
+    lang::grammars::GrammarFault,
     lang::syntax::{HighlightRequest, Language, LanguageChain, ParseResult},
 };
 use pepe_ui::{markdown::Block, picture::Picture, syntax::FileHighlight, text::UiLanguage};
@@ -294,6 +295,10 @@ pub trait System: Trash + Send + Sync {
     ) -> Result<Vec<OsString>, Failure>;
     /// Проверяет, что из нужного редактору есть на машине; `git_lfs` - путь программы из настроек.
     fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
+    /// Грамматики языков, которых нет или которые редактору не подходят.
+    fn grammar_faults(&self) -> Vec<GrammarFault>;
+    /// Собирает негодные грамматики заново; может идти долго.
+    fn restore_grammars(&self) -> Result<(), Failure>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, installable: Installable) -> InstallResult;
     /// Открывает сайт или письмо программой по умолчанию; прочие адреса отвергает
