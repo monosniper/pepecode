@@ -34,14 +34,14 @@ use super::{
 use crate::{
     config::{msg::ConfigMsg, view::ToolCommands},
     exec::{
-        ComponentId, Cx, ViewReader,
-        view::{WorkRank, is_query_shown},
+        Cx, ViewReader,
+        view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     requirements::{
         Requirements,
         msg::{Purpose, RequirementQuestion, RequirementsMsg},
-        view::Environment,
+        view::{Environment, Installations},
     },
     vcs::{
         msg::VcsMsg,
@@ -171,8 +171,8 @@ pub(super) fn with_view<R>(
                 facts: shown(facts),
                 program: shown(program.map_or("", |tools| &tools.git_lfs)),
             };
-            let is_installing =
-                is_query_shown(views, ComponentId::Requirements, UiText::WorkInstalling);
+            let installations = views.read::<Installations>(&()).into_iter().flatten();
+            let is_installing = (installations.into_iter()).any(|it| it.program() == lfs::PROGRAM);
             let install = match is_installing {
                 true => (LfsButtonLook::Busy, t(UiText::InstallRunning)),
                 false => (LfsButtonLook::Primary, t(UiText::Install)),

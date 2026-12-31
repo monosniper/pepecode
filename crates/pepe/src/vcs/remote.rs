@@ -396,7 +396,8 @@ impl Vcs {
             if server_hash(system, root, &server_branch).is_none() {
                 return Err(not_found.into());
             }
-            let pair = server_branch.to_string();
+            // Коротким именем git назвал бы сначала метку или локальную ветку.
+            let pair = server_branch.reference();
             let distance = queries::distance(&pair);
             let (ahead, behind) = system.ask_git(root, &distance, LOCAL_TIMEOUT)?;
             if ahead == 0 && behind > 0 {
@@ -629,7 +630,8 @@ impl Vcs {
         }
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            let distance = queries::distance(&pair.to_string());
+            let pair = pair.reference();
+            let distance = queries::distance(&pair);
             let (_, behind) = system.ask_git(&root, &distance, LOCAL_TIMEOUT)?;
             let commits = queries::last_commits(&format!("HEAD..{pair}"), MAX_SHOWN_COMMITS);
 

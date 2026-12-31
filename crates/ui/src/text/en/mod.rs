@@ -172,6 +172,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::ProgramOutput => "Program Output",
         UiText::WorkFormatting => "Formatting",
         UiText::TextChangedMeanwhile => "the text has changed",
+        UiText::FileMovedMeanwhile => "the file was renamed or moved",
         UiText::WorkSaving => "Saving",
         UiText::WorkChoosing => "Choosing folder",
         UiText::WorkSearching => "Searching",
@@ -579,6 +580,15 @@ done
         UiText::ProjectProgramRefuse => "Don't Run",
         UiText::ProjectProgramAllow => "Run",
         UiText::ProjectProgramNotAllowed => "it is not decided whether to run the program from the project",
+        UiText::ProjectSettingsTitle => "Run Code from the Project?",
+        UiText::ProjectSettingsText => {
+            "holds formatting settings that the formatter runs as code. A project made by someone \
+             else can run anything this way, so without a permission nothing is formatted. The \
+             answer is remembered for this project."
+        }
+        UiText::ProjectSettingsNotAllowed => {
+            "the formatting settings are code of the project, and running it is not allowed"
+        }
         UiText::NoProject => "No folder is open",
         UiText::CacheNoParent => "the cache folder has no parent",
         UiText::GhNotInstalled => "gh is not installed",

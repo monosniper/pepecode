@@ -732,7 +732,13 @@ impl SymbolRename {
                     record.files.push(file.record);
                 }
             }
-            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused(stamp))) => {
+            // Файл удалён: согласие писать поверх создало бы его заново.
+            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused(None))) => {
+                writes
+                    .errors
+                    .push(Phrase::Gone(shown(visible_path(path))).into());
+            }
+            Reply::Answered(DiskReply::ClosedFile(WriteResult::Refused(stamp @ Some(_)))) => {
                 match writes.purpose {
                     // Согласие будет на эту версию файла, а не на любую следующую.
                     WritesPurpose::Rename => writes.changed_files.push(ClosedFile {

@@ -707,6 +707,8 @@ mod tests {
             for active in 0..4 {
                 let places = nested().places(outer, LIMITS, pane(active));
                 for (id, inner) in places.panes {
+                    assert!(inner.left >= outer.left, "{inner:?} в {outer:?}");
+                    assert!(inner.top >= outer.top, "{inner:?} в {outer:?}");
                     assert!(inner.right() <= outer.right(), "{inner:?} в {outer:?}");
                     assert!(inner.bottom() <= outer.bottom(), "{inner:?} в {outer:?}");
                     let is_whole = inner.width >= LIMITS.min_width.min(width)

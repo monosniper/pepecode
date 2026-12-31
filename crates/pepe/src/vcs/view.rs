@@ -299,6 +299,16 @@ pub fn compared_commit_of(path: &Path, views: &ViewReader) -> Option<ComparedCom
     }
 }
 
+/// Имя, под которым файл подмодуля `path` лежит в последнем коммите подмодуля: у переименованного
+/// оно прежнее. `None` - файл не в подмодуле.
+pub fn old_name_in_submodule(path: &Path, views: &ViewReader) -> Option<RepoPath> {
+    let submodule = submodules::containing(&views.read::<Repository>(&())?.submodules, path)?;
+    let name = RepoPath::of(&submodule.root, path)?;
+    let entry = submodule.entries().iter().find(|entry| entry.path == name);
+
+    Some((entry.and_then(|entry| entry.original.clone())).unwrap_or(name))
+}
+
 /// Путь файла от корня его репозитория - основного или подмодуля, а вне их - от корня проекта;
 /// `None` - он лежит вне проекта.
 pub fn path_in_repository(path: &Path, views: &ViewReader) -> Option<RepoPath> {

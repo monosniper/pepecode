@@ -10,7 +10,7 @@ use pepe_ui::{
 
 use crate::{
     exec::{SinglePublisher, ViewType},
-    system::Requirement,
+    system::{Installable, Requirement},
 };
 
 /// Нужные редактору программы и какие из них нашлись; `None` - проверка ещё не закончилась.
@@ -20,6 +20,15 @@ impl ViewType for Environment {
     type Publisher = SinglePublisher<super::Requirements>;
     type Id = ();
     type Value = Option<Arc<[Requirement]>>;
+}
+
+/// Программы, которые сейчас ставятся по просьбам компонентов.
+pub struct Installations;
+
+impl ViewType for Installations {
+    type Publisher = SinglePublisher<super::Requirements>;
+    type Id = ();
+    type Value = Vec<Installable>;
 }
 
 /// Что делает строка раздела "Окружение".

@@ -1,7 +1,7 @@
 use std::{ops::Range, path::PathBuf};
 
 use pepe_core::diff::TextEdits;
-use pepe_lib::format::FormatError;
+use pepe_lib::format::{FormatError, ProjectCode};
 
 use crate::{
     disk::msg::Overwrite,
@@ -14,10 +14,8 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum ProgramAnswer {
     Edits(TextEdits),
-    /// Программа `program` лежит в проекте, и можно ли её запускать, пользователя ещё не спрашивали.
-    NeedsPermission {
-        program: PathBuf,
-    },
+    /// Форматирование исполнило бы код проекта, а можно ли это, пользователь не решил.
+    NeedsPermission(ProjectCode),
 }
 
 /// Форматирование, которое ждёт разрешения запускать программу проекта.

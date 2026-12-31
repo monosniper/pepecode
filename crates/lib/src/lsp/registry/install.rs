@@ -624,7 +624,15 @@ mod tests {
             arguments.contains("--speed-limit 1024 --speed-time 60"),
             "{arguments}"
         );
-        assert!(!arguments.contains(" -m "), "{arguments}");
+        let sets_time_limit = |argument: &str| {
+            let is_short = argument.starts_with('-') && !argument.starts_with("--");
+
+            argument.starts_with("--max-time") || is_short && argument.contains('m')
+        };
+        assert!(
+            !arguments.split_whitespace().any(sets_time_limit),
+            "{arguments}"
+        );
     }
 
     #[test]

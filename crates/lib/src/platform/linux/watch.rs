@@ -25,11 +25,14 @@ use crate::{
 /// сразу много событий, и редактор получает их одним сообщением.
 const BATCH_WAIT: Duration = Duration::from_millis(50);
 
-type WatchedDirs = Arc<Mutex<HashMap<WatchDescriptor, PathBuf>>>;
+/// Каталоги, за которыми следят, и что о каждом важно. Номер подписки у каталога один, а путей
+/// бывает несколько: к нему ведут и символьные ссылки.
+type DirsByWatch = HashMap<WatchDescriptor, Vec<(PathBuf, WatchScope)>>;
+type WatchedDirs = Arc<Mutex<DirsByWatch>>;
 
 /// Заменяет `old` на `new` в путях подписок, которые лежат внутри переименованного каталога.
-fn retarget(watched: &mut HashMap<WatchDescriptor, PathBuf>, old: &Path, new: &Path) {
-    for dir in watched.values_mut() {
+fn retarget(watched: &mut DirsByWatch, old: &Path, new: &Path) {
+    for (dir, _) in watched.values_mut().flatten() {
         if let Some(new_dir) = crate::infra::util::path_after_move(dir, old, new) {
             *dir = new_dir;
         }
@@ -61,7 +64,7 @@ impl Watcher {
             // `MOVED_FROM` и `MOVED_TO` переносятся подписки каталогов внутри переименованного.
             // Половины пары могут прийти в соседних пачках, поэтому путь без пары хранится до конца
             // следующей.
-            let mut old_paths = HashMap::<u32, (PathBuf, u64)>::new();
+            let mut old_paths = HashMap::<u32, (Vec<PathBuf>, u64)>::new();
             for batch in 0u64.. {
                 let (mut paths, mut is_overflowed) = (BTreeMap::<PathBuf, bool>::new(), false);
                 let events = match inotify.read_events_blocking(&mut buffer) {
@@ -81,19 +84,31 @@ impl Watcher {
                         is_overflowed |= event.mask.contains(EventMask::Q_OVERFLOW);
                         if event.mask.contains(EventMask::IGNORED) {
                             watched.remove(&event.wd);
-                        } else if let Some(dir) = watched.get(&event.wd) {
-                            let path = event
-                                .name
-                                .map_or_else(|| dir.clone(), |name| dir.join(name));
+                        } else if let Some(dirs) = watched.get(&event.wd) {
+                            // Имя есть у события о том, что лежит в каталоге.
+                            let told_dirs = dirs.iter().filter(|(_, scope)| {
+                                event.name.is_none() || *scope == WatchScope::Contents
+                            });
+                            let told_paths: Vec<PathBuf> = told_dirs
+                                .map(|(dir, _)| event.name.map_or(dir.clone(), |it| dir.join(it)))
+                                .collect();
                             let existence_changed =
                                 !(event.mask & !EventMask::CLOSE_WRITE).is_empty();
-                            *paths.entry(path.clone()).or_default() |= existence_changed;
+                            for path in &told_paths {
+                                *paths.entry(path.clone()).or_default() |= existence_changed;
+                            }
                             if event.mask.contains(EventMask::MOVED_FROM) {
-                                old_paths.insert(event.cookie, (path, batch));
+                                old_paths.insert(event.cookie, (told_paths, batch));
                             } else if event.mask.contains(EventMask::MOVED_TO)
-                                && let Some((old, _)) = old_paths.remove(&event.cookie)
+                                && let Some((old_paths, _)) = old_paths.remove(&event.cookie)
                             {
-                                retarget(&mut watched, &old, &path);
+                                // Внутри одного каталога пути стоят в одном порядке.
+                                for (index, old) in old_paths.iter().enumerate() {
+                                    let new = told_paths.get(index).or(told_paths.first());
+                                    if let Some(new) = new {
+                                        retarget(&mut watched, old, new);
+                                    }
+                                }
                             }
                         }
                     }
@@ -121,9 +136,10 @@ impl Watcher {
         Ok(Self { watches, watched })
     }
 
-    /// Подписывается на каталог `dir`. На повторную подписку ядро отвечает прежним номером, и путь
-    /// у него обновляется. Подписка `WatchScope::Location` прежнюю не заменяет: по другому пути за
-    /// тем же каталогом могут следить целиком; если каталог закрыт для чтения, её нет. Ошибка - ядро отказало: например, кончился предел подписок
+    /// Подписывается на каталог `dir`. Если за ним уже следят по другому пути, ядро отвечает прежним
+    /// номером, и события приходят по обоим. Подписка `WatchScope::Location` прежнюю не заменяет: по
+    /// другому пути за тем же каталогом могут следить целиком; если каталог закрыт для чтения, её
+    /// нет. Ошибка - ядро отказало: например, кончился предел подписок
     /// `fs.inotify.max_user_watches`.
     pub fn watch(&mut self, dir: &Path, scope: WatchScope) -> io::Result<()> {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
@@ -140,7 +156,11 @@ impl Watcher {
             }
         };
         match self.watches.add(dir, mask | WatchMask::ONLYDIR) {
-            Ok(descriptor) => _ = watched.insert(descriptor, dir.to_owned()),
+            Ok(descriptor) => {
+                let dirs = watched.entry(descriptor).or_default();
+                dirs.retain(|(path, _)| path != dir);
+                dirs.push((dir.to_owned(), scope));
+            }
             // Каталог успел пропасть: из дерева его уберёт проверка каталога над ним.
             Err(error) if matches!(error.kind(), NotFound | NotADirectory) => {}
             Err(error)
@@ -156,11 +176,18 @@ impl Watcher {
         Ok(())
     }
 
-    /// Снимает подписку на каталог `dir`.
+    /// Снимает подписку на каталог `dir`. У ядра она остаётся, пока за каталогом следят по другому
+    /// пути.
     pub fn unwatch(&mut self, dir: &Path) {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
-        let subscription = watched.iter().find(|(_, path)| *path == dir);
-        if let Some(descriptor) = subscription.map(|(descriptor, _)| descriptor.clone()) {
+        let subscription =
+            (watched.iter_mut()).find(|(_, dirs)| dirs.iter().any(|(path, _)| path == dir));
+        let Some((descriptor, dirs)) = subscription else {
+            return;
+        };
+        dirs.retain(|(path, _)| path != dir);
+        if dirs.is_empty() {
+            let descriptor = descriptor.clone();
             watched.remove(&descriptor);
             // Если каталог пропал, ядро уже сняло подписку само.
             let _ = self.watches.remove(descriptor);
@@ -201,6 +228,43 @@ mod tests {
         assert_eq!(text.lines().count(), 1, "{text}");
         let line = format!("слежка за {}: {error}", refused_dir.display());
         assert!(text.trim_end().ends_with(&line), "{text}");
+    }
+
+    /// За каталогом следят и по пути через ссылку: событие приходит по обоим, а отписка от одного
+    /// второго не отменяет.
+    #[test]
+    fn directory_watched_by_two_paths_tells_by_both() {
+        let home = TempDir::new("watch-aliases");
+        let (dir, link) = (home.join("dir"), home.join("link"));
+        fs::create_dir_all(dir.join("inner")).unwrap();
+        crate::platform::symlink(&dir, &link).unwrap();
+        let (sender, batches) = std::sync::mpsc::channel();
+        let mut watcher = Watcher::start(Proxy::new(move |batch| {
+            let _ = sender.send(batch);
+
+            Ok(())
+        }))
+        .unwrap();
+        for path in [&dir, &link, &dir.join("inner"), &link.join("inner")] {
+            watcher.watch(path, WatchScope::Contents).unwrap();
+        }
+        let told_paths = || {
+            let batch = batches.recv_timeout(Duration::from_secs(10)).unwrap();
+
+            (batch.unwrap().0.into_iter())
+                .map(|change| change.path)
+                .collect::<Vec<_>>()
+        };
+        fs::write(dir.join("a"), "a").unwrap();
+        assert_eq!(told_paths(), [dir.join("a"), link.join("a")]);
+        // Подкаталог переименован: подписки на него едут по каждому пути.
+        fs::rename(dir.join("inner"), dir.join("moved")).unwrap();
+        told_paths();
+        fs::write(dir.join("moved/b"), "b").unwrap();
+        assert_eq!(told_paths(), [dir.join("moved/b"), link.join("moved/b")]);
+        watcher.unwatch(&link);
+        fs::write(dir.join("c"), "c").unwrap();
+        assert_eq!(told_paths(), [dir.join("c")]);
     }
 
     /// Каталог, у которого важен только переезд, молчит о записи и новых файлах внутри, а о своём

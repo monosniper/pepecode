@@ -44,9 +44,10 @@ use crate::{
     system::{
         CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
         FormatError, FormatJob, GrammarFault, HighlightRequest, InfoRefusal, InstallResult,
-        Installable, MergeRequest, ParseResult, PreparedRequest, ProjectMatches, ProjectQuery,
-        Replacement, RequestHead, RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog,
-        ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent, WriteError,
+        Installable, MergeRequest, ParseResult, PreparedRequest, ProjectCode, ProjectMatches,
+        ProjectQuery, Replacement, RequestHead, RequestInfo, Requirement, RescuedFiles, ReviewCopy,
+        SaveDialog, ServerEvent, ServerStart, System, Trash, UnpackedArchive, WatchEvent,
+        WriteError,
     },
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
@@ -375,7 +376,7 @@ impl System for PanickingSystem {
     fn format(&self, _: &FormatJob) -> Result<String, FormatError> {
         panic_always()
     }
-    fn project_formatter(&self, _: &FormatJob) -> Option<PathBuf> {
+    fn project_code(&self, _: &FormatJob) -> Option<ProjectCode> {
         panic_always()
     }
     fn run_checks(&self, _: CheckJob, _: &dyn Fn() -> bool) -> CheckResults {

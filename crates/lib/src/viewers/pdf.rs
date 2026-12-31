@@ -7,7 +7,7 @@ use hayro::{
     hayro_syntax::{LoadPdfError, Pdf},
     vello_cpu::color::palette::css::WHITE,
 };
-use pepe_ui::draw::{PixelRect, UiStyle};
+use pepe_ui::draw::{PixelRect, UiStyle, parts::PageSpan};
 
 use crate::{infra::failure::Failure, text::UiText, viewers::picture::Picture};
 
@@ -49,7 +49,15 @@ pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), Failure> {
     Ok((pdf, pages))
 }
 
-/// Рисует страницу `page` шириной `width` пикселей; `None` - страницы нет или hayro на ней упал.
+/// Масштаб страницы размером `width` на `height` пунктов во вкладке, где страницам отведено
+/// `available_width` пикселей: слишком высокая страница рисуется уже.
+fn page_scale((width, height): (f32, f32), available_width: usize) -> f32 {
+    (available_width as f32 / width.max(1.0))
+        .min(MAX_SIDE / height.max(1.0))
+        .min(MAX_SIDE / width.max(1.0))
+}
+
+/// Рисует страницу `page` для ширины `width` пикселей; `None` - страницы нет или hayro на ней упал.
 pub fn draw<'a>(
     pdf: &'a Pdf,
     cache: &RenderCache<'a>,
@@ -57,10 +65,7 @@ pub fn draw<'a>(
     width: usize,
 ) -> Option<Picture> {
     let pdf_page = pdf.pages().get(page)?;
-    let (page_width, page_height) = pdf_page.render_dimensions();
-    let scale = (width as f32 / page_width)
-        .min(MAX_SIDE / page_height.max(1.0))
-        .min(MAX_SIDE / page_width);
+    let scale = page_scale(pdf_page.render_dimensions(), width);
     let pixmap_settings = PixmapSettings {
         x_scale: scale,
         y_scale: scale,
@@ -120,20 +125,27 @@ impl Document {
     }
 }
 
-/// Верх и высота каждой страницы, если все они шириной `width` пикселей и стоят одна под другой
-/// с промежутком `gap`.
-pub fn layout(pages: &[(f32, f32)], width: usize, gap: usize) -> Vec<(usize, usize)> {
+/// Место каждой страницы, если им отведено `width` пикселей в ширину и стоят они одна под другой с
+/// промежутком `gap`.
+pub fn layout(pages: &[(f32, f32)], width: usize, gap: usize) -> Vec<PageSpan> {
     let mut top = gap;
     (pages.iter())
         .map(|&(page_width, page_height)| {
-            let height = (width as f32 * page_height / page_width.max(1.0)).round() as usize;
-            let top_and_height = (top, height);
-            top += height + gap;
-            top_and_height
+            let scale = page_scale((page_width, page_height), width);
+            let span = PageSpan {
+                top,
+                height: (page_height * scale).round() as usize,
+                width: (page_width.max(1.0) * scale).round() as usize,
+            };
+            top += span.height + gap;
+
+            span
         })
         .collect()
 }
 
+/// Наименьшая ширина страниц, при которой рядом с ними есть полоса миниатюр, в пикселях.
+const NARROWEST: f32 = 100.0;
 /// Наибольшая ширина страницы на экране, в пикселях.
 pub const WIDEST: f32 = 1400.0;
 /// Сколько страниц вокруг видимых остаются нарисованными.
@@ -157,8 +169,11 @@ pub fn pdf_frame(rect: PixelRect, style: &UiStyle, cell_width: f32) -> PdfLayout
         (THUMBNAILS_WIDTH * scale) as usize,
     );
     let pad = thumbnails_width.saturating_sub(thumb) / 2;
-    let strip = rect.width.saturating_sub(thumbnails_width);
-    let width = (strip as f32 - 4.0 * cell_width).clamp(100.0, WIDEST) as usize;
+    let margins = 4.0 * cell_width;
+    // В узкой панели полоса закрыла бы страницы, и её нет.
+    let has_strip = rect.width as f32 >= thumbnails_width as f32 + NARROWEST + margins;
+    let strip = rect.width - if has_strip { thumbnails_width } else { 0 };
+    let width = (strip as f32 - margins).clamp(1.0, WIDEST) as usize;
 
     PdfLayout {
         left: strip.saturating_sub(width) / 2,
@@ -167,6 +182,7 @@ pub fn pdf_frame(rect: PixelRect, style: &UiStyle, cell_width: f32) -> PdfLayout
         thumb_gap: (THUMB_GAP * scale) as usize,
         view: rect.height,
         line: style.line(),
+        has_strip,
         strip,
         thumb,
         pad,
@@ -191,7 +207,8 @@ pub fn part_at(x: f64, layout: PdfLayout) -> PdfPart {
 
 /// Раскладка вкладки PDF в пикселях. `left`, `width` и `gap` - левый край, ширина страниц и
 /// промежуток между ними, `view` - высота видимой части, `line` - высота строки, `strip` - левый
-/// край полосы миниатюр справа, `thumb` - ширина миниатюры.
+/// край полосы миниатюр справа, а без неё (`has_strip`) - правый край вкладки, `thumb` - ширина
+/// миниатюры.
 #[derive(Clone, Copy)]
 pub struct PdfLayout {
     pub left: usize,
@@ -199,6 +216,7 @@ pub struct PdfLayout {
     pub gap: usize,
     pub view: usize,
     pub line: usize,
+    pub has_strip: bool,
     pub strip: usize,
     pub thumb: usize,
     /// Отступ миниатюр от левого края полосы; они стоят посередине неё.
@@ -215,18 +233,18 @@ impl PdfLayout {
 }
 
 /// Номера страниц, которые видны в окне высотой `height` при прокрутке на `top` пикселей; `pages` -
-/// верх и высота каждой.
-pub fn visible(pages: &[(usize, usize)], top: f64, height: usize) -> std::ops::Range<usize> {
+/// место каждой.
+pub fn visible(pages: &[PageSpan], top: f64, height: usize) -> std::ops::Range<usize> {
     let bottom = top + height as f64;
     let first = pages
         .iter()
-        .position(|&(page_top, page_height)| (page_top + page_height) as f64 > top);
+        .position(|page| (page.top + page.height) as f64 > top);
     let Some(first) = first else {
         return 0..0;
     };
     let last = pages[first..]
         .iter()
-        .position(|&(page_top, _)| page_top as f64 >= bottom)
+        .position(|page| page.top as f64 >= bottom)
         .map_or(pages.len(), |offset| first + offset);
 
     first..last
@@ -235,6 +253,15 @@ pub fn visible(pages: &[(usize, usize)], top: f64, height: usize) -> std::ops::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Место страницы шириной 50.
+    fn span(top: usize, height: usize) -> PageSpan {
+        PageSpan {
+            top,
+            height,
+            width: 50,
+        }
+    }
 
     #[test]
     fn page_is_drawn_white_with_a_black_box() {
@@ -302,7 +329,41 @@ mod tests {
     #[test]
     fn pages_stack_with_gaps_at_the_given_width() {
         let pages = [(100.0, 200.0), (200.0, 100.0)];
-        assert_eq!(layout(&pages, 50, 10), [(10, 100), (120, 25)]);
+        assert_eq!(layout(&pages, 50, 10), [span(10, 100), span(120, 25)]);
+    }
+
+    /// Картинка страницы не выше `MAX_SIDE`: место у неё того же размера, иначе часть его осталась бы
+    /// пустой.
+    #[test]
+    fn page_drawn_smaller_gets_a_smaller_place() {
+        let page = (100.0, 20_000.0);
+        let place = layout(&[page], 1000, 0)[0];
+        assert_eq!(place.height as f32, MAX_SIDE);
+        assert_eq!(place.width, 82);
+    }
+
+    /// Место в панели шириной `width`.
+    fn frame(width: usize) -> PdfLayout {
+        let rect = PixelRect {
+            width,
+            height: 600,
+            ..PixelRect::default()
+        };
+
+        pdf_frame(rect, &pepe_ui::draw::DEFAULT_STYLE, 8.0)
+    }
+
+    #[test]
+    fn strip_never_covers_the_pages() {
+        let mut has_strips = Vec::new();
+        for width in 100..1_000 {
+            let frame = frame(width);
+            assert!(frame.left + frame.width <= frame.strip, "{width}");
+            assert!(frame.width >= NARROWEST as usize || !frame.has_strip);
+            has_strips.push(frame.has_strip);
+        }
+        assert!(has_strips.is_sorted() && has_strips.contains(&true));
+        assert!(!has_strips[0]);
     }
 
     #[test]
@@ -313,6 +374,7 @@ mod tests {
             gap: 8,
             view: 600,
             line: 20,
+            has_strip: true,
             strip: 700,
             thumb: 100,
             pad: 10,
@@ -324,7 +386,7 @@ mod tests {
 
     #[test]
     fn only_pages_in_the_window_are_visible() {
-        let pages = [(10, 100), (120, 100), (230, 100)];
+        let pages = [span(10, 100), span(120, 100), span(230, 100)];
         assert_eq!(visible(&pages, 0.0, 50), 0..1);
         assert_eq!(visible(&pages, 115.0, 50), 1..2);
         assert_eq!(visible(&pages, 100.0, 200), 0..3);

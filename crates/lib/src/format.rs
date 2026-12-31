@@ -16,11 +16,16 @@ use crate::{
     infra::{
         failure::Failure,
         process::{self, LOCAL_TIMEOUT, ProcessOutput},
+        util::read_regular,
     },
     lang::languages::{FORMATTERS, Formatter, FormatterInput, Language, ProjectValue},
     platform::shell,
     text::{Phrase, UiText, Wording},
 };
+
+/// Наибольший файл проекта, из которого берутся значения и настройки. Больший не читается: проект
+/// бывает чужим.
+const MAX_PROJECT_FILE_SIZE: u64 = 1 << 20;
 
 /// Чем форматируется язык.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,8 +97,8 @@ pub struct FormatJob {
     pub text: Snapshot,
     /// Строки, если программа форматирует часть файла.
     pub lines: Option<Range<usize>>,
-    /// Разрешено ли запускать программу, которая лежит в проекте. Без разрешения она берётся из
-    /// PATH: проект бывает чужим.
+    /// Разрешено ли исполнять код проекта: проект бывает чужим. Без разрешения программа берётся из
+    /// PATH, а если её настройки - тоже код, не запускается вовсе.
     pub runs_project_programs: bool,
 }
 
@@ -106,6 +111,23 @@ impl FormatJob {
         (root.filter(|root| self.text.path().starts_with(root)))
             .or_else(own_directory)
             .unwrap_or(Path::new("/"))
+    }
+}
+
+/// Код проекта, который исполнило бы форматирование.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProjectCode {
+    /// Сама программа. Без неё есть и другая - из PATH.
+    Program(PathBuf),
+    /// Настройки, которые исполняет программа, где бы она ни лежала.
+    Settings(PathBuf),
+}
+
+impl ProjectCode {
+    pub fn path(&self) -> &Path {
+        match self {
+            ProjectCode::Program(path) | ProjectCode::Settings(path) => path,
+        }
     }
 }
 
@@ -216,7 +238,7 @@ fn directories<'a>(path: &'a Path, root: Option<&'a Path>) -> impl Iterator<Item
 }
 
 /// Программа задания, которая лежит в самом проекте; `None` - такой нет.
-pub fn project_program(job: &FormatJob) -> Option<PathBuf> {
+fn project_program(job: &FormatJob) -> Option<PathBuf> {
     let FormatSource::Program(program) = &job.source else {
         return None;
     };
@@ -227,6 +249,57 @@ pub fn project_program(job: &FormatJob) -> Option<PathBuf> {
     });
 
     files.find(|path| crate::platform::is_executable(path))
+}
+
+/// Файл проекта с настройками, которые программа задания исполнит как код. Программа без
+/// `work_files` ищет их во всех каталогах над файлом; настройки в домашнем каталоге `home` и выше
+/// пользователь положил сам.
+fn project_settings(job: &FormatJob, home: &Path) -> Option<PathBuf> {
+    let FormatSource::Program(program) = &job.source else {
+        return None;
+    };
+    let is_foreign = |directory: &&Path| !home.starts_with(directory);
+    let directories: Vec<&Path> = match program.work_files.is_empty() {
+        true => job
+            .text
+            .path()
+            .ancestors()
+            .skip(1)
+            .take_while(is_foreign)
+            .collect(),
+        false => work_directory(program, job).into_iter().collect(),
+    };
+    let found = |directory: &Path| {
+        let mut files = program.code_files.iter();
+
+        files.find_map(|name| {
+            let (name, key) = name
+                .split_once(':')
+                .map_or((*name, None), |(name, key)| (name, Some(key)));
+            let path = directory.join(name);
+            let is_code = path.exists() && key.is_none_or(|key| may_have_key(&path, key));
+
+            is_code.then_some(path)
+        })
+    };
+
+    directories.into_iter().find_map(found)
+}
+
+/// Может ли в JSON файла `path` быть ключ `key`. Неразобранный файл программа, возможно, прочтёт.
+fn may_have_key(path: &Path, key: &str) -> bool {
+    let content = read_regular(path, MAX_PROJECT_FILE_SIZE);
+    let json = content.map(|content| serde_json::from_slice::<serde_json::Value>(&content));
+
+    !matches!(json, Ok(Ok(json)) if json.get(key).is_none())
+}
+
+/// Код проекта, который исполнило бы задание, если это разрешить. Настройки важнее программы: без
+/// них её не заменит и программа из PATH.
+pub fn project_code(job: &FormatJob, home: &Path) -> Option<ProjectCode> {
+    let settings = project_settings(job, home).map(ProjectCode::Settings);
+
+    settings.or_else(|| project_program(job).map(ProjectCode::Program))
 }
 
 /// Программа из проекта, если это разрешено, а без неё - из PATH.
@@ -249,7 +322,9 @@ fn project_value(value: &ProjectValue, job: &FormatJob) -> String {
         Some(line.split('"').nth(1)?.to_owned())
     };
     let mut files = directories(job.text.path(), job.root.as_deref())
-        .filter_map(|directory| fs::read_to_string(directory.join(value.file)).ok());
+        .map(|directory| directory.join(value.file))
+        .filter_map(|file| read_regular(&file, MAX_PROJECT_FILE_SIZE).ok())
+        .filter_map(|content| String::from_utf8(content).ok());
 
     (files.find_map(quoted)).unwrap_or_else(|| value.default.to_owned())
 }
@@ -370,6 +445,10 @@ pub fn format(job: &FormatJob, home: &Path) -> Result<String, FormatError> {
     let text = job.text.text();
     match &job.source {
         FormatSource::Program(program) => {
+            if !job.runs_project_programs && project_settings(job, home).is_some() {
+                return Err(UiText::ProjectSettingsNotAllowed.into());
+            }
+
             run_formatter(program, &located(program, job, home)?, job, &text)
         }
         FormatSource::Command(command) => {
@@ -480,6 +559,76 @@ mod tests {
         assert!(mark.exists());
     }
 
+    /// Программа из PATH исполнила бы настройки чужого проекта: без разрешения её не запускают.
+    #[test]
+    fn settings_of_the_project_that_are_code_need_a_permission() {
+        let name = "format::tests::settings_of_the_project_that_are_code_need_a_permission";
+        let programs = TempDir::new("format-path");
+        for program in ["prettier", "php-cs-fixer"] {
+            write_program(
+                &programs.join(program),
+                "case \"$1\" in fix) ;; *) cat;; esac",
+            );
+        }
+        let prefix = format!("PATH={}:$PATH", programs.display());
+        if !crate::infra::util::is_rerun(&prefix, name) {
+            return;
+        }
+        let home = Path::new("/home/user");
+        let refused = Err(FormatError::from(UiText::ProjectSettingsNotAllowed));
+        for (formatter, file, settings, content) in [
+            ("prettier", "web/a.css", ".prettierrc.js", ""),
+            (
+                "prettier",
+                "web/a.css",
+                "web/.prettierrc",
+                "plugins: [./x.js]",
+            ),
+            (
+                "prettier",
+                "web/a.css",
+                "package.json",
+                r#"{"prettier": "./x.js"}"#,
+            ),
+            (
+                "prettier",
+                "web/a.css",
+                "package.json",
+                r#"{"pretti\u0065r": "./x"}"#,
+            ),
+            ("prettier", "web/a.css", "package.json", "{"),
+            ("php-cs-fixer", "app/a.php", ".php-cs-fixer.php", ""),
+            ("php-cs-fixer", "app/a.php", ".php_cs", ""),
+        ] {
+            let root = TempDir::new("format-settings");
+            let allowed_job = job(&root, file, "a{}", program(formatter));
+            let job = FormatJob {
+                runs_project_programs: false,
+                ..allowed_job.clone()
+            };
+            assert_eq!(project_code(&job, home), None);
+            assert_eq!(format(&job, home), Ok("a{}".into()));
+            let path = root.join(settings);
+            fs::write(&path, content).unwrap();
+            assert_eq!(project_code(&job, home), Some(ProjectCode::Settings(path)));
+            assert_eq!(format(&job, home), refused, "{settings}");
+            assert_eq!(format(&allowed_job, home), Ok("a{}".into()));
+            // Файл открыт без проекта: настройки ищутся и выше его каталога.
+            let is_upward = formatter == "prettier";
+            let job = FormatJob { root: None, ..job };
+            assert_eq!(format(&job, home).is_err(), is_upward, "{settings}");
+            // Свои настройки пользователя - не чужой код.
+            let own_home = root.join("web");
+            let has_own = settings.starts_with("web") || !is_upward;
+            assert!(has_own || project_code(&job, &own_home).is_none());
+        }
+        let root = TempDir::new("format-no-settings");
+        let dependencies = r#"{"devDependencies": {"prettier": "^3"}}"#;
+        fs::write(root.join("package.json"), dependencies).unwrap();
+        let job = job(&root, "a.css", "a{}", program("prettier"));
+        assert_eq!(project_code(&job, home), None);
+    }
+
     #[test]
     fn setting_names_the_server_a_program_or_a_command() {
         for (value, source, name) in [
@@ -543,6 +692,14 @@ mod tests {
 
     #[test]
     fn program_of_the_project_is_preferred_and_a_missing_one_is_named() {
+        let name = "format::tests::program_of_the_project_is_preferred_and_a_missing_one_is_named";
+        // В PATH машины программа бывает и своя.
+        let programs = TempDir::new("format-project-path");
+        let cat = process::tool("cat", Path::new("")).unwrap();
+        crate::platform::symlink(cat, programs.join("cat")).unwrap();
+        if !crate::infra::util::is_rerun(&format!("PATH={}", programs.display()), name) {
+            return;
+        }
         let root = TempDir::new("format-project");
         let source = program("prettier");
         let job = job(&root, "web/src/a.css", "a{}", source);
@@ -557,11 +714,9 @@ mod tests {
             root: Some(root.join("web/src")),
             ..job
         };
-        // Программа из PATH машины тестов бывает и найдена, но программа выше корня - никогда.
-        match format(&outside_job, &root) {
-            Ok(formatted) => assert!(!formatted.contains(&path)),
-            Err(error) => assert!(format!("{error:?}").contains("prettier"), "{error:?}"),
-        }
+        assert_eq!(project_program(&outside_job), None, "программа выше корня");
+        let missing = Phrase::NoProgram("prettier".into());
+        assert_eq!(format(&outside_job, &root), Err(missing.into()));
     }
 
     #[test]
@@ -675,6 +830,10 @@ mod tests {
             arguments.last().unwrap().to_owned()
         };
         assert_eq!(edition(), "2021");
+        // Чужой проект подсунул вместо описания бесконечный файл.
+        crate::platform::symlink("/dev/zero", root.join("Cargo.toml")).unwrap();
+        assert_eq!(edition(), "2021");
+        fs::remove_file(root.join("Cargo.toml")).unwrap();
         fs::write(
             root.join("Cargo.toml"),
             "[workspace.package]\nedition = \"2024\"\n",

@@ -20,7 +20,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{
         PixelRect,
-        parts::{Painter, PdfPages, PdfStrip},
+        parts::{PageSpan, Painter, PdfPages, PdfStrip},
     },
     picture::Picture,
 };
@@ -82,8 +82,8 @@ pub(super) fn frame_in(rect: Rect, views: &ViewReader) -> PdfLayout {
 }
 
 /// Сколько строк во всех страницах `spans` и сколько помещается на экране.
-fn rows(spans: &[(usize, usize)], frame: PdfLayout, gap: usize) -> Rows<'static> {
-    let bottom = spans.last().map_or(0, |(top, height)| top + height + gap);
+fn rows(spans: &[PageSpan], frame: PdfLayout, gap: usize) -> Rows<'static> {
+    let bottom = spans.last().map_or(0, |last| last.top + last.height + gap);
 
     Rows::Even {
         count: bottom.div_ceil(frame.line),
@@ -108,13 +108,16 @@ impl PdfTab {
         }
     }
 
-    /// Верх и высота каждой страницы.
-    pub(super) fn page_spans(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
+    pub(super) fn page_spans(&self, frame: PdfLayout) -> Vec<PageSpan> {
         layout(&self.pages, frame.width, frame.gap)
     }
 
-    /// Верх и высота каждой миниатюры.
-    pub(super) fn thumbnail_spans(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
+    /// Места миниатюр; без полосы их нет.
+    pub(super) fn thumbnail_spans(&self, frame: PdfLayout) -> Vec<PageSpan> {
+        if !frame.has_strip {
+            return Vec::new();
+        }
+
         layout(&self.pages, frame.thumb, frame.thumb_gap())
     }
 
@@ -171,10 +174,10 @@ impl PdfTab {
     /// Сразу прокручивает к началу страницы `page`.
     pub(super) fn go_to(&mut self, page: usize, frame: PdfLayout, now: Instant) {
         let spans = self.page_spans(frame);
-        let Some(&(top, _)) = spans.get(page) else {
+        let Some(page) = spans.get(page) else {
             return;
         };
-        let target_top = top.saturating_sub(frame.gap) as f64 / frame.line as f64;
+        let target_top = page.top.saturating_sub(frame.gap) as f64 / frame.line as f64;
         let rows = rows(&spans, frame, frame.gap);
         self.pages_scroll
             .scroll_by(target_top - self.pages_scroll.drawn_top(now), rows, now);
@@ -189,7 +192,7 @@ impl PdfTab {
         let visible_pages = visible(&page_spans, top, frame.view);
         let middle = top + frame.view as f64 / 2.0;
         self.current = (page_spans.iter())
-            .rposition(|&(page_top, _)| page_top as f64 <= middle)
+            .rposition(|page| page.top as f64 <= middle)
             .unwrap_or(0);
         let kept_pages = visible_pages.start.saturating_sub(KEPT_PAGES_AROUND)
             ..visible_pages.end + KEPT_PAGES_AROUND;
@@ -204,7 +207,11 @@ impl PdfTab {
         let thumbnail_spans = self.thumbnail_spans(frame);
         let thumbnail_rows = rows(&thumbnail_spans, frame, frame.thumb_gap());
         if self.thumbnails_page != Some(self.current)
-            && let Some(&(thumbnail_top, height)) = thumbnail_spans.get(self.current)
+            && let Some(&PageSpan {
+                top: thumbnail_top,
+                height,
+                ..
+            }) = thumbnail_spans.get(self.current)
         {
             self.thumbnails_page = Some(self.current);
             let visible_top = self.thumbnails_scroll.drawn_top(now) * line;
@@ -340,14 +347,16 @@ impl PdfTab {
         };
         painter.viewport(area, |painter| {
             painter.pdf(size, pages);
-            painter.pdf_strip(size, self.strip_of(&thumbnail_spans, frame, now), hovered);
+            if frame.has_strip {
+                painter.pdf_strip(size, self.strip_of(&thumbnail_spans, frame, now), hovered);
+            }
         });
     }
 
     /// Полоса миниатюр с местами `spans`, какой она нарисована в `now`.
     pub(super) fn strip_of<'a>(
         &'a self,
-        spans: &'a [(usize, usize)],
+        spans: &'a [PageSpan],
         frame: PdfLayout,
         now: Instant,
     ) -> PdfStrip<'a> {

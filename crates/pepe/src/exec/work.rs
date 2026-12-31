@@ -48,6 +48,8 @@ pub enum WorkQueue {
     GitWrites,
     /// Обращения к связке ключей, по одному за раз: иначе в ней остался бы не последний токен.
     Keyring,
+    /// Установка программ, по одной за раз: менеджер пакетов занят, пока ставит прежнюю.
+    Installs,
     /// Окна, которые открыло это окно: работа ждёт, пока окно закроют.
     Windows,
     /// Рисование страниц PDF: новые просьбы идут первыми и не ждут чтения файлов.
@@ -64,7 +66,7 @@ impl WorkQueue {
         match self {
             WorkQueue::Reads | WorkQueue::Highlight => 4,
             WorkQueue::PdfPages => 2,
-            // Установка программы и чтение веток с сервера длятся минутами и не должны задерживать
+            // Установка сервера языка и чтение веток с сервера длятся минутами и не должны задерживать
             // остальные работы. Отменённые поиски бросают работу на полпути.
             WorkQueue::Programs | WorkQueue::FileOps | WorkQueue::Search | WorkQueue::Git => 16,
             WorkQueue::Writes
@@ -72,6 +74,7 @@ impl WorkQueue {
             | WorkQueue::Rescue
             | WorkQueue::Clipboard
             | WorkQueue::Keyring
+            | WorkQueue::Installs
             | WorkQueue::Process(_) => 1,
             WorkQueue::Windows => usize::MAX,
         }

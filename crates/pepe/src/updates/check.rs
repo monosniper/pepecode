@@ -48,6 +48,7 @@ pub(super) fn check(system: &dyn System, is_requested: bool) -> CheckResult {
         Ok(Box::new(CheckedUpdate {
             description,
             linked_version: system.linked_version(),
+            postponed: postponed(system),
             at,
             now,
         }))
@@ -77,6 +78,14 @@ pub(super) fn postponed(system: &dyn System) -> Option<Version> {
     Version::parse(read_text(system, POSTPONED_FILE)?.trim()).ok()
 }
 
+/// Записывает, что плашку о версии `version` убрали. Более новая, отложенная в другом окне,
+/// остаётся.
 pub(super) fn store_postponed(system: &dyn System, version: &Version) {
-    system.write_state(&[(POSTPONED_FILE.into(), version.to_string().into_bytes())]);
+    system.update_state(Path::new(POSTPONED_FILE), &|content| {
+        let stored = std::str::from_utf8(content).ok();
+        let stored = stored.and_then(|text| Version::parse(text.trim()).ok());
+        let newest = stored.as_ref().max(Some(version)).unwrap_or(version);
+
+        newest.to_string().into_bytes()
+    });
 }

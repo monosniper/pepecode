@@ -55,6 +55,7 @@ use crate::{
     },
     vcs::view::{
         AuthorsColumn, CommittedBlames, CommittedFile, ComparedCommit, compared_commit_of,
+        old_name_in_submodule,
     },
     widget::scroll::Scroll,
 };
@@ -392,8 +393,8 @@ fn compared_files(
     (old, new): (Option<&str>, &str),
 ) -> Result<Vec<ComparedFile>, Failure> {
     // У первого коммита прежнего нет: он сравнивается с пустым деревом.
-    const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-    let query = queries::changes_between(old.unwrap_or(EMPTY_TREE), new);
+    let old = old.unwrap_or_else(|| queries::empty_tree(new));
+    let query = queries::changes_between(old, new);
     let changes = system.ask_git(root, &query, LOCAL_TIMEOUT)?;
     let files = changes.into_iter().map(|change| ComparedFile {
         path: change.path,
@@ -610,7 +611,9 @@ impl Diffs {
                 // У файла подмодуля прежняя версия - в его репозитории.
                 let own = compared_commit_of(&path, &cx.views());
                 let own = own.filter(|own| own.toplevel != root);
-                let own_name = (own.as_ref()).and_then(|own| RepoPath::of(&own.toplevel, &path));
+                let own_name = own
+                    .as_ref()
+                    .and_then(|_| old_name_in_submodule(&path, &cx.views()));
                 let (root, commit, old_name) = match own.zip(own_name) {
                     Some((own, name)) => (own.toplevel, own.commit, name),
                     None => (root, commit, old_name),

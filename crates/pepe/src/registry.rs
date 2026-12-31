@@ -193,6 +193,7 @@ macro_rules! view_types {
             LanguageServer: language_server = crate::servers::view::LanguageServer;
             ServerActivity: server_activity = crate::servers::view::ServerActivity;
             Environment: environment = crate::requirements::view::Environment;
+            Installations: installations = crate::requirements::view::Installations;
             BarNotice: bar_notice = crate::status::view::BarNotice;
             StatusParts: status_parts = crate::status::view::StatusParts;
             StandingNotice: standing_notice = crate::status::view::StandingNotice;

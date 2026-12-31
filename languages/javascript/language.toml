@@ -23,6 +23,14 @@ order = 2
 project_paths = ["node_modules/.bin/prettier"]
 arguments = ["--stdin-filepath", "{file}"]
 range_arguments = ["--range-start={start}", "--range-end={end}"]
+# Плагины называет и файл без кода.
+code_files = [
+    ".prettierrc", ".prettierrc.json", ".prettierrc.yaml", ".prettierrc.yml",
+    ".prettierrc.json5", ".prettierrc.toml", ".prettierrc.js", ".prettierrc.ts",
+    ".prettierrc.mjs", ".prettierrc.mts", ".prettierrc.cjs", ".prettierrc.cts",
+    "prettier.config.js", "prettier.config.ts", "prettier.config.mjs", "prettier.config.mts",
+    "prettier.config.cjs", "prettier.config.cts", "package.json:prettier", "package.yaml",
+]
 
 [grammar]
 crate = "tree-sitter-javascript"

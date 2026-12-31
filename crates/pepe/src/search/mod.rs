@@ -302,8 +302,12 @@ impl Search {
             KeyAction::FindNext | KeyAction::ListDown if is_find => self.jump(1, cx),
             KeyAction::FindPrev | KeyAction::ListUp if is_find => self.jump(-1, cx),
             _ if self.handle_list_action(action, cx) => {}
-            _ => self.edit_field(cx, |field, number, cx| {
-                let on_paste = move |clipboard| SearchMsg::Pasted(number, clipboard);
+            _ => self.edit_field(cx, |field, (number, id), cx| {
+                let on_paste = move |clipboard| SearchMsg::Pasted {
+                    number,
+                    field: id,
+                    clipboard,
+                };
 
                 field.act_with_clipboard(action, on_paste, cx)
             }),
@@ -357,14 +361,26 @@ impl Search {
     fn edit_field(
         &mut self,
         cx: &mut Cx<Self>,
-        edit: impl FnOnce(&mut Field, u64, &mut Cx<Self>) -> FieldOutcome,
+        edit: impl FnOnce(&mut Field, (u64, usize), &mut Cx<Self>) -> FieldOutcome,
+    ) {
+        if let Some(id) = self.line.get(&()).map(|line| line.focused_id()) {
+            self.edit_field_with_id(id, cx, edit);
+        }
+    }
+
+    /// То же с полем `id`, где бы ни был фокус.
+    fn edit_field_with_id(
+        &mut self,
+        id: usize,
+        cx: &mut Cx<Self>,
+        edit: impl FnOnce(&mut Field, (u64, usize), &mut Cx<Self>) -> FieldOutcome,
     ) {
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
-        let (number, id) = (line.number, line.focused_id());
+        let number = line.number;
         let old_query = line.query_field.text().to_owned();
-        let is_edited = edit(line.field_mut(id), number, cx) == FieldOutcome::Edited;
+        let is_edited = edit(line.field_mut(id), (number, id), cx) == FieldOutcome::Edited;
         if id >= DIRECTORY_FIELD {
             if is_edited {
                 self.scope_field_edited(id, cx);
@@ -490,11 +506,17 @@ impl Search {
         }
     }
 
-    /// Вставляет прочитанное из буфера обмена в строку `number`, если она ещё открыта.
-    fn text_pasted(&mut self, number: u64, clipboard: ClipboardRead, cx: &mut Cx<Self>) {
+    /// Вставляет прочитанное из буфера обмена в поле `id` строки `number`, если она ещё открыта: пока
+    /// буфер читался, фокус мог уйти в другое поле.
+    fn text_pasted(
+        &mut self,
+        (number, id): (u64, usize),
+        clipboard: ClipboardRead,
+        cx: &mut Cx<Self>,
+    ) {
         match clipboard {
             Ok(Some(clip)) if self.line.get(&()).is_some_and(|it| it.number == number) => {
-                self.edit_field(cx, |field, _, _| {
+                self.edit_field_with_id(id, cx, |field, _, _| {
                     field.paste(&clip.text);
 
                     FieldOutcome::Edited
@@ -556,7 +578,11 @@ impl Component for Search {
             SearchMsg::SymbolLocated(answer) => Self::symbol_located(answer, cx),
             SearchMsg::ColorsReceived { path, reply } => self.colors_received(&path, reply, cx),
             SearchMsg::Planned(answer) => self.plan_received(answer, cx),
-            SearchMsg::Pasted(number, clipboard) => self.text_pasted(number, clipboard, cx),
+            SearchMsg::Pasted {
+                number,
+                field,
+                clipboard,
+            } => self.text_pasted((number, field), clipboard, cx),
         }
     }
 

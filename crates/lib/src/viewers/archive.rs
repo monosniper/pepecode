@@ -1042,6 +1042,32 @@ mod tests {
         assert_eq!(names, [&*gnu_name, "last", &pax_name]);
     }
 
+    /// `git archive` кладёт в начало запись `pax_global_header` со своим коммитом. На диск она не
+    /// распаковывается, и в списке её нет.
+    #[test]
+    fn global_header_is_not_a_file() {
+        let directory = crate::infra::util::TempDir::new("tar-global");
+        let archive = directory.join("a.tar");
+        let comment = b"52 comment=0123456789012345678901234567890123456789\n";
+        let mut tar = tar::Builder::new(File::create(&archive).unwrap());
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::XGlobalHeader);
+        header.set_size(comment.len() as u64);
+        header.set_mode(0o666);
+        tar.append_data(&mut header, "pax_global_header", &comment[..])
+            .unwrap();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(1);
+        tar.append_data(&mut header, "a", &b"1"[..]).unwrap();
+        tar.into_inner().unwrap();
+        let contents = list(&archive, Format::Tar).unwrap();
+        let names: Vec<_> = contents.entries.iter().map(|entry| &*entry.0).collect();
+        assert_eq!(names, ["a"]);
+        let target = directory.join("target");
+        assert_eq!(extract(&archive, Format::Tar, &target), Ok(0));
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+    }
+
     /// Каталог, закрытый для записи, стоит в архиве раньше своих файлов: он закрывается после них.
     #[test]
     fn closed_folder_gets_its_files() {

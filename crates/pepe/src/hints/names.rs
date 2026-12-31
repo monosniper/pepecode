@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 use pepe_core::Snapshot;
 use pepe_lib::{
     hints::hover_names::{self, HoverName, HoverTarget},
-    nav::declarations::declarations,
+    nav::declarations::{declarations, linked_file},
 };
 
 use super::{
@@ -174,16 +174,20 @@ impl Hints {
         };
         let (snapshot, language) = (text.snapshot.clone(), text.language());
         let markup = hover.text.clone();
-        let open_texts: BTreeMap<PathBuf, Snapshot> = match answer.as_deref() {
-            Some(ServerAnswer::ProjectSymbols(symbols)) => (symbols.iter())
-                .filter_map(|symbol| {
-                    let open_text = cx.read::<Text>(&symbol.path)?;
-
-                    Some((symbol.path.clone(), open_text.snapshot.clone()))
-                })
-                .collect(),
-            _ => BTreeMap::new(),
+        let symbol_files = match answer.as_deref() {
+            Some(ServerAnswer::ProjectSymbols(symbols)) => symbols.as_slice(),
+            _ => &[],
         };
+        let symbol_files = symbol_files.iter().map(|symbol| symbol.path.clone());
+        let linked_file = name.address.as_deref().and_then(linked_file);
+        // Место называют по тексту вкладки, а не по файлу: в нём бывают несохранённые правки.
+        let open_texts: BTreeMap<PathBuf, Snapshot> = (symbol_files.chain(linked_file))
+            .filter_map(|path| {
+                let open_text = cx.read::<Text>(&path)?;
+
+                Some((path, open_text.snapshot.clone()))
+            })
+            .collect();
         let searched_name = name.clone();
         let query = Query::new(WorkQueue::Reads, move |system| {
             let symbols = match answer.as_deref() {

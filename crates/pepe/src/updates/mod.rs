@@ -421,6 +421,8 @@ impl Updates {
             return;
         };
         let version = check.description.version.clone();
+        // Плашку могли убрать и здесь, пока шла проверка: верна более новая из версий.
+        self.postponed = self.postponed.take().max(check.postponed);
         let is_new = version > running_version;
         if let Some(state) = self.state.get_mut(&(), cx) {
             state.latest = is_new.then(|| check.description.clone());
@@ -597,14 +599,17 @@ impl Updates {
     /// показывает файл, и он пишется в каталог состояния.
     fn open_page(
         &mut self,
-        name: &'static str,
+        title: UiText,
         releases: impl FnOnce(&dyn System) -> Vec<Release> + Send + 'static,
         cx: &mut Cx<Self>,
     ) {
+        let name = t(title);
         let query = Query::new(WorkQueue::Writes, move |system| {
             system.write_markdown_page(name, &news::markdown(name, &releases(system)))
         });
-        cx.query(query.in_slot(PAGE), UpdatesMsg::PageWritten);
+        cx.query(query.in_slot(PAGE), move |answer| {
+            UpdatesMsg::PageWritten(title, answer)
+        });
     }
 
     /// Убирает плашку. О вышедшей версии запоминается на диске, чтобы не всплывала и в других
@@ -702,13 +707,13 @@ impl Component for Updates {
             }
             UpdatesMsg::OpenNews => {
                 let releases = cx.read::<NewReleases>(&()).cloned().unwrap_or_default();
-                self.open_page(t(UiText::WhatsNew), move |_| releases, cx);
+                self.open_page(UiText::WhatsNew, move |_| releases, cx);
             }
             UpdatesMsg::OpenChangelog => {
                 let releases = |system: &dyn System| changelog::parse(system.changelog());
-                self.open_page(t(UiText::Changelog), releases, cx);
+                self.open_page(UiText::Changelog, releases, cx);
             }
-            UpdatesMsg::PageWritten(answer) => match answer {
+            UpdatesMsg::PageWritten(title, answer) => match answer {
                 Answer::Fresh(Ok(path)) | Answer::Cached(Ok(path)) => {
                     let params = OpenParams {
                         show: true,
@@ -721,9 +726,12 @@ impl Component for Updates {
                     });
                 }
                 Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {
-                    cx.tell_failure(UiText::CheckUpdates, error);
+                    cx.tell_failure(title, error.of(Phrase::OfFile(t(title).into())));
                 }
-                Answer::Failed => cx.tell_failure(UiText::CheckUpdates, UiText::InternalError),
+                Answer::Failed => {
+                    let error = Failure::from(UiText::InternalError);
+                    cx.tell_failure(title, error.of(Phrase::OfFile(t(title).into())));
+                }
             },
             UpdatesMsg::Postpone => self.postpone(cx),
             UpdatesMsg::VersionsChanged(WatchEvent::Refused(error)) => {

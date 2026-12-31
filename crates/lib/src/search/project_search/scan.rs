@@ -743,10 +743,9 @@ mod tests {
     #[test]
     fn utf16_file_is_searched_and_replaced() {
         let root = crate::infra::util::TempDir::new("search-utf16");
-        let bytes: Vec<u8> = ("\u{feff}один\nдва\n".encode_utf16())
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        std::fs::write(root.join("a.txt"), bytes).unwrap();
+        let utf16 =
+            |text: &str| -> Vec<u8> { (text.encode_utf16()).flat_map(u16::to_le_bytes).collect() };
+        fs::write(root.join("a.txt"), utf16("\u{feff}один\nдва\n")).unwrap();
         std::fs::write(root.join("b.bin"), "\0два").unwrap();
         let query = literal_query("два");
         let lines = |name: &str| {
@@ -755,7 +754,9 @@ mod tests {
             found.iter().map(|line| line.line).collect::<Vec<_>>()
         };
         assert_eq!((lines("a.txt"), lines("b.bin")), (vec![1], vec![]));
-        let replaced = super::super::replace::replaced_text(&root.join("a.txt"), (&query, "три"));
-        assert_eq!(replaced.unwrap().unwrap().0, "один\nтри\n");
+        let path = root.join("a.txt");
+        let prepared = super::super::replace::prepare_replacement(&path, (&query, "три"));
+        assert_eq!(prepared.unwrap().unwrap().write(None).unwrap(), 1);
+        assert_eq!(fs::read(&path).unwrap(), utf16("\u{feff}один\nтри\n"));
     }
 }

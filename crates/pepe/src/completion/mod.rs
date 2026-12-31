@@ -414,6 +414,18 @@ impl Completion {
         }
     }
 
+    /// Закрывает список, если текст `path` изменили мимо него: по прежнему месту слова не вставить
+    /// ничего.
+    fn close_outdated(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let revision = cx.read::<Text>(path).map(|text| text.revision());
+        let is_outdated = |open_list: &OpenList| {
+            open_list.candidates.file == *path && Some(open_list.revision) != revision
+        };
+        if self.open_list.get(&()).is_some_and(is_outdated) {
+            self.close(cx);
+        }
+    }
+
     /// Строки открытого списка.
     fn rows(&self, cx: &Cx<Self>) -> Option<Rows<'static>> {
         Some(self.open_list.get(&())?.rows(&cx.views()))
@@ -482,18 +494,20 @@ impl Component for Completion {
         match command_kind {
             CommandKind::Typed(typed_text) => self.handle_typing(path, Some(typed_text), cx),
             CommandKind::Erased => self.handle_typing(path, None, cx),
-            CommandKind::Other => {}
+            CommandKind::Other => self.close_outdated(path, cx),
         }
     }
 
-    /// Закрывает список, если закрыт его текст или открылось окошко либо меню.
+    /// Закрывает список, если его текст закрыт или перечитан с диска либо открылось окошко или меню.
     fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
         let Some(open_list) = self.open_list.get(&()) else {
             return;
         };
         let must_close = match view_id {
             ViewId::Text(path) => {
-                *path == open_list.candidates.file && cx.read::<Text>(path).is_none()
+                *path == open_list.candidates.file
+                    && (cx.read::<Text>(path))
+                        .is_none_or(|text| text.history_start > open_list.revision)
             }
             ViewId::OpenMenu(()) | ViewId::Dialog(AreaId::Modal) => is_covered(cx),
             _ => false,

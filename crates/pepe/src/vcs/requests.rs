@@ -528,7 +528,7 @@ impl Vcs {
             if row == 0 {
                 match download.request.take() {
                     Some(request) => {
-                        self.requests.remove(&(), cx);
+                        self.close_requests(cx);
                         self.open_request(request, cx);
                     }
                     None => {

@@ -588,7 +588,7 @@ impl SettingsScreen {
             return;
         };
         self.keyring_install = Some(KeyringInstall::Running);
-        let query = Query::new(WorkQueue::Programs, move |system| {
+        let query = Query::new(WorkQueue::Installs, move |system| {
             system.install(installable)
         });
         let query = query
@@ -831,6 +831,7 @@ impl Component for SettingsScreen {
                 self.language_pasted(&path, clipboard, cx);
             }
             SettingsScreenMsg::ShowFileRules(scope) => self.show_rules(scope, cx),
+            SettingsScreenMsg::RulesRefused(scope, edit) => self.rules_refused(scope, edit, cx),
             SettingsScreenMsg::LinkOpened(answer) => match answer {
                 Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {}
                 Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {

@@ -132,7 +132,11 @@ pub enum SearchMsg {
     /// Готов план замены по проекту.
     Planned(Answer<Result<ReplacePlan, Failure>>),
     /// Прочитан буфер обмена для строки поиска с этим номером.
-    Pasted(u64, ClipboardRead),
+    Pasted {
+        number: u64,
+        field: usize,
+        clipboard: ClipboardRead,
+    },
 }
 
 /// Где искать, когда окошко поиска по проекту открывается.

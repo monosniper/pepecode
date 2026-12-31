@@ -99,7 +99,7 @@ pub enum VcsMsg {
     Reviewed(Answer<Result<ReviewContents, Failure>>),
     /// Прочитанное из буфера обмена - окошку "Открыть MR" с этим номером и фильтру изменений.
     RequestPasted(u64, ClipboardRead),
-    FilterPasted(ClipboardRead),
+    FilterPasted(u64, ClipboardRead),
     LocalBranches(Answer<LocalBranches>),
     /// Пришли состояния файлов на вопрос с этим номером.
     Statuses(u64, Answer<StatusAnswer>),

@@ -722,9 +722,11 @@ impl Config {
         // отменяет. Ответы приходят по порядку, и текст более поздней записи содержит значения
         // более ранних.
         let scope = write.scope;
-        let on_reply = match scope {
-            SettingsScope::User => |reply| ConfigMsg::Stored(SettingsScope::User, reply),
-            SettingsScope::Project => |reply| ConfigMsg::Stored(SettingsScope::Project, reply),
+        let file = write.file.clone();
+        let on_reply = move |reply| ConfigMsg::Stored {
+            scope,
+            file: file.clone(),
+            reply,
         };
         cx.ask::<Disk>(DiskRequest::Settings(write), slots(scope).0, on_reply);
         self.file_mut(scope).pending_saves += 1;
@@ -733,8 +735,20 @@ impl Config {
     /// Запись кончилась. Отказ показывает в строке статуса, а новый текст файла применяет, когда
     /// кончились все записи: в промежуточном нет значений следующих. Если файл открыт во вкладке,
     /// просит `Disk` проверить его. Правила, которые записать не удалось, больше не действуют.
-    fn finish_save(&mut self, scope: SettingsScope, reply: Reply<DiskReply>, cx: &mut Cx<Self>) {
+    fn finish_save(
+        &mut self,
+        (scope, path): (SettingsScope, &Path),
+        reply: Reply<DiskReply>,
+        cx: &mut Cx<Self>,
+    ) {
         let file = self.file_mut(scope);
+        // Пока файл проекта писался, открыли другой проект: к его файлу ответ не относится.
+        if file.path.as_deref() != Some(path) {
+            if let Reply::Answered(DiskReply::Settings(Err(error))) = reply {
+                cx.tell_failure(UiText::Settings, error);
+            }
+            return;
+        }
         file.pending_saves = file.pending_saves.saturating_sub(1);
         match reply {
             Reply::Answered(DiskReply::Settings(Ok(text))) => file.saved_text = Some(text),
@@ -1007,8 +1021,12 @@ impl Component for Config {
                 }
             }
             ConfigMsg::Store(values) => self.save_values(values, cx),
-            ConfigMsg::Stored(scope, reply) => self.finish_save(scope, reply, cx),
-            ConfigMsg::EditFileRules(scope, edit) => _ = self.edit_rules(scope, edit, cx),
+            ConfigMsg::Stored { scope, file, reply } => self.finish_save((scope, &file), reply, cx),
+            ConfigMsg::EditFileRules(scope, edit) => {
+                if !self.edit_rules(scope, edit.clone(), cx) {
+                    cx.send(SettingsScreenMsg::RulesRefused(scope, edit));
+                }
+            }
             ConfigMsg::AddRuleForFile { scope, rule, path } => {
                 self.add_rule_for_file((scope, rule), path, cx);
             }

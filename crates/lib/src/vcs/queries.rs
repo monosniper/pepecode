@@ -524,6 +524,16 @@ pub fn words_args(start: &str) -> GitArgs {
     args.word(format!("\\b{start}[[:alnum:]_]*"))
 }
 
+/// Пустое дерево репозитория, в котором лежит коммит `commit`: с ним сравнивается первый коммит.
+/// Вид хеша у репозитория один, и узнаётся он по длине.
+pub fn empty_tree(commit: &str) -> &'static str {
+    const SHA256_LEN: usize = 64;
+    match commit.len() {
+        SHA256_LEN => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+        _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    }
+}
+
 /// Чем отличаются файлы двух ревизий: у переименованного файла прежний путь удалён, а новый добавлен.
 pub fn changes_between(old: &str, new: &str) -> Query<Vec<FileChange>> {
     let args = between("--name-status", (old, new));
@@ -691,7 +701,7 @@ mod tests {
         infra::process::LOCAL_TIMEOUT,
         vcs::{
             git,
-            test_repository::{OddRepository, odd_paths},
+            test_repository::{self, OddRepository, odd_paths},
         },
     };
 
@@ -719,6 +729,22 @@ mod tests {
         assert_eq!(answer(git_dir()), Ok(toplevel.join(".git")));
         assert_eq!(answer(common_dir()), Ok(toplevel.join(".git")));
         assert_eq!(answer(prefix()), Ok(PathBuf::new()));
+    }
+
+    #[test]
+    fn first_commit_is_compared_with_the_empty_tree_of_its_repository() {
+        for format in ["sha1", "sha256"] {
+            let root = crate::infra::util::TempDir::new("empty-tree");
+            let git = |arguments: &[&str]| test_repository::git_line(&root, arguments);
+            git(&["init", "-q", &format!("--object-format={format}")]);
+            std::fs::write(root.join("a"), "a").unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-qm", "a"]);
+            let commit = git(&["rev-parse", "HEAD"]);
+            let query = changes_between(empty_tree(&commit), &commit);
+            let changes = git::answer(&root, &query, LOCAL_TIMEOUT).unwrap();
+            assert_eq!(changes.len(), 1, "{format}");
+        }
     }
 
     #[test]

@@ -9,7 +9,10 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -519,9 +522,14 @@ fn simultaneous_installations_go_one_by_one() {
 
         archive
     });
+    let start = Barrier::new(archives.len());
     thread::scope(|scope| {
         for archive in &archives {
-            let install = || (home.installation).install(&description.version, archive);
+            let install = || {
+                start.wait();
+
+                (home.installation).install(&description.version, archive)
+            };
             scope.spawn(move || install().unwrap());
         }
     });

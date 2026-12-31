@@ -164,9 +164,9 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
             assert!(deleted_with_edits.text.contains(edits_phrase));
             assert_eq!(
                 button_names(deleted_with_edits),
-                [t(UiText::SaveAgain), t(UiText::CloseTab)]
+                [t(UiText::SaveAgain), t(UiText::CloseTab), t(UiText::Later)]
             );
-            assert_eq!(deleted_with_edits.focus, Focus::Button(1));
+            assert_eq!(deleted_with_edits.focus, Focus::Button(2));
             let deleted_unedited = question(h, "b.rs");
             assert_eq!(deleted_unedited.text, t(UiText::DeletedTabCloses));
             assert!(!deleted_unedited.text.contains(edits_phrase));
@@ -175,11 +175,39 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
             assert!(changed.text.contains(edits_phrase));
             assert_eq!(
                 button_names(changed),
-                [t(UiText::WriteOwn), t(UiText::TakeFromDisk)]
+                [
+                    t(UiText::WriteOwn),
+                    t(UiText::TakeFromDisk),
+                    t(UiText::Later)
+                ]
             );
-            assert_eq!(changed.focus, Focus::Button(1));
+            assert_eq!(changed.focus, Focus::Button(2));
         },
     );
+}
+
+/// Вопрос о файле с правками появляется посреди набора: ни Enter, ни Esc правок не отбрасывают и
+/// чужого не затирают, а запись спрашивает снова.
+#[test]
+fn key_meant_for_the_text_loses_neither_the_edits_nor_the_file() {
+    for key in ["Enter", "Esc"] {
+        in_both_orders(FILES, |h| {
+            h.open("a.txt", false);
+            h.key("x");
+            let edited = h.text("a.txt");
+            h.change_on_disk("a.txt", "с диска\n");
+            assert_eq!(h.questions(), 1);
+            h.key(key);
+            h.settle();
+            assert_eq!(h.questions(), 0, "{key}");
+            assert_eq!((h.text("a.txt"), h.is_dirty("a.txt")), (edited, true));
+            assert_eq!(h.on_disk("a.txt"), "с диска\n");
+            h.key("Ctrl+S");
+            h.settle();
+            assert_eq!(h.questions(), 1, "запись спрашивает снова");
+            assert_eq!(h.on_disk("a.txt"), "с диска\n");
+        });
+    }
 }
 
 /// Директорию нельзя бросить ни в неё саму, ни в её вложенную директорию: отпущенная там, она остаётся на

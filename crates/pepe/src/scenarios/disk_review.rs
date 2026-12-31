@@ -212,6 +212,7 @@ fn foreign_change_and_read_only_are_asked_one_after_another() {
             rewrite_read_only(h, "чужое\n");
             assert_eq!(read_only_question(h, "ro/b.rs"), Some(false));
             h.key("Left");
+            h.key("Left");
             h.key("Enter");
             h.settle();
             assert_eq!(read_only_question(h, "ro/b.rs"), Some(true));
@@ -252,6 +253,7 @@ fn foreign_change_before_the_confirmed_write_is_not_overwritten() {
                 ("xalpha\n".into(), true)
             );
             assert_eq!(h.questions(), 1, "вопрос о перемене");
+            h.key("Left");
             h.key("Left");
             h.key("Enter");
             h.settle();
@@ -426,6 +428,7 @@ fn question_about_a_former_content_goes_when_a_newer_one_is_taken() {
         h.change_on_disk("a.rs", "второе\n");
         assert_eq!(h.questions(), 1);
         h.rewrite("a.rs", "третье, длиннее\n");
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "третье, длиннее\n");

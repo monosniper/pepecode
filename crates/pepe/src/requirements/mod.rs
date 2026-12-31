@@ -37,7 +37,7 @@ use crate::{
     system::{InstallResult, Installable, Requirement},
 };
 use msg::{RequirementAnswer, RequirementQuestion, RequirementsMsg};
-use view::Environment;
+use view::{Environment, Installations};
 
 const ENVIRONMENT_CHECK: RequestSlot = RequestSlot::new("survey");
 const DIALOG_REQUEST: RequestSlot = RequestSlot::new("lack");
@@ -70,6 +70,10 @@ enum Availability {
 
 struct EnvironmentReport(Option<Arc<[Requirement]>>);
 
+/// Идущие установки по номеру.
+#[derive(Default)]
+struct RunningInstallations(BTreeMap<u64, (MissingRequirement, PendingQuestion)>);
+
 pub struct Requirements {
     /// От чего пользователь отказался: до перезапуска об этом не спрашивают.
     declined_requirements: HashSet<MissingRequirement>,
@@ -82,14 +86,24 @@ pub struct Requirements {
     /// Вопросы без ответа в порядке прихода.
     pending_questions: VecDeque<PendingQuestion>,
     open_dialog: Option<(MissingRequirement, PendingQuestion)>,
-    /// Идущие установки по номеру.
-    installations: BTreeMap<u64, (MissingRequirement, PendingQuestion)>,
+    installations: TrackedMap<RunningInstallations>,
     install_number: u64,
 }
 
 views_from_state! { Requirements {
     report: EnvironmentReport[id: ()] => { Environment(id) }
+    installations: RunningInstallations[id: ()] => { Installations(id) }
 } }
+
+impl ComputeView<Installations> for RunningInstallations {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Vec<Installable> {
+        let requirements = self.0.values().map(|(requirement, _)| requirement);
+
+        requirements
+            .map(|requirement| requirement.installable)
+            .collect()
+    }
+}
 
 impl ComputeView<Environment> for EnvironmentReport {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Option<Arc<[Requirement]>> {
@@ -107,7 +121,7 @@ impl Default for Requirements {
             is_report_outdated: false,
             pending_questions: VecDeque::new(),
             open_dialog: None,
-            installations: BTreeMap::new(),
+            installations: TrackedMap::with_initial([((), RunningInstallations::default())]),
             install_number: 0,
         }
     }
@@ -281,15 +295,16 @@ impl Requirements {
     ) {
         self.install_number += 1;
         let number = self.install_number;
-        let query = Query::new(WorkQueue::Programs, move |system| {
+        let query = Query::new(WorkQueue::Installs, move |system| {
             system.install(missing_requirement.installable)
         });
         cx.query(
             query.shown(UiText::WorkInstalling, WorkRank::Requested),
             move |answer| RequirementsMsg::Installed(number, answer),
         );
-        self.installations
-            .insert(number, (missing_requirement, question));
+        if let Some(installations) = self.installations.get_mut(&(), cx) {
+            (installations.0).insert(number, (missing_requirement, question));
+        }
     }
 
     fn install_finished(
@@ -298,7 +313,9 @@ impl Requirements {
         answer: work::Answer<InstallResult>,
         cx: &mut Cx<Self>,
     ) {
-        let Some((missing_requirement, question)) = self.installations.remove(&number) else {
+        let finished = (self.installations.get_mut(&(), cx))
+            .and_then(|installations| installations.0.remove(&number));
+        let Some((missing_requirement, question)) = finished else {
             return;
         };
         let result = match answer {
@@ -388,7 +405,8 @@ impl Requirements {
         };
         self.pending_questions
             .retain(|question| !is_withdrawn(question));
-        for (_, question) in self.installations.values_mut() {
+        let installations = self.installations.get_mut(&(), cx);
+        for (_, question) in installations.into_iter().flat_map(|it| it.0.values_mut()) {
             if is_withdrawn(question) {
                 question.responder = None;
             }

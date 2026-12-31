@@ -15,7 +15,7 @@ use pepe_core::visible_path;
 use crate::system::ObjectRef;
 
 use pepe_lib::{
-    infra::failure::Failure,
+    infra::{failure::Failure, process::without_repository},
     vcs::{
         args::GitArgs,
         commands,
@@ -359,7 +359,7 @@ impl Default for Git {
 
 /// Команда git в каталоге `directory` с одними и теми же автором и временем.
 pub fn git_command(directory: &Path, arguments: &[&str]) -> Command {
-    let mut command = Command::new("git");
+    let mut command = without_repository(Command::new("git"));
     command
         .args(arguments)
         .current_dir(directory)
@@ -372,10 +372,6 @@ pub fn git_command(directory: &Path, arguments: &[&str]) -> Command {
         .env("GIT_COMMITTER_EMAIL", "m@k")
         .env("GIT_AUTHOR_DATE", "1700000000 +0000")
         .env("GIT_COMMITTER_DATE", "1700000000 +0000");
-    // Их ставит git, который запустил тесты из своего хука: команды ушли бы в его репозиторий.
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
-        command.env_remove(name);
-    }
 
     command
 }

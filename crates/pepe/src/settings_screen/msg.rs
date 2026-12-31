@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use pepe_lib::{config::settings::SettingsScope, infra::failure::Failure};
+use pepe_lib::{
+    config::settings::SettingsScope, infra::failure::Failure, lang::file_languages::RuleEdit,
+};
 use pepe_ui::draw::CodeFontInfo;
 
 use crate::{
@@ -38,7 +40,8 @@ pub enum SettingsScreenMsg {
     Pasted(PasteField, ClipboardRead),
     /// Открыть список языков файла: его название языка в строке состояния стоит на этом месте.
     ChooseFileLanguage(PathBuf, Rect),
-    /// Содержимое буфера обмена для поиска в списке языков файла.
+    /// Правку правил языков не приняли; почему, уже сказано.
+    RulesRefused(SettingsScope, RuleEdit),
     /// Текст из буфера обмена для поля списка языков, открытого у этого файла.
     FileLanguagePasted(PathBuf, ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".

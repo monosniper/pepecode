@@ -161,7 +161,7 @@ pub use update::{
 pub use viewer::archive::{ArchiveView, archive_rows};
 pub use viewer::image::{ImageView, ZoomState, fit_zoom};
 pub use viewer::lfs::{LfsButton, LfsButtonLook, LfsLayout, LfsView};
-pub use viewer::pdf::{PdfPages, PdfStrip};
+pub use viewer::pdf::{PageSpan, PdfPages, PdfStrip};
 pub use viewer::{Notice, ViewerBar, ViewerSpot, is_zoom_disabled};
 pub use welcome::{WelcomeLayout, WelcomeSpot};
 pub use window_body::WindowBody;

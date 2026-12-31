@@ -160,11 +160,13 @@ enum ConflictChoice {
     Close,
     /// Записать поверх файла только для чтения.
     WriteReadOnly,
-    /// Не писать; правки остаются во вкладке.
+    /// Ничего не решать; правки остаются во вкладке, а о чужой перемене запись спросит снова.
     Cancel,
 }
 
-/// Варианты ответа на вопрос. `is_deleted` - файла больше нет, `is_dirty` - в тексте есть правки.
+/// Варианты ответа на вопрос; при открытии выбран последний. `is_deleted` - файла больше нет,
+/// `is_dirty` - в тексте есть правки. Вопрос появляется сам, посреди набора, поэтому с правками
+/// выбран тот, от которого ничего не теряется.
 fn choices(
     cause: ConflictCause,
     is_deleted: bool,
@@ -177,13 +179,19 @@ fn choices(
         ];
     }
     match (is_deleted, is_dirty) {
-        (false, _) => &[
+        (false, false) => &[
             (ConflictChoice::KeepMine, UiText::WriteOwn),
             (ConflictChoice::TakeFromDisk, UiText::TakeFromDisk),
+        ],
+        (false, true) => &[
+            (ConflictChoice::KeepMine, UiText::WriteOwn),
+            (ConflictChoice::TakeFromDisk, UiText::TakeFromDisk),
+            (ConflictChoice::Cancel, UiText::Later),
         ],
         (true, true) => &[
             (ConflictChoice::KeepMine, UiText::SaveAgain),
             (ConflictChoice::Close, UiText::CloseTab),
+            (ConflictChoice::Cancel, UiText::Later),
         ],
         (true, false) => &[(ConflictChoice::Close, UiText::CloseTab)],
     }

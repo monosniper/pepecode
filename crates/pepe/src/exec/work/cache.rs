@@ -153,6 +153,7 @@ impl AnswerCaches {
             | WorkQueue::Programs
             | WorkQueue::Clipboard
             | WorkQueue::Keyring
+            | WorkQueue::Installs
             | WorkQueue::Windows
             | WorkQueue::PdfPages => {}
         }

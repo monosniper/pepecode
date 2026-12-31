@@ -65,9 +65,9 @@ use super::{
     CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp, FormatError,
     FormatJob, GithubStatus, GitlabStatus, GrammarFault, GrammarPool, HighlightRequest,
     InfoRefusal, InstallResult, Installable, MergeRequest, Object, Observer, ParseResult,
-    PreparedRequest, ProjectMatches, ProjectQuery, Replacement, RequestHead, RequestInfo,
-    Requirement, RescuedFiles, ReviewCopy, SaveDialog, SavedPoint, ServerEvent, ServerStart,
-    System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
+    PreparedRequest, ProjectCode, ProjectMatches, ProjectQuery, Replacement, RequestHead,
+    RequestInfo, Requirement, RescuedFiles, ReviewCopy, SaveDialog, SavedPoint, ServerEvent,
+    ServerStart, System, UnpackedArchive, UpdateSetup, UserResult, WakeFn, WatchEvent, WriteError,
     clipboard::SystemClipboard, folder_watcher::FolderWatcher, is_web_address, project,
     server_processes::ServerProcesses, store,
 };
@@ -586,8 +586,8 @@ impl System for RealSystem {
         format::format(job, &platform::home().unwrap_or_default())
     }
 
-    fn project_formatter(&self, job: &FormatJob) -> Option<PathBuf> {
-        format::project_program(job)
+    fn project_code(&self, job: &FormatJob) -> Option<ProjectCode> {
+        format::project_code(job, &platform::home().unwrap_or_default())
     }
 
     fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {

@@ -33,6 +33,7 @@ project_paths = ["vendor/bin/php-cs-fixer"]
 input = "copy"
 arguments = ["fix", "--no-interaction", "--no-ansi", "--using-cache=no", "--show-progress=none", "-vv", "{file}"]
 work_files = [".php-cs-fixer.php", ".php-cs-fixer.dist.php"]
+code_files = [".php-cs-fixer.php", ".php-cs-fixer.dist.php", ".php_cs", ".php_cs.dist"]
 failure = "not fixed due to errors"
 
 [grammar]

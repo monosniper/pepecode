@@ -3,7 +3,7 @@
 use std::{fs, path::PathBuf, time::Duration};
 
 use pepe_lib::{
-    format::FormatJob,
+    format::{FormatJob, ProjectCode},
     infra::failure::Failure,
     session::rescue_files::{WindowCopies, decode_utf8, read_all},
 };
@@ -52,12 +52,12 @@ impl Harness {
         self.system.state().formatter_reply = reply;
     }
 
-    /// Задания, которые получила программа форматирования.
-    /// В проекте лежит своя программа форматирования `program`.
-    pub fn set_project_formatter(&self, program: Option<PathBuf>) {
-        self.system.state().project_formatter = program;
+    /// Форматирование исполняет код проекта `code`.
+    pub fn set_project_code(&self, code: ProjectCode) {
+        self.system.state().project_code = Some(code);
     }
 
+    /// Задания, которые получила программа форматирования.
     pub fn format_jobs(&self) -> Vec<FormatJob> {
         self.system.state().format_jobs.clone()
     }

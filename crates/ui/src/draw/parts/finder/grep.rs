@@ -642,7 +642,7 @@ impl GrepLayout {
                 height: row_height,
             },
             mark: row_state(index == view.selected),
-            hovered: hovered == Some(FinderSpot::Line(index)),
+            hovered: is_check_hovered || hovered == Some(FinderSpot::Line(index)),
             surface: Surface::Raised,
         });
         let faint = row_colors.faint;

@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, path::Path, path::PathBuf};
 
-use pepe_core::{Buffer, Command, Editor, Snapshot, TextPosition, visible_path};
+use pepe_core::{Buffer, Command, Editor, IndentationLayer, Snapshot, TextPosition, visible_path};
 use pepe_lib::{
     diag::fixes::edits_from_end, infra::failure::Failure, lang::file_languages::FileLanguages,
     lsp::rename::FileEdits,
@@ -67,7 +67,13 @@ impl RenamePlan {
                     is_checked: true,
                 });
 
+            let editorconfig = match stamp {
+                Some(_) => system.editorconfig(&path),
+                None => IndentationLayer::default(),
+            };
+
             Ok(PlannedFile {
+                editorconfig,
                 path,
                 places: places.collect(),
                 snapshot,

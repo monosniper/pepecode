@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Snapshot, TextPosition};
+use pepe_core::{Buffer, Snapshot, TAB_WIDTH, TextPosition};
 use pepe_lib::infra::util::{folder, name};
 use pepe_ui::{
     draw::{
@@ -23,11 +23,11 @@ use pepe_ui::{
 use super::{
     SymbolRename,
     field::RenameField,
-    msg::{PlaceKind, PlannedPlace, RenamePlan},
+    msg::{PlaceKind, PlannedFile, PlannedPlace, RenamePlan},
     plan::apply_edits,
 };
 use crate::{
-    config::view::Style,
+    config::view::{IndentationSetting, Style},
     exec::{
         ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
         input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction},
@@ -37,6 +37,7 @@ use crate::{
         },
     },
     highlighting::msg::FileLineColors,
+    texts::view::Text,
     widget::{
         list::{List, Rows},
         with_measuring_pen,
@@ -147,6 +148,22 @@ fn byte_at(line: &str, column: usize) -> usize {
     line.char_indices()
         .nth(column)
         .map_or(line.len(), |(byte, _)| byte)
+}
+
+/// Ширина таба в файле плана: такая же, с какой он показан во вкладке.
+fn tab_width(file: &PlannedFile, views: &ViewReader) -> usize {
+    if let Some(text) = views.read::<Text>(&file.path) {
+        return text.indentation.tab_width;
+    }
+    let (setting, language) = (views.read::<IndentationSetting>(&()))
+        .map(|it| {
+            let (path, text) = (&file.path, &file.snapshot);
+
+            (it.of_file(path, text), it.language_default(path, text))
+        })
+        .unwrap_or_default();
+
+    (file.editorconfig.or(setting).or(language).resolve()).tab_width
 }
 
 impl Preview {
@@ -427,9 +444,10 @@ impl Preview {
     fn with<R>(
         &self,
         (now, painter, layout): (Instant, &Painter, &RenamePreviewLayout),
-        project: Option<&PathBuf>,
+        views: &ViewReader,
         callback: impl FnOnce(&RenamePreview) -> R,
     ) -> R {
+        let project = views.read::<Project>(&());
         let files: Vec<(String, String)> = (self.plan.files.iter())
             .map(|file| {
                 let root = project.map_or(Path::new(""), PathBuf::as_path);
@@ -452,6 +470,9 @@ impl Preview {
         let diff_edges = excerpt
             .as_ref()
             .map(|excerpt| diff_row_edges(painter.style, &excerpt.rows));
+        let shown_tab_width = shown.map_or(TAB_WIDTH, |(file, _)| {
+            tab_width(&self.plan.files[file], views)
+        });
         let mut diff = (excerpt.as_ref().zip(diff_edges.as_ref())).map(|(excerpt, edges)| {
             let side = |text, colors| DiffSide {
                 text,
@@ -467,7 +488,7 @@ impl Preview {
                 is_split: false,
                 top: 0.0,
                 left: 0.0,
-                tab_width: 4,
+                tab_width: shown_tab_width,
                 revert_label: None,
                 hovered: None,
                 removed_note: None,
@@ -808,11 +829,10 @@ impl SymbolRename {
     ) -> Option<HitInfo> {
         let preview = self.preview.get(&())?;
         let area = views.place(&PREVIEW_AREA)?.1.rect.area();
-        let project = views.read::<Project>(&());
         let spot = with_measuring_pen(views.style(), views.fonts(), |painter| {
             let layout = RenamePreviewLayout::new(painter, button_labels(), area);
 
-            preview.with((now, painter, &layout), project, |view| {
+            preview.with((now, painter, &layout), views, |view| {
                 let spot = layout.under(painter, view, (at.x, at.y))?;
                 let is_disabled =
                     spot == RenamePreviewSpot::Button(EVERYWHERE) && view.nothing_checked;
@@ -852,9 +872,8 @@ impl SymbolRename {
         let fonts = views.fonts();
         let painter = &mut Painter { out, style, fonts };
         let layout = RenamePreviewLayout::new(painter, button_labels(), rect.area());
-        let project = views.read::<Project>(&());
         with_measuring_pen(style, fonts, |measuring| {
-            preview.with((now, measuring, &layout), project, |view| {
+            preview.with((now, measuring, &layout), views, |view| {
                 layout.paint(painter, view, hovered);
             });
         });

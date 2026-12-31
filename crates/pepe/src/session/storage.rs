@@ -524,9 +524,7 @@ impl Session {
             .map(|rescued_file| &rescued_file.path)
             .collect();
         paths.dedup();
-        let names: Vec<String> =
-            (paths.iter().map(|path| pepe_lib::infra::util::name(path))).collect();
-        let question = rescue_question(&names);
+        let question = rescue_question(&rescue_names(&paths, &root));
         self.pending_rescued = files;
         cx.ask::<Popup>(
             PopupRequest::Question(question),
@@ -659,9 +657,7 @@ impl Session {
             edited_text.is_copy_failed = is_copy_failed;
         }
         if !is_copy_failed {
-            self.is_copy_failure_reported &=
-                (self.edited_texts.values()).any(|edited_text| edited_text.is_copy_failed);
-            return;
+            return self.sync_copy_failure();
         }
         let edited_text = self.edited_texts.get_mut(path);
         let Some(edited_text) = edited_text.filter(|it| it.revision == revision) else {
@@ -704,7 +700,34 @@ impl Session {
         {
             (self.copy_at, self.copy_by) = (None, None);
         }
+        self.sync_copy_failure();
     }
+
+    /// Все тексты с отказавшей копией записались или закрыты: о следующем отказе надо сказать снова.
+    fn sync_copy_failure(&mut self) {
+        self.is_copy_failure_reported &=
+            (self.edited_texts.values()).any(|edited_text| edited_text.is_copy_failed);
+    }
+}
+
+/// Как назвать файлы `paths` в вопросе о копиях: файл проекта `root` - именем, а если имя не одно -
+/// путём от корня. У файла вне проекта путь полный: ответ касается и его копии.
+fn rescue_names(paths: &[&PathBuf], root: &Path) -> Vec<String> {
+    let is_repeated = |path: &Path| {
+        let same_names = paths
+            .iter()
+            .filter(|other| other.file_name() == path.file_name());
+
+        same_names.count() > 1
+    };
+    // У окна без проекта корень пуст, и начинается с него любой путь.
+    let is_inside = |path: &Path| !root.as_os_str().is_empty() && path.starts_with(root);
+    let name = |path: &&PathBuf| match is_inside(path) && !is_repeated(path) {
+        true => pepe_lib::infra::util::name(path),
+        false => visible_path(pepe_lib::infra::util::relative(path, root)).into_text(),
+    };
+
+    paths.iter().map(name).collect()
 }
 
 /// Вопрос, вернуть ли правки файлов с именами `names`, оставшиеся после сбоя.

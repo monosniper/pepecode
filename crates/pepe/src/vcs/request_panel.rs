@@ -70,6 +70,8 @@ enum Row {
 }
 
 pub(super) struct RequestPanel {
+    /// Какая по счёту панель открыта: вставка в поиск прежней новой не достаётся.
+    number: u64,
     view: PanelView,
     rows: Vec<Row>,
     list: List,
@@ -276,6 +278,7 @@ impl Vcs {
         };
         let is_large = review.files.len() > MANY_FILES;
         let panel = RequestPanel {
+            number: self.opened_count + 1,
             view,
             rows: Vec::new(),
             list: List::new(0),
@@ -295,6 +298,7 @@ impl Vcs {
                 review.collapsed_folders = Some(folders);
             }
         }
+        self.opened_count += 1;
         self.request_panel.insert((), panel, cx);
         self.update_panel_rows(cx);
     }
@@ -467,7 +471,14 @@ impl Vcs {
         }
     }
 
-    pub(super) fn filter_pasted(&mut self, text: &str, cx: &mut Cx<Self>) {
+    pub(super) fn filter_pasted(&mut self, number: u64, text: &str, cx: &mut Cx<Self>) {
+        if self
+            .request_panel
+            .get(&())
+            .is_none_or(|panel| panel.number != number)
+        {
+            return;
+        }
         self.edit_filter(cx, |field, _| {
             field.paste(text);
 
@@ -501,8 +512,11 @@ impl Vcs {
                     }
                 });
                 if !is_taken {
+                    let number = self.request_panel.get(&()).map_or(0, |panel| panel.number);
                     self.edit_filter(cx, |field, cx| {
-                        field.act_with_clipboard(action, VcsMsg::FilterPasted, cx)
+                        let on_paste = move |clipboard| VcsMsg::FilterPasted(number, clipboard);
+
+                        field.act_with_clipboard(action, on_paste, cx)
                     });
                 }
             }

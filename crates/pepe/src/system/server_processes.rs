@@ -296,12 +296,8 @@ fn run_server(
         let command = lsp::command_text(&start.command);
         // Здесь сервер объясняет, почему остановился.
         panics::spawn("ошибки сервера", move || {
-            let first_bytes = Mutex::default();
-            process::read_start(stderr, &first_bytes);
-            let first_bytes = first_bytes
-                .into_inner()
-                .unwrap_or_else(PoisonError::into_inner);
-            let text = String::from_utf8_lossy(&first_bytes);
+            let last_bytes = process::read_tail(stderr);
+            let text = String::from_utf8_lossy(&last_bytes);
             if !text.trim().is_empty() {
                 let text = without_secrets(text.trim());
                 log!("ошибки сервера {}: {text}", without_secrets(&command));

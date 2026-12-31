@@ -172,6 +172,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::ProgramOutput => "Вывод программы",
         UiText::WorkFormatting => "Форматирование",
         UiText::TextChangedMeanwhile => "текст изменился",
+        UiText::FileMovedMeanwhile => "файл переименован или перенесён",
         UiText::WorkSaving => "Запись",
         UiText::WorkChoosing => "Выбор директории",
         UiText::WorkSearching => "Поиск",
@@ -580,6 +581,15 @@ done
         UiText::ProjectProgramRefuse => "Не запускать",
         UiText::ProjectProgramAllow => "Запускать",
         UiText::ProjectProgramNotAllowed => "не решено, запускать ли программу из проекта",
+        UiText::ProjectSettingsTitle => "Запускать код из проекта?",
+        UiText::ProjectSettingsText => {
+            "- настройки форматирования, которые программа исполняет как код. Чужой проект может \
+             запустить так что угодно, поэтому без разрешения форматирования не будет. Ответ \
+             запоминается для этого проекта."
+        }
+        UiText::ProjectSettingsNotAllowed => {
+            "настройки форматирования - код проекта, запускать его не разрешено"
+        }
         UiText::NoProject => "директория не открыта",
         UiText::CacheNoParent => "у директории кэша нет родителя",
         UiText::GhNotInstalled => "gh не установлен",

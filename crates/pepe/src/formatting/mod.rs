@@ -19,7 +19,7 @@ use pepe_core::{
     visible_path,
 };
 use pepe_lib::{
-    format::{self, FormatError, FormatJob, FormatSource},
+    format::{self, FormatError, FormatJob, FormatSource, ProjectCode},
     infra::failure::Failure,
     infra::util::{name, path_after_move},
 };
@@ -104,6 +104,8 @@ enum Refusal {
     },
     Failed(FormatError),
     TextChanged,
+    /// Файл теперь под другим именем.
+    FileMoved,
 }
 
 /// Что предлагает сообщение о форматировании.
@@ -235,15 +237,24 @@ impl Formatting {
             lines,
             runs_project_programs: false,
         };
+        let is_asked = matches!(purpose, Purpose::Asked);
         let query = Query::new(WorkQueue::Programs, move |system| {
-            if let Some(program) = system.project_formatter(&job) {
+            if let Some(code) = system.project_code(&job) {
                 let directory = job.trusted_directory();
                 if let Some(is_allowed) = permission {
                     permissions::store(system, directory, is_allowed);
                 }
-                match permission.or_else(|| permissions::stored(system, directory)) {
+                let decision = permission.or_else(|| {
+                    let stored = permissions::stored(system, directory);
+                    // Прежний отказ не даёт форматировать совсем: команда спрашивает снова, иначе
+                    // его было бы не отменить.
+                    let asks_again = is_asked && matches!(code, ProjectCode::Settings(_));
+
+                    stored.filter(|is_allowed| *is_allowed || !asks_again)
+                });
+                match decision {
                     Some(is_allowed) => job.runs_project_programs = is_allowed,
-                    None => return Ok(ProgramAnswer::NeedsPermission { program }),
+                    None => return Ok(ProgramAnswer::NeedsPermission(code)),
                 }
             }
             let formatted = system.format(&job)?;
@@ -307,6 +318,7 @@ impl Formatting {
                 Refusal::Nothing { reason, .. } => reason.into(),
                 Refusal::Failed(error) => error.failure,
                 Refusal::TextChanged => UiText::TextChangedMeanwhile.into(),
+                Refusal::FileMoved => UiText::FileMovedMeanwhile.into(),
             };
             let note = failure.of(UiText::SavedNotFormatted);
             self.notes_after_save.insert(path.to_owned(), note);
@@ -317,8 +329,11 @@ impl Formatting {
             });
         }
         let (notice, offer) = match refusal {
-            Refusal::TextChanged => {
-                let failure = Failure::from(UiText::TextChangedMeanwhile);
+            Refusal::TextChanged | Refusal::FileMoved => {
+                let failure = Failure::from(match refusal {
+                    Refusal::FileMoved => UiText::FileMovedMeanwhile,
+                    _ => UiText::TextChangedMeanwhile,
+                });
                 let notice = Notice::failure(origin(path), failure.of(UiText::NotFormatted));
 
                 (notice, None)
@@ -411,8 +426,8 @@ impl Formatting {
         };
         let edits = match result {
             Ok(ProgramAnswer::Edits(edits)) => edits,
-            Ok(ProgramAnswer::NeedsPermission { program }) => {
-                return self.ask_permission((path, run), &program, cx);
+            Ok(ProgramAnswer::NeedsPermission(code)) => {
+                return self.ask_permission((path, run), &code, cx);
             }
             Err(error) => return self.refuse(&path, &run, Refusal::Failed(error), cx),
         };
@@ -450,12 +465,29 @@ impl Formatting {
         }
     }
 
-    /// Спрашивает, запускать ли программу `program`, которая лежит в проекте. Запись файла ответа не
-    /// ждёт: он пишется как есть, а после ответа форматируется и пишется снова.
-    fn ask_permission(&mut self, (path, run): (PathBuf, Run), program: &Path, cx: &mut Cx<Self>) {
+    /// Спрашивает, исполнять ли код проекта `code`. Запись файла ответа не ждёт: он пишется как есть,
+    /// а после ответа форматируется и пишется снова.
+    fn ask_permission(
+        &mut self,
+        (path, run): (PathBuf, Run),
+        code: &ProjectCode,
+        cx: &mut Cx<Self>,
+    ) {
+        let (title, text, not_allowed) = match code {
+            ProjectCode::Program(_) => (
+                UiText::ProjectProgramTitle,
+                UiText::ProjectProgramText,
+                UiText::ProjectProgramNotAllowed,
+            ),
+            ProjectCode::Settings(_) => (
+                UiText::ProjectSettingsTitle,
+                UiText::ProjectSettingsText,
+                UiText::ProjectSettingsNotAllowed,
+            ),
+        };
         let is_save = matches!(run.purpose, Purpose::Save(_));
         if is_save {
-            let reason = Refusal::Failed(UiText::ProjectProgramNotAllowed.into());
+            let reason = Refusal::Failed(not_allowed.into());
             self.refuse(&path, &run, reason, cx);
         }
         self.awaited_formats.retain(|awaited| awaited.path != path);
@@ -465,11 +497,11 @@ impl Formatting {
             is_save,
         });
         let root = cx.views().project();
-        let shown_program = root.and_then(|root| program.strip_prefix(root).ok());
+        let shown_path = root.and_then(|root| code.path().strip_prefix(root).ok());
         let question = PopupQuestion {
-            title: t(UiText::ProjectProgramTitle).into(),
-            name: visible_path(shown_program.unwrap_or(program)).into_text(),
-            text: t(UiText::ProjectProgramText).into(),
+            title: t(title).into(),
+            name: visible_path(shown_path.unwrap_or(code.path())).into_text(),
+            text: t(text).into(),
             options: vec![
                 QuestionOption::new(t(UiText::ProjectProgramRefuse)),
                 QuestionOption::new(t(UiText::ProjectProgramAllow)),
@@ -486,7 +518,7 @@ impl Formatting {
         );
     }
 
-    /// Решено, запускать ли программы проекта: форматируется всё, что этого ждало. Без решения не
+    /// Решено, исполнять ли код проекта: форматируется всё, что этого ждало. Без решения не
     /// меняется ничего, и в следующий раз вопрос задаётся снова.
     fn permission_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
         let awaited_formats = std::mem::take(&mut self.awaited_formats);
@@ -587,19 +619,15 @@ impl Formatting {
     }
 
     /// Файл или директория `old` теперь `new`: итог форматирования относится к прежнему пути,
-    /// поэтому ждавшие его файлы записываются как есть.
+    /// поэтому ждавшие его файлы записываются как есть, а просившему об этом сказано.
     fn save_moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
         let moved_paths: Vec<(PathBuf, PathBuf)> = (self.runs.keys())
             .filter_map(|path| Some((path.clone(), path_after_move(path, old, new)?)))
             .collect();
         for (old_path, path) in moved_paths {
             cx.cancel(RequestSlot::for_file(FORMAT, &old_path));
-            if let Some(Run {
-                purpose: Purpose::Save(overwrite),
-                ..
-            }) = self.runs.remove(&old_path)
-            {
-                cx.send(TextsMsg::SaveFormatted { path, overwrite });
+            if let Some(run) = self.runs.remove(&old_path) {
+                self.refuse(&path, &run, Refusal::FileMoved, cx);
             }
         }
     }

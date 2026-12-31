@@ -66,6 +66,7 @@ const FORMATTER_KEYS: &[&str] = &[
     "arguments",
     "range_arguments",
     "work_files",
+    "code_files",
     "failure",
     "values",
 ];
@@ -772,9 +773,11 @@ fn formatter(folder: &Folder, table: &Table) -> String {
         "    Formatter {{\n        name: {:?},\n        project_paths: &{project_paths:?},\n        \
          input: FormatterInput::{input},\n        arguments: &{arguments:?},\n        \
          range_arguments: &{range_arguments:?},\n        work_files: &{:?},\n        \
+         code_files: &{:?},\n        \
          failure: {:?},\n        values: &[{}],\n    }},\n",
         required(name, table, "name"),
         texts(name, table, "work_files"),
+        texts(name, table, "code_files"),
         text(name, table, "failure"),
         values.join(", ")
     )

@@ -3,7 +3,7 @@
 
 use pepe_core::TextPosition;
 use pepe_lib::{
-    format::{FormatError, FormatSource},
+    format::{FormatError, FormatSource, ProjectCode},
     infra::failure::Failure,
 };
 use pepe_ui::{
@@ -200,7 +200,7 @@ fn program_of_the_project_is_run_only_with_a_permission() {
     ] {
         in_both_orders(FILES, |h| {
             h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
-            h.set_project_formatter(Some(h.path("bin/rustfmt")));
+            h.set_project_code(ProjectCode::Program(h.path("bin/rustfmt")));
             h.open("a.rs", false);
             format_shown(h);
             assert!(h.format_jobs().is_empty(), "ещё не разрешено");
@@ -221,12 +221,46 @@ fn program_of_the_project_is_run_only_with_a_permission() {
     }
 }
 
+/// Настройки программы - код проекта: после отказа она не запускается, а команда спрашивает снова,
+/// иначе отказ было бы не отменить. Сохранение не спрашивает.
+#[test]
+fn settings_that_are_code_are_run_only_with_a_permission() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        h.set_project_code(ProjectCode::Settings(h.path(".prettierrc.js")));
+        h.open("a.rs", false);
+        format_shown(h);
+        let title = t(UiText::ProjectSettingsTitle);
+        assert!(h.rows(&MODAL).iter().any(|(_, text)| text == title));
+        h.click_label(&MODAL, t(UiText::ProjectProgramRefuse));
+        h.settle();
+        assert!(h.format_jobs().is_empty());
+        assert_eq!(h.text("a.rs"), original("a.rs"));
+        let refusal = t(UiText::ProjectSettingsNotAllowed);
+        assert!(h.notice().unwrap().0.contains(refusal));
+        format_on_save(h);
+        h.key(" ");
+        h.key("Ctrl+S");
+        h.settle();
+        assert!(!h.is_visible(&MODAL), "сохранение не спрашивает");
+        assert_eq!(h.on_disk("a.rs"), format!(" {}", original("a.rs")));
+        assert!(h.notice().unwrap().0.contains(refusal));
+        format_shown(h);
+        h.click_label(&MODAL, t(UiText::ProjectProgramAllow));
+        h.settle();
+        assert_eq!(h.text("a.rs"), FORMATTED);
+        h.key("Ctrl+Z");
+        format_shown(h);
+        assert_eq!(h.text("a.rs"), FORMATTED, "второй раз не спрашивают");
+    });
+}
+
 /// Запись файла разрешения не ждёт: он записан как есть, а после ответа - отформатированным.
 #[test]
 fn save_does_not_wait_for_the_permission() {
     in_both_orders(FILES, |h| {
         h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
-        h.set_project_formatter(Some(h.path("bin/rustfmt")));
+        h.set_project_code(ProjectCode::Program(h.path("bin/rustfmt")));
         format_on_save(h);
         h.open("a.rs", false);
         h.key(" ");
@@ -536,6 +570,7 @@ fn old_failure_is_not_repeated_after_a_good_save() {
         assert_eq!(h.questions(), 1, "вопрос о перемене");
         h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
         h.key("Left");
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!(h.on_disk("a.rs"), FORMATTED);
@@ -646,6 +681,26 @@ fn renamed_file_is_saved_though_its_formatting_is_lost() {
         assert_eq!(h.on_disk("z.rs"), format!("x{}", original("a.rs")));
         assert!(!h.is_dirty("z.rs"));
         assert!(!h.path("a.rs").exists());
+        let reason = t(UiText::FileMovedMeanwhile);
+        assert!(h.notice().unwrap().0.contains(reason), "{:?}", h.notice());
+    });
+}
+
+/// То же по команде: о потерянном форматировании сказано.
+#[test]
+fn renamed_file_tells_that_the_asked_formatting_is_lost() {
+    in_both_orders(FILES, |h| {
+        h.formatter_replies(FormatterReply::Text(FORMATTED.into()));
+        h.open("a.rs", false);
+        h.key("Ctrl+Alt+L");
+        let formatted_text = h.run_works();
+        assert_eq!(h.format_jobs().len(), 1);
+        h.rename("a.rs", "z.rs");
+        h.finish(formatted_text);
+        h.settle();
+        assert_eq!(h.text("z.rs"), original("a.rs"));
+        let reason = t(UiText::FileMovedMeanwhile);
+        assert!(h.notice().unwrap().0.contains(reason), "{:?}", h.notice());
     });
 }
 

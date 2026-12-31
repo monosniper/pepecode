@@ -55,9 +55,10 @@ use crate::{
     system::{
         self, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice, FileStamp,
         FormatError, FormatJob, GrammarFault, GrammarPool, HighlightRequest, InstallResult,
-        Installable, Object, Observer, ParseResult, ProjectMatches, ProjectQuery, Replacement,
-        Requirement, RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart, System,
-        SystemClipboard, UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError, store,
+        Installable, Object, Observer, ParseResult, ProjectCode, ProjectMatches, ProjectQuery,
+        Replacement, Requirement, RescuedFiles, SaveDialog, SavedPoint, ServerEvent, ServerStart,
+        System, SystemClipboard, UnpackedArchive, UpdateSetup, UserResult, WatchEvent, WriteError,
+        store,
     },
 };
 
@@ -249,7 +250,7 @@ pub(super) struct FakeState {
     pub(super) rescue_fails: bool,
     /// Поиск по проекту просматривает не все файлы.
     pub(super) search_is_incomplete: bool,
-    pub(super) project_formatter: Option<PathBuf>,
+    pub(super) project_code: Option<ProjectCode>,
     /// Сколько разборов начато от прежнего дерева.
     pub(super) partial_parse_count: usize,
     /// Каталог, который пользователь выберет в окошке системы.
@@ -1156,6 +1157,11 @@ impl System for FakeSystem {
 
     fn format(&self, job: &FormatJob) -> Result<String, FormatError> {
         let mut state = self.state();
+        if !job.runs_project_programs
+            && matches!(state.project_code, Some(ProjectCode::Settings(_)))
+        {
+            return Err(UiText::ProjectSettingsNotAllowed.into());
+        }
         state.format_jobs.push(job.clone());
         match state.formatter_reply.clone() {
             FormatterReply::SameText => Ok(job.text.text()),
@@ -1168,8 +1174,8 @@ impl System for FakeSystem {
         }
     }
 
-    fn project_formatter(&self, _: &FormatJob) -> Option<PathBuf> {
-        self.state().project_formatter.clone()
+    fn project_code(&self, _: &FormatJob) -> Option<ProjectCode> {
+        self.state().project_code.clone()
     }
 
     fn run_checks(&self, mut job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults {

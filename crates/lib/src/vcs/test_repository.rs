@@ -8,7 +8,10 @@ use std::{
 };
 
 use super::path::RepoPath;
-use crate::{infra::util::TempDir, platform};
+use crate::{
+    infra::{process::without_repository, util::TempDir},
+    platform,
+};
 
 /// Имена, на которых ломается разбор вывода git строками, шаблонами или ключами. Рядом с именем,
 /// похожим на шаблон, лежит файл, который под него подходит.
@@ -70,7 +73,7 @@ pub fn odd_path(name: &[u8]) -> RepoPath {
 
 /// Исполняет команду git с одним и тем же автором, без настроек машины, и отдаёт её вывод.
 pub fn git(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Vec<u8> {
-    let output = Command::new("git")
+    let output = without_repository(Command::new("git"))
         .args(["-c", "user.name=Автор", "-c", "user.email=t@t"])
         .args(["-c", "protocol.file.allow=always"])
         .args(arguments)

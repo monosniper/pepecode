@@ -33,8 +33,12 @@ pub enum ConfigMsg {
     },
     /// Записать значения в файл настроек; `None` удаляет строки ключа.
     Store(Vec<(String, Option<String>)>),
-    /// Чем кончилась запись значений в файл настроек: новый его текст или текст отказа.
-    Stored(SettingsScope, Reply<DiskReply>),
+    /// Чем кончилась запись значений в файл настроек `file`: новый его текст или текст отказа.
+    Stored {
+        scope: SettingsScope,
+        file: PathBuf,
+        reply: Reply<DiskReply>,
+    },
     /// Изменить список правил "шаблон пути → язык" и записать его. Действует сразу.
     EditFileRules(SettingsScope, RuleEdit),
     /// Добавить правило, выбранное для файла `path`, и сообщить об этом, когда оно записано. Язык,

@@ -566,8 +566,8 @@ impl Component for Vcs {
             VcsMsg::RequestLaidOut(request, answer) => self.request_laid_out(request, answer, cx),
             VcsMsg::Reviewed(answer) => self.review_received(answer, cx),
             VcsMsg::RequestPasted(number, clipboard) => self.request_pasted(number, clipboard, cx),
-            VcsMsg::FilterPasted(clipboard) => match clipboard {
-                Ok(Some(clip)) => self.filter_pasted(&clip.text, cx),
+            VcsMsg::FilterPasted(number, clipboard) => match clipboard {
+                Ok(Some(clip)) => self.filter_pasted(number, &clip.text, cx),
                 Ok(None) => {}
                 Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
             },

@@ -12,24 +12,27 @@ use crate::{
 impl Painter<'_> {
     /// Рисует страницы `pages` во всё место `(width, height)` на фоне `inset`, обводя каждую
     /// линией. Пока страница не нарисована в нужной ширине, вместо неё стоит белый лист с номером.
-    pub fn pdf(&mut self, (width, height): (usize, usize), pages: PdfPages) {
+    pub fn pdf(&mut self, (area_width, height): (usize, usize), pages: PdfPages) {
         let PdfPages {
             page_spans: rows,
             page_pictures,
             left,
-            width: page_width,
+            width,
             top,
         } = pages;
         let (scale, theme) = (self.style.scale, &self.style.theme);
         let (inset, hair_color) = (theme.inset, theme.hair);
-        self.out.fill((0.0, width as f32), 0, height, inset);
+        self.out.fill((0.0, area_width as f32), 0, height, inset);
         let top = top.round() as i64;
         let border = scale.size(1.0);
-        for (page, &(page_top, page_height)) in rows.iter().enumerate() {
-            let row_top = page_top as i64 - top;
+        for (page, span) in rows.iter().enumerate() {
+            let (page_width, page_height) = (span.width, span.height);
+            let row_top = span.top as i64 - top;
             if row_top + page_height as i64 <= 0 || row_top >= height as i64 {
                 continue;
             }
+            // Страница, которой не хватило высоты, уже остальных и стоит посередине.
+            let left = left + width.saturating_sub(page_width) / 2;
             self.out.push(Item::Shadow {
                 edges: (left as f32, (left + page_width) as f32),
                 top: row_top as i32,
@@ -46,7 +49,7 @@ impl Painter<'_> {
             );
             let picture = page_pictures
                 .get(&page)
-                .filter(|(drawn_width, _)| *drawn_width == page_width);
+                .filter(|(drawn_width, _)| *drawn_width == width);
             let Some((_, picture)) = picture else {
                 let page_edges = (left as f32, (left + page_width) as f32);
                 self.out
@@ -77,8 +80,8 @@ impl Painter<'_> {
         let top = strip.top.round() as i64;
         let left = strip.left as f32;
         (strip.page_spans.iter().enumerate())
-            .filter_map(|(page, &(thumb_top, thumb_height))| {
-                let y = thumb_top as i64 - top;
+            .filter_map(|(page, span)| {
+                let (y, thumb_height) = (span.top as i64 - top, span.height);
                 let is_hidden =
                     y + (thumb_height + gap + label_height) as i64 <= 0 || y >= height as i64;
                 let rect = Rect {
@@ -110,7 +113,7 @@ impl Painter<'_> {
             page_spans: rows,
             thumbs,
             left,
-            width: thumb_width,
+            width: strip_width,
             pad: padding,
             current,
             ..
@@ -120,9 +123,12 @@ impl Painter<'_> {
         let border = scale.size(1.0);
         self.out
             .fill((left as f32, (left + border) as f32), 0, height, hair_color);
-        let thumb_left = left + padding;
         for (page, rect) in thumb_rects {
-            let (thumb_top, thumb_height) = (i64::from(rect.top), rows[page].1);
+            let (thumb_top, thumb_height) = (i64::from(rect.top), rows[page].height);
+            let number_left = left + padding;
+            let number_edges = (number_left as f32, (number_left + strip_width) as f32);
+            let thumb_width = rows[page].width;
+            let thumb_left = number_left + strip_width.saturating_sub(thumb_width) / 2;
             let (outline, color) = match (page == current, hovered == Some(page)) {
                 (true, _) => (scale.size(2.0), accent),
                 (false, true) => (border, dim),
@@ -154,7 +160,7 @@ impl Painter<'_> {
             let number = (page + 1).to_string();
             let color = if page == current { text } else { dim };
             let row = (
-                (thumb_left as f32, (thumb_left + thumb_width) as f32),
+                number_edges,
                 (thumb_top + (thumb_height + gap) as i64) as i32,
                 scale.line(Face::Small),
             );
@@ -163,11 +169,19 @@ impl Painter<'_> {
     }
 }
 
+/// Место страницы PDF среди остальных, в пикселях.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageSpan {
+    pub top: usize,
+    pub height: usize,
+    /// Меньше ширины остальных, если в полную ширину страница вышла бы слишком высокой.
+    pub width: usize,
+}
+
 /// Страницы PDF для рисования.
 pub struct PdfPages<'a> {
-    /// Верх и высота каждой страницы в пикселях.
-    pub page_spans: &'a [(usize, usize)],
-    /// Нарисованные страницы: в какой ширине нарисована и её картинка.
+    pub page_spans: &'a [PageSpan],
+    /// Нарисованные страницы: для какой ширины страниц нарисована и её картинка.
     pub page_pictures: &'a HashMap<usize, (usize, Arc<Picture>)>,
     /// Левый край и ширина страниц.
     pub left: usize,
@@ -178,8 +192,7 @@ pub struct PdfPages<'a> {
 
 /// Полоса миниатюр PDF для рисования.
 pub struct PdfStrip<'a> {
-    /// Верх и высота каждой миниатюры в пикселях.
-    pub page_spans: &'a [(usize, usize)],
+    pub page_spans: &'a [PageSpan],
     pub thumbs: &'a HashMap<usize, Arc<Picture>>,
     /// Левый край полосы, ширина миниатюр и отступ до них.
     pub left: usize,

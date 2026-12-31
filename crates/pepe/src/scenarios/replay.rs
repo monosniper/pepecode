@@ -113,7 +113,7 @@ fn work_label(work: &RunnableWork) -> Option<&'static str> {
         (WorkQueue::Programs, Some("linked version")) => Some("обновление"),
         (WorkQueue::Programs, Some("prepared request")) => Some("загрузка запроса"),
         (WorkQueue::Programs, Some(_)) => Some("проверка окружения"),
-        (WorkQueue::Programs, None) => Some("установка"),
+        (WorkQueue::Programs, None) | (WorkQueue::Installs, _) => Some("установка"),
         (WorkQueue::Writes, Some(name)) if session_work(name).is_some() => session_work(name),
         (WorkQueue::Writes, Some("settings")) => Some("запись настроек"),
         (WorkQueue::Writes, _) => Some("запись файлов"),

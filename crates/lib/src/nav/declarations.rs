@@ -66,11 +66,16 @@ pub fn declarations(
     places
 }
 
+/// Файл из адреса `file:///a.rs#L10,5`.
+pub fn linked_file(address: &str) -> Option<PathBuf> {
+    lsp::path(address.split('#').next()?)
+}
+
 /// Место из адреса `file:///a.rs#L10,5`: строка и столбец считаются с единицы. Без столбца это вся
 /// строка, а без строки - начало файла.
 fn linked_declaration(address: &str) -> Option<Declaration> {
-    let (file, place) = address.split_once('#').unwrap_or((address, ""));
-    let path = lsp::path(file)?;
+    let place = address.split_once('#').map_or("", |(_, place)| place);
+    let path = linked_file(address)?;
     let place = place.trim_start_matches(['L', 'l']);
     let is_digit = |char: char| char.is_ascii_digit();
     let line_end = place.find(|char| !is_digit(char)).unwrap_or(place.len());

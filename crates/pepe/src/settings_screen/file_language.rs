@@ -588,7 +588,12 @@ impl SettingsScreen {
                         }
                     )
                 });
-                self.set_rule_menu(!is_open, KeySelection::AlwaysOpenAs, cx);
+                // Клавиши дальше действуют в открытом меню, как после Enter.
+                let selection = match is_open {
+                    true => KeySelection::AlwaysOpenAs,
+                    false => KeySelection::Pattern(0),
+                };
+                self.set_rule_menu(!is_open, selection, cx);
             }
             HitSpot::LanguageList(LanguageListSpot::Field) => {
                 self.press_language_field(at, Some(clicks), cx);

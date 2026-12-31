@@ -516,24 +516,48 @@ fn interface_font_size(settings: &Settings) -> f32 {
     (settings.zoom * FONT_SIZE * 100.0).round() / 100.0
 }
 
+/// Оболочки: слово за их ключом `-c` - ещё одна команда.
+const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
+/// Программы, которые сами исполняют скрипт - первое слово без ключа.
+const INTERPRETERS: [&str; 6] = ["node", "php", "python", "python3", "ruby", "perl"];
+
 /// Путь к скрипту проверки в её команде - первое слово с расширением скрипта, кроме ключей и их
 /// значений: в них называют настройки.
 pub(super) fn script(command: &str) -> Option<String> {
-    let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
     let words = shell_words(command);
-    let is_script = |index: &usize| {
-        let word = &words[*index];
+    let program = words.first()?.rsplit('/').next()?;
+    if SHELLS.contains(&program) {
+        // Ключи бывают слитными: `-ec`.
+        let is_command_flag =
+            |word: &String| word.starts_with('-') && !word.starts_with("--") && word.ends_with('c');
+        if let Some(index) = words.iter().position(is_command_flag) {
+            return script(words.get(index + 1)?);
+        }
+    }
+    let is_script = |word: &str| {
+        let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
         let is_setting = word.starts_with('-') || word.contains('=');
-        let previous = index.checked_sub(1).map_or("", |index| &words[index]);
-        // За ключом `--имя` без знака равенства стоит его значение.
-        let is_value = previous.len() > 2 && previous.starts_with("--") && !previous.contains('=');
 
-        scripts.iter().any(|extension| word.ends_with(extension)) && !is_setting && !is_value
+        !is_setting && scripts.iter().any(|extension| word.ends_with(extension))
+    };
+    // За ключом `--имя` без знака равенства и за `-c` стоит его значение.
+    let is_value = |index: usize| {
+        let previous = index.checked_sub(1).map_or("", |index| &words[index]);
+        let is_long = previous.len() > 2 && previous.starts_with("--") && !previous.contains('=');
+
+        is_long || previous == "-c"
+    };
+    let mut indexes = 0..words.len();
+    let index = indexes.find(|&index| is_script(&words[index]) && !is_value(index));
+    // Ключ `--имя` бывает и без значения: тогда за ним стоит сам скрипт.
+    let after_flags = || {
+        let is_word = |index: &usize| !words[*index].starts_with('-');
+        let first_word = (1..words.len()).find(is_word)?;
+
+        (INTERPRETERS.contains(&program) && is_script(&words[first_word])).then_some(first_word)
     };
 
-    let index = (0..words.len()).find(is_script)?;
-
-    Some(words[index].clone())
+    index.or_else(after_flags).map(|index| words[index].clone())
 }
 
 fn checks(settings: &Settings) -> Vec<SettingRow<RowAction>> {
@@ -853,10 +877,21 @@ mod tests {
         for command in [
             "phpstan analyse --autoload-file=x.php",
             "phpstan analyse --autoload-file x.php",
+            "phpstan analyse -c phpstan.php",
+            "php vendor/bin/phpstan analyse --configuration phpstan.php",
+            "sh -c",
         ] {
             assert_eq!(script(command), None, "{command}");
         }
-        assert_eq!(script("php -- check.php"), Some("check.php".into()));
+        for command in [
+            "php -- check.php",
+            "node --no-warnings check.php",
+            "/usr/bin/node --no-warnings --require ./a.js check.php",
+            "sh -c 'php check.php --all'",
+            r#"bash -ec "cd x && php check.php""#,
+        ] {
+            assert_eq!(script(command).as_deref(), Some("check.php"), "{command}");
+        }
     }
 
     #[test]

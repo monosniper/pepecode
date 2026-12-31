@@ -528,7 +528,8 @@ impl DiffView<'_> {
         let is_hovered =
             matches!(self.hovered, Some(DiffSpot::Removed { line: it, .. }) if it == line);
         if kind == LineKind::Old && is_hovered && !self.is_split {
-            let text_end = left - shift + laid_line.width();
+            // Строка, прокрученная за свой конец, кончается у начала места: слева - номера строк.
+            let text_end = (left - shift + laid_line.width()).max(left);
             self.paint_removed_note(painter, (text_end, edges.1), top);
         }
     }

@@ -110,7 +110,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::SaveUntitledQuestion(name) => write!(f, "Сохранить \"{name}\"?"),
         Phrase::UntitledWillBeLost { lines } => write!(
             f,
-            "В вкладке {}, файла на диске нет: без записи текст пропадёт",
+            "Во вкладке {}, файла на диске нет: без записи текст пропадёт",
             Phrase::LineCount(lines)
         ),
         Phrase::EditCount(count) => {

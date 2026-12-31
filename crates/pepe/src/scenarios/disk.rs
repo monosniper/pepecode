@@ -443,19 +443,19 @@ fn change_file(h: &mut Harness) {
 
 fn take_from_disk(h: &mut Harness) {
     change_file(h);
-    press_keys(h, &["Enter"]);
+    press_keys(h, &["Left", "Enter"]);
 }
 
 fn write_own(h: &mut Harness) {
     change_file(h);
-    press_keys(h, &["Left", "Enter"]);
+    press_keys(h, &["Left", "Left", "Enter"]);
 }
 
 fn save_deleted_again(h: &mut Harness) {
     fs::remove_file(h.path("a.rs")).unwrap();
     h.watched(&["a.rs"]);
     h.settle();
-    press_keys(h, &["Left", "Enter"]);
+    press_keys(h, &["Left", "Left", "Enter"]);
 }
 
 fn lose_watch_events(h: &mut Harness) {
@@ -507,10 +507,15 @@ const TYPING_PATHS: &[(&str, super::panics::PanicCase, bool)] = &[
 fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) {
     h.settle();
     h.wait(20_000);
-    // Вместе с набранным на диске и прежний текст, а не один знак.
-    let written = fs::read(h.path("a.rs")).unwrap_or_default();
-    let is_on_disk = written.contains(&b'x') && written.len() > 1;
-    let is_in_text = h.text("a.rs").contains('x') && h.is_dirty("a.rs");
+    // Вместе с набранным цел и весь прежний текст. Между ними бывает то, что досталось тексту после
+    // паники: клавиши ответа на пропавший вопрос.
+    let is_whole = |bytes: &[u8]| {
+        let old_texts = [b"alpha\n".to_vec(), RUSSIAN.into(), cp1251(RUSSIAN)];
+
+        bytes.starts_with(b"x") && old_texts.iter().any(|text| bytes.ends_with(text))
+    };
+    let is_on_disk = is_whole(&fs::read(h.path("a.rs")).unwrap_or_default());
+    let is_in_text = is_whole(h.text("a.rs").as_bytes()) && h.is_dirty("a.rs");
     if h.exec.should_close() {
         assert!(
             is_on_disk,

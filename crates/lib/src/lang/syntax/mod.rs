@@ -102,9 +102,20 @@ pub fn refused_rules(
         (RulesKind::Injections, injection_source(language, rules)),
     ];
     let refusals = sources.into_iter().filter_map(|(kind, source)| {
-        let error = Query::new(grammar, &source).err()?;
+        let error = match Query::new(grammar, &source) {
+            Err(error) => error.to_string(),
+            // Без захвата текста `Injections` правил не берёт.
+            Ok(query)
+                if kind == RulesKind::Injections
+                    && query.pattern_count() > 0
+                    && query.capture_index_for_name(INJECTION_CONTENT).is_none() =>
+            {
+                format!("no @{INJECTION_CONTENT}")
+            }
+            Ok(_) => return None,
+        };
 
-        Some((kind, error.to_string()))
+        Some((kind, error))
     });
 
     refusals.collect()
@@ -136,6 +147,9 @@ pub struct Grammar {
     injections: Option<Injections>,
 }
 
+/// Захват, которым правило вставки называет вложенный текст.
+const INJECTION_CONTENT: &str = "injection.content";
+
 /// Свойство правила, которое находит текст вне тегов шаблона.
 const TEMPLATE_TEXT: &str = "injection.template-text";
 
@@ -163,7 +177,7 @@ impl Injections {
     fn new(language: Language, grammar: &tree_sitter::Language) -> Option<Self> {
         let rules = language.grammar()?;
         let query = Query::new(grammar, &injection_source(language, rules)).ok()?;
-        let content = query.capture_index_for_name("injection.content")?;
+        let content = query.capture_index_for_name(INJECTION_CONTENT)?;
         let kind_of = |pattern| {
             let settings = query.property_settings(pattern);
             if (settings.iter()).any(|it| &*it.key == TEMPLATE_TEXT) {

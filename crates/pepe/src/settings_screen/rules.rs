@@ -467,6 +467,19 @@ impl SettingsScreen {
         cx.send(ConfigMsg::EditFileRules(scope, edit));
     }
 
+    /// Правку `edit` списка `scope` не приняли: набранное новое правило возвращается в поля.
+    pub(super) fn rules_refused(
+        &mut self,
+        scope: SettingsScope,
+        edit: RuleEdit,
+        cx: &mut Cx<Self>,
+    ) {
+        let is_shown = self.shown_rule_scope(cx) == Some(scope);
+        if let (RuleEdit::Add(rule), true, Some(rules)) = (edit, is_shown, self.rules_mut(cx)) {
+            rules.new_rule.get_or_insert(rule);
+        }
+    }
+
     /// Новое правило без шаблона пропадает, когда от него уходят.
     pub(super) fn drop_empty_rule(&mut self, cx: &mut Cx<Self>) {
         let is_empty = |rules: &RulesPage| {

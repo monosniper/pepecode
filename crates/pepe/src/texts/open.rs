@@ -539,11 +539,19 @@ impl OpenText {
                 let cell_shift = self.reveal_selection(columns, now);
                 self.shift((cell_shift, row_shift));
             }
-            (ScrollMode::UpperThird, Some(VisibleSize { page_rows, .. })) => {
+            (
+                ScrollMode::UpperThird,
+                Some(VisibleSize {
+                    columns, page_rows, ..
+                }),
+            ) => {
                 let caret = self.editor.caret_position();
                 let selection_start = self.editor.selection().map_or(caret, |(start, _)| start);
                 let row = self.editor.row_at(selection_start) as f64 - (page_rows / 3.0).floor();
                 self.shift((-self.editor.left(), row - self.editor.top()));
+                // Найденное дальше видимых колонок показывается, как при переходе к нему.
+                let cell_shift = self.reveal_selection(columns, now);
+                self.shift((cell_shift, 0.0));
             }
             (
                 ScrollMode::Page(row_count),

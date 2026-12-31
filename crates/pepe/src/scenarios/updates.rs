@@ -1199,7 +1199,8 @@ fn panicked_write_of_the_page_is_told_about() {
     in_both_orders(&[], |h| {
         h.install_running(&description(NEW, &["Одно"]));
         h.start_updates();
-        h.exec.send(UpdatesMsg::PageWritten(Answer::Failed));
+        h.exec
+            .send(UpdatesMsg::PageWritten(UiText::WhatsNew, Answer::Failed));
         assert_eq!(h.notice().map(|it| it.0), Some(internal_error()));
     });
 }

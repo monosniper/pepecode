@@ -39,21 +39,23 @@ pub fn end(mut process: Child) {
     });
 }
 
-/// Складывает в `start` первые 64 КБ вывода программы. Остальное читается до конца и отбрасывается:
-/// если закрыть канал раньше, программа упадёт на записи.
-pub fn read_start(mut output: impl Read, start: &Mutex<Vec<u8>>) {
-    const LIMIT: usize = 64 << 10;
+/// Сколько последнего вывода программы оставляет `read_tail`, байт.
+const TAIL_SIZE: usize = 64 << 10;
+
+/// Читает вывод программы до конца и отдаёт его последние `TAIL_SIZE` байт: причину остановки
+/// программа называет перед самым выходом.
+pub fn read_tail(mut output: impl Read) -> Vec<u8> {
     let mut chunk = [0; 8192];
+    let mut tail = Vec::new();
     loop {
         match output.read(&mut chunk) {
-            Ok(0) => return,
-            Ok(size) => {
-                let mut bytes = lock(start);
-                let free = LIMIT.saturating_sub(bytes.len());
-                bytes.extend_from_slice(&chunk[..size.min(free)]);
+            Ok(size) if size > 0 => {
+                tail.extend_from_slice(&chunk[..size]);
+                let extra = tail.len().saturating_sub(TAIL_SIZE);
+                tail.drain(..extra);
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(_) => return,
+            Ok(_) | Err(_) => return tail,
         }
     }
 }
@@ -240,10 +242,25 @@ pub fn never_ask(command: &mut Command) {
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let program = program.as_ref();
     let is_name = Path::new(program).file_name() == Some(program);
-    match is_name {
+    let command = match is_name {
         true => Command::new(in_path(program, &env::var_os("PATH").unwrap_or_default())),
         false => Command::new(program),
+    };
+    #[cfg(any(test, feature = "tests"))]
+    let command = without_repository(command);
+
+    command
+}
+
+/// Убирает переменные, которыми git, запустивший тесты из своего хука, называет им репозиторий:
+/// команды тестов ушли бы в него.
+#[cfg(any(test, feature = "tests"))]
+pub fn without_repository(mut command: Command) -> Command {
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        command.env_remove(name);
     }
+
+    command
 }
 
 /// Файл программы `name` в каталогах `path` (значение PATH). Если его нет ни в одном, возвращает путь,

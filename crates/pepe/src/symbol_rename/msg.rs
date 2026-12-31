@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use pepe_core::{Snapshot, TextPosition};
+use pepe_core::{IndentationLayer, Snapshot, TextPosition};
 use pepe_lib::infra::failure::Failure;
 
 use crate::{
@@ -48,6 +48,8 @@ pub struct PlannedFile {
     pub(super) snapshot: Snapshot,
     /// Отметка прочитанного файла; `None` - файл открыт во вкладке.
     pub(super) stamp: Option<FileStamp>,
+    /// Отступ закрытого файла из `.editorconfig`: у открытого он известен тексту.
+    pub(super) editorconfig: IndentationLayer,
     pub(super) places: Vec<PlannedPlace>,
 }
 

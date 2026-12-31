@@ -35,7 +35,7 @@ pub use pepe_lib::diag::{
     CheckResults,
     checks::{CheckJob, CheckTarget},
 };
-pub use pepe_lib::format::{FormatError, FormatJob};
+pub use pepe_lib::format::{FormatError, FormatJob, ProjectCode};
 use pepe_lib::infra::failure::Failure;
 use pepe_lib::lsp::registry::ServerEntry;
 pub use pepe_lib::platform::{
@@ -306,8 +306,8 @@ pub trait System: Trash + Send + Sync {
     fn open_url(&self, address: &str) -> Result<(), Failure>;
     /// Форматирует текст программой задания и возвращает новый текст целиком.
     fn format(&self, job: &FormatJob) -> Result<String, FormatError>;
-    /// Программа задания, которая лежит в самом проекте; `None` - такой нет.
-    fn project_formatter(&self, job: &FormatJob) -> Option<PathBuf>;
+    /// Код проекта, который исполнило бы задание; `None` - такого нет.
+    fn project_code(&self, job: &FormatJob) -> Option<ProjectCode>;
     /// Запускает для файлов задания команды проверки кода из настроек, пока `is_needed`.
     fn run_checks(&self, job: CheckJob, is_needed: &dyn Fn() -> bool) -> CheckResults;
 

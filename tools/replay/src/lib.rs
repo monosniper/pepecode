@@ -113,6 +113,10 @@ fn run_git(directory: &Path, arguments: &[&str]) {
         // Настройки машины (подпись коммитов, свои хуки) обстановке мешают.
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // Их ставит git, который запустил тесты из своего хука: команды ушли бы в его репозиторий.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
         .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
         .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])

@@ -16,6 +16,7 @@ use pepe_lib::{
     config::settings::{Check, Settings},
     infra::{
         log,
+        process::without_repository,
         util::{TempDir, write_program},
     },
     keymap::key_press::{KeyPress, press},
@@ -330,7 +331,7 @@ fn make_hostile_repository(home: &Path) {
     let marker = home.join("marker");
     write_program(&program, &format!("touch '{}'\ncat", marker.display()));
     let git = |arguments: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = without_repository(std::process::Command::new("git"))
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(arguments)
             .current_dir(&root)

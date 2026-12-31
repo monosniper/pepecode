@@ -54,6 +54,15 @@ pub enum Installable {
 }
 
 impl Installable {
+    /// Программа, которую это ставит.
+    pub fn program(self) -> &'static str {
+        match self {
+            Installable::Package { program, .. }
+            | Installable::Program(program)
+            | Installable::Rust(program) => program,
+        }
+    }
+
     /// Страница с инструкцией, если редактор поставить это не может.
     pub fn setup_page(self) -> Option<&'static str> {
         match self {
@@ -82,14 +91,10 @@ impl MissingRequirement {
             installable,
             purpose,
         } = self;
-        let subject = match installable {
-            Installable::Package { program, .. } => program.into(),
-            Installable::Program(program) | Installable::Rust(program) => program.into(),
-        };
 
         Phrase::NeedFor {
             purpose: purpose_text(purpose).into(),
-            subject,
+            subject: installable.program().into(),
         }
         .to_string()
     }

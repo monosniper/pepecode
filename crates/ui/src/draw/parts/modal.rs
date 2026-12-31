@@ -396,7 +396,7 @@ impl ModalLayout {
             focus,
             icon: None,
             label,
-            key: enter_key(dialog, index),
+            key: enter_key(kind).filter(|_| dialog.focus == Focus::Button(index)),
         });
     }
 }
@@ -549,11 +549,9 @@ fn note_label(painter: &Painter, dialog: &ModalDialog, frame: Rect) -> Label {
     note.moved_to((frame.left, frame.top))
 }
 
-/// Клавиша на кнопке `index`: Enter показывается на основной, когда она выбрана.
-fn enter_key(dialog: &ModalDialog, index: usize) -> Option<KeyAction> {
-    let is_primary = dialog.buttons[index].1 == ButtonKind::Primary;
-
-    (is_primary && dialog.focus == Focus::Button(index)).then_some(KeyAction::ListAccept)
+/// Клавиша, под которую у кнопки вида `kind` есть место: Enter бывает только на основной.
+fn enter_key(kind: ButtonKind) -> Option<KeyAction> {
+    (kind == ButtonKind::Primary).then_some(KeyAction::ListAccept)
 }
 
 /// Место, занятое в шапке слева от заголовка значком предупреждения и справа крестиком.
@@ -594,12 +592,13 @@ fn title_label(
 
 /// Ширина каждой кнопки по её подписи.
 fn button_widths(painter: &Painter, dialog: &ModalDialog) -> Vec<f32> {
-    let width = |(index, &(label, kind)): (usize, &(&str, ButtonKind))| match kind.is_left() {
+    // Место под клавишу есть и у невыбранной кнопки: иначе она и её соседи сдвигались бы с выбором.
+    let width = |&(label, kind): &(&str, ButtonKind)| match kind.is_left() {
         true => painter.width(Face::Strong, label) + painter.scaled(2.0 * QUIET_PAD),
-        false => painter.solid_width(BUTTON, (None, label, enter_key(dialog, index))),
+        false => painter.solid_width(BUTTON, (None, label, enter_key(kind))),
     };
 
-    dialog.buttons.iter().enumerate().map(width).collect()
+    dialog.buttons.iter().map(width).collect()
 }
 
 /// Места кнопок окошка `rect` в ряду с верхом `top`. Тихие и опасная стоят от левого края,
