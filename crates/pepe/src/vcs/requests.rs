@@ -187,6 +187,9 @@ pub(super) struct Requests {
     /// Подходящие недавние.
     recent: Vec<PreparedRequest>,
     recent_count: usize,
+    /// Недавние прочитаны. До этого неизвестно, есть ли запрос в кэше, и он не скачивается: кэш
+    /// помнит голову, которую показывали.
+    has_read_recent: bool,
     refusal: Option<Refusal>,
 }
 
@@ -329,6 +332,7 @@ impl Vcs {
             download: None,
             recent: Vec::new(),
             recent_count: 0,
+            has_read_recent: false,
             refusal: None,
         };
         self.requests.insert((), popup, cx);
@@ -344,7 +348,16 @@ impl Vcs {
     ) {
         if let Answer::Cached(recent) | Answer::Fresh(recent) = answer {
             self.recent_requests = recent;
-            self.update_requests(cx);
+        }
+        let Some(popup) = self.requests.get_mut(&(), cx) else {
+            return;
+        };
+        popup.has_read_recent = true;
+        // Ссылка, вставленная раньше, ждала их: запрос из недавних откроется из кэша.
+        let waiting_download = popup.download.take_if(|it| !it.is_running);
+        self.update_requests(cx);
+        if waiting_download.is_some_and(|it| it.is_wanted) {
+            self.submit_request(cx);
         }
     }
 
@@ -379,7 +392,9 @@ impl Vcs {
             let is_new = !is_known && popup.download.is_none();
             if let Some(link) = link.filter(|_| is_new) {
                 popup.download = Some(Download::new(link, request.number));
-                self.download_request(request, cx);
+                if popup.has_read_recent {
+                    self.download_request(request, cx);
+                }
             }
         } else if popup.recent.is_empty() && !typed_text.is_empty() {
             popup.refusal = Some(match typed_number(&typed_text) {
@@ -518,6 +533,9 @@ impl Vcs {
                     }
                     None => {
                         download.is_wanted = true;
+                        if !popup.has_read_recent {
+                            return;
+                        }
                         let (link, is_running) = (download.link.clone(), download.is_running);
                         match is_running {
                             true => {

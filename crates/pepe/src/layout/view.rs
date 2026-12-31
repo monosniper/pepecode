@@ -2,10 +2,14 @@ use crate::vcs::view::{BranchLabel, BranchLabelView, OpenedRequest};
 use std::{sync::Arc, time::Instant};
 
 use pepe_core::visible_path;
-
-use pepe_ui::{draw::PixelRect, picture::Picture};
-
-use pepe_ui::draw::title::{Heading, RequestHeading};
+use pepe_ui::{
+    draw::{
+        PixelRect,
+        title::{Heading, RequestHeading},
+    },
+    picture::Picture,
+    text::{Phrase, UiText, t},
+};
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewReader, ViewType,
@@ -40,8 +44,18 @@ pub fn project_name(views: &ViewReader) -> String {
 pub struct HeadingTexts {
     project: String,
     branch: BranchLabelView,
-    /// Номер, название и ветки запроса.
-    request: Option<[String; 3]>,
+    request: Option<RequestTexts>,
+}
+
+struct RequestTexts {
+    number: String,
+    title: String,
+    branches: String,
+    refresh_label: String,
+    refresh_mark: String,
+    /// Подсказка кнопки "Обновить MR".
+    refresh_note: String,
+    has_unseen_commits: bool,
 }
 
 impl HeadingTexts {
@@ -57,7 +71,31 @@ impl HeadingTexts {
                 source => format!("{source} → {}", info.target),
             };
 
-            [format!("!{}", request.number), info.title.clone(), branches]
+            let number = request.number;
+            let (refresh_label, refresh_note) = match request.unseen_commit_count {
+                Some(count) => (
+                    Phrase::RefreshRequest(count).to_string(),
+                    Phrase::NewCommitsToShow { number, count }.to_string(),
+                ),
+                None => (
+                    t(UiText::RefreshRequest).to_owned(),
+                    t(UiText::CheckRequest).to_owned(),
+                ),
+            };
+
+            RequestTexts {
+                number: format!("!{number}"),
+                title: info.title.clone(),
+                branches,
+                refresh_label,
+                refresh_mark: match request.unseen_commit_count {
+                    Some(0) => "↓".to_owned(),
+                    Some(count) => format!("↓{count}"),
+                    None => String::new(),
+                },
+                refresh_note,
+                has_unseen_commits: request.unseen_commit_count.is_some(),
+            }
         });
 
         HeadingTexts {
@@ -72,16 +110,24 @@ impl HeadingTexts {
         self.branch.switching_since
     }
 
+    /// Что скажет подсказка кнопки "Обновить MR"; без открытого запроса кнопки нет.
+    pub fn refresh_note(&self) -> Option<&str> {
+        self.request.as_ref().map(|request| &*request.refresh_note)
+    }
+
     pub fn heading(&self) -> Heading<'_> {
         Heading {
             project: &self.project,
             branch: &self.branch.branch,
             is_switching: self.branch.switching_since.is_some(),
             marks: &self.branch.marks,
-            request: (self.request.as_ref()).map(|[number, title, branches]| RequestHeading {
-                number,
-                title,
-                branches,
+            request: (self.request.as_ref()).map(|request| RequestHeading {
+                number: &request.number,
+                title: &request.title,
+                branches: &request.branches,
+                refresh_label: &request.refresh_label,
+                refresh_mark: &request.refresh_mark,
+                has_unseen_commits: request.has_unseen_commits,
             }),
         }
     }

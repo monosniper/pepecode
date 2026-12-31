@@ -122,8 +122,11 @@
 
 # requests.25 о тех же коммитах говорят снова
 @ vcs/freshness.rs
--        self.freshness.announced_head = Some(request.head);
-+        let _ = request.head;
+-        if (review.unseen_commits.as_ref()).is_some_and(|it| it.head == head) {
++        if false {
+@ vcs/freshness.rs
+-        let is_known = (review.unseen_commits.as_ref()).is_some_and(|it| it.head == head.commit);
++        let is_known = false;
 
 # requests.26 следующая проверка не назначена
 @ vcs/freshness.rs
@@ -145,7 +148,7 @@
 
 # requests.29 вкладка файла, который запрос больше не меняет, открывается
 @ session/reviews.rs
--        drop_left_files(&mut session, (opened_review, &mut changed_tabs), system);
+-        drop_left_files(&mut session, (opened_review, &changed_tabs), system);
 
 # requests.30 курсор остаётся под прежним номером строки
 @ session/reviews.rs
@@ -165,9 +168,10 @@
                  self.laid_out_request = None;
 -                cx.send(SessionMsg::KeepReview);
 
-# requests.34 после обновления при открытии вкладки ушедших файлов остаются
-@ vcs/freshness.rs
--        self.closes_left_files |= closes_left_files;
+# requests.34 запрос, открытый снова, переходит на новую голову без вопроса
+@ vcs/review.rs
+-        let request = match opened_request.filter(|it| it.link == request.link) {
++        let request = match opened_request.filter(|_| false) {
 
 # requests.35 панель запроса закрывается, пока встают вкладки сеанса
 @ vcs/request_panel.rs
@@ -200,3 +204,34 @@
 -                .filter(|review| review.root == *root)
 -                .map(|review| &review.link),
              _ => request.map(|request| &request.link),
+
+# requests.41 ссылка, вставленная раньше недавних, открывает новую голову вместо прежней
+@ vcs/requests.rs
+-                if popup.has_read_recent {
++                if true {
+@ vcs/requests.rs
+-                        if !popup.has_read_recent {
++                        if false {
+
+# requests.42 открытый из кэша запрос не проверяется
+@ vcs/review.rs
+ self.has_unseen_review = true;
+-                self.check_request(cx);
+
+# requests.43 нажатие кнопки не показывает известные коммиты, а проверяет снова
+@ vcs/freshness.rs
+-            _ if has_unseen_commits => self.refresh_request(cx),
+
+# requests.44 проверка в фоне занимает место просьбы
+@ vcs/freshness.rs
+-            false => WorkRank::Background,
++            false => WorkRank::Requested,
+
+# requests.45 об итоге проверки, которую просили, не сказано
+@ vcs/freshness.rs
+-            cx.tell(UiText::WorkCheckingRequest, Phrase::RequestIsFresh(number));
+
+# requests.46 другая ветка пересчитывает изменения без просьбы
+@ vcs/freshness.rs
+-        self.freshness.is_check_asked || shown_request.info.source.is_empty()
++        true

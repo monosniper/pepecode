@@ -969,6 +969,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RequestInStatus(value) => write!(f, "MR !{value}"),
         Phrase::NewCommits { number, count: 0 } => write!(f, "В !{number} сменились коммиты"),
         Phrase::NewCommits { number, count } => write!(f, "В !{number} новые коммиты: {count}"),
+        Phrase::RefreshRequest(0) => write!(f, "Обновить ↓"),
+        Phrase::RefreshRequest(count) => write!(f, "Обновить ↓{count}"),
+        Phrase::NewCommitsToShow { number, count } => {
+            write!(f, "{} - обновить", Phrase::NewCommits { number, count })
+        }
         Phrase::RequestClosed(value) => write!(f, "MR !{value} закрыт"),
         Phrase::RequestIsFresh(value) => write!(f, "В !{value} нет ничего нового"),
         Phrase::UntouchedInRequest(value) => write!(f, "MR !{value} · файл не менялся в MR"),

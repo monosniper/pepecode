@@ -32,6 +32,7 @@ use pepe_ui::{
 
 use super::{
     REVIEWED, Vcs,
+    freshness::UnseenCommits,
     msg::{PanelView, ReviewContents, VcsMsg},
     offers::{Offer, origin},
     request_restore::LEFT_REQUEST,
@@ -80,8 +81,8 @@ pub(super) struct Review {
     pub(super) commits: Arc<Vec<ReviewedCommit>>,
     /// Файлы и коммиты прочитаны: пустой список - не ожидание.
     pub(super) is_read: bool,
-    /// Файлы, которые запрос менял до обновления, начатого при открытии.
-    left_files: BTreeSet<RepoPath>,
+    /// Коммиты на сервере, которые здесь не показаны: на них переходят только по просьбе.
+    pub(super) unseen_commits: Option<UnseenCommits>,
     /// Директории, свёрнутые в списке файлов; `None` - список ещё не показывали.
     pub(super) collapsed_folders: Option<BTreeSet<RepoPath>>,
 }
@@ -95,7 +96,7 @@ impl Review {
             files: Arc::default(),
             commits: Arc::default(),
             is_read: false,
-            left_files: BTreeSet::new(),
+            unseen_commits: None,
             collapsed_folders: None,
         }
     }
@@ -146,6 +147,7 @@ impl ComputeView<OpenedRequest> for Review {
             worktree: self.copy.worktree.clone(),
             link: self.request.link.clone(),
             head: self.request.head.clone(),
+            unseen_commit_count: self.unseen_commits.as_ref().map(|it| it.count),
             files: Arc::clone(&self.files),
             collapsed_folders: self.collapsed_folders.clone(),
         }
@@ -287,7 +289,13 @@ impl Vcs {
     /// Открывает скачанный запрос. Копия просмотра у репозитория одна: если в этом окне она уже
     /// показывает другой запрос, сначала спрашивают о правках в нём.
     pub(super) fn open_request(&mut self, request: PreparedRequest, cx: &mut Cx<Self>) {
-        // Название спросит обновление открытого запроса.
+        // Запрос, который уже открыт, остаётся на своей голове: на другую он переходит по просьбе.
+        let opened_request = self.review().map(|review| &review.request);
+        let request = match opened_request.filter(|it| it.link == request.link) {
+            Some(opened_request) => opened_request.clone(),
+            None => request,
+        };
+        // Название спросит проверка открытого запроса.
         cx.cancel(REQUEST_INFO);
         // Выбранный запрос важнее того, с которым окно закрыли.
         cx.cancel(LEFT_REQUEST);
@@ -397,7 +405,6 @@ impl Vcs {
         } else {
             cx.send(SessionMsg::KeepReview);
         }
-        self.forget_new_commits(cx);
         let new = request.head.clone();
         let Some(review) = self.review.get_mut(&(), cx) else {
             return;
@@ -407,13 +414,10 @@ impl Vcs {
         if is_unseen {
             (review.files, review.commits) = (Arc::default(), Arc::default());
             (review.is_read, review.collapsed_folders) = (false, None);
-            review.left_files.clear();
         }
         self.files_replaced(old, new, cx);
         self.review_changed(cx);
-        if is_unseen {
-            self.refresh_request(cx);
-        }
+        self.check_request(cx);
     }
 
     /// Файлы, которые различаются в прежней и новой голове запроса, сменились на диске.
@@ -442,7 +446,7 @@ impl Vcs {
             Some(review) => {
                 self.review.insert((), review, cx);
                 self.has_unseen_review = true;
-                self.refresh_request(cx);
+                self.check_request(cx);
             }
             None => _ = self.review.remove(&(), cx),
         }
@@ -476,14 +480,9 @@ impl Vcs {
         let Some(review) = self.review.get_mut(&(), cx) else {
             return;
         };
-        let old_files = std::mem::replace(&mut review.files, Arc::new(contents.files));
+        review.files = Arc::new(contents.files);
         review.commits = Arc::new(contents.commits);
         review.is_read = true;
-        if self.closes_left_files {
-            review
-                .left_files
-                .extend(old_files.iter().map(|it| it.file.path.clone()));
-        }
         let statuses = review
             .files
             .iter()
@@ -505,7 +504,6 @@ impl Vcs {
     /// Запрос только что открыли: видно то, на чём его оставили, а если его не смотрели или вкладок
     /// не осталось - изменения и первый из файлов. Ждёт и ответа git, и сеанса.
     pub(super) fn show_opened_request(&mut self, cx: &mut Cx<Self>) {
-        self.close_left_files(cx);
         let review = self.review().filter(|review| review.is_read);
         let saved_review = cx.read::<SavedReview>(&()).filter(|saved_review| {
             review.is_some_and(|review| review.request.link == saved_review.link)
@@ -532,35 +530,6 @@ impl Vcs {
     /// Имя файла `path` в запросе; `None` - он лежит вне копии просмотра.
     pub(super) fn name_in_request(&self, path: &Path) -> Option<RepoPath> {
         RepoPath::of(&self.root, path)
-    }
-
-    /// Запрос открыли прежним и сразу обновили: закрывает вкладки файлов, которых в нём больше нет.
-    /// Ждёт и нового списка файлов, и вкладок сеанса.
-    fn close_left_files(&mut self, cx: &mut Cx<Self>) {
-        let review = self.review().filter(|review| review.is_read);
-        let saved_review = cx.read::<SavedReview>(&());
-        let Some((review, saved_review)) = review.zip(saved_review) else {
-            return;
-        };
-        if !self.closes_left_files {
-            return;
-        }
-        let known_files = review.left_files.iter();
-        let known_files = known_files.filter_map(|name| name.on_disk(&self.root));
-        let mut left_files: BTreeSet<PathBuf> = known_files.collect();
-        left_files.extend(saved_review.changed_tabs.iter().cloned());
-        for file in review.files.iter() {
-            let Some(path) = file.file.path.on_disk(&self.root) else {
-                continue;
-            };
-            match file.file.status {
-                GitStatus::Deleted => _ = left_files.insert(path),
-                _ => _ = left_files.remove(&path),
-            }
-        }
-        self.closes_left_files = false;
-        let paths = left_files.into_iter().collect();
-        cx.send(TextsMsg::CloseDiscarding { paths });
     }
 
     /// F7 на последнем изменении файла `path`: открывает следующий (`step` 1) или прошлый (-1)

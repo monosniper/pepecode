@@ -61,6 +61,20 @@ pub(super) fn title_bar<'a>(
     })
 }
 
+/// Место кнопки "Обновить MR" в окне.
+pub(super) fn refresh_button_rect(title: &TitleBar) -> Rect {
+    let [.., (left, right)] = title.button_edges();
+    let height = title.area.height;
+    let (top, button_height) = TitleBarLayout::button(height, title.style.scale.ui);
+
+    Rect::new(
+        title.area.left as f64 + f64::from(left),
+        title.area.top as f64 + f64::from(top),
+        f64::from(right - left),
+        button_height as f64,
+    )
+}
+
 /// Прямоугольники окна `width` на `height`, не занятые страницами `pages`: левый и правый край,
 /// верх и высота. Каждая точка окна лежит либо в одном из них, либо на одной странице.
 pub(super) fn areas_around_panes(

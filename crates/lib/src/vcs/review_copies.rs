@@ -50,7 +50,8 @@ pub struct ReviewCopy {
 }
 
 impl Drop for ReviewCopy {
-    /// Замок снимается сразу: закрытый здесь файл ещё мог бы унаследовать запускаемый процесс.
+    /// Замок снимается сразу: закрытый здесь файл ещё мог бы унаследовать запускаемый процесс, и
+    /// запрос, открытый следом, лёг бы в другую копию.
     fn drop(&mut self) {
         let _ = self.lock().unlock();
     }
@@ -71,6 +72,14 @@ enum Contents {
 }
 
 impl Contents {
+    /// Копия стоит на голове запроса `request`.
+    fn of(request: &PreparedRequest) -> Self {
+        Contents::Request {
+            name: request_name(request.number),
+            head: request.head.clone(),
+        }
+    }
+
     fn parse(text: &str) -> Self {
         if text == SWITCHING {
             return Contents::Switching;
@@ -184,17 +193,19 @@ fn choose(directory: &Path, request: &str) -> Result<ReviewCopy, Failure> {
     (chosen.map(|free| free.copy)).ok_or(UiText::AllReviewsBusy.into())
 }
 
-/// Раскладывает запрос в копии просмотра и возвращает её. `current` - копия, которую это окно уже
-/// занимает: если она того же репозитория, переключается она. `project` - проект, из которого запрос
-/// открывают: его зависимости видны и в копии.
+/// Раскладывает запрос в копии просмотра, возвращает её и убирает забытое прежними просмотрами.
+/// `current` - копия, которую это окно уже занимает: если она того же репозитория, переключается
+/// она. `project` - проект, из которого запрос открывают: его зависимости видны и в копии.
 pub fn lay_out(
     request: &PreparedRequest,
     project: &Path,
     current: Option<Arc<ReviewCopy>>,
 ) -> Result<Arc<ReviewCopy>, Failure> {
     let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
+    let copy = lay_out_in(&cache, (request, project), current)?;
+    remove_forgotten(&cache, &request.repository);
 
-    lay_out_in(&cache, (request, project), current)
+    Ok(copy)
 }
 
 fn lay_out_in(
@@ -255,9 +266,43 @@ impl ReviewCopy {
         if only_same && !contents.is_of(&name) {
             return Ok(());
         }
+
+        self.with_dependencies(cache, (request, project), || {
+            self.place(&lock, contents, request)
+        })
+    }
+
+    /// Сверяет ссылки на зависимости запроса `request`, открытого из проекта `project`. Файлы копии
+    /// прежние, а копию, где лежит другой запрос или другая его голова, это не трогает.
+    pub fn check_dependencies(
+        &self,
+        request: &PreparedRequest,
+        project: &Path,
+    ) -> Result<(), Failure> {
+        let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
+        self.check_dependencies_in(&cache, request, project);
+
+        Ok(())
+    }
+
+    fn check_dependencies_in(&self, cache: &Path, request: &PreparedRequest, project: &Path) {
+        let lock = self.lock();
+        if read_contents(&lock) == Contents::of(request) {
+            self.with_dependencies(cache, (request, project), || {});
+        }
+    }
+
+    /// Исполняет `place`, а после него ставит в копии ссылки на зависимости и замечает, сменились ли
+    /// они.
+    fn with_dependencies<T>(
+        &self,
+        cache: &Path,
+        (request, project): (&PreparedRequest, &Path),
+        place: impl FnOnce() -> T,
+    ) -> T {
         let dependencies = Dependencies::of_request(cache, request, project);
         let old_links = (dependencies.as_ref()).map(|it| it.linked(&self.worktree));
-        let result = self.place(&lock, contents, request);
+        let result = place();
         // Переключение убирает ссылки, поэтому нужны они и после отказа: копия остаётся открытой.
         if let Some(dependencies) = &dependencies {
             let result = dependencies.link(&request.repository, &self.worktree);
@@ -289,12 +334,8 @@ impl ReviewCopy {
         } else {
             self.switch(lock, contents, request)?;
         }
-        let shown = Contents::Request {
-            name: request_name(request.number),
-            head: request.head.clone(),
-        };
 
-        write_contents(lock, &shown)
+        write_contents(lock, &Contents::of(request))
     }
 
     fn create(&self, repository: &Path, head: &str) -> Result<(), Failure> {
@@ -623,6 +664,18 @@ mod tests {
         drop(again);
         let other = bench.lay_out(5, None).unwrap();
         assert_eq!((&other.worktree, shown(&other)), (&old, vec![5]));
+    }
+
+    /// Процесс, который запускают рядом, до своего начала держит и файл замка: копия, которую окно
+    /// отпустило, всё равно свободна.
+    #[test]
+    fn released_copy_is_free_while_a_started_process_holds_its_lock_file() {
+        let bench = Bench::new("copies-inherited");
+        let copy = bench.lay_out(1, None).unwrap();
+        let worktree = copy.worktree.clone();
+        let _inherited = copy.lock().try_clone().unwrap();
+        drop(copy);
+        assert_eq!(bench.lay_out(1, None).unwrap().worktree, worktree);
     }
 
     #[test]
@@ -1032,6 +1085,36 @@ mod tests {
         assert!(record.exists());
         let removed = remove_clean_worktree(&requests[0].repository, &copy.worktree);
         assert_eq!((removed, record.exists()), (Ok(true), false));
+    }
+
+    /// Просьба обновить, когда новых коммитов нет: ссылки сверены, а файлы копии прежние. Копию на
+    /// другой голове или с другим запросом она не трогает.
+    #[test]
+    fn dependencies_are_checked_without_switching_the_copy() {
+        let bench = bench_with_dependencies("copies-check-deps", &["app/vendor"]);
+        let old = bench.fetch(1);
+        let copy = bench.open(&old, None).unwrap();
+        let link = copy.worktree.join("app/vendor");
+        let check = |request: &PreparedRequest| {
+            copy.take_new_dependencies();
+            fs::remove_file(&link).unwrap();
+            copy.check_dependencies_in(&bench.cache, request, &bench.project);
+            let is_linked = link.is_symlink();
+            assert_eq!(copy.take_new_dependencies(), is_linked);
+
+            is_linked
+        };
+        assert!(check(&old));
+        bench.change(1, "новее\n");
+        let new = bench.fetch(1);
+        assert!(!check(&new));
+        assert_ne!(read(&copy, "file-1"), "новее\n");
+        bench.open(&new, Some(&copy)).unwrap();
+        assert!(!check(&old));
+        assert_eq!(read(&copy, "file-1"), "новее\n");
+        bench.lay_out(2, Some(&copy)).unwrap();
+        assert!(!check(&new));
+        assert_eq!(shown(&copy), [2]);
     }
 
     /// Новые коммиты не разложились, и прежний запрос остаётся открытым - с зависимостями.

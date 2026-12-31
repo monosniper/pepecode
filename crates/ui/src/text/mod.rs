@@ -241,6 +241,8 @@ define_texts! {
     GrammarsNote,
     EnvironmentNote,
     WorkCheckingEnvironment,
+    /// Проверка, нет ли в открытом запросе новых коммитов.
+    WorkCheckingRequest,
     UseGit,
     UseVideo,
     UseTar,
@@ -779,6 +781,11 @@ define_texts! {
     RecentRequests,
     OpenRequest,
     CloseRequest,
+    RefreshRequest,
+    /// Подсказка кнопки, пока о новых коммитах не известно.
+    CheckRequest,
+    /// Не показывать новые коммиты запроса.
+    KeepRequest,
     RequestChanges,
     RequestCommits,
     NoSshAccess,

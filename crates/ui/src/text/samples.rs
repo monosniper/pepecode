@@ -635,6 +635,11 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             number: u64::MAX,
             count: COUNT
         },
+        RefreshRequest(COUNT),
+        NewCommitsToShow {
+            number: u64::MAX,
+            count: COUNT
+        },
         RequestIsFresh(u64::MAX),
         UntouchedInRequest(u64::MAX),
         SshWorks(text.into()),

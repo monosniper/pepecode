@@ -30,7 +30,7 @@ use crate::exec::{
     ViewReader, ViewTypeId, WindowOp,
     input::{
         Action, Button, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture,
-        ResizeDirection,
+        ResizeDirection, TooltipContent, TooltipText,
     },
     view::{
         Area, AreaId, AreaKey, AreaKind, AreaView, EDITOR, Place, PlaceId, PlaceView, Point,
@@ -49,7 +49,8 @@ use crate::{
     vcs::view::BranchLabel,
 };
 use geometry::{
-    areas_around_panes, dividers, pages, project_menu_point, resize_direction_at, title_bar,
+    areas_around_panes, dividers, pages, project_menu_point, refresh_button_rect,
+    resize_direction_at, title_bar,
 };
 
 const SWITCH_DEADLINE: &str = "кадр переключения ветки";
@@ -61,6 +62,7 @@ fn title_button(spot: HitSpot) -> Option<TitleButton> {
         HitSpot::Branch => TitleButton::Branch,
         HitSpot::OpenRequest => TitleButton::OpenRequest,
         HitSpot::CloseRequest => TitleButton::CloseRequest,
+        HitSpot::RefreshRequest => TitleButton::RefreshRequest,
         HitSpot::Minimize => TitleButton::Minimize,
         HitSpot::Maximize => TitleButton::Maximize,
         HitSpot::CloseButton => TitleButton::Close,
@@ -461,6 +463,16 @@ impl Layout {
                         Some(Action::Key(KeyAction::GitCloseRequest)),
                         HitSpot::CloseRequest,
                     ),
+                    Some(TitleButton::RefreshRequest) => HitInfo {
+                        tooltip: texts.refresh_note().map(|text| TooltipContent {
+                            text: TooltipText::Text(text.into()),
+                            anchor: refresh_button_rect(&title),
+                        }),
+                        ..button_hit(
+                            Some(Action::Key(KeyAction::GitRefreshRequest)),
+                            HitSpot::RefreshRequest,
+                        )
+                    },
                     Some(TitleButton::Branch) if title.heading.request.is_none() => {
                         button_hit(Some(Action::Key(KeyAction::GitBranches)), HitSpot::Branch)
                     }

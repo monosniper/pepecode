@@ -31,6 +31,8 @@ pub(super) enum Offer {
     Abort(Operation),
     /// Показать новые коммиты открытого запроса.
     RefreshRequest,
+    /// Оставить открытый запрос прежним.
+    KeepRequest,
 }
 
 impl Offer {
@@ -43,6 +45,7 @@ impl Offer {
             Offer::ResolveConflicts(_) => UiText::ResolveConflicts,
             Offer::Abort(operation) => abort_label(*operation),
             Offer::RefreshRequest => UiText::Update,
+            Offer::KeepRequest => UiText::KeepRequest,
         };
         let action = NoticeAction::new(label);
         // Список коммитов только показывают, а команду ещё исполнят: решение остаётся за
@@ -103,7 +106,8 @@ impl Vcs {
     /// Выбрано действие с номером `action` в сообщении о деле `origin`.
     pub(super) fn offer_chosen(&mut self, origin: &Origin, action: usize, cx: &mut Cx<Self>) {
         match self.offers.chosen(origin, action) {
-            None => {}
+            // Уведомление закрылось само, а о коммитах помнит кнопка заголовка.
+            None | Some(Offer::KeepRequest) => {}
             Some(Offer::OpenLink(address)) => {
                 let query =
                     Query::new(WorkQueue::Programs, move |system| system.open_url(&address));

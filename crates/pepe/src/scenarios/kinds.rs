@@ -470,6 +470,14 @@ impl System for PanickingSystem {
     ) -> Result<PreparedRequest, Failure> {
         panic_always()
     }
+    fn check_dependencies(
+        &self,
+        _: &ReviewCopy,
+        _: &PreparedRequest,
+        _: &Path,
+    ) -> Result<(), Failure> {
+        panic_always()
+    }
     fn lay_out_request(
         &self,
         _: &PreparedRequest,

@@ -402,3 +402,13 @@
 @ vcs/freshness.rs
 -            system.refresh_request((&project, &repository), &request, info, &copy)
 +            system.refresh_request((&project, &project), &request, info, &copy)
+
+# vcs.41.08 просьба обновить без новых коммитов ссылки не сверяет
+@ vcs/freshness.rs
+             cx.tell(UiText::WorkCheckingRequest, Phrase::RequestIsFresh(number));
+-            self.check_dependencies(cx);
+
+# vcs.41.09 сверка ссылок трогает копию на другой голове
+@ ../../lib/src/vcs/review_copies.rs
+-        if read_contents(&lock) == Contents::of(request) {
++        if read_contents(&lock) == Contents::of(request) || true {

@@ -1106,6 +1106,17 @@ impl System for FakeSystem {
             .refresh(opened_repository, (request, info), copy)
     }
 
+    fn check_dependencies(
+        &self,
+        copy: &crate::system::ReviewCopy,
+        _: &crate::system::PreparedRequest,
+        _: &Path,
+    ) -> Result<(), Failure> {
+        self.state().git.dependencies.link(copy);
+
+        Ok(())
+    }
+
     fn lay_out_request(
         &self,
         request: &crate::system::PreparedRequest,
