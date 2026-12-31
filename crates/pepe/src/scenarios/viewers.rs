@@ -548,7 +548,7 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
             .expect("имя")
             .0;
         assert!(
-            name_rect.y < viewer_place.y + 5.0,
+            (viewer_place.y..viewer_place.y + 5.0).contains(&name_rect.y),
             "полоса - на отступе листа над текстом"
         );
         let fit_point = label_point(h, "a.png", t(UiText::Fit));
@@ -685,8 +685,12 @@ fn archive_is_drawn_and_unpacks_from_its_button() {
             y: unpack_point.y,
         });
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Default, "отключена");
+        let entry_count = |h: &Harness| std::fs::read_dir(h.path("")).unwrap().count();
+        let count_before = entry_count(h);
+        h.click_at(unpack_point, Button::Left);
         h.settle();
         assert!(h.path("a").join("b/c.txt").exists(), "распаковано");
+        assert_eq!(entry_count(h), count_before + 1, "один раз");
     });
 }
 

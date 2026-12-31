@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     ops::Range,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use msg::{AwaitedFormat, FormattingMsg, ProgramAnswer};
@@ -27,7 +27,7 @@ use pepe_ui::{
     draw::parts::Tone,
     text::{Phrase, UiText, Wording, shown, t},
 };
-use view::{formats_ranges, selected_lines, server_name, source_name};
+use view::{SERVER_SAVE_LIMIT, formats_ranges, selected_lines, server_name, source_name};
 
 use crate::{
     config::view::{FileFormat, FormatSettings, Language, Languages},
@@ -69,8 +69,6 @@ const REFUSE: usize = 0;
 const ALLOW: usize = 1;
 const DECIDE_LATER: usize = 2;
 const SAVE_DEADLINE: &str = "ожидание сервера перед записью";
-/// Сколько запись файла ждёт сервер языка: он бывает ещё не готов или ставится.
-const SERVER_SAVE_LIMIT: Duration = Duration::from_secs(5);
 
 /// Ради чего форматируют.
 #[derive(Clone, Copy, Debug)]

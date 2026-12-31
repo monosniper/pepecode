@@ -540,6 +540,19 @@ fn closing_waits_for_the_merge_and_not_for_the_download() {
         assert!(h.exec.should_close());
         assert_eq!(h.on_disk("b.txt"), "чужое\n");
     });
+    // Действие отменило закрытие совсем: команда кончилась, а окно осталось.
+    in_both_orders_with_server(|h, colleague| {
+        colleague.push("b.txt", "чужое\n");
+        h.key("Ctrl+Alt+U");
+        let finished_works = h.run_works();
+        h.receive_all();
+        h.exec.close_requested();
+        h.key("Down");
+        h.finish(finished_works);
+        h.settle();
+        assert_eq!(h.on_disk("b.txt"), "чужое\n");
+        assert!(!h.exec.should_close());
+    });
     in_both_orders_with_server(|h, colleague| {
         colleague.push("b.txt", "чужое\n");
         h.key("Ctrl+Alt+U");

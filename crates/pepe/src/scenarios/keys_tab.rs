@@ -505,7 +505,13 @@ fn title_of_a_group_stays_in_the_list() {
         h.type_in(KeyAction::CodeSignature.name());
         let rows = h.rows(&SCREEN);
         let is_context = |text: &str| text.starts_with("в редакторе") && text.ends_with('…');
-        assert!(rows.iter().any(|(_, text)| is_context(text)), "{rows:?}");
+        let title = rows.iter().find(|(_, text)| is_context(text));
+        let title = title.unwrap_or_else(|| panic!("{rows:?}")).0;
+        let screen = h.exec.views().place(&SCREEN).unwrap().1.rect;
+        assert!(
+            title.x + title.width <= screen.x + screen.width,
+            "{title:?}"
+        );
     });
 }
 

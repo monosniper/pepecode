@@ -549,8 +549,10 @@ fn release_of_the_right_button_does_not_end_the_left_drag() {
         let caret = h
             .see::<crate::texts::view::Caret>(&h.path("a.txt"))
             .unwrap();
-        let end_column = caret.selection.map(|(_, end)| end.column);
-        assert_eq!(end_column, Some(8));
+        let columns = caret
+            .selection
+            .map(|(start, end)| (start.column, end.column));
+        assert_eq!(columns, Some((0, 8)));
     });
 }
 

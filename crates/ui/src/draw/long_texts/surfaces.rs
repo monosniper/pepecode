@@ -1379,13 +1379,15 @@ fn settings(stage: &mut Stage, text: &str) {
         |rect| form_extent(ui, &rows, rect),
         || Body::Rows(&rows),
     );
-    let keys = keys_view(text);
-    settings_page(
-        stage,
-        text,
-        |rect| keys_extent(ui, &keys, rect),
-        || Body::<()>::Keys(&keys),
-    );
+    for search in key_searches(text) {
+        let keys = keys_view(text, search);
+        settings_page(
+            stage,
+            text,
+            |rect| keys_extent(ui, &keys, rect),
+            || Body::<()>::Keys(&keys),
+        );
+    }
     let connections = connections_view(text);
     let extent = |rect| connections_extent(ui, &connections, rect);
     settings_page(stage, text, extent, || {
@@ -1462,7 +1464,24 @@ fn settings_lists(stage: &mut Stage, text: &str, rows: &[SettingRow]) {
     stage.frame(|painter| SettingsLayout::new(area, rect).paint(painter, &view, None));
 }
 
-fn keys_view(text: &str) -> KeysView {
+/// Поле поиска клавиш: нажатое сочетание, ожидание нажатия, набранный текст и пустое поле.
+fn key_searches(text: &str) -> [KeySearch; 4] {
+    let typed = |text: &str| KeySearch::Text {
+        text: text.to_owned(),
+        caret: Some(0),
+        selection: None,
+        preedit: None,
+    };
+
+    [
+        KeySearch::Press(Some(text.to_owned())),
+        KeySearch::Press(None),
+        typed(text),
+        typed(""),
+    ]
+}
+
+fn keys_view(text: &str, search: KeySearch) -> KeysView {
     let own = || text.to_owned();
     let chip = |state| KeyChipView {
         label: own(),
@@ -1480,8 +1499,8 @@ fn keys_view(text: &str) -> KeysView {
     };
 
     KeysView {
-        search: KeySearch::Press(Some(own())),
-        searches_by_key_press: true,
+        searches_by_key_press: matches!(search, KeySearch::Press(_)),
+        search,
         segments: vec![own(), own(), own()],
         segment: 1,
         can_reset: true,
@@ -1571,7 +1590,8 @@ fn about_view(text: &str) -> AboutView {
             tone: UpdateTone::Failure,
             text: own(),
             link: Some("https://example.com/a/very/long/address/of/the/release/page"),
-            button: Some(UpdateButton::primary("Очень длинное название кнопки")),
+            // Подпись кнопки живёт всю программу; тесту столько и нужно.
+            button: Some(UpdateButton::primary(own().leak())),
         },
         rows: vec![
             row(AboutControl::Toggle(true)),
@@ -1719,11 +1739,13 @@ fn tabs(stage: &mut Stage, text: &str) {
 }
 
 fn text_box(stage: &mut Stage, text: &str) {
+    let scale = stage.style.scale;
+    let pad = scale.size(8.0);
     let rect = Rect {
-        left: 8.0,
-        top: 8,
-        width: stage.window.0 as f32 - 16.0,
-        height: 90,
+        left: pad as f32,
+        top: pad as i32,
+        width: (stage.window.0 - 2 * pad) as f32,
+        height: scale.size(90.0),
     };
     for typed in [text, ""] {
         stage.frame(|painter| {
@@ -1740,11 +1762,13 @@ fn text_box(stage: &mut Stage, text: &str) {
 
 /// Кнопка у правого края: подсказке над ней тесно.
 fn corner_button(stage: &Stage) -> PixelRect {
+    let size = |size| stage.style.scale.size(size);
+
     PixelRect {
-        left: stage.window.0 - 30,
-        top: 10,
-        width: 24,
-        height: 24,
+        left: stage.window.0 - size(30.0),
+        top: size(10.0),
+        width: size(24.0),
+        height: size(24.0),
     }
 }
 

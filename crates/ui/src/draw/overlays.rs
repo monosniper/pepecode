@@ -573,11 +573,19 @@ mod tests {
             width: 800,
             height: 400,
         };
-        for scale in [1.0, 2.0] {
-            let (_, _, top) = tooltip_place(scale, |label, out, style, fonts| {
-                text_tooltip(out, (style, fonts), label.text, (target, window))
-            });
-            assert_eq!(top, 30 + (TOOLTIP_GAP * scale) as i32);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let top = |target| {
+                let (_, _, top) = tooltip_place(scale, |label, out, style, fonts| {
+                    text_tooltip(out, (style, fonts), label.text, (target, window))
+                });
+
+                top
+            };
+            let gap = (TOOLTIP_GAP * scale) as i32;
+            assert_eq!(top(target), 30 + gap);
+            // У нижнего края места нет, и подсказка стоит над целью.
+            let low_target = PixelRect { top: 375, ..target };
+            assert!(top(low_target) < 375 - gap, "{scale}");
         }
     }
 

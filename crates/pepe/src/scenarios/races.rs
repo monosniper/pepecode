@@ -159,6 +159,7 @@ fn check_overtaken_by_the_reload_asks_nothing() {
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
+        h.key("Left");
         h.key("Enter");
         let finished_reads = h.run_works();
         h.watched(&["a.rs"]);
@@ -201,6 +202,7 @@ fn taken_from_disk_for_the_former_opening_is_dropped() {
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
+        h.key("Left");
         h.key("Enter");
         let reload_reads = h.run_works();
         assert_eq!(reload_reads.len(), 1);

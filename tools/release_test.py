@@ -380,7 +380,19 @@ class Install(Directory):
         self.assert_refused(self.install_latest(latest), "подпись описания не скачана")
         self.assertFalse(self.command.exists())
 
-    @unittest.skipIf(shutil.which("minisign"), "minisign стоит в системе")
+    def path_without(self, name):
+        """PATH машины без программы `name`: её каталог заменён ссылками на всё остальное из него."""
+        directories = []
+        for index, directory in enumerate(os.environ["PATH"].split(":")):
+            if os.path.lexists(pathlib.Path(directory) / name):
+                source, directory = pathlib.Path(directory), self.dir / f"path-{index}"
+                directory.mkdir()
+                for program in source.iterdir():
+                    if program.name != name:
+                        (directory / program.name).symlink_to(program)
+            directories.append(str(directory))
+        return ":".join(directories)
+
     def test_without_minisign_the_signature_is_checked_by_openssl(self):
         _, latest = self.publish()
         key, message, signature = self.dir / "key.pem", self.dir / "digest", self.dir / "signature"
@@ -398,19 +410,20 @@ class Install(Directory):
         installer = self.dir / "install.sh"
         text = (ROOT / "install.sh").read_text()
         installer.write_text(text.replace(RELEASE_KEY, encoded(b"Ed", public)))
-        environment = {"PATH": os.environ["PATH"], "HOME": str(self.home), "PEPE_UPDATE_URL": latest.as_uri()}
+        environment = {"PATH": self.path_without("minisign"), "HOME": str(self.home),
+                       "PEPE_UPDATE_URL": latest.as_uri()}
         result = run("sh", installer, env=environment)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.version(), f"pepe {NUMBER} (0123abc)")
-        self.assert_refused(self.install(PEPE_UPDATE_URL=latest.as_uri()), "подпись описания не сошлась")
+        own_key = self.install(PEPE_UPDATE_URL=latest.as_uri(), PATH=environment["PATH"])
+        self.assert_refused(own_key, "подпись описания не сошлась")
         latest.write_text(latest.read_text() + "\n")
         self.assert_refused(run("sh", installer, env=environment), "подпись описания не сошлась")
 
-    @unittest.skipIf(shutil.which("minisign"), "minisign стоит в системе")
     def test_unchecked_signature_stops_the_installation(self):
         _, latest = self.publish()
         script(self.dir / "bin/openssl", "exit 1")
-        path = f"{self.dir}/bin:{os.environ['PATH']}"
+        path = f"{self.dir}/bin:{self.path_without('minisign')}"
         self.assert_refused(self.install(PEPE_UPDATE_URL=latest.as_uri(), PATH=path), "нужна программа minisign")
         self.assertFalse(self.command.exists())
 

@@ -586,12 +586,18 @@ mod tests {
         };
         let card = lay(&[code, doc]);
         assert!(card.width > MAX_DOC_WIDTH + 2.0 * PADDING.1);
+        // Замечание переносится по той же ширине, что и в карточке без кода.
+        let problem_rows = |card: &HoverCard| {
+            card.parts.iter().find_map(|part| match part {
+                CardPart::Diag(_, row_count) => Some(*row_count),
+                _ => None,
+            })
+        };
+        assert!(problem_rows(&card) > Some(1));
+        assert_eq!(problem_rows(&card), problem_rows(&lay(&[])));
         for part in &card.parts {
             let width = match part {
-                CardPart::Diag(_, row_count) => {
-                    assert!(*row_count > 1, "замечание перенесено");
-                    continue;
-                }
+                CardPart::Diag(..) => continue,
                 CardPart::Doc(lines) => (lines.iter().flatten())
                     .map(|run| run.x + fonts.width(run.face, run.text.trim_end(), Scale::DEFAULT))
                     .fold(0.0, f32::max),

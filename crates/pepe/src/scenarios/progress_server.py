@@ -22,7 +22,7 @@ while True:
     elif method == 'textDocument/didOpen':
         text = params['textDocument']['text']
         send({'method': 'window/logMessage', 'params': {'type': 3, 'message': 'Authorization: Bearer Zx81secret'}})
-        send({'method': 'window/logMessage', 'params': {'type': 3, 'message': text + ' Zx81secret-из-окружения'}})
+        send({'method': 'window/logMessage', 'params': {'type': 3, 'message': text + ' ключ=Zx81secret-из-окружения'}})
         send({'method': 'window/logMessage', 'params': {'type': 1, 'message': 'https://имя-и-пароль:x@host/a.git'}})
         # Метку этой работы сервер не завёл, и показывать её нельзя.
         send({'method': '$/progress', 'params': {'token': 'own', 'value': {'kind': 'begin', 'title': 'Uncreated'}}})

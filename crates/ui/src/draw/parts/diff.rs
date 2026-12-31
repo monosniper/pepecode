@@ -674,8 +674,9 @@ mod tests {
         };
         let cell = fonts.cell(DEFAULT_STYLE.scale);
         // Строка в две ячейки: дальше её конца подпись уже не сдвигается.
-        assert_eq!(note_left(50.0), note_left(2.0));
-        assert!((note_left(0.0) - note_left(50.0) - 2.0 * cell).abs() < 1.0);
+        let line_width = 2.0 * cell;
+        assert_eq!(note_left(500.0), note_left(f64::from(line_width)));
+        assert!((note_left(0.0) - note_left(500.0) - line_width).abs() < 1.0);
     }
 
     fn change(old: Range<usize>, new: Range<usize>) -> LineChange {

@@ -217,6 +217,8 @@ pub(super) struct FakeState {
     pub(super) recording: Option<RecordedMachine>,
     /// Приписка к ответам сервера: сменив её, сценарий отличает новый ответ от прежнего.
     pub(super) reply_mark: &'static str,
+    /// Какие программы просили выбрать в окне системы.
+    pub(super) asked_programs: Vec<String>,
     pub(super) clipboard: SystemClipboard,
     /// Чем отказывает чтение буфера обмена; `None` - удаётся.
     pub(super) clipboard_failure: Option<ClipboardFailure>,
@@ -547,8 +549,9 @@ impl System for FakeSystem {
         answer.map_err(|error| no_dialog(&error))
     }
 
-    fn choose_program(&self, _: &str) -> Result<Option<PathBuf>, Failure> {
-        let state = self.state();
+    fn choose_program(&self, program: &str) -> Result<Option<PathBuf>, Failure> {
+        let mut state = self.state();
+        state.asked_programs.push(program.to_owned());
 
         match &state.file_dialog_error {
             Some(error) => Err(no_dialog(error)),

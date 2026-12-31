@@ -402,6 +402,7 @@ fn end_of_the_write_before_the_reload_says_nothing_of_the_text() {
         h.wait(0);
         h.settle();
         assert_eq!(h.questions(), 1);
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!(

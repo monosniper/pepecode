@@ -8,7 +8,10 @@ use pepe_ui::{
     text::{UiText, Wording, t},
 };
 
-use super::harness::{ClipboardFailure, Harness, in_both_orders};
+use super::{
+    harness::{ClipboardFailure, Harness, in_both_orders},
+    rules::cp1251,
+};
 use crate::{
     exec::{
         ComponentCall, ComponentId,
@@ -691,7 +694,7 @@ fn jump_selects_to_the_end_and_counts_in_the_units_of_the_server() {
 
 #[test]
 fn encoding_change_is_not_an_edit() {
-    in_both_orders(&[("a.rs", "fn a() {}\n"), ("b.rs", "")], |h| {
+    in_both_orders(&[("a.rs", "// Привет\n")], |h| {
         h.open("a.rs", false);
         h.settle();
         h.key("x");
@@ -714,6 +717,8 @@ fn encoding_change_is_not_an_edit() {
         h.key("Ctrl+S");
         h.settle();
         assert!(!h.is_dirty("a.rs"));
+        let saved = std::fs::read(h.path("a.rs")).unwrap();
+        assert_eq!(saved, cp1251("x// Привет\n"));
 
         // Смена одной только кодировки тоже считается несохранённой правкой.
         let (path, encoding) = (h.path("a.rs"), FileEncoding::UTF8);

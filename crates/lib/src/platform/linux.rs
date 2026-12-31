@@ -545,15 +545,34 @@ mod tests {
         assert_eq!(sum("ab").len(), 64);
     }
 
+    /// Не хранит ли атрибутов файловая система каталога для временных файлов: проверять тогда нечего.
+    /// В CI она обязана их хранить, иначе тест проходил бы, ничего не проверив.
+    fn is_unsupported(result: io::Result<()>) -> bool {
+        let not_supported = Some(Errno::NOTSUP.raw_os_error());
+        match result {
+            Err(error) if error.raw_os_error() == not_supported => {
+                assert!(
+                    env::var_os("CI").is_none(),
+                    "атрибуты не проверены: {error}"
+                );
+
+                true
+            }
+            result => {
+                result.unwrap();
+
+                false
+            }
+        }
+    }
+
     #[test]
     fn attributes_reach_a_read_only_file() {
         let directory = TempDir::new("attributes-read-only");
         let (path, copy) = (directory.join("a"), directory.join("b"));
         fs::write(&path, "x").unwrap();
-        match set_attribute(&path, "v") {
-            // Файловая система атрибутов не хранит.
-            Err(error) if error.raw_os_error() == Some(Errno::NOTSUP.raw_os_error()) => return,
-            result => result.unwrap(),
+        if is_unsupported(set_attribute(&path, "v")) {
+            return;
         }
         set_mode(&path, 0o444).unwrap();
         fs::write(&copy, "x").unwrap();
@@ -587,10 +606,9 @@ mod tests {
             acl.extend(u32::to_le_bytes(id));
         }
         let name = c"system.posix_acl_default";
-        match rustix::fs::setxattr(&*directory, name, &acl, XattrFlags::empty()) {
-            // Файловая система каталога для временных файлов ACL не хранит.
-            Err(rustix::io::Errno::NOTSUP) => return,
-            result => result.unwrap(),
+        let result = rustix::fs::setxattr(&*directory, name, &acl, XattrFlags::empty());
+        if is_unsupported(result.map_err(io::Error::from)) {
+            return;
         }
         save::replace(&path, None, |writer| writer.write_all(b"y")).unwrap();
         let file = File::open(&path).unwrap();
@@ -635,11 +653,8 @@ mod tests {
         let directory = TempDir::new("save-attributes");
         let path = directory.join("файл.txt");
         fs::write(&path, "текст").unwrap();
-        let not_supported = io::Error::from(rustix::io::Errno::NOTSUP).raw_os_error();
-        match set_attribute(&path, "v") {
-            // Файловая система каталога для временных файлов атрибутов не хранит.
-            Err(error) if error.raw_os_error() == not_supported => return,
-            result => result.unwrap(),
+        if is_unsupported(set_attribute(&path, "v")) {
+            return;
         }
         // Чужой файл может сделать только суперпользователь, без его прав проверяется свой.
         if rustix::process::geteuid().is_root() {

@@ -1328,6 +1328,7 @@ fn disk_questions_outlive_the_reset_of_disk_and_of_popup() {
         h.assert_panicked();
         assert_eq!(h.questions(), 3);
         assert!(h.is_visible(&h.question("a.rs")));
+        h.key("Left");
         press_enter(h);
         assert_eq!((h.questions(), h.text("a.rs")), (2, "с диска 2".into()));
     });
@@ -1487,6 +1488,11 @@ fn question_of_a_closed_file_does_not_return_with_it() {
     assert!(panic_count > 4, "{panic_count}");
 }
 
+fn take_from_disk(h: &mut Harness) {
+    h.key("Left");
+    press_enter(h);
+}
+
 /// На вопрос ответили, но паника прервала перечитывание: файл либо перечитан, либо вопрос задан
 /// снова.
 #[test]
@@ -1494,7 +1500,7 @@ fn file_taken_from_disk_is_taken_or_asked_about_again() {
     let panic_count = panic_at_every_point(
         ComponentId::Disk,
         ComponentCall::Handle,
-        (open_disk_question, press_enter),
+        (open_disk_question, take_from_disk),
         |h, case_name| {
             h.settle();
             h.wait(0);

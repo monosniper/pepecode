@@ -604,6 +604,7 @@ fn deletion_is_not_carried_to_another_project() {
         press(h, "Right");
         h.click_label(&MENU, t(UiText::Delete));
         let checked_deletion = h.run_works();
+        assert!(!checked_deletion.is_empty(), "проверка началась");
         h.exec.set_project(other_root);
         h.finish(checked_deletion);
         h.settle();
@@ -717,6 +718,7 @@ fn branches_of_the_former_project_are_forgotten() {
         press(h, "Right");
         h.click_label(&MENU, t(UiText::CompareItem));
         let finished_works = h.run_works();
+        assert!(!finished_works.is_empty(), "сравнение началось");
         h.key("Esc");
         h.exec.set_project(other_root);
         h.key("Ctrl+Shift+B");

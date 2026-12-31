@@ -671,14 +671,20 @@ fn replace_waits_until_the_typed_directory_is_searched() {
         h.key("Esc");
         h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
         h.settle();
-        assert_eq!(h.on_disk("app/UserTest.php"), "id\n");
-        assert_eq!(h.on_disk("config/auth.php"), "id\n");
+        for (path, text) in FILES {
+            assert_eq!(h.on_disk(path), *text, "{path}");
+        }
         search(h);
         assert_eq!(scope(h), "в config");
         h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
         h.settle();
         assert_eq!(h.text("config/auth.php"), "key\n", "он в предпросмотре");
-        assert_eq!(h.on_disk("app/UserTest.php"), "id\n");
+        for (path, text) in FILES
+            .iter()
+            .filter(|(path, _)| !path.starts_with("config/"))
+        {
+            assert_eq!(h.on_disk(path), *text, "{path}");
+        }
     });
 }
 

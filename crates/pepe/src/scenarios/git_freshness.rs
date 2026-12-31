@@ -497,6 +497,7 @@ fn checks_go_on_after_a_panic() {
         let works = h.run_works();
         h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
         h.finish(works);
+        h.assert_panicked();
         panic_injection::inject(None);
         h.settle();
         push(h, &[("b.txt", "в\n")]);
@@ -514,6 +515,7 @@ fn panic_while_refreshing_is_mended_by_the_next_check() {
     let mut has_panicked = true;
     while has_panicked {
         assert!(checkpoint < 100, "обновление не кончается");
+        has_panicked = false;
         both_reviews(|h| {
             push(h, &[("b.txt", "в\n")]);
             return_to_window(h);
@@ -521,7 +523,7 @@ fn panic_while_refreshing_is_mended_by_the_next_check() {
             let works = h.run_works();
             h.panic_at(ComponentId::Vcs, ComponentCall::Handle, checkpoint);
             h.finish(works);
-            has_panicked = panic_injection::pending().is_none();
+            has_panicked |= panic_injection::pending().is_none();
             panic_injection::inject(None);
             h.settle();
             wait_for_check(h);
@@ -680,6 +682,7 @@ fn link_pasted_before_the_recent_requests_opens_the_cached_head() {
         next.settle();
         assert!(is_at(&next, &opened.head));
         assert!(is_told(&next, 1));
+        next.check();
     });
 }
 
@@ -718,6 +721,7 @@ fn restored_request_stays_at_its_head() {
         return_to_window(&mut next);
         assert!(is_told(&next, 1) && is_counted(&next, 1));
         assert!(is_at(&next, &opened.head));
+        next.check();
     });
 }
 

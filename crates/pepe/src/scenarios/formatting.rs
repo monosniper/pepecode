@@ -24,6 +24,7 @@ use crate::{
         input::{Button, CursorIcon},
         view::{AreaId, AreaKey},
     },
+    formatting::view::SERVER_SAVE_LIMIT,
     popup::view::OpenMenu,
     settings_screen::view::SettingsState,
     system::ServerEvent,
@@ -548,8 +549,9 @@ fn closing_with_a_save_waits_for_the_formatting() {
             h.settle();
             assert_eq!(h.on_disk("a.rs"), FORMATTED);
             assert_eq!(h.format_jobs().len(), 1);
-            if !quits {
-                assert!(h.see::<Text>(&h.path("a.rs")).is_none(), "вкладка закрыта");
+            match quits {
+                true => assert!(h.exec.should_close(), "окно закрыто"),
+                false => assert!(h.see::<Text>(&h.path("a.rs")).is_none(), "вкладка закрыта"),
             }
         });
     }
@@ -597,6 +599,12 @@ fn panic_never_loses_the_save() {
             (ComponentId::Formatting, call),
             (setup, act),
             |h, place| {
+                // Запись дошла до диска, а если нет, текст всё ещё помечен изменённым.
+                let edited = format!("x{}", original("a.rs"));
+                let text = h.text("a.rs");
+                assert!([&edited, FORMATTED].contains(&&*text), "{place}: {text}");
+                let is_saved = h.on_disk("a.rs") == text;
+                assert!(is_saved || h.is_dirty("a.rs"), "{place}");
                 h.key("Ctrl+S");
                 h.settle();
                 assert!(!h.is_dirty("a.rs"), "{place}");
@@ -639,7 +647,7 @@ pub(super) fn save_with_silent_server(h: &mut Harness) {
 }
 
 pub(super) fn wait_for_the_save(h: &mut Harness) {
-    h.advance_and_wake(std::time::Duration::from_secs(60));
+    h.advance_and_wake(SERVER_SAVE_LIMIT);
     h.settle();
 }
 

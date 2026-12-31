@@ -587,9 +587,16 @@ mod tests {
 
     #[test]
     fn every_two_of_three_labels_in_a_row_are_compared() {
-        // Средняя по порядку надпись не задевает ни одну из двух, которые лежат друг на друге.
+        // Надпись "note" не задевает ни одну из двух, которые лежат друг на друге, где бы ни стояла.
         let labels = [("path", 0.0), ("note", 200.0), ("work", 20.0)];
-        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [2, 1, 0]] {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
             let faults = faults(|list, fonts| {
                 for (text, left) in order.map(|index| labels[index]) {
                     list.text(&code(fonts, text, (left, 0)), 0);

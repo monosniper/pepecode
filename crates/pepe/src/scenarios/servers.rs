@@ -746,6 +746,9 @@ fn other_command_replaces_the_server_and_raises_the_panicked() {
                 .servers;
             assert_eq!(server_commands[python].command, "другой");
             assert_eq!(h.server_start_count(), start_count + 1, "Rust прежний");
+            let servers = h.servers();
+            let python_count = servers.iter().filter(|it| **it == Language::Python).count();
+            assert_eq!(python_count, 1, "прежний остановлен: {servers:?}");
             assert!(h.take_notices().contains(&"open a.py".into()));
             assert!(h.see::<Problems>(&h.path("a.py")).is_none());
             assert!(server_view(h, Language::Python).unwrap().name.is_some());

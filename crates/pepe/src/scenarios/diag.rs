@@ -535,12 +535,13 @@ fn fix_of_several_files_is_not_applied_by_half() {
         let edits = changes.values().next().unwrap().clone();
         changes.insert(other_file.as_str().into(), edits);
         h.answers(ACTION, Ok(json!([fix])));
-        let text = h.text("a.rs");
+        let texts = |h: &Harness| (h.text("a.rs"), h.on_disk("a.txt"));
+        let texts_before = texts(h);
         h.key("Alt+Enter");
         h.settle();
         h.key("Enter");
         h.settle();
-        assert_eq!(h.text("a.rs"), text);
+        assert_eq!(texts(h), texts_before);
         assert_eq!(caret_tip_lines(h), [t(UiText::FixChangesOtherFiles)]);
     });
 }

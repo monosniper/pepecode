@@ -1183,7 +1183,9 @@ fn project_replace_without_the_list_of_files_changes_nothing() {
         replace_all(h);
         h.settle();
         assert_eq!(h.text("a-open.txt"), "id1 id2\n");
-        assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");
+        for (path, text) in REPLACE_FILES {
+            assert_eq!(h.on_disk(path), *text, "{path}");
+        }
         assert_eq!(
             h.notice().map(|it| it.0.to_owned()),
             Some(not_replaced_message(0, 0, UiText::FilesNotListed.into()))

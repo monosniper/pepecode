@@ -470,6 +470,12 @@ fn program_can_be_chosen_by_its_path() {
         h.settle();
         let program = &h.see::<ToolCommands>(&()).unwrap().git_lfs;
         assert_eq!(program, "/opt/lfs #1/tool");
+        let asked_programs = h.asked_programs();
+        assert!(
+            asked_programs.iter().all(|it| it == "git-lfs"),
+            "{asked_programs:?}"
+        );
+        assert!(!asked_programs.is_empty());
         assert_eq!(state(h, name), Some(LfsStateView::Missing));
         h.git(|git| git.lfs.content = Some(png()));
         click(h, name, UiText::LfsDownload);

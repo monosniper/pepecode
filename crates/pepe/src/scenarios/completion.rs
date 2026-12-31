@@ -518,9 +518,10 @@ fn wheel_over_a_short_list_rolls_the_text() {
         open_long_text(h, |_| 2);
         let at = h.label(&LIST, "alpine");
         let top = |h: &Harness| h.see::<Viewport>(&h.path("a.rs")).unwrap().top;
+        let top_before = top(h);
         h.wheel(at, 1.0);
         h.wait(2000);
-        assert!(top(h) > 0.0, "текст прокручен");
+        assert!(top(h) > top_before, "текст прокручен");
     });
 }
 

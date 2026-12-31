@@ -526,8 +526,13 @@ mod tests {
             layout_with_error.accept,
         ];
         for pair in parts.windows(2) {
-            assert!(pair[0].top + pair[0].height as i32 <= pair[1].top + 1);
+            assert!(
+                pair[0].top + pair[0].height as i32 <= pair[1].top,
+                "{pair:?}"
+            );
         }
+        let (cancel, accept) = (layout_with_error.cancel, layout_with_error.accept);
+        assert!(cancel.right() <= accept.left, "{cancel:?} {accept:?}");
         let middle = |rect: Rect| {
             let x = rect.left + rect.width / 2.0;
 

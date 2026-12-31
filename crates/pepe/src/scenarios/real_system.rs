@@ -1158,6 +1158,7 @@ fn debug_log_tells_about_servers_work_git_and_the_disk() {
     has("lsp < ", &["$/progress", "begin", "Indexing"]);
     has("lsp < ", &["$/progress", "report", "3/10"]);
     has("lsp < ", &["window/logMessage", "Authorization: ***"]);
+    has("lsp < ", &["window/logMessage", "ключ=***"]);
     has("lsp < ", &["ответ textDocument/", "нет такого"]);
     let source = "Servers, server.py \"Indexing\"";
     has("work ", &["начало WorkIndexing", source]);
@@ -1187,7 +1188,7 @@ fn ordinary_log_has_no_details() {
     };
     assert_no_secrets(&log);
     assert!(log.contains("начало"), "{log}");
-    for part in ["lsp >", "lsp <", "work", "git", "run", "watch"] {
+    for part in ["lsp >", "lsp <", "work", "git", "watch"] {
         let has_part = log.lines().any(|line| {
             let text = line.splitn(3, ' ').nth(2);
 

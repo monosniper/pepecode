@@ -384,6 +384,11 @@ impl Harness {
         self.system.state().install_result = Some(result);
     }
 
+    /// Какие программы просили выбрать в окне системы с прошлого вызова.
+    pub fn asked_programs(&self) -> Vec<String> {
+        std::mem::take(&mut self.system.state().asked_programs)
+    }
+
     /// Что устанавливали с прошлого вызова.
     pub fn installs(&self) -> Vec<Installable> {
         std::mem::take(&mut self.system.state().installs)

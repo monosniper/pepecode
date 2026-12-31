@@ -1164,7 +1164,8 @@ fn refused_title_is_explained_in_the_row() {
             for _ in 0..2 {
                 let texts = words(h, &POPUP);
                 assert!(texts.contains(&t(text).into()), "{texts:?}");
-                assert!(!texts.iter().any(|it| it.contains("код 500")), "{texts:?}");
+                let status = Phrase::HttpStatus(500).to_string();
+                assert!(!texts.iter().any(|it| it.contains(&status)), "{texts:?}");
                 assert_eq!(numbers_in_popup(h), 1);
                 assert!(spinner_turns(h, &POPUP).is_empty());
                 assert!(!h.is_visible(&TOASTS_AREA));
