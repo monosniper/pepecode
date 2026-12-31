@@ -532,6 +532,7 @@ fn text_label(painter: &Painter, dialog: &ModalDialog, name_width: f32, frame: R
             true => name_width + painter.scaled(NAME_CHIP_PAD),
             false => 0.0,
         },
+        base_face: None,
     };
     let text = painter.fonts.paragraph(paragraph, frame, Fit::Wrap, scale);
 

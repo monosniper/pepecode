@@ -555,6 +555,7 @@ impl Component for Vcs {
             VcsMsg::RequestHeadReceived(answer) => self.request_head_received(answer, cx),
             VcsMsg::NewCommitsReceived(answer) => self.new_commits_received(answer, cx),
             VcsMsg::RequestRefreshed(answer) => self.request_refreshed(answer, cx),
+            VcsMsg::DependenciesChecked(answer) => self.dependencies_checked(answer, cx),
             VcsMsg::RequestChecked(request, answer) => self.request_checked(request, answer, cx),
             VcsMsg::RequestLeft(request, reply) => self.request_left(request, reply, cx),
             VcsMsg::RequestLaidOut(request, answer) => self.request_laid_out(request, answer, cx),

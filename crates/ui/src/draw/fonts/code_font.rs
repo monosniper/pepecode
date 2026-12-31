@@ -253,7 +253,7 @@ pub(in crate::draw) mod tests {
     use crate::draw::{Face, Fonts, Line, Scale};
 
     pub(in crate::draw) const PLAIN: &str = "Test Plain Mono";
-    const TALL: &str = "Test Tall Mono";
+    pub(in crate::draw) const TALL: &str = "Test Tall Mono";
 
     /// База шрифтов тестов.
     fn test_fonts() -> FontDatabase {

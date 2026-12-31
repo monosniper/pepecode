@@ -223,19 +223,18 @@
 +            Reply::ServiceReset => {},
 
 # servers.9.43 смена проекта серверов не останавливает
-@ servers/mod.rs
--                for command in self.processes.ids() {
--                    self.remove_process(&command, cx);
--                }
+@ servers/start.rs
+ pub(super) fn restart(&mut self, cx: &mut Cx<Self>) {
+-        for command in self.processes.ids() {
+-            self.remove_process(&command, cx);
+-        }
 
 # servers.9.44 смена проекта отложенное не снимает
-@ servers/mod.rs
-                     if self.modules.get(&module).is_some_and(|language_module| {
-                         language_module.stage == ServerStage::Deferred
-                     }) {
--                        self.set_stage(module, ServerStage::Idle, cx);
-                     }
-                 }
+@ servers/start.rs
+             if self.modules.get(&module).is_some_and(is_deferred) {
+-                self.set_stage(module, ServerStage::Idle, cx);
+             }
+         }
 
 # servers.9.45 найденный сервер выключенного языка запускается
 @ servers/start.rs

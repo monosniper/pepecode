@@ -448,16 +448,25 @@ impl System for PanickingSystem {
     }
     fn refresh_request(
         &self,
-        _: Option<&Path>,
+        _: (&Path, &Path),
         _: &MergeRequest,
         _: Option<RequestInfo>,
         _: &ReviewCopy,
     ) -> Result<PreparedRequest, Failure> {
         panic_always()
     }
+    fn check_dependencies(
+        &self,
+        _: &ReviewCopy,
+        _: &PreparedRequest,
+        _: &Path,
+    ) -> Result<(), Failure> {
+        panic_always()
+    }
     fn lay_out_request(
         &self,
         _: &PreparedRequest,
+        _: &Path,
         _: Option<Arc<ReviewCopy>>,
     ) -> Result<Arc<ReviewCopy>, Failure> {
         panic_always()

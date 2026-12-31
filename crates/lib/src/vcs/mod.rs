@@ -16,6 +16,7 @@ pub mod remote;
 pub mod remotes;
 pub mod repository;
 pub mod review_copies;
+mod review_dependencies;
 pub mod status;
 pub mod stop;
 pub mod submodules;

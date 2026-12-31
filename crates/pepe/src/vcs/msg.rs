@@ -87,6 +87,8 @@ pub enum VcsMsg {
     NewCommitsReceived(Answer<Result<NewCommits, Failure>>),
     /// Пришло свежее состояние открытого запроса.
     RequestRefreshed(Answer<Result<PreparedRequest, Failure>>),
+    /// Ссылки на зависимости в копии открытого запроса сверены.
+    DependenciesChecked(Answer<Result<(), Failure>>),
     /// Есть ли ещё в кэше недавний запрос.
     RequestChecked(PreparedRequest, Answer<bool>),
     /// Можно ли показать этот запрос вместо открытого: о правках в нём спросили.

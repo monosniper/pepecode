@@ -7,13 +7,19 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
-use super::merge_requests::{
-    GIT_NETWORK_TIMEOUT, PreparedRequest, dependency_links, is_worktree_ready, link_dependencies,
-    lost_commit, remove_clean_worktree, request_name, safe_name,
+use super::{
+    merge_requests::{
+        GIT_NETWORK_TIMEOUT, PreparedRequest, is_worktree_ready, lost_commit,
+        remove_clean_worktree, request_name, safe_name,
+    },
+    review_dependencies::{Dependencies, dependency_links},
 };
 use crate::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
@@ -37,6 +43,8 @@ const SWITCHING: &str = "switching\n";
 pub struct ReviewCopy {
     pub worktree: PathBuf,
     lock: Mutex<File>,
+    /// Ссылки на зависимости сменились, а серверам языка об этом ещё не сказано.
+    has_new_dependencies: AtomicBool,
 }
 
 /// Что лежит в копии по записи в её замке.
@@ -54,6 +62,14 @@ enum Contents {
 }
 
 impl Contents {
+    /// Копия стоит на голове запроса `request`.
+    fn of(request: &PreparedRequest) -> Self {
+        Contents::Request {
+            name: request_name(request.number),
+            head: request.head.clone(),
+        }
+    }
+
     fn parse(text: &str) -> Self {
         if text == SWITCHING {
             return Contents::Switching;
@@ -149,6 +165,7 @@ fn free_copies(directory: &Path) -> impl Iterator<Item = FreeCopy> {
             copy: ReviewCopy {
                 worktree,
                 lock: Mutex::new(lock),
+                has_new_dependencies: AtomicBool::new(false),
             },
         })
     })
@@ -167,14 +184,15 @@ fn choose(directory: &Path, request: &str) -> Result<ReviewCopy, Failure> {
 }
 
 /// Раскладывает запрос в копии просмотра, возвращает её и убирает забытое прежними просмотрами.
-/// `current` - копия, которую это окно уже
-/// занимает: если она того же репозитория, переключается она.
+/// `current` - копия, которую это окно уже занимает: если она того же репозитория, переключается
+/// она. `project` - проект, из которого запрос открывают: его зависимости видны и в копии.
 pub fn lay_out(
     request: &PreparedRequest,
+    project: &Path,
     current: Option<Arc<ReviewCopy>>,
 ) -> Result<Arc<ReviewCopy>, Failure> {
     let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
-    let copy = lay_out_in(&cache, request, current)?;
+    let copy = lay_out_in(&cache, (request, project), current)?;
     remove_forgotten(&cache, &request.repository);
 
     Ok(copy)
@@ -182,7 +200,7 @@ pub fn lay_out(
 
 fn lay_out_in(
     cache: &Path,
-    request: &PreparedRequest,
+    (request, project): (&PreparedRequest, &Path),
     current: Option<Arc<ReviewCopy>>,
 ) -> Result<Arc<ReviewCopy>, Failure> {
     let directory = copies_directory(cache, &request.repository);
@@ -191,7 +209,7 @@ fn lay_out_in(
         Some(copy) => copy,
         None => Arc::new(choose(&directory, &request_name(request.number))?),
     };
-    copy.show(cache, request, false)?;
+    copy.show(cache, (request, project), false)?;
     mark_used(&directory, &request_name(request.number));
 
     Ok(copy)
@@ -204,18 +222,32 @@ impl ReviewCopy {
         ReviewCopy {
             worktree,
             lock: Mutex::new(File::open(crate::platform::NULL_FILE).unwrap()),
+            has_new_dependencies: AtomicBool::new(false),
         }
+    }
+
+    /// Отмечает, что ссылки на зависимости сменились.
+    #[cfg(any(feature = "tests", feature = "measure"))]
+    pub fn set_new_dependencies(&self) {
+        self.has_new_dependencies.store(true, Ordering::Relaxed);
+    }
+
+    /// Сменились ли ссылки на зависимости с прошлого вопроса: сервер языка, запущенный в копии
+    /// раньше, прочитал её без них.
+    pub fn take_new_dependencies(&self) -> bool {
+        self.has_new_dependencies.swap(false, Ordering::Relaxed)
     }
 
     fn lock(&self) -> MutexGuard<'_, File> {
         self.lock.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Ставит копию на голову запроса. Если `only_same`, копия другого запроса остаётся прежней.
+    /// Ставит копию на голову запроса, открытого из проекта `project`, и сверяет ссылки на
+    /// зависимости. Если `only_same`, копия другого запроса остаётся прежней.
     pub(super) fn show(
         &self,
         cache: &Path,
-        request: &PreparedRequest,
+        (request, project): (&PreparedRequest, &Path),
         only_same: bool,
     ) -> Result<(), Failure> {
         let lock = self.lock();
@@ -224,25 +256,76 @@ impl ReviewCopy {
         if only_same && !contents.is_of(&name) {
             return Ok(());
         }
-        let shown = Contents::Request {
-            name: name.clone(),
-            head: request.head.clone(),
-        };
+
+        self.with_dependencies(cache, (request, project), || {
+            self.place(&lock, contents, request)
+        })
+    }
+
+    /// Сверяет ссылки на зависимости запроса `request`, открытого из проекта `project`. Файлы копии
+    /// прежние, а копию, где лежит другой запрос или другая его голова, это не трогает.
+    pub fn check_dependencies(
+        &self,
+        request: &PreparedRequest,
+        project: &Path,
+    ) -> Result<(), Failure> {
+        let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
+        self.check_dependencies_in(&cache, request, project);
+
+        Ok(())
+    }
+
+    fn check_dependencies_in(&self, cache: &Path, request: &PreparedRequest, project: &Path) {
+        let lock = self.lock();
+        if read_contents(&lock) == Contents::of(request) {
+            self.with_dependencies(cache, (request, project), || {});
+        }
+    }
+
+    /// Исполняет `place`, а после него ставит в копии ссылки на зависимости и замечает, сменились ли
+    /// они.
+    fn with_dependencies<T>(
+        &self,
+        cache: &Path,
+        (request, project): (&PreparedRequest, &Path),
+        place: impl FnOnce() -> T,
+    ) -> T {
+        let dependencies = Dependencies::of_request(cache, request, project);
+        let old_links = (dependencies.as_ref()).map(|it| it.linked(&self.worktree));
+        let result = place();
+        // Переключение убирает ссылки, поэтому нужны они и после отказа: копия остаётся открытой.
+        if let Some(dependencies) = &dependencies {
+            let result = dependencies.link(&request.repository, &self.worktree);
+            let has_removed = result.unwrap_or_else(|error| {
+                log!("зависимости {}: {error}", self.worktree.display());
+
+                false
+            });
+            if has_removed || old_links != Some(dependencies.linked(&self.worktree)) {
+                self.has_new_dependencies.store(true, Ordering::Relaxed);
+            }
+        }
+
+        result
+    }
+
+    /// Раскладывает в копии, где лежит `contents`, файлы запроса.
+    fn place(
+        &self,
+        lock: &File,
+        contents: Contents,
+        request: &PreparedRequest,
+    ) -> Result<(), Failure> {
         let repository = &request.repository;
         if !is_worktree_ready(repository, &self.worktree) {
             self.create(repository, &request.head)?;
         } else if contents == Contents::Switching {
             force(&self.worktree, &request.head)?;
         } else {
-            self.switch(&lock, contents, request)?;
-        }
-        write_contents(&lock, &shown)?;
-        // Языковому серверу нужны зависимости. У проекта они установлены, а у клона в кэше их нет.
-        if !repository.starts_with(cache) {
-            link_dependencies(repository, &self.worktree);
+            self.switch(lock, contents, request)?;
         }
 
-        Ok(())
+        write_contents(lock, &Contents::of(request))
     }
 
     fn create(&self, repository: &Path, head: &str) -> Result<(), Failure> {
@@ -481,7 +564,16 @@ mod tests {
             number: u64,
             current: Option<&Arc<ReviewCopy>>,
         ) -> Result<Arc<ReviewCopy>, Failure> {
-            lay_out_in(&self.cache, &self.fetch(number), current.cloned())
+            self.open(&self.fetch(number), current)
+        }
+
+        /// Открывает скачанный запрос из проекта.
+        fn open(
+            &self,
+            request: &PreparedRequest,
+            current: Option<&Arc<ReviewCopy>>,
+        ) -> Result<Arc<ReviewCopy>, Failure> {
+            lay_out_in(&self.cache, (request, &self.project), current.cloned())
         }
 
         fn directory(&self) -> PathBuf {
@@ -641,7 +733,10 @@ mod tests {
             head: "1".repeat(40),
             ..bench.fetch(2)
         };
-        assert!(copy.show(&bench.cache, &missing, false).is_err());
+        assert!(
+            copy.show(&bench.cache, (&missing, &bench.project), false)
+                .is_err()
+        );
         assert_eq!(shown(&copy), [1]);
         assert!(read_contents(&copy.lock()).is_of(&request_name(1)));
     }
@@ -652,7 +747,8 @@ mod tests {
         let bench = Bench::new("copies-late");
         let copy = bench.lay_out(1, None).unwrap();
         bench.lay_out(2, Some(&copy)).unwrap();
-        copy.show(&bench.cache, &bench.fetch(1), true).unwrap();
+        copy.show(&bench.cache, (&bench.fetch(1), &bench.project), true)
+            .unwrap();
         assert_eq!(shown(&copy), [2]);
     }
 
@@ -847,5 +943,186 @@ mod tests {
         }
         let refusal = bench.lay_out(3, Some(&copy)).unwrap_err();
         assert!(refusal.full_text().contains("stash -u"), "{refusal}");
+    }
+
+    /// Копия с прежней ссылкой в корне лечится, каким бы путём запрос ни открыли, а окну сказано, что
+    /// ссылки сменились.
+    #[test]
+    fn misplaced_link_is_moved_on_every_way_to_open_a_request() {
+        let mut bench = bench_with_dependencies("copies-ways", &["app/vendor"]);
+        bench.project.push("app");
+        let dependency = bench.project.join("vendor");
+        let request = bench.fetch(1);
+        // Окно, где открыт другой запрос, держит первую копию.
+        let other_window = bench.lay_out(2, None).unwrap();
+        let mut copy = bench.open(&request, None).unwrap();
+        assert!(copy.take_new_dependencies());
+        type Way = fn(&Bench, &PreparedRequest, Arc<ReviewCopy>) -> Arc<ReviewCopy>;
+        let ways: [(&str, Way); 5] = [
+            ("открыт снова", |bench, request, copy| {
+                bench.open(request, Some(&copy)).unwrap()
+            }),
+            (
+                "из кэша при запуске",
+                |bench, request, copy| {
+                    drop(copy);
+
+                    bench.open(request, None).unwrap()
+                },
+            ),
+            (
+                "обновлён без новых коммитов",
+                |bench, request, copy| {
+                    copy.show(&bench.cache, (request, &bench.project), true)
+                        .unwrap();
+
+                    copy
+                },
+            ),
+            (
+                "обновлён по новым коммитам",
+                |bench, _, copy| {
+                    bench.change(1, "новее\n");
+                    let request = bench.fetch(1);
+                    copy.show(&bench.cache, (&request, &bench.project), true)
+                        .unwrap();
+                    assert_eq!(read(&copy, "file-1"), "новее\n");
+
+                    copy
+                },
+            ),
+            (
+                "после другого запроса",
+                |bench, _, copy| bench.lay_out(3, Some(&copy)).unwrap(),
+            ),
+        ];
+        for has_record in [true, false] {
+            for (name, open) in &ways {
+                let wrong = copy.worktree.join("vendor");
+                let right = copy.worktree.join("app/vendor");
+                fs::remove_file(&right).unwrap();
+                crate::platform::symlink(&dependency, &wrong).unwrap();
+                if !has_record {
+                    fs::remove_file(copy.worktree.with_extension("dependencies")).unwrap();
+                }
+                let worktree = copy.worktree.clone();
+                copy = open(&bench, &request, copy);
+                assert_eq!(copy.worktree, worktree, "{name}");
+                assert!(!wrong.is_symlink(), "{name}");
+                assert_eq!(fs::read_link(&right).unwrap(), dependency, "{name}");
+                assert!(copy.take_new_dependencies(), "{name}");
+                bench.open(&request, Some(&copy)).unwrap();
+                assert!(!copy.take_new_dependencies(), "{name}: ссылки те же");
+            }
+        }
+        assert_ne!(other_window.worktree, copy.worktree);
+        // Зависимости поставили, когда запрос уже открыт.
+        fs::create_dir(bench.project.join("node_modules")).unwrap();
+        bench.open(&request, Some(&copy)).unwrap();
+        assert!(copy.worktree.join("app/node_modules").is_symlink());
+        assert!(copy.take_new_dependencies());
+    }
+
+    /// Запрос проекта лежит в клоне: его открывали по ссылке из другого проекта, или адреса удалённых
+    /// разные. Зависимости берутся из проекта, если в нём есть коммиты запроса.
+    #[test]
+    fn copy_of_a_clone_gets_dependencies_of_the_project() {
+        let mut bench = bench_with_dependencies("copies-clone", &["app/vendor"]);
+        let top = bench.project.clone();
+        for number in [1, 2] {
+            bench.fetch(number);
+        }
+        let make = |name: &str| {
+            let directory = bench.root.join(name);
+            fs::create_dir_all(&directory).unwrap();
+            run(&directory, &["init", "-q"]);
+            let server = bench.root.join("server");
+            run(
+                &directory,
+                &["remote", "add", "origin", &server.to_string_lossy()],
+            );
+
+            fs::canonicalize(directory).unwrap()
+        };
+        let (clone, second, foreign) = (make("cache/repos/b"), make("second"), make("foreign"));
+        run(&second, &["fetch", "-q", "origin"]);
+        run(&second, &["checkout", "-q", "main"]);
+        fs::create_dir_all(second.join("app/vendor")).unwrap();
+        fs::create_dir(foreign.join("vendor")).unwrap();
+        bench.cache = fs::canonicalize(&bench.cache).unwrap();
+        bench.project = clone;
+        let requests = [1, 2].map(|number| bench.fetch(number));
+        let link = |copy: &ReviewCopy| fs::read_link(copy.worktree.join("app/vendor")).ok();
+
+        bench.project = foreign.clone();
+        let copy = bench.open(&requests[0], None).unwrap();
+        assert_eq!((link(&copy), copy.take_new_dependencies()), (None, false));
+        // Ссылки на другой каталог проекта меняются и не считаются правкой копии.
+        for project in [top.join("app"), second, top.clone()] {
+            bench.project = project.clone();
+            for request in &requests {
+                bench.open(request, Some(&copy)).unwrap();
+                assert_eq!(shown(&copy), [request.number]);
+                let root = project.strip_prefix(&top).map_or(&project, |_| &top);
+                assert_eq!(link(&copy), Some(root.join("app/vendor")));
+                assert_eq!(untracked(&copy), ["?? app/vendor"]);
+                assert_eq!(copy.take_new_dependencies(), request.number == 1);
+            }
+            // Из чужого проекта ссылки остаются прежними, а у окна без проекта путь пуст.
+            for project in [foreign.clone(), PathBuf::new()] {
+                bench.project = project;
+                bench.open(&requests[1], Some(&copy)).unwrap();
+                assert!(link(&copy).is_some() && !copy.take_new_dependencies());
+            }
+        }
+        let record = copy.worktree.with_extension("dependencies");
+        assert!(record.exists());
+        let removed = remove_clean_worktree(&requests[0].repository, &copy.worktree);
+        assert_eq!((removed, record.exists()), (Ok(true), false));
+    }
+
+    /// Просьба обновить, когда новых коммитов нет: ссылки сверены, а файлы копии прежние. Копию на
+    /// другой голове или с другим запросом она не трогает.
+    #[test]
+    fn dependencies_are_checked_without_switching_the_copy() {
+        let bench = bench_with_dependencies("copies-check-deps", &["app/vendor"]);
+        let old = bench.fetch(1);
+        let copy = bench.open(&old, None).unwrap();
+        let link = copy.worktree.join("app/vendor");
+        let check = |request: &PreparedRequest| {
+            copy.take_new_dependencies();
+            fs::remove_file(&link).unwrap();
+            copy.check_dependencies_in(&bench.cache, request, &bench.project);
+            let is_linked = link.is_symlink();
+            assert_eq!(copy.take_new_dependencies(), is_linked);
+
+            is_linked
+        };
+        assert!(check(&old));
+        bench.change(1, "новее\n");
+        let new = bench.fetch(1);
+        assert!(!check(&new));
+        assert_ne!(read(&copy, "file-1"), "новее\n");
+        bench.open(&new, Some(&copy)).unwrap();
+        assert!(!check(&old));
+        assert_eq!(read(&copy, "file-1"), "новее\n");
+        bench.lay_out(2, Some(&copy)).unwrap();
+        assert!(!check(&new));
+        assert_eq!(shown(&copy), [2]);
+    }
+
+    /// Новые коммиты не разложились, и прежний запрос остаётся открытым - с зависимостями.
+    #[test]
+    fn failed_switch_keeps_the_dependencies() {
+        let bench = bench_with_dependencies("copies-failed-deps", &["app/vendor"]);
+        let copy = bench.lay_out(1, None).unwrap();
+        copy.take_new_dependencies();
+        let missing = PreparedRequest {
+            head: "1".repeat(40),
+            ..bench.fetch(1)
+        };
+        assert!(bench.open(&missing, Some(&copy)).is_err());
+        assert!(copy.worktree.join("app/vendor").is_symlink());
+        assert!(!copy.take_new_dependencies());
     }
 }

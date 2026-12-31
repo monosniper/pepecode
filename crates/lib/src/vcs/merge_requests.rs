@@ -2,14 +2,11 @@
 //! Здесь же название запроса и ветка, в которую он идёт, от GitLab и список недавних.
 
 use std::{
-    collections::BTreeSet,
     ffi::OsStr,
-    fs::{self, FileType},
+    fs,
     path::{Path, PathBuf},
     time::Duration,
 };
-
-use pepe_ui::project_files::LIBRARY_DIRS;
 
 use crate::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
@@ -18,6 +15,7 @@ use crate::{
         git::{self, MergeRequest},
         remotes::Remotes,
         review_copies::{self, ReviewCopy},
+        review_dependencies::{dependency_links, forget_source},
     },
 };
 
@@ -341,17 +339,18 @@ pub fn prepare(
 }
 
 /// Скачивает свежее состояние запроса, кладёт его в копию просмотра `copy`, если в ней всё ещё этот
-/// запрос.
+/// запрос. `project` - проект, из которого запрос открыт, а `opened_repository` - репозиторий
+/// открытого запроса: копия принадлежит ему, и новых коммитов из другого она не увидела бы.
 pub fn refresh(
-    root: Option<&Path>,
+    (project, opened_repository): (&Path, &Path),
     request: &MergeRequest,
     info: Option<RequestInfo>,
     copy: &ReviewCopy,
 ) -> Result<PreparedRequest, Failure> {
     let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
-    let (repository, remote) = repository(root, request, &cache)?;
+    let (repository, remote) = repository(Some(opened_repository), request, &cache)?;
     let fresh = fetch(&cache, (&repository, &remote), request, info)?;
-    copy.show(&cache, &fresh, true)?;
+    copy.show(&cache, (&fresh, project), true)?;
 
     Ok(fresh)
 }
@@ -431,143 +430,6 @@ fn main_branch(repository: &Path, remote: &str) -> Result<Option<String>, Failur
     Ok(branch.map(str::to_owned))
 }
 
-/// Глубина, до которой каталоги зависимостей ищутся в проекте.
-const MAX_DEPENDENCY_DEPTH: usize = 3;
-
-/// Кладёт в рабочий каталог просмотра `worktree` ссылки на каталоги зависимостей (`library_dirs`
-/// языков), которые git игнорирует и которых в `worktree` нет. Ссылка стоит по тому же пути от корня
-/// репозитория, что и сам каталог; прежние ссылки редактора не на своём месте убираются.
-/// `repository` - проект: корень репозитория или его подкаталог.
-pub(super) fn link_dependencies(repository: &Path, worktree: &Path) {
-    let (toplevel, prefix) = match toplevel_and_prefix(repository) {
-        Ok(places) => places,
-        Err(error) => {
-            log!("зависимости {} не найдены: {error}", repository.display());
-
-            return;
-        }
-    };
-    remove_misplaced_links(repository, &toplevel, worktree);
-    let mut dependencies = BTreeSet::new();
-    // Подкаталог обходится и сам: от корня до его зависимостей глубины может не хватить.
-    for start in [Path::new(""), &prefix] {
-        find_dependencies(&toplevel, start, 0, FileType::is_dir, &mut dependencies);
-    }
-    let Ok(real_worktree) = fs::canonicalize(worktree) else {
-        return;
-    };
-    // Ветка может подменить каталог ссылкой наружу: в чужой каталог ничего не кладётся.
-    let is_inside = |directory: &Path| {
-        directory.is_dir()
-            && fs::canonicalize(directory).is_ok_and(|real| real.starts_with(&real_worktree))
-    };
-    for relative in dependencies {
-        let (source, target) = (toplevel.join(&relative), worktree.join(&relative));
-        let relative = relative.to_string_lossy();
-        let is_ignored = git::run(
-            &toplevel,
-            &["check-ignore", "-q", "--", &relative],
-            LOCAL_TIMEOUT,
-        )
-        .is_ok();
-        if is_ignored && !target.exists() && target.parent().is_some_and(is_inside) {
-            let _ = crate::platform::symlink(&source, &target);
-        }
-    }
-}
-
-/// Корень репозитория, в котором лежит проект `repository`, и путь от корня к проекту. Рабочие
-/// каталоги просмотра git раскладывает от корня, где бы ни лежал проект.
-fn toplevel_and_prefix(repository: &Path) -> Result<(PathBuf, PathBuf), Failure> {
-    let ask = |option: &str| {
-        let output = git::output(repository, &["rev-parse", option], LOCAL_TIMEOUT)?;
-        let path = output.strip_suffix(b"\n").unwrap_or(&output);
-
-        Ok::<_, Failure>(PathBuf::from(crate::platform::os_str(path)))
-    };
-    let prefix = ask("--show-prefix")?;
-    // Путь к корню остаётся как есть: git раскрыл бы в нём символические ссылки, и прежние ссылки
-    // на зависимости перестали бы узнаваться.
-    let toplevel = match prefix.as_os_str().is_empty() {
-        true => repository.to_owned(),
-        false => ask("--show-toplevel")?,
-    };
-
-    Ok((toplevel, prefix))
-}
-
-/// Убирает из `worktree` ссылки, которые прежние версии ставили по пути от проекта `repository`, а
-/// не от корня репозитория `toplevel`.
-fn remove_misplaced_links(repository: &Path, toplevel: &Path, worktree: &Path) {
-    if repository == toplevel {
-        return;
-    }
-    let mut links = BTreeSet::new();
-    find_dependencies(worktree, Path::new(""), 0, FileType::is_symlink, &mut links);
-    for relative in links {
-        let is_link_to = |root| is_dependency_link(&[root], worktree, &relative);
-        if is_link_to(repository)
-            && !is_link_to(toplevel)
-            && let Err(error) = fs::remove_file(worktree.join(&relative))
-        {
-            log!("ссылка {} не убрана: {error}", relative.display());
-        }
-    }
-}
-
-/// Собирает пути от `root` к каталогам зависимостей не глубже `MAX_DEPENDENCY_DEPTH` от
-/// `relative`; `is_wanted` выбирает сами каталоги или ссылки на них.
-fn find_dependencies(
-    root: &Path,
-    relative: &Path,
-    depth: usize,
-    is_wanted: fn(&FileType) -> bool,
-    dependencies: &mut BTreeSet<PathBuf>,
-) {
-    let Ok(entries) = fs::read_dir(root.join(relative)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let (name, Ok(kind)) = (entry.file_name(), entry.file_type()) else {
-            continue;
-        };
-        let path = relative.join(&name);
-        if LIBRARY_DIRS.iter().any(|dependency| name == *dependency) {
-            if is_wanted(&kind) {
-                dependencies.insert(path);
-            }
-        // По ссылкам обход не идёт: зависимости лежат в обычных каталогах.
-        } else if kind.is_dir() && name != ".git" && depth + 1 < MAX_DEPENDENCY_DEPTH {
-            find_dependencies(root, &path, depth + 1, is_wanted, dependencies);
-        }
-    }
-}
-
-/// Ссылки на зависимости проекта, которые положил в `worktree` редактор и которых git не
-/// игнорирует, вместе с прежними не на своём месте; `None` - в каталоге есть и незакоммиченные
-/// правки.
-pub(super) fn dependency_links(
-    repository: &Path,
-    worktree: &Path,
-) -> Result<Option<Vec<PathBuf>>, Failure> {
-    // Правок внутри подмодулей этот вызов не видит: он в них не заходит. Каталог, где подмодули
-    // извлечены, `git worktree remove` без `--force` не удаляет.
-    let status_arguments = ["status", "--porcelain", "-z", "--untracked-files=all"];
-    let status = git::output(worktree, &status_arguments, LOCAL_TIMEOUT)?;
-    let (toplevel, _) = toplevel_and_prefix(repository)?;
-    let link = |entry: &[u8]| {
-        let path = Path::new(crate::platform::os_str(entry.strip_prefix(b"?? ")?));
-
-        is_dependency_link(&[&toplevel, repository], worktree, path).then(|| worktree.join(path))
-    };
-    let entries = status.split(|&byte| byte == 0);
-
-    Ok(entries
-        .filter(|entry| !entry.is_empty())
-        .map(link)
-        .collect())
-}
-
 /// Удаляет рабочий каталог просмотра `worktree`; `false` - в нём есть незакоммиченные правки или
 /// коммиты, которых нет ни в одной ветке, и он остаётся.
 pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Result<bool, Failure> {
@@ -587,6 +449,7 @@ pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Resul
         worktree.as_os_str(),
     ];
     git::run(repository, &arguments, LOCAL_TIMEOUT)?;
+    forget_source(worktree);
 
     Ok(true)
 }
@@ -629,16 +492,6 @@ pub(super) fn is_worktree_ready(repository: &Path, worktree: &Path) -> bool {
 
 /// Содержимое замка, который git держит на рабочем каталоге, пока его раскладывает.
 const INITIALIZING: &[u8] = b"initializing";
-
-/// Положил ли ссылку `relative` в просмотр `worktree` редактор: она ведёт на зависимость по тому же
-/// пути от одного из каталогов `roots`.
-fn is_dependency_link(roots: &[&Path], worktree: &Path, relative: &Path) -> bool {
-    let is_library = |name: &&str| relative.file_name() == Some(name.as_ref());
-
-    LIBRARY_DIRS.iter().any(is_library)
-        && fs::read_link(worktree.join(relative))
-            .is_ok_and(|target| roots.iter().any(|root| target == root.join(relative)))
-}
 
 /// Локальный репозиторий запроса на слияние и имя удалённого в нём, откуда запрос забирать:
 /// открытый проект, если один из его удалённых - тот же репозиторий, иначе клон в каталоге кэша.
@@ -984,37 +837,6 @@ mod tests {
     }
 
     #[test]
-    fn ignored_dependencies_are_linked_into_the_review() {
-        let root = crate::infra::util::TempDir::new("review-deps");
-        let (project, worktree) = (root.join("project"), root.join("view"));
-        for directory in [
-            "app/vendor/psr",
-            "frontend/node_modules/x",
-            "app/src/vendor_like",
-            "-x/vendor",
-            "lib",
-        ] {
-            fs::create_dir_all(project.join(directory)).unwrap();
-        }
-        fs::write(project.join(".gitignore"), "vendor/\nnode_modules/\n").unwrap();
-        git::run(&project, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
-        for directory in ["app", "-x"] {
-            fs::create_dir_all(worktree.join(directory)).unwrap();
-        }
-        link_dependencies(&project, &worktree);
-        assert!(worktree.join("app/vendor/psr").is_dir());
-        for link in ["app/vendor", "-x/vendor"] {
-            let metadata = fs::symlink_metadata(worktree.join(link));
-            assert!(
-                metadata.is_ok_and(|metadata| metadata.is_symlink()),
-                "{link}"
-            );
-        }
-        // Родителя `frontend` в просмотре нет - ссылка не кладётся.
-        assert!(!worktree.join("frontend").exists());
-    }
-
-    #[test]
     fn slug_is_a_single_name_and_differs_for_different_sources() {
         assert!(safe_name("/home/u/code/pepe").starts_with("home_u_code_pepe-"));
         assert!(
@@ -1024,36 +846,6 @@ mod tests {
         assert_ne!(safe_name("feature/x"), safe_name("feature_x"));
         assert_eq!(safe_name("feature/x"), safe_name("feature/x"));
         assert!(!safe_name("ветка").contains('в'));
-    }
-
-    #[test]
-    fn dependency_link_stays_inside_the_review() {
-        let root = crate::infra::util::TempDir::new("review-outside");
-        let (project, worktree) = (root.join("project"), root.join("view"));
-        fs::create_dir_all(project.join("frontend/node_modules")).unwrap();
-        fs::write(project.join(".gitignore"), "node_modules/\n").unwrap();
-        git::run(&project, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
-        fs::create_dir_all(&worktree).unwrap();
-        fs::create_dir(root.join("outside")).unwrap();
-        crate::platform::symlink(root.join("outside"), worktree.join("frontend")).unwrap();
-        link_dependencies(&project, &worktree);
-        assert_eq!(fs::read_dir(root.join("outside")).unwrap().count(), 0);
-    }
-
-    /// Проект открыт из подкаталога глубже, чем обходится репозиторий от корня.
-    #[test]
-    fn dependencies_of_a_deep_project_are_linked() {
-        let root = crate::infra::util::TempDir::new("review-deep");
-        let root = fs::canonicalize(&root).unwrap();
-        let (top, worktree) = (root.join("project"), root.join("view"));
-        let project = top.join("a/b/c");
-        fs::create_dir_all(project.join("vendor")).unwrap();
-        fs::write(top.join(".gitignore"), "vendor/\n").unwrap();
-        git::run(&top, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
-        fs::create_dir_all(worktree.join("a/b/c")).unwrap();
-        link_dependencies(&project, &worktree);
-        let link = fs::read_link(worktree.join("a/b/c/vendor"));
-        assert_eq!(link.unwrap(), project.join("vendor"));
     }
 
     #[test]

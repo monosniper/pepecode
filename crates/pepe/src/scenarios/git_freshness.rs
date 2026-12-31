@@ -75,7 +75,7 @@ fn set_prepared(h: &Harness, request: PreparedRequest) {
 }
 
 /// Добавляет в запрос на сервере коммит с файлами `files`; копия просмотра не меняется.
-fn push(h: &Harness, files: &[(&str, &str)]) {
+pub fn push(h: &Harness, files: &[(&str, &str)]) {
     let server: PathBuf = h.state_file("сервер");
     let run = |directory: &PathBuf, arguments: &[&str]| {
         let output = git_command(directory, arguments).output().unwrap();

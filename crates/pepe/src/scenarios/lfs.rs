@@ -3,7 +3,10 @@
 
 use pepe_lib::{infra::util::size, platform::requirements::Installable};
 use pepe_ui::{
-    draw::parts::{LfsButton, Tone, ViewerSpot},
+    draw::{
+        layout::MIN_PANE_HEIGHT,
+        parts::{LfsButton, Tone, ViewerSpot},
+    },
     text::{Phrase, UiText, Wording, shown, t},
 };
 
@@ -19,7 +22,7 @@ use crate::{
     exec::{
         ComponentId,
         input::{Button, CursorIcon, HitSpot},
-        view::{AreaId, AreaKey, PointerTarget},
+        view::{AreaId, AreaKey, Point, PointerTarget, Tooltip},
     },
     files::view::TREE,
     popup::view::Dialog,
@@ -136,6 +139,50 @@ fn pointer_opens_as_a_stub_whatever_the_file_is() {
         h.open("a.txt", false);
         h.settle();
         assert_eq!(content(h, "a.txt"), None);
+    });
+}
+
+/// В самой низкой панели кнопка заглушки видна целиком и нажимается, а обрезанное пояснение
+/// показывает подсказка.
+#[test]
+fn button_of_the_stub_fits_the_lowest_pane() {
+    both_repo(FILES, |h| {
+        let name = "img/empty.png";
+        h.open(name, false);
+        h.settle();
+        let area = viewer(h, name);
+        let place_of = |h: &Harness| h.exec.views().place(&area).expect("заглушка видна").1.rect;
+        h.resize(900.0, 800.0);
+        let around = 800.0 - place_of(h).height;
+        // Полоса просмотра занимает 36 точек, вкладки над ней - ещё 36.
+        let lowest = f64::from(MIN_PANE_HEIGHT) - 36.0;
+        for height in [lowest, 120.0, 150.0, 180.0, 210.0, 240.0] {
+            h.resize(900.0, around + height);
+            assert_eq!(place_of(h).height, height);
+            let place = place_of(h);
+            let rows = h.rows(&area);
+            let label = t(UiText::LfsDownload);
+            let (button, _) = (rows.iter()).find(|(_, text)| text == label).unwrap();
+            assert!(button.y >= place.y && button.y + button.height <= place.y + height);
+            assert!(shows(h, &area, t(UiText::LfsMissingTitle)), "{height}");
+        }
+        // В узкой и низкой панели пояснению мало строки: целиком оно в подсказке.
+        h.resize(560.0, around + lowest);
+        let rows = h.rows(&area);
+        let (detail, _) = (rows.iter())
+            .find(|(_, text)| text.starts_with("на диске") && text.ends_with('…'))
+            .unwrap_or_else(|| panic!("{rows:?}"));
+        h.exec.move_pointer(Point {
+            x: detail.x + detail.width / 2.0,
+            y: detail.y + detail.height / 2.0,
+        });
+        h.wait(2000);
+        let tooltip = h.see::<Tooltip>(&()).unwrap().as_ref().expect("подсказка");
+        assert!(format!("{tooltip:?}").contains("PNG"), "{tooltip:?}");
+        h.resize(900.0, around + lowest);
+        click(h, name, UiText::LfsDownload);
+        h.settle();
+        assert_eq!(pulls(h).len(), 1);
     });
 }
 
