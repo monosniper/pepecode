@@ -29,6 +29,7 @@ pub enum TitleButton {
     Branch,
     OpenRequest,
     CloseRequest,
+    RefreshRequest,
     Minimize,
     Maximize,
     Close,
@@ -78,6 +79,10 @@ pub struct RequestHeading<'a> {
     pub title: &'a str,
     /// Какая ветка в какую идёт.
     pub branches: &'a str,
+    /// Надпись кнопки, которая проверяет запрос или показывает его новые коммиты.
+    pub refresh_label: &'a str,
+    /// На сервере есть коммиты, которые не показаны.
+    pub has_unseen_commits: bool,
 }
 
 impl Heading<'_> {
@@ -143,21 +148,26 @@ impl TitleBarLayout {
         2.0 * PAD * scale + Size::S16.width(scale) + texts
     }
 
-    /// Левый и правый край кнопки проекта, кнопки ветки или плашки запроса и кнопки, которая
-    /// открывает или закрывает запрос, в заголовке шириной `width`. Если кнопки нет, её края
-    /// совпадают. Кнопки не заходят на кнопки окна: длинным именам достаётся поровну, а короткое
-    /// место уступает. `measure` измеряет ширину текста начертанием.
+    /// Левый и правый край кнопки проекта, кнопки ветки или плашки запроса, кнопки, которая
+    /// открывает или закрывает запрос, и кнопки, которая его обновляет, в заголовке шириной `width`.
+    /// Если кнопки нет, её края совпадают. Кнопки не заходят на кнопки окна: длинным именам
+    /// достаётся поровну, а короткое место уступает. Кнопка обновления стоит между плашкой запроса и
+    /// его закрытием, а если с ней плашке не хватает места, её нет. `measure` измеряет ширину текста
+    /// начертанием.
     pub fn button_edges(
         measure: &mut dyn FnMut(Face, &str) -> f32,
         (width, scale): (usize, f32),
         heading: Heading,
-    ) -> [(f32, f32); 3] {
+    ) -> [(f32, f32); 4] {
         let left = LEFT * scale;
         let window_left = window_center(0, width, scale) - WINDOW_BUTTON_SIZE / 2.0 * scale;
         let room = window_left - left - 2.0 * GAP * scale;
-        let request_button = heading.request_label().map_or(0.0, |label| {
-            (2.0 * PAD + 2.0 * GAP) * scale + Size::S16.width(scale) + measure(Face::Body, t(label))
-        });
+        let mut text_button = |label: &str| {
+            (2.0 * PAD + 2.0 * GAP) * scale + Size::S16.width(scale) + measure(Face::Body, label)
+        };
+        let request_button = (heading.request_label()).map_or(0.0, |label| text_button(t(label)));
+        let refresh_button =
+            (heading.request).map_or(0.0, |request| text_button(request.refresh_label));
         let icons_widths = Self::icons_widths(scale);
         let mut full_width = |face, name: &str, icons_width: f32| match name {
             "" => 0.0,
@@ -189,12 +199,25 @@ impl TitleBarLayout {
             width if width > min_width => width,
             _ => 0.0,
         };
+        let names_widths = |names_room: f32| {
+            let project_room = (names_room - branch_full).max(names_room / 2.0);
+            let project_width = fitted_width(project_full, icons_widths[0], project_room);
+            let branch_room = names_room - project_width;
+
+            (
+                project_width,
+                fitted_width(branch_full, branch_least, branch_room),
+            )
+        };
         let names_room = room - request_button;
-        let project_room = (names_room - branch_full).max(names_room / 2.0);
-        let project_width = fitted_width(project_full, icons_widths[0], project_room);
-        let branch_width = fitted_width(branch_full, branch_least, names_room - project_width);
+        let (widths, refresh_width) = match names_widths(names_room - refresh_button) {
+            (_, 0.0) => (names_widths(names_room), 0.0),
+            widths => (widths, refresh_button),
+        };
+        let (project_width, branch_width) = widths;
         let branch_left = left + project_width + GAP * scale;
-        let request_left = branch_left + branch_width;
+        let refresh_left = branch_left + branch_width;
+        let request_left = refresh_left + refresh_width;
         // Без имени ветки или запроса его кнопка непонятна.
         let request_width = if branch_width > 0.0 {
             request_button
@@ -206,6 +229,7 @@ impl TitleBarLayout {
             (left, left + project_width),
             (branch_left, branch_left + branch_width),
             (request_left, request_left + request_width),
+            (refresh_left, refresh_left + refresh_width),
         ]
     }
 }
@@ -238,10 +262,47 @@ mod tests {
         let least = TitleBarLayout::icons_widths(1.0)[1] + marks_width;
         for width in 100..1000 {
             let measure = &mut |_, text: &str| 10.0 * text.chars().count() as f32;
-            let [_, (left, right), _] =
+            let [_, (left, right), ..] =
                 TitleBarLayout::button_edges(measure, (width, 1.0), heading);
             assert!(left == right || right - left > least, "{width}");
         }
+    }
+
+    /// Кнопка обновления стоит между плашкой запроса и его закрытием. В тесном заголовке её нет, а
+    /// закрыть запрос можно и там, где для неё нет места.
+    #[test]
+    fn refresh_button_gives_way_to_the_request() {
+        let edges = |width: usize, refresh_label: &str| {
+            let heading = Heading {
+                project: "проект",
+                branch: "",
+                is_switching: false,
+                marks: &[],
+                request: Some(RequestHeading {
+                    number: "!4812",
+                    title: "название",
+                    branches: "ветка → trunk",
+                    refresh_label,
+                    has_unseen_commits: false,
+                }),
+            };
+            let measure = &mut |_, text: &str| 10.0 * text.chars().count() as f32;
+
+            TitleBarLayout::button_edges(measure, (width, 1.0), heading)
+        };
+        let is_shown = |edges: (f32, f32)| edges.1 > edges.0;
+        let label = "Обновить MR";
+        let mut narrow_count = 0;
+        for width in 100..1500 {
+            let [_, request, close, refresh] = edges(width, label);
+            let window_left = window_center(0, width, 1.0) - WINDOW_BUTTON_SIZE / 2.0;
+            assert!(!is_shown(close) || close.1 < window_left, "{width}");
+            assert_eq!((request.1, refresh.1), (refresh.0, close.0), "{width}");
+            assert!(!is_shown(refresh) || is_shown(close), "{width}");
+            narrow_count += usize::from(is_shown(close) && !is_shown(refresh));
+        }
+        assert!(narrow_count > 0);
+        assert!(is_shown(edges(1400, label)[3]));
     }
 
     #[test]
@@ -262,7 +323,7 @@ mod tests {
         for (project, branch) in [(short, &*long), (&*long, short), (&long, &long)] {
             let wide_edges = edges(4000, project, branch);
             for width in 100..1000 {
-                let [project_edges, branch_edges, request_edges] = edges(width, project, branch);
+                let [project_edges, branch_edges, request_edges, _] = edges(width, project, branch);
                 let window_left = window_center(0, width, 1.0) - WINDOW_BUTTON_SIZE / 2.0;
                 assert!(branch_edges.1 < window_left || branch_edges.0 == branch_edges.1);
                 assert!(project_edges.1 < window_left || project_edges.0 == project_edges.1);

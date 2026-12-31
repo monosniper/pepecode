@@ -113,12 +113,11 @@ fn parse_review(text: &[u8], opened_review: &OpenedReview, system: &dyn System) 
     let text = &moved(text, root, &opened_review.root);
     let word = |kind: &str| std::str::from_utf8(values(text, kind).next()?).ok();
     let mut session = parse_session(text, system);
-    let mut changed_tabs: BTreeSet<PathBuf> = (values(text, CHANGED_LINE))
-        .map(|path| os_str(path).into())
-        .collect();
     if let Some(old_head) = word(HEAD_LINE).filter(|head| *head != opened_review.head) {
         follow_head(&mut session, (opened_review, old_head), system);
-        drop_left_files(&mut session, (opened_review, &mut changed_tabs), system);
+        let changed_tabs = values(text, CHANGED_LINE).map(|path| os_str(path).into());
+        let changed_tabs = changed_tabs.collect();
+        drop_left_files(&mut session, (opened_review, &changed_tabs), system);
     }
     choose_shown(&mut session);
     let has_list = text
@@ -135,7 +134,6 @@ fn parse_review(text: &[u8], opened_review: &OpenedReview, system: &dyn System) 
             (panel == Some(name) && !session.panel_collapsed).then_some(view)
         }),
         collapsed_folders: has_list.then(|| collapsed_folders.collect()),
-        changed_tabs,
         unfolded: Arc::new(
             values(text, UNFOLDED_LINE)
                 .filter_map(unfolded_line)
@@ -192,7 +190,7 @@ fn follow_head(
 /// Убирает вкладки файлов, которые запрос больше не меняет. Удалённых среди вкладок уже нет.
 fn drop_left_files(
     session: &mut SavedSession,
-    (opened_review, changed_tabs): (&OpenedReview, &mut BTreeSet<PathBuf>),
+    (opened_review, changed_tabs): (&OpenedReview, &BTreeSet<PathBuf>),
     system: &dyn System,
 ) {
     let OpenedReview {
@@ -206,7 +204,6 @@ fn drop_left_files(
         pane.tabs.retain(|path| !is_left(path));
     }
     session.unavailable_tabs.retain(|(_, path)| !is_left(path));
-    changed_tabs.retain(|path| files.contains(path));
 }
 
 /// Показанной вкладки могло не стать: показывает вместо неё первую в той же панели.

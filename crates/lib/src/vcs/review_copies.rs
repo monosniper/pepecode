@@ -166,15 +166,18 @@ fn choose(directory: &Path, request: &str) -> Result<ReviewCopy, Failure> {
     (chosen.map(|free| free.copy)).ok_or(UiText::AllReviewsBusy.into())
 }
 
-/// Раскладывает запрос в копии просмотра и возвращает её. `current` - копия, которую это окно уже
+/// Раскладывает запрос в копии просмотра, возвращает её и убирает забытое прежними просмотрами.
+/// `current` - копия, которую это окно уже
 /// занимает: если она того же репозитория, переключается она.
 pub fn lay_out(
     request: &PreparedRequest,
     current: Option<Arc<ReviewCopy>>,
 ) -> Result<Arc<ReviewCopy>, Failure> {
     let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
+    let copy = lay_out_in(&cache, request, current)?;
+    remove_forgotten(&cache, &request.repository);
 
-    lay_out_in(&cache, request, current)
+    Ok(copy)
 }
 
 fn lay_out_in(

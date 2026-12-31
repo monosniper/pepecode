@@ -47,16 +47,43 @@ enum Step {
     Refresh,
 }
 
+impl Step {
+    fn slot(self) -> RequestSlot {
+        match self {
+            Step::Head => HEAD,
+            Step::NewCommits => NEW_COMMITS,
+            Step::Refresh => REFRESHED,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Freshness {
     /// Когда спросить сервер; `None` - окно без фокуса, запроса нет или его уже спрашивают.
     pub(super) next_check: Option<Instant>,
     step: Option<Step>,
-    /// Обновить запрос просил пользователь: ход и итог видны.
+    /// Проверить запрос просил пользователь: итог проверки сказан, каким бы он ни был.
+    is_check_asked: bool,
+    /// Обновить запрос просили, пока скачивались коммиты: он обновится следом.
     is_refresh_asked: bool,
-    /// Голова запроса, о которой уже сказано: второй раз о ней не говорят, даже если уведомление
-    /// закрыли.
-    announced_head: Option<String>,
+}
+
+impl Freshness {
+    /// Важность идущей проверки.
+    fn check_rank(&self) -> WorkRank {
+        match self.is_check_asked {
+            true => WorkRank::Requested,
+            false => WorkRank::Background,
+        }
+    }
+}
+
+/// Коммиты запроса, которые есть на сервере, но не показаны.
+pub(super) struct UnseenCommits {
+    /// Последний из них. О той же голове второй раз не говорят, даже если уведомление закрыли.
+    head: String,
+    /// Сколько их; ноль - прежние убрали или заменили.
+    pub(super) count: usize,
 }
 
 /// Скачивает новые коммиты запроса, не меняя копии просмотра, где он стоит на `old_head`.
@@ -94,22 +121,48 @@ impl Vcs {
         if !self.focused || self.freshness.step.is_some() {
             return;
         }
+        self.start_check(cx);
+    }
+
+    fn start_check(&mut self, cx: &mut Cx<Self>) {
         let Some(request) = self.opened_link() else {
             return;
         };
+        self.freshness.next_check = None;
         self.freshness.step = Some(Step::Head);
         let (root, gitlab) = self.request_place(cx);
         let query = Query::new(WorkQueue::Programs, move |system| {
             system.request_head(Some(&root), &request, &gitlab)
         });
-        cx.query(query.in_slot(HEAD), VcsMsg::RequestHeadReceived);
+        let query = query
+            .in_slot(HEAD)
+            .shown(UiText::WorkCheckingRequest, self.freshness.check_rank());
+        cx.query(query, VcsMsg::RequestHeadReceived);
     }
 
     fn opened_link(&self) -> Option<MergeRequest> {
         parse_merge_request(&self.review()?.request.link)
     }
 
-    /// Пришёл последний коммит запроса на сервере. Без связи проверка молча ждёт следующего срока.
+    /// Проверка не удалась. Без просьбы она молча ждёт следующего срока.
+    fn check_refused(&mut self, failure: Failure, cx: &mut Cx<Self>) {
+        debug_log!("git", "запрос не проверен: {failure}");
+        if std::mem::take(&mut self.freshness.is_check_asked) {
+            cx.tell_failure(
+                UiText::WorkCheckingRequest,
+                failure.of(UiText::RequestNotRefreshed),
+            );
+        }
+    }
+
+    /// Проверка кончилась ничем: об этом сказано, только если её просили.
+    fn nothing_new(&mut self, number: u64, cx: &mut Cx<Self>) {
+        if std::mem::take(&mut self.freshness.is_check_asked) {
+            cx.tell(UiText::WorkCheckingRequest, Phrase::RequestIsFresh(number));
+        }
+    }
+
+    /// Пришёл последний коммит запроса на сервере.
     pub(super) fn request_head_received(
         &mut self,
         answer: Answer<Result<RequestHead, InfoRefusal>>,
@@ -120,36 +173,58 @@ impl Vcs {
         let head = match answer {
             Answer::Cached(Ok(head)) | Answer::Fresh(Ok(head)) => head,
             Answer::Cached(Err(refusal)) | Answer::Fresh(Err(refusal)) => {
-                debug_log!("git", "запрос не проверен: {refusal:?}");
+                let failure = match refusal {
+                    InfoRefusal::NoAccess => UiText::RequestNoAccess.into(),
+                    InfoRefusal::NoConnection => UiText::NoServerConnection.into(),
+                    InfoRefusal::Other(failure) => failure,
+                };
 
-                return;
+                return self.check_refused(failure, cx);
             }
-            Answer::Failed => return,
+            Answer::Failed => return self.check_refused(UiText::InternalError.into(), cx),
         };
-        if let Some(info) = &head.info {
-            self.show_fresh_title(info, cx);
-        }
-        let Some((request, old_head)) = self
-            .opened_link()
-            .zip(self.review().map(|review| review.request.head.clone()))
-        else {
+        let Some((request, review)) = self.opened_link().zip(self.review()) else {
             return;
         };
-        if head.commit == old_head {
-            // Новые коммиты с сервера убрали.
-            return self.forget_new_commits(cx);
+        let shown_request = review.request.clone();
+        let is_known = (review.unseen_commits.as_ref()).is_some_and(|it| it.head == head.commit);
+        let is_same_head = head.commit == shown_request.head;
+        let is_other_target =
+            (head.info.as_ref()).is_some_and(|info| info.target != shown_request.info.target);
+        let is_base_outdated =
+            is_same_head && is_other_target && self.takes_fresh_base(&shown_request);
+        if let Some(info) = head.info.as_ref().filter(|_| !is_base_outdated) {
+            self.show_fresh_title(info, cx);
         }
-        let is_announced = self.freshness.announced_head.as_ref() == Some(&head.commit);
-        if is_announced || !self.focused {
+        if is_same_head {
+            // Новые коммиты с сервера убрали.
+            self.forget_unseen_commits(cx);
+            if !is_base_outdated {
+                return self.nothing_new(shown_request.number, cx);
+            }
+        }
+        if is_known || !(self.focused || self.freshness.is_check_asked) {
+            self.freshness.is_check_asked = false;
+
             return;
         }
         self.freshness.step = Some(Step::NewCommits);
         self.freshness.next_check = None;
         let (root, _) = self.request_place(cx);
         let query = Query::new(WorkQueue::Git, move |system| {
-            download_new_commits(system, (&root, &request), head.info, &old_head)
+            download_new_commits(system, (&root, &request), head.info, &shown_request.head)
         });
-        cx.query(query.in_slot(NEW_COMMITS), VcsMsg::NewCommitsReceived);
+        let query = query
+            .in_slot(NEW_COMMITS)
+            .shown(UiText::WorkCheckingRequest, self.freshness.check_rank());
+        cx.query(query, VcsMsg::NewCommitsReceived);
+    }
+
+    /// Считать ли изменения запроса `shown_request` от другой ветки, если её назвал сервер, а голова
+    /// прежняя. Скачанный без ответа GitLab посчитан от основной ветки наугад, поэтому поправляется
+    /// сам; ветку, которую сменили потом, показывает только просьба.
+    fn takes_fresh_base(&self, shown_request: &PreparedRequest) -> bool {
+        self.freshness.is_check_asked || shown_request.info.source.is_empty()
     }
 
     /// Название запроса на сервере сменили. Другая ветка, в которую он идёт, меняет и его файлы,
@@ -183,74 +258,97 @@ impl Vcs {
             return self.refresh_request(cx);
         }
         self.schedule_check(cx);
-        let new_commits = match answer {
-            Answer::Cached(Ok(new_commits)) | Answer::Fresh(Ok(new_commits)) => new_commits,
-            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
-                debug_log!("git", "новые коммиты не скачаны: {error}");
-
-                return;
-            }
-            Answer::Failed => return,
-        };
         let NewCommits {
             request,
             count,
             last,
-        } = new_commits;
+        } = match answer {
+            Answer::Cached(Ok(new_commits)) | Answer::Fresh(Ok(new_commits)) => new_commits,
+            Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
+                return self.check_refused(error, cx);
+            }
+            Answer::Failed => return self.check_refused(UiText::InternalError.into(), cx),
+        };
+        let Some(shown_request) = self.review().map(|review| review.request.clone()) else {
+            return;
+        };
+        let number = request.number;
         // Ссылка запроса на сервере отстаёт от ответа GitLab: скачанное бывает и прежним.
-        let is_shown = |review: &super::Review| review.request.head == request.head;
-        let is_announced = self.freshness.announced_head.as_ref() == Some(&request.head);
-        if is_announced || self.review().is_none_or(is_shown) {
+        if request.head == shown_request.head {
+            if request == shown_request || !self.takes_fresh_base(&shown_request) {
+                return self.nothing_new(number, cx);
+            }
+            self.freshness.is_check_asked = false;
+
+            return self.show_fresh_request(request, cx);
+        }
+        self.freshness.is_check_asked = false;
+        let Some(review) = self.review.get_mut(&(), cx) else {
+            return;
+        };
+        let head = request.head;
+        if (review.unseen_commits.as_ref()).is_some_and(|it| it.head == head) {
             return;
         }
-        self.freshness.announced_head = Some(request.head);
-        let number = request.number;
+        review.unseen_commits = Some(UnseenCommits { head, count });
         let commits = Phrase::NewCommits { number, count };
         let text = Wording::from(commits).because(Phrase::CommitSubject(shown(last)));
         let notice = Notice::new(origin(UiText::RequestCommits), Tone::Plain, text);
-        self.offer(notice, vec![Offer::RefreshRequest], cx);
+        self.offer(notice, vec![Offer::RefreshRequest, Offer::KeepRequest], cx);
     }
 
-    /// Обновляет открытый запрос по просьбе пользователя. Начатое скачивание сначала кончается.
+    /// Пользователь просит свежее состояние запроса. Уже известные коммиты показываются, а если о
+    /// них не известно, сервер спрашивают сразу. Начатое скачивание сначала кончается.
     pub(super) fn ask_refresh(&mut self, cx: &mut Cx<Self>) {
-        if self.review().is_none() {
+        let Some(review) = self.review() else {
             return;
-        }
-        self.freshness.is_refresh_asked = true;
+        };
+        let has_unseen_commits = review.unseen_commits.is_some();
         self.withdraw(UiText::WorkViewing, cx);
-        self.forget_new_commits(cx);
-        let (label, rank) = (UiText::WorkViewing, WorkRank::Requested);
         match self.freshness.step {
-            Some(Step::NewCommits) => cx.show_query(NEW_COMMITS, label, rank),
-            Some(Step::Refresh) => cx.show_query(REFRESHED, label, rank),
-            Some(Step::Head) | None => self.refresh_request(cx),
+            Some(Step::Refresh) => {}
+            Some(Step::NewCommits) if has_unseen_commits => {
+                self.freshness.is_refresh_asked = true;
+                self.withdraw(UiText::RequestCommits, cx);
+                cx.show_query(NEW_COMMITS, UiText::WorkViewing, WorkRank::Requested);
+            }
+            _ if has_unseen_commits => self.refresh_request(cx),
+            step => {
+                self.freshness.is_check_asked = true;
+                let rank = self.freshness.check_rank();
+                match step {
+                    Some(step) => cx.show_query(step.slot(), UiText::WorkCheckingRequest, rank),
+                    None => self.start_check(cx),
+                }
+            }
         }
     }
 
     /// Скачивает свежее состояние открытого запроса и показывает его.
-    pub(super) fn refresh_request(&mut self, cx: &mut Cx<Self>) {
+    fn refresh_request(&mut self, cx: &mut Cx<Self>) {
         let review = self.review().map(|review| Arc::clone(&review.copy));
         let Some((copy, request)) = review.zip(self.opened_link()) else {
             return;
         };
         cx.cancel(HEAD);
-        self.freshness.step = Some(Step::Refresh);
-        self.freshness.next_check = None;
+        self.withdraw(UiText::RequestCommits, cx);
+        self.freshness = Freshness {
+            step: Some(Step::Refresh),
+            ..Freshness::default()
+        };
         let (root, gitlab) = self.request_place(cx);
         let query = Query::new(WorkQueue::Git, move |system| {
             let info = system.request_info(&request, &gitlab, &|| {});
 
             system.refresh_request(Some(&root), &request, info.ok().flatten(), &copy)
         });
-        let query = match self.freshness.is_refresh_asked {
-            true => query.shown(UiText::WorkViewing, WorkRank::Requested),
-            false => query,
-        };
-        cx.query(query.in_slot(REFRESHED), VcsMsg::RequestRefreshed);
+        let query = query
+            .in_slot(REFRESHED)
+            .shown(UiText::WorkViewing, WorkRank::Requested);
+        cx.query(query, VcsMsg::RequestRefreshed);
     }
 
-    /// Пришло свежее состояние открытого запроса. Без связи остаётся прежнее, и об этом сказано,
-    /// только если обновить просили.
+    /// Пришло свежее состояние открытого запроса. После отказа остаётся прежнее.
     pub(super) fn request_refreshed(
         &mut self,
         answer: Answer<Result<PreparedRequest, Failure>>,
@@ -258,17 +356,15 @@ impl Vcs {
     ) {
         self.freshness.step = None;
         self.schedule_check(cx);
-        let is_asked = std::mem::take(&mut self.freshness.is_refresh_asked);
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,
             Answer::Failed => Err(UiText::InternalError.into()),
         };
         let fresh = match result {
             Ok(fresh) => fresh,
-            Err(error) if is_asked => {
+            Err(error) => {
                 return self.tell_request_refusal(error.of(UiText::RequestNotRefreshed), cx);
             }
-            Err(_) => return,
         };
         let Some(old) = self.review().map(|review| review.request.clone()) else {
             return;
@@ -276,25 +372,32 @@ impl Vcs {
         if old.link != fresh.link {
             return;
         }
-        self.forget_new_commits(cx);
-        self.remember_request(&fresh, cx);
-        if is_asked && old == fresh {
+        if old == fresh {
             cx.tell(UiText::WorkViewing, Phrase::RequestIsFresh(fresh.number));
         }
+        self.show_fresh_request(fresh, cx);
+    }
+
+    /// Показывает свежее состояние `fresh` открытого запроса: копия просмотра уже на его голове.
+    fn show_fresh_request(&mut self, fresh: PreparedRequest, cx: &mut Cx<Self>) {
+        self.forget_unseen_commits(cx);
+        self.remember_request(&fresh, cx);
         let new = fresh.head.clone();
-        let closes_left_files = !is_asked && old.head != new;
-        self.closes_left_files |= closes_left_files;
-        if let Some(review) = self.review.get_mut(&(), cx) {
-            review.request = fresh;
-            review.is_read &= !closes_left_files;
-        }
-        self.files_replaced(old.head, new, cx);
+        let Some(review) = self.review.get_mut(&(), cx) else {
+            return;
+        };
+        let old = std::mem::replace(&mut review.request, fresh).head;
+        self.files_replaced(old, new, cx);
         self.review_changed(cx);
     }
 
-    /// О новых коммитах больше не сказано: показаны они сами или их не стало.
-    pub(super) fn forget_new_commits(&mut self, cx: &mut Cx<Self>) {
-        self.freshness.announced_head = None;
+    /// Новых коммитов больше нет: показаны они сами или их не стало.
+    fn forget_unseen_commits(&mut self, cx: &mut Cx<Self>) {
+        if (self.review()).is_some_and(|review| review.unseen_commits.is_some())
+            && let Some(review) = self.review.get_mut(&(), cx)
+        {
+            review.unseen_commits = None;
+        }
         self.withdraw(UiText::RequestCommits, cx);
     }
 
@@ -304,7 +407,7 @@ impl Vcs {
             cx.cancel(slot);
         }
         self.freshness = Freshness::default();
-        (self.closes_left_files, self.awaited_file) = (false, None);
-        self.forget_new_commits(cx);
+        self.awaited_file = None;
+        self.forget_unseen_commits(cx);
     }
 }

@@ -24,8 +24,8 @@ pub struct TitleBar<'a> {
 type TitlePicture<'a> = (usize, &'a Arc<[u32]>);
 
 impl TitleBar<'_> {
-    /// Левый и правый край кнопок проекта и ветки, считая от левого края заголовка.
-    pub fn button_edges(&self) -> [(f32, f32); 3] {
+    /// Левый и правый край кнопок слева, считая от левого края заголовка.
+    pub fn button_edges(&self) -> [(f32, f32); 4] {
         let scale = self.style.scale;
         let mut measure = |face, text: &str| self.fonts.width(face, text, scale);
 
@@ -56,6 +56,7 @@ impl TitleBar<'_> {
             TitleButton::Project,
             TitleButton::Branch,
             request_button,
+            TitleButton::RefreshRequest,
         ]);
         let mut project_buttons =
             project_buttons.map(|((left, right), button)| (left, right, button));
@@ -78,7 +79,7 @@ impl TitleBar<'_> {
         out.part(self.area, |out| {
             let PixelRect { width, height, .. } = self.area;
             out.fill((0.0, width as f32), 0, height, self.style.theme.chrome);
-            let [project, branch, request] = self.button_edges();
+            let [project, branch, request, refresh] = self.button_edges();
             let mut backdrop = |edges: (f32, f32), is_shown: bool| {
                 if is_shown && edges.1 > edges.0 {
                     let vertical_span = TitleBarLayout::button(height, self.style.scale.ui);
@@ -95,6 +96,7 @@ impl TitleBar<'_> {
                 request,
                 is_enabled && hovered.is_some_and(|spot| request_spots.contains(&spot)),
             );
+            backdrop(refresh, hovered == Some(TitleButton::RefreshRequest));
             if project.1 > project.0 {
                 self.project(project, icon, out);
             }
@@ -106,6 +108,11 @@ impl TitleBar<'_> {
             }
             if request.1 > request.0 {
                 self.request_button(request, out);
+            }
+            if refresh.1 > refresh.0
+                && let Some(heading) = self.heading.request
+            {
+                self.refresh_button(refresh, heading, out);
             }
             self.window(hovered, out);
         });
@@ -233,23 +240,41 @@ impl TitleBar<'_> {
     }
 
     /// Кнопка "Открыть MR" или "Закрыть MR".
-    fn request_button(&self, (left, right): (f32, f32), out: &mut DrawList) {
+    fn request_button(&self, edges: (f32, f32), out: &mut DrawList) {
         let Some(label) = self.heading.request_label() else {
             return;
         };
-        let (style, height) = (self.style, self.area.height);
-        let scale = style.scale;
         let icon = match self.heading.request {
             Some(_) => Icon::X,
             None => Icon::Merge,
         };
+        self.text_button(edges, (icon, t(label)), self.button_color(), out);
+    }
+
+    /// Кнопка "Обновить MR"; когда есть что показать, она выделена цветом.
+    fn refresh_button(&self, edges: (f32, f32), heading: RequestHeading, out: &mut DrawList) {
+        let color = match heading.has_unseen_commits {
+            true => self.style.theme.info,
+            false => self.button_color(),
+        };
+        self.text_button(edges, (Icon::RotateCcw, heading.refresh_label), color, out);
+    }
+
+    /// Кнопка со значком и надписью.
+    fn text_button(
+        &self,
+        (left, right): (f32, f32),
+        (icon, label): (Icon, &str),
+        color: u32,
+        out: &mut DrawList,
+    ) {
+        let (scale, height) = (self.style.scale, self.area.height);
         let icon_left = left + TitleBarLayout::PAD * scale.ui;
         let icon_top = scale.icon_top(Size::S16, 0, height);
-        let color = self.button_color();
         out.icon(icon, Size::S16, (icon_left, icon_top), color);
         let text_left = icon_left + scale.icon(Size::S16) + TitleBarLayout::GAP * scale.ui;
         let text_right = right - TitleBarLayout::PAD * scale.ui;
-        self.write((Face::Body, t(label)), (text_left, text_right), color, out);
+        self.write((Face::Body, label), (text_left, text_right), color, out);
     }
 
     /// Круглые кнопки окна.

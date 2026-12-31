@@ -206,7 +206,8 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.works.push(WorkOp::Cancel { owner, slot });
     }
 
-    /// Показывает идущий запрос с местом `slot`, пока он не кончен, с подписью `label`.
+    /// Показывает идущий запрос с местом `slot`, пока он не кончен, с подписью `label`. У показанного
+    /// подпись и важность меняются.
     pub fn show_query(&mut self, slot: RequestSlot, label: UiText, rank: WorkRank) {
         panic_injection::checkpoint();
         let (owner, shown) = (C::ID, ShownQuery { label, rank });

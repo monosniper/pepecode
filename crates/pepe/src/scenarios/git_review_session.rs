@@ -19,6 +19,7 @@ use crate::{
     layout::view::WINDOW_BACKGROUND,
     panes::view::ShownFiles,
     session::view::SAVE_INTERVAL,
+    status::view::TOASTS_AREA,
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, LineGaps, Viewport},
@@ -396,7 +397,8 @@ fn request_with_a_new_head_keeps_what_is_left_of_it() {
     });
 }
 
-/// То же, но запрос открыт из недавних: сначала прежним, а новое скачалось уже потом.
+/// То же, но запрос открыт из недавних: сначала прежним, а новое показано, когда об этом попросили.
+/// Открытые вкладки остаются.
 #[test]
 fn request_refreshed_after_opening_keeps_what_is_left_of_it() {
     both_reviews(|h| {
@@ -417,7 +419,10 @@ fn request_refreshed_after_opening_keeps_what_is_left_of_it() {
             },
         );
         open_request(h, "48");
-        assert_eq!(h.tabs(), "!e.txt *a.txt|");
+        assert_eq!(h.tabs(), "!z.txt b.txt e.txt *a.txt|");
+        h.click_label(&TOASTS_AREA, t(UiText::Update));
+        h.settle();
+        assert_eq!(h.tabs(), "!z.txt b.txt e.txt *a.txt|");
         // Перечитанный файл держит курсор под прежним номером, и строки вокруг него видны.
         assert_eq!(place(h, "app/a.txt").0, 49);
         assert_eq!(folds(h), MOVED_FOLDS[1..]);

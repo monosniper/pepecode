@@ -127,9 +127,6 @@ pub struct Vcs {
     laid_out_request: Option<PreparedRequest>,
     /// Запрос только что открыли: его изменения ещё не показаны.
     has_unseen_review: bool,
-    /// Запрос обновился сразу после открытия: вкладки файлов, которых в нём больше нет, закроются,
-    /// когда придёт новый список.
-    closes_left_files: bool,
     /// Файл открытого запроса, который покажет сеанс: пока он не показан, панель запроса не следит
     /// за показанным.
     awaited_file: Option<String>,
@@ -833,7 +830,6 @@ impl Component for Vcs {
             pending_review: self.pending_review.take(),
             laid_out_request: self.laid_out_request.take(),
             has_unseen_review: self.has_unseen_review,
-            closes_left_files: self.closes_left_files,
             request_tabs: std::mem::take(&mut self.request_tabs),
             recent_requests: std::mem::take(&mut self.recent_requests),
             local_branches: std::mem::take(&mut self.local_branches),

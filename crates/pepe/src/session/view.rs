@@ -70,8 +70,6 @@ pub struct SavedReviewView {
     pub panel: Option<PanelView>,
     /// Директории, свёрнутые в списке файлов запроса; `None` - список не показывали.
     pub collapsed_folders: Option<BTreeSet<String>>,
-    /// Вкладки файлов, которые запрос менял.
-    pub changed_tabs: BTreeSet<PathBuf>,
     /// Развёрнутые строки файлов, чьё сравнение показывали.
     pub unfolded: Arc<BTreeMap<PathBuf, UnfoldedLinesView>>,
 }

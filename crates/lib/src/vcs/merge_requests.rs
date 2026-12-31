@@ -341,7 +341,7 @@ pub fn prepare(
 }
 
 /// Скачивает свежее состояние запроса, кладёт его в копию просмотра `copy`, если в ней всё ещё этот
-/// запрос, и убирает забытое прежними просмотрами.
+/// запрос.
 pub fn refresh(
     root: Option<&Path>,
     request: &MergeRequest,
@@ -350,9 +350,7 @@ pub fn refresh(
 ) -> Result<PreparedRequest, Failure> {
     let cache = crate::platform::cache().ok_or(UiText::NoCacheDir)?;
     let (repository, remote) = repository(root, request, &cache)?;
-    let result = fetch(&cache, (&repository, &remote), request, info);
-    review_copies::remove_forgotten(&cache, &repository);
-    let fresh = result?;
+    let fresh = fetch(&cache, (&repository, &remote), request, info)?;
     copy.show(&cache, &fresh, true)?;
 
     Ok(fresh)
