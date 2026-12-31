@@ -1,7 +1,11 @@
 //! Файлы с необычными именами: байты не из UTF-8, переводы строк, знаки направления письма.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
+use pepe_core::diff::ChangeKind;
 use pepe_lib::{
     infra::util::write_program,
     platform::os_str,
@@ -29,6 +33,10 @@ use crate::{
         view::{AreaId, AreaKey},
     },
     files::view::{FileDecorations, FileDecorationsView, TREE, panel_list_area},
+    texts::{
+        msg::{OpenParams, TextsMsg},
+        view::Decorations,
+    },
     vcs::view::Repository,
 };
 
@@ -244,5 +252,62 @@ fn hook_with_a_mask_finds_its_files() {
         h.type_in("правка");
         press(h, "Ctrl+Enter");
         assert_eq!(git_output(h, &["log", "-1", "--format=%s"]), "правка");
+    });
+}
+
+/// Имена, на которых текст файла из истории легко спутать с соседним или не найти.
+const READ_NAMES: [&[u8]; 4] = [b"a\nb.txt", b"\xff\xfe/\xd1\x84.txt", b"-n", b"f\r"];
+
+/// Коммитит в файлы `READ_NAMES` тексты, которые различаются первой строкой.
+fn commit_texts(h: &mut Harness) {
+    for (index, name) in READ_NAMES.iter().enumerate() {
+        let file = odd_path(name).on_disk(&h.path("")).unwrap();
+        fs::write(file, format!("файл {index}\nтекст\n")).unwrap();
+    }
+    git(h, &["commit", "-q", "-a", "-m", "тексты"]);
+    refresh(h);
+}
+
+/// Открывает файл `path` и отдаёт его путь на диске.
+fn open(h: &mut Harness, path: &RepoPath) -> PathBuf {
+    let file = path.on_disk(&h.path("")).unwrap();
+    let params = OpenParams {
+        show: true,
+        ..OpenParams::default()
+    };
+    h.exec.send(TextsMsg::Open {
+        path: file.clone(),
+        at: None,
+        params,
+    });
+    h.settle();
+
+    file
+}
+
+/// С прошлым коммитом сравнивается сам файл, а не сосед с похожим именем.
+#[test]
+fn text_is_compared_and_signed_by_its_own_history() {
+    odd_repo(|h| {
+        h.resize(1200.0, 900.0);
+        commit_texts(h);
+        press(h, "Ctrl+Alt+A");
+        for name in READ_NAMES {
+            let path = odd_path(name);
+            append(h, &path);
+            let file = open(h, &path);
+            refresh(h);
+            let decorations = h.see::<Decorations>(&(ComponentId::Changes, file.clone()));
+            let changes = (decorations.unwrap().line_changes.iter())
+                .map(|change| (change.kind(), change.new.clone()));
+            let expected = (ChangeKind::Added, 2..3);
+            assert_eq!(changes.collect::<Vec<_>>(), [expected], "{path:?}");
+            let authors = AreaKey {
+                component: ComponentId::Vcs,
+                area: AreaId::Blame(file),
+            };
+            let authors = words(h, &authors).concat();
+            assert!(authors.contains("М. Котова"), "{path:?}: {authors}");
+        }
     });
 }

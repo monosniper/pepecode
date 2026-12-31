@@ -8,7 +8,7 @@ use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     log,
     vcs::{
-        objects::Object,
+        objects::{Object, ObjectRef},
         remote::refusal,
         remotes::RemoteBranch,
         unfinished_update::{TreeChanges, progress, tree_changes, tree_changes_command},
@@ -59,7 +59,7 @@ fn changes_between(
 
 /// Начинается ли содержимое `whole` с содержимого `start`; оба названы хешами.
 fn is_start_of(system: &dyn System, root: &Path, start: &str, whole: &str) -> bool {
-    let read = |hash: &str| match system.git_object(root, hash) {
+    let read = |hash: &str| match system.git_object_ref(root, &ObjectRef::Blob(hash.to_owned())) {
         Ok(Object::Bytes(bytes)) => Some(bytes),
         _ => None,
     };
