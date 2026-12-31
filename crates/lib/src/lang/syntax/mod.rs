@@ -78,6 +78,13 @@ pub fn check_highlights(
     highlight_query(grammar, &highlight_sources(rules, grammar_highlights)).map(drop)
 }
 
+/// Какие правила языка проверены: подсветки или вставок.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RulesKind {
+    Highlights,
+    Injections,
+}
+
 /// Правила языка `language`, которые к грамматике `grammar` не подошли: чего редактор без них не
 /// возьмёт и почему. Подсветка тогда идёт по правилам самой грамматики, а вложенный текст остаётся
 /// как есть.
@@ -85,19 +92,19 @@ pub fn refused_rules(
     language: Language,
     grammar: &tree_sitter::Language,
     grammar_highlights: &str,
-) -> Vec<(&'static str, String)> {
+) -> Vec<(RulesKind, String)> {
     let Some(rules) = language.grammar() else {
         return Vec::new();
     };
     let [own_highlights, _] = highlight_sources(rules, grammar_highlights);
     let sources = [
-        ("подсветки", own_highlights),
-        ("вставок", injection_source(language, rules)),
+        (RulesKind::Highlights, own_highlights),
+        (RulesKind::Injections, injection_source(language, rules)),
     ];
-    let refusals = sources.into_iter().filter_map(|(name, source)| {
+    let refusals = sources.into_iter().filter_map(|(kind, source)| {
         let error = Query::new(grammar, &source).err()?;
 
-        Some((name, error.to_string()))
+        Some((kind, error.to_string()))
     });
 
     refusals.collect()

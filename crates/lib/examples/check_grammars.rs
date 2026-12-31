@@ -7,7 +7,7 @@ use std::{path::Path, process::ExitCode};
 
 use pepe_lib::lang::{
     grammars,
-    syntax::{Language, check_highlights, refused_rules},
+    syntax::{Language, RulesKind, check_highlights, refused_rules},
 };
 
 fn main() -> ExitCode {
@@ -37,6 +37,10 @@ fn main() -> ExitCode {
                     .collect();
                 for &language in languages.iter() {
                     for (kind, error) in refused_rules(language, &grammar, &rules) {
+                        let kind = match kind {
+                            RulesKind::Highlights => "подсветки",
+                            RulesKind::Injections => "вставок",
+                        };
                         eprintln!("{name}: свои правила {kind} {language:?} не взяты: {error}");
                     }
                 }
