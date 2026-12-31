@@ -196,21 +196,50 @@ pub fn running_programs() -> Vec<PathBuf> {
 }
 
 /// Аргументы процессов программы `name`, которые работают в каталоге `directory` или внутри него.
-/// `None` - система о процессах не рассказывает.
+/// Процесс программы с таким именем, о каталоге которого система не говорит (он чужой), тоже
+/// здесь. `None` - система о процессах не рассказывает.
 pub fn running_commands(name: &str, directory: &Path) -> Option<Vec<Vec<String>>> {
-    let processes = fs::read_dir("/proc").ok()?.flatten();
-    let commands = processes.filter_map(|process| {
-        let process = process.path();
-        let program = fs::read_link(process.join("exe")).ok()?;
-        let working_directory = fs::read_link(process.join("cwd")).ok()?;
-        if program.file_name()? != name || !working_directory.starts_with(directory) {
-            return None;
-        }
-        let command = fs::read(process.join("cmdline")).ok()?;
-        let command = String::from_utf8_lossy(&command);
+    commands_of(
+        Path::new("/proc"),
+        &|link| fs::read_link(link),
+        name,
+        directory,
+    )
+}
 
-        Some(command.split_terminator('\0').map(str::to_owned).collect())
-    });
+/// `running_commands` по каталогу процессов `processes`; ссылки в нём читает `read_link`.
+fn commands_of(
+    processes: &Path,
+    read_link: &dyn Fn(&Path) -> io::Result<PathBuf>,
+    name: &str,
+    directory: &Path,
+) -> Option<Vec<Vec<String>>> {
+    let is_hidden = |error: &io::Error| error.kind() == io::ErrorKind::PermissionDenied;
+    let commands = fs::read_dir(processes)
+        .ok()?
+        .flatten()
+        .filter_map(|process| {
+            let process = process.path();
+            let is_named = match read_link(&process.join("exe")) {
+                Ok(program) => program.file_name()? == name,
+                // Имя процесса видно и у чужого.
+                Err(error) if is_hidden(&error) => {
+                    fs::read_to_string(process.join("comm")).ok()?.trim_end() == name
+                }
+                Err(_) => return None,
+            };
+            let is_inside = match read_link(&process.join("cwd")) {
+                Ok(working_directory) => working_directory.starts_with(directory),
+                Err(error) => is_hidden(&error),
+            };
+            if !is_named || !is_inside {
+                return None;
+            }
+            let command = fs::read(process.join("cmdline")).unwrap_or_default();
+            let command = String::from_utf8_lossy(&command);
+
+            Some(command.split_terminator('\0').map(str::to_owned).collect())
+        });
 
     Some(commands.collect())
 }
@@ -646,6 +675,52 @@ mod tests {
         let mut script = Command::new("sh");
         script.args(["-c", "echo $$ > \"$1\"", "sh"]).arg(&file);
         panic!("{}", replace_process(&mut script));
+    }
+
+    /// О чужом процессе система не говорит ни программы, ни каталога: он на счету по имени.
+    #[test]
+    fn command_of_another_user_is_seen_by_its_name() {
+        let processes = crate::infra::util::TempDir::new("processes");
+        let project = Path::new("/проект");
+        let git = "/usr/bin/git";
+        let hidden = io::ErrorKind::PermissionDenied;
+        let gone = io::ErrorKind::NotFound;
+        type Link = Result<&'static str, io::ErrorKind>;
+        let known: [(&str, Link, Link, &str); 8] = [
+            ("1", Ok(git), Ok("/проект/src"), "git"),
+            ("2", Ok(git), Ok("/другой"), "git"),
+            ("3", Ok("/bin/sh"), Ok("/проект"), "sh"),
+            ("4", Err(hidden), Err(hidden), "git"),
+            ("5", Err(hidden), Err(hidden), "sshd"),
+            ("6", Ok(git), Err(hidden), "git"),
+            // Завершённый процесс, которого ещё не дождались.
+            ("7", Err(gone), Err(gone), "git"),
+            ("8", Err(hidden), Ok("/другой"), "git"),
+        ];
+        for (id, _, _, name) in &known {
+            fs::create_dir(processes.join(id)).unwrap();
+            fs::write(processes.join(id).join("comm"), format!("{name}\n")).unwrap();
+            fs::write(
+                processes.join(id).join("cmdline"),
+                format!("{name}\0{id}\0"),
+            )
+            .unwrap();
+        }
+        let read_link = |link: &Path| {
+            let id = link.parent().unwrap().file_name().unwrap();
+            let (_, program, directory, _) = known.iter().find(|it| id == it.0).unwrap();
+            let target = if link.ends_with("exe") {
+                program
+            } else {
+                directory
+            };
+
+            target.map(PathBuf::from).map_err(io::Error::from)
+        };
+        let commands = commands_of(&processes, &read_link, "git", project).unwrap();
+        let mut ids: Vec<&str> = commands.iter().map(|words| words[1].as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["1", "4", "6"]);
     }
 
     #[test]

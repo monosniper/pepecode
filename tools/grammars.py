@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -107,9 +108,10 @@ def build(name, source_path, temporary):
         parser = temporary / f"{name}.parser.c"
         decompress_brotli(source_path / "parser.c.br", parser)
     files = [str(parser)] + [str(source_path / "scanner.c")] * (source_path / "scanner.c").exists()
-    compiler = os.environ.get("CC", "cc")
-    shutil.which(compiler) or sys.exit(f"нужен компилятор C: программы {compiler} нет")
-    command = [compiler, *COMPILER_FLAGS, "-I", str(source_path), *files, "-o", str(temporary / f"{name}.so")]
+    # В CC бывает и обёртка с аргументами: `ccache gcc`.
+    compiler = shlex.split(os.environ.get("CC", "")) or ["cc"]
+    shutil.which(compiler[0]) or sys.exit(f"нужен компилятор C: программы {compiler[0]} нет")
+    command = [*compiler, *COMPILER_FLAGS, "-I", str(source_path), *files, "-o", str(temporary / f"{name}.so")]
     if subprocess.run(["nice", "-n", "15", *command]).returncode:
         sys.exit(f"грамматика {name} не собралась")
 

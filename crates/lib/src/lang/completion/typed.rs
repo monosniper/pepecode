@@ -88,17 +88,30 @@ pub fn word_before(line_before_caret: &str) -> usize {
 }
 
 /// Начал ли набранный текст `typed_text` обращение к члену: `->` или `::`, а при `allows_dot` ещё и
-/// точку после имени или скобки.
+/// точку после значения.
 pub fn is_member_access(line_before_caret: &str, typed_text: &str, allows_dot: bool) -> bool {
-    let is_name_end = |sign: char| sign.is_alphabetic() || sign == '_' || sign == ')';
     let is_arrow_or_colons = line_before_caret.ends_with("->") || line_before_caret.ends_with("::");
     let is_dot_access = allows_dot
         && line_before_caret
             .strip_suffix('.')
-            .is_some_and(|head| head.ends_with(is_name_end));
+            .is_some_and(ends_with_value);
 
     !typed_text.contains(|sign: char| sign.is_alphanumeric())
         && (is_arrow_or_colons || is_dot_access)
+}
+
+/// Кончается ли `text` тем, у чего бывают члены: именем, скобкой или номером поля (`pair.0`). За
+/// ними бывают знаки `?` и `!`. Просто число - не значение: точка за ним - часть дроби.
+fn ends_with_value(text: &str) -> bool {
+    let text = text.strip_suffix(['?', '!']).unwrap_or(text);
+    let word_start = text.trim_end_matches(is_word).len();
+    match text[word_start..].chars().next() {
+        None => text.ends_with([')', ']']),
+        Some(first_sign) if first_sign.is_numeric() => {
+            (text[..word_start].strip_suffix('.')).is_some_and(ends_with_value)
+        }
+        Some(_) => true,
+    }
 }
 
 /// Подходит ли вариант к набранному: буквы набранного идут в нём по порядку, начиная с первой буквы
@@ -180,7 +193,16 @@ mod tests {
         assert!(is_member_access("Foo::", ":", false));
         assert!(is_member_access("user.", ".", true));
         assert!(!is_member_access("user.", ".", false));
-        assert!(!is_member_access("1.", ".", true));
+        for value in [
+            "user1", "items[0]", "f()", "pair.0", "pair.0.1", "it?", "x1!", "_",
+        ] {
+            let line = format!("let a = {value}.");
+            assert!(is_member_access(&line, ".", true), "{line}");
+        }
+        for number in ["1", "10", "0x1f", "1.0", "a = ", "", "a +"] {
+            let line = format!("{number}.");
+            assert!(!is_member_access(&line, ".", true), "{line}");
+        }
         assert!(!is_member_access("$a -", "-", false));
     }
 }

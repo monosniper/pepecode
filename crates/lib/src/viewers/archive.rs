@@ -5,6 +5,7 @@
 
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Component, Path, PathBuf},
@@ -22,6 +23,7 @@ use crate::{
         process_log::ProcessLog,
         util::unfinished_dir,
     },
+    platform,
     text::{Phrase, UiText, shown, t},
 };
 
@@ -459,31 +461,30 @@ pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, Failure> {
 /// Директория для распаковки: лежит рядом с архивом и зовётся его именем без расширения. Если имя
 /// занято, к нему добавляется номер: `-2`, `-3`...
 pub fn target(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // Имя бывает не в UTF-8: его байты остаются прежними.
+    let name = platform::bytes(path.file_name().unwrap_or_default());
     let lowercase_name = name.to_ascii_lowercase();
     let endings = [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"];
     let stem_length = endings
         .iter()
-        .find(|ending| lowercase_name.ends_with(*ending))
+        .find(|ending| lowercase_name.ends_with(ending.as_bytes()))
         .map_or_else(
-            || name.rfind('.').unwrap_or(name.len()),
+            || (name.iter().rposition(|&byte| byte == b'.')).unwrap_or(name.len()),
             |ending| name.len() - ending.len(),
         );
     let stem = &name[..stem_length];
     let parent = path.parent().unwrap_or(Path::new("."));
-    let stem = if stem.is_empty() {
-        t(UiText::ArchiveStem)
-    } else {
-        stem
+    let stem = match stem.is_empty() {
+        true => OsString::from(t(UiText::ArchiveStem)),
+        false => platform::os_string(stem.to_vec()),
     };
-    let mut target = parent.join(stem);
+    let mut target = parent.join(&stem);
     let mut number = 2;
     // `exists` не увидел бы висячую ссылку, а имя она занимает.
     while target.symlink_metadata().is_ok() {
-        target = parent.join(format!("{stem}-{number}"));
+        let mut numbered_name = stem.clone();
+        numbered_name.push(format!("-{number}"));
+        target = parent.join(numbered_name);
         number += 1;
     }
 
@@ -492,11 +493,7 @@ pub fn target(path: &Path) -> PathBuf {
 
 /// Имя директории из `target` для кнопки распаковки. Обращается к диску, вызывать не из UI-потока.
 pub fn target_name(path: &Path) -> String {
-    let target = target(path);
-
-    target
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    crate::infra::util::name(&target(path))
 }
 
 /// Конец имени, под которым архив распаковывается.
@@ -906,6 +903,16 @@ mod tests {
         assert_eq!(target(&directory.join("a.b.zip")), directory.join("a.b"));
         assert_eq!(target(&directory.join("README")), directory.join("README"));
         assert_eq!(target(&directory.join(".zip")), directory.join("архив"));
+        let named = |bytes: &[u8]| directory.join(platform::os_str(bytes).unwrap());
+        assert_eq!(target(&named(b"\xe0\xf0\xf5.zip")), named(b"\xe0\xf0\xf5"));
+        // Занятое имя получает номер, и байты его тоже прежние.
+        let directory = crate::infra::util::TempDir::new("archive-odd-name");
+        let named = |bytes: &[u8]| directory.join(platform::os_str(bytes).unwrap());
+        fs::create_dir(named(b"\xe0\xf0\xf5")).unwrap();
+        assert_eq!(
+            target(&named(b"\xe0\xf0\xf5.zip")),
+            named(b"\xe0\xf0\xf5-2")
+        );
     }
 
     #[test]

@@ -508,13 +508,24 @@ mod tests {
             ("grep.lineNumber", "true"),
             ("grep.column", "true"),
             ("color.grep", "always"),
+            ("grep.fullName", "true"),
         ] {
             git(&["config", key, value]);
         }
-        fs::write(root.join("a.txt"), "x needle\n").unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/a.txt"), "x needle\n").unwrap();
         git(&["add", "-A"]);
-        let suggested = suggest_name((&root, &SearchScope::default()), "neddle", &|| false);
-        assert_eq!(suggested, Some("needle".into()));
+        let folder_scope = SearchScope {
+            directory: Some(ScopeDirectory {
+                path: "src".into(),
+                is_nested: false,
+            }),
+            ..SearchScope::default()
+        };
+        for scope in [SearchScope::default(), folder_scope] {
+            let suggested = suggest_name((&root, &scope), "neddle", &|| false);
+            assert_eq!(suggested, Some("needle".into()), "{scope:?}");
+        }
     }
 
     #[test]

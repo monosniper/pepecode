@@ -18,6 +18,8 @@ const MIN_TOKEN_LEN: usize = 8;
 /// экранированными: JSON лежит и внутри строк JSON.
 static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let patterns = [
+        // Схема с параметрами: секрет - в кавычках за именем параметра, бывает и не один.
+        r#"(?i)(authorization[\\"']*\s*[:=]\s*[\\"']*(?:token|oauth|digest|aws4-hmac-sha256)\s+)\w+\s*=[^\r\n]*"#,
         // Заголовок до конца строки: за словом `Bearer` стоит сам токен.
         r#"(?i)((?:authorization|(?:private|job|deploy)-token)[\\"']*\s*[:=]\s*[\\"']*)[^"'\\\r\n]+"#,
         r"(?i)(\bbearer\s+)[\w.~+/=-]+",
@@ -77,6 +79,9 @@ mod tests {
         for text in [
             "curl --header 'PRIVATE-TOKEN: Zx81secret'",
             "Authorization: Basic Zx81secret==",
+            r#"Authorization: Token token="Zx81secret", nonce="1""#,
+            r#"authorization: OAuth oauth_nonce="1", oauth_token="Zx81secret""#,
+            r#"curl -H 'Authorization: Digest username="u", response="Zx81secret"'"#,
             r#"{"Authorization":"Bearer Zx81secret"}"#,
             r#"{"message":"{\"authorization\": \"Bearer Zx81secret\"}"}"#,
             "нашёлся bearer Zx81secret",
