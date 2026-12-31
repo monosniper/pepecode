@@ -808,6 +808,7 @@ mod tests {
     use super::super::tests::window_area;
     use super::*;
     use crate::draw::{DEFAULT_STYLE, DrawList, label_check::check_labels};
+    use crate::keys::{KeyName, Mods, Shortcut, ShortcutLabels};
 
     const TEXT: &str = "изменён на диске; во вкладке несохранённые правки, и их можно записать \
         поверх или взять текст с диска вместо них.";
@@ -906,9 +907,17 @@ mod tests {
     #[test]
     fn buttons_stay_in_place_when_the_choice_moves() {
         let fonts = Fonts::new();
+        let enter = Shortcut {
+            mods: Mods::NONE,
+            key: KeyName::Enter,
+        };
+        let style = UiStyle {
+            keys: ShortcutLabels::new([(KeyAction::ListAccept, enter)]),
+            ..DEFAULT_STYLE
+        };
         let buttons = [
-            ("Очень длинное название отказа", ButtonKind::Secondary),
-            ("Очень длинное название согласия", ButtonKind::Primary),
+            ("Не заменять", ButtonKind::Secondary),
+            ("Заменить всё", ButtonKind::Primary),
         ];
         let places = [Focus::Button(0), Focus::Button(1)].map(|focus| {
             let dialog = ModalDialog {
@@ -916,7 +925,7 @@ mod tests {
                 focus,
                 ..warning_dialog(&buttons)
             };
-            let layout = ModalLayout::new((&DEFAULT_STYLE, &fonts), &dialog, window_area());
+            let layout = ModalLayout::new((&style, &fonts), &dialog, window_area());
 
             (layout.rect, layout.buttons)
         });
