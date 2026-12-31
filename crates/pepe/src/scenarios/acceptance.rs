@@ -135,6 +135,7 @@ fn refusal_of_one_of_two_keeps_the_window() {
         assert_eq!((h.questions(), h.exec.should_close()), (1, false));
         assert_eq!((h.is_dirty("a.rs"), h.is_dirty("b.rs")), (true, false));
         h.key("Left");
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!((h.on_disk("a.rs"), h.questions()), ("xalpha\n".into(), 0));
@@ -303,6 +304,7 @@ fn close_tab_of_the_deleted_asks_nothing_more() {
         remove(h, "a.rs");
         h.watched(&["a.rs"]);
         h.settle();
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!(

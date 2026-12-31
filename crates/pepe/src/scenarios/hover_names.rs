@@ -351,6 +351,27 @@ fn link_given_by_the_server_goes_first() {
     });
 }
 
+/// Файл из ссылки открыт с правками: место имени берётся из вкладки, а не с диска.
+#[test]
+fn link_into_an_edited_file_leads_to_the_shown_name() {
+    in_both_orders(FILES, |h| {
+        h.open("old.php", false);
+        h.key("Down");
+        h.type_in("final ");
+        let address = pepe_lib::lsp::uri(&h.path("old.php"));
+        let hover = format!(
+            "```php\n<?php\nfunction getProfile(): OriginContext;\n```\nСм. [OriginContext]({}#L2).",
+            address.as_str()
+        );
+        show_hint(h, &hover);
+        move_to(h, "OriginContext");
+        h.click_label(&HOVER_CARD, "OriginContext");
+        h.settle();
+        let (file, position) = current_location(h);
+        assert_eq!((&*file, position.line, position.column), ("old.php", 1, 12));
+    });
+}
+
 /// Сервер символов не ищет или отказал: имя остаётся текстом, а после отказа спрашивается снова.
 #[test]
 fn refused_name_is_plain_text_and_is_asked_again() {

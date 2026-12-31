@@ -195,7 +195,9 @@ fn template_rule_takes_a_result_language() {
         h.key("Enter");
         h.work();
         assert_eq!(languages(h, "a.x"), [Language::Toml]);
-        assert!(!shows(h, &SCREEN, "YAML") || !h.on_disk(PROJECT_FILE).contains("yaml"));
+        assert!(!h.on_disk(PROJECT_FILE).contains("yaml"));
+        assert!(!shows(h, &SCREEN, t(UiText::ResultByFile)));
+        assert!(!shows(h, &SCREEN, "YAML"));
     });
 }
 
@@ -493,11 +495,8 @@ fn rule_for_all_projects_is_made_by_keys() {
         assert_eq!(patterns(h, SettingsScope::User), ["*.tpl", "*.tpl"]);
         assert_eq!(languages(h, "a.tpl"), [Language::Python]);
         assert!(shows(h, &TOAST, "*.tpl"));
-        let note = h.rows(&TOAST).into_iter().map(|(_, text)| text);
-        assert!(
-            note.collect::<Vec<_>>().len() > 3,
-            "сказано о прежнем правиле"
-        );
+        let note: Vec<String> = h.rows(&TOAST).into_iter().map(|(_, text)| text).collect();
+        assert!(note.join(" ").contains("действует оно"), "{note:?}");
         assert!(
             !shows(h, &TOAST, "→ Python"),
             "прежнее уведомление заменено"
@@ -550,8 +549,8 @@ fn chosen_language_returns_when_the_rule_is_refused() {
     });
 }
 
-/// Файл настроек есть, но не читается: редактор не говорит, что его нет, а открывает его, и вкладка
-/// называет причину.
+/// Файл настроек есть, но не читается: редактор не говорит, что его нет, а открывает его, и отказ
+/// называет файл.
 #[test]
 fn unread_project_file_is_not_called_missing() {
     in_both_orders(&[("a.inc", "x\n")], |h| {
@@ -565,6 +564,7 @@ fn unread_project_file_is_not_called_missing() {
         let (text, tone) = h.notice().unwrap();
         assert_ne!(text, t(UiText::NoProjectSettingsYet));
         assert_eq!(tone, Tone::Error);
+        assert!(text.contains("settings.conf"), "{text}");
     });
 }
 
@@ -586,7 +586,10 @@ fn open_list_follows_its_rule() {
              file_language = *.inc -> rust\n"
         );
         click_part(h, "a.*", RowPart::Language);
+        h.type_in("ruby");
+        assert!(shows(h, &SCREEN, "Ruby"));
         change_project_rules(h, &["*.md -> json", "*.inc -> rust"]);
+        assert!(!shows(h, &SCREEN, "Ruby"), "список закрыт");
         h.key("Enter");
         h.work();
         assert_eq!(
@@ -619,11 +622,34 @@ fn drag_ends_when_the_rules_change() {
     });
 }
 
+/// Меню, открытое щелчком, дальше слушается клавиш, как открытое клавишей.
+#[test]
+fn menu_opened_by_a_click_takes_the_keys() {
+    in_both_orders(&[("a.tpl", "слова\n")], |h| {
+        h.resize(1440.0, 900.0);
+        h.open("a.tpl", false);
+        click_language(h);
+        h.click_label(&LIST, t(UiText::AlwaysOpenAs));
+        assert!(shows(h, &LIST, "/*.tpl"));
+        h.key("Esc");
+        assert!(h.is_visible(&LIST), "закрыто только меню");
+        assert!(!shows(h, &LIST, "/*.tpl"));
+        h.click_label(&LIST, t(UiText::AlwaysOpenAs));
+        h.key("Down");
+        h.key("Enter");
+        h.type_in("rust");
+        h.key("Enter");
+        h.work();
+        assert_eq!(patterns(h, SettingsScope::Project), ["/*.tpl"]);
+    });
+}
+
 /// Страница вверх от пункта "Всегда открывать…" ведёт в список языков, и Enter выбирает язык.
 #[test]
 fn page_keys_leave_the_item_under_the_list() {
     in_both_orders(&[("a.tpl", "слова\n")], |h| {
         h.resize(1440.0, 900.0);
+        h.configure(|settings| settings.languages.fill(true));
         h.open("a.tpl", false);
         click_language(h);
         h.type_in("j");
@@ -635,6 +661,31 @@ fn page_keys_leave_the_item_under_the_list() {
         h.key("Enter");
         h.settle();
         assert!(!h.is_visible(&LIST), "язык выбран, и список закрыт");
+        assert_eq!(languages(h, "a.tpl"), [Language::Javascript]);
+    });
+}
+
+/// Правило не приняли: набранное остаётся в полях.
+#[test]
+fn typed_rule_stays_when_it_is_refused() {
+    in_both_orders(&[("a.tpl", "слова\n")], |h| {
+        write_project_rules(h, &["*.md -> json"]);
+        h.no_reads(true);
+        h.exec.panic_component(ComponentId::Config);
+        h.settle();
+        h.work();
+        show_rules(h);
+        h.click_label(&SCREEN, t(UiText::AddRule));
+        h.type_in("*.tpl");
+        h.key("Enter");
+        h.work();
+        h.type_in("rus");
+        h.key("Enter");
+        h.work();
+        assert_eq!(h.notice().map(|(_, tone)| tone), Some(Tone::Error));
+        assert!(shows(h, &SCREEN, "*.tpl") && shows(h, &SCREEN, "Rust"));
+        assert_eq!(h.on_disk(PROJECT_FILE), "file_language = *.md -> json\n");
+        h.no_reads(false);
     });
 }
 

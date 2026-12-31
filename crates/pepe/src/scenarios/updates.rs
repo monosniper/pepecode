@@ -27,7 +27,7 @@ use crate::{
     session::view::SAVE_INTERVAL,
     settings_screen::view::SCREEN,
     status::view::{STATUS_AREA, shown_part},
-    system::{EMPTY_WINDOW_FLAG, REQUEST_FLAG, UpdateSetup},
+    system::{EMPTY_WINDOW_FLAG, REQUEST_FLAG, System, UpdateSetup},
     texts::view::Text,
     updates::{
         msg::UpdatesMsg,
@@ -1193,7 +1193,36 @@ fn installed_version_is_noticed_on_return_without_a_watch() {
     });
 }
 
-/// Страница изменений не записалась: нажатие без ответа не остаётся.
+/// Плашку о новой версии убрали в другом окне: здесь она уже не всплывает, остаётся метка.
+#[test]
+fn version_postponed_in_another_window_does_not_pop_up() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(RUNNING, &["Первая"]));
+        h.start_updates();
+        h.updates(|updates| updates.latest = description(NEW, &["Одно"]));
+        let postponed = (PathBuf::from("updates/postponed"), NEW.as_bytes().to_vec());
+        assert!(h.system.write_state(&[postponed]));
+        h.send(UpdatesMsg::Check);
+        assert!(!h.is_card_open());
+        assert!(h.update_mark().is_some());
+    });
+}
+
+/// В другом окне уже отложена версия новее: в файле остаётся она.
+#[test]
+fn older_version_does_not_replace_the_postponed_one() {
+    in_both_orders(&[], |h| {
+        h.install_running(&description(NEW, &["Одно"]));
+        h.start_updates();
+        let file = PathBuf::from("updates/postponed");
+        let newest = b"9.9.9".to_vec();
+        assert!(h.system.write_state(&[(file.clone(), newest.clone())]));
+        h.press_card("Позже");
+        assert_eq!(h.system.read_state(&file), Ok(Some(newest)));
+    });
+}
+
+/// Страница изменений не записалась: нажатие без ответа не остаётся, и сказано, что за страница.
 #[test]
 fn panicked_write_of_the_page_is_told_about() {
     in_both_orders(&[], |h| {
@@ -1201,7 +1230,9 @@ fn panicked_write_of_the_page_is_told_about() {
         h.start_updates();
         h.exec
             .send(UpdatesMsg::PageWritten(UiText::WhatsNew, Answer::Failed));
-        assert_eq!(h.notice().map(|it| it.0), Some(internal_error()));
+        let (text, _) = h.notice().unwrap();
+        assert!(text.starts_with(t(UiText::WhatsNew)), "{text}");
+        assert!(text.contains(internal_error()), "{text}");
     });
 }
 

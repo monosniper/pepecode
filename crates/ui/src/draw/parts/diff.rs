@@ -623,6 +623,60 @@ impl DiffView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::{DEFAULT_STYLE, DrawList, Fonts};
+    use pepe_core::Buffer;
+
+    /// Короткая удалённая строка прокручена за свой конец: подпись не ложится на номера строк.
+    #[test]
+    fn note_of_a_scrolled_line_stands_after_the_numbers() {
+        let fonts = Fonts::new();
+        let text = |text: &str| {
+            Buffer::decoded(std::path::Path::new("a"), text.as_bytes(), None).snapshot()
+        };
+        let (old, new) = (text("ab"), text(""));
+        let rows = [DiffRow::Old {
+            line: 0,
+            pair: None,
+            change: 0,
+        }];
+        let edges = diff_row_edges(&DEFAULT_STYLE, &rows);
+        let note_left = |left: f64| {
+            let mut out = DrawList::default();
+            let view = DiffView {
+                old: DiffSide {
+                    text: &old,
+                    colors: None,
+                },
+                new: DiffSide {
+                    text: &new,
+                    colors: None,
+                },
+                first_line: 0,
+                rows: &rows,
+                edges: &edges,
+                is_split: false,
+                top: 0.0,
+                left,
+                tab_width: 4,
+                revert_label: None,
+                hovered: Some(DiffSpot::Removed { line: 0, change: 0 }),
+                removed_note: Some("подпись"),
+            };
+            let painter = &mut Painter {
+                out: &mut out,
+                style: &DEFAULT_STYLE,
+                fonts: &fonts,
+            };
+            view.paint(painter, (900, 400));
+            let texts = out.texts();
+
+            texts.iter().find(|it| it.text == "подпись").unwrap().left
+        };
+        let cell = fonts.cell(DEFAULT_STYLE.scale);
+        // Строка в две ячейки: дальше её конца подпись уже не сдвигается.
+        assert_eq!(note_left(50.0), note_left(2.0));
+        assert!((note_left(0.0) - note_left(50.0) - 2.0 * cell).abs() < 1.0);
+    }
 
     fn change(old: Range<usize>, new: Range<usize>) -> LineChange {
         LineChange { old, new }

@@ -451,6 +451,26 @@ fn copy_does_not_wait_for_the_end_of_endless_typing() {
     });
 }
 
+/// Файл с отказавшей копией записан: об отказе следующей копии говорят снова.
+#[test]
+fn failure_after_the_unprotected_file_is_saved_is_told_again() {
+    in_both_orders(FILES, |h| {
+        let message = t(UiText::CopyNotWritten);
+        h.no_rescue(true);
+        h.open("a.rs", false);
+        h.key("x");
+        pass_copy_delay(h);
+        assert_eq!(h.notice().map(|it| it.0), Some(message));
+        h.key("Ctrl+S");
+        h.settle();
+        h.open("b.rs", false);
+        h.key("y");
+        assert_ne!(h.notice().map(|it| it.0), Some(message));
+        pass_copy_delay(h);
+        assert_eq!(h.notice().map(|it| it.0), Some(message));
+    });
+}
+
 /// Копия одного файла не пишется, а копии другого пишутся: о сбое говорят один раз, а не после
 /// каждой удачной записи.
 #[test]

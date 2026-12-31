@@ -232,9 +232,10 @@ fn insertion_takes_the_word_typed_after_the_answer() {
     });
 }
 
-/// Текст изменил другой компонент: Tab ничего не вставляет по прежнему месту слова.
+/// Текст изменил другой компонент: список закрыт, и Tab снова двигает строку, а по прежнему месту
+/// слова ничего не вставляет.
 #[test]
-fn insertion_into_a_text_edited_aside_does_not_take_the_old_place() {
+fn list_of_a_text_edited_aside_is_closed() {
     in_both_orders(FILES, |h| {
         open_answered_list(h);
         let path = h.path("a.rs");
@@ -246,8 +247,30 @@ fn insertion_into_a_text_edited_aside_does_not_take_the_old_place() {
             command: pepe_core::Command::Replace(vec![(start, start, "// ".into())]),
             reveal: false,
         });
+        assert_eq!(labels(h), None);
         h.key("Tab");
-        assert_eq!(h.text("a.rs"), "alpha\n// alp\n");
+        assert_eq!(h.text("a.rs"), "alpha\n//     alp\n");
+    });
+}
+
+/// Файл перечитан с диска: вариантов его прежнего текста на экране нет.
+#[test]
+fn list_of_a_reread_text_is_closed() {
+    in_both_orders(FILES, |h| {
+        open_answered_list(h);
+        let (path, revision) = (
+            h.path("a.rs"),
+            h.see::<Text>(&h.path("a.rs")).unwrap().revision(),
+        );
+        let buffer = pepe_core::Buffer::decoded(&path, "alpha\nal\n".as_bytes(), None);
+        h.exec.send(TextsMsg::Reload {
+            path,
+            revision,
+            buffer,
+            detected_indentation: pepe_core::IndentationLayer::default(),
+            stamp: None,
+        });
+        assert_eq!(labels(h), None);
     });
 }
 

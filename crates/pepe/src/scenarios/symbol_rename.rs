@@ -914,6 +914,25 @@ fn foreign_change_of_a_closed_file_is_asked_about() {
     }
 }
 
+/// Закрытый файл удалили, пока был открыт предпросмотр: заново он не создаётся.
+#[test]
+fn file_deleted_meanwhile_is_not_made_again() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        open_field(h);
+        submit(h, "beta");
+        std::fs::remove_file(h.path("src/c.rs")).unwrap();
+        h.key("Enter");
+        h.settle();
+        assert!(dialog(h).is_none(), "спрашивать не о чем");
+        assert!(!h.path("src/c.rs").exists());
+        let (text, tone) = h.notice().unwrap();
+        assert!(text.contains("уже нет"), "{text}");
+        assert_eq!(tone, Tone::Error);
+        assert_eq!(disk_text(h, "b.rs"), "ы beta();\n");
+    });
+}
+
 /// Согласились записать поверх чужой версии, а файл сменился ещё раз: о новой спрашивают снова.
 #[test]
 fn another_foreign_change_is_asked_about_again() {

@@ -247,6 +247,40 @@ fn request_chosen_before_closing_is_not_opened() {
     });
 }
 
+/// Пока выбранный недавний запрос ищется в кэше, открыли скачанный: недавний его не вытесняет.
+#[test]
+fn downloaded_request_is_not_replaced_by_the_one_chosen_before() {
+    both_requests(|h| {
+        paste_new_link(h, Ok(None));
+        h.settle();
+        h.key("Down");
+        h.key("Enter");
+        let found_in_cache = h.run_works();
+        h.key("Up");
+        h.key("Enter");
+        h.finish(found_in_cache);
+        h.settle();
+        assert_eq!(opened_number(h), Some(9999));
+    });
+}
+
+/// Прочитанное из буфера для поиска в закрытой панели новой панели не достаётся.
+#[test]
+fn text_pasted_for_a_closed_panel_is_dropped() {
+    both_requests(|h| {
+        let shown_words = words(h, &LIST);
+        assert!(!shown_words.is_empty());
+        let clip = crate::system::ClipboardText {
+            text: "нет такого".into(),
+            whole_lines: false,
+        };
+        h.exec
+            .send(crate::vcs::msg::VcsMsg::FilterPasted(0, Ok(Some(clip))));
+        h.settle();
+        assert_eq!(words(h, &LIST), shown_words);
+    });
+}
+
 /// Запрос, который тем временем открыли в другом окне, остаётся среди недавних.
 #[test]
 fn requests_of_another_window_stay_recent() {

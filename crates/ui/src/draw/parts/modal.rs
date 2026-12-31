@@ -902,6 +902,27 @@ mod tests {
         assert_eq!(width("Файл", TEXT, 400), 400.0 - 2.0 * WINDOW_MARGIN);
     }
 
+    /// Выбор кнопки клавишами не двигает ни кнопок, ни краёв окошка.
+    #[test]
+    fn buttons_stay_in_place_when_the_choice_moves() {
+        let fonts = Fonts::new();
+        let buttons = [
+            ("Очень длинное название отказа", ButtonKind::Secondary),
+            ("Очень длинное название согласия", ButtonKind::Primary),
+        ];
+        let places = [Focus::Button(0), Focus::Button(1)].map(|focus| {
+            let dialog = ModalDialog {
+                text: "",
+                focus,
+                ..warning_dialog(&buttons)
+            };
+            let layout = ModalLayout::new((&DEFAULT_STYLE, &fonts), &dialog, window_area());
+
+            (layout.rect, layout.buttons)
+        });
+        assert_eq!(places[0], places[1]);
+    }
+
     /// Окошко выше окна прокручивает всё тело, а шапка и кнопки остаются на месте.
     #[test]
     fn body_of_a_tall_dialog_scrolls_between_the_head_and_the_buttons() {

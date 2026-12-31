@@ -13,6 +13,7 @@ use pepe_ui::{
 use super::{
     git_diffs::page_words,
     harness::Harness,
+    probes::ObserverProbeMsg,
     resets::hold,
     vcs::{both_repo, git, refresh, words, write},
 };
@@ -27,7 +28,7 @@ use crate::{
     files::view::TREE,
     popup::view::Dialog,
     preview::view::preview_area,
-    requirements::msg::RequirementsMsg,
+    requirements::msg::{Purpose, RequirementQuestion, RequirementsMsg},
     status::view::STATUS_AREA,
     system::InstallResult,
     vcs::view::{LfsPointers, LfsPull, STATUS_DELAY},
@@ -359,6 +360,30 @@ fn failed_download_keeps_the_stub_and_shows_why() {
         );
         h.key("Esc");
         assert_eq!(state(h, name), Some(LfsStateView::Missing));
+    });
+}
+
+/// Ставится другая программа: `git-lfs` всё равно можно поставить.
+#[test]
+fn installation_of_another_program_does_not_take_the_button() {
+    both_repo(FILES, |h| {
+        let name = "img/empty.png";
+        h.set_missing_programs(&["git-lfs", "ffmpeg"]);
+        h.exec.send(RequirementsMsg::Recheck);
+        h.settle();
+        h.open(name, false);
+        h.settle();
+        let question = RequirementQuestion::Install {
+            program: "ffmpeg",
+            purpose: Purpose::Video,
+        };
+        h.exec
+            .send(ObserverProbeMsg::AskRequirements("ffmpeg", question));
+        let area = viewer(h, name);
+        assert!(h.query_works().contains(&UiText::WorkInstalling));
+        assert!(!shows(h, &area, t(UiText::InstallRunning)));
+        click(h, name, UiText::Install);
+        assert!(shows(h, &area, t(UiText::InstallRunning)));
     });
 }
 

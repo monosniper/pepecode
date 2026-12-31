@@ -426,6 +426,30 @@ fn f4_opens_the_found_place_like_enter() {
     });
 }
 
+/// Найденное правее видимых колонок: предпросмотр прокручен к нему вбок.
+#[test]
+fn preview_shows_a_match_far_in_its_line() {
+    let line = format!("{}id\n", "- ".repeat(300));
+    in_both_orders(&[("a.txt", &*line), ("b.txt", "id\n")], |h| {
+        h.configure(|settings| settings.wrap = false);
+        search_several(h);
+        let left = |h: &Harness, name: &str| {
+            let viewport = h.see::<crate::texts::view::Viewport>(&h.path(name));
+
+            viewport.expect("предпросмотр").left
+        };
+        // Найденное стоит в ячейках 600-601.
+        assert!(
+            (500.0..600.0).contains(&left(h, "a.txt")),
+            "{}",
+            left(h, "a.txt")
+        );
+        h.key("Down");
+        h.settle();
+        assert_eq!(left(h, "b.txt"), 0.0);
+    });
+}
+
 #[test]
 fn button_over_the_preview_opens_the_found_place() {
     in_both_orders(SEVERAL_FILES, |h| {

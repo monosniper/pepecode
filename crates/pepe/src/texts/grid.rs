@@ -182,7 +182,8 @@ impl<'a> RowLayout<'a> {
         Some((text, label, left))
     }
 
-    /// Раскладывает подпись `text` ряда с верхом `top`, текст которого кончается в `text_end`.
+    /// Раскладывает подпись `text` ряда с верхом `top`, текст которого кончается в `text_end`. Ряд,
+    /// прокрученный вбок за свой конец, кончается у колонок слева: на них подпись не заходит.
     fn fitted_note(
         &self,
         text: &str,
@@ -191,6 +192,7 @@ impl<'a> RowLayout<'a> {
         width: usize,
     ) -> Option<(Label, f32)> {
         let (style, grid) = (self.style, self.grid);
+        let text_end = text_end.max(grid.gutter);
         let left = note_left(text_end, grid.cell, folded_label, style.scale.ui);
         let available_width = scrollbar::left_edge(width, style.scale) as f32 - left;
         if available_width < NOTE_MIN * grid.cell {

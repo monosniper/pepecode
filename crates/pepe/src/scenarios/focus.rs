@@ -214,11 +214,11 @@ fn disk_question_holds_the_keys_and_the_edits() {
         assert_eq!(h.text("a.rs"), "xa\n");
         h.click(&h.text_area("a.rs"), 0, 1);
         assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().position.column, 1);
-        h.key("Esc");
         assert!(
             h.is_visible(&h.question("a.rs")),
-            "щелчок и Esc вопрос не снимают"
+            "щелчок вопроса не снимает"
         );
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "с диска\n");
@@ -243,6 +243,7 @@ fn every_file_has_its_own_question_that_follows_its_tab() {
         assert_eq!(visible_questions(h), [false, false, true]);
         h.key("Ctrl+Tab");
         assert_eq!(visible_questions(h), [false, true, false]);
+        h.key("Left");
         h.key("Left");
         h.key("Enter");
         h.settle();
@@ -408,8 +409,9 @@ fn esc_under_a_window_leaves_the_search_line() {
         assert!(!h.popup(AreaId::Modal));
         assert!(h.see::<Prompt>(&()).is_some());
         h.change_on_disk("a.rs", "с диска\n");
-        h.key("Esc");
         assert!(h.is_visible(&h.question("a.rs")));
+        h.key("Esc");
+        assert!(!h.is_visible(&h.question("a.rs")));
         assert!(h.see::<Prompt>(&()).is_some());
     });
 }

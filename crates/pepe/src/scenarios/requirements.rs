@@ -7,7 +7,7 @@ use pepe_lib::{
 use pepe_ui::text::UiText;
 
 use super::{
-    harness::{HEIGHT, Harness, WIDTH, in_both_orders, window},
+    harness::{HEIGHT, Harness, MAX_WORK_ROUNDS, WIDTH, in_both_orders, window},
     probes::{ObserverLog, ObserverProbeMsg},
     vcs::{both_repo, refresh},
 };
@@ -475,5 +475,31 @@ fn git_is_asked_about_again_after_the_reset() {
         refresh(&mut second);
         assert!(asks(&second), "спрошено снова");
         second.check();
+    });
+}
+
+/// Пакеты ставятся по одному: менеджер пакетов занят, пока ставит прежний.
+#[test]
+fn installations_go_one_by_one() {
+    in_both_orders(&[], |h| {
+        recheck_without(h, &["git-lfs", "ffmpeg"]);
+        for program in ["git-lfs", "ffmpeg"] {
+            let purpose = Purpose::Video;
+            let question = RequirementQuestion::Install { program, purpose };
+            h.exec
+                .send(ObserverProbeMsg::AskRequirements(program, question));
+        }
+        let mut started = (Vec::new(), 0);
+        for _ in 0..MAX_WORK_ROUNDS {
+            h.finish(std::mem::take(&mut started.0));
+            started = (h.run_works(), h.installs().len());
+            if started.1 > 0 {
+                break;
+            }
+        }
+        assert_eq!(started.1, 1);
+        h.finish(started.0);
+        h.settle();
+        assert_eq!(h.installs().len(), 1, "вторая - после первой");
     });
 }

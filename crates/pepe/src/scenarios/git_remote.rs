@@ -229,6 +229,26 @@ fn update_moves_the_branch_and_the_open_text() {
     });
 }
 
+/// Метка зовётся как ветка сервера, а короткое имя git читает сначала как метку.
+#[test]
+fn tag_named_as_the_server_branch_does_not_replace_it() {
+    in_both_orders_with_server(|h, colleague| {
+        git(h, &["tag", "origin/trunk"]);
+        h.open("a.txt", false);
+        colleague.push("a.txt", "свежее\n");
+        press(h, "Ctrl+Alt+U");
+        assert_eq!(h.text("a.txt"), "свежее\n");
+        colleague.push("b.txt", "чужое\n");
+        commit(h, "a.txt", "своё\n", "своя правка");
+        press(h, "Ctrl+Shift+K");
+        press(h, "Enter");
+        click(h, &TOASTS, UiText::ShowServerCommits);
+        let view = dialog(h).expect("коммиты сервера");
+        assert_eq!(view.files.len(), 1);
+        assert_eq!(view.files[0].name, "правка коллеги");
+    });
+}
+
 #[test]
 fn diverged_branch_is_merged_only_after_consent() {
     in_both_orders_with_server(|h, colleague| {

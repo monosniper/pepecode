@@ -336,6 +336,28 @@ fn submodule_file_is_compared_with_its_own_commit() {
     });
 }
 
+/// У переименованного в подмодуле файла прежняя версия - под прежним именем.
+#[test]
+fn renamed_submodule_file_is_compared_with_its_old_version() {
+    both(|h| {
+        git_in(&h.path("libs/sub"), &["mv", "in.txt", "moved.txt"]);
+        refresh(h);
+        h.exec.send(DiffsMsg::Compare(CompareRequest {
+            source: ComparedSource::WorkingCopy,
+            file: Some(ComparedFile {
+                path: "libs/sub/moved.txt".into(),
+                original: None,
+                status: GitStatus::Modified,
+            }),
+            start_at: StartAt::First,
+            keeps_focus: false,
+        }));
+        h.settle();
+        let words = page_words(h).join(" ");
+        assert!(words.contains(t(UiText::NothingToCompare)), "{words}");
+    });
+}
+
 /// О переходе подмодуля на другой коммит говорит слежка за его каталогом git.
 #[test]
 fn checkout_inside_a_submodule_is_noticed() {

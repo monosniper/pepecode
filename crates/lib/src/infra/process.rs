@@ -552,6 +552,15 @@ pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn end_of_a_long_output_is_kept() {
+        let output = [vec![b'a'; 2 * TAIL_SIZE], "причина".into()].concat();
+        let tail = read_tail(&output[..]);
+        assert_eq!(tail.len(), TAIL_SIZE);
+        assert!(output.ends_with(&tail));
+        assert_eq!(read_tail(&b"ab"[..]), b"ab");
+    }
+
     use std::fs;
 
     use super::*;
