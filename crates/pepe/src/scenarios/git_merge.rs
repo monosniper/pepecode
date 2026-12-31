@@ -23,7 +23,7 @@ use crate::{
     texts::view::{Caret, Decorations},
 };
 
-const MERGE: AreaKey = AreaKey {
+pub(super) const MERGE: AreaKey = AreaKey {
     component: ComponentId::Diffs,
     area: AreaId::Merge,
 };
@@ -87,7 +87,7 @@ fn hovered(h: &Harness) -> Option<MergeSpot> {
     }
 }
 
-fn click(h: &mut Harness, spot: MergeSpot) {
+pub(super) fn click(h: &mut Harness, spot: MergeSpot) {
     press_spot(h, spot);
     h.settle();
 }

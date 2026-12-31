@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::diff::ChangeKind;
+use pepe_core::{diff::ChangeKind, merge_result::MergeSide};
 use pepe_lib::{
     infra::util::write_program,
     platform::os_str,
@@ -15,18 +15,23 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::DEFAULT_STYLE,
+    draw::{DEFAULT_STYLE, parts::MergeSpot},
     git_status::{GitStatus, PathStatuses},
     keys::KeyAction,
     text::{UiText, t},
 };
 
 use super::{
+    git_diffs::{has, page_words},
+    git_merge::{MERGE, click},
     harness::{Harness, in_both_orders},
-    vcs::{git, git_command, git_output, press, refresh, text_color, words},
+    vcs::{git, git_command, git_output, git_refused, press, refresh, text_color, words},
 };
 use crate::{
     changes::view::ChangedFiles,
+    diffs::msg::{
+        CompareRequest, ComparedFile, ComparedSource, DiffsMsg, HistoryOf, HistoryRequest, StartAt,
+    },
     exec::{
         ComponentId,
         input::Button,
@@ -309,5 +314,77 @@ fn text_is_compared_and_signed_by_its_own_history() {
             let authors = words(h, &authors).concat();
             assert!(authors.contains("М. Котова"), "{path:?}: {authors}");
         }
+    });
+}
+
+#[test]
+fn comparison_and_history_find_the_file() {
+    odd_repo(|h| {
+        h.resize(1200.0, 900.0);
+        commit_texts(h);
+        for name in READ_NAMES {
+            append(h, &odd_path(name));
+        }
+        refresh(h);
+        for name in READ_NAMES {
+            let path = odd_path(name);
+            h.exec.send(DiffsMsg::Compare(CompareRequest {
+                source: ComparedSource::WorkingCopy,
+                file: Some(ComparedFile {
+                    path: path.clone(),
+                    original: None,
+                    status: GitStatus::Modified,
+                }),
+                start_at: StartAt::First,
+                keeps_focus: false,
+            }));
+            h.settle();
+            for expected in ["+1", "текст"] {
+                assert!(has(h, expected), "{path:?}: {:?}", page_words(h));
+            }
+            let file = open(h, &path);
+            for of in [HistoryOf::File, HistoryOf::Line(0)] {
+                let request = HistoryRequest {
+                    path: Some(file.clone()),
+                    of,
+                };
+                h.exec.send(DiffsMsg::ShowHistory(request));
+                h.settle();
+                assert!(has(h, "тексты"), "{path:?}, {of:?}: {:?}", page_words(h));
+            }
+        }
+    });
+}
+
+#[test]
+fn conflict_is_solved_in_the_file_with_that_name() {
+    odd_repo(|h| {
+        commit_texts(h);
+        let paths = [&b"-n"[..], b"\xff\xfe/\xd1\x84.txt"].map(odd_path);
+        let commit = |h: &Harness, text: &str| {
+            for path in &paths {
+                fs::write(path.on_disk(&h.path("")).unwrap(), text).unwrap();
+            }
+            git(h, &["commit", "-q", "-a", "-m", text]);
+        };
+        git(h, &["checkout", "-q", "-b", "их"]);
+        commit(h, "их\n");
+        git(h, &["checkout", "-q", "trunk"]);
+        commit(h, "свои\n");
+        git_refused(h, &["merge", "-q", "их"]);
+        h.resize(1300.0, 800.0);
+        refresh(h);
+        h.exec.send(DiffsMsg::Merge(Some(paths[0].clone())));
+        h.settle();
+        for path in &paths {
+            assert!(h.is_visible(&MERGE), "{path:?}: {:?}", words(h, &MERGE));
+            click(h, MergeSpot::TakeAll(MergeSide::Theirs));
+            click(h, MergeSpot::Done);
+            let text = fs::read(path.on_disk(&h.path("")).unwrap()).unwrap();
+            assert_eq!(text, "их\n".as_bytes(), "{path:?}");
+        }
+        assert_eq!(git_output(h, &["ls-files", "-u"]), "");
+        assert!(!h.is_visible(&MERGE));
+        assert_eq!(staged(h), paths);
     });
 }

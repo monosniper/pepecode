@@ -144,6 +144,51 @@ pub(super) fn commit_time(commit: &str) -> Query<u64> {
     })
 }
 
+/// Чей коммит и когда он сделан.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommitAuthor {
+    pub short_hash: String,
+    pub author: String,
+    /// День и время, какими их показывают.
+    pub date: String,
+}
+
+pub fn commit_author(revision: &str) -> Query<CommitAuthor> {
+    let args = GitArgs::new("log").options(&[
+        "-1",
+        "-z",
+        "--date=format:%d.%m.%Y %H:%M",
+        "--format=%h%x00%an%x00%ad",
+    ]);
+
+    Query::new(args.revisions(&[revision]).without_paths(), |output| {
+        let mut fields = output.records().map(String::from_utf8_lossy);
+        let mut next = || Some(fields.next()?.into_owned());
+
+        Some(CommitAuthor {
+            short_hash: next()?,
+            author: next()?,
+            date: next()?,
+        })
+    })
+}
+
+/// Ветка, которая стоит на коммите `revision`; `None` - прямо на нём ветки нет.
+pub fn branch_of_commit(revision: &str) -> Query<Option<String>> {
+    let options = ["--name-only", "--no-undefined", "--exclude=HEAD"];
+    let args = GitArgs::new("name-rev").options(&options);
+
+    Query::new(args.revisions(&[revision]), |output| {
+        let name = (output.line()).map(|name| name.trim_start_matches("remotes/"));
+
+        // Имя вида "ветка~2" указывает не на саму ветку.
+        Some(
+            name.filter(|name| !name.contains(['~', '^']))
+                .map(str::to_owned),
+        )
+    })
+}
+
 /// Сообщение последнего коммита.
 pub fn last_message() -> Query<String> {
     let args = GitArgs::new("log").options(&["-1", "--format=%B"]);

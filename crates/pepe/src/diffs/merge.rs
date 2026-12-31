@@ -329,32 +329,14 @@ fn merge_info(system: &dyn System, root: &Path, operation: Operation) -> Option<
         Operation::Revert => "REVERT_HEAD",
         Operation::Rebase | Operation::Am => return None,
     };
-    let format = [
-        "log",
-        "-1",
-        "--date=format:%d.%m.%Y %H:%M",
-        "--format=%h%x00%an%x00%ad",
-        head,
-    ];
-    let output = system.git(root, &format, LOCAL_TIMEOUT).ok()?;
-    let mut parts = output.trim_end().split('\0');
-    let (hash, author, date) = (parts.next()?, parts.next()?, parts.next()?);
-    let name = [
-        "name-rev",
-        "--name-only",
-        "--no-undefined",
-        "--exclude=HEAD",
-        head,
-    ];
-    let name = (system.git(root, &name, LOCAL_TIMEOUT).ok())
-        .map(|name| name.trim().trim_start_matches("remotes/").to_owned())
-        // Имя вида "ветка~2" указывает не на саму ветку.
-        .filter(|name| !name.contains(['~', '^']));
+    let commit = queries::commit_author(head);
+    let commit = system.ask_git(root, &commit, LOCAL_TIMEOUT).ok()?;
+    let name = system.ask_git(root, &queries::branch_of_commit(head), LOCAL_TIMEOUT);
 
     Some(MergeInfo {
-        name: name.unwrap_or_else(|| hash.to_owned()),
-        author: author.to_owned(),
-        date: date.to_owned(),
+        name: name.ok().flatten().unwrap_or(commit.short_hash),
+        author: commit.author,
+        date: commit.date,
     })
 }
 
