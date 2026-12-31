@@ -393,7 +393,7 @@ fn list_tar(path: &Path, format: Format) -> Result<Vec<(String, u64)>, Failure> 
                 false => pax_name = pax_path(&content),
             }
         }
-        if is_service && !kind.is_pax_global_extensions() {
+        if is_service {
             return Ok(());
         }
         let header_name = entry.header().path_bytes().into_owned();
