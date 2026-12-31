@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::system::{GitArgs, GitOutput};
+
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, Snapshot};
 use pepe_lib::{
     config::settings::SettingsWrite,
@@ -384,6 +386,27 @@ impl System for PanickingSystem {
         panic_always()
     }
     fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, Failure> {
+        panic_always()
+    }
+    fn git_query(&self, _: &Path, _: &GitArgs, _: Duration) -> Result<GitOutput, Failure> {
+        panic_always()
+    }
+    fn git_refusal(&self) -> Option<Failure> {
+        panic_always()
+    }
+    fn git_command_for_user(
+        &self,
+        _: &Path,
+        _: &GitArgs,
+        _: &crate::system::Observer,
+    ) -> Result<crate::system::UserResult, Failure> {
+        panic_always()
+    }
+    fn git_object_ref(
+        &self,
+        _: &Path,
+        _: &crate::system::ObjectRef,
+    ) -> Result<crate::system::Object, Failure> {
         panic_always()
     }
     fn git_for_user(

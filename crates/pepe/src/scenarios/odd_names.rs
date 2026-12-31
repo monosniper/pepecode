@@ -14,7 +14,7 @@ use crate::files::view::TREE;
 /// Каталог с файлами `names`, показанный в дереве.
 fn tree_with(h: &mut Harness, names: &[&[u8]]) {
     for name in names {
-        fs::write(h.path("").join(os_str(name)), "x\n").unwrap();
+        fs::write(h.path("").join(os_str(name).unwrap()), "x\n").unwrap();
     }
     h.return_to_window();
     h.settle();

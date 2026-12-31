@@ -42,7 +42,8 @@ pub fn parse(recent_list: &[u8]) -> Vec<PathBuf> {
 
     lines
         .filter(|line| !line.is_empty())
-        .map(|line| crate::platform::os_str(line).into())
+        .filter_map(crate::platform::os_str)
+        .map(PathBuf::from)
         .collect()
 }
 

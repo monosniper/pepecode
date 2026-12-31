@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn directory_outside_utf8_is_not_listed() {
-        let path = Path::new("app").join(crate::platform::os_str(b"\xff/deep/a.php"));
+        let path = Path::new("app").join(crate::platform::os_str(b"\xff/deep/a.php").unwrap());
         let directories = ProjectDirectories::new([&*path]);
         assert_eq!(directories.children(""), [("app", 1)]);
         assert!(directories.children("app").is_empty());

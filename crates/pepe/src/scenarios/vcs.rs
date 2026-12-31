@@ -8,9 +8,19 @@ use std::{
     time::Duration,
 };
 
+use pepe_core::visible_path;
+
+use crate::system::ObjectRef;
+
 use pepe_lib::{
     infra::failure::Failure,
-    vcs::{merge_requests::RequestInfo, objects::Objects, user_command::run_for_user},
+    vcs::{
+        args::GitArgs,
+        merge_requests::RequestInfo,
+        objects::Objects,
+        output::GitOutput,
+        user_command::{execute_for_user, run_for_user},
+    },
 };
 use pepe_ui::{
     draw::{DEFAULT_STYLE, Item, parts::Tone},
@@ -64,6 +74,8 @@ pub struct Git {
     pub is_request_closed: bool,
     /// Проекты запущенных окон.
     pub launches: Vec<PathBuf>,
+    /// Почему с установленным git редактор не работает.
+    pub refusal: Option<Failure>,
     pub lfs: Lfs,
     objects: Objects,
 }
@@ -128,11 +140,77 @@ impl Git {
         if is_missing {
             return Err(git_failure("git: нет такой программы"));
         }
+        if let Some(refusal) = &self.refusal {
+            return Err(refusal.clone());
+        }
         if self.is_failing(arguments) {
             return Err(git_failure("нет ответа"));
         }
 
         pepe_lib::vcs::git::run(dir, arguments, limit)
+    }
+
+    pub fn ask(
+        &mut self,
+        is_missing: bool,
+        dir: &Path,
+        args: &GitArgs,
+        limit: Duration,
+    ) -> Result<GitOutput, Failure> {
+        self.note(args);
+        if is_missing {
+            return Err(git_failure("git: нет такой программы"));
+        }
+        if let Some(refusal) = &self.refusal {
+            return Err(refusal.clone());
+        }
+        if self.is_failing_at(args) {
+            return Err(git_failure("нет ответа"));
+        }
+
+        pepe_lib::vcs::git::ask(dir, args, limit)
+    }
+
+    /// Записывает команду словами через пробел; пути - так, как их показывают.
+    fn note(&mut self, args: &GitArgs) {
+        let words = args.arguments().map(|word| visible_path(word).into_text());
+
+        self.calls.push(words.collect::<Vec<_>>().join(" "));
+    }
+
+    fn is_failing_at(&self, args: &GitArgs) -> bool {
+        let is_failing = |word: &str| args.arguments().any(|argument| argument == word);
+
+        self.failing.is_some_and(is_failing)
+    }
+
+    /// То же, что `run_for_user`, для собранной команды.
+    pub fn execute_for_user(
+        &mut self,
+        dir: &Path,
+        args: &GitArgs,
+        observer: &Observer,
+    ) -> Result<UserResult, Failure> {
+        self.note(args);
+        if self.is_failing_at(args) {
+            return Err(git_failure("нет ответа"));
+        }
+        let author = ["user.name=Мария Котова", "user.email=m@k"];
+
+        execute_for_user(
+            dir,
+            &args.clone().with_settings(&author),
+            GIT_LIMIT,
+            observer,
+        )
+    }
+
+    pub fn object_ref(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
+        if self.is_failing(&["cat-file"]) {
+            return Err(git_failure("git не ответил"));
+        }
+
+        self.objects.read_object(dir, object, GIT_LIMIT)
     }
 
     /// Команда пользователя: настоящая, с автором сценария вместо настроек машины.
@@ -308,6 +386,7 @@ impl Default for Git {
             info: Ok(None),
             is_request_closed: false,
             launches: Vec::new(),
+            refusal: None,
             dependencies: Dependencies::default(),
             refreshed_in: None,
             lfs: Lfs::default(),
@@ -503,6 +582,31 @@ fn missing_git_is_asked_about_once_per_project() {
         h.return_to_window();
         h.settle();
         assert_eq!(h.title(), None, "второй раз не спрашивают");
+        h.check();
+    }
+}
+
+/// Со старым git ни веток, ни состояний нет, а почему - сказано один раз, и из подкаталога
+/// репозитория тоже.
+#[test]
+fn old_git_is_told_once_and_asked_nothing() {
+    for is_order_reversed in [false, true] {
+        let mut h = Harness::not_started(FILES, is_order_reversed);
+        git(&h, &["init", "-q", "-b", "trunk"]);
+        let refusal = Phrase::GitTooOld {
+            version: "2.25.1".into(),
+            needed: "2.34".into(),
+        };
+        h.git(|git| git.refusal = Some(refusal.clone().into()));
+        h.begin();
+        let text = refusal.to_string();
+        assert_eq!(h.notice().map(|(text, _)| text), Some(&*text));
+        assert!(!words(&h, &WINDOW_BACKGROUND).contains(&"trunk".into()));
+        h.open("a.txt", false);
+        h.key("Right");
+        assert_eq!(h.notice(), None);
+        refresh(&mut h);
+        assert_eq!(h.notice(), None, "второй раз не говорят");
         h.check();
     }
 }

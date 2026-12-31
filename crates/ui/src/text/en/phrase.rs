@@ -522,6 +522,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "a repository setting runs a program and can't be turned off: {setting}"
         ),
+        Phrase::ProgramAnswerUnclear(program) => {
+            write!(f, "can't read the answer of \"{program}\"")
+        }
+        Phrase::GitTooOld { version, needed } => {
+            write!(
+                f,
+                "Git {needed} or later is required, {version} is installed"
+            )
+        }
         Phrase::ProgramFailed(program) => write!(f, "\"{program}\" exited with an error"),
         Phrase::ExitUnknown(program) => write!(f, "can't tell how \"{program}\" finished"),
         Phrase::NoAnswerIn(seconds) => write!(f, "no response in {seconds}s"),

@@ -31,7 +31,7 @@ use pepe_lib::{
         requirements::{self as installation, InstallResult},
         secrets,
     },
-    vcs::remotes::{REMOTES_COMMAND, Remotes},
+    vcs::queries,
 };
 use pepe_ui::{
     draw::{
@@ -661,10 +661,11 @@ impl SettingsScreen {
             return;
         };
         let query = Query::new(WorkQueue::Programs, move |system| {
-            let git = |arguments: &[&str]| system.git(&root, arguments, LOCAL_TIMEOUT).ok();
-            let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
-            let remotes = Remotes::parse(&git(&REMOTES_COMMAND).unwrap_or_default());
-            let address = git(&["remote", "get-url", remotes.of(branch.trim())])?;
+            let branch = system.ask_git(&root, &queries::current_branch(), LOCAL_TIMEOUT);
+            let remotes = system.ask_git(&root, &queries::remotes(), LOCAL_TIMEOUT);
+            let remotes = remotes.unwrap_or_default();
+            let url = queries::remote_url(remotes.of(&branch.unwrap_or_default()));
+            let address = system.ask_git(&root, &url, LOCAL_TIMEOUT).ok()?;
 
             connections::gitlab_of_address(&address)
         });

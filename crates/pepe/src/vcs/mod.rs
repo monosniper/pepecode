@@ -70,7 +70,7 @@ use crate::{
         msg::{Offers, StatusEvent},
         view::{StatusParts, StatusSubject},
     },
-    system::{GitOutput, System},
+    system::{GitAnswer, System},
     texts::view::{Decorations, Viewport},
 };
 use branch_actions::BranchSwitch;
@@ -101,6 +101,7 @@ const STATUSES: RequestSlot = RequestSlot::new("status");
 const LOCAL_BRANCHES: RequestSlot = RequestSlot::new("heads");
 const REVIEWED: RequestSlot = RequestSlot::new("reviewed");
 const REQUIREMENT_REQUEST: RequestSlot = RequestSlot::new("need");
+const VERSION_CHECK: RequestSlot = RequestSlot::new("git-version");
 const BLAME: &str = "blame";
 
 /// Авторы строк текста, сдвинутые до ревизии `revision`.
@@ -337,14 +338,14 @@ impl ComputeView<Place> for BlameColumnState {
 
 /// Вывод команды git; `None`, если она не удалась (каталог вне репозитория, программы нет, вышел
 /// срок).
-fn git_output(system: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
-    GitOutput(system.git(dir, arguments, LOCAL_TIMEOUT).ok())
+fn git_output(system: &dyn System, dir: &Path, arguments: &[&str]) -> GitAnswer {
+    GitAnswer(system.git(dir, arguments, LOCAL_TIMEOUT).ok())
 }
 
 /// Вывод git; `None`, если команда не удалась или работа не исполнена.
-fn output_or_none(answer: Answer<GitOutput>) -> Option<String> {
+fn output_or_none(answer: Answer<GitAnswer>) -> Option<String> {
     match answer {
-        Answer::Cached(GitOutput(output)) | Answer::Fresh(GitOutput(output)) => output,
+        Answer::Cached(GitAnswer(output)) | Answer::Fresh(GitAnswer(output)) => output,
         Answer::Failed => None,
     }
 }
@@ -537,6 +538,7 @@ impl Component for Vcs {
             } => self.blame_received(path, revision, answer, cx),
             VcsMsg::GitDirChanged(watch_event) => self.git_dir_changed(watch_event, cx),
             VcsMsg::RequirementAnswered(reply) => self.requirement_answered(reply, cx),
+            VcsMsg::GitVersionChecked(answer) => self.git_version_checked(answer, cx),
             VcsMsg::OpenRequests => self.toggle_requests(cx),
             VcsMsg::CloseRequest => self.close_request(cx),
             VcsMsg::RefreshRequest => self.ask_refresh(cx),

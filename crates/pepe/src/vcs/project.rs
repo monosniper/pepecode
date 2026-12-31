@@ -7,10 +7,11 @@ use std::{
 };
 
 use pepe_lib::{
-    infra::process::LOCAL_TIMEOUT,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
         git::statuses,
-        remotes::{REMOTES_COMMAND, RemoteBranch, Remotes},
+        queries,
+        remotes::RemoteBranch,
         repository::{LOCAL_BRANCHES_COMMAND, local_branches, operation},
         status::{RepositoryStatus, StatusEntry},
         submodules::Submodule,
@@ -23,7 +24,7 @@ use pepe_ui::{
 };
 
 use super::{
-    LOCAL_BRANCHES, REQUIREMENT_REQUEST, STATUS_DELAY, STATUSES, Vcs,
+    LOCAL_BRANCHES, REQUIREMENT_REQUEST, STATUS_DELAY, STATUSES, VERSION_CHECK, Vcs,
     branch_actions::{BRANCH_MENU, BRANCH_QUESTION, COMPARED, DELETE_CHECK},
     msg::{LocalBranches, VcsMsg},
     remote::{DIALOG, PUSH_PLAN, REMOTE_MENU, SERVER_COMMITS},
@@ -68,11 +69,12 @@ fn git_dirs(system: &dyn System, root: &Path) -> Vec<PathBuf> {
 
         return dirs;
     }
-    // Программы git может не быть, а о ней спрашивают, только если репозиторий есть.
-    let git_dir = root.join(".git");
-    let exists = system.stamp(&git_dir).is_ok_and(|it| it.is_some());
+    // Программы git может не быть, или она слишком старая, а говорят об этом, только если
+    // репозиторий есть.
+    let exists = |git_dir: &PathBuf| system.stamp(git_dir).is_ok_and(|it| it.is_some());
+    let mut known_dirs = root.ancestors().map(|directory| directory.join(".git"));
 
-    exists.then_some(git_dir).into_iter().collect()
+    known_dirs.find(exists).into_iter().collect()
 }
 
 /// Основная ветка сервера `remote`: та, на которую он указывает сам, `main` или `master`.
@@ -165,6 +167,7 @@ impl Vcs {
             DIALOG,
             REMOTE_MENU,
             UPDATE_CHECK,
+            VERSION_CHECK,
         ] {
             cx.cancel(slot);
         }
@@ -290,8 +293,8 @@ impl Vcs {
             };
 
             let current_branch = current_branch.unwrap_or_default().trim().to_owned();
-            let remotes = system.git(&root, &REMOTES_COMMAND, LOCAL_TIMEOUT);
-            let remotes = Remotes::parse(&remotes.unwrap_or_default());
+            let remotes = system.ask_git(&root, &queries::remotes(), LOCAL_TIMEOUT);
+            let remotes = remotes.unwrap_or_default();
 
             LocalBranches {
                 locals: local_branches(&branches.unwrap_or_default()),
@@ -541,6 +544,16 @@ impl Vcs {
             purpose: Purpose::Git,
         };
         cx.ask::<Requirements>(question, REQUIREMENT_REQUEST, VcsMsg::RequirementAnswered);
+        let query = Query::new(WorkQueue::Git, |system| system.git_refusal());
+        cx.query(query.in_slot(VERSION_CHECK), VcsMsg::GitVersionChecked);
+    }
+
+    /// Git старше наименьшего: ни одна служебная команда не идёт, и почему - сказано один раз на
+    /// проект.
+    pub(super) fn git_version_checked(&self, answer: Answer<Option<Failure>>, cx: &mut Cx<Self>) {
+        if let Answer::Cached(Some(refusal)) | Answer::Fresh(Some(refusal)) = answer {
+            cx.tell_failure(UiText::WorkBranching, refusal);
+        }
     }
 
     /// Git установлен: ветки спрашиваются заново, файлы сверяются с диском.

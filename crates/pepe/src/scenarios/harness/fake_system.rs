@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::system::{GitArgs, GitOutput, ObjectRef};
+
 use lsp_types::request::{HoverRequest, Request as _};
 use pepe_core::{Buffer, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
@@ -956,6 +958,35 @@ impl System for FakeSystem {
         let is_missing = state.missing_programs.iter().any(|name| name == "git");
 
         state.git.run(is_missing, dir, arguments, timeout)
+    }
+
+    fn git_query(
+        &self,
+        dir: &Path,
+        args: &GitArgs,
+        timeout: Duration,
+    ) -> Result<GitOutput, Failure> {
+        let state = &mut self.state();
+        let is_missing = state.missing_programs.iter().any(|name| name == "git");
+
+        state.git.ask(is_missing, dir, args, timeout)
+    }
+
+    fn git_refusal(&self) -> Option<Failure> {
+        self.state().git.refusal.clone()
+    }
+
+    fn git_command_for_user(
+        &self,
+        dir: &Path,
+        args: &GitArgs,
+        observer: &Observer,
+    ) -> Result<UserResult, Failure> {
+        self.state().git.execute_for_user(dir, args, observer)
+    }
+
+    fn git_object_ref(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
+        self.state().git.object_ref(dir, object)
     }
 
     fn git_for_user(

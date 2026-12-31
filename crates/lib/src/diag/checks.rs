@@ -177,7 +177,8 @@ fn files_to_check(root: &Path, whole_project: bool) -> Option<Vec<PathBuf>> {
     let paths = listing
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty())
-        .map(|path| root.join(crate::platform::os_str(path)))
+        .filter_map(crate::platform::os_str)
+        .map(|path| root.join(path))
         .filter(|path| path.is_file())
         // Копия текста, попавшая в список во время проверки, не файл проекта.
         .filter(|path| {
@@ -1015,7 +1016,7 @@ mod tests {
     #[test]
     fn path_outside_utf8_is_checked() {
         let root = crate::infra::util::TempDir::new("check-bytes");
-        let file = root.join(crate::platform::os_str(b"\xff it's.php"));
+        let file = root.join(crate::platform::os_str(b"\xff it's.php").unwrap());
         fs::write(&file, "<?php\n").unwrap();
         let results = inspect(
             &root,

@@ -38,7 +38,7 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     layout::view::WINDOW_BACKGROUND,
-    system::{ClipboardRead, GitOutput},
+    system::{ClipboardRead, GitAnswer},
     widget::{
         concat_actions,
         field::{self, Field, FieldOutcome},
@@ -169,7 +169,7 @@ impl Vcs {
         let query = Query::new(WorkQueue::Git, move |system| {
             let arguments = ["for-each-ref", "--format=%(refname)", &references];
 
-            GitOutput(system.git(&root, &arguments, LOCAL_TIMEOUT).ok())
+            GitAnswer(system.git(&root, &arguments, LOCAL_TIMEOUT).ok())
         });
         let known_remote = remote.clone();
         cx.query(query.in_slot(KNOWN_BRANCHES), move |answer| {
@@ -185,7 +185,7 @@ impl Vcs {
                 GIT_NETWORK_TIMEOUT,
             );
 
-            GitOutput(output.ok())
+            GitAnswer(output.ok())
         });
         let dependency = crate::exec::work::DependsOn::File(self.root.clone());
         let query = query
@@ -211,7 +211,7 @@ impl Vcs {
     pub(super) fn known_branches_received(
         &mut self,
         remote: &str,
-        answer: Answer<GitOutput>,
+        answer: Answer<GitAnswer>,
         cx: &mut Cx<Self>,
     ) {
         let Some(output) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
@@ -226,7 +226,7 @@ impl Vcs {
     pub(super) fn remote_branches_received(
         &mut self,
         remote: &str,
-        answer: Answer<GitOutput>,
+        answer: Answer<GitAnswer>,
         cx: &mut Cx<Self>,
     ) {
         self.is_fetching_branches = false;

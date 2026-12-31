@@ -47,11 +47,14 @@ use pepe_lib::updates::{
     Description, SignedDescription, UpdateError, Version, app_version::AppVersion,
     local_time::LocalTime,
 };
+use pepe_lib::vcs::queries;
 pub use pepe_lib::vcs::{
+    args::GitArgs,
     connections::{GhLogin, GithubStatus, GitlabStatus, TokenStatus},
     git::MergeRequest,
     merge_requests::{InfoRefusal, PreparedRequest, RequestHead, RequestInfo},
-    objects::Object,
+    objects::{Object, ObjectRef},
+    output::GitOutput,
     points::SavedPoint,
     review_copies::ReviewCopy,
     status::RepositoryStatus,
@@ -95,7 +98,7 @@ use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSen
 
 /// Вывод команды git; `None` - команда не удалась. Такой ответ не сохраняется.
 #[derive(Clone, Debug, PartialEq)]
-pub struct GitOutput(pub Option<String>);
+pub struct GitAnswer(pub Option<String>);
 
 /// Состояние репозитория вместе с подмодулями; `None` - git не ответил. Такой ответ не сохраняется.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +155,18 @@ pub enum WatchEvent {
     EventsLost,
     /// За каталогом следить не удалось. Приходит только в одну подписку: причина у всех одна.
     Refused(Failure),
+}
+
+impl dyn System + '_ {
+    /// Задаёт git вопрос о репозитории с каталогом `dir`; ответа ждёт не дольше `limit`.
+    pub fn ask_git<T>(
+        &self,
+        dir: &Path,
+        query: &queries::Query<T>,
+        limit: Duration,
+    ) -> Result<T, Failure> {
+        query.parse(&self.git_query(dir, query.args(), limit)?)
+    }
 }
 
 /// Операционная система. В ней же и корзина (`Trash`).
@@ -301,6 +316,11 @@ pub trait System: Trash + Send + Sync {
     /// Выполняет служебную команду git в каталоге `dir` не дольше `limit`. Программы, которые
     /// задаёт репозиторий, не запускаются. Возвращает вывод или текст отказа.
     fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, Failure>;
+    /// То же, что `git`, для собранной команды; вывод - байты, и читает их вопрос, которому она
+    /// принадлежит (`ask_git`).
+    fn git_query(&self, dir: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure>;
+    /// Почему с установленным git редактор не работает: он слишком старый.
+    fn git_refusal(&self) -> Option<Failure>;
     /// Выполняет команду git, о которой попросил пользователь: хуки и фильтры репозитория работают,
     /// как в терминале. `input` передаётся ей в stdin, а ход и остановка идут через `observer`.
     /// `Err` - git не запустился.
@@ -311,9 +331,18 @@ pub trait System: Trash + Send + Sync {
         input: Option<&str>,
         observer: &Observer,
     ) -> Result<UserResult, Failure>;
+    /// То же, что `git_for_user`, для собранной команды: ввод у неё свой.
+    fn git_command_for_user(
+        &self,
+        dir: &Path,
+        args: &GitArgs,
+        observer: &Observer,
+    ) -> Result<UserResult, Failure>;
     /// Содержимое файла из истории или индекса репозитория `dir`: `name` - `HEAD:путь` или
     /// `:0:путь`, где путь - от корня репозитория.
     fn git_object(&self, dir: &Path, name: &str) -> Result<Object, Failure>;
+    /// То же, что `git_object`, для собранного имени.
+    fn git_object_ref(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure>;
     /// Файлы директории `dir`, вместо которых лежат указатели Git LFS.
     fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf>;
     /// Дерево git всей рабочей копии `toplevel` вместе с новыми файлами; индекс не меняется.

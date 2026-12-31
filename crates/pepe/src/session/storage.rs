@@ -735,7 +735,8 @@ pub(super) fn parse_session(text: &[u8], system: &dyn crate::system::System) -> 
             lines().filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
 
         paths
-            .map(|path| PathBuf::from(os_str(path)))
+            .filter_map(os_str)
+            .map(PathBuf::from)
             .collect::<Vec<_>>()
     };
     let mut unavailable_tabs = Vec::new();

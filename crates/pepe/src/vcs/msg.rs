@@ -29,7 +29,7 @@ use crate::{
     popup::msg::PopupAnswer,
     requirements::msg::RequirementAnswer,
     system::{
-        ClipboardRead, FileChange, FoundPointers, GitOutput, Observer, ReviewCopy, StatusAnswer,
+        ClipboardRead, FileChange, FoundPointers, GitAnswer, Observer, ReviewCopy, StatusAnswer,
         System, UserResult, WatchEvent,
     },
 };
@@ -111,7 +111,7 @@ pub enum VcsMsg {
     Blamed {
         path: PathBuf,
         revision: u64,
-        answer: Answer<GitOutput>,
+        answer: Answer<GitAnswer>,
     },
     /// Пришли файлы, которые различаются в прежнем и новом HEAD проекта `root`.
     HeadMoved {
@@ -122,6 +122,8 @@ pub enum VcsMsg {
     GitDirChanged(WatchEvent),
     /// `Requirements` ответил, установлена ли программа git.
     RequirementAnswered(Reply<RequirementAnswer>),
+    /// Пришло, почему с установленным git редактор не работает.
+    GitVersionChecked(Answer<Option<Failure>>),
     /// Открыть окошко веток или закрыть открытое.
     OpenBranches(OpenCause),
     /// Выбран пункт меню ветки; `None` - меню закрыли.
@@ -136,9 +138,9 @@ pub enum VcsMsg {
     /// Пришло, сколько коммитов есть только на этой ветке, и её последний.
     DeletionChecked(String, Answer<Result<(usize, String), Failure>>),
     /// Пришли ветки удалённого с этим именем, известные локально.
-    KnownRemoteBranches(String, Answer<GitOutput>),
+    KnownRemoteBranches(String, Answer<GitAnswer>),
     /// Пришли ветки удалённого с этим именем от его сервера.
-    RemoteBranches(String, Answer<GitOutput>),
+    RemoteBranches(String, Answer<GitAnswer>),
     /// Выбрано, с каким из удалённых сделать действие.
     RemoteChosen(RemoteAction, Vec<String>, Reply<PopupAnswer>),
     /// Поставить запись другого компонента в очередь.

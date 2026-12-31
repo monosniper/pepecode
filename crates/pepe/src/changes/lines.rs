@@ -33,7 +33,7 @@ use crate::{
     },
     panes::view::ShownFiles,
     session::view::SavedReview,
-    system::{GitOutput, System},
+    system::{GitAnswer, System},
     texts::{
         msg::{JumpCause, JumpTarget, TextsMsg},
         view::{Caret, Decorations, Journal, LineGaps, LineGapsView, Text},
@@ -450,7 +450,7 @@ impl Changes {
         &mut self,
         path: &PathBuf,
         file: &CommittedFile,
-        answer: Answer<GitOutput>,
+        answer: Answer<GitAnswer>,
         cx: &mut Cx<Self>,
     ) {
         let known_text = self.texts.get(path);

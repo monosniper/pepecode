@@ -173,8 +173,8 @@ pub fn suggest_name(
             let (file, word) = (&line[..file_length], &line[file_length + 1..]);
             if last_file != file {
                 last_file = file.to_vec();
-                let path = scope.base().join(crate::platform::os_str(file));
-                is_in_scope = scope.contains(&path);
+                let path = crate::platform::os_str(file).map(|file| scope.base().join(file));
+                is_in_scope = path.is_some_and(|path| scope.contains(&path));
             }
             let Some(word) = std::str::from_utf8(word).ok().filter(|_| is_in_scope) else {
                 continue;

@@ -2,6 +2,7 @@
 //! --batch`: запускать git на каждый файл дорого.
 
 use std::{
+    ffi::OsStr,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Stdio},
@@ -9,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::git;
+use super::{args::GitArgs, git, path::RepoPath};
 use crate::{
     infra::{
         failure::Failure,
@@ -21,6 +22,60 @@ use crate::{
 
 /// Содержимое больше этого не читается: такой файл редактор не сравнивает.
 pub const MAX_OBJECT_SIZE: usize = 32 << 20;
+
+/// Что прочитать из истории или индекса.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ObjectRef {
+    /// Файл, каким он записан в ревизии.
+    InCommit { revision: String, path: RepoPath },
+    /// Файл в индексе: 0 - добавленный, 1, 2 и 3 - версии файла с конфликтом.
+    InIndex { stage: u8, path: RepoPath },
+    /// Содержимое по его хешу.
+    Blob(String),
+}
+
+impl ObjectRef {
+    pub fn in_commit(revision: &str, path: &RepoPath) -> Self {
+        ObjectRef::InCommit {
+            revision: revision.to_owned(),
+            path: path.clone(),
+        }
+    }
+
+    /// Имя объекта: то, что стоит перед путём, и сам путь.
+    fn parts(&self) -> (String, Option<&RepoPath>) {
+        match self {
+            ObjectRef::InCommit { revision, path } => (format!("{revision}:"), Some(path)),
+            ObjectRef::InIndex { stage, path } => (format!(":{stage}:"), Some(path)),
+            ObjectRef::Blob(hash) => (hash.clone(), None),
+        }
+    }
+
+    /// Имя объекта, как его читает git.
+    fn name(&self) -> Vec<u8> {
+        let (start, path) = self.parts();
+        let mut name = start.into_bytes();
+        name.extend_from_slice(path.map_or(b"", RepoPath::bytes));
+
+        name
+    }
+
+    /// Команда, которая читает только этот объект.
+    fn args(&self) -> GitArgs {
+        let args = GitArgs::new("cat-file").option("blob").revisions(&[]);
+        let (start, path) = self.parts();
+
+        match path {
+            Some(path) => args.word_with_path(&start, path),
+            None => args.word(start),
+        }
+    }
+}
+
+/// Команда, которая удаётся, только если объект `name` есть в репозитории.
+pub fn has_object(name: &str) -> GitArgs {
+    GitArgs::new("cat-file").option("-e").revisions(&[name])
+}
 
 /// Содержимое объекта git.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,8 +134,8 @@ impl Reader {
         })
     }
 
-    fn read(&mut self, name: &str, limit: Duration) -> Reply {
-        writeln!(self.input, "{name}")?;
+    fn read(&mut self, name: &[u8], limit: Duration) -> Reply {
+        self.input.write_all(&[name, b"\n"].concat())?;
 
         (self.replies.recv_timeout(limit)).map_err(|_| {
             let seconds = shown(limit.as_secs());
@@ -141,14 +196,36 @@ pub struct Objects(Mutex<Vec<(PathBuf, Reader)>>);
 const MAX_READERS: usize = 2;
 
 impl Objects {
-    /// Содержимое `name` (`HEAD:путь`, `:0:путь`, хеш) из репозитория с каталогом `repository`.
-    /// Ответа ждёт не дольше `limit`.
+    /// Содержимое `object` из репозитория с каталогом `repository`. Ответа ждёт не дольше `limit`.
+    pub fn read_object(&self, repository: &Path, object: &ObjectRef, limit: Duration) -> Reply {
+        let args = object.args();
+        if let Some(refusal) = args.refusal() {
+            return Err(refusal);
+        }
+        let arguments: Vec<&OsStr> = args.arguments().collect();
+
+        self.read_name(repository, (&object.name(), &arguments), limit)
+    }
+
+    /// То же, что `read_object`, об объекте, названном строкой `name`: `HEAD:путь`, `:0:путь`, хеш.
     pub fn read(&self, repository: &Path, name: &str, limit: Duration) -> Reply {
+        let arguments = ["cat-file", "blob", name].map(OsStr::new);
+
+        self.read_name(repository, (name.as_bytes(), &arguments), limit)
+    }
+
+    /// Содержимое объекта по имени `name`; `arguments` - отдельная команда о нём же.
+    fn read_name(
+        &self,
+        repository: &Path,
+        (name, arguments): (&[u8], &[&OsStr]),
+        limit: Duration,
+    ) -> Reply {
         // Имена разделяет перевод строки, а возврат каретки перед ним git срезает: о таком файле
         // процесс не спросить.
-        if name.contains('\n') || name.ends_with('\r') {
+        if name.contains(&b'\n') || name.ends_with(b"\r") {
             return Ok(
-                match git::output_in_repository(repository, &["cat-file", "blob", name], limit)? {
+                match git::output_in_repository(repository, arguments, limit)? {
                     Some(bytes) if bytes.len() > MAX_OBJECT_SIZE => Object::TooLarge,
                     Some(bytes) => Object::Bytes(bytes),
                     None => Object::Missing,
@@ -203,7 +280,13 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::{infra::util::TempDir, vcs::user_command::call_for_user};
+    use crate::{
+        infra::util::TempDir,
+        vcs::{
+            test_repository::{ODD_NAMES, OddRepository, git_line, odd_path, text_of},
+            user_command::call_for_user,
+        },
+    };
 
     fn repository(name: &str) -> TempDir {
         let root = TempDir::new(name);
@@ -240,6 +323,30 @@ mod tests {
         assert_eq!(read(":0:пусто"), text("полно"), "индекс читается заново");
         let last_id = objects.0.lock().unwrap()[0].1.child.as_ref().unwrap().id();
         assert_eq!(first_id, last_id);
+    }
+
+    /// У каждого имени читается его файл, а не соседний, в каком бы порядке их ни спрашивали.
+    #[test]
+    fn every_name_has_its_own_content() {
+        let repository = OddRepository::new("objects-odd");
+        let objects = Objects::default();
+        let read = |object| objects.read_object(&repository.root, &object, LOCAL_TIMEOUT);
+        for name in ODD_NAMES {
+            let path = odd_path(name);
+            let content = Ok(Object::Bytes(text_of(name)));
+            assert_eq!(
+                read(ObjectRef::in_commit("HEAD", &path)),
+                content,
+                "{path:?}"
+            );
+            let in_index = ObjectRef::InIndex { stage: 0, path };
+            assert_eq!(read(in_index), content);
+        }
+        let missing = ObjectRef::in_commit("HEAD", &"нет\nтакого".into());
+        assert_eq!(read(missing), Ok(Object::Missing));
+        let hash = git_line(&repository.root, &["rev-parse", "HEAD:f"]);
+        let blob = Object::Bytes(text_of(b"f"));
+        assert_eq!(read(ObjectRef::Blob(hash)), Ok(blob));
     }
 
     /// Имя, которое кончается на возврат каретки, - другой файл, а не соседний без него.

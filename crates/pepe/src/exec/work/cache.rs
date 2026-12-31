@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{ProcessQueue, SubscriptionId, WorkQueue};
 use crate::system::{
-    FileColors, FoundPointers, GitOutput, ProjectMatches, ServerReply, StatusAnswer,
+    FileColors, FoundPointers, GitAnswer, ProjectMatches, ServerReply, StatusAnswer,
 };
 
 /// Какие сохранённые ответы устарели.
@@ -125,7 +125,7 @@ pub struct AnswerCaches {
     pub(super) processes: BTreeMap<SubscriptionId, AnswerCache<ServerReply>>,
     colors: AnswerCache<FileColors>,
     project_matches: AnswerCache<ProjectMatches>,
-    git: AnswerCache<GitOutput>,
+    git: AnswerCache<GitAnswer>,
     statuses: AnswerCache<StatusAnswer>,
     lfs_pointers: AnswerCache<FoundPointers>,
 }
@@ -202,7 +202,7 @@ impl CacheableAnswer for ProjectMatches {
     }
 }
 
-impl CacheableAnswer for GitOutput {
+impl CacheableAnswer for GitAnswer {
     fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
         (queue == WorkQueue::Git).then_some(&mut caches.git)
     }

@@ -553,6 +553,12 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "настройка репозитория запускает программу, и отключить её нельзя: {setting}"
         ),
+        Phrase::ProgramAnswerUnclear(program) => {
+            write!(f, "ответ программы \"{program}\" не разобран")
+        }
+        Phrase::GitTooOld { version, needed } => {
+            write!(f, "нужен git {needed} или новее, а установлен {version}")
+        }
         Phrase::ProgramFailed(program) => {
             write!(f, "программа \"{program}\" завершилась с ошибкой")
         }

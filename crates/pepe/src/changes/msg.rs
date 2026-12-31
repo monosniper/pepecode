@@ -9,7 +9,7 @@ use crate::{
     exec::{Reply, work::Answer},
     highlighting::msg::FileLineColors,
     popup::msg::PopupAnswer,
-    system::{ClipboardRead, GitOutput},
+    system::{ClipboardRead, GitAnswer},
     vcs::{msg::WriteResult, view::CommittedFile},
 };
 
@@ -76,7 +76,7 @@ pub enum ChangesMsg {
     /// Пришли цвета прежнего текста файла запроса.
     RequestColors(PathBuf, Reply<FileLineColors>),
     /// Пришли авторы строк прежнего текста файла запроса.
-    OldBlamed(PathBuf, CommittedFile, Answer<GitOutput>),
+    OldBlamed(PathBuf, CommittedFile, Answer<GitAnswer>),
     /// Пришли точки, новые первыми.
     Points(Answer<Result<Vec<SavedPoint>, Failure>>),
     PointMade(PointPurpose, Reply<WriteResult>),

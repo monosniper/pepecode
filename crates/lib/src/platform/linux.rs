@@ -491,9 +491,9 @@ pub fn bytes(path: &OsStr) -> &[u8] {
     path.as_bytes()
 }
 
-/// Путь из байтов без преобразования.
-pub fn os_str(bytes: &[u8]) -> &OsStr {
-    OsStr::from_bytes(bytes)
+/// Путь из байтов без преобразования: здесь путём бывают любые.
+pub fn os_str(bytes: &[u8]) -> Option<&OsStr> {
+    Some(OsStr::from_bytes(bytes))
 }
 
 pub fn os_string(bytes: Vec<u8>) -> OsString {

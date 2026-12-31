@@ -8,11 +8,16 @@ use std::{
     fmt::Display,
     path::Path,
     process::Command,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use super::{config_overrides, user_command::refusal_text};
+use super::{
+    args::GitArgs, config_overrides, output::GitOutput, queries::Query, user_command::refusal_text,
+};
 use crate::{
     infra::{
         failure::Failure,
@@ -34,6 +39,7 @@ fn guarded_arguments(
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
 ) -> Result<(Vec<OsString>, Duration), OutputError> {
+    require_version()?;
     let started_at = Instant::now();
     let config_list = process::output("git", &LIST_SETTINGS, Some(directory), limit)?;
     let mut all_arguments = config_overrides::arguments(&config_list)?;
@@ -128,6 +134,70 @@ pub fn output_in_repository(
         Err(OutputError::Failed(_)) if !is_installed() => Ok(None),
         Err(OutputError::Failed(failure)) => Err(failure),
     }
+}
+
+/// Вывод служебной команды `args` в каталоге `directory` со сроком `limit`.
+pub fn ask(directory: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure> {
+    if let Some(refusal) = args.refusal() {
+        return Err(refusal);
+    }
+    let arguments: Vec<&OsStr> = args.arguments().collect();
+    let (arguments, limit) = guarded_arguments(directory, &arguments, limit)?;
+    let result = process::run_for_bytes("git", &arguments, Some(directory), None, limit)?;
+    if result.success {
+        return Ok(result.output.into());
+    }
+    let output = String::from_utf8_lossy(&result.output);
+    let message = refusal_text(&output, &result.error_output);
+
+    Err(Failure::new(refused(args.subcommand()), message))
+}
+
+/// Ответ на вопрос `query` о репозитории с каталогом `directory`.
+pub(super) fn answer<T>(directory: &Path, query: &Query<T>, limit: Duration) -> Result<T, Failure> {
+    query.parse(&ask(directory, query.args(), limit)?)
+}
+
+/// Наименьшая версия git: она в Ubuntu 22.04. Старше неё нет ключей, без которых путь или ревизию
+/// не отличить от ключа (`--pathspec-file-nul`, `--end-of-options`).
+const MIN_VERSION: (u32, u32) = (2, 34);
+
+/// Почему с установленным git редактор не работает: он старше наименьшего.
+pub fn version_refusal() -> Option<Failure> {
+    require_version().err()
+}
+
+/// Слова об устаревшем git по выводу `git --version`.
+fn old_version(output: &str) -> Option<Phrase> {
+    let version = output.trim().strip_prefix("git version ")?;
+    let version = version.split(' ').next()?;
+    let mut numbers = version.split('.').map_while(|number| number.parse().ok());
+    let (major, minor) = (numbers.next()?, numbers.next()?);
+
+    ((major, minor) < MIN_VERSION).then(|| Phrase::GitTooOld {
+        version: shown(version),
+        needed: shown(format_args!("{}.{}", MIN_VERSION.0, MIN_VERSION.1)),
+    })
+}
+
+/// Отказывает, если git старше наименьшего. Годную версию спрашивает один раз за запуск. Версии,
+/// которую не узнать, не мешает: отказ объяснит сама команда.
+pub(super) fn require_version() -> Result<(), Failure> {
+    static IS_SUITABLE: AtomicBool = AtomicBool::new(false);
+    if IS_SUITABLE.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    // Программы может ещё не быть: тогда версию спросят, когда её поставят.
+    let Ok(output) = process::call("git", &["--version"], None, None, process::LOCAL_TIMEOUT)
+    else {
+        return Ok(());
+    };
+    if let Some(phrase) = old_version(&output) {
+        return Err(phrase.into());
+    }
+    IS_SUITABLE.store(true, Ordering::Relaxed);
+
+    Ok(())
 }
 
 pub fn is_installed() -> bool {
@@ -780,6 +850,31 @@ mod tests {
         call_for_user(&project, &checkout, process::LOCAL_TIMEOUT).unwrap();
         assert!(hostile.has_program_run());
         assert_eq!(std::fs::read_to_string(project.join("a")).unwrap(), "раз\n");
+    }
+
+    #[test]
+    fn old_git_is_named_and_a_strange_one_is_let_through() {
+        let is_old = |output: &str| old_version(output).is_some();
+        for output in [
+            "git version 2.33.8\n",
+            "git version 1.9.1",
+            "git version 2.25.1.dirty",
+        ] {
+            assert!(is_old(output), "{output}");
+        }
+        for output in [
+            "git version 2.34.0\n",
+            "git version 2.43.0",
+            "git version 3.0",
+            "git version 2.39.2 (Apple Git-143)",
+            "git version 2.37.1.windows.1",
+            "git version next",
+            "",
+        ] {
+            assert!(!is_old(output), "{output}");
+        }
+        let phrase = old_version("git version 2.25.1").unwrap().to_string();
+        assert_eq!(phrase, "нужен git 2.34 или новее, а установлен 2.25.1");
     }
 
     #[test]

@@ -135,6 +135,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Skip => "Пропустить",
         UiText::KeepBoth => "Оставить оба",
         UiText::NameHasEscapes => "вместо записей с обратной косой нужны другие знаки",
+        UiText::NameNotWritable => "в этой системе таких имён не бывает",
         UiText::PathNotUtf8 => "путь не в UTF-8, в настройки его не записать",
         UiText::ChangedFilesUnknown => "список изменённых файлов не получен: git не ответил",
         UiText::CopyNotWritten => {

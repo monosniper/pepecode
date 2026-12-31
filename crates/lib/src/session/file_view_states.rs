@@ -143,7 +143,7 @@ pub fn file_view_states(text: &[u8]) -> Vec<(PathBuf, FileViewState)> {
             let state = FileViewState::parse(std::str::from_utf8(&line[..space]).ok()?)?;
 
             Some((
-                PathBuf::from(crate::platform::os_str(&line[space + 1..])),
+                PathBuf::from(crate::platform::os_str(&line[space + 1..])?),
                 state,
             ))
         })
@@ -208,7 +208,7 @@ pub fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::FileEncoding> {
             let name = name
                 .strip_suffix("_BOM")
                 .map_or_else(|| name.to_owned(), |charset| format!("{charset} BOM"));
-            let path = PathBuf::from(crate::platform::os_str(&line[space + 1..]));
+            let path = PathBuf::from(crate::platform::os_str(&line[space + 1..])?);
 
             Some((path, pepe_core::FileEncoding::named(&name)?))
         })
@@ -225,7 +225,7 @@ pub fn wraps(text: &[u8]) -> Vec<(PathBuf, bool)> {
                 None => (false, line.strip_prefix(b"off ")?),
             };
 
-            Some((PathBuf::from(crate::platform::os_str(path)), is_wrapped))
+            Some((PathBuf::from(crate::platform::os_str(path)?), is_wrapped))
         })
         .collect()
 }

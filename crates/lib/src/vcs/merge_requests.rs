@@ -2,7 +2,6 @@
 //! Здесь же название запроса и ветка, в которую он идёт, от GitLab и список недавних.
 
 use std::{
-    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -12,7 +11,9 @@ use crate::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     text::{Phrase, UiText},
     vcs::{
+        args::GitArgs,
         git::{self, MergeRequest},
+        queries,
         remotes::Remotes,
         review_copies::{self, ReviewCopy},
         review_dependencies::{dependency_links, forget_source},
@@ -253,14 +254,10 @@ pub fn ask_head(
 
 /// Коммит, на который ссылка `reference` указывает на сервере `remote`.
 fn remote_head(repository: &Path, remote: &str, reference: &str) -> Result<String, Failure> {
-    let output = git::run(
-        repository,
-        &["ls-remote", remote, reference],
-        GIT_NETWORK_TIMEOUT,
-    )?;
-    let commit = output.split('\t').next().filter(|it| !it.is_empty());
+    let query = queries::remote_commit(remote, reference);
+    let commit = git::answer(repository, &query, GIT_NETWORK_TIMEOUT)?;
 
-    (commit.map(str::to_owned)).ok_or(UiText::RequestNotFound.into())
+    commit.ok_or(UiText::RequestNotFound.into())
 }
 
 /// Ответ GitLab о запросе, разобранный `parse`; без токена его нет.
@@ -388,25 +385,21 @@ pub(super) fn fetch(
         format!("refs/pepe-base/{name}"),
     );
     let source = format!("+{}:{head_reference}", request.reference);
-    let target_reference = target.as_ref().map(|it| format!("+{it}:{base_reference}"));
-    let mut arguments = vec!["fetch", "--no-tags", remote, &source];
-    arguments.extend(target_reference.as_deref());
-    git::run(repository, &arguments, GIT_NETWORK_TIMEOUT)?;
-    let resolve = |name: &str| {
-        let revision = git::run(repository, &["rev-parse", "--verify", name], LOCAL_TIMEOUT);
-
-        revision.map(|revision| revision.trim().to_owned())
-    };
-    let head = resolve(&head_reference)?;
+    let fetch = GitArgs::new("fetch").option("--no-tags");
+    let mut fetch = fetch.word(remote).word(source);
+    if let Some(target) = &target {
+        fetch = fetch.word(format!("+{target}:{base_reference}"));
+    }
+    git::ask(repository, &fetch, GIT_NETWORK_TIMEOUT)?;
+    let head = git::answer(repository, &queries::commit(&head_reference), LOCAL_TIMEOUT)?;
     review_copies::mark_used(&review_copies::copies_directory(cache, repository), &name);
-    let ancestor = ["merge-base", &head, &base_reference];
-    let base =
-        git::run(repository, &ancestor, LOCAL_TIMEOUT).map_err(
-            |error| match git::is_silent_refusal("merge-base", &error) {
-                true => UiText::NoCommonAncestor.into(),
-                false => error,
-            },
-        )?;
+    let ancestor = queries::merge_base(&head, &base_reference);
+    let base = git::answer(repository, &ancestor, LOCAL_TIMEOUT).map_err(|error| {
+        match git::is_silent_refusal("merge-base", &error) {
+            true => UiText::NoCommonAncestor.into(),
+            false => error,
+        }
+    })?;
     let target_name = target.map(|it| it.trim_start_matches("refs/heads/").to_owned());
 
     Ok(PreparedRequest {
@@ -417,20 +410,20 @@ pub(super) fn fetch(
             ..RequestInfo::default()
         }),
         repository: repository.to_owned(),
-        base: base.trim().to_owned(),
+        base,
         head,
     })
 }
 
 /// Основная ветка на сервере `remote`: `refs/heads/...`.
 fn main_branch(repository: &Path, remote: &str) -> Result<Option<String>, Failure> {
-    let arguments = ["ls-remote", "--symref", remote, "HEAD"];
-    let remote_head = git::run(repository, &arguments, GIT_NETWORK_TIMEOUT)?;
-    let branch = (remote_head.lines())
-        .find_map(|line| line.strip_prefix("ref: ")?.split('\t').next())
-        .filter(|branch| (branch.strip_prefix("refs/heads/")).is_some_and(git::is_branch));
+    let head = git::answer(
+        repository,
+        &queries::remote_head(remote),
+        GIT_NETWORK_TIMEOUT,
+    )?;
 
-    Ok(branch.map(str::to_owned))
+    Ok(head.filter(|branch| (branch.strip_prefix("refs/heads/")).is_some_and(git::is_branch)))
 }
 
 /// Удаляет рабочий каталог просмотра `worktree`; `false` - в нём есть незакоммиченные правки или
@@ -446,12 +439,10 @@ pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Resul
         fs::remove_file(link)?;
     }
     // Без `--force` git сам откажет, если правки появились после проверки.
-    let arguments = [
-        OsStr::new("worktree"),
-        OsStr::new("remove"),
-        worktree.as_os_str(),
-    ];
-    git::run(repository, &arguments, LOCAL_TIMEOUT)?;
+    let remove = GitArgs::new("worktree")
+        .option("remove")
+        .directory(worktree);
+    git::ask(repository, &remove, LOCAL_TIMEOUT)?;
     forget_source(worktree);
 
     Ok(true)
@@ -460,10 +451,9 @@ pub(super) fn remove_clean_worktree(repository: &Path, worktree: &Path) -> Resul
 /// Коммит рабочего каталога `worktree`, до которого не дойти ни от одной ссылки репозитория: его
 /// сделали в просмотре, и после перехода на другую голову он потерялся бы.
 pub(super) fn lost_commit(worktree: &Path) -> Result<Option<String>, Failure> {
-    let arguments = ["rev-list", "-n", "1", "HEAD", "--not", "--glob=refs/*"];
-    let commit = git::run(worktree, &arguments, LOCAL_TIMEOUT)?;
+    let commit = git::answer(worktree, &queries::unreachable_head(), LOCAL_TIMEOUT)?;
 
-    Ok(Some(commit.trim().to_owned()).filter(|commit| !commit.is_empty()))
+    Ok(Some(commit).filter(|commit| !commit.is_empty()))
 }
 
 /// Готов ли рабочий каталог `worktree`. Пока git его раскладывает, он держит на нём замок; если
@@ -473,10 +463,8 @@ pub(super) fn is_worktree_ready(repository: &Path, worktree: &Path) -> bool {
     if !worktree.join(".git").exists() {
         return false;
     }
-    let arguments = ["rev-parse", "--path-format=absolute", "--git-dir"];
-    let is_unfinished = git::run(worktree, &arguments, LOCAL_TIMEOUT).is_ok_and(|git_dir| {
-        let git_dir = Path::new(git_dir.trim_end_matches('\n'));
-
+    let git_dir = git::answer(worktree, &queries::git_dir(), LOCAL_TIMEOUT);
+    let is_unfinished = git_dir.is_ok_and(|git_dir| {
         // Причину замка git пишет на языке системы, а индекс появляется, когда файлы разложены.
         fs::read(git_dir.join("locked")).is_ok_and(|reason| {
             reason.trim_ascii_end() == INITIALIZING || !git_dir.join("index").exists()
@@ -484,10 +472,9 @@ pub(super) fn is_worktree_ready(repository: &Path, worktree: &Path) -> bool {
     });
     if is_unfinished {
         let _ = fs::remove_dir_all(worktree);
-        let path = worktree.to_string_lossy();
         // Дважды `--force`: иначе git не удалит запись запертого каталога.
-        let arguments = ["worktree", "remove", "--force", "--force", &path];
-        let _ = git::run(repository, &arguments, LOCAL_TIMEOUT);
+        let remove = GitArgs::new("worktree").options(&["remove", "--force", "--force"]);
+        let _ = git::ask(repository, &remove.directory(worktree), LOCAL_TIMEOUT);
     }
 
     !is_unfinished
@@ -507,8 +494,7 @@ fn repository(
     let (host, review_port) = (review.host.split_once(':')).unwrap_or((&review.host, ""));
     let same_remote = |root: &Path| {
         let is_same = |remote: &&String| {
-            let arguments = ["remote", "get-url", remote.as_str()];
-            let address = git::run(root, &arguments, LOCAL_TIMEOUT)
+            let address = git::answer(root, &queries::remote_url(remote), LOCAL_TIMEOUT)
                 .inspect_err(|error| log!("адрес {remote} неизвестен: {error}"))
                 .unwrap_or_default();
 
@@ -554,11 +540,12 @@ fn web_port(address: &str) -> Option<&str> {
 /// Кончился ли клон `directory`: ссылки git пишет последними, когда всё загружено. Если git не
 /// ответил, клон считается готовым, иначе вместе с ним удалился бы и целый.
 fn is_clone_finished(directory: &Path) -> bool {
-    let arguments = ["for-each-ref", "--count=1"];
+    let any_reference = GitArgs::new("for-each-ref").option("--count=1");
 
     // Без своего `HEAD` ответил бы репозиторий, внутри которого лежит каталог.
     directory.join(".git/HEAD").exists()
-        && git::run(directory, &arguments, LOCAL_TIMEOUT).map_or(true, |refs| !refs.is_empty())
+        && git::ask(directory, &any_reference, LOCAL_TIMEOUT)
+            .map_or(true, |references| !references.is_empty())
 }
 
 /// Клонирует репозиторий в `directory` с первого ответившего из адресов `addresses`; ошибка - отказы
@@ -568,19 +555,12 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), Fa
     let parent = directory.parent().ok_or(UiText::CacheNoParent)?;
     fs::create_dir_all(parent)?;
     let unfinished = crate::infra::util::unfinished_dir(directory, ".pepe-clone")?;
-    let clone_path = unfinished.to_string_lossy();
     let (mut result, mut errors) = (Ok(()), Vec::new());
     for address in addresses {
         let _ = fs::remove_dir_all(&unfinished);
-        let arguments = [
-            "clone",
-            "--filter=blob:none",
-            "--no-checkout",
-            "--",
-            address,
-            &clone_path,
-        ];
-        match git::run(parent, &arguments, limit) {
+        let clone = GitArgs::new("clone").options(&["--filter=blob:none", "--no-checkout", "--"]);
+        let clone = clone.word(*address).directory(&unfinished);
+        match git::ask(parent, &clone, limit) {
             Ok(_) => {
                 result = Ok(());
                 break;
@@ -883,7 +863,7 @@ mod tests {
         );
         let view = root.join(name);
         let _ = repository_with_a_commit(&origin);
-        let add = ["worktree", "add", "-q", "--detach"].map(OsStr::new);
+        let add = ["worktree", "add", "-q", "--detach"].map(std::ffi::OsStr::new);
         let arguments = [&add[..], &[view.as_os_str()]].concat();
         git::run(&origin, &arguments, LOCAL_TIMEOUT).unwrap();
         assert!(view.join("a").is_file());

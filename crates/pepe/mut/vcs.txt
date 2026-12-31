@@ -186,8 +186,8 @@
 
 # vcs.18.48 каталог на дефис принимается за ключ git
 @ ../../lib/src/vcs/review_dependencies.rs
--                &["check-ignore", "-q", "--", &path],
-+                &["check-ignore", "-q", &path],
+-                let check = GitArgs::new("check-ignore").option("-q").file(&path);
++                let check = GitArgs::new("check-ignore").option("-q").word_with_path("", &path);
 
 # vcs.21.01 замена на сервере не сверяет, что там лежит
 @ vcs/remote.rs

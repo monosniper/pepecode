@@ -1,0 +1,218 @@
+//! Вопросы к git: команда вместе с разбором её вывода. Любой вопрос, в ответе на который есть пути,
+//! задаётся с ключом `-z` и описан здесь. Команду исполняет тот, кто спрашивает.
+
+use std::path::PathBuf;
+
+use super::{args::GitArgs, output::GitOutput, path::RepoPath, remotes::Remotes};
+use crate::{
+    infra::failure::Failure,
+    text::{Phrase, shown},
+};
+
+type ParseFn<T> = Box<dyn Fn(&GitOutput) -> Option<T> + Send + Sync>;
+
+/// Вопрос к git, ответ на который - `T`.
+pub struct Query<T> {
+    args: GitArgs,
+    parse: ParseFn<T>,
+}
+
+impl<T> Query<T> {
+    /// Вопрос командой `args`; `parse` разбирает её вывод, `None` - вывод не такой, какого ждали.
+    pub(in crate::vcs) fn new(
+        args: GitArgs,
+        parse: impl Fn(&GitOutput) -> Option<T> + Send + Sync + 'static,
+    ) -> Self {
+        Query {
+            args,
+            parse: Box::new(parse),
+        }
+    }
+
+    pub fn args(&self) -> &GitArgs {
+        &self.args
+    }
+
+    /// Ответ из вывода команды.
+    pub fn parse(&self, output: &GitOutput) -> Result<T, Failure> {
+        (self.parse)(output).ok_or_else(|| {
+            let command = format!("git {}", self.args.subcommand());
+
+            Failure::new(Phrase::ProgramAnswerUnclear(shown(command)), output.text())
+        })
+    }
+}
+
+/// Вопрос, ответ на который - одно слово: хеш, адрес, имя ветки.
+fn word(args: GitArgs) -> Query<String> {
+    Query::new(args, |output| output.line().map(str::to_owned))
+}
+
+/// Ветка, на которой стоит HEAD, без `refs/heads/`. Если он стоит на коммите, git отказывает молча.
+pub fn current_branch() -> Query<String> {
+    let args = GitArgs::new("symbolic-ref").options(&["--short", "-q", "HEAD"]);
+
+    word(args)
+}
+
+/// Хеш, на который указывает `revision`. Когда его нет, git отказывает молча
+/// (`git::is_silent_refusal`).
+pub fn commit(revision: &str) -> Query<String> {
+    let args = GitArgs::new("rev-parse").options(&["-q", "--verify"]);
+
+    word(args.revisions(&[revision]))
+}
+
+/// Общий предок двух ревизий; без него git отказывает молча.
+pub fn merge_base(one: &str, other: &str) -> Query<String> {
+    word(GitArgs::new("merge-base").revisions(&[one, other]))
+}
+
+/// Адрес удалённого `remote`.
+pub fn remote_url(remote: &str) -> Query<String> {
+    word(GitArgs::new("remote").option("get-url").word(remote))
+}
+
+/// Удалённые репозитории и чьи они у веток. Когда не настроено ничего, git отказывает.
+pub fn remotes() -> Query<Remotes> {
+    let args = GitArgs::new("config").options(&[
+        "-z",
+        "--get-regexp",
+        r"^(remote\..*\.url|branch\..*\.remote)$",
+    ]);
+
+    Query::new(args, |output| Some(Remotes::of_settings(output)))
+}
+
+/// Коммит, на который ссылка `reference` указывает на сервере `remote`; `None` - её там нет.
+pub(super) fn remote_commit(remote: &str, reference: &str) -> Query<Option<String>> {
+    let args = GitArgs::new("ls-remote").word(remote).word(reference);
+
+    Query::new(args, |output| {
+        let line = output.references().next();
+        let commit = line.and_then(|line| line.split('\t').next());
+
+        Some(commit.map(str::to_owned))
+    })
+}
+
+/// Ссылка, на которую сервер `remote` указывает сам: его основная ветка.
+pub(super) fn remote_head(remote: &str) -> Query<Option<String>> {
+    let args = GitArgs::new("ls-remote").option("--symref").word(remote);
+
+    Query::new(args.option("HEAD"), |output| {
+        let head = |line: &str| Some(line.strip_prefix("ref: ")?.split('\t').next()?.to_owned());
+
+        Some(output.references().find_map(head))
+    })
+}
+
+/// Коммит, на котором стоит рабочая копия, если до него не дойти ни от одной ссылки; иначе пусто.
+pub(super) fn unreachable_head() -> Query<String> {
+    let args = GitArgs::new("rev-list").options(&["-n", "1", "HEAD", "--not", "--glob=refs/*"]);
+
+    word(args)
+}
+
+/// Каталог git рабочей копии.
+pub(super) fn git_dir() -> Query<PathBuf> {
+    path_of("--git-dir")
+}
+
+/// Общий каталог git: у всех рабочих копий репозитория он один.
+pub fn common_dir() -> Query<PathBuf> {
+    path_of("--git-common-dir")
+}
+
+fn path_of(option: &'static str) -> Query<PathBuf> {
+    let args = GitArgs::new("rev-parse").options(&["--path-format=absolute", option]);
+
+    Query::new(args, GitOutput::path)
+}
+
+/// Файл `name` каталога git.
+pub(super) fn git_file(name: &'static str) -> Query<PathBuf> {
+    let options = ["--path-format=absolute", "--git-path", name];
+
+    Query::new(GitArgs::new("rev-parse").options(&options), GitOutput::path)
+}
+
+/// Имена ссылок, подходящих под `pattern`; какой частью имени, говорит `format`.
+pub(super) fn references(format: &'static str, pattern: &str) -> Query<Vec<String>> {
+    let args = GitArgs::new("for-each-ref").option(format).word(pattern);
+
+    Query::new(args, |output| {
+        Some(output.references().map(str::to_owned).collect())
+    })
+}
+
+/// Корень рабочей копии, в которой лежит каталог вопроса.
+pub fn toplevel() -> Query<PathBuf> {
+    let args = GitArgs::new("rev-parse").option("--show-toplevel");
+
+    Query::new(args, GitOutput::path)
+}
+
+/// Путь от корня рабочей копии к каталогу вопроса; у самого корня он пуст.
+pub fn prefix() -> Query<PathBuf> {
+    let args = GitArgs::new("rev-parse").option("--show-prefix");
+
+    Query::new(args, |output| Some(output.path().unwrap_or_default()))
+}
+
+/// Новые файлы рабочей копии, которых git не игнорирует; `None` - в ней есть и другие правки.
+pub(super) fn untracked_only() -> Query<Option<Vec<RepoPath>>> {
+    let args = GitArgs::new("status").options(&["--porcelain", "-z", "--untracked-files=all"]);
+
+    Query::new(args, |output| {
+        let untracked = |record: &[u8]| RepoPath::from_git(record.strip_prefix(b"?? ")?);
+
+        Some(output.records().map(untracked).collect())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        infra::process::LOCAL_TIMEOUT,
+        vcs::{
+            git,
+            test_repository::{OddRepository, odd_paths},
+        },
+    };
+
+    #[test]
+    fn every_name_comes_from_git_as_it_is() {
+        let repository = OddRepository::new("odd-names");
+        let args = GitArgs::new("ls-files").option("-z");
+        let query = Query::new(args, |output| {
+            output.records().map(RepoPath::from_git).collect()
+        });
+        let paths: Vec<RepoPath> = git::answer(&repository.root, &query, LOCAL_TIMEOUT).unwrap();
+        assert_eq!(paths, odd_paths());
+    }
+
+    /// Корень репозитория сам бывает с переводом строки в конце имени.
+    #[test]
+    fn paths_of_the_repository_are_whole() {
+        let root = crate::infra::util::TempDir::new("odd-root");
+        let toplevel = root.join("a\nb\n");
+        std::fs::create_dir(&toplevel).unwrap();
+        crate::vcs::test_repository::git(&toplevel, &["init", "-q"]);
+        let answer = |query| git::answer(&toplevel, &query, LOCAL_TIMEOUT);
+        let toplevel = std::fs::canonicalize(&toplevel).unwrap();
+        assert_eq!(answer(super::toplevel()).as_ref(), Ok(&toplevel));
+        assert_eq!(answer(git_dir()), Ok(toplevel.join(".git")));
+        assert_eq!(answer(common_dir()), Ok(toplevel.join(".git")));
+        assert_eq!(answer(prefix()), Ok(PathBuf::new()));
+    }
+
+    #[test]
+    fn answer_that_is_not_understood_is_a_failure() {
+        let query = current_branch();
+        let failure = query.parse(&b"\xff\n".to_vec().into()).unwrap_err();
+        assert!(failure.to_string().contains("git symbolic-ref"));
+        assert_eq!(query.parse(&b"main\n".to_vec().into()), Ok("main".into()));
+    }
+}

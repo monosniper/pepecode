@@ -3,7 +3,6 @@
 //! которые различаются. Копия, открытая в другом окне, заперта, и окно берёт соседнюю.
 
 use std::{
-    ffi::OsStr,
     fs::{self, File},
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
@@ -25,7 +24,7 @@ use crate::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     platform::shell::quoted,
     text::{Phrase, UiText, shown},
-    vcs::git,
+    vcs::{args::GitArgs, git, queries},
 };
 
 /// Сколько копий бывает у репозитория: столько окон одновременно показывают разные запросы.
@@ -289,17 +288,11 @@ impl ReviewCopy {
     }
 
     fn create(&self, repository: &Path, head: &str) -> Result<(), Failure> {
-        let add = [
-            OsStr::new("worktree"),
-            OsStr::new("add"),
-            // Запись о копии, чей каталог удалили в обход git, не мешает.
-            OsStr::new("--force"),
-            OsStr::new("--detach"),
-            self.worktree.as_os_str(),
-            OsStr::new(head),
-        ];
+        // Запись о копии, чей каталог удалили в обход git, не мешает (`--force`).
+        let add = GitArgs::new("worktree").options(&["add", "--force", "--detach"]);
+        let add = add.directory(&self.worktree).word(head);
 
-        git::run(repository, &add, GIT_NETWORK_TIMEOUT).map(drop)
+        git::ask(repository, &add, GIT_NETWORK_TIMEOUT).map(drop)
     }
 
     /// Переключает готовую копию, в которой лежит `contents`. Чужие правки и коммиты, которые при
@@ -311,13 +304,11 @@ impl ReviewCopy {
         request: &PreparedRequest,
     ) -> Result<(), Failure> {
         let worktree = &self.worktree;
-        let revision = ["rev-parse", "--verify", "HEAD"];
-        let old_head = git::run(worktree, &revision, LOCAL_TIMEOUT)?;
-        let old_head = old_head.trim();
+        let old_head = git::answer(worktree, &queries::commit("HEAD"), LOCAL_TIMEOUT)?;
         if old_head == request.head {
             return Ok(());
         }
-        let is_own_head = matches!(&contents, Contents::Request { head, .. } if head == old_head);
+        let is_own_head = matches!(&contents, Contents::Request { head, .. } if *head == old_head);
         if !is_own_head && let Some(commit) = lost_commit(worktree)? {
             let worktree = &quoted(&worktree.to_string_lossy());
             let commit = &commit;
@@ -328,12 +319,12 @@ impl ReviewCopy {
             }
             .into());
         }
+        let checkout = GitArgs::new("checkout").option("--detach");
+        let checkout = checkout.revisions(&[&request.head]).without_paths();
         let Some(links) = dependency_links(&request.repository, worktree)? else {
             // Правки в том же запросе git сохраняет сам или отказывается переключать.
             if contents.is_of(&request_name(request.number)) {
-                let checkout = ["checkout", "--detach", &request.head];
-
-                return git::run(worktree, &checkout, GIT_NETWORK_TIMEOUT).map(drop);
+                return git::ask(worktree, &checkout, GIT_NETWORK_TIMEOUT).map(drop);
             }
 
             return Err(Phrase::EditedReview {
@@ -345,9 +336,8 @@ impl ReviewCopy {
         for link in links {
             fs::remove_file(link)?;
         }
-        let checkout = ["checkout", "--detach", &request.head];
-        let result = git::run(worktree, &checkout, GIT_NETWORK_TIMEOUT);
-        if result.is_err() && force(worktree, old_head).is_ok() {
+        let result = git::ask(worktree, &checkout, GIT_NETWORK_TIMEOUT);
+        if result.is_err() && force(worktree, &old_head).is_ok() {
             write_contents(lock, &contents)?;
         }
 
@@ -357,19 +347,18 @@ impl ReviewCopy {
 
 /// Доводит до ревизии `head` копию, переключение которой оборвалось: правок в ней нет.
 fn force(worktree: &Path, head: &str) -> Result<(), Failure> {
-    let path = [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-path",
-        "index.lock",
-    ];
-    let index_lock = git::run(worktree, &path, LOCAL_TIMEOUT)?;
+    let index_lock = git::answer(worktree, &queries::git_file("index.lock"), LOCAL_TIMEOUT)?;
     // Кроме git, запущенного владельцем замка копии, индекс никто не пишет.
-    let _ = fs::remove_file(index_lock.trim_end_matches('\n'));
-    let checkout = ["checkout", "--force", "--detach", head];
-    git::run(worktree, &checkout, GIT_NETWORK_TIMEOUT)?;
+    let _ = fs::remove_file(index_lock);
+    let checkout = GitArgs::new("checkout").options(&["--force", "--detach"]);
+    git::ask(worktree, &checkout.revisions(&[head]), GIT_NETWORK_TIMEOUT)?;
 
-    git::run(worktree, &["clean", "-fdq"], LOCAL_TIMEOUT).map(drop)
+    git::ask(
+        worktree,
+        &GitArgs::new("clean").option("-fdq"),
+        LOCAL_TIMEOUT,
+    )
+    .map(drop)
 }
 
 /// Отмечает, что запрос `name` скачали или открыли.
@@ -420,20 +409,16 @@ pub(super) fn remove_forgotten(cache: &Path, repository: &Path) {
             }
         }
     }
-    let list = [
-        "for-each-ref",
-        "--format=%(refname:lstrip=2)",
-        "refs/pepe/review-*",
-    ];
-    let names = git::run(repository, &list, LOCAL_TIMEOUT).unwrap_or_default();
-    for name in names.lines() {
-        let mark = directory.join(USED_REQUESTS).join(name);
+    let names = queries::references("--format=%(refname:lstrip=2)", "refs/pepe/review-*");
+    for name in git::answer(repository, &names, LOCAL_TIMEOUT).unwrap_or_default() {
+        let mark = directory.join(USED_REQUESTS).join(&name);
         if !mark.exists() {
-            mark_used(&directory, name);
+            mark_used(&directory, &name);
         } else if is_old(&mark) {
             for namespace in ["refs/pepe", "refs/pepe-base"] {
-                let reference = format!("{namespace}/{name}");
-                let _ = git::run(repository, &["update-ref", "-d", &reference], LOCAL_TIMEOUT);
+                let delete = GitArgs::new("update-ref").option("-d");
+                let delete = delete.word(format!("{namespace}/{name}"));
+                let _ = git::ask(repository, &delete, LOCAL_TIMEOUT);
             }
             let _ = fs::remove_file(mark);
         }

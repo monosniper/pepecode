@@ -9,7 +9,10 @@ use std::{
 
 use pepe_ui::project_files::LIBRARY_DIRS;
 
-use super::{git, merge_requests::PreparedRequest};
+use super::{
+    args::GitArgs, git, merge_requests::PreparedRequest, objects::has_object, path::RepoPath,
+    queries,
+};
 use crate::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     platform::{os_str, symlink},
@@ -99,13 +102,11 @@ impl Dependencies {
             if target.exists() || !target.parent().is_some_and(is_inside) {
                 continue;
             }
-            let path = relative.to_string_lossy();
-            let is_ignored = git::run(
-                &self.toplevel,
-                &["check-ignore", "-q", "--", &path],
-                LOCAL_TIMEOUT,
-            )
-            .is_ok();
+            let is_ignored = RepoPath::of(Path::new(""), relative).is_some_and(|path| {
+                let check = GitArgs::new("check-ignore").option("-q").file(&path);
+
+                git::ask(&self.toplevel, &check, LOCAL_TIMEOUT).is_ok()
+            });
             if is_ignored && let Err(error) = symlink(self.toplevel.join(relative), &target) {
                 log!("ссылка {} не поставлена: {error}", target.display());
             }
@@ -154,11 +155,10 @@ impl Dependencies {
 /// Есть ли в проекте `project` коммит `commit`: тогда это тот же репозиторий, что у запроса, как бы
 /// ни звались его удалённые.
 fn has_commit(project: &Path, commit: &str) -> bool {
-    let revision = format!("{commit}^{{commit}}");
+    let check = has_object(&format!("{commit}^{{commit}}"));
 
     // У окна без проекта путь пуст.
-    !project.as_os_str().is_empty()
-        && git::run(project, &["cat-file", "-e", &revision], LOCAL_TIMEOUT).is_ok()
+    !project.as_os_str().is_empty() && git::ask(project, &check, LOCAL_TIMEOUT).is_ok()
 }
 
 /// Файл рядом с копией `worktree`: корень репозитория, на зависимости которого ведут её ссылки.
@@ -169,7 +169,7 @@ fn source_file(worktree: &Path) -> PathBuf {
 fn read_source(worktree: &Path) -> Option<PathBuf> {
     let content = fs::read(source_file(worktree)).ok()?;
 
-    Some(PathBuf::from(os_str(&content)))
+    Some(PathBuf::from(os_str(&content)?))
 }
 
 /// Копии `worktree` больше нет, и её ссылок тоже.
@@ -180,18 +180,12 @@ pub(super) fn forget_source(worktree: &Path) {
 /// Корень репозитория, в котором лежит проект `project`, и путь от корня к проекту. Рабочие
 /// каталоги просмотра git раскладывает от корня, где бы ни лежал проект.
 fn toplevel_and_prefix(project: &Path) -> Result<(PathBuf, PathBuf), Failure> {
-    let ask = |option: &str| {
-        let output = git::output(project, &["rev-parse", option], LOCAL_TIMEOUT)?;
-        let path = output.strip_suffix(b"\n").unwrap_or(&output);
-
-        Ok::<_, Failure>(PathBuf::from(os_str(path)))
-    };
-    let prefix = ask("--show-prefix")?;
+    let prefix = git::answer(project, &queries::prefix(), LOCAL_TIMEOUT)?;
     // Путь к корню остаётся как есть: git раскрыл бы в нём символические ссылки, и прежние ссылки
     // на зависимости перестали бы узнаваться.
     let toplevel = match prefix.as_os_str().is_empty() {
         true => project.to_owned(),
-        false => ask("--show-toplevel")?,
+        false => git::answer(project, &queries::toplevel(), LOCAL_TIMEOUT)?,
     };
 
     Ok((toplevel, prefix))
@@ -233,20 +227,15 @@ pub(super) fn dependency_links(
 ) -> Result<Option<Vec<PathBuf>>, Failure> {
     // Правок внутри подмодулей этот вызов не видит: он в них не заходит. Каталог, где подмодули
     // извлечены, `git worktree remove` без `--force` не удаляет.
-    let status_arguments = ["status", "--porcelain", "-z", "--untracked-files=all"];
-    let status = git::output(worktree, &status_arguments, LOCAL_TIMEOUT)?;
+    let status = git::answer(worktree, &queries::untracked_only(), LOCAL_TIMEOUT)?;
     let roots = own_roots(repository, worktree)?;
-    let link = |entry: &[u8]| {
-        let path = Path::new(os_str(entry.strip_prefix(b"?? ")?));
+    let link = |path: RepoPath| {
+        let path = path.on_disk(Path::new(""))?;
 
-        is_own_link(&roots, worktree, path).then(|| worktree.join(path))
+        is_own_link(&roots, worktree, &path).then(|| worktree.join(path))
     };
-    let entries = status.split(|&byte| byte == 0);
 
-    Ok(entries
-        .filter(|entry| !entry.is_empty())
-        .map(link)
-        .collect())
+    Ok(status.and_then(|paths| paths.into_iter().map(link).collect()))
 }
 
 /// Каталоги, от которых редактор ставил ссылки в копию `worktree` репозитория `repository`: корень

@@ -413,6 +413,13 @@ pub enum Phrase {
     NotTrashed(Arc<str>),
     NotStarted(Arc<str>),
     ProgramFailed(Arc<str>),
+    /// Программа ответила не тем, чего от неё ждали.
+    ProgramAnswerUnclear(Arc<str>),
+    /// Установленная версия git старше наименьшей.
+    GitTooOld {
+        version: Arc<str>,
+        needed: Arc<str>,
+    },
     ExitUnknown(Arc<str>),
     NoAnswerIn(Arc<str>),
     GitSettingRefused(Arc<str>),

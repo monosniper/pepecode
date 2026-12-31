@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::system::{GitArgs, GitOutput, ObjectRef};
+
 use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     config::settings::{self, SettingsWrite},
@@ -419,6 +421,27 @@ impl System for RealSystem {
 
     fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, Failure> {
         git::run(dir, arguments, limit)
+    }
+
+    fn git_query(&self, dir: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure> {
+        git::ask(dir, args, limit)
+    }
+
+    fn git_refusal(&self) -> Option<Failure> {
+        git::version_refusal()
+    }
+
+    fn git_command_for_user(
+        &self,
+        dir: &Path,
+        args: &GitArgs,
+        observer: &Observer,
+    ) -> Result<UserResult, Failure> {
+        user_command::execute_for_user(dir, args, USER_TIMEOUT, observer)
+    }
+
+    fn git_object_ref(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
+        self.git_objects.read_object(dir, object, LOCAL_TIMEOUT)
     }
 
     fn git_for_user(

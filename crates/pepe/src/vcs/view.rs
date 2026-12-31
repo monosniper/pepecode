@@ -26,7 +26,7 @@ use crate::{
         work::{Answer, DependsOn, Query, WorkQueue},
     },
     files::view::{FileDecorations, FileDecorationsView},
-    system::GitOutput,
+    system::GitAnswer,
 };
 
 /// Сколько ждать после изменения: изменения подряд дают один вопрос о состояниях файлов.
@@ -217,7 +217,7 @@ pub struct CommittedFile {
 impl CommittedFile {
     /// Спрашивает git об авторах строк. Коммит не меняется, поэтому на сохранённый ответ git второй
     /// раз не запускают.
-    fn blame_query(&self) -> Query<GitOutput> {
+    fn blame_query(&self) -> Query<GitAnswer> {
         let CommittedFile {
             toplevel,
             commit,
@@ -257,13 +257,13 @@ impl CommittedBlames {
     }
 
     /// Запрос об авторах; `None` - спрашивать не о чем.
-    pub fn query(&self) -> Option<Query<GitOutput>> {
+    pub fn query(&self) -> Option<Query<GitAnswer>> {
         self.file.as_ref().map(CommittedFile::blame_query)
     }
 
     /// Те же авторы, когда пришёл ответ о файле `file`; `None` - git не ответил, или ответ о прежнем
     /// файле.
-    pub fn answered(&self, file: &CommittedFile, answer: Answer<GitOutput>) -> Option<Self> {
+    pub fn answered(&self, file: &CommittedFile, answer: Answer<GitAnswer>) -> Option<Self> {
         let output = super::output_or_none(answer).filter(|_| self.is_of(Some(file)))?;
 
         Some(CommittedBlames {

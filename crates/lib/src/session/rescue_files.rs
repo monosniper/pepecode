@@ -305,7 +305,7 @@ fn read_copy(copy: &Path, decode: DecodeFn) -> io::Result<(RescuedFile, u128)> {
         let history = (history_len.and(std::str::from_utf8(record).ok()))
             .and_then(|record| EditHistory::parse(record, &text));
         let path = swap_bytes(path, 0, b'\n');
-        let path: &OsStr = crate::platform::os_str(&path);
+        let path: &OsStr = crate::platform::os_str(&path)?;
 
         Some((PathBuf::from(path), (text, history), time.parse().ok()?))
     };

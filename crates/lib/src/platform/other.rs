@@ -370,9 +370,9 @@ pub fn bytes(path: &OsStr) -> &[u8] {
     path.as_encoded_bytes()
 }
 
-/// Путь из байтов UTF-8; из других байтов получается пустой путь.
-pub fn os_str(bytes: &[u8]) -> &OsStr {
-    OsStr::new(std::str::from_utf8(bytes).unwrap_or_default())
+/// Путь из байтов UTF-8; `None` - из этих байтов путь не сложить.
+pub fn os_str(bytes: &[u8]) -> Option<&OsStr> {
+    std::str::from_utf8(bytes).ok().map(OsStr::new)
 }
 
 pub fn os_string(bytes: Vec<u8>) -> OsString {

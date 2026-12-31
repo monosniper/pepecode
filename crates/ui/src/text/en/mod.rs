@@ -135,6 +135,7 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Skip => "Skip",
         UiText::KeepBoth => "Keep Both",
         UiText::NameHasEscapes => "Replace the backslash escapes with other characters",
+        UiText::NameNotWritable => "This system doesn't allow such names",
         UiText::PathNotUtf8 => "The path isn't valid UTF-8 and can't be stored in settings",
         UiText::ChangedFilesUnknown => "Couldn't get the list of changed files: git didn't respond",
         UiText::CopyNotWritten => {

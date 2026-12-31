@@ -95,7 +95,8 @@ pub fn run_for_bytes(
     timeout: Duration,
 ) -> Result<ProcessOutput<Vec<u8>>, Failure> {
     let command = command_in(program.as_ref(), arguments, directory);
-    let (status, output, error_output) = launch(command, input, timeout, OUTPUT)?;
+    let (status, output, error_output) =
+        launch(command, input.map(str::as_bytes), timeout, OUTPUT)?;
 
     Ok(ProcessOutput {
         success: status.success(),
@@ -111,7 +112,8 @@ fn run_command(
     input: Option<&str>,
     timeout: Duration,
 ) -> Result<ProcessOutput, Failure> {
-    let (status, output, error_output) = launch(command, input, timeout, OUTPUT)?;
+    let (status, output, error_output) =
+        launch(command, input.map(str::as_bytes), timeout, OUTPUT)?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
 
     Ok(ProcessOutput {
@@ -194,7 +196,7 @@ const NEED_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 /// она стала не нужна.
 pub fn run_watched(
     command: Command,
-    input: Option<&str>,
+    input: Option<&[u8]>,
     timeout: Duration,
     watch: &Watch,
 ) -> Result<Option<ProcessOutput>, Failure> {
@@ -282,7 +284,7 @@ fn command_in(
 /// больше `max_output` байт, возвращает ошибку.
 fn launch(
     command: Command,
-    input: Option<&str>,
+    input: Option<&[u8]>,
     timeout: Duration,
     max_output: usize,
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), Failure> {
@@ -296,7 +298,7 @@ type RawOutput = (ExitStatus, Vec<u8>, Vec<u8>);
 /// Запускает готовую команду. `None` бывает только под наблюдением: программа стала не нужна.
 fn launch_command(
     command: Command,
-    input: Option<&str>,
+    input: Option<&[u8]>,
     limits: (Duration, usize),
     watch: Option<&Watch>,
 ) -> Result<Option<RawOutput>, Failure> {
@@ -316,7 +318,7 @@ fn launch_command(
 /// То же, что `launch_command`, без записи отладки.
 fn launch_unlogged(
     mut command: Command,
-    input: Option<&str>,
+    input: Option<&[u8]>,
     (timeout, max_output): (Duration, usize),
     watch: Option<&Watch>,
 ) -> Result<Option<RawOutput>, Failure> {
@@ -374,9 +376,7 @@ fn launch_unlogged(
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         let input = input.to_owned();
         // Программа может закрыть ввод раньше: тогда об ошибке скажет она сама.
-        crate::infra::panics::spawn("ввод процесса", move || {
-            stdin.write_all(input.as_bytes())
-        });
+        crate::infra::panics::spawn("ввод процесса", move || stdin.write_all(&input));
     }
     let group_id = child.id();
     crate::infra::panics::spawn("ожидание процесса", move || {

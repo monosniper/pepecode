@@ -45,7 +45,7 @@ use crate::{
         Highlighting,
         msg::{FileColorsRequest, FileLineColors},
     },
-    system::{GitOutput, System},
+    system::{GitAnswer, System},
     texts::{
         msg::{OpenParams, TextsMsg},
         view::Text,
@@ -845,7 +845,7 @@ impl Diffs {
         page: &PathBuf,
         side: Side,
         file: &CommittedFile,
-        answer: Answer<GitOutput>,
+        answer: Answer<GitAnswer>,
         cx: &mut Cx<Self>,
     ) {
         let comparison = self.comparison.get(page);

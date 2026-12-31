@@ -385,6 +385,11 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
         NotTrashed(text.into()),
         NotStarted(text.into()),
         ProgramFailed(text.into()),
+        ProgramAnswerUnclear(text.into()),
+        GitTooOld {
+            version: text.into(),
+            needed: text.into()
+        },
         ExitUnknown(text.into()),
         NoAnswerIn(text.into()),
         GitSettingRefused(text.into()),

@@ -170,6 +170,7 @@ define_texts! {
     CopyNotWritten,
     NameHasEscapes,
     PathNotUtf8,
+    NameNotWritable,
     ChangedFilesUnknown,
     Discard,
     Restore,

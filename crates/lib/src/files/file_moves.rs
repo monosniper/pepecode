@@ -505,12 +505,15 @@ mod tests {
     #[test]
     fn copy_keeps_the_bytes_of_a_name_not_in_utf8() {
         let dir = TempDir::new("moves-bytes");
-        let source = dir.join(crate::platform::os_str(b"a\xff.rs"));
+        let source = dir.join(crate::platform::os_str(b"a\xff.rs").unwrap());
         fs::write(&source, "a").unwrap();
         let jobs = check(plan(&[source], &dir, true).unwrap());
         let copy = transfer_one(&jobs[0], true, &mut Vec::new(), &NoTrash).unwrap();
         let name = [b"a\xff", " копия".as_bytes(), b".rs"].concat();
-        assert_eq!(copy, Some(dir.join(crate::platform::os_str(&name))));
+        assert_eq!(
+            copy,
+            Some(dir.join(crate::platform::os_str(&name).unwrap()))
+        );
         assert_eq!(fs::read_dir(&*dir).unwrap().count(), 2);
     }
 

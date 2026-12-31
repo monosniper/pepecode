@@ -1115,7 +1115,7 @@ mod tests {
         let directory = crate::infra::util::TempDir::new("7z");
         let archive = directory.join("a.7z");
         fs::write(&archive, "архив").unwrap();
-        let target = directory.join(crate::platform::os_str(b"\xff"));
+        let target = directory.join(crate::platform::os_str(b"\xff").unwrap());
         extract(&archive, Format::SevenZ, &target).unwrap();
         assert!(target.join("готово").exists());
     }

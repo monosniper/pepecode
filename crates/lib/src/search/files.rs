@@ -153,7 +153,8 @@ fn files_within(
     let to_paths = |output: &[u8]| -> Vec<PathBuf> {
         (output.split(|&byte| byte == 0))
             .filter(|path| !path.is_empty())
-            .map(|file| scope.base().join(crate::platform::os_str(file)))
+            .filter_map(crate::platform::os_str)
+            .map(|file| scope.base().join(file))
             .collect()
     };
     let mut paths = to_paths(&output);

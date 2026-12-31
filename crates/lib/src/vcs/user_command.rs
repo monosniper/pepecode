@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use super::lfs;
+use super::{args::GitArgs, git, lfs};
 use crate::{
     infra::{
         failure::Failure,
@@ -76,7 +76,24 @@ pub fn run_for_user(
     limit: Duration,
     observer: &Observer,
 ) -> Result<UserResult, Failure> {
+    let input = input.map(str::as_bytes);
     let run = || run_once(directory, arguments, input, limit, observer);
+
+    retry_locked(run, observer, || std::thread::sleep(LOCK_RETRY_DELAY))
+}
+
+/// То же, что `run_for_user`, для собранной команды `args`: ввод у неё свой.
+pub fn execute_for_user(
+    directory: &Path,
+    args: &GitArgs,
+    limit: Duration,
+    observer: &Observer,
+) -> Result<UserResult, Failure> {
+    if let Some(refusal) = args.refusal() {
+        return Err(refusal);
+    }
+    let arguments: Vec<&OsStr> = args.arguments().collect();
+    let run = || run_once(directory, &arguments, args.input_bytes(), limit, observer);
 
     retry_locked(run, observer, || std::thread::sleep(LOCK_RETRY_DELAY))
 }
@@ -99,10 +116,11 @@ fn retry_locked(
 fn run_once(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],
-    input: Option<&str>,
+    input: Option<&[u8]>,
     limit: Duration,
     observer: &Observer,
 ) -> Result<UserResult, Failure> {
+    git::require_version()?;
     let progress = Progress::new(observer.on_percent);
     let watch = Watch {
         on_error_output: &|bytes| progress.read(bytes),

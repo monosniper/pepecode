@@ -2,20 +2,15 @@
 
 use std::{collections::HashMap, fmt, path::Path};
 
-use super::git;
+use super::{
+    git,
+    output::{GitOutput, reference_name},
+    queries,
+};
 use crate::infra::process::LOCAL_TIMEOUT;
 
 /// Имя, которое git даёт удалённому репозиторию, если другого не назвали.
 const DEFAULT_REMOTE: &str = "origin";
-
-/// Команда, которая печатает удалённые репозитории и чьи они у веток; разбирает её
-/// `Remotes::parse`. Когда не настроено ничего, git отвечает отказом.
-pub const REMOTES_COMMAND: [&str; 4] = [
-    "config",
-    "-z",
-    "--get-regexp",
-    r"^(remote\..*\.url|branch\..*\.remote)$",
-];
 
 /// Удалённые репозитории проекта.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,16 +24,15 @@ pub struct Remotes {
 impl Remotes {
     /// Удалённые репозитории, настроенные в `root`.
     pub fn read(root: &Path) -> Self {
-        let output = git::run(root, &REMOTES_COMMAND, LOCAL_TIMEOUT);
-
-        Self::parse(&output.unwrap_or_default())
+        git::answer(root, &queries::remotes(), LOCAL_TIMEOUT).unwrap_or_default()
     }
 
-    /// Разбирает вывод `REMOTES_COMMAND`.
-    pub fn parse(output: &str) -> Self {
+    /// Разбирает настройки: записи "ключ, перевод строки, значение". Запись не в UTF-8
+    /// пропускается: имя такого удалённого не передать ни в адрес, ни в поле ввода.
+    pub(super) fn of_settings(output: &GitOutput) -> Self {
         let mut remotes = Self::default();
         let mut branches = Vec::new();
-        for record in output.split_terminator('\0') {
+        for record in output.records().filter_map(reference_name) {
             let (key, value) = record.split_once('\n').unwrap_or((record, ""));
             let remote = (key.strip_prefix("remote.")).and_then(|key| key.strip_suffix(".url"));
             let branch = (key.strip_prefix("branch.")).and_then(|key| key.strip_suffix(".remote"));
@@ -136,7 +130,7 @@ mod tests {
             .iter()
             .map(|(key, value)| format!("{key}\n{value}\0"));
 
-        Remotes::parse(&records.collect::<String>())
+        Remotes::of_settings(&records.collect::<String>().into_bytes().into())
     }
 
     #[test]

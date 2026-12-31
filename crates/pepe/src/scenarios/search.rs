@@ -600,7 +600,7 @@ fn panicked_or_cut_walk_is_survived() {
 #[test]
 fn file_outside_utf8_is_opened() {
     in_both_orders(NESTED_FILES, |h| {
-        let name = pepe_lib::platform::os_str(b"needle\xff.txt");
+        let name = pepe_lib::platform::os_str(b"needle\xff.txt").unwrap();
         let path = h.path("").join(name);
         std::fs::write(&path, "нашёлся\n").unwrap();
         h.key("Ctrl+Shift+N");

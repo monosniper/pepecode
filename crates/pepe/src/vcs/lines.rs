@@ -12,7 +12,7 @@ use crate::{
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
-    system::GitOutput,
+    system::GitAnswer,
     texts::view::{Caret, Decorations, Journal, Text},
 };
 
@@ -76,7 +76,7 @@ impl Vcs {
         let file = path.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
             let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
-                return GitOutput(Some(String::new()));
+                return GitAnswer(Some(String::new()));
             };
             let name = name.to_string_lossy();
 
@@ -100,7 +100,7 @@ impl Vcs {
         &mut self,
         path: PathBuf,
         revision: u64,
-        answer: Answer<GitOutput>,
+        answer: Answer<GitAnswer>,
         cx: &mut Cx<Self>,
     ) {
         let Some(text) = cx.read::<Text>(&path) else {

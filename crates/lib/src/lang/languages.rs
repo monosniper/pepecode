@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn extension_names_the_language_of_a_name_outside_utf8() {
-        let name = crate::platform::os_str(b"\xf4\xe0\xe9\xeb.php");
+        let name = crate::platform::os_str(b"\xf4\xe0\xe9\xeb.php").unwrap();
         assert_eq!(Language::of(Path::new(name)), Some(Language::Php));
     }
 
