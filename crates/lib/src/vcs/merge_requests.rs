@@ -324,6 +324,9 @@ pub(super) fn gitlab_answer(
     let network_limit = network_limit.as_secs().to_string();
     let arguments = [
         "-sS",
+        // Токен идёт только на названный узел: `location` из `.curlrc` увёл бы его за
+        // перенаправлением.
+        "--no-location",
         "--max-time",
         &network_limit,
         "--header",
@@ -502,6 +505,22 @@ pub(super) fn is_worktree_ready(repository: &Path, worktree: &Path) -> bool {
     }
 
     !is_unfinished
+}
+
+/// Исчез ли каталог git, на который указывает рабочий каталог `worktree`: репозиторий удалили и
+/// клонировали заново. Ни один вопрос к git в таком каталоге ответа не получит.
+pub(super) fn is_orphaned(worktree: &Path) -> bool {
+    let Ok(link) = fs::read(worktree.join(".git")) else {
+        return false;
+    };
+    let git_dir = (link.strip_prefix(b"gitdir: "))
+        .and_then(|path| crate::platform::os_str(path.strip_suffix(b"\n").unwrap_or(path)));
+
+    git_dir.is_some_and(|git_dir| {
+        let metadata = worktree.join(git_dir).symlink_metadata();
+
+        metadata.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    })
 }
 
 /// Содержимое замка, который git держит на рабочем каталоге, пока его раскладывает.
@@ -987,6 +1006,59 @@ mod tests {
                 "{address}"
             );
         }
+    }
+
+    /// `.curlrc` просит идти за перенаправлением, а оно ведёт на чужой сервер.
+    #[test]
+    fn token_does_not_follow_a_redirect() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let name = "vcs::merge_requests::tests::token_does_not_follow_a_redirect";
+        let home = crate::infra::util::TempDir::new("review-redirect");
+        fs::write(home.join(".curlrc"), "location\n").unwrap();
+        let prefix = format!("NO_PROXY='*' CURL_HOME={}", home.display());
+        if !crate::infra::util::is_rerun(&prefix, name) {
+            return;
+        }
+        let [server, foreign_server] = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        let foreign_address = foreign_server.local_addr().unwrap();
+        let address = format!("http://{}/", server.local_addr().unwrap());
+        let redirecting = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let count = stream.read(&mut [0; 4096]).unwrap();
+            assert!(count > 0);
+            let answer = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{foreign_address}/\r\nContent-Length: 0\r\n\r\n"
+            );
+            stream.write_all(answer.as_bytes()).unwrap();
+        });
+        let limit = Duration::from_secs(3);
+        let answer = gitlab_answer(&address, "PRIVATE-TOKEN: x", limit, limit * 2);
+        redirecting.join().unwrap();
+        assert_eq!(answer, Ok((302, String::new())));
+        foreign_server.set_nonblocking(true).unwrap();
+        assert!(foreign_server.accept().is_err(), "токен ушёл на чужой узел");
+    }
+
+    /// Проект клонировали заново: каталог git, на который указывает копия, исчез вместе с прежним.
+    #[test]
+    fn only_a_worktree_without_its_git_directory_is_orphaned() {
+        let root = crate::infra::util::TempDir::new("review-orphan");
+        let (origin, view) = (root.join("origin"), root.join("view"));
+        assert!(!is_orphaned(&view), "копии ещё нет");
+        let run = repository_with_a_commit(&origin);
+        let path = view.to_string_lossy().into_owned();
+        run(&origin, &["worktree", "add", "-q", "--detach", &path]);
+        assert!(!is_orphaned(&view));
+        let git_dir = origin.join(".git/worktrees/view");
+        fs::write(view.join(".git"), "gitdir: ../origin/.git/worktrees/view\n").unwrap();
+        assert!(!is_orphaned(&view), "путь от копии");
+        fs::remove_dir_all(git_dir).unwrap();
+        assert!(is_orphaned(&view));
+        fs::write(view.join(".git"), "битый").unwrap();
+        assert!(!is_orphaned(&view));
     }
 
     #[test]

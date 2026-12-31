@@ -17,7 +17,7 @@ use pepe_core::visible_path;
 
 use super::{
     merge_requests::{
-        GIT_NETWORK_TIMEOUT, PreparedRequest, is_worktree_ready, lost_commit,
+        GIT_NETWORK_TIMEOUT, PreparedRequest, is_orphaned, is_worktree_ready, lost_commit,
         remove_clean_worktree, request_name, safe_name,
     },
     review_dependencies::{Dependencies, dependency_links},
@@ -36,6 +36,9 @@ const MAX_COPIES: usize = 3;
 const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 /// Каталог с пустыми файлами по именам запросов: время файла - когда запрос скачивали или открывали.
 const USED_REQUESTS: &str = "used";
+/// Начало расширения у копии, чей репозиторий удалили: в ней могли остаться правки, поэтому она
+/// отставлена и хранится, как и всё забытое, до `MAX_AGE`.
+const ORPHAN: &str = "orphan-";
 /// Содержимое замка копии, пока её переключают.
 const SWITCHING: &str = "switching\n";
 
@@ -327,6 +330,9 @@ impl ReviewCopy {
         request: &PreparedRequest,
     ) -> Result<(), Failure> {
         let repository = &request.repository;
+        if is_orphaned(&self.worktree) {
+            set_aside(&self.worktree)?;
+        }
         if !is_worktree_ready(repository, &self.worktree) {
             self.create(repository, &request.head)?;
         } else if contents == Contents::Switching {
@@ -396,6 +402,25 @@ impl ReviewCopy {
     }
 }
 
+/// Отставляет копию `worktree`, чей репозиторий удалили, под свободное имя рядом.
+fn set_aside(worktree: &Path) -> io::Result<()> {
+    let names = (1..).map(|number| worktree.with_extension(format!("{ORPHAN}{number}")));
+    let free_name = names
+        .into_iter()
+        .find(|path| path.symlink_metadata().is_err())
+        .expect("номера не кончаются");
+    fs::rename(worktree, &free_name)?;
+    log!("репозитория копии больше нет: {}", free_name.display());
+
+    // От этого времени считается срок хранения.
+    File::open(&free_name)?.set_modified(SystemTime::now())
+}
+
+/// Отставленная ли это копия (`set_aside`).
+fn is_set_aside(path: &Path) -> bool {
+    (path.extension()).is_some_and(|it| it.as_encoded_bytes().starts_with(ORPHAN.as_bytes()))
+}
+
 /// Доводит до ревизии `head` копию, переключение которой оборвалось: правок в ней нет.
 fn force(worktree: &Path, head: &str) -> Result<(), Failure> {
     let index_lock = git::answer(worktree, &queries::git_file("index.lock"), LOCAL_TIMEOUT)?;
@@ -451,6 +476,8 @@ pub(super) fn remove_forgotten(cache: &Path, repository: &Path) {
     for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
         if entry.file_name().as_encoded_bytes().starts_with(b"review-") {
             remove(repository, &entry.path());
+        } else if is_set_aside(&entry.path()) && is_old(&entry.path()) {
+            let _ = fs::remove_dir_all(entry.path());
         }
     }
     if let Ok(_choice) = lock_choice(&directory) {
@@ -633,6 +660,32 @@ mod tests {
         assert_eq!(shown(&third), [3]);
         assert_eq!(stamps(&third.worktree)["file-9"], before["file-9"]);
         assert!(!bench.directory().join("view-2").exists());
+    }
+
+    /// Проект удалили и клонировали заново: каталога git прежней копии нет, и запрос раскладывается в
+    /// новой, а прежняя с её файлами хранится рядом, пока не состарится.
+    #[test]
+    fn copy_of_a_removed_repository_is_set_aside() {
+        let bench = Bench::new("copies-orphan");
+        let copy = bench.lay_out(1, None).unwrap();
+        fs::write(copy.worktree.join("правка"), "").unwrap();
+        drop(copy);
+        fs::remove_dir_all(bench.project.join(".git")).unwrap();
+        run(&bench.project, &["init", "-q", "-b", "work"]);
+        let address = bench.root.join("server");
+        let address = address.to_string_lossy();
+        run(&bench.project, &["remote", "add", "origin", &address]);
+        let copy = bench.lay_out(2, None).unwrap();
+        assert_eq!(shown(&copy), [2]);
+        let orphan = copy.worktree.with_extension("orphan-1");
+        assert!(orphan.join("правка").exists());
+        remove_forgotten(&bench.cache, &bench.project);
+        assert!(orphan.exists());
+        let old_time = SystemTime::now() - 2 * MAX_AGE;
+        (File::open(&orphan).unwrap().set_modified(old_time)).unwrap();
+        remove_forgotten(&bench.cache, &bench.project);
+        assert!(!orphan.exists());
+        assert_eq!(shown(&copy), [2]);
     }
 
     /// Каждое значение `ReviewCopy` здесь - своё окно: замки разных открытий файла друг другу мешают
