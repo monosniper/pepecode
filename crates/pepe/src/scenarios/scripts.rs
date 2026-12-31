@@ -504,6 +504,42 @@ fn wrapped_right_to_left_line_is_reversed_row_by_row() {
     });
 }
 
+/// Число после арабского слова читается одинаково, осталось ли слово в прошлом ряду или стоит рядом.
+#[test]
+fn wrapped_number_is_read_by_the_letters_of_the_row_before() {
+    const NUMBER: &str = "123-456";
+    let line = format!("{} مرحبا {NUMBER}", "x".repeat(20));
+    in_both_orders(&[("a.txt", &line)], |h| {
+        h.open("a.txt", false);
+        let number_start = line.chars().count() - NUMBER.len();
+        // Места знаков числа слева направо.
+        let order = |h: &Harness| -> (usize, Vec<usize>) {
+            let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+            let row = viewport.rows.last().unwrap();
+            let mut columns: Vec<usize> = (number_start..number_start + NUMBER.len()).collect();
+            let left = |column: usize| {
+                row.laid_line
+                    .char_ranges(column - row.from, column - row.from + 1)[0]
+                    .0
+            };
+            columns.sort_by(|a, b| left(*a).total_cmp(&left(*b)));
+
+            (row.from, columns)
+        };
+        let (_, whole_order) = order(h);
+        assert_ne!(whole_order[0], number_start, "части числа переставлены");
+        h.configure(|settings| settings.wrap = true);
+        let mut width = 800.0;
+        while order(h).0 != number_start {
+            width -= 4.0;
+            assert!(width > 300.0, "число не переносится отдельно");
+            h.resize(width, 600.0);
+            h.settle();
+        }
+        assert_eq!(order(h), (number_start, whole_order));
+    });
+}
+
 #[test]
 fn view_follows_the_caret_of_a_long_right_to_left_line() {
     let line = "שלום ".repeat(80);

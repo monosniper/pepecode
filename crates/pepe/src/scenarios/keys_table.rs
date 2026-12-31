@@ -635,13 +635,10 @@ fn super_only_stops_the_typing() {
 }
 
 /// У каждого действия раскладки есть исполнитель: обработчик по умолчанию или область, которая видна
-/// хоть в одном состоянии окна. Окон поиска по проекту и просмотрщиков среди состояний нет: их действия
-/// взяты из таблиц их областей.
+/// хоть в одном состоянии окна.
 #[test]
 fn every_action_has_an_owner() {
-    let mut owned_actions: Vec<KeyAction> =
-        (crate::search::ACTS.iter().copied().flatten().copied()).collect();
-    owned_actions.extend(crate::viewers::view::ACTS);
+    let mut owned_actions: Vec<KeyAction> = Vec::new();
     for (state, _) in STATES {
         let mut h = window_in_state(state);
         h.settle();
@@ -662,12 +659,13 @@ fn every_action_has_an_owner() {
         "{answers:?}"
     );
     owned_actions.push(KeyAction::UsagesFilter);
-    for &action in KeyAction::ALL {
-        let has_default_handler =
-            default_handler(Action::Key(action), HitSpot::Keyboard, EDITOR).is_some();
-        assert!(
-            has_default_handler || owned_actions.contains(&action),
-            "{action:?}"
-        );
-    }
+    let has_no_owner = |action: &KeyAction| {
+        let handler = default_handler(Action::Key(*action), HitSpot::Keyboard, EDITOR);
+
+        handler.is_none() && !owned_actions.contains(action)
+    };
+    let unowned: Vec<KeyAction> = (KeyAction::ALL.iter().copied())
+        .filter(has_no_owner)
+        .collect();
+    assert_eq!(unowned, []);
 }
