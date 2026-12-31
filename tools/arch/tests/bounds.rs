@@ -688,6 +688,10 @@ fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     let name = format!("pepe-arch-{}-{number}", std::process::id());
     let directory = Removed(std::env::temp_dir().join(name));
     let root = &directory.0;
+    if let Some((edited_file, ..)) = edit {
+        let is_known = VALID_SOURCES.iter().any(|(file, _)| *file == edited_file);
+        assert!(is_known, "нет в образцах: {edited_file}");
+    }
     for (file, text) in VALID_SOURCES {
         let text = match edit {
             Some((edited_file, old_text, new_text)) if edited_file == *file => {

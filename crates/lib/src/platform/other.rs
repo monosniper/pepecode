@@ -72,6 +72,10 @@ pub mod shell {
 
     pub const CHECK_SAMPLE: Option<ScriptSample> = None;
 
+    pub fn is_shell(_: &str) -> bool {
+        false
+    }
+
     pub fn command(_: &OsStr) -> Result<Vec<OsString>, Failure> {
         Err(UiText::Unsupported.into())
     }

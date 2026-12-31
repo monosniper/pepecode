@@ -91,7 +91,9 @@
 # completion.10.18 закрытый текст оставляет список
 @ completion/mod.rs
 -            ViewId::Text(path) => {
--                *path == open_list.candidates.file && cx.read::<Text>(path).is_none()
+-                *path == open_list.candidates.file
+-                    && (cx.read::<Text>(path))
+-                        .is_none_or(|text| text.history_start > open_list.revision)
 -            }
 +            ViewId::Text(_) => false,
 

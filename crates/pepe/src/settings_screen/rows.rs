@@ -516,8 +516,6 @@ fn interface_font_size(settings: &Settings) -> f32 {
     (settings.zoom * FONT_SIZE * 100.0).round() / 100.0
 }
 
-/// Оболочки: слово за их ключом `-c` - ещё одна команда.
-const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
 /// Программы, которые сами исполняют скрипт - первое слово без ключа.
 const INTERPRETERS: [&str; 6] = ["node", "php", "python", "python3", "ruby", "perl"];
 
@@ -526,8 +524,8 @@ const INTERPRETERS: [&str; 6] = ["node", "php", "python", "python3", "ruby", "pe
 pub(super) fn script(command: &str) -> Option<String> {
     let words = shell_words(command);
     let program = words.first()?.rsplit('/').next()?;
-    if SHELLS.contains(&program) {
-        // Ключи бывают слитными: `-ec`.
+    if shell::is_shell(program) {
+        // Слово за ключом `-c` - ещё одна команда. Ключи бывают слитными: `-ec`.
         let is_command_flag =
             |word: &String| word.starts_with('-') && !word.starts_with("--") && word.ends_with('c');
         if let Some(index) = words.iter().position(is_command_flag) {

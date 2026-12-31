@@ -13,6 +13,9 @@ const NOT_STARTED: RangeInclusive<i32> = 126..=127;
 /// Коды, с которыми оболочка сообщает, что программу прервал сигнал: 128 и номер сигнала.
 const KILLED: RangeInclusive<i32> = 129..=159;
 
+/// Программы, которые выполняют команду за ключом `-c`.
+const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
+
 /// Образец своей проверки кода.
 pub const CHECK_SAMPLE: Option<ScriptSample> = Some(ScriptSample {
     extension: "sh",
@@ -20,6 +23,11 @@ pub const CHECK_SAMPLE: Option<ScriptSample> = Some(ScriptSample {
     text: UiText::CheckTemplate,
     note: UiText::NewCheckNote,
 });
+
+/// Командная ли оболочка программа `name`.
+pub fn is_shell(name: &str) -> bool {
+    SHELLS.contains(&name)
+}
 
 /// Программа и аргументы, которые выполняют команду оболочки `command`.
 pub fn command(command: &OsStr) -> Result<Vec<OsString>, Failure> {

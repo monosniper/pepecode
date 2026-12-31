@@ -272,6 +272,7 @@
 @ texts/open.rs
 -                let cell_shift = self.reveal_selection(columns, now);
 +                let cell_shift = self.reveal_cell(columns, now);
+                 self.shift((cell_shift, row_shift));
 
 # scrolling.b.50 смена размера окна прокручивает к курсору
 @ texts/open.rs

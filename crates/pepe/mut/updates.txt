@@ -17,7 +17,8 @@
 
 # updates.04 отложенная версия не запоминается на диске
 @ updates/check.rs
--    system.write_state(&[(POSTPONED_FILE.into(), version.to_string().into_bytes())]);
+-        newest.to_string().into_bytes()
++        content.to_vec()
 
 # updates.05 после панических закрытий редактор перезапускается
 @ exec/mod.rs

@@ -41,6 +41,8 @@ fn words(text: &str) -> Arc<Wording> {
 /// Собирает фразы из перечисленных; фраза, которой в перечне нет, не даёт ему собраться.
 macro_rules! every_phrase {
     ($($phrase:ident $fields:tt,)*) => {{
+        // У фразы, чей вид зависит от поля, образцов несколько.
+        #[allow(unreachable_patterns)]
         let _is_listed = |phrase: &Phrase| match phrase {
             $(Phrase::$phrase { .. } => {})*
         };

@@ -12,7 +12,7 @@
 
 # changes.03 новый файл при откате удаляется мимо корзины
 @ changes/index.rs
--                system.trash(&path)?;
+-                system.discard(&path)?;
 +                let _ = path;
 
 # changes.04 отправленный коммит дополняется без предупреждения
