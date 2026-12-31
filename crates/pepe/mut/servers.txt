@@ -399,8 +399,8 @@
 
 # servers.9.81 сервер ищется не для открытого проекта
 @ servers/start.rs
--            system.find_or_install_server(&entry, &root)
-+            system.find_or_install_server(&entry, root.parent().unwrap_or(&root))
+-            system.find_or_install_server(&entry, &root, &|| cancel_token.is_needed())
++            system.find_or_install_server(&entry, root.parent().unwrap_or(&root), &|| true)
 
 # servers.9.82 без проекта запускается сервер
 @ servers/start.rs

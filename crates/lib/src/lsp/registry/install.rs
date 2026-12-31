@@ -6,7 +6,7 @@ use pepe_core::visible_path;
 use std::{
     env,
     ffi::OsStr,
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::{self, ErrorKind},
     path::{Component, Path, PathBuf},
     process::Command,
@@ -15,7 +15,7 @@ use std::{
 
 use super::{ANY_SYSTEM, Build, Install, ServerEntry, VersionedPackage};
 use crate::{
-    infra::{failure::Failure, process::output_of, util::unfinished_dir},
+    infra::{failure::Failure, process::output_while_needed, util::unfinished_dir},
     lsp::Program,
     platform::{install_hint, shell, shell::quoted, system_package},
     text::{self, Phrase, shown, t},
@@ -29,29 +29,77 @@ const SERVER_INSTALL_STEP_TIMEOUT: Duration = Duration::from_secs(600);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Возвращает команду запуска сервера `entry`, а если его нет - сначала ставит в каталог серверов.
-/// `root` - корень проекта, для которого нужен сервер. Вызывать только из фонового потока.
-pub fn find_or_install(entry: &ServerEntry, root: &Path) -> Result<Program, Failure> {
+/// `root` - корень проекта, для которого нужен сервер. Установка, которая больше не нужна
+/// (`is_needed`), прерывается, и ожидание чужой тоже. Вызывать только из фонового потока.
+pub fn find_or_install(
+    entry: &ServerEntry,
+    root: &Path,
+    is_needed: &dyn Fn() -> bool,
+) -> Result<Program, Failure> {
     let home = crate::platform::home().ok_or(text::UiText::NoHome)?;
     let data = crate::platform::data().ok_or(text::UiText::NoHome)?;
     let find_program = |name: &str| crate::infra::process::tool(name, &home);
 
-    prepare(entry, root, &home, &data.join("servers"), &find_program)
+    let steps = Steps {
+        find_program: &find_program,
+        step_timeout: SERVER_INSTALL_STEP_TIMEOUT,
+        is_needed,
+    };
+
+    prepare(entry, root, &home, &data.join("servers"), &steps)
 }
 
-/// То же, что `find_or_install`, но с заданными каталогом серверов `servers` и поиском программ
-/// `find_program`.
+/// Чем идёт установка.
+struct Steps<'a> {
+    find_program: &'a dyn Fn(&str) -> Option<PathBuf>,
+    /// Срок каждого шага, кроме скачивания.
+    step_timeout: Duration,
+    /// Нужна ли ещё установка.
+    is_needed: &'a dyn Fn() -> bool,
+}
+
+impl Steps<'_> {
+    fn required_program(&self, name: &str) -> Result<PathBuf, Failure> {
+        (self.find_program)(name).ok_or_else(|| Phrase::ServerNeeds(name.into()).into())
+    }
+
+    /// Запускает шаг установки.
+    fn run(&self, program: &Path, arguments: &[&OsStr]) -> Result<String, Failure> {
+        self.run_within(self.step_timeout, program, arguments)
+    }
+
+    fn run_within(
+        &self,
+        timeout: Duration,
+        program: &Path,
+        arguments: &[&OsStr],
+    ) -> Result<String, Failure> {
+        let mut command = Command::new(program);
+        command.args(arguments);
+
+        output_while_needed(command, timeout, self.is_needed)
+    }
+}
+
+/// То же, что `find_or_install`, но с заданными каталогом серверов `servers` и шагами `steps`.
 fn prepare(
     entry: &ServerEntry,
     root: &Path,
     home: &Path,
     servers: &Path,
-    find_program: &dyn Fn(&str) -> Option<PathBuf>,
+    steps: &Steps,
 ) -> Result<Program, Failure> {
     let dir = entry.dir(servers);
     let locate = || {
         let is_executable = &crate::platform::is_executable;
 
-        entry.located(&dir, home, find_program, is_executable, &Path::is_file)
+        entry.located(
+            &dir,
+            home,
+            steps.find_program,
+            is_executable,
+            &Path::is_file,
+        )
     };
     // Установлен ли компонент rustup, по файлам не узнать: его прокси-программа есть и без него.
     let always_installs = matches!(entry.install, Install::Rustup(_));
@@ -59,10 +107,14 @@ fn prepare(
         // Несколько языков и окон могут одновременно ставить один сервер в один каталог. Такие
         // установки идут по очереди, и вторая находит уже готовый сервер. Разные серверы друг друга
         // не ждут.
-        let _lock = lock_server(servers, &entry.name)
-            .inspect_err(|error| log!("{}: установка без блокировки: {error}", entry.name));
+        let lock = lock_server(servers, &entry.name, steps.is_needed);
+        if !(steps.is_needed)() {
+            return Err(text::UiText::ProcessKilled.into());
+        }
+        let _lock =
+            lock.inspect_err(|error| log!("{}: установка без блокировки: {error}", entry.name));
         if locate().is_err() || always_installs {
-            install(&entry.install, root, servers, &dir, find_program)
+            install(&entry.install, root, servers, &dir, steps)
                 .map_err(|failure| failure.of(Phrase::ServerNotInstalled(shown(&entry.name))))?;
         }
     }
@@ -71,40 +123,30 @@ fn prepare(
 }
 
 /// Ждёт, пока другие потоки и окна закончат ставить сервер `name`, и запирает его установку. Замок
-/// снимается вместе с закрытым файлом.
-fn lock_server(servers: &Path, name: &str) -> io::Result<File> {
+/// снимается вместе с закрытым файлом. Ждать перестаёт, когда сервер больше не нужен (`is_needed`).
+fn lock_server(servers: &Path, name: &str, is_needed: &dyn Fn() -> bool) -> io::Result<File> {
     fs::create_dir_all(servers)?;
     // Имя сервера бывает из настроек: имени файла из него не сложить.
     let hash = crate::infra::dirs::stable_hash(name.as_bytes());
     let mut options = File::options();
     let file = (options.create(true).truncate(false).write(true))
         .open(servers.join(format!(".{hash:016x}.lock")))?;
-    file.lock()?;
-
-    Ok(file)
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if is_needed() => {
+                std::thread::sleep(LOCK_CHECK_INTERVAL);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
+
+/// Как часто проверяется, свободен ли замок установки.
+const LOCK_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Конец имени каталога, в котором готовятся файлы сервера.
 const UNFINISHED: &str = ".pepe-install";
-
-/// Запускает шаг установки.
-fn run(program: &Path, arguments: &[&OsStr]) -> Result<String, Failure> {
-    run_within(SERVER_INSTALL_STEP_TIMEOUT, program, arguments)
-}
-
-fn run_within(timeout: Duration, program: &Path, arguments: &[&OsStr]) -> Result<String, Failure> {
-    let mut command = Command::new(program);
-    command.args(arguments);
-
-    output_of(command, None, timeout)
-}
-
-fn required_program(
-    name: &str,
-    find_program: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<PathBuf, Failure> {
-    find_program(name).ok_or_else(|| Phrase::ServerNeeds(name.into()).into())
-}
 
 /// Ставит сервер способом `install` в каталог `dir` внутри каталога серверов `servers`. Файлы
 /// готовятся в соседнем каталоге, который переименовывается целиком, поэтому прерванная установка
@@ -114,11 +156,11 @@ fn install(
     root: &Path,
     servers: &Path,
     dir: &Path,
-    find_program: &dyn Fn(&str) -> Option<PathBuf>,
+    steps: &Steps,
 ) -> Result<(), Failure> {
     match install {
         Install::Nothing | Install::Package(_) => return Ok(()),
-        Install::Rustup(component) => return add_component(component, root, find_program),
+        Install::Rustup(component) => return add_component(component, root, steps),
         Install::Download { .. } | Install::Npm(_) | Install::Cargo(_) => {}
     }
     // Прежний каталог удаляется, поэтому он обязан лежать внутри каталога серверов.
@@ -134,7 +176,7 @@ fn install(
         })
         .ok_or_else(|| Phrase::BadServerFolder(shown(visible_path(dir))))?;
     let unfinished = unfinished_dir(&dir.with_file_name(name), UNFINISHED)?;
-    let result = install_files(install, &unfinished, find_program).and_then(|()| {
+    let result = install_files(install, &unfinished, steps).and_then(|()| {
         fs::rename(&unfinished, dir)
             .or_else(|error| match error.kind() {
                 ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists => {
@@ -160,12 +202,8 @@ fn build_for<'a>(builds: &'a [Build], system: Option<&str>) -> Option<&'a Build>
 }
 
 /// Скачивает или собирает файлы сервера в новый каталог `dir`.
-fn install_files(
-    install: &Install,
-    dir: &Path,
-    find_program: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<(), Failure> {
-    let required_program = |name: &str| required_program(name, find_program);
+fn install_files(install: &Install, dir: &Path, steps: &Steps) -> Result<(), Failure> {
+    let required_program = |name: &str| steps.required_program(name);
     let create_dir = |dir: &Path| fs::create_dir_all(dir).map_err(Failure::from);
     match install {
         Install::Nothing | Install::Package(_) | Install::Rustup(_) => Ok(()),
@@ -187,9 +225,10 @@ fn install_files(
                 archive.as_ref(),
                 build.url.as_ref(),
             ];
-            run_within(DOWNLOAD_TIMEOUT, &curl, &download)
+            steps
+                .run_within(DOWNLOAD_TIMEOUT, &curl, &download)
                 .map_err(|failure| failure.of(text::UiText::ArchiveNotDownloaded))?;
-            let sum = crate::platform::sha256(&archive, SERVER_INSTALL_STEP_TIMEOUT)?;
+            let sum = crate::platform::sha256(&archive, steps.step_timeout)?;
             if !sum.eq_ignore_ascii_case(&build.sha256) {
                 return Err(text::UiText::ChecksumMismatch.into());
             }
@@ -199,7 +238,7 @@ fn install_files(
                 "-C".as_ref(),
                 dir.as_ref(),
             ];
-            run(&tar, &unpack)?;
+            steps.run(&tar, &unpack)?;
 
             fs::remove_file(&archive).map_err(Failure::from)
         }
@@ -225,7 +264,7 @@ fn install_files(
                 .arg(dir)
                 .args(packages.iter().map(ToString::to_string));
 
-            output_of(command, None, SERVER_INSTALL_STEP_TIMEOUT).map(drop)
+            output_while_needed(command, steps.step_timeout, steps.is_needed).map(drop)
         }
         Install::Cargo(VersionedPackage { name, version }) => {
             let cargo = required_program("cargo")?;
@@ -240,23 +279,19 @@ fn install_files(
                 "--locked".as_ref(),
             ];
 
-            run(&cargo, &arguments).map(drop)
+            steps.run(&cargo, &arguments).map(drop)
         }
     }
 }
 
 /// Ставит компонент rustup в набор инструментов, который действует в корне проекта `root`.
-fn add_component(
-    component: &str,
-    root: &Path,
-    find_program: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<(), Failure> {
-    let rustup = required_program("rustup", find_program)?;
+fn add_component(component: &str, root: &Path, steps: &Steps) -> Result<(), Failure> {
+    let rustup = steps.required_program("rustup")?;
     let run = |arguments: &[&str]| {
         let mut command = Command::new(&rustup);
         command.args(arguments).current_dir(root);
 
-        output_of(command, None, SERVER_INSTALL_STEP_TIMEOUT)
+        output_while_needed(command, steps.step_timeout, steps.is_needed)
     };
     let installed = run(&["component", "list", "--installed"])?;
     // В списке за именем компонента стоит система: `rust-analyzer-x86_64-unknown-linux-gnu`.
@@ -283,7 +318,7 @@ impl ServerEntry {
             |command: Option<String>| command.unwrap_or_else(|| install_hint(&self.name, None));
         match &self.install {
             Install::Nothing => self.command.clone(),
-            Install::Package(names) => install_hint(self.program_word(), system_package(names)),
+            Install::Package(names) => install_hint(&self.program_word(), system_package(names)),
             Install::Download { builds, .. } => {
                 let Some(build) = build_for(builds, crate::platform::SYSTEM) else {
                     return t(text::UiText::NoBuildForSystem).into();
@@ -318,10 +353,32 @@ impl ServerEntry {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+        time::Instant,
+    };
+
     use super::*;
     use crate::infra::process::call;
     use crate::infra::util::{TempDir, write_program};
     use crate::platform::PackageName;
+
+    /// `prepare` установки, которую никто не отменяет.
+    fn prepared(
+        entry: &ServerEntry,
+        root: &Path,
+        home: &Path,
+        servers: &Path,
+        find_program: &dyn Fn(&str) -> Option<PathBuf>,
+    ) -> Result<Program, Failure> {
+        let steps = Steps {
+            find_program,
+            step_timeout: SERVER_INSTALL_STEP_TIMEOUT,
+            is_needed: &|| true,
+        };
+
+        prepare(entry, root, home, servers, &steps)
+    }
 
     /// Каталог для подставных программ и функция поиска, которая сначала находит их, а потом
     /// настоящие программы из PATH.
@@ -412,14 +469,14 @@ mod tests {
         };
         let servers = dir.join("servers");
         let with_wrong_sum = entry("{dir}/own-lsp --stdio", build("00"));
-        let error = prepare(&with_wrong_sum, &dir, &dir, &servers, &find_program).unwrap_err();
+        let error = prepared(&with_wrong_sum, &dir, &dir, &servers, &find_program).unwrap_err();
         assert!(
             error
                 .full_text()
                 .contains(t(text::UiText::ChecksumMismatch))
         );
         let with_right_sum = entry("{dir}/own-lsp --stdio", build(&sum));
-        let command = prepare(&with_right_sum, &dir, &dir, &servers, &find_program).unwrap();
+        let command = prepared(&with_right_sum, &dir, &dir, &servers, &find_program).unwrap();
         let binary = with_right_sum.dir(&servers).join("own-lsp");
         assert_eq!(
             words(command),
@@ -508,11 +565,11 @@ mod tests {
             let _ = fs::remove_file(&crash_mark);
             let server = entry("{dir}/own-lsp", install);
             let servers = dir.join("servers").join(folder);
-            assert!(prepare(&server, &dir, &dir, &servers, &find_program).is_err());
+            assert!(prepared(&server, &dir, &dir, &servers, &find_program).is_err());
             let binary = server.dir(&servers).join("own-lsp");
             assert!(!binary.exists());
             fs::create_dir_all(binary.parent().unwrap().join("прежнее")).unwrap();
-            prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
+            prepared(&server, &dir, &dir, &servers, &find_program).unwrap();
             let whole_text = match folder {
                 "npm" => "whole\n".into(),
                 _ => fs::read_to_string(dir.join("own-lsp")).unwrap(),
@@ -533,7 +590,7 @@ mod tests {
         let old_file = server.dir(&servers).join("прежнее");
         fs::create_dir_all(old_file.parent().unwrap()).unwrap();
         fs::write(&old_file, "").unwrap();
-        let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();
+        let error = prepared(&server, &dir, &dir, &servers, &find_program).unwrap_err();
         let reason = fs::File::create(&servers).unwrap_err().to_string();
         assert!(error.full_text().contains(&reason), "{error}");
         assert!(old_file.exists());
@@ -552,7 +609,7 @@ mod tests {
         for name in ["..", "../x", "a/../../x", &outside] {
             let mut server = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
             server.name = name.into();
-            let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();
+            let error = prepared(&server, &dir, &dir, &servers, &find_program).unwrap_err();
             let reason = Phrase::BadServerFolder(shown(server.dir(&servers).display())).to_string();
             assert!(error.full_text().contains(&reason), "{error}");
         }
@@ -561,17 +618,6 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["bin", "kept", "servers"]);
-    }
-
-    /// Стоит ли кто-нибудь в очереди за замком файла `lock`.
-    fn is_awaited(lock: &File) -> bool {
-        let inode = std::os::unix::fs::MetadataExt::ino(&lock.metadata().unwrap());
-        let inode = format!(":{inode} ");
-        let locks = fs::read_to_string("/proc/locks").unwrap();
-
-        locks
-            .lines()
-            .any(|line| line.contains(" -> ") && line.contains(&inode))
     }
 
     /// Другое окно - другой процесс: установку одного сервера оно ждёт на замке файла.
@@ -586,15 +632,28 @@ mod tests {
         write_program(&dir.join("bin/cargo"), &script);
         let servers = dir.join("servers");
         let server = entry("{dir}/own-lsp", cargo_install("own@1.0.0"));
-        let foreign_lock = lock_server(&servers, &server.name).unwrap();
+        let foreign_lock = lock_server(&servers, &server.name, &|| true).unwrap();
+        let attempt_count = AtomicUsize::new(0);
         std::thread::scope(|scope| {
-            let install =
-                scope.spawn(|| prepare(&server, &dir, &dir, &servers, &|name| find_program(name)));
-            let started_at = std::time::Instant::now();
-            while !is_awaited(&foreign_lock) {
+            let install = scope.spawn(|| {
+                // Нужен ли ещё сервер, спрашивают после каждой неудачной попытки взять замок.
+                let steps = Steps {
+                    find_program: &|name| find_program(name),
+                    step_timeout: SERVER_INSTALL_STEP_TIMEOUT,
+                    is_needed: &|| {
+                        attempt_count.fetch_add(1, Ordering::Relaxed);
+
+                        true
+                    },
+                };
+
+                prepare(&server, &dir, &dir, &servers, &steps)
+            });
+            let started_at = Instant::now();
+            while attempt_count.load(Ordering::Relaxed) < 2 {
                 assert!(!install.is_finished(), "установка не ждёт замка");
                 let is_in_time = started_at.elapsed() < Duration::from_secs(20);
-                assert!(is_in_time, "в /proc/locks нет ожидающего");
+                assert!(is_in_time, "установка не пробует взять замок");
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert!(!count.exists());
@@ -613,12 +672,19 @@ mod tests {
         let (dir, find_program) = bench("speed");
         let arguments = dir.join("arguments");
         let script = format!(
-            "echo \"$@\" > {}; exit 7",
+            "echo \"$@\" > {}; sleep 0.3; echo 'нет сети' >&2; exit 7",
             quoted(&arguments.to_string_lossy())
         );
         write_program(&dir.join("bin/curl"), &script);
         let server = entry("{dir}/own-lsp", download("https://x/a.tar.gz", "00"));
-        assert!(prepare(&server, &dir, &dir, &dir.join("servers"), &find_program).is_err());
+        // Срок прочих шагов скачивание не обрывает: причину называет сам curl.
+        let steps = Steps {
+            find_program: &find_program,
+            step_timeout: Duration::from_millis(50),
+            is_needed: &|| true,
+        };
+        let error = prepare(&server, &dir, &dir, &dir.join("servers"), &steps).unwrap_err();
+        assert!(error.full_text().contains("нет сети"), "{error:?}");
         let arguments = fs::read_to_string(&arguments).unwrap();
         assert!(
             arguments.contains("--speed-limit 1024 --speed-time 60"),
@@ -640,7 +706,7 @@ mod tests {
         let (dir, find_program) = bench("refused");
         let absent_url = crate::lsp::uri(&dir.join("absent.tar.gz"));
         let server = entry("{dir}/own-lsp", download(absent_url.as_str(), "00"));
-        let error = prepare(&server, &dir, &dir, &dir.join("servers"), &find_program).unwrap_err();
+        let error = prepared(&server, &dir, &dir, &dir.join("servers"), &find_program).unwrap_err();
         assert!(error.full_text().contains("curl: (37)"), "{error}");
         assert!(
             error
@@ -655,7 +721,7 @@ mod tests {
         let (dir, find_program) = bench("checksum");
         let (url, sum) = packed(&dir);
         let server = entry("{dir}/own-lsp", download(&url, &sum.to_uppercase()));
-        prepare(&server, &dir, &dir, &dir.join("servers"), &find_program).unwrap();
+        prepared(&server, &dir, &dir, &dir.join("servers"), &find_program).unwrap();
     }
 
     /// Пока ставится один сервер, проверка компонента rustup для другого не ждёт.
@@ -679,7 +745,7 @@ mod tests {
         let servers = dir.join("servers");
         std::thread::scope(|scope| {
             let slow_install = scope.spawn(|| {
-                prepare(&slow_server, &dir, &dir, &servers, &|name| {
+                prepared(&slow_server, &dir, &dir, &servers, &|name| {
                     tool_in(&bin, name)
                 })
             });
@@ -690,7 +756,7 @@ mod tests {
                 );
                 std::thread::yield_now();
             }
-            let result = prepare(&quick_server, &dir, &dir, &servers, &|name| {
+            let result = prepared(&quick_server, &dir, &dir, &servers, &|name| {
                 tool_in(&bin, name)
             });
             let is_slow_finished = slow_install.is_finished();
@@ -698,6 +764,54 @@ mod tests {
             assert!(result.is_ok(), "{result:?}");
             assert!(!is_slow_finished, "быстрая ждала медленную");
         });
+    }
+
+    /// Отменённая установка прерывает идущий шаг, а та, что ждёт чужую, перестаёт ждать.
+    #[test]
+    fn unneeded_install_neither_runs_nor_waits() {
+        let (dir, _) = bench("unneeded");
+        let bin = dir.join("bin");
+        let started_mark = dir.join("started");
+        let script = format!(
+            "touch {}; exec sleep 60",
+            quoted(&started_mark.to_string_lossy())
+        );
+        write_program(&bin.join("cargo"), &script);
+        let server = entry("{dir}/slow", cargo_install("slow@1.0.0"));
+        let servers = dir.join("servers");
+        let is_needed = AtomicBool::new(true);
+        let is_second_needed = AtomicBool::new(true);
+        let install = |is_needed: &AtomicBool| {
+            let steps = Steps {
+                find_program: &|name| tool_in(&bin, name),
+                step_timeout: SERVER_INSTALL_STEP_TIMEOUT,
+                is_needed: &|| is_needed.load(Ordering::Relaxed),
+            };
+
+            prepare(&server, &dir, &dir, &servers, &steps)
+        };
+        let started_at = Instant::now();
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| install(&is_needed));
+            while !started_mark.exists() {
+                assert!(!running.is_finished(), "установка не началась");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let waiting = scope.spawn(|| install(&is_second_needed));
+            is_second_needed.store(false, Ordering::Relaxed);
+            assert!(waiting.join().unwrap().is_err());
+            assert!(!running.is_finished(), "чужая установка идёт дальше");
+            is_needed.store(false, Ordering::Relaxed);
+            assert!(running.join().unwrap().is_err());
+        });
+        assert!(started_at.elapsed() < Duration::from_secs(30));
+        let leftovers = fs::read_dir(server.dir(&servers).parent().unwrap());
+        let leftovers = leftovers
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|it| it.path().is_dir());
+        assert_eq!(leftovers.count(), 0, "недоделанный каталог убран");
     }
 
     /// Программа `name` в каталоге `bin`.
@@ -764,7 +878,7 @@ mod tests {
             npm_install(&["own@1.0.0", "typescript@6.0.3"]),
         );
         let servers = dir.join("servers");
-        let command = prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
+        let command = prepared(&server, &dir, &dir, &servers, &find_program).unwrap();
         let installed_script = server.dir(&servers).join("node_modules/own/cli.js");
         let node = bin.join("node").display().to_string();
         assert_eq!(
@@ -794,7 +908,7 @@ mod tests {
                 "{dir}/bin/own-lsp",
                 cargo_install(&format!("own-lsp@{version}")),
             );
-            let command = prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
+            let command = prepared(&server, &dir, &dir, &servers, &find_program).unwrap();
             let binary = server.dir(&servers).join("bin/own-lsp");
             assert_eq!(words(command), [binary.display().to_string()]);
             assert_eq!(
@@ -817,12 +931,12 @@ mod tests {
         write_program(&bin.join("own-analyzer"), "true");
         let server = entry("own-analyzer", Install::Rustup("own-analyzer".into()));
         let servers = dir.join("servers");
-        let command = prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
+        let command = prepared(&server, &dir, &dir, &servers, &find_program).unwrap();
         assert_eq!(
             words(command),
             [bin.join("own-analyzer").display().to_string()]
         );
-        prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
+        prepared(&server, &dir, &dir, &servers, &find_program).unwrap();
         let components = fs::read_to_string(&added_components).unwrap();
         assert_eq!(components.lines().count(), 1);
         // Компонент с тем же началом имени - другой.
@@ -831,12 +945,12 @@ mod tests {
             env::consts::ARCH
         );
         fs::write(&added_components, others).unwrap();
-        prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
+        prepared(&server, &dir, &dir, &servers, &find_program).unwrap();
         let components = fs::read_to_string(&added_components).unwrap();
         assert_eq!(components.lines().count(), 3);
         let installed = format!("own-analyzer-{}-unknown-linux-gnu\n", env::consts::ARCH);
         fs::write(&added_components, installed).unwrap();
-        prepare(&server, &dir, &dir, &servers, &find_program).unwrap();
+        prepared(&server, &dir, &dir, &servers, &find_program).unwrap();
         let components = fs::read_to_string(&added_components).unwrap();
         assert_eq!(components.lines().count(), 1);
     }
@@ -854,7 +968,7 @@ mod tests {
         );
         write_program(&bin.join("own-analyzer"), "true");
         let server = entry("own-analyzer", Install::Rustup("own-analyzer".into()));
-        prepare(&server, &root, &dir, &dir.join("servers"), &find_program).unwrap();
+        prepared(&server, &root, &dir, &dir.join("servers"), &find_program).unwrap();
         let root = fs::canonicalize(&root).unwrap();
         // Список компонентов и установка.
         let expected_places = format!("{0}\n{0}\n", root.display());
@@ -866,12 +980,12 @@ mod tests {
         let (dir, find_program) = bench("package");
         let servers = dir.join("servers");
         let server = entry("own-absent-lsp", package("own-pkg"));
-        let error = prepare(&server, &dir, &dir, &servers, &find_program).unwrap_err();
+        let error = prepared(&server, &dir, &dir, &servers, &find_program).unwrap_err();
         assert_eq!(error, Phrase::NoProgram("own-absent-lsp".into()).into());
         write_program(&dir.join("bin/own-absent-lsp"), "true");
-        assert!(prepare(&server, &dir, &dir, &servers, &find_program).is_ok());
+        assert!(prepared(&server, &dir, &dir, &servers, &find_program).is_ok());
         let without_tools = entry("{dir}/x", cargo_install("x@1.0.0"));
-        let tool_error = prepare(&without_tools, &dir, &dir, &servers, &|_| None).unwrap_err();
+        let tool_error = prepared(&without_tools, &dir, &dir, &servers, &|_| None).unwrap_err();
         assert!(
             tool_error
                 .full_text()

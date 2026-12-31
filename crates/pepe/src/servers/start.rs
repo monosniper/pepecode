@@ -87,8 +87,8 @@ impl Servers {
             return;
         };
         self.set_stage(module, ServerStage::Providing, cx);
-        let query = Query::new(WorkQueue::Programs, move |system| {
-            system.find_or_install_server(&entry, &root)
+        let query = Query::cancellable(WorkQueue::Programs, move |system, cancel_token| {
+            system.find_or_install_server(&entry, &root, &|| cancel_token.is_needed())
         });
         cx.query(
             query

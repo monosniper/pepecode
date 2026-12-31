@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::text::{Phrase, shown};
+use crate::text::{Phrase, UiText, shown};
 
 /// Срок для git и других локальных программ.
 pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(20);
@@ -525,6 +525,23 @@ pub fn output_of(
     output_or_failure(program, run_command(command, input, timeout)?)
 }
 
+/// То же, что `output_of`, для программы, которую прерывают, когда она становится не нужна:
+/// `is_needed` отвечает, нужна ли она ещё.
+pub fn output_while_needed(
+    command: Command,
+    timeout: Duration,
+    is_needed: &dyn Fn() -> bool,
+) -> Result<String, Failure> {
+    let program = shown(name_of(&command).display());
+    let watch = Watch {
+        on_error_output: &|_| {},
+        is_needed,
+    };
+    let result = run_watched(command, None, timeout, &watch)?;
+
+    output_or_failure(program, result.ok_or(UiText::ProcessKilled)?)
+}
+
 fn output_or_failure(program: Arc<str>, result: ProcessOutput) -> Result<String, Failure> {
     if result.success {
         return Ok(result.output);
@@ -787,8 +804,13 @@ mod tests {
             return;
         }
         let error = call("true", &[] as &[&str], None, None, PROBE).unwrap_err();
-        assert!(error.full_text().contains("true"), "{error}");
-        assert!(!error.full_text().contains("нет ответа"), "{error}");
+        let program = shown("true");
+        assert!(
+            error
+                .to_string()
+                .contains(&*Phrase::ExitUnknown(program).to_string()),
+            "{error}"
+        );
     }
 
     #[test]

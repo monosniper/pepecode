@@ -2,7 +2,8 @@
 //! терминала, проверка окружения.
 
 use pepe_lib::{
-    infra::failure::Failure, lsp::registry::Install, platform::requirements::RUST_SETUP,
+    config::settings::Settings, infra::failure::Failure, lsp::registry::Install,
+    platform::requirements::RUST_SETUP,
 };
 use pepe_ui::text::UiText;
 
@@ -12,7 +13,7 @@ use super::{
     vcs::{both_repo, refresh},
 };
 use crate::{
-    config::view::Language,
+    config::{msg::ConfigMsg, view::Language},
     exec::{ComponentId, Reply, view::AreaId},
     popup::view::Dialog,
     requirements::{
@@ -109,6 +110,32 @@ fn missing_server_is_installed_without_a_question() {
             (Some(ServerState::Running), vec![])
         );
         assert_eq!(h.title(), None);
+        h.set_missing_programs(&[]);
+    });
+}
+
+/// Сервер в настройках сменили, пока ставился прежний: ненужная установка узнаёт об этом.
+#[test]
+fn install_of_a_replaced_server_is_cancelled() {
+    in_both_orders(FILES, |h| {
+        configure_without(h, NO_PHP);
+        h.ask_open("a.php", false);
+        while php_server_state(h) != Some(ServerState::Preparing) {
+            let finished_works = h.run_works();
+            h.finish(finished_works);
+        }
+        let install = h.exec.take_works();
+        let mut settings = Box::new(Settings::default());
+        settings.servers[Language::Php.module()].install =
+            Some(Install::parse("npm other@1.0.0").unwrap());
+        h.exec.send(ConfigMsg::Settings(settings));
+        for work in install {
+            let finished_work = work.run(&*h.system);
+            h.exec.work_finished(finished_work);
+        }
+        assert_eq!(h.unneeded_server_lookups(), ["PHPantom"]);
+        h.settle();
+        assert_eq!(h.server_lookups().len(), 2, "новый сервер ищется сразу");
         h.set_missing_programs(&[]);
     });
 }
