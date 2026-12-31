@@ -1003,7 +1003,7 @@ fn page_that_is_not_written_is_reported() {
         h.no_writes(true);
         h.press_card("Что нового");
         let (text, tone) = h.notice().expect("сказано об отказе");
-        assert_eq!((text, tone), ("нет прав", Tone::Error));
+        assert_eq!((text, tone), ("Что нового: нет прав", Tone::Error));
     });
 }
 

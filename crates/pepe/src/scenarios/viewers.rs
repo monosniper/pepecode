@@ -1194,6 +1194,8 @@ fn hidden_pdf_asks_nothing() {
 #[test]
 fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
     in_both_orders(PDF_FILES, |h| {
+        // В половине окна поменьше полосы миниатюр нет.
+        h.resize(1300.0, 800.0);
         write_pdfs(h);
         h.open("a.pdf", false);
         let initial_page = pdf_position(h, "a.pdf").unwrap().1;
@@ -1216,10 +1218,29 @@ fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
     });
 }
 
+/// В узкой панели полоса миниатюр закрыла бы страницы: её там нет, и страница видна целиком.
+#[test]
+fn narrow_pane_shows_the_page_without_thumbs() {
+    in_both_orders(PDF_FILES, |h| {
+        write_pdfs(h);
+        h.open("a.pdf", false);
+        h.resize(500.0, 500.0);
+        h.settle();
+        let place = viewer_place(h, "a.pdf");
+        let area = viewer_area(h.path("a.pdf"));
+        let draw_list = h.exec.drawn(&area).next().expect("вид нарисован");
+        let numbers = draw_list.texts().iter().filter(|it| it.text == "3").count();
+        assert_eq!(numbers, 0, "{:?}", draw_list.texts());
+        assert!(place.width < 300.0, "{place:?}");
+    });
+}
+
 /// Нажатие на миниатюру в другой панели только выбирает эту панель.
 #[test]
 fn other_pane_thumb_press_only_picks_the_pane() {
     in_both_orders(PDF_FILES, |h| {
+        // В половине окна поменьше полосы миниатюр нет.
+        h.resize(1300.0, 800.0);
         write_pdfs(h);
         h.open("a.pdf", false);
         h.open("a.txt", true);

@@ -603,6 +603,7 @@ fn refused_take_is_reported() {
         h.key("x");
         h.change_on_disk("a.txt", "с диска\n");
         h.no_reads(true);
+        h.key("Left");
         h.key("Enter");
         h.settle();
         let path = h.path("a.txt").display().to_string();
@@ -612,6 +613,7 @@ fn refused_take_is_reported() {
         );
         assert_eq!(h.questions(), 1);
         h.no_reads(false);
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.txt"), "с диска\n");

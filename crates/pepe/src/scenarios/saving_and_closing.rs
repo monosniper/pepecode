@@ -75,6 +75,7 @@ fn save_answer_about_the_text_taken_from_disk_closes_the_window() {
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
+        h.key("Left");
         h.key("Enter");
         let finished_reads = h.run_works();
         h.quit();
@@ -134,8 +135,10 @@ fn changed_mind_writes_mine() {
             h.open("a.rs", false);
             h.key("x");
             h.change_on_disk("a.rs", "с диска\n");
+            h.key("Left");
             h.key("Enter");
             let finished_reads = h.run_works();
+            h.key("Left");
             h.key("Left");
             h.key("Enter");
             if is_write_first {
@@ -286,6 +289,7 @@ fn deleted_is_saved_again() {
         h.watched(&["a.rs"]);
         h.settle();
         h.key("Left");
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!(
@@ -303,6 +307,7 @@ fn texts_panic_on_the_taken() {
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
+        h.key("Left");
         h.key("Enter");
         let finished_reads = h.run_works();
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
@@ -316,6 +321,7 @@ fn texts_panic_on_the_taken() {
             "вопроса нет, текст прежний: {text:?}"
         );
         if h.questions() == 1 {
+            h.key("Left");
             h.key("Enter");
             h.settle();
         }

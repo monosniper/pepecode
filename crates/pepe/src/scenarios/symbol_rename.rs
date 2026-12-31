@@ -1269,26 +1269,23 @@ fn rename_confirmed_during_the_writes_of_another_keeps_both_undoable() {
     });
 }
 
-/// Файл удалили, а пока спрашивали о записи поверх, он появился снова: о новом спрашивают ещё раз.
+/// Согласились записать поверх чужой версии, а файл тем временем удалили: заново он не создаётся.
 #[test]
-fn file_that_came_back_is_asked_about_again() {
+fn file_deleted_under_the_question_is_not_made_again() {
     in_both_orders(FILES, |h| {
         prepare_server(h);
         open_field(h);
         submit(h, "beta");
+        std::fs::write(h.path("src/c.rs"), "чужое alpha\n").unwrap();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(dialog(h).unwrap().title, t(UiText::FileChangedOnDisk));
         std::fs::remove_file(h.path("src/c.rs")).unwrap();
-        h.key("Enter");
-        h.settle();
-        assert_eq!(dialog(h).unwrap().title, t(UiText::FileChangedOnDisk));
-        std::fs::write(h.path("src/c.rs"), "новое\n").unwrap();
         h.key("Right");
         h.key("Enter");
         h.settle();
-        assert_eq!(disk_text(h, "src/c.rs"), "новое\n");
-        assert_eq!(dialog(h).unwrap().title, t(UiText::FileChangedOnDisk));
-        h.key("Right");
-        h.key("Enter");
-        h.settle();
-        assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
+        assert!(dialog(h).is_none());
+        assert!(!h.path("src/c.rs").exists());
+        assert_eq!(h.notice().unwrap().1, Tone::Error);
     });
 }

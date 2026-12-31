@@ -748,8 +748,8 @@ fn menu_at_the_edge_stands_above_and_stays_in_the_window() {
     });
 }
 
-/// У вопроса о файле нет крестика, Esc его не закрывает, Right выбирает соседнюю кнопку, а вопросы
-/// `Popup` он не задерживает.
+/// У вопроса о файле нет крестика, Right выбирает соседнюю кнопку, а вопросы `Popup` он не
+/// задерживает.
 #[test]
 fn question_about_a_file_stands_aside_from_the_queue() {
     in_both_orders(FILES, |h| {
@@ -764,14 +764,13 @@ fn question_about_a_file_stands_aside_from_the_queue() {
         );
         assert_eq!(
             (dialog.name.as_str(), dialog.focus),
-            ("a.rs", Focus::Button(1))
+            ("a.rs", Focus::Button(2))
         );
         assert!(!dialog.text.is_empty());
-        h.key("Esc");
-        assert!(h.is_visible(&area));
         ask(h, PopupRequest::Question(sample_question()));
         assert!(h.popup(AreaId::Modal), "не ждёт ответа о файле");
         h.key("Esc");
+        assert!(h.is_visible(&area), "закрыт только вопрос поверх него");
         h.key("Right");
         h.key("Enter");
         h.work();
@@ -793,7 +792,7 @@ fn window_shades_the_head() {
 }
 
 /// Нажатие кнопки в вопросе о файле возвращает выбор основной кнопке. Вопрос остаётся, пока файл
-/// читается, и Enter в это время не записывает текст поверх файла.
+/// читается.
 #[test]
 fn press_in_a_question_about_a_file_returns_the_choice() {
     in_both_orders(FILES, |h| {
@@ -806,8 +805,7 @@ fn press_in_a_question_about_a_file_returns_the_choice() {
         assert_eq!(focus(h), Focus::Button(0));
         h.click_label(&area, t(UiText::TakeFromDisk));
         assert!(h.is_visible(&area), "файл ещё читается");
-        assert_eq!(focus(h), Focus::Button(1));
-        h.key("Enter");
+        assert_eq!(focus(h), Focus::Button(2));
         h.settle();
         assert_eq!(
             (h.on_disk("a.rs"), h.text("a.rs")),

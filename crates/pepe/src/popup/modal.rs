@@ -248,7 +248,8 @@ pub(super) fn question_view(
     }
 }
 
-/// Вид окошка вопроса о файле. Крестика у него нет: на вопрос нужно ответить.
+/// Вид окошка вопроса о файле. Крестика у него нет: ответ, который ничего не меняет, есть среди
+/// кнопок.
 pub(super) fn file_question_view(question: &FileQuestionView, state: &DialogState) -> DialogView {
     let popup_question = PopupQuestion {
         options: question.options.iter().map(QuestionOption::new).collect(),

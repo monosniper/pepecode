@@ -47,7 +47,7 @@ fn open_edited(h: &mut Harness) {
 /// Вызывает панику `component` нажатием, которое текста не меняет.
 fn panic_on_key(h: &mut Harness, component: ComponentId) {
     h.panic_at(component, ComponentCall::OnEvent, 0);
-    h.key("Esc");
+    h.key("F9");
     h.assert_panicked();
 }
 
@@ -233,6 +233,7 @@ fn save_asked_again_does_not_overwrite_an_unseen_change() {
         fs::rename(h.path("away"), h.path("a.rs")).unwrap();
         h.key("Ctrl+S");
         h.key("Left");
+        h.key("Left");
         h.key("Enter");
         h.key("y");
         h.key("Ctrl+S");
@@ -244,6 +245,7 @@ fn save_asked_again_does_not_overwrite_an_unseen_change() {
             (h.on_disk("a.rs").as_str(), h.questions()),
             ("чужое после первой\n", 1)
         );
+        h.key("Left");
         h.key("Left");
         h.key("Enter");
         h.settle();
@@ -264,6 +266,7 @@ fn change_after_the_question_is_asked_about_by_the_write() {
         h.receive_all();
         let finished_checks = h.run_works();
         h.key("Left");
+        h.key("Left");
         h.key("Enter");
         h.finish(finished_checks);
         assert_eq!(h.questions(), 0);
@@ -272,6 +275,7 @@ fn change_after_the_question_is_asked_about_by_the_write() {
             (h.on_disk("a.rs").as_str(), h.questions()),
             ("чужое другое\n", 1)
         );
+        h.key("Left");
         h.key("Left");
         h.key("Enter");
         h.settle();
@@ -286,6 +290,7 @@ fn refused_write_takes_the_second_request_off() {
         open_edited(h);
         h.change_on_disk("a.rs", "чужое\n");
         h.key("Ctrl+S");
+        h.key("Left");
         h.key("Left");
         h.key("Enter");
         h.settle();
@@ -592,6 +597,7 @@ fn taking_is_forgotten_when_texts_panic() {
     in_both_orders(FILES, |h| {
         open_edited(h);
         h.change_on_disk("a.rs", "с диска\n");
+        h.key("Left");
         h.key("Enter");
         let finished_reads = h.run_works();
         panic_on_key(h, ComponentId::Texts);
@@ -599,6 +605,7 @@ fn taking_is_forgotten_when_texts_panic() {
         assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
         h.wait(0);
         h.settle();
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!((h.text("a.rs"), h.questions()), ("с диска\n".into(), 0));
@@ -671,11 +678,13 @@ fn refused_take_lets_take_again() {
         h.change_on_disk("a.rs", "с диска\n");
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
         fs::create_dir(h.path("a.rs")).unwrap();
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
         fs::remove_dir(h.path("a.rs")).unwrap();
         fs::rename(h.path("away"), h.path("a.rs")).unwrap();
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!((h.text("a.rs"), h.questions()), ("с диска\n".into(), 0));
@@ -695,6 +704,7 @@ fn file_deleted_before_it_is_taken_is_checked_again() {
         };
         let initial_title = dialog_title(h);
         fs::remove_file(h.path("a.rs")).unwrap();
+        h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
@@ -710,6 +720,7 @@ fn file_changed_again_while_taken_is_read_again() {
         in_both_orders(FILES, |h| {
             open_edited(h);
             h.change_on_disk("a.rs", "раз\n");
+            h.key("Left");
             h.key("Enter");
             let finished_reads = h.run_works();
             h.rewrite("a.rs", "два два\n");
@@ -742,6 +753,7 @@ fn own_write_returned_while_the_foreign_is_taken_is_read() {
             h.key("y");
             h.change_on_disk("a.rs", "чужое\n");
             assert_eq!(h.questions(), 1);
+            h.key("Left");
             h.key("Enter");
             let finished_reads = h.run_works();
             h.rewrite("a.rs", "xalpha\n");
@@ -875,6 +887,7 @@ fn question_stands_while_a_taken_text_is_under_it() {
     in_both_orders(FILES, |h| {
         open_edited(h);
         h.change_on_disk("a.rs", "с диска\n");
+        h.key("Left");
         h.key("Enter");
         let finished_reads = h.run_works();
         h.open("b.rs", false);
