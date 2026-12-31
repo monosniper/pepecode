@@ -228,7 +228,8 @@ impl Painter<'_> {
             let y = top + ((line.height - line_height) / 2.0).round() as i32;
             let x = line_left + run.x;
             let style = run.style;
-            if run.face == Face::ProseCode {
+            let is_code = run.face == Face::ProseCode;
+            if is_code {
                 let padding = self.run_padding(run.face);
                 let (code_top, code_height) = (
                     y + (2.0 * scale) as i32,
@@ -265,7 +266,18 @@ impl Painter<'_> {
                 _ => ROMAN,
             };
             let label = match viewport {
-                Some(size) => Label::scrolled(&laid_run, (x, y), size),
+                Some(size) => {
+                    let baseline_shift = match is_code {
+                        true => {
+                            let baseline = self.fonts.baseline(Face::Prose, self.style.scale);
+
+                            (baseline - laid_run.baseline()).round() as i32
+                        }
+                        false => 0,
+                    };
+
+                    Label::scrolled(&laid_run, (x, y + baseline_shift), size)
+                }
                 None => {
                     let line_right = line_left + line.right - line.left;
                     let frame = Rect {
@@ -274,10 +286,16 @@ impl Painter<'_> {
                         width: line_right - x,
                         height: line_height as usize,
                     };
-                    let run_text = (run.face, run.text.trim_end());
+                    let (text, scale) = (run.text.trim_end(), self.style.scale);
+                    match is_code {
+                        // Строка у них одной высоты.
+                        true => {
+                            let faces = (run.face, Face::Prose);
 
-                    self.fonts
-                        .label_runs(&[run_text], frame, Fit::CutEnd, self.style.scale)
+                            self.fonts.code_in_text(faces, text, frame, scale)
+                        }
+                        false => (self.fonts).label(run.face, text, frame, Fit::CutEnd, scale),
+                    }
                 }
             };
             (self.out).text_runs(&label, |_| (color, font_style));
@@ -404,6 +422,42 @@ mod tests {
             document.text(full_selection.0, full_selection.1),
             "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт"
         );
+    }
+
+    /// Код стоит на базовой линии текста, каким бы высоким ни был его шрифт: и в абзаце, и в таблице
+    /// шире колонки, которая сдвигается вбок.
+    #[test]
+    fn inline_code_shares_the_baseline_of_the_text() {
+        use crate::draw::fonts::code_font::tests::{TALL, fonts_with};
+
+        let wide_cell = "слово ".repeat(30);
+        let table = format!("| текст `код` | {wide_cell} |\n|---|---|\n| a | b |\n");
+        let fonts_of_code = [crate::draw::Fonts::new(), fonts_with(TALL, false)];
+        for (fonts, text) in fonts_of_code
+            .iter()
+            .flat_map(|fonts| ["текст `код`\n", &table].map(|text| (fonts, text)))
+        {
+            let mut out = crate::draw::DrawList::default();
+            let mut painter = Painter {
+                out: &mut out,
+                style: &crate::draw::DEFAULT_STYLE,
+                fonts,
+            };
+            let document = painter.markdown_layout(&Arc::new(blocks(text)), 400);
+            painter.markdown_page((400, 200), &document, 0.0, None);
+            let baseline = |text: &str| {
+                let rows = out.items().iter().filter_map(|item| match item {
+                    Item::Text(row) => Some(row),
+                    _ => None,
+                });
+                let mut rows = rows.filter(|row| row.line().text().trim() == text);
+                let row = rows.next().expect("надпись нарисована");
+
+                row.at().1 as f32 + row.line().baseline()
+            };
+            let (code, prose) = (baseline("код"), baseline("текст"));
+            assert!((code - prose).abs() <= 1.0, "{text}: {code}, {prose}");
+        }
     }
 
     /// Жирное в ячейке таблицы раскладывается своим начертанием и занимает свою ширину.
