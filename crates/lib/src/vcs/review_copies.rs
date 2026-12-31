@@ -47,6 +47,14 @@ pub struct ReviewCopy {
     has_new_dependencies: AtomicBool,
 }
 
+impl Drop for ReviewCopy {
+    /// Замок снимается сразу: закрытый здесь файл ещё мог бы унаследовать запускаемый процесс, и
+    /// запрос, открытый следом, лёг бы в другую копию.
+    fn drop(&mut self) {
+        let _ = self.lock().unlock();
+    }
+}
+
 /// Что лежит в копии по записи в её замке.
 #[derive(Clone, Debug, Default, PartialEq)]
 enum Contents {
@@ -669,6 +677,18 @@ mod tests {
         drop(again);
         let other = bench.lay_out(5, None).unwrap();
         assert_eq!((&other.worktree, shown(&other)), (&old, vec![5]));
+    }
+
+    /// Процесс, который запускают рядом, до своего начала держит и файл замка: копия, которую окно
+    /// отпустило, всё равно свободна.
+    #[test]
+    fn released_copy_is_free_while_a_started_process_holds_its_lock_file() {
+        let bench = Bench::new("copies-inherited");
+        let copy = bench.lay_out(1, None).unwrap();
+        let worktree = copy.worktree.clone();
+        let _inherited = copy.lock().try_clone().unwrap();
+        drop(copy);
+        assert_eq!(bench.lay_out(1, None).unwrap().worktree, worktree);
     }
 
     #[test]
