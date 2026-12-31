@@ -636,16 +636,23 @@ mod tests {
             std::fs::remove_file(self.marker()).is_ok()
         }
 
-        /// Делает в проекте все виды служебных вызовов редактора.
-        fn call_everything(&self) {
+        /// Делает в проекте все виды служебных вызовов редактора. Возвращает команды, которые
+        /// отказали, хотя ни сети, ни чужих веток им не нужно: такая до программы могла и не дойти.
+        fn call_everything(&self) -> Vec<String> {
+            let refused_calls = std::cell::RefCell::new(Vec::new());
             self.call_with(|project, arguments| {
-                let _ = run(project, arguments);
+                let is_local = LOCAL_CALLS.iter().any(|name| arguments.contains(name));
+                if run(project, arguments).is_err() && is_local {
+                    refused_calls.borrow_mut().push(arguments.join(" "));
+                }
             });
             crate::search::project_search::scan::suggest_name(
                 (&self.directory.join("project"), &Default::default()),
                 "main",
                 &|| false,
             );
+
+            refused_calls.into_inner()
         }
 
         /// Те же вызовы без защиты от программ репозитория.
@@ -683,6 +690,17 @@ mod tests {
         }
     }
 
+    /// Команды, которым хватает самого репозитория.
+    const LOCAL_CALLS: [&str; 7] = [
+        "status",
+        "diff",
+        "show",
+        "log",
+        "blame",
+        "ls-files",
+        "rev-parse",
+    ];
+
     const STATUS: [&str; 5] = [
         "--no-optional-locks",
         "status",
@@ -718,7 +736,7 @@ mod tests {
                 let address = address.replace('@', &program);
                 hostile.set("project", "remote.origin.url", &address);
             }
-            hostile.call_everything();
+            assert_eq!(hostile.call_everything(), [""; 0], "{key}");
             if hostile.has_program_run() {
                 fired_keys.push(key);
             }
@@ -752,8 +770,13 @@ mod tests {
         hostile.set("project", "core.alternateRefsCommand", &program);
         hostile.set("project", "hook.own.command", &program);
         hostile.set("project", "hook.own.event", "post-index-change");
-        hostile.call_everything();
+        assert_eq!(hostile.call_everything(), [""; 0]);
         assert!(!hostile.has_program_run());
+        hostile.call_everything_unguarded();
+        assert!(
+            hostile.has_program_run(),
+            "без защиты программа запускается"
+        );
         let project = hostile.directory.join("project");
         let arguments = ["config", "--get", "hook.own.enabled"];
         let output = run(&project, &arguments);
@@ -781,7 +804,7 @@ mod tests {
         hostile.set("project", "gpg.program", &hostile.path("program"));
         hostile.run_unguarded("project", &["log", "-1"]);
         assert!(hostile.has_program_run(), "сам git программу запускает");
-        hostile.call_everything();
+        assert_eq!(hostile.call_everything(), [""; 0]);
         assert!(!hostile.has_program_run());
     }
 
@@ -798,8 +821,13 @@ mod tests {
             hostile.set("project/sub", key, &value.replace('@', &program));
             // Подготовка сама запускает программу: эта метка не в счёт.
             hostile.has_program_run();
-            hostile.call_everything();
+            assert_eq!(hostile.call_everything(), [""; 0], "{key}");
             assert!(!hostile.has_program_run(), "{key}");
+            hostile.call_everything_unguarded();
+            assert!(
+                hostile.has_program_run(),
+                "{key}: без защиты программа запускается"
+            );
         }
     }
 

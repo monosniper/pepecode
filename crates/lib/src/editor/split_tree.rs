@@ -796,7 +796,16 @@ mod tests {
         let text = tree.to_text();
         assert_eq!(SplitTree::parse(&text), Some(tree));
         assert_eq!(SplitTree::parse("*"), Some(SplitTree::default()));
-        let too_deep = format!("{}*", "(right 0.5 * 0.5 (down 0.5 * 0.5 ".repeat(1000));
+        // Скобки закрыты: отказ - только из-за глубины.
+        let nested_text = |depth: usize| {
+            format!(
+                "{}*{}",
+                "(right 0.5 * 0.5 (down 0.5 * 0.5 ".repeat(depth),
+                "))".repeat(depth)
+            )
+        };
+        assert!(SplitTree::parse(&nested_text(1)).is_some());
+        let too_deep = nested_text(1000);
         for broken in [
             "",
             "* *",
