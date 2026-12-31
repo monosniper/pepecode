@@ -5,8 +5,11 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read},
+    ops::Range,
     path::Path,
 };
+
+use super::{args::GitArgs, path::RepoPath};
 
 /// Программа, без которой git не знает команды `lfs`.
 pub const PROGRAM: &str = "git-lfs";
@@ -94,35 +97,66 @@ pub fn pointers_in(directory: &Path) -> Vec<OsString> {
     names
 }
 
-/// Образец `--include` для одного файла `path` (путь от корня репозитория). Запятая в нём разделяет
-/// образцы, а прочие знаки значат не себя, поэтому на их месте стоит `?`.
-fn include_pattern(path: &str) -> String {
-    path.replace([',', '*', '[', ']', '{', '}', '\\', '!'], "?")
+/// Образец `git lfs` для одного файла `path`. Запятая в нём разделяет образцы, пробелы по краям
+/// пропадают, прочие особые знаки значат не себя, а байты не из UTF-8 и управляющие знаки образцом
+/// не передать, поэтому на их месте стоит `?`. Образец шире пути: вместе с файлом скачиваются
+/// похожие на него и одноимённые из вложенных директорий.
+fn include_pattern(path: &RepoPath) -> String {
+    let mut pattern = String::new();
+    for chunk in path.bytes().utf8_chunks() {
+        let is_special = |char: char| char.is_control() || ",*?[]{}\\!".contains(char);
+        let chars = chunk.valid().chars();
+        pattern.extend(chars.map(|char| if is_special(char) { '?' } else { char }));
+        pattern.extend(chunk.invalid().iter().map(|_| '?'));
+    }
+    let trimmed_pattern = pattern.trim();
+    if trimmed_pattern.len() == pattern.len() {
+        return pattern;
+    }
+    let start = pattern.len() - pattern.trim_start().len();
+    let end = start + trimmed_pattern.len();
+    // `?` подходит к одному байту.
+    let gap = |range: Range<usize>| "?".repeat(range.len());
+
+    [
+        gap(0..start),
+        trimmed_pattern.to_owned(),
+        gap(end..pattern.len()),
+    ]
+    .concat()
 }
 
 /// Команда git для программы, выбранной в настройках: команду `lfs` git ищет в `PATH` раньше, чем
 /// среди псевдонимов.
 const CHOSEN_PROGRAM: &str = "chosen-lfs";
+const DEFAULT_PROGRAM: &str = "lfs";
 
 /// Запускает ли команда git с аргументом `argument` программу `git-lfs`.
 pub(super) fn is_lfs(argument: &OsStr) -> bool {
-    argument == "lfs" || argument == CHOSEN_PROGRAM
+    argument == DEFAULT_PROGRAM || argument == CHOSEN_PROGRAM
 }
 
-/// Аргументы git, которые скачивают содержимое файла `path` в хранилище LFS; рабочая копия не
-/// меняется. Вместе с `checkout_arguments` это `git lfs pull`. `program` - путь `git-lfs` из
-/// настроек, с ним работают и фильтры файлов; пустой - программа из `PATH`.
-pub fn fetch_arguments(path: &str, program: &str) -> Vec<String> {
-    arguments(&["fetch", "--include", &include_pattern(path)], program)
+/// Скачивает содержимое файла `path` в хранилище LFS; рабочая копия не меняется. Вместе с `checkout`
+/// это `git lfs pull`. `program` - путь `git-lfs` из настроек, с ним работают и фильтры файлов;
+/// пустой - программа из `PATH`.
+pub fn fetch(path: &RepoPath, program: &str) -> GitArgs {
+    let args = lfs(program).option("fetch");
+
+    args.word(format!("--include={}", include_pattern(path)))
 }
 
-/// Аргументы git, которые ставят скачанное содержимое файла `path` на место указателя.
-pub fn checkout_arguments(path: &str, program: &str) -> Vec<String> {
-    arguments(&["checkout", &include_pattern(path)], program)
+/// Ставит скачанное содержимое файла `path` на место указателя.
+pub fn checkout(path: &RepoPath, program: &str) -> GitArgs {
+    let args = lfs(program).option("checkout").without_paths();
+
+    args.word(include_pattern(path))
 }
 
-/// Команда `command` программы `program`.
-fn arguments(command: &[&str], program: &str) -> Vec<String> {
+/// Команда программы `program`.
+fn lfs(program: &str) -> GitArgs {
+    if program.is_empty() {
+        return GitArgs::new(DEFAULT_PROGRAM);
+    }
     let quoted = format!("'{}'", program.replace('\'', r"'\''"));
     let settings = [
         format!("alias.{CHOSEN_PROGRAM}=!{quoted}"),
@@ -130,18 +164,12 @@ fn arguments(command: &[&str], program: &str) -> Vec<String> {
         format!("filter.lfs.smudge={quoted} smudge -- %f"),
         format!("filter.lfs.clean={quoted} clean -- %f"),
     ];
-    let (settings, name) = match program {
-        "" => (&settings[..0], "lfs"),
-        _ => (&settings[..], CHOSEN_PROGRAM),
-    };
-    let options = (settings.iter()).flat_map(|setting| ["-c".to_owned(), setting.clone()]);
-    let command = [name].into_iter().chain(command.iter().copied());
 
-    options.chain(command.map(str::to_owned)).collect()
+    (settings.into_iter()).fold(GitArgs::new(CHOSEN_PROGRAM), GitArgs::setting)
 }
 
 /// Команда скачивания файла `path`, какой её набрали бы в терминале.
-pub fn pull_command(path: &str) -> String {
+pub fn pull_command(path: &RepoPath) -> String {
     let pattern = include_pattern(path);
     let is_plain = |char: char| char.is_alphanumeric() || "/._-+@%:=".contains(char);
     let pattern = match pattern.chars().all(is_plain) {
@@ -149,7 +177,7 @@ pub fn pull_command(path: &str) -> String {
         false => crate::platform::shell::quoted(&pattern),
     };
 
-    format!("git lfs pull --include {pattern}")
+    format!("git lfs pull --include={pattern}")
 }
 
 /// Ход скачивания по строке `download 1/1 148000/421806 путь`: такие строки `git-lfs` пишет в файл
@@ -185,7 +213,7 @@ pub(super) fn is_progress(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infra::util::TempDir;
+    use crate::{infra::util::TempDir, vcs::test_repository::odd_path};
 
     fn pointer_text(size: &str) -> String {
         format!(
@@ -229,34 +257,45 @@ mod tests {
         assert!(pointers_in(&directory.join("нет")).is_empty());
     }
 
+    fn words(args: &GitArgs) -> Vec<&str> {
+        args.arguments()
+            .map(|word| word.to_str().unwrap())
+            .collect()
+    }
+
     #[test]
     fn command_names_one_file() {
         assert_eq!(
-            pull_command("img/pipeline-empty.png"),
-            "git lfs pull --include img/pipeline-empty.png"
+            pull_command(&"img/pipeline-empty.png".into()),
+            "git lfs pull --include=img/pipeline-empty.png"
         );
         assert_eq!(
-            pull_command("img/a, [1].png"),
-            "git lfs pull --include 'img/a? ?1?.png'"
+            pull_command(&"img/a, [1].png".into()),
+            "git lfs pull --include='img/a? ?1?.png'"
+        );
+        for (name, pattern) in [
+            (&b"a,b.bin"[..], "a?b.bin"),
+            (b"big\n.bin", "big?.bin"),
+            (b"\xff\xfe/\xd1\x84?.txt", "??/ф?.txt"),
+            (b" a b  ", "?a b??"),
+            (b"-n", "-n"),
+        ] {
+            assert_eq!(include_pattern(&odd_path(name)), pattern);
+        }
+        let odd_path = "-a*.png".into();
+        assert_eq!(
+            words(&fetch(&odd_path, "")),
+            ["lfs", "fetch", "--include=-a?.png"]
         );
         assert_eq!(
-            fetch_arguments("a*.png", ""),
-            ["lfs", "fetch", "--include", "a?.png"]
+            words(&checkout(&odd_path, "")),
+            ["lfs", "checkout", "--", "-a?.png"]
         );
-        assert_eq!(
-            checkout_arguments("a*.png", ""),
-            ["lfs", "checkout", "a?.png"]
-        );
-        let arguments = fetch_arguments("a.png", "/o'x/git-lfs");
-        assert_eq!(arguments[1], r"alias.chosen-lfs=!'/o'\''x/git-lfs'");
-        assert_eq!(
-            arguments[7],
-            r"filter.lfs.clean='/o'\''x/git-lfs' clean -- %f"
-        );
-        assert_eq!(
-            arguments[8..],
-            ["chosen-lfs", "fetch", "--include", "a.png"]
-        );
+        let args = fetch(&"a.png".into(), "/o'x/git-lfs");
+        let words = words(&args);
+        assert_eq!(words[1], r"alias.chosen-lfs=!'/o'\''x/git-lfs'");
+        assert_eq!(words[7], r"filter.lfs.clean='/o'\''x/git-lfs' clean -- %f");
+        assert_eq!(words[8..], ["chosen-lfs", "fetch", "--include=a.png"]);
     }
 
     #[test]

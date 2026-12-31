@@ -7,6 +7,8 @@ use std::{
     time::Duration,
 };
 
+use crate::session::{path_bytes, path_of};
+
 use crate::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     text::{Phrase, UiText},
@@ -98,32 +100,49 @@ pub struct PreparedRequest {
     pub base: String,
 }
 
-/// Недавние запросы из файла `text`, последние первыми. Запрос, коммитов которого больше нет, тоже
-/// помнится: его скачают снова.
-pub fn recent(text: &str) -> Vec<PreparedRequest> {
-    let request = |line: &str| {
-        let mut fields = line.split('\t');
-        let mut next = || Some(fields.next()?.to_owned());
+/// Недавние запросы из содержимого файла `content`, последние первыми. Запрос, коммитов которого
+/// больше нет, тоже помнится: его скачают снова.
+pub fn recent(content: &[u8]) -> Vec<PreparedRequest> {
+    let request = |line: &[u8]| {
+        let mut fields = line.splitn(8, |&byte| byte == b'\t');
+        let mut next = || Some(String::from_utf8_lossy(fields.next()?).into_owned());
+        let link = next()?;
+        let number = next()?.parse().ok()?;
+        let info = RequestInfo {
+            title: next()?,
+            source: next()?,
+            target: next()?,
+        };
+        let base = next()?;
+        // Здесь версии, которые раскладывали каждый запрос отдельно, держат его каталог.
+        let (repository, head) = match next()?.as_str() {
+            "" => {
+                let rest = fields.next()?;
+                // Табуляция бывает и в пути, а в хеше за ним - нет.
+                let head_tab = rest.iter().rposition(|&byte| byte == b'\t');
+                let (path, head) = rest.split_at(head_tab.unwrap_or(rest.len()));
+
+                (
+                    path_of(path)?,
+                    String::from_utf8_lossy(head).trim().to_owned(),
+                )
+            }
+            _ => (PathBuf::new(), String::new()),
+        };
 
         Some(PreparedRequest {
-            link: next()?,
-            number: next()?.parse().ok()?,
-            info: RequestInfo {
-                title: next()?,
-                source: next()?,
-                target: next()?,
-            },
-            base: next()?,
-            // Здесь версии, которые раскладывали каждый запрос отдельно, держат его каталог.
-            repository: match next()?.as_str() {
-                "" => next()?.into(),
-                _ => PathBuf::new(),
-            },
-            head: next().unwrap_or_default(),
+            link,
+            number,
+            info,
+            repository,
+            head,
+            base,
         })
     };
 
-    text.lines().filter_map(request).collect()
+    (content.split(|&byte| byte == b'\n'))
+        .filter_map(request)
+        .collect()
 }
 
 /// Содержимое файла недавних запросов, где `opened_request` стоит первым.
@@ -141,7 +160,8 @@ pub fn with_recent(
         .collect()
 }
 
-pub fn recent_text(requests: &[PreparedRequest]) -> String {
+/// Содержимое файла недавних запросов.
+pub fn recent_content(requests: &[PreparedRequest]) -> Vec<u8> {
     let single_line = |text: &str| text.replace(['\t', '\n', '\r'], " ");
     let lines = requests.iter().map(|request| {
         let RequestInfo {
@@ -157,14 +177,21 @@ pub fn recent_text(requests: &[PreparedRequest]) -> String {
             single_line(target),
             request.base.clone(),
             String::new(),
-            request.repository.to_string_lossy().into_owned(),
-            request.head.clone(),
         ];
+        let (fields, repository) = (fields.join("\t"), path_bytes(&request.repository));
 
-        fields.join("\t") + "\n"
+        [
+            fields.as_bytes(),
+            b"\t",
+            &repository,
+            b"\t",
+            request.head.as_bytes(),
+            b"\n",
+        ]
+        .concat()
     });
 
-    lines.collect()
+    lines.collect::<Vec<_>>().concat()
 }
 
 /// Ссылка на запрос без вкладки и параметров.
@@ -357,7 +384,7 @@ pub fn refresh(
 
 /// Имя, под которым запрос `number` лежит в ссылках просмотра.
 pub(super) fn request_name(number: u64) -> String {
-    safe_name(&format!("review-{number}"))
+    safe_name(format!("review-{number}"))
 }
 
 /// Скачивает запрос в `repository` с его удалённого `remote`.
@@ -602,16 +629,17 @@ fn clone(directory: &Path, addresses: &[&str], limit: Duration) -> Result<(), Fa
 /// Сколько знаков исходной строки остаётся в имени: имя файла длиннее 255 байт система не создаёт.
 const MAX_READABLE_NAME_LENGTH: usize = 100;
 
-/// Делает из произвольной строки имя каталога или ссылки git: всё, кроме латинских букв, цифр и
-/// дефиса, заменяется на `_`. Хеш в конце различает строки, из которых иначе вышло бы одно имя.
-pub(super) fn safe_name(name: &str) -> String {
+/// Делает из имени или пути имя каталога или ссылки git: всё, кроме латинских букв, цифр и
+/// дефиса, заменяется на `_`. Хеш в конце различает имена, из которых иначе вышло бы одно имя.
+pub(super) fn safe_name(name: impl AsRef<[u8]>) -> String {
+    let name = name.as_ref();
     let is_allowed = |sign: char| sign.is_ascii_alphanumeric() || sign == '-';
-    let readable_name: String = name
+    let readable_name: String = String::from_utf8_lossy(name)
         .chars()
         .map(|sign| if is_allowed(sign) { sign } else { '_' })
         .take(MAX_READABLE_NAME_LENGTH)
         .collect();
-    let hash = crate::infra::dirs::stable_hash(name.as_bytes()) as u32;
+    let hash = crate::infra::dirs::stable_hash(name) as u32;
 
     format!("{}-{hash:08x}", readable_name.trim_matches('_'))
 }
@@ -668,14 +696,23 @@ mod tests {
     fn recent_requests_are_kept_with_the_last_one_first() {
         let recent_requests = [request(1, "раз"), request(2, "два")];
         let updated = with_recent(&recent_requests, &request(2, "два\tновое"));
-        let read = recent(&recent_text(&updated));
+        let read = recent(&recent_content(&updated));
         let titles: Vec<&str> = read.iter().map(|it| &*it.info.title).collect();
         assert_eq!(titles, ["два новое", "раз"]);
         assert_eq!(read[1], recent_requests[0]);
-        assert_eq!(recent("мусор\n"), []);
+        assert_eq!(recent("мусор\n".as_bytes()), []);
         // Строка с каталогом запроса вместо репозитория: коммиты искать негде.
-        let old = recent("l\t3\tтри\tи\tmain\tabc\t/кэш/review-3\n");
+        let old = recent("l\t3\tтри\tи\tmain\tabc\t/кэш/review-3\n".as_bytes());
         assert_eq!((old[0].number, &*old[0].repository), (3, Path::new("")));
+        // Прежний файл с путём, в котором есть `\`, читается как есть, а новый вмещает любой путь.
+        let old = recent(b"l\t3\tt\ts\tm\tabc\t\t/back\\slash\\n\tdef\n");
+        assert_eq!(old[0].repository, Path::new(r"/back\slash\n"));
+        let odd_request = PreparedRequest {
+            repository: crate::platform::os_str(b"/tab\there\n\xff").unwrap().into(),
+            ..request(4, "четыре")
+        };
+        let odd_requests = [odd_request];
+        assert_eq!(recent(&recent_content(&odd_requests)), odd_requests);
         let many: Vec<_> = (0..30).map(|number| request(number, "")).collect();
         assert_eq!(with_recent(&many, &request(99, "")).len(), MAX_RECENT);
     }
@@ -836,7 +873,7 @@ mod tests {
         let branch = "a/".repeat(200);
         let root = crate::infra::util::TempDir::new("review-long");
         fs::create_dir(root.join(safe_name(&branch))).unwrap();
-        assert_ne!(safe_name(&branch), safe_name(&format!("{branch}b")));
+        assert_ne!(safe_name(&branch), safe_name(format!("{branch}b")));
     }
 
     /// Репозиторий `origin` с одним коммитом и функция, которая запускает в каталоге git.

@@ -416,16 +416,16 @@ mod tests {
         let root = repository("user-lfs");
         let program = root.join("свой 'git-lfs'");
         let script = "#!/bin/sh\nfor size in 10 55; do\n\
-            echo \"download 1/1 $size/100 $3\" >> \"$GIT_LFS_PROGRESS\"\ndone\necho готово >&2\n";
+            echo \"download 1/1 $size/100 $2\" >> \"$GIT_LFS_PROGRESS\"\ndone\necho готово >&2\n";
         fs::write(&program, script).unwrap();
         crate::platform::set_mode(&program, 0o755).unwrap();
-        let arguments = lfs::fetch_arguments("a b.png", &program.to_string_lossy());
+        let fetch = lfs::fetch(&"a b.png".into(), &program.to_string_lossy());
         let percents = RefCell::new(Vec::new());
         let observer = Observer {
             on_percent: &|percent| percents.borrow_mut().push(percent),
             is_needed: &|| true,
         };
-        let result = run_for_user(&root, &arguments, None, LOCAL_TIMEOUT, &observer);
+        let result = execute_for_user(&root, &fetch, LOCAL_TIMEOUT, &observer);
         let done = UserResult::Done {
             output: String::new(),
             log: "готово".into(),

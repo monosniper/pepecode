@@ -22,7 +22,11 @@ use crate::{
     },
     platform::shell,
     text::{Phrase, UiText, Wording, shown},
-    vcs::git,
+    vcs::{
+        git,
+        path::RepoPath,
+        queries::{self, ListedFiles},
+    },
 };
 
 /// Срок одной команды проверки.
@@ -134,9 +138,12 @@ pub fn applies_to(check: &Check, path: &Path) -> bool {
 
 /// Есть ли в репозитории `root` хоть один коммит. Если git не ответил, считается, что есть.
 fn has_commits(root: &Path) -> bool {
-    let arguments = ["rev-parse", "--verify", "--quiet", "HEAD"];
+    let head = git::answer(root, &queries::commit("HEAD"), LOCAL_TIMEOUT);
 
-    git::launch(root, &arguments, LOCAL_TIMEOUT).map_or(true, |result| result.success)
+    head.map_or_else(
+        |error| !git::is_silent_refusal("rev-parse", &error),
+        |_| true,
+    )
 }
 
 /// Файлы области проверки, каждый один раз: изменённые и новые в git, а с `whole_project` - все
@@ -149,36 +156,18 @@ fn files_to_check(root: &Path, whole_project: bool) -> Option<Vec<PathBuf>> {
     {
         return Some(Vec::new());
     }
-    let output = |arguments: &[&str]| {
-        git::output(root, arguments, LOCAL_TIMEOUT)
+    let list = |listed| {
+        git::answer(root, &queries::files(listed, root), LOCAL_TIMEOUT)
             .inspect_err(|error| log!("область проверки неизвестна: {error}"))
             .ok()
     };
     // До первого коммита сравнивать не с чем, и новыми считаются все файлы.
-    let listing = match whole_project || !has_commits(root) {
-        // Без `--deduplicate` файл с конфликтом назван по разу на каждую свою версию.
-        true => output(&[
-            "ls-files",
-            "-co",
-            "--deduplicate",
-            "--exclude-standard",
-            "-z",
-        ])?,
-        false => {
-            let changed_names = output(&["diff", "--relative", "--name-only", "-z", "HEAD"])?;
-
-            [
-                changed_names,
-                output(&["ls-files", "-o", "--exclude-standard", "-z"])?,
-            ]
-            .concat()
-        }
+    let listed_paths = match whole_project || !has_commits(root) {
+        // Иначе файл с конфликтом назван по разу на каждую свою версию.
+        true => list(ListedFiles::OwnOnce)?,
+        false => [list(ListedFiles::Changed)?, list(ListedFiles::New)?].concat(),
     };
-    let paths = listing
-        .split(|&byte| byte == 0)
-        .filter(|path| !path.is_empty())
-        .filter_map(crate::platform::os_str)
-        .map(|path| root.join(path))
+    let paths = (listed_paths.into_iter())
         .filter(|path| path.is_file())
         // Копия текста, попавшая в список во время проверки, не файл проекта.
         .filter(|path| {
@@ -388,16 +377,11 @@ fn changed_lines(
     (text, encoding): (&str, Option<FileEncoding>),
     tag: &str,
 ) -> Option<HashSet<usize>> {
-    let relative = file.strip_prefix(root).ok()?;
-    let relative = relative.to_string_lossy();
-    // `./` - путь от каталога проекта, а не от корня репозитория.
-    let show_arguments = ["show", &format!("HEAD:./{relative}")];
-    let Ok(head_bytes) = git::output(root, &show_arguments, LOCAL_TIMEOUT) else {
-        let ignore_arguments = ["check-ignore", "-q", "--", &relative];
-        let is_ignored =
-            git::launch(root, &ignore_arguments, LOCAL_TIMEOUT).is_ok_and(|result| result.success);
+    let path = RepoPath::of(root, file)?;
+    let Ok(head_bytes) = git::answer(root, &queries::committed_text(&path), LOCAL_TIMEOUT) else {
+        let is_ignored = git::answer(root, &queries::is_ignored(&path), LOCAL_TIMEOUT);
 
-        return is_ignored.then(HashSet::new);
+        return is_ignored.is_ok().then(HashSet::new);
     };
     let head_text = pepe_core::decode(&head_bytes, encoding)
         .map_or(head_bytes, |(head_text, _)| head_text.into_bytes());
@@ -405,27 +389,15 @@ fn changed_lines(
     // Временный каталог системы общий, поэтому каталог с таким именем, созданный кем-то другим, не
     // используется, а свой недоступен другим пользователям.
     crate::platform::create_private_dir(&dir).ok()?;
-    let diff_arguments = [
-        "diff",
-        "--no-index",
-        "-U0",
-        "--no-color",
-        "--",
-        "before",
-        "after",
-    ];
-    // Если тексты различаются, код выхода 1, но вывод верный.
-    let diff = fs::write(dir.join("before"), &head_text)
-        .and_then(|()| fs::write(dir.join("after"), text))
-        .map_err(Failure::from)
-        .and_then(|()| git::launch(&dir, &diff_arguments, LOCAL_TIMEOUT));
-    let _ = fs::remove_dir_all(&dir);
-    let diff = diff.ok().filter(|diff| matches!(diff.code, Some(0 | 1)))?;
-    let diff = diff.output;
-
     let line_count = crate::lang::syntax::lines(text.as_bytes()).count();
+    let written =
+        fs::write(dir.join("before"), &head_text).and_then(|()| fs::write(dir.join("after"), text));
+    let files = ["before", "after"];
+    let changed_lines = (written.ok())
+        .and_then(|()| git::lines_changed_between(&dir, files, line_count, LOCAL_TIMEOUT));
+    let _ = fs::remove_dir_all(&dir);
 
-    Some(git::changed_lines(&diff, line_count).into_iter().collect())
+    Some(changed_lines?.into_iter().collect())
 }
 
 /// Запускает проверку `check` по файлам `paths` и читает её замечания: файл, строка (от нуля) и
@@ -543,6 +515,7 @@ mod tests {
     use super::*;
     use crate::text::t;
     use crate::text::{UiLanguage, text_in};
+    use crate::vcs::test_repository::{ODD_NAMES, OddRepository};
 
     #[test]
     fn queued_jobs_merge_by_kind_and_path() {
@@ -1027,6 +1000,28 @@ mod tests {
         );
         assert_eq!(results.problems_by_file.len(), 1);
         assert_eq!(results.problems_by_file[0].0, file);
+    }
+
+    /// Файл с необычным именем есть в области проверки, и у него видны изменённые строки.
+    #[test]
+    fn every_name_is_compared_with_its_own_commit() {
+        let repository = OddRepository::new("check-odd");
+        repository.edit_all("правка");
+        let mut expected: Vec<_> = ODD_NAMES.iter().map(|name| repository.file(name)).collect();
+        let mut files = files_to_check(&repository.root, false).unwrap();
+        expected.sort();
+        files.sort();
+        assert_eq!(files, expected);
+        for name in ["a\nb.txt", "f\r", "-n", "*.rs"] {
+            let file = repository.root.join(name);
+            let text = fs::read_to_string(&file).unwrap();
+            let lines = changed_lines(&repository.root, &file, (&text, None), "odd").unwrap();
+            let last_line = text.lines().count() - 1;
+            assert!(
+                lines.contains(&last_line) && !lines.contains(&0),
+                "{name:?}: {lines:?}"
+            );
+        }
     }
 
     /// Каталога файла больше нет, и копию текста рядом с ним не создать.

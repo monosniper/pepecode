@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::{path_bytes, path_of};
 use crate::infra::util::{MAX_STATE_FILE_SIZE, read_regular};
 
 /// Файл со списком недавних проектов в каталоге состояния `state`: на каждой строке путь,
@@ -42,8 +43,7 @@ pub fn parse(recent_list: &[u8]) -> Vec<PathBuf> {
 
     lines
         .filter(|line| !line.is_empty())
-        .filter_map(crate::platform::os_str)
-        .map(PathBuf::from)
+        .filter_map(path_of)
         .collect()
 }
 
@@ -72,27 +72,22 @@ pub const MAX_RECENT_PROJECTS: usize = 20;
 pub fn without(root: &Path, recent_list: &[u8]) -> Vec<u8> {
     let mut remaining_list = Vec::new();
     for path in parse(recent_list).into_iter().filter(|path| path != root) {
-        remaining_list.extend(crate::platform::bytes(path.as_os_str()));
+        remaining_list.extend(path_bytes(&path));
         remaining_list.push(b'\n');
     }
 
     remaining_list
 }
 
-/// Список недавних проектов с `root` на первом месте, не длиннее `MAX_RECENT_PROJECTS`. Путь с
-/// переводом строки в список не попадает: он разбил бы его.
+/// Список недавних проектов с `root` на первом месте, не длиннее `MAX_RECENT_PROJECTS`.
 pub fn promote(root: &Path, recent_list: &[u8]) -> Vec<u8> {
-    let root = crate::platform::bytes(root.as_os_str());
-    if root.contains(&b'\n') {
-        return recent_list.to_vec();
-    }
     let other_projects = parse(recent_list)
         .into_iter()
-        .filter(|path| crate::platform::bytes(path.as_os_str()) != root);
-    let mut new_list = root.to_vec();
+        .filter(|path| path.as_os_str() != root.as_os_str());
+    let mut new_list = path_bytes(root);
     for path in other_projects.take(MAX_RECENT_PROJECTS - 1) {
         new_list.push(b'\n');
-        new_list.extend(crate::platform::bytes(path.as_os_str()));
+        new_list.extend(path_bytes(&path));
     }
     new_list.push(b'\n');
 
@@ -125,8 +120,11 @@ mod tests {
         assert_eq!(recent_list, b"/b\n/a\n");
         assert_eq!(promote(Path::new("/a"), &recent_list), b"/a\n/b\n");
         assert_eq!(parse(&recent_list), [Path::new("/b"), Path::new("/a")]);
-        // Путь с переводом строки не запоминается.
-        assert_eq!(promote(Path::new("/c\nd"), &recent_list), recent_list);
+        // Перевод строки в пути список не рвёт, а путь с `\` записан и прочитан как есть.
+        let odd_projects = [Path::new("/c\nd"), Path::new(r"/back\slash\n")];
+        let recent_list = promote(odd_projects[1], b"");
+        assert_eq!(recent_list, b"/back\\slash\\n\n");
+        assert_eq!(parse(&promote(odd_projects[0], &recent_list)), odd_projects);
 
         let mut recent_list = Vec::new();
         for index in 0..MAX_RECENT_PROJECTS + 5 {

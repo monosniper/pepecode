@@ -19,7 +19,7 @@ use pepe_lib::{
         git::MergeRequest,
         merge_requests::{
             GIT_NETWORK_TIMEOUT, InfoRefusal, PreparedRequest, RECENT_FILE, RequestInfo,
-            plain_link, recent, recent_text, with_recent,
+            plain_link, recent, recent_content, with_recent,
         },
         queries,
     },
@@ -188,9 +188,9 @@ impl Vcs {
 
     pub(super) fn ask_recent_requests(&self, cx: &mut Cx<Self>) {
         let query = Query::new(WorkQueue::Reads, |system| {
-            let text = system.read_state(Path::new(RECENT_FILE)).ok().flatten();
+            let content = system.read_state(Path::new(RECENT_FILE)).ok().flatten();
 
-            recent(&String::from_utf8_lossy(&text.unwrap_or_default()))
+            recent(&content.unwrap_or_default())
         });
         cx.query(query.in_slot(RECENT), VcsMsg::RecentRequests);
     }
@@ -202,9 +202,7 @@ impl Vcs {
         let request = request.clone();
         let query = Query::new(WorkQueue::Writes, move |system| {
             _ = system.update_state(Path::new(RECENT_FILE), &|content| {
-                let known = recent(&String::from_utf8_lossy(content));
-
-                recent_text(&with_recent(&known, &request)).into_bytes()
+                recent_content(&with_recent(&recent(content), &request))
             });
         });
         cx.query(query.in_slot(SAVE_RECENT), |_| VcsMsg::RequestsKept);

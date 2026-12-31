@@ -12,7 +12,10 @@ use pepe_lib::{
         util::{part_of_size, size},
     },
     platform::requirements::is_missing,
-    vcs::lfs::{self, Pointer},
+    vcs::{
+        lfs::{self, Pointer},
+        path::RepoPath,
+    },
     viewers::kind::{ContentKind, format_of},
 };
 use pepe_ui::{
@@ -107,7 +110,10 @@ pub(super) fn with_view<R>(
     let facts = [format_of(path), size(pointer.size)];
     let facts: Vec<String> = facts.into_iter().filter(|fact| !fact.is_empty()).collect();
     let facts = facts.join(", ");
-    let pull_command = lfs::pull_command(&path_in_repository(path, views));
+    let path_in_repository = path_in_repository(path, views)
+        // У файла вне проекта от репозитория известно только имя.
+        .or_else(|| RepoPath::of(path.parent()?, path));
+    let pull_command = path_in_repository.map_or_else(String::new, |it| lfs::pull_command(&it));
     let command = [(Face::Mono, pull_command.as_str())];
     let view = |title, detail| LfsView {
         icon,

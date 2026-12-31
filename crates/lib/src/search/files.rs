@@ -15,7 +15,10 @@ use crate::{
     lang::languages::Language,
     search::scope::SearchScope,
     text::UiText,
-    vcs::git,
+    vcs::{
+        git,
+        queries::{self, ListedFiles},
+    },
 };
 
 /// Больше стольких файлов обход проекта без git не собирает.
@@ -127,8 +130,12 @@ fn files_within(
     }
     // Команда идёт в самой директории: git обходит только её, а у подмодуля отвечает его
     // репозиторий.
-    let list = |arguments: &[&str]| git::output_in_repository(&base, arguments, timeout);
-    let Some(output) = list(&["ls-files", "-c", "-o", "--exclude-standard", "-z"])? else {
+    let list = |listed| {
+        let query = queries::files(listed, scope.base());
+
+        git::answer_in_repository(&base, &query, timeout)
+    };
+    let Some(mut paths) = list(ListedFiles::Own)? else {
         if git::is_installed() && git::is_in_working_copy(&base) {
             return Err(UiText::GitRefusedFiles.into());
         }
@@ -144,25 +151,17 @@ fn files_within(
             is_truncated,
         });
     };
-    let is_unseen_directory = output.is_empty() && !scope.base().as_os_str().is_empty();
-    let hidden_output = match () {
-        () if is_unseen_directory => list(&["ls-files", "-o", "-z"])?,
-        () if scope.has_vendor => list(&["ls-files", "-o", "-i", "--exclude-standard", "-z"])?,
+    let is_unseen_directory = paths.is_empty() && !scope.base().as_os_str().is_empty();
+    let hidden_paths = match () {
+        () if is_unseen_directory => list(ListedFiles::Untracked)?,
+        () if scope.has_vendor => list(ListedFiles::Ignored)?,
         () => None,
     };
-    let to_paths = |output: &[u8]| -> Vec<PathBuf> {
-        (output.split(|&byte| byte == 0))
-            .filter(|path| !path.is_empty())
-            .filter_map(crate::platform::os_str)
-            .map(|file| scope.base().join(file))
-            .collect()
-    };
-    let mut paths = to_paths(&output);
     paths.retain(|path| scope.contains(path));
     // Свои файлы в списке все, а скрытых - сколько осталось до предела и лишний.
     let max_files = max_files.max(paths.len());
     let mut walk = Walk::new((root, scope), max_files + 1 - paths.len(), is_stale);
-    for path in to_paths(&hidden_output.unwrap_or_default()) {
+    for path in hidden_paths.unwrap_or_default() {
         // Вложенный репозиторий git называет одной строкой со слэшем в конце.
         match path.as_os_str().as_encoded_bytes().ends_with(b"/") {
             true if scope.is_nested() => walk.visit(&path, true),
@@ -295,7 +294,10 @@ pub fn split_position<'a>(typed_text: &'a str, root: &Path) -> (&'a str, Option<
 mod tests {
     use super::*;
     use crate::search::scope::{FileMask, ScopeDirectory};
-    use crate::vcs::user_command;
+    use crate::vcs::{
+        test_repository::{OddRepository, odd_paths},
+        user_command,
+    };
     use crate::{infra::util::TempDir, search::fuzzy::rank};
 
     #[test]
@@ -373,6 +375,17 @@ mod tests {
             user_command::call_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
         }
         assert_eq!(list(), [PathBuf::from("свой.txt")], "с git");
+    }
+
+    #[test]
+    fn every_name_of_the_repository_is_listed() {
+        let repository = OddRepository::new("odd-files");
+        let files = project_files(&repository.root, &SearchScope::default(), &|| false).unwrap();
+        let expected = odd_paths();
+        let expected = expected
+            .iter()
+            .map(|path| path.on_disk(Path::new("")).unwrap());
+        assert_eq!(files.paths, expected.collect::<Vec<_>>());
     }
 
     /// Пути файлов директории `directory`, с вложенными или без них, подошедших под маску `mask`.

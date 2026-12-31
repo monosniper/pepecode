@@ -38,7 +38,7 @@ fn check(system: &dyn System, request: &MergeRequest, gitlab: &str) -> LeftReque
         Err(refusal) => debug_log!("git", "не узнать, закрыт ли запрос: {refusal:?}"),
     }
     let known = system.read_state(Path::new(RECENT_FILE)).ok().flatten();
-    let known = recent(&String::from_utf8_lossy(&known.unwrap_or_default()));
+    let known = recent(&known.unwrap_or_default());
     let link = plain_link(request);
 
     match known.into_iter().find(|it| it.link == link) {

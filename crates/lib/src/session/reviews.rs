@@ -4,7 +4,7 @@
 
 use std::{ops::Range, path::Path};
 
-use crate::{platform::bytes, session::projects::MAX_RECENT_PROJECTS};
+use super::{path_bytes, projects::MAX_RECENT_PROJECTS};
 
 /// Файл просмотров в каталоге состояния.
 pub const REVIEWS_FILE: &str = "reviews";
@@ -77,18 +77,17 @@ fn open_reviews(content: &[u8]) -> impl Iterator<Item = (&str, &[u8])> {
 
 /// Ссылка на запрос, открытый вместо проекта `root`.
 pub fn open_review<'a>(content: &'a [u8], root: &Path) -> Option<&'a str> {
-    let root = bytes(root.as_os_str());
+    let root = path_bytes(root);
 
     open_reviews(content).find_map(|(link, project)| (project == root).then_some(link))
 }
 
 /// Файл открытых запросов, где вместо проекта `root` открыт запрос `link`; `None` - открыт сам
-/// проект. Путь с переводом строки не запоминается: он разбил бы файл.
+/// проект.
 pub fn with_open_review(content: &[u8], root: &Path, link: Option<&str>) -> Vec<u8> {
-    let root = bytes(root.as_os_str());
-    let own = link.filter(|_| !root.contains(&b'\n'));
+    let root = &*path_bytes(root);
     let others = open_reviews(content).filter(|(_, project)| *project != root);
-    let lines = own.map(|link| (link, root)).into_iter().chain(others);
+    let lines = link.map(|link| (link, root)).into_iter().chain(others);
 
     lines
         .take(MAX_RECENT_PROJECTS)
@@ -99,13 +98,9 @@ pub fn with_open_review(content: &[u8], root: &Path, link: Option<&str>) -> Vec<
 /// Строки сеанса, пути которых перенесены из каталога `old_root` в `new_root`. Путь стоит в строке
 /// последним.
 pub fn moved(text: &[u8], old_root: &Path, new_root: &Path) -> Vec<u8> {
-    fn without_slash(root: &Path) -> &[u8] {
-        let root = bytes(root.as_os_str());
-
-        root.strip_suffix(b"/").unwrap_or(root)
-    }
-
-    let (old_root, new_root) = (without_slash(old_root), without_slash(new_root));
+    let (old_root, new_root) = (path_bytes(old_root), path_bytes(new_root));
+    let without_slash = |root| <[u8]>::strip_suffix(root, b"/").unwrap_or(root);
+    let (old_root, new_root) = (without_slash(&old_root), without_slash(&new_root));
     let mut moved_text = Vec::with_capacity(text.len());
     for line in text.split_inclusive(|&byte| byte == b'\n') {
         let place = (0..line.len()).find(|&index| {
@@ -197,7 +192,9 @@ mod tests {
         assert_eq!(open_review(&content, first), None);
         assert_eq!(open_review(&content, second), Some("https://h/2"));
         let split = Path::new("/дом\n/а");
-        assert_eq!(with_open_review(&content, split, Some("л")), content);
+        let content = with_open_review(&content, split, Some("л"));
+        assert_eq!(open_review(&content, split), Some("л"));
+        assert_eq!(open_review(&content, second), Some("https://h/2"));
         let mut content = Vec::new();
         for index in 0..=MAX_RECENT_PROJECTS {
             let root = format!("/{index}");
@@ -225,6 +222,14 @@ mod tests {
             Path::new("/м/view-2/"),
         );
         assert_eq!(String::from_utf8(moved_text).unwrap(), expected);
+    }
+
+    #[test]
+    fn paths_with_line_breaks_move_too() {
+        let (old_root, new_root) = (Path::new("/к\n1"), Path::new("/м\n2"));
+        let text = crate::session::file_view_states::entry("tab", &old_root.join("a\nb"));
+        let expected = crate::session::file_view_states::entry("tab", &new_root.join("a\nb"));
+        assert_eq!(moved(&text, old_root, new_root), expected);
     }
 
     #[test]

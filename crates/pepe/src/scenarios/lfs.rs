@@ -121,7 +121,7 @@ fn pointer_opens_as_a_stub_whatever_the_file_is() {
                 kind,
                 &size(SIZE),
                 t(UiText::LfsDownload),
-                &format!("git lfs pull --include {name}"),
+                &format!("git lfs pull --include={name}"),
                 "size 421806",
                 t(UiText::ViewOnly),
             ] {
@@ -204,7 +204,7 @@ fn downloaded_picture_replaces_the_stub() {
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.click_at(button, Button::Left);
         h.settle();
-        assert_eq!(pulls(h), ["lfs fetch --include img/empty.png"]);
+        assert_eq!(pulls(h), ["lfs fetch --include=img/empty.png"]);
         assert!(
             matches!(
                 content(h, name),
@@ -311,7 +311,7 @@ fn waiting_download_leaves_the_queue() {
         click(h, "table.md", UiText::StopDownload);
         assert_eq!(state(h, "table.md"), Some(LfsStateView::Missing));
         h.settle();
-        assert_eq!(pulls(h), ["lfs fetch --include img/empty.png"]);
+        assert_eq!(pulls(h), ["lfs fetch --include=img/empty.png"]);
         assert_eq!(h.on_disk("table.md"), POINTER);
     });
 }
@@ -578,7 +578,7 @@ fn file_of_a_submodule_is_pulled_in_its_repository() {
         h.open("sub/b.png", false);
         h.settle();
         let area = viewer(h, "sub/b.png");
-        assert!(shows(h, &area, "git lfs pull --include b.png"));
+        assert!(shows(h, &area, "git lfs pull --include=b.png"));
         h.git(|git| git.lfs.content = Some(png()));
         click(h, "sub/b.png", UiText::LfsDownload);
         h.settle();

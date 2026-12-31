@@ -22,11 +22,11 @@ use pepe_lib::{
     editor::list::next_selected,
     files::untitled::is_untitled,
     infra::{dirs::shorten_home, util::path_after_move},
-    platform::os_str,
     session::{
         file_view_states::{
             FileViewState, encodings, entry, file_view_state_entry, file_view_states, wraps,
         },
+        path_of,
         projects::{parse, promote, session_name, without},
     },
 };

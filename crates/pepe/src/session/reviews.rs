@@ -105,22 +105,17 @@ fn unfolded_line(line: &[u8]) -> Option<(PathBuf, UnfoldedLinesView)> {
     let (base, ranges) = (word()?.to_owned(), parse_ranges(word()?));
     let lines = ranges.into();
 
-    Some((
-        os_str(fields.next()?)?.into(),
-        UnfoldedLinesView { base, lines },
-    ))
+    Some((path_of(fields.next()?)?, UnfoldedLinesView { base, lines }))
 }
 
 fn parse_review(text: &[u8], opened_review: &OpenedReview, system: &dyn System) -> SavedSession {
-    let root = values(text, ROOT_LINE).next().and_then(os_str);
-    let root = root.map_or(&*opened_review.root, Path::new);
-    let text = &moved(text, root, &opened_review.root);
+    let root = values(text, ROOT_LINE).next().and_then(path_of);
+    let root = root.unwrap_or_else(|| opened_review.root.clone());
+    let text = &moved(text, &root, &opened_review.root);
     let word = |kind: &str| std::str::from_utf8(values(text, kind).next()?).ok();
     let mut session = parse_session(text, system);
-    let mut changed_tabs: BTreeSet<PathBuf> = (values(text, CHANGED_LINE))
-        .filter_map(os_str)
-        .map(PathBuf::from)
-        .collect();
+    let mut changed_tabs: BTreeSet<PathBuf> =
+        (values(text, CHANGED_LINE)).filter_map(path_of).collect();
     if let Some(old_head) = word(HEAD_LINE).filter(|head| *head != opened_review.head) {
         follow_head(&mut session, (opened_review, old_head), system);
         drop_left_files(&mut session, (opened_review, &mut changed_tabs), system);
@@ -129,8 +124,8 @@ fn parse_review(text: &[u8], opened_review: &OpenedReview, system: &dyn System) 
     let has_list = text
         .split(|&byte| byte == b'\n')
         .any(|line| line == LISTED_LINE.as_bytes());
-    let collapsed_folders = (values(text, COLLAPSED_LINE).filter_map(os_str))
-        .filter_map(|folder| RepoPath::of(Path::new(""), Path::new(folder)));
+    let collapsed_folders = (values(text, COLLAPSED_LINE).filter_map(path_of))
+        .filter_map(|folder| RepoPath::of(Path::new(""), &folder));
     let panel = word(PANEL_LINE);
     session.review = SavedReviewView {
         link: opened_review.link.clone(),

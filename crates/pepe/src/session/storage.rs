@@ -111,12 +111,10 @@ fn scope_lines(views: &ViewReader) -> Vec<u8> {
     };
     let masks = recent.masks.iter().map(|mask| (MASK_LINE, mask));
     let directories = recent.directories.iter().map(|path| (DIRECTORY_LINE, path));
-    let lines = masks
-        .chain(directories)
-        .filter(|(_, text)| !text.contains('\n'));
 
-    lines
-        .flat_map(|(kind, text)| format!("{kind} {text}\n").into_bytes())
+    masks
+        .chain(directories)
+        .flat_map(|(kind, text)| entry(kind, Path::new(text)))
         .collect()
 }
 
@@ -734,10 +732,7 @@ pub(super) fn parse_session(text: &[u8], system: &dyn crate::system::System) -> 
         let paths =
             lines().filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
 
-        paths
-            .filter_map(os_str)
-            .map(PathBuf::from)
-            .collect::<Vec<_>>()
+        paths.filter_map(path_of).collect::<Vec<_>>()
     };
     let mut unavailable_tabs = Vec::new();
     let mut existing_files = |index: usize, kind: &str| -> Vec<PathBuf> {

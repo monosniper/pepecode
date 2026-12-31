@@ -11,6 +11,8 @@ use pepe_core::{
     diff::{LineChange, new_line},
 };
 
+use super::{path_bytes, path_of};
+
 /// Состояние показа файла. В `carets` главный курсор стоит последним; `top` - верх области: позиция
 /// в тексте и доля ряда; `left` - сдвиг вправо в ширинах символа; `folds` - свёртки: первая строка
 /// и последняя скрытая.
@@ -142,27 +144,14 @@ pub fn file_view_states(text: &[u8]) -> Vec<(PathBuf, FileViewState)> {
             let space = line.iter().position(|&byte| byte == b' ')?;
             let state = FileViewState::parse(std::str::from_utf8(&line[..space]).ok()?)?;
 
-            Some((
-                PathBuf::from(crate::platform::os_str(&line[space + 1..])?),
-                state,
-            ))
+            Some((path_of(&line[space + 1..])?, state))
         })
         .collect()
 }
 
-/// Строка сеанса `<kind> <путь>`. Путь пишется байтами. Путь с переводом строки разбил бы файл,
-/// поэтому для него строка пустая.
+/// Строка сеанса `<kind> <путь>`.
 pub fn entry(kind: &str, path: &Path) -> Vec<u8> {
-    let bytes = crate::platform::bytes(path.as_os_str());
-    let mut line = Vec::new();
-    if !bytes.contains(&b'\n') {
-        line.extend(kind.as_bytes());
-        line.push(b' ');
-        line.extend(bytes);
-        line.push(b'\n');
-    }
-
-    line
+    [kind.as_bytes(), b" ", &path_bytes(path), b"\n"].concat()
 }
 
 /// Строка состояния `state` файла `path`: `place <состояние> <путь>`.
@@ -208,7 +197,7 @@ pub fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::FileEncoding> {
             let name = name
                 .strip_suffix("_BOM")
                 .map_or_else(|| name.to_owned(), |charset| format!("{charset} BOM"));
-            let path = PathBuf::from(crate::platform::os_str(&line[space + 1..])?);
+            let path = path_of(&line[space + 1..])?;
 
             Some((path, pepe_core::FileEncoding::named(&name)?))
         })
@@ -225,7 +214,7 @@ pub fn wraps(text: &[u8]) -> Vec<(PathBuf, bool)> {
                 None => (false, line.strip_prefix(b"off ")?),
             };
 
-            Some((PathBuf::from(crate::platform::os_str(path)?), is_wrapped))
+            Some((path_of(path)?, is_wrapped))
         })
         .collect()
 }

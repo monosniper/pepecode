@@ -1,7 +1,11 @@
 //! Вопросы к git: команда вместе с разбором её вывода. Любой вопрос, в ответе на который есть пути,
 //! задаётся с ключом `-z` и описан здесь. Команду исполняет тот, кто спрашивает.
 
-use std::{collections::BTreeMap, ops::Range, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use pepe_core::shown_name;
 
@@ -19,6 +23,7 @@ use super::{
 };
 use crate::{
     infra::failure::Failure,
+    platform,
     text::{Phrase, shown},
 };
 
@@ -436,6 +441,71 @@ pub fn untracked() -> Query<Vec<RepoPath>> {
     Query::new(args, |output| {
         Some(output.records().filter_map(RepoPath::from_git).collect())
     })
+}
+
+/// Какие файлы каталога перечислить. Пути в ответах - от каталога вопроса, а не от корня: их сразу
+/// ищут на диске.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListedFiles {
+    /// Отслеживаемые и новые; с конфликтом - по разу на каждую сторону.
+    Own,
+    /// То же, но файл с конфликтом назван один раз.
+    OwnOnce,
+    /// Новые.
+    New,
+    /// Новые вместе с игнорируемыми.
+    Untracked,
+    /// Игнорируемые. Вложенный репозиторий назван одной строкой со слэшем в конце.
+    Ignored,
+    /// Изменённые с последнего коммита.
+    Changed,
+}
+
+/// Файлы `listed` каталога вопроса по порядку git; к пути каждого приставлен каталог `base`.
+pub fn files(listed: ListedFiles, base: &Path) -> Query<Vec<PathBuf>> {
+    let options: &[&str] = match listed {
+        ListedFiles::Own => &["-c", "-o", "--exclude-standard", "-z"],
+        ListedFiles::OwnOnce => &["-c", "-o", "--deduplicate", "--exclude-standard", "-z"],
+        ListedFiles::New => &["-o", "--exclude-standard", "-z"],
+        ListedFiles::Untracked => &["-o", "-z"],
+        ListedFiles::Ignored => &["-o", "-i", "--exclude-standard", "-z"],
+        ListedFiles::Changed => &["--relative", "--name-only", "-z", "HEAD"],
+    };
+    let args = match listed {
+        ListedFiles::Changed => GitArgs::new("diff").options(options).without_paths(),
+        _ => GitArgs::new("ls-files").options(options),
+    };
+    let base = base.to_owned();
+
+    Query::new(args, move |output| {
+        let paths = output.records().filter_map(platform::os_str);
+
+        Some(paths.map(|path| base.join(path)).collect())
+    })
+}
+
+/// Содержимое файла `path` каталога вопроса в последнем коммите.
+pub fn committed_text(path: &RepoPath) -> Query<Vec<u8>> {
+    // `./` - путь от каталога вопроса, а не от корня репозитория.
+    let args = GitArgs::new("show").word_with_path("HEAD:./", path);
+
+    Query::new(args, |output| Some(output.bytes().to_vec()))
+}
+
+/// Игнорирует ли git файл `path` каталога вопроса: если нет, он отказывает.
+pub fn is_ignored(path: &RepoPath) -> Query<()> {
+    let args = GitArgs::new("check-ignore").option("-q").file(path);
+
+    Query::new(args, |_| Some(()))
+}
+
+/// Слова отслеживаемых файлов, которые начинаются с `start`: в строке путь файла, нулевой байт и
+/// слово. Вывод велик, и читают его по мере поступления.
+pub fn words_args(start: &str) -> GitArgs {
+    let options = ["-H", "-z", "-o", "-I", "-i", "-E", "-e"];
+    let args = GitArgs::new("grep").options(&options);
+
+    args.word(format!("\\b{start}[[:alnum:]_]*"))
 }
 
 /// Чем отличаются файлы двух ревизий: у переименованного файла прежний путь удалён, а новый добавлен.

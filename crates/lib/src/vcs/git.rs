@@ -155,8 +155,44 @@ pub fn ask(directory: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutpu
 }
 
 /// Ответ на вопрос `query` о репозитории с каталогом `directory`.
-pub(super) fn answer<T>(directory: &Path, query: &Query<T>, limit: Duration) -> Result<T, Failure> {
+pub fn answer<T>(directory: &Path, query: &Query<T>, limit: Duration) -> Result<T, Failure> {
     query.parse(&ask(directory, query.args(), limit)?)
+}
+
+/// То же, что `answer`, но `None`, если git нет или он отказал: каталог не в репозитории. Ошибка -
+/// ответа git так и не дал.
+pub fn answer_in_repository<T>(
+    directory: &Path,
+    query: &Query<T>,
+    limit: Duration,
+) -> Result<Option<T>, Failure> {
+    let arguments: Vec<&OsStr> = query.args().arguments().collect();
+    let output = guarded_arguments(directory, &arguments, limit)
+        .and_then(|(arguments, limit)| process::output("git", &arguments, Some(directory), limit));
+
+    match output {
+        Ok(output) => query.parse(&output.into()).map(Some),
+        Err(OutputError::Refused(_)) => Ok(None),
+        Err(OutputError::Failed(_)) if !is_installed() => Ok(None),
+        Err(OutputError::Failed(failure)) => Err(failure),
+    }
+}
+
+/// Номера строк файла `new`, изменённых и добавленных с файла `old`; `line_count` - сколько строк в
+/// новом. Файлы лежат в каталоге `directory`; `None` - git их не сравнил.
+pub fn lines_changed_between(
+    directory: &Path,
+    [old, new]: [&'static str; 2],
+    line_count: usize,
+    limit: Duration,
+) -> Option<Vec<usize>> {
+    let args = GitArgs::new("diff").options(&["--no-index", "-U0", "--no-color", "--", old, new]);
+    let arguments: Vec<&OsStr> = args.arguments().collect();
+    let (arguments, limit) = guarded_arguments(directory, &arguments, limit).ok()?;
+    let diff = process::run("git", &arguments, Some(directory), None, limit).ok()?;
+
+    // Если тексты различаются, код выхода 1, но вывод верный.
+    matches!(diff.code, Some(0 | 1)).then(|| changed_lines(&diff.output, line_count))
 }
 
 /// Наименьшая версия git: она в Ubuntu 22.04. Старше неё нет ключей, без которых путь или ревизию
@@ -224,14 +260,15 @@ fn refused(command: impl Display) -> Phrase {
     Phrase::ProgramFailed(shown(format_args!("git {command}")))
 }
 
-/// Служебная команда git, которую запускает вызывающий, чтобы читать её вывод по мере поступления, и
+/// Служебная команда git `args`, которую запускает вызывающий, чтобы читать её вывод по мере поступления, и
 /// остаток срока `limit` для неё.
 pub fn command(
     directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
+    args: &GitArgs,
     limit: Duration,
 ) -> Result<(Command, Duration), Failure> {
-    let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
+    let arguments: Vec<&OsStr> = args.arguments().collect();
+    let (arguments, limit) = guarded_arguments(directory, &arguments, limit)?;
     let mut command = process::command("git");
     command.args(arguments).current_dir(directory);
     process::never_ask(&mut command);
@@ -434,7 +471,7 @@ pub fn host_and_path(address: &str) -> Option<(&str, &str)> {
 /// Номера строк нового текста, которых коснулась правка, из вывода `git diff -U0`; `count` - число
 /// строк текста. Кроме изменённых и добавленных это соседи удалённого: строки до и после него,
 /// а при удалении в начале файла - первая. Нужны проверкам, которые смотрят только изменённое.
-pub fn changed_lines(diff: &str, count: usize) -> Vec<usize> {
+fn changed_lines(diff: &str, count: usize) -> Vec<usize> {
     let lines = hunks(diff).flat_map(|(start, added)| match added {
         0 => start.saturating_sub(1)..start + 1,
         _ => start.saturating_sub(1)..start.saturating_sub(1) + added,

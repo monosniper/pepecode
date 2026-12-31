@@ -9,8 +9,8 @@ use std::{
 };
 
 use pepe_lib::{
-    infra::{process::LOCAL_TIMEOUT, util::relative},
-    vcs::lfs,
+    infra::{failure::Failure, process::LOCAL_TIMEOUT, util::relative},
+    vcs::{args::GitArgs, lfs, path::RepoPath, queries},
 };
 use pepe_ui::text::{Phrase, UiText, shown, t};
 
@@ -70,27 +70,25 @@ impl ComputeView<LfsPull> for Pull {
 }
 
 /// Команда `git lfs` о файле по его пути в репозитории и программе `git-lfs`.
-type ArgumentsFn = fn(&str, &str) -> Vec<String>;
+type CommandFn = fn(&RepoPath, &str) -> GitArgs;
 
-/// Выполняет команду `make_arguments` о файле `path` в его репозитории; `program` - путь `git-lfs`
+/// Выполняет команду `make_command` о файле `path` в его репозитории; `program` - путь `git-lfs`
 /// из настроек, пустой - программа из `PATH`.
 fn run(
     system: &dyn System,
-    make_arguments: ArgumentsFn,
+    make_command: CommandFn,
     (path, program): (&Path, &str),
     observer: &Observer,
 ) -> WriteResult {
+    let not_regular = || Failure::from(Phrase::NotRegularFile(shown(visible_path(path))));
     let (Some(directory), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(Phrase::NotRegularFile(shown(visible_path(path))).into());
+        return Err(not_regular());
     };
-    let arguments = ["rev-parse", "--show-toplevel", "--show-prefix"];
-    let output = system.git(directory, &arguments, LOCAL_TIMEOUT)?;
-    let (toplevel, prefix) = output.split_once('\n').unwrap_or((&output, ""));
-    let name_in_repository = format!("{}{}", prefix.trim_end(), name.to_string_lossy());
-    let arguments = make_arguments(&name_in_repository, program);
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let toplevel = system.ask_git(directory, &queries::toplevel(), LOCAL_TIMEOUT)?;
+    let prefix = system.ask_git(directory, &queries::prefix(), LOCAL_TIMEOUT)?;
+    let path = RepoPath::of(Path::new(""), &prefix.join(name)).ok_or_else(not_regular)?;
 
-    system.git_for_user(Path::new(toplevel), &arguments, None, observer)
+    system.git_command_for_user(&toplevel, &make_command(&path, program), observer)
 }
 
 /// Ставит скачанное содержимое файла `path` на место указателя.
@@ -100,7 +98,7 @@ fn replace_pointer(
     program: &str,
     observer: &Observer,
 ) -> WriteResult {
-    let result = run(system, lfs::checkout_arguments, (path, program), observer)?;
+    let result = run(system, lfs::checkout, (path, program), observer)?;
     let is_pointer = || {
         let read = system.read(path, None);
 
@@ -215,7 +213,7 @@ impl Vcs {
             .after_download(UiText::WorkPullingLfs, move |system, _, observer| {
                 let file = (&*fetched_file, &*fetch_program);
 
-                run(system, lfs::fetch_arguments, file, observer)
+                run(system, lfs::fetch, file, observer)
             });
         let pull = Pull {
             percent: 0,

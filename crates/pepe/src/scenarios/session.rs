@@ -557,6 +557,40 @@ fn session_written_by_main_is_read() {
     );
 }
 
+/// Перевод строки в пути файл сеанса не рвёт, а прежний сеанс с `\` в пути читается и пишется без
+/// изменений.
+#[test]
+fn odd_paths_come_back_with_the_session() {
+    let files = [
+        (r"back\slash\n.rs", "а\n"),
+        ("a\nb.rs", "а\nб\n"),
+        ("c.rs", "в\n"),
+    ];
+    let former_session = "tab <проект>/back\\slash\\n.rs\nshown <проект>/back\\slash\\n.rs\n";
+    for is_order_reversed in [false, true] {
+        let mut h = window_with_session(&files, former_session, is_order_reversed);
+        h.settle();
+        assert_eq!(h.tabs(), r"!*back\slash\n.rs|");
+        h.open("a\nb.rs", false);
+        h.key("Down");
+        pass_save_deadline(&mut h);
+        let saved_session = read_session(&h).unwrap();
+        for name in [r"back\slash\n.rs", "a\0b.rs"] {
+            let line = format!("tab {}\n", h.path(name).display());
+            assert!(saved_session.contains(&line), "{line}: {saved_session}");
+        }
+        h.check();
+
+        let saved_session = saved_session.replace(&*h.path("").to_string_lossy(), "<проект>/");
+        let mut h = window_with_session(&files, &saved_session, is_order_reversed);
+        h.settle();
+        assert_eq!(h.tabs(), "!back\\slash\\n.rs *a\nb.rs|");
+        let caret = h.see::<crate::texts::view::Caret>(&h.path("a\nb.rs"));
+        assert_eq!(caret.unwrap().position.line, 1);
+        h.check();
+    }
+}
+
 /// Панели в три разреза: файла второй уже нет, поэтому её место занимает первая.
 #[test]
 fn nested_splits_come_back_with_the_session() {

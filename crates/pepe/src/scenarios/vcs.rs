@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+use std::ffi::OsStr;
+
 use pepe_core::visible_path;
 
 use crate::system::ObjectRef;
@@ -112,7 +114,7 @@ impl Lfs {
         UserResult::Done { output, log }
     }
 
-    fn checkout(&self, dir: &Path, path: &str) -> UserResult {
+    fn checkout(&self, dir: &Path, path: &Path) -> UserResult {
         if let Some(content) = &self.content {
             std::fs::write(dir.join(path), content).unwrap();
         }
@@ -195,6 +197,20 @@ impl Git {
         if self.is_failing_at(args) {
             return Err(git_failure("нет ответа"));
         }
+        let words: Vec<&OsStr> = args
+            .own_arguments()
+            .iter()
+            .map(|it| it.as_os_str())
+            .collect();
+        match (args.subcommand(), &words[..]) {
+            ("lfs" | "chosen-lfs", [command, _]) if *command == "fetch" => {
+                return Ok(self.lfs.fetch(observer));
+            }
+            ("lfs" | "chosen-lfs", [.., path]) => {
+                return Ok(self.lfs.checkout(dir, Path::new(path)));
+            }
+            _ => {}
+        }
         let author = ["user.name=Мария Котова", "user.email=m@k"];
 
         execute_for_user(
@@ -224,15 +240,6 @@ impl Git {
         self.calls.push(arguments.join(" "));
         if self.is_failing(arguments) {
             return Err(git_failure("нет ответа"));
-        }
-        match arguments {
-            [.., "lfs" | "chosen-lfs", "fetch", "--include", _] => {
-                return Ok(self.lfs.fetch(observer));
-            }
-            [.., "lfs" | "chosen-lfs", "checkout", path] => {
-                return Ok(self.lfs.checkout(dir, path));
-            }
-            _ => {}
         }
         let author = ["-c", "user.name=Мария Котова", "-c", "user.email=m@k"];
         let arguments = [&author[..], arguments].concat();

@@ -59,7 +59,8 @@ fn card(submodule: &Submodule, views: &ViewReader) -> TooltipCard {
         icon: Icon::LogoGit,
         title: (
             t(UiText::SubmoduleTitle),
-            path_in_repository(&submodule.root, views),
+            path_in_repository(&submodule.root, views)
+                .map_or_else(String::new, |path| path.shown().into_text()),
         ),
         aside: t(match state {
             SubmoduleState::Recorded => UiText::SubmoduleRecorded,

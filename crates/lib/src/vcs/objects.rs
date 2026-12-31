@@ -99,8 +99,8 @@ struct Reader {
 
 impl Reader {
     fn start(repository: &Path) -> Result<Self, Failure> {
-        let arguments = ["cat-file", "--batch"];
-        let (mut command, _) = git::command(repository, &arguments, LOCAL_TIMEOUT)?;
+        let args = GitArgs::new("cat-file").option("--batch");
+        let (mut command, _) = git::command(repository, &args, LOCAL_TIMEOUT)?;
         crate::platform::own_group(&mut command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

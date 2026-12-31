@@ -13,6 +13,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use pepe_core::visible_path;
+
 use super::{
     merge_requests::{
         GIT_NETWORK_TIMEOUT, PreparedRequest, is_worktree_ready, lost_commit,
@@ -22,6 +24,7 @@ use super::{
 };
 use crate::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
+    platform,
     platform::shell::quoted,
     text::{Phrase, UiText, shown},
     vcs::{args::GitArgs, git, queries},
@@ -123,7 +126,7 @@ fn lock_file(path: &Path) -> io::Result<File> {
 
 /// Каталог копий просмотра репозитория `repository` в каталоге кэша `cache`.
 pub(super) fn copies_directory(cache: &Path, repository: &Path) -> PathBuf {
-    (cache.join("worktrees")).join(safe_name(&repository.to_string_lossy()))
+    (cache.join("worktrees")).join(safe_name(platform::bytes(repository.as_os_str())))
 }
 
 /// Замок на выбор копии: пока он держится, другое окно не примет проверяемую копию за занятую.
@@ -317,7 +320,7 @@ impl ReviewCopy {
         }
         let is_own_head = matches!(&contents, Contents::Request { head, .. } if *head == old_head);
         if !is_own_head && let Some(commit) = lost_commit(worktree)? {
-            let worktree = &quoted(&worktree.to_string_lossy());
+            let worktree = &quoted(&visible_path(worktree).text);
             let commit = &commit;
 
             return Err(Phrase::LostCommits {
@@ -335,7 +338,7 @@ impl ReviewCopy {
             }
 
             return Err(Phrase::EditedReview {
-                worktree: shown(quoted(&worktree.to_string_lossy())),
+                worktree: shown(quoted(&visible_path(worktree).text)),
             }
             .into());
         };

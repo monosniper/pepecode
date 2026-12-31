@@ -297,8 +297,9 @@ pub fn compared_commit_of(path: &Path, views: &ViewReader) -> Option<ComparedCom
     }
 }
 
-/// Путь файла от корня его репозитория - основного или подмодуля, а вне их - от корня проекта.
-pub fn path_in_repository(path: &Path, views: &ViewReader) -> String {
+/// Путь файла от корня его репозитория - основного или подмодуля, а вне их - от корня проекта;
+/// `None` - он лежит вне проекта.
+pub fn path_in_repository(path: &Path, views: &ViewReader) -> Option<RepoPath> {
     let repository = views.read::<Repository>(&());
     let root = repository.map(|repository| {
         let submodule = submodules::containing(&repository.submodules, path);
@@ -306,10 +307,8 @@ pub fn path_in_repository(path: &Path, views: &ViewReader) -> String {
         submodule.map_or(&repository.toplevel, |submodule| &submodule.root)
     });
     let root = root.filter(|root| path.starts_with(root));
-    let root = root.or(views.project());
-    let relative_path = root.map_or(path, |root| pepe_lib::infra::util::relative(path, root));
 
-    relative_path.to_string_lossy().into_owned()
+    RepoPath::of(root.or(views.project())?, path)
 }
 
 /// Файлы раскрытых директорий, вместо содержимого которых на диске лежат указатели Git LFS.

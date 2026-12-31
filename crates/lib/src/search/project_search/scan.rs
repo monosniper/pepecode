@@ -23,7 +23,7 @@ use crate::search::{
     files::{ProjectFiles, project_files},
     scope::SearchScope,
 };
-use crate::vcs::git;
+use crate::vcs::{git, queries};
 
 /// Тексты открытых файлов: в них бывают несохранённые правки.
 pub type OpenTexts = HashMap<PathBuf, Snapshot>;
@@ -152,10 +152,9 @@ pub fn suggest_name(
         return None;
     }
     let first_letters: String = text.chars().take(2).collect();
-    let pattern = format!("\\b{first_letters}[[:alnum:]_]*");
-    let arguments = ["grep", "-H", "-z", "-o", "-I", "-i", "-E", "-e", &pattern];
+    let args = queries::words_args(&first_letters);
     let base = root.join(scope.base());
-    let (mut command, limit) = git::command(&base, &arguments, SUGGESTION_TIMEOUT).ok()?;
+    let (mut command, limit) = git::command(&base, &args, SUGGESTION_TIMEOUT).ok()?;
     let started_at = Instant::now();
     let is_over = || is_stale() || started_at.elapsed() > limit;
     let max_distance = (length / 4).max(1);
@@ -163,19 +162,25 @@ pub fn suggest_name(
     read_while_fresh(&mut command, &is_over, |output| {
         // Путь файла git печатает перед каждым словом, а слова одного файла идут подряд.
         let (mut last_file, mut is_in_scope) = (Vec::new(), false);
+        // Начало пути, в котором есть перевод строки.
+        let mut path_start = Vec::new();
         for (line, _) in crate::infra::util::lines(BufReader::new(output), MAX_GREP_LINE) {
             if is_over() || words.len() >= MAX_WORDS {
                 break;
             }
             let Some(file_length) = line.iter().position(|&byte| byte == 0) else {
+                path_start.extend(line);
+                path_start.push(b'\n');
                 continue;
             };
-            let (file, word) = (&line[..file_length], &line[file_length + 1..]);
-            if last_file != file {
-                last_file = file.to_vec();
-                let path = crate::platform::os_str(file).map(|file| scope.base().join(file));
+            let (path_end, word) = (&line[..file_length], &line[file_length + 1..]);
+            let is_same_file = last_file.strip_prefix(&*path_start) == Some(path_end);
+            if !is_same_file {
+                last_file = [&path_start, path_end].concat();
+                let path = crate::platform::os_str(&last_file).map(|file| scope.base().join(file));
                 is_in_scope = path.is_some_and(|path| scope.contains(&path));
             }
+            path_start.clear();
             let Some(word) = std::str::from_utf8(word).ok().filter(|_| is_in_scope) else {
                 continue;
             };
@@ -621,6 +626,8 @@ mod tests {
         fs::create_dir(root.join("app")).unwrap();
         fs::write(root.join("a.txt"), "needle\n").unwrap();
         fs::write(root.join("app/b.txt"), "neddles\n").unwrap();
+        fs::create_dir(root.join("app\nx")).unwrap();
+        fs::write(root.join("app\nx/c.txt"), "neddlee\n").unwrap();
         for arguments in [&["init", "-q"][..], &["add", "."]] {
             let limit = crate::infra::process::LOCAL_TIMEOUT;
             crate::vcs::user_command::call_for_user(&root, arguments, limit).unwrap();
@@ -639,6 +646,7 @@ mod tests {
         };
         assert_eq!(suggest(None, "").as_deref(), Some("needle"));
         assert_eq!(suggest(Some("app"), ""), None);
+        assert_eq!(suggest(Some("app\nx"), "").as_deref(), Some("neddlee"));
         assert_eq!(suggest(None, "*.md"), None);
     }
 

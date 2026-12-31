@@ -6,7 +6,6 @@
 
 use std::{
     collections::HashMap,
-    ffi::OsStr,
     fs::{self, File, TryLockError},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -16,6 +15,7 @@ use std::{
 
 use pepe_core::{EditHistory, FileEncoding, Snapshot};
 
+use super::{path_bytes, path_of};
 use crate::files::disk::save;
 
 /// Копия, найденная после сбоя.
@@ -53,15 +53,6 @@ fn unique_suffix() -> String {
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
 
     format!("{:x}-{:x}-{number:x}", std::process::id(), nanoseconds())
-}
-
-/// Переводы строки в пути заменены нулевыми байтами: в путях их не бывает.
-fn swap_bytes(path: &[u8], from: u8, to: u8) -> Vec<u8> {
-    let swapped_path = path
-        .iter()
-        .map(|&byte| if byte == from { to } else { byte });
-
-    swapped_path.collect()
 }
 
 /// Файл копии, запертый этим редактором.
@@ -105,14 +96,13 @@ impl HeldCopy {
         suffix: &str,
         fill: impl Fn(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Self> {
-        let source = crate::platform::bytes(source.as_os_str());
-        let hash = crate::infra::dirs::stable_hash(source);
+        let hash = crate::infra::dirs::stable_hash(crate::platform::bytes(source.as_os_str()));
         let path = directory.join(format!("{hash:016x}-{suffix}"));
         let write_file = || {
             crate::platform::ensure_private_dir(directory)?;
 
             save::replace_private(&path, |writer| {
-                writer.write_all(&swap_bytes(source, b'\n', 0))?;
+                writer.write_all(&path_bytes(source))?;
                 write!(writer, "\n{}", nanoseconds())?;
                 if let Some(mark) = mark {
                     write!(writer, " {mark}")?;
@@ -304,10 +294,8 @@ fn read_copy(copy: &Path, decode: DecodeFn) -> io::Result<(RescuedFile, u128)> {
         // Без истории текст всё равно цел.
         let history = (history_len.and(std::str::from_utf8(record).ok()))
             .and_then(|record| EditHistory::parse(record, &text));
-        let path = swap_bytes(path, 0, b'\n');
-        let path: &OsStr = crate::platform::os_str(&path)?;
 
-        Some((PathBuf::from(path), (text, history), time.parse().ok()?))
+        Some((path_of(path)?, (text, history), time.parse().ok()?))
     };
     let (path, (text, history), time) = parse().ok_or(io::ErrorKind::InvalidData)?;
     let copy = copy.to_owned();

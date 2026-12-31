@@ -140,8 +140,8 @@
 
 # requests.28 сеанс запроса помнит каталог прежней копии
 @ session/reviews.rs
--    let text = &moved(text, root, &opened_review.root);
-+    let text = &moved(text, root, root);
+-    let text = &moved(text, &root, &opened_review.root);
++    let text = &moved(text, &root, &root);
 
 # requests.29 вкладка файла, который запрос больше не меняет, открывается
 @ session/reviews.rs
