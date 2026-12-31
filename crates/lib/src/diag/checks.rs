@@ -15,6 +15,7 @@ use pepe_core::{FileEncoding, Snapshot};
 use super::{COPY_PREFIX, CheckProblem, CheckResults, CheckRun, Problem};
 use crate::{
     config::settings::Check,
+    files::disk::save::MAX_NAME_LEN,
     infra::{
         failure::Failure,
         process::{self, LOCAL_TIMEOUT, ProcessOutput, Watch},
@@ -217,9 +218,13 @@ fn inspect(
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy();
-                let copy = target.path.with_file_name(format!(
-                    "{COPY_PREFIX}{process_id}-{generation}-{index}-{name}"
-                ));
+                let prefix = format!("{COPY_PREFIX}{process_id}-{generation}-{index}-");
+                // От имени, которое с приставкой не поместилось бы, остаётся конец с расширением.
+                let max_len = MAX_NAME_LEN - prefix.len();
+                let start = name.ceil_char_boundary(name.len().saturating_sub(max_len));
+                let copy = target
+                    .path
+                    .with_file_name(format!("{prefix}{}", &name[start..]));
                 if let Err(error) = write_copy(&copy, &target.path, snapshot) {
                     let failure = Failure::from(error).of(Phrase::CheckCopyFailed(shown(name)));
                     log!("{}: {}", copy.display(), failure.full_text());
@@ -740,6 +745,20 @@ mod tests {
     }
 
     /// Предел размера файла изображает полный диск: файлу журнала места хватает, а копии - нет.
+    /// С приставкой имя вышло бы за предел: у копии остаётся его конец.
+    #[test]
+    fn file_with_the_longest_name_is_checked() {
+        let (root, mut target) = edited_file("check-long-name", "<?php\n");
+        let name = format!("{}.php", "ж".repeat((MAX_NAME_LEN - 4) / 2));
+        target.path = root.join(name);
+        fs::write(&target.path, "<?php\n").unwrap();
+        let path = target.path.clone();
+        let checks = [php_check("grep -Hn php {files}")];
+        let results = inspect(&root, &checks, vec![target], (false, 1), &|| true);
+        assert_eq!(results.runs[0].failure, None);
+        assert_eq!(results.problems_by_file[0].0, path);
+    }
+
     #[test]
     fn copy_that_does_not_fit_is_logged_and_removed() {
         let name = "diag::checks::tests::copy_that_does_not_fit_is_logged_and_removed";
