@@ -16,7 +16,7 @@ use pepe_ui::{
 
 use super::keys_page::{
     ALL, ChipData, ERRORS, KeyLine, KeymapInfo, KeysPage, RecordedInput, SearchInput,
-    ShortcutCheck, changed_count,
+    ShortcutCheck, changed_count, taken_defaults,
 };
 
 /// Где действуют сочетания группы: контексты её действий через запятую. Если среди них есть общий,
@@ -145,6 +145,12 @@ impl<F: SearchInput> KeysPage<F> {
         let verdict = self.verdict(keymap);
         if let Some(record) = popup.record {
             let label = match record.input {
+                RecordedInput::Shortcut(_) if record.reset => {
+                    let shortcuts = taken_defaults(keymap, action);
+                    let labels: Vec<String> = shortcuts.iter().map(ToString::to_string).collect();
+
+                    labels.join(", ")
+                }
                 RecordedInput::Shortcut(shortcut) => shortcut.to_string(),
                 _ if held_mods != Mods::NONE => format!("{held_mods}…"),
                 _ => t(UiText::Recording).to_owned(),
