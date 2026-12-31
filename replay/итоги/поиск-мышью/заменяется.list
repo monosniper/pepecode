@@ -48,7 +48,7 @@
 прямоугольник	000e0c09
 текст "src / b.txt" Onest 400	00908d89
 текст "Окружение" Onest 400	00b8b5b1
-текст "3:1" Onest 400	00fcaccb
+текст "1:4" Onest 400	00fcaccb
 текст "LF · 4" Onest 400	00b8b5b1
 текст "UTF-8" Onest 400	00b8b5b1
 текст "Текст" Onest 400	00b8b5b1
@@ -154,16 +154,17 @@
 текст "Alt+↓" JetBrains Mono 400	00908d89
 текст "следующий файл" Onest 400	00908d89
 прямоугольник	001d1b18
+прямоугольник	0024221f
+прямоугольник	00523e43
 текст "foo в каталоге" JetBrains Mono 400	00ece9e5
-прямоугольник	001d1b18
-текст "1" JetBrains Mono 400	00908d89
+прямоугольник	0024221f
+прямоугольник	00fcaccb
+текст "1" JetBrains Mono 400	00fcaccb
 текст "и ещё foo" JetBrains Mono 400	00ece9e5
 прямоугольник	001d1b18
 текст "2" JetBrains Mono 400	00908d89
-прямоугольник	0024221f
-прямоугольник	0024221f
-прямоугольник	00fcaccb
-текст "3" JetBrains Mono 400	00fcaccb
+прямоугольник	001d1b18
+текст "3" JetBrains Mono 400	00908d89
 прямоугольник	000e0c09
 текст "scene" Onest 560	00ece9e5
 значок ChevronDown	00b8b5b1

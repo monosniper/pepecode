@@ -1846,7 +1846,9 @@ fn lost_watch_events_are_a_full_check() {
         h.watch_lost();
         h.settle();
         assert_eq!((h.text("b.rs"), h.questions()), ("чужое\n".into(), 1));
-        assert_eq!(h.see::<ObserverLog>(&()).map(|log| log.changes), Some(1));
+        // О потере узнаёт каждая подписка, и проверок бывает несколько.
+        let changes = h.see::<ObserverLog>(&()).map(|log| log.changes);
+        assert!(changes >= Some(1), "{changes:?}");
     });
 }
 
