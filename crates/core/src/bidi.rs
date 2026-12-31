@@ -1,6 +1,7 @@
 //! Порядок показа строк с письмом справа налево по алгоритму bidi: в каких ячейках стоит каждая
 //! графема и где у неё курсор.
 
+mod mirrored_signs;
 mod runs;
 
 use std::{borrow::Cow, ops::Range, sync::Arc};
@@ -8,6 +9,7 @@ use std::{borrow::Cow, ops::Range, sync::Arc};
 use unicode_bidi::{BidiClass, bidi_class};
 
 use crate::cells::{graphemes, is_simple_script, segmented_end, single_letter_size};
+use mirrored_signs::MIRRORED;
 use runs::visual_runs;
 
 /// Направление строки.
@@ -287,24 +289,11 @@ impl LineOrder {
     }
 }
 
-/// Парные знаки, у которых справа налево другой рисунок: открывающий и закрывающий меняются местами.
-const MIRRORED: [(char, char); 7] = [
-    ('(', ')'),
-    ('[', ']'),
-    ('{', '}'),
-    ('<', '>'),
-    ('«', '»'),
-    ('‹', '›'),
-    ('≤', '≥'),
-];
-
 /// Знак, рисунком которого показан `ch` в тексте справа налево; байтов в нём столько же.
 pub fn mirrored(ch: char) -> char {
-    let pair = MIRRORED
-        .iter()
-        .find(|&&(open, close)| ch == open || ch == close);
+    let found = MIRRORED.binary_search_by_key(&ch, |&(sign, _)| sign);
 
-    pair.map_or(ch, |&(open, close)| if ch == open { close } else { open })
+    found.map_or(ch, |index| MIRRORED[index].1)
 }
 
 /// Ячейка конца строки: правый край, а у строки справа налево - левый.
@@ -398,11 +387,18 @@ mod tests {
 
     #[test]
     fn mirrored_signs_swap_and_keep_their_size() {
-        for (open, close) in MIRRORED {
-            assert_eq!((mirrored(open), mirrored(close)), (close, open));
-            assert_eq!(open.len_utf8(), close.len_utf8());
+        assert!(MIRRORED.is_sorted(), "по таблице ищут делением пополам");
+        for (sign, other) in MIRRORED {
+            assert_eq!((mirrored(sign), mirrored(other)), (other, sign));
+            assert_eq!(sign.len_utf8(), other.len_utf8());
         }
-        assert_eq!(mirrored('א'), 'א');
+        for pair in ["()", "<>", "«»", "≤≥", "∈∋", "⟨⟩", "「」", "（）"] {
+            let signs: Vec<char> = pair.chars().collect();
+            assert_eq!(mirrored(signs[0]), signs[1], "{pair}");
+        }
+        for sign in ['א', 'a', '"', '→'] {
+            assert_eq!(mirrored(sign), sign);
+        }
     }
 
     #[test]
