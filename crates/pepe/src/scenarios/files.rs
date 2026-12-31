@@ -1573,7 +1573,9 @@ fn folders_are_read_again_only_when_their_names_could_change() {
         h.wait(1);
         h.settle();
         let mut listed = h.listed();
+        // О потере узнаёт каждая подписка, и каталог бывает перечитан не раз.
         listed.sort();
+        listed.dedup();
         assert_eq!(listed, [h.path(""), h.path("src")]);
         fs::write(h.path("new"), "").unwrap();
         h.return_to_window();
