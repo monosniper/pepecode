@@ -43,6 +43,7 @@ use crate::{
     },
     files::view::FileDecorationsView,
     panes::view::ShownFiles,
+    servers::msg::ServersMsg,
     session::{
         msg::{OpenedReview, SessionMsg},
         view::SavedReview,
@@ -325,9 +326,10 @@ impl Vcs {
         self.laid_out_request = Some(request.clone());
         let holder = self.review().or(self.pending_review.as_ref());
         let current = holder.map(|review| Arc::clone(&review.copy));
+        let (project, _) = self.request_place(cx);
         let laid_out = request.clone();
         let query = Query::new(WorkQueue::Git, move |system| {
-            system.lay_out_request(&request, current.clone())
+            system.lay_out_request(&request, &project, current.clone())
         });
         let query = query
             .in_slot(LAID_OUT)
@@ -358,6 +360,10 @@ impl Vcs {
                 return;
             }
         };
+        // Другому каталогу серверы запускаются заново и так.
+        if copy.take_new_dependencies() && self.root == copy.worktree {
+            cx.send(ServersMsg::Restart);
+        }
         if self.root == copy.worktree && self.review().is_some() {
             self.replace_request(request, cx);
 

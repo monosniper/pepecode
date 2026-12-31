@@ -2,7 +2,7 @@
 //! сервер о последнем коммите запроса и скачивает новые коммиты, только когда он сменился. Показаны
 //! они лишь по просьбе: файлы под читающим сами не меняются.
 
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{path::Path, sync::Arc, time::Instant};
 
 use pepe_lib::{
     debug_log,
@@ -30,6 +30,7 @@ use crate::{
         view::WorkRank,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    servers::msg::ServersMsg,
     status::msg::Notice,
     system::System,
 };
@@ -59,14 +60,15 @@ pub(super) struct Freshness {
     announced_head: Option<String>,
 }
 
-/// Скачивает новые коммиты запроса, не меняя копии просмотра, где он стоит на `old_head`.
+/// Скачивает новые коммиты запроса в его репозиторий `repository`, не меняя копии просмотра, где он
+/// стоит на `old_head`.
 fn download_new_commits(
     system: &dyn System,
-    (root, request): (&PathBuf, &MergeRequest),
+    (repository, request): (&Path, &MergeRequest),
     info: Option<RequestInfo>,
     old_head: &str,
 ) -> Result<NewCommits, Failure> {
-    let request = system.prepare_request(Some(root), request, info)?;
+    let request = system.prepare_request(Some(repository), request, info)?;
     let command = new_commits_command(&request.head, &request.base, old_head);
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
     let commits = new_commits(&system.git(&request.repository, &command, LOCAL_TIMEOUT)?);
@@ -129,12 +131,11 @@ impl Vcs {
         if let Some(info) = &head.info {
             self.show_fresh_title(info, cx);
         }
-        let Some((request, old_head)) = self
-            .opened_link()
-            .zip(self.review().map(|review| review.request.head.clone()))
-        else {
+        let opened_request = self.review().map(|review| review.request.clone());
+        let Some((request, opened_request)) = self.opened_link().zip(opened_request) else {
             return;
         };
+        let (repository, old_head) = (opened_request.repository, opened_request.head);
         if head.commit == old_head {
             // Новые коммиты с сервера убрали.
             return self.forget_new_commits(cx);
@@ -145,9 +146,8 @@ impl Vcs {
         }
         self.freshness.step = Some(Step::NewCommits);
         self.freshness.next_check = None;
-        let (root, _) = self.request_place(cx);
         let query = Query::new(WorkQueue::Git, move |system| {
-            download_new_commits(system, (&root, &request), head.info, &old_head)
+            download_new_commits(system, (&repository, &request), head.info, &old_head)
         });
         cx.query(query.in_slot(NEW_COMMITS), VcsMsg::NewCommitsReceived);
     }
@@ -229,18 +229,20 @@ impl Vcs {
 
     /// Скачивает свежее состояние открытого запроса и показывает его.
     pub(super) fn refresh_request(&mut self, cx: &mut Cx<Self>) {
-        let review = self.review().map(|review| Arc::clone(&review.copy));
-        let Some((copy, request)) = review.zip(self.opened_link()) else {
+        let review = (self.review())
+            .map(|review| (Arc::clone(&review.copy), review.request.repository.clone()));
+        let Some(((copy, repository), request)) = review.zip(self.opened_link()) else {
             return;
         };
         cx.cancel(HEAD);
         self.freshness.step = Some(Step::Refresh);
         self.freshness.next_check = None;
-        let (root, gitlab) = self.request_place(cx);
+        let (project, gitlab) = self.request_place(cx);
         let query = Query::new(WorkQueue::Git, move |system| {
             let info = system.request_info(&request, &gitlab, &|| {});
+            let info = info.ok().flatten();
 
-            system.refresh_request(Some(&root), &request, info.ok().flatten(), &copy)
+            system.refresh_request((&project, &repository), &request, info, &copy)
         });
         let query = match self.freshness.is_refresh_asked {
             true => query.shown(UiText::WorkViewing, WorkRank::Requested),
@@ -258,6 +260,9 @@ impl Vcs {
     ) {
         self.freshness.step = None;
         self.schedule_check(cx);
+        if (self.review()).is_some_and(|review| review.copy.take_new_dependencies()) {
+            cx.send(ServersMsg::Restart);
+        }
         let is_asked = std::mem::take(&mut self.freshness.is_refresh_asked);
         let result = match answer {
             Answer::Cached(result) | Answer::Fresh(result) => result,

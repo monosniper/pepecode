@@ -548,6 +548,7 @@ impl Component for Servers {
                 }
             }
             ServersMsg::Review(is_review) => self.review = is_review,
+            ServersMsg::Restart => self.restart(cx),
             ServersMsg::RequirementAnswered(module, reply) => {
                 self.requirement_answered(module, reply, cx)
             }
@@ -616,17 +617,7 @@ impl Component for Servers {
                     return;
                 }
                 self.root = root.cloned();
-                for command in self.processes.ids() {
-                    self.remove_process(&command, cx);
-                }
-                for module in self.modules.ids() {
-                    if self.modules.get(&module).is_some_and(|language_module| {
-                        language_module.stage == ServerStage::Deferred
-                    }) {
-                        self.set_stage(module, ServerStage::Idle, cx);
-                    }
-                }
-                self.prepare_all(cx);
+                self.restart(cx);
             }
             _ => self.settings_changed(cx),
         }
