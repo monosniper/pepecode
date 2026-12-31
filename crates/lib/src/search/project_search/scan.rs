@@ -498,6 +498,25 @@ mod tests {
         assert_eq!(suggest(false), Some("needle".into()));
     }
 
+    /// Настройки `grep.*` репозитория не меняют вывода, из которого берутся слова.
+    #[test]
+    fn suggestion_does_not_depend_on_the_settings_of_grep() {
+        let root = crate::infra::util::TempDir::new("suggest-settings");
+        let git = |arguments: &[&str]| crate::vcs::test_repository::git(&root, arguments);
+        git(&["init", "-q"]);
+        for (key, value) in [
+            ("grep.lineNumber", "true"),
+            ("grep.column", "true"),
+            ("color.grep", "always"),
+        ] {
+            git(&["config", key, value]);
+        }
+        fs::write(root.join("a.txt"), "x needle\n").unwrap();
+        git(&["add", "-A"]);
+        let suggested = suggest_name((&root, &SearchScope::default()), "neddle", &|| false);
+        assert_eq!(suggested, Some("needle".into()));
+    }
+
     #[test]
     fn project_files_are_walked_and_searched() {
         let root = crate::infra::util::TempDir::new("grep");

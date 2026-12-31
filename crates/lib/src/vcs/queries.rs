@@ -506,7 +506,19 @@ pub fn is_ignored(path: &RepoPath) -> Query<()> {
 /// Слова отслеживаемых файлов, которые начинаются с `start`: в строке путь файла, нулевой байт и
 /// слово. Вывод велик, и читают его по мере поступления.
 pub fn words_args(start: &str) -> GitArgs {
-    let options = ["-H", "-z", "-o", "-I", "-i", "-E", "-e"];
+    // Настройки `grep.*` пользователя добавили бы в строку номер, столбец или цвета.
+    let options = [
+        "--no-line-number",
+        "--no-column",
+        "--no-color",
+        "-H",
+        "-z",
+        "-o",
+        "-I",
+        "-i",
+        "-E",
+        "-e",
+    ];
     let args = GitArgs::new("grep").options(&options);
 
     args.word(format!("\\b{start}[[:alnum:]_]*"))
