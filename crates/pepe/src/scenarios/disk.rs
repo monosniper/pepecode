@@ -507,12 +507,13 @@ const TYPING_PATHS: &[(&str, super::panics::PanicCase, bool)] = &[
 fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) {
     h.settle();
     h.wait(20_000);
-    // Вместе с набранным цел и весь прежний текст. Между ними бывает то, что досталось тексту после
-    // паники: клавиши ответа на пропавший вопрос.
+    // Вместе с набранным цел и весь прежний текст. Рядом с набранным бывает то, что досталось тексту
+    // после паники: клавиши ответа на пропавший вопрос, в том числе Enter перед ним.
     let is_whole = |bytes: &[u8]| {
         let old_texts = [b"alpha\n".to_vec(), RUSSIAN.into(), cp1251(RUSSIAN)];
 
-        bytes.starts_with(b"x") && old_texts.iter().any(|text| bytes.ends_with(text))
+        bytes.trim_ascii_start().starts_with(b"x")
+            && old_texts.iter().any(|text| bytes.ends_with(text))
     };
     let is_on_disk = is_whole(&fs::read(h.path("a.rs")).unwrap_or_default());
     let is_in_text = is_whole(h.text("a.rs").as_bytes()) && h.is_dirty("a.rs");
