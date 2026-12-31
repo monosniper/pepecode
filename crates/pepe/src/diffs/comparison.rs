@@ -10,6 +10,7 @@ use std::{
 use pepe_core::{
     Buffer, Command, Snapshot,
     diff::{self, ExpandedLines, LineChange, Lines},
+    visible_path,
 };
 use pepe_lib::{
     infra::{failure::Failure, panics::internal_error, process::LOCAL_TIMEOUT},
@@ -369,7 +370,7 @@ fn on_disk(system: &dyn System, path: &Path) -> Result<Version, Failure> {
     match system.read(path, None) {
         Ok((buffer, _)) => Ok(readable(buffer)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Version::Missing),
-        Err(error) => Err(Failure::from(error).of(Phrase::OfFile(shown(path.display())))),
+        Err(error) => Err(Failure::from(error).of(Phrase::OfFile(shown(visible_path(path))))),
     }
 }
 

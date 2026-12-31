@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::TextPosition;
+use pepe_core::{TextPosition, visible_path};
 use pepe_lib::{
     infra::util::relative,
     lsp::{Program, command_text},
@@ -129,7 +129,7 @@ impl SymbolSearch {
         let symbols = best_symbols(self.answers.values().flatten().cloned().collect());
         let rows: Vec<ListedSymbol> = (symbols.into_iter())
             .map(|symbol| ListedSymbol {
-                place: relative(&symbol.path, root).display().to_string(),
+                place: visible_path(relative(&symbol.path, root)).into_text(),
                 symbol,
             })
             .collect();

@@ -9,6 +9,7 @@ use std::{
 use pepe_core::{
     Buffer, FileEncoding, Gap, Snapshot, TAB_WIDTH, TextPosition,
     diff::{self, ExpandedLines, LineChange},
+    visible_path,
 };
 use pepe_lib::{
     infra::failure::Failure,
@@ -386,7 +387,7 @@ impl Changes {
                 self.texts.remove(&path, cx);
                 self.sync_inline(&path, cx);
                 self.sync_card(&path, cx);
-                let message = Phrase::ChangedLinesUnknown(shown(path.display()));
+                let message = Phrase::ChangedLinesUnknown(shown(visible_path(&path)));
                 cx.tell_failure(UiText::ChangedLines, message);
             }
         }

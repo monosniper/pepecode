@@ -6,6 +6,8 @@ use std::{
     time::Instant,
 };
 
+use pepe_core::ShownName;
+
 use pepe_lib::{
     editor::{split_tree::PaneId, tabs::TabsToClose},
     files::untitled::is_untitled,
@@ -159,7 +161,7 @@ impl Panes {
     /// Вкладка `path`, готовая к рисованию на месте `rect`.
     pub(super) fn tab_to_draw<'a>(
         path: &'a Path,
-        name: &'a str,
+        name: &'a ShownName<'a>,
         rect: pepe_ui::draw::Rect,
         views: &ViewReader<'a>,
     ) -> Tab<'a> {

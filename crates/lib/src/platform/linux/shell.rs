@@ -58,6 +58,32 @@ pub fn quoted_path(path: &Path) -> OsString {
     super::os_string(quoted_bytes)
 }
 
+/// Путь для буфера обмена, где лежит только текст: путь в UTF-8 - как есть, а другой - словом
+/// `$'..'`, в котором оболочка видит его настоящие байты.
+pub fn copied_path(path: &Path) -> String {
+    if let Some(path) = path.to_str() {
+        return path.to_owned();
+    }
+    let mut word = String::from("$'");
+    for chunk in super::bytes(path.as_os_str()).utf8_chunks() {
+        for char in chunk.valid().chars() {
+            match char {
+                '\\' | '\'' => word.extend(['\\', char]),
+                _ if char.is_ascii_control() => {
+                    word.push_str(&format!("\\x{:02x}", u32::from(char)));
+                }
+                _ => word.push(char),
+            }
+        }
+        for byte in chunk.invalid() {
+            word.push_str(&format!("\\x{byte:02x}"));
+        }
+    }
+    word.push('\'');
+
+    word
+}
+
 /// Домашний каталог `home` для команды оболочки. Путь не в UTF-8 в текст команды не ложится: его
 /// подставляет сама оболочка.
 pub fn quoted_home(home: &Path) -> String {
@@ -117,6 +143,13 @@ mod tests {
             let output = call(&words[0], &words[1..], None, None, Duration::from_secs(10));
             assert_eq!(output.as_deref(), Ok(word));
         }
+    }
+
+    #[test]
+    fn copied_path_keeps_its_bytes_for_the_shell() {
+        let copied = |bytes: &[u8]| copied_path(Path::new(OsStr::from_bytes(bytes)));
+        assert_eq!(copied("/a б/c\\d".as_bytes()), "/a б/c\\d");
+        assert_eq!(copied(b"/a\xff'\\\n/\xd1\x8f"), r"$'/a\xff\'\\\x0a/я'");
     }
 
     #[test]

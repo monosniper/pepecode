@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::{Buffer, Command, IndentationLayer};
+use pepe_core::{Buffer, Command, IndentationLayer, visible_path};
 use pepe_lib::{
     files::untitled::{free_untitled_path, is_untitled},
     infra::{
@@ -55,7 +55,7 @@ fn report_rescued(path: &Path, is_replaced: bool, cx: &mut Cx<Texts>) {
         }),
         false => cx.tell_failure(
             UiText::WorkOpening,
-            Phrase::RescueNotText(shown(path.display())),
+            Phrase::RescueNotText(shown(visible_path(path))),
         ),
     }
 }
@@ -184,7 +184,7 @@ impl Texts {
         self.read_editorconfig(cx);
         let root = cx.read::<Project>(&());
         let shown_path = root.map_or(&*target, |root| relative(&target, root));
-        let message = Phrase::SavedTo(shown(shown_path.display()));
+        let message = Phrase::SavedTo(shown(visible_path(shown_path)));
         cx.tell_done(UiText::SaveAsDots, message);
         let is_panel_shown = |width: &f32| *width != 0.0;
         if cx.read::<FilesPanelWidth>(&()).is_some_and(is_panel_shown) {
@@ -305,7 +305,7 @@ impl Texts {
             });
 
             load_result.map_err(|error: std::io::Error| {
-                Failure::from(error).of(Phrase::OfFile(shown(file_path.display())))
+                Failure::from(error).of(Phrase::OfFile(shown(visible_path(&file_path))))
             })
         });
         let query = query
@@ -345,7 +345,7 @@ impl Texts {
         let read_result = match answer {
             Answer::Fresh(loaded_text) => loaded_text,
             Answer::Cached(_) | Answer::Failed => {
-                Err(Phrase::ReadFailed(shown(path.display())).into())
+                Err(Phrase::ReadFailed(shown(visible_path(&path))).into())
             }
         };
         let file = match read_result {

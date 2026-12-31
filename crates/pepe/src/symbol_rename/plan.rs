@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, path::Path, path::PathBuf};
 
-use pepe_core::{Buffer, Command, Editor, Snapshot, TextPosition};
+use pepe_core::{Buffer, Command, Editor, Snapshot, TextPosition, visible_path};
 use pepe_lib::{
     diag::fixes::edits_from_end, infra::failure::Failure, lang::file_languages::FileLanguages,
     lsp::rename::FileEdits,
@@ -40,11 +40,11 @@ impl RenamePlan {
                 Some(snapshot) => (snapshot.clone(), None),
                 None => {
                     let (buffer, stamp) = system.read(&path, None).map_err(|error| {
-                        Failure::from(error).of(Phrase::NotRead(shown(path.display())))
+                        Failure::from(error).of(Phrase::NotRead(shown(visible_path(&path))))
                     })?;
                     // Текст такого файла пуст: правка записала бы пустой файл поверх него.
                     if !buffer.is_supported() {
-                        let text = Phrase::NotRead(shown(path.display()));
+                        let text = Phrase::NotRead(shown(visible_path(&path)));
 
                         return Err(Failure::from(UiText::BinaryFile).of(text));
                     }
@@ -54,7 +54,7 @@ impl RenamePlan {
             };
             let mut edits = edits_from_end(&snapshot, edits);
             if let Some(character) = apply_edits(&snapshot, edits.clone()).unencodable() {
-                return Err(Phrase::Unencodable(shown(path.display()), character).into());
+                return Err(Phrase::Unencodable(shown(visible_path(&path)), character).into());
             }
             edits.reverse();
             let places = edits

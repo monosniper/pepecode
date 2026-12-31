@@ -5,7 +5,7 @@ mod file_kinds;
 
 use file_kinds::FILE_KINDS;
 
-use crate::syntax::{SCOPES, TEXT};
+use crate::syntax::{ESCAPE, SCOPES, TEXT};
 use crate::text::{UiText, t};
 
 /// Стили подсветки, которые можно выбрать отдельно от темы: имя в настройках и текст из строк `вид
@@ -254,6 +254,11 @@ impl Theme {
         }
 
         self
+    }
+
+    /// Цвет записей знаков, которых в имени файла не видно: такой же, как у экранирования в коде.
+    pub fn escape(&self) -> u32 {
+        self.syntax[ESCAPE]
     }
 
     /// Фон слов, которые добавлены и удалены внутри изменённых строк.

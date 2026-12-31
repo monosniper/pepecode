@@ -10,6 +10,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
+use pepe_core::visible_path;
+
 use pepe_lib::{
     files::disk::save::is_temporary,
     infra::{
@@ -228,7 +230,9 @@ fn log_batch(batch: &mut Batch) {
     let names = |existence_changed| {
         let changes = changes.iter();
         let changes = changes.filter(|change| change.existence_changed == existence_changed);
-        let names: Vec<String> = changes.map(|it| it.path.display().to_string()).collect();
+        let names: Vec<String> = changes
+            .map(|it| visible_path(&it.path).into_text())
+            .collect();
 
         names.join(", ")
     };

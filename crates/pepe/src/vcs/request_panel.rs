@@ -6,6 +6,8 @@ use std::{
     time::Instant,
 };
 
+use pepe_core::shown_name;
+
 use pepe_ui::{
     draw::{
         DrawList, FieldLayout, UiStyle,
@@ -625,7 +627,7 @@ impl Vcs {
                             };
 
                             RequestPanelRow::Folder {
-                                path,
+                                path: shown_name(path.as_bytes()),
                                 is_open: !(review.collapsed_folders.iter())
                                     .any(|folders| folders.contains(path)),
                                 count: &count,
@@ -635,7 +637,7 @@ impl Vcs {
                             let file = &review.files[*index];
 
                             RequestPanelRow::File {
-                                name: folder_and_name(&file.file.path).1,
+                                name: shown_name(folder_and_name(&file.file.path).1.as_bytes()),
                                 status: file.file.status,
                                 lines: file.lines,
                             }

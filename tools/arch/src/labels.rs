@@ -49,7 +49,7 @@ const RAW_NAMES: &[&str] = &["error", "error_output", "failure", "log", "stderr"
 const REASON_FIELDS: &[&str] = &["error", "failure", "reason"];
 
 /// Исходники каталога без того, что нужно только тестам.
-fn sources(root: &Path, directory: &str) -> Result<Vec<(String, syn::File)>, String> {
+pub(crate) fn sources(root: &Path, directory: &str) -> Result<Vec<(String, syn::File)>, String> {
     let mut sources = Vec::new();
     read_sources(
         &root.join(directory),

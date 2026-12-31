@@ -4,7 +4,7 @@
 use pepe_lib::infra::{failure::Failure, util::name};
 use std::path::{Path, PathBuf};
 
-use pepe_core::{FileEncoding, IndentationLayer};
+use pepe_core::{FileEncoding, IndentationLayer, visible_path};
 use pepe_ui::{
     draw::parts::StatusSlot,
     text::{Phrase, UiText, shown, t},
@@ -48,13 +48,11 @@ fn read_in_encoding(
 ) -> Result<RereadFile, Failure> {
     let (buffer, stamp) = system
         .read(path, Some(encoding))
-        .map_err(|error| Failure::from(error).of(Phrase::OfFile(shown(path.display()))))?;
+        .map_err(|error| Failure::from(error).of(Phrase::OfFile(shown(visible_path(path)))))?;
     if buffer.encoding().without_bom() != encoding {
-        let (path, encoding) = (&path.display(), &encoding.name());
-
         return Err(Phrase::NotReadIn {
-            path: shown(path),
-            encoding: shown(encoding),
+            path: shown(visible_path(path)),
+            encoding: shown(encoding.name()),
         }
         .into());
     }
@@ -329,7 +327,7 @@ impl Disk {
         if !buffer.is_supported() {
             return cx.tell(
                 UiText::RereadInEncoding,
-                Phrase::NoLongerText(shown(path.display())),
+                Phrase::NoLongerText(shown(visible_path(&path))),
             );
         }
         cx.send(TextsMsg::Reload {

@@ -19,6 +19,7 @@ use crate::{
     keys::{KeyAction, KeyName, Mods, Shortcut, ShortcutLabels},
     text::{UiText, t},
 };
+use pepe_core::ShownName;
 
 /// Размеры места: от одного пикселя до просторного.
 const LENGTHS: [usize; 9] = [1, 20, 60, 90, 130, 200, 300, 450, 800];
@@ -118,15 +119,15 @@ fn stub_of_an_lfs_file_fits_a_low_pane() {
 #[test]
 fn header_of_a_comparison_fits_a_narrow_pane() {
     let header = DiffHeader {
-        dir: "src/очень/длинная/директория/",
-        name: "сравнение.rs",
+        dir: ShownName::plain("src/очень/длинная/директория/"),
+        name: ShownName::plain("сравнение.rs"),
         lines: (1200, 34),
         position: "1 / 2",
         is_split: Some(false),
         note: "правка заголовка",
         button: None,
     };
-    let texts = [header.name, "+1200", "-34", header.note];
+    let texts = [&header.name.text, "+1200", "-34", header.note];
     let sizes = LENGTHS[4..].iter().chain(&[1200]).map(|&width| (width, 36));
     fits_everywhere(sizes, &texts, |painter, size| {
         let layout = DiffHeaderLayout::new(painter, &header, size.0 as f32);

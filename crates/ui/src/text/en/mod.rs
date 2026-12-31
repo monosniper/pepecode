@@ -134,7 +134,8 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::Replace => "Replace",
         UiText::Skip => "Skip",
         UiText::KeepBoth => "Keep Both",
-        UiText::NameNotUtf8 => "Replace the characters that aren't valid UTF-8",
+        UiText::NameHasEscapes => "Replace the backslash escapes with other characters",
+        UiText::PathNotUtf8 => "The path isn't valid UTF-8 and can't be stored in settings",
         UiText::ChangedFilesUnknown => "Couldn't get the list of changed files: git didn't respond",
         UiText::CopyNotWritten => {
             "Couldn't write the recovery copy: until the file is saved, the changes exist only in this window"

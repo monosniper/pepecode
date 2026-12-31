@@ -1,5 +1,6 @@
 //! Запись и чтение сеанса, места закрытых файлов, аварийная копия после сбоя.
 
+use pepe_core::visible_path;
 use pepe_lib::{
     editor::split_tree::{PaneId, Side, SplitTree},
     files::untitled::{free_untitled_path, is_untitled},
@@ -509,7 +510,7 @@ impl Session {
         let RescuedFiles { files, unreadable } = rescued_files;
         if !unreadable.is_empty() {
             let paths: Vec<String> =
-                (unreadable.iter().map(|copy| copy.display().to_string())).collect();
+                (unreadable.iter().map(|copy| visible_path(copy).into_text())).collect();
             let message = Phrase::RescueUnreadable(shown(paths.join(", ")));
             cx.tell_failure(UiText::WorkOpening, message);
         }

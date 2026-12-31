@@ -7,6 +7,7 @@ use std::cmp::Reverse;
 use pepe_core::{
     Command, Snapshot, TextPosition,
     diff::{LineChange, line_changes},
+    visible_path,
 };
 use pepe_lib::infra::failure::Failure;
 use pepe_ui::text::{Phrase, UiText, shown};
@@ -152,7 +153,7 @@ impl RecordedFile {
         let (buffer, stamp) = match system.read(&path, None) {
             Ok(read) => read,
             Err(error) => {
-                let failure = Failure::from(error).of(Phrase::NotRead(shown(path.display())));
+                let failure = Failure::from(error).of(Phrase::NotRead(shown(visible_path(&path))));
 
                 return RestoredFile::Failed(failure);
             }
@@ -292,7 +293,7 @@ impl SymbolRename {
 
 /// Имена в файле `path` изменены после переименования, и `count` из них не вернуть.
 fn names_edited(path: &std::path::Path, count: usize) -> Failure {
-    let path = shown(path.display());
+    let path = shown(visible_path(path));
 
     Phrase::NamesEdited { path, count }.into()
 }

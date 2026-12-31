@@ -2,11 +2,12 @@
 //! не читает.
 
 use std::{
-    borrow::Cow,
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
 };
+
+use crate::{ShownName, visible_path};
 
 /// Запись каталога, прочитанная с диска.
 #[derive(Debug)]
@@ -26,10 +27,8 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn name(&self) -> Cow<'_, str> {
-        self.path
-            .file_name()
-            .map_or(Cow::Borrowed(""), |name| name.to_string_lossy())
+    pub fn name(&self) -> ShownName<'_> {
+        visible_path(self.path.file_name().unwrap_or_default())
     }
 }
 
@@ -217,8 +216,9 @@ impl Tree {
 
             (index + 1, self.nodes[index].depth + 1)
         };
-        entries
-            .sort_by_cached_key(|entry| (!entry.dir, entry.name.to_string_lossy().to_lowercase()));
+        entries.sort_by_cached_key(|entry| {
+            (!entry.dir, visible_path(&entry.name).text.to_lowercase())
+        });
         let end = self.subtree_end(start, depth);
         let old_nodes: Vec<Node> = self.nodes.drain(start..end).collect();
         let open_nodes = old_nodes
@@ -433,7 +433,7 @@ mod tests {
     fn marked_names(tree: &Tree) -> Vec<String> {
         tree.marked_nodes()
             .iter()
-            .map(|node| node.name().into())
+            .map(|node| node.name().into_text())
             .collect()
     }
 

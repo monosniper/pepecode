@@ -14,7 +14,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::Snapshot;
+use pepe_core::{Snapshot, visible_path};
 use pepe_lib::infra::failure::Failure;
 use pepe_ui::{
     draw::parts::Tone,
@@ -191,7 +191,7 @@ fn choices(
 
 impl ComputeView<FileQuestion> for DiskConflict {
     fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> FileQuestionView {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = visible_path(path.file_name().unwrap_or_default());
         let is_deleted = self.disk_stamp.is_none();
         let is_read_only = matches!(self.cause, ConflictCause::ReadOnly { .. });
         let title = match is_deleted {
@@ -211,7 +211,7 @@ impl ComputeView<FileQuestion> for DiskConflict {
 
         FileQuestionView {
             title: t(title).into(),
-            name: name.into_owned(),
+            name: name.into_text(),
             text: t(text).into(),
             options: choices.iter().map(|(_, label)| t(*label).into()).collect(),
             primary: choices.len() - 1,
@@ -468,7 +468,7 @@ impl Disk {
                 }
                 Answer::Fresh(Err(error)) => summary.errors.push(error),
                 Answer::Cached(_) | Answer::Failed => {
-                    let file = Phrase::OfFile(shown(path.display()));
+                    let file = Phrase::OfFile(shown(visible_path(path)));
                     let failure = Failure::from(UiText::InternalError).of(file);
                     summary.errors.push(failure);
                 }

@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use pepe_core::visible_path;
+
 use super::{FilledButton, Painter, list::RowBackground};
 use crate::{
     draw::{
@@ -186,9 +188,10 @@ impl WelcomeLayout {
                 let forget_button = self.forget_button(painter, *rect);
                 painter.row_button(Icon::X, forget_button, (row_colors.fill, is_forget_hovered));
             }
-            let name = path
-                .file_name()
-                .map_or_else(|| label.clone(), |name| name.to_string_lossy().into_owned());
+            let name = match path.file_name() {
+                Some(name) => visible_path(name).text,
+                None => label.into(),
+            };
             let text_right = left + self.edges.1 - self.edges.0 - (16.0 + ROW_BUTTON_ROOM) * scale;
             for (run, offset, color) in [
                 ((Face::Strong, &*name), 7.0, theme.text),

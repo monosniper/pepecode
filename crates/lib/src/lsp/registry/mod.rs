@@ -5,6 +5,7 @@
 
 mod install;
 
+use pepe_core::visible_path;
 use std::{
     ffi::OsString,
     fmt,
@@ -364,7 +365,7 @@ impl ServerEntry {
                 false => expand_home(word, home),
             };
             if word.contains("{dir}") && !file_exists(Path::new(&path)) {
-                return Err(Phrase::NoProgram(shown(path.display())).into());
+                return Err(Phrase::NoProgram(shown(visible_path(&path))).into());
             }
             command.push(path);
         }

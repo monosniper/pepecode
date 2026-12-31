@@ -16,6 +16,7 @@ use msg::{AwaitedFormat, FormattingMsg, ProgramAnswer};
 use pepe_core::{
     Command,
     diff::{TextEdits, text_edits},
+    visible_path,
 };
 use pepe_lib::{
     format::{self, FormatError, FormatJob, FormatSource},
@@ -467,7 +468,7 @@ impl Formatting {
         let shown_program = root.and_then(|root| program.strip_prefix(root).ok());
         let question = PopupQuestion {
             title: t(UiText::ProjectProgramTitle).into(),
-            name: shown_program.unwrap_or(program).display().to_string(),
+            name: visible_path(shown_program.unwrap_or(program)).into_text(),
             text: t(UiText::ProjectProgramText).into(),
             options: vec![
                 QuestionOption::new(t(UiText::ProjectProgramRefuse)),

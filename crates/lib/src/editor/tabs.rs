@@ -14,7 +14,7 @@ use pepe_ui::{
 };
 
 use super::{caret_tracking::reveal, split_tree::Side};
-use crate::infra::util;
+use crate::{files::untitled::untitled_title, infra::util, platform::shell::copied_path};
 
 /// Сколько рядов занимают вкладки с ширинами `tab_widths` в полосе `strip`.
 pub fn tab_row_count(strip: TabStrip, tab_widths: &[f32]) -> usize {
@@ -95,11 +95,16 @@ impl PathForm {
         }
     }
 
+    /// Путь, готовый для вставки: путь не в UTF-8 записан так, как его понимает командная
+    /// оболочка.
     pub fn format(self, path: &Path, root: &Path) -> String {
         match self {
-            Self::Full => path.display().to_string(),
-            Self::FromRoot => util::relative(path, root).display().to_string(),
-            Self::Name => util::name(path),
+            Self::Full => copied_path(path),
+            Self::FromRoot => copied_path(util::relative(path, root)),
+            Self::Name => match untitled_title(path) {
+                Some(title) => title,
+                None => copied_path(path.file_name().unwrap_or(path.as_os_str()).as_ref()),
+            },
         }
     }
 }

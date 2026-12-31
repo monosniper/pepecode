@@ -318,7 +318,8 @@ impl Search {
             .map_or("", |scope| scope.directory_field.text());
         let ancestors = Path::new(typed_path.trim_matches('/')).ancestors().skip(1);
         let mut folders: BTreeSet<String> = ancestors
-            .map(|path| path.to_string_lossy().into_owned())
+            .filter_map(|path| path.to_str())
+            .map(str::to_owned)
             .collect();
         folders.insert(String::new());
 

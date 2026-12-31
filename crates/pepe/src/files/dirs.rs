@@ -9,7 +9,7 @@ use crate::{
     },
     file_ops::view::NameField,
 };
-use pepe_core::DiskEntry;
+use pepe_core::{DiskEntry, visible_path};
 use pepe_lib::infra::failure::Failure;
 use pepe_ui::text::{Phrase, UiText, shown};
 use std::{
@@ -26,7 +26,7 @@ impl Files {
             let entries = system.list_dir(&listed_dir);
 
             entries.map_err(|error| {
-                Failure::from(error).of(Phrase::OfFile(shown(listed_dir.display())))
+                Failure::from(error).of(Phrase::OfFile(shown(visible_path(&listed_dir))))
             })
         });
         let query = query.in_slot(RequestSlot::for_file("dir", &dir));

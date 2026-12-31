@@ -2,7 +2,10 @@
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
+use pepe_lib::infra::util::shown_file_name;
+
 use pepe_core::{
+    ShownName,
     diff::{Lines, MergeKind},
     merge_result::{ConflictState, MergeSide},
 };
@@ -195,12 +198,12 @@ impl MergeWindow {
         run: impl FnOnce(&MergeView) -> R,
     ) -> R {
         let file = &self.files[self.shown_index];
-        let notes: Vec<(String, String)> = (self.files.iter())
-            .map(|file| (name(&file.path), file_note(file)))
+        let notes: Vec<(ShownName, String)> = (self.files.iter())
+            .map(|file| (shown_file_name(&file.path), file_note(file)))
             .collect();
         let tabs: Vec<MergeTab> = (self.files.iter().zip(&notes))
             .map(|(file, (name, note))| MergeTab {
-                name,
+                name: name.borrowed(),
                 note,
                 is_solved: file.is_solved,
             })

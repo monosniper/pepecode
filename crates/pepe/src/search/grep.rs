@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{SearchFlags, TextPosition};
+use pepe_core::{SearchFlags, TextPosition, visible_path};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use pepe_lib::{
@@ -272,9 +272,9 @@ impl Search {
         };
         let text = line.query_field.text().to_owned();
         let mask = scope.mask.as_ref().map_or("", |mask| mask.text());
-        let (root_name, flags) = (root.display(), line.flags);
+        let flags = line.flags;
         let cache_key = format!(
-            "{root_name} {flags:?} {:?} {} {mask:?} {text}",
+            "{root:?} {flags:?} {:?} {} {mask:?} {text}",
             scope.directory, scope.has_vendor
         );
         let project_query = system::ProjectQuery {
@@ -651,7 +651,7 @@ impl Search {
             let mut is_listed = false;
             for line in &mut grep.lines {
                 if let Some(path) = path_after_move(&line.path, old, new) {
-                    line.name = relative(&path, &root).to_string_lossy().into_owned();
+                    line.name = visible_path(relative(&path, &root)).into_text();
                     line.path = path;
                     is_listed = true;
                 }

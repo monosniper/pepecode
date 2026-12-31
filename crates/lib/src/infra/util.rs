@@ -6,6 +6,8 @@ use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
+use pepe_core::{ShownName, visible_path};
+
 use crate::{
     files::untitled::untitled_title,
     infra::failure::Failure,
@@ -37,20 +39,22 @@ pub fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
 
 /// Имя файла `path` для показа, а у безымянного текста - его название. У пути без имени (корень) -
 /// весь путь.
-pub fn name(path: &Path) -> String {
-    if let Some(title) = untitled_title(path) {
-        return title;
+pub fn shown_file_name(path: &Path) -> ShownName<'_> {
+    match untitled_title(path) {
+        Some(title) => ShownName::plain(title),
+        None => visible_path(path.file_name().unwrap_or(path.as_os_str())),
     }
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
+}
+
+/// Текст имени `shown_file_name`.
+pub fn name(path: &Path) -> String {
+    shown_file_name(path).into_text()
 }
 
 /// Директория файла `path` от корня проекта `root` для показа. Для файла в самом корне - пустая строка.
 pub fn folder(path: &Path, root: &Path) -> String {
     (path.parent())
-        .map(|dir| relative(dir, root).display().to_string())
+        .map(|dir| visible_path(relative(dir, root)).into_text())
         .unwrap_or_default()
 }
 
@@ -61,7 +65,7 @@ pub fn display_path(path: &Path, root: &Path, home: &Path) -> String {
         return title;
     }
     match path.strip_prefix(root) {
-        Ok(rest) => rest.display().to_string(),
+        Ok(rest) => visible_path(rest).into_text(),
         Err(_) => crate::infra::dirs::shorten_home(path, home),
     }
 }

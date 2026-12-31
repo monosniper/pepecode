@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use pepe_core::Snapshot;
+use pepe_core::{Snapshot, visible_path};
 use pepe_lib::{
     files::untitled::{is_untitled, suggested_name},
     infra::failure::Failure,
@@ -131,7 +131,7 @@ impl Disk {
         };
         let is_edited = cx.read::<Text>(&target).is_some_and(|text| text.is_dirty);
         if target != source && is_edited {
-            let message = Phrase::TargetIsEdited(shown(target.display()));
+            let message = Phrase::TargetIsEdited(shown(visible_path(&target)));
             cx.tell_failure(UiText::SaveAsDots, message);
 
             return self.cancel_save_as(cx);

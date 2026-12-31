@@ -625,6 +625,19 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "pub(super) frame: Rect",
         "Н11:2",
     ),
+    // Правило 13: имя файла показано мимо `shown_name`.
+    (
+        "src/system/mod.rs",
+        "pub trait System {}",
+        "fn title(root: &Path) -> String { root.to_string_lossy().into_owned() }",
+        "Н13:2",
+    ),
+    (
+        "../ui/src/draw/parts/modal.rs",
+        "fn width(&self) -> f32 { 0.0 }\n}\nimpl",
+        "fn width(&self) -> f32 { log!(\"{}\", a.display()); self.name.display(); 0.0 }\n}\nimpl",
+        "Н13:4",
+    ),
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),
     (
         "src/registry.rs",

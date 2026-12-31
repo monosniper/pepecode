@@ -1758,32 +1758,34 @@ fn name_field_and_its_error_at_the_bottom_are_in_sight() {
     });
 }
 
-/// Имя файла не в UTF-8: Enter без правки оставляет его прежним, знаки-замены в новое имя не
-/// попадают, а целиком набранное имя принимается.
+/// Имя, в котором не все знаки видны: Enter без правки оставляет его прежним, записи знаков в новое
+/// имя не попадают, а целиком набранное имя принимается.
 #[test]
-fn name_not_in_utf8_is_not_spoiled_by_a_rename() {
+fn name_with_invisible_signs_is_not_spoiled_by_a_rename() {
     use std::os::unix::ffi::OsStrExt;
-    let old_name = std::ffi::OsStr::from_bytes(b"\xff.txt");
-    in_both_orders(&[], |h| {
-        fs::write(h.path("").join(old_name), "текст").unwrap();
-        h.watched(&["\u{fffd}.txt"]);
-        h.return_to_window();
-        h.settle();
-        let is_there = |h: &Harness| h.path("").join(old_name).exists();
-        press_key(h, "Alt+1");
-        press_key(h, "Home");
-        press_key(h, "Shift+F6");
-        press_key(h, "Enter");
-        assert!(is_there(h) && h.see::<NameField>(&()).is_none());
-        press_key(h, "Shift+F6");
-        h.key("End");
-        enter_name(h, "2");
-        assert_eq!(name_error(h), Some(t(UiText::NameNotUtf8)));
-        assert!(is_there(h));
-        h.key("Ctrl+A");
-        enter_name(h, "новое.txt");
-        assert!(exists(h, "новое.txt") && !is_there(h));
-    });
+    for old_name in [&b"\xff.txt"[..], b"a\nb.txt"] {
+        let old_name = std::ffi::OsStr::from_bytes(old_name);
+        in_both_orders(&[], |h| {
+            fs::write(h.path("").join(old_name), "текст").unwrap();
+            h.watched(&["\u{fffd}.txt"]);
+            h.return_to_window();
+            h.settle();
+            let is_there = |h: &Harness| h.path("").join(old_name).exists();
+            press_key(h, "Alt+1");
+            press_key(h, "Home");
+            press_key(h, "Shift+F6");
+            press_key(h, "Enter");
+            assert!(is_there(h) && h.see::<NameField>(&()).is_none());
+            press_key(h, "Shift+F6");
+            h.key("End");
+            enter_name(h, "2");
+            assert_eq!(name_error(h), Some(t(UiText::NameHasEscapes)));
+            assert!(is_there(h));
+            h.key("Ctrl+A");
+            enter_name(h, "новое.txt");
+            assert!(exists(h, "новое.txt") && !is_there(h));
+        });
+    }
 }
 
 /// `FileOps` запаниковал, пока отмена идёт на диске: вторая рядом с ней не начинается, а итог первой

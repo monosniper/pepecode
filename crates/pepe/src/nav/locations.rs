@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::TextPosition;
+use pepe_core::{TextPosition, visible_path};
 use pepe_lib::{
     infra::util,
     lang::syntax::{edit_tracking::position_after_edit, snippets},
@@ -81,7 +81,7 @@ fn menu_items(locations: &[(PathBuf, TextPosition, Option<u64>)], root: &Path) -
         text: util::name(file),
         detail: format!(
             "{}:{}",
-            util::relative(file, root).display(),
+            visible_path(util::relative(file, root)),
             position.line + 1
         ),
         location: Some((file.clone(), position.line)),

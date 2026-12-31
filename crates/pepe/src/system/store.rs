@@ -7,7 +7,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use pepe_core::{Buffer, EditHistory, FileEncoding, Snapshot};
+use pepe_core::{Buffer, EditHistory, FileEncoding, Snapshot, visible_path};
 use pepe_lib::{
     files::disk::save,
     infra::{
@@ -104,7 +104,7 @@ pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Result<Option<Vec
         Err(error) => {
             log!("не прочитан {}: {error}", file.display());
 
-            Err(Phrase::NotRead(shown(file.display())).into())
+            Err(Phrase::NotRead(shown(visible_path(&file))).into())
         }
     }
 }
@@ -206,7 +206,7 @@ pub(crate) fn write_markdown_page(
                 writer.write_all(text.as_bytes())
             })
         })
-        .map_err(|error| Failure::from(error).of(Phrase::OfFile(shown(path.display()))))?;
+        .map_err(|error| Failure::from(error).of(Phrase::OfFile(shown(visible_path(&path)))))?;
 
     Ok(path)
 }

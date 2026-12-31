@@ -6,6 +6,7 @@ use crate::{
     draw::{Face, Fit, HAIRLINE_ALPHA, Icon, Rect, UiStyle},
     keys::KeyAction,
 };
+use pepe_core::ShownName;
 
 /// Размеры при масштабе 1: высота, поля слева и справа, промежуток, кнопки.
 const HEIGHT: f32 = 36.0;
@@ -16,8 +17,8 @@ const BUTTON: f32 = 24.0;
 
 pub struct DiffHeader<'a> {
     /// Директория от корня репозитория вместе с чертой после неё и имя файла.
-    pub dir: &'a str,
-    pub name: &'a str,
+    pub dir: ShownName<'a>,
+    pub name: ShownName<'a>,
     /// Сколько строк добавлено и удалено.
     pub lines: (usize, usize),
     /// "1 / 2"; пустая - изменений нет.
@@ -200,12 +201,12 @@ impl DiffHeaderLayout {
         let right = self.text_right;
         let row_of = |edges| (edges, 0, self.height);
         let room = |left: f32| (right - left).max(0.0);
-        let name = (Face::Mono, header.name);
-        let name_width = painter.width(name.0, name.1).min(room(left));
-        let dir = (Face::Mono, header.dir);
+        let name = (Face::Mono, &header.name);
+        let name_width = painter.width(name.0, &name.1.text).min(room(left));
+        let dir = (Face::Mono, &header.dir);
         let dir_row = row_of((left, right - name_width));
-        left += painter.write_row(dir, dir_row, Fit::CutStart, theme.dim);
-        left += painter.write_row(name, row_of((left, right)), Fit::CutEnd, theme.text);
+        left += painter.write_name(dir, dir_row, Fit::CutStart, theme.dim);
+        left += painter.write_name(name, row_of((left, right)), Fit::CutEnd, theme.text);
         left += painter.scaled(GAP);
         let (added, deleted) = header.lines;
         for (sign, count, color) in [('+', added, theme.added), ('-', deleted, theme.deleted)] {

@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pepe_core::visible_path;
+
 use pepe_lib::{
     infra::util::path_after_move,
     search::scope::{ANY_FILE, FileMask, InvalidMask, ScopeDirectory, SearchScope, directory_path},
@@ -114,10 +116,10 @@ impl ScopeFields {
     /// Надпись плашки; пустая - поиск не сужен.
     pub(super) fn summary(&self) -> String {
         let directory = self.scope_directory();
-        let path = (directory.as_ref()).map(|directory| directory.path.to_string_lossy());
+        let path = (directory.as_ref()).map(|directory| visible_path(&directory.path));
 
         Phrase::SearchScope {
-            directory: path.as_deref().map(|path| (path.into(), self.is_nested)),
+            directory: path.map(|path| (shown(path), self.is_nested)),
             mask: shown(self.active_mask()),
         }
         .to_string()
@@ -135,9 +137,12 @@ impl ScopeFields {
 
     /// Набрана не та директория, в которой искали: заменять ещё рано.
     pub(super) fn has_unchosen_directory(&self, root: &Path) -> bool {
-        let typed_path = directory_path(self.directory_field.text(), root);
+        let text = self.directory_field.text();
+        // Имя, в котором не все знаки видны, в поле записано не так, как на диске.
+        let is_chosen = text == visible_path(&self.directory).text
+            || directory_path(text, root).as_ref() == Some(&self.directory);
 
-        self.is_directory && typed_path.as_ref() != Some(&self.directory)
+        self.is_directory && !is_chosen
     }
 
     pub(super) fn view(&self) -> ScopeView<'_> {
@@ -160,7 +165,7 @@ impl ScopeFields {
     }
 
     fn set_directory(&mut self, directory: PathBuf) {
-        self.directory_field = Field::new(directory.to_string_lossy());
+        self.directory_field = Field::new(visible_path(&directory).text);
         self.directory_field.place(0, false);
         (self.directory, self.is_directory_wrong) = (directory, false);
     }

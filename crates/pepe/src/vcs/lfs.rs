@@ -1,6 +1,7 @@
 //! Файлы Git LFS: где в раскрытых директориях вместо содержимого лежат указатели и скачивание
 //! содержимого через очередь записи.
 
+use pepe_core::visible_path;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -80,7 +81,7 @@ fn run(
     observer: &Observer,
 ) -> WriteResult {
     let (Some(directory), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(Phrase::NotRegularFile(shown(path.display())).into());
+        return Err(Phrase::NotRegularFile(shown(visible_path(path))).into());
     };
     let arguments = ["rev-parse", "--show-toplevel", "--show-prefix"];
     let output = system.git(directory, &arguments, LOCAL_TIMEOUT)?;
@@ -247,7 +248,7 @@ impl Vcs {
         self.lfs_pulls.remove(path, cx);
         let log = match result {
             Ok(UserResult::Done { .. }) => {
-                let path = relative(path, &self.root).display();
+                let path = visible_path(relative(path, &self.root));
 
                 return cx.tell_done(UiText::WorkPullingLfs, Phrase::LfsPulled(shown(path)));
             }

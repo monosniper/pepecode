@@ -15,6 +15,8 @@ use std::{
     },
 };
 
+use pepe_core::visible_path;
+
 use pepe_lib::{
     infra::{clipboard::StopOutcome, log, panics},
     keymap::key_press::KeyPress,
@@ -89,7 +91,7 @@ fn title_of(root: &Path, app_id: &str, version: &AppVersion) -> String {
         (_, None) => "PepeCode dev".into(),
     };
     match root.file_name() {
-        Some(name) => format!("{} - {app}", name.to_string_lossy()),
+        Some(name) => format!("{} - {app}", visible_path(name)),
         None => app,
     }
 }

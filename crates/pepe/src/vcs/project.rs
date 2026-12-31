@@ -413,7 +413,7 @@ impl Vcs {
         }
         self.status_request += 1;
         let (request, root) = (self.status_request, self.root.clone());
-        let cache_key = format!("status {}", root.display());
+        let cache_key = format!("status {root:?}");
         let query = Query::new(WorkQueue::Git, move |system| {
             StatusAnswer(repository_status(system, &root).map(Arc::new))
         });

@@ -14,7 +14,7 @@ use std::{
     time::SystemTime,
 };
 
-use pepe_core::{FileEncoding, Snapshot};
+use pepe_core::{FileEncoding, Snapshot, visible_path};
 
 use crate::{
     config::settings::{self, SettingsScope, SettingsWrite},
@@ -551,8 +551,8 @@ fn rewrite(
             Err(_) => temporary,
         };
         let text = Phrase::FileSpoiled {
-            old_text: shown(backup.path().display()),
-            new_text: shown(new_text.display()),
+            old_text: shown(visible_path(backup.path())),
+            new_text: shown(visible_path(new_text)),
         };
 
         return Err(RewriteError::Spoiled(io::Error::other(Failure::new(

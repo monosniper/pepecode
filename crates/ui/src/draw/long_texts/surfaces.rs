@@ -7,7 +7,9 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::{Buffer, Command, DiskEntry, Editor, Tree, diff::LineChange};
+use pepe_core::{
+    Buffer, Command, DiskEntry, Editor, ShownName, Tree, diff::LineChange, shown_name,
+};
 
 use crate::{
     blame::Blame,
@@ -343,8 +345,8 @@ fn change_card(stage: &mut Stage, text: &str) {
 fn changes(stage: &mut Stage, text: &str) {
     let file = |status, note| {
         ChangeRow::File(ChangedFileRow {
-            name: text,
-            dir: text,
+            name: shown_name(text.as_bytes()),
+            dir: shown_name(text.as_bytes()),
             status,
             lines: (usize::MAX, usize::MAX),
             badge: text,
@@ -437,8 +439,8 @@ fn crumbs(stage: &mut Stage, text: &str) {
 fn diff_header(stage: &mut Stage, text: &str) {
     for (is_split, button) in [(Some(true), None), (None, Some(text))] {
         let header = DiffHeader {
-            dir: text,
-            name: text,
+            dir: shown_name(text.as_bytes()),
+            name: shown_name(text.as_bytes()),
             lines: (usize::MAX, usize::MAX),
             position: text,
             is_split,
@@ -879,7 +881,7 @@ fn document_page(stage: &mut Stage, text: &str) {
 
 fn merge(stage: &mut Stage, text: &str) {
     let tab = |is_solved| MergeTab {
-        name: text,
+        name: shown_name(text.as_bytes()),
         note: text,
         is_solved,
     };
@@ -1179,12 +1181,12 @@ fn request_commit(stage: &mut Stage, text: &str) {
 fn request_file(stage: &mut Stage, text: &str) {
     let rows = [
         RequestPanelRow::Folder {
-            path: text,
+            path: shown_name(text.as_bytes()),
             is_open: true,
             count: text,
         },
         RequestPanelRow::File {
-            name: text,
+            name: shown_name(text.as_bytes()),
             status: GitStatus::Modified,
             lines: (usize::MAX, usize::MAX),
         },
@@ -1644,7 +1646,7 @@ fn svg(stage: &mut Stage, text: &str) {
     stage.frame(|painter| painter.svg(window, (None, Some(text)), None));
 }
 
-fn tab<'a>(name: &'a str, rect: Rect, close_hovered: bool) -> Tab<'a> {
+fn tab<'a>(name: &'a ShownName<'a>, rect: Rect, close_hovered: bool) -> Tab<'a> {
     Tab {
         name,
         rect,
@@ -1667,7 +1669,8 @@ fn tab_ghost(stage: &mut Stage, text: &str) {
         width: tab_width(1000.0, ui).min(stage.window.0 as f32),
         height: stage.style.scale.size(30.0),
     };
-    stage.scrolled_frame(|painter| painter.tab_ghost(tab(text, rect, false)));
+    let name = shown_name(text.as_bytes());
+    stage.scrolled_frame(|painter| painter.tab_ghost(tab(&name, rect, false)));
 }
 
 fn table(stage: &mut Stage, text: &str) {
@@ -1700,6 +1703,7 @@ fn tabs(stage: &mut Stage, text: &str) {
     let name_width = stage.fonts.width(Face::Body, text, stage.style.scale);
     let rects = tab_rects(strip, &[tab_width(name_width, ui); 3]);
     let area = stage.area();
+    let name = shown_name(text.as_bytes());
     stage.scrolled_frame(|painter| {
         let tabs = rects.iter().map(|&(row, left, width)| {
             let rect = Rect {
@@ -1709,7 +1713,7 @@ fn tabs(stage: &mut Stage, text: &str) {
                 height: (28.0 * ui) as usize,
             };
 
-            tab(text, rect, true)
+            tab(&name, rect, true)
         });
         painter.tabs(area, &tabs.collect::<Vec<_>>(), true);
     });

@@ -4,6 +4,7 @@
 pub mod msg;
 pub mod view;
 
+use pepe_core::visible_path;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -472,7 +473,7 @@ impl Config {
         self.project_file.apply_count += 1;
         self.project_settings = settings;
         let project = cx.views().project().map(|root| {
-            let root = root.file_name().map(|name| name.to_string_lossy());
+            let root = root.file_name().map(|name| visible_path(name).into_text());
             let root = root.unwrap_or_default();
 
             ProjectSettingsView {
@@ -926,7 +927,9 @@ impl Config {
             match system.read_settings(&file) {
                 Ok(text) => Ok(Some(text)),
                 Err(error) if is_not_found(&error) => Ok(missing.clone()),
-                Err(error) => Err(Failure::from(error).of(Phrase::NotRead(shown(file.display())))),
+                Err(error) => {
+                    Err(Failure::from(error).of(Phrase::NotRead(shown(visible_path(&file)))))
+                }
             }
         });
         cx.query(query.in_slot(slots(scope).1), move |answer| {

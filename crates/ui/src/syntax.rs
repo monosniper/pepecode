@@ -215,6 +215,9 @@ pub const SCOPES: [(&str, u8); 75] = [
     ("markup.raw.block", STRING),
 ];
 
+/// Номер вида, которым красится экранирование.
+pub(crate) const ESCAPE: usize = 41;
+
 /// Имена захватов из правил грамматик, которых нет в Helix, и соответствующие им виды из `SCOPES`.
 const ALIASES: [(&str, &str); 7] = [
     ("property", "variable.other.member"),
@@ -310,6 +313,11 @@ mod tests {
     /// Строка с одним участком, конец которого - `mark`.
     fn line(mark: usize) -> LineSpans {
         Arc::from([(0, mark as u32, HighlightKind::Keyword)])
+    }
+
+    #[test]
+    fn escape_is_the_kind_of_escapes_in_code() {
+        assert_eq!(SCOPES[ESCAPE].0, "constant.character.escape");
     }
 
     #[test]

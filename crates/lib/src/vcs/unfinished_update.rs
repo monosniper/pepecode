@@ -2,6 +2,7 @@
 //! копии уже новая, а ветка и индекс прежние. Для git это правки пользователя, и повторить
 //! перемотку он отказывается.
 
+use pepe_core::visible_path;
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
 
 use crate::{
@@ -126,7 +127,7 @@ pub fn release_index(toplevel: &Path, git_dir: &Path) -> Result<(), Failure> {
     }
     match fs::remove_file(&lock) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
-            Err(Failure::from(error).of(Phrase::ShownPath(shown(lock.display()))))
+            Err(Failure::from(error).of(Phrase::ShownPath(shown(visible_path(&lock)))))
         }
         _ => Ok(()),
     }

@@ -6,6 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pepe_core::visible_path;
+
 use pepe_lib::{platform, updates::app_version::AppVersion};
 use pepe_ui::text::{Phrase, UiText, shown, t};
 
@@ -52,7 +54,7 @@ pub fn take_debug_flag(arguments: &mut Vec<OsString>) -> bool {
 /// Ответ на ключ `argument`, после которого редактор завершается: версия, справка или отказ.
 /// `None` - это не ключ, а путь.
 pub fn flag_answer(argument: Option<&OsStr>) -> Option<Result<String, LaunchError>> {
-    let argument = argument?.to_string_lossy();
+    let argument = visible_path(argument?).text;
     match &*argument {
         "--version" => Some(Ok(format!("pepe {}", AppVersion::current()))),
         "--help" => Some(Ok(
@@ -95,14 +97,14 @@ impl Launch {
         let mut review = LeftReview::Skip;
         if path.as_deref() == Some(Path::new(REQUEST_FLAG)) {
             let link = arguments.next().unwrap_or_default();
-            review = LeftReview::Link(link.to_string_lossy().into_owned());
+            review = LeftReview::Link(link.into_string().unwrap_or_default());
             path = arguments.next().map(PathBuf::from);
         }
         if let Some(extra) = arguments.next() {
             let message = t(UiText::OnePathOnly);
 
             return Err(LaunchError(
-                format!("pepe: {}: {message}", extra.display()),
+                format!("pepe: {}: {message}", visible_path(&extra)),
                 2,
             ));
         }
@@ -118,7 +120,7 @@ impl Launch {
                 review: LeftReview::Remembered,
             });
         };
-        let to_error = |error| LaunchError(format!("pepe: {}: {error}", path.display()), 1);
+        let to_error = |error| LaunchError(format!("pepe: {}: {error}", visible_path(&path)), 1);
         let path = fs::canonicalize(&path).map_err(to_error)?;
 
         if path.is_dir() {

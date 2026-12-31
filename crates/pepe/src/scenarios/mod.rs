@@ -60,6 +60,7 @@ mod look;
 mod menus;
 mod nav;
 mod notices;
+mod odd_names;
 mod pane_limits;
 mod pane_sideways;
 mod panics;

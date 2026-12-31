@@ -2,6 +2,7 @@
 //! ссылки программой по умолчанию (`open`), корзина и возврат из неё (`trash`), шрифты
 //! системы (`fontdb` из `cosmic-text`).
 
+use pepe_core::visible_path;
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -34,7 +35,7 @@ pub fn open(target: &OsStr) -> Result<(), Failure> {
 /// Убирает `path` в корзину; возвращает метку для `restore`, если корзина её даёт.
 pub fn trash(path: &Path) -> Result<Option<OsString>, Failure> {
     trash::delete(path)
-        .map_err(|error| Failure::new(Phrase::NotTrashed(shown(path.display())), error))?;
+        .map_err(|error| Failure::new(Phrase::NotTrashed(shown(visible_path(path))), error))?;
 
     // Метка - путь файла со сведениями об убранном; у только что убранного он самый новый.
     let modified = |id: &OsString| fs::metadata(id).and_then(|file| file.modified()).ok();

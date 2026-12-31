@@ -13,6 +13,7 @@ mod pdf;
 mod read;
 pub mod view;
 
+use pepe_core::visible_path;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -299,7 +300,7 @@ fn unreadable(path: &Path) -> UiText {
 }
 
 fn read_failure(path: &Path) -> Failure {
-    Phrase::ReadFailed(shown(path.display())).into()
+    Phrase::ReadFailed(shown(visible_path(path))).into()
 }
 
 /// Итог работы чтения. Если работа запаниковала, это ошибка "не прочитан".
@@ -394,8 +395,7 @@ impl Viewers {
             }) => {
                 let root = cx.read::<Project>(&());
                 let shown_path = root.map_or(&*target, |root| relative(&target, root));
-                let target = &shown_path.display();
-                let target = shown(target);
+                let target = shown(visible_path(shown_path));
                 match skipped_count {
                     0 => cx.tell_done(UiText::Unpack, Phrase::Unpacked(target)),
                     skipped_count => cx.tell_failure(

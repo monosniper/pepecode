@@ -20,7 +20,7 @@ use msg::{
     ClosedFile, PlaceKind, PlannedFile, PlannedPlace, PreparedRename, RecordedFile, RenamePlan,
     RenameRequest, RestoreRequest, SymbolRenameMsg,
 };
-use pepe_core::{Command, Snapshot, TextPosition};
+use pepe_core::{Command, Snapshot, TextPosition, visible_path};
 use pepe_lib::{
     diag::{fixes::edits_from_end, marks::chars},
     infra::failure::Failure,
@@ -722,7 +722,7 @@ impl SymbolRename {
             return;
         };
         let file = writes.files_to_write.remove(index);
-        let failure = |reason: Failure| reason.of(Phrase::OfFile(shown(path.display())));
+        let failure = |reason: Failure| reason.of(Phrase::OfFile(shown(visible_path(path))));
         match reply {
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Done(_))) => {
                 writes.files += 1;
@@ -751,7 +751,7 @@ impl SymbolRename {
                 writes.errors.push(failure(UiText::ReadOnlyFile.into()));
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Unencodable(character))) => {
-                let message = Phrase::Unencodable(shown(path.display()), character);
+                let message = Phrase::Unencodable(shown(visible_path(path)), character);
                 writes.errors.push(message.into());
             }
             Reply::Answered(DiskReply::ClosedFile(WriteResult::Failed(error))) => {
@@ -873,7 +873,7 @@ impl SymbolRename {
             return self.write_files(changed_files, cx);
         }
         let skipped_files = changed_files.iter().map(|file| {
-            let path = Phrase::OfFile(shown(file.path().display()));
+            let path = Phrase::OfFile(shown(visible_path(file.path())));
 
             Failure::from(UiText::ChangedOnDisk).of(path)
         });

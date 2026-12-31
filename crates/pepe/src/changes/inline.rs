@@ -9,8 +9,9 @@ use std::{
 };
 
 use pepe_core::{
-    Gap, Snapshot,
+    Gap, ShownName, Snapshot,
     diff::{LineChange, line_totals, old_line, unchanged_folds},
+    shown_name, split_file_name,
 };
 use pepe_ui::{
     draw::{
@@ -118,8 +119,8 @@ impl ComputeView<Place> for Header {
 
 /// Подписи шапки.
 struct HeaderText {
-    dir: String,
-    name: String,
+    dir: ShownName<'static>,
+    name: ShownName<'static>,
     lines: (usize, usize),
     position: String,
 }
@@ -127,8 +128,8 @@ struct HeaderText {
 impl HeaderText {
     fn header(&self) -> DiffHeader<'_> {
         DiffHeader {
-            dir: &self.dir,
-            name: &self.name,
+            dir: self.dir.borrowed(),
+            name: self.name.borrowed(),
             lines: self.lines,
             position: &self.position,
             is_split: None,
@@ -329,11 +330,8 @@ impl Changes {
     fn header_text(&self, path: &PathBuf, views: &ViewReader) -> Option<HeaderText> {
         let changes = &self.texts.get(path)?.changes;
         let worktree = &views.read::<OpenedRequest>(&())?.worktree;
-        let name = path
-            .strip_prefix(worktree)
-            .unwrap_or(path)
-            .to_string_lossy();
-        let (dir, name) = name.rsplit_once('/').unwrap_or(("", &name));
+        let name = path.strip_prefix(worktree).unwrap_or(path);
+        let (dir, name) = split_file_name(name.as_os_str().as_encoded_bytes());
         let line = views
             .read::<Caret>(path)
             .map_or(0, |caret| caret.position.line);
@@ -343,11 +341,8 @@ impl Changes {
             .unwrap_or(0);
 
         Some(HeaderText {
-            dir: match dir {
-                "" => String::new(),
-                dir => format!("{dir}/"),
-            },
-            name: name.to_owned(),
+            dir: shown_name(dir).into_owned(),
+            name: shown_name(name).into_owned(),
             lines: line_totals(changes),
             position: format!("{} / {}", index + 1, changes.len()),
         })

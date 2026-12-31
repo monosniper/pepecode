@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Snapshot, diff::line_changes};
+use pepe_core::{Buffer, Snapshot, diff::line_changes, shown_name, split_file_name};
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
@@ -173,8 +173,7 @@ impl History {
         now: Instant,
         hovered: Option<HistorySpot>,
     ) {
-        let name = Path::new(&self.subject.name).file_name();
-        let name = name.map(|name| name.to_string_lossy()).unwrap_or_default();
+        let name = shown_name(split_file_name(self.subject.name.as_bytes()).1);
         let (title, counter) = (
             self.title(),
             Phrase::CommitCount(self.rows.len()).to_string(),

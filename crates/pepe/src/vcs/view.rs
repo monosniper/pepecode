@@ -223,7 +223,7 @@ impl CommittedFile {
             commit,
             name,
         } = self.clone();
-        let question = format!("blame {commit} {}", toplevel.join(&name).display());
+        let question = format!("blame {commit} {:?}", toplevel.join(&name));
 
         Query::revalidating(
             WorkQueue::Git,

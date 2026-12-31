@@ -2,6 +2,8 @@
 //! строки списков, поле ввода. Состояние каждого - под указателем ли он, выбран ли - передаёт
 //! владелец области.
 
+use crate::theme::ROMAN;
+use pepe_core::ShownName;
 pub(crate) mod blame;
 pub(crate) mod branch_form;
 pub(crate) mod branches;
@@ -207,6 +209,31 @@ impl Painter<'_> {
         self.write(run, self.style.scale.row_frame(run.0, row), fit, color)
     }
 
+    /// То же, что `write_row`, для имени файла: записи знаков, которых в нём не видно, - цветом
+    /// экранирования.
+    pub fn write_name(
+        &mut self,
+        (face, name): (Face, &ShownName),
+        row: Row,
+        fit: Fit,
+        color: u32,
+    ) -> f32 {
+        if name.escapes.is_empty() {
+            return self.write_row((face, &name.text), row, fit, color);
+        }
+        let parts: Vec<(&str, bool)> = name.parts().collect();
+        let runs: Vec<Run> = parts.iter().map(|&(part, _)| (face, part)).collect();
+        let (theme, scale) = (&self.style.theme, self.style.scale);
+        let label = (self.fonts).label_runs(&runs, scale.row_frame(face, row), fit, scale);
+        self.out.text_runs(&label, |run| {
+            let is_escape = parts.get(run).is_some_and(|&(_, is_escape)| is_escape);
+
+            (if is_escape { theme.escape() } else { color }, ROMAN)
+        });
+
+        label.width()
+    }
+
     /// То же, что `write_row`, но текст стоит посередине между краями полосы.
     pub fn write_centered(&mut self, (face, text): Run, row: Row, color: u32) {
         let scale = self.style.scale;
@@ -275,9 +302,45 @@ impl Painter<'_> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use crate::draw::PixelRect;
+    use pepe_core::shown_name;
+
+    use super::*;
+    use crate::draw::{DEFAULT_STYLE, PixelRect};
 
     pub(in crate::draw) const SIZE: (usize, usize) = (420, 200);
+
+    /// Запись невидимого знака красится своим цветом и в укороченном имени, а обычное имя - одна
+    /// надпись.
+    #[test]
+    fn escapes_in_a_name_have_their_own_color() {
+        let (style, fonts) = (&DEFAULT_STYLE, &Fonts::new());
+        let (color, escape) = (style.theme.text, style.theme.escape());
+        let written = |name: &[u8], width: f32| -> Vec<(String, u32)> {
+            let mut out = DrawList::default();
+            let mut painter = Painter {
+                out: &mut out,
+                style,
+                fonts,
+            };
+            let row = ((0.0, width), 0, 24);
+            painter.write_name((Face::Body, &shown_name(name)), row, Fit::CutEnd, color);
+            let texts = out.texts().into_iter();
+
+            texts.map(|it| (it.text.to_owned(), it.color)).collect()
+        };
+        assert_eq!(
+            written(b"a\nb", 200.0),
+            [
+                ("a".into(), color),
+                ("\\n".into(), escape),
+                ("b".into(), color)
+            ]
+        );
+        assert_eq!(written(b"a\\nb", 200.0), [("a\\nb".into(), color)]);
+        let cut_name = written(b"\xff\xffxxxxxxxxxxxxxxxxxxxxxxxxx", 80.0);
+        assert_eq!(cut_name[0], (r"\xFF".into(), escape));
+        assert!(cut_name.last().is_some_and(|(text, _)| text.ends_with('…')));
+    }
 
     /// Окно размером `SIZE`.
     pub(super) fn window_area() -> PixelRect {

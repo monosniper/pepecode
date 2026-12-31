@@ -1,6 +1,7 @@
 //! Действия поля имени: ввод, отказ под полем, вставка, закрытие.
 
 use super::*;
+use pepe_core::visible_path;
 
 impl FileOps {
     pub(super) fn next_number(&mut self) -> u64 {
@@ -34,15 +35,17 @@ impl FileOps {
                 });
             }
             false => {
-                // Знаки, которых нет в UTF-8, поле показывает заменами: записанные в имя, они
+                // Знаки, которых в имени не видно, поле показывает записями: попав в имя, они
                 // испортили бы его.
                 let old_name = name_field.target.file_name().unwrap_or_default();
-                if old_name.to_str().is_none() && text.contains(char::REPLACEMENT_CHARACTER) {
-                    if old_name.to_string_lossy() == text {
-                        self.name_field.remove(&(), cx);
-                        return;
-                    }
-                    return self.show_refusal(number, UiText::NameNotUtf8.into(), cx);
+                let old_name = visible_path(old_name).into_owned();
+                if old_name.text == text {
+                    self.name_field.remove(&(), cx);
+                    return;
+                }
+                let mut escapes = old_name.parts().filter(|(_, is_escape)| *is_escape);
+                if escapes.any(|(escape, _)| text.contains(escape)) {
+                    return self.show_refusal(number, UiText::NameHasEscapes.into(), cx);
                 }
                 let (old, new) = (
                     name_field.target.clone(),

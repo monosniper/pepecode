@@ -1,6 +1,8 @@
 use crate::vcs::view::{BranchLabel, BranchLabelView, OpenedRequest};
 use std::{sync::Arc, time::Instant};
 
+use pepe_core::visible_path;
+
 use pepe_ui::{draw::PixelRect, picture::Picture};
 
 use pepe_ui::draw::title::{Heading, RequestHeading};
@@ -31,7 +33,7 @@ pub fn project_name(views: &ViewReader) -> String {
     };
     let name = root.file_name().unwrap_or(root.as_os_str());
 
-    name.to_string_lossy().into_owned()
+    visible_path(name).into_text()
 }
 
 /// Надписи заголовка: проект, ветка и открытый запрос на слияние.

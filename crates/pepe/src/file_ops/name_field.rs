@@ -3,6 +3,8 @@
 
 use std::{path::PathBuf, time::Instant};
 
+use pepe_core::visible_path;
+
 use pepe_lib::files::file_ops::stem;
 use pepe_ui::draw::{
     FieldLayout, Fonts, Rect, Scale,
@@ -57,7 +59,7 @@ impl NameFieldState {
     /// Поле с прежним именем, в котором выделено всё, кроме расширения.
     pub(super) fn rename(number: u64, path: PathBuf, is_dir: bool) -> Self {
         let file_name = path.file_name().unwrap_or_default();
-        let name = file_name.to_string_lossy();
+        let name = visible_path(file_name).text;
         let mut field = Field::new(name.clone());
         field.select(0, stem(&name, is_dir));
 

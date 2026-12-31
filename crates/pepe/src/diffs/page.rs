@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use pepe_core::{Command, diff::line_totals};
+use pepe_core::{Command, ShownName, diff::line_totals, shown_name, split_file_name};
 use pepe_lib::{
     editor::{list::scroll_lines, scroll::WheelInput},
     keymap::Gesture,
@@ -76,8 +76,8 @@ pub(super) struct Parts {
 
 /// Подписи шапки.
 struct HeaderText {
-    dir: String,
-    name: String,
+    dir: ShownName<'static>,
+    name: ShownName<'static>,
     lines: (usize, usize),
     position: String,
     /// Сообщение коммита.
@@ -91,27 +91,20 @@ impl HeaderText {
             let commit = history.selected().map(|it| &it.commit);
 
             return HeaderText {
-                dir: String::new(),
-                name: commit.map_or_else(String::new, |it| it.short_hash.clone()),
+                dir: ShownName::default(),
+                name: ShownName::plain(commit.map_or_else(String::new, |it| it.short_hash.clone())),
                 lines: (0, 0),
                 position: String::new(),
                 note: commit.map_or_else(String::new, |it| it.subject.clone()),
                 is_of_commit: commit.is_some(),
             };
         }
-        let path = &comparison.file.path;
-        let (dir, name) = path
-            .rsplit_once('/')
-            .map_or(("", &**path), |(dir, name)| (dir, name));
+        let (dir, name) = split_file_name(comparison.file.path.as_bytes());
         let count = comparison.change_count();
 
         HeaderText {
-            dir: if dir.is_empty() {
-                String::new()
-            } else {
-                format!("{dir}/")
-            },
-            name: name.to_owned(),
+            dir: shown_name(dir).into_owned(),
+            name: shown_name(name).into_owned(),
             lines: (comparison.texts()).map_or((0, 0), |texts| line_totals(&texts.changes)),
             position: match count {
                 0 => String::new(),
@@ -126,8 +119,8 @@ impl HeaderText {
         DiffHeader {
             note: &self.note,
             button: self.is_of_commit.then(|| t(UiText::OpenCommit)),
-            dir: &self.dir,
-            name: &self.name,
+            dir: self.dir.borrowed(),
+            name: self.name.borrowed(),
             lines: self.lines,
             position: &self.position,
             is_split: (comparison.history.is_none()).then_some(comparison.is_split),

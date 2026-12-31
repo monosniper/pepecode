@@ -1,5 +1,6 @@
 //! Вкладка-страница: оформленный Markdown на всё место с прокруткой и ссылками.
 
+use pepe_core::visible_path;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -247,7 +248,7 @@ impl Viewers {
                 tab.content = TabContent::Broken(error.clone());
                 cx.tell_failure(
                     UiText::WorkOpening,
-                    error.of(Phrase::OfFile(shown(path.display()))),
+                    error.of(Phrase::OfFile(shown(visible_path(path)))),
                 );
             }
         }

@@ -89,6 +89,10 @@ pub mod shell {
         path.as_os_str().to_owned()
     }
 
+    pub fn copied_path(path: &Path) -> String {
+        pepe_core::visible_path(path).into_text()
+    }
+
     pub fn quoted_home(home: &Path) -> String {
         home.to_string_lossy().into_owned()
     }

@@ -2,6 +2,7 @@
 //! (`~/.local/share/pepe/servers`) и возвращает команду запуска. Здесь же составляется команда
 //! установки для проверки окружения.
 
+use pepe_core::visible_path;
 use std::{
     env,
     ffi::OsStr,
@@ -131,7 +132,7 @@ fn install(
             dir.strip_prefix(servers)
                 .is_ok_and(|relative| relative != Path::new(""))
         })
-        .ok_or_else(|| Phrase::BadServerFolder(shown(dir.display())))?;
+        .ok_or_else(|| Phrase::BadServerFolder(shown(visible_path(dir))))?;
     let unfinished = unfinished_dir(&dir.with_file_name(name), UNFINISHED)?;
     let result = install_files(install, &unfinished, find_program).and_then(|()| {
         fs::rename(&unfinished, dir)

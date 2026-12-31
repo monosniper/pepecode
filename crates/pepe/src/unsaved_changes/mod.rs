@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pepe_core::visible_path;
+
 use pepe_lib::{files::untitled::is_untitled, infra::util::name};
 use pepe_ui::{
     draw::parts::Tone,
@@ -133,7 +135,7 @@ fn unsaved_request(is_exit: bool, files: &FileRevisions, asides: Vec<String>) ->
         true => UiText::SaveBeforeQuit,
         false => UiText::SaveBeforeClose,
     };
-    let checkbox = |path: &PathBuf| (path.to_string_lossy().into_owned(), true);
+    let checkbox = |path: &PathBuf| (visible_path(path).into_text(), true);
 
     PopupRequest::Question(PopupQuestion {
         title: t(title).into(),

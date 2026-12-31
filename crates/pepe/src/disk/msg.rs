@@ -3,7 +3,7 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot};
+use pepe_core::{Buffer, FileEncoding, IndentationLayer, Snapshot, visible_path};
 pub use pepe_lib::config::settings::SettingsWrite;
 use pepe_lib::infra::failure::Failure;
 use pepe_ui::{
@@ -286,7 +286,7 @@ pub enum SaveFailure {
 impl SaveFailure {
     /// Неудача записи файла `path`.
     pub fn of(&self, path: &Path) -> Failure {
-        let path = shown(path.display());
+        let path = shown(visible_path(path));
         match self {
             SaveFailure::ChangedOutside => Phrase::ChangedOutside(path).into(),
             SaveFailure::ReadOnly => Failure::from(UiText::ReadOnlyFile).of(Phrase::NotSaved(path)),

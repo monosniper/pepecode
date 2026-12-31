@@ -752,7 +752,7 @@
 @ disk/check.rs
 -                self.conflicts.remove(&path, cx);
                  if let Some(error) = error {
-                     let failure = error.of(Phrase::NotRead(shown(path.display())));
+                     let failure = error.of(Phrase::NotRead(shown(visible_path(&path))));
 
 # exec_and_disk.3.45 сброс Texts не снимает отложенное закрытие
 @ unsaved_changes/mod.rs

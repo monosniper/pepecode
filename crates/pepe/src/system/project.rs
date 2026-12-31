@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::{Query, SearchFlags};
+use pepe_core::{Query, SearchFlags, visible_path};
 use pepe_lib::{
     infra::{failure::Failure, util::relative},
     search::{
@@ -91,7 +91,7 @@ impl Replacement {
 
     /// Неудача `reason` с именем файла `path`.
     pub fn failure(&self, path: &Path, reason: Failure) -> Failure {
-        let name = shown(relative(path, &self.root).display());
+        let name = shown(visible_path(relative(path, &self.root)));
 
         reason.of(Phrase::OfFile(name))
     }
@@ -122,7 +122,7 @@ pub fn replace_in_file(
     result.map_err(|error| match error {
         ReplaceError::Changed => replacement.failure(path, UiText::ChangedMeanwhile.into()),
         ReplaceError::Unencodable(unencodable) => {
-            let name = relative(path, &replacement.root).display();
+            let name = visible_path(relative(path, &replacement.root));
 
             Phrase::Unencodable(shown(name), unencodable).into()
         }

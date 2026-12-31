@@ -1,7 +1,7 @@
 //! Окно "Слияние": свой текст, результат и их текст рядом. Результат рисует сам редактор, здесь -
 //! всё вокруг него и две крайние колонки.
 
-use pepe_core::merge_result::MergeSide;
+use pepe_core::{ShownName, merge_result::MergeSide};
 
 use super::{
     FilledButton, FilledButtonKind, GhostButton, Painter, RowState, button::narrowed,
@@ -56,7 +56,7 @@ pub enum MergeSpot {
 
 /// Файл в ряду наверху.
 pub struct MergeTab<'a> {
-    pub name: &'a str,
+    pub name: ShownName<'a>,
     pub note: &'a str,
     pub is_solved: bool,
 }
@@ -153,7 +153,7 @@ impl MergeLayout {
             } else {
                 0.0
             };
-            let name = painter.width(Face::Label, file.name) + scaled(GAP);
+            let name = painter.width(Face::Label, &file.name.text) + scaled(GAP);
             let width =
                 scaled(2.0 * GAP + 4.0) + icon + name + painter.width(Face::Small, file.note);
             let tab = Rect {
@@ -437,8 +437,8 @@ impl MergeView<'_> {
             let right = tab.right() - painter.scaled(8.0);
             let row_of = |edges| (edges, tab.top, tab.height);
             let name_row = row_of((left, right - note_width - painter.scaled(GAP)));
-            let name = (Face::Label, file.name);
-            left += painter.write_row(name, name_row, Fit::CutEnd, color) + painter.scaled(GAP);
+            let name = (Face::Label, &file.name);
+            left += painter.write_name(name, name_row, Fit::CutEnd, color) + painter.scaled(GAP);
             let note = (Face::Small, file.note);
             painter.write_row(note, row_of((left, right)), Fit::CutEnd, theme.dim);
         }

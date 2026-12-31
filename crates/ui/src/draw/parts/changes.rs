@@ -11,6 +11,7 @@ use crate::{
     keys::KeyAction,
     theme::Theme,
 };
+use pepe_core::ShownName;
 
 /// Размеры при масштабе 1: шапка группы и поля её строки, строка файла, кнопки строк, буква
 /// состояния и промежутки.
@@ -54,9 +55,9 @@ pub enum ChangeRow<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChangedFileRow<'a> {
-    pub name: &'a str,
+    pub name: ShownName<'a>,
     /// Директория от корня репозитория.
-    pub dir: &'a str,
+    pub dir: ShownName<'a>,
     pub status: GitStatus,
     /// Сколько строк добавлено и удалено.
     pub lines: (usize, usize),
@@ -573,7 +574,7 @@ impl ChangesLayout {
         }
         let (icon, icon_color) = match file.icon {
             Some(icon) => (icon, row_colors.faint),
-            None => painter.file_icon(file.name, row_colors.faint),
+            None => painter.file_icon(&file.name.text, row_colors.faint),
         };
         painter.icon(icon, Size::S16, (left, top, height), icon_color);
         let text_right = right - painter.scaled(DIR_GAP);
@@ -593,15 +594,15 @@ impl ChangesLayout {
             }
         };
         let row_of = |edges| (edges, top, height);
-        let name = (Face::Body, file.name);
+        let name = (Face::Body, &file.name);
         let name_width =
-            painter.write_row(name, row_of((name_left, text_right)), Fit::CutEnd, color);
+            painter.write_name(name, row_of((name_left, text_right)), Fit::CutEnd, color);
         let mut end = name_left + name_width;
         let dir_left = end + painter.scaled(DIR_GAP);
-        if !file.dir.is_empty() && text_right - dir_left > painter.scaled(LETTER) {
+        if !file.dir.text.is_empty() && text_right - dir_left > painter.scaled(LETTER) {
             let dir_row = row_of((dir_left, text_right));
-            let dir = (Face::Caption, file.dir);
-            end = dir_left + painter.write_row(dir, dir_row, Fit::CutStart, row_colors.faint);
+            let dir = (Face::Caption, &file.dir);
+            end = dir_left + painter.write_name(dir, dir_row, Fit::CutStart, row_colors.faint);
         }
         if file.status == GitStatus::Deleted {
             let thickness = scale.size(1.0);
@@ -735,8 +736,8 @@ mod tests {
 
     fn file<'a>(name: &'a str, dir: &'a str) -> ChangedFileRow<'a> {
         ChangedFileRow {
-            name,
-            dir,
+            name: ShownName::plain(name),
+            dir: ShownName::plain(dir),
             status: GitStatus::Modified,
             lines: (14, 2),
             badge: "",

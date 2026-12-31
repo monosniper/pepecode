@@ -2,9 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+use pepe_lib::infra::util::shown_file_name;
+
+use pepe_core::ShownName;
+
 use pepe_lib::{
     editor::tabs::{tab_row_count, tab_top},
-    infra::util::name,
     viewers::markdown_page::GitPage,
 };
 use pepe_ui::draw::{
@@ -19,15 +22,18 @@ use crate::exec::view::Point;
 use pepe_ui::text::t;
 
 /// Надпись вкладки: имя файла, а у вкладки git - её название.
-pub(super) fn tab_name(path: &Path) -> String {
-    GitPage::of(path).map_or_else(|| name(path), |page| t(page.title()).to_owned())
+pub(super) fn tab_name(path: &Path) -> ShownName<'_> {
+    GitPage::of(path).map_or_else(
+        || shown_file_name(path),
+        |page| ShownName::plain(t(page.title())),
+    )
 }
 
 /// Ширины вкладок файлов `paths`.
 fn tab_widths(paths: &[PathBuf], style: &UiStyle, fonts: &Fonts) -> Vec<f32> {
     let width = |path| {
         tab_width(
-            fonts.width(Face::Body, &tab_name(path), style.scale),
+            fonts.width(Face::Body, &tab_name(path).text, style.scale),
             style.scale.ui,
         )
     };

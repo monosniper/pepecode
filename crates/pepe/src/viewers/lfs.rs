@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use pepe_core::visible_path;
+
 use pepe_lib::{
     config::settings::quoted_path,
     infra::{
@@ -83,13 +85,13 @@ fn kind_of(path: &Path) -> (LfsKind, Icon) {
         ContentKind::Video => (LfsKind::Video, Icon::Film),
         ContentKind::Archive(_) => (LfsKind::Archive, Icon::Archive),
         kind => {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = visible_path(path.file_name().unwrap_or_default());
             let kind = match kind {
                 ContentKind::Pdf => LfsKind::Document,
                 _ => LfsKind::File,
             };
 
-            (kind, file_icon(&name))
+            (kind, file_icon(&name.text))
         }
     }
 }
@@ -242,7 +244,13 @@ impl Viewers {
     ) {
         match answer {
             Answer::Fresh(Ok(Some(path))) | Answer::Cached(Ok(Some(path))) => {
-                let path = quoted_path(&path.to_string_lossy());
+                // Настройки - текстовый файл: путь не в UTF-8 в нём стал бы другим.
+                let Some(path) = path.to_str().map(quoted_path) else {
+                    let failure = Failure::from(UiText::PathNotUtf8);
+                    let failure = failure.of(Phrase::OfFile(shown(visible_path(&path))));
+
+                    return cx.tell_failure(UiText::WorkPullingLfs, failure);
+                };
                 cx.send(ConfigMsg::Store(vec![(PROGRAM_SETTING.into(), Some(path))]));
             }
             Answer::Fresh(Err(error)) | Answer::Cached(Err(error)) => {

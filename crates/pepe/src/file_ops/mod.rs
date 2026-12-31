@@ -500,11 +500,10 @@ impl FileOps {
                 }
                 let mut changed_paths = Vec::new();
                 for (old, new) in &pairs {
-                    let (from, to) = (old.display(), new.display());
                     if copy {
-                        log!("скопирован {from} в {to}");
+                        log!("скопирован {} в {}", old.display(), new.display());
                     } else {
-                        log!("перенесён {from} в {to}");
+                        log!("перенесён {} в {}", old.display(), new.display());
                         let (old, new) = (old.clone(), new.clone());
                         changed_paths.push(old.clone());
                         cx.emit(FileOpsEvent::Moved { old, new });

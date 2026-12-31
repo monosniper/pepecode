@@ -142,7 +142,7 @@
 
 # status_bar.7.28 упавшее чтение файла молчит
 @ texts/files.rs
--                Err(Phrase::ReadFailed(shown(path.display())).into())
+-                Err(Phrase::ReadFailed(shown(visible_path(&path))).into())
 +                return
 
 # status_bar.7.29 нечитаемый файл назван при каждой проверке файлов на диске
@@ -154,7 +154,7 @@
 
 # status_bar.7.30 отказ взять с диска молчит
 @ disk/check.rs
-             let failure = error.clone().of(Phrase::OfFile(shown(path.display())));
+             let failure = error.clone().of(Phrase::OfFile(shown(visible_path(&path))));
 -            cx.tell_failure(UiText::WorkOpening, failure);
 +            let _ = failure;
 

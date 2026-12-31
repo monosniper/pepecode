@@ -10,6 +10,7 @@ use crate::{
     git_status::GitStatus,
     text::{UiText, t},
 };
+use pepe_core::ShownName;
 
 /// Размеры при масштабе 1: строка файла и директории, строка коммита с промежутком, поля, буква
 /// состояния, поле фильтра с отступами.
@@ -27,13 +28,13 @@ const FIELD_TEXT: f32 = 28.0;
 
 pub enum RequestPanelRow<'a> {
     Folder {
-        path: &'a str,
+        path: ShownName<'a>,
         is_open: bool,
         /// Сколько файлов; пустая - число не показано.
         count: &'a str,
     },
     File {
-        name: &'a str,
+        name: ShownName<'a>,
         status: GitStatus,
         lines: (usize, usize),
     },
@@ -140,7 +141,7 @@ impl Painter<'_> {
                 let count_row = row_of((text_left, right));
                 let count_left = self.row_aside((Face::Small, count), count_row, faint);
                 let row = row_of((text_left, count_left - self.scaled(PAD)));
-                self.write_row((Face::Body, path), row, Fit::CutEnd, theme.text);
+                self.write_name((Face::Body, path), row, Fit::CutEnd, theme.text);
             }
             RequestPanelRow::File {
                 name,
@@ -155,11 +156,11 @@ impl Painter<'_> {
                 let totals_right = letter_left - self.scaled(GAP);
                 let totals_left = self.line_totals(*lines, ((left, totals_right), top, height));
                 let icon_left = left + self.scaled(FILE_LEFT) - scale.icon(Size::S16);
-                let (icon, icon_color) = self.file_icon(name, faint);
+                let (icon, icon_color) = self.file_icon(&name.text, faint);
                 self.icon(icon, Size::S16, (icon_left, top, height), icon_color);
                 let name_left = left + self.scaled(FILE_LEFT + GAP);
                 let name_row = row_of((name_left, totals_left - self.scaled(PAD)));
-                let label_width = self.write_row((Face::Body, name), name_row, Fit::CutEnd, color);
+                let label_width = self.write_name((Face::Body, name), name_row, Fit::CutEnd, color);
                 if *status == GitStatus::Deleted {
                     let middle = top + height as i32 / 2;
                     let edges = (name_left, name_left + label_width);

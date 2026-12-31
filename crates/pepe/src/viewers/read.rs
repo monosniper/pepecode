@@ -8,6 +8,7 @@ use super::{
     pdf::{PdfTab, frame_in},
     read_failure, read_result, read_slot,
 };
+use pepe_core::visible_path;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -277,7 +278,7 @@ impl Viewers {
                 tab.content = TabContent::Broken(error.clone());
                 cx.tell_failure(
                     UiText::WorkOpening,
-                    error.of(Phrase::OfFile(shown(path.display()))),
+                    error.of(Phrase::OfFile(shown(visible_path(path)))),
                 );
             }
         }
@@ -304,7 +305,7 @@ impl Viewers {
         tab.content = TabContent::Frame(Some(error.clone()));
         cx.tell_failure(
             UiText::WorkOpening,
-            error.of(Phrase::OfFile(shown(path.display()))),
+            error.of(Phrase::OfFile(shown(visible_path(path)))),
         );
         let programs = vec!["ffprobe", "ffmpeg"];
         self.ask_for_program(path, (programs, Purpose::Video), AfterInstall::Reread, cx);
@@ -350,7 +351,7 @@ impl Viewers {
                 tab.content = TabContent::Broken(error.clone());
                 cx.tell_failure(
                     UiText::WorkOpening,
-                    error.of(Phrase::OfFile(shown(path.display()))),
+                    error.of(Phrase::OfFile(shown(visible_path(path)))),
                 );
             }
         }

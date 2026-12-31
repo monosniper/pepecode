@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use pepe_core::{shown_name, split_file_name};
+
 use pepe_lib::vcs::{
     status::{StatusEntry, SubmoduleCommits},
     submodules::{self, Submodule, short_hash},
@@ -160,11 +162,11 @@ impl Row {
                 button: group.button(),
             },
             Row::File(file) => {
-                let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+                let (dir, name) = split_file_name(file.path.as_bytes());
 
                 ChangeRow::File(ChangedFileRow {
-                    name,
-                    dir,
+                    name: shown_name(name),
+                    dir: shown_name(dir.strip_suffix(b"/").unwrap_or(dir)),
                     status: file.status,
                     lines: file.lines,
                     badge: match file.is_partial {

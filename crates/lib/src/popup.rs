@@ -175,7 +175,7 @@ mod tests {
 
     fn rows(checked: &[bool]) -> Vec<(String, bool)> {
         (files(checked).into_iter())
-            .map(|(path, is_checked)| (path.to_string_lossy().into_owned(), is_checked))
+            .map(|(path, is_checked)| (path.to_str().unwrap().to_owned(), is_checked))
             .collect()
     }
 

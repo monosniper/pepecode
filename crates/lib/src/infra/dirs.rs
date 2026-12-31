@@ -2,6 +2,8 @@
 
 use std::{ffi::OsString, path::Path};
 
+use pepe_core::visible_path;
+
 /// Хеш FNV-1a. Он не зависит от версии компилятора, поэтому им дополняются имена файлов и каталогов
 /// на диске.
 pub fn stable_hash(bytes: &[u8]) -> u64 {
@@ -43,8 +45,8 @@ pub fn expand_home_in_shell(command: &str, home: &Path) -> String {
 /// Записывает домашний каталог `home` в начале пути `path` как `~`.
 pub fn shorten_home(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
-        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
-        _ => path.display().to_string(),
+        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", visible_path(rest)),
+        _ => visible_path(path).into_text(),
     }
 }
 

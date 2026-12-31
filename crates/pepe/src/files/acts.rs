@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use pepe_core::visible_path;
+
 use pepe_lib::{editor::tabs::PathForm, infra::util::relative};
 use pepe_ui::{
     draw::parts::FilesHeaderSpot,
@@ -65,7 +67,7 @@ impl Files {
         let is_file = node.is_some_and(|it| !it.dir);
         let folder = node.filter(|it| it.dir);
         let labels = folder.map_or(Vec::new(), |node| {
-            let path = relative(&node.path, tree_state.tree.root()).to_string_lossy();
+            let path = visible_path(relative(&node.path, tree_state.tree.root()));
             let label = |action, title, detail: String| MenuLabel {
                 action,
                 title: t(title).into(),

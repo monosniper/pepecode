@@ -5,6 +5,7 @@ use super::{
     failure::{Failure, not_started},
     process_log::ProcessLog,
 };
+use pepe_core::visible_path;
 use std::{
     env,
     ffi::OsStr,
@@ -164,7 +165,7 @@ pub fn output(
     }
     let error_text = String::from_utf8_lossy(&error_output);
     let failure = Failure::new(
-        Phrase::ProgramFailed(shown(program.display())),
+        Phrase::ProgramFailed(shown(visible_path(program))),
         error_text.trim(),
     );
 
@@ -453,7 +454,7 @@ fn launch_unlogged(
     let (output, error_output) = (take_bytes(output), take_bytes(error_output));
     if is_overflow {
         return Err(Phrase::OutputOverMb {
-            program: shown(program.display()),
+            program: shown(visible_path(&program)),
             megabytes: max_output >> 20,
         }
         .into());
@@ -462,7 +463,7 @@ fn launch_unlogged(
         return Ok(None);
     }
     if let Some(error) = wait_error {
-        let program = shown(program.display());
+        let program = shown(visible_path(&program));
 
         return Err(Failure::from(error).of(Phrase::ExitUnknown(program)));
     }
@@ -491,7 +492,7 @@ pub fn call(
     input: Option<&str>,
     timeout: Duration,
 ) -> Result<String, Failure> {
-    let name = shown(program.as_ref().display());
+    let name = shown(visible_path(program.as_ref()));
 
     output_or_failure(name, run(program, arguments, directory, input, timeout)?)
 }

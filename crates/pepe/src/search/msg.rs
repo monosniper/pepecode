@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::TextPosition;
+use pepe_core::{TextPosition, visible_path};
 use pepe_lib::{infra::failure::Failure, lsp::Program, search::directories::ProjectDirectories};
 
 use crate::{
@@ -22,24 +22,23 @@ pub type SearchMatch = (usize, usize, usize);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListedNames {
     names: Vec<String>,
-    /// Настоящие пути тех, чьё имя не в UTF-8: показанное имя ведёт в никуда.
+    /// Настоящие пути тех, в чьём имени записаны особые знаки: показанное имя ведёт в никуда.
     unprintable: BTreeMap<String, PathBuf>,
 }
 
 impl ListedNames {
     pub(super) fn new(paths: Vec<PathBuf>) -> Self {
         let mut unprintable = BTreeMap::new();
-        let names = paths
-            .into_iter()
-            .map(|path| match path.into_os_string().into_string() {
-                Ok(name) => name,
-                Err(path) => {
-                    let name = path.to_string_lossy().into_owned();
-                    unprintable.insert(name.clone(), path.into());
+        let names = paths.into_iter().map(|path| {
+            let name = visible_path(&path);
+            let is_printable = name.escapes.is_empty();
+            let name = name.into_text();
+            if !is_printable {
+                unprintable.insert(name.clone(), path);
+            }
 
-                    name
-                }
-            });
+            name
+        });
 
         ListedNames {
             names: names.collect(),

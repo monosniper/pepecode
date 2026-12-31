@@ -198,11 +198,7 @@ pub(super) fn outline(subscription: &Subscription, text: &Snapshot) -> Query<Ser
     let params = serde_json::to_value(symbols_params(text.path()));
     let params = params.expect("типы протокола записываются в JSON");
     let dependency = DependsOn::File(text.path().to_owned());
-    let cache_key = format!(
-        "{} {}",
-        DocumentSymbolRequest::METHOD,
-        text.path().display()
-    );
+    let cache_key = format!("{} {:?}", DocumentSymbolRequest::METHOD, text.path());
     let text = text.clone();
     let parse_answer = move |result| {
         let response = lsp::parse::<DocumentSymbolRequest>(result).flatten();

@@ -8,6 +8,8 @@ use pepe_lib::{
 };
 use std::path::PathBuf;
 
+use pepe_core::visible_path;
+
 use pepe_ui::{
     draw::{
         layout,
@@ -60,7 +62,7 @@ impl ComputeView<StatusParts> for PanesState {
             None => {
                 let root = views.read::<Project>(&());
                 let path = root.map_or(&**file, |root| relative(file, root));
-                let names: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+                let names: Vec<_> = path.iter().map(|part| visible_path(part).text).collect();
 
                 Phrase::ShownPath(names.join(" / ").into())
             }

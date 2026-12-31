@@ -10,6 +10,10 @@ use std::{
     sync::Arc,
 };
 
+use std::path::Path;
+
+use pepe_lib::editor::tabs::PathForm;
+
 use pepe_lib::{
     lsp::registry::{self, ServerOverride},
     platform::requirements::{
@@ -501,7 +505,7 @@ impl Component for Requirements {
                     return;
                 };
                 let text = match &requirement.path {
-                    Some(path) => path.display().to_string(),
+                    Some(path) => PathForm::Full.format(path, Path::new("")),
                     None => requirement.install.clone(),
                 };
                 cx.tell_done(UiText::Install, Phrase::CopiedText(shown(&text)));

@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use pepe_core::visible_path;
+
 use pepe_lib::platform::environment::Kind;
 use pepe_ui::{
     draw::parts::{Control, SettingRow},
@@ -83,7 +85,7 @@ pub fn requirement_rows(
                 continue;
             }
             let detail = match &requirement.path {
-                Some(path) => path.display().to_string(),
+                Some(path) => visible_path(path).into_text(),
                 None => requirement.install.clone(),
             };
             let caption = format!("{} · {detail}", requirement.purpose);

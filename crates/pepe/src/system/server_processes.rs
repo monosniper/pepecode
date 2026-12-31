@@ -1,5 +1,6 @@
 //! Процессы серверов языка: запуск, обмен сообщениями по протоколу и остановка.
 
+use pepe_core::visible_path;
 use std::{
     collections::{BTreeMap, HashMap},
     io::BufReader,
@@ -260,7 +261,7 @@ fn check_program(start: &ServerStart) -> Result<(), Failure> {
         true => Ok(()),
         false => Err(program_failure(
             start,
-            Phrase::NoProgram(shown(program.display())).into(),
+            Phrase::NoProgram(shown(visible_path(&program))).into(),
         )),
     }
 }

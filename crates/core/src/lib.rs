@@ -10,6 +10,7 @@ mod encoding;
 mod indentation;
 pub mod merge_result;
 mod search;
+mod shown_name;
 mod tree;
 mod word;
 
@@ -26,5 +27,6 @@ pub use editor::{
 pub use encoding::{FileEncoding, decode, is_binary};
 pub use indentation::{INDENT_SIZES, IndentStyle, Indentation, IndentationLayer};
 pub use search::{PatternError, PatternErrorKind, Query, SearchFlags};
+pub use shown_name::{ShownName, shown_name, split_file_name, visible_path};
 pub use tree::{DiskEntry, Node, Tree};
 pub use word::{is_word, word_step_len};

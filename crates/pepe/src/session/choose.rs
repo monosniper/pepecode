@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::exec::view::{WorkRank, is_query_shown};
+use pepe_core::visible_path;
 
 impl Session {
     /// Открывает проект `root` в этом окне; о правках в прежнем спросит `UnsavedChanges`.
@@ -57,9 +58,7 @@ impl Session {
         let recent = self.recent().iter().filter(|(path, _)| Some(path) != root);
         let (mut items, roots): (Vec<_>, Vec<_>) = (recent.take(POPUP_ROWS - 1))
             .map(|(path, label)| {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
+                let name = path.file_name().map(|name| visible_path(name).into_text());
                 let item = Item {
                     text: name.unwrap_or_else(|| label.clone()),
                     detail: label.clone(),

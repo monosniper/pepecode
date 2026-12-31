@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use pepe_core::ShownName;
+
 use super::Painter;
 use crate::draw::{
     FILL_HOVER, Face, Fit, FloatingShape, Icon, Item, NameColors, PixelRect, Rect, Size,
@@ -15,7 +17,7 @@ use crate::draw::{
 /// Вкладка на своём месте в рядах.
 #[derive(Clone, Copy, Debug)]
 pub struct Tab<'a> {
-    pub name: &'a str,
+    pub name: &'a ShownName<'a>,
     pub rect: Rect,
     /// Есть несохранённые правки.
     pub is_dirty: bool,
@@ -246,7 +248,7 @@ impl Painter<'_> {
             let at = (center_x - half, (center_y - half).round() as i32);
             self.out.icon(Icon::X, Size::S12, at, color);
         }
-        let (icon, tint) = self.file_icon(tab.name, theme.dim);
+        let (icon, tint) = self.file_icon(&tab.name.text, theme.dim);
         let left = left + self.scaled(TAB_LEFT);
         self.icon(icon, Size::S16, (left, top, height), tint);
         let left = left + scale.icon(Size::S16) + self.scaled(GAP);
@@ -257,7 +259,7 @@ impl Painter<'_> {
             None => color,
         };
         let row = ((left, close_left - self.scaled(GAP)), top, height);
-        let name_width = self.write_row((Face::Body, tab.name), row, Fit::CutEnd, color);
+        let name_width = self.write_name((Face::Body, tab.name), row, Fit::CutEnd, color);
         // Имя файла с замечаниями подчёркнуто волной.
         if let Some(is_error) = tab.problem_is_error {
             let bottom = scale.centered(Face::Body, top, height) + scale.line(Face::Body) as i32;

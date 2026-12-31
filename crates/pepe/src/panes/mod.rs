@@ -18,7 +18,7 @@ use std::{
 
 use drag::{DraggedTab, PressedTab, TabShift};
 use msg::{PanesEvent, PanesMsg, TabOrder};
-use pepe_core::TextPosition;
+use pepe_core::{ShownName, TextPosition};
 use pepe_lib::{
     editor::{
         scroll::{WheelInput, wheel_of},
@@ -749,7 +749,7 @@ impl Component for Panes {
                 let shown_path = state.pane(*pane).and_then(|pane| pane.shown_path.as_ref());
                 let hovered_spot = views.hovered_spot(&tab_bar_area(*pane));
                 let tabs = self.visible_tabs(*pane, &tab_bar, now);
-                let names: Vec<String> = tabs
+                let names: Vec<ShownName> = tabs
                     .iter()
                     .map(|(_, path, _)| tab_bar_layout::tab_name(path))
                     .collect();

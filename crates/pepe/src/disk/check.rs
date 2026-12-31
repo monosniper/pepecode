@@ -20,7 +20,7 @@ use crate::{
         view::{Text, TextView},
     },
 };
-use pepe_core::IndentationLayer;
+use pepe_core::{IndentationLayer, visible_path};
 use std::{
     collections::BTreeSet,
     io,
@@ -275,7 +275,7 @@ impl Disk {
                 }
                 self.conflicts.remove(&path, cx);
                 if let Some(error) = error {
-                    let failure = error.of(Phrase::NotRead(shown(path.display())));
+                    let failure = error.of(Phrase::NotRead(shown(visible_path(&path))));
                     cx.tell_failure(UiText::WorkOpening, failure);
                 }
             }
@@ -310,7 +310,7 @@ impl Disk {
             DiskState::ForeignContent { buffer, stamp, .. }
                 if text.is_supported && !buffer.is_supported() && !buffer.is_pointer() =>
             {
-                let message = Phrase::NoLongerText(shown(path.display()));
+                let message = Phrase::NoLongerText(shown(visible_path(&path)));
                 self.unreadable.insert(path, stamp);
                 cx.tell(UiText::WorkOpening, message);
             }
@@ -392,7 +392,7 @@ impl Disk {
             error: Some(error), ..
         } = &disk_state
         {
-            let failure = error.clone().of(Phrase::OfFile(shown(path.display())));
+            let failure = error.clone().of(Phrase::OfFile(shown(visible_path(&path))));
             cx.tell_failure(UiText::WorkOpening, failure);
         }
         self.apply_disk_state(path, revision, disk_state, cx);

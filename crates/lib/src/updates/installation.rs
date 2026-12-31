@@ -1,6 +1,7 @@
 //! Установленные версии: каталог `versions`, в котором каждая лежит целиком в каталоге со своим
 //! номером, и команда `pepe` - ссылка на программу одной из них.
 
+use pepe_core::visible_path;
 use std::{
     fs::{self, File, TryLockError},
     io,
@@ -281,7 +282,7 @@ fn try_program(directory: &Path, version: &Version) -> Result<(), UpdateError> {
     match number {
         Some(Ok(number)) if number == *version => Ok(()),
         _ => {
-            let program = Phrase::ProgramFailed(shown(program.display()));
+            let program = Phrase::ProgramFailed(shown(visible_path(&program)));
 
             Err(UpdateError::DoesNotStart(Failure::new(
                 program,

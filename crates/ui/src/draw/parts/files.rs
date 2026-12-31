@@ -442,7 +442,7 @@ impl Painter<'_> {
                 }
                 (true, true) => (Icon::FolderOpen, theme.dim),
                 (true, false) => (Icon::Folder, theme.dim),
-                _ => self.file_icon(&name, theme.dim),
+                _ => self.file_icon(&name.text, theme.dim),
             };
             if node.dir && !is_missing {
                 let chevron = match node.open {
@@ -483,12 +483,14 @@ impl Painter<'_> {
             };
             let mut name_right = row_edges.1 - self.scaled(NAME_RIGHT);
             if let Some(node_mark) = node_mark {
-                let wanted = self.width(Face::Body, &name).min(self.scaled(MIN_NAME));
+                let wanted = self
+                    .width(Face::Body, &name.text)
+                    .min(self.scaled(MIN_NAME));
                 let place = ((text_left + wanted, name_right), (top, row_height));
                 name_right = self.node_mark(node_mark, place, faint);
             }
             let row = ((text_left, name_right), top, row_height);
-            let name_width = self.write_row((Face::Body, &name), row, Fit::CutEnd, color);
+            let name_width = self.write_name((Face::Body, &name), row, Fit::CutEnd, color);
             if let Some(error) = worst_problem_under(flagged, &node.path, node.dir) {
                 let name_top = scale.centered(Face::Body, top, row_height);
                 let bottom = name_top + scale.line(Face::Body) as i32;
