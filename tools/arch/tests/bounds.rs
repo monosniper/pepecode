@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use pepe_arch::{RULES, check, unused_elements};
+use pepe_arch::{RULES, check, unused_elements, unused_exceptions};
 
 /// Файлы от `crates/pepe` и, с `../`, соседних крейтов.
 const VALID_SOURCES: &[(&str, &str)] = &[
@@ -387,6 +387,24 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "name: u8) { impl TextsMsg { fn is_open(&self) { match self { _ => {} } } } }",
         "Н5:8",
     ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "&(it): &TextsMsg) { match it { _ => {} } }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { let whole @ (part, _) = (it, 0); match part { _ => {} } }",
+        "Н5:8",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "name: u8) { impl TextsMsg { fn same(it: &Self) { match it { _ => {} } } } }",
+        "Н5:8",
+    ),
     // Имя, названное заново, - уже не сообщение.
     (
         "src/texts/mod.rs",
@@ -754,4 +772,5 @@ fn repository_is_clean() {
     let errors = check(&root).unwrap().errors;
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(unused_elements(&root), Ok(Vec::new()));
+    assert_eq!(unused_exceptions(&root), Ok(Vec::new()));
 }

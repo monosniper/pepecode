@@ -92,6 +92,30 @@ const ALLOWED: &[(&str, &str, &str)] = &[
 
 /// Проверяет исходники всех крейтов в `crates/` дерева репозитория `root`.
 pub fn check(root: &Path, errors: &mut Vec<Finding>) -> Result<(), String> {
+    check_with(root, ALLOWED, errors)
+}
+
+/// Разрешения, которым в исходниках уже нечего разрешать: файл и имя.
+pub fn unused_exceptions(root: &Path) -> Result<Vec<String>, String> {
+    let mut errors = Vec::new();
+    check_with(root, &[], &mut errors)?;
+    let is_used = |file: &str, name: &str| {
+        (errors.iter()).any(|it| it.file == file && it.text.ends_with(&format!(": {name}")))
+    };
+    let unused = ALLOWED
+        .iter()
+        .filter(|(file, name, _)| !is_used(file, name));
+
+    Ok(unused
+        .map(|(file, name, _)| format!("{file}: {name}"))
+        .collect())
+}
+
+fn check_with(
+    root: &Path,
+    allowed: &[(&str, &str, &str)],
+    errors: &mut Vec<Finding>,
+) -> Result<(), String> {
     let mut sources = Vec::new();
     read_sources(&root.join("crates"), "crates/", &mut sources)?;
     sources.retain(|(path, _)| path.split('/').nth(2) == Some("src"));
@@ -110,7 +134,7 @@ pub fn check(root: &Path, errors: &mut Vec<Finding>) -> Result<(), String> {
         strip_tests(&mut syntax.items, is_test_only);
         let mut tokens = Vec::new();
         flatten_tokens(syntax.to_token_stream(), &mut tokens);
-        check_tokens(&path, &tokens, errors);
+        check_tokens(&path, &tokens, allowed, errors);
     }
 
     Ok(())
@@ -144,10 +168,15 @@ fn test_modules(path: &str, syntax: &syn::File) -> Vec<String> {
         .collect()
 }
 
-fn check_tokens(path: &str, tokens: &[(String, usize)], errors: &mut Vec<Finding>) {
+fn check_tokens(
+    path: &str,
+    tokens: &[(String, usize)],
+    allowed: &[(&str, &str, &str)],
+    errors: &mut Vec<Finding>,
+) {
     let mut report = |line: usize, name: &str| {
         let is_allowed =
-            (ALLOWED.iter()).any(|(file, allowed, _)| *file == path && *allowed == name);
+            (allowed.iter()).any(|(file, allowed, _)| *file == path && *allowed == name);
         if !is_allowed {
             let text = format!("системное вне слоя платформы: {name}");
             errors.push(Finding::new(RULE, path, line, text));

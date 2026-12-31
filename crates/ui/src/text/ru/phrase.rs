@@ -1123,7 +1123,8 @@ mod tests {
     /// Файл бывает и один: о нём не говорят во множественном числе.
     #[test]
     fn unfinished_update_does_not_count_the_file_as_many() {
-        for (count, start) in [(1, "в 1 файле"), (2, "в 2 файлах"), (5, "в 5 файлах")] {
+        for (count, start) in [(1, "в 1 файле"), (2, "в 2 файлах"), (5, "в 5 файлах")]
+        {
             let text = Phrase::UpdateHasEdits(count).to_string();
             assert!(text.contains(start) && !text.contains(" в них"), "{text}");
         }

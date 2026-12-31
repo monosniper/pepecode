@@ -67,7 +67,7 @@ pub(crate) fn sources(root: &Path, directory: &str) -> Result<Vec<(String, syn::
 pub fn check(root: &Path, errors: &mut Vec<Finding>) -> Result<(), String> {
     for (path, syntax) in sources(root, PEPE)? {
         if path.starts_with(&format!("{PEPE}/status/")) {
-            check_status_views(&path, &syntax, errors);
+            check_status_views(&path, &syntax, ALLOWED_VIEWS, errors);
         }
         check_raw_text(&path, &syntax, errors);
     }
@@ -88,6 +88,26 @@ pub fn check(root: &Path, errors: &mut Vec<Finding>) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Чужие виды, которые строке состояния разрешены, а она их уже не читает.
+pub fn unused_exceptions(root: &Path) -> Result<Vec<String>, String> {
+    let mut errors = Vec::new();
+    for (path, syntax) in sources(root, PEPE)? {
+        if path.starts_with(&format!("{PEPE}/status/")) {
+            check_status_views(&path, &syntax, &[], &mut errors);
+        }
+    }
+    let names = ALLOWED_VIEWS
+        .iter()
+        .map(|(module, name, _)| format!("{module}::{name}"));
+    let is_unused = |name: &String| {
+        !errors
+            .iter()
+            .any(|it| it.text.ends_with(&format!(" {name}")))
+    };
+
+    Ok(names.filter(is_unused).collect())
 }
 
 /// Пути, названные в файле: импорты и пути в коде, по частям и с номером строки.
@@ -132,7 +152,12 @@ impl<'ast> Visit<'ast> for Paths {
 }
 
 /// Правило 9: чужой вид - путь `crate::<компонент>::view::..`.
-fn check_status_views(path: &str, syntax: &syn::File, errors: &mut Vec<Finding>) {
+fn check_status_views(
+    path: &str,
+    syntax: &syn::File,
+    allowed_views: &[(&str, &str, &str)],
+    errors: &mut Vec<Finding>,
+) {
     let mut paths = Paths::default();
     paths.visit_file(syntax);
     for (names, line) in paths.0 {
@@ -141,7 +166,7 @@ fn check_status_views(path: &str, syntax: &syn::File, errors: &mut Vec<Finding>)
         };
         let is_component = module != "status" && module != "exec";
         let is_foreign = root == "crate" && view == "view" && is_component;
-        let is_allowed = (ALLOWED_VIEWS.iter()).any(|(it, view, _)| it == module && view == name);
+        let is_allowed = (allowed_views.iter()).any(|(it, view, _)| it == module && view == name);
         if is_foreign && !is_allowed {
             let text = format!("строка состояния читает чужой вид {module}::{name}");
             errors.push(Finding::new(STATUS_VIEWS, path, line, text));

@@ -570,7 +570,11 @@ impl WildcardFinder {
         for input in &signature.inputs {
             match input {
                 syn::FnArg::Typed(argument) => {
-                    self.bind(&argument.pat, type_shape(&argument.ty));
+                    let shape = match is_self_type(&argument.ty) {
+                        true => owner.clone(),
+                        false => type_shape(&argument.ty),
+                    };
+                    self.bind(&argument.pat, shape);
                 }
                 syn::FnArg::Receiver(_) => {
                     self.names.insert("self".into(), owner.clone());
@@ -608,7 +612,14 @@ impl WildcardFinder {
 
     fn bind(&mut self, pattern: &Pat, shape: MessageShape) {
         match (pattern, shape) {
-            (Pat::Ident(it), shape) => _ = self.names.insert(it.ident.to_string(), shape),
+            (Pat::Ident(it), shape) => {
+                if let Some((_, pattern)) = &it.subpat {
+                    self.bind(pattern, shape.clone());
+                }
+                self.names.insert(it.ident.to_string(), shape);
+            }
+            (Pat::Paren(it), shape) => self.bind(&it.pat, shape),
+            (Pat::Reference(it), shape) => self.bind(&it.pat, shape),
             (Pat::Type(it), shape) => match type_shape(&it.ty) {
                 named_shape if named_shape.has_message() => self.bind(&it.pat, named_shape),
                 _ => self.bind(&it.pat, shape),
@@ -644,6 +655,16 @@ impl WildcardFinder {
 
 /// Указатели, сквозь которые сообщение разбирают так же, как само.
 const POINTERS: [&str; 3] = ["Box", "Rc", "Arc"];
+
+/// `Self` или ссылка на него: тип, методу которого принадлежит функция.
+fn is_self_type(value_type: &syn::Type) -> bool {
+    match value_type {
+        syn::Type::Reference(it) => is_self_type(&it.elem),
+        syn::Type::Paren(it) => is_self_type(&it.elem),
+        syn::Type::Path(it) => it.path.is_ident("Self"),
+        _ => false,
+    }
+}
 
 /// Есть ли сообщение в значении типа `value_type`: это `..Msg`, ссылка или указатель на него либо
 /// кортеж с ним.

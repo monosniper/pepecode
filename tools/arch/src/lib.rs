@@ -14,6 +14,14 @@ mod system_names;
 pub use bounds::{RULES, Report, check};
 pub use surfaces::unused_elements;
 
+/// Исключения из правил, которым в дереве `root` уже нечего разрешать.
+pub fn unused_exceptions(root: &std::path::Path) -> Result<Vec<String>, String> {
+    let mut unused = system_names::unused_exceptions(root)?;
+    unused.extend(labels::unused_exceptions(root)?);
+
+    Ok(unused)
+}
+
 /// Нарушение правила `rule` в строке `line` файла `file`.
 #[derive(Clone, Debug)]
 pub struct Finding {
