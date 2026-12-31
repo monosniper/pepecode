@@ -19,8 +19,10 @@ use pepe_core::{
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
+        commands,
         objects::{Object, ObjectRef},
         path::RepoPath,
+        queries,
         repository::Operation,
     },
 };
@@ -861,17 +863,14 @@ impl Diffs {
         let name = file.name.clone();
         let takes_deletion = file.merge.as_ref().is_some_and(|it| it.takes_deletion);
         let is_deleted = takes_deletion && text.snapshot.text().is_empty();
-        let paths = format!("{}\0", name.lossy_text());
+        let command = match is_deleted {
+            true => commands::remove([&name]),
+            false => commands::stage([&name]),
+        };
         let write = GitWrite::new(move |system, root, observer| {
-            let action: &[&str] = match is_deleted {
-                true => &["rm", "-f", "-q"],
-                false => &["add"],
-            };
-            let paths_from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-            let top = system.git(root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT)?;
-            let command = [&["--literal-pathspecs"], action, &paths_from_input].concat();
+            let toplevel = system.ask_git(root, &queries::toplevel(), LOCAL_TIMEOUT)?;
 
-            system.git_for_user(Path::new(top.trim_end()), &command, Some(&paths), observer)
+            system.git_command_for_user(&toplevel, &command, observer)
         });
         if let Some(window) = self.merge.get_mut(&(), cx) {
             window.finishing = None;

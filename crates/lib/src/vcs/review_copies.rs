@@ -46,6 +46,13 @@ pub struct ReviewCopy {
     has_new_dependencies: AtomicBool,
 }
 
+impl Drop for ReviewCopy {
+    /// Замок снимается сразу: закрытый здесь файл ещё мог бы унаследовать запускаемый процесс.
+    fn drop(&mut self) {
+        let _ = self.lock().unlock();
+    }
+}
+
 /// Что лежит в копии по записи в её замке.
 #[derive(Clone, Debug, Default, PartialEq)]
 enum Contents {

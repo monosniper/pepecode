@@ -58,6 +58,13 @@ impl GitArgs {
         self
     }
 
+    /// Настройка `ключ=значение`, которая действует только в этой команде.
+    pub(in crate::vcs) fn setting(mut self, setting: impl Into<OsString>) -> Self {
+        self.common.extend(["-c".into(), setting.into()]);
+
+        self
+    }
+
     pub(in crate::vcs) fn option(self, option: &'static str) -> Self {
         self.options(&[option])
     }
@@ -229,5 +236,28 @@ mod tests {
         assert_eq!(words(&checkout), ["checkout", "refs/heads/-x"]);
         let checkout = GitArgs::new("checkout").revisions(&["main"]);
         assert_eq!(words(&checkout), ["checkout", "main"]);
+    }
+
+    #[test]
+    fn common_options_stand_before_the_command() {
+        let status = GitArgs::new("status")
+            .option("-z")
+            .common_option("--no-optional-locks")
+            .setting("a.b=c");
+        let status = status.with_settings(&["user.name=t", "user.email=e"]);
+        assert_eq!(
+            words(&status),
+            [
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=e",
+                "--no-optional-locks",
+                "-c",
+                "a.b=c",
+                "status",
+                "-z"
+            ]
+        );
     }
 }

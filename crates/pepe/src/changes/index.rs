@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use pepe_lib::{
     editor::tabs::PathForm,
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
-    vcs::{path::RepoPath, queries},
+    vcs::{commands, path::RepoPath, queries},
 };
 use pepe_ui::{
     git_status::GitStatus,
@@ -42,20 +42,6 @@ use crate::{
 const TOTALS: RequestSlot = RequestSlot::new("totals");
 const REVERT: RequestSlot = RequestSlot::new("revert-file");
 const REVERT_QUESTION: RequestSlot = RequestSlot::new("revert-question");
-
-/// Пути для git: он читает их из ввода через нулевой байт и берёт буквально.
-pub(super) fn path_command(name: &'static str, options: &[&'static str]) -> Vec<&'static str> {
-    let paths_from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-
-    [&["--literal-pathspecs", name], options, &paths_from_input].concat()
-}
-
-/// Пути `paths` для ввода команды `path_command`.
-pub(super) fn path_input<'a>(paths: impl IntoIterator<Item = &'a RepoPath>) -> String {
-    let names = paths.into_iter().map(RepoPath::lossy_text);
-
-    names.flat_map(|name| [name, "\0".into()]).collect()
-}
 
 fn totals(system: &dyn System, root: &Path) -> Option<ChangeTotals> {
     let totals = |is_staged| {
@@ -248,13 +234,13 @@ impl Changes {
 
             [Some(&file.path), original].into_iter().flatten()
         });
-        let input = path_input(paths.chain(&more_paths));
+        let paths = paths.chain(&more_paths);
         let command = match is_staging {
-            true => path_command("add", &["-A"]),
-            false => path_command("reset", &["-q"]),
+            true => commands::stage(paths),
+            false => commands::unstage(paths),
         };
         let write = GitWrite::new(move |system, _, observer| {
-            system.git_for_user(&root, &command, Some(&input), observer)
+            system.git_command_for_user(&root, &command, observer)
         });
         self.index_request_count += 1;
         let slot = RequestSlot::indexed("index", Path::new(""), self.index_request_count);
@@ -354,9 +340,8 @@ impl Changes {
                 return Ok(UserResult::Stopped);
             }
             let paths = [Some(&file.path), file.original.as_ref()];
-            let paths = path_input(paths.into_iter().flatten());
-            let unstage = path_command("reset", &["-q"]);
-            let unstage_result = system.git_for_user(&root, &unstage, Some(&paths), observer)?;
+            let unstage = commands::unstage(paths.into_iter().flatten());
+            let unstage_result = system.git_command_for_user(&root, &unstage, observer)?;
             if !matches!(unstage_result, UserResult::Done { .. }) {
                 return Ok(unstage_result);
             }
@@ -370,9 +355,8 @@ impl Changes {
             let Some(old_name) = old_name else {
                 return Ok(unstage_result);
             };
-            let restore = path_command("checkout", &["HEAD"]);
 
-            system.git_for_user(&root, &restore, Some(&path_input([old_name])), observer)
+            system.git_command_for_user(&root, &commands::restore_committed([old_name]), observer)
         });
         cx.ask::<Vcs>(write.changing_files(), REVERT, ChangesMsg::Reverted);
     }

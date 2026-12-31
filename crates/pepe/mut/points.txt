@@ -27,9 +27,9 @@
 +            let _ = path;
 
 # points.05 откат к точке меняет индекс
-@ changes/points.rs
--        "--worktree",
-+        "--worktree", "--staged",
+@ ../../lib/src/vcs/commands.rs
+-    args.option("--worktree").paths(paths)
++    args.options(&["--worktree", "--staged"]).paths(paths)
 
 # points.06 после "Принять всё" изменения считаются от прежней точки
 @ changes/points.rs

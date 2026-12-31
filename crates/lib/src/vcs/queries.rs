@@ -8,6 +8,7 @@ use super::{
     history::{self, FileCommit},
     output::GitOutput,
     path::RepoPath,
+    points::{self, SavedPoint},
     remotes::{RemoteBranch, Remotes},
     status::{self, FileChange, LineTotals, StatusEntry},
     submodules::{self, SubmoduleSettings},
@@ -132,6 +133,64 @@ pub fn fetched_branches(remote: &str) -> Query<Vec<RemoteBranch>> {
 
         Some(output.references().filter_map(branch).collect())
     })
+}
+
+/// Время коммита `commit` в секундах от начала эпохи.
+pub(super) fn commit_time(commit: &str) -> Query<u64> {
+    let args = GitArgs::new("show").options(&["-s", "--format=%ct"]);
+
+    Query::new(args.revisions(&[commit]), |output| {
+        output.line()?.parse().ok()
+    })
+}
+
+/// Сообщение последнего коммита.
+pub fn last_message() -> Query<String> {
+    let args = GitArgs::new("log").options(&["-1", "--format=%B"]);
+
+    Query::new(args, |output| Some(output.text().trim_end().to_owned()))
+}
+
+/// Есть ли последний коммит на каком-нибудь сервере.
+pub fn is_head_pushed() -> Query<bool> {
+    let args = GitArgs::new("for-each-ref").options(&["--count=1", "--contains=HEAD"]);
+
+    Query::new(args.option("refs/remotes"), |output| {
+        Some(!output.is_empty())
+    })
+}
+
+/// Сообщения `count` последних коммитов, кроме слияний, новые первыми.
+pub fn past_messages(count: usize) -> Query<Vec<String>> {
+    let args = GitArgs::new("log").options(&["--no-merges", "-z", "--format=%B"]);
+
+    Query::new(args.word(format!("-n{count}")), |output| {
+        let messages = output.records().map(String::from_utf8_lossy);
+
+        Some(messages.map(|message| message.trim().to_owned()).collect())
+    })
+}
+
+/// Знак, с которого в сообщениях начинаются служебные строки; `None` - выбирает сам git.
+pub fn comment_mark() -> Query<Option<String>> {
+    // Две настройки об одном: действует последняя названная.
+    let pattern = "^core\\.comment(char|string)$";
+    let args = GitArgs::new("config").options(&["-z", "--get-regexp", pattern]);
+
+    Query::new(args, |output| {
+        let last = output.records().last().map(String::from_utf8_lossy);
+        let mark = last.and_then(|last| Some(last.split_once('\n')?.1.to_owned()));
+
+        Some(mark.filter(|mark| !mark.is_empty() && mark != "auto"))
+    })
+}
+
+/// Точки, новые первыми.
+pub fn saved_points() -> Query<Vec<SavedPoint>> {
+    let options = ["--sort=-refname", points::FORMAT, points::POINT_REFERENCES];
+    let args = GitArgs::new("for-each-ref").options(&options);
+
+    Query::new(args, |output| Some(points::points(output)))
 }
 
 /// Каталог git рабочей копии.

@@ -158,13 +158,28 @@ fn run_once(
     })
 }
 
+/// То же, что `execute_for_user`, без наблюдения: вывод команды или текст отказа.
+pub(super) fn call(directory: &Path, args: &GitArgs, limit: Duration) -> Result<String, Failure> {
+    output_of(execute_for_user(directory, args, limit, &Observer::NONE)?)
+}
+
 /// То же, что `run_for_user`, без наблюдения: вывод команды или текст отказа.
 pub fn call_for_user(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],
     limit: Duration,
 ) -> Result<String, Failure> {
-    match run_for_user(directory, arguments, None, limit, &Observer::NONE)? {
+    output_of(run_for_user(
+        directory,
+        arguments,
+        None,
+        limit,
+        &Observer::NONE,
+    )?)
+}
+
+fn output_of(result: UserResult) -> Result<String, Failure> {
+    match result {
         UserResult::Done { output, .. } => Ok(output),
         UserResult::Refused { output, log, .. } => {
             let refused = Phrase::ProgramFailed(shown("git"));

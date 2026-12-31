@@ -6,6 +6,7 @@
 //! LFS (`lfs`), остановка команд (`stop`), недописанное обновление ветки (`unfinished_update`), отчёт о подключениях и просмотр ветки в отдельном окне.
 
 pub mod args;
+pub mod commands;
 mod config_overrides;
 pub mod connections;
 pub mod git;

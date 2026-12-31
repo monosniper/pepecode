@@ -2,6 +2,10 @@
 
 use std::path::Path;
 
+use pepe_lib::vcs::{commands::CommitOptions, queries};
+
+use pepe_lib::vcs::commands;
+
 use pepe_lib::infra::{failure::Failure, process::LOCAL_TIMEOUT};
 use pepe_ui::{
     draw::parts::Tone,
@@ -38,7 +42,7 @@ const PAST_MESSAGES: RequestSlot = RequestSlot::new("past-messages");
 const MERGE_MESSAGE: RequestSlot = RequestSlot::new("merge-message");
 
 /// Сколько прошлых сообщений листают Alt+↑ и Alt+↓.
-const MAX_PAST_MESSAGES: &str = "-n50";
+const MAX_PAST_MESSAGES: usize = 50;
 
 /// Ключ задачи из имени ветки: `feature/DP-5820-отзыв` - `DP-5820`.
 fn task_key(branch: &str) -> Option<&str> {
@@ -66,22 +70,16 @@ fn task_key(branch: &str) -> Option<&str> {
 }
 
 fn last_commit(system: &dyn System, root: &Path) -> Result<LastCommit, Failure> {
-    let git = |arguments: &[&str]| system.git(root, arguments, LOCAL_TIMEOUT);
-    let Ok(hash) = git(&["rev-parse", "--verify", "-q", "HEAD"]) else {
+    let commit = |revision| system.ask_git(root, &queries::commit(revision), LOCAL_TIMEOUT);
+    let Ok(hash) = commit("HEAD") else {
         return Err(UiText::NoCommitsYet.into());
     };
-    let containing = [
-        "for-each-ref",
-        "--count=1",
-        "--contains=HEAD",
-        "refs/remotes",
-    ];
 
     Ok(LastCommit {
-        hash: hash.trim().to_owned(),
-        message: git(&["log", "-1", "--format=%B"])?.trim_end().to_owned(),
-        is_pushed: !git(&containing)?.trim().is_empty(),
-        has_parent: git(&["rev-parse", "--verify", "-q", "HEAD~1"]).is_ok(),
+        hash,
+        message: system.ask_git(root, &queries::last_message(), LOCAL_TIMEOUT)?,
+        is_pushed: system.ask_git(root, &queries::is_head_pushed(), LOCAL_TIMEOUT)?,
+        has_parent: commit("HEAD~1").is_ok(),
     })
 }
 
@@ -148,20 +146,12 @@ impl Changes {
         let committed_request = request.clone();
         let write = GitWrite::new(move |system, _, observer| {
             let started_at = system.now();
-            let mut arguments = vec!["commit", "-q"];
-            arguments.extend(committed_request.amends.then_some("--amend"));
-            arguments.extend(committed_request.without_hooks.then_some("--no-verify"));
-            let input = match committed_request.message.is_empty() {
-                true => {
-                    arguments.push("--no-edit");
-                    None
-                }
-                false => {
-                    arguments.extend(["-F", "-"]);
-                    Some(&*committed_request.message)
-                }
+            let options = CommitOptions {
+                amends: committed_request.amends,
+                without_hooks: committed_request.without_hooks,
             };
-            let result = system.git_for_user(&root, &arguments, input, observer)?;
+            let command = commands::commit(&committed_request.message, options);
+            let result = system.git_command_for_user(&root, &command, observer)?;
 
             Ok(match result {
                 UserResult::Refused { output, log, .. } if !is_refused_by_git(&output, &log) => {
@@ -375,12 +365,7 @@ impl Changes {
         };
         let has_parent = commit.has_parent;
         let write = GitWrite::new(move |system, _, observer| {
-            let arguments: &[&str] = match has_parent {
-                true => &["reset", "--soft", "HEAD~1"],
-                false => &["update-ref", "-d", "HEAD"],
-            };
-
-            system.git_for_user(&root, arguments, None, observer)
+            system.git_command_for_user(&root, &commands::undo_commit(has_parent), observer)
         });
         cx.ask::<Vcs>(write, COMMIT, move |reply| {
             ChangesMsg::Undone(commit.message.clone(), reply)
@@ -475,13 +460,12 @@ impl Changes {
             return;
         };
         let query = Query::new(WorkQueue::Git, move |system| {
-            let arguments = ["log", "--no-merges", MAX_PAST_MESSAGES, "--format=%B%x1e"];
-            let output = system.git(&root, &arguments, LOCAL_TIMEOUT);
+            let query = queries::past_messages(MAX_PAST_MESSAGES);
+            let past_messages = system.ask_git(&root, &query, LOCAL_TIMEOUT);
             let mut messages: Vec<String> = Vec::new();
-            for message in output.unwrap_or_default().split('\x1e') {
-                let message = message.trim();
-                if !message.is_empty() && !messages.iter().any(|it| it == message) {
-                    messages.push(message.to_owned());
+            for message in past_messages.unwrap_or_default() {
+                if !message.is_empty() && !messages.contains(&message) {
+                    messages.push(message);
                 }
             }
 
@@ -510,7 +494,9 @@ impl Changes {
         let query = Query::new(WorkQueue::Git, move |system| {
             let (buffer, _) = system.read(&path, None).ok()?;
             let text = buffer.snapshot().text();
-            let mark = comment_mark(system, &toplevel);
+            let mark = system.ask_git(&toplevel, &queries::comment_mark(), LOCAL_TIMEOUT);
+            // Пока git сам не выбрал знак, он пишет обычный.
+            let mark = mark.ok().flatten().unwrap_or_else(|| "#".to_owned());
             let lines = text.lines().filter(|line| !line.starts_with(&mark));
             let message = lines.collect::<Vec<_>>().join("\n");
 
@@ -545,18 +531,6 @@ impl Changes {
             Err(error) => cx.tell_failure(UiText::Paste, error.of(UiText::Clipboard)),
         }
     }
-}
-
-/// Знак, с которого начинаются служебные строки в сообщениях репозитория `root`.
-fn comment_mark(system: &dyn System, root: &Path) -> String {
-    // Две настройки об одном: действует последняя названная.
-    let arguments = ["config", "--get-regexp", "^core\\.comment(char|string)$"];
-    let output = system.git(root, &arguments, LOCAL_TIMEOUT);
-    let last_line = output.unwrap_or_default().lines().last().map(str::to_owned);
-    let mark = last_line.and_then(|line| Some(line.split_once(' ')?.1.to_owned()));
-
-    // Пока git сам не выбрал знак (`auto`), он пишет обычный.
-    (mark.filter(|mark| !mark.is_empty() && mark != "auto")).unwrap_or_else(|| "#".to_owned())
 }
 
 #[cfg(test)]

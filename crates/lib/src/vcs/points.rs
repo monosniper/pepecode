@@ -8,7 +8,13 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::user_command::{call_for_user, ignore_machine_settings};
+use super::{
+    args::GitArgs,
+    git,
+    output::GitOutput,
+    queries,
+    user_command::{call, ignore_machine_settings},
+};
 use crate::{
     infra::{
         failure::Failure,
@@ -27,13 +33,9 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Точка старше не годится вместо новой, даже если файлы с неё не менялись.
 const MAX_REUSED_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Команда, которая перечисляет точки: новые первыми.
-pub const POINTS_COMMAND: [&str; 4] = [
-    "for-each-ref",
-    "--sort=-refname",
-    "--format=%(objectname)%00%(refname)%00%(committerdate:unix)%00%(committerdate:format-local:%d.%m.%Y %H:%M)%00%(contents:subject)",
-    POINT_REFERENCES,
-];
+/// Поля точки, которые разбирает `points`: в строке одна точка, а перевода строки ни в одном из них
+/// не бывает.
+pub(super) const FORMAT: &str = "--format=%(objectname)%00%(refname)%00%(committerdate:unix)%00%(committerdate:format-local:%d.%m.%Y %H:%M)%00%(contents:subject)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedPoint {
@@ -46,9 +48,10 @@ pub struct SavedPoint {
     pub reason: String,
 }
 
-/// Точки из вывода `POINTS_COMMAND`.
-pub fn points(output: &str) -> Vec<SavedPoint> {
-    let lines = output.lines().filter_map(|line| {
+/// Точки из вывода `git for-each-ref` с полями `FORMAT`.
+pub(super) fn points(output: &GitOutput) -> Vec<SavedPoint> {
+    let text = output.text();
+    let lines = text.lines().filter_map(|line| {
         let mut parts = line.splitn(5, '\0');
 
         Some(SavedPoint {
@@ -94,7 +97,7 @@ impl Drop for TemporaryIndex {
 }
 
 /// Вывод команды; `None` - её остановили, потому что она больше не нужна (`is_needed`).
-fn call(command: Command, is_needed: &dyn Fn() -> bool) -> Result<Option<String>, Failure> {
+fn call_needed(command: Command, is_needed: &dyn Fn() -> bool) -> Result<Option<String>, Failure> {
     let watch = process::Watch {
         on_error_output: &|_| {},
         is_needed,
@@ -147,7 +150,7 @@ fn working_tree(
             .env("GIT_INDEX_FILE", &index.0);
         ignore_machine_settings(&mut command);
 
-        call(command, is_needed)
+        call_needed(command, is_needed)
     };
     if run(&["add", "-A", "--", "."])?.is_none() {
         return Ok(None);
@@ -164,17 +167,17 @@ pub fn make(
     reason: &str,
     is_needed: &dyn Fn() -> bool,
 ) -> Result<Option<SavedPoint>, Failure> {
-    let git = |arguments: &[&str]| {
-        call_for_user(toplevel, arguments, LOCAL_TIMEOUT).map(|output| output.trim().to_owned())
-    };
+    let known_points = || git::answer(toplevel, &queries::saved_points(), LOCAL_TIMEOUT);
+    let resolve = |name: &str| git::answer(toplevel, &queries::commit(name), LOCAL_TIMEOUT);
+    let write = |args: &GitArgs| call(toplevel, args, LOCAL_TIMEOUT);
     // Быстрый git успевает закончить и после просьбы остановиться.
     let tree = working_tree(toplevel, git_dir, is_needed)?;
     let Some(tree) = tree.filter(|_| is_needed()) else {
         return Ok(None);
     };
-    let known_points = points(&git(&POINTS_COMMAND)?);
-    if let Some(last) = known_points.first() {
-        let last_tree = git(&["rev-parse", &format!("{}^{{tree}}", last.commit)])?;
+    let old_points = known_points()?;
+    if let Some(last) = old_points.first() {
+        let last_tree = resolve(&format!("{}^{{tree}}", last.commit))?;
         let now = u64::try_from(now_in_milliseconds() / 1000).unwrap_or(u64::MAX);
         // Старую удалит одна из следующих, поэтому откату нужна своя, со своим сроком.
         let is_fresh = now.saturating_sub(last.time) < MAX_REUSED_AGE.as_secs();
@@ -183,32 +186,28 @@ pub fn make(
         }
     }
     // Имя автора в настройках git бывает не задано, а точка нужна всё равно.
-    let author = [
-        "-c",
-        "user.name=PepeCode",
-        "-c",
-        "user.email=pepe@localhost",
-    ];
-    let mut commit = [&author[..], &["commit-tree", &tree, "-m", reason]].concat();
-    let head = git(&["rev-parse", "-q", "--verify", "HEAD"]).ok();
-    if let Some(head) = &head {
-        commit.extend(["-p", head]);
+    let mut args = (GitArgs::new("commit-tree").setting("user.name=PepeCode"))
+        .setting("user.email=pepe@localhost")
+        .word(tree)
+        .option("-m")
+        .word(reason);
+    if let Ok(head) = resolve("HEAD") {
+        args = args.option("-p").word(head);
     }
-    let commit = git(&commit)?;
-    let time = git(&["show", "-s", "--format=%ct", &commit])?;
-    let time: u64 = time
-        .parse()
-        .map_err(|_| Failure::new(UiText::PointNotMade, time))?;
-    git(&[
-        "update-ref",
-        &reference(now_in_milliseconds(), &commit),
-        &commit,
-    ])?;
-    for point in outdated(&known_points, time) {
+    let commit = write(&args)?.trim().to_owned();
+    let time = git::answer(toplevel, &queries::commit_time(&commit), LOCAL_TIMEOUT)?;
+    let new_reference = reference(now_in_milliseconds(), &commit);
+    write(
+        &GitArgs::new("update-ref")
+            .word(new_reference)
+            .word(&*commit),
+    )?;
+    for point in outdated(&old_points, time) {
         // Старая точка, которую не удалось удалить, удалится в другой раз.
-        let _ = git(&["update-ref", "-d", &point.reference]);
+        let delete = GitArgs::new("update-ref").option("-d");
+        let _ = write(&delete.word(&*point.reference));
     }
-    let current = points(&git(&POINTS_COMMAND)?);
+    let current = known_points()?;
 
     match current.into_iter().find(|point| point.commit == commit) {
         Some(point) => Ok(Some(point)),
@@ -241,12 +240,10 @@ pub fn outdated(points: &[SavedPoint], now: u64) -> impl Iterator<Item = &SavedP
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{infra::util::TempDir, vcs::user_command::call_for_user};
+    use crate::{infra::util::TempDir, vcs::test_repository::git_line as git_in};
 
-    fn git(directory: &Path, arguments: &[&str]) -> String {
-        let output = call_for_user(directory, arguments, SNAPSHOT_TIMEOUT).unwrap();
-
-        output.trim_end().to_owned()
+    fn points_of(directory: &Path) -> Vec<SavedPoint> {
+        git::answer(directory, &queries::saved_points(), LOCAL_TIMEOUT).unwrap()
     }
 
     /// Коммит дерева `tree`, сделанный в `time`.
@@ -269,34 +266,34 @@ mod tests {
     fn snapshot_has_new_files_and_leaves_the_index_alone() {
         let directory = TempDir::new("points");
         let write = |name: &str, text: &str| fs::write(directory.join(name), text).unwrap();
-        git(&directory, &["init", "-q"]);
+        git_in(&directory, &["init", "-q"]);
         for (key, value) in [("user.name", "Тест"), ("user.email", "t@example.com")] {
-            git(&directory, &["config", key, value]);
+            git_in(&directory, &["config", key, value]);
         }
         // Коммитов ещё нет, индекса тоже.
         write("a.txt", "1\n");
         let git_dir = directory.join(".git");
         let first = write_working_tree(&directory, &git_dir).unwrap();
         assert_eq!(
-            git(&directory, &["ls-tree", "--name-only", &first]),
+            git_in(&directory, &["ls-tree", "--name-only", &first]),
             "a.txt"
         );
-        git(&directory, &["add", "-A"]);
-        git(&directory, &["commit", "-q", "-m", "начало"]);
+        git_in(&directory, &["add", "-A"]);
+        git_in(&directory, &["commit", "-q", "-m", "начало"]);
         write("a.txt", "2\n");
         write("новый.txt", "н\n");
         write(".gitignore", "скрыт.txt\n");
         write("скрыт.txt", "с\n");
-        let status = git(&directory, &["status", "--porcelain"]);
+        let status = git_in(&directory, &["status", "--porcelain"]);
         let tree = write_working_tree(&directory, &git_dir).unwrap();
-        assert_eq!(git(&directory, &["show", &format!("{tree}:a.txt")]), "2");
+        assert_eq!(git_in(&directory, &["show", &format!("{tree}:a.txt")]), "2");
         assert_eq!(
-            git(&directory, &["show", &format!("{tree}:новый.txt")]),
+            git_in(&directory, &["show", &format!("{tree}:новый.txt")]),
             "н"
         );
-        let names = git(&directory, &["ls-tree", "-z", "--name-only", &tree]);
+        let names = git_in(&directory, &["ls-tree", "-z", "--name-only", &tree]);
         assert!(!names.contains("скрыт.txt"));
-        assert_eq!(git(&directory, &["status", "--porcelain"]), status);
+        assert_eq!(git_in(&directory, &["status", "--porcelain"]), status);
         let leftovers = fs::read_dir(&git_dir).unwrap().filter(|entry| {
             let name = entry.as_ref().unwrap().file_name();
 
@@ -309,7 +306,7 @@ mod tests {
     #[test]
     fn old_point_is_not_used_instead_of_a_new_one() {
         let directory = TempDir::new("points-old");
-        git(&directory, &["init", "-q"]);
+        git_in(&directory, &["init", "-q"]);
         let git_dir = directory.join(".git");
         fs::write(directory.join("a.txt"), "1\n").unwrap();
         let tree = write_working_tree(&directory, &git_dir).unwrap();
@@ -317,16 +314,16 @@ mod tests {
         let time = now - MAX_REUSED_AGE.as_secs();
         let old = commit_at(&directory, &tree, time);
         let old_reference = reference(u128::from(time) * 1000, &old);
-        git(&directory, &["update-ref", &old_reference, &old]);
+        git_in(&directory, &["update-ref", &old_reference, &old]);
         let point = make(&directory, &git_dir, "перед откатом", &|| true).unwrap();
         assert_ne!(point.unwrap().commit, old);
-        assert_eq!(points(&git(&directory, &POINTS_COMMAND)).len(), 2);
+        assert_eq!(points_of(&directory).len(), 2);
     }
 
     #[test]
     fn point_is_made_once_for_the_same_files() {
         let directory = TempDir::new("points-made");
-        git(&directory, &["init", "-q"]);
+        git_in(&directory, &["init", "-q"]);
         let git_dir = directory.join(".git");
         let write = |text: &str| fs::write(directory.join("a.txt"), text).unwrap();
         let point = |reason: &str| {
@@ -337,7 +334,7 @@ mod tests {
         write("1\n");
         let stopped_point = make(&directory, &git_dir, "зря", &|| false);
         assert_eq!(stopped_point, Ok(None), "остановлено");
-        assert_eq!(points(&git(&directory, &POINTS_COMMAND)), []);
+        assert_eq!(points_of(&directory), []);
         let first = point("вручную");
         assert_eq!(first.reason, "вручную");
         assert_eq!(point("ещё раз"), first);
@@ -347,13 +344,13 @@ mod tests {
         let tree = format!("{}^{{tree}}", first.commit);
         let old = commit_at(&directory, &tree, month_ago);
         let old_reference = reference(u128::from(month_ago) * 1000, &old);
-        git(&directory, &["update-ref", &old_reference, &old]);
-        assert_eq!(points(&git(&directory, &POINTS_COMMAND)).len(), 2);
+        git_in(&directory, &["update-ref", &old_reference, &old]);
+        assert_eq!(points_of(&directory).len(), 2);
         let second = point("перед откатом");
         assert_ne!(second.commit, first.commit);
-        let known_points = points(&git(&directory, &POINTS_COMMAND));
+        let known_points = points_of(&directory);
         assert_eq!(known_points, [second, first]);
-        assert_eq!(git(&directory, &["stash", "list"]), "");
+        assert_eq!(git_in(&directory, &["stash", "list"]), "");
     }
 
     #[test]
@@ -366,7 +363,7 @@ mod tests {
             )
         };
         let output = [line(20 * day), line(5 * day)].join("\n");
-        let saved_points = points(&output);
+        let saved_points = points(&output.into_bytes().into());
         assert_eq!(saved_points.len(), 2);
         assert_eq!(
             saved_points[0].reference,

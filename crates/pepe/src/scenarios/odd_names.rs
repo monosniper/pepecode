@@ -3,26 +3,43 @@
 use std::{fs, path::Path};
 
 use pepe_lib::{
+    infra::util::write_program,
     platform::os_str,
     vcs::{
         path::RepoPath,
-        test_repository::{odd_path, odd_paths, write_odd_files},
+        test_repository::{odd_path, odd_paths, text_of, write_odd_files},
     },
 };
 use pepe_ui::{
     draw::DEFAULT_STYLE,
     git_status::{GitStatus, PathStatuses},
+    keys::KeyAction,
+    text::{UiText, t},
 };
 
 use super::{
     harness::{Harness, in_both_orders},
-    vcs::{git, git_command, press, refresh, text_color, words},
+    vcs::{git, git_command, git_output, press, refresh, text_color, words},
 };
 use crate::{
     changes::view::ChangedFiles,
-    exec::ComponentId,
-    files::view::{FileDecorations, FileDecorationsView, TREE},
+    exec::{
+        ComponentId,
+        input::Button,
+        view::{AreaId, AreaKey},
+    },
+    files::view::{FileDecorations, FileDecorationsView, TREE, panel_list_area},
     vcs::view::Repository,
+};
+
+const TAB: AreaKey = panel_list_area(ComponentId::Changes);
+const MENU: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Menu,
+};
+const MODAL: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Modal,
 };
 
 /// Каталог с файлами `names`, показанный в дереве.
@@ -151,4 +168,81 @@ fn submodule_is_found_where_the_index_says() {
         assert_eq!(status_of(&h, &inner_file), Some(GitStatus::Modified));
         h.check();
     }
+}
+
+/// Пути, которые лежат в индексе не такими, как в последнем коммите.
+fn staged(h: &Harness) -> Vec<RepoPath> {
+    let diff = ["diff", "--cached", "--name-only", "--no-renames", "-z"];
+    let output = git_command(&h.path(""), &diff).output().unwrap();
+    let names = output.stdout.split(|&byte| byte == 0);
+
+    names
+        .filter(|name| !name.is_empty())
+        .map(odd_path)
+        .collect()
+}
+
+/// Ставит выбор вкладки "Изменения" на файл `path`, когда все изменённые - в одной группе.
+fn select_change(h: &mut Harness, path: &RepoPath) {
+    let index = odd_paths().iter().position(|it| it == path).unwrap();
+    press(h, "Home");
+    for _ in 0..index {
+        h.key("Down");
+    }
+}
+
+#[test]
+fn index_and_revert_touch_only_the_selected_name() {
+    odd_repo(|h| {
+        odd_paths().iter().for_each(|path| append(h, path));
+        refresh(h);
+        press(h, "Ctrl+K");
+        press(h, "Esc");
+        for name in [
+            &b"*.rs"[..],
+            b"[ab].txt",
+            b"-n",
+            b"a\nb.txt",
+            b"\xff\xfe/\xd1\x84.txt",
+        ] {
+            let path = odd_path(name);
+            select_change(h, &path);
+            press(h, "Space");
+            assert_eq!(staged(h), [path], "Space");
+            git(h, &["reset", "-q"]);
+            refresh(h);
+        }
+        let path = odd_path(b"a\nb.txt");
+        let file = path.on_disk(&h.path("")).unwrap();
+        // Запись перевода строки - отдельная надпись, и первая такая стоит в имени этого файла.
+        let row = h.label(&TAB, r"\n");
+        h.click_at(row, Button::Right);
+        h.settle();
+        h.click_label(&MENU, KeyAction::GitRevertFile.name());
+        h.settle();
+        h.click_label(&MODAL, t(UiText::RevertFileButton));
+        h.settle();
+        assert_eq!(fs::read(file).unwrap(), text_of(b"a\nb.txt"));
+        let files = h.see::<ChangedFiles>(&()).unwrap();
+        assert_eq!(files.len(), odd_paths().len() - 1, "остальные правлены");
+    });
+}
+
+/// Проверка перед коммитом ищет файлы своим шаблоном, как в терминале.
+#[test]
+fn hook_with_a_mask_finds_its_files() {
+    odd_repo(|h| {
+        let hook = "test -n \"$(git diff --cached --name-only -- '*.rs')\"";
+        write_program(&h.path(".git/hooks/pre-commit"), hook);
+        append(h, &odd_path(b"*.rs"));
+        refresh(h);
+        press(h, "Ctrl+K");
+        press(h, "Esc");
+        press(h, "Home");
+        press(h, "Space");
+        press(h, "Ctrl+K");
+        h.type_in("правка");
+        press(h, "Ctrl+Enter");
+        assert_eq!(git_output(h, &["log", "-1", "--format=%s"]), "правка");
+    });
 }

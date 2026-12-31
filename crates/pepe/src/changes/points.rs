@@ -3,13 +3,12 @@
 
 use std::path::Path;
 
-use super::index::path_input;
-
 use pepe_lib::{
     infra::{failure::Failure, process::LOCAL_TIMEOUT},
     vcs::{
+        commands,
         path::RepoPath,
-        points::{POINT_LIFETIME_DAYS, POINTS_COMMAND, SavedPoint, points},
+        points::{POINT_LIFETIME_DAYS, SavedPoint},
         queries, submodules,
     },
 };
@@ -124,18 +123,9 @@ fn restore(
     if old.is_empty() {
         return Ok(done);
     }
-    let paths = path_input(old.iter().map(|it| &it.file.path));
-    let source = format!("--source={commit}");
-    let command = [
-        "--literal-pathspecs",
-        "restore",
-        &source,
-        "--worktree",
-        "--pathspec-from-file=-",
-        "--pathspec-file-nul",
-    ];
+    let command = commands::restore_worktree(commit, old.iter().map(|it| &it.file.path));
 
-    system.git_for_user(root, &command, Some(&paths), observer)
+    system.git_command_for_user(root, &command, observer)
 }
 
 fn done_result(point: SavedPoint) -> UserResult {
@@ -151,9 +141,7 @@ impl Changes {
             return;
         };
         let query = Query::new(WorkQueue::Git, move |system| {
-            let output = system.git(&root, &POINTS_COMMAND, LOCAL_TIMEOUT)?;
-
-            Ok(points(&output))
+            system.ask_git(&root, &queries::saved_points(), LOCAL_TIMEOUT)
         });
         cx.query(query.in_slot(POINTS), ChangesMsg::Points);
     }

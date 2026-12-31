@@ -1,12 +1,11 @@
 //! Окошко у кнопки коммита: в индексе лежит сдвиг подмодуля, и в коммит он мог попасть случайно.
 
-use std::path::Path;
-
-use super::index::path_input;
-
 use pepe_lib::vcs::path::RepoPath;
 
-use pepe_lib::{editor::scroll::wheel_of, vcs::submodules::short_hash};
+use pepe_lib::{
+    editor::scroll::wheel_of,
+    vcs::{commands, submodules::short_hash},
+};
 use pepe_ui::{
     draw::{
         self, DrawList, UiStyle,
@@ -21,7 +20,6 @@ use pepe_ui::{
 
 use super::{
     Changes,
-    index::path_command,
     msg::{ChangesMsg, CommitRequest},
     tab::{Part, TAB},
 };
@@ -267,10 +265,9 @@ impl Changes {
         let Some(root) = self.toplevel() else {
             return;
         };
-        let input = path_input(shifts.iter().map(|shift| &shift.path));
-        let command = path_command("reset", &["-q"]);
+        let command = commands::unstage(shifts.iter().map(|shift| &shift.path));
         let write = GitWrite::new(move |system, _, observer| {
-            system.git_for_user(Path::new(&root), &command, Some(&input), observer)
+            system.git_command_for_user(&root, &command, observer)
         });
         self.focus_part(Part::List, cx);
         cx.ask::<Vcs>(write, UNSTAGE, ChangesMsg::SubmodulesUnstaged);
