@@ -121,7 +121,9 @@
 # search.14.23 сохранённый ответ переживает перемену на диске
 @ search/grep.rs
 -        cx.invalidate_answers(WorkQueue::Search, Invalidation::All);
+-        self.mark_lines_outdated(cx);
 +        cx.invalidate_answers(WorkQueue::Search, Invalidation::Nothing);
++        self.mark_lines_outdated(cx);
 
 # search.14.24 список, показанный до перемены на диске, - за свежий
 @ search/grep.rs

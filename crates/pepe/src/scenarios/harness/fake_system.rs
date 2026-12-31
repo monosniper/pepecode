@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, MutexGuard},
@@ -15,7 +15,7 @@ use lsp_types::request::{HoverRequest, Request as _};
 use pepe_core::{Buffer, EditHistory, FileEncoding, IndentationLayer, Snapshot};
 use pepe_lib::{
     config::settings::{self, SettingsWrite},
-    files::{RestoreError, Trash, disk::save, file_ops},
+    files::{RestoreError, Restorer, Trash, disk::save, file_ops},
     infra::{
         failure::{Failure, not_started},
         log,
@@ -196,6 +196,10 @@ pub(super) struct FakeState {
     pub(super) changes_by_range: Vec<bool>,
     /// Серверы, чьи команды искали, и корни проектов, для которых их искали.
     pub(super) server_lookups: Vec<(String, PathBuf)>,
+    /// Страница PDF, которую нельзя нарисовать.
+    pub(super) broken_page: Option<usize>,
+    /// Серверы, поиск которых отменили раньше, чем он начался или кончился.
+    pub(super) unneeded_server_lookups: Vec<String>,
     /// Что сервер отвечает на приветствие; `None` - молчит.
     pub(super) capabilities: Option<Value>,
     /// Ответы, которые задал сценарий: метод и ответ или текст отказа.
@@ -394,19 +398,22 @@ impl Trash for FakeSystem {
         paths.iter().map(label).collect()
     }
 
-    fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
-        let must_panic = self.state().restore_panics;
-        assert!(!must_panic, "корзина упала");
-        let entry_dir = self.trash_dir().join(id);
-        let failed = |error: io::Error| RestoreError::Failed(error.into());
-        let original_path =
-            fs::read_to_string(entry_dir.join("откуда")).map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => RestoreError::Missing,
-                _ => failed(error),
+    fn restorer(&self) -> Restorer<'_> {
+        Box::new(|id| {
+            let must_panic = self.state().restore_panics;
+            assert!(!must_panic, "корзина упала");
+            let entry_dir = self.trash_dir().join(id);
+            let failed = |error: io::Error| RestoreError::Failed(error.into());
+            let original_path = fs::read_to_string(entry_dir.join("откуда")).map_err(|error| {
+                match error.kind() {
+                    io::ErrorKind::NotFound => RestoreError::Missing,
+                    _ => failed(error),
+                }
             })?;
-        fs::rename(entry_dir.join("что"), original_path).map_err(failed)?;
+            fs::rename(entry_dir.join("что"), original_path).map_err(failed)?;
 
-        fs::remove_dir_all(entry_dir).map_err(failed)
+            fs::remove_dir_all(entry_dir).map_err(failed)
+        })
     }
 }
 
@@ -437,6 +444,10 @@ impl System for FakeSystem {
 
     fn editorconfig(&self, path: &Path) -> IndentationLayer {
         pepe_lib::config::editorconfig::indentation(path)
+    }
+
+    fn is_read_only(&self, path: &Path) -> bool {
+        pepe_lib::platform::is_read_only(path)
     }
 
     fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
@@ -857,8 +868,12 @@ impl System for FakeSystem {
         &self,
         entry: &ServerEntry,
         root: &Path,
+        is_needed: &dyn Fn() -> bool,
     ) -> Result<Vec<OsString>, Failure> {
         let mut state = self.state();
+        if !is_needed() {
+            state.unneeded_server_lookups.push(entry.name.clone());
+        }
         state
             .server_lookups
             .push((entry.name.clone(), root.to_owned()));
@@ -1215,9 +1230,10 @@ impl System for FakeSystem {
     /// Поддельная страница - квадрат, цвет которого зависит от её номера.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
         let _ = document;
-        self.state().rendered_pages.push((page, width));
+        let mut state = self.state();
+        state.rendered_pages.push((page, width));
 
-        Some(Picture {
+        (state.broken_page != Some(page)).then(|| Picture {
             width,
             height: width,
             pixels: vec![0x0010_2030 + page as u32; width * width],

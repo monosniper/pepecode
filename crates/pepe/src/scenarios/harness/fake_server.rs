@@ -250,6 +250,11 @@ impl Harness {
             .collect()
     }
 
+    /// Серверы, поиск которых исполнялся уже отменённым.
+    pub fn unneeded_server_lookups(&self) -> Vec<String> {
+        self.system.state().unneeded_server_lookups.clone()
+    }
+
     /// Корни проектов, для которых искали команды серверов.
     pub fn server_lookup_roots(&self) -> Vec<PathBuf> {
         let state = self.system.state();

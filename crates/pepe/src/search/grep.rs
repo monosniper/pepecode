@@ -254,6 +254,17 @@ impl Search {
         cx.cancel(GREP);
     }
 
+    /// Составляет устаревший список заново. До ответа остаётся прежний, а снятые с замены файлы - и
+    /// после него.
+    pub(super) fn search_project_again(&mut self, cx: &mut Cx<Self>) {
+        cx.invalidate_answers(WorkQueue::Search, Invalidation::All);
+        let now = cx.now;
+        if let Some(grep) = self.grep_mut(cx) {
+            grep.search_deadline = Some(now);
+        }
+        self.run_project_search(cx);
+    }
+
     /// Набор затих: ищет в открытых текстах, а остальные файлы читает с диска.
     pub(super) fn run_project_search(&mut self, cx: &mut Cx<Self>) {
         let search_deadline = self.grep().and_then(|(_, grep)| grep.search_deadline);

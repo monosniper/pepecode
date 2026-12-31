@@ -615,6 +615,7 @@ fn language_rule_decides_whether_a_file_is_prose() {
             }
             open_field(h);
             submit(h, "beta");
+            assert!(is_previewed(h));
             let has_text_group = preview_texts(h).contains(&t(UiText::PlacesInText).to_owned());
             assert_eq!(has_text_group, is_prose);
         });
@@ -814,6 +815,31 @@ fn refusals_are_told() {
         assert!(!is_previewed(h));
         assert_eq!(h.text("a.rs"), FILES[0].1);
         h.key("Esc");
+    });
+}
+
+/// Закрытый файл нельзя записать: не переименовано ничего, и об этом сказано до правок.
+#[test]
+fn read_only_file_stops_the_whole_rename() {
+    in_both_orders(FILES, |h| {
+        prepare_server(h);
+        pepe_lib::platform::set_mode(&h.path("src/c.rs"), 0o400).unwrap();
+        open_field(h);
+        submit(h, "beta");
+        let error = field_error(h).unwrap();
+        assert!(
+            error.contains("c.rs") && error.contains(t(UiText::ReadOnlyFile)),
+            "{error}"
+        );
+        assert!(!is_previewed(h));
+        for (name, text) in FILES {
+            assert_eq!(disk_text(h, name), *text);
+        }
+        assert_eq!(h.text("a.rs"), FILES[0].1);
+        h.key("Esc");
+        pepe_lib::platform::set_mode(&h.path("src/c.rs"), 0o600).unwrap();
+        rename_everywhere(h);
+        assert_eq!(disk_text(h, "src/c.rs"), "use beta;\r\nbeta();\r\n");
     });
 }
 

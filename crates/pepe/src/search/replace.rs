@@ -80,7 +80,8 @@ fn plan(
 impl Search {
     /// "Заменить все": заменяет во всех файлах области поиска, кроме снятых с замены. Пока идёт поиск
     /// или прежняя замена, список пуст, в маске ошибка или набранная директория ещё не выбрана,
-    /// ничего не делает.
+    /// ничего не делает. Если файлы с тех пор сменились, замены нет, а найденное ищется заново:
+    /// заменяется только то, что стоит в списке.
     pub(super) fn replace_project(&mut self, cx: &mut Cx<Self>) {
         let Some((line, grep)) = self.grep() else {
             return;
@@ -101,6 +102,11 @@ impl Search {
         };
         if grep.scope.has_unchosen_directory(root) {
             return;
+        }
+        if grep.is_outdated {
+            self.search_project_again(cx);
+
+            return cx.refuse(UiText::MatchesOutdated);
         }
         let replacement = Arc::new(Replacement {
             root: root.clone(),

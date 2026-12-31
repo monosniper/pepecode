@@ -1042,6 +1042,24 @@ fn no_hover_below_the_window() {
         h.grep("foo");
         h.work();
         h.exec.move_pointer(dimmed_point);
+        let is_under_window = |item: &Item| match item {
+            Item::Shadow {
+                edges, top, height, ..
+            } => {
+                let rows = f64::from(*top)..f64::from(*top) + *height as f64;
+
+                (f64::from(edges.0)..f64::from(edges.1)).contains(&dimmed_point.x)
+                    && rows.contains(&dimmed_point.y)
+            }
+            _ => false,
+        };
+        let window = h.exec.drawn(&INPUT_LINE).next().expect("окошко нарисовано");
+        let has_shadow = |item: &Item| matches!(item, Item::Shadow { .. });
+        assert!(window.items().iter().any(has_shadow));
+        assert!(
+            !window.items().iter().any(is_under_window),
+            "точка вне окошка"
+        );
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         let hovered_spot = h
             .see::<PointerTarget>(&())
@@ -1172,6 +1190,29 @@ fn not_replaced_message(count: usize, files: usize, failure: Wording) -> String 
         failures: [failure].into(),
     }
     .to_string()
+}
+
+/// После поиска на диске появился файл с искомым: "Заменить все" сначала показывает его в списке, а
+/// заменяет только со второго раза. Снятые с замены файлы остаются снятыми.
+#[test]
+fn replace_all_waits_for_the_search_of_the_changed_files() {
+    in_both_orders(REPLACE_FILES, |h| {
+        prepare_replace(h);
+        std::fs::write(h.path("new.txt"), "id9\n").unwrap();
+        h.watched_as(&[("new.txt", true)]);
+        h.settle();
+        let row_count = row_count_and_selected(h).0;
+        replace_all(h);
+        h.work();
+        assert_eq!(h.on_disk("new.txt"), "id9\n", "в списке его не было");
+        assert_eq!(h.text("a-open.txt"), "id1 id2\n");
+        assert!(row_count_and_selected(h).0 > row_count, "файл найден");
+        assert_eq!(h.notice(), Some((t(UiText::MatchesOutdated), Tone::Plain)));
+        replace_all(h);
+        h.work();
+        assert_eq!(h.on_disk("new.txt"), "n9\n");
+        assert_eq!(h.text("a-open.txt"), "n1 n2\n");
+    });
 }
 
 /// Пока буфер обмена читался, фокус ушёл в другое поле: вставка достаётся тому, где её просили.

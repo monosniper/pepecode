@@ -48,12 +48,24 @@ impl RenamePlan {
 
                         return Err(Failure::from(UiText::BinaryFile).of(text));
                     }
+                    if system.is_read_only(&path) {
+                        let file = Phrase::OfFile(shown(visible_path(&path)));
+
+                        return Err(Failure::from(UiText::ReadOnlyFile).of(file));
+                    }
 
                     (buffer.snapshot(), Some(stamp))
                 }
             };
             let mut edits = edits_from_end(&snapshot, edits);
-            if let Some(character) = apply_edits(&snapshot, edits.clone()).unencodable() {
+            // В открытом тексте символ не из его кодировки уже мог быть набран: о нём спросят при
+            // записи, а переименованию он не помеха.
+            let new_texts = edits.iter().map(|(_, _, new_text)| new_text.as_str());
+            let unencodable = match stamp {
+                Some(_) => apply_edits(&snapshot, edits.clone()).unencodable(),
+                None => snapshot.encoding().unencodable(new_texts),
+            };
+            if let Some(character) = unencodable {
                 return Err(Phrase::Unencodable(shown(visible_path(&path)), character).into());
             }
             edits.reverse();
@@ -184,11 +196,7 @@ pub(super) fn is_in_text(colors: &FileHighlight, line: &str, at: TextPosition) -
 
 /// Текст `snapshot` после правок `edits`, которые идут от его конца к началу.
 pub(super) fn apply_edits(snapshot: &Snapshot, edits: Vec<Edit>) -> Snapshot {
-    let mut bytes = Vec::with_capacity(snapshot.len_bytes());
-    // Запись в память не отказывает.
-    let _ = snapshot.write_to(&mut bytes);
-    let buffer = Buffer::decoded(snapshot.path(), &bytes, Some(snapshot.encoding()));
-    let mut editor = Editor::new(buffer);
+    let mut editor = Editor::new(Buffer::of_snapshot(snapshot));
     editor.apply(Command::ReplaceElsewhere(edits));
 
     editor.take_snapshot()
@@ -263,5 +271,35 @@ impl ClosedFile {
 
     pub(super) fn entry(&self) -> (PathBuf, usize) {
         (self.path().to_owned(), self.record.changes.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Символ, которого нет в кодировке файла, уже набран: правки за ним и сам текст на месте.
+    #[test]
+    fn text_outside_the_encoding_is_edited_to_the_end() {
+        let cp1251 = pepe_core::FileEncoding::named("windows-1251").unwrap();
+        let mut editor = Editor::new(Buffer::decoded(Path::new("a"), b"a\nb a\n", Some(cp1251)));
+        editor.apply(Command::Type("✓ ".into()));
+        let snapshot = editor.take_snapshot();
+        assert_eq!(snapshot.unencodable(), Some('✓'));
+        let edit = |line: usize, column: usize| {
+            let start = TextPosition { line, column };
+
+            (
+                start,
+                TextPosition {
+                    line,
+                    column: column + 1,
+                },
+                "имя".to_owned(),
+            )
+        };
+        let edited = apply_edits(&snapshot, vec![edit(1, 2), edit(0, 2)]);
+        assert_eq!(edited.text(), "✓ имя\nb имя\n");
+        assert_eq!(edited.encoding(), cp1251);
     }
 }

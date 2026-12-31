@@ -189,6 +189,8 @@ pub trait System: Trash + Send + Sync {
     fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)>;
     /// Отступ, который задают файлу `path` файлы `.editorconfig` его каталога и каталогов выше.
     fn editorconfig(&self, path: &Path) -> IndentationLayer;
+    /// Закрыт ли файл `path` для записи.
+    fn is_read_only(&self, path: &Path) -> bool;
     /// Создаёт файл с текстом `text`. Файл, который уже есть, не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Пишет файл или создаёт его. Файл только для чтения пишет, только если `overwrite_read_only`.
@@ -287,11 +289,13 @@ pub trait System: Trash + Send + Sync {
     /// Сообщает серверу, что ответ на вопрос не нужен. Он мог уже и прийти.
     fn cancel_request(&self, server: SubscriptionId, request: RequestId);
 
-    /// Команда запуска сервера `entry` для проекта `root`. Если его нет, сначала ставит его.
+    /// Команда запуска сервера `entry` для проекта `root`. Если его нет, сначала ставит его, пока
+    /// он нужен (`is_needed`).
     fn find_or_install_server(
         &self,
         entry: &ServerEntry,
         root: &Path,
+        is_needed: &dyn Fn() -> bool,
     ) -> Result<Vec<OsString>, Failure>;
     /// Проверяет, что из нужного редактору есть на машине; `git_lfs` - путь программы из настроек.
     fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement>;

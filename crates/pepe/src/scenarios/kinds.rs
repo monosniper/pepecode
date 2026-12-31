@@ -2,7 +2,7 @@
 //! двоичный файл без своего вида, разбор Markdown только для показанного предпросмотра.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -190,7 +190,7 @@ impl Trash for PanickingSystem {
         panic_always()
     }
 
-    fn restore(&self, _: &OsStr) -> Result<(), pepe_lib::files::RestoreError> {
+    fn restorer(&self) -> pepe_lib::files::Restorer<'_> {
         panic_always()
     }
 }
@@ -250,6 +250,9 @@ impl System for PanickingSystem {
         panic_always()
     }
     fn editorconfig(&self, _: &Path) -> pepe_core::IndentationLayer {
+        panic_always()
+    }
+    fn is_read_only(&self, _: &Path) -> bool {
         panic_always()
     }
     fn create(&self, _: &Path, _: &str) -> io::Result<()> {
@@ -355,7 +358,12 @@ impl System for PanickingSystem {
     fn cancel_request(&self, _: SubscriptionId, _: RequestId) {
         panic_always()
     }
-    fn find_or_install_server(&self, _: &ServerEntry, _: &Path) -> Result<Vec<OsString>, Failure> {
+    fn find_or_install_server(
+        &self,
+        _: &ServerEntry,
+        _: &Path,
+        _: &dyn Fn() -> bool,
+    ) -> Result<Vec<OsString>, Failure> {
         panic_always()
     }
     fn check_environment(&self, _: &str, _: &[ServerEntry]) -> Vec<Requirement> {

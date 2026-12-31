@@ -206,7 +206,24 @@ impl Buffer {
         let decoded = crate::encoding::decode(bytes, requested_encoding);
         let is_supported = decoded.is_some();
         let (content, encoding) = decoded.unwrap_or((String::new(), FileEncoding::UTF8));
-        let text = Rope::from_str(&content);
+
+        Self {
+            is_supported,
+            ..Self::with_text(path, Rope::from_str(&content), encoding)
+        }
+    }
+
+    /// Текст снимка `snapshot`, который можно править. Символы, которых нет в его кодировке, на
+    /// месте.
+    pub fn of_snapshot(snapshot: &Snapshot) -> Self {
+        Self {
+            is_supported: !snapshot.is_pointer,
+            is_pointer: snapshot.is_pointer,
+            ..Self::with_text(&snapshot.path, snapshot.text.clone(), snapshot.encoding)
+        }
+    }
+
+    fn with_text(path: &Path, text: Rope, encoding: FileEncoding) -> Self {
         let first_line = text.line(0);
         let char_from_end = |distance: usize| {
             first_line
@@ -224,7 +241,7 @@ impl Buffer {
             path: path.to_owned(),
             known_lines: Box::new(KnownLines {
                 max_len: max_len(text.lines()),
-                has_right_to_left: bidi::has_right_to_left(&content),
+                has_right_to_left: text.chunks().any(bidi::has_right_to_left),
                 single_cell_lines: (text.lines().enumerate())
                     .filter(|(_, line)| line.len_chars() > LONG_LINE_LEN)
                     .filter(|(_, line)| is_single_cell(without_line_break(*line)))
@@ -235,7 +252,7 @@ impl Buffer {
             revision: next_revision(),
             text,
             line_break,
-            is_supported,
+            is_supported: true,
             is_pointer: false,
             encoding,
             changes: VecDeque::new(),
@@ -834,13 +851,13 @@ pub(crate) mod tests {
     fn order_of_a_line_follows_edits_of_the_others() {
         let mut buffer = buffer("orders", "a\nאב\nc");
         let order = |buffer: &Buffer, line| buffer.line_order(line, 4);
-        assert_eq!(order(&buffer, 0), None);
+        assert!(order(&buffer, 0).is_none());
         let first_order = order(&buffer, 1).unwrap();
         assert!(Arc::ptr_eq(&first_order, &order(&buffer, 1).unwrap()));
         // Строка сдвинулась: порядок прежний и на новом месте.
         buffer.replace(0..1, "b\nb");
         assert!(Arc::ptr_eq(&first_order, &order(&buffer, 2).unwrap()));
-        assert_eq!(order(&buffer, 1), None);
+        assert!(order(&buffer, 1).is_none());
         buffer.replace(0..2, "");
         assert!(Arc::ptr_eq(&first_order, &order(&buffer, 1).unwrap()));
         // Правка самой строки и другая ширина таба - новый порядок.

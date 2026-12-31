@@ -18,7 +18,7 @@ use pepe_core::{Buffer, DiskEntry, EditHistory, FileEncoding, IndentationLayer, 
 use pepe_lib::{
     config::settings::{self, SettingsWrite},
     diag::checks,
-    files::{RestoreError, SystemTrash, Trash, disk::save, file_ops},
+    files::{Restorer, SystemTrash, Trash, disk::save, file_ops},
     format,
     infra::{
         clipboard::ClipboardHandle,
@@ -159,8 +159,8 @@ impl Trash for RealSystem {
         SystemTrash.labels(paths)
     }
 
-    fn restore(&self, id: &OsStr) -> Result<(), RestoreError> {
-        SystemTrash.restore(id)
+    fn restorer(&self) -> Restorer<'_> {
+        SystemTrash.restorer()
     }
 }
 
@@ -219,6 +219,10 @@ impl System for RealSystem {
 
     fn editorconfig(&self, path: &Path) -> IndentationLayer {
         pepe_lib::config::editorconfig::indentation(path)
+    }
+
+    fn is_read_only(&self, path: &Path) -> bool {
+        pepe_lib::platform::is_read_only(path)
     }
 
     fn create(&self, path: &Path, text: &str) -> io::Result<()> {
@@ -368,8 +372,9 @@ impl System for RealSystem {
         &self,
         entry: &ServerEntry,
         root: &Path,
+        is_needed: &dyn Fn() -> bool,
     ) -> Result<Vec<OsString>, Failure> {
-        registry::find_or_install(entry, root)
+        registry::find_or_install(entry, root, is_needed)
     }
 
     fn check_environment(&self, git_lfs: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
