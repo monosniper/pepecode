@@ -88,7 +88,7 @@ fn run(
     let prefix = system.ask_git(directory, &queries::prefix(), LOCAL_TIMEOUT)?;
     let path = RepoPath::of(Path::new(""), &prefix.join(name)).ok_or_else(not_regular)?;
 
-    system.git_command_for_user(&toplevel, &make_command(&path, program), observer)
+    system.git_for_user(&toplevel, &make_command(&path, program), observer)
 }
 
 /// Ставит скачанное содержимое файла `path` на место указателя.

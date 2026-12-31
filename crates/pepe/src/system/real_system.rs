@@ -429,11 +429,7 @@ impl System for RealSystem {
         platform::open(path.as_os_str())
     }
 
-    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, Failure> {
-        git::run(dir, arguments, limit)
-    }
-
-    fn git_query(&self, dir: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure> {
+    fn git(&self, dir: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure> {
         git::ask(dir, args, limit)
     }
 
@@ -441,31 +437,17 @@ impl System for RealSystem {
         git::version_refusal()
     }
 
-    fn git_command_for_user(
+    fn git_for_user(
         &self,
         dir: &Path,
         args: &GitArgs,
         observer: &Observer,
     ) -> Result<UserResult, Failure> {
-        user_command::execute_for_user(dir, args, USER_TIMEOUT, observer)
+        user_command::run_for_user(dir, args, USER_TIMEOUT, observer)
     }
 
-    fn git_object_ref(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
-        self.git_objects.read_object(dir, object, LOCAL_TIMEOUT)
-    }
-
-    fn git_for_user(
-        &self,
-        dir: &Path,
-        arguments: &[&str],
-        input: Option<&str>,
-        observer: &Observer,
-    ) -> Result<UserResult, Failure> {
-        user_command::run_for_user(dir, arguments, input, USER_TIMEOUT, observer)
-    }
-
-    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, Failure> {
-        self.git_objects.read(dir, name, LOCAL_TIMEOUT)
+    fn git_object(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
+        self.git_objects.read(dir, object, LOCAL_TIMEOUT)
     }
 
     fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf> {
@@ -697,7 +679,7 @@ mod tests {
 
     use super::*;
     use crate::system::Language;
-    use pepe_lib::vcs::merge_requests::GIT_NETWORK_TIMEOUT;
+    use pepe_lib::vcs::test_repository::git_line;
 
     /// Вторая система не готовит грамматики заново.
     #[test]
@@ -728,14 +710,7 @@ mod tests {
         fs::create_dir(&server).unwrap();
         fs::write(server.join("a.txt"), "main\n").unwrap();
         pepe_replay::init_git(&server);
-        let git = |root: &Path, arguments: &[&str]| {
-            let identity = ["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"];
-            let arguments = [&identity, arguments].concat();
-            let output =
-                user_command::call_for_user(root, &arguments, GIT_NETWORK_TIMEOUT).unwrap();
-
-            output.trim().to_owned()
-        };
+        let git = |root: &Path, arguments: &[&str]| git_line(root, arguments);
         let clone = ["clone", "-q", "-o", "upstream", "server", "project"];
         git(&directory, &clone);
         git(&server, &["checkout", "-q", "-b", "feature/far"]);
@@ -774,14 +749,11 @@ mod tests {
     #[test]
     fn checkout_of_a_missing_branch_spares_the_file_of_its_name() {
         let project = TempDir::new("checkout-file");
-        let run = |arguments: &[&str]| {
-            user_command::call_for_user(&project, arguments, GIT_NETWORK_TIMEOUT).unwrap()
-        };
+        let run = |arguments: &[&str]| git_line(&project, arguments);
         run(&["init", "-q", "-b", "main"]);
         fs::write(project.join("docs"), "записано\n").unwrap();
         run(&["add", "-A"]);
-        let author = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        run(&[&author[..], &["commit", "-q", "-m", "начало"]].concat());
+        run(&["commit", "-q", "-m", "начало"]);
         fs::write(project.join("docs"), "правка\n").unwrap();
         let system = RealSystem::new(None, Arc::new(|| {}));
         assert!(system.checkout(&project, "docs", None).is_err());

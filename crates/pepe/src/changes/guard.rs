@@ -267,7 +267,7 @@ impl Changes {
         };
         let command = commands::unstage(shifts.iter().map(|shift| &shift.path));
         let write = GitWrite::new(move |system, _, observer| {
-            system.git_command_for_user(&root, &command, observer)
+            system.git_for_user(&root, &command, observer)
         });
         self.focus_part(Part::List, cx);
         cx.ask::<Vcs>(write, UNSTAGE, ChangesMsg::SubmodulesUnstaged);

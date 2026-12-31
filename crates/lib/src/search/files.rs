@@ -294,10 +294,7 @@ pub fn split_position<'a>(typed_text: &'a str, root: &Path) -> (&'a str, Option<
 mod tests {
     use super::*;
     use crate::search::scope::{FileMask, ScopeDirectory};
-    use crate::vcs::{
-        test_repository::{OddRepository, odd_paths},
-        user_command,
-    };
+    use crate::vcs::test_repository::{OddRepository, git, odd_paths};
     use crate::{infra::util::TempDir, search::fuzzy::rank};
 
     #[test]
@@ -372,7 +369,7 @@ mod tests {
         };
         assert_eq!(list(), [PathBuf::from("свой.txt")], "без git");
         for arguments in [&["init", "-q"][..], &["add", "."]] {
-            user_command::call_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
+            git(&root, arguments);
         }
         assert_eq!(list(), [PathBuf::from("свой.txt")], "с git");
     }
@@ -421,7 +418,7 @@ mod tests {
             assert!(list(("нет", true), "").is_empty(), "{case}");
         };
         check("без git");
-        user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        git(&root, &["init", "-q"]);
         check("с git");
     }
 
@@ -458,11 +455,10 @@ mod tests {
         assert_eq!(files(true, 9), (expected.to_vec(), false));
         assert_eq!(files(true, 2), (expected[..2].to_vec(), true), "предел");
 
-        user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        git(&root, &["init", "-q"]);
         fs::write(root.join(".gitignore"), "vendor/\nnode_modules\n.cache\n").unwrap();
         // Библиотека со своим репозиторием видна целиком.
-        user_command::call_for_user(&root.join("vendor/pkg"), &["init", "-q"], LOCAL_TIMEOUT)
-            .unwrap();
+        git(&root.join("vendor/pkg"), &["init", "-q"]);
         assert_eq!(files(false, 9), (vec!["src/c.js".into()], false));
         let expected = ["src/c.js", ".cache/f.js", libraries[0], libraries[1]].map(String::from);
         assert_eq!(files(true, 9), (expected.to_vec(), false));
@@ -492,7 +488,7 @@ mod tests {
     #[test]
     fn ignored_directory_is_listed_when_it_is_chosen() {
         let root = TempDir::new("ignored-scope");
-        user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        git(&root, &["init", "-q"]);
         fs::write(root.join(".gitignore"), "vendor/\n*.log\n").unwrap();
         fs::create_dir_all(root.join("vendor/pkg")).unwrap();
         fs::create_dir_all(root.join("app")).unwrap();
@@ -530,7 +526,7 @@ mod tests {
     #[test]
     fn silent_git_is_an_error_and_not_a_walk() {
         let root = TempDir::new("silent-git");
-        user_command::call_for_user(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        git(&root, &["init", "-q"]);
         fs::write(root.join(".gitignore"), "dist.js\n").unwrap();
         fs::write(root.join("dist.js"), "").unwrap();
         let list = |timeout| {

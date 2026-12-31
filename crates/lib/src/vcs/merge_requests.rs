@@ -647,6 +647,7 @@ pub(super) fn safe_name(name: impl AsRef<[u8]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vcs::test_repository;
 
     #[test]
     fn code_is_taken_from_the_end_of_the_answer() {
@@ -756,9 +757,7 @@ mod tests {
             root.join("cache"),
         );
         let run = |directory: &Path, arguments: &[&str]| {
-            let author = ["-c", "user.name=t", "-c", "user.email=t@t"];
-
-            git::run(directory, &[&author[..], arguments].concat(), LOCAL_TIMEOUT).unwrap()
+            String::from_utf8(test_repository::git(directory, arguments)).unwrap()
         };
         for directory in [&server, &project] {
             fs::create_dir_all(directory).unwrap();
@@ -819,7 +818,7 @@ mod tests {
         let (project, cache) = (root.join("project"), root.join("cache"));
         fs::create_dir(&project).unwrap();
         let run = |directory: &Path, arguments: &[&str]| {
-            git::run(directory, arguments, LOCAL_TIMEOUT).unwrap();
+            test_repository::git(directory, arguments);
         };
         run(&project, &["init", "-q"]);
         run(&project, &["remote", "add", "fork", "git@git.x:me/b.git"]);
@@ -879,8 +878,7 @@ mod tests {
     /// Репозиторий `origin` с одним коммитом и функция, которая запускает в каталоге git.
     fn repository_with_a_commit(path: &Path) -> impl Fn(&Path, &[&str]) -> String {
         let run = |directory: &Path, arguments: &[&str]| {
-            let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
-            git::run(directory, &[&identity, arguments].concat(), LOCAL_TIMEOUT).unwrap()
+            String::from_utf8(test_repository::git(directory, arguments)).unwrap()
         };
         fs::create_dir_all(path).unwrap();
         fs::write(path.join("a"), "a").unwrap();
@@ -902,7 +900,7 @@ mod tests {
         let _ = repository_with_a_commit(&origin);
         let add = ["worktree", "add", "-q", "--detach"].map(std::ffi::OsStr::new);
         let arguments = [&add[..], &[view.as_os_str()]].concat();
-        git::run(&origin, &arguments, LOCAL_TIMEOUT).unwrap();
+        test_repository::git(&origin, &arguments);
         assert!(view.join("a").is_file());
         assert_eq!(remove_clean_worktree(&origin, &view), Ok(true));
         assert!(!view.exists());

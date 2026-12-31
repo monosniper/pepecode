@@ -151,7 +151,7 @@ impl Changes {
                 without_hooks: committed_request.without_hooks,
             };
             let command = commands::commit(&committed_request.message, options);
-            let result = system.git_command_for_user(&root, &command, observer)?;
+            let result = system.git_for_user(&root, &command, observer)?;
 
             Ok(match result {
                 UserResult::Refused { output, log, .. } if !is_refused_by_git(&output, &log) => {
@@ -365,7 +365,7 @@ impl Changes {
         };
         let has_parent = commit.has_parent;
         let write = GitWrite::new(move |system, _, observer| {
-            system.git_command_for_user(&root, &commands::undo_commit(has_parent), observer)
+            system.git_for_user(&root, &commands::undo_commit(has_parent), observer)
         });
         cx.ask::<Vcs>(write, COMMIT, move |reply| {
             ChangesMsg::Undone(commit.message.clone(), reply)

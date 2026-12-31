@@ -2,7 +2,6 @@
 //! --batch`: запускать git на каждый файл дорого.
 
 use std::{
-    ffi::OsStr,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Stdio},
@@ -10,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{args::GitArgs, git, path::RepoPath};
+use super::{args::GitArgs, git, output::GitOutput, path::RepoPath};
 use crate::{
     infra::{
         failure::Failure,
@@ -197,40 +196,18 @@ const MAX_READERS: usize = 2;
 
 impl Objects {
     /// Содержимое `object` из репозитория с каталогом `repository`. Ответа ждёт не дольше `limit`.
-    pub fn read_object(&self, repository: &Path, object: &ObjectRef, limit: Duration) -> Reply {
-        let args = object.args();
-        if let Some(refusal) = args.refusal() {
-            return Err(refusal);
-        }
-        let arguments: Vec<&OsStr> = args.arguments().collect();
-
-        self.read_name(repository, (&object.name(), &arguments), limit)
-    }
-
-    /// То же, что `read_object`, об объекте, названном строкой `name`: `HEAD:путь`, `:0:путь`, хеш.
-    pub fn read(&self, repository: &Path, name: &str, limit: Duration) -> Reply {
-        let arguments = ["cat-file", "blob", name].map(OsStr::new);
-
-        self.read_name(repository, (name.as_bytes(), &arguments), limit)
-    }
-
-    /// Содержимое объекта по имени `name`; `arguments` - отдельная команда о нём же.
-    fn read_name(
-        &self,
-        repository: &Path,
-        (name, arguments): (&[u8], &[&OsStr]),
-        limit: Duration,
-    ) -> Reply {
+    pub fn read(&self, repository: &Path, object: &ObjectRef, limit: Duration) -> Reply {
+        let name = &*object.name();
         // Имена разделяет перевод строки, а возврат каретки перед ним git срезает: о таком файле
         // процесс не спросить.
         if name.contains(&b'\n') || name.ends_with(b"\r") {
-            return Ok(
-                match git::output_in_repository(repository, arguments, limit)? {
-                    Some(bytes) if bytes.len() > MAX_OBJECT_SIZE => Object::TooLarge,
-                    Some(bytes) => Object::Bytes(bytes),
-                    None => Object::Missing,
-                },
-            );
+            let output = git::ask_in_repository(repository, &object.args(), limit)?;
+
+            return Ok(match output.map(GitOutput::into_bytes) {
+                Some(bytes) if bytes.len() > MAX_OBJECT_SIZE => Object::TooLarge,
+                Some(bytes) => Object::Bytes(bytes),
+                None => Object::Missing,
+            });
         }
         let started_at = Instant::now();
         if let Some(mut reader) = self.take(repository) {
@@ -282,25 +259,32 @@ mod tests {
     use super::*;
     use crate::{
         infra::util::TempDir,
-        vcs::{
-            test_repository::{ODD_NAMES, OddRepository, git_line, odd_path, text_of},
-            user_command::call_for_user,
-        },
+        vcs::test_repository::{ODD_NAMES, OddRepository, git, git_line, odd_path, text_of},
     };
 
     fn repository(name: &str) -> TempDir {
         let root = TempDir::new(name);
-        let run = |arguments: &[&str]| call_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
+        let run = |arguments: &[&str]| git(&root, arguments);
         run(&["init", "-q"]);
         fs::create_dir(root.join("директория")).unwrap();
         fs::write(root.join("директория/с пробелом"), "раз\nдва").unwrap();
         fs::write(root.join("пусто"), "").unwrap();
         fs::write(root.join("две\nстроки"), "x").unwrap();
         run(&["add", "-A"]);
-        let author = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        run(&[&author[..], &["commit", "-q", "-m", "a"]].concat());
+        run(&["commit", "-q", "-m", "a"]);
 
         root
+    }
+
+    /// Объект из записи `HEAD:путь` или `:0:путь`.
+    fn object(name: &str) -> ObjectRef {
+        match name.strip_prefix(":0:") {
+            Some(path) => ObjectRef::InIndex {
+                stage: 0,
+                path: path.into(),
+            },
+            None => ObjectRef::in_commit("HEAD", &name.strip_prefix("HEAD:").unwrap().into()),
+        }
     }
 
     fn text(text: &str) -> Reply {
@@ -311,7 +295,7 @@ mod tests {
     fn one_process_answers_about_many_files() {
         let root = repository("objects");
         let objects = Objects::default();
-        let read = |name| objects.read(&root, name, LOCAL_TIMEOUT);
+        let read = |name| objects.read(&root, &object(name), LOCAL_TIMEOUT);
         assert_eq!(read("HEAD:директория/с пробелом"), text("раз\nдва"));
         let first_id = objects.0.lock().unwrap()[0].1.child.as_ref().unwrap().id();
         assert_eq!(read("HEAD:пусто"), text(""));
@@ -319,7 +303,7 @@ mod tests {
         assert_eq!(read("HEAD:директория"), Ok(Object::Missing), "каталог");
         assert_eq!(read("HEAD:две\nстроки"), text("x"));
         fs::write(root.join("пусто"), "полно").unwrap();
-        call_for_user(&root, &["add", "-A"], LOCAL_TIMEOUT).unwrap();
+        git(&root, &["add", "-A"]);
         assert_eq!(read(":0:пусто"), text("полно"), "индекс читается заново");
         let last_id = objects.0.lock().unwrap()[0].1.child.as_ref().unwrap().id();
         assert_eq!(first_id, last_id);
@@ -330,7 +314,7 @@ mod tests {
     fn every_name_has_its_own_content() {
         let repository = OddRepository::new("objects-odd");
         let objects = Objects::default();
-        let read = |object| objects.read_object(&repository.root, &object, LOCAL_TIMEOUT);
+        let read = |object| objects.read(&repository.root, &object, LOCAL_TIMEOUT);
         for name in ODD_NAMES {
             let path = odd_path(name);
             let content = Ok(Object::Bytes(text_of(name)));
@@ -360,9 +344,9 @@ mod tests {
         ] {
             fs::write(root.join(name), text).unwrap();
         }
-        call_for_user(&root, &["add", "-A"], LOCAL_TIMEOUT).unwrap();
+        git(&root, &["add", "-A"]);
         let objects = Objects::default();
-        let read = |name| objects.read(&root, name, LOCAL_TIMEOUT);
+        let read = |name| objects.read(&root, &object(name), LOCAL_TIMEOUT);
         assert_eq!(read(":0:f"), text("без возврата"));
         assert_eq!(read(":0:f\r"), text("с возвратом"));
         assert_eq!(read(":0:g\rh"), text("внутри"));
@@ -373,14 +357,17 @@ mod tests {
     fn dead_process_is_replaced() {
         let root = repository("objects-dead");
         let objects = Objects::default();
-        assert_eq!(objects.read(&root, "HEAD:пусто", LOCAL_TIMEOUT), text(""));
+        assert_eq!(
+            objects.read(&root, &object("HEAD:пусто"), LOCAL_TIMEOUT),
+            text("")
+        );
         {
             let mut readers = objects.0.lock().unwrap();
             let child = readers[0].1.child.as_mut().unwrap();
             child.kill().unwrap();
             child.wait().unwrap();
         }
-        let result = objects.read(&root, "HEAD:пусто", LOCAL_TIMEOUT);
+        let result = objects.read(&root, &object("HEAD:пусто"), LOCAL_TIMEOUT);
         assert_eq!(result, text(""));
     }
 
@@ -396,11 +383,14 @@ mod tests {
         let limit = Duration::from_secs(5);
         let started_at = std::time::Instant::now();
         std::thread::scope(|scope| {
-            scope.spawn(|| objects.read(silent, "HEAD:пусто", limit));
+            scope.spawn(|| objects.read(silent, &object("HEAD:пусто"), limit));
             while !objects.readers().is_empty() {
                 std::thread::yield_now();
             }
-            assert_eq!(objects.read(&root, "HEAD:пусто", LOCAL_TIMEOUT), text(""));
+            assert_eq!(
+                objects.read(&root, &object("HEAD:пусто"), LOCAL_TIMEOUT),
+                text("")
+            );
             assert!(started_at.elapsed() < limit);
         });
     }
@@ -409,7 +399,11 @@ mod tests {
     fn folder_without_a_repository_is_refused() {
         let root = TempDir::new("objects-none");
         let objects = Objects::default();
-        assert!(objects.read(&root, "HEAD:a", LOCAL_TIMEOUT).is_err());
+        assert!(
+            objects
+                .read(&root, &object("HEAD:a"), LOCAL_TIMEOUT)
+                .is_err()
+        );
         assert!(objects.0.lock().unwrap().is_empty());
     }
 
@@ -423,7 +417,7 @@ mod tests {
         reader.replies = replies;
         objects.put_back(&root, reader);
         let limit = Duration::from_millis(300);
-        assert!(objects.read(&root, "HEAD:пусто", limit).is_err());
+        assert!(objects.read(&root, &object("HEAD:пусто"), limit).is_err());
         assert!(objects.readers().is_empty(), "молчавший процесс завершён");
     }
 }

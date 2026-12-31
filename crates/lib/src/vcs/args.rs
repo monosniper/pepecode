@@ -166,6 +166,22 @@ impl GitArgs {
         self.option("--")
     }
 
+    /// Команда из слов, какими её набрали бы в терминале: тесты запускают и такие, которых нет у
+    /// редактора.
+    #[cfg(any(test, feature = "tests", feature = "measure"))]
+    pub fn of_words(words: &[&str]) -> Self {
+        let name_index = super::git::command_index(words);
+        let to_os_string = |word: &&str| OsString::from(word);
+
+        GitArgs {
+            common: words[..name_index].iter().map(to_os_string).collect(),
+            subcommand: String::leak(words[name_index].to_owned()),
+            arguments: words[name_index + 1..].iter().map(to_os_string).collect(),
+            input: None,
+            unwritable: None,
+        }
+    }
+
     /// Та же команда с настройками `ключ=значение`: сценарию нужен один и тот же автор коммитов.
     #[cfg(any(test, feature = "tests", feature = "measure"))]
     pub fn with_settings(mut self, settings: &[&str]) -> Self {
@@ -201,10 +217,21 @@ impl GitArgs {
 
     /// Все аргументы по порядку.
     pub fn arguments(&self) -> impl Iterator<Item = &OsStr> {
+        self.arguments_with(&[])
+    }
+
+    /// То же, но сразу за подкомандой стоят ключи `options`.
+    pub(super) fn arguments_with(
+        &self,
+        options: &'static [&'static str],
+    ) -> impl Iterator<Item = &OsStr> {
         let common = self.common.iter().map(OsString::as_os_str);
         let own = self.arguments.iter().map(OsString::as_os_str);
+        let options = options.iter().map(OsStr::new);
 
-        (common.chain([OsStr::new(self.subcommand)])).chain(own)
+        (common.chain([OsStr::new(self.subcommand)]))
+            .chain(options)
+            .chain(own)
     }
 
     pub fn input_bytes(&self) -> Option<&[u8]> {

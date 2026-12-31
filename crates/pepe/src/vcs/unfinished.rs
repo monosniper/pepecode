@@ -52,7 +52,7 @@ fn commit_of(system: &dyn System, root: &Path, name: &str) -> Option<String> {
 
 /// Начинается ли содержимое `whole` с содержимого `start`; оба названы хешами.
 fn is_start_of(system: &dyn System, root: &Path, start: &str, whole: &str) -> bool {
-    let read = |hash: &str| match system.git_object_ref(root, &ObjectRef::Blob(hash.to_owned())) {
+    let read = |hash: &str| match system.git_object(root, &ObjectRef::Blob(hash.to_owned())) {
         Ok(Object::Bytes(bytes)) => Some(bytes),
         _ => None,
     };
@@ -148,7 +148,7 @@ fn finish(
     if !found.progress.foreign.is_empty() {
         return Err(UiText::FilesChangedSince.into());
     }
-    let run = |command: &GitArgs| system.git_command_for_user(root, command, &Observer::NONE);
+    let run = |command: &GitArgs| system.git_for_user(root, command, &Observer::NONE);
     let UpdateProgress {
         written, cut_off, ..
     } = &found.progress;

@@ -347,7 +347,7 @@ fn committed_version(
     (commit, name): (&str, &RepoPath),
     encoding: Option<pepe_core::FileEncoding>,
 ) -> Result<Version, Failure> {
-    let object = system.git_object_ref(root, &ObjectRef::in_commit(commit, name))?;
+    let object = system.git_object(root, &ObjectRef::in_commit(commit, name))?;
     let path = name.on_disk(root).unwrap_or_default();
 
     Ok(match object {

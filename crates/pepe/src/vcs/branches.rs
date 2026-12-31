@@ -184,7 +184,7 @@ impl Vcs {
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
             let args = remotes::server_branches_args(&asked_remote);
 
-            GitAnswer(system.git_query(&root, &args, GIT_NETWORK_TIMEOUT).ok())
+            GitAnswer(system.git(&root, &args, GIT_NETWORK_TIMEOUT).ok())
         });
         let dependency = crate::exec::work::DependsOn::File(self.root.clone());
         let query = query

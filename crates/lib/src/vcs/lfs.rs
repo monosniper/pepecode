@@ -2,7 +2,7 @@
 //! которые его скачивают.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs::File,
     io::{self, Read},
     ops::Range,
@@ -131,9 +131,9 @@ fn include_pattern(path: &RepoPath) -> String {
 const CHOSEN_PROGRAM: &str = "chosen-lfs";
 const DEFAULT_PROGRAM: &str = "lfs";
 
-/// Запускает ли команда git с аргументом `argument` программу `git-lfs`.
-pub(super) fn is_lfs(argument: &OsStr) -> bool {
-    argument == DEFAULT_PROGRAM || argument == CHOSEN_PROGRAM
+/// Запускает ли команда `args` программу `git-lfs`.
+pub fn is_lfs(args: &GitArgs) -> bool {
+    [DEFAULT_PROGRAM, CHOSEN_PROGRAM].contains(&args.subcommand())
 }
 
 /// Скачивает содержимое файла `path` в хранилище LFS; рабочая копия не меняется. Вместе с `checkout`

@@ -21,18 +21,11 @@ const LOSSY: &[&[&str]] = &[&[".", "to_string_lossy", "("], &[".", "display", "(
 /// Макросы журнала: в нём путь записан как в сообщениях других программ.
 const LOGS: &[&str] = &["log", "debug_log"];
 
-/// Файлы, где путь переводят в строку не для показа: файл и причина.
-const ALLOWED: &[(&str, &str)] = &[
-    ("crates/pepe/src/vcs/lfs.rs", GIT_PATH),
-    ("crates/pepe/src/vcs/view.rs", GIT_PATH),
-];
-const GIT_PATH: &str = "путь от корня репозитория, который git получает строкой";
-
 pub fn check(root: &Path, errors: &mut Vec<Finding>) -> Result<(), String> {
     for directory in CHECKED {
         for (path, syntax) in sources(root, directory)? {
             // Замеры печатают в терминал и пользователю не видны.
-            if ALLOWED.iter().any(|(file, _)| *file == path) || path.contains("/measure/") {
+            if path.contains("/measure/") {
                 continue;
             }
             let mut tokens = Vec::new();
@@ -45,7 +38,7 @@ pub fn check(root: &Path, errors: &mut Vec<Finding>) -> Result<(), String> {
 }
 
 /// Лексемы без вызовов журнала.
-fn without_logs(tokens: Vec<(String, usize)>) -> Vec<(String, usize)> {
+pub(crate) fn without_logs(tokens: Vec<(String, usize)>) -> Vec<(String, usize)> {
     let mut kept = Vec::with_capacity(tokens.len());
     let mut tokens = tokens.into_iter().peekable();
     while let Some(token) = tokens.next() {

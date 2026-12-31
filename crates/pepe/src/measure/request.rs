@@ -7,9 +7,10 @@ use pepe_core::Command;
 use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
+        args::GitArgs,
         merge_requests::{PreparedRequest, RequestInfo},
         review_copies::ReviewCopy,
-        user_command::call_for_user,
+        user_command::call,
     },
 };
 use pepe_ui::measure::{self, BUDGET, FRAMES, Measure, Percentile, php_class};
@@ -26,10 +27,10 @@ const LINES: usize = 10_000;
 const FILE: &str = "a.php";
 
 fn git(directory: &Path, arguments: &[&str]) -> Option<String> {
-    let author = ["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"];
-    let output = call_for_user(directory, &[&author[..], arguments].concat(), LOCAL_TIMEOUT);
+    let author = ["user.name=pepe", "user.email=pepe@localhost"];
+    let args = GitArgs::of_words(arguments).with_settings(&author);
 
-    output.ok().map(|output| output.trim().to_owned())
+    (call(directory, &args, LOCAL_TIMEOUT).ok()).map(|output| output.trim().to_owned())
 }
 
 /// Делает каталог `root` репозиторием, в котором записаны все его файлы.

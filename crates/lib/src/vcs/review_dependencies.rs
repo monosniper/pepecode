@@ -266,6 +266,7 @@ fn is_own_link(roots: &[PathBuf], worktree: &Path, relative: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::infra::util::TempDir;
+    use crate::vcs::test_repository::git;
 
     /// Кладёт в `worktree` ссылки на зависимости `project`; `false` - не вышло.
     fn link(project: &Path, worktree: &Path) -> bool {
@@ -288,7 +289,7 @@ mod tests {
             fs::create_dir_all(project.join(directory)).unwrap();
         }
         fs::write(project.join(".gitignore"), "vendor/\nnode_modules/\n").unwrap();
-        git::run(&project, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        git(&project, &["init", "-q"]);
         for directory in ["app", "-x"] {
             fs::create_dir_all(worktree.join(directory)).unwrap();
         }
@@ -311,7 +312,7 @@ mod tests {
         let (project, worktree) = (root.join("project"), root.join("view"));
         fs::create_dir_all(project.join("frontend/node_modules")).unwrap();
         fs::write(project.join(".gitignore"), "node_modules/\n").unwrap();
-        git::run(&project, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        git(&project, &["init", "-q"]);
         fs::create_dir_all(&worktree).unwrap();
         fs::create_dir(root.join("outside")).unwrap();
         crate::platform::symlink(root.join("outside"), worktree.join("frontend")).unwrap();
@@ -328,7 +329,7 @@ mod tests {
         let project = top.join("a/b/c");
         fs::create_dir_all(project.join("vendor")).unwrap();
         fs::write(top.join(".gitignore"), "vendor/\n").unwrap();
-        git::run(&top, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        git(&top, &["init", "-q"]);
         fs::create_dir_all(worktree.join("a/b/c")).unwrap();
         assert!(link(&project, &worktree));
         let link = fs::read_link(worktree.join("a/b/c/vendor"));

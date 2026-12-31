@@ -343,7 +343,7 @@ impl ComputeView<Place> for BlameColumnState {
 /// Вывод команды git; `None`, если она не удалась (каталог вне репозитория, программы нет, вышел
 /// срок).
 fn git_output(system: &dyn System, dir: &Path, args: &GitArgs) -> GitAnswer {
-    GitAnswer(system.git_query(dir, args, LOCAL_TIMEOUT).ok())
+    GitAnswer(system.git(dir, args, LOCAL_TIMEOUT).ok())
 }
 
 /// Вывод git; `None`, если команда не удалась или работа не исполнена.

@@ -125,7 +125,7 @@ fn restore(
     }
     let command = commands::restore_worktree(commit, old.iter().map(|it| &it.file.path));
 
-    system.git_command_for_user(root, &command, observer)
+    system.git_for_user(root, &command, observer)
 }
 
 fn done_result(point: SavedPoint) -> UserResult {

@@ -440,6 +440,7 @@ mod tests {
     use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
     use super::*;
+    use crate::vcs::test_repository;
     use crate::{infra::util::TempDir, vcs::merge_requests::fetch};
 
     const FILE_COUNT: usize = 300;
@@ -453,9 +454,7 @@ mod tests {
     }
 
     fn run(directory: &Path, arguments: &[&str]) -> String {
-        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
-
-        git::run(directory, &[&identity, arguments].concat(), LOCAL_TIMEOUT).unwrap()
+        String::from_utf8(test_repository::git(directory, arguments)).unwrap()
     }
 
     impl Bench {
@@ -765,9 +764,8 @@ mod tests {
         for namespace in ["refs/pepe", "refs/pepe-base"] {
             let has_reference = |number| {
                 let reference = format!("{namespace}/{}", request_name(number));
-                let arguments = ["rev-parse", "--verify", "-q", &reference];
 
-                git::run(&bench.project, &arguments, LOCAL_TIMEOUT).is_ok()
+                git::answer(&bench.project, &queries::commit(&reference), LOCAL_TIMEOUT).is_ok()
             };
             assert_eq!([1, 2, 3, 4].map(has_reference), [true, false, true, true]);
         }

@@ -254,7 +254,7 @@ fn read(
             return line_history(commit, name, lines);
         }
     };
-    let committed_text = match system.git_object_ref(root, &ObjectRef::in_commit("HEAD", name))? {
+    let committed_text = match system.git_object(root, &ObjectRef::in_commit("HEAD", name))? {
         Object::Bytes(bytes) => Buffer::decoded(&subject.file, &bytes, Some(text.encoding())),
         Object::Missing | Object::TooLarge => return Ok(Vec::new()),
     };

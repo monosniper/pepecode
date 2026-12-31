@@ -18,10 +18,13 @@ use pepe_lib::{
     infra::failure::Failure,
     vcs::{
         args::GitArgs,
+        commands,
+        git::answer,
         merge_requests::RequestInfo,
         objects::Objects,
         output::GitOutput,
-        user_command::{execute_for_user, run_for_user},
+        queries,
+        user_command::{call, run_for_user},
     },
 };
 use pepe_ui::{
@@ -127,31 +130,6 @@ impl Lfs {
 }
 
 impl Git {
-    fn is_failing(&self, arguments: &[&str]) -> bool {
-        self.failing.is_some_and(|word| arguments.contains(&word))
-    }
-
-    pub fn run(
-        &mut self,
-        is_missing: bool,
-        dir: &Path,
-        arguments: &[&str],
-        limit: Duration,
-    ) -> Result<String, Failure> {
-        self.calls.push(arguments.join(" "));
-        if is_missing {
-            return Err(git_failure("git: нет такой программы"));
-        }
-        if let Some(refusal) = &self.refusal {
-            return Err(refusal.clone());
-        }
-        if self.is_failing(arguments) {
-            return Err(git_failure("нет ответа"));
-        }
-
-        pepe_lib::vcs::git::run(dir, arguments, limit)
-    }
-
     pub fn ask(
         &mut self,
         is_missing: bool,
@@ -166,7 +144,7 @@ impl Git {
         if let Some(refusal) = &self.refusal {
             return Err(refusal.clone());
         }
-        if self.is_failing_at(args) {
+        if self.is_failing(args) {
             return Err(git_failure("нет ответа"));
         }
 
@@ -180,21 +158,21 @@ impl Git {
         self.calls.push(words.collect::<Vec<_>>().join(" "));
     }
 
-    fn is_failing_at(&self, args: &GitArgs) -> bool {
+    fn is_failing(&self, args: &GitArgs) -> bool {
         let is_failing = |word: &str| args.arguments().any(|argument| argument == word);
 
         self.failing.is_some_and(is_failing)
     }
 
-    /// То же, что `run_for_user`, для собранной команды.
-    pub fn execute_for_user(
+    /// Команда пользователя: настоящая, с автором сценария вместо настроек машины.
+    pub fn run_for_user(
         &mut self,
         dir: &Path,
         args: &GitArgs,
         observer: &Observer,
     ) -> Result<UserResult, Failure> {
         self.note(args);
-        if self.is_failing_at(args) {
+        if self.is_failing(args) {
             return Err(git_failure("нет ответа"));
         }
         let words: Vec<&OsStr> = args
@@ -213,7 +191,7 @@ impl Git {
         }
         let author = ["user.name=Мария Котова", "user.email=m@k"];
 
-        execute_for_user(
+        run_for_user(
             dir,
             &args.clone().with_settings(&author),
             GIT_LIMIT,
@@ -221,38 +199,12 @@ impl Git {
         )
     }
 
-    pub fn object_ref(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
-        if self.is_failing(&["cat-file"]) {
+    pub fn object(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
+        if self.failing == Some("cat-file") {
             return Err(git_failure("git не ответил"));
         }
 
-        self.objects.read_object(dir, object, GIT_LIMIT)
-    }
-
-    /// Команда пользователя: настоящая, с автором сценария вместо настроек машины.
-    pub fn run_for_user(
-        &mut self,
-        dir: &Path,
-        arguments: &[&str],
-        input: Option<&str>,
-        observer: &Observer,
-    ) -> Result<UserResult, Failure> {
-        self.calls.push(arguments.join(" "));
-        if self.is_failing(arguments) {
-            return Err(git_failure("нет ответа"));
-        }
-        let author = ["-c", "user.name=Мария Котова", "-c", "user.email=m@k"];
-        let arguments = [&author[..], arguments].concat();
-
-        run_for_user(dir, &arguments, input, GIT_LIMIT, observer)
-    }
-
-    pub fn object(&self, dir: &Path, name: &str) -> Result<Object, Failure> {
-        if self.is_failing(&["cat-file"]) {
-            return Err(git_failure("git не ответил"));
-        }
-
-        self.objects.read(dir, name, GIT_LIMIT)
+        self.objects.read(dir, object, GIT_LIMIT)
     }
 
     pub fn checkout(
@@ -263,10 +215,8 @@ impl Git {
     ) -> Result<(), Failure> {
         let from = remote.map_or(String::new(), |remote| format!(" from {remote}"));
         self.calls.push(format!("checkout {name}{from}"));
-        let arguments = ["checkout", name, "--"];
-        let result = pepe_lib::vcs::user_command::call_for_user(root, &arguments, GIT_LIMIT);
 
-        result.map(drop)
+        call(root, &commands::switch_branch(name), GIT_LIMIT).map(drop)
     }
 
     pub fn info(&mut self, request: &MergeRequest) -> Result<Option<RequestInfo>, InfoRefusal> {
@@ -307,12 +257,7 @@ impl Git {
         self.refreshed_in = Some(opened_repository.to_owned());
         self.dependencies.link(copy);
         let prepared = self.prepare(request, info)?;
-        let arguments = ["rev-parse", "HEAD"];
-        let old_head = pepe_lib::vcs::git::run(&copy.worktree, &arguments, GIT_LIMIT)?;
-        if old_head.trim() != prepared.head {
-            let arguments = ["checkout", "-q", "--detach", &prepared.head];
-            pepe_lib::vcs::user_command::call_for_user(&copy.worktree, &arguments, GIT_LIMIT)?;
-        }
+        detach(&copy.worktree, &prepared.head)?;
 
         Ok(prepared)
     }
@@ -345,8 +290,7 @@ impl Git {
         self.calls.push(format!("lay out {}", request.number));
         self.dependencies.projects.push(project.to_owned());
         let worktree = self.review.clone()?;
-        let arguments = ["checkout", "-q", "--detach", &request.head];
-        pepe_lib::vcs::user_command::call_for_user(&worktree, &arguments, GIT_LIMIT)?;
+        detach(&worktree, &request.head)?;
 
         let copy = ReviewCopy::unlocked(worktree);
         self.dependencies.link(&copy);
@@ -360,6 +304,17 @@ impl Git {
         let served = self.dependencies.link.map(has_link);
         self.dependencies.served.extend(served);
     }
+}
+
+/// Ставит рабочую копию `worktree` на коммит `commit`, если она стоит на другом.
+fn detach(worktree: &Path, commit: &str) -> Result<(), Failure> {
+    let old_head = answer(worktree, &queries::commit("HEAD"), GIT_LIMIT)?;
+    if old_head == commit {
+        return Ok(());
+    }
+    let checkout = GitArgs::of_words(&["checkout", "-q", "--detach", commit]);
+
+    call(worktree, &checkout, GIT_LIMIT).map(drop)
 }
 
 /// Ссылка на зависимости в копии просмотра.

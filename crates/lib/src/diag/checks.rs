@@ -515,7 +515,11 @@ mod tests {
     use super::*;
     use crate::text::t;
     use crate::text::{UiLanguage, text_in};
-    use crate::vcs::test_repository::{ODD_NAMES, OddRepository};
+    use crate::vcs::{
+        commands,
+        test_repository::{self, ODD_NAMES, OddRepository},
+        user_command::call,
+    };
 
     #[test]
     fn queued_jobs_merge_by_kind_and_path() {
@@ -760,11 +764,10 @@ mod tests {
 
     /// Делает каталог `root` репозиторием, где закоммичены все его файлы.
     fn commit_all(root: &Path) {
-        let run = |arguments: &[&str]| git::run(root, arguments, LOCAL_TIMEOUT).unwrap();
+        let run = |arguments: &[&str]| test_repository::git(root, arguments);
         run(&["init", "-q"]);
         run(&["add", "-A"]);
-        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        run(&[&identity[..], &["commit", "-q", "-m", "a"]].concat());
+        run(&["commit", "-q", "-m", "a"]);
     }
 
     /// Байты текста `text` в кодировке `encoding`.
@@ -948,7 +951,7 @@ mod tests {
     #[test]
     fn staged_files_of_a_repository_without_commits_are_checked() {
         let root = crate::infra::util::TempDir::new("check-no-head");
-        let run = |arguments: &[&str]| git::run(&root, arguments, LOCAL_TIMEOUT).unwrap();
+        let run = |arguments: &[&str]| test_repository::git(&root, arguments);
         run(&["init", "-q"]);
         for name in ["staged.php", "new.php"] {
             fs::write(root.join(name), "<?php\n").unwrap();
@@ -963,11 +966,7 @@ mod tests {
     #[test]
     fn file_with_a_conflict_is_checked_once() {
         let root = crate::infra::util::TempDir::new("check-conflict");
-        let run = |arguments: &[&str]| {
-            let author = ["-c", "user.name=Т", "-c", "user.email=t@t"];
-
-            git::launch(&root, &[&author[..], arguments].concat(), LOCAL_TIMEOUT).unwrap()
-        };
+        let run = |arguments: &[&str]| test_repository::git(&root, arguments);
         let commit = |text: &str| {
             fs::write(root.join("a.php"), text).unwrap();
             run(&["add", "-A"]);
@@ -979,7 +978,8 @@ mod tests {
         commit("1");
         run(&["checkout", "-q", "main"]);
         commit("2");
-        assert!(!run(&["merge", "side"]).success, "конфликт");
+        let merge = commands::merge("side", None).with_settings(&["user.name=t", "user.email=t@t"]);
+        assert!(call(&root, &merge, LOCAL_TIMEOUT).is_err(), "конфликт");
         for whole_project in [true, false] {
             let files = files_to_check(&root, whole_project).unwrap();
             assert_eq!(files, [root.join("a.php")]);
@@ -1068,7 +1068,7 @@ mod tests {
         fs::create_dir(root.join(".git")).unwrap();
         assert!(!inspect_job(scope_job(&root), &|| true).is_full_scope);
         fs::remove_dir(root.join(".git")).unwrap();
-        git::run(&root, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
+        test_repository::git(&root, &["init", "-q"]);
         assert!(inspect_job(scope_job(&root), &|| true).is_full_scope);
     }
 }

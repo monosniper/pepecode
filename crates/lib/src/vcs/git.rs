@@ -22,7 +22,7 @@ use super::{
 use crate::{
     infra::{
         failure::Failure,
-        process::{self, OutputError, ProcessOutput},
+        process::{self, OutputError},
     },
     text::{Phrase, shown},
 };
@@ -32,30 +32,25 @@ pub use pepe_ui::blame::{Blame, Blames};
 /// Команда git, которая печатает все настройки, перед каждой - откуда она взята.
 const LIST_SETTINGS: [&str; 4] = ["config", "--list", "--show-scope", "-z"];
 
-/// Дополняет `arguments` служебного вызова в каталоге `directory` так, чтобы программы из настроек
-/// репозитория не запускались (`config_overrides`). Возвращает их и то, что осталось от срока
-/// `limit` после чтения настроек.
+/// Аргументы служебной команды `args` в каталоге `directory`, дополненные так, чтобы программы из
+/// настроек репозитория не запускались (`config_overrides`), и то, что осталось от срока `limit`
+/// после чтения настроек.
 fn guarded_arguments(
     directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
+    args: &GitArgs,
     limit: Duration,
 ) -> Result<(Vec<OsString>, Duration), OutputError> {
+    if let Some(refusal) = args.refusal() {
+        return Err(refusal.into());
+    }
     require_version()?;
     let started_at = Instant::now();
     let config_list = process::output("git", &LIST_SETTINGS, Some(directory), limit)?;
-    let mut all_arguments = config_overrides::arguments(&config_list)?;
-    let name_index = command_index(arguments);
-    let to_os_string = |argument: &_| AsRef::<OsStr>::as_ref(argument).to_owned();
-    all_arguments.extend(arguments[..name_index].iter().map(to_os_string));
-    if let Some((name, rest)) = arguments[name_index..].split_first() {
-        let name = name.as_ref();
-        let options = config_overrides::options(name.to_str().unwrap_or_default());
-        all_arguments.push(name.to_owned());
-        all_arguments.extend(options.iter().map(OsString::from));
-        all_arguments.extend(rest.iter().map(to_os_string));
-    }
+    let mut arguments = config_overrides::arguments(&config_list)?;
+    let options = config_overrides::options(args.subcommand());
+    arguments.extend(args.arguments_with(options).map(OsStr::to_owned));
 
-    Ok((all_arguments, time_left(limit, started_at.elapsed())))
+    Ok((arguments, time_left(limit, started_at.elapsed())))
 }
 
 /// Сколько осталось от срока `limit`, когда прошло `elapsed`.
@@ -63,7 +58,7 @@ fn time_left(limit: Duration, elapsed: Duration) -> Duration {
     limit.saturating_sub(elapsed)
 }
 
-/// Номер аргумента с именем команды git: перед ним стоят общие ключи.
+/// Номер слова с именем команды git: перед ним стоят общие ключи.
 pub(super) fn command_index(arguments: &[impl AsRef<OsStr>]) -> usize {
     let mut index = 0;
     while let Some(option) = (arguments.get(index).map(AsRef::as_ref))
@@ -79,71 +74,9 @@ pub(super) fn command_index(arguments: &[impl AsRef<OsStr>]) -> usize {
     index.min(arguments.len())
 }
 
-/// Запускает служебную команду git `arguments` в каталоге `directory` со сроком `limit` и
-/// возвращает код выхода и вывод, не проверяя их.
-pub fn launch(
-    directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
-    limit: Duration,
-) -> Result<ProcessOutput, Failure> {
-    let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
-
-    process::run("git", &arguments, Some(directory), None, limit)
-}
-
-/// Текстовый вывод служебной команды git `arguments` в каталоге `directory` со сроком `limit`.
-pub fn run(
-    directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
-    limit: Duration,
-) -> Result<String, Failure> {
-    let (guarded_arguments, limit) = guarded_arguments(directory, arguments, limit)?;
-    let output = process::run("git", &guarded_arguments, Some(directory), None, limit)?;
-    if output.success {
-        return Ok(output.output);
-    }
-    let name = (arguments.get(command_index(arguments))).map_or(OsStr::new(""), AsRef::as_ref);
-    let message = refusal_text(&output.output, &output.error_output);
-
-    Err(Failure::new(refused(name.display()), message))
-}
-
-/// То же, что `run`, но вывод возвращается байтами.
-pub fn output(
-    directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
-    limit: Duration,
-) -> Result<Vec<u8>, Failure> {
-    let (arguments, limit) = guarded_arguments(directory, arguments, limit)?;
-
-    Ok(process::output("git", &arguments, Some(directory), limit)?)
-}
-
-/// То же, что `output`, но `None`, если git нет или он отказал: каталог не в репозитории. Ошибка -
-/// ответа git так и не дал.
-pub fn output_in_repository(
-    directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
-    limit: Duration,
-) -> Result<Option<Vec<u8>>, Failure> {
-    let output = guarded_arguments(directory, arguments, limit)
-        .and_then(|(arguments, limit)| process::output("git", &arguments, Some(directory), limit));
-
-    match output {
-        Ok(output) => Ok(Some(output)),
-        Err(OutputError::Refused(_)) => Ok(None),
-        Err(OutputError::Failed(_)) if !is_installed() => Ok(None),
-        Err(OutputError::Failed(failure)) => Err(failure),
-    }
-}
-
 /// Вывод служебной команды `args` в каталоге `directory` со сроком `limit`.
 pub fn ask(directory: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure> {
-    if let Some(refusal) = args.refusal() {
-        return Err(refusal);
-    }
-    let arguments: Vec<&OsStr> = args.arguments().collect();
-    let (arguments, limit) = guarded_arguments(directory, &arguments, limit)?;
+    let (arguments, limit) = guarded_arguments(directory, args, limit)?;
     let result = process::run_for_bytes("git", &arguments, Some(directory), None, limit)?;
     if result.success {
         return Ok(result.output.into());
@@ -166,12 +99,22 @@ pub fn answer_in_repository<T>(
     query: &Query<T>,
     limit: Duration,
 ) -> Result<Option<T>, Failure> {
-    let arguments: Vec<&OsStr> = query.args().arguments().collect();
-    let output = guarded_arguments(directory, &arguments, limit)
+    let output = ask_in_repository(directory, query.args(), limit)?;
+
+    output.map(|output| query.parse(&output)).transpose()
+}
+
+/// То же, что `ask`, но `None`, если git нет или он отказал.
+pub(super) fn ask_in_repository(
+    directory: &Path,
+    args: &GitArgs,
+    limit: Duration,
+) -> Result<Option<GitOutput>, Failure> {
+    let output = guarded_arguments(directory, args, limit)
         .and_then(|(arguments, limit)| process::output("git", &arguments, Some(directory), limit));
 
     match output {
-        Ok(output) => query.parse(&output.into()).map(Some),
+        Ok(output) => Ok(Some(output.into())),
         Err(OutputError::Refused(_)) => Ok(None),
         Err(OutputError::Failed(_)) if !is_installed() => Ok(None),
         Err(OutputError::Failed(failure)) => Err(failure),
@@ -186,9 +129,9 @@ pub fn lines_changed_between(
     line_count: usize,
     limit: Duration,
 ) -> Option<Vec<usize>> {
-    let args = GitArgs::new("diff").options(&["--no-index", "-U0", "--no-color", "--", old, new]);
-    let arguments: Vec<&OsStr> = args.arguments().collect();
-    let (arguments, limit) = guarded_arguments(directory, &arguments, limit).ok()?;
+    let args =
+        GitArgs::new("diff").options(&["--no-index", "-U0", "-z", "--no-color", "--", old, new]);
+    let (arguments, limit) = guarded_arguments(directory, &args, limit).ok()?;
     let diff = process::run("git", &arguments, Some(directory), None, limit).ok()?;
 
     // Если тексты различаются, код выхода 1, но вывод верный.
@@ -267,8 +210,7 @@ pub fn command(
     args: &GitArgs,
     limit: Duration,
 ) -> Result<(Command, Duration), Failure> {
-    let arguments: Vec<&OsStr> = args.arguments().collect();
-    let (arguments, limit) = guarded_arguments(directory, &arguments, limit)?;
+    let (arguments, limit) = guarded_arguments(directory, args, limit)?;
     let mut command = process::command("git");
     command.args(arguments).current_dir(directory);
     process::never_ask(&mut command);
@@ -528,8 +470,19 @@ pub fn shift(blame: &mut Option<Arc<Blames>>, edits: &[pepe_core::TextChange], l
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{infra::util::write_program, vcs::user_command::call_for_user};
+    use crate::{infra::util::write_program, vcs::user_command::call};
     use pepe_core::{ByteChange, EditPoint, TextChange};
+
+    /// Вывод служебной команды из слов `words`.
+    fn run(directory: &Path, words: &[&str]) -> Result<String, Failure> {
+        let output = ask(directory, &GitArgs::of_words(words), process::LOCAL_TIMEOUT)?;
+
+        Ok(output.text().into_owned())
+    }
+
+    fn switch(directory: &Path, words: &[&str]) {
+        call(directory, &GitArgs::of_words(words), process::LOCAL_TIMEOUT).unwrap();
+    }
 
     /// Правка от места `start` до `old_end`, после которой конец встал на `new_end`; места - строка
     /// и символ.
@@ -686,7 +639,7 @@ mod tests {
         /// Делает в проекте все виды служебных вызовов редактора.
         fn call_everything(&self) {
             self.call_with(|project, arguments| {
-                let _ = launch(project, arguments, process::LOCAL_TIMEOUT);
+                let _ = run(project, arguments);
             });
             crate::search::project_search::scan::suggest_name(
                 (&self.directory.join("project"), &Default::default()),
@@ -785,7 +738,7 @@ mod tests {
         hostile.set("project", "filter.f.clean", &format!("{program} cat"));
         hostile.set("project", "filter.f.required", "true");
         let project = hostile.directory.join("project");
-        let status = run(&project, &STATUS, process::LOCAL_TIMEOUT);
+        let status = run(&project, &STATUS);
         assert!(status.unwrap().ends_with(" a\0"));
         assert!(!hostile.has_program_run());
     }
@@ -803,7 +756,7 @@ mod tests {
         assert!(!hostile.has_program_run());
         let project = hostile.directory.join("project");
         let arguments = ["config", "--get", "hook.own.enabled"];
-        let output = run(&project, &arguments, process::LOCAL_TIMEOUT);
+        let output = run(&project, &arguments);
         assert_eq!(output, Ok("false\n".into()));
     }
 
@@ -811,7 +764,7 @@ mod tests {
     fn signature_of_a_commit_is_not_checked_by_the_program_of_the_repository() {
         let hostile = Hostile::new("hostile-signature");
         let project = hostile.directory.join("project");
-        let run = |arguments: &[&str]| run(&project, arguments, process::LOCAL_TIMEOUT).unwrap();
+        let run = |arguments: &[&str]| run(&project, arguments).unwrap();
         // Подпись настоящей программой, если она включена у пользователя, здесь лишняя.
         hostile.run_unguarded(
             "project",
@@ -858,7 +811,7 @@ mod tests {
         std::fs::write(attributes, "* filter=x=y\n").unwrap();
         hostile.set("project", "filter.x=y.clean", &format!("{program} cat"));
         let project = hostile.directory.join("project");
-        let error = run(&project, &["status"], process::LOCAL_TIMEOUT).unwrap_err();
+        let error = run(&project, &["status"]).unwrap_err();
         assert!(error.full_text().contains("filter.x=y.clean"), "{error}");
         hostile.call_everything();
         assert!(!hostile.has_program_run());
@@ -869,21 +822,21 @@ mod tests {
     fn branch_switch_keeps_hooks_and_filters_but_not_the_monitor() {
         let hostile = Hostile::new("hostile-switch");
         let project = hostile.directory.join("project");
-        let switch = |limit| call_for_user(&project, &["checkout", "-q", "--detach"], limit);
+        let detach = ["checkout", "-q", "--detach"];
         let program = hostile.program();
         hostile.set("project", "core.fsmonitor", &program);
-        switch(process::LOCAL_TIMEOUT).unwrap();
+        switch(&project, &detach);
         assert!(!hostile.has_program_run());
         let hook = project.join(".git/hooks/post-checkout");
         write_program(&hook, &format!("exec {program}"));
-        switch(process::LOCAL_TIMEOUT).unwrap();
+        switch(&project, &detach);
         assert!(hostile.has_program_run());
         std::fs::remove_file(&hook).unwrap();
         // В прежнем коммите другой текст: файл пишется через фильтр.
         hostile.run_unguarded("project", &["commit", "-q", "-a", "-m", "b"]);
         hostile.set("project", "filter.f.smudge", &format!("{program} cat"));
         let checkout = ["checkout", "-q", "--detach", "HEAD~1"];
-        call_for_user(&project, &checkout, process::LOCAL_TIMEOUT).unwrap();
+        switch(&project, &checkout);
         assert!(hostile.has_program_run());
         assert_eq!(std::fs::read_to_string(project.join("a")).unwrap(), "раз\n");
     }
@@ -923,7 +876,7 @@ mod tests {
     #[test]
     fn service_git_calls_skip_repository_hooks() {
         let root = crate::infra::util::TempDir::new("hooks");
-        let run = |arguments: &[&str]| run(&root, arguments, process::LOCAL_TIMEOUT).unwrap();
+        let run = |arguments: &[&str]| run(&root, arguments).unwrap();
         run(&["init", "-q"]);
         run(&[
             "-c",

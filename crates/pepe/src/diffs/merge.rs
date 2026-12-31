@@ -289,7 +289,7 @@ fn conflict_versions(
             stage,
             path: path_in_index,
         };
-        let object = system.git_object_ref(root, &object)?;
+        let object = system.git_object(root, &object)?;
 
         match object {
             Object::Bytes(bytes) => {
@@ -852,7 +852,7 @@ impl Diffs {
         let write = GitWrite::new(move |system, root, observer| {
             let toplevel = system.ask_git(root, &queries::toplevel(), LOCAL_TIMEOUT)?;
 
-            system.git_command_for_user(&toplevel, &command, observer)
+            system.git_for_user(&toplevel, &command, observer)
         });
         if let Some(window) = self.merge.get_mut(&(), cx) {
             window.finishing = None;

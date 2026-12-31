@@ -50,6 +50,14 @@ impl DrawList { fn text(&mut self) { self.push(Item::Text(row)); } }
 ",
     ),
     (
+        "../lib/src/vcs/queries.rs",
+        "fn conflicts() -> GitArgs {
+    GitArgs::new(\"diff\").options(&[\"--name-only\", \"-z\"])
+}
+fn head() -> GitArgs { GitArgs::new(\"rev-parse\").option(\"HEAD\") }
+",
+    ),
+    (
         "src/status/mod.rs",
         "pub mod msg;
 use crate::{config::view::Style, exec::view::Rect, panes::view::current_text};
@@ -637,6 +645,24 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "fn width(&self) -> f32 { 0.0 }\n}\nimpl",
         "fn width(&self) -> f32 { log!(\"{}\", a.display()); self.name.display(); 0.0 }\n}\nimpl",
         "Н13:4",
+    ),
+    (
+        "../lib/src/vcs/queries.rs",
+        "\"--name-only\", \"-z\"",
+        "\"--name-only\"",
+        "Н12:2",
+    ),
+    (
+        "../lib/src/vcs/queries.rs",
+        "option(\"HEAD\")",
+        "option(\"--literal-pathspecs\")",
+        "Н12:4",
+    ),
+    (
+        "../lib/src/vcs/queries.rs",
+        "option(\"HEAD\")",
+        "word(path.to_str().unwrap_or_default())",
+        "Н12:4",
     ),
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),
     (

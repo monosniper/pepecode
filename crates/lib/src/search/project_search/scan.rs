@@ -629,8 +629,7 @@ mod tests {
         fs::create_dir(root.join("app\nx")).unwrap();
         fs::write(root.join("app\nx/c.txt"), "neddlee\n").unwrap();
         for arguments in [&["init", "-q"][..], &["add", "."]] {
-            let limit = crate::infra::process::LOCAL_TIMEOUT;
-            crate::vcs::user_command::call_for_user(&root, arguments, limit).unwrap();
+            crate::vcs::test_repository::git(&root, arguments);
         }
         let suggest = |directory: Option<&str>, mask| {
             let scope = SearchScope {

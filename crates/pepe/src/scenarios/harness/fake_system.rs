@@ -998,19 +998,7 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn git(&self, dir: &Path, arguments: &[&str], timeout: Duration) -> Result<String, Failure> {
-        let state = &mut self.state();
-        let is_missing = state.missing_programs.iter().any(|name| name == "git");
-
-        state.git.run(is_missing, dir, arguments, timeout)
-    }
-
-    fn git_query(
-        &self,
-        dir: &Path,
-        args: &GitArgs,
-        timeout: Duration,
-    ) -> Result<GitOutput, Failure> {
+    fn git(&self, dir: &Path, args: &GitArgs, timeout: Duration) -> Result<GitOutput, Failure> {
         let state = &mut self.state();
         let is_missing = state.missing_programs.iter().any(|name| name == "git");
 
@@ -1021,33 +1009,17 @@ impl System for FakeSystem {
         self.state().git.refusal.clone()
     }
 
-    fn git_command_for_user(
+    fn git_for_user(
         &self,
         dir: &Path,
         args: &GitArgs,
         observer: &Observer,
     ) -> Result<UserResult, Failure> {
-        self.state().git.execute_for_user(dir, args, observer)
+        self.state().git.run_for_user(dir, args, observer)
     }
 
-    fn git_object_ref(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
-        self.state().git.object_ref(dir, object)
-    }
-
-    fn git_for_user(
-        &self,
-        dir: &Path,
-        arguments: &[&str],
-        input: Option<&str>,
-        observer: &Observer,
-    ) -> Result<UserResult, Failure> {
-        let state = &mut self.state();
-
-        state.git.run_for_user(dir, arguments, input, observer)
-    }
-
-    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, Failure> {
-        self.state().git.object(dir, name)
+    fn git_object(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure> {
+        self.state().git.object(dir, object)
     }
 
     fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf> {

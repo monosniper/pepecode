@@ -6,7 +6,7 @@
 use std::{
     cell::{Cell, RefCell},
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     path::Path,
     process::Command,
     time::Duration,
@@ -79,34 +79,15 @@ fn is_locked(result: &UserResult) -> bool {
         if log.contains(".lock': File exists") && log.contains("Unable to create"))
 }
 
-/// Запускает команду git `arguments` в каталоге `directory` и ждёт её не дольше `limit`; `input`
-/// передаётся в stdin. Если индекс занят, повторяет её один раз. `Err` - git не запустился или не
-/// уложился в срок.
+/// Запускает команду `args` в каталоге `directory` и ждёт её не дольше `limit`. Если индекс занят,
+/// повторяет её один раз. `Err` - git не запустился или не уложился в срок.
 pub fn run_for_user(
-    directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
-    input: Option<&str>,
-    limit: Duration,
-    observer: &Observer,
-) -> Result<UserResult, Failure> {
-    let input = input.map(str::as_bytes);
-    let run = || run_once(directory, arguments, input, limit, observer);
-
-    retry_locked(run, observer, || std::thread::sleep(LOCK_RETRY_DELAY))
-}
-
-/// То же, что `run_for_user`, для собранной команды `args`: ввод у неё свой.
-pub fn execute_for_user(
     directory: &Path,
     args: &GitArgs,
     limit: Duration,
     observer: &Observer,
 ) -> Result<UserResult, Failure> {
-    if let Some(refusal) = args.refusal() {
-        return Err(refusal);
-    }
-    let arguments: Vec<&OsStr> = args.arguments().collect();
-    let run = || run_once(directory, &arguments, args.input_bytes(), limit, observer);
+    let run = || run_once(directory, args, limit, observer);
 
     retry_locked(run, observer, || std::thread::sleep(LOCK_RETRY_DELAY))
 }
@@ -128,18 +109,20 @@ fn retry_locked(
 
 fn run_once(
     directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
-    input: Option<&[u8]>,
+    args: &GitArgs,
     limit: Duration,
     observer: &Observer,
 ) -> Result<UserResult, Failure> {
+    if let Some(refusal) = args.refusal() {
+        return Err(refusal);
+    }
     git::require_version()?;
     let progress = Progress::new(observer.on_percent);
     let watch = Watch {
         on_error_output: &|bytes| progress.read(bytes),
         is_needed: observer.is_needed,
     };
-    let result = process::run_watched(command(directory, arguments), input, limit, &watch)?;
+    let result = process::run_watched(command(directory, args), args.input_bytes(), limit, &watch)?;
 
     Ok(match result {
         None => UserResult::Stopped,
@@ -158,28 +141,9 @@ fn run_once(
     })
 }
 
-/// То же, что `execute_for_user`, без наблюдения: вывод команды или текст отказа.
-pub fn call(directory: &Path, args: &GitArgs, limit: Duration) -> Result<String, Failure> {
-    output_of(execute_for_user(directory, args, limit, &Observer::NONE)?)
-}
-
 /// То же, что `run_for_user`, без наблюдения: вывод команды или текст отказа.
-pub fn call_for_user(
-    directory: &Path,
-    arguments: &[impl AsRef<OsStr>],
-    limit: Duration,
-) -> Result<String, Failure> {
-    output_of(run_for_user(
-        directory,
-        arguments,
-        None,
-        limit,
-        &Observer::NONE,
-    )?)
-}
-
-fn output_of(result: UserResult) -> Result<String, Failure> {
-    match result {
+pub fn call(directory: &Path, args: &GitArgs, limit: Duration) -> Result<String, Failure> {
+    match run_for_user(directory, args, limit, &Observer::NONE)? {
         UserResult::Done { output, .. } => Ok(output),
         UserResult::Refused { output, log, .. } => {
             let refused = Phrase::ProgramFailed(shown("git"));
@@ -208,11 +172,11 @@ pub(super) fn ignore_machine_settings(command: &mut Command) {
     }
 }
 
-fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
+fn command(directory: &Path, args: &GitArgs) -> Command {
     let mut command = process::command("git");
     command
         .args(["-c", "core.fsmonitor=false"])
-        .args(arguments)
+        .args(args.arguments())
         .current_dir(directory)
         // Сообщения git разбирает редактор; кодировку вывода эта настройка не меняет.
         .env("LANGUAGE", "en")
@@ -224,8 +188,9 @@ fn command(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Command {
         command.env("GIT_SSH_COMMAND", ssh_command);
     }
     // О ходе `git-lfs` говорит только терминалу и файлу; файлом служит тот же stderr.
-    let is_lfs = (arguments.iter()).any(|argument| lfs::is_lfs(argument.as_ref()));
-    if is_lfs && let Some(file) = ERROR_OUTPUT_FILE {
+    if lfs::is_lfs(args)
+        && let Some(file) = ERROR_OUTPUT_FILE
+    {
         command.env("GIT_LFS_PROGRESS", file);
     }
 
@@ -363,12 +328,13 @@ mod tests {
     use super::*;
     use crate::infra::util::{TempDir, write_program};
 
-    const AUTHOR: [&str; 4] = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    /// Команда из слов `words` от лица автора тестов.
+    fn args(words: &[&str]) -> GitArgs {
+        GitArgs::of_words(words).with_settings(&["user.name=t", "user.email=t@t"])
+    }
 
-    fn run(directory: &Path, arguments: &[&str]) -> UserResult {
-        let arguments = [&AUTHOR[..], arguments].concat();
-
-        run_for_user(directory, &arguments, None, LOCAL_TIMEOUT, &Observer::NONE).unwrap()
+    fn run(directory: &Path, words: &[&str]) -> UserResult {
+        run_for_user(directory, &args(words), LOCAL_TIMEOUT, &Observer::NONE).unwrap()
     }
 
     fn repository(name: &str) -> TempDir {
@@ -425,7 +391,7 @@ mod tests {
             on_percent: &|percent| percents.borrow_mut().push(percent),
             is_needed: &|| true,
         };
-        let result = execute_for_user(&root, &fetch, LOCAL_TIMEOUT, &observer);
+        let result = run_for_user(&root, &fetch, LOCAL_TIMEOUT, &observer);
         let done = UserResult::Done {
             output: String::new(),
             log: "готово".into(),
@@ -442,8 +408,8 @@ mod tests {
             on_percent: &|_| {},
             is_needed: &|| !root.join("started").exists(),
         };
-        let arguments = [&AUTHOR[..], &["commit", "-m", "a"]].concat();
-        let result = run_for_user(&root, &arguments, None, LOCAL_TIMEOUT, &observer);
+        let commit = args(&["commit", "-m", "a"]);
+        let result = run_for_user(&root, &commit, LOCAL_TIMEOUT, &observer);
         assert_eq!(result, Ok(UserResult::Stopped));
         assert!(!root.join(".git/index.lock").exists());
     }
@@ -456,7 +422,7 @@ mod tests {
         fs::write(&lock, "").unwrap();
         let refused = run(&root, &["add", "a"]);
         assert!(is_locked(&refused), "{refused:?}");
-        let add = || run_once(&root, &["add", "a"], None, LOCAL_TIMEOUT, &Observer::NONE);
+        let add = || run_once(&root, &args(&["add", "a"]), LOCAL_TIMEOUT, &Observer::NONE);
         let release = || fs::remove_file(&lock).unwrap();
         let done = retry_locked(add, &Observer::NONE, release);
         assert!(matches!(done, Ok(UserResult::Done { .. })), "{done:?}");
@@ -465,10 +431,9 @@ mod tests {
     #[test]
     fn message_is_read_from_the_input() {
         let root = repository("user-input");
-        let arguments = [&AUTHOR[..], &["commit", "-q", "-F", "-"]].concat();
-        let message = Some("Тема\n\nПодробности");
-        run_for_user(&root, &arguments, message, LOCAL_TIMEOUT, &Observer::NONE).unwrap();
-        let log = call_for_user(&root, &["log", "-1", "--format=%B"], LOCAL_TIMEOUT).unwrap();
+        let commit = args(&["commit", "-q", "-F", "-"]).input("Тема\n\nПодробности");
+        call(&root, &commit, LOCAL_TIMEOUT).unwrap();
+        let log = call(&root, &args(&["log", "-1", "--format=%B"]), LOCAL_TIMEOUT).unwrap();
         assert_eq!(log.trim(), "Тема\n\nПодробности");
     }
 
@@ -485,7 +450,7 @@ mod tests {
             is_needed: &|| true,
         };
         let push = ["push", "--progress", "origin", "main"];
-        let result = run_for_user(&root, &push, None, LOCAL_TIMEOUT, &observer).unwrap();
+        let result = run_for_user(&root, &args(&push), LOCAL_TIMEOUT, &observer).unwrap();
         let UserResult::Done { log, .. } = result else {
             panic!("{result:?}");
         };
@@ -507,7 +472,7 @@ mod tests {
             is_needed: &|| true,
         };
         let push = ["push", "--progress", "origin", "main:copy"];
-        run_for_user(root, &push, None, LOCAL_TIMEOUT, &observer).unwrap();
+        run_for_user(root, &args(&push), LOCAL_TIMEOUT, &observer).unwrap();
         assert_eq!(percents.into_inner(), [100]);
     }
 

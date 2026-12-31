@@ -147,7 +147,7 @@ pub fn is_ancestor(old: &str, new: &str) -> Query<()> {
 
 /// Совпадает ли индекс с последним коммитом: если нет, git отказывает.
 pub fn is_index_committed() -> Query<()> {
-    let args = GitArgs::new("diff").options(&["--cached", "--quiet", "HEAD"]);
+    let args = GitArgs::new("diff").options(&["--cached", "--quiet", "-z", "HEAD"]);
 
     Query::new(args.without_paths(), |_| Some(()))
 }
@@ -278,9 +278,13 @@ pub fn branch_of_commit(revision: &str) -> Query<Option<String>> {
 
 /// Сообщение последнего коммита.
 pub fn last_message() -> Query<String> {
-    let args = GitArgs::new("log").options(&["-1", "--format=%B"]);
+    let args = GitArgs::new("log").options(&["-1", "-z", "--format=%B"]);
 
-    Query::new(args, |output| Some(output.text().trim_end().to_owned()))
+    Query::new(args, |output| {
+        let message = output.records().next().map(String::from_utf8_lossy);
+
+        Some(message.unwrap_or_default().trim_end().to_owned())
+    })
 }
 
 /// Есть ли последний коммит на каком-нибудь сервере.
@@ -620,11 +624,13 @@ fn listed_commits(args: GitArgs) -> Query<Vec<Commit>> {
 /// Коммиты, на которых ссылка `reference` стояла последние `count` раз. Без журнала ссылки git их не
 /// знает.
 pub fn former_commits(reference: &str, count: usize) -> Query<Vec<String>> {
-    let args = GitArgs::new("log").options(&["-g", "--format=%H"]);
+    let args = GitArgs::new("log").options(&["-g", "-z", "--format=%H"]);
     let args = args.word(format!("-n{count}")).revisions(&[reference]);
 
     Query::new(args.without_paths(), |output| {
-        Some(output.references().map(str::to_owned).collect())
+        let commits = output.records().map(String::from_utf8_lossy);
+
+        Some(commits.map(|commit| commit.into_owned()).collect())
     })
 }
 

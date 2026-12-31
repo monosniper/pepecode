@@ -168,7 +168,7 @@ impl dyn System + '_ {
         query: &queries::Query<T>,
         limit: Duration,
     ) -> Result<T, Failure> {
-        query.parse(&self.git_query(dir, query.args(), limit)?)
+        query.parse(&self.git(dir, query.args(), limit)?)
     }
 }
 
@@ -321,35 +321,21 @@ pub trait System: Trash + Send + Sync {
     /// Открывает файл программой, которую для него выбрала система.
     fn open_externally(&self, path: &Path) -> Result<(), Failure>;
     /// Выполняет служебную команду git в каталоге `dir` не дольше `limit`. Программы, которые
-    /// задаёт репозиторий, не запускаются. Возвращает вывод или текст отказа.
-    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, Failure>;
-    /// То же, что `git`, для собранной команды; вывод - байты, и читает их вопрос, которому она
+    /// задаёт репозиторий, не запускаются. Вывод - байты, и читает их вопрос, которому команда
     /// принадлежит (`ask_git`).
-    fn git_query(&self, dir: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure>;
+    fn git(&self, dir: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure>;
     /// Почему с установленным git редактор не работает: он слишком старый.
     fn git_refusal(&self) -> Option<Failure>;
     /// Выполняет команду git, о которой попросил пользователь: хуки и фильтры репозитория работают,
-    /// как в терминале. `input` передаётся ей в stdin, а ход и остановка идут через `observer`.
-    /// `Err` - git не запустился.
+    /// как в терминале. Ход и остановка идут через `observer`. `Err` - git не запустился.
     fn git_for_user(
-        &self,
-        dir: &Path,
-        arguments: &[&str],
-        input: Option<&str>,
-        observer: &Observer,
-    ) -> Result<UserResult, Failure>;
-    /// То же, что `git_for_user`, для собранной команды: ввод у неё свой.
-    fn git_command_for_user(
         &self,
         dir: &Path,
         args: &GitArgs,
         observer: &Observer,
     ) -> Result<UserResult, Failure>;
-    /// Содержимое файла из истории или индекса репозитория `dir`: `name` - `HEAD:путь` или
-    /// `:0:путь`, где путь - от корня репозитория.
-    fn git_object(&self, dir: &Path, name: &str) -> Result<Object, Failure>;
-    /// То же, что `git_object`, для собранного имени.
-    fn git_object_ref(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure>;
+    /// Содержимое файла из истории или индекса репозитория `dir`.
+    fn git_object(&self, dir: &Path, object: &ObjectRef) -> Result<Object, Failure>;
     /// Файлы директории `dir`, вместо которых лежат указатели Git LFS.
     fn lfs_pointers(&self, dir: &Path) -> Vec<PathBuf>;
     /// Дерево git всей рабочей копии `toplevel` вместе с новыми файлами; индекс не меняется.

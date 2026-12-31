@@ -240,7 +240,7 @@ impl Changes {
             false => commands::unstage(paths),
         };
         let write = GitWrite::new(move |system, _, observer| {
-            system.git_command_for_user(&root, &command, observer)
+            system.git_for_user(&root, &command, observer)
         });
         self.index_request_count += 1;
         let slot = RequestSlot::indexed("index", Path::new(""), self.index_request_count);
@@ -341,7 +341,7 @@ impl Changes {
             }
             let paths = [Some(&file.path), file.original.as_ref()];
             let unstage = commands::unstage(paths.into_iter().flatten());
-            let unstage_result = system.git_command_for_user(&root, &unstage, observer)?;
+            let unstage_result = system.git_for_user(&root, &unstage, observer)?;
             if !matches!(unstage_result, UserResult::Done { .. }) {
                 return Ok(unstage_result);
             }
@@ -356,7 +356,7 @@ impl Changes {
                 return Ok(unstage_result);
             };
 
-            system.git_command_for_user(&root, &commands::restore_committed([old_name]), observer)
+            system.git_for_user(&root, &commands::restore_committed([old_name]), observer)
         });
         cx.ask::<Vcs>(write.changing_files(), REVERT, ChangesMsg::Reverted);
     }

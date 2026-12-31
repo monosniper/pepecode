@@ -89,7 +89,7 @@ fn done() -> UserResult {
 fn fetch_branch(
     fetch: GitArgs,
 ) -> impl FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send + 'static {
-    move |system, root, observer| system.git_command_for_user(root, &fetch, observer)
+    move |system, root, observer| system.git_for_user(root, &fetch, observer)
 }
 
 /// Подпись, под которой правки ветки ждут в `git stash`.
@@ -124,7 +124,7 @@ fn switch(
     (from, name, remote): (&str, &str, Option<&str>),
     leaves_edits: bool,
 ) -> WriteResult {
-    let run = |command: &GitArgs| system.git_command_for_user(root, command, observer);
+    let run = |command: &GitArgs| system.git_for_user(root, command, observer);
     if leaves_edits {
         let stashed = run(&commands::stash(&stash_message(from)))?;
         if !matches!(stashed, UserResult::Done { .. }) {
@@ -405,7 +405,7 @@ impl Vcs {
         };
         let create = commands::create_branch(&name, &start, switches);
         let write = GitWrite::new(move |system, root, observer| {
-            system.git_command_for_user(root, &create, observer)
+            system.git_for_user(root, &create, observer)
         });
         let mut write = write.shown_as(UiText::WorkSwitching);
         if changes_files {
@@ -438,7 +438,7 @@ impl Vcs {
         self.withdraw(UiText::WorkSwitching, cx);
         let rename = commands::rename_branch(&old_name, &name);
         let write = GitWrite::new(move |system, root, observer| {
-            system.git_command_for_user(root, &rename, observer)
+            system.git_for_user(root, &rename, observer)
         });
         self.enqueue(write, Purpose::Rename(name), cx);
     }
@@ -521,7 +521,7 @@ impl Vcs {
             }
 
             // Без `-D` git сверялся бы с парой ветки, а она к этому времени проверена.
-            system.git_command_for_user(root, &commands::delete_branch(&branch), observer)
+            system.git_for_user(root, &commands::delete_branch(&branch), observer)
         });
         self.enqueue(write, Purpose::Delete { name, hash }, cx);
     }
@@ -547,7 +547,7 @@ impl Vcs {
         self.withdraw(UiText::WorkFetching, cx);
         let fetch = commands::fetch_with_deletions(&remote);
         let write = GitWrite::stoppable(move |system, root, observer| {
-            system.git_command_for_user(root, &fetch, observer)
+            system.git_for_user(root, &fetch, observer)
         });
         let write = write.shown_as(UiText::WorkFetching);
         self.enqueue(write, Purpose::Fetch(remote), cx);

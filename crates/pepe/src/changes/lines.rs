@@ -66,7 +66,7 @@ fn read_old_text(
 ) -> Result<OldText, Failure> {
     let object = ObjectRef::in_commit(&source.commit, &source.name);
 
-    Ok(match system.git_object_ref(toplevel, &object)? {
+    Ok(match system.git_object(toplevel, &object)? {
         Object::Bytes(bytes) => {
             let buffer = Buffer::decoded(file, &bytes, Some(encoding));
 

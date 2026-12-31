@@ -19,8 +19,8 @@ const SRC: &str = "crates/pepe/src";
 /// Ячейки, разрешённые в модуле компонента: файл, тип, причина.
 const ALLOWED_CELLS: &[(&str, &str, &str)] = &[];
 
-pub const RULES: [&str; 12] = [
-    "Н1", "Н2", "Н3", "Н4", "Н5", "Н6", "Н7", "Н8", "Н9", "Н10", "Н11", "Н13",
+pub const RULES: [&str; 13] = [
+    "Н1", "Н2", "Н3", "Н4", "Н5", "Н6", "Н7", "Н8", "Н9", "Н10", "Н11", "Н12", "Н13",
 ];
 
 pub struct Report {
@@ -85,6 +85,7 @@ pub fn check(root: &Path) -> Result<Report, String> {
     crate::system_names::check(root, &mut errors)?;
     crate::surfaces::check(root, &mut errors)?;
     crate::labels::check(root, &mut errors)?;
+    crate::git_paths::check(root, &mut errors)?;
     crate::shown_names::check(root, &mut errors)?;
     errors.sort_by(|a, b| (a.rule, &a.file, a.line).cmp(&(b.rule, &b.file, b.line)));
     let graph = graph(&sources, &components);

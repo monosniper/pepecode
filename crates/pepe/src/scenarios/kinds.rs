@@ -392,16 +392,13 @@ impl System for PanickingSystem {
     fn open_externally(&self, _: &Path) -> Result<(), Failure> {
         panic_always()
     }
-    fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, Failure> {
-        panic_always()
-    }
-    fn git_query(&self, _: &Path, _: &GitArgs, _: Duration) -> Result<GitOutput, Failure> {
+    fn git(&self, _: &Path, _: &GitArgs, _: Duration) -> Result<GitOutput, Failure> {
         panic_always()
     }
     fn git_refusal(&self) -> Option<Failure> {
         panic_always()
     }
-    fn git_command_for_user(
+    fn git_for_user(
         &self,
         _: &Path,
         _: &GitArgs,
@@ -409,23 +406,11 @@ impl System for PanickingSystem {
     ) -> Result<crate::system::UserResult, Failure> {
         panic_always()
     }
-    fn git_object_ref(
+    fn git_object(
         &self,
         _: &Path,
         _: &crate::system::ObjectRef,
     ) -> Result<crate::system::Object, Failure> {
-        panic_always()
-    }
-    fn git_for_user(
-        &self,
-        _: &Path,
-        _: &[&str],
-        _: Option<&str>,
-        _: &crate::system::Observer,
-    ) -> Result<crate::system::UserResult, Failure> {
-        panic_always()
-    }
-    fn git_object(&self, _: &Path, _: &str) -> Result<crate::system::Object, Failure> {
         panic_always()
     }
     fn working_tree(&self, _: &Path, _: &Path) -> Result<String, Failure> {

@@ -138,7 +138,7 @@ impl fmt::Display for RemoteBranch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{infra::util::TempDir, vcs::user_command::call_for_user};
+    use crate::{infra::util::TempDir, vcs::test_repository::git};
 
     fn remotes(records: &[(&str, &str)]) -> Remotes {
         let records = records
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn settings_of_a_repository_are_read() {
         let root = TempDir::new("remotes");
-        let run = |arguments: &[&str]| call_for_user(&root, arguments, LOCAL_TIMEOUT).unwrap();
+        let run = |arguments: &[&str]| git(&root, arguments);
         run(&["init", "-q"]);
         assert_eq!(Remotes::read(&root).names(), [] as [String; 0]);
         run(&["remote", "add", "upstream", "/u"]);

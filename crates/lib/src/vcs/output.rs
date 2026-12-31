@@ -22,6 +22,11 @@ impl GitOutput {
         self.0.is_empty()
     }
 
+    /// Содержимое файла, которое git напечатал как есть.
+    pub(in crate::vcs) fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+
     pub(in crate::vcs) fn bytes(&self) -> &[u8] {
         &self.0
     }

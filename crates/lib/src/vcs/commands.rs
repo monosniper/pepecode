@@ -227,7 +227,7 @@ mod tests {
             test_repository::{
                 ODD_NAMES, OddRepository, git, git_line, odd_path, odd_paths, text_of,
             },
-            user_command::{Observer, USER_TIMEOUT, UserResult, execute_for_user},
+            user_command::{Observer, USER_TIMEOUT, UserResult, run_for_user},
         },
     };
 
@@ -235,7 +235,7 @@ mod tests {
     fn run(repository: &OddRepository, args: GitArgs) -> UserResult {
         let args = args.with_settings(&["user.name=t", "user.email=t@t"]);
 
-        execute_for_user(&repository.root, &args, USER_TIMEOUT, &Observer::NONE).unwrap()
+        run_for_user(&repository.root, &args, USER_TIMEOUT, &Observer::NONE).unwrap()
     }
 
     fn done(repository: &OddRepository, args: GitArgs) {

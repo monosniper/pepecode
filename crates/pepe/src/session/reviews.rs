@@ -178,7 +178,7 @@ fn follow_head(
         }
         let text = |revision: &str| {
             let object = ObjectRef::in_commit(revision, &RepoPath::of(root, path)?);
-            match system.git_object_ref(root, &object) {
+            match system.git_object(root, &object) {
                 Ok(Object::Bytes(bytes)) => Some(Buffer::decoded(
                     path,
                     &bytes,

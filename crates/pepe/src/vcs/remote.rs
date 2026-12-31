@@ -330,7 +330,7 @@ impl Vcs {
             (plan.server_hash.as_deref()).filter(|_| replaces && !is_protected(&plan.target.name));
         let push = commands::push(&plan.target, expected);
         let write = GitWrite::push(move |system, root, observer| {
-            system.git_command_for_user(root, &push, observer)
+            system.git_for_user(root, &push, observer)
         });
         let write = write.shown_as(UiText::WorkPushing);
         self.enqueue(write, Purpose::Push(plan), cx);
@@ -401,7 +401,7 @@ impl Vcs {
             let (ahead, behind) = system.ask_git(root, &distance, LOCAL_TIMEOUT)?;
             if ahead == 0 && behind > 0 {
                 let merge = commands::fast_forward(&pair);
-                let merge_result = system.git_command_for_user(root, &merge, observer)?;
+                let merge_result = system.git_for_user(root, &merge, observer)?;
                 if !matches!(merge_result, UserResult::Done { .. }) {
                     return Ok(merge_result);
                 }
@@ -528,7 +528,7 @@ impl Vcs {
                 Operation::Revert => (commands::revert(&hash), "REVERT_HEAD"),
                 _ => (commands::cherry_pick(&hash), "CHERRY_PICK_HEAD"),
             };
-            let result = system.git_command_for_user(root, &command, observer)?;
+            let result = system.git_for_user(root, &command, observer)?;
             let result = with_conflicts(system, root, result);
             // Повторять нечего: git ждёт, что делать с пустым коммитом, а в ветке уже всё есть.
             let is_empty = matches!(&result, UserResult::Refused { conflicts, .. } if conflicts.is_empty())
@@ -536,7 +536,7 @@ impl Vcs {
             if is_empty {
                 let skip = commands::skip(operation);
 
-                return match system.git_command_for_user(root, &skip, observer)? {
+                return match system.git_for_user(root, &skip, observer)? {
                     UserResult::Done { .. } => Err(UiText::NothingToApply.into()),
                     refusal => Ok(refusal),
                 };
@@ -609,7 +609,7 @@ impl Vcs {
         let pair = RemoteBranch::new(remote, branch);
         let fetch = commands::fetch_branch(&pair, false);
         let write = GitWrite::stoppable(move |system, root, observer| {
-            system.git_command_for_user(root, &fetch, observer)
+            system.git_for_user(root, &fetch, observer)
         });
         let write = write.shown_as(UiText::WorkFetching);
         self.enqueue(write, Purpose::ShowServerCommits(pair), cx);
@@ -702,7 +702,7 @@ impl Vcs {
                 return Ok(UserResult::Stopped);
             }
 
-            system.git_command_for_user(root, &commands::abort(operation), observer)
+            system.git_for_user(root, &commands::abort(operation), observer)
         });
         let write = write.changing_files();
         self.enqueue(write, Purpose::Abort, cx);
@@ -727,9 +727,7 @@ impl Vcs {
 fn fetch_of(
     remote: String,
 ) -> impl FnOnce(&dyn System, &Path, &Observer) -> WriteResult + Send + 'static {
-    move |system, root, observer| {
-        system.git_command_for_user(root, &commands::fetch(&remote), observer)
-    }
+    move |system, root, observer| system.git_for_user(root, &commands::fetch(&remote), observer)
 }
 
 /// Ветка, которую сливают в текущую.
@@ -774,7 +772,7 @@ pub(super) fn merge(system: &dyn System, root: &Path, source: &MergeSource) -> W
         true => commands::merge(&source.name, None),
         false => commands::merge(&source.reference, Some(&source.message)),
     };
-    let merge_result = system.git_command_for_user(root, &command, &Observer::NONE)?;
+    let merge_result = system.git_for_user(root, &command, &Observer::NONE)?;
 
     Ok(with_conflicts(system, root, merge_result))
 }

@@ -654,7 +654,7 @@ pub(super) fn is_cached(system: &dyn System, request: &PreparedRequest) -> bool 
         let args = has_object(revision);
 
         system
-            .git_query(&request.repository, &args, LOCAL_TIMEOUT)
+            .git(&request.repository, &args, LOCAL_TIMEOUT)
             .is_ok()
     };
     let is_known = !request.repository.as_os_str().is_empty() && !request.head.is_empty();
