@@ -11,7 +11,7 @@
 
 # settings.21.04 поле GitLab теряется при Esc
 @ settings_screen/keys.rs
--                return self.submit_gitlab(cx);
+-                return self.close_gitlab_field(action == KeyAction::ListAccept, cx);
 +                return ;
 
 # settings.21.05 раздел "Окружение" без прокрутки к строке

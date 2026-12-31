@@ -175,7 +175,9 @@ struct OpenScreen {
     keys: KeysPage<Field>,
     /// Поле узла GitLab или его токена, пока его правят.
     gitlab: Option<Field>,
-    edits_token: bool,
+    /// Узел, токен которого правят в этом поле; `None` - правят сам узел. Записанный после смены
+    /// узла токен всё равно достаётся ему.
+    token_host: Option<String>,
     /// Раскрытый список шрифтов кода.
     font_list: Option<FontList>,
     /// Правила "шаблон пути → язык" раздела "Языки".
@@ -251,7 +253,7 @@ impl ComputeView<SettingsState> for OpenScreen {
         SettingsStateView {
             selected: (self.section, self.row),
             gitlab: (self.gitlab.as_ref())
-                .filter(|_| !self.edits_token)
+                .filter(|_| self.token_host.is_none())
                 .map(|field| field.text().to_owned()),
         }
     }
@@ -438,7 +440,7 @@ impl SettingsScreen {
                     list_scroll: ListScroll::default(),
                     keys: KeysPage::default(),
                     gitlab: None,
-                    edits_token: false,
+                    token_host: None,
                     font_list: None,
                     rules: RulesPage::default(),
                     pressed_field: None,
@@ -490,9 +492,15 @@ impl SettingsScreen {
         }
     }
 
-    /// Закрывает поле GitLab: другой набранный узел записывает в настройки, а токен - в связку
-    /// ключей. Пустое поле токена его не меняет.
+    /// Закрывает поле GitLab и записывает набранное, если оно другое.
     fn submit_gitlab(&mut self, cx: &mut Cx<Self>) {
+        self.close_gitlab_field(false, cx);
+    }
+
+    /// Закрывает поле GitLab: другой набранный узел записывает в настройки, а токен - в связку
+    /// ключей. Пустое поле токена его не меняет. С `is_confirmed` в настройки идёт и действующий узел,
+    /// которого в них ещё нет: названному узлу достаётся токен из окружения.
+    fn close_gitlab_field(&mut self, is_confirmed: bool, cx: &mut Cx<Self>) {
         let Some(screen) = self.screen.get_mut(&(), cx) else {
             return;
         };
@@ -500,16 +508,15 @@ impl SettingsScreen {
             return;
         };
         let typed_text = field.text().trim().to_owned();
-        let edits_token = std::mem::take(&mut screen.edits_token);
-        match edits_token {
-            true if typed_text.is_empty() => (self.unsaved_token, self.token_error) = (None, None),
-            true => {
-                if let Some(host) = self.gitlab_host(cx) {
-                    self.save_token(UnsavedToken { host, typed_text }, cx);
-                }
+        match screen.token_host.take() {
+            Some(_) if typed_text.is_empty() => {
+                (self.unsaved_token, self.token_error) = (None, None);
             }
-            false => match typed_host(&typed_text) {
-                Some(host) if self.gitlab_host(cx).unwrap_or_default() == host => {}
+            Some(host) => self.save_token(UnsavedToken { host, typed_text }, cx),
+            None => match typed_host(&typed_text) {
+                Some(host)
+                    if self.gitlab_host(cx).unwrap_or_default() == host
+                        && (!is_confirmed || self.is_configured(host, cx)) => {}
                 Some(host) => {
                     let value = Some(host.to_owned());
                     cx.send(ConfigMsg::Store(vec![("gitlab".into(), value)]));
@@ -559,13 +566,17 @@ impl SettingsScreen {
     }
 
     /// Токен узла `host` забыт: узел уходит и из настроек. Если связка ключей отказала, узел
-    /// остаётся в них вместе с токеном.
+    /// остаётся в них вместе с токеном. Если после просьбы записывали новый токен, ответ опоздал:
+    /// узел снова нужен.
     fn token_forgotten(
         &mut self,
-        host: &str,
+        (host, number): (&str, u64),
         answer: Answer<Result<(), Failure>>,
         cx: &mut Cx<Self>,
     ) {
+        if number != self.token_save_number {
+            return;
+        }
         match answer {
             Answer::Fresh(Ok(())) | Answer::Cached(Ok(())) => {
                 if self.is_configured(host, cx) {
@@ -785,6 +796,7 @@ impl SettingsScreen {
     fn disconnect(&mut self, cx: &mut Cx<Self>) {
         (self.unsaved_token, self.token_error) = (None, None);
         self.token_save_number += 1;
+        let number = self.token_save_number;
         let Some(host) = self.gitlab_host(cx) else {
             return;
         };
@@ -794,7 +806,7 @@ impl SettingsScreen {
         });
         let query = query.shown(UiText::WorkSavingSettings, WorkRank::Requested);
         cx.query(query, move |answer| {
-            SettingsScreenMsg::TokenForgotten(forgotten.clone(), answer)
+            SettingsScreenMsg::TokenForgotten((forgotten.clone(), number), answer)
         });
     }
 }
@@ -845,8 +857,8 @@ impl Component for SettingsScreen {
             SettingsScreenMsg::GitlabChecked(host, answer) => self.gitlab_checked(host, answer, cx),
             SettingsScreenMsg::GithubChecked(answer) => self.github_checked(answer),
             SettingsScreenMsg::TokenSaved(number, answer) => self.token_saved(number, answer, cx),
-            SettingsScreenMsg::TokenForgotten(host, answer) => {
-                self.token_forgotten(&host, answer, cx);
+            SettingsScreenMsg::TokenForgotten((host, number), answer) => {
+                self.token_forgotten((&host, number), answer, cx);
             }
             SettingsScreenMsg::KeyringInstalled(answer) => self.keyring_installed(answer, cx),
             SettingsScreenMsg::CodeFontsFound(version, answer) => {

@@ -738,10 +738,20 @@ fn column_fits_the_size_of_the_screen() {
         assert_eq!(drawn_edges(h), home);
         let large_gap = home[3] - last_text(h);
         assert_eq!(large_gap, bottom_gap, "под последней строкой пусто");
-        let initial_pixels = h.pixels();
+        // Список сдвинулся вниз: последняя надпись стоит ниже или ушла за край.
+        let list_tops = |h: &Harness| -> Vec<i32> {
+            let pieces = appearance::drawn_pieces(h, &SCREEN);
+            let column_left = f64::from(home[0]) + 260.0;
+
+            (pieces.iter())
+                .filter(|piece| piece.text().is_some() && piece.left > column_left)
+                .map(|piece| piece.top as i32)
+                .collect()
+        };
+        let initial_tops = list_tops(h);
         h.wheel(middle, -1.0);
         h.advance_and_wake(Duration::from_secs(2));
-        assert!(h.pixels() != initial_pixels, "колесо двигает список сразу");
+        assert_ne!(list_tops(h), initial_tops, "колесо двигает список сразу");
     });
 }
 
@@ -1003,13 +1013,17 @@ fn refused_token_stays_in_the_field_with_the_reason() {
         h.refuse_keyring(Some("связка ключей заперта"));
         type_token(h);
         let texts = connection_texts(h);
-        assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
+        assert!(!texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
         let reason = Wording::from(UiText::TokenNotSaved)
             .because(UiText::KeyringRefused)
             .to_string();
         assert!(texts.contains(&reason), "{texts:?}");
         assert!(!texts.contains(&t(UiText::Install).into()), "{texts:?}");
         assert!(!settings_text(h).contains("секрет"), "в файле токена нет");
+        // В открытом поле он виден целиком: его правят.
+        h.click_label(&SCREEN, "glpat-••••••••3f9a");
+        assert!(connection_texts(h).contains(&"glpat-секрет-3f9a".into()));
         h.refuse_keyring(None);
     });
 }
@@ -1031,7 +1045,7 @@ fn without_secret_tool_the_installation_saves_the_typed_token() {
         h.click_label(&SCREEN, t(UiText::TokenHint));
         h.settle();
         let texts = connection_texts(h);
-        assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
         assert!(texts.contains(&keyring_missing()), "{texts:?}");
         h.exec.move_pointer(h.label(&SCREEN, t(UiText::Install)));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
@@ -1070,7 +1084,7 @@ fn refused_installation_of_secret_tool_can_be_repeated() {
         let refused = Wording::from(Phrase::PackageNotInstalled("libsecret-tools".into()))
             .because(Phrase::ExitCode(126));
         assert!(texts.contains(&refused.to_string()), "{texts:?}");
-        assert!(texts.contains(&"glpat-секрет-3f9a".into()), "{texts:?}");
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
         h.set_missing_programs(&[]);
         h.click_label(&SCREEN, t(UiText::Repeat));
         h.settle();
@@ -1480,7 +1494,7 @@ fn token_typed_during_the_save_of_another_wins() {
         h.click_label(&SCREEN, "glpat-…");
         h.type_in("glpat-секрет-1111");
         h.key("Enter");
-        h.click_label(&SCREEN, "glpat-секрет-1111");
+        h.click_label(&SCREEN, "glpat-••••••••1111");
         h.key("Ctrl+A");
         h.type_in("glpat-секрет-2222");
         h.key("Enter");
@@ -1511,6 +1525,76 @@ fn typed_token_belongs_to_its_host() {
             !texts.iter().any(|text| text.contains("секрет")),
             "{texts:?}"
         );
+    });
+}
+
+/// Узел сменился, пока набирали токен: записан он тому узлу, для которого его набирали.
+#[test]
+fn token_goes_to_the_host_its_field_was_opened_for() {
+    in_both_orders(&[], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.configure(|settings| settings.gitlab = "git.example.ru".into());
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        h.click_label(&SCREEN, "glpat-…");
+        h.type_in("glpat-секрет");
+        h.configure(|settings| settings.gitlab = "git.other.ru".into());
+        h.type_in("-3f9a");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.token_hosts(), ["git.example.ru"]);
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"GitLab · git.other.ru".into()), "{texts:?}");
+        assert!(texts.contains(&t(UiText::WithoutToken).into()), "{texts:?}");
+    });
+}
+
+/// Новый токен набрали, пока связка ключей ещё забывала прежний: узел остаётся в настройках.
+#[test]
+fn late_answer_about_a_forgotten_token_keeps_the_host() {
+    in_both_orders(&[], |h| {
+        type_token(h);
+        h.click_label(&SCREEN, t(UiText::Disconnect));
+        let forgetting = h.run_works();
+        h.click_label(&SCREEN, "glpat-••••••••3f9a");
+        h.type_in("glpat-секрет-2222");
+        h.key("Enter");
+        h.finish(forgetting);
+        h.settle();
+        assert_eq!(h.token_hosts(), ["git.example.ru"]);
+        let texts = connection_texts(h);
+        assert!(
+            texts.contains(&"GitLab · git.example.ru".into()),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&"glpat-••••••••2222".into()), "{texts:?}");
+    });
+}
+
+/// Узел из адреса удалённого называют в поле тем же именем: Enter записывает его в настройки, и ему
+/// достаётся токен из окружения. Esc и уход с поля нетронутого узла не записывают.
+#[test]
+fn enter_names_the_host_of_the_remote_in_the_settings() {
+    super::vcs::both_repo(&[("a.txt", "один\n")], |h| {
+        h.resize(BOARD.0, BOARD.1);
+        h.set_environment_token("glpat-секрет-3f9a");
+        let origin = "git@git.example.org:team/app.git";
+        super::vcs::git(h, &["remote", "add", "origin", origin]);
+        h.key("Ctrl+Shift+Comma");
+        h.settle();
+        h.click_label(&SCREEN, "git.example.org");
+        h.key("Esc");
+        h.settle();
+        h.click_label(&SCREEN, "git.example.org");
+        h.click_label(&SCREEN, t(UiText::TokenHint));
+        h.settle();
+        assert_eq!(saved_gitlab(h), "");
+        h.click_label(&SCREEN, "git.example.org");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(saved_gitlab(h), "git.example.org");
+        let texts = connection_texts(h);
+        assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
     });
 }
 

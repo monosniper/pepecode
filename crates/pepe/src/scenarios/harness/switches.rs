@@ -95,10 +95,11 @@ impl Harness {
         }
     }
 
-    /// Слежка сообщает, что потеряла часть событий.
+    /// Слежка сообщает каждому, кто следит, что потеряла часть событий.
     pub fn watch_lost(&mut self) {
-        let watchers = self.watchers();
-        watchers[0].1.send(WatchEvent::EventsLost);
+        for (_, feed) in self.watchers() {
+            feed.send(WatchEvent::EventsLost);
+        }
     }
 
     /// Кто и за каким каталогом следит.
@@ -229,6 +230,16 @@ impl Harness {
     /// Токены GitLab в связке ключей.
     pub fn stored_tokens(&self) -> Vec<String> {
         self.system.state().tokens.values().cloned().collect()
+    }
+
+    /// Узлы, чьи токены лежат в связке ключей.
+    pub fn token_hosts(&self) -> Vec<String> {
+        self.system.state().tokens.keys().cloned().collect()
+    }
+
+    /// Страница PDF с этим номером не рисуется.
+    pub fn break_page(&self, page: Option<usize>) {
+        self.system.state().broken_page = page;
     }
 
     /// Другая программа запишет `text` в файл между его проверкой и записью.

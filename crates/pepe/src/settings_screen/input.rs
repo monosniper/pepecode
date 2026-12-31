@@ -86,18 +86,20 @@ impl SettingsScreen {
             RowEffect::EditGitlab => {
                 let text = self.gitlab_host(cx).unwrap_or_default();
                 if let Some(screen) = self.screen.get_mut(&(), cx) {
-                    (screen.gitlab, screen.edits_token) = (Some(Field::new(text)), false);
+                    (screen.gitlab, screen.token_host) = (Some(Field::new(text)), None);
                 }
                 self.sync_field(cx);
             }
             RowEffect::EditToken => {
-                let host = self.gitlab_host(cx);
+                let Some(host) = self.gitlab_host(cx) else {
+                    return;
+                };
                 let typed_text = (self.unsaved_token.as_ref())
-                    .filter(|token| Some(&token.host) == host.as_ref())
+                    .filter(|token| token.host == host)
                     .map(|token| token.typed_text.clone())
                     .unwrap_or_default();
                 if let Some(screen) = self.screen.get_mut(&(), cx) {
-                    (screen.gitlab, screen.edits_token) = (Some(Field::new(typed_text)), true);
+                    (screen.gitlab, screen.token_host) = (Some(Field::new(typed_text)), Some(host));
                 }
                 self.sync_field(cx);
             }

@@ -4,6 +4,7 @@
 use pepe_lib::{
     config::settings::{self, Settings, SettingsScope},
     format::FormatSource,
+    infra::util::quoted_words,
     keymap::Gesture,
     lang::languages::FORMATTERS,
     lsp::registry::{self, has_server},
@@ -429,7 +430,7 @@ fn formats(settings: &Settings, expanded_module: Option<usize>) -> Vec<SettingRo
             Some(FormatSource::Off) => t(UiText::FormatTurnedOff).to_owned(),
             Some(source) => {
                 let server = || registry::entry(module, &settings.servers).map(|it| it.name);
-                let program = source.program_name().map(str::to_owned).or_else(server);
+                let program = source.program_name().or_else(server);
                 let by = Phrase::FormatBy(shown(program.unwrap_or_default())).to_string();
 
                 match on_save {
@@ -485,32 +486,6 @@ fn formats(settings: &Settings, expanded_module: Option<usize>) -> Vec<SettingRo
     rows
 }
 
-/// Слова команды, как их поделила бы оболочка: кавычки и `\\` убраны.
-fn shell_words(command: &str) -> Vec<String> {
-    let (mut words, mut word) = (Vec::new(), None::<String>);
-    let mut quote = None;
-    let mut chars = command.chars();
-    while let Some(char) = chars.next() {
-        match (quote, char) {
-            (Some(open), _) if char == open => quote = None,
-            (None, '"' | '\'') => {
-                quote = Some(char);
-                word.get_or_insert_default();
-            }
-            (None, '\\') => word.get_or_insert_default().extend(chars.next()),
-            // В двойных кавычках черта действует только перед этими знаками, иначе остаётся.
-            (Some('"'), '\\') if chars.clone().next().is_some_and(|it| "$`\"\\".contains(it)) => {
-                word.get_or_insert_default().extend(chars.next());
-            }
-            (None, _) if char.is_whitespace() => words.extend(word.take()),
-            _ => word.get_or_insert_default().push(char),
-        }
-    }
-    words.extend(word);
-
-    words
-}
-
 /// Размер шрифта интерфейса. В настройках он бывает дробным, а масштаб хранит его неточно.
 fn interface_font_size(settings: &Settings) -> f32 {
     (settings.zoom * FONT_SIZE * 100.0).round() / 100.0
@@ -519,25 +494,37 @@ fn interface_font_size(settings: &Settings) -> f32 {
 /// Программы, которые сами исполняют скрипт - первое слово без ключа.
 const INTERPRETERS: [&str; 6] = ["node", "php", "python", "python3", "ruby", "perl"];
 
+/// Расширения файлов, которые выполняет интерпретатор.
+const SCRIPTS: [&str; 13] = [
+    ".php", ".sh", ".bash", ".zsh", ".py", ".rb", ".pl", ".js", ".mjs", ".cjs", ".ts", ".mts",
+    ".cts",
+];
+
 /// Путь к скрипту проверки в её команде - первое слово с расширением скрипта, кроме ключей и их
 /// значений: в них называют настройки.
 pub(super) fn script(command: &str) -> Option<String> {
-    let words = shell_words(command);
+    (quoted_words(command, ";&|\n").iter()).find_map(|words| script_of(words))
+}
+
+/// Скрипт простой команды из слов `words`.
+fn script_of(words: &[String]) -> Option<String> {
     let program = words.first()?.rsplit('/').next()?;
-    if shell::is_shell(program) {
-        // Слово за ключом `-c` - ещё одна команда. Ключи бывают слитными: `-ec`.
-        let is_command_flag =
-            |word: &String| word.starts_with('-') && !word.starts_with("--") && word.ends_with('c');
-        if let Some(index) = words.iter().position(is_command_flag) {
-            return script(words.get(index + 1)?);
-        }
-    }
     let is_script = |word: &str| {
-        let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
         let is_setting = word.starts_with('-') || word.contains('=');
 
-        !is_setting && scripts.iter().any(|extension| word.ends_with(extension))
+        !is_setting && SCRIPTS.iter().any(|extension| word.ends_with(extension))
     };
+    // Слово за ключом `-c` оболочки - ещё одна команда, если оболочке не назван файл. Сама оболочка
+    // бывает и не первым словом: `timeout 60 bash -c`.
+    let shell_index = (words.iter())
+        .position(|word| shell::is_shell(word.rsplit('/').next().unwrap_or_default()));
+    if let Some(shell_index) = shell_index {
+        let arguments = &words[shell_index + 1..];
+        let mut flags = arguments.iter().take_while(|word| !is_script(word));
+        if let Some(index) = flags.position(|word| shell::is_command_flag(word)) {
+            return script(arguments.get(index + 1)?);
+        }
+    }
     // За ключом `--имя` без знака равенства и за `-c` стоит его значение.
     let is_value = |index: usize| {
         let previous = index.checked_sub(1).map_or("", |index| &words[index]);
@@ -713,7 +700,12 @@ pub(super) fn row_effect(
         ),
         RowAction::Format(module) => return RowEffect::ToggleFormat(module),
         RowAction::FormatSource(module) => {
-            let current = source_segment(source_of(module, settings).as_ref());
+            let source = source_of(module, settings);
+            // Своя команда записана в том же ключе: шаг стёр бы её, а набрать её заново негде.
+            if card.is_none() && matches!(source, Some(FormatSource::Command(_))) {
+                return RowEffect::OpenSettings;
+            }
+            let current = source_segment(source.as_ref());
             let has_program = module_language(module).formatter().is_some();
             let mut next = (current as isize + step).rem_euclid(3) as usize;
             // Без своей программы перебирать нечего: её команду пишут в файле, и выбирают щелчком.
@@ -739,12 +731,11 @@ pub(super) fn row_effect(
         RowAction::Formatter(module) => {
             let current =
                 source_of(module, settings).map_or(0, |source| formatter_segment(&source));
-            // Своя команда стоит за последней программой: её выбирают щелчком.
+            // Своя команда стоит за последней программой: её выбирают щелчком, а шаг её не стирает.
             let count = FORMATTERS.len();
             let next = match current < count {
                 true => (current as isize + step).rem_euclid(count as isize) as usize,
-                false if step < 0 => count - 1,
-                false => 0,
+                false => count,
             };
             let Some(program) = FORMATTERS.get(card.unwrap_or(next)) else {
                 return RowEffect::OpenSettings;
@@ -924,6 +915,19 @@ mod tests {
                 );
             }
         }
+        // Своя команда от шага не пропадает, а щелчок по другому значению её заменяет.
+        let mut with_command = settings.clone();
+        with_command.formats[module].source = Some(FormatSource::Command("свой --ключ".into()));
+        for action in [
+            RowAction::Formatter(module),
+            RowAction::FormatSource(module),
+        ] {
+            for step in [-1, 1] {
+                assert!(opens(action, step, &with_command), "{action:?} {step}");
+            }
+            let chosen = row_effect(action, 1, Some(0), &with_command);
+            assert!(matches!(chosen, RowEffect::Store(..)), "{chosen:?}");
+        }
         let own_command = Some(FORMATTERS.len());
         let effect = row_effect(RowAction::Formatter(module), 1, own_command, &settings);
         assert_eq!(effect, RowEffect::OpenSettings);
@@ -944,5 +948,31 @@ mod tests {
             Some("/мой путь/a.sh")
         );
         assert_eq!(script("php -l {files}"), None);
+    }
+
+    /// Скрипт находится и рядом с ключами, соседними командами и вложенной оболочкой.
+    #[test]
+    fn script_of_a_check_is_the_one_that_runs() {
+        for (command, path) in [
+            ("bash scripts/lint.sh -c phpstan.php", "scripts/lint.sh"),
+            ("bash lint.sh -c", "lint.sh"),
+            (r#"bash -c "php check.php; echo ok""#, "check.php"),
+            ("php check.php|tee log", "check.php"),
+            ("cd tools && node check.mjs", "check.mjs"),
+            ("node check.cjs", "check.cjs"),
+            ("deno run check.ts", "check.ts"),
+            ("bash check.bash", "check.bash"),
+            (r#"timeout 60 bash -ec "php check.php""#, "check.php"),
+            (
+                r#"nice /bin/sh -c 'python3 "мой путь/check.py" {files}'"#,
+                "мой путь/check.py",
+            ),
+            (
+                "vendor/bin/phpstan -c phpstan.php --a b.sh; sh end.sh",
+                "end.sh",
+            ),
+        ] {
+            assert_eq!(script(command).as_deref(), Some(path), "{command}");
+        }
     }
 }

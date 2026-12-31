@@ -31,7 +31,7 @@ pub enum SettingsScreenMsg {
     /// Токен записан в связку ключей или не записался.
     TokenSaved(u64, Answer<Result<(), Failure>>),
     /// Токен этого узла убран из связки ключей или остался в ней.
-    TokenForgotten(String, Answer<Result<(), Failure>>),
+    TokenForgotten((String, u64), Answer<Result<(), Failure>>),
     /// Установка программы связки ключей закончилась.
     KeyringInstalled(Answer<InstallResult>),
     /// Моноширинные шрифты системы с этим номером набора (`Fonts::system_version`).

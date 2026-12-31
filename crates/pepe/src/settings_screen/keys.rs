@@ -236,7 +236,7 @@ impl SettingsScreen {
         }
         if screen.gitlab.is_some() {
             if matches!(action, KeyAction::ListAccept | KeyAction::CommonCancel) {
-                return self.submit_gitlab(cx);
+                return self.close_gitlab_field(action == KeyAction::ListAccept, cx);
             }
             if let Some(field) = self
                 .screen

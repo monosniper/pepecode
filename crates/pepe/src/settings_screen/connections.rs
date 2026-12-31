@@ -3,7 +3,7 @@
 
 use pepe_lib::{
     platform::{environment::Requirement, package_of},
-    vcs::git,
+    vcs::{connections::masked, git},
 };
 use pepe_ui::{
     draw::parts::{
@@ -305,7 +305,8 @@ pub(super) fn view(state: &GitlabState, github: Option<&GithubCheck>) -> Connect
     view.ssh = Some((ssh, t(UiText::CheckAgain).to_owned()));
     let token = check.map(|check| &check.status.token);
     let token_value = match (state.unsaved_token, token) {
-        (Some(typed_token), _) => value(typed_token, false),
+        // Набранное целиком видно только в поле, пока его правят.
+        (Some(typed_token), _) => value(&masked(typed_token), false),
         (
             None,
             Some(
