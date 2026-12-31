@@ -308,14 +308,9 @@ fn build_grammars(root: &Path, directory: &Path) {
         "tools/grammars.py не собрал грамматики:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    // Удалённый или изменённый руками файл набора собирает следующая сборка. Время у файлов - как у
-    // скрипта: свежее собственного запуска cargo принял бы за правку и собрал бы крейт ещё раз.
-    let time = fs::metadata(&script).and_then(|metadata| metadata.modified());
-    let time = time.expect("время tools/grammars.py");
+    // Удалённый или изменённый руками файл набора восстановит следующая сборка.
     for entry in fs::read_dir(directory).expect("каталог грамматик") {
         let path = entry.expect("каталог грамматик").path();
-        let file = fs::File::open(&path).expect("файл грамматики");
-        file.set_modified(time).expect("время файла грамматики");
         println!("cargo:rerun-if-changed={}", path.display());
     }
 }

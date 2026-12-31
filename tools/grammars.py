@@ -64,8 +64,8 @@ def version_label(language, grammar):
     return f"{grammar.get('crate', language)}@{grammar['version']}"
 
 
-def find_crates(grammars):
-    """Каталоги крейтов грамматик по имени крейта; недостающие крейты скачивает cargo."""
+def find_packages(grammars):
+    """Сведения cargo о крейтах грамматик по имени крейта; недостающие крейты он скачивает."""
     cargo = os.environ.get("CARGO") or shutil.which("cargo") or sys.exit("нет cargo")
     versions = crate_versions(grammars)
     dependencies = "".join(f'"{crate}" = "={version}"\n' for crate, version in versions.items())
@@ -83,7 +83,7 @@ def find_crates(grammars):
             sys.exit("исходников грамматик нет в кэше cargo, и скачать их не вышло: для первой сборки "
                      "этих версий нужна сеть")
     packages = json.loads(metadata.stdout)["packages"]
-    return {package["name"]: pathlib.Path(package["manifest_path"]).parent for package in packages
+    return {package["name"]: package for package in packages
             if versions.get(package["name"]) == package["version"]}
 
 
@@ -181,7 +181,11 @@ def main():
     remove_others(grammars, directory)
     outdated = [language for language in grammars if not is_ready(language, grammars, directory)]
     if outdated:
-        crates = find_crates(grammars)
+        crates = {name: pathlib.Path(package["manifest_path"]).parent
+                  for name, package in find_packages(grammars).items()}
+        # Время у файлов - как у скрипта: свежее собственного запуска cargo принял бы за правку и собрал
+        # бы редактор ещё раз. Изменённое руками остаётся заметным.
+        time = pathlib.Path(__file__).stat().st_mtime_ns
         # Каталог прерванного запуска остаётся: замок говорит, что он ничей.
         temporary = directory / ".build"
         shutil.rmtree(temporary, ignore_errors=True)
@@ -198,6 +202,7 @@ def main():
             # Файл заменяется, а не перезаписывается: открытый редактор держит прежний отображённым в
             # память. Метка - последней: до неё грамматика не считается готовой.
             for extension in EXTENSIONS:
+                os.utime(temporary / f"{name}{extension}", ns=(time, time))
                 os.replace(temporary / f"{name}{extension}", directory / f"{name}{extension}")
 
         with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("NUM_JOBS", 3))) as pool:
