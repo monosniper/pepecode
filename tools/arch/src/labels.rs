@@ -151,7 +151,8 @@ impl<'ast> Visit<'ast> for Paths {
     }
 }
 
-/// Правило 9: чужой вид - путь `crate::<компонент>::view::..`.
+/// Правило 9: чужой вид - путь `crate::<компонент>::view::..`. Сам модуль `view` не ввозят: за
+/// коротким именем `view::..` чужого вида не узнать.
 fn check_status_views(
     path: &str,
     syntax: &syn::File,
@@ -161,12 +162,13 @@ fn check_status_views(
     let mut paths = Paths::default();
     paths.visit_file(syntax);
     for (names, line) in paths.0 {
-        let [root, module, view, name, ..] = &names[..] else {
+        let [root, module, view, rest @ ..] = &names[..] else {
             continue;
         };
+        let name = rest.first().map_or("*", String::as_str);
         let is_component = module != "status" && module != "exec";
         let is_foreign = root == "crate" && view == "view" && is_component;
-        let is_allowed = (allowed_views.iter()).any(|(it, view, _)| it == module && view == name);
+        let is_allowed = (allowed_views.iter()).any(|(it, view, _)| it == module && *view == name);
         if is_foreign && !is_allowed {
             let text = format!("строка состояния читает чужой вид {module}::{name}");
             errors.push(Finding::new(STATUS_VIEWS, path, line, text));

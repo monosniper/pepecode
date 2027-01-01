@@ -1055,11 +1055,13 @@ mod tests {
             ] {
                 assert!(template.contains(key), "{language:?}: {key}");
             }
-            let colors = (template.split("#rrggbb:\n").nth(1).unwrap().lines())
+            let colors: Vec<&str> = (template.split("#rrggbb:\n").nth(1).unwrap().lines())
                 .take_while(|line| line.ends_with(','))
                 .flat_map(|line| line.trim_start_matches('#').split(','))
                 .map(|name| name.rsplit(' ').next().unwrap())
-                .filter(|name| !name.is_empty());
+                .filter(|name| !name.is_empty())
+                .collect();
+            assert!(colors.len() > 1, "{language:?}: {colors:?}");
             let mut theme = Theme::DARK;
             for name in colors {
                 assert!(theme.color(name).is_some(), "{language:?}: {name}");

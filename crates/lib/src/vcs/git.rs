@@ -642,7 +642,10 @@ mod tests {
             let refused_calls = std::cell::RefCell::new(Vec::new());
             self.call_with(|project, arguments| {
                 let is_local = LOCAL_CALLS.iter().any(|name| arguments.contains(name));
-                if run(project, arguments).is_err() && is_local {
+                // Молчаливый отказ `check-ignore` - ответ "не скрыт".
+                let is_refused = (run(project, arguments))
+                    .is_err_and(|error| !is_silent_refusal("check-ignore", &error));
+                if is_refused && is_local {
                     refused_calls.borrow_mut().push(arguments.join(" "));
                 }
             });
@@ -691,7 +694,7 @@ mod tests {
     }
 
     /// Команды, которым хватает самого репозитория.
-    const LOCAL_CALLS: [&str; 7] = [
+    const LOCAL_CALLS: [&str; 10] = [
         "status",
         "diff",
         "show",
@@ -699,6 +702,9 @@ mod tests {
         "blame",
         "ls-files",
         "rev-parse",
+        "worktree",
+        "checkout",
+        "check-ignore",
     ];
 
     const STATUS: [&str; 5] = [

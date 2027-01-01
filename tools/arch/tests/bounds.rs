@@ -58,6 +58,11 @@ fn head() -> GitArgs { GitArgs::new(\"rev-parse\").option(\"HEAD\") }
 ",
     ),
     (
+        "src/vcs/files.rs",
+        "fn label(path: &RepoPath) -> String { path.shown().into_text() }
+",
+    ),
+    (
         "src/status/mod.rs",
         "pub mod msg;
 use crate::{config::view::Style, exec::view::Rect, panes::view::current_text};
@@ -601,6 +606,18 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "use crate::texts::view::*;",
         "Н9:3",
     ),
+    (
+        "src/status/mod.rs",
+        "use crate::texts::msg::TextsMsg;",
+        "use crate::texts::view;",
+        "Н9:3",
+    ),
+    (
+        "src/status/mod.rs",
+        "use crate::texts::msg::TextsMsg;",
+        "use crate::texts::{msg::TextsMsg, view as texts};",
+        "Н9:3",
+    ),
     // Правило 10: в сообщении голая строка.
     (
         "../ui/src/text/wording.rs",
@@ -680,6 +697,19 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "../lib/src/vcs/queries.rs",
         "option(\"HEAD\")",
         "word(path.to_str().unwrap_or_default())",
+        "Н12:4",
+    ),
+    ("src/vcs/files.rs", "path.shown()", "path.to_str()", "Н12:1"),
+    (
+        "../lib/src/vcs/queries.rs",
+        "option(\"HEAD\")",
+        "word(path.to_string_lossy())",
+        "Н12:4",
+    ),
+    (
+        "../lib/src/vcs/queries.rs",
+        "option(\"HEAD\")",
+        "word(path.display().to_string())",
         "Н12:4",
     ),
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),

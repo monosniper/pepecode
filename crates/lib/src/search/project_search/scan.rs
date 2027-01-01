@@ -680,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn untracked_files_stop_being_read_once_enough_is_found() {
+    fn files_stop_being_read_once_enough_is_found() {
         let root = crate::infra::util::TempDir::new("look");
         // Файлов на поток вчетверо больше, чем нужно строк: лишнее чтение видно при любом их числе.
         let thread_count = thread::available_parallelism().map_or(1, |count| count.get());
