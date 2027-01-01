@@ -401,8 +401,12 @@ fn address_in_the_text_is_a_link_at_once_and_ctrl_b_opens_it() {
         h.key("Ctrl+B");
         h.settle();
         assert_eq!(h.browsed_links(), ["https://example.com/x"]);
-        for (column, expected) in [(4, 1), (25, 1), (3, 0)] {
-            place_caret(h, "a.md", 0, column);
+        for (column, expected) in [(4, 1), (25, 1), (26, 0), (3, 0)] {
+            h.key("Home");
+            for _ in 0..column {
+                h.key("Right");
+            }
+            assert_eq!(current_location(h).1.column, column);
             h.key("Ctrl+B");
             h.settle();
             assert_eq!(h.browsed_links().len(), expected, "курсор у {column}");

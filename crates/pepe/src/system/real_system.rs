@@ -806,6 +806,31 @@ mod tests {
         }
     }
 
+    /// Открыть нечем: отказ говорит о том, что открывали, - о файле или о ссылке.
+    #[test]
+    fn refusal_to_open_names_what_was_opened() {
+        const IS_CHILD: &str = "PEPE_TEST_NO_OPENER";
+        let name = "system::real_system::tests::refusal_to_open_names_what_was_opened";
+        if env::var_os(IS_CHILD).is_none() {
+            let output = Command::new(env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(IS_CHILD, "1")
+                .env("PATH", "/нет")
+                .output()
+                .unwrap();
+            let words = String::from_utf8_lossy(&output.stdout);
+            assert!(words.contains("1 passed"), "{output:?}");
+            return;
+        }
+        let system = system();
+        let file = system.open_externally(Path::new("/видео.mp4"));
+        let link = system.open_url("https://example.com");
+        for (result, expected) in [(file, UiText::FileNotOpened), (link, UiText::LinkNotOpened)] {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(pepe_ui::text::t(expected)), "{error}");
+        }
+    }
+
     /// Новое окно открывает та же команда, которой запущено это: тест запускает себя ещё раз под
     /// именем сценария оболочки, а тот записывает, с чем его позвали.
     #[test]
