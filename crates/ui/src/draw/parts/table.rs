@@ -91,17 +91,8 @@ impl Painter<'_> {
         };
         let cell_padding = 2.0 * CELL_PAD * scale / cell;
         let visible_cells = ((width as f32 - numbers_width) / cell) as usize;
-        let mut first_column = 0;
-        let columns_width = |from: usize, to: usize| {
-            (from..=to)
-                .map(|column| text.shape.width(column) as f32 + cell_padding)
-                .sum::<f32>() as usize
-        };
-        while first_column < caret_column
-            && columns_width(first_column, caret_column) > visible_cells
-        {
-            first_column += 1;
-        }
+        let column_width = |column| text.shape.width(column) as f32 + cell_padding;
+        let first_column = first_shown_column(caret_column, visible_cells, column_width);
         let offset = (text.top * row_height as f64).round() as i64;
         let rows = height.div_ceil(row_height) + 1;
         self.out.fill((0.0, numbers_width), 0, height, theme.inset);
@@ -249,9 +240,50 @@ pub(crate) const ROW: f32 = 24.0;
 pub(crate) const PANE_RADIUS: f32 = 12.0;
 pub(crate) const PANE_PAD: f32 = 6.0;
 
+/// Первая колонка, при которой вместе с ней целиком видна и колонка `caret_column`: сколько их
+/// помещается в `visible_cells` клетках, считается от неё влево. Колонок бывают десятки тысяч, и до
+/// невидимых счёт не доходит.
+fn first_shown_column(
+    caret_column: usize,
+    visible_cells: usize,
+    column_width: impl Fn(usize) -> f32,
+) -> usize {
+    let mut width = column_width(caret_column);
+    let is_shown = |column: &usize| {
+        width += column_width(*column);
+
+        width as usize <= visible_cells
+    };
+
+    (0..caret_column)
+        .rev()
+        .take_while(is_shown)
+        .last()
+        .unwrap_or(caret_column)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Каретка в конце строки из десятков тысяч колонок: ширины спрашиваются только у видимых.
+    #[test]
+    fn first_shown_column_is_found_without_the_hidden_ones() {
+        const COLUMNS: usize = 40_000;
+        let asked_count = std::cell::Cell::new(0);
+        let width = |column: usize| {
+            asked_count.set(asked_count.get() + 1);
+
+            (3 + column % 5) as f32
+        };
+        // Последние колонки шириной 7, 6, 5, 4, 3, 7...: в 30 клеток их помещается шесть.
+        let first_column = first_shown_column(COLUMNS - 1, 32, width);
+        assert_eq!(first_column, COLUMNS - 6);
+        assert!(asked_count.get() < 10, "{}", asked_count.get());
+        assert_eq!(first_shown_column(3, 1000, width), 0, "видны все");
+        assert_eq!(first_shown_column(3, 2, width), 3, "не помещается и одна");
+        assert_eq!(first_shown_column(0, 2, width), 0);
+    }
 
     #[test]
     fn column_counts_separators_outside_quotes() {
