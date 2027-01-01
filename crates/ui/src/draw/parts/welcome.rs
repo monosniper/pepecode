@@ -127,7 +127,7 @@ impl WelcomeLayout {
             painter.out.push(Item::Picture {
                 pixels: shrink(picture, (logo_side, logo_side)).into(),
                 width: logo_side,
-                at: (left as usize, top as usize),
+                at: (left as usize, top as i32),
             });
         }
         let name_left = left + (LOGO + 12.0) * scale;

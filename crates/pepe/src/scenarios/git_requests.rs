@@ -3,7 +3,7 @@
 use pepe_core::{Command, TextPosition};
 use pepe_lib::vcs::merge_requests::{InfoRefusal, PreparedRequest, RECENT_FILE, RequestInfo};
 use pepe_ui::{
-    draw::parts::Tone,
+    draw::{Item, parts::Tone},
     text::{Phrase, UiText, t},
 };
 
@@ -242,6 +242,31 @@ fn commit_of_the_request_shows_its_changes() {
         h.click_label(&PANEL, t(UiText::Files));
         h.settle();
         assert!(h.is_visible(&TREE));
+    });
+}
+
+/// У списка коммитов без клавиш выбранная строка бледнее, как у списка файлов.
+#[test]
+fn chosen_commit_tells_whether_the_list_has_the_keys() {
+    both_requests(|h| {
+        h.click_label(&PANEL, t(UiText::RequestCommits));
+        h.settle();
+        let backdrops = |h: &Harness| -> Vec<u32> {
+            let lists: Vec<_> = h.exec.drawn(&LIST).collect();
+            let color = |item: &Item| match item {
+                Item::Round { color, .. } => Some(*color),
+                _ => None,
+            };
+
+            (lists.iter().flat_map(|list| list.items()))
+                .filter_map(color)
+                .collect()
+        };
+        assert_eq!(h.focus(), LIST);
+        let with_keys = backdrops(h);
+        h.open("z.txt", false);
+        h.settle();
+        assert_ne!(backdrops(h), with_keys);
     });
 }
 

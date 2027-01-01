@@ -133,7 +133,7 @@ impl NoFilesLayout {
             painter.out.push(Item::Picture {
                 pixels: pixels.into(),
                 width: logo_side,
-                at: (rect.left as usize, rect.top as usize),
+                at: (rect.left as usize, rect.top),
             });
         }
         let scale = painter.style.scale;

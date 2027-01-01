@@ -127,7 +127,7 @@ impl TitleBar<'_> {
             out.push(Item::Picture {
                 pixels: Arc::clone(pixels),
                 width: size,
-                at: (icon_left as usize, height.saturating_sub(size) / 2),
+                at: (icon_left as usize, (height.saturating_sub(size) / 2) as i32),
             });
         }
         let name_width = right - left - TitleBarLayout::icons_widths(ui)[0];

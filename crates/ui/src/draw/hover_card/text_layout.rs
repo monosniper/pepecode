@@ -341,9 +341,8 @@ impl TextSetter<'_> {
         laid_blocks
     }
 
-    /// Ширина описания `source` (Markdown), разложенного на строки не шире `max_width`.
-    pub(crate) fn doc_width(&self, source: &str, max_width: f32) -> f32 {
-        let lines = self.lay_doc(source, max_width);
+    /// Ширина строк описания.
+    pub(crate) fn doc_width(&self, lines: &[TextLine]) -> f32 {
         let rights = lines.iter().filter_map(|line| line.last()).map(|run| {
             let padding = match run.style {
                 RunStyle::Code => self.px(self.info_style.pad),

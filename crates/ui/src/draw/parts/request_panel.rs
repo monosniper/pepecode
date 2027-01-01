@@ -175,7 +175,7 @@ impl Painter<'_> {
         &mut self,
         (row, lines): (&CommitRow, (usize, usize)),
         (width, top): (usize, i32),
-        marks: (bool, bool),
+        marks: (RowState, bool),
     ) {
         let height = self.style.scale.size(COMMIT);
         let right = width as f32 - self.scaled(SPACE + PAD);

@@ -665,18 +665,17 @@ impl Vcs {
                 {
                     let is_selected = panel.list.selected() == row;
                     let is_hovered = hovered == Some(row);
-                    if let PanelView::Commits = panel.view {
-                        if let Some(commit) = review.commits.get(row) {
-                            let marks = (is_selected, is_hovered);
-                            paint_commit(painter, commit, (width, top), marks);
-                        }
-                        continue;
-                    }
                     let mark = match (is_selected, has_focus) {
                         (true, true) => RowState::Selected,
                         (true, false) => RowState::Shown,
                         (false, _) => RowState::Plain,
                     };
+                    if let PanelView::Commits = panel.view {
+                        if let Some(commit) = review.commits.get(row) {
+                            paint_commit(painter, commit, (width, top), (mark, is_hovered));
+                        }
+                        continue;
+                    }
                     let count;
                     let view = match panel.rows.get(row) {
                         Some(Row::Folder(path, file_count)) => {
@@ -721,7 +720,7 @@ fn paint_commit(
     painter: &mut Painter,
     commit: &ReviewedCommit,
     place: (usize, i32),
-    marks: (bool, bool),
+    marks: (RowState, bool),
 ) {
     let ReviewedCommit { commit, lines } = commit;
     let detail = format!("{} · {}", commit.commit.author, commit.date);

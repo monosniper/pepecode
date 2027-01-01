@@ -143,7 +143,7 @@ impl HoverCard {
 
                     rights.fold(0.0, f32::max)
                 }
-                CardBlock::Doc(doc) => setter.doc_width(doc, max_prose_width),
+                CardBlock::Doc(doc) => setter.doc_width(&setter.lay_doc(doc, max_prose_width)),
             };
             content_width = content_width.max(block_width);
         }
@@ -160,7 +160,13 @@ impl HoverCard {
         for block in &blocks {
             match (block, parts.last_mut()) {
                 (CardBlock::Doc(doc), _) => {
-                    let lines = setter.lay_doc(doc, prose_width + ROUNDING);
+                    // Колонки таблицы зависят от предела ширины, поэтому описание, которое вошло в
+                    // карточку, остаётся таким, каким его мерили.
+                    let widest_lines = setter.lay_doc(doc, max_prose_width);
+                    let lines = match setter.doc_width(&widest_lines) <= prose_width + ROUNDING {
+                        true => widest_lines,
+                        false => setter.lay_doc(doc, prose_width + ROUNDING),
+                    };
                     parts.push(CardPart::Doc(lines));
                 }
                 (CardBlock::Code(row_index, row), last_part) => {
@@ -507,6 +513,25 @@ mod tests {
             (width - text_width - 2.0 * PADDING.1).abs() < 1.0,
             "{width}"
         );
+    }
+
+    /// Карточка сжимается по таблице, и первая колонка от этого не переносится.
+    #[test]
+    fn first_column_of_a_table_is_not_wrapped_by_its_own_card() {
+        let label = "длинное название параметра";
+        let table = format!("| имя | тип |\n|---|---|\n| {label} | int |\n");
+        let row = InfoRow {
+            text: &table,
+            colors: &[],
+            code: false,
+        };
+        let card = card(row, 900);
+        let [CardPart::Doc(lines)] = &card.parts[..] else {
+            panic!("одно описание");
+        };
+        let texts = lines.iter().map(|line| line.iter().map(|run| &*run.text));
+        let texts: Vec<String> = texts.map(Iterator::collect).collect();
+        assert!(texts.iter().any(|text| text.contains(label)), "{texts:?}");
     }
 
     /// Длинная строка кода, которой в карточке уже не видно, шире её не делает.

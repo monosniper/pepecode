@@ -247,11 +247,11 @@ fn paint_head(painter: &mut Painter, view: &AboutView, (left, right): (f32, f32)
     let (theme, scale) = (painter.style.theme, painter.style.scale);
     let top = scale.size(PAD) as i32 + shift;
     let logo_side = scale.size(LOGO);
-    if let (Some(logo), Ok(picture_top)) = (&view.logo, usize::try_from(top)) {
+    if let Some(logo) = &view.logo {
         painter.out.push(Item::Picture {
             pixels: shrink(logo, (logo_side, logo_side)).into(),
             width: logo_side,
-            at: (left as usize, picture_top),
+            at: (left as usize, top),
         });
     }
     let text_left = left + painter.scaled(LOGO + LOGO_GAP);
@@ -512,5 +512,34 @@ mod tests {
         assert_eq!(visible_height, 480.0 - 36.0);
         assert_eq!(about_span(1.0, 0), (0.0, 188.0));
         assert_eq!(about_span(1.0, 3), (188.0 + 114.0, 188.0 + 171.0));
+    }
+
+    /// Прокрученный за верх логотип рисуется частью, а не пропадает целиком.
+    #[test]
+    fn logo_scrolled_past_the_top_is_cut() {
+        let (mut out, fonts) = (DrawList::default(), Fonts::new());
+        let logo = Picture {
+            width: 4,
+            height: 4,
+            pixels: vec![0xff_ffffff; 16],
+            frames: Vec::new(),
+        };
+        let view = AboutView {
+            logo: Some(logo.into()),
+            ..view()
+        };
+        let mut painter = Painter {
+            out: &mut out,
+            style: &DEFAULT_STYLE,
+            fonts: &fonts,
+        };
+        let frame = settings_columns(SIZE.width, 1.0);
+        let size = (SIZE.width, SIZE.height);
+        paint(&mut painter, frame, (&view, PAD + 10.0, None), size, None);
+        let top = out.items().iter().find_map(|item| match item {
+            Item::Picture { at, .. } => Some(at.1),
+            _ => None,
+        });
+        assert_eq!(top, Some(-10));
     }
 }

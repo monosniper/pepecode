@@ -21,7 +21,10 @@ use crate::{
         view::{AreaId, AreaKey, Point, PointerTarget, Tooltip},
     },
     panes::view::ShownFiles,
-    texts::view::{Caret, Viewport},
+    texts::{
+        msg::{JumpCause, TextsMsg},
+        view::{Caret, Viewport},
+    },
 };
 
 const OLD: &str = "один\nдва\nтри\nчетыре\nпять\n";
@@ -207,6 +210,43 @@ fn note_of_a_removed_line_scrolled_away_stays_in_the_text() {
             .find(|(_, word)| word.starts_with("Пётр Орлов, "));
         let note = note.unwrap_or_else(|| panic!("{rows:?}")).0;
         assert!(note.x >= area_left + f64::from(gutter), "{note:?}");
+    });
+}
+
+/// Под строкой свёрнуты неизменённые: места под плашку свёрнутых у неё нет, и подпись стоит там же,
+/// где у прочих строк.
+#[test]
+fn note_above_the_unchanged_lines_stands_as_usual() {
+    let tail: String = (0..40).map(|line| format!("строка {line}\n")).collect();
+    both_reviewed_with(&tail, |h, _| {
+        let area = h.text_area("a.txt");
+        let area_left = h.exec.views().place(&area).unwrap().1.rect.x;
+        let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+        let has_fold = words(h, &area)
+            .iter()
+            .any(|word| word.ends_with("без изменений"));
+        assert!(has_fold, "{:?}", words(h, &area));
+        let above_fold = viewport.rows.last().unwrap().line;
+        let gaps = [0, above_fold].map(|line| {
+            h.exec.send(TextsMsg::MoveCaret {
+                path: h.path("a.txt"),
+                at: (line, 0).into(),
+                cause: JumpCause::NoHistory,
+            });
+            h.wait(2000);
+            h.settle();
+            let viewport = h.see::<Viewport>(&h.path("a.txt")).unwrap();
+            let row = viewport.rows.iter().find(|row| row.line == line).unwrap();
+            let text_end = viewport.grid.gutter + row.laid_line.width();
+            let rows = h.rows(&area);
+            let note = rows
+                .iter()
+                .find(|(_, word)| word.contains(", ") && word.contains("ва"));
+            let note = note.unwrap_or_else(|| panic!("{line}: {rows:?}")).0;
+
+            note.x - area_left - f64::from(text_end)
+        });
+        assert!((gaps[0] - gaps[1]).abs() < 1.0, "{gaps:?}");
     });
 }
 

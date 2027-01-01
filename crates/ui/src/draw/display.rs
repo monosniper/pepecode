@@ -88,7 +88,7 @@ pub enum Item {
     Picture {
         pixels: Arc<[u32]>,
         width: usize,
-        at: (usize, usize),
+        at: (usize, i32),
     },
     /// Первые `rows` строк картинки в её размере и без прозрачности, левым верхним углом в `at`.
     /// Так рисуется страница PDF.

@@ -1173,7 +1173,11 @@ fn request_commit(stage: &mut Stage, text: &str) {
     };
     let width = stage.window.0;
     stage.scrolled_frame(|painter| {
-        painter.request_commit((&row, (usize::MAX, usize::MAX)), (width, 0), (true, false));
+        painter.request_commit(
+            (&row, (usize::MAX, usize::MAX)),
+            (width, 0),
+            (RowState::Selected, false),
+        );
     });
 }
 

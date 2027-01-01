@@ -180,15 +180,15 @@ impl<'a> Canvas<'a> {
     pub(crate) fn draw_image(
         &mut self,
         (pixels, width): (&[u32], usize),
-        (left, top): (usize, usize),
+        (left, top): (usize, i32),
     ) {
         let columns = self.columns(left..left + width);
         if columns.is_empty() {
             return;
         }
         let height = pixels.len() / width;
-        for y in self.rows(top as i32..(top + height) as i32) {
-            let source = &pixels[(y - top) * width..][..width];
+        for y in self.rows(top..top + height as i32) {
+            let source = &pixels[(y as i32 - top) as usize * width..][..width];
             let source = &source[columns.start - left..columns.end - left];
             for (target, &pixel) in self.row(y, columns.clone()).iter_mut().zip(source) {
                 *target = blend(*target, pixel & 0xff_ffff, pixel >> 24);

@@ -7,13 +7,15 @@ use pepe_core::{Editor, Gap, Inlay, TextPosition, bidi::Direction};
 use pepe_ui::draw::{
     DocBlock, Face, Fit, Fonts, Label, Line, TextDecorations, UiStyle,
     code::{
-        NOTE_MIN, folded_lines_label, folded_span, gutter_width, icons_width, inlays_between,
-        note_left, seek_line,
+        NOTE_MIN, folded_span, gutter_width, icons_width, inlays_between, note_left, seek_line,
     },
     work_counts::{CountedLayout, count_layout},
 };
 
-use super::view::{Grid, Row};
+use super::{
+    paint::folded_label,
+    view::{Grid, Row},
+};
 use crate::{
     exec::view::{Point, Rect},
     widget::{
@@ -158,7 +160,7 @@ impl<'a> RowLayout<'a> {
         if !self.is_line_end(row) || self.rendered_docblock(decorations, row.line).is_some() {
             return None;
         }
-        let folded_label = folded_lines_label(self.editor, row.line);
+        let folded_label = folded_label(self.editor, decorations, row);
         let text_end = self.text_right(row);
 
         self.fitted_note(text, (text_end, row.top), folded_label.as_deref(), width)

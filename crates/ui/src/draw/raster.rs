@@ -324,7 +324,14 @@ mod tests {
                 width: 3,
                 at: (58, 1),
             });
+            // Верхняя из двух строк стоит над кадром.
+            out.push(Item::Picture {
+                pixels: [0xff_111111, 0xff_222222].into(),
+                width: 1,
+                at: (0, -1),
+            });
         });
+        assert_eq!(pixels[..1], [0x222222]);
         // Третья точка картинки попадает за край кадра.
         assert_eq!(&pixels[SIDE + 58..SIDE + 60], [0xaabbcc, 0x102030]);
         assert_eq!(pixels[2 * SIDE], 0x102030);

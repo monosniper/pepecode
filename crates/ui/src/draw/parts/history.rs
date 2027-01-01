@@ -183,10 +183,12 @@ impl HistoryLayout {
         let row_height = scale.size(ROW);
         painter.viewport(self.list, |painter| {
             for (index, row, top) in rows {
-                let marks = (
-                    index == selected,
-                    hovered == Some(HistorySpot::Commit(index)),
-                );
+                let mark = match (index == selected, view.input.caret.is_some()) {
+                    (true, true) => RowState::Selected,
+                    (true, false) => RowState::Shown,
+                    (false, _) => RowState::Plain,
+                };
+                let marks = (mark, hovered == Some(HistorySpot::Commit(index)));
                 painter.commit_row(&row, (edges.1, top, row_height, 0.0), marks);
             }
             let note_row = ((left, right), 0, row_height);
@@ -259,7 +261,7 @@ impl Painter<'_> {
         &mut self,
         row: &CommitRow,
         (width, top, height, reserved): (f32, i32, usize, f32),
-        (is_selected, hovered): (bool, bool),
+        (mark, hovered): (RowState, bool),
     ) {
         let (theme, scale) = (self.style.theme, self.style.scale);
         let space = self.scaled(ROW_SPACE);
@@ -271,10 +273,7 @@ impl Painter<'_> {
         };
         self.row(RowBackground {
             rect,
-            mark: match is_selected {
-                true => RowState::Selected,
-                false => RowState::Plain,
-            },
+            mark,
             hovered,
             surface: Surface::Chrome,
         });
