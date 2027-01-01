@@ -190,12 +190,13 @@ impl Texts {
         if cx.read::<FilesPanelWidth>(&()).is_some_and(is_panel_shown) {
             cx.send(FilesMsg::Reveal(target.clone()));
         }
-        if source != target {
-            cx.emit(TextsEvent::SavedAs {
+        cx.emit(match source == target {
+            true => TextsEvent::Saved { path: target },
+            false => TextsEvent::SavedAs {
                 old: source,
                 new: target,
-            });
-        }
+            },
+        });
     }
 
     /// Записывает файл ещё раз, если об этом просили, пока он писался. Просьба забывается, когда
@@ -489,6 +490,11 @@ impl Texts {
     /// из сеанса.
     pub(super) fn restore_rescued(&mut self, path: PathBuf, text: RescuedText, cx: &mut Cx<Self>) {
         let is_open = self.open_texts.get(&path).is_some();
+        let params = OpenParams {
+            show: true,
+            cause: JumpCause::NoHistory,
+            ..OpenParams::default()
+        };
         if is_untitled(&path) && !is_open {
             let params = OpenParams {
                 cause: JumpCause::NoHistory,
@@ -504,13 +510,21 @@ impl Texts {
             {
                 open_text.apply_view_state(view_state);
             }
-            return self.update_layout(&path, false, cx);
+            let is_preview = open_text.temporary;
+            self.update_layout(&path, false, cx);
+            if is_preview {
+                // Текст предпросмотра закрылся бы вместе с ним, и правки пропали бы.
+                let opening = Opening {
+                    target: None,
+                    params,
+                    rescued_text: None,
+                    encoding: None,
+                };
+                self.show(path, opening, cx);
+            }
+
+            return;
         }
-        let params = OpenParams {
-            show: true,
-            cause: JumpCause::NoHistory,
-            ..OpenParams::default()
-        };
         self.read(path.clone(), None, params, cx);
         if let Some(pending_opening) = self.pending_openings.get_mut(&path) {
             pending_opening.rescued_text = Some(text);

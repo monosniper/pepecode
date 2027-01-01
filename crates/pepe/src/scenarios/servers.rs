@@ -227,11 +227,12 @@ fn only_the_signs_of_the_server_ask_for_the_parameters() {
         ask_server(
             h,
             "a.rs",
-            QuestionKind::Signature(SignatureTrigger::Typed('x'), text_position(0, 0)),
+            QuestionKind::Signature(SignatureTrigger::Typed("x".into()), text_position(0, 0)),
         );
         assert_eq!(refusal_reason(h), Some(NoAnswerReason::NotTrigger));
         for (trigger, trigger_kind, is_retrigger) in [
-            (SignatureTrigger::Typed('('), 2, false),
+            (SignatureTrigger::Typed("(".into()), 2, false),
+            (SignatureTrigger::Typed("(x".into()), 3, false),
             (SignatureTrigger::Manual, 1, false),
             (SignatureTrigger::Moved, 3, true),
         ] {
@@ -964,6 +965,34 @@ fn foreign_code_is_served_without_building_it() {
             assert_eq!(macros, is_review.then_some(json!(false)));
         });
     }
+}
+
+/// "Сохранить как" - тоже запись: сервер, который проверяет код при записи, узнаёт о ней после того,
+/// как открыл текст под новым путём.
+#[test]
+fn text_saved_as_another_file_is_reported_to_the_server() {
+    in_both_orders(FILES, |h| {
+        let capabilities =
+            json!({"textDocumentSync": {"openClose": true, "change": 2, "save": true}});
+        h.set_initialize_result(Some(initialize_result_with(capabilities)));
+        open_rust_file(h);
+        h.key("Ctrl+N");
+        h.type_in("fn новая() {}");
+        h.take_notices();
+        h.answer_save_dialog(Ok(Some(h.path("new.rs"))));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.take_notices(), ["open new.rs", "save new.rs"]);
+        h.type_in(" ");
+        h.answer_save_dialog(Ok(Some(h.path("new.rs"))));
+        h.key("Ctrl+Shift+S");
+        h.settle();
+        assert_eq!(
+            h.take_notices(),
+            ["change new.rs", "save new.rs"],
+            "на то же место"
+        );
+    });
 }
 
 /// Серверу не отправляют слишком большой текст и файл, который не текст.

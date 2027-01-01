@@ -595,6 +595,12 @@ impl Component for Servers {
         if let Event::Texts(TextsEvent::Saved { path }) = event {
             return self.text_saved(path, cx);
         }
+        if let Event::Texts(TextsEvent::SavedAs { new, .. }) = event {
+            // Под новым путём сервер узнаёт о тексте раньше, чем о записи.
+            self.text_changed(new, cx);
+
+            return self.text_saved(new, cx);
+        }
         if matches!(event, Event::Disk(DiskEvent::EventsLost)) {
             self.restart_at = Some(cx.now + LOST_EVENTS_DELAY);
             return;

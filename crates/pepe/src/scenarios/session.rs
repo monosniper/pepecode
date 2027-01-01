@@ -11,7 +11,7 @@ use pepe_lib::{
         rescue_files,
     },
 };
-use pepe_ui::text::UiText;
+use pepe_ui::text::{UiText, t};
 
 use super::harness::{Harness, in_both_orders, in_both_orders_from, in_both_orders_not_started};
 use crate::{
@@ -19,13 +19,20 @@ use crate::{
         ComponentCall, ComponentId,
         input::HitSpot,
         panic_injection::{self, InjectedPanic},
-        view::{Point, Project},
+        view::{AreaId, AreaKey, Point, Project},
     },
     panes::{msg::TabOrder, view::PaneTabs},
+    search::view::TYPING_DELAY,
     session::{
         msg::SessionMsg,
         view::{ClosedFileState, MAX_REMEMBERED_FILES, SAVE_INTERVAL},
     },
+    texts::view::Text,
+};
+
+const QUESTION: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Modal,
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
@@ -254,22 +261,56 @@ fn rescued_text_is_asked_about_and_restored() {
     });
 }
 
+/// Копия текста `name` после сбоя находится уже при открытом окне: о ней задан вопрос.
+fn offer_rescue(h: &mut Harness, name: &str, text: &str) {
+    write_rescue(h, name, text);
+    let root = h.see::<Project>(&()).unwrap().clone();
+    let answer = crate::exec::work::Answer::Fresh(rescue_files::read(
+        &h.state_file("recovery").join(session_name(&root)),
+        rescue_files::decode_utf8,
+    ));
+    h.exec.send(SessionMsg::Rescued { root, answer });
+    h.settle();
+}
+
 #[test]
 fn rescued_text_restored_into_an_open_text_replaces_it() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        write_rescue(h, "a.rs", "правка\n");
-        let root = h.see::<Project>(&()).unwrap().clone();
-        let answer = crate::exec::work::Answer::Fresh(rescue_files::read(
-            &h.state_file("recovery").join(session_name(&root)),
-            rescue_files::decode_utf8,
-        ));
-        h.exec.send(SessionMsg::Rescued { root, answer });
-        h.settle();
+        offer_rescue(h, "a.rs", "правка\n");
         h.key("Enter");
         h.settle();
         assert_eq!(h.text("a.rs"), "правка\n");
         assert!(h.is_dirty("a.rs"));
+    });
+}
+
+/// Пока спрашивали, файл показал предпросмотр поиска: возвращённые правки стоят во вкладке и не
+/// закрываются вместе с поиском.
+#[test]
+fn rescued_text_restored_into_a_preview_stays_open() {
+    in_both_orders(FILES, |h| {
+        h.open("b.rs", false);
+        h.key("Ctrl+Shift+F");
+        h.type_in("alpha");
+        h.advance_and_wake(TYPING_DELAY);
+        h.settle();
+        assert!(h.prompt().is_some());
+        assert_eq!(h.text("a.rs"), "alpha\n", "предпросмотр");
+        let is_preview = |h: &Harness| h.see::<Text>(&h.path("a.rs")).unwrap().temporary;
+        assert!(is_preview(h));
+        offer_rescue(h, "a.rs", "правка\n");
+        h.click_label(&QUESTION, t(UiText::Restore));
+        h.settle();
+        assert_eq!(h.text("a.rs"), "правка\n");
+        for _ in 0..2 {
+            h.key("Esc");
+            h.settle();
+        }
+        assert_eq!(h.text("a.rs"), "правка\n");
+        assert!(h.is_dirty("a.rs") && !is_preview(h));
+        assert!(h.tabs().contains("*a.rs"), "{}", h.tabs());
+        assert_eq!(h.rescued_text("a.rs").as_deref(), Some("правка\n"));
     });
 }
 
