@@ -99,6 +99,25 @@ fn steps_lead_back_and_forward_through_files_and_places() {
     });
 }
 
+/// Курсор сам стоит на последнем месте истории, и с него переходят: записывать нечего, но шаги вперёд
+/// всё равно забыты.
+#[test]
+fn jump_from_the_remembered_place_forgets_the_way_forward() {
+    in_both_orders(FILES, |h| {
+        h.open("a.txt", false);
+        for line in [3, 5] {
+            jump(h, "a.txt", line);
+        }
+        h.key("Alt+Left");
+        assert_eq!(current_location(h), location("a.txt", 3));
+        h.key("Ctrl+Home");
+        jump(h, "a.txt", 2);
+        h.key("Alt+Right");
+        assert_eq!(current_location(h), location("a.txt", 2));
+        assert_eq!(walk_back(h), [location("a.txt", 0)]);
+    });
+}
+
 #[test]
 fn closed_file_of_the_history_is_read_again() {
     in_both_orders(FILES, |h| {

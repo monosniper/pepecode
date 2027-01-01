@@ -47,11 +47,14 @@ impl History {
             JumpCause::SearchResult => true,
             JumpCause::NoHistory => false,
         };
-        if !is_recorded || self.back.last() == Some(from) {
+        if !is_recorded {
+            return;
+        }
+        self.forward.clear();
+        if self.back.last() == Some(from) {
             return;
         }
         self.back.push(from.clone());
-        self.forward.clear();
         if self.back.len() > MAX_LOCATIONS {
             self.back.remove(0);
         }
