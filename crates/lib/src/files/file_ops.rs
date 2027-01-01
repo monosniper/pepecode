@@ -14,7 +14,7 @@ use crate::{
         file_moves::{
             CollisionPolicy, Transfer, TransferItem, TransferredPath, is_taken, transfer_one,
         },
-        file_undo::{FileOpResult, UndoStep, describe, fingerprint},
+        file_undo::{FileOpResult, UndoStep, describe, fingerprint, label_restores},
     },
     infra::{failure::Failure, util::name},
     text::{Phrase, UiText, Wording, shown},
@@ -190,12 +190,15 @@ pub fn trash(paths: Vec<PathBuf>, trash: &dyn Trash) -> Result<FileOpResult, Fai
 pub fn transfer_paths(transfer: Transfer, trash: &dyn Trash) -> FileOpResult {
     let copy = transfer.copy;
 
-    transfer_each(transfer, |job, undo| transfer_one(job, copy, undo, trash))
+    transfer_each(transfer, trash, |job, undo| {
+        transfer_one(job, copy, undo, trash)
+    })
 }
 
 /// `transfer_paths`, который каждый путь переносит функцией `transfer_path`.
 fn transfer_each(
     transfer: Transfer,
+    trash: &dyn Trash,
     transfer_path: impl Fn(
         &TransferItem,
         &mut Vec<UndoStep>,
@@ -213,6 +216,7 @@ fn transfer_each(
             Err(error) => errors.push(error),
         }
     }
+    label_restores(&mut undo, trash);
     undo.reverse();
 
     FileOpResult::Transferred {
@@ -226,38 +230,45 @@ fn transfer_each(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, ffi::OsString};
-
     use crate::{
-        files::{RestoreError, Restorer},
+        files::tests::{CountingTrash, NoTrash},
         infra::util::TempDir,
     };
 
-    /// Корзина, которая считает, сколько раз читали её список. Путь `b` в неё не идёт, а у `c` нет
-    /// метки.
-    #[derive(Default)]
-    struct CountingTrash {
-        list_count: Cell<usize>,
-    }
+    /// Сколько бы файлов ни заменила копия, список корзины ради их меток читается один раз.
+    #[test]
+    fn trash_is_listed_once_for_all_replaced_files() {
+        let dir = TempDir::new("replaced");
+        let job = |name: &str| {
+            let (from, to) = (dir.join(name), dir.join(format!("new-{name}")));
+            fs::write(&from, "new").unwrap();
+            fs::write(&to, "old").unwrap();
 
-    impl Trash for CountingTrash {
-        fn discard(&self, path: &Path) -> Result<(), Failure> {
-            match path.ends_with("b") {
-                true => Err(UiText::NoDiskSpace.into()),
-                false => Ok(()),
+            TransferItem {
+                from,
+                to,
+                policy: CollisionPolicy::Replace,
             }
-        }
-
-        fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>> {
-            self.list_count.update(|count| count + 1);
-            let label = |path: &PathBuf| (!path.ends_with("c")).then(|| path.clone().into());
-
-            paths.iter().map(label).collect()
-        }
-
-        fn restorer(&self) -> Restorer<'_> {
-            Box::new(|_| Err(RestoreError::Missing))
-        }
+        };
+        let transfer = Transfer {
+            copy: true,
+            jobs: vec![job("a"), job("b")],
+        };
+        let trash = CountingTrash::default();
+        let result = transfer_paths(transfer, &trash);
+        let FileOpResult::Transferred { errors, undo, .. } = result else {
+            panic!("не копирование");
+        };
+        assert_eq!(errors, []);
+        assert_eq!(trash.list_count.get(), 1);
+        let restored: Vec<_> = (undo.into_iter())
+            .filter_map(|step| match step {
+                UndoStep::Restore { path, id } => Some((path, id)),
+                _ => None,
+            })
+            .collect();
+        let place = |name: &str| (dir.join(name), dir.join(name).into());
+        assert_eq!(restored, [place("new-b"), place("new-a")]);
     }
 
     /// Прежнее место не очищено, но на новом путь лежит целиком: об ошибке сказано, а вкладки
@@ -273,7 +284,7 @@ mod tests {
             copy: false,
             jobs: vec![job("a"), job("b")],
         };
-        let result = transfer_each(transfer, |job, _| {
+        let result = transfer_each(transfer, &NoTrash, |job, _| {
             Ok(Some(TransferredPath {
                 destination: job.to.clone(),
                 remains: job.from.ends_with("a").then(|| UiText::NoDiskSpace.into()),
@@ -290,7 +301,10 @@ mod tests {
     #[test]
     fn trash_is_listed_once_for_all_paths() {
         let trash_bin = CountingTrash::default();
-        let result = trash(["a", "b", "c", "d"].map(PathBuf::from).into(), &trash_bin);
+        let result = trash(
+            ["a", "full", "c", "d"].map(PathBuf::from).into(),
+            &trash_bin,
+        );
         let FileOpResult::Trashed {
             paths,
             errors,

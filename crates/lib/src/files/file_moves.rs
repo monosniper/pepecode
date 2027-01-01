@@ -195,24 +195,37 @@ pub fn check(mut jobs: Vec<TransferItem>) -> Vec<TransferItem> {
 }
 
 /// Копирует `from` в свободное место `to` со всем содержимым и правами; ссылка копируется ссылкой.
-/// При переносе (`is_move`) файлы сохраняют и время правки с атрибутами. При ошибке созданное в `to`
+/// При переносе (`is_move`) файлы и каталоги сохраняют и время правки с атрибутами. При ошибке созданное в `to`
 /// удаляется.
 fn copy_all(from: &Path, to: &Path, is_move: bool) -> io::Result<()> {
     let mut directories = Vec::new();
     copy_contents(from, to, is_move, &mut directories)?;
-    // Права каталогов ставятся последними: в закрытый для записи каталог ничего бы не положить.
-    let set_permissions = |(directory, permissions)| fs::set_permissions(directory, permissions);
+    // Время и права каталогов ставятся последними: время сменило бы всё, что в каталог кладут, а в
+    // закрытый для записи ничего бы не положить.
+    let finish = |CopiedDirectory { from, metadata, to }: CopiedDirectory| {
+        if is_move {
+            try_keep_time_and_attributes(&from, &metadata, &to);
+        }
 
-    (directories.into_iter().rev().try_for_each(set_permissions))
-        .inspect_err(|_| _ = fs::remove_dir_all(to))
+        fs::set_permissions(&to, metadata.permissions())
+    };
+
+    (directories.into_iter().rev().try_for_each(finish)).inspect_err(|_| _ = fs::remove_dir_all(to))
 }
 
-/// То же, что `copy_all`, но права каталогов собираются в `directories`, внешние раньше вложенных.
+/// Каталог, чьё содержимое скопировано, а время и права ещё нет.
+struct CopiedDirectory {
+    from: PathBuf,
+    metadata: fs::Metadata,
+    to: PathBuf,
+}
+
+/// То же, что `copy_all`, но каталоги только собираются в `directories`, внешние раньше вложенных.
 fn copy_contents(
     from: &Path,
     to: &Path,
     is_move: bool,
-    directories: &mut Vec<(PathBuf, fs::Permissions)>,
+    directories: &mut Vec<CopiedDirectory>,
 ) -> io::Result<()> {
     let metadata = from.symlink_metadata()?;
     let file_type = metadata.file_type();
@@ -231,14 +244,18 @@ fn copy_contents(
         fs::File::create_new(to)?;
 
         fs::copy(from, to).inspect_err(|_| _ = fs::remove_file(to))?;
-        if is_move && let Err(error) = keep_time_and_attributes(from, &metadata, to) {
-            log!("время правки {} не сохранено: {error}", to.display());
+        if is_move {
+            try_keep_time_and_attributes(from, &metadata, to);
         }
 
         return Ok(());
     }
     crate::platform::create_private_dir(to)?;
-    directories.push((to.to_owned(), metadata.permissions()));
+    directories.push(CopiedDirectory {
+        from: from.to_owned(),
+        metadata,
+        to: to.to_owned(),
+    });
     let mut copy_entries = || {
         for entry in fs::read_dir(from)? {
             let entry = entry?;
@@ -252,7 +269,14 @@ fn copy_contents(
     copy_entries().inspect_err(|_| _ = fs::remove_dir_all(to))
 }
 
-/// Передаёт копии `to` время правки файла `from` с метаданными `metadata` и, если файловая система
+/// `keep_time_and_attributes`, неудача которой остаётся в журнале: копия уже полная.
+fn try_keep_time_and_attributes(from: &Path, metadata: &fs::Metadata, to: &Path) {
+    if let Err(error) = keep_time_and_attributes(from, metadata, to) {
+        log!("время правки {} не сохранено: {error}", to.display());
+    }
+}
+
+/// Передаёт копии `to` время правки пути `from` с метаданными `metadata` и, если файловая система
 /// их хранит, владельца и расширенные атрибуты.
 fn keep_time_and_attributes(from: &Path, metadata: &fs::Metadata, to: &Path) -> io::Result<()> {
     // Время ставит владелец файла, даже если открыл его только для чтения.
@@ -369,7 +393,7 @@ fn has_all_of(path: &Path, copy: &Path) -> bool {
 }
 
 /// Переносит или копирует путь `job`; `Ok(None)` - путь пропущен. Шаги отмены дописываются в `undo`
-/// в обратном порядке.
+/// в обратном порядке, возвраты из корзины - без меток: их даёт `label_restores`.
 pub fn transfer_one(
     job: &TransferItem,
     copy: bool,
@@ -409,18 +433,14 @@ fn transfer_with(
     if job.policy == CollisionPolicy::Replace && is_inside_taken {
         return Err(Phrase::Exists(shown(crate::infra::util::name(&job.to))).into());
     }
-    let mut replaced_id = None;
+    let mut is_replaced = false;
     let destination = match job.policy {
         CollisionPolicy::Skip | CollisionPolicy::Taken => return Ok(None),
         CollisionPolicy::Copy => free_copy(&job.to, is_dir),
         CollisionPolicy::Replace => {
-            replaced_id = trash.trash(&job.to)?;
-            if let Some(id) = &replaced_id {
-                undo.push(UndoStep::Restore {
-                    path: job.to.clone(),
-                    id: id.clone(),
-                });
-            }
+            trash.discard(&job.to)?;
+            is_replaced = true;
+            undo.push(UndoStep::unlabelled_restore(&job.to));
             job.to.clone()
         }
         CollisionPolicy::Free => job.to.clone(),
@@ -433,8 +453,9 @@ fn transfer_with(
     match (&result, copy) {
         (Err(MoveError::NotMoved(_)), _) => {
             // Место осталось свободным: заменённый файл возвращается сразу, без отмены.
-            if let Some(id) = &replaced_id
-                && trash.restorer()(id).is_ok()
+            if is_replaced
+                && let Some(label) = trash.labels(std::slice::from_ref(&job.to)).pop().flatten()
+                && trash.restorer()(&label).is_ok()
             {
                 undo.pop();
             }
@@ -446,7 +467,7 @@ fn transfer_with(
         // От прежнего места осталась часть: остальное есть только в копии, и убирать её нельзя.
         // Заменённый файл возвращать тоже некуда, он остаётся в корзине.
         (Err(MoveError::SourceRemains(_)), _) if !has_all_of(&job.from, &destination) => {
-            if replaced_id.is_some() {
+            if is_replaced {
                 undo.pop();
             }
         }
@@ -618,9 +639,10 @@ mod tests {
         }
     }
 
-    /// Корзина-каталог: метка убранного - имя файла в нём.
+    /// Корзина-каталог: метка заменённого файла - его имя в ней.
     struct FolderTrash {
         folder: TempDir,
+        replaced_name: &'static str,
         place: PathBuf,
     }
 
@@ -632,9 +654,7 @@ mod tests {
         }
 
         fn labels(&self, paths: &[PathBuf]) -> Vec<Option<std::ffi::OsString>> {
-            let names = paths.iter().map(|path| path.file_name());
-
-            names.map(|name| name.map(ToOwned::to_owned)).collect()
+            vec![Some(self.replaced_name.into()); paths.len()]
         }
 
         fn restorer(&self) -> Restorer<'_> {
@@ -654,6 +674,7 @@ mod tests {
         fs::write(&to, "old").unwrap();
         let trash = FolderTrash {
             folder: TempDir::new(&format!("{name}-trash")),
+            replaced_name: "dst",
             place: to.clone(),
         };
         let job = TransferItem {
@@ -667,6 +688,7 @@ mod tests {
 
     /// Выполняет шаги отмены в том порядке, в каком их выполняет история.
     fn undo(mut steps: Vec<UndoStep>, trash: &FolderTrash) {
+        crate::files::file_undo::label_restores(&mut steps, trash);
         steps.reverse();
         let operation_name = UiText::ActMoving.into();
         let record = crate::files::file_undo::UndoRecord {
@@ -692,11 +714,10 @@ mod tests {
         assert!(job.to.join("inner/a.rs").exists(), "копия полная");
         // Корзина хранит убранное по имени: копия ложится рядом с прежним файлом.
         fs::rename(trash.folder.join("dst"), trash.folder.join("old")).unwrap();
-        for step in &mut steps {
-            if let UndoStep::Restore { id, .. } = step {
-                *id = "old".into();
-            }
-        }
+        let trash = FolderTrash {
+            replaced_name: "old",
+            ..trash
+        };
         undo(steps, &trash);
         assert_eq!(fs::read_to_string(&job.to).unwrap(), "old");
         assert!(job.from.join("inner/a.rs").exists());
@@ -812,6 +833,11 @@ mod tests {
             file.set_modified(time).unwrap();
             crate::platform::set_mode(&source.join(name), mode).unwrap();
         }
+        // Время каталогов ставится после их содержимого.
+        for name in ["inner", ""] {
+            let directory = fs::File::open(source.join(name)).unwrap();
+            directory.set_modified(time).unwrap();
+        }
         let modified = |path: PathBuf| fs::metadata(path).unwrap().modified().unwrap();
         // У копии, а не переноса, время своё.
         let copy = dir.join("copy");
@@ -824,7 +850,7 @@ mod tests {
         };
         copy_and_remove(&source, &destination, |from| fs::remove_dir_all(from)).unwrap();
         assert!(!source.exists());
-        for name in ["a.rs", "inner/read-only.rs"] {
+        for name in ["a.rs", "inner/read-only.rs", "inner", ""] {
             assert_eq!(modified(destination.join(name)), time, "{name}");
         }
         if has_attribute {

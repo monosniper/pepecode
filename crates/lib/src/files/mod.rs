@@ -20,12 +20,6 @@ pub trait Trash {
     /// Метки для `restore` у только что убранных `paths`, по порядку; `None` - корзина её не даёт.
     /// Корзина ради них читается целиком, поэтому спрашивают о всех путях сразу.
     fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>>;
-    /// Убирает `path` в корзину. Возвращает метку для `restore`, если корзина её даёт.
-    fn trash(&self, path: &Path) -> Result<Option<OsString>, Failure> {
-        self.discard(path)?;
-
-        Ok(self.labels(&[path.to_owned()]).pop().flatten())
-    }
     /// Возврат убранного: по метке ставит его на прежнее место. Корзина читается целиком и один раз,
     /// при первом возврате, поэтому на одну отмену берётся один такой возврат.
     fn restorer(&self) -> Restorer<'_>;
@@ -79,7 +73,10 @@ pub(crate) mod tests {
         let trashed = |path: &PathBuf| {
             std::fs::write(path, "x").unwrap();
 
-            SystemTrash.trash(path).unwrap().expect("метка")
+            SystemTrash.discard(path).unwrap();
+            let labels = SystemTrash.labels(std::slice::from_ref(path));
+
+            labels[0].clone().expect("метка")
         };
         let labels = [trashed(&paths[0]), trashed(&paths[1])];
         let restore = SystemTrash.restorer();
@@ -92,6 +89,38 @@ pub(crate) mod tests {
         assert_eq!(restore(&label), Err(RestoreError::Missing));
         SystemTrash.restorer()(&label).unwrap();
         assert!(paths[2].exists());
+    }
+
+    /// Корзина, которая считает, сколько раз читали её список. Путь `full` в неё не идёт, а у `c` нет
+    /// метки.
+    #[derive(Default)]
+    pub struct CountingTrash {
+        pub list_count: std::cell::Cell<usize>,
+    }
+
+    impl Trash for CountingTrash {
+        fn discard(&self, path: &Path) -> Result<(), Failure> {
+            match path.ends_with("full") {
+                true => Err(crate::text::UiText::NoDiskSpace.into()),
+                false => {
+                    // Убирают и пути, которых на диске нет.
+                    let _ = std::fs::remove_file(path);
+
+                    Ok(())
+                }
+            }
+        }
+
+        fn labels(&self, paths: &[PathBuf]) -> Vec<Option<OsString>> {
+            self.list_count.update(|count| count + 1);
+            let label = |path: &PathBuf| (!path.ends_with("c")).then(|| path.clone().into());
+
+            paths.iter().map(label).collect()
+        }
+
+        fn restorer(&self) -> Restorer<'_> {
+            Box::new(|_| Err(RestoreError::Missing))
+        }
     }
 
     /// Корзина тестов, в которых в неё ничего не должно попасть.

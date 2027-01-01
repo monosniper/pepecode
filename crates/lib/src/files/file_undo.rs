@@ -64,6 +64,38 @@ pub enum UndoStep {
     },
 }
 
+impl UndoStep {
+    /// Возврат только что убранного `path`. Метку ему даёт `label_restores`.
+    pub(super) fn unlabelled_restore(path: &Path) -> Self {
+        Self::Restore {
+            path: path.to_owned(),
+            id: std::ffi::OsString::new(),
+        }
+    }
+}
+
+/// Даёт метки корзины возвратам среди шагов `steps` одного действия: корзина читается один раз на
+/// всё действие. Возврат, метки которому нет, пропадает.
+pub(super) fn label_restores(steps: &mut Vec<UndoStep>, trash: &dyn Trash) {
+    let restored_path = |step: &UndoStep| match step {
+        UndoStep::Restore { path, .. } => Some(path.clone()),
+        _ => None,
+    };
+    let paths: Vec<PathBuf> = steps.iter().filter_map(restored_path).collect();
+    if paths.is_empty() {
+        return;
+    }
+    let mut labels = trash.labels(&paths).into_iter();
+    steps.retain_mut(|step| match step {
+        UndoStep::Restore { id, .. } => {
+            let label = labels.next().flatten();
+
+            label.map(|label| *id = label).is_some()
+        }
+        _ => true,
+    });
+}
+
 /// Итог отмены (`is_undo`) или повтора: что изменилось на диске, обратные шаги, невыполненные шаги
 /// и ошибка.
 #[derive(Debug)]
@@ -155,6 +187,7 @@ fn run_with(
         }
     }
     outcome.remaining_steps.extend(steps);
+    label_restores(&mut outcome.inverse_steps, trash);
 
     outcome
 }
@@ -247,11 +280,7 @@ fn run_step(
                     name(path).into(),
                 )));
             }
-            let id = trash.trash(path).map_err(StepRefusal::for_now)?;
-            let inverse_step = id.map(|id| UndoStep::Restore {
-                path: path.clone(),
-                id,
-            });
+            trash.discard(path).map_err(StepRefusal::for_now)?;
 
             Ok(StepResult {
                 effect: FileOpResult::Trashed {
@@ -260,7 +289,7 @@ fn run_step(
                     undo: Vec::new(),
                     notice: None,
                 },
-                inverse_step,
+                inverse_step: Some(UndoStep::unlabelled_restore(path)),
                 error: None,
             })
         }
@@ -379,6 +408,38 @@ mod tests {
         let trash = CountingTrash(std::cell::Cell::new(0));
         assert_eq!(run(record, true, &trash).effects.len(), 3);
         assert_eq!(trash.0.get(), 1);
+    }
+
+    /// Сколько бы файлов отмена ни убрала, список корзины ради их меток читается один раз.
+    #[test]
+    fn trash_is_listed_once_for_all_discarded_files() {
+        let dir = TempDir::new("undo-discarded");
+        let paths = ["a", "b", "c"].map(|name| dir.join(name));
+        let steps = (paths.iter()).map(|path| {
+            fs::write(path, "x").unwrap();
+
+            UndoStep::Trash {
+                path: path.clone(),
+                mark: fingerprint(path),
+            }
+        });
+        let record = UndoRecord {
+            operation_name: UiText::ActCreating.into(),
+            steps: steps.collect(),
+        };
+        let trash = crate::files::tests::CountingTrash::default();
+        let outcome = run(record, true, &trash);
+        assert_eq!(outcome.effects.len(), 3);
+        // У `c` метки нет: вернуть его нечем.
+        let restore = |path: &PathBuf| UndoStep::Restore {
+            path: path.clone(),
+            id: path.clone().into(),
+        };
+        assert_eq!(
+            outcome.inverse_steps,
+            [restore(&paths[1]), restore(&paths[0])]
+        );
+        assert_eq!(trash.list_count.get(), 1);
     }
 
     /// Перенос между дисками: копия уже на прежнем месте, а новое удалено не до конца.
