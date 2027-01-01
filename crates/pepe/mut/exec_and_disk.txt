@@ -1104,11 +1104,8 @@
 
 # exec_and_disk.6.06 потерянные события слежки забыты
 @ disk/mod.rs
--            DiskMsg::WatchEvent(WatchEvent::EventsLost) | DiskMsg::CheckEverything => {
--                self.check_everything(cx)
--            }
-+            DiskMsg::WatchEvent(WatchEvent::EventsLost) => {}
-+DiskMsg::CheckEverything => self.check_everything(cx),
+                 cx.emit(DiskEvent::EventsLost);
+-                self.check_everything(cx);
 
 # exec_and_disk.6.07 брошенное бесконечным циклом исчезновение никому не сказано
 @ exec/mod.rs

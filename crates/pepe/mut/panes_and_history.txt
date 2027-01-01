@@ -27,8 +27,8 @@
 
 # panes_and_history.12.6 переход не забывает путь вперёд
 @ history/mod.rs
-         self.back.push(from.clone());
 -        self.forward.clear();
+         if self.back.last() == Some(from) {
 
 # panes_and_history.12.7 шаг стоит на месте курсора
 @ history/mod.rs

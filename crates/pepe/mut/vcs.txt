@@ -267,7 +267,7 @@
 
 # vcs.23.02 правки в копии просмотра уезжают в другой запрос
 @ ../../lib/src/vcs/review_copies.rs
--            if contents.is_of(&request_name(request.number)) {
+-            if contents.is_of(&request.review_name()) {
 +            if !contents.is_of("") {
 
 # vcs.23.03 вкладки прежнего запроса остаются
@@ -315,7 +315,7 @@
 # vcs.40.01 запись рабочей копии начинается после остановленной загрузки
 @ vcs/msg.rs
 -            if !stop_signal.start_change() {
--                return Ok(UserResult::Stopped);
+-                return (Ok(UserResult::Stopped), WriteStep::Exchange);
 -            }
 +            _ = stop_signal.start_change();
 

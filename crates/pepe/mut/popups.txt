@@ -96,8 +96,8 @@
 
 # popups.6.14 надпись "Сохранить" отметок не слушает
 @ popup/modal.rs
--        *label = save_label(exit, &question.checks);
-+        *label = save_label(exit, &[(String::new(), true)]);
+-        *label = save_label(exit, &files);
++        *label = save_label(exit, &[(PathBuf::new(), true)]);
 
 # popups.6.16 единственная кнопка - не основная, если она отказ
 @ popup/modal.rs

@@ -72,7 +72,7 @@
 
 # saving_and_closing.13.15 отказ записи не отменяет смену проекта
 @ unsaved_changes/mod.rs
-                 self.files_to_close.clear();
+                 self.files_to_discard.clear();
 -                self.cancel_waiting_switch(cx);
 
 # saving_and_closing.13.16 смена проекта с правками - без вопроса

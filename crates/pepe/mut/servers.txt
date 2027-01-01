@@ -109,10 +109,8 @@
 
 # servers.9.21 вопросы о проекте не придержаны чтением
 @ servers/questions.rs
--        let can_answer = |process: &RunningServer| {
--            !(question.kind.needs_indexed_project() && process.is_indexing())
--        };
-+        let can_answer = |_: &RunningServer| true;
+-            !(question.kind.needs_indexed_project() && is_reading)
++            !(question.kind.needs_indexed_project() && is_reading && false)
 
 # servers.9.22 индексация спорит с вопросом
 @ servers/mod.rs
