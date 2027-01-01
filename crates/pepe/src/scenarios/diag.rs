@@ -646,6 +646,12 @@ fn selected_fix_of_the_former_text_is_not_applied() {
 #[test]
 fn alt_enter_without_a_language_asks_nobody() {
     in_both_orders(FILES, |h| {
+        // Сервер запущен и исправления даёт: не спрошен он только о тексте без языка.
+        place_caret_at_fixable_problem(h);
+        h.answers(ACTION, Ok(json!([])));
+        h.key("Alt+Enter");
+        h.settle();
+        assert_eq!(h.take_requests(ACTION).len(), 1);
         h.open("a.txt", false);
         h.key("Alt+Enter");
         h.settle();

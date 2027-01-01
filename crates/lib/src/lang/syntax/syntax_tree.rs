@@ -1082,11 +1082,16 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
 
                     pepe_core::TextPosition { line, column }
                 };
-                let start = position(&editor);
-                editor.apply(Command::SetCaret {
-                    caret_position: start,
-                    select: false,
-                });
+                let (start, end) = (position(&editor), position(&editor));
+                // Каждая третья правка заменяет или удаляет выделенное, бывает и в несколько строк.
+                let places = [(start, false), (end, true)];
+                let place_count = 1 + usize::from(random.number_below(3) == 0);
+                for (caret_position, select) in places.into_iter().take(place_count) {
+                    editor.apply(Command::SetCaret {
+                        caret_position,
+                        select,
+                    });
+                }
                 match random.number_below(8) {
                     0 => editor.apply(Command::Delete(pepe_core::Motion::Left)),
                     1 => editor.apply(Command::Delete(pepe_core::Motion::WordRight)),
@@ -1189,8 +1194,12 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
         std::thread::scope(|scope| {
             for (languages, source) in sources {
                 scope.spawn(move || {
+                    let languages = LanguageChain::new(&languages);
                     for seed in 1..=5 {
-                        edit_at_random(&LanguageChain::new(&languages), source, seed);
+                        edit_at_random(&languages, source, seed);
+                    }
+                    for (seed, line_break) in [(6, "\r\n"), (7, "\r")] {
+                        edit_at_random(&languages, &source.replace('\n', line_break), seed);
                     }
                 });
             }

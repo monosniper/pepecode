@@ -512,7 +512,9 @@ fn page_does_not_pass_over_the_found() {
         };
         let mut seen = shown_names(h);
         let page = seen.len();
+        let mut press_count = 0;
         while selected_match(h) + 1 < names.len() {
+            press_count += 1;
             let selected = selected_match(h);
             h.key("PageDown");
             h.wait(1000);
@@ -522,6 +524,9 @@ fn page_does_not_pass_over_the_found() {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), names.len(), "страница - {page}");
+        // Одно найденное прежней страницы остаётся на виду.
+        let expected_count = (names.len() - 1).div_ceil(page - 1);
+        assert_eq!(press_count, expected_count, "страница - {page}");
         h.key("PageUp");
         h.key("PageUp");
         h.wait(1000);

@@ -517,6 +517,13 @@ fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) 
     };
     let is_on_disk = is_whole(&fs::read(h.path("a.rs")).unwrap_or_default());
     let is_in_text = is_whole(h.text("a.rs").as_bytes()) && h.is_dirty("a.rs");
+    let text = h.text("a.rs");
+    if is_on_disk && !discards_typing && text != "<закрыт>" && !h.is_dirty("a.rs") {
+        assert!(
+            is_whole(text.as_bytes()),
+            "{case_name}: в окне не то, что на диске: {text:?}"
+        );
+    }
     if h.exec.should_close() {
         assert!(
             is_on_disk,

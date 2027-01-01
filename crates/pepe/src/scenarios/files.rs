@@ -1737,9 +1737,16 @@ fn name_field_and_its_error_at_the_bottom_are_in_sight() {
         press_key(h, "End");
         press_key(h, "Shift+F6");
         enter_name(h, "..");
-        assert!(name_error(h).is_some());
+        let error = name_error(h).expect("имя отвергнуто").to_owned();
         let field = place_of(&h.exec, &NAME).unwrap();
-        assert!(is_in_sight(h, field.y + field.height + 24.0), "{field:?}");
+        let rows = h.rows(&TREE);
+        let (error_row, _) = (rows.iter().find(|(_, text)| *text == error))
+            .unwrap_or_else(|| panic!("{error}: {rows:?}"));
+        assert!(error_row.y >= field.y + field.height, "{error_row:?}");
+        assert!(
+            is_in_sight(h, error_row.y + error_row.height),
+            "{error_row:?}"
+        );
     });
     // Директория стоит в дереве последней, когда она в нём одна.
     in_both_orders(&[], |h| {

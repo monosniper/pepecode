@@ -173,7 +173,7 @@ const STATES: [State; 21] = [
     ("история", |h| {
         changed_repository(h);
         h.exec.send(DiffsMsg::ShowHistory(HistoryRequest {
-            path: Some(h.path("a.php")),
+            path: Some(h.path("a.txt")),
             of: HistoryOf::File,
         }));
         h.settle();

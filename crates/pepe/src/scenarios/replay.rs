@@ -631,8 +631,10 @@ impl Player {
             } => {
                 let at = self.move_pointer(at);
                 for _ in 0..*times {
-                    self.with_modifiers(mods, |h| h.exec.press(at, to_button(*button)));
-                    self.harness.exec.release(at, to_button(*button));
+                    self.with_modifiers(mods, |h| {
+                        h.exec.press(at, to_button(*button));
+                        h.exec.release(at, to_button(*button));
+                    });
                 }
             }
             Step::Wheel {
@@ -682,8 +684,9 @@ impl Player {
                 self.changed(&[(path, true)]);
             }
             Step::Rename(from, to) => {
+                let appeared = !h.path(to).exists();
                 fs::rename(h.path(from), h.path(to)).expect("перенесено");
-                self.changed(&[(from, true), (to, true)]);
+                self.changed(&[(from, true), (to, appeared)]);
             }
             Step::Focus(focused) => {
                 let focused = *focused;

@@ -1055,13 +1055,16 @@ mod tests {
             ] {
                 assert!(template.contains(key), "{language:?}: {key}");
             }
+            // Список кончается строкой с многоточием, за ней - образец значения.
             let colors: Vec<&str> = (template.split("#rrggbb:\n").nth(1).unwrap().lines())
-                .take_while(|line| line.ends_with(','))
+                .take_while(|line| !line.starts_with("# color."))
                 .flat_map(|line| line.trim_start_matches('#').split(','))
-                .map(|name| name.rsplit(' ').next().unwrap())
+                .map(|name| name.rsplit(' ').next().unwrap().trim_end_matches("..."))
                 .filter(|name| !name.is_empty())
                 .collect();
-            assert!(colors.len() > 1, "{language:?}: {colors:?}");
+            for name in ["background", "property", "variable.parameter"] {
+                assert!(colors.contains(&name), "{language:?}: {colors:?}");
+            }
             let mut theme = Theme::DARK;
             for name in colors {
                 assert!(theme.color(name).is_some(), "{language:?}: {name}");

@@ -575,22 +575,23 @@ fn open_menu(h: &Harness) -> Option<&OpenMenuView> {
 
 #[test]
 fn menu_of_a_tab_acts_on_that_tab() {
-    let full_path = |h: &Harness| h.path("a.txt").display().to_string();
+    let full_path = |h: &Harness| h.path("d/b.txt").display().to_string();
+    let files = [("a.txt", "а"), ("d/b.txt", "б"), ("c.txt", "в")];
     let expected_tabs = [
-        (t(UiText::CloseItem), "!b.txt *c.txt|"),
-        (t(UiText::CloseOthers), "!*a.txt|"),
-        (t(UiText::CloseRight), "!*a.txt|"),
+        (t(UiText::CloseItem), "!a.txt *c.txt|"),
+        (t(UiText::CloseOthers), "!*b.txt|"),
+        (t(UiText::CloseRight), "!a.txt *b.txt|"),
         (t(UiText::CloseAll), "!|"),
-        (KeyAction::TabsSplitRight.name(), "b.txt *c.txt|!*a.txt"),
-        (KeyAction::TabsSplitDown.name(), "b.txt *c.txt|!*a.txt"),
+        (KeyAction::TabsSplitRight.name(), "a.txt *c.txt|!*b.txt"),
+        (KeyAction::TabsSplitDown.name(), "a.txt *c.txt|!*b.txt"),
         (t(UiText::CopyPath), "!a.txt b.txt *c.txt|"),
         (t(UiText::CopyPathFromRoot), "!a.txt b.txt *c.txt|"),
         (t(UiText::CopyName), "!a.txt b.txt *c.txt|"),
     ];
     for (row, (label, expected)) in expected_tabs.into_iter().enumerate() {
-        in_both_orders(FILES, |h| {
-            open_files(h, &["a.txt", "b.txt", "c.txt"]);
-            let tab_point = h.tab("a.txt");
+        in_both_orders(&files, |h| {
+            open_files(h, &["a.txt", "d/b.txt", "c.txt"]);
+            let tab_point = h.tab("b.txt");
             h.click_at(tab_point, Button::Right);
             assert_eq!(
                 h.tabs(),
@@ -606,11 +607,16 @@ fn menu_of_a_tab_acts_on_that_tab() {
             h.settle();
             assert!(open_menu(h).is_none());
             assert_eq!(h.tabs(), expected, "{label:?}");
+            let split = match label {
+                it if it == KeyAction::TabsSplitRight.name() => "(right ",
+                it if it == KeyAction::TabsSplitDown.name() => "(down ",
+                _ => "*",
+            };
+            assert!(h.splits().starts_with(split), "{label:?}: {}", h.splits());
             let copied = match label {
                 it if it == t(UiText::CopyPath) => Some(full_path(h)),
-                it if [t(UiText::CopyPathFromRoot), t(UiText::CopyName)].contains(&it) => {
-                    Some("a.txt".to_owned())
-                }
+                it if it == t(UiText::CopyPathFromRoot) => Some("d/b.txt".to_owned()),
+                it if it == t(UiText::CopyName) => Some("b.txt".to_owned()),
                 _ => None,
             };
             assert_eq!(h.copied_text(), copied);

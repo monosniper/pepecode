@@ -654,6 +654,20 @@ fn replace_changes_only_the_files_of_the_scope() {
     });
 }
 
+/// Замены не было ни на диске, ни в тексте файла, который открыт в предпросмотре.
+fn assert_nothing_replaced(h: &Harness) {
+    let mut open_count = 0;
+    for (path, text) in FILES {
+        assert_eq!(h.on_disk(path), *text, "{path}");
+        let shown_text = h.text(path);
+        if shown_text != "<закрыт>" {
+            open_count += 1;
+            assert_eq!(shown_text, *text, "{path}");
+        }
+    }
+    assert!(open_count > 0, "предпросмотра нет");
+}
+
 /// Набранная, но не принятая директория: первое нажатие "Заменить все" принимает её, а заменять
 /// начинает только следующее, когда найденное уже оттуда.
 #[test]
@@ -671,9 +685,7 @@ fn replace_waits_until_the_typed_directory_is_searched() {
         h.key("Esc");
         h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
         h.settle();
-        for (path, text) in FILES {
-            assert_eq!(h.on_disk(path), *text, "{path}");
-        }
+        assert_nothing_replaced(h);
         search(h);
         assert_eq!(scope(h), "в config");
         h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
@@ -708,9 +720,7 @@ fn nothing_is_replaced_while_the_typed_directory_is_wrong() {
         }
         assert!(shows_text(h, t(UiText::NoSuchDirectory)));
         assert_eq!(found_files(h).len(), 5, "найденное прежнее");
-        for (path, text) in FILES {
-            assert_eq!(h.on_disk(path), *text, "{path}");
-        }
+        assert_nothing_replaced(h);
     });
 }
 
@@ -770,7 +780,8 @@ fn tab_goes_round_the_shown_fields() {
 /// Недавние маски и директории переживают перезапуск вместе с сеансом.
 #[test]
 fn recent_scopes_are_kept_in_the_session() {
-    in_both_orders(FILES, |h| {
+    for is_order_reversed in [false, true] {
+        let h = &mut Harness::new(FILES, is_order_reversed);
         open_search(h);
         choose_directory(h, "app/Http");
         set_mask(h, "*.php, *.twig");
@@ -781,13 +792,14 @@ fn recent_scopes_are_kept_in_the_session() {
         assert!(session.contains("search-dir app/Http\n"), "{session}");
         let root = h.see::<crate::exec::view::Project>(&()).unwrap().clone();
         h.end_suddenly();
-        let mut next = Harness::with_project(root, window(1300.0, 700.0), false);
+        let mut next = Harness::with_project(root, window(1300.0, 700.0), is_order_reversed);
         next.begin();
         next.settle();
         let recent = next.see::<RecentScopes>(&()).unwrap();
         assert_eq!(recent.masks, ["*.php, *.twig"]);
         assert_eq!(recent.directories, ["app/Http"]);
-    });
+        next.check();
+    }
 }
 
 /// В недавних уже была директория с новым именем: вторая такая же строка не нужна.

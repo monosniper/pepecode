@@ -20,7 +20,7 @@ use crate::{
         divider, docblock,
         hover_card::{HoverCard, InfoRow},
         label_check::{LabelFault, check_labels},
-        layout::DividerState,
+        layout::{DividerState, SPACE},
         parts::*,
         text_tooltip,
         title::{Heading, HeadingMark, MarkKind, RequestHeading, title_height},
@@ -503,10 +503,11 @@ fn diff_view(stage: &mut Stage, text: &str) {
 
 fn dragged_divider(stage: &mut Stage, text: &str) {
     let window = stage.window;
-    for left in [0, window.0 / 2, window.0 - 6] {
+    let width = stage.style.scale.size(SPACE);
+    for left in [0, window.0 / 2, window.0 - width] {
         let gap = PixelRect {
             left,
-            width: 6,
+            width,
             ..area(window)
         };
         let label = TooltipLabel {
@@ -610,7 +611,14 @@ fn grep(stage: &mut Stage, text: &str) {
             match_range: (0, 4),
         },
     };
-    for (count, has_replace) in [(5, true), (5, false), (0, true)] {
+    let shown = [
+        (5, true, Some(text)),
+        (5, false, Some(text)),
+        (0, true, Some(text)),
+        // Ничего не нашлось, и предложить нечего.
+        (0, false, None),
+    ];
+    for (count, has_replace, suggestion) in shown {
         let shape = GrepShape {
             has_replace,
             has_directory: true,
@@ -641,7 +649,7 @@ fn grep(stage: &mut Stage, text: &str) {
             summary: text,
             is_scope_pending: false,
             empty: text,
-            suggestion: Some(text),
+            suggestion,
             truncation_note: text,
             place: Some((line, line, usize::MAX - 1)),
         };
@@ -693,10 +701,8 @@ fn hover_card(stage: &mut Stage, text: &str) {
         row(text, false),
         row(&doc_with_code, false),
     ];
-    let Some(card) = HoverCard::lay(&rows, Some((text, true)), (area.width, area.height), look)
-    else {
-        return;
-    };
+    let card = HoverCard::lay(&rows, Some((text, true)), (area.width, area.height), look)
+        .expect("карточка помещается и в наименьшем окне");
     let rect = card.rect((20.0, 20.0), area, stage.style);
     stage.scrolled_frame(|painter| card.paint(painter, rect, true, Some(0)));
 }

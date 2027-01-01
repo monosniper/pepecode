@@ -733,6 +733,25 @@ impl Drop for Removed {
 /// Нарушения, которые проверка нашла в дереве `VALID_SOURCES` с правкой `edit`: "Н1:строка файла"
 /// через пробел. Если файл не тот, что правился, перед нарушением стоит его путь.
 fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
+    let directory = tree(number, edit);
+    let errors = check(&directory.0).unwrap().errors;
+
+    let edited_file = edit.map(|(file, ..)| match file.strip_prefix("../") {
+        Some(file) => format!("crates/{file}"),
+        None => format!("crates/pepe/{file}"),
+    });
+    let lines = errors.iter().map(|finding| {
+        let line = format!("{}:{}", finding.rule, finding.line);
+        match edited_file.as_ref() == Some(&finding.file) {
+            true => line,
+            false => format!("{}:{line}", finding.file),
+        }
+    });
+    lines.collect::<Vec<_>>().join(" ")
+}
+
+/// Дерево `VALID_SOURCES` с правкой `edit`.
+fn tree(number: usize, edit: Option<(&str, &str, &str)>) -> Removed {
     let name = format!("pepe-arch-{}-{number}", std::process::id());
     let directory = Removed(std::env::temp_dir().join(name));
     let root = &directory.0;
@@ -752,20 +771,8 @@ fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let errors = check(root).unwrap().errors;
 
-    let edited_file = edit.map(|(file, ..)| match file.strip_prefix("../") {
-        Some(file) => format!("crates/{file}"),
-        None => format!("crates/pepe/{file}"),
-    });
-    let lines = errors.iter().map(|finding| {
-        let line = format!("{}:{}", finding.rule, finding.line);
-        match edited_file.as_ref() == Some(&finding.file) {
-            true => line,
-            false => format!("{}:{line}", finding.file),
-        }
-    });
-    lines.collect::<Vec<_>>().join(" ")
+    directory
 }
 
 #[test]
@@ -793,6 +800,22 @@ fn each_fixture_gives_its_error() {
             "нет образца {rule}"
         );
     }
+}
+
+/// Исключения сделаны для исходников репозитория: в дереве образцов, где этих мест нет, лишними
+/// названы они сами.
+#[test]
+fn exceptions_without_their_places_are_unused() {
+    let directory = tree(VIOLATIONS.len() + 1, None);
+    let elements = unused_elements(&directory.0).unwrap();
+    let exceptions = unused_exceptions(&directory.0).unwrap();
+    assert!(elements.contains(&"DrawList"), "{elements:?}");
+    let has = |name: &str| exceptions.iter().any(|it| it == name);
+    assert!(has("updates::UPDATE_CARD"), "{exceptions:?}");
+    // Этот вид строка состояния читает и в образцах.
+    assert!(!has("config::Style"), "{exceptions:?}");
+    let is_system_name = |it: &String| it.starts_with("crates/lib/");
+    assert!(exceptions.iter().any(is_system_name), "{exceptions:?}");
 }
 
 /// Исходники репозитория границ не нарушают.

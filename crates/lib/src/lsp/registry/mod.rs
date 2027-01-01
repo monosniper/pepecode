@@ -615,6 +615,9 @@ mod tests {
         let in_path =
             entry("{dir}/bin/x").located(dir, home, &find_in_bin, &none_exist, &none_exist);
         assert_eq!(words(in_path.unwrap()), ["/bin/x"]);
+        // Программа есть в обоих местах: поставленная пользователем важнее.
+        let in_both = entry("{dir}/bin/x").located(dir, home, &find_in_bin, &all_exist, &all_exist);
+        assert_eq!(words(in_both.unwrap()), ["/bin/x"]);
         assert!(
             entry("{dir}/x")
                 .located(dir, home, &find_nothing, &none_exist, &none_exist)

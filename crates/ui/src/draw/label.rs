@@ -956,6 +956,8 @@ const ROUNDING: f32 = 0.01;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::{
         draw::{
@@ -1041,15 +1043,20 @@ mod tests {
     #[test]
     fn sign_of_several_chars_is_not_cut_apart() {
         let fonts = Fonts::new();
-        for width in 0..60 {
-            for fit in [Fit::CutEnd, Fit::CutStart] {
-                let text = "👍\u{1f3fd}👍\u{1f3fd}";
-                let shown = texts(&label(&fonts, text, frame(width as f32, 20), fit)).concat();
+        let text = "👍\u{1f3fd}👍\u{1f3fd}";
+        for fit in [Fit::CutEnd, Fit::CutStart] {
+            let whole = label(&fonts, text, frame(width(&fonts, text), 20), fit);
+            assert_eq!(texts(&whole), [text]);
+            let mut sign_counts = BTreeSet::new();
+            for room in 0..=width(&fonts, text).ceil() as usize {
+                let shown = texts(&label(&fonts, text, frame(room as f32, 20), fit)).concat();
+                sign_counts.insert(shown.matches('👍').count());
                 assert_eq!(
                     shown.matches('👍').count(),
                     shown.matches('\u{1f3fd}').count()
                 );
             }
+            assert_eq!(sign_counts, [0, 1, 2].into());
         }
     }
 

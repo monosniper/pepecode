@@ -525,6 +525,12 @@ fn empty_answer_is_asked_again_only_a_few_times() {
         }
         assert_eq!(h.hint(), None);
         assert_eq!(h.hover_requests(), 1 + HOVER_RETRY_DELAYS.len());
+        // Без фокуса курсор не мигает, копия и сеанс записаны: будить окно незачем.
+        h.focus_window(false);
+        h.wait(60_000);
+        h.settle();
+        assert_eq!(h.hover_requests(), 1 + HOVER_RETRY_DELAYS.len());
+        assert_eq!(h.exec.next_deadline(), None);
     });
 }
 

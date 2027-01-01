@@ -64,7 +64,15 @@ fn closed_files_changed_by_the_branch_are_sent_to_the_server() {
         for notice in ["Changed b.rs", "Created c.rs", "Deleted d.rs"] {
             assert!(notices.contains(&notice.into()), "{notices:?}");
         }
+        assert!(head_comparison(h).is_some());
     });
+}
+
+/// Команда git, которая сравнивала прежний HEAD с новым.
+fn head_comparison(h: &Harness) -> Option<String> {
+    let calls = h.git(|git| git.calls.clone());
+
+    (calls.into_iter()).find(|call| call.starts_with("diff ") && call.contains(" --name-status"))
 }
 
 /// Открытый файл сервер получает текстом, а не уведомлением о диске.
@@ -89,9 +97,7 @@ fn first_head_of_another_project_sends_nothing() {
         h.settle();
         h.advance_and_wake(STATUS_DELAY);
         h.settle();
-        let calls = h.git(|git| git.calls.clone());
-        let is_diff = |call: &&String| call.starts_with("diff --no-renames --name-status");
-        assert_eq!(calls.iter().find(is_diff), None);
+        assert_eq!(head_comparison(h), None);
         assert_eq!(watched_notices(h), Vec::<String>::new());
     });
 }

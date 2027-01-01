@@ -54,22 +54,39 @@ Alt+1 | дерево: клавиши true, строк 4, выбрана None, о
 Ctrl+Alt+1 | дерево: клавиши true, строк 4, выбрана None, отмечено 0
 Alt+Shift+1 | дерево: клавиши true, строк 4, выбрана None, отмечено 0
 Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 4, выбрана None, отмечено 0
-F4 | открытие файла:; работа: Opening
-Ctrl+F4 | открытие файла:; работа: Opening
-Alt+F4 | открытие файла:; работа: Opening
-Ctrl+Alt+F4 | открытие файла:; работа: Opening
-Shift+F4 | открытие файла:; работа: Opening
-Ctrl+Shift+F4 | открытие файла:; работа: Opening
-Alt+Shift+F4 | открытие файла:; работа: Opening
-Ctrl+Alt+Shift+F4 | открытие файла:; работа: Opening
+F4 | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+F4 | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
+Alt+F4 | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+F4 | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
+Shift+F4 | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Shift+F4 | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
+Alt+Shift+F4 | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
+Ctrl+Alt+Shift+F4 | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
 Shift+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка или файл не текст
 Ctrl+Shift+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка или файл не текст
 Alt+Shift+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка или файл не текст
 Ctrl+Alt+Shift+F6 | статус: языковой сервер не спрошен: нет включённого модуля языка или файл не текст
+F7 | чтение версий:
+Ctrl+F7 | чтение версий:
+Alt+F7 | чтение версий:
+Ctrl+Alt+F7 | чтение версий:
+Shift+F7 | чтение версий:
+Ctrl+Shift+F7 | чтение версий:
+Alt+Shift+F7 | чтение версий:
+Ctrl+Alt+Shift+F7 | чтение версий:
 Shift+F12 | статус: языковой сервер не спрошен: нет включённого модуля языка или файл не текст
 Ctrl+Shift+F12 | статус: языковой сервер не спрошен: нет включённого модуля языка или файл не текст
 Alt+Shift+F12 | статус: языковой сервер не спрошен: нет включённого модуля языка или файл не текст
 Ctrl+Alt+Shift+F12 | статус: языковой сервер не спрошен: нет включённого модуля языка или файл не текст
+Enter | открытие сравнения:
+Ctrl+Enter | открытие сравнения:
+Alt+Enter | открытие сравнения:
+Ctrl+Alt+Enter | открытие сравнения:
+Shift+Enter | открытие сравнения:
+Ctrl+Shift+Enter | открытие сравнения:
+Alt+Shift+Enter | открытие сравнения:
+Ctrl+Alt+Shift+Enter | открытие сравнения:
+Super+Enter | открытие сравнения:
 Tab | статус: правка не сделана: текст этой вкладки сейчас не правится
 Ctrl+Tab | вкладки: a.txt* history.git; текст: "alpha beta\nfoo bar foo\n    baz(foo, 2);\n"
 Alt+Tab | статус: правка не сделана: текст этой вкладки сейчас не правится

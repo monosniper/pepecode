@@ -608,8 +608,7 @@ fn rescued_text_does_not_replace_another_one() {
         next.type_in("новый");
         next.send_settings();
         next.settle();
-        let mut texts = [next.text(FIRST), next.text(SECOND)];
-        texts.sort();
+        let texts = [next.text(FIRST), next.text(SECOND)];
         assert_eq!(texts, ["новый", "прежний"]);
         next.check();
     }

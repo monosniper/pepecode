@@ -587,10 +587,13 @@ fn same_version_found_again_leaves_the_card() {
         h.install_running(&description(NEW, &["Одно"]));
         h.start_updates();
         h.press_cross();
+        let fetch_count = h.fetch_count();
         h.send(UpdatesMsg::Check);
+        assert_eq!(h.fetch_count(), fetch_count + 1);
         assert!(!h.is_card_open());
         h.press_mark();
         h.send(UpdatesMsg::Check);
+        assert_eq!(h.fetch_count(), fetch_count + 2);
         assert!(h.is_card_open());
     });
 }

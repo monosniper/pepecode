@@ -718,6 +718,6 @@ fn one_of_several_remotes_is_chosen_by_the_user() {
         let missing = Wording::from(UiText::BranchUpdateFailed)
             .because(Phrase::BranchNotOnServer(Some("upstream".into())))
             .to_string();
-        assert_eq!(h.notice().map(|(text, _)| text), Some(&*missing));
+        assert_eq!(h.notice(), Some((&*missing, Tone::Error)));
     });
 }

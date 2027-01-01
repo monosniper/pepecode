@@ -734,6 +734,14 @@ mod tests {
                 tall_rows: 0,
             },
             PopupKind::Completion { summary: "" },
+            PopupKind::Locations {
+                title: "Использования",
+                name: "name",
+                typed_text: "",
+                counter: "40",
+                is_wide: true,
+                filters: &[],
+            },
         ];
         for kind in kinds {
             for height in [100, 200, 300, 900] {

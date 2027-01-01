@@ -498,9 +498,11 @@ mod tests {
             ClipKind::Part => list.part(rect(10, 10, 100, 40), draw),
             ClipKind::Viewport => list.viewport(rect(10, 10, 100, 40), draw),
         }
-        let faults = check_labels([&list], SIZE).into_iter();
+        kinds(check_labels([&list], SIZE))
+    }
 
-        faults
+    fn kinds(faults: Vec<LabelFault>) -> Vec<&'static str> {
+        (faults.iter())
             .map(|fault| match fault {
                 LabelFault::OutOfFrame { .. } => "рамка",
                 LabelFault::OutOfPart { .. } => "часть",
@@ -548,11 +550,11 @@ mod tests {
             let label = Label::scrolled(&line, (-30.0, -5), size);
             list.viewport(rect(10, 10, 100, 40), |list| list.code(&label, 0, None));
 
-            check_labels([&list], SIZE).len()
+            kinds(check_labels([&list], SIZE))
         };
-        assert_eq!(scrolled((100, 40)), 0);
-        assert_eq!(scrolled((90, 40)), 1);
-        assert_eq!(scrolled((100, 50)), 1);
+        assert_eq!(scrolled((100, 40)), [""; 0]);
+        assert_eq!(scrolled((90, 40)), ["окно"]);
+        assert_eq!(scrolled((100, 50)), ["окно"]);
     }
 
     #[test]
@@ -715,6 +717,6 @@ mod tests {
             list
         };
         let lists = [list("below"), list("above")];
-        assert_eq!(check_labels(&lists, SIZE).len(), 1);
+        assert_eq!(kinds(check_labels(&lists, SIZE)), ["наложение"]);
     }
 }

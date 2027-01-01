@@ -502,11 +502,13 @@ fn simultaneous_installations_go_one_by_one() {
     let home = Home::new("update-twice");
     // Программа считает свои пробные запуски и не терпит двух сразу.
     let (running, count) = (home.dir.join("running"), home.dir.join("count"));
+    let overlap = home.dir.join("overlap");
     let program = format!(
-        "mkdir {running} || exit 1; echo x >> {count}; sleep 0.3; rmdir {running}; \
+        "mkdir {running} || {{ echo x > {overlap}; exit 1; }}; echo x >> {count}; sleep 0.3; rmdir {running}; \
          echo 'pepe {NEW}'",
         running = quoted(&running.to_string_lossy()),
-        count = quoted(&count.to_string_lossy())
+        count = quoted(&count.to_string_lossy()),
+        overlap = quoted(&overlap.to_string_lossy())
     );
     let release = FakeRelease {
         program,
@@ -533,11 +535,9 @@ fn simultaneous_installations_go_one_by_one() {
             scope.spawn(move || install().unwrap());
         }
     });
-    assert_eq!(
-        fs::read_to_string(&count).unwrap(),
-        "x\n",
-        "вторая нашла готовую"
-    );
+    assert!(!overlap.exists(), "запуски наложились");
+    // Вторая установка дождалась первой и нашла версию готовой.
+    assert_eq!(fs::read_to_string(&count).unwrap(), "x\n");
     assert_eq!(home.names(), [OLD, NEW]);
 }
 
