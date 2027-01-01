@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pepe_core::{ShownName, visible_path};
 
@@ -138,13 +139,10 @@ fn check_regular(metadata: &fs::Metadata, limit: u64) -> io::Result<()> {
 /// подмена пути каналом чтение не остановит. Файл, который вырос после проверки, читается не дальше
 /// `limit` и даёт ту же ошибку.
 pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
-    let mut options = fs::File::options();
-    let file = (crate::platform::non_blocking(options.read(true)).open(path))
-        // Сокет не открывается вовсе, а причина та же: файл не обычный.
-        .map_err(|error| regular(path, limit).err().unwrap_or(error))?;
-    check_regular(&file.metadata()?, limit)?;
     let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    open_regular(path, limit)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(io::Error::other(Failure::from(Phrase::FileOverMb(
             limit >> 20,
@@ -152,6 +150,17 @@ pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     }
 
     Ok(bytes)
+}
+
+/// Открывает для чтения обычный файл `path` не больше `limit` байт, как `read_regular`.
+pub fn open_regular(path: &Path, limit: u64) -> io::Result<fs::File> {
+    let mut options = fs::File::options();
+    let file = (crate::platform::non_blocking(options.read(true)).open(path))
+        // Сокет не открывается вовсе, а причина та же: файл не обычный.
+        .map_err(|error| regular(path, limit).err().unwrap_or(error))?;
+    check_regular(&file.metadata()?, limit)?;
+
+    Ok(file)
 }
 
 /// Строки `input` без перевода строки, каждая не длиннее `limit` байт. Остаток длинной строки
@@ -226,9 +235,11 @@ pub fn quoted_words(text: &str, separators: &str) -> Vec<Vec<String>> {
     commands
 }
 
-/// Соседнее с `target` место, в котором он готовится: `.<имя>.<процесс><ending>`. Каталоги и файлы,
-/// которые остались от оборванной подготовки, удаляются: их процессов уже нет.
+/// Соседнее с `target` место, в котором он готовится: `.<имя>.<процесс>.<номер><ending>`. Номер у
+/// каждого вызова свой: один каталог бывает, что готовят две работы сразу. Каталоги и файлы, которые
+/// остались от оборванной подготовки, удаляются: их процессов уже нет.
 pub fn unfinished_dir(target: &Path, ending: &str) -> io::Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let mut prefix = OsString::from(".");
     prefix.push(name);
@@ -237,10 +248,12 @@ pub fn unfinished_dir(target: &Path, ending: &str) -> io::Result<PathBuf> {
         let rest = name.as_encoded_bytes();
         let rest = rest.strip_prefix(prefix.as_encoded_bytes())?;
 
-        std::str::from_utf8(rest.strip_suffix(ending.as_bytes())?)
-            .ok()?
-            .parse()
-            .ok()
+        let rest = std::str::from_utf8(rest.strip_suffix(ending.as_bytes())?).ok()?;
+        // Прежние версии номера не писали.
+        let (process, number) = rest.split_once('.').unwrap_or((rest, "0"));
+        number.parse::<usize>().ok()?;
+
+        process.parse().ok()
     };
     let siblings = target.parent().and_then(|parent| fs::read_dir(parent).ok());
     for entry in siblings.into_iter().flatten().flatten() {
@@ -250,7 +263,8 @@ pub fn unfinished_dir(target: &Path, ending: &str) -> io::Result<PathBuf> {
         }
     }
     let mut own_name = prefix.clone();
-    own_name.push(format!("{}{ending}", std::process::id()));
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    own_name.push(format!("{}.{number}{ending}", std::process::id()));
 
     Ok(target.with_file_name(own_name))
 }
@@ -264,8 +278,8 @@ impl TempDir {
     /// Пустой каталог `pepe-<name>-<процесс>-<номер>`. Номер свой у каждого вызова, потому что
     /// тесты идут параллельно, и всегда одной длины, чтобы не менялась длина путей.
     pub fn new(name: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let path =
             std::env::temp_dir().join(format!("pepe-{name}-{}-{number:06}", std::process::id()));
 
@@ -445,18 +459,18 @@ mod tests {
         ended.wait().unwrap();
         let folder = |process: u32| directory.join(format!(".1.0.{process}.pepe-install"));
         let (ended_dir, other_dir) = (folder(ended.id()), directory.join(".1.0.x.pepe-install"));
+        let numbered_dir = directory.join(format!(".1.0.{}.7.pepe-install", ended.id()));
         // Процесс 1 жив всегда, хотя послать ему сигнал нельзя.
-        for path in [
-            &ended_dir,
-            &folder(1),
-            &folder(std::process::id()),
-            &other_dir,
-        ] {
+        for path in [&ended_dir, &numbered_dir, &folder(1), &other_dir] {
             fs::create_dir_all(path.join("файлы")).unwrap();
         }
-        let own_dir = unfinished_dir(&directory.join("1.0"), ".pepe-install").unwrap();
-        assert_eq!(own_dir, folder(std::process::id()));
-        assert!(!ended_dir.exists());
-        assert!(own_dir.exists() && folder(1).exists() && other_dir.exists());
+        let own_dir = || unfinished_dir(&directory.join("1.0"), ".pepe-install").unwrap();
+        let first_dir = own_dir();
+        fs::create_dir(&first_dir).unwrap();
+        assert!(!ended_dir.exists() && !numbered_dir.exists());
+        assert!(folder(1).exists() && other_dir.exists());
+        // Вторая подготовка того же каталога первой не мешает.
+        assert_ne!(own_dir(), first_dir);
+        assert!(first_dir.exists());
     }
 }

@@ -520,6 +520,8 @@ impl Vcs {
     /// Enter и щелчок: открывает выбранный запрос. Недавний, которого в кэше уже нет,
     /// скачивается снова.
     fn submit_request(&mut self, cx: &mut Cx<Self>) {
+        // Открывается выбранное последним, что бы ни выбрали раньше.
+        cx.cancel(CACHED);
         let Some(popup) = self.requests.get_mut(&(), cx) else {
             return;
         };
@@ -548,6 +550,7 @@ impl Vcs {
                 }
                 return;
             }
+            download.is_wanted = false;
             row -= 1;
         }
         let Some(request) = popup.recent.get(row).cloned() else {

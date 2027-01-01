@@ -306,6 +306,8 @@ fn short_author(author: &str) -> String {
 /// Запрос на слияние, разобранный из адреса: где лежит репозиторий и какую ссылку git забирать.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MergeRequest {
+    /// Схема ссылки - https, а не http: сервер без https по ней не ответит.
+    pub is_https: bool,
     /// Узел, например `github.com`.
     pub host: String,
     /// Путь репозитория на узле, например `owner/repo`.
@@ -313,6 +315,15 @@ pub struct MergeRequest {
     pub number: u64,
     /// Ссылка git на сервере, которая указывает на последний коммит запроса.
     pub reference: String,
+}
+
+impl MergeRequest {
+    /// Адрес `path` на узле запроса, по схеме его ссылки.
+    pub(super) fn web_address(&self, path: &str) -> String {
+        let scheme = if self.is_https { "https" } else { "http" };
+
+        format!("{scheme}://{}/{path}", self.host)
+    }
 }
 
 /// Разбирает ссылку на pull request GitHub (`https://github.com/owner/repo/pull/45`) или
@@ -352,6 +363,7 @@ pub fn parse_merge_request(link: &str) -> Option<MergeRequest> {
         is_safe_name(name) && is_port_valid && repository.split('/').all(is_safe_name);
 
     is_address_safe.then(|| MergeRequest {
+        is_https: scheme == "https",
         host: host.to_owned(),
         repository: repository.to_owned(),
         number,
@@ -817,7 +829,11 @@ mod tests {
     /// Настройки у подмодуля свои, поэтому проверяется и он.
     #[test]
     fn programs_of_a_submodule_are_not_run() {
-        for (key, value) in [("core.fsmonitor", "@"), ("filter.f.clean", "@ cat")] {
+        for (key, value) in [
+            ("core.fsmonitor", "@"),
+            ("filter.f.clean", "@ cat"),
+            ("filter.f.process", "@"),
+        ] {
             let hostile = Hostile::new("hostile-submodule");
             let server = hostile.path("server");
             hostile.run_unguarded("project", &["submodule", "--quiet", "add", &server, "sub"]);

@@ -685,6 +685,18 @@ pub fn stashes() -> Query<Vec<(String, String)>> {
     })
 }
 
+/// Родители коммита `revision` по порядку.
+pub fn parents(revision: &str) -> Query<Vec<String>> {
+    let args = GitArgs::new("rev-list").options(&["--no-walk", "--parents"]);
+
+    Query::new(args.revisions(&[revision]), |output| {
+        // Первым git печатает сам коммит.
+        let hashes = output.line()?.split(' ').skip(1);
+
+        Some(hashes.map(str::to_owned).collect())
+    })
+}
+
 /// Новые файлы рабочей копии, которых git не игнорирует; `None` - в ней есть и другие правки.
 pub(super) fn untracked_only() -> Query<Option<Vec<RepoPath>>> {
     let args = GitArgs::new("status").options(&["--porcelain", "-z", "--untracked-files=all"]);

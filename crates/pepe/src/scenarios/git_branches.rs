@@ -605,6 +605,96 @@ fn branch_is_renamed_from_its_menu() {
     });
 }
 
+/// Оставленные правки находят ветку и под новым именем, а чужие записи `git stash` остаются на своих
+/// местах. Запись бывает и верхней, и под чужой.
+#[test]
+fn edits_left_on_a_branch_follow_its_new_name() {
+    for has_other_stash in [false, true] {
+        both_repo(FILES, |h| {
+            git(h, &["checkout", "-q", "-b", "work/old"]);
+            std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+            git(h, &["add", "a.txt"]);
+            std::fs::write(h.path("b.txt"), "ещё правка\n").unwrap();
+            std::fs::write(h.path("новый.txt"), "н\n").unwrap();
+            refresh(h);
+            choose(h, "trunk");
+            click(h, &MODAL, t(UiText::LeaveOnBranch));
+            assert_eq!(h.on_disk("a.txt"), FILES[0].1);
+            if has_other_stash {
+                std::fs::write(h.path("a.txt"), "чужое\n").unwrap();
+                git(h, &["stash", "push", "-q", "-m", "своя запись"]);
+            }
+            refresh(h);
+            choose_in_menu(h, "work/old", t(UiText::RenameItem));
+            press(h, "Ctrl+A");
+            h.type_in("new");
+            press(h, "Enter");
+            let done = Phrase::BranchIs("new".into()).to_string();
+            assert_eq!(h.notice(), Some((&*done, Tone::Done)));
+            choose(h, "new");
+            assert_eq!(branch(h), "new");
+            assert_eq!(h.on_disk("a.txt"), "правка\n");
+            assert_eq!(h.on_disk("b.txt"), "ещё правка\n");
+            assert_eq!(h.on_disk("новый.txt"), "н\n");
+            let status = git_output(h, &["status", "--short", "a.txt", "b.txt"]);
+            assert_eq!(status, "M  a.txt\n M b.txt");
+            let stashes = git_output(h, &["stash", "list"]);
+            assert_eq!(stashes.lines().count(), usize::from(has_other_stash));
+            assert!(!stashes.contains("pepe"), "{stashes}");
+        });
+    }
+}
+
+/// О правках, которые ждут ветку, сказано до её удаления. Они остаются в `git stash`, а на новую
+/// ветку с тем же именем не ложатся.
+#[test]
+fn edits_left_on_a_branch_are_told_before_it_is_deleted() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "-b", "old"]);
+        std::fs::write(h.path("a.txt"), "правка\n").unwrap();
+        refresh(h);
+        choose(h, "trunk");
+        click(h, &MODAL, t(UiText::LeaveOnBranch));
+        refresh(h);
+        choose_in_menu(h, "old", t(UiText::Delete));
+        let dialog = h.see::<Dialog>(&AreaId::Modal).expect("вопрос о правках");
+        let edits = Phrase::EditsOutliveBranch("old".into()).to_string();
+        assert_eq!(dialog.text, edits);
+        press(h, "Esc");
+        assert!(git_output(h, &["branch"]).contains("old"));
+        choose_in_menu(h, "old", t(UiText::Delete));
+        click(h, &MODAL, t(UiText::Delete));
+        assert!(!git_output(h, &["branch"]).contains("old"));
+        git(h, &["branch", "old"]);
+        refresh(h);
+        choose(h, "old");
+        assert_eq!((&*branch(h), &*h.on_disk("a.txt")), ("old", FILES[0].1));
+        let kept = git_output(h, &["stash", "show", "-p", "stash@{0}"]);
+        assert!(kept.contains("+правка"), "{kept}");
+    });
+}
+
+/// Пока окошко об удалении открыто, на ветке появился коммит: она остаётся.
+#[test]
+fn branch_that_moved_under_the_question_is_kept() {
+    both_repo(FILES, |h| {
+        git(h, &["checkout", "-q", "-b", "alone"]);
+        commit(h, "a.txt", "1\n", "один");
+        git(h, &["checkout", "-q", "trunk"]);
+        refresh(h);
+        choose_in_menu(h, "alone", t(UiText::Delete));
+        assert!(h.see::<Dialog>(&AreaId::Modal).is_some());
+        git(h, &["checkout", "-q", "alone"]);
+        commit(h, "a.txt", "2\n", "два");
+        git(h, &["checkout", "-q", "trunk"]);
+        click(h, &MODAL, t(UiText::Delete));
+        assert!(git_output(h, &["branch"]).contains("alone"));
+        let (text, tone) = h.notice().expect("сказано, почему ветка осталась");
+        assert!(text.contains(t(UiText::BranchMoved)), "{text}");
+        assert_eq!(tone, Tone::Error);
+    });
+}
+
 #[test]
 fn unmerged_branch_is_deleted_only_after_consent() {
     both_repo(FILES, |h| {

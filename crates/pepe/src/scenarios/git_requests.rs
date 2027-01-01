@@ -343,6 +343,34 @@ fn downloaded_request_is_not_replaced_by_the_one_chosen_before() {
     });
 }
 
+/// Выбрали один запрос, передумали и выбрали другой, пока первый ещё готовится: открывается
+/// выбранный последним - и новый после недавнего, и недавний после нового.
+#[test]
+fn last_chosen_request_is_opened() {
+    both_requests(|h| {
+        paste_new_link(h, Ok(None));
+        work_once(h);
+        h.key("Down");
+        h.key("Enter");
+        let found_in_cache = h.run_works();
+        h.key("Up");
+        h.key("Enter");
+        h.finish(found_in_cache);
+        h.settle();
+        assert_eq!(opened_number(h), Some(9999));
+    });
+    both_requests(|h| {
+        paste_new_link(h, Ok(None));
+        h.key("Enter");
+        let downloaded = h.run_works();
+        h.key("Down");
+        h.key("Enter");
+        h.finish(downloaded);
+        h.settle();
+        assert_eq!(opened_number(h), Some(4812));
+    });
+}
+
 /// Прочитанное из буфера для поиска в закрытой панели новой панели не достаётся.
 #[test]
 fn text_pasted_for_a_closed_panel_is_dropped() {

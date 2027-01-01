@@ -27,8 +27,8 @@ use super::{
     Vcs,
     branches::Branches,
     msg::{
-        BranchBase, BranchChange, BranchMenuItem, BranchQuestion, GitWrite, ListedBranch, VcsMsg,
-        WriteResult,
+        BranchBase, BranchChange, BranchMenuItem, BranchQuestion, BranchRemains, GitWrite,
+        ListedBranch, VcsMsg, WriteResult,
     },
     offers::refused,
     remote::{MergeSource, merge},
@@ -98,17 +98,55 @@ fn stash_message(branch: &str) -> String {
     format!("pepe: {branch}")
 }
 
-/// Имя записи `git stash` с правками ветки `branch`, самой новой. Прежние версии git называют в её
-/// заголовке только последнюю часть имени ветки.
+/// Имя записи `git stash` с правками ветки `branch`, самой новой.
 fn stashed_edits(system: &dyn System, root: &Path, branch: &str) -> Option<String> {
+    all_stashed_edits(system, root, branch).into_iter().next()
+}
+
+/// Имена записей `git stash` с правками ветки `branch`, новые первыми. Прежние версии git называют в
+/// их заголовке только последнюю часть имени ветки.
+fn all_stashed_edits(system: &dyn System, root: &Path, branch: &str) -> Vec<String> {
     let stashes = system.ask_git(root, &queries::stashes(), LOCAL_TIMEOUT);
     let message = stash_message(branch);
     let last_part = branch.rsplit('/').next().unwrap_or(branch);
     let titles = [branch, last_part].map(|name| format!("On {name}: {message}"));
 
-    (stashes.ok()?.into_iter())
-        .find(|(_, title)| titles.contains(title))
+    (stashes.unwrap_or_default().into_iter())
+        .filter(|(_, title)| titles.contains(title))
         .map(|(name, _)| name)
+        .collect()
+}
+
+/// Переписывает под заголовок `title` все правки, которые ждут ветку `branch`. Ошибка - имя записи,
+/// которая осталась под прежним.
+fn retitle_edits(
+    system: &dyn System,
+    root: &Path,
+    observer: &Observer,
+    (branch, title): (&str, &str),
+) -> Result<(), String> {
+    let run = |command: &GitArgs| match system.git_for_user(root, command, observer) {
+        Ok(UserResult::Done { output, .. }) => Some(output),
+        Ok(UserResult::Refused { .. } | UserResult::Stopped) | Err(_) => None,
+    };
+    let retitle = |stash: &str| {
+        let parents = system.ask_git(root, &queries::parents(stash), LOCAL_TIMEOUT);
+        // Коммит новый: о прежнем, если он и так верхний, `git stash store` ничего не записал бы.
+        let commit = run(&commands::copy_stash(stash, &parents.ok()?, title))?;
+        run(&commands::store_stash(commit.trim(), title))?;
+        // Номера записей сдвинулись. Прежняя убирается последней: правки всегда где-то лежат.
+        let old_stash = all_stashed_edits(system, root, branch).pop()?;
+
+        run(&commands::drop_stash(&old_stash))
+    };
+    for _ in all_stashed_edits(system, root, branch) {
+        // Сначала старые: порядок записей остаётся прежним.
+        if let Some(stash) = all_stashed_edits(system, root, branch).pop() {
+            retitle(&stash).ok_or(stash)?;
+        }
+    }
+
+    Ok(())
 }
 
 /// Чем кончилось переключение для правок ветки, на которую вернулись.
@@ -172,6 +210,13 @@ fn switch(
         output: outcome,
         log: String::new(),
     })
+}
+
+/// Говорит, что правки ветки не вернутся сами и ждут в записи `stash`.
+fn tell_waiting_edits(stash: &str, cx: &mut Cx<Vcs>) {
+    let place = Phrase::EditsInStash(shown(stash));
+    let text = Wording::from(UiText::EditsNotReturned).because(place);
+    cx.tell_failure(UiText::WorkSwitching, text);
 }
 
 impl Vcs {
@@ -357,11 +402,7 @@ impl Vcs {
             (EDITS_BACK, _) => {
                 cx.tell_done(UiText::WorkSwitching, Phrase::BranchWithEdits(shown(name)));
             }
-            (_, Some(stash)) => {
-                let place = Phrase::EditsInStash(shown(stash));
-                let text = Wording::from(UiText::EditsNotReturned).because(place);
-                cx.tell_failure(UiText::WorkSwitching, text);
-            }
+            (_, Some(stash)) => tell_waiting_edits(stash, cx),
             _ => cx.tell_done(UiText::WorkSwitching, Phrase::BranchIs(shown(name))),
         }
     }
@@ -457,19 +498,39 @@ impl Vcs {
     pub(super) fn rename_branch(&mut self, old_name: String, name: String, cx: &mut Cx<Self>) {
         self.withdraw(UiText::WorkSwitching, cx);
         let rename = commands::rename_branch(&old_name, &name);
+        let new_name = name.clone();
         let write = GitWrite::new(move |system, root, observer| {
-            system.git_for_user(root, &rename, observer)
+            let result = system.git_for_user(root, &rename, observer)?;
+            if !matches!(result, UserResult::Done { .. }) {
+                return Ok(result);
+            }
+            // Оставленные на ветке правки ищутся по её имени.
+            let title = format!("On {new_name}: {}", stash_message(&new_name));
+            let moved = retitle_edits(system, root, observer, (&old_name, &title));
+
+            Ok(moved.map_or_else(
+                |stash| UserResult::Done {
+                    output: format!("{EDITS_WAIT}{stash}"),
+                    log: String::new(),
+                },
+                |()| done(),
+            ))
         });
         self.enqueue(write, Purpose::Rename(name), cx);
     }
 
     pub(super) fn renamed(&mut self, name: &str, result: WriteResult, cx: &mut Cx<Self>) {
-        if (self.branch_changed(UiText::RenameFailed, result, cx)).is_some() {
-            cx.tell_done(UiText::WorkSwitching, Phrase::BranchIs(shown(name)));
+        let Some(outcome) = self.branch_changed(UiText::RenameFailed, result, cx) else {
+            return;
+        };
+        match outcome.strip_prefix(EDITS_WAIT) {
+            Some(stash) => tell_waiting_edits(stash, cx),
+            None => cx.tell_done(UiText::WorkSwitching, Phrase::BranchIs(shown(name))),
         }
     }
 
-    /// Узнаёт, что потеряется вместе с веткой `name`: коммиты, которых нет ни в одной другой.
+    /// Узнаёт, что потеряется вместе с веткой `name`: коммиты, которых нет ни в одной другой, и
+    /// правки, которые её ждут.
     fn check_deletion(&mut self, name: String, cx: &mut Cx<Self>) {
         let root = self.root.clone();
         let checked_name = name.clone();
@@ -477,8 +538,14 @@ impl Vcs {
             let count = queries::unique_count(&checked_name);
             let count = system.ask_git(&root, &count, LOCAL_TIMEOUT)?;
             let hash = queries::short_commit(&format!("refs/heads/{checked_name}"));
+            let hash = system.ask_git(&root, &hash, LOCAL_TIMEOUT)?;
+            let has_edits = stashed_edits(system, &root, &checked_name).is_some();
 
-            Ok((count, system.ask_git(&root, &hash, LOCAL_TIMEOUT)?))
+            Ok(BranchRemains {
+                count,
+                hash,
+                has_edits,
+            })
         });
         cx.query(query.in_slot(DELETE_CHECK), move |answer| {
             VcsMsg::DeletionChecked(name.clone(), answer)
@@ -488,28 +555,33 @@ impl Vcs {
     pub(super) fn deletion_checked(
         &mut self,
         name: String,
-        answer: Answer<Result<(usize, String), Failure>>,
+        answer: Answer<Result<BranchRemains, Failure>>,
         cx: &mut Cx<Self>,
     ) {
-        let (count, hash) = match answer {
-            Answer::Cached(Ok(unique_commits)) | Answer::Fresh(Ok(unique_commits)) => {
-                unique_commits
-            }
+        let BranchRemains {
+            count,
+            hash,
+            has_edits,
+        } = match answer {
+            Answer::Cached(Ok(remains)) | Answer::Fresh(Ok(remains)) => remains,
             Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) => {
                 return cx.tell_failure(UiText::WorkSwitching, error.of(UiText::DeleteFailed));
             }
             Answer::Failed => return cx.tell_failure(UiText::WorkSwitching, UiText::InternalError),
         };
-        if count == 0 {
+        if count == 0 && !has_edits {
             return self.delete_branch(name, (count, hash), cx);
         }
+        let lost_commits = (count > 0).then(|| {
+            let name = shown(&name);
+
+            Phrase::OnlyHere { name, count }.to_string()
+        });
+        let waiting_edits = has_edits.then(|| Phrase::EditsOutliveBranch(shown(&name)).to_string());
+        let text: Vec<String> = lost_commits.into_iter().chain(waiting_edits).collect();
         let question = PopupQuestion {
             title: t(UiText::DeleteBranchTitle).into(),
-            text: Phrase::OnlyHere {
-                name: shown(&name),
-                count,
-            }
-            .to_string(),
+            text: text.join("\n"),
             options: vec![
                 QuestionOption::new(t(UiText::Dismiss)),
                 QuestionOption::danger(t(UiText::Delete)),
@@ -541,7 +613,16 @@ impl Vcs {
             }
 
             // Без `-D` git сверялся бы с парой ветки, а она к этому времени проверена.
-            system.git_for_user(root, &commands::delete_branch(&branch), observer)
+            let result = system.git_for_user(root, &commands::delete_branch(&branch), observer)?;
+            if matches!(result, UserResult::Done { .. }) {
+                // Иначе эти правки легли бы на новую ветку с тем же именем.
+                let title = format!("On {branch}: pepe (deleted): {branch}");
+                if let Err(stash) = retitle_edits(system, root, observer, (&branch, &title)) {
+                    log!("правки удалённой ветки {branch} остались под прежним именем: {stash}");
+                }
+            }
+
+            Ok(result)
         });
         self.enqueue(write, Purpose::Delete { name, hash }, cx);
     }

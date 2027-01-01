@@ -70,7 +70,7 @@ pub enum VcsMsg {
     /// Редактор запущен: открыть запрос по этой ссылке, с которым окно закрыли.
     RestoreRequest(String),
     /// Известно, что стало с этим запросом.
-    LeftRequestChecked(MergeRequest, Answer<LeftRequest>),
+    LeftRequestChecked(Box<MergeRequest>, Answer<LeftRequest>),
     /// Этот запрос скачан заново или не скачался.
     LeftRequestPrepared(Answer<Result<PreparedRequest, Failure>>),
     /// Разложенный запрос показан: паника не отбросила отправленное компонентам.
@@ -138,7 +138,7 @@ pub enum VcsMsg {
     BaseChosen(Vec<BranchBase>, Reply<PopupAnswer>),
     BranchAnswered(BranchQuestion, Reply<PopupAnswer>),
     /// Пришло, сколько коммитов есть только на этой ветке, и её последний.
-    DeletionChecked(String, Answer<Result<(usize, String), Failure>>),
+    DeletionChecked(String, Answer<Result<BranchRemains, Failure>>),
     /// Пришли ветки удалённого с этим именем, известные локально.
     KnownRemoteBranches(Answer<Option<Vec<RemoteBranch>>>),
     /// Пришли ветки удалённого с этим именем от его сервера.
@@ -473,6 +473,17 @@ pub enum RemoteQuestion {
     ServerCommits,
 }
 
+/// Что есть у ветки, которую просят удалить.
+#[derive(Clone, Debug)]
+pub struct BranchRemains {
+    /// Сколько её коммитов нет ни в одной другой ветке.
+    pub count: usize,
+    /// Последний коммит.
+    pub hash: String,
+    /// Ждут ли её правки, оставленные на ней при переключении.
+    pub has_edits: bool,
+}
+
 /// О чём спрашивает окошко про ветку.
 #[derive(Clone, Debug)]
 pub enum BranchQuestion {
@@ -483,7 +494,7 @@ pub enum BranchQuestion {
         remote: Option<String>,
         has_leave: bool,
     },
-    /// Удалить ли ветку, у которой `count` коммитов, каких больше нигде нет.
+    /// Удалить ли ветку, у которой `count` коммитов, каких больше нигде нет, или ждущие её правки.
     Delete {
         name: String,
         count: usize,

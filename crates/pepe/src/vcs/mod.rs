@@ -548,7 +548,7 @@ impl Component for Vcs {
             VcsMsg::RequestsKept => {}
             VcsMsg::RestoreRequest(link) => self.restore_request(&link, cx),
             VcsMsg::LeftRequestChecked(request, answer) => {
-                self.left_request_checked(request, answer, cx);
+                self.left_request_checked(*request, answer, cx);
             }
             VcsMsg::LeftRequestPrepared(answer) => self.left_request_prepared(answer, cx),
             VcsMsg::RequestShown => self.laid_out_request = None,

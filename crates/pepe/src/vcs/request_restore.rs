@@ -63,7 +63,7 @@ impl Vcs {
             .in_slot(LEFT_REQUEST)
             .shown(UiText::WorkViewing, WorkRank::Requested);
         cx.query(query, move |answer| {
-            VcsMsg::LeftRequestChecked(request.clone(), answer)
+            VcsMsg::LeftRequestChecked(Box::new(request.clone()), answer)
         });
     }
 

@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -236,26 +237,54 @@ fn of_letter(letter: &[u8]) -> GitStatus {
 /// В файле больше этого строки не считаются.
 const MAX_COUNTED_SIZE: u64 = 4 << 20;
 
-/// Сколько строк в каждом из файлов `paths` каталога `root`. У двоичных, огромных и пропавших -
-/// ноль.
+/// Сколько всего байт читается ради чисел строк: счёт повторяется при каждом обновлении изменений, а
+/// в проекте бывает целая директория больших файлов.
+const MAX_COUNTED_TOTAL: u64 = 64 << 20;
+
+/// По стольким первым байтам узнаётся двоичный файл, как в git.
+const EXAMINED_SIZE: u64 = 8000;
+
+/// Сколько строк в каждом из файлов `paths` каталога `root`. У двоичных, огромных, пропавших и тех, до
+/// которых не хватило `MAX_COUNTED_TOTAL`, - ноль.
 pub fn line_counts(root: &Path, paths: &[RepoPath]) -> Vec<usize> {
-    let count = |path: &RepoPath| {
+    line_counts_within(root, paths, MAX_COUNTED_TOTAL)
+}
+
+/// То же, но читается не больше `limit` байт.
+fn line_counts_within(root: &Path, paths: &[RepoPath], limit: u64) -> Vec<usize> {
+    let mut remaining_size = limit;
+    let mut count = |path: &RepoPath| {
         let Some(path) = path.on_disk(root) else {
             return 0;
         };
         // Вместо ссылки git хранит её путь, и строк файла, на который она ведёт, у неё нет.
         let is_link = std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink());
-        let bytes = (!is_link)
-            .then(|| crate::infra::util::read_regular(&path, MAX_COUNTED_SIZE).ok())
-            .flatten()
-            .filter(|bytes| !bytes.contains(&0))
-            .unwrap_or_default();
+        if is_link {
+            return 0;
+        }
+        let max_size = remaining_size.min(MAX_COUNTED_SIZE);
+        let Ok(mut file) = crate::infra::util::open_regular(&path, max_size) else {
+            return 0;
+        };
+        let (mut bytes, mut is_text) = (Vec::new(), true);
+        for size in [EXAMINED_SIZE, MAX_COUNTED_SIZE] {
+            let size = size.min(max_size - bytes.len() as u64);
+            is_text &=
+                (&mut file).take(size).read_to_end(&mut bytes).is_ok() && !bytes.contains(&0);
+            if !is_text {
+                break;
+            }
+        }
+        remaining_size -= bytes.len() as u64;
+        if !is_text {
+            return 0;
+        }
         let breaks = bytes.iter().filter(|&&byte| byte == b'\n').count();
 
         breaks + usize::from(bytes.last().is_some_and(|&byte| byte != b'\n'))
     };
 
-    paths.iter().map(count).collect()
+    paths.iter().map(&mut count).collect()
 }
 
 #[cfg(test)]
@@ -358,6 +387,27 @@ mod tests {
         std::fs::write(root.join("c"), "").unwrap();
         let paths = ["a", "b", "c", "нет"].map(RepoPath::from);
         assert_eq!(line_counts(&root, &paths), [3, 0, 0, 0]);
+    }
+
+    /// Чтение ограничено и для всех файлов вместе, а от двоичного читается только начало.
+    #[test]
+    fn counted_files_share_one_limit() {
+        let root = crate::infra::util::TempDir::new("line-counts-limit");
+        let size = 3 * EXAMINED_SIZE;
+        let text = "1\n".repeat(size as usize / 2);
+        let lines = size as usize / 2;
+        std::fs::write(root.join("picture"), [b"\0", text.as_bytes()].concat()).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(root.join(name), &text).unwrap();
+        }
+        std::fs::write(root.join("small"), "1\n").unwrap();
+        let paths = ["picture", "a", "b", "c", "small"].map(RepoPath::from);
+        let counts = |limit| line_counts_within(&root, &paths, limit);
+        assert_eq!(counts(MAX_COUNTED_TOTAL), [0, lines, lines, lines, 1]);
+        // Двоичный занял `EXAMINED_SIZE`, третий текст не поместился, а маленький файл - да.
+        let limit = EXAMINED_SIZE + 2 * size + 10;
+        assert_eq!(counts(limit), [0, lines, lines, 0, 1]);
+        assert_eq!(counts(0), [0; 5]);
     }
 
     #[test]

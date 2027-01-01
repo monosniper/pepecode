@@ -208,10 +208,9 @@ pub fn plain_link(request: &MergeRequest) -> String {
         false => "-/merge_requests",
     };
 
-    format!(
-        "https://{}/{}/{path}/{}",
-        request.host, request.repository, request.number
-    )
+    let path = format!("{}/{path}/{}", request.repository, request.number);
+
+    request.web_address(&path)
 }
 
 /// Название и ветки запроса по ответу GitLab `answer`.
@@ -272,7 +271,10 @@ pub fn ask_head(
 ) -> Result<RequestHead, InfoRefusal> {
     match ask(request, token, head) {
         Ok(Some(head)) => return Ok(head),
-        Err(InfoRefusal::NoConnection) => return Err(InfoRefusal::NoConnection),
+        // GitLab спрашивают только по https, а запрос по http бывает на сервере без него.
+        Err(InfoRefusal::NoConnection) if request.is_https => {
+            return Err(InfoRefusal::NoConnection);
+        }
         Ok(None) | Err(_) => {}
     }
     let from_git = || {
@@ -304,6 +306,8 @@ fn ask<T>(
         return Ok(None);
     };
     let project = request.repository.replace('/', "%2F");
+    // Токен идёт только по https, даже если ссылка на запрос - http: открытым текстом его увидел бы
+    // каждый по дороге.
     let address = format!(
         "https://{}/api/v4/projects/{project}/merge_requests/{}",
         request.host, request.number
@@ -564,11 +568,12 @@ fn repository(
         .join(&review.repository);
     if !is_clone_finished(&clone_directory) {
         let ssh = format!("git@{host}:{}.git", review.repository);
-        let https = format!("https://{}/{}.git", review.host, review.repository);
-        // По ssh порт сервера не узнать, поэтому узел с портом сначала спрашивается по https.
+        let web = review.web_address(&format!("{}.git", review.repository));
+        // По ssh порт сервера не узнать, поэтому узел с портом сначала спрашивается по адресу из
+        // ссылки.
         let addresses = match review_port {
-            "" => [&*ssh, &https],
-            _ => [&*https, &ssh],
+            "" => [&*ssh, &web],
+            _ => [&*web, &ssh],
         };
         clone(&clone_directory, &addresses, GIT_NETWORK_TIMEOUT)?;
     }
@@ -989,6 +994,106 @@ mod tests {
         );
         let by_ssh = repository(Some(&root), &review("git.invalid:8443"), &cache);
         assert_eq!(by_ssh, Ok((root.to_path_buf(), "origin".to_owned())));
+    }
+
+    /// Сервер без https: запрос клонируется, помнится и открывается снова по схеме своей ссылки.
+    #[test]
+    fn request_by_http_is_fetched_by_http() {
+        for (link, address) in [
+            (
+                "http://git.local/a/b/-/merge_requests/7",
+                "http://git.local/a/b.git",
+            ),
+            (
+                "https://git.local:8443/a/b/-/merge_requests/7",
+                "https://git.local:8443/a/b.git",
+            ),
+        ] {
+            let review = git::parse_merge_request(&format!("{link}/diffs?tab=1")).unwrap();
+            assert_eq!(review.web_address("a/b.git"), address);
+            assert_eq!(plain_link(&review), link);
+            assert_eq!(git::parse_merge_request(link), Some(review));
+        }
+    }
+
+    /// Токен открытым текстом не уходит, а без ответа GitLab о запросе спрашивают git.
+    #[test]
+    fn token_is_not_sent_by_http() {
+        use std::{io::Read, net::TcpListener};
+        let name = "vcs::merge_requests::tests::token_is_not_sent_by_http";
+        if !crate::infra::util::is_rerun("NO_PROXY='*'", name) {
+            return;
+        }
+        let root = crate::infra::util::TempDir::new("review-http");
+        let run = repository_with_a_commit(&root);
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = server.local_addr().unwrap();
+        let remote = format!("http://{host}/a/b.git");
+        run(&root, &["remote", "add", "origin", &remote]);
+        let sent_bytes = std::thread::spawn(move || {
+            let read = || {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut bytes = [0; 4096];
+                let count = stream.read(&mut bytes).unwrap_or(0);
+
+                bytes[..count].to_vec()
+            };
+
+            [read(), read()]
+        });
+        let link = format!("http://{host}/a/b/-/merge_requests/1");
+        let review = git::parse_merge_request(&link).unwrap();
+        // Сервер рвёт оба соединения, поэтому отказал и git: причина - его, а не "нет связи".
+        let answer = ask_head(Some(&root), &review, Some("Zx81secret"));
+        assert!(
+            matches!(answer, Err(InfoRefusal::Other(_))),
+            "{:?}",
+            answer.err()
+        );
+        let [from_gitlab, from_git] = sent_bytes.join().unwrap();
+        for bytes in [&from_gitlab, &from_git] {
+            assert!(!String::from_utf8_lossy(bytes).contains("Zx81secret"));
+        }
+        // Первым идёт рукопожатие TLS, а git спрашивает по http.
+        assert_eq!(from_gitlab.first(), Some(&0x16));
+        assert!(from_git.starts_with(b"GET /a/b.git/"), "{from_git:?}");
+    }
+
+    /// Два скачивания одного репозитория сразу: ни одно не стирает каталога другого.
+    #[test]
+    fn two_clones_of_one_repository_do_not_meet() {
+        let root = crate::infra::util::TempDir::new("review-two-clones");
+        let origin = root.join("origin");
+        let _ = repository_with_a_commit(&origin);
+        let directory = root.join("repos/a");
+        let address = format!("file://{}", origin.display());
+        // Первый адрес молчит до срока: второй клон начинается и кончается, пока первый ещё идёт.
+        let silent_server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hanging = format!("git://{}/x", silent_server.local_addr().unwrap());
+        let parent = directory.parent().unwrap();
+        let unfinished = || {
+            let entries = fs::read_dir(parent).into_iter().flatten().flatten();
+
+            entries.filter(|it| it.file_name() != "a").count()
+        };
+        std::thread::scope(|scope| {
+            let clones = [(); 2].map(|()| {
+                scope.spawn(|| clone(&directory, &[&hanging, &address], Duration::from_secs(4)))
+            });
+            let started_at = std::time::Instant::now();
+            while unfinished() < 2 {
+                assert!(
+                    started_at.elapsed() < Duration::from_secs(3),
+                    "каталог один"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            for clone in clones {
+                assert_eq!(clone.join().unwrap(), Ok(()));
+            }
+        });
+        assert!(is_clone_finished(&directory));
+        assert_eq!(unfinished(), 0, "остатков нет");
     }
 
     /// Названный порт https - тот же сервер, что и без порта: ни в ссылке, ни в адресе удалённого

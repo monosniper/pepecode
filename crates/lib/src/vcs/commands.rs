@@ -176,6 +176,30 @@ pub fn return_stash(stash: Option<&str>) -> GitArgs {
     stash.into_iter().fold(args, GitArgs::word)
 }
 
+/// Делает из отложенных правок `stash` с родителями `parents` такой же коммит с сообщением `title`;
+/// его хеш git печатает.
+pub fn copy_stash(stash: &str, parents: &[String], title: &str) -> GitArgs {
+    // Имя автора в настройках git бывает не задано, и сам `git stash` обходится без него.
+    let args = GitArgs::new("commit-tree").setting("user.name=PepeCode");
+    let args = args.setting("user.email=pepe@localhost");
+    let args = args.word(format!("{stash}^{{tree}}"));
+    let args = args.option("-m").word(title);
+
+    (parents.iter()).fold(args, |args, parent| args.option("-p").word(parent))
+}
+
+/// Записывает коммит `commit` с отложенными правками в `git stash` под заголовком `title`.
+pub fn store_stash(commit: &str, title: &str) -> GitArgs {
+    let args = GitArgs::new("stash").options(&["store", "-q", "-m"]);
+
+    args.word(title).word(commit)
+}
+
+/// Убирает запись `stash` из `git stash`.
+pub fn drop_stash(stash: &str) -> GitArgs {
+    GitArgs::new("stash").options(&["drop", "-q"]).word(stash)
+}
+
 /// Заводит ветку `name` на коммите `start`; с `switches` переходит на неё.
 pub fn create_branch(name: &str, start: &str, switches: bool) -> GitArgs {
     match switches {
