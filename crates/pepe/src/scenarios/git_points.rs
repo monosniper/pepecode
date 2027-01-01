@@ -130,6 +130,42 @@ fn changes_are_shown_since_the_point() {
     });
 }
 
+/// У изменений с точки сообщения нет: клавиши достаются списку, когда бы вкладку ни показали, а
+/// повторное Ctrl+K её закрывает.
+#[test]
+fn list_of_changes_since_the_point_takes_the_keys() {
+    both_after_a_point(|h| {
+        for file in ["b.txt", "a.txt"] {
+            h.open(file, false);
+            h.settle();
+            press(h, "Ctrl+K");
+            assert!(h.is_visible(&TAB));
+            press(h, "End");
+            press(h, "Enter");
+            let page = crate::diffs::view::diff_area(
+                (h.see::<crate::panes::view::ShownFiles>(&()).unwrap())
+                    .active()
+                    .unwrap()
+                    .clone(),
+            );
+            assert!(h.is_visible(&page), "Enter сравнивает файл из списка");
+        }
+        h.exec.send(crate::changes::msg::ChangesMsg::ShowMessage);
+        h.settle();
+        press(h, "Ctrl+K");
+        assert!(!h.is_visible(&TAB), "закрыта с первого раза");
+        press(h, "Ctrl+K");
+        press(h, "x");
+        click(h, ChangesSpot::Source);
+        press(h, "Enter");
+        let message = t(UiText::CommitMessage).to_owned();
+        assert!(
+            words(h, &TAB).contains(&message),
+            "набранное не ушло в сообщение"
+        );
+    });
+}
+
 #[test]
 fn everything_since_the_point_is_reverted() {
     both_after_a_point(|h| {

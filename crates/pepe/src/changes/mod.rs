@@ -309,7 +309,17 @@ impl Changes {
         }
     }
 
-    /// Открывает вкладку с курсором в сообщении; из него самого возвращает дерево файлов.
+    /// Часть вкладки, которой достаются клавиши, когда вкладку показывают: сообщение коммита, а у
+    /// изменений с точки его нет.
+    fn main_part(&self) -> Part {
+        match self.since_point {
+            Some(_) => Part::List,
+            None => Part::Message,
+        }
+    }
+
+    /// Открывает вкладку с курсором в сообщении, а у изменений с точки - в списке; повторно
+    /// возвращает дерево файлов.
     fn toggle(&mut self, cx: &mut Cx<Self>) {
         // У запроса на слияние свои изменения.
         if cx.read::<OpenedRequest>(&()).is_some() {
@@ -321,10 +331,10 @@ impl Changes {
         if let Some(tab) = self.tab.get(&()) {
             let has_focus = (cx.read::<crate::exec::view::Stack>(&()))
                 .is_some_and(|stack| stack.focused_area == tab::TAB);
-            if has_focus && tab.part == Part::Message {
+            if has_focus && tab.part == self.main_part() {
                 return self.close(cx);
             }
-            self.focus_part(Part::Message, cx);
+            self.focus_part(self.main_part(), cx);
             cx.send(FilesMsg::RaiseList(ComponentId::Changes));
 
             return cx.focus(tab::TAB);
@@ -338,10 +348,7 @@ impl Changes {
         let tab = Tab {
             rows,
             list: List::new(first_file.unwrap_or(0)),
-            part: match self.since_point {
-                Some(_) => Part::List,
-                None => Part::Message,
-            },
+            part: self.main_part(),
             message: message.unwrap_or_else(|| TextBox::new(self.prefix.clone())),
             message_scroll: RowScroll::default(),
         };
@@ -372,7 +379,7 @@ impl Component for Changes {
             ChangesMsg::Toggle => self.toggle(cx),
             ChangesMsg::ShowMessage => match self.tab.get(&()) {
                 Some(_) => {
-                    self.focus_part(Part::Message, cx);
+                    self.focus_part(self.main_part(), cx);
                     cx.focus(tab::TAB);
                 }
                 None => self.toggle(cx),
