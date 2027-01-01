@@ -143,10 +143,12 @@ impl Hints {
     pub(super) fn ask_signature(&mut self, trigger: SignatureTrigger, cx: &mut Cx<Self>) {
         let Some(position) = Self::caret_position(cx) else {
             cx.cancel(SIGNATURE_REQUEST);
+            self.signature_question = None;
             self.signature.remove(&(), cx);
 
             return;
         };
+        self.signature_question = Some((position.path.clone(), trigger.clone()));
         let question = ServerQuestion {
             path: position.path.clone(),
             revision: position.revision,
@@ -165,6 +167,7 @@ impl Hints {
         reply: Reply<ServerResponse>,
         cx: &mut Cx<Self>,
     ) {
+        self.signature_question = None;
         let Reply::Answered(response) = reply else {
             return;
         };
@@ -219,11 +222,24 @@ impl Hints {
             return;
         };
         let language = cx.read::<Text>(path).and_then(|text| text.language());
-        match typed_text.chars().last().filter(|_| language.is_some()) {
-            _ if is_shown => self.ask_signature(SignatureTrigger::Moved, cx),
-            Some(last_char) => self.ask_signature(SignatureTrigger::Typed(last_char), cx),
-            None => {}
-        }
+        let Some(last_char) = typed_text.chars().last().filter(|_| language.is_some()) else {
+            return;
+        };
+        // Новый вопрос отменяет прежний. Если на тот ещё не ответили, его причина остаётся: иначе
+        // буква, набранная сразу за скобкой, оставила бы вызов без подсказки.
+        let unanswered =
+            (self.signature_question.take()).filter(|(question_path, _)| question_path == path);
+        let trigger = match unanswered {
+            _ if is_shown => SignatureTrigger::Moved,
+            Some((_, SignatureTrigger::Manual)) => SignatureTrigger::Manual,
+            Some((_, SignatureTrigger::Typed(text))) => {
+                SignatureTrigger::Typed(format!("{text}{last_char}").into())
+            }
+            Some((_, SignatureTrigger::Moved)) | None => {
+                SignatureTrigger::Typed(last_char.to_string().into())
+            }
+        };
+        self.ask_signature(trigger, cx);
     }
 
     /// Если у видимой подсказки сменились курсор или текст, спрашивает её заново; если текст
@@ -238,6 +254,7 @@ impl Hints {
         };
         if cx.read::<Text>(path).is_none() {
             cx.cancel(SIGNATURE_REQUEST);
+            self.signature_question = None;
             self.signature.remove(&(), cx);
 
             return;

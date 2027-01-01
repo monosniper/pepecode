@@ -79,8 +79,8 @@ impl QuestionKind {
             QuestionKind::Format { .. } => !features.formats,
             QuestionKind::TypeHierarchy(_) => !features.hierarchy,
             QuestionKind::Signature(trigger, _) => match (&features.signature, trigger) {
-                (Some(trigger_characters), SignatureTrigger::Typed(character))
-                    if !trigger_characters.contains(character) =>
+                (Some(trigger_characters), SignatureTrigger::Typed(typed_text))
+                    if !typed_text.contains(&trigger_characters[..]) =>
                 {
                     return Some(NoAnswerReason::NotTrigger);
                 }

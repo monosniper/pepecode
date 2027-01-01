@@ -213,6 +213,34 @@ fn line_is_moved_while_the_overloads_are_shown() {
     });
 }
 
+/// Набирают быстрее, чем отвечает сервер: вызов, начатый скобкой или Ctrl+P, не остаётся без
+/// подсказки, а буквы без вызова сервер не спрашивают.
+#[test]
+fn letters_typed_before_the_answer_do_not_lose_the_signature() {
+    for call in ["(", "Ctrl+P"] {
+        in_both_orders(PHP_FILES, |h| {
+            open_php_at(h, 7);
+            h.type_in("a");
+            h.settle();
+            assert!(h.take_requests("textDocument/signatureHelp").is_empty());
+            match call {
+                "(" => h.type_in("("),
+                keys => h.key(keys),
+            }
+            h.type_in("$");
+            h.type_in("b");
+            h.settle();
+            assert_eq!(h.signature_hint(), "f($a) 1 из 2", "{call}");
+            h.key("Esc");
+            h.take_requests("textDocument/signatureHelp");
+            h.type_in("c");
+            h.settle();
+            assert!(h.take_requests("textDocument/signatureHelp").is_empty());
+            assert_eq!(h.signature_hint(), "", "закрытая не возвращается");
+        });
+    }
+}
+
 /// Когда перегрузка одна, стрелки двигают курсор в тексте, а не листают подсказку.
 #[test]
 fn one_overload_leaves_the_arrows_to_the_text() {

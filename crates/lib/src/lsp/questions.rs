@@ -1,5 +1,7 @@
 //! Вопросы серверу о местах в коде и о параметрах вызова.
 
+use std::sync::Arc;
+
 use lsp_types::{
     GotoDefinitionResponse, SignatureHelpContext, SignatureHelpTriggerKind,
     request::{GotoDefinition, References},
@@ -33,8 +35,9 @@ pub fn parse_locations(method: LocationKind, result: Value) -> Option<GotoDefini
 pub enum SignatureTrigger {
     /// Пользователь вызвал подсказку сам: Ctrl+P.
     Manual,
-    /// Набран символ, на который сервер просит спрашивать о параметрах.
-    Typed(char),
+    /// Набран символ, на который сервер просит спрашивать о параметрах. Если набирают быстрее, чем
+    /// он отвечает, здесь всё, о чём ответа ещё нет.
+    Typed(Arc<str>),
     /// Подсказка уже видна, а курсор или текст изменились.
     Moved,
 }
@@ -44,11 +47,14 @@ impl SignatureTrigger {
     pub fn context(&self) -> SignatureHelpContext {
         let (trigger_kind, trigger_character) = match self {
             SignatureTrigger::Manual => (SignatureHelpTriggerKind::INVOKED, None),
-            SignatureTrigger::Typed(char) => (
+            SignatureTrigger::Typed(text) if text.chars().count() == 1 => (
                 SignatureHelpTriggerKind::TRIGGER_CHARACTER,
-                Some(char.to_string()),
+                Some(text.to_string()),
             ),
-            SignatureTrigger::Moved => (SignatureHelpTriggerKind::CONTENT_CHANGE, None),
+            // За нужным символом набраны другие: он уже не у курсора.
+            SignatureTrigger::Typed(_) | SignatureTrigger::Moved => {
+                (SignatureHelpTriggerKind::CONTENT_CHANGE, None)
+            }
         };
 
         SignatureHelpContext {

@@ -24,6 +24,7 @@ use pepe_lib::{
         hover_names::HoverName,
     },
     lang::syntax::Language,
+    lsp::SignatureTrigger,
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle, parts::Painter},
@@ -91,6 +92,8 @@ pub struct Hints {
     /// Окошко подсказки о слове и замечания; когда оно есть, решает `update_card`.
     card: TrackedMap<HoverCardAnchor>,
     signature: TrackedMap<SignatureState>,
+    /// Файл и причина вопроса о параметрах, на который ещё нет ответа.
+    signature_question: Option<(PathBuf, SignatureTrigger)>,
     /// Последнее значение настройки подсказок в коде.
     inlay_setting: Option<bool>,
     inlay_hints: TrackedMap<InlayState>,
