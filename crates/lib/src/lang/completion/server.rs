@@ -24,12 +24,22 @@ pub fn items(result: Option<CompletionResponse>) -> Vec<Candidate> {
     list.into_iter().map(item).collect()
 }
 
+/// Считает, сколько символов за курсором заменяет каждый вариант `items` ответа, который пришёл,
+/// когда курсор стоял на символе `column` строки `line`. Набор у курсора этого числа не меняет.
+pub fn measure_tails(items: &mut [Candidate], line: &str, column: usize) {
+    for item in items {
+        let end = item.to.map_or(0, |units| lsp::column(line, units));
+        item.tail = end.saturating_sub(column);
+    }
+}
+
 fn item(item: CompletionItem) -> Candidate {
-    // Правка вставки: диапазон замены или пара "вставить/заменить" - от начала вставки.
+    // Правка вставки: диапазон замены или пара "вставить/заменить" с общим началом. Вариант
+    // заменяет слово целиком, поэтому конец - у замены.
     let (edit, range) = match &item.text_edit {
         Some(CompletionTextEdit::Edit(edit)) => (Some(&edit.new_text), Some(edit.range)),
         Some(CompletionTextEdit::InsertAndReplace(edit)) => {
-            (Some(&edit.new_text), Some(edit.insert))
+            (Some(&edit.new_text), Some(edit.replace))
         }
         None => (None, None),
     };
@@ -39,6 +49,7 @@ fn item(item: CompletionItem) -> Candidate {
         _ => (template.to_owned(), None),
     };
     let start_column = range.map(|range| lsp::utf16_position(range.start).column);
+    let end_column = range.map(|range| lsp::utf16_position(range.end).column);
     let edits = (item.additional_text_edits.into_iter().flatten())
         .filter_map(|edit| {
             let (start, end) = (
@@ -75,6 +86,8 @@ fn item(item: CompletionItem) -> Candidate {
         text: insert_text,
         caret,
         from: start_column,
+        to: end_column,
+        tail: 0,
         keyword: kind == Some(CompletionItemKind::KEYWORD),
         phrase: false,
         kind,
@@ -283,5 +296,10 @@ mod tests {
             (candidates[1].from, candidates[1].hint.as_str()),
             (Some(5), "fn sort(&mut self)")
         );
+        let mut candidates = candidates;
+        // Курсор за шестым символом; второй символ - суррогатная пара.
+        measure_tails(&mut candidates, "a😀 x foo-bar", 5);
+        let tails: Vec<usize> = candidates.iter().map(|it| it.tail).collect();
+        assert_eq!(tails, [0, 3]);
     }
 }

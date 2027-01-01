@@ -102,8 +102,11 @@ pub fn insertion(
     {
         word_start.column -= 1;
     }
-    // Вариант заменяет слово целиком: и набранное начало, и хвост справа от курсора.
-    let word_end = word_end(&line, position.column);
+    // Вариант заменяет слово целиком: и набранное начало, и хвост справа от курсора. Сервер знает
+    // имена, где слово редактора кончается раньше: `foo-bar` в строке.
+    let word_end = (word_end(&line, position.column))
+        .max(position.column + candidate.tail)
+        .min(line.chars().count());
     // Пробел после ключевого слова заменяет уже стоящий за словом, и курсор встаёт за ним.
     let next = line.chars().nth(word_end);
     let text = match needs_space(candidate, next) {
@@ -164,6 +167,8 @@ mod tests {
             text: word.into(),
             caret,
             from: None,
+            to: None,
+            tail: 0,
             keyword: true,
             phrase: false,
             kind: None,
@@ -213,5 +218,51 @@ mod tests {
         // Шаблон `return $0;`.
         let template = with_keyword(("return ;", Some((7, 7))), "re", 2).0;
         assert_eq!(template, "return ;");
+    }
+
+    /// Имя с дефисом сервер заменяет целиком, где бы в нём ни стоял курсор.
+    #[test]
+    fn whole_name_known_to_the_server_is_replaced() {
+        let directory = TempDir::new("insert-tail");
+        let path = directory.join("a.ts");
+        let inserted = |line: &str, column, tail| {
+            std::fs::write(&path, line).unwrap();
+            let mut editor = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
+            let candidate = Candidate {
+                label: "foo-bar-baz".into(),
+                hint: String::new(),
+                filter: "foo-bar-baz".into(),
+                text: "foo-bar-baz".into(),
+                caret: None,
+                from: Some(3),
+                to: None,
+                tail,
+                keyword: false,
+                phrase: false,
+                kind: None,
+                edits: Vec::new(),
+            };
+            let candidates = CandidateList {
+                file: path.clone(),
+                line: 0,
+                start: 3,
+                items: Vec::new(),
+            };
+            let position = TextPosition { line: 0, column };
+            let snapshot = editor.take_snapshot();
+            let insertion = insertion(&snapshot, position, &candidates, &candidate);
+            let Some(Ok(insertion)) = insertion else {
+                panic!("вставки нет");
+            };
+            editor.apply(pepe_core::Command::Replace(insertion.all));
+
+            editor.take_snapshot().text()
+        };
+        assert_eq!(inserted("x '-foo-bar-baz'", 7, 8), "x 'foo-bar-baz'");
+        assert_eq!(inserted("x 'foo-bar-baz'", 6, 8), "x 'foo-bar-baz'");
+        // Сервер назвал меньше, чем слово редактора: заменяется слово.
+        assert_eq!(inserted("x 'foobar'", 6, 0), "x 'foo-bar-baz'");
+        // Строку за это время укоротили.
+        assert_eq!(inserted("x 'foo", 6, 8), "x 'foo-bar-baz");
     }
 }

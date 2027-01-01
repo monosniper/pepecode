@@ -157,6 +157,8 @@ mod tests {
                 text: label.to_string(),
                 caret: None,
                 from: None,
+                to: None,
+                tail: 0,
                 keyword: false,
                 phrase: false,
                 kind: None,

@@ -169,6 +169,8 @@ fn local_candidate(text: String, is_phrase: bool) -> Candidate {
         text,
         caret: None,
         from: None,
+        to: None,
+        tail: 0,
         keyword: is_phrase,
         phrase: is_phrase,
         kind: None,

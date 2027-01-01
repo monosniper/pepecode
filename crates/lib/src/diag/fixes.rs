@@ -19,7 +19,8 @@ pub struct Fix {
 }
 
 /// Отбирает быстрые исправления из ответа сервера: действия вида `quickfix` и его подвидов, которые
-/// сервер не отключил. Команды без действия и прочие виды отбрасываются.
+/// сервер не отключил. Прочие виды и то, что делает только команда, отбрасываются: команд сервера
+/// редактор не исполняет.
 pub fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
     let fix = |action: CodeActionOrCommand| {
         let CodeActionOrCommand::CodeAction(action) = action else {
@@ -30,7 +31,11 @@ pub fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
             .and_then(|kind| kind.strip_prefix(CodeActionKind::QUICKFIX.as_str()))
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
 
-        (is_quick_fix && action.disabled.is_none()).then(|| Fix {
+        // Правок, которых в действии ещё нет, сервер досылает по его данным.
+        let is_command_only =
+            action.command.is_some() && action.edit.is_none() && action.data.is_none();
+
+        (is_quick_fix && !is_command_only && action.disabled.is_none()).then(|| Fix {
             title: action.title.clone(),
             action,
         })
@@ -98,7 +103,7 @@ mod tests {
     }
 
     /// В ответе `CodeAction` и `Command` идут вперемешку. Показываются все исправления вида
-    /// `quickfix` и его подвидов при любом коде замечания, а команды, другие виды, действия без
+    /// `quickfix` и его подвидов при любом коде замечания, а команды, в том числе в обёртке действия, другие виды, действия без
     /// вида и отключённые - нет.
     #[test]
     fn every_quick_fix_of_the_server_is_offered() {
@@ -113,10 +118,17 @@ mod tests {
             action("Remove unused", "quickfix.unused", "", json!([])),
             action("Not a fix", "quickfixes", "", json!([])),
             {"title": "No kind"},
+            {"title": "Install types", "kind": "quickfix",
+             "command": {"title": "", "command": "server.install"}},
+            {"title": "Resolved later", "kind": "quickfix", "data": 1,
+             "command": {"title": "", "command": "server.count"}},
             disabled,
         ]);
         let titles: Vec<String> = actions(answer).into_iter().map(|it| it.title).collect();
-        assert_eq!(titles, ["Add import", "Fix type", "Remove unused"]);
+        assert_eq!(
+            titles,
+            ["Add import", "Fix type", "Remove unused", "Resolved later"]
+        );
         assert!(actions(Value::Null).is_empty());
     }
 }

@@ -14,7 +14,7 @@ use pepe_lib::{
         completion::{
             Candidate, CandidateList,
             insert::{Insertion, insertion},
-            position_after_text,
+            position_after_text, server,
             typed::{is_member_access, kind_of, narrow, summary, typing},
             words::{self, PHRASE, PhraseCache},
         },
@@ -305,9 +305,12 @@ impl Completion {
             {
                 let server_answer = Arc::try_unwrap(answer.answer)
                     .unwrap_or_else(|server_answer| (*server_answer).clone());
-                let ServerAnswer::Completions(items) = server_answer else {
+                let ServerAnswer::Completions(mut items) = server_answer else {
                     return;
                 };
+                let position = caret.position;
+                let line = text.snapshot.line(position.line);
+                server::measure_tails(&mut items, &line, position.column);
 
                 items
             }
