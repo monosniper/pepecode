@@ -176,8 +176,8 @@ pub fn is_table(path: &Path) -> bool {
         .is_some_and(|extension| ["csv", "tsv"].contains(&extension.to_ascii_lowercase().as_str()))
 }
 
-/// Разделитель колонок: тот из символов `,`, `;`, `|` и табуляции, который чаще встречается в
-/// строке вне кавычек.
+/// Разделитель колонок: тот из символов `,`, `;`, табуляции и `|`, который чаще встречается в
+/// строке вне кавычек, а из встреченных поровну - первый по этому порядку.
 fn separator(line: &str) -> char {
     let separators: Vec<char> = (CellReader::new(&SEPARATORS, false).signs(line))
         .filter(|(_, kind)| *kind == Sign::Separator)
@@ -190,7 +190,7 @@ fn separator(line: &str) -> char {
             .count()
     };
 
-    (SEPARATORS.into_iter())
+    (SEPARATORS.into_iter().rev())
         .max_by_key(|&sign| count_unquoted(sign))
         .filter(|&sign| count_unquoted(sign) > 0)
         .unwrap_or(',')
@@ -214,6 +214,8 @@ mod tests {
         assert_eq!(separator("a;\"x,y,z\""), ';');
         assert_eq!(separator("a\tb\tc"), '\t');
         assert_eq!(separator("одно"), ',');
+        assert_eq!(separator("name,price|usd"), ',');
+        assert_eq!(separator("a|b\tc"), '\t');
     }
 
     #[test]
