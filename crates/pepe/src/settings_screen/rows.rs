@@ -508,7 +508,7 @@ pub(super) fn script(command: &str) -> Option<String> {
 
 /// Скрипт простой команды из слов `words`.
 fn script_of(words: &[String]) -> Option<String> {
-    let program = words.first()?.rsplit('/').next()?;
+    let name = |word: &String| word.rsplit('/').next().unwrap_or_default().to_owned();
     let is_script = |word: &str| {
         let is_setting = word.starts_with('-') || word.contains('=');
 
@@ -516,14 +516,11 @@ fn script_of(words: &[String]) -> Option<String> {
     };
     // Слово за ключом `-c` оболочки - ещё одна команда, если оболочке не назван файл. Сама оболочка
     // бывает и не первым словом: `timeout 60 bash -c`.
-    let shell_index = (words.iter())
-        .position(|word| shell::is_shell(word.rsplit('/').next().unwrap_or_default()));
-    if let Some(shell_index) = shell_index {
-        let arguments = &words[shell_index + 1..];
-        let mut flags = arguments.iter().take_while(|word| !is_script(word));
-        if let Some(index) = flags.position(|word| shell::is_command_flag(word)) {
-            return script(arguments.get(index + 1)?);
-        }
+    let shell_index = (words.iter()).position(|word| shell::is_shell(&name(word)));
+    if let Some(shell_index) = shell_index
+        && let Some(command) = shell::nested_command(&words[shell_index + 1..])
+    {
+        return script(command);
     }
     // За ключом `--имя` без знака равенства и за `-c` стоит его значение.
     let is_value = |index: usize| {
@@ -534,12 +531,17 @@ fn script_of(words: &[String]) -> Option<String> {
     };
     let mut indexes = 0..words.len();
     let index = indexes.find(|&index| is_script(&words[index]) && !is_value(index));
-    // Ключ `--имя` бывает и без значения: тогда за ним стоит сам скрипт.
+    // Ключ `--имя` бывает и без значения: тогда за ним стоит сам скрипт. Исполняет его программа,
+    // которая, как и оболочка, бывает не первой.
     let after_flags = || {
+        let is_interpreter = |word: &String| INTERPRETERS.contains(&&*name(word));
+        let program_index = (shell_index.into_iter())
+            .chain(words.iter().position(is_interpreter))
+            .min()?;
         let is_word = |index: &usize| !words[*index].starts_with('-');
-        let first_word = (1..words.len()).find(is_word)?;
+        let first_word = (program_index + 1..words.len()).find(is_word)?;
 
-        (INTERPRETERS.contains(&program) && is_script(&words[first_word])).then_some(first_word)
+        is_script(&words[first_word]).then_some(first_word)
     };
 
     index.or_else(after_flags).map(|index| words[index].clone())
@@ -967,6 +969,10 @@ mod tests {
                 r#"nice /bin/sh -c 'python3 "мой путь/check.py" {files}'"#,
                 "мой путь/check.py",
             ),
+            ("timeout 60 node --no-warnings lint.js", "lint.js"),
+            ("NODE_ENV=test node --no-warnings lint.js", "lint.js"),
+            ("bash --login check.sh", "check.sh"),
+            ("bash -ce 'php check.php'", "check.php"),
             (
                 "vendor/bin/phpstan -c phpstan.php --a b.sh; sh end.sh",
                 "end.sh",

@@ -18,7 +18,25 @@ const NOT_STARTED: RangeInclusive<i32> = 126..=127;
 const KILLED: RangeInclusive<i32> = 129..=159;
 
 /// Программы, которые выполняют команду за ключом `-c`.
-const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
+const SHELLS: [&str; 12] = [
+    "sh", "bash", "dash", "zsh", "ksh", "ksh93", "mksh", "lksh", "oksh", "ash", "yash", "posh",
+];
+
+/// Длинные ключи bash, которые пишут и с одним дефисом: буквы в них - не отдельные ключи.
+const LONG_FLAGS: [&str; 10] = [
+    "debugger",
+    "init-file",
+    "login",
+    "noediting",
+    "noprofile",
+    "norc",
+    "posix",
+    "rcfile",
+    "restricted",
+    "verbose",
+];
+/// Те из них, за которыми стоит значение.
+const FILE_FLAGS: [&str; 2] = ["init-file", "rcfile"];
 
 /// Образец своей проверки кода.
 pub const CHECK_SAMPLE: Option<ScriptSample> = Some(ScriptSample {
@@ -33,9 +51,58 @@ pub fn is_shell(name: &str) -> bool {
     SHELLS.contains(&name)
 }
 
-/// Стоит ли за ключом `word` оболочки ещё одна команда. Ключи бывают слитными: `-ec`.
-pub fn is_command_flag(word: &str) -> bool {
-    word.starts_with('-') && !word.starts_with("--") && word.ends_with('c')
+/// Разбор слов за именем оболочки: стоит ли дальше ещё одна команда. Её задаёт ключ `-c`, в том
+/// числе слитный с другими (`-ec`, `-ceu`), а сама она - первое слово после всех ключей.
+#[derive(Debug, Default)]
+struct ShellFlags {
+    has_command: bool,
+    /// Сколько следующих слов - значения прочитанных ключей.
+    value_count: usize,
+    /// Дальше ключей нет.
+    is_finished: bool,
+    /// Первое слово после ключей прочитано.
+    has_operand: bool,
+}
+
+impl ShellFlags {
+    /// Команда ли следующее слово, если оно не ключ.
+    fn is_command_next(&self) -> bool {
+        self.has_command && self.value_count == 0 && !self.has_operand
+    }
+
+    fn is_flag(&self, word: &str) -> bool {
+        !self.is_finished && word.len() > 1 && word.starts_with(['-', '+'])
+    }
+
+    fn read(&mut self, word: &str) {
+        if self.value_count > 0 {
+            self.value_count -= 1;
+        } else if !self.is_flag(word) {
+            (self.is_finished, self.has_operand) = (true, true);
+        } else if word == "--" {
+            self.is_finished = true;
+        } else if let Some(name) = (word.strip_prefix("--"))
+            .or_else(|| word.get(1..).filter(|name| LONG_FLAGS.contains(name)))
+        {
+            self.value_count = usize::from(FILE_FLAGS.contains(&name));
+        } else {
+            self.has_command |= word.starts_with('-') && word.contains('c');
+            self.value_count = word.matches(['o', 'O']).count();
+        }
+    }
+}
+
+/// Команда среди слов `arguments` за именем оболочки; `None` - оболочка исполняет файл или ввод.
+pub fn nested_command(arguments: &[String]) -> Option<&str> {
+    let mut flags = ShellFlags::default();
+    for word in arguments {
+        if flags.is_command_next() && !flags.is_flag(word) {
+            return Some(word);
+        }
+        flags.read(word);
+    }
+
+    None
 }
 
 /// Программа и аргументы, которые выполняют команду оболочки `command`.

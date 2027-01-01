@@ -3,6 +3,8 @@
 
 use std::{ffi::OsString, path::Path};
 
+use super::ShellFlags;
+
 /// Что окружает место в команде, от внешнего к внутреннему.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Context {
@@ -40,11 +42,10 @@ pub fn with_paths(command: &str, placeholder: &str, paths: &[&Path]) -> OsString
 #[derive(Debug, Default)]
 struct Reader {
     contexts: Vec<Context>,
-    /// Начатое и предыдущее слова нынешней простой команды.
+    /// Начатое слово нынешней простой команды.
     word: Option<String>,
-    last_word: String,
-    /// Была ли среди слов оболочка: `timeout 60 bash -c`.
-    has_shell: bool,
+    /// Слова за оболочкой, если она была среди слов команды: `timeout 60 bash -c`.
+    shell_flags: Option<ShellFlags>,
 }
 
 impl Reader {
@@ -139,8 +140,9 @@ impl Reader {
             self.word_text()
                 .push(if quote == Context::Double { '"' } else { '\'' });
         } else {
-            let is_command_flag = crate::platform::shell::is_command_flag(&self.last_word);
-            let is_script = self.word.is_none() && self.has_shell && is_command_flag;
+            let is_command_next =
+                (self.shell_flags.as_ref()).is_some_and(ShellFlags::is_command_next);
+            let is_script = self.word.is_none() && is_command_next;
             // Слово в кавычках есть, даже если оно пустое.
             self.word_text();
             self.contexts.push(quote);
@@ -158,15 +160,17 @@ impl Reader {
     fn end_word(&mut self) {
         if let Some(word) = self.word.take() {
             let name = word.rsplit('/').next().unwrap_or_default();
-            self.has_shell |= super::is_shell(name);
-            self.last_word = word;
+            if super::is_shell(name) {
+                self.shell_flags = Some(ShellFlags::default());
+            } else if let Some(flags) = &mut self.shell_flags {
+                flags.read(&word);
+            }
         }
     }
 
     fn start_command(&mut self) {
         self.word = None;
-        self.last_word.clear();
-        self.has_shell = false;
+        self.shell_flags = None;
     }
 }
 
@@ -276,6 +280,11 @@ mod tests {
             "sh -c \"printf %s \\\"{files}\\\"\"",
             "sh -c 'printf %s \"{files}\"'",
             "nice '/bin/sh' -ec \"true; printf %s {files}\" && true",
+            "sh -ce 'printf %s {files}'",
+            "sh -c -e 'printf %s {files}'",
+            "sh -ceo noglob 'printf %s {files}'",
+            "sh -c -- 'printf %s {files}'",
+            "sh -e -o noglob -c \"printf %s {files}\"",
             "printf %s \"$(printf %s {files})\"",
             "printf %s \"$(printf %s \"{files}\")\"",
             "printf %s \"`printf %s {files}`\"",
@@ -292,6 +301,32 @@ mod tests {
                     "{command}"
                 );
             }
+        }
+    }
+
+    /// Вложенная команда узнаётся у любой оболочки; слова за ней и за файлом - не команды.
+    #[test]
+    fn nested_command_is_escaped_in_every_shell() {
+        let path = Path::new("/p/$(echo ran).sql");
+        let nested = |shell: &str| format!("{shell} -c 'cat '\\''/p/$(echo ran).sql'\\'''");
+        for shell in [
+            "ash",
+            "mksh",
+            "/bin/ksh93",
+            "yash",
+            "bash -norc",
+            "bash --rcfile c",
+        ] {
+            let command = format!("{shell} -c 'cat {{files}}'");
+            assert_eq!(*with_paths(&command, "{files}", &[path]), *nested(shell));
+        }
+        for command in [
+            "bash x.sh -c '{files}'",
+            "sh -c true '{files}'",
+            "bash -norc '{files}'",
+        ] {
+            let plain = command.replace("{files}", "/p/$(echo ran).sql");
+            assert_eq!(*with_paths(command, "{files}", &[path]), *plain);
         }
     }
 

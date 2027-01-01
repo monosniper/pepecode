@@ -24,7 +24,9 @@ fn unsupported() -> io::Error {
 }
 
 /// Менеджер пакетов; здесь ставить программы средствами системы нечем.
-pub const PACKAGE_MANAGER: Option<&str> = None;
+pub fn package_manager() -> Option<&'static str> {
+    None
+}
 
 pub fn package_of(_: &str) -> Option<&'static str> {
     None
@@ -76,8 +78,8 @@ pub mod shell {
         false
     }
 
-    pub fn is_command_flag(_: &str) -> bool {
-        false
+    pub fn nested_command(_: &[String]) -> Option<&str> {
+        None
     }
 
     pub fn with_paths(command: &str, _: &str, _: &[&Path]) -> OsString {
