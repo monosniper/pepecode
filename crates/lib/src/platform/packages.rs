@@ -1,5 +1,5 @@
 //! Как поставить программу средствами системы. Менеджер пакетов и имена его пакетов знает
-//! реализация системы (`PACKAGE_MANAGER`, `package_of`, `install_command`).
+//! реализация системы (`package_manager`, `package_of`, `install_command`).
 
 use super::system;
 use crate::text::{Phrase, shown};
@@ -26,7 +26,7 @@ impl PackageName {
 
 /// Пакет этой системы из имён `names`; `None` - у её менеджера такого нет, или нет самого менеджера.
 pub fn system_package(names: &[PackageName]) -> Option<&str> {
-    package_for(names, system::PACKAGE_MANAGER)
+    package_for(names, system::package_manager())
 }
 
 fn package_for<'a>(names: &'a [PackageName], manager: Option<&str>) -> Option<&'a str> {

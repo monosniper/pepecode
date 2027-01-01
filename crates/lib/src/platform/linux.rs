@@ -24,7 +24,7 @@ use std::{
 
 pub use clipboard::SystemClipboard;
 pub use file_dialogs::{choose_folder, choose_program, choose_save_path};
-pub use packages::{PACKAGE_MANAGER, install_command, package_installer, package_of};
+pub use packages::{install_command, package_installer, package_manager, package_of};
 use rustix::{
     fs::{
         Access, CWD, OFlags, RenameFlags, XattrFlags, access, fgetxattr, fgetxattr_query,

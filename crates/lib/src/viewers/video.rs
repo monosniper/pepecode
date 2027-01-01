@@ -121,6 +121,8 @@ mod tests {
         let programs = crate::infra::util::TempDir::new("video-programs");
         let nice = crate::infra::process::tool("nice", Path::new("")).unwrap();
         crate::platform::symlink(nice, programs.join("nice")).unwrap();
+        // Пакет называют только там, где есть чем его поставить.
+        write_program(&programs.join("apt"), "exit 1");
         if !crate::infra::util::is_rerun(&format!("PATH={}", programs.display()), name) {
             return;
         }

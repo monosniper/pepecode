@@ -679,6 +679,8 @@ mod tests {
             &programs.join("7z"),
             "printf '\\nархив повреждён\\n' >&2\nexit 2",
         );
+        // Пакет называют только там, где есть чем его поставить.
+        write_program(&programs.join("apt"), "exit 1");
         let prefix = format!("PATH={}", programs.display());
         if !crate::infra::util::is_rerun(&prefix, name) {
             return;
