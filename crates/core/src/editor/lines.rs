@@ -118,8 +118,8 @@ impl Editor {
             let (start, end) = (index(self, line, start), index(self, line, end));
             match lengths.filter(|_| uncomments) {
                 Some((open, close)) => {
-                    self.edit(end - close..end, "", false);
-                    self.edit(start..start + open, "", false);
+                    self.remove(end - close..end);
+                    self.remove(start..start + open);
                 }
                 None => {
                     if let Some(close) = marks.close {
@@ -220,7 +220,12 @@ impl Editor {
                 .map_or((0, 0), |grapheme| (grapheme.next(), grapheme.end));
             let spaces = " ".repeat(width - kept_width);
             let start = self.buffer.index(TextPosition { line, column: 0 });
-            if self.edit(start + kept_end..start + indent.len(), &spaces, false) {
+            let removed = start + kept_end..start + indent.len();
+            let is_changed = match spaces.is_empty() {
+                true => !removed.is_empty() && self.remove(removed),
+                false => self.edit(removed, &spaces, false),
+            };
+            if is_changed {
                 indents.push((line, indent.len(), kept_end + spaces.len()));
             }
         }
@@ -338,7 +343,7 @@ impl Editor {
         };
         // Первой идёт правка ближе к концу: место другой она не сдвигает.
         if down {
-            self.remove_lines(removed.clone());
+            self.remove(removed.clone());
         }
         self.edit(
             inserted..inserted,
@@ -346,7 +351,7 @@ impl Editor {
             false,
         );
         if !down {
-            self.remove_lines(removed);
+            self.remove(removed);
         }
         let block_len = (block.1 - block.0 + 1) as isize;
         let neighbour_len = (neighbour.1 - neighbour.0 + 1) as isize;
@@ -362,16 +367,6 @@ impl Editor {
         }
 
         block_offset
-    }
-
-    /// Убирает символы `range`. Одиночные `\r` и `\n` по краям остаются двумя переводами строки.
-    fn remove_lines(&mut self, range: Range<usize>) {
-        let rope = &self.buffer.text;
-        let is_joined = range.start > 0
-            && range.end < rope.len_chars()
-            && (rope.char(range.start - 1), rope.char(range.end)) == ('\r', '\n');
-
-        self.edit(range, if is_joined { "\n" } else { "" }, false);
     }
 }
 

@@ -76,7 +76,10 @@ impl Editor {
             column: self.buffer.line_len(last_line),
         });
         let copied_text = self.buffer.text.slice(lines_start..lines_end).to_string();
-        let inserted_text = format!("{}{copied_text}", self.buffer.line_break);
+        let inserted_text = self.separate_line_breaks(
+            format!("{}{copied_text}", self.buffer.line_break),
+            lines_end..lines_end,
+        );
         let (position, anchor) = (self.caret_position, self.anchor);
         if !self.edit(lines_end..lines_end, &inserted_text, false) {
             return false;
@@ -108,7 +111,7 @@ impl Editor {
                 (self.buffer.index(end)..self.buffer.len_chars(), line - 1)
             }
         };
-        if !self.edit(range, "", false) {
+        if !self.remove(range) {
             return false;
         }
         let position = TextPosition {
@@ -162,6 +165,18 @@ impl Editor {
         self.edit(range, "", false)
     }
 
+    /// Убирает символы `range`. Одиночные `\r` и `\n` по краям остаются двумя переводами строки: новый
+    /// перевод сливается с `\r` вместо `\n`.
+    pub(super) fn remove(&mut self, range: Range<usize>) -> bool {
+        let rope = &self.buffer.text;
+        let is_joined = !range.is_empty()
+            && range.start > 0
+            && range.end < rope.len_chars()
+            && (rope.char(range.start - 1), rope.char(range.end)) == ('\r', '\n');
+
+        self.edit(range, if is_joined { "\n" } else { "" }, false)
+    }
+
     /// См. `Command::Replace`.
     pub(super) fn replace(&mut self, edits: Vec<(TextPosition, TextPosition, String)>) -> bool {
         let mut is_changed = false;
@@ -184,7 +199,7 @@ impl Editor {
     }
 
     /// См. `Command::ReplaceElsewhere`. Возвращает символ, который должен остаться вверху экрана, и
-    /// долю его ряда: ряды посчитаны ещё для прежнего текста. `None` - ничего не изменилось.
+    /// сколько рядов верх стоит ниже его ряда: ряды посчитаны ещё для прежнего текста. `None` - ничего не изменилось.
     pub(super) fn replace_elsewhere(
         &mut self,
         edits: Vec<(TextPosition, TextPosition, String)>,
@@ -196,6 +211,7 @@ impl Editor {
         );
         // Область просмотра тоже остаётся на своём тексте.
         let (top_position, row_part) = self.top_position();
+        let rows_below = self.top_tall_row() as f64 + row_part;
         let mut top = char_index(self, top_position);
         // Места идут с конца текста к началу, поэтому правка сдвигает только то, что стоит за ней.
         let replaced_ranges: Vec<_> = (edits.iter())
@@ -231,7 +247,7 @@ impl Editor {
         (self.caret_position, self.anchor) =
             (self.buffer.position(position), self.buffer.position(anchor));
 
-        Some((top, row_part))
+        Some((top, rows_below))
     }
 
     /// Готовит `text` к вставке на место `range`: приводит переводы строк к принятому в файле, а на
@@ -249,8 +265,8 @@ impl Editor {
         self.separate_line_breaks(text, range)
     }
 
-    /// Дополняет вставляемый на место `range` текст так, чтобы `\r` и `\n` на его краях не слились
-    /// с одиночным соседним переводом строки.
+    /// Дополняет вставляемый на место `range` текст так, чтобы `\r` и `\n` на
+    /// его краях не слились с одиночным соседним переводом строки.
     pub(super) fn separate_line_breaks(&self, mut text: String, range: Range<usize>) -> String {
         let rope = &self.buffer.text;
         let previous_char = range.start.checked_sub(1).map(|index| rope.char(index));
@@ -867,5 +883,47 @@ mod tests {
         editor.apply(Command::Type("я".into()));
 
         assert_eq!(editor.top(), 0.0);
+    }
+
+    /// Одиночные `\r` и `\n` по краям убранного остаются двумя переводами строки, а вставленное под
+    /// одиночным `\r` с ним не сливается.
+    #[test]
+    fn duplicate_and_removal_do_not_merge_lone_line_breaks() {
+        let run = |file_text: &str, (line, column), command| {
+            let mut editor = Editor::new(buffer("lone-breaks", file_text));
+            place(&mut editor, line, column, false);
+            assert!(editor.apply(command), "{file_text:?}");
+            let caret_position = editor.caret_position();
+            let result = text(&editor);
+            editor.apply(Command::Undo);
+            assert_eq!(text(&editor), file_text);
+
+            (result, (caret_position.line, caret_position.column))
+        };
+        let duplicated = run("a\nb\r", (2, 0), Command::Duplicate);
+        assert_eq!(duplicated, ("a\nb\r\r\n".to_owned(), (3, 0)));
+        let cut = run("a\rb\n\nc", (1, 1), Command::CutLine);
+        assert_eq!(cut, ("a\r\n\nc".to_owned(), (1, 0)));
+        let mut editor = Editor::new(buffer("lone-indent", "a\r  \nc"));
+        place(&mut editor, 1, 2, false);
+        assert!(editor.apply(Command::Unindent));
+        assert_eq!(text(&editor), "a\r\n\nc");
+        assert_eq!(editor.caret_position(), TextPosition { line: 1, column: 0 });
+    }
+
+    /// Верх экрана стоит внутри высокой строки: правка выше него ряда не меняет.
+    #[test]
+    fn amend_above_the_view_keeps_its_row_in_a_tall_line() {
+        let mut editor = Editor::new(buffer("amend-tall", "0\n1\n2\n3\n4\n5"));
+        editor.apply(Command::FoldTall {
+            head: 1,
+            last: 3,
+            rows: 4,
+        });
+        editor.apply(Command::Scroll(3.5));
+        let start = TextPosition { line: 0, column: 0 };
+        let edits = vec![(start, start, "new\n".to_owned())];
+        assert!(editor.apply(Command::ReplaceElsewhere(edits)));
+        assert_eq!(editor.top(), 4.5);
     }
 }

@@ -618,16 +618,22 @@ impl Editor {
         });
     }
 
+    /// На сколько рядов верх области просмотра ниже места, которое называет `top_position`: ряды
+    /// высокой строки и пустые под строкой с местами текста не связаны. Ноль - верх стоит на тексте.
+    pub(super) fn top_tall_row(&self) -> usize {
+        let row = self.top.floor() as usize;
+        let line = self.line_at(row);
+        let row_in_line = row.saturating_sub(self.row_of(line));
+        let has_text = !self.is_tall(line) && row_in_line <= self.breaks(line).len();
+
+        if has_text { 0 } else { row_in_line }
+    }
+
     /// Меняет ряды и ставит верх области просмотра на прежнее место текста, а если его строку при
     /// этом свернули - на строку, под которой она скрыта. Возвращает ответ `change`.
     pub(super) fn keep_top<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
         let (top_position, row_part) = self.top_position();
-        // Ряды высокой строки и пустые под строкой с местами текста не связаны: верх остаётся на том
-        // же расстоянии от строки.
-        let line = top_position.line;
-        let row_in_line = (self.top.floor() as usize).saturating_sub(self.row_of(line));
-        let has_text = !self.is_tall(line) && row_in_line <= self.breaks(line).len();
-        let tall_row = if has_text { 0 } else { row_in_line };
+        let (line, tall_row) = (top_position.line, self.top_tall_row());
         let result = change(self);
         let top = match self.is_hidden(line) {
             true => self.row_of(line) as f64,
