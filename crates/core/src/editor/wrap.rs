@@ -618,29 +618,35 @@ impl Editor {
         });
     }
 
-    /// На сколько рядов верх области просмотра ниже места, которое называет `top_position`: ряды
-    /// высокой строки и пустые под строкой с местами текста не связаны. Ноль - верх стоит на
-    /// тексте.
-    pub(super) fn top_tall_row(&self) -> usize {
-        let row = self.top.floor() as usize;
-        let line = self.line_at(row);
-        let row_in_line = row.saturating_sub(self.row_of(line));
-        let has_text = !self.is_tall(line) && row_in_line <= self.breaks(line).len();
+    /// Место текста, за которое держится верх области просмотра, и на сколько рядов верх ниже него.
+    /// Ряды высокой строки и пустые с местами текста не связаны: первые считаются от начала строки,
+    /// а пустые - от её последнего ряда, потому что стоят под текстом, сколько бы рядов он ни
+    /// занял. Над первой строкой файла верх выше своего места, и число отрицательное.
+    pub(super) fn top_anchor(&self) -> (TextPosition, f64) {
+        let (top_position, _) = self.top_position();
+        let line = top_position.line;
+        let last_text_row = self.row_of(line) + self.breaks(line).len();
+        let position = match self.is_tall(line) || self.top.floor() as usize <= last_text_row {
+            true => top_position,
+            false => TextPosition {
+                line,
+                column: self.buffer.line_len(line),
+            },
+        };
 
-        if has_text { 0 } else { row_in_line }
+        (position, self.top - self.row_at(position) as f64)
     }
 
     /// Меняет ряды и ставит верх области просмотра на прежнее место текста, а если его строку при
     /// этом свернули - на строку, под которой она скрыта. Возвращает ответ `change`.
     pub(super) fn keep_top<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
-        let (top_position, row_part) = self.top_position();
-        let (line, tall_row) = (top_position.line, self.top_tall_row());
+        let (position, rows_below) = self.top_anchor();
         let result = change(self);
-        let top = match self.is_hidden(line) {
-            true => self.row_of(line) as f64,
-            false => (self.row_at(top_position) + tall_row) as f64 + row_part,
+        let top = match self.is_hidden(position.line) {
+            true => self.row_of(position.line) as f64,
+            false => self.row_at(position) as f64 + rows_below,
         };
-        self.top = top.min((self.rows() - 1) as f64);
+        self.top = top.clamp(0.0, (self.rows() - 1) as f64);
 
         result
     }
@@ -777,7 +783,7 @@ impl Editor {
 mod tests {
     use std::collections::HashSet;
 
-    use super::super::{Command, Motion};
+    use super::super::{Command, Gap, Motion};
     use super::*;
     use crate::{TAB_WIDTH, buffer::tests::buffer};
 
@@ -1098,6 +1104,66 @@ mod tests {
         assert_eq!(editor.top(), 3.5);
         assert!(!editor.apply(Command::Wrap(20)));
         assert!(!editor.apply(Command::ScrollSideways(3.0)));
+    }
+
+    /// Верх экрана на пустых рядах остаётся на том же пустом ряду, сколько бы рядов ни заняла
+    /// строка над ними.
+    #[test]
+    fn view_keeps_its_empty_row_when_the_width_changes() {
+        let mut editor = wrapped("aaaa bbbb cccc dddd eeee ffff\nx\ny", 5);
+        let gap = |next_line| Gap { next_line, rows: 8 };
+        editor.apply(Command::Gaps(vec![gap(1)]));
+        // Посреди четвёртого пустого ряда под строкой.
+        let empty_row = |editor: &Editor| editor.breaks(0).len() as f64 + 4.5;
+        let old_top = empty_row(&editor);
+        editor.apply(Command::Scroll(old_top));
+        editor.apply(Command::Wrap(15));
+        assert!(editor.top() < old_top, "рядов у строки стало меньше");
+        assert_eq!(editor.top(), empty_row(&editor));
+        editor.apply(Command::Wrap(5));
+        assert_eq!(editor.top(), old_top);
+        // Пустые ряды над первой строкой от её рядов не зависят.
+        editor.apply(Command::Gaps(vec![gap(0)]));
+        editor.apply(Command::Scroll(3.0 - editor.top()));
+        editor.apply(Command::Wrap(15));
+        assert_eq!(editor.top(), 3.0);
+    }
+
+    /// Курсор стоит на строке с прежними разрывами: когда готовы все, стрелка вниз ведёт в ту же
+    /// ячейку экрана. Цель, оставшаяся от длинной строки, при этом не теряется.
+    #[test]
+    fn arrow_goes_straight_after_the_whole_text_is_wrapped() {
+        const LINE: usize = 30_000;
+        let place = |editor: &mut Editor, line, column| {
+            editor.apply(Command::SetCaret {
+                caret_position: TextPosition { line, column },
+                select: false,
+            });
+        };
+        let mut editor = wrapped(&large_text(), 12);
+        editor.apply(Command::WrapVisible { width: 8, rows: 40 });
+        // "раз два три четыре пять": при ширине 12 курсор в первом ряду, при 8 - во втором.
+        place(&mut editor, LINE, 10);
+        let old_column = editor.row_column(editor.caret_position());
+        assert!(finish(&mut editor));
+        let column = editor.row_column(editor.caret_position());
+        assert_ne!(column, old_column);
+        assert_eq!(editor.goal_column, column);
+
+        // Из четвёртой ячейки строки "abc" на строку " -": её ряды не меняются.
+        editor.apply(Command::WrapVisible {
+            width: 12,
+            rows: 40,
+        });
+        place(&mut editor, LINE + 9, 3);
+        editor.apply(Command::Move {
+            motion: Motion::Lines(1),
+            select: false,
+        });
+        let goal_column = editor.goal_column;
+        assert_ne!(goal_column, editor.row_column(editor.caret_position()));
+        assert!(finish(&mut editor));
+        assert_eq!(editor.goal_column, goal_column);
     }
 
     /// Большой текст, где длинные и короткие строки идут вперемешку.

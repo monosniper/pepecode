@@ -502,16 +502,12 @@ mod tests {
     fn separators_inside_a_line_do_not_lose_its_text() {
         let text = "אב\u{2029}גד\u{85}x";
         let placed_graphemes = place(text, TAB_WIDTH, Direction::LeftToRight);
-        assert_eq!(placed_graphemes.len(), 7);
-        let mut left_cells: Vec<u32> = (placed_graphemes.iter().filter(|it| it.width > 0))
-            .map(|it| it.left)
+        let places: Vec<(u32, u32)> = placed_graphemes
+            .iter()
+            .map(|it| (it.left, it.width))
             .collect();
-        left_cells.sort_unstable();
-        left_cells.dedup();
-        assert_eq!(
-            left_cells.len(),
-            placed_graphemes.iter().filter(|it| it.width > 0).count()
-        );
+        let cells = [1, 0, 2, 4, 3, 5, 6];
+        assert_eq!(places, cells.map(|left| (left, 1)));
         assert_eq!(place("", TAB_WIDTH, Direction::RightToLeft), []);
     }
 

@@ -474,7 +474,7 @@ impl Editor {
                 | Command::ReplaceElsewhere(_)
         );
         let mut is_paired = false;
-        // Символ, который остаётся вверху экрана, и доля его ряда.
+        // Символ, за который держится верх экрана, и на сколько рядов верх ниже него.
         let mut kept_top = None;
         // Отмена, возврат и замены могут править где угодно.
         let edits_anywhere = matches!(
@@ -515,7 +515,9 @@ impl Editor {
 
                 return is_changed;
             }
-            Command::FinishWrap(wrapped_lines) => return self.finish_wrap(wrapped_lines),
+            Command::FinishWrap(wrapped_lines) => {
+                return self.move_goal_columns(|editor| editor.finish_wrap(wrapped_lines));
+            }
             Command::SetIndentation(indentation) => {
                 let is_changed = self.set_indentation(indentation);
                 self.refresh_goal_columns();
@@ -692,8 +694,8 @@ impl Editor {
         });
         self.shift_gaps(old_revision);
         self.rewrap();
-        if let Some((index, row_part)) = kept_top {
-            self.top = self.row_at(self.buffer.position(index)) as f64 + row_part;
+        if let Some((index, rows_below)) = kept_top {
+            self.top = (self.row_at(self.buffer.position(index)) as f64 + rows_below).max(0.0);
         }
         if !keeps_goal_column {
             self.refresh_goal_columns();
@@ -719,6 +721,25 @@ impl Editor {
             caret.goal_column = goal_column;
         }
         self.goal_column = goal_columns.next().unwrap_or(0);
+    }
+
+    /// Меняет ряды, не трогая текста. У курсора, который от этого оказался в другой ячейке своего
+    /// ряда, цель теперь она, а у остальных - прежняя. Возвращает ответ `change`.
+    fn move_goal_columns<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        let positions: Vec<TextPosition> = self.carets().map(|caret| caret.position).collect();
+        let old_columns = self.row_columns(&positions);
+        let result = change(self);
+        let columns = self.row_columns(&positions);
+        let goal_columns = (self.other_carets.iter_mut())
+            .map(|caret| &mut caret.goal_column)
+            .chain([&mut self.goal_column]);
+        for (goal_column, (old, new)) in goal_columns.zip(old_columns.into_iter().zip(columns)) {
+            if old != new {
+                *goal_column = new;
+            }
+        }
+
+        result
     }
 
     /// Снимает выделение и ставит курсор на символ с номером `index`.

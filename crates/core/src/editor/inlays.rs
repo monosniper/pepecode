@@ -59,18 +59,7 @@ impl Editor {
         changed_lines.retain(|&line| {
             inlays_on_line(&old_inlays, line) != inlays_on_line(&self.inlays, line)
         });
-        let positions: Vec<TextPosition> = self.carets().map(|caret| caret.position).collect();
-        let old_columns = self.row_columns(&positions);
-        self.rewrap_lines(&changed_lines);
-        let columns = self.row_columns(&positions);
-        let goal_columns = (self.other_carets.iter_mut())
-            .map(|caret| &mut caret.goal_column)
-            .chain([&mut self.goal_column]);
-        for (goal_column, (old, new)) in goal_columns.zip(old_columns.into_iter().zip(columns)) {
-            if old != new {
-                *goal_column = new;
-            }
-        }
+        self.move_goal_columns(|editor| editor.rewrap_lines(&changed_lines));
 
         true
     }

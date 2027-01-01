@@ -785,8 +785,11 @@ mod tests {
         editor.apply(Command::Type("1".into()));
         // Свёртка переносит курсор на первую строку свёрнутого, и буква там - уже другая правка.
         editor.apply(Command::Fold(0, 2));
+        let first_edit = text(&editor);
+        assert_ne!(first_edit, "fn a() {\n    x\n}\n");
         editor.apply(Command::Type("2".into()));
         editor.apply(Command::Undo);
+        assert_eq!(text(&editor), first_edit);
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "fn a() {\n    x\n}\n");
     }

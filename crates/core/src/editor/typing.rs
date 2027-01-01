@@ -198,9 +198,9 @@ impl Editor {
         is_changed
     }
 
-    /// См. `Command::ReplaceElsewhere`. Возвращает символ, который должен остаться вверху экрана, и
-    /// сколько рядов верх стоит ниже его ряда: ряды посчитаны ещё для прежнего текста. `None` -
-    /// ничего не изменилось.
+    /// См. `Command::ReplaceElsewhere`. Возвращает символ, за который держится верх экрана, и на
+    /// сколько рядов верх ниже него: ряды посчитаны ещё для прежнего текста. `None` - ничего не
+    /// изменилось.
     pub(super) fn replace_elsewhere(
         &mut self,
         edits: Vec<(TextPosition, TextPosition, String)>,
@@ -211,8 +211,7 @@ impl Editor {
             char_index(self, self.anchor),
         );
         // Область просмотра тоже остаётся на своём тексте.
-        let (top_position, row_part) = self.top_position();
-        let rows_below = self.top_tall_row() as f64 + row_part;
+        let (top_position, rows_below) = self.top_anchor();
         let mut top = char_index(self, top_position);
         // Места идут с конца текста к началу, поэтому правка сдвигает только то, что стоит за ней.
         let replaced_ranges: Vec<_> = (edits.iter())
@@ -492,7 +491,7 @@ mod tests {
     use crate::CaretRange;
     use crate::buffer::Buffer;
     use crate::buffer::tests::buffer;
-    use crate::{IndentStyle, IndentationLayer};
+    use crate::{Gap, IndentStyle, IndentationLayer};
 
     #[test]
     fn every_typed_letter_changes_the_revision() {
@@ -926,5 +925,28 @@ mod tests {
         let edits = vec![(start, start, "new\n".to_owned())];
         assert!(editor.apply(Command::ReplaceElsewhere(edits)));
         assert_eq!(editor.top(), 4.5);
+    }
+
+    /// Верх экрана стоит на пустых рядах под перенесённой строкой: правка самой строки меняет число
+    /// её рядов, а верх остаётся на тех же пустых.
+    #[test]
+    fn amend_keeps_the_view_on_empty_rows_under_the_amended_line() {
+        let mut editor = Editor::new(buffer("amend-gap", "aaaa bbbb cccc\nx"));
+        editor.apply(Command::Wrap(5));
+        let gap = Gap {
+            next_line: 1,
+            rows: 6,
+        };
+        editor.apply(Command::Gaps(vec![gap]));
+        let old_breaks = editor.breaks(0).len();
+        editor.apply(Command::Scroll(old_breaks as f64 + 3.5));
+        let (start, end) = (
+            TextPosition { line: 0, column: 0 },
+            TextPosition { line: 0, column: 5 },
+        );
+        assert!(editor.apply(Command::ReplaceElsewhere(vec![(start, end, String::new())])));
+        let breaks = editor.breaks(0).len();
+        assert!(breaks < old_breaks, "{breaks}");
+        assert_eq!(editor.top(), breaks as f64 + 3.5);
     }
 }
