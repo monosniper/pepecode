@@ -183,7 +183,15 @@ impl Nav {
         else {
             return;
         };
-        if let Some((_, address)) = link_at(&text.snapshot, position) {
+        // Курсор стоит между символами: за последним знаком адреса он ещё у этого адреса.
+        let previous = TextPosition {
+            column: position.column.saturating_sub(1),
+            ..position
+        };
+        let link = [position, previous]
+            .iter()
+            .find_map(|&place| link_at(&text.snapshot, place));
+        if let Some((_, address)) = link {
             cx.tell(UiText::OpenLink, Phrase::Opening(shown(&address)));
             let query = Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
             return cx.query(query, NavMsg::Browsed);

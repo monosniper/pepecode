@@ -401,6 +401,12 @@ fn address_in_the_text_is_a_link_at_once_and_ctrl_b_opens_it() {
         h.key("Ctrl+B");
         h.settle();
         assert_eq!(h.browsed_links(), ["https://example.com/x"]);
+        for (column, expected) in [(4, 1), (25, 1), (3, 0)] {
+            place_caret(h, "a.md", 0, column);
+            h.key("Ctrl+B");
+            h.settle();
+            assert_eq!(h.browsed_links().len(), expected, "курсор у {column}");
+        }
         assert!(h.take_requests(DEFINITION).is_empty());
     });
 }
@@ -729,7 +735,7 @@ fn signs_wait_for_a_fresh_outline_when_the_edits_are_unknown() {
         let text = format!("\n\n\n{}", h.text("h/a.rs"));
         answer_outlines(h, 3);
         h.rewrite("h/a.rs", &text);
-        h.watched(&["h/a.rs"]);
+        h.watched_as(&[("h/a.rs", false)]);
         h.work();
         assert_eq!(method_icons(h, "h/a.rs"), []);
         // После сброса `Nav` составляет значки всех текстов заново.

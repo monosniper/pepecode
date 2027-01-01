@@ -118,6 +118,22 @@ impl ListScroll {
         }
     }
 
+    /// Видна ли строка `row` целиком там, где строки остановятся.
+    fn is_shown(&self, row: usize, rows: Rows) -> bool {
+        let ((row_top, row_bottom), viewport_height) = rows.row_span(row);
+
+        row_top >= self.position && row_bottom <= self.position + viewport_height
+    }
+
+    /// Строк стало меньше: место за последней - её место. Начатая прокрутка туда, где строки ещё
+    /// есть, продолжается.
+    fn stay_within(&mut self, rows: Rows, now: Instant) {
+        if self.position > rows.max_top() {
+            self.scroll_by(0.0, rows, now);
+            self.position = rows.max_top();
+        }
+    }
+
     /// Сдвигает строки на `distance` сразу и прерывает плавную прокрутку.
     pub fn scroll_by(&mut self, distance: f64, rows: Rows, now: Instant) {
         let target = self.scroll.drawn_position(self.position, now) + distance;
@@ -244,6 +260,16 @@ impl List {
     /// нарисованную тогда показывает `show`.
     pub fn select_without_scroll(&mut self, row: usize) {
         self.selected = row;
+    }
+
+    /// Строки `old_rows` сменились на `rows`, и выбрана теперь `row`. Список остаётся, где был, а если
+    /// выбранную было видно, она видна и теперь.
+    pub fn replace_rows(&mut self, row: usize, (old_rows, rows): (Rows, Rows), now: Instant) {
+        if self.scroll.is_shown(self.selected, old_rows) {
+            return self.select(row, rows, now);
+        }
+        self.selected = row.min(rows.counts().0.saturating_sub(1));
+        self.scroll.stay_within(rows, now);
     }
 
     pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {

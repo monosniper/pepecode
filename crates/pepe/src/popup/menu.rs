@@ -239,17 +239,14 @@ impl Menu {
         self.list = List::default();
     }
 
-    /// Заменяет строки меню. Если это те же строки, а сменился только их вид, список стоит на
-    /// месте. Иначе выбранной остаётся строка с тем же местом в файле, а если её больше
-    /// нет - строка с тем же номером.
+    /// Заменяет строки меню; прокрученный список стоит на месте. Выбранной остаётся строка с тем же
+    /// местом в файле, а если её больше нет - строка с тем же номером.
     pub(super) fn replace_items(&mut self, items: Vec<Item>, page: usize, now: Instant) {
         let is_same_place = |(old, new): (&Item, &Item)| old.location == new.location;
         let are_same_rows =
             self.items.len() == items.len() && self.items.iter().zip(&items).all(is_same_place);
-        let (list, old_rows) = (
-            std::mem::take(&mut self.list),
-            Arc::clone(&self.visible_items),
-        );
+        let (row_range, old_rows) = (self.rows(page), Arc::clone(&self.visible_items));
+        let list = std::mem::take(&mut self.list);
         let selected = list.selected();
         let location = (self.visible_items.get(selected))
             .and_then(|row| self.items[row.item].location.clone());
@@ -257,8 +254,8 @@ impl Menu {
         self.refilter();
         let item_indices =
             |rows: &[VisibleItem]| rows.iter().map(|row| row.item).collect::<Vec<_>>();
+        self.list = list;
         if are_same_rows && item_indices(&old_rows) == item_indices(&self.visible_items) {
-            self.list = list;
             return;
         }
         let is_same_location =
@@ -267,7 +264,8 @@ impl Menu {
             .is_some()
             .then(|| self.visible_items.iter().position(is_same_location));
         let row = same_row.flatten().unwrap_or(selected);
-        self.list.select(row, self.rows(page), now);
+        let rows = (row_range, self.rows(page));
+        self.list.replace_rows(row, rows, now);
     }
 
     /// Скрывает использования вида `bit` или показывает их снова.
@@ -490,11 +488,11 @@ mod tests {
         (0..count).map(item).collect()
     }
 
-    /// У строк меню сменился только вид: прокрученный список стоит на месте. Пропала строка -
-    /// выбранная остаётся видна.
+    /// Прокрученный список стоит на месте, сменился ли у строк только вид или их самих стало другое
+    /// число. Выбранная строка, которую было видно, видна и дальше.
     #[test]
     #[expect(clippy::disallowed_methods, reason = "часы тестов")]
-    fn rows_that_look_different_do_not_move_the_list() {
+    fn new_rows_do_not_move_the_list() {
         let (now, page) = (Instant::now(), 5);
         let request = MenuRequest {
             cause: None,
@@ -516,6 +514,17 @@ mod tests {
         menu.replace_items(items(40, "б"), page, now);
         assert_eq!((menu.list.top(), menu.list.selected()), (top, 0));
         menu.replace_items(items(39, "б"), page, now);
-        assert_eq!(menu.list.top(), 0.0);
+        assert_eq!((menu.list.top(), menu.list.selected()), (top, 0));
+        // Место строк за концом короткого списка - его конец.
+        menu.replace_items(items(page + 2, "б"), page, now);
+        assert_eq!((menu.list.top(), menu.list.selected()), (2.0, 0));
+
+        menu.list.select(page + 1, menu.rows(page), now);
+        let mut later_items = items(40, "б");
+        later_items.rotate_right(20);
+        menu.replace_items(later_items, page, now);
+        let (top, selected) = (menu.list.top(), menu.list.selected());
+        assert_eq!(selected, page + 21, "то же место в файле");
+        assert!((top..top + page as f64).contains(&(selected as f64)));
     }
 }
