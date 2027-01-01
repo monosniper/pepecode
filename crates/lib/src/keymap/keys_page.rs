@@ -482,12 +482,21 @@ impl<F: SearchInput> KeysPage<F> {
                 return None;
             }
             ShortcutCheck::Collision(conflicting_actions) => {
-                for &conflicting_action in &conflicting_actions {
+                // Сочетание по умолчанию соперник теряет сам и только там, где оно понадобилось, а
+                // строка в файле отняла бы его во всех контекстах и после сброса не вернула.
+                let assigned_actions =
+                    (conflicting_actions.iter()).filter(|action| keymap.is_assigned(**action));
+                for &conflicting_action in assigned_actions {
                     let remaining_shortcuts: Vec<Shortcut> =
                         (keymap.shortcuts(conflicting_action).into_iter())
                             .filter(|other_shortcut| !freed_shortcuts.contains(other_shortcut))
                             .collect();
-                    values.push(own_value(keymap, conflicting_action, remaining_shortcuts));
+                    values.push(own_value(
+                        keymap,
+                        conflicting_action,
+                        remaining_shortcuts,
+                        &[],
+                    ));
                 }
                 let shortcuts: Vec<String> =
                     freed_shortcuts.iter().map(ToString::to_string).collect();
@@ -503,11 +512,16 @@ impl<F: SearchInput> KeysPage<F> {
             true => (format!("key.{}", action.id()), None),
             false => {
                 let mut shortcuts = keymap.shortcuts(action);
+                // Плашка этого же сочетания бывает и на другом месте: там оно действовало не везде.
+                let old_slot = shortcuts.iter().position(|&it| it == shortcut);
                 match shortcuts.get_mut(record.slot) {
                     Some(assigned) => *assigned = shortcut,
                     None => shortcuts.push(shortcut),
                 }
-                own_value(keymap, action, shortcuts)
+                if let Some(old_slot) = old_slot.filter(|&slot| slot != record.slot) {
+                    shortcuts.remove(old_slot);
+                }
+                own_value(keymap, action, shortcuts, &freed_shortcuts)
             }
         });
         self.popup = None;
@@ -523,21 +537,24 @@ pub fn without(keymap: &Bindings, action: KeyAction, slot: usize) -> Values {
         shortcuts.remove(slot);
     }
 
-    vec![own_value(keymap, action, shortcuts)]
+    vec![own_value(keymap, action, shortcuts, &[])]
 }
 
 /// Значение для файла настроек с теми из `shortcuts`, которые не отданы другому действию. Действие
 /// теряет сочетание только в контекстах соперника, а в файле список один на все контексты: с
-/// отданным сочетанием строка была бы отвергнута целиком.
+/// отданным сочетанием строка была бы отвергнута целиком. `freed_shortcuts` соперники отдают вместе
+/// с этой записью.
 fn own_value(
     keymap: &Bindings,
     action: KeyAction,
     mut shortcuts: Vec<Shortcut>,
+    freed_shortcuts: &[Shortcut],
 ) -> (String, Option<String>) {
     let table = keymap.table();
     let current_shortcuts = keymap.shortcuts(action);
     shortcuts.retain(|shortcut| {
         !current_shortcuts.contains(shortcut)
+            || freed_shortcuts.contains(shortcut)
             || holders_in(&table, keymap, action, &[*shortcut]).is_empty()
     });
 
@@ -842,6 +859,49 @@ mod tests {
         let (settings, problems) = parse(&crate::config::settings::set(text, key, value));
         assert_eq!(problems, Vec::<Wording>::new());
         assert_eq!(settings.keymap.shortcuts(action), [new_shortcut]);
+    }
+
+    /// Сочетание по умолчанию отдано в редакторе другому действию: в дереве оно остаётся, сброс
+    /// нового действия возвращает его и в редакторе, а записать его заново можно прямо на плашку.
+    #[test]
+    fn default_shortcut_is_taken_only_where_it_is_needed() {
+        let (action, rival) = (KeyAction::EditDuplicate, KeyAction::EditSelectAll);
+        let in_context = |keymap: &Bindings, context| keymap.find(ctrl(b'A'), &[context]);
+        let confirm = |keymap: &Bindings, action, slot| {
+            let mut page: KeysPage = KeysPage::default();
+            page.open(action, None, None);
+            page.record_at(slot);
+            page.record_input(RecordedInput::Shortcut(ctrl(b'A')));
+            let verdict = page.verdict(keymap);
+            let (values, notice) = page.confirm(keymap).expect("сочетание назначено");
+
+            (verdict, values, notice.unwrap().to_string())
+        };
+        let (verdict, values, notice) = confirm(&Bindings::default(), action, 0);
+        assert_eq!(verdict, Some(ShortcutCheck::Collision(vec![rival])));
+        assert_eq!(notice, "Ctrl+A снято с \"Выделить всё\"");
+        let assigned = ("key.edit.duplicate".to_owned(), Some("Ctrl+A".to_owned()));
+        assert_eq!(values, [assigned]);
+
+        let text = "key.edit.duplicate = Ctrl+A\n";
+        let (settings, _) = parse(text);
+        let keymap = &settings.keymap;
+        assert_eq!(in_context(keymap, Context::Editor), Some(action));
+        assert_eq!(in_context(keymap, Context::Tree), Some(rival));
+        for slot in [0, 1] {
+            let (verdict, values, _) = confirm(keymap, rival, slot);
+            assert_eq!(verdict, Some(ShortcutCheck::Collision(vec![action])));
+            let text = (values.iter()).fold(text.to_owned(), |text, (key, value)| match value {
+                Some(value) => crate::config::settings::set(&text, key, value),
+                None => crate::config::settings::unset(&text, key),
+            });
+            let (settings, problems) = parse(&text);
+            assert_eq!(problems, Vec::<Wording>::new());
+            assert_eq!(settings.keymap.shortcuts(rival), [ctrl(b'A')]);
+            for context in [Context::Editor, Context::Tree] {
+                assert_eq!(in_context(&settings.keymap, context), Some(rival));
+            }
+        }
     }
 
     /// Оба сочетания по умолчанию отданы другим действиям: одно согласие возвращает оба.

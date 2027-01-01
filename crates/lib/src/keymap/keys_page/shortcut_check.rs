@@ -33,10 +33,14 @@ pub fn verdict(
     let Some(row) = changeable(action) else {
         return forbidden(BindError::NotChangeable(action));
     };
-    let mut shortcuts = keymap.shortcuts(action);
-    if shortcuts.contains(&shortcut) {
+    let table = keymap.table();
+    // В части контекстов действия сочетание бывает отдано другому: назначить его заново можно.
+    let is_assigned_in =
+        |context| keymap::exact_in(&table, shortcut, context).is_some_and(|it| it == action);
+    if !row.contexts.is_empty() && row.contexts.iter().all(|&context| is_assigned_in(context)) {
         return ShortcutCheck::AlreadyAssigned;
     }
+    let mut shortcuts = keymap.shortcuts(action);
     match shortcuts.get_mut(slot) {
         Some(assigned) => *assigned = shortcut,
         None => shortcuts.push(shortcut),
@@ -46,7 +50,6 @@ pub fn verdict(
         Err(BindError::Collision { .. }) | Ok(()) => {}
         Err(error) => return forbidden(error),
     }
-    let table = keymap.table();
     let others: Vec<_> = (table.iter())
         .filter(|binding| binding.shortcut == shortcut && binding.act != action)
         .collect();
