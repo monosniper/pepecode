@@ -598,6 +598,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             }
         }
         Phrase::SaveBeforeBranch(save) => save_first(f, &save, "before switching branches"),
+        Phrase::SaveBeforeGit(save) => save_first(f, &save, "before this action"),
         Phrase::SaveBeforeProject(save) => save_first(f, &save, "before switching projects"),
         Phrase::ServerNotInstalled(name) => write!(f, "Language server {name} not installed"),
         Phrase::ServerNeeds(program) => {
@@ -712,6 +713,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "The file is over {kilobytes} KB: no preview available.")
         }
         Phrase::SplitTo(width) => write!(f, "· double-click for {width}"),
+        Phrase::ReplaceBeyondList(count) => write!(
+            f,
+            "The list shows only the first {count} lines. Every match will be replaced, also in the \
+             files that are not listed. To choose the files, narrow the search scope."
+        ),
         Phrase::ShownFirst(count) => write!(f, "showing the first {count}"),
         Phrase::ReadFailed(path) => {
             write!(f, "{path}: can't be read, reading stopped with an error")

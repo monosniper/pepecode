@@ -45,8 +45,12 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::FindInFolder => "Find in Directory…",
         UiText::ReplaceInFolder => "Replace in Directory…",
         UiText::ReplaceAll => "Replace All",
+        UiText::ReplaceBeyondListTitle => "Replace Beyond the List?",
         UiText::ReplaceRow => "Replace",
         UiText::ChangedMeanwhile => "changed during the replacement",
+        UiText::UncertainEncoding => {
+            "the encoding is a guess and may be wrong: open the file, check it and replace there"
+        }
         UiText::NoOpenFiles => "No open files",
         UiText::RecentProjects => "Recent projects",
         UiText::NoMatchesTitle => "No results",
@@ -769,6 +773,9 @@ done
         UiText::WorkPushing => "Pushing",
         UiText::WorkFetching => "Fetching",
         UiText::WorkMerging => "Merging",
+        UiText::WorkAborting => "Aborting the operation",
+        UiText::WorkPicking => "Cherry-picking",
+        UiText::WorkReverting => "Reverting the commit",
         UiText::FinishOperation => "finish or abort the git operation in progress first",
         UiText::ServerCommitsTitle => "New Commits on the Server",
         UiText::Dismiss => "Cancel",
@@ -886,7 +893,7 @@ done
         UiText::ManualPoint => "made by hand",
         UiText::AcceptedPoint => "changes accepted",
         UiText::BeforeRevertAll => "before \"Revert All\"",
-        UiText::BeforeAbort => "before the merge was aborted",
+        UiText::BeforeAbort => "before the operation was aborted",
         UiText::ChangesAccepted => "Changes accepted: they are now counted from a new point",
         UiText::RevertAllTitle => "Revert everything since the point?",
         UiText::RevertAll => "Revert All",

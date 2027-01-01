@@ -461,6 +461,8 @@ pub enum Phrase {
     SaveBeforeProject(Arc<str>),
     /// Отказ сменить ветку: сочетание сохранения; пустое, если его нет.
     SaveBeforeBranch(Arc<str>),
+    /// Git берёт файлы с диска: правок, которых там нет, он не увидит.
+    SaveBeforeGit(Arc<str>),
     ServerNotInstalled(Arc<str>),
     ServerNeeds(Arc<str>),
     BadServerFolder(Arc<str>),
@@ -531,6 +533,8 @@ pub enum Phrase {
     },
     PreviewTooBig(usize),
     SplitTo(f32),
+    /// Сколько строк найденного в списке, который до конца не дошёл.
+    ReplaceBeyondList(usize),
     ShownFirst(usize),
     ReadFailed(Arc<str>),
     Unencodable(Arc<str>, char),

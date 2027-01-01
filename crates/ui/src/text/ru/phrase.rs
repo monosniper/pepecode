@@ -630,6 +630,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             }
         }
         Phrase::SaveBeforeBranch(save) => save_first(f, &save, "перед сменой ветки"),
+        Phrase::SaveBeforeGit(save) => save_first(f, &save, "перед этим действием"),
         Phrase::SaveBeforeProject(save) => save_first(f, &save, "перед сменой проекта"),
         Phrase::ServerNotInstalled(name) => write!(f, "языковой сервер {name} не установлен"),
         Phrase::ServerNeeds(program) => {
@@ -748,6 +749,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "Файл больше {kilobytes} КБ: предпросмотр не строится.")
         }
         Phrase::SplitTo(width) => write!(f, "· двойной щелчок - {width}"),
+        Phrase::ReplaceBeyondList(count) => write!(
+            f,
+            "В списке только первые {count} строк. Замена изменит все найденные места, и в файлах, \
+             которых в нём нет. Чтобы выбирать файлы, сузьте область поиска."
+        ),
         Phrase::ShownFirst(count) => write!(f, "показаны первые {count}"),
         Phrase::ReadFailed(path) => {
             write!(f, "{path}: файл не прочитан, чтение остановилось с ошибкой")

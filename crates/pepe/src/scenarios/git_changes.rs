@@ -751,7 +751,7 @@ fn unsaved_file_beyond_the_list_stops_the_staging() {
         h.settle();
         assert_eq!(staged(h), 0);
         let save = h.exec.views().style().keys.get(KeyAction::FileSave);
-        let refusal = Phrase::SaveBeforeBranch(save.into()).to_string();
+        let refusal = Phrase::SaveBeforeGit(save.into()).to_string();
         assert_eq!(h.notice().map(|(text, _)| text), Some(&*refusal));
         h.open(&hidden, false);
         press(h, "Ctrl+S");

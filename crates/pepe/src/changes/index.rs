@@ -278,7 +278,7 @@ impl Changes {
     fn tell_unsaved(has_unsaved: bool, cx: &mut Cx<Self>) -> bool {
         if has_unsaved {
             let save = cx.style().keys.get(KeyAction::FileSave);
-            cx.tell(UiText::Changes, Phrase::SaveBeforeBranch(shown(save)));
+            cx.tell(UiText::Changes, Phrase::SaveBeforeGit(shown(save)));
         }
 
         has_unsaved

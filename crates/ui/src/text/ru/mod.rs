@@ -45,8 +45,12 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::FindInFolder => "Найти в директории…",
         UiText::ReplaceInFolder => "Заменить в директории…",
         UiText::ReplaceAll => "Заменить все",
+        UiText::ReplaceBeyondListTitle => "Заменить и там, где не видно?",
         UiText::ReplaceRow => "Замена",
         UiText::ChangedMeanwhile => "изменён во время замены",
+        UiText::UncertainEncoding => {
+            "кодировка угадана и может быть неверной: откройте файл, проверьте её и замените в нём"
+        }
         UiText::NoOpenFiles => "Нет открытых файлов",
         UiText::RecentProjects => "Недавние проекты",
         UiText::NoMatchesTitle => "Нет совпадений",
@@ -770,6 +774,9 @@ done
         UiText::WorkPushing => "Отправка",
         UiText::WorkFetching => "Загрузка с сервера",
         UiText::WorkMerging => "Слияние",
+        UiText::WorkAborting => "Прерывание операции",
+        UiText::WorkPicking => "Перенос коммита",
+        UiText::WorkReverting => "Отмена коммита",
         UiText::FinishOperation => "сначала закончите или прервите начатую операцию git",
         UiText::ServerCommitsTitle => "Новые коммиты на сервере",
         UiText::Dismiss => "Отмена",
@@ -887,7 +894,7 @@ done
         UiText::ManualPoint => "поставлена вручную",
         UiText::AcceptedPoint => "изменения приняты",
         UiText::BeforeRevertAll => "перед \"Откатить всё\"",
-        UiText::BeforeAbort => "перед прерыванием слияния",
+        UiText::BeforeAbort => "перед прерыванием операции",
         UiText::ChangesAccepted => "Изменения приняты: дальше они считаются от новой точки",
         UiText::RevertAllTitle => "Откатить всё с точки?",
         UiText::RevertAll => "Откатить всё",
