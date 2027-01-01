@@ -12,7 +12,8 @@ use crate::files::disk::save::{self, FileStamp, WriteError};
 
 /// Заменяет в тексте файла `path` искомое по шаблону. Возвращает новый текст, кодировку файла и
 /// число замен; `None` - менять нечего: файл не похож на текст или искомого в нём нет. Ошибка - файл
-/// не читается или велик либо символа замены нет в его кодировке.
+/// не читается или велик, символа замены нет в его кодировке либо она только угадана, а замена
+/// добавляет символы не из ASCII: в неверно угаданной они легли бы чужими буквами.
 pub fn replaced_text(
     path: &Path,
     (query, template): (&Query, &str),
@@ -23,6 +24,9 @@ pub fn replaced_text(
     let (text, count) = query.replace_text(&text, template);
     if count == 0 {
         return Ok(None);
+    }
+    if !template.is_ascii() && !encoding.is_certain() && !query.confirms_encoding() {
+        return Err(ReplaceError::UncertainEncoding);
     }
     match encoding.unencodable(std::iter::once(text.as_str())) {
         Some(sign) => Err(ReplaceError::Unencodable(sign)),
@@ -68,6 +72,8 @@ pub enum ReplaceError {
     Changed,
     /// Символа нет в кодировке файла.
     Unencodable(char),
+    /// Кодировка файла угадана и может быть не той, в которой писать замену.
+    UncertainEncoding,
     Failed(io::Error),
 }
 
@@ -156,6 +162,39 @@ mod tests {
         assert_eq!(replacement.write(None).unwrap(), 1);
         let replaced_text = text.replace("булок", "пирожков");
         assert_eq!(fs::read(&path).unwrap(), encoded(&replaced_text, cp1251));
+    }
+
+    /// Письмо в KOI8-R, принятое за другую кодировку, не получает чужих букв.
+    #[test]
+    fn letters_are_not_written_in_a_guessed_encoding() {
+        let directory = TempDir::new("swap-guessed");
+        let path = directory.join("a.txt");
+        let query = |text: &str, regex| {
+            let flags = SearchFlags {
+                regex,
+                ..SearchFlags::default()
+            };
+
+            Query::new(text, flags).unwrap()
+        };
+        let koi8 = FileEncoding::named("KOI8-R").unwrap();
+        fs::write(&path, encoded("id: Ёж\n", koi8)).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let (_, guessed) = pepe_core::decode(&bytes, None).unwrap();
+        assert_ne!(guessed, koi8, "догадка по короткому тексту неверна");
+        for query in [query("id", false), query(r"\w+", true)] {
+            let refusal = prepare_replacement(&path, (&query, "номер"));
+            assert!(matches!(refusal, Err(ReplaceError::UncertainEncoding)));
+        }
+        // Остальные байты остаются прежними и в неверной кодировке.
+        let replacement = prepare_replacement(&path, (&query("id", false), "no"));
+        assert_eq!(replacement.unwrap().unwrap().write(None).unwrap(), 1);
+        assert_eq!(fs::read(&path).unwrap(), encoded("no: Ёж\n", koi8));
+        // Без догадки писать можно любые знаки.
+        fs::write(&path, "id: Ёж\n").unwrap();
+        let replacement = prepare_replacement(&path, (&query("id", false), "номер"));
+        assert_eq!(replacement.unwrap().unwrap().write(None).unwrap(), 1);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "номер: Ёж\n");
     }
 
     #[test]

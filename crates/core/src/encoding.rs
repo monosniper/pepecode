@@ -111,6 +111,12 @@ impl FileEncoding {
         }
     }
 
+    /// Узнана ли кодировка по самим байтам файла. Однобайтные друг от друга не отличить: их `decode`
+    /// без названной кодировки угадывает.
+    pub fn is_certain(self) -> bool {
+        self.is_unicode()
+    }
+
     /// UTF-8 или UTF-16: в них есть любой символ.
     fn is_unicode(self) -> bool {
         self.charset == encoding_rs::UTF_8 || self.utf16_big_endian().is_some()

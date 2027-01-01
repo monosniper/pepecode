@@ -469,7 +469,7 @@ impl Search {
             Some(FindButton::Next) => return self.jump(1, cx),
             Some(FindButton::Replace) => return self.replace_one(cx),
             Some(FindButton::ReplaceAll) if self.grep().is_some() => {
-                return self.replace_project(cx);
+                return self.replace_project(false, cx);
             }
             Some(FindButton::ReplaceAll) => return self.replace_all(cx),
             None => {}
@@ -571,6 +571,7 @@ impl Component for Search {
             SearchMsg::RestoreRecentScopes(saved) => self.restore_recent_scopes(saved, cx),
             SearchMsg::Ranked(answer) => self.ranking_received(answer, cx),
             SearchMsg::ProjectMatches(answer) => self.results_received(answer, cx),
+            SearchMsg::ReplaceConfirmed(reply) => self.replace_confirmed(&reply, cx),
             SearchMsg::SymbolsFound(server, reply) => self.symbols_found(server, reply, cx),
             SearchMsg::SymbolLocated(answer) => Self::symbol_located(answer, cx),
             SearchMsg::ColorsReceived { path, reply } => self.colors_received(&path, reply, cx),

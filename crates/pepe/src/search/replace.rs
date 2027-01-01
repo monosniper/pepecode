@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Command, Snapshot};
 use pepe_lib::infra::failure::Failure;
-use pepe_ui::text::UiText;
+use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     Search,
@@ -15,9 +15,13 @@ use super::{
 use crate::{
     disk::msg::{DiskMsg, ReplaceSummary},
     exec::{
-        ComponentId, Cx,
+        ComponentId, Cx, Reply,
         view::{FileQuestion, Project, WorkRank},
         work::{Answer, CancelToken, Query, RequestSlot, WorkQueue},
+    },
+    popup::{
+        Popup,
+        msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     system::{Replacement, System},
     texts::{
@@ -28,6 +32,7 @@ use crate::{
 };
 
 const REPLACE_PROJECT: RequestSlot = RequestSlot::new("swap");
+const HIDDEN_QUESTION: RequestSlot = RequestSlot::new("swap hidden");
 
 /// Составляет план замены: правки открытых текстов `open_texts` и список файлов на диске, в которых
 /// есть что менять. Ошибка - файлы проекта не перечислены.
@@ -81,8 +86,9 @@ impl Search {
     /// "Заменить все": заменяет во всех файлах области поиска, кроме снятых с замены. Пока идёт поиск
     /// или прежняя замена, список пуст, в маске ошибка или набранная директория ещё не выбрана,
     /// ничего не делает. Если файлы с тех пор сменились, замены нет, а найденное ищется заново:
-    /// заменяется только то, что стоит в списке.
-    pub(super) fn replace_project(&mut self, cx: &mut Cx<Self>) {
+    /// заменяется только то, что стоит в списке. Если список обрезан, замена достанет и до файлов, с
+    /// которых флажок не снять: без согласия (`is_confirmed`) она только спрашивает.
+    pub(super) fn replace_project(&mut self, is_confirmed: bool, cx: &mut Cx<Self>) {
         let Some((line, grep)) = self.grep() else {
             return;
         };
@@ -108,6 +114,9 @@ impl Search {
 
             return cx.refuse(UiText::MatchesOutdated);
         }
+        if grep.is_truncated && !is_confirmed {
+            return Self::ask_about_hidden(grep.lines.len(), cx);
+        }
         let replacement = Arc::new(Replacement {
             root: root.clone(),
             scope,
@@ -132,6 +141,34 @@ impl Search {
             SearchMsg::Planned,
         );
         self.is_replacing = true;
+    }
+
+    /// Спрашивает, заменять ли и там, куда не дошёл список из `count` строк.
+    fn ask_about_hidden(count: usize, cx: &mut Cx<Self>) {
+        const CANCEL: usize = 0;
+        let question = PopupQuestion {
+            title: t(UiText::ReplaceBeyondListTitle).into(),
+            text: Phrase::ReplaceBeyondList(count).to_string(),
+            options: vec![
+                QuestionOption::new(t(UiText::Dismiss)),
+                QuestionOption::danger(t(UiText::ReplaceAll)),
+            ],
+            primary: CANCEL,
+            cancel: Some(CANCEL),
+            warning: true,
+            ..PopupQuestion::default()
+        };
+        cx.ask::<Popup>(
+            PopupRequest::Question(question),
+            HIDDEN_QUESTION,
+            SearchMsg::ReplaceConfirmed,
+        );
+    }
+
+    pub(super) fn replace_confirmed(&mut self, reply: &Reply<PopupAnswer>, cx: &mut Cx<Self>) {
+        if let Reply::Answered(PopupAnswer::Button { option: 1, .. }) = reply {
+            self.replace_project(true, cx);
+        }
     }
 
     /// План готов. Тексты правятся, если не сменились с тех пор, файлы пишет `Disk`: он же сообщит

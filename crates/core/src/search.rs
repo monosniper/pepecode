@@ -49,21 +49,47 @@ impl Query {
             }
             false => regex::escape(text),
         };
-        let pattern = RegexBuilder::new(&pattern_text)
-            .case_insensitive(!flags.case)
-            .multi_line(true)
-            .crlf(true)
-            .build()
-            .map_err(|_| PatternError {
-                at: 0,
-                problem: PatternErrorKind::Other,
-            })?;
+        let build = |pattern_text: &str| {
+            RegexBuilder::new(pattern_text)
+                .case_insensitive(!flags.case)
+                .multi_line(true)
+                .crlf(true)
+                .build()
+        };
+        // Границы слова стоят в самом выражении: так из вариантов с общим началом (`get|getName`)
+        // выбирается тот, который кончается вместе со словом. Комментарий выражения с `(?x)` скрыл
+        // бы скобку, стоящую на его строке.
+        let pattern = match flags.word {
+            true => build(&format!(
+                r"\b{{start-half}}(?:{pattern_text})\b{{end-half}}"
+            ))
+            .or_else(|_| {
+                build(&format!(
+                    "\\b{{start-half}}(?:{pattern_text}\n)\\b{{end-half}}"
+                ))
+            }),
+            false => build(&pattern_text),
+        }
+        .map_err(|_| PatternError {
+            at: 0,
+            problem: PatternErrorKind::Other,
+        })?;
 
         Ok(Self { pattern, flags })
     }
 
     pub fn flags(&self) -> SearchFlags {
         self.flags
+    }
+
+    /// Подтверждает ли найденное, что текст прочитан в своей кодировке: слово из букв не ASCII в
+    /// чужой не нашлось бы. Выражение находит и бессмыслицу.
+    pub fn confirms_encoding(&self) -> bool {
+        const MIN_WORD_LEN: usize = 3;
+
+        !self.flags.regex
+            && (self.pattern.as_str().split(|ch: char| ch.is_ascii()))
+                .any(|word| word.chars().count() >= MIN_WORD_LEN)
     }
 
     /// Может ли что-то найтись в тексте `text` из многих строк. Быстрая проверка, чтобы не искать
@@ -326,6 +352,14 @@ mod tests {
         let pattern = query(r"\w+", true, true, true);
         assert_eq!(pattern.all("ab, вг"), [(0, 2), (4, 6)]);
         assert_eq!(query("$a", true, true, false).all("$a $ab"), [(0, 2)]);
+        // Вариант, который кончается посреди слова, не прячет следующий.
+        let names = query("get|getName", true, true, true);
+        assert_eq!(names.all("getName get getNames"), [(0, 7), (8, 11)]);
+        assert_eq!(names.replace_text("getName", "x"), ("x".to_owned(), 1));
+        let groups = query(r"(a)|(ab)", true, true, true);
+        assert_eq!(groups.replace_text("ab a", "<$1$2>").0, "<ab> <a>");
+        let with_comment = query("(?x) a | ab # имя", true, true, true);
+        assert_eq!(with_comment.all("ab abc a"), [(0, 2), (7, 8)]);
     }
 
     #[test]

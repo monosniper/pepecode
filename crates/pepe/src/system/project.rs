@@ -126,6 +126,9 @@ pub fn replace_in_file(
 
             Phrase::Unencodable(shown(name), unencodable).into()
         }
+        ReplaceError::UncertainEncoding => {
+            replacement.failure(path, UiText::UncertainEncoding.into())
+        }
         ReplaceError::Failed(error) => replacement.failure(path, error.into()),
     })
 }

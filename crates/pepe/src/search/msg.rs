@@ -10,6 +10,7 @@ use pepe_lib::{infra::failure::Failure, lsp::Program, search::directories::Proje
 use crate::{
     exec::{Reply, view::OpenCause, work::Answer},
     highlighting::msg::FileLineColors,
+    popup::msg::PopupAnswer,
     search::view::RecentScopesView,
     servers::msg::ServerResponse,
     system::{ClipboardRead, ProjectMatches, Replacement},
@@ -120,6 +121,8 @@ pub enum SearchMsg {
     /// Пришли файлы, подходящие под набранное, лучшие первыми.
     Ranked(Answer<Vec<String>>),
     ProjectMatches(Answer<ProjectMatches>),
+    /// Ответ на вопрос, менять ли и то, чего в обрезанном списке нет.
+    ReplaceConfirmed(Reply<PopupAnswer>),
     /// Сервер с этой командой ответил о символах проекта.
     SymbolsFound(Program, Reply<ServerResponse>),
     /// Имя выбранного символа найдено в его файле.

@@ -5,7 +5,7 @@ use std::time::Duration;
 use pepe_core::TextPosition;
 use pepe_lib::{
     infra::panics::internal_error,
-    search::project_search::{CONTEXT_CHARS, MAX_SEARCHED_FILE_SIZE},
+    search::project_search::{CONTEXT_CHARS, MAX_LINES, MAX_SEARCHED_FILE_SIZE},
 };
 use pepe_ui::{
     draw::{
@@ -28,11 +28,17 @@ use crate::{
     },
     panes::view::search_preview_text,
     panes::view::{ShownFiles, text_area},
+    popup::view::Dialog,
     search::view::{INPUT_LINE, SearchKind, TYPING_DELAY},
     texts::{
         msg::TextsMsg,
         view::{Caret, Decorations, Text, Viewport},
     },
+};
+
+const MODAL: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Modal,
 };
 
 const TEXT_FILES: &[(&str, &str)] = &[("a.txt", "x foo\nFoo foobar\n\nfoo\n"), ("b.txt", "beta\n")];
@@ -1238,6 +1244,43 @@ fn paste_goes_to_the_field_where_it_was_asked() {
             false => ("вставка".to_owned(), replacement),
         };
         assert_eq!((prompt.text.clone(), prompt.replacement.clone()), expected);
+    });
+}
+
+/// Список обрезан по пределу: файлы, которых в нём нет, заменяются только с согласия.
+#[test]
+fn replace_beyond_the_cut_list_asks_first() {
+    let long_text = "id1\n".repeat(MAX_LINES);
+    in_both_orders(&[("a.txt", &long_text), ("b.txt", "id2\n")], |h| {
+        h.resize(800.0, 500.0);
+        h.key("Ctrl+Shift+R");
+        h.type_in("x");
+        h.key("Shift+Tab");
+        h.type_in("id");
+        h.advance_and_wake(TYPING_DELAY);
+        h.work();
+        assert_eq!(h.prompt().unwrap().rows.unwrap().count, MAX_LINES);
+        replace_all(h);
+        h.settle();
+        let question = h.see::<Dialog>(&AreaId::Modal).expect("вопрос");
+        assert_eq!(
+            question.text,
+            Phrase::ReplaceBeyondList(MAX_LINES).to_string()
+        );
+        h.key("Enter");
+        h.settle();
+        assert_eq!(
+            (h.on_disk("a.txt"), h.on_disk("b.txt")),
+            (long_text.clone(), "id2\n".into())
+        );
+        assert!(h.is_visible(&INPUT_LINE), "окошко поиска осталось");
+        replace_all(h);
+        h.settle();
+        h.click_label(&MODAL, t(UiText::ReplaceAll));
+        h.settle();
+        assert_eq!(h.on_disk("b.txt"), "x2\n");
+        // Первый файл открыт в предпросмотре: правится его текст.
+        assert!(h.text("a.txt") == long_text.replace("id", "x"));
     });
 }
 
