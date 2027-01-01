@@ -177,6 +177,13 @@ pub(crate) fn image_name(src: &str) -> &str {
 pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaster>) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut style = Style::default();
+    // Выделение бывает внутри такого же выделения: стиль снимает последний закрытый тег.
+    let (mut emphasis_depth, mut strong_depth, mut strike_depth) = (0_usize, 0_usize, 0_usize);
+    let close = |depth: &mut usize| {
+        *depth = depth.saturating_sub(1);
+
+        *depth > 0
+    };
     let (mut quote_depth, mut list_numbers): (usize, Vec<Option<u64>>) = (0, Vec::new());
     let mut current: Option<Block> = None;
     let mut cell_count = 0;
@@ -359,12 +366,18 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                 }
                 cell_count += 1;
             }
-            Event::Start(Tag::Emphasis) => style.emphasis = true,
-            Event::End(TagEnd::Emphasis) => style.emphasis = false,
-            Event::Start(Tag::Strong) => style.strong = true,
-            Event::End(TagEnd::Strong) => style.strong = false,
-            Event::Start(Tag::Strikethrough) => style.strike = true,
-            Event::End(TagEnd::Strikethrough) => style.strike = false,
+            Event::Start(Tag::Emphasis) => {
+                (style.emphasis, emphasis_depth) = (true, emphasis_depth + 1);
+            }
+            Event::End(TagEnd::Emphasis) => style.emphasis = close(&mut emphasis_depth),
+            Event::Start(Tag::Strong) => {
+                (style.strong, strong_depth) = (true, strong_depth + 1);
+            }
+            Event::End(TagEnd::Strong) => style.strong = close(&mut strong_depth),
+            Event::Start(Tag::Strikethrough) => {
+                (style.strike, strike_depth) = (true, strike_depth + 1);
+            }
+            Event::End(TagEnd::Strikethrough) => style.strike = close(&mut strike_depth),
             Event::Start(Tag::Link { dest_url, .. }) => {
                 style.link = true;
                 link_url = Some(dest_url.into_string());
@@ -519,6 +532,29 @@ mod tests {
         assert_eq!(blocks[6].quoted, 1);
         let row: String = blocks[8].runs.iter().map(|run| run.text.as_str()).collect();
         assert_eq!(row, format!("1{CELL}2"));
+    }
+
+    /// Закрытое внутреннее выделение не снимает такого же внешнего.
+    #[test]
+    fn nested_marks_keep_the_style_of_the_outer_one() {
+        let styled = |text: &str, is_styled: fn(&Style) -> bool| -> String {
+            let blocks = blocks(text);
+            let runs = blocks[0].runs.iter().filter(|run| is_styled(&run.style));
+
+            runs.map(|run| run.text.as_str()).collect()
+        };
+        assert_eq!(
+            styled("**важно: **слово** и дальше** нет", |it| it.strong),
+            "важно: слово и дальше"
+        );
+        assert_eq!(
+            styled("_раз *два* три_ нет", |it| it.emphasis),
+            "раз два три"
+        );
+        assert_eq!(
+            styled("~~раз ~два~ три~~ нет", |it| it.strike),
+            "раз два три"
+        );
     }
 
     #[test]
