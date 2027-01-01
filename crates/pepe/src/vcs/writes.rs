@@ -13,7 +13,7 @@ use pepe_ui::{draw::parts::WorkLook, text::UiText};
 use super::{
     Vcs,
     branch_actions::BranchSwitch,
-    msg::{CHANGE_STARTED, GitWrite, PushPlan, UnfinishedUpdate, VcsMsg, WriteResult},
+    msg::{CHANGE_STARTED, GitWrite, PushPlan, UnfinishedUpdate, VcsMsg, WriteResult, WriteStep},
     view::{RunningGitWrite, RunningGitWriteView},
 };
 use crate::{
@@ -192,7 +192,7 @@ impl Vcs {
         self.running_write
             .insert(ComponentId::Vcs, running_write, cx);
         let query = Query::with_progress(WorkQueue::GitWrites, move |system, report, _| {
-            write.run(system, &root, &stop_signal, report)
+            Box::new(write.run(system, &root, &stop_signal, report))
         });
         cx.query_with_progress(
             query.must_finish(),
@@ -265,7 +265,7 @@ impl Vcs {
     pub(super) fn write_finished(
         &mut self,
         id: WorkId,
-        answer: Answer<WriteResult>,
+        answer: Answer<Box<(WriteResult, WriteStep)>>,
         cx: &mut Cx<Self>,
     ) {
         let is_current = |running_write: &RunningWrite| running_write.id == id;
@@ -275,9 +275,9 @@ impl Vcs {
         let Some(running_write) = self.running_write.remove(&ComponentId::Vcs, cx) else {
             return;
         };
-        let result = match answer {
-            Answer::Cached(result) | Answer::Fresh(result) => result,
-            Answer::Failed => Err(UiText::InternalError.into()),
+        let (result, step) = match answer {
+            Answer::Cached(finished) | Answer::Fresh(finished) => *finished,
+            Answer::Failed => (Err(UiText::InternalError.into()), WriteStep::Change),
         };
         // Пока шла запись, открыли другой проект: его она не касается.
         let is_same_project = running_write.root == self.root;
@@ -300,10 +300,12 @@ impl Vcs {
             Purpose::Asked(responder) => cx.answer(responder, Reply::Answered(result)),
             _ if !is_same_project => {}
             Purpose::Switch(name) => self.handle_switch_result(&name, result, cx),
-            Purpose::Update(branch) => self.handle_update_result(branch, result, cx),
+            Purpose::Update(branch) => self.handle_update_result(branch, (result, step), cx),
             Purpose::FinishUpdate(update) => self.update_finished(*update, result, cx),
-            Purpose::MergeServer { then_push_to } => self.server_merged(then_push_to, result, cx),
-            Purpose::Apply(operation) => self.handle_merge_result((operation, false), result, cx),
+            Purpose::MergeServer { then_push_to } => {
+                self.server_merged(then_push_to, (result, step), cx)
+            }
+            Purpose::Apply(operation) => self.handle_merge_result(operation, (result, step), cx),
             Purpose::ShowServerCommits(_) if matches!(result, Ok(UserResult::Stopped)) => {
                 cx.tell(UiText::WorkFetching, UiText::OperationStopped);
             }

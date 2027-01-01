@@ -519,6 +519,28 @@ fn update_is_stopped_only_while_it_downloads() {
     });
 }
 
+/// Ветку забрали, а записать файлы не вышло: слова git о правах - не отказ сервера.
+#[test]
+fn refused_change_of_files_is_not_blamed_on_the_server() {
+    in_both_orders_with_server(|h, colleague| {
+        colleague.push("b.txt", "чужое\n");
+        // Отказывает только сдвиг своей ветки, а не загрузка.
+        let hook = h.path(".git/hooks/reference-transaction");
+        let script = "while read old new name; do case $1:$name in prepared:refs/heads/*) \
+                      echo 'b.txt: Permission denied' >&2; exit 1;; esac; done";
+        pepe_lib::infra::util::write_program(&hook, script);
+        press(h, "Ctrl+Alt+U");
+        let refusal = Some((t(UiText::BranchUpdateFailed), Tone::Error));
+        assert_eq!(h.notice(), refusal);
+        std::fs::remove_file(&hook).unwrap();
+        commit(h, "a.txt", "своё\n", "своя правка");
+        pepe_lib::infra::util::write_program(&hook, script);
+        press(h, "Ctrl+Alt+U");
+        press(h, "Enter");
+        assert_eq!(h.notice(), Some((t(UiText::MergeFailed), Tone::Error)));
+    });
+}
+
 /// Закрытие окна ждёт конца слияния и говорит об этом, а загрузку прерывает.
 #[test]
 fn closing_waits_for_the_merge_and_not_for_the_download() {

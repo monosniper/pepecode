@@ -13,7 +13,6 @@ use pepe_lib::{
         objects::{Object, ObjectRef},
         path::RepoPath,
         queries,
-        remote::refusal,
         remotes::RemoteBranch,
         unfinished_update::{UpdateProgress, progress},
     },
@@ -23,7 +22,6 @@ use pepe_ui::text::{Phrase, UiText, shown, t};
 use super::{
     Vcs,
     msg::{BranchChange, GitWrite, RemoteQuestion, UnfinishedUpdate, VcsMsg, WriteResult},
-    offers::refused,
     writes::Purpose,
 };
 use crate::{
@@ -334,7 +332,7 @@ impl Vcs {
                 return self.tell_refusal(UiText::WorkFetching, failure, cx);
             }
         };
-        let failure = refused(UiText::BranchUpdateFailed, refusal(&log), &log);
+        let failure = Failure::new(UiText::BranchUpdateFailed, log);
         self.tell_refusal(UiText::WorkFetching, failure, cx);
     }
 }

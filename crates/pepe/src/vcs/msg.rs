@@ -151,7 +151,7 @@ pub enum VcsMsg {
     WriteWithdrawn(QuestionId),
     /// Ход записи с этим номером в процентах.
     WriteProgress(WorkId, usize),
-    WriteFinished(WorkId, Answer<WriteResult>),
+    WriteFinished(WorkId, Answer<Box<(WriteResult, WriteStep)>>),
     /// Загрузка кончилась, и запись с этим номером начала менять репозиторий.
     ChangeStarted(WorkId),
     /// Остановить идущую загрузку или отправку.
@@ -266,6 +266,15 @@ pub struct GitWrite {
     change: Option<WriteFn>,
 }
 
+/// Шаг работы с репозиторием, которым она кончилась.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteStep {
+    /// Загрузка или отправка: отказать мог сервер.
+    Exchange,
+    /// Запись рабочей копии, индекса или веток: сервера она не касается.
+    Change,
+}
+
 /// Ход, который значит, что остановить работу больше нельзя: процентов столько не бывает.
 pub(super) const CHANGE_STARTED: usize = 101;
 
@@ -335,7 +344,7 @@ impl GitWrite {
         root: &Path,
         stop_signal: &StopSignal,
         report: &dyn Fn(usize),
-    ) -> WriteResult {
+    ) -> (WriteResult, WriteStep) {
         let mut result = Ok(UserResult::Stopped);
         if let Some(run) = self.stoppable_step {
             let on_percent = |percent| {
@@ -350,10 +359,10 @@ impl GitWrite {
             };
             result = run(system, root, &observer);
             if self.change.is_none() || !matches!(result, Ok(UserResult::Done { .. })) {
-                return result;
+                return (result, WriteStep::Exchange);
             }
             if !stop_signal.start_change() {
-                return Ok(UserResult::Stopped);
+                return (Ok(UserResult::Stopped), WriteStep::Exchange);
             }
             report(CHANGE_STARTED);
         }
@@ -363,8 +372,8 @@ impl GitWrite {
         };
 
         match self.change {
-            Some(change) => change(system, root, &observer),
-            None => result,
+            Some(change) => (change(system, root, &observer), WriteStep::Change),
+            None => (result, WriteStep::Exchange),
         }
     }
 
@@ -549,7 +558,7 @@ mod tests {
                 switch.stop();
             }
         };
-        let result = write.run(&system, Path::new("/"), &signal, &report);
+        let (result, _) = write.run(&system, Path::new("/"), &signal, &report);
 
         (result, reports.into_inner())
     }

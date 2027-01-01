@@ -225,10 +225,11 @@ impl Vcs {
 
     /// Останавливает скачивание файла `path` или убирает его из очереди.
     pub(super) fn cancel_lfs_pull(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        // Ждать может и второе скачивание: первое начали до смены проекта и возврата к нему.
+        self.withdraw_pull(path);
         if self.is_running_pull(path) {
             return self.stop_write(cx);
         }
-        self.withdraw_pull(path);
         self.lfs_pulls.remove(path, cx);
     }
 

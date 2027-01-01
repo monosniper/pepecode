@@ -8,6 +8,7 @@ use pepe_ui::{
 };
 
 use super::{
+    git_remote::in_both_orders_with_server,
     harness::Harness,
     status::stop_cross,
     vcs::{both_repo, git, git_output, press, refresh, spinner_turns, text_color, words},
@@ -105,12 +106,18 @@ fn new_branch_starts_from_the_current_one_and_keeps_the_edits() {
 fn bad_name_is_told_and_spaces_are_replaced() {
     both_repo(FILES, |h| {
         choose(h, t(UiText::NewBranchItem));
-        h.type_in("новая ветка");
-        assert!(words(h, &FORM).join(" ").contains("Пробел"));
-        press(h, "Enter");
-        assert_eq!(branch(h), "trunk");
-        click(h, &FORM, t(UiText::ReplaceSpaces));
-        assert!(words(h, &FORM).contains(&"новая-ветка".into()));
+        // Замену принимает и Enter: следующий создал бы ветку.
+        for by_key in [true, false] {
+            press(h, "Ctrl+A");
+            h.type_in("новая ветка");
+            assert!(words(h, &FORM).join(" ").contains("Пробел"));
+            match by_key {
+                true => press(h, "Enter"),
+                false => click(h, &FORM, t(UiText::ReplaceSpaces)),
+            }
+            assert!(words(h, &FORM).contains(&"новая-ветка".into()));
+            assert_eq!(branch(h), "trunk");
+        }
         press(h, "Ctrl+A");
         h.type_in("trunk");
         assert!(words(h, &FORM).join(" ").contains(t(UiText::BranchTaken)));
@@ -727,6 +734,29 @@ fn branch_is_merged_into_the_current_one() {
         press(h, "Enter");
         assert_eq!(h.on_disk("a.txt"), "с dev\n");
         assert_eq!(h.notice(), Some((t(UiText::MergeDone), Tone::Done)));
+    });
+}
+
+/// Своя ветка отстала от сервера: в списке слияния есть и она, и та, что на сервере.
+#[test]
+fn server_branch_is_merged_even_if_there_is_a_local_one() {
+    in_both_orders_with_server(|h, colleague| {
+        git(h, &["checkout", "-q", "-b", "feature"]);
+        colleague.push("b.txt", "чужое\n");
+        git(h, &["fetch", "-q"]);
+        refresh(h);
+        choose(h, t(UiText::MergeItem));
+        h.type_in("trunk");
+        let texts = words(h, &BRANCHES);
+        assert!(texts.contains(&"origin · 1".into()), "{texts:?}");
+        press(h, "Down");
+        press(h, "Down");
+        press(h, "Enter");
+        assert_eq!(h.on_disk("b.txt"), "чужое\n");
+        // Переключаются по-прежнему только на свою.
+        press(h, "Ctrl+Shift+B");
+        h.type_in("trunk");
+        assert!(!words(h, &BRANCHES).contains(&"origin · 1".into()));
     });
 }
 

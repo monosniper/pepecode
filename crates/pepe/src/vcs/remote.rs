@@ -21,7 +21,10 @@ use pepe_ui::{
 
 use super::{
     Vcs,
-    msg::{BranchChange, GitWrite, PushPlan, RemoteAction, RemoteQuestion, VcsMsg, WriteResult},
+    msg::{
+        BranchChange, GitWrite, PushPlan, RemoteAction, RemoteQuestion, VcsMsg, WriteResult,
+        WriteStep,
+    },
     offers::{Offer, origin, refused},
     title_anchor::title_anchor,
     view::abort_label,
@@ -423,7 +426,7 @@ impl Vcs {
     pub(super) fn handle_update_result(
         &mut self,
         branch: RemoteBranch,
-        result: WriteResult,
+        (result, step): (WriteResult, WriteStep),
         cx: &mut Cx<Self>,
     ) {
         let counts = match result {
@@ -432,7 +435,7 @@ impl Vcs {
                 return cx.tell(UiText::WorkFetching, UiText::OperationStopped);
             }
             Ok(UserResult::Refused { log, .. }) => {
-                let failure = refused(UiText::BranchUpdateFailed, refusal(&log), &log);
+                let failure = refused_at(step, UiText::BranchUpdateFailed, &log);
 
                 return self.tell_refusal(UiText::WorkFetching, failure, cx);
             }
@@ -510,7 +513,7 @@ impl Vcs {
     pub(super) fn server_merged(
         &mut self,
         then_push_to: Option<String>,
-        result: WriteResult,
+        (result, step): (WriteResult, WriteStep),
         cx: &mut Cx<Self>,
     ) {
         if matches!(result, Ok(UserResult::Done { .. }))
@@ -518,7 +521,7 @@ impl Vcs {
         {
             return self.plan_push(remote, cx);
         }
-        self.handle_merge_result((Operation::Merge, true), result, cx);
+        self.handle_merge_result(Operation::Merge, (result, step), cx);
     }
 
     /// Повторяет коммит `hash` в текущей ветке или отменяет его новым коммитом.
@@ -545,16 +548,20 @@ impl Vcs {
 
             Ok(result)
         });
-        let write = write.shown_as(UiText::WorkMerging).changing_files();
+        let label = match operation {
+            Operation::Revert => UiText::WorkReverting,
+            _ => UiText::WorkPicking,
+        };
+        let write = write.shown_as(label).changing_files();
         self.enqueue(write, Purpose::Apply(operation), cx);
     }
 
-    /// Слияние кончилось: удалось, остановилось на конфликте или не началось. При `asks_server`
-    /// перед ним забирали ветку, и отказать мог сервер.
+    /// Слияние кончилось: удалось, остановилось на конфликте или не началось. Если перед ним
+    /// забирали ветку, отказать мог сервер.
     pub(super) fn handle_merge_result(
         &mut self,
-        (operation, asks_server): (Operation, bool),
-        result: WriteResult,
+        operation: Operation,
+        (result, step): (WriteResult, WriteStep),
         cx: &mut Cx<Self>,
     ) {
         let (done_title, failed_title) = match operation {
@@ -593,11 +600,7 @@ impl Vcs {
                 return self.tell_refusal(UiText::WorkMerging, error.of(failed_title), cx);
             }
         };
-        let refusal = match asks_server {
-            true => refusal(&log),
-            false => RemoteRefusal::Other,
-        };
-        let failure = refused(failed_title, refusal, &log);
+        let failure = refused_at(step, failed_title, &log);
         self.tell_refusal(UiText::WorkMerging, failure, cx);
     }
 
@@ -706,7 +709,7 @@ impl Vcs {
 
             system.git_for_user(root, &commands::abort(operation), observer)
         });
-        let write = write.shown_as(UiText::WorkMerging).changing_files();
+        let write = write.shown_as(UiText::WorkAborting).changing_files();
         self.enqueue(write, Purpose::Abort, cx);
     }
 
@@ -723,6 +726,17 @@ impl Vcs {
         };
         self.tell_refusal(UiText::WorkMerging, failure, cx);
     }
+}
+
+/// Неудача `title` с выводом git `log`. Слова о правах в выводе записи - о файлах рабочей копии, а
+/// не о сервере.
+fn refused_at(step: WriteStep, title: UiText, log: &str) -> Failure {
+    let refusal = match step {
+        WriteStep::Exchange => refusal(log),
+        WriteStep::Change => RemoteRefusal::Other,
+    };
+
+    refused(title, refusal, log)
 }
 
 /// Загрузка веток удалённого `remote`: рабочей копии и своих веток она не меняет.

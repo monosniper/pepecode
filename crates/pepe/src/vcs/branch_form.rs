@@ -369,12 +369,30 @@ impl Vcs {
         }
     }
 
+    /// Предлагает ли окошко замену пробелов в имени.
+    fn has_form_fix(&self) -> bool {
+        (self.branch_form.get(&()))
+            .is_some_and(|form| self.form_error(form) == Some(UiText::SpaceInBranch))
+    }
+
+    /// Заменяет пробелы в имени дефисами.
+    fn fix_name(&mut self, cx: &mut Cx<Self>) {
+        if let Some(form) = self.branch_form.get_mut(&(), cx) {
+            let words: Vec<&str> = form.field.text().split_whitespace().collect();
+            let name = words.join("-");
+            form.field.set(name);
+            form.focus = BranchFormFocus::Name;
+        }
+    }
+
     /// Нажимает часть окошка, у которой клавиши или указатель.
     fn press_form(&mut self, part: BranchFormFocus, cx: &mut Cx<Self>) {
         match part {
             BranchFormFocus::Base => self.ask_base(cx),
             BranchFormFocus::Check => self.toggle_switches(cx),
             BranchFormFocus::Cancel => _ = self.branch_form.remove(&(), cx),
+            // Предложенную замену принимают там же, где набирают имя.
+            BranchFormFocus::Name if self.has_form_fix() => self.fix_name(cx),
             BranchFormFocus::Name | BranchFormFocus::Accept => self.submit_form(cx),
         }
     }
@@ -419,14 +437,7 @@ impl Vcs {
             BranchFormSpot::Check => self.press_form(BranchFormFocus::Check, cx),
             BranchFormSpot::Cancel => self.press_form(BranchFormFocus::Cancel, cx),
             BranchFormSpot::Accept => self.press_form(BranchFormFocus::Accept, cx),
-            BranchFormSpot::Fix => {
-                if let Some(form) = self.branch_form.get_mut(&(), cx) {
-                    let words: Vec<&str> = form.field.text().split_whitespace().collect();
-                    let name = words.join("-");
-                    form.field.set(name);
-                    form.focus = BranchFormFocus::Name;
-                }
-            }
+            BranchFormSpot::Fix => self.fix_name(cx),
             BranchFormSpot::Name => {
                 self.with_name_field(x, cx, |field, pointer, metrics| {
                     field.press(pointer, (clicks, false), metrics);

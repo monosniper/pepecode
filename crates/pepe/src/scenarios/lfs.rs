@@ -317,6 +317,35 @@ fn waiting_download_leaves_the_queue() {
     });
 }
 
+/// Проект сменили и вернулись, пока файл скачивался, и попросили скачать его снова: отмена снимает и
+/// идущее скачивание, и то, что встало за ним.
+#[test]
+fn download_asked_twice_is_stopped_as_a_whole() {
+    both_repo(FILES, |h| {
+        let name = "table.md";
+        h.open(name, false);
+        h.settle();
+        h.git(|git| git.lfs.content = Some(png()));
+        click(h, name, UiText::LfsDownload);
+        let started = h.exec.take_works();
+        let (root, other) = (h.path(""), h.path("другой"));
+        std::fs::create_dir_all(&other).unwrap();
+        h.exec.set_project(other);
+        h.settle();
+        h.exec.set_project(root);
+        h.settle();
+        h.open(name, false);
+        h.settle();
+        click(h, name, UiText::LfsDownload);
+        click(h, name, UiText::StopDownload);
+        let finished = started.into_iter().map(|work| work.run(&*h.system));
+        h.finish(finished.collect());
+        h.settle();
+        assert_eq!(h.on_disk(name), POINTER);
+        assert_eq!(state(h, name), Some(LfsStateView::Missing));
+    });
+}
+
 #[test]
 fn closed_tab_does_not_stop_the_download() {
     both_repo(FILES, |h| {

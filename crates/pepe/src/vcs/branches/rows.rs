@@ -150,10 +150,11 @@ pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed_text: &str) -> (Vec<Row>, 
     let local_names: HashSet<&str> = (vcs.local_branches.locals.iter())
         .map(|branch| branch.name.as_str())
         .collect();
-    let remote_only =
-        (vcs.remote_branches.iter()).filter(|branch| !local_names.contains(&*branch.name));
-    let total = locals().count() + remote_only.clone().count();
-    let mut remote: Vec<ListedBranch> = remote_only
+    // Переключаются на свою ветку, а сливают и ту, что на сервере: своя могла от неё отстать.
+    let offered_remote = (vcs.remote_branches.iter())
+        .filter(|branch| purpose == Purpose::Merge || !local_names.contains(&*branch.name));
+    let total = locals().count() + offered_remote.clone().count();
+    let mut remote: Vec<ListedBranch> = offered_remote
         .filter_map(|branch| {
             Some(ListedBranch {
                 matched_letters: letters(&branch.name)?,
@@ -189,18 +190,19 @@ pub(super) fn rows(vcs: &Vcs, purpose: Purpose, typed_text: &str) -> (Vec<Row>, 
         (remote_title, remote),
     ];
     let groups = groups.into_iter().filter(|(_, group)| !group.is_empty());
-    let mut names = BTreeSet::new();
+    let mut shown_branches = BTreeSet::new();
     for (index, (title, group)) in groups.enumerate() {
         if index == 0 && !rows.is_empty() {
             rows.push(Row::Separator);
         }
         rows.push(Row::Title(title));
-        names.extend(group.iter().map(|branch| branch.name.clone()));
+        shown_branches
+            .extend((group.iter()).map(|branch| (branch.remote.clone(), branch.name.clone())));
         rows.extend(group.into_iter().map(Row::Branch));
     }
     if hidden_count > 0 {
         rows.push(Row::More(Phrase::MoreBranches(hidden_count).to_string()));
     }
 
-    (rows, names.len(), total)
+    (rows, shown_branches.len(), total)
 }
