@@ -632,7 +632,7 @@ impl Formatting {
             return;
         };
         let query = Query::new(WorkQueue::Programs, move |_| {
-            let formatted = format::with_edits(&text, &edits);
+            let formatted = format::with_edits(&text, &edits)?;
 
             Ok(ProgramAnswer::Edits(text_edits(&text, &formatted)))
         });

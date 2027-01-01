@@ -469,8 +469,12 @@ pub fn format(job: &FormatJob, home: &Path) -> Result<String, FormatError> {
     }
 }
 
-/// Текст `text` после правок `edits`; места - в единицах UTF-16, как их называет сервер языка.
-pub fn with_edits(text: &Snapshot, edits: &[(TextPosition, TextPosition, String)]) -> String {
+/// Текст `text` после правок `edits`; места - в единицах UTF-16, как их называет сервер языка. Если
+/// правки пересекаются, верного текста не узнать, и они отвергаются.
+pub fn with_edits(
+    text: &Snapshot,
+    edits: &[(TextPosition, TextPosition, String)],
+) -> Result<String, FormatError> {
     let content = text.text();
     let mut line_starts = Vec::with_capacity(text.line_count());
     let mut start = 0;
@@ -498,15 +502,22 @@ pub fn with_edits(text: &Snapshot, edits: &[(TextPosition, TextPosition, String)
         .map(|(start, end, new)| (byte_of(*start), byte_of(*end), new))
         .collect();
     sorted_edits.sort_by_key(|(start, ..)| *start);
-    let (mut formatted, mut copied_end) = (String::with_capacity(content.len()), 0);
+    let mut formatted = String::with_capacity(content.len());
+    let (mut last_start, mut copied_end) = (0, 0);
     for (start, end, new) in sorted_edits {
+        // Вставка в начало заменённого места протоколом разрешена.
+        let is_insert_at_edit = start == end && start == last_start;
+        let has_order = start >= copied_end || is_insert_at_edit;
+        if !has_order || end < start {
+            return Err(UiText::FormatEditsOverlap.into());
+        }
         formatted.push_str(content.get(copied_end..start).unwrap_or_default());
         formatted.push_str(new);
-        copied_end = end.max(copied_end);
+        (last_start, copied_end) = (start, end.max(copied_end));
     }
     formatted.push_str(&content[copied_end..]);
 
-    formatted
+    Ok(formatted)
 }
 
 #[cfg(test)]
@@ -815,8 +826,31 @@ mod tests {
             (place(0, 4), place(0, 4), "2".to_owned()),
             (place(9, 0), place(9, 0), "конец".to_owned()),
         ];
-        assert_eq!(with_edits(&text, &edits), "😀--b12\r\nг\nконец");
-        assert_eq!(with_edits(&text, &[]), text.text());
+        assert_eq!(with_edits(&text, &edits), Ok("😀--b12\r\nг\nконец".into()));
+        assert_eq!(with_edits(&text, &[]), Ok(text.text()));
+    }
+
+    /// Ответ сервера с пересечением удвоил бы или потерял часть текста.
+    #[test]
+    fn overlapping_edits_of_the_server_are_refused() {
+        let text = Buffer::decoded(Path::new("a"), "abcdef".as_bytes(), None).snapshot();
+        let edit = |start, end, new: &str| {
+            let place = |column| TextPosition { line: 0, column };
+
+            (place(start), place(end), new.to_owned())
+        };
+        let refused = || Err(UiText::FormatEditsOverlap.into());
+        for (edits, expected) in [
+            ([edit(0, 3, "x"), edit(3, 6, "y")], Ok("xy".to_owned())),
+            ([edit(2, 4, "x"), edit(2, 2, "y")], Ok("abxyef".to_owned())),
+            ([edit(2, 2, "y"), edit(2, 4, "x")], Ok("abyxef".to_owned())),
+            ([edit(0, 4, "x"), edit(2, 6, "y")], refused()),
+            ([edit(0, 4, "x"), edit(2, 2, "y")], refused()),
+            ([edit(1, 2, "x"), edit(1, 3, "y")], refused()),
+            ([edit(0, 1, "x"), edit(4, 2, "y")], refused()),
+        ] {
+            assert_eq!(with_edits(&text, &edits), expected, "{edits:?}");
+        }
     }
 
     #[test]
