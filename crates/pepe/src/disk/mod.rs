@@ -551,9 +551,11 @@ impl Component for Disk {
             DiskMsg::WatchEvent(WatchEvent::Paths(paths)) | DiskMsg::GitChanged(paths) => {
                 self.handle_changes(paths, cx)
             }
-            DiskMsg::WatchEvent(WatchEvent::EventsLost) | DiskMsg::CheckEverything => {
-                self.check_everything(cx)
+            DiskMsg::WatchEvent(WatchEvent::EventsLost) => {
+                cx.emit(DiskEvent::EventsLost);
+                self.check_everything(cx);
             }
+            DiskMsg::CheckEverything => self.check_everything(cx),
             DiskMsg::WatchEvent(WatchEvent::Refused(error)) => {
                 cx.tell_failure(UiText::WorkSaving, error);
             }

@@ -89,7 +89,11 @@ impl Servers {
             return refuse(responder, NoAnswerReason::Stale, cx);
         }
         let can_answer = |process: &RunningServer| {
-            !(question.kind.needs_indexed_project() && process.is_indexing())
+            // Просили ещё до готовности сервера: читать проект он, может быть, только начнёт.
+            let awaits_reading = starts_server && process.may_start_reading(asked_at);
+            let is_reading = process.is_indexing() || awaits_reading;
+
+            !(question.kind.needs_indexed_project() && is_reading)
         };
         let ready_server = self
             .ready_process(module)

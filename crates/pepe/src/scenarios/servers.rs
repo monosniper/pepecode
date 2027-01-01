@@ -21,6 +21,7 @@ use crate::{
         view::{WorkRank, WorkView},
     },
     servers::{
+        FIRST_WORK_DELAY, LOST_EVENTS_DELAY,
         msg::{
             HierarchyRequest, NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse,
             ServersMsg,
@@ -507,6 +508,61 @@ fn question_about_places_waits_for_the_server_to_come_and_read_the_project() {
         ask_server(h, "b.rs", DEFINITION_QUESTION());
         h.settle();
         assert!(h.take_requests(DEFINITION).is_empty());
+    });
+}
+
+/// Сервер готов, но о чтении проекта сообщает чуть позже: просьба, которая его ждала, не уходит раньше
+/// конца чтения, а если сервер ничего не читает - уходит по сроку.
+#[test]
+fn request_waits_for_the_first_reading_to_begin() {
+    for reads_project in [true, false] {
+        in_both_orders(FILES, |h| {
+            h.set_initialize_result(None);
+            open_rust_file(h);
+            ask_server(h, "a.rs", DEFINITION_QUESTION());
+            h.wait(100);
+            h.servers_ready();
+            h.settle();
+            assert!(
+                h.take_requests(DEFINITION).is_empty(),
+                "чтение ещё может начаться"
+            );
+            if reads_project {
+                send_progress(h, Progress::Begin, "чтение", None);
+                h.advance_and_wake(2 * FIRST_WORK_DELAY);
+                h.settle();
+                assert!(h.take_requests(DEFINITION).is_empty());
+                send_progress(h, Progress::End, "чтение", None);
+            } else {
+                h.advance_and_wake(FIRST_WORK_DELAY);
+            }
+            h.settle();
+            assert_eq!(h.take_requests(DEFINITION).len(), 1, "{reads_project}");
+        });
+    }
+}
+
+/// События о файлах потеряны: что сменилось, серверу не назвать, и он запускается заново - один раз,
+/// когда потери кончились.
+#[test]
+fn lost_events_start_the_server_anew() {
+    in_both_orders(FILES, |h| {
+        open_rust_file(h);
+        h.settle();
+        let start_count = h.server_start_count();
+        for _ in 0..3 {
+            h.watch_lost();
+            h.receive_all();
+            h.advance_and_wake(LOST_EVENTS_DELAY / 2);
+        }
+        h.settle();
+        assert_eq!(h.server_start_count(), start_count, "потери ещё идут");
+        h.advance_and_wake(LOST_EVENTS_DELAY);
+        h.settle();
+        assert_eq!(h.server_start_count(), start_count + 1);
+        h.wait(20_000);
+        h.settle();
+        assert_eq!(h.server_start_count(), start_count + 1);
     });
 }
 

@@ -306,6 +306,8 @@ pub enum DiskEvent {
         created_or_deleted: Vec<PathBuf>,
         all: bool,
     },
+    /// События о файлах потеряны: что изменилось, неизвестно. Следом идёт `Changed` с `all`.
+    EventsLost,
     /// Запись файла кончилась; `failure` - почему она не удалась.
     Written {
         path: PathBuf,

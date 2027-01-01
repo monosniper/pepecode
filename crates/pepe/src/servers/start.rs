@@ -179,6 +179,7 @@ impl Servers {
             started_at: cx.now,
             known_features: None,
             indexing: ServerProgress::default(),
+            awaiting_work_since: None,
             busy: None,
             work_descriptions: BTreeMap::new(),
             sent_texts: BTreeMap::new(),
@@ -311,8 +312,10 @@ impl Servers {
     ) {
         match event {
             ServerEvent::Ready(known_features) => {
+                let now = cx.now;
                 if let Some(process) = self.processes.get_mut(&command, cx) {
                     process.known_features = Some(known_features);
+                    process.awaiting_work_since = Some(now);
                 }
                 self.send_open_texts(&command, cx);
             }
@@ -380,6 +383,7 @@ impl Servers {
             return;
         };
         let was_indexing = process.is_indexing();
+        process.awaiting_work_since = None;
         if progress == Progress::End {
             process.work_descriptions.remove(&token);
         }

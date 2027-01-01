@@ -82,6 +82,16 @@ const SHORT_LIFE: Duration = Duration::from_secs(60);
 
 const TYPING_DEADLINE: &str = "пауза набора";
 
+/// Сколько просьба, которая ждала запуска сервера, ждёт от готового начала чтения проекта: он сообщает
+/// о нём уже после готовности, а до конца чтения ответил бы "ничего нет".
+pub(crate) const FIRST_WORK_DELAY: Duration = Duration::from_millis(500);
+const FIRST_WORK_DEADLINE: &str = "начало чтения проекта";
+
+/// Через сколько после последней потери событий серверы запускаются заново: теряются они, пока
+/// меняются тысячи файлов, и потери идут подряд.
+pub(crate) const LOST_EVENTS_DELAY: Duration = Duration::from_secs(3);
+const RESTART_DEADLINE: &str = "серверы заново";
+
 /// Этап подготовки сервера модуля языка.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ServerStage {
@@ -110,6 +120,8 @@ struct RunningServer {
     /// `None` - сервер ещё не ответил на `initialize`.
     known_features: Option<Box<KnownServerFeatures>>,
     indexing: ServerProgress,
+    /// Когда сервер стал готов, пока он ещё может начать чтение проекта.
+    awaiting_work_since: Option<Instant>,
     /// С какого времени сервер занят без перерыва.
     busy: Option<Instant>,
     /// Название и пояснение каждой идущей работы по её метке; пусто, если отладка выключена.
@@ -162,6 +174,8 @@ pub struct Servers {
     applied_settings: Option<(BTreeSet<usize>, Arc<[ServerOverride]>)>,
     /// Окно открыто для просмотра чужого кода.
     review: bool,
+    /// Когда запустить серверы заново: события о файлах потеряны, и что сменилось, не узнать.
+    restart_at: Option<Instant>,
 }
 
 views_from_state! { Servers {
@@ -324,6 +338,7 @@ impl Default for Servers {
             root: None,
             applied_settings: None,
             review: false,
+            restart_at: None,
         }
     }
 }
@@ -356,6 +371,13 @@ impl RunningServer {
     /// Идёт ли первое чтение проекта: до его конца вопросы обо всём проекте ждут.
     fn is_indexing(&self) -> bool {
         self.indexing.busy() && !self.indexing.project_indexed
+    }
+
+    /// Может ли сервер ещё только начать чтение проекта, о котором просили в `asked_at`, до его
+    /// готовности.
+    fn may_start_reading(&self, asked_at: Instant) -> bool {
+        self.awaiting_work_since
+            .is_some_and(|since| asked_at < since)
     }
 
     fn notify(&self, invalidation: Invalidation, notice: DocumentNotice, cx: &mut Cx<Servers>) {
@@ -579,6 +601,10 @@ impl Component for Servers {
         if let Event::Texts(TextsEvent::Saved { path }) = event {
             return self.text_saved(path, cx);
         }
+        if matches!(event, Event::Disk(DiskEvent::EventsLost)) {
+            self.restart_at = Some(cx.now + LOST_EVENTS_DELAY);
+            return;
+        }
         let Event::Disk(DiskEvent::Changed {
             paths,
             created_or_deleted,
@@ -624,15 +650,42 @@ impl Component for Servers {
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
-        Some(Deadline {
-            at: *self.typing_deadlines.values().min()?,
+        let typing = self.typing_deadlines.values().min().copied();
+        let first_work = (self.processes.iter())
+            .filter_map(|(_, process)| Some(process.awaiting_work_since? + FIRST_WORK_DELAY))
+            .min();
+        let deadline = |at, name| Deadline {
+            at,
             redraw: RedrawNeed::Nothing,
-            name: TYPING_DEADLINE,
-        })
+            name,
+        };
+
+        [
+            typing.map(|at| deadline(at, TYPING_DEADLINE)),
+            first_work.map(|at| deadline(at, FIRST_WORK_DEADLINE)),
+            (self.restart_at).map(|at| deadline(at, RESTART_DEADLINE)),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|deadline| deadline.at)
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         let now = cx.now;
+        if self.restart_at.is_some_and(|at| at <= now) {
+            self.restart_at = None;
+            self.restart(cx);
+        }
+        for command in self.processes.ids() {
+            let is_due = |process: &RunningServer| {
+                (process.awaiting_work_since).is_some_and(|since| since + FIRST_WORK_DELAY <= now)
+            };
+            if self.processes.get(&command).is_some_and(is_due)
+                && let Some(process) = self.processes.get_mut(&command, cx)
+            {
+                process.awaiting_work_since = None;
+            }
+        }
         let due_texts = self
             .typing_deadlines
             .iter()
@@ -650,6 +703,7 @@ impl Component for Servers {
             modules: std::mem::take(&mut self.modules),
             root: self.root.take(),
             review: self.review,
+            restart_at: self.restart_at,
             ..Servers::default()
         };
         let texts: Vec<PathBuf> = cx.ids::<Text>().cloned().collect();

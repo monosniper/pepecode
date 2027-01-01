@@ -24,6 +24,9 @@ use crate::{
 /// Сколько ждать каждого шага установки языкового сервера.
 const SERVER_INSTALL_STEP_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Срок установки cargo: она собирает сервер из исходников.
+const SERVER_BUILD_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+
 /// Срок скачивания. Остановившееся скачивание раньше обрывает сам curl, а медленному срок не
 /// мешает.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
@@ -52,7 +55,7 @@ pub fn find_or_install(
 /// Чем идёт установка.
 struct Steps<'a> {
     find_program: &'a dyn Fn(&str) -> Option<PathBuf>,
-    /// Срок каждого шага, кроме скачивания.
+    /// Срок каждого шага, кроме скачивания и сборки.
     step_timeout: Duration,
     /// Нужна ли ещё установка.
     is_needed: &'a dyn Fn() -> bool,
@@ -279,7 +282,7 @@ fn install_files(install: &Install, dir: &Path, steps: &Steps) -> Result<(), Fai
                 "--locked".as_ref(),
             ];
 
-            steps.run(&cargo, &arguments).map(drop)
+            (steps.run_within(SERVER_BUILD_TIMEOUT, &cargo, &arguments)).map(drop)
         }
     }
 }
@@ -699,6 +702,24 @@ mod tests {
             !arguments.split_whitespace().any(sets_time_limit),
             "{arguments}"
         );
+    }
+
+    /// Сборка из исходников идёт дольше прочих шагов, и их срок её не обрывает.
+    #[test]
+    fn build_by_cargo_outlives_the_limit_of_other_steps() {
+        let (dir, _) = bench("build");
+        let bin = dir.join("bin");
+        let servers = dir.join("servers");
+        let server = entry("{dir}/bin/slow", cargo_install("slow@1.0.0"));
+        // Каталог установки - третье слово: `install --root <каталог>`.
+        let script = "sleep 0.3; mkdir -p \"$3/bin\"; printf '#!/bin/sh\\n' > \"$3/bin/slow\"; chmod +x \"$3/bin/slow\"";
+        write_program(&bin.join("cargo"), script);
+        let steps = Steps {
+            find_program: &|name| tool_in(&bin, name),
+            step_timeout: Duration::from_millis(50),
+            is_needed: &|| true,
+        };
+        prepare(&server, &dir, &dir, &servers, &steps).unwrap();
     }
 
     #[test]
