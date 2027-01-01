@@ -319,7 +319,12 @@ pub trait System: Trash + Send + Sync {
     /// Кадр из видео и строка сведений о нём ("2:35 · h264"). Нужны ffprobe и ffmpeg.
     fn video_preview(&self, path: &Path) -> Result<(Picture, String), Failure>;
     /// Содержимое архива и имя каталога, в который он распакуется.
-    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, Failure>, String);
+    fn archive(
+        &self,
+        path: &Path,
+        format: Format,
+        is_needed: &dyn Fn() -> bool,
+    ) -> (Result<ArchiveContents, Failure>, String);
     /// Распаковывает архив рядом с ним. Возвращает итог и имя каталога для следующей распаковки.
     fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String);
     /// Открывает файл программой, которую для него выбрала система.

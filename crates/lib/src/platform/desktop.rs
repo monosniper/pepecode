@@ -27,11 +27,12 @@ pub fn system_fonts() -> pepe_ui::draw::FontDatabase {
     fonts
 }
 
-/// Открывает `target` (файл или ссылку) программой по умолчанию и не ждёт её завершения.
-pub fn open(target: &OsStr) -> Result<(), Failure> {
+/// Открывает `target` (файл или ссылку) программой по умолчанию и не ждёт её завершения. Отказ
+/// начинается словами `failure`.
+pub fn open(target: &OsStr, failure: UiText) -> Result<(), Failure> {
     debug_log!("run", "открыть {}", target.display());
     open::that_detached_with_timeout(target, Duration::ZERO)
-        .map_err(|error| Failure::from(error).of(UiText::LinkNotOpened))
+        .map_err(|error| Failure::from(error).of(failure))
 }
 
 /// Убирает `path` в корзину.

@@ -396,7 +396,12 @@ impl System for PanickingSystem {
     fn video_preview(&self, _: &Path) -> Result<(Picture, String), Failure> {
         panic_always()
     }
-    fn archive(&self, _: &Path, _: Format) -> (Result<ArchiveContents, Failure>, String) {
+    fn archive(
+        &self,
+        _: &Path,
+        _: Format,
+        _: &dyn Fn() -> bool,
+    ) -> (Result<ArchiveContents, Failure>, String) {
         panic_always()
     }
     fn unpack(&self, _: &Path, _: Format) -> (Result<UnpackedArchive, Failure>, String) {

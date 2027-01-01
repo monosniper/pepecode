@@ -5,7 +5,6 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -408,7 +407,7 @@ impl System for RealSystem {
             return Err(Phrase::LinkRefused(shown(address)).into());
         }
 
-        platform::open(OsStr::new(address))
+        platform::open(OsStr::new(address), UiText::LinkNotOpened)
     }
 
     fn picture(&self, path: &Path) -> Result<Picture, Failure> {
@@ -419,8 +418,16 @@ impl System for RealSystem {
         viewers::video::open(path)
     }
 
-    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, Failure>, String) {
-        (archive::list(path, format), archive::target_name(path))
+    fn archive(
+        &self,
+        path: &Path,
+        format: Format,
+        is_needed: &dyn Fn() -> bool,
+    ) -> (Result<ArchiveContents, Failure>, String) {
+        (
+            archive::list(path, format, is_needed),
+            archive::target_name(path),
+        )
     }
 
     fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String) {
@@ -435,7 +442,7 @@ impl System for RealSystem {
     }
 
     fn open_externally(&self, path: &Path) -> Result<(), Failure> {
-        platform::open(path.as_os_str())
+        platform::open(path.as_os_str(), UiText::FileNotOpened)
     }
 
     fn git(&self, dir: &Path, args: &GitArgs, limit: Duration) -> Result<GitOutput, Failure> {
@@ -567,8 +574,8 @@ impl System for RealSystem {
     fn open_window(&self, root: &Path) -> Result<(), Failure> {
         // Берём команду, которой запущено это окно: путь к собственному файлу после пересборки уже
         // не действует.
-        let command = env::args_os().next().unwrap_or_default();
-        let mut command = Command::new(command);
+        let program = env::args_os().next().unwrap_or_default();
+        let mut command = process::command(program);
         command.arg(root);
         log::pass_debug(&mut command);
         let process_log = ProcessLog::start(&command);
@@ -687,7 +694,7 @@ impl System for RealSystem {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::process::CommandExt, path::Path, sync::Arc};
+    use std::{fs, os::unix::process::CommandExt, path::Path, process::Command, sync::Arc};
 
     use pepe_core::Buffer;
     use pepe_lib::{

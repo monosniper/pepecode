@@ -173,6 +173,21 @@ fn budget(packed_size: u64) -> u64 {
         .clamp(MIN_RATIO_CHECK_SIZE, MAX_UNPACKED_SIZE)
 }
 
+/// Поток, чтение которого обрывается ошибкой, когда читать дальше незачем.
+struct NeededReader<'a> {
+    reader: Box<dyn Read>,
+    is_needed: &'a dyn Fn() -> bool,
+}
+
+impl Read for NeededReader<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        match (self.is_needed)() {
+            true => self.reader.read(bytes),
+            false => Err(io::ErrorKind::Other.into()),
+        }
+    }
+}
+
 /// Первый байт каждой части `.gz`.
 const GZ_MAGIC: u8 = 0x1f;
 
@@ -255,7 +270,7 @@ fn stop_unpacker(unpacker: Option<Unpacker>) {
 
 /// Дочитывает вывод `output` программы, разжимавшей `path`, и узнаёт её итог: у повреждённого
 /// архива tar бывает целым только до места обрыва. `Err` - программа сообщила об ошибке.
-fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Unpacker) -> Result<(), Failure> {
+fn finish_unpacker(path: &Path, output: impl Read, unpacker: Unpacker) -> Result<(), Failure> {
     /// Столько байт после конца tar дочитывается; архив с большим хвостом считается целым.
     const MAX_TAIL: u64 = 64 << 20;
     /// Код `xz`: были предупреждения, но не ошибки.
@@ -288,15 +303,16 @@ fn finish_unpacker(path: &Path, output: Box<dyn Read>, unpacker: Unpacker) -> Re
 }
 
 /// Отдаёт каждую запись tar `path` в `handle_entry`, пока та не вернёт ошибку. При `is_raw`
-/// служебные записи не разбираются, и их размер виден до чтения в память.
-fn walk_tar(
-    path: &Path,
-    format: Format,
+/// служебные записи не разбираются, и их размер виден до чтения в память. Чтение обрывается, когда
+/// `is_needed` отвечает `false`.
+fn walk_tar<'a>(
+    (path, format): (&Path, Format),
     is_raw: bool,
-    mut handle_entry: impl FnMut(tar::Entry<'_, Box<dyn Read>>) -> Result<(), Failure>,
+    is_needed: &'a dyn Fn() -> bool,
+    mut handle_entry: impl FnMut(tar::Entry<'_, NeededReader<'a>>) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     let (reader, unpacker) = tar_stream(path, format)?;
-    let mut tar = tar::Archive::new(reader);
+    let mut tar = tar::Archive::new(NeededReader { reader, is_needed });
     // Отказ `handle_entry` и ошибка чтения различаются: в первой виноват не разжимавший.
     let mut read_error = None;
     let result = tar.entries().map_err(Failure::from).and_then(|entries| {
@@ -364,19 +380,23 @@ impl TarLimits {
 /// Проверяет tar до распаковки, пока на диск ничего не записано.
 fn check_tar_limits(path: &Path, format: Format) -> Result<(), Failure> {
     let mut limits = TarLimits::of(path)?;
-    walk_tar(path, format, true, |entry| {
+    walk_tar((path, format), true, &|| true, |entry| {
         limits.check(entry.header()).map(drop)
     })
 }
 
 /// Файлы tar `path`: имя и размер. Архив разжимается один раз, поэтому пределы проверяются по
 /// ходу, а длинные имена из служебных записей собираются здесь же.
-fn list_tar(path: &Path, format: Format) -> Result<Vec<(String, u64)>, Failure> {
+fn list_tar(
+    path: &Path,
+    format: Format,
+    is_needed: &dyn Fn() -> bool,
+) -> Result<Vec<(String, u64)>, Failure> {
     let mut limits = TarLimits::of(path)?;
     let mut entries = Vec::new();
     // Имена следующей записи из служебных записей GNU и pax.
     let (mut gnu_name, mut pax_name) = (None::<Vec<u8>>, None::<Vec<u8>>);
-    walk_tar(path, format, true, |mut entry| {
+    walk_tar((path, format), true, is_needed, |mut entry| {
         let kind = entry.header().entry_type();
         let is_service = limits.check(entry.header())?;
         if kind.is_gnu_longname() || kind.is_pax_local_extensions() {
@@ -420,8 +440,13 @@ fn pax_path(content: &[u8]) -> Option<Vec<u8>> {
     Some(path.value_bytes().to_owned())
 }
 
-/// Список содержимого архива. Вызывать не из UI-потока. `Err` - объяснение, почему списка нет.
-pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, Failure> {
+/// Список содержимого архива. Вызывать не из UI-потока: сжатый tar для этого разжимается весь, и
+/// чтение обрывается, когда `is_needed` отвечает `false`. `Err` - объяснение, почему списка нет.
+pub fn list(
+    path: &Path,
+    format: Format,
+    is_needed: &dyn Fn() -> bool,
+) -> Result<ArchiveContents, Failure> {
     let mut entries = Vec::new();
     match format {
         Format::Zip => {
@@ -438,7 +463,7 @@ pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, Failure> {
             }
         }
         Format::Tar | Format::TarGz | Format::TarOther => {
-            entries = list_tar(path, format)?;
+            entries = list_tar(path, format, is_needed)?;
         }
         Format::Gz => return Err(UiText::GzNotArchive.into()),
         Format::SevenZ => return Err(UiText::SevenZOnlyUnpack.into()),
@@ -584,7 +609,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<usize, Failure> 
             let target = target.canonicalize()?;
             // Права каталогов, открытых на время распаковки. Вложенный каталог больше внешнего.
             let mut closed_directories = BTreeMap::new();
-            walk_tar(path, format, false, |mut entry| {
+            walk_tar((path, format), false, &|| true, |mut entry| {
                 counts.add(entry.size())?;
                 let is_unpacked = entry.unpack_in(&target)?;
                 skipped_count += usize::from(!is_unpacked);
@@ -775,7 +800,7 @@ mod tests {
         )
         .unwrap();
         let target = directory.join("bomb");
-        let list_error = list(&archive, Format::Tar).err().unwrap();
+        let list_error = list(&archive, Format::Tar, &|| true).err().unwrap();
         let extraction = extract(&archive, Format::Tar, &target);
 
         assert!(
@@ -791,7 +816,7 @@ mod tests {
             tar_of(&[("././@LongLink", long_name, MAX_HEADER_SIZE + 1, 0)]),
         )
         .unwrap();
-        let header_error = list(&archive, Format::Tar).err();
+        let header_error = list(&archive, Format::Tar, &|| true).err();
         assert_eq!(header_error, Some(UiText::ArchiveHugeHeader.into()));
     }
 
@@ -829,14 +854,16 @@ mod tests {
         assert!(gunzip(&archive, &target, &mut ArchiveCounts::with_budget(4096)).is_ok());
     }
 
+    fn gz_member(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        std::io::Write::write_all(&mut encoder, bytes).unwrap();
+
+        encoder.finish().unwrap()
+    }
+
     #[test]
     fn every_part_of_a_glued_gz_is_unpacked() {
         let directory = crate::infra::util::TempDir::new("gz-parts");
-        let gz_member = |bytes: &[u8]| {
-            let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());
-            std::io::Write::write_all(&mut encoder, bytes).unwrap();
-            encoder.finish().unwrap()
-        };
         let archive = directory.join("a.gz");
         let target = directory.join("a");
         // Последняя часть `bgzip` пуста; за ней бывают нули до края блока.
@@ -862,7 +889,38 @@ mod tests {
             [gz_member(first_half), gz_member(second_half)].concat(),
         )
         .unwrap();
-        assert_eq!(list(&archive, Format::TarGz).unwrap().count, 2);
+        assert_eq!(list(&archive, Format::TarGz, &|| true).unwrap().count, 2);
+    }
+
+    /// Вкладку закрыли: посреди большого файла чтение бросается, и программа распаковки тоже.
+    #[test]
+    fn unneeded_list_is_not_read_to_the_end() {
+        const SIZE: u64 = 32 << 20;
+        let directory = crate::infra::util::TempDir::new("archive-unneeded");
+        let tar = tar_of(&[("a", tar::EntryType::Regular, SIZE, SIZE as usize)]);
+        for (name, format) in [("a.tar", Format::Tar), ("a.tar.gz", Format::TarGz)] {
+            let archive = directory.join(name);
+            let bytes = match format {
+                Format::TarGz => gz_member(&tar),
+                _ => tar.clone(),
+            };
+            fs::write(&archive, bytes).unwrap();
+            let read_count = std::cell::Cell::new(0);
+            let count_reads = |limit: usize| {
+                read_count.set(0);
+
+                list(&archive, format, &|| {
+                    read_count.set(read_count.get() + 1);
+
+                    read_count.get() <= limit
+                })
+            };
+            assert_eq!(count_reads(usize::MAX).unwrap().count, 1);
+            let all_reads = read_count.get();
+            assert!(all_reads > 100, "{all_reads}");
+            assert!(count_reads(10).is_err());
+            assert!(read_count.get() < 20, "{}", read_count.get());
+        }
     }
 
     #[test]
@@ -931,7 +989,7 @@ mod tests {
         tar.into_inner().unwrap();
         let archive = directory.join("data.tar.xz");
         fs::write(&archive, xz_of(&tar_bytes)).unwrap();
-        let contents = list(&archive, Format::TarOther);
+        let contents = list(&archive, Format::TarOther, &|| true);
 
         assert_eq!(format(&archive), Some(Format::TarOther));
         let contents = contents.unwrap();
@@ -957,7 +1015,7 @@ mod tests {
         std::io::Write::write_all(&mut writer, b"hello").unwrap();
         writer.finish().unwrap();
         assert_eq!(format(&zip_archive), Some(Format::Zip));
-        let contents = list(&zip_archive, Format::Zip).unwrap();
+        let contents = list(&zip_archive, Format::Zip, &|| true).unwrap();
         assert_eq!(
             contents.entries,
             [("src/a.txt".to_owned(), "5 Б".to_owned())]
@@ -983,7 +1041,10 @@ mod tests {
         tar.append_data(&mut header, "b.txt", &b"abc"[..]).unwrap();
         tar.into_inner().unwrap().finish().unwrap();
         assert_eq!(format(&tar_archive), Some(Format::TarGz));
-        assert_eq!(list(&tar_archive, Format::TarGz).unwrap().count, 1);
+        assert_eq!(
+            list(&tar_archive, Format::TarGz, &|| true).unwrap().count,
+            1
+        );
         let target = super::target(&tar_archive);
         assert_eq!(target, directory.join("data"));
         extract(&tar_archive, Format::TarGz, &target).unwrap();
@@ -991,7 +1052,7 @@ mod tests {
         let rar_archive = directory.join("a.rar");
         fs::write(&rar_archive, "Rar!").unwrap();
         assert_eq!(format(&rar_archive), Some(Format::Rar));
-        let error = list(&rar_archive, Format::Rar).unwrap_err();
+        let error = list(&rar_archive, Format::Rar, &|| true).unwrap_err();
         assert_eq!(error, UiText::RarOnlyUnpack.into());
     }
 
@@ -1022,9 +1083,9 @@ mod tests {
         // Два нулевых блока кончают tar раньше, чем сжатый поток.
         let packed = xz_of(&[one_file, vec![0; 64 << 10]].concat());
         fs::write(&archive, &packed).unwrap();
-        assert_eq!(list(&archive, Format::TarOther).unwrap().count, 1);
+        assert_eq!(list(&archive, Format::TarOther, &|| true).unwrap().count, 1);
         fs::write(&archive, &packed[..packed.len() - 20]).unwrap();
-        let error = list(&archive, Format::TarOther).unwrap_err();
+        let error = list(&archive, Format::TarOther, &|| true).unwrap_err();
         assert!(error.to_string().contains("xz"), "{error}");
         let target = directory.join("a");
         assert!(extract(&archive, Format::TarOther, &target).is_err());
@@ -1046,7 +1107,7 @@ mod tests {
         tar.append_data(&mut header, "короткое", &b"2"[..]).unwrap();
         tar.append_data(&mut header, "last", &b"3"[..]).unwrap();
         tar.into_inner().unwrap();
-        let contents = list(&archive, Format::Tar).unwrap();
+        let contents = list(&archive, Format::Tar, &|| true).unwrap();
         let names: Vec<_> = contents.entries.iter().map(|entry| &*entry.0).collect();
         assert_eq!(names, [&*gnu_name, "last", &pax_name]);
     }
@@ -1069,7 +1130,7 @@ mod tests {
         header.set_size(1);
         tar.append_data(&mut header, "a", &b"1"[..]).unwrap();
         tar.into_inner().unwrap();
-        let contents = list(&archive, Format::Tar).unwrap();
+        let contents = list(&archive, Format::Tar, &|| true).unwrap();
         let names: Vec<_> = contents.entries.iter().map(|entry| &*entry.0).collect();
         assert_eq!(names, ["a"]);
         let target = directory.join("target");

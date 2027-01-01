@@ -126,8 +126,10 @@ impl Viewers {
                 });
             }
             ContentKind::Archive(format) => {
-                let query = Query::new(WorkQueue::Reads, move |system| {
-                    system.archive(&file_path, format)
+                // Сжатый tar ради списка разжимается весь и тоже не должен задерживать чтение
+                // текстов.
+                let query = Query::cancellable(WorkQueue::Programs, move |system, cancel_token| {
+                    system.archive(&file_path, format, &|| cancel_token.is_needed())
                 });
                 let path = path.to_owned();
                 cx.query(query.in_slot(slot), move |answer| ViewersMsg::Listed {

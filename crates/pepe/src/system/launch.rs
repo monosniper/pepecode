@@ -83,6 +83,17 @@ pub(crate) const EMPTY_WINDOW_FLAG: &str = "--empty-window";
 /// С ней перезапускается окно с открытым запросом.
 pub(crate) const REQUEST_FLAG: &str = "--request";
 
+/// Аргументы перезапуска: те же `arguments`, а если их путь тем временем пропал - просьба открыть
+/// пустое окно. С пропавшим путём редактор не запускается, а прежнее окно уже закрыто.
+pub(super) fn restart_arguments(arguments: Vec<OsString>) -> Vec<OsString> {
+    let can_open = |path: &OsString| path == EMPTY_WINDOW_FLAG || fs::canonicalize(path).is_ok();
+
+    match arguments.last().is_none_or(can_open) {
+        true => arguments,
+        false => vec![EMPTY_WINDOW_FLAG.into()],
+    }
+}
+
 impl Launch {
     /// Разбирает аргументы. Путь - каталог проекта или файл, тогда
     /// проект - его репозиторий git, а без репозитория файл открывается без проекта. Без пути
@@ -203,6 +214,31 @@ mod tests {
         let missing_error = parse(&[&format!("{dir_path}/b")]).unwrap_err();
         assert_eq!(missing_error.1, 1);
         assert!(missing_error.0.contains("/b: "), "{}", missing_error.0);
+    }
+
+    /// Файл или каталог проекта удалили, пока окно было открыто: перезапуск всё равно его открывает.
+    #[test]
+    fn window_restarts_without_its_path() {
+        let dir = TempDir::new("launch-restart");
+        let existing = dir.display().to_string();
+        let missing = dir.join("нет").display().to_string();
+        let link = "https://git.x/a/b/-/merge_requests/1";
+        let restarted = |words: &[&str]| -> Vec<OsString> {
+            restart_arguments(words.iter().map(OsString::from).collect())
+        };
+        for words in [
+            &[&*existing][..],
+            &[REQUEST_FLAG, link, &existing],
+            &[EMPTY_WINDOW_FLAG],
+        ] {
+            assert_eq!(restarted(words), words);
+        }
+        for words in [&[&*missing][..], &[REQUEST_FLAG, link, &missing]] {
+            let arguments = restarted(words);
+            assert_eq!(arguments, [EMPTY_WINDOW_FLAG]);
+            let launch = Launch::parse(arguments, || unreachable!("проект назван"));
+            assert_eq!(launch, Ok(Launch::default()));
+        }
     }
 
     #[test]

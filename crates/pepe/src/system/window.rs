@@ -18,7 +18,7 @@ use std::{
 use pepe_core::visible_path;
 
 use pepe_lib::{
-    infra::{clipboard::StopOutcome, log, panics},
+    infra::{clipboard::StopOutcome, log, panics, process},
     keymap::key_press::KeyPress,
     platform,
     updates::{Installation, app_id, app_version::AppVersion},
@@ -131,8 +131,8 @@ fn restart_command(arguments: Vec<OsString>) -> Command {
         Some(installation) => installation.link().into(),
         None => env::args_os().next().unwrap_or_default(),
     };
-    let mut command = Command::new(program);
-    command.args(arguments);
+    let mut command = process::command(program);
+    command.args(super::launch::restart_arguments(arguments));
     log::pass_debug(&mut command);
 
     command

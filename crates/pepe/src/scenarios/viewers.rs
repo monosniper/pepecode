@@ -18,8 +18,10 @@ use crate::{
         ComponentCall, ComponentId,
         input::{Button, CursorIcon, DOUBLE_CLICK_TIME, HitSpot},
         view::{Point, PointerTarget},
+        work::WorkQueue,
     },
     requirements::msg::RequirementsMsg,
+    texts::msg::{OpenParams, TextsMsg},
     viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
 
@@ -246,6 +248,33 @@ fn archive_lists_its_files_and_a_7z_asks_for_its_program() {
             "{:?}",
             h.title()
         );
+    });
+}
+
+/// Список сжатого архива долог: он не занимает места в очереди, где читаются тексты.
+#[test]
+fn listing_of_an_archive_does_not_hold_up_the_texts() {
+    in_both_orders(FILES, |h| {
+        write_binary_files(h);
+        h.exec.send(TextsMsg::Open {
+            path: h.path("a.zip"),
+            at: None,
+            params: OpenParams {
+                show: true,
+                ..OpenParams::default()
+            },
+        });
+        // Сначала читается сам файл, за ним - список.
+        for _ in 0..10 {
+            let works = h.exec.take_works();
+            if let Some(listing) = works.iter().find(|work| work.name() == Some("view")) {
+                assert_eq!(listing.queue(), WorkQueue::Programs);
+                return;
+            }
+            let finished_works = works.into_iter().map(|work| work.run(&*h.system)).collect();
+            h.finish(finished_works);
+        }
+        panic!("список архива не спрошен");
     });
 }
 
@@ -575,10 +604,10 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
             "над картинкой - хватка"
         );
         let percent_point = label_point(h, "a.png", "100%");
+        assert_eq!(picture_zoom(h, "a.png"), None, "до нажатия вписана");
         h.click_at(percent_point, Button::Left);
         let new_zoom = picture_zoom(h, "a.png").expect("масштаб задан");
         assert_eq!(new_zoom.scale, 1.0);
-        assert!(viewer_texts(h, "a.png").contains(&"100%".into()));
         h.click_at(fit_point, Button::Left);
         assert_eq!(picture_zoom(h, "a.png"), None, "вписана");
     });

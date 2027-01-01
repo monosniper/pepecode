@@ -1018,8 +1018,16 @@ impl System for FakeSystem {
         Ok((frame, "0:01 · h264".into()))
     }
 
-    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, Failure>, String) {
-        (archive::list(path, format), archive::target_name(path))
+    fn archive(
+        &self,
+        path: &Path,
+        format: Format,
+        is_needed: &dyn Fn() -> bool,
+    ) -> (Result<ArchiveContents, Failure>, String) {
+        (
+            archive::list(path, format, is_needed),
+            archive::target_name(path),
+        )
     }
 
     fn unpack(&self, path: &Path, format: Format) -> (Result<UnpackedArchive, Failure>, String) {
