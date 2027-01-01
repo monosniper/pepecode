@@ -165,8 +165,8 @@ impl Editor {
         self.edit(range, "", false)
     }
 
-    /// Убирает символы `range`. Одиночные `\r` и `\n` по краям остаются двумя переводами строки: новый
-    /// перевод сливается с `\r` вместо `\n`.
+    /// Убирает символы `range`. Одиночные `\r` и `\n` по краям остаются двумя переводами строки:
+    /// новый перевод сливается с `\r` вместо `\n`.
     pub(super) fn remove(&mut self, range: Range<usize>) -> bool {
         let rope = &self.buffer.text;
         let is_joined = !range.is_empty()
@@ -199,7 +199,8 @@ impl Editor {
     }
 
     /// См. `Command::ReplaceElsewhere`. Возвращает символ, который должен остаться вверху экрана, и
-    /// сколько рядов верх стоит ниже его ряда: ряды посчитаны ещё для прежнего текста. `None` - ничего не изменилось.
+    /// сколько рядов верх стоит ниже его ряда: ряды посчитаны ещё для прежнего текста. `None` -
+    /// ничего не изменилось.
     pub(super) fn replace_elsewhere(
         &mut self,
         edits: Vec<(TextPosition, TextPosition, String)>,

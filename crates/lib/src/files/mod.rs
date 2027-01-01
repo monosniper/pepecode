@@ -91,8 +91,8 @@ pub(crate) mod tests {
         assert!(paths[2].exists());
     }
 
-    /// Корзина, которая считает, сколько раз читали её список. Путь `full` в неё не идёт, а у `c` нет
-    /// метки.
+    /// Корзина, которая считает, сколько раз читали её список. Путь `full` в неё не идёт, а у `c`
+    /// нет метки.
     #[derive(Default)]
     pub struct CountingTrash {
         pub list_count: std::cell::Cell<usize>,

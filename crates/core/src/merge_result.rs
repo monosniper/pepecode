@@ -97,8 +97,8 @@ pub fn placed_blocks(
         let found_ours = || found_lines(edges, (ours, our_lines), current);
         let found_theirs = || found_lines(edges, (theirs, their_lines), current);
         let found_base = || found_lines(edges, (result_text, &conflict.lines), current);
-        // Пустая сторона нашлась бы где угодно, поэтому она - после остальных, а пустой предок места
-        // не называет совсем.
+        // Пустая сторона нашлась бы где угодно, поэтому она - после остальных, а пустой предок
+        // места не называет совсем.
         let lines = (None)
             .or_else(|| found_ours().filter(|_| !our_lines.is_empty()))
             .or_else(|| found_theirs().filter(|_| !their_lines.is_empty()))
@@ -164,8 +164,8 @@ impl BlockEdge {
         let LineChange { old, new } = change;
         let places = new.start..=new.end;
         // Изменённые строки лежат по одну сторону границы: если это кусок, они все его, а соседу
-        // они достаются, если кусок не узнан в них. Добавленное на самой границе и изменённое по обе
-        // её стороны - куска.
+        // они достаются, если кусок не узнан в них. Добавленное на самой границе и изменённое по
+        // обе её стороны - куска.
         match (old.start == line, old.end == line, side) {
             (true, false, EdgeSide::Start) => Self::fixed(new.start),
             (false, true, EdgeSide::End) => Self::fixed(new.end),
@@ -546,8 +546,8 @@ mod tests {
         }
     }
 
-    /// Сторона, которая отличается от предка только добавленным у края, узнаётся выбранной и рядом с
-    /// правленой строкой.
+    /// Сторона, которая отличается от предка только добавленным у края, узнаётся выбранной и рядом
+    /// с правленой строкой.
     #[test]
     fn taken_side_is_found_at_the_edges_of_a_conflict() {
         let versions = ["1\n2\n3\n", "1\nнад\n2\n3\n", "1\nдва\n3\n"];

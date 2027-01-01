@@ -99,8 +99,8 @@ fn steps_lead_back_and_forward_through_files_and_places() {
     });
 }
 
-/// Курсор сам стоит на последнем месте истории, и с него переходят: записывать нечего, но шаги вперёд
-/// всё равно забыты.
+/// Курсор сам стоит на последнем месте истории, и с него переходят: записывать нечего, но шаги
+/// вперёд всё равно забыты.
 #[test]
 fn jump_from_the_remembered_place_forgets_the_way_forward() {
     in_both_orders(FILES, |h| {

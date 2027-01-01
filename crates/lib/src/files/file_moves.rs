@@ -195,8 +195,8 @@ pub fn check(mut jobs: Vec<TransferItem>) -> Vec<TransferItem> {
 }
 
 /// Копирует `from` в свободное место `to` со всем содержимым и правами; ссылка копируется ссылкой.
-/// При переносе (`is_move`) файлы и каталоги сохраняют и время правки с атрибутами. При ошибке созданное в `to`
-/// удаляется.
+/// При переносе (`is_move`) файлы и каталоги сохраняют и время правки с атрибутами. При ошибке
+/// созданное в `to` удаляется.
 fn copy_all(from: &Path, to: &Path, is_move: bool) -> io::Result<()> {
     let mut directories = Vec::new();
     copy_contents(from, to, is_move, &mut directories)?;
