@@ -312,10 +312,16 @@ impl Servers {
     ) {
         match event {
             ServerEvent::Ready(known_features) => {
+                // Без таких просьб ждать начала чтения некому, и лишний раз поток не будят.
+                let waiting_questions = self.waiting_questions.get(&());
+                let has_waiting = waiting_questions.is_some_and(|waiting_questions| {
+                    (waiting_questions.0.iter())
+                        .any(|waiting| self.command(waiting.module) == Some(&command))
+                });
                 let now = cx.now;
                 if let Some(process) = self.processes.get_mut(&command, cx) {
                     process.known_features = Some(known_features);
-                    process.awaiting_work_since = Some(now);
+                    process.awaiting_work_since = has_waiting.then_some(now);
                 }
                 self.send_open_texts(&command, cx);
             }

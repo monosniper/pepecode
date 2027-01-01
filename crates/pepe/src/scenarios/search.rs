@@ -1037,7 +1037,7 @@ fn no_hover_below_the_window() {
         let text_place = place_of(&h.exec, &h.text_area("c.txt")).unwrap();
         let dimmed_point = Point {
             x: text_place.x + 40.0,
-            y: text_place.y + text_place.height - 2.0 * harness::ROW_HEIGHT,
+            y: text_place.y + text_place.height - 4.0,
         };
         h.exec.move_pointer(dimmed_point);
         assert_ne!(

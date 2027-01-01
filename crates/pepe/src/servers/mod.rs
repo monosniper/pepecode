@@ -114,7 +114,7 @@ struct RunningServer {
     /// `None` - сервер ещё не ответил на `initialize`.
     known_features: Option<Box<KnownServerFeatures>>,
     indexing: ServerProgress,
-    /// Когда сервер стал готов, пока он ещё может начать чтение проекта.
+    /// Когда сервер, которого ждали просьбы, стал готов, пока он ещё может начать чтение проекта.
     awaiting_work_since: Option<Instant>,
     /// С какого времени сервер занят без перерыва.
     busy: Option<Instant>,
