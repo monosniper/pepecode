@@ -589,7 +589,12 @@ impl Diffs {
                 blocks
             }
             // Файл уже решали раньше: места кусков ищутся сравнением.
-            _ => placed_blocks(&merge.initial_blocks, &merge.merged_text, &current),
+            _ => placed_blocks(
+                &merge.initial_blocks,
+                &merge.merged_text,
+                (&merge.ours, &merge.theirs),
+                &current,
+            ),
         };
         let is_first = merge.placed_blocks.is_none();
         let last = merge.conflicts().len().saturating_sub(1);

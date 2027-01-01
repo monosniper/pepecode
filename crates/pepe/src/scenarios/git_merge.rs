@@ -20,7 +20,10 @@ use crate::{
         view::{AreaId, AreaKey, Point, PointerTarget},
     },
     files::view::panel_list_area,
-    texts::view::{Caret, Decorations},
+    texts::{
+        msg::{JumpCause, TextsMsg},
+        view::{Caret, Decorations},
+    },
 };
 
 pub(super) const MERGE: AreaKey = AreaKey {
@@ -334,13 +337,49 @@ fn window_is_closed_and_opened_again() {
     });
 }
 
+/// Строку над конфликтом поправили, добавили строку и под ним: нетронутый конфликт остаётся
+/// нерешённым и в окне, открытом заново.
+#[test]
+fn edits_around_a_conflict_do_not_solve_it_in_the_reopened_window() {
+    both_merging(|h| {
+        let type_at = |h: &mut Harness, line: usize, text: &str| {
+            h.exec.send(TextsMsg::MoveCaret {
+                path: h.path("a.txt"),
+                at: (line, 0).into(),
+                cause: JumpCause::NoHistory,
+            });
+            h.type_in(text);
+            h.settle();
+        };
+        type_at(h, 2, "под ");
+        type_at(h, 0, "над ");
+        assert!(
+            has(h, "осталось 2 конфликта в этом файле"),
+            "{:?}",
+            words(h, &MERGE)
+        );
+        click(h, MergeSpot::Close);
+        press(h, "Ctrl+K");
+        h.click_label(&CHANGES, "a.txt");
+        h.settle();
+        assert!(h.text("a.txt").starts_with("над один\nдва\nпод три\n"));
+        assert!(
+            has(h, "осталось 2 конфликта в этом файле"),
+            "{:?}",
+            words(h, &MERGE)
+        );
+        click(h, MergeSpot::TakeAll(MergeSide::Ours));
+        assert!(h.text("a.txt").starts_with("над один\nдва свои\nпод три\n"));
+    });
+}
+
 #[test]
 fn merge_is_aborted_from_the_window() {
     both_merging(|h| {
         click(h, MergeSpot::Abort);
         assert!(h.is_visible(&MODAL) && h.is_visible(&MERGE));
         h.click_label(&MODAL, t(UiText::AbortMerge));
-        assert_eq!(h.shown_work(), Some(UiText::WorkMerging), "ход виден");
+        assert_eq!(h.shown_work(), Some(UiText::WorkAborting), "ход виден");
         h.settle();
         assert_eq!(h.shown_work(), None);
         refresh(h);

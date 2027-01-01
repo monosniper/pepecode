@@ -1,6 +1,6 @@
 //! Результат слияния, который правят: текст, места кусков в нём и что стало с каждым конфликтом.
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use crate::{
     EditPoint, TextChange, TextPosition,
@@ -71,44 +71,144 @@ pub fn merged_text(
 }
 
 /// Места кусков `blocks` текста `result_text` в нынешнем тексте `current`, который из него
-/// получился.
+/// получился. Строки, добавленные или изменённые у границы конфликта, достаются ему, только если
+/// вместе с ними он стал стороной `ours` или `theirs`: нетронутый конфликт остаётся нерешённым.
 pub fn placed_blocks(
     blocks: &[ResultBlock],
     result_text: &impl Lines,
+    (ours, theirs): (&impl Lines, &impl Lines),
     current: &impl Lines,
 ) -> Vec<ResultBlock> {
     let changes = line_changes(result_text, current);
-    // Изменение у границы куска принадлежит куску, который оно задело.
-    let shifted_line = |line: usize, is_end: bool| {
-        let mut shift = 0;
-        for change in &changes {
-            let is_before = change.old.end < line || (change.old.end == line && is_end);
-            if is_before {
-                shift = change.new.end as isize - change.old.end as isize;
-            } else if change.old.start < line {
-                return if is_end {
-                    change.new.end
-                } else {
-                    change.new.start
-                };
-            } else {
-                break;
-            }
-        }
-
-        line.saturating_add_signed(shift)
+    let edge = |line: usize, side: EdgeSide| match line {
+        0 => BlockEdge::fixed(0),
+        _ if line == result_text.count() => BlockEdge::fixed(current.count()),
+        _ => BlockEdge::new(line, side, &changes),
     };
+    let starts = (blocks.iter()).map(|block| edge(block.lines.start, EdgeSide::Start).default);
+    let mut borders: Vec<usize> = starts.collect();
+    borders.extend(blocks.last().map(|_| current.count()));
+    for (index, conflict) in blocks.iter().enumerate().filter(|(_, it)| it.is_conflict()) {
+        let edges = (
+            &edge(conflict.lines.start, EdgeSide::Start),
+            &edge(conflict.lines.end, EdgeSide::End),
+        );
+        let (our_lines, their_lines) = (&conflict.block.ours, &conflict.block.theirs);
+        let found_ours = || found_lines(edges, (ours, our_lines), current);
+        let found_theirs = || found_lines(edges, (theirs, their_lines), current);
+        let found_base = || found_lines(edges, (result_text, &conflict.lines), current);
+        // Пустая сторона нашлась бы где угодно, поэтому она - после остальных, а пустой предок места
+        // не называет совсем.
+        let lines = (None)
+            .or_else(|| found_ours().filter(|_| !our_lines.is_empty()))
+            .or_else(|| found_theirs().filter(|_| !their_lines.is_empty()))
+            .or_else(|| found_base().filter(|_| !conflict.lines.is_empty()))
+            .or_else(|| found_ours().filter(|_| !conflict.lines.is_empty() && our_lines.is_empty()))
+            .or_else(|| {
+                found_theirs().filter(|_| !conflict.lines.is_empty() && their_lines.is_empty())
+            })
+            .unwrap_or(edges.0.default..edges.1.default);
+        (borders[index], borders[index + 1]) = (lines.start, lines.end);
+    }
+    let mut start = 0;
 
-    (blocks.iter())
-        .map(|it| {
-            let start = shifted_line(it.lines.start, false);
+    (blocks.iter().zip(borders.iter().skip(1)))
+        .map(|(it, &border)| {
+            let lines = start..border.max(start);
+            start = lines.end;
 
             ResultBlock {
                 block: it.block.clone(),
-                lines: start..shifted_line(it.lines.end, true).max(start),
+                lines,
             }
         })
         .collect()
+}
+
+/// Какой край куска стоит на границе.
+#[derive(Clone, Copy, PartialEq)]
+enum EdgeSide {
+    Start,
+    End,
+}
+
+/// Граница куска в правленом тексте.
+struct BlockEdge {
+    /// Где она может стоять: строки правки, которая заходит и за кусок, могли достаться любому из
+    /// соседей.
+    places: RangeInclusive<usize>,
+    /// Где она стоит, если по строкам её места не узнать.
+    default: usize,
+}
+
+impl BlockEdge {
+    fn fixed(line: usize) -> Self {
+        Self {
+            places: line..=line,
+            default: line,
+        }
+    }
+
+    /// Граница, которая до правок `changes` стояла перед строкой `line`.
+    fn new(line: usize, side: EdgeSide, changes: &[LineChange]) -> Self {
+        let next = changes.partition_point(|change| change.old.end < line);
+        let Some(change) = changes.get(next).filter(|change| change.old.start <= line) else {
+            let shift = (next.checked_sub(1)).map_or(0, |previous| {
+                let change = &changes[previous];
+
+                change.new.end as isize - change.old.end as isize
+            });
+
+            return Self::fixed(line.saturating_add_signed(shift));
+        };
+        let LineChange { old, new } = change;
+        let places = new.start..=new.end;
+        // Изменённые строки лежат по одну сторону границы: если это кусок, они все его, а соседу
+        // они достаются, если кусок не узнан в них. Добавленное на самой границе и изменённое по обе
+        // её стороны - куска.
+        match (old.start == line, old.end == line, side) {
+            (true, false, EdgeSide::Start) => Self::fixed(new.start),
+            (false, true, EdgeSide::End) => Self::fixed(new.end),
+            (false, true, EdgeSide::Start) => Self {
+                places,
+                default: new.end,
+            },
+            (true, false, EdgeSide::End) => Self {
+                places,
+                default: new.start,
+            },
+            (_, _, EdgeSide::Start) => Self {
+                places,
+                default: new.start,
+            },
+            (_, _, EdgeSide::End) => Self {
+                places,
+                default: new.end,
+            },
+        }
+    }
+}
+
+/// Место строк `lines` текста `version` в тексте `current` между границами `edges`.
+fn found_lines(
+    (first, last): (&BlockEdge, &BlockEdge),
+    (version, lines): (&impl Lines, &Range<usize>),
+    current: &impl Lines,
+) -> Option<Range<usize>> {
+    (first.places.clone())
+        .map(|start| start..start + lines.len())
+        .filter(|place| last.places.contains(&place.end))
+        .find(|place| has_lines(current, place.start, (version, lines)))
+}
+
+/// Стоят ли в тексте `current` со строки `start` строки `lines` текста `version`.
+fn has_lines(
+    current: &impl Lines,
+    start: usize,
+    (version, lines): (&impl Lines, &Range<usize>),
+) -> bool {
+    (lines.clone().enumerate())
+        .all(|(offset, line)| current.get(start + offset) == version.get(line))
 }
 
 /// Ведёт места кусков за правкой `edit` текста, в котором до неё было `line_count` строк. Куски идут
@@ -161,27 +261,25 @@ pub fn conflict_state(
     (base, ours, theirs): (&impl Lines, &impl Lines, &impl Lines),
     current: &impl Lines,
 ) -> ConflictState {
-    let is_same = |range: Range<usize>, get: &dyn Fn(usize) -> bool| {
-        range.len() == block.lines.len() && (0..range.len()).all(get)
-    };
-    let line = |offset: usize| current.get(block.lines.start + offset);
-    let (our_lines, their_lines) = (block.block.ours.clone(), block.block.theirs.clone());
-    let base_lines = block.block.base.clone();
-    if is_same(our_lines.clone(), &|it| {
-        line(it) == ours.get(our_lines.start + it)
-    }) {
+    let merged = &block.block;
+    if is_same(block, (ours, &merged.ours), current) {
         ConflictState::Taken(MergeSide::Ours)
-    } else if is_same(their_lines.clone(), &|it| {
-        line(it) == theirs.get(their_lines.start + it)
-    }) {
+    } else if is_same(block, (theirs, &merged.theirs), current) {
         ConflictState::Taken(MergeSide::Theirs)
-    } else if is_same(base_lines.clone(), &|it| {
-        line(it) == base.get(base_lines.start + it)
-    }) {
+    } else if is_same(block, (base, &merged.base), current) {
         ConflictState::Open
     } else {
         ConflictState::Edited
     }
+}
+
+/// Занимают ли место куска `block` ровно строки `lines` текста `version`.
+fn is_same(
+    block: &ResultBlock,
+    (version, lines): (&impl Lines, &Range<usize>),
+    current: &impl Lines,
+) -> bool {
+    lines.len() == block.lines.len() && has_lines(current, block.lines.start, (version, lines))
 }
 
 /// Правка результата `current`, которая ставит на место куска строки `range` версии `side`; `None` -
@@ -366,7 +464,12 @@ mod tests {
         let versions = [BASE, OURS, THEIRS].map(text);
         let (result_text, blocks) = merged_text(&versions[0], &versions[1], &versions[2]);
         let current = text("ноль\nновая\n1\nтва\nтри\n3\n4\n6\nсвоё\n");
-        let current_blocks = placed_blocks(&blocks, &text(&result_text), &current);
+        let current_blocks = placed_blocks(
+            &blocks,
+            &text(&result_text),
+            (&versions[1], &versions[2]),
+            &current,
+        );
         let conflict = current_blocks.iter().find(|it| it.is_conflict()).unwrap();
         assert_eq!(conflict.lines, 3..5);
         let state = conflict_state(
@@ -375,5 +478,90 @@ mod tests {
             &current,
         );
         assert_eq!(state, ConflictState::Taken(MergeSide::Theirs));
+    }
+
+    /// Куски и состояние конфликта, если результат слияния `versions` стал текстом `current`.
+    fn reopened(versions: [&str; 3], current: &str) -> (Range<usize>, ConflictState) {
+        let [base, ours, theirs] = versions.map(text);
+        let (result_text, blocks) = merged_text(&base, &ours, &theirs);
+        let current = text(current);
+        let blocks = placed_blocks(&blocks, &text(&result_text), (&ours, &theirs), &current);
+        let mut line = 0;
+        for block in &blocks {
+            assert_eq!(block.lines.start, line, "{blocks:?}");
+            line = block.lines.end;
+        }
+        assert_eq!(line, current.line_count(), "{blocks:?}");
+        let conflict = blocks.iter().find(|it| it.is_conflict()).unwrap();
+
+        (
+            conflict.lines.clone(),
+            conflict_state(conflict, (&base, &ours, &theirs), &current),
+        )
+    }
+
+    /// Правка рядом с конфликтом его не решает, с какой бы стороны и какой бы она ни была.
+    #[test]
+    fn edits_around_an_untouched_conflict_leave_it_open() {
+        let versions = [BASE, OURS, THEIRS];
+        for (current, lines) in [
+            // Правленая, добавленная, удалённая строка прямо над конфликтом.
+            ("ноль\nx\n2\n3\n4\n6\nсвоё\n", 2..3),
+            ("ноль\n1\nx\n2\n3\n4\n6\nсвоё\n", 3..4),
+            ("ноль\n2\n3\n4\n6\nсвоё\n", 1..2),
+            // И прямо под ним.
+            ("ноль\n1\n2\nx\n4\n6\nсвоё\n", 2..3),
+            ("ноль\n1\n2\nx\n3\n4\n6\nсвоё\n", 2..3),
+            ("ноль\n1\n2\n4\n6\nсвоё\n", 2..3),
+            ("ноль\nx\n2\ny\n4\n6\nсвоё\n", 2..3),
+        ] {
+            assert_eq!(
+                reopened(versions, current),
+                (lines, ConflictState::Open),
+                "{current:?}"
+            );
+        }
+        let without_base = ["1\n2\n", "1\nа\n2\n", "1\nб\nв\n2\n"];
+        assert_eq!(
+            reopened(without_base, "x\n2\n"),
+            (1..1, ConflictState::Open)
+        );
+        assert_eq!(
+            reopened(without_base, "1\nx\n2\n"),
+            (1..2, ConflictState::Edited)
+        );
+    }
+
+    /// Удалённое одной из сторон не принимается за выбранное, пока на его месте что-то стоит.
+    #[test]
+    fn deletion_is_found_only_where_nothing_is_left() {
+        let versions = ["1\n2\n3\n", "1\n3\n", "1\nдва\n3\n"];
+        for (current, lines, state) in [
+            ("1\nдва\n3\n", 1..2, ConflictState::Taken(MergeSide::Theirs)),
+            ("1\nсвоё\n3\n", 1..2, ConflictState::Edited),
+            ("1\n3\n", 1..1, ConflictState::Taken(MergeSide::Ours)),
+            ("x\n2\n3\n", 1..2, ConflictState::Open),
+        ] {
+            assert_eq!(reopened(versions, current), (lines, state), "{current:?}");
+        }
+    }
+
+    /// Сторона, которая отличается от предка только добавленным у края, узнаётся выбранной и рядом с
+    /// правленой строкой.
+    #[test]
+    fn taken_side_is_found_at_the_edges_of_a_conflict() {
+        let versions = ["1\n2\n3\n", "1\nнад\n2\n3\n", "1\nдва\n3\n"];
+        for (current, lines, side) in [
+            ("1\nнад\n2\n3\n", 1..3, MergeSide::Ours),
+            ("x\nнад\n2\n3\n", 1..3, MergeSide::Ours),
+            ("1\nдва\n3\n", 1..2, MergeSide::Theirs),
+            ("x\nдва\ny\n", 1..2, MergeSide::Theirs),
+        ] {
+            assert_eq!(
+                reopened(versions, current),
+                (lines, ConflictState::Taken(side)),
+                "{current:?}"
+            );
+        }
     }
 }
