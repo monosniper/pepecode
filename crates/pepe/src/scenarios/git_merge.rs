@@ -525,6 +525,34 @@ fn refused_deletion_does_not_delete_an_emptied_file() {
     });
 }
 
+/// Взятое удаление отменили: конфликт снова открыт, и "Готово" его не решает, а возврат отмены
+/// возвращает и выбор.
+#[test]
+fn undone_deletion_leaves_the_conflict_open() {
+    both_repo(&[("a.txt", "а\n"), ("b.txt", "б\n")], |h| {
+        begin_merge(h, &[("a.txt", Some("свой\n"), None)]);
+        h.exec.send(DiffsMsg::Merge(None));
+        h.settle();
+        click(h, MergeSpot::TakeAll(MergeSide::Theirs));
+        assert_eq!(h.text("a.txt"), "");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert_eq!(h.text("a.txt"), "свой\n");
+        click(h, MergeSpot::Done);
+        refresh(h);
+        assert!(h.is_visible(&MERGE), "выбора нет");
+        assert!(!git_output(h, &["ls-files", "-u"]).is_empty());
+        h.key("Ctrl+Shift+Z");
+        h.settle();
+        assert_eq!(h.text("a.txt"), "");
+        click(h, MergeSpot::Done);
+        refresh(h);
+        assert!(!h.is_visible(&MERGE));
+        assert!(!h.path("a.txt").exists());
+        assert!(git_output(h, &["ls-files", "-u"]).is_empty());
+    });
+}
+
 /// Пока спрашивали, прервать ли слияние, его прервали в терминале и начали перенос коммита: согласие
 /// к нему не относится.
 #[test]

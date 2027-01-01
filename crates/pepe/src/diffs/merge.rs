@@ -101,6 +101,11 @@ pub(super) struct FileMerge {
     /// Сторону уже выбирали. Удалённый на одной стороне файл git оставляет таким, каким он стал на
     /// другой, и по тексту не видно, что выбора ещё не было.
     is_chosen: bool,
+    /// Текст до выбора стороны. Выбор действует, пока отмена его не вернула.
+    replaced_text: Option<Snapshot>,
+    /// Сменился ли текст после выбора: выбранная сторона бывает и такой же.
+    has_replaced: bool,
+    is_choice_undone: bool,
     /// Результат, где конфликты ещё не решены, и его куски.
     merged_text: Snapshot,
     initial_blocks: Vec<ResultBlock>,
@@ -154,8 +159,9 @@ impl FileMerge {
     pub(super) fn state(&self, block: usize) -> Option<ConflictState> {
         let state = (*self.placed_blocks.as_ref()?.states.get(block)?)?;
 
+        let is_chosen = self.is_chosen && !self.is_choice_undone;
         Some(
-            match self.missing_side.is_some() && !self.is_chosen && state != ConflictState::Edited {
+            match self.missing_side.is_some() && !is_chosen && state != ConflictState::Edited {
                 true => ConflictState::Open,
                 false => state,
             },
@@ -196,8 +202,21 @@ impl FileMerge {
         (block.lines.len().max(sides)).max(usize::from(block.is_conflict()))
     }
 
+    /// Запоминает выбор стороны `side`, сделанный в тексте `replaced_text`.
+    fn choose(&mut self, side: MergeSide, replaced_text: Option<Snapshot>) {
+        self.takes_deletion = self.missing_side == Some(side);
+        (self.is_chosen, self.is_choice_undone, self.has_replaced) = (true, false, false);
+        self.replaced_text = replaced_text.filter(|_| self.missing_side.is_some());
+    }
+
     /// Ставит куски в текст `text`, если он уже результат слияния, а не вывод git с отметками.
     fn place(&mut self, text: &Snapshot, blocks: Vec<ResultBlock>) {
+        if let Some(replaced_text) = &self.replaced_text {
+            let is_same = replaced_text.line_count() == text.line_count()
+                && replaced_text.text() == text.text();
+            self.is_choice_undone = is_same && self.has_replaced;
+            self.has_replaced |= !is_same;
+        }
         let versions = (&self.base, &self.ours, &self.theirs);
         let states = blocks
             .iter()
@@ -498,6 +517,9 @@ impl Diffs {
             missing_side: versions.missing_side,
             takes_deletion: false,
             is_chosen: false,
+            replaced_text: None,
+            has_replaced: false,
+            is_choice_undone: false,
             merged_text: versions.merged_text,
             initial_blocks: versions.blocks,
             placed_blocks: None,
@@ -618,33 +640,37 @@ impl Diffs {
         }
     }
 
-    /// Исполняет правки результата; они идут с конца текста к началу.
-    fn edit_result(&self, edits: Vec<(TextPosition, TextPosition, String)>, cx: &mut Cx<Self>) {
-        let Some((_, file)) = self.shown_merge() else {
-            return;
-        };
-        let Some(text) = cx.read::<Text>(&file.path).filter(|_| !edits.is_empty()) else {
-            return;
-        };
+    /// Исполняет правки результата; они идут с конца текста к началу. Возвращает текст, который они
+    /// меняют.
+    fn edit_result(
+        &self,
+        edits: Vec<(TextPosition, TextPosition, String)>,
+        cx: &mut Cx<Self>,
+    ) -> Option<Snapshot> {
+        let (_, file) = self.shown_merge()?;
+        let text = cx.read::<Text>(&file.path).filter(|_| !edits.is_empty())?;
+        let replaced_text = text.snapshot.clone();
         cx.send(TextsMsg::Edit {
             path: file.path.clone(),
             revision: text.revision(),
             command: Command::Replace(edits),
             reveal: false,
         });
+
+        Some(replaced_text)
     }
 
-    /// Ставит на место кусков `blocks` строки стороны `side`.
-    fn take_blocks(&self, side: MergeSide, blocks: &[usize], cx: &mut Cx<Self>) {
-        let Some((_, file)) = self.shown_merge() else {
-            return;
-        };
-        let (Some(merge), Some(text)) = (&file.merge, cx.read::<Text>(&file.path)) else {
-            return;
-        };
-        let Some(placed_blocks) = &merge.placed_blocks else {
-            return;
-        };
+    /// Ставит на место кусков `blocks` строки стороны `side`. Возвращает текст, который был до этого;
+    /// `None` - строки уже такие.
+    fn take_blocks(
+        &self,
+        side: MergeSide,
+        blocks: &[usize],
+        cx: &mut Cx<Self>,
+    ) -> Option<Snapshot> {
+        let (_, file) = self.shown_merge()?;
+        let (merge, text) = (file.merge.as_ref()?, cx.read::<Text>(&file.path)?);
+        let placed_blocks = merge.placed_blocks.as_ref()?;
         let edits = blocks.iter().rev().filter_map(|&index| {
             let block = placed_blocks.blocks.get(index)?;
 
@@ -655,16 +681,15 @@ impl Diffs {
             )
         });
 
-        self.edit_result(edits.collect(), cx);
+        self.edit_result(edits.collect(), cx)
     }
 
     pub(super) fn take(&mut self, side: MergeSide, block: usize, cx: &mut Cx<Self>) {
+        let replaced_text = self.take_blocks(side, &[block], cx);
         if let Some(merge) = self.shown_merge_mut(cx) {
             merge.refused.retain(|(index, _)| *index != block);
-            merge.takes_deletion = merge.missing_side == Some(side);
-            merge.is_chosen = true;
+            merge.choose(side, replaced_text);
         }
-        self.take_blocks(side, &[block], cx);
         self.publish_merged_text(cx);
         self.set_current(block, cx);
     }
@@ -675,10 +700,11 @@ impl Diffs {
             return;
         };
         merge.refused.clear();
-        merge.takes_deletion = merge.missing_side == Some(side);
-        merge.is_chosen = true;
         let conflicts = merge.conflicts();
-        self.take_blocks(side, &conflicts, cx);
+        let replaced_text = self.take_blocks(side, &conflicts, cx);
+        if let Some(merge) = self.shown_merge_mut(cx) {
+            merge.choose(side, replaced_text);
+        }
         self.publish_merged_text(cx);
     }
 
@@ -686,7 +712,8 @@ impl Diffs {
         if let Some(merge) = self.shown_merge_mut(cx) {
             merge.refused.insert((block, side == MergeSide::Theirs));
             merge.takes_deletion &= merge.missing_side != Some(side);
-            merge.is_chosen = true;
+            (merge.is_chosen, merge.is_choice_undone) = (true, false);
+            merge.replaced_text = None;
         }
         self.set_current(block, cx);
         self.publish_merged_text(cx);
