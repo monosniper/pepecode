@@ -518,14 +518,18 @@ fn jump_keeps_the_message() {
             show_message(h, "сказано");
             h.ask_open("b.txt", false);
             h.settle();
-            assert!(h.notice().is_some(), "открыт без места");
+            assert_eq!(
+                h.notice(),
+                Some(("сказано", Tone::Plain)),
+                "открыт без места"
+            );
             let (path, params) = (h.path("a.txt"), OpenParams::default());
             h.exec.send(TextsMsg::Open {
                 path,
                 at: Some((1, 0).into()),
                 params,
             });
-            assert!(h.notice().is_some());
+            assert_eq!(h.notice(), Some(("сказано", Tone::Plain)));
         },
     );
 }

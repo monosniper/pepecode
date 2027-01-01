@@ -565,13 +565,22 @@ fn question_closes_when_the_shift_leaves_the_index() {
 fn amending_with_a_shift_asks_too() {
     both(|h| {
         shift(h);
+        write(h, "a.txt", "б\n");
         git_in(&h.path(""), &["add", "-A"]);
         refresh(h);
         press(h, "Ctrl+K");
         choose_in_commit_menu(h, KeyAction::GitAmend.name());
         assert!(guard_is_open(h));
         press(h, "Enter");
+        assert!(!guard_is_open(h));
+        // Сдвиг убран из индекса, а коммит ждёт новой просьбы.
+        assert_eq!(status(h), ["M  a.txt", " M libs/sub"]);
+        let committed = |h: &Harness| git_in(&h.path(""), &["show", "HEAD:a.txt"]);
+        assert_ne!(committed(h), "б");
+        choose_in_commit_menu(h, KeyAction::GitAmend.name());
+        h.settle();
         assert_eq!(status(h), [" M libs/sub"]);
+        assert_eq!(committed(h), "б");
     });
 }
 

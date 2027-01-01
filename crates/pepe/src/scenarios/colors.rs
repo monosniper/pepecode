@@ -768,14 +768,22 @@ fn pieces_do_not_outrun_the_shown_text() {
         for name in &names[1..] {
             ask_colors(h, name, false);
         }
+        let finished_works = h.run_works();
         assert_eq!(
-            h.run_works().len(),
+            finished_works.len(),
             WorkQueue::Highlight.limit(),
             "разборов не больше, чем идёт одновременно"
         );
         // Сначала разбирается показанный файл, затем тот, о котором спросили последним.
         assert_eq!(h.parsed()[..2], ["f00.rs", "f07.rs"]);
+        h.finish(finished_works);
         h.settle();
+        let line_count = CODE.split('\n').count();
+        assert_eq!(
+            answered_line_counts(h),
+            vec![Some(line_count); 7],
+            "ответ о каждом"
+        );
     });
 }
 

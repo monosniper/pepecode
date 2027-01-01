@@ -216,7 +216,14 @@ impl Git {
         let from = remote.map_or(String::new(), |remote| format!(" from {remote}"));
         self.calls.push(format!("checkout {name}{from}"));
 
-        call(root, &commands::switch_branch(name), GIT_LIMIT).map(drop)
+        let command = match remote {
+            Some(remote) => {
+                commands::track_branch(&pepe_lib::vcs::remotes::RemoteBranch::new(remote, name))
+            }
+            None => commands::switch_branch(name),
+        };
+
+        call(root, &command, GIT_LIMIT).map(drop)
     }
 
     pub fn info(&mut self, request: &MergeRequest) -> Result<Option<RequestInfo>, InfoRefusal> {
@@ -1157,8 +1164,11 @@ fn file_outside_the_review_is_not_asked_about() {
             Some(&outside)
         );
         let calls = h.git(|git| git.calls.clone());
-        let asks = |call: &String| call.contains("чужой.txt") && !call.starts_with("blame ");
-        assert!(!calls.iter().any(asks), "{calls:?}");
+        let (blames, others): (Vec<&String>, Vec<&String>) = (calls.iter())
+            .filter(|call| call.contains("чужой.txt"))
+            .partition(|call| call.starts_with("blame "));
+        assert!(!blames.is_empty(), "{calls:?}");
+        assert!(others.is_empty(), "{calls:?}");
     });
 }
 

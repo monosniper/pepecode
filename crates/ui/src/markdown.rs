@@ -525,10 +525,19 @@ mod tests {
     fn pictures_are_blocks_with_their_alt_link_and_raster() {
         let text = "до ![Схема](img/a.png) после\n\n[![b](i.svg)](https://x.org)\n\n\
                     <p><img width=\"20\" src='h.png' alt=\"Логотип\"></p>\n";
+        let picture = Arc::new(Picture {
+            width: 1,
+            height: 1,
+            pixels: vec![0],
+            frames: Vec::new(),
+        });
+        let natural = (1, 1);
+        let raster = ImageRaster { picture, natural };
         let mut loaded_sources = Vec::new();
         let blocks = blocks_with(text, &mut |src| {
             loaded_sources.push(src.to_owned());
-            None
+
+            (src == "i.svg").then(|| raster.clone())
         });
         assert_eq!(loaded_sources, ["img/a.png", "i.svg", "h.png"]);
         let alt_text = |block: &Block| {
@@ -545,6 +554,8 @@ mod tests {
             })
             .collect();
         assert_eq!(images.len(), 3);
+        let rasters: Vec<_> = images.iter().map(|(image, _)| &image.raster).collect();
+        assert_eq!(rasters, [&None, &Some(raster), &None]);
         assert_eq!(
             (images[0].0.link.as_deref(), images[0].1.as_str()),
             (None, "Схема")

@@ -577,7 +577,8 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
         let percent_point = label_point(h, "a.png", "100%");
         h.click_at(percent_point, Button::Left);
         let new_zoom = picture_zoom(h, "a.png").expect("масштаб задан");
-        assert!(viewer_texts(h, "a.png").contains(&format!("{:.0}%", new_zoom.scale * 100.0)));
+        assert_eq!(new_zoom.scale, 1.0);
+        assert!(viewer_texts(h, "a.png").contains(&"100%".into()));
         h.click_at(fit_point, Button::Left);
         assert_eq!(picture_zoom(h, "a.png"), None, "вписана");
     });
@@ -705,6 +706,18 @@ fn broken_picture_is_drawn_as_its_notice() {
             "{texts:?}"
         );
         assert!(texts.iter().any(|it| it == "bad.png"), "{texts:?}");
+        let area = viewer_area(h.path("bad.png"));
+        let place = crate::exec::place_of(&h.exec, &area).unwrap();
+        let title = h.label(&area, t(UiText::PictureUnreadable));
+        assert!(
+            (title.x - (place.x + place.width / 2.0)).abs() < 2.0,
+            "{title:?}"
+        );
+        let middle = place.y + place.height / 2.0;
+        assert!(
+            (title.y - middle).abs() < place.height / 6.0,
+            "{title:?} {place:?}"
+        );
     });
 }
 

@@ -527,7 +527,9 @@ fn assert_typing_saved(h: &mut Harness, case_name: &str, discards_typing: bool) 
     // Взятое с диска - целиком версия с диска: пустым или обрезанным текст не остаётся.
     let is_disk_text = discards_typing
         && !h.is_dirty("a.rs")
-        && fs::read(h.path("a.rs")).is_ok_and(|bytes| bytes == h.text("a.rs").as_bytes());
+        && fs::read(h.path("a.rs")).is_ok_and(|bytes| {
+            !bytes.trim_ascii().is_empty() && bytes == h.text("a.rs").as_bytes()
+        });
     assert!(
         is_disk_text || is_on_disk || is_in_text,
         "{case_name}: набранное пропало"

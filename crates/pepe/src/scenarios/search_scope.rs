@@ -9,7 +9,7 @@ use pepe_ui::{
 };
 
 use super::{
-    harness::{Harness, in_both_orders},
+    harness::{Harness, in_both_orders, window},
     panics::panic_at_every_point_in,
     search::{button_point, panel_texts, shows_text},
     session::{pass_save_deadline, read_session, write_session},
@@ -755,6 +755,15 @@ fn tab_goes_round_the_shown_fields() {
         }
         // Второй раз - после правки директории: она ведёт к маске.
         assert_eq!(fields, [2, 3, 0, 2, 3]);
+        // Дополненная директория ведёт к маске и сама.
+        choose_directory(h, "config");
+        while focused_field(h) != 2 {
+            h.key("Tab");
+        }
+        h.key("Tab");
+        assert_eq!(focused_field(h), 2, "директория дополнена");
+        h.key("Tab");
+        assert_eq!(focused_field(h), 3);
     });
 }
 
@@ -770,6 +779,14 @@ fn recent_scopes_are_kept_in_the_session() {
         let session = read_session(h).unwrap();
         assert!(session.contains("search-mask *.php, *.twig\n"), "{session}");
         assert!(session.contains("search-dir app/Http\n"), "{session}");
+        let root = h.see::<crate::exec::view::Project>(&()).unwrap().clone();
+        h.end_suddenly();
+        let mut next = Harness::with_project(root, window(1300.0, 700.0), false);
+        next.begin();
+        next.settle();
+        let recent = next.see::<RecentScopes>(&()).unwrap();
+        assert_eq!(recent.masks, ["*.php, *.twig"]);
+        assert_eq!(recent.directories, ["app/Http"]);
     });
 }
 

@@ -574,6 +574,10 @@ mod tests {
                 |painter| painter.view_bar((width, 36), &bar, None),
                 |texts| {
                     let right = |text: &DrawnText| text.left + text.width;
+                    for text in &texts {
+                        let is_inside = text.left >= 0.0 && text.left + text.width <= width as f32;
+                        assert!(is_inside, "{width}: {}", text.text);
+                    }
                     for pair in texts.windows(2) {
                         assert!(right(&pair[0]) <= pair[1].left, "{width}: {}", pair[1].text);
                     }
@@ -605,7 +609,9 @@ mod tests {
                         .iter()
                         .all(|it| it.left >= 0.0 && it.left + it.width <= 300.0)
                 );
-                assert!(texts.iter().all(|it| (0..400).contains(&it.top)));
+                let line_height = DEFAULT_STYLE.scale.line(Face::Body) as i32;
+                let is_inside = |it: &DrawnText| it.top >= 0 && it.top + line_height <= 400;
+                assert!(texts.iter().all(is_inside));
             },
         );
         with_texts(

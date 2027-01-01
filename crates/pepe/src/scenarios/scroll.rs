@@ -523,6 +523,8 @@ fn resize_keeps_the_text_where_it_is() {
         h.wait(1000);
         h.resize(500.0, 300.0);
         assert_near(drawn_top(h, "a.rs"), 30.0);
+        h.wait(1000);
+        assert_near(drawn_top(h, "a.rs"), 30.0);
     });
 }
 

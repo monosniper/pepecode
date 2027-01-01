@@ -1644,7 +1644,8 @@ fn signature(stage: &mut Stage, text: &str) {
     let area = stage.area();
     stage.frame(|painter| {
         let (style, fonts) = (painter.style, painter.fonts);
-        let rect = view.rect((area.width as f64 / 2.0, 100.0), area, style, fonts);
+        let top = f64::from(100.0 * style.scale.ui);
+        let rect = view.rect((area.width as f64 / 2.0, top), area, style, fonts);
         view.paint(painter.out, style, fonts, rect);
     });
 }

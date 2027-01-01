@@ -501,26 +501,13 @@ fn pointer_over_a_row_lights_it_and_is_a_hand() {
     in_both_orders(FILES, |h| {
         open_answered_list(h);
         let at = h.label(&LIST, "alpine");
-        let fills = |h: &Harness| -> Vec<String> {
-            let list = h.exec.drawn(&LIST).next().expect("список нарисован");
-            let is_fill = |item: &&pepe_ui::draw::Item| {
-                matches!(
-                    item,
-                    pepe_ui::draw::Item::Fill { .. } | pepe_ui::draw::Item::Round { .. }
-                )
-            };
-
-            (list.items().iter().filter(is_fill))
-                .map(|item| format!("{item:?}"))
-                .collect()
-        };
-        let fills_before = fills(h);
+        assert!(!h.is_row_lit(&LIST, at));
         h.exec.move_pointer(at);
         assert_eq!(
             h.exec.cursor_icon(),
             crate::exec::input::CursorIcon::Pointer
         );
-        assert_ne!(fills(h), fills_before, "строка подсвечена");
+        assert!(h.is_row_lit(&LIST, at), "подсвечена эта строка");
         h.click_at(at, Button::Left);
         assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
     });

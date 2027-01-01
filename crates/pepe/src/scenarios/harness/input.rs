@@ -7,7 +7,10 @@ use pepe_lib::{
     keymap::key_press::{KeyPress, press},
 };
 use pepe_ui::{
-    draw::parts::{ToastSpot, Tone, row_height},
+    draw::{
+        DrawList, Item,
+        parts::{ToastSpot, Tone, row_height},
+    },
     keys::{KeyAction, KeyName, Mods, Shortcut},
     text::{Phrase, UiText, t},
 };
@@ -317,6 +320,36 @@ impl Harness {
             x: x + width / 2.0,
             y: y + height / 2.0,
         }
+    }
+
+    /// Лежит ли под точкой `point` области подложка одной строки: выбранной, под указателем.
+    pub fn is_row_lit(&self, area: &AreaKey, point: Point) -> bool {
+        let is_under = |((left, top), item): ((usize, usize), &Item)| match item {
+            Item::Fill {
+                edges,
+                top: item_top,
+                height,
+                ..
+            }
+            | Item::Round {
+                edges,
+                top: item_top,
+                height,
+                ..
+            } => {
+                let (x, y) = (point.x - left as f64, point.y - top as f64);
+                let rows = f64::from(*item_top)..f64::from(*item_top) + *height as f64;
+                let is_row = *height as f64 <= 2.0 * ROW_HEIGHT;
+
+                is_row && rows.contains(&y) && (f64::from(edges.0)..f64::from(edges.1)).contains(&x)
+            }
+            _ => false,
+        };
+
+        self.exec
+            .drawn(area)
+            .flat_map(DrawList::placed)
+            .any(is_under)
     }
 
     /// Показывает в строке состояния сообщение `text`.

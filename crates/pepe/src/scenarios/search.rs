@@ -1048,24 +1048,23 @@ fn no_hover_below_the_window() {
         h.grep("foo");
         h.work();
         h.exec.move_pointer(dimmed_point);
-        let is_under_window = |item: &Item| match item {
+        // Тень лежит внутри области: её место отсчитано от угла области, а не окна.
+        let is_under_window = |((left, corner_top), item): ((usize, usize), &Item)| match item {
             Item::Shadow {
                 edges, top, height, ..
             } => {
                 let rows = f64::from(*top)..f64::from(*top) + *height as f64;
+                let columns = f64::from(edges.0)..f64::from(edges.1);
 
-                (f64::from(edges.0)..f64::from(edges.1)).contains(&dimmed_point.x)
-                    && rows.contains(&dimmed_point.y)
+                columns.contains(&(dimmed_point.x - left as f64))
+                    && rows.contains(&(dimmed_point.y - corner_top as f64))
             }
             _ => false,
         };
         let window = h.exec.drawn(&INPUT_LINE).next().expect("окошко нарисовано");
         let has_shadow = |item: &Item| matches!(item, Item::Shadow { .. });
         assert!(window.items().iter().any(has_shadow));
-        assert!(
-            !window.items().iter().any(is_under_window),
-            "точка вне окошка"
-        );
+        assert!(!window.placed().any(is_under_window), "точка вне окошка");
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         let hovered_spot = h
             .see::<PointerTarget>(&())

@@ -516,17 +516,21 @@ fn installations_go_one_by_one() {
             h.exec
                 .send(ObserverProbeMsg::AskRequirements(program, question));
         }
-        let mut started = (Vec::new(), 0);
+        let mut started = (Vec::new(), Vec::new());
         for _ in 0..MAX_WORK_ROUNDS {
             h.finish(std::mem::take(&mut started.0));
-            started = (h.run_works(), h.installs().len());
-            if started.1 > 0 {
+            started = (h.run_works(), h.installs());
+            if !started.1.is_empty() {
                 break;
             }
         }
-        assert_eq!(started.1, 1);
+        let package = |program| Installable::Package {
+            program,
+            package: program,
+        };
+        assert_eq!(started.1, [package("git-lfs")]);
         h.finish(started.0);
         h.settle();
-        assert_eq!(h.installs().len(), 1, "вторая - после первой");
+        assert_eq!(h.installs(), [package("ffmpeg")], "вторая - после первой");
     });
 }

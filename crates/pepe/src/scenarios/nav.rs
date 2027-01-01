@@ -492,14 +492,10 @@ const TYPES: &[(&str, &str)] = &[
 
 fn method_icons(h: &Harness, name: &str) -> Vec<(usize, bool)> {
     let decorations = h.see::<Decorations>(&(ComponentId::Nav, h.path(name)));
-    let icons = decorations.map(|it| {
-        it.method_icons
-            .iter()
-            .map(|icon| (icon.line, icon.to_parent))
-            .collect()
-    });
+    let decorations = decorations.expect("файл открыт, и его отметки опубликованы");
+    let icons = decorations.method_icons.iter();
 
-    icons.unwrap_or_default()
+    icons.map(|icon| (icon.line, icon.to_parent)).collect()
 }
 
 /// Значок метода у наследника ведёт вверх, у родителя - вниз. Значки сдвигаются вслед за правкой.

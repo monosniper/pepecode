@@ -675,6 +675,8 @@ fn page_keys_leave_the_item_under_the_list() {
         for _ in 0..20 {
             h.key("Down");
         }
+        let item = h.label(&LIST, t(UiText::AlwaysOpenAs));
+        assert!(h.is_row_lit(&LIST, item), "выбран пункт под списком");
         h.key("PageDown");
         h.key("PageUp");
         h.key("Enter");

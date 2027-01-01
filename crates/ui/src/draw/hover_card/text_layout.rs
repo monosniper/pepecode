@@ -520,17 +520,20 @@ mod tests {
 
             crate::draw::work_counts::take_work_counts().laid_lines
         };
+        assert!(laid_count(1000) > 0);
         assert_eq!(laid_count(2000), laid_count(1000));
     }
 
     #[test]
     fn continued_code_keeps_the_indent_of_its_line() {
         let fonts = Fonts::new();
-        let text = "\t\tодин два три четыре пять шесть";
+        let text = "\t\tодин два три четыре пять шесть семь восемь девять десять";
         let lines = wrap_code((&fonts, SCALE), text, code_width(&fonts, &"x".repeat(30)));
-        assert!(lines.len() > 1);
+        assert!(lines.len() > 2, "{lines:?}");
         let expected_left = code_width(&fonts, "\t\t    ");
-        assert!((lines[1].left - expected_left).abs() < 0.1, "{lines:?}");
+        for line in &lines[1..] {
+            assert!((line.left - expected_left).abs() < 0.1, "{lines:?}");
+        }
     }
 
     #[test]

@@ -813,6 +813,27 @@ mod tests {
     const TEXT: &str = "изменён на диске; во вкладке несохранённые правки, и их можно записать \
         поверх или взять текст с диска вместо них.";
 
+    #[test]
+    fn shifted_window_stays_within_its_area() {
+        let rect = Rect {
+            left: 40.0,
+            top: 30,
+            width: 100.0,
+            height: 50,
+        };
+        let shifted = |shift, size| {
+            let (place, rest) = clamp_shifted(rect, shift, size);
+
+            ((place.left, place.top), rest)
+        };
+        let size = (200, 120);
+        assert_eq!(shifted((5.0, 0.4), size), ((45.0, 30), (5.0, 0.4)));
+        assert_eq!(shifted((-500.0, -500.0), size), ((0.0, 0), (-40.0, -30.0)));
+        assert_eq!(shifted((500.0, 500.0), size), ((100.0, 70), (60.0, 40.0)));
+        // Окошко больше области прижато к её началу.
+        assert_eq!(shifted((7.0, 7.0), (80, 40)), ((0.0, 0), (-40.0, -30.0)));
+    }
+
     fn warning_dialog<'a>(buttons: &'a [(&'a str, ButtonKind)]) -> ModalDialog<'a> {
         ModalDialog {
             width: 380.0,

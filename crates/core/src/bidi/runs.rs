@@ -540,8 +540,18 @@ mod tests {
 
     #[test]
     fn signs_that_set_the_direction_are_left_to_the_whole_algorithm() {
-        for text in ["a\u{202b}ב", "\u{2067}ב\u{2069}", "ב\u{2029}a"] {
-            assert_eq!(simple_runs(text, Direction::LeftToRight), None);
+        let embeddings = '\u{202a}'..='\u{202e}';
+        let isolates = '\u{2066}'..='\u{2069}';
+        for sign in embeddings.chain(isolates).chain(['\u{2029}']) {
+            for text in [format!("a{sign}ב"), format!("ב{sign}a"), format!("{sign}ב")] {
+                for direction in [Direction::LeftToRight, Direction::RightToLeft] {
+                    assert_eq!(
+                        simple_runs(&text, direction),
+                        None,
+                        "{text:?} {direction:?}"
+                    );
+                }
+            }
         }
     }
 }

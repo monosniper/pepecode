@@ -555,8 +555,10 @@ fn video_tab_keeps_the_failure_of_a_lost_frame() {
             shown_message(h),
             Some((true, t(UiText::FrameFailed).to_owned()))
         );
-        h.wait(1000);
-        h.settle();
+        for _ in 0..3 {
+            h.wait(1000);
+            assert_eq!(work_losing_thread(h, "view"), 0, "кадра больше не просят");
+        }
         assert_eq!(
             shown_message(h),
             Some((true, t(UiText::FrameFailed).to_owned())),

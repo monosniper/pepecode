@@ -1047,6 +1047,7 @@ fn without_secret_tool_the_installation_saves_the_typed_token() {
         let texts = connection_texts(h);
         assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
         assert!(texts.contains(&keyring_missing()), "{texts:?}");
+        assert!(h.stored_tokens().is_empty());
         h.exec.move_pointer(h.label(&SCREEN, t(UiText::Install)));
         assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.set_missing_programs(&[]);
@@ -1065,6 +1066,7 @@ fn without_secret_tool_the_installation_saves_the_typed_token() {
         let texts = connection_texts(h);
         assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
         assert!(!texts.contains(&keyring_missing()), "{texts:?}");
+        assert_eq!(h.stored_tokens(), ["glpat-секрет-3f9a"]);
     });
 }
 
@@ -1085,12 +1087,14 @@ fn refused_installation_of_secret_tool_can_be_repeated() {
             .because(Phrase::ExitCode(126));
         assert!(texts.contains(&refused.to_string()), "{texts:?}");
         assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
+        assert!(h.stored_tokens().is_empty());
         h.set_missing_programs(&[]);
         h.click_label(&SCREEN, t(UiText::Repeat));
         h.settle();
         let texts = connection_texts(h);
         assert!(texts.contains(&"glpat-••••••••3f9a".into()), "{texts:?}");
         assert!(!texts.contains(&t(UiText::Repeat).into()), "{texts:?}");
+        assert_eq!(h.stored_tokens(), ["glpat-секрет-3f9a"]);
     });
 }
 

@@ -594,10 +594,21 @@ fn running_command_outlives_a_panic() {
         commit(h, "a.txt", "1\n", "правка");
         press(h, "Ctrl+Shift+K");
         h.key("Enter");
+        let waiting = h.path("b.txt");
+        h.exec.send(VcsMsg::PullLfs(waiting.clone()));
+        assert!(
+            h.see::<crate::vcs::view::LfsPull>(&waiting).is_some(),
+            "команда ждёт первую"
+        );
         h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
         h.key("Ctrl+Alt+A");
         h.assert_panicked();
         h.settle();
+        let calls = h.git(|git| git.calls.clone());
+        assert!(
+            !calls.iter().any(|call| call.contains("lfs fetch")),
+            "{calls:?}"
+        );
         assert_eq!(server_subject(h), "правка");
         let done = Phrase::Pushed {
             branch: "trunk".into(),

@@ -476,13 +476,22 @@ fn animation_stopped_on_its_way_leaves_the_bar() {
         h.wait(40);
         h.key("x");
         h.settle();
+        // Без фокуса курсор не мигает, и кадров, кроме угасания полосы, нет.
+        h.focus_window(false);
         h.wait(100);
-        let frame_count = h.exec.frame_count();
-        h.advance_and_wake(BAR_VISIBLE_TIME + BAR_FADE * 2);
-        assert!(
-            h.exec.frame_count() > frame_count,
-            "полоса видна и гаснет кадрами"
-        );
+        let bar_count = |h: &Harness| {
+            let area = h.text_area("a.txt");
+            let items = h.exec.drawn(&area).flat_map(|list| list.items());
+
+            items
+                .filter(|item| matches!(item, Item::Pill { .. }))
+                .count()
+        };
+        assert_eq!(bar_count(h), 1, "полоса видна");
+        h.advance_and_wake(BAR_VISIBLE_TIME);
+        assert_eq!(bar_count(h), 1, "полоса ещё гаснет");
+        h.advance_and_wake(BAR_FADE * 2);
+        assert_eq!(bar_count(h), 0, "полоса погасла");
     });
 }
 

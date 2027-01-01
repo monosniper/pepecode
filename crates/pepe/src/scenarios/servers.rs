@@ -21,12 +21,14 @@ use crate::{
         view::{WorkRank, WorkView},
     },
     servers::{
-        FIRST_WORK_DELAY, LOST_EVENTS_DELAY,
         msg::{
             HierarchyRequest, NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse,
             ServersMsg,
         },
-        view::{LanguageServer, LanguageServerView, Problems, ServerState, TYPING_DELAY},
+        view::{
+            FIRST_WORK_DELAY, LOST_EVENTS_DELAY, LanguageServer, LanguageServerView, Problems,
+            ServerState, TYPING_DELAY,
+        },
     },
     status::view::shown_work,
     system::{ServerAnswer, ServerEvent},

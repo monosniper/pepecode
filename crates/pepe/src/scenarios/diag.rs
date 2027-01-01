@@ -695,6 +695,14 @@ fn refusal_to_fix_names_the_reason_of_the_server() {
         h.settle();
         assert_eq!(h.notice().unwrap().0, t(UiText::ServerRefused));
         assert!(caret_tip_lines(h).is_empty());
+        h.key("Ctrl+Alt+E");
+        h.settle();
+        let output = AreaKey {
+            component: ComponentId::Status,
+            area: AreaId::Output,
+        };
+        let texts: Vec<String> = h.rows(&output).into_iter().map(|it| it.1).collect();
+        assert!(texts.contains(&"разбор не удался".into()), "{texts:?}");
     });
 }
 
