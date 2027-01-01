@@ -73,8 +73,8 @@ use msg::{
 };
 use text_info::{FileProblems, OutlineState, Tokens};
 use view::{
-    LanguageServer, LanguageServerView, Outline, OutlineView, Problems, ServerActivity,
-    ServerActivityView, ServerState, TEXT_READ_TIME, TYPING_DELAY,
+    FIRST_WORK_DELAY, LOST_EVENTS_DELAY, LanguageServer, LanguageServerView, Outline, OutlineView,
+    Problems, ServerActivity, ServerActivityView, ServerState, TEXT_READ_TIME, TYPING_DELAY,
 };
 
 /// Сервер, проработавший меньше, считается упавшим при запуске: сам он не перезапускается.
@@ -82,14 +82,8 @@ const SHORT_LIFE: Duration = Duration::from_secs(60);
 
 const TYPING_DEADLINE: &str = "пауза набора";
 
-/// Сколько просьба, которая ждала запуска сервера, ждёт от готового начала чтения проекта: он сообщает
-/// о нём уже после готовности, а до конца чтения ответил бы "ничего нет".
-pub(crate) const FIRST_WORK_DELAY: Duration = Duration::from_millis(500);
 const FIRST_WORK_DEADLINE: &str = "начало чтения проекта";
 
-/// Через сколько после последней потери событий серверы запускаются заново: теряются они, пока
-/// меняются тысячи файлов, и потери идут подряд.
-pub(crate) const LOST_EVENTS_DELAY: Duration = Duration::from_secs(3);
 const RESTART_DEADLINE: &str = "серверы заново";
 
 /// Этап подготовки сервера модуля языка.

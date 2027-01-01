@@ -14,6 +14,14 @@ use crate::{
     system::FileStructure,
 };
 
+/// Сколько просьба, которая ждала запуска сервера, ждёт от готового начала чтения проекта: он сообщает
+/// о нём уже после готовности, а до конца чтения ответил бы "ничего нет".
+pub(crate) const FIRST_WORK_DELAY: Duration = Duration::from_millis(500);
+
+/// Через сколько после последней потери событий серверы запускаются заново: теряются они, пока
+/// меняются тысячи файлов, и потери идут подряд.
+pub(crate) const LOST_EVENTS_DELAY: Duration = Duration::from_secs(3);
+
 /// Пауза набора, после которой правка уходит серверу.
 pub(crate) const TYPING_DELAY: Duration = Duration::from_millis(300);
 
