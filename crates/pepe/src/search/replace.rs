@@ -86,8 +86,9 @@ impl Search {
     /// "Заменить все": заменяет во всех файлах области поиска, кроме снятых с замены. Пока идёт
     /// поиск или прежняя замена, список пуст, в маске ошибка или набранная директория ещё не
     /// выбрана, ничего не делает. Если файлы с тех пор сменились, замены нет, а найденное ищется
-    /// заново: заменяется только то, что стоит в списке. Если список обрезан, замена достанет и до
-    /// файлов, с которых флажок не снять: без согласия (`is_confirmed`) она только спрашивает.
+    /// заново: заменяется только то, что стоит в списке. Если список обрезан или поиск прошёл не все
+    /// файлы, замена достанет и до тех, с которых флажок не снять: без согласия (`is_confirmed`) она
+    /// только спрашивает.
     pub(super) fn replace_project(&mut self, is_confirmed: bool, cx: &mut Cx<Self>) {
         let Some((line, grep)) = self.grep() else {
             return;
@@ -114,8 +115,15 @@ impl Search {
 
             return cx.refuse(UiText::MatchesOutdated);
         }
-        if grep.is_truncated && !is_confirmed {
-            return Self::ask_about_hidden(grep.lines.len(), cx);
+        if !is_confirmed {
+            let warning = match (grep.is_truncated, grep.is_incomplete) {
+                (true, _) => Some(Phrase::ReplaceBeyondList(grep.lines.len()).to_string()),
+                (false, true) => Some(t(UiText::ReplaceBeyondSearch).to_owned()),
+                (false, false) => None,
+            };
+            if let Some(warning) = warning {
+                return Self::ask_about_hidden(warning, cx);
+            }
         }
         let replacement = Arc::new(Replacement {
             root: root.clone(),
@@ -143,12 +151,12 @@ impl Search {
         self.is_replacing = true;
     }
 
-    /// Спрашивает, заменять ли и там, куда не дошёл список из `count` строк.
-    fn ask_about_hidden(count: usize, cx: &mut Cx<Self>) {
+    /// Спрашивает, заменять ли и там, куда не дошёл список; почему не дошёл, говорит `warning`.
+    fn ask_about_hidden(warning: String, cx: &mut Cx<Self>) {
         const CANCEL: usize = 0;
         let question = PopupQuestion {
             title: t(UiText::ReplaceBeyondListTitle).into(),
-            text: Phrase::ReplaceBeyondList(count).to_string(),
+            text: warning,
             options: vec![
                 QuestionOption::new(t(UiText::Dismiss)),
                 QuestionOption::danger(t(UiText::ReplaceAll)),

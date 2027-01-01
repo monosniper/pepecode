@@ -1223,26 +1223,56 @@ fn replace_all_waits_for_the_search_of_the_changed_files() {
 /// Пока буфер обмена читался, фокус ушёл в другое поле: вставка достаётся тому, где её просили.
 #[test]
 fn paste_goes_to_the_field_where_it_was_asked() {
-    in_both_orders(REPLACE_FILES, |h| {
-        prepare_replace(h);
-        h.copy_from_outside("вставка");
-        h.key("Ctrl+A");
-        h.key("Ctrl+V");
-        let (text, replacement) = {
-            let prompt = h.prompt().unwrap();
+    for field in [0, 1] {
+        in_both_orders(REPLACE_FILES, |h| {
+            prepare_replace(h);
+            let steps = ["Tab", "Shift+Tab"];
+            if field == 1 {
+                h.key(steps[0]);
+            }
+            assert_eq!(h.prompt().unwrap().focused_field, field);
+            h.copy_from_outside("вставка");
+            h.key("Ctrl+A");
+            h.key("Ctrl+V");
+            let (text, replacement) = {
+                let prompt = h.prompt().unwrap();
 
-            (prompt.text.clone(), prompt.replacement.clone())
-        };
-        let is_replace = h.prompt().unwrap().focused_field == 1;
-        h.key("Tab");
-        assert_ne!(h.prompt().unwrap().focused_field, usize::from(is_replace));
+                (prompt.text.clone(), prompt.replacement.clone())
+            };
+            h.key(steps[field]);
+            assert_eq!(h.prompt().unwrap().focused_field, 1 - field);
+            h.settle();
+            let prompt = h.prompt().unwrap();
+            let expected = match field {
+                1 => (text, Some("вставка".to_owned())),
+                _ => ("вставка".to_owned(), replacement),
+            };
+            assert_eq!((prompt.text.clone(), prompt.replacement.clone()), expected);
+        });
+    }
+}
+
+/// Поиск прошёл не все файлы: замена до них, может быть, дойдёт, поэтому начинается с согласия.
+#[test]
+fn replace_after_an_incomplete_search_asks_first() {
+    in_both_orders(REPLACE_FILES, |h| {
+        h.cut_searches_short();
+        prepare_replace(h);
+        replace_all(h);
         h.settle();
-        let prompt = h.prompt().unwrap();
-        let expected = match is_replace {
-            true => (text, Some("вставка".to_owned())),
-            false => ("вставка".to_owned(), replacement),
-        };
-        assert_eq!((prompt.text.clone(), prompt.replacement.clone()), expected);
+        let question = h.see::<Dialog>(&AreaId::Modal).expect("вопрос");
+        assert_eq!(question.text, t(UiText::ReplaceBeyondSearch));
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a-open.txt"), "id1 id2\n", "сначала выбрана отмена");
+        for (path, text) in REPLACE_FILES {
+            assert_eq!(h.on_disk(path), *text, "{path}");
+        }
+        replace_all(h);
+        h.settle();
+        h.click_label(&MODAL, t(UiText::ReplaceAll));
+        h.settle();
+        assert_eq!(h.text("a-open.txt"), "n1 n2\n");
     });
 }
 
@@ -1272,6 +1302,7 @@ fn replace_beyond_the_cut_list_asks_first() {
             (h.on_disk("a.txt"), h.on_disk("b.txt")),
             (long_text.clone(), "id2\n".into())
         );
+        assert!(h.text("a.txt") == long_text, "и в предпросмотре");
         assert!(h.is_visible(&INPUT_LINE), "окошко поиска осталось");
         replace_all(h);
         h.settle();
