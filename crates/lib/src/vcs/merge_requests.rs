@@ -100,6 +100,13 @@ pub struct PreparedRequest {
     pub base: String,
 }
 
+impl PreparedRequest {
+    /// Имя запроса в ссылках и копиях просмотра.
+    pub(super) fn review_name(&self) -> String {
+        request_name(self.number, &self.link)
+    }
+}
+
 /// Недавние запросы из содержимого файла `content`, последние первыми. Запрос, коммитов которого
 /// больше нет, тоже помнится: его скачают снова.
 pub fn recent(content: &[u8]) -> Vec<PreparedRequest> {
@@ -382,9 +389,10 @@ pub fn refresh(
     Ok(fresh)
 }
 
-/// Имя, под которым запрос `number` лежит в ссылках просмотра.
-pub(super) fn request_name(number: u64) -> String {
-    safe_name(format!("review-{number}"))
+/// Имя, под которым запрос `number` с адресом `link` лежит в ссылках просмотра. Одного номера мало:
+/// у проекта бывает несколько удалённых, и запросы у каждого свои.
+pub(super) fn request_name(number: u64, link: &str) -> String {
+    safe_name(format!("review-{number}-{link}"))
 }
 
 /// Скачивает запрос в `repository` с его удалённого `remote`.
@@ -394,7 +402,7 @@ pub(super) fn fetch(
     request: &MergeRequest,
     info: Option<RequestInfo>,
 ) -> Result<PreparedRequest, Failure> {
-    let name = request_name(request.number);
+    let name = request_name(request.number, &plain_link(request));
     // До `fetch`: он двигает ссылку просмотра, и голова прежнего каталога стала бы ничьей.
     review_copies::remove_own_directory(cache, repository, &name);
     // Ветка, в которую идёт запрос, забирается вместе с ним, иначе общий предок считался бы от

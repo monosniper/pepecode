@@ -18,7 +18,7 @@ use pepe_core::visible_path;
 use super::{
     merge_requests::{
         GIT_NETWORK_TIMEOUT, PreparedRequest, is_orphaned, is_worktree_ready, lost_commit,
-        remove_clean_worktree, request_name, safe_name,
+        remove_clean_worktree, safe_name,
     },
     review_dependencies::{Dependencies, dependency_links},
 };
@@ -78,7 +78,7 @@ impl Contents {
     /// Копия стоит на голове запроса `request`.
     fn of(request: &PreparedRequest) -> Self {
         Contents::Request {
-            name: request_name(request.number),
+            name: request.review_name(),
             head: request.head.clone(),
         }
     }
@@ -220,10 +220,10 @@ fn lay_out_in(
     let is_same_repository = |copy: &Arc<ReviewCopy>| copy.worktree.parent() == Some(&*directory);
     let copy = match current.filter(is_same_repository) {
         Some(copy) => copy,
-        None => Arc::new(choose(&directory, &request_name(request.number))?),
+        None => Arc::new(choose(&directory, &request.review_name())?),
     };
     copy.show(cache, (request, project), false)?;
-    mark_used(&directory, &request_name(request.number));
+    mark_used(&directory, &request.review_name());
 
     Ok(copy)
 }
@@ -265,7 +265,7 @@ impl ReviewCopy {
     ) -> Result<(), Failure> {
         let lock = self.lock();
         let contents = read_contents(&lock);
-        let name = request_name(request.number);
+        let name = request.review_name();
         if only_same && !contents.is_of(&name) {
             return Ok(());
         }
@@ -380,7 +380,7 @@ impl ReviewCopy {
         let checkout = checkout.revisions(&[&request.head]).without_paths();
         let Some(links) = dependency_links(&request.repository, worktree)? else {
             // Правки в том же запросе git сохраняет сам или отказывается переключать.
-            if contents.is_of(&request_name(request.number)) {
+            if contents.is_of(&request.review_name()) {
                 return git::ask(worktree, &checkout, GIT_NETWORK_TIMEOUT).map(drop);
             }
 
@@ -509,7 +509,11 @@ mod tests {
 
     use super::*;
     use crate::vcs::test_repository;
-    use crate::{infra::util::TempDir, vcs::merge_requests::fetch};
+    use crate::{
+        infra::util::TempDir,
+        text::Wording,
+        vcs::merge_requests::{self, fetch},
+    };
 
     const FILE_COUNT: usize = 300;
 
@@ -523,6 +527,14 @@ mod tests {
 
     fn run(directory: &Path, arguments: &[&str]) -> String {
         String::from_utf8(test_repository::git(directory, arguments)).unwrap()
+    }
+
+    fn link(repository: &str, number: u64) -> String {
+        format!("https://git.x/{repository}/-/merge_requests/{number}")
+    }
+
+    fn name_of(number: u64) -> String {
+        merge_requests::request_name(number, &link("a/b", number))
     }
 
     impl Bench {
@@ -575,8 +587,12 @@ mod tests {
         }
 
         fn fetch(&self, number: u64) -> PreparedRequest {
-            let link = format!("https://git.x/a/b/-/merge_requests/{number}");
-            let request = git::parse_merge_request(&link).unwrap();
+            self.fetch_from("a/b", number)
+        }
+
+        /// Скачивает запрос `number` репозитория `repository` на узле.
+        fn fetch_from(&self, repository: &str, number: u64) -> PreparedRequest {
+            let request = git::parse_merge_request(&link(repository, number)).unwrap();
 
             fetch(&self.cache, (&self.project, "origin"), &request, None).unwrap()
         }
@@ -798,7 +814,30 @@ mod tests {
                 .is_err()
         );
         assert_eq!(shown(&copy), [1]);
-        assert!(read_contents(&copy.lock()).is_of(&request_name(1)));
+        assert!(read_contents(&copy.lock()).is_of(&name_of(1)));
+    }
+
+    /// Запрос с тем же номером из другого репозитория - другой запрос: правки в копии на него не
+    /// переезжают, а ссылки просмотра у каждого свои.
+    #[test]
+    fn same_number_in_another_repository_is_another_request() {
+        let bench = Bench::new("copies-same-number");
+        let first = bench.fetch(1);
+        let copy = bench.open(&first, None).unwrap();
+        bench.change(1, "другой\n");
+        let second = bench.fetch_from("fork/b", 1);
+        assert_ne!(first.head, second.head);
+        let kept_head = queries::commit(&format!("refs/pepe/{}", first.review_name()));
+        let kept_head = git::answer(&bench.project, &kept_head, LOCAL_TIMEOUT);
+        assert_eq!(kept_head, Ok(first.head));
+        fs::write(copy.worktree.join("file-9"), "правка\n").unwrap();
+        let refusal = bench.open(&second, Some(&copy)).unwrap_err();
+        assert!(
+            matches!(&refusal.text, Wording::Phrase(Phrase::EditedReview { .. })),
+            "{refusal}"
+        );
+        assert_eq!(read(&copy, "file-1"), "новый\n");
+        assert_eq!(read(&copy, "file-9"), "правка\n");
     }
 
     /// Свежее состояние запроса, который в копии уже сменили, её не трогает.
@@ -826,7 +865,7 @@ mod tests {
                 &["worktree", "add", "-q", "--detach", &path, head],
             );
         };
-        let own_name = request_name(4);
+        let own_name = name_of(4);
         let head = bench.fetch(4).head;
         add(&own_name, &head);
         for name in [
@@ -853,7 +892,7 @@ mod tests {
         for copy in &copies {
             make_old(&copy.worktree.with_extension("lock"));
         }
-        let mark = |number| directory.join(USED_REQUESTS).join(request_name(number));
+        let mark = |number| directory.join(USED_REQUESTS).join(name_of(number));
         make_old(&mark(2));
         fs::remove_file(mark(3)).unwrap();
         let [first, second, third] = copies;
@@ -869,7 +908,7 @@ mod tests {
         }
         for namespace in ["refs/pepe", "refs/pepe-base"] {
             let has_reference = |number| {
-                let reference = format!("{namespace}/{}", request_name(number));
+                let reference = format!("{namespace}/{}", name_of(number));
 
                 git::answer(&bench.project, &queries::commit(&reference), LOCAL_TIMEOUT).is_ok()
             };
