@@ -79,7 +79,6 @@ fn open_request() -> Option<MeasuredWindow> {
         gaps.is_some_and(|gaps| gaps.old_line_count.is_some())
     };
     if !window.run_until(is_compared) {
-        super::report_incomplete(format_args!("запрос на слияние не показан"));
         return None;
     }
     window.run_until_idle();
@@ -89,16 +88,21 @@ fn open_request() -> Option<MeasuredWindow> {
 
 pub(super) fn rows() -> Vec<Measure> {
     let Some(mut window) = open_request() else {
+        super::report_incomplete(format_args!("запрос на слияние не открыт"));
         return Vec::new();
     };
     let shown_files = window
         .headless
         .exec
         .read::<crate::panes::view::ShownFiles>(&());
-    let Some(path) = shown_files.and_then(|shown| shown.active()).cloned() else {
-        return Vec::new();
-    };
-    let Some(viewport) = window.headless.exec.read::<Viewport>(&path).cloned() else {
+    let path = shown_files.and_then(|shown| shown.active()).cloned();
+    let shown_file = path.and_then(|path| {
+        let viewport = window.headless.exec.read::<Viewport>(&path).cloned()?;
+
+        Some((path, viewport))
+    });
+    let Some((path, viewport)) = shown_file else {
+        super::report_incomplete(format_args!("файл запроса не показан"));
         return Vec::new();
     };
     let (end, page) = (viewport.max_top, viewport.rows.len() as f64);

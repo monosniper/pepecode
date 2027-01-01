@@ -72,6 +72,7 @@ pub(super) fn rows() -> Vec<Measure> {
         window.type_text("x");
         window.run_until_idle();
         let Some(answers) = server_answers(&window, &path) else {
+            super::report_incomplete(format_args!("ответы сервера: текст закрыт"));
             return Vec::new();
         };
         window.frame();
