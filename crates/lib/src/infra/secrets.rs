@@ -28,7 +28,7 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         // Имя и пароль в адресе: токен бывает и вместо имени.
         r#"(://)[^/\s"'\\]+@"#,
         r"(?i)([?&](?:\w+_)?token=)[^&\s]+",
-        r#"((?:(?i:[\w-]*(?:password|passwd|passphrase|secret|(?:api|licen[cs]e|private|secret|secret[_-]?access)[_-]?key|(?:access|auth)[_-]?token))|[A-Z0-9_]+_TOKEN)[\\"']*\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"?|[\\"']+[^"'\\]+|[^\s"'\\&,;]+)"#,
+        r#"((?:(?i:[\w-]*(?:password|passwd|passphrase|secret|(?:api|licen[cs]e|private|secret|secret[_-]?access)[_-]?key|(?:access|auth|refresh|session|private|job|deploy)[_-]?token))|[A-Z0-9_]+_TOKEN)[\\"']*\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"?|[\\"']+[^"'\\]+|[^\s"'\\&,;]+)"#,
     ];
 
     patterns
@@ -100,6 +100,12 @@ mod tests {
             r#"{"privateKey":"Zx81secret"}"#,
             "private_key: Zx81secret",
             "passphrase=Zx81secret",
+            r#"{"refresh_token":"Zx81secret","expires_in":3600}"#,
+            r#"{"accessToken":"Zx81secret"}"#,
+            "private_token: Zx81secret",
+            "jobToken = Zx81secret",
+            "deploy_token=Zx81secret",
+            "session-token: Zx81secret",
         ] {
             let clean_text = without_secrets(text);
             assert!(!clean_text.contains("Zx81secret"), "{clean_text}");
