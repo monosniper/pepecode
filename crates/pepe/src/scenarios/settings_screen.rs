@@ -738,20 +738,30 @@ fn column_fits_the_size_of_the_screen() {
         assert_eq!(drawn_edges(h), home);
         let large_gap = home[3] - last_text(h);
         assert_eq!(large_gap, bottom_gap, "под последней строкой пусто");
-        // Список сдвинулся вниз: последняя надпись стоит ниже или ушла за край.
-        let list_tops = |h: &Harness| -> Vec<i32> {
+        let list_texts = |h: &Harness| -> Vec<(String, i32)> {
             let pieces = appearance::drawn_pieces(h, &SCREEN);
             let column_left = f64::from(home[0]) + 260.0;
 
             (pieces.iter())
-                .filter(|piece| piece.text().is_some() && piece.left > column_left)
-                .map(|piece| piece.top as i32)
+                .filter(|piece| piece.left > column_left)
+                .filter_map(|piece| Some((piece.text()?.to_string(), piece.top as i32)))
                 .collect()
         };
-        let initial_tops = list_tops(h);
+        let initial_texts = list_texts(h);
         h.wheel(middle, -1.0);
         h.advance_and_wake(Duration::from_secs(2));
-        assert_ne!(list_tops(h), initial_tops, "колесо двигает список сразу");
+        // Колесо двигает список сразу: его надписи стоят ниже. Заголовок и низ экрана - не список.
+        let texts = list_texts(h);
+        let moved: Vec<i32> = (initial_texts.iter())
+            .filter(|(text, _)| texts.iter().filter(|it| it.0 == *text).count() == 1)
+            .filter_map(|(text, top)| {
+                let (_, new_top) = texts.iter().find(|it| it.0 == *text)?;
+
+                Some(new_top - top)
+            })
+            .collect();
+        let lowered_count = moved.iter().filter(|step| **step > 0).count();
+        assert!(2 * lowered_count > moved.len(), "{moved:?}");
     });
 }
 

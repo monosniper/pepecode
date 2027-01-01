@@ -708,14 +708,17 @@ pub(super) fn row_effect(
                 return RowEffect::OpenSettings;
             }
             let current = source_segment(source.as_ref());
+            let has_server = has_server(module, &settings.servers);
             let has_program = module_language(module).formatter().is_some();
-            let mut next = (current as isize + step).rem_euclid(3) as usize;
-            // Без своей программы перебирать нечего: её команду пишут в файле, и выбирают щелчком.
-            if next == 1 && !has_program {
-                next = (next as isize + step).rem_euclid(3) as usize;
-            }
-            let value = match card.unwrap_or(next) {
+            let has_source = |segment: &usize| [has_server, has_program, true][*segment];
+            // Сервер, которого у языка нет, не выбрать ничем, а без своей программы перебирать нечего:
+            // её команду пишут в файле, и выбирают щелчком.
+            let next = (1..=3)
+                .map(|count| (current as isize + step * count).rem_euclid(3) as usize)
+                .find(has_source);
+            let value = match card.or(next).unwrap_or(current) {
                 segment if segment == current => return RowEffect::Nothing,
+                0 if !has_server => return RowEffect::Nothing,
                 0 => "server",
                 // Своей программы у языка нет: команду пишут в файле настроек.
                 1 => match module_language(module).formatter() {
@@ -933,6 +936,33 @@ mod tests {
         let own_command = Some(FORMATTERS.len());
         let effect = row_effect(RowAction::Formatter(module), 1, own_command, &settings);
         assert_eq!(effect, RowEffect::OpenSettings);
+    }
+
+    /// Сервером форматирует только язык, у которого он есть: прочие его не получают ни стрелкой, ни
+    /// щелчком.
+    #[test]
+    fn language_without_a_server_is_not_formatted_by_it() {
+        let settings = Settings::default();
+        let server = |module| {
+            let key = format!("format.{}", Language::MODULES[module]);
+
+            RowEffect::Store(key, "server".into())
+        };
+        let mut served_count = 0;
+        for module in 0..Language::MODULES.len() {
+            let has_server = has_server(module, &settings.servers);
+            served_count += usize::from(has_server);
+            let action = RowAction::FormatSource(module);
+            let mut off_settings = settings.clone();
+            off_settings.formats[module].source = Some(FormatSource::Off);
+            let clicked = row_effect(action, 1, Some(0), &off_settings);
+            let is_stepped = [-1, 1]
+                .iter()
+                .any(|&step| row_effect(action, step, None, &off_settings) == server(module));
+            assert_eq!(clicked == server(module), has_server, "{module}");
+            assert_eq!(is_stepped, has_server, "{module}");
+        }
+        assert!(served_count > 0 && served_count < Language::MODULES.len());
     }
 
     #[test]

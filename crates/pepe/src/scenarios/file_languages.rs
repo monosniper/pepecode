@@ -523,6 +523,32 @@ fn late_write_of_the_former_project_is_not_applied() {
     });
 }
 
+/// Пока правило пользователя писалось, открыли другой проект: о записанном правиле всё равно
+/// сказано.
+#[test]
+fn rule_of_the_user_outlives_the_change_of_the_project() {
+    in_both_orders(
+        &[("a.tpl", "слова\n"), ("другой/b.txt", "")],
+        |h| {
+            h.resize(1440.0, 900.0);
+            h.open("a.tpl", false);
+            click_language(h);
+            h.click_label(&LIST, t(UiText::AlwaysOpenAs));
+            h.settle();
+            h.key("Tab");
+            h.click_label(&LIST, "*.tpl");
+            h.type_in("rust");
+            h.key("Enter");
+            let written = h.run_works();
+            h.exec.set_project(h.path("другой"));
+            h.finish(written);
+            h.settle();
+            assert_eq!(patterns(h, SettingsScope::User), ["*.tpl"]);
+            assert!(shows(h, &TOAST, t(UiText::RuleAdded)));
+        },
+    );
+}
+
 /// Правила не записались: об этом сказано, прежние возвращаются, а уведомления нет.
 #[test]
 fn refused_rule_is_taken_back() {
@@ -747,6 +773,14 @@ fn language_server_follows_the_rule() {
         assert_eq!(h.server_text("a.tpl"), None);
         change_project_rules(h, &["*.tpl -> python"]);
         h.work();
+        assert_eq!(h.server_text("a.tpl").as_deref(), Some("x = 1\n"));
+        h.take_notices();
+        change_project_rules(h, &["*.tpl -> rust"]);
+        h.settle();
+        let notices: Vec<String> = (h.take_notices().into_iter())
+            .filter(|notice| notice.ends_with("a.tpl"))
+            .collect();
+        assert_eq!(notices, ["close a.tpl", "open a.tpl"]);
         assert_eq!(h.server_text("a.tpl").as_deref(), Some("x = 1\n"));
         change_project_rules(h, &[]);
         assert_eq!(h.server_text("a.tpl"), None);

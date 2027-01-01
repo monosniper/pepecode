@@ -499,7 +499,8 @@ impl Config {
             apply_count,
             ..SettingsFile::at(path)
         };
-        self.added_rules.clear();
+        // Правила пользователя от проекта не зависят и ещё пишутся.
+        (self.added_rules).retain(|added_rule| added_rule.scope == SettingsScope::User);
         self.set_project_settings(ProjectSettings::default(), cx);
         self.publish_paths(cx);
         self.reread(SettingsScope::Project, Some(String::new()), cx);
