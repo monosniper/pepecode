@@ -907,6 +907,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             f,
             "they are waiting in git stash: restore them with git stash pop --index '{stash}'"
         ),
+        Phrase::EditsOutliveBranch(name) => write!(
+            f,
+            "the edits left on branch {name} will not return by themselves: they stay in git stash"
+        ),
         Phrase::SubmoduleShift { old, new } => write!(f, "submodule: {old} → {new}"),
         Phrase::SubmoduleCommit(commit) => write!(f, "submodule: {commit}"),
         Phrase::LfsOnServer { kind, facts } => {

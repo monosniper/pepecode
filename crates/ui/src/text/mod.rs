@@ -75,6 +75,7 @@ define_texts! {
     ReplaceInFolder,
     ReplaceAll,
     ReplaceBeyondListTitle,
+    ReplaceBeyondSearch,
     ReplaceRow,
     ChangedMeanwhile,
     /// Почему замена по проекту пропустила файл.
@@ -190,6 +191,7 @@ define_texts! {
     FormatSourceLabel,
     FormatNoOutput,
     FormatNotUtf8,
+    FormatEditsOverlap,
     ProjectProgramTitle,
     ProjectProgramText,
     ProjectProgramRefuse,
@@ -899,6 +901,7 @@ define_texts! {
     KeyringRefused,
     ReadOnlyFile,
     LinkNotOpened,
+    FileNotOpened,
     HighlightRulesRefused,
     GrammarRefused,
     GitlabNoAnswer,

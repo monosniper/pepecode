@@ -46,6 +46,10 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::ReplaceInFolder => "Replace in Directory…",
         UiText::ReplaceAll => "Replace All",
         UiText::ReplaceBeyondListTitle => "Replace Beyond the List?",
+        UiText::ReplaceBeyondSearch => {
+            "Some files were not searched, and the list is incomplete. Every match found will be \
+             replaced, also in the files that are not listed."
+        }
         UiText::ReplaceRow => "Replace",
         UiText::ChangedMeanwhile => "changed during the replacement",
         UiText::UncertainEncoding => {
@@ -575,6 +579,7 @@ done
         UiText::ProcessKilled => "the program was killed by a signal",
         UiText::FormatNoOutput => "the program printed nothing",
         UiText::FormatNotUtf8 => "the program output is not UTF-8",
+        UiText::FormatEditsOverlap => "the server's edits overlap",
         UiText::ProjectProgramTitle => "Run a Program from the Project?",
         UiText::ProjectProgramText => {
             "is in the project itself. A project made by someone else can run anything this way, \
@@ -1041,6 +1046,7 @@ done
         UiText::KeyringRefused => "the keyring refused",
         UiText::ReadOnlyFile => "the file is read-only",
         UiText::LinkNotOpened => "the link did not open",
+        UiText::FileNotOpened => "the file did not open",
         UiText::HighlightRulesRefused => "the highlighting rules don't fit the grammar",
         UiText::GrammarRefused => "the grammar doesn't fit",
         UiText::GitlabNoAnswer => "GitLab did not answer",

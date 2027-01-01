@@ -675,6 +675,7 @@ pub(crate) fn phrases(text: &str) -> Vec<Phrase> {
             minute: 59
         },
         EditsInStash(text.into()),
+        EditsOutliveBranch(text.into()),
         HttpStatus(599),
         SubmoduleShift {
             old: text.into(),

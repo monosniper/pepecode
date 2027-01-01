@@ -727,6 +727,8 @@ pub enum Phrase {
     },
     /// Правки ветки лежат в этой записи `git stash`.
     EditsInStash(Arc<str>),
+    /// Правки, которые ждут удаляемую ветку.
+    EditsOutliveBranch(Arc<str>),
     HttpStatus(u16),
     /// Сдвиг подмодуля: записанный и текущий коммит.
     SubmoduleShift {

@@ -46,6 +46,10 @@ pub(super) const fn text(key: UiText) -> &'static str {
         UiText::ReplaceInFolder => "Заменить в директории…",
         UiText::ReplaceAll => "Заменить все",
         UiText::ReplaceBeyondListTitle => "Заменить и там, где не видно?",
+        UiText::ReplaceBeyondSearch => {
+            "Поиск прошёл не все файлы, и список неполон. Замена изменит все места, которые найдёт, \
+             и в файлах, которых в нём нет."
+        }
         UiText::ReplaceRow => "Замена",
         UiText::ChangedMeanwhile => "изменён во время замены",
         UiText::UncertainEncoding => {
@@ -577,6 +581,7 @@ done
         UiText::ProcessKilled => "программу прервал сигнал",
         UiText::FormatNoOutput => "программа ничего не вывела",
         UiText::FormatNotUtf8 => "вывод программы не в UTF-8",
+        UiText::FormatEditsOverlap => "правки сервера пересекаются",
         UiText::ProjectProgramTitle => "Запускать программу из проекта?",
         UiText::ProjectProgramText => {
             "лежит в самом проекте. Чужой проект может запустить так что угодно, поэтому без \
@@ -1042,6 +1047,7 @@ done
         UiText::KeyringRefused => "связка ключей ответила отказом",
         UiText::ReadOnlyFile => "файл только для чтения",
         UiText::LinkNotOpened => "ссылка не открылась",
+        UiText::FileNotOpened => "файл не открылся",
         UiText::HighlightRulesRefused => "правила подсветки не подходят к грамматике",
         UiText::GrammarRefused => "грамматика не подходит",
         UiText::GitlabNoAnswer => "GitLab не ответил",
