@@ -658,7 +658,8 @@ impl Texts {
             let Some(open_text) = self.open_texts.remove(path, cx) else {
                 continue;
             };
-            if let Some(wraps) = open_text.wraps {
+            // Номер безымянного текста достанется другому.
+            if let Some(wraps) = open_text.wraps.filter(|_| !is_untitled(path)) {
                 self.wraps.insert(path.clone(), wraps);
             }
             let (path, view_state) = (path.clone(), open_text.view_state());

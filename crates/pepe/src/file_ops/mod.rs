@@ -41,7 +41,7 @@ use crate::{
     files::msg::FilesMsg,
     popup::{
         Popup,
-        msg::{DialogWidth, PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
+        msg::{CheckLabel, DialogWidth, PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     system::ClipboardRead,
     texts::{
@@ -131,8 +131,11 @@ fn collision_question(transfer: &Transfer) -> PopupQuestion {
         true => UiText::TakenWhereCopied,
         false => UiText::TakenWhereMoved,
     };
-    let for_all =
-        (unresolved_count > 1).then(|| (Phrase::ForAllTaken(unresolved_count).to_string(), false));
+    let for_all = (unresolved_count > 1).then(|| {
+        let label = Phrase::ForAllTaken(unresolved_count).to_string();
+
+        (CheckLabel::Text(label), false)
+    });
 
     PopupQuestion {
         title: t(UiText::NameTaken).into(),

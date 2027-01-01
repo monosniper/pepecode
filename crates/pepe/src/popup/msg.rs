@@ -15,11 +15,9 @@ pub struct PopupQuestion {
     pub name: String,
     pub text: String,
     /// Строки с флажками.
-    pub checks: Vec<(String, bool)>,
+    pub checks: Vec<(CheckLabel, bool)>,
     /// Сведения у правого края строк с флажками, по их порядку; может быть пуст.
     pub check_asides: Vec<String>,
-    /// Строки - это пути: от каждого показаны имя и директория от корня проекта.
-    pub paths: bool,
     /// Файлы и число правок в каждом: их только показывают.
     pub files: Vec<(PathBuf, usize)>,
     /// Прочие строки, которые только показывают; стоят после файлов.
@@ -35,6 +33,23 @@ pub struct PopupQuestion {
     /// Вариант "сохранить": его надпись зависит от отмеченных строк. `true` - после сохранения
     /// редактор закроется.
     pub save: Option<(usize, bool)>,
+}
+
+/// Что стоит у флажка.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CheckLabel {
+    Text(String),
+    /// Файл: показаны его имя и директория от корня проекта.
+    File(PathBuf),
+}
+
+impl CheckLabel {
+    pub(super) fn file(&self) -> Option<&PathBuf> {
+        match self {
+            CheckLabel::Text(_) => None,
+            CheckLabel::File(path) => Some(path),
+        }
+    }
 }
 
 /// Строка списка окошка.

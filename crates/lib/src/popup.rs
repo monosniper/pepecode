@@ -1,7 +1,7 @@
 //! Всплывающие окошки и меню: что делает клавиша в окошке, как подписаны кнопка сохранения и пункты
 //! меню действий.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use pepe_ui::{
     draw::parts::Focus,
@@ -75,9 +75,9 @@ pub fn key(
 /// Надпись основной кнопки в окошке несохранённых правок: зависит от того, у каких файлов из `rows`
 /// стоит флажок. Безымянному тексту место выбирают в окне системы, а неотмеченный пропадёт, и среди
 /// файлов он не считается.
-pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
+pub fn save_label(exit: bool, rows: &[(PathBuf, bool)]) -> String {
     let (untitled, files): (Vec<_>, Vec<_>) =
-        (rows.iter()).partition(|(path, _)| is_untitled(Path::new(path)));
+        (rows.iter()).partition(|(path, _)| is_untitled(path));
     if untitled.iter().any(|(_, is_checked)| *is_checked) {
         return t(if exit {
             UiText::SaveAsAndQuit
@@ -105,7 +105,7 @@ pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
                 .find(|(_, is_checked)| !is_checked)
                 .map(|(path, _)| path);
             let skipped_note = skipped_path
-                .map(|path| crate::infra::util::name(Path::new(path)))
+                .map(|path| crate::infra::util::name(path))
                 .unwrap_or_default();
 
             Phrase::SaveWithout {
@@ -158,8 +158,6 @@ pub fn menu_label(action: KeyAction, is_on: bool) -> (&'static str, KeyAction) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     /// Кнопки окошка несохранённых правок.
@@ -173,39 +171,36 @@ mod tests {
             .collect()
     }
 
-    fn rows(checked: &[bool]) -> Vec<(String, bool)> {
-        (files(checked).into_iter())
-            .map(|(path, is_checked)| (path.to_str().unwrap().to_owned(), is_checked))
-            .collect()
-    }
-
     #[test]
     fn save_label_tells_what_will_be_saved() {
         assert_eq!(
-            save_label(true, &rows(&[true, true, true])),
+            save_label(true, &files(&[true, true, true])),
             "Сохранить 3 и выйти"
         );
-        assert_eq!(save_label(false, &rows(&[true])), "Сохранить и закрыть");
+        assert_eq!(save_label(false, &files(&[true])), "Сохранить и закрыть");
         assert_eq!(
-            save_label(true, &rows(&[true, true, false])),
+            save_label(true, &files(&[true, true, false])),
             "Сохранить 2, без sessions.md"
         );
         assert_eq!(
-            save_label(true, &rows(&[true, false, false])),
+            save_label(true, &files(&[true, false, false])),
             "Сохранить 1 из 3"
         );
         assert_eq!(
-            save_label(true, &rows(&[false, false])),
+            save_label(true, &files(&[false, false])),
             "Выйти без сохранения"
         );
-        assert_eq!(save_label(false, &rows(&[false])), "Закрыть без сохранения");
+        assert_eq!(
+            save_label(false, &files(&[false])),
+            "Закрыть без сохранения"
+        );
     }
 
     #[test]
     fn save_label_asks_for_a_place_while_an_untitled_text_is_checked() {
         let label = |is_exit: bool, is_file_checked: bool, is_untitled_checked: bool| {
             let untitled_path = crate::files::untitled::untitled_path(1);
-            let untitled_row = (untitled_path.display().to_string(), is_untitled_checked);
+            let untitled_row = (untitled_path, is_untitled_checked);
 
             save_label(
                 is_exit,

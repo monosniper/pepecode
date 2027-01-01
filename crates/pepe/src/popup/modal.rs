@@ -1,6 +1,6 @@
 //! Окошко вопроса: как оно выглядит, как отвечает на клавиши и как его двигают за шапку.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pepe_lib::{
     editor::scroll::WheelInput,
@@ -18,7 +18,7 @@ use pepe_ui::{
 };
 
 use super::{
-    msg::{DialogWidth, PopupQuestion, QuestionAside, QuestionOption, QuestionRow},
+    msg::{CheckLabel, DialogWidth, PopupQuestion, QuestionAside, QuestionOption, QuestionRow},
     view::DialogView,
 };
 use crate::{
@@ -79,7 +79,7 @@ impl DialogState {
         &mut self,
         action: KeyAction,
         (view, cancel): (&DialogView, Option<usize>),
-        checks: &mut [(String, bool)],
+        checks: &mut [(CheckLabel, bool)],
         (layout, scale): (&ModalLayout, Scale),
     ) -> DialogOutcome {
         let (body, step) = (&layout.body, SCROLL_STEP * scale.ui);
@@ -181,22 +181,25 @@ pub(super) fn question_view(
     state: &DialogState,
     (root, style): (&Path, &UiStyle),
 ) -> DialogView {
-    let to_row = |(label, is_checked): &(String, bool)| match question.paths {
-        true => (
-            name(Path::new(label)),
-            match is_untitled(Path::new(label)) {
-                true => t(UiText::NoFileYet).to_owned(),
-                false => folder(Path::new(label), root),
-            },
-            *is_checked,
-        ),
-        false => (label.clone(), String::new(), *is_checked),
+    let to_row = |(label, is_checked): &(CheckLabel, bool)| {
+        let (name, folder) = match label {
+            CheckLabel::Text(text) => (text.clone(), String::new()),
+            CheckLabel::File(path) if is_untitled(path) => {
+                (name(path), t(UiText::NoFileYet).to_owned())
+            }
+            CheckLabel::File(path) => (name(path), folder(path, root)),
+        };
+
+        (name, folder, *is_checked)
     };
     let mut buttons = buttons(question, ButtonKind::Secondary);
     if let Some((option, exit)) = question.save
         && let Some((label, kind)) = buttons.get_mut(option)
     {
-        *label = save_label(exit, &question.checks);
+        let files: Vec<(PathBuf, bool)> = (question.checks.iter())
+            .filter_map(|(label, is_checked)| Some((label.file()?.clone(), *is_checked)))
+            .collect();
+        *label = save_label(exit, &files);
         // Без отмеченных файлов кнопка ничего не сохраняет, и основной её не показывают.
         if question.checks.iter().all(|(_, is_checked)| !is_checked) {
             *kind = ButtonKind::Secondary;
@@ -212,7 +215,13 @@ pub(super) fn question_view(
         Focus::Button(_) => String::new(),
     };
     let width = match question.size {
-        _ if question.paths || !question.files.is_empty() || !question.rows.is_empty() => {
+        _ if question
+            .checks
+            .iter()
+            .any(|(label, _)| label.file().is_some())
+            || !question.files.is_empty()
+            || !question.rows.is_empty() =>
+        {
             PATHS_WIDTH
         }
         DialogWidth::Small => SMALL_WIDTH,
@@ -229,7 +238,11 @@ pub(super) fn question_view(
         text: question.text.clone(),
         checks: question.checks.iter().map(to_row).collect(),
         check_asides: (question.checks.iter().zip(&question.check_asides))
-            .map(|((label, _), aside)| (aside.clone(), is_untitled(Path::new(label))))
+            .map(|((label, _), aside)| {
+                let is_untitled = label.file().is_some_and(|path| is_untitled(path));
+
+                (aside.clone(), is_untitled)
+            })
             .collect(),
         files: (question.files.iter())
             .map(|(path, count)| QuestionRow {
@@ -284,5 +297,29 @@ impl DialogView {
         window: PixelRect,
     ) -> ModalLayout {
         self.with(|dialog| ModalLayout::new(style_and_fonts, dialog, window))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::unsaved_changes::question_about;
+
+    /// Невидимые знаки в пути проекта показаны записью, а директория файла всё равно считается от
+    /// его корня.
+    #[test]
+    fn folder_is_shown_from_a_root_with_invisible_signs() {
+        let root = Path::new("/p/my\u{200b}project");
+        let rows = vec![(root.join("src/a\u{200b}.rs"), "1 правка".to_owned())];
+        let question = question_about(false, rows);
+        let style = &pepe_ui::draw::DEFAULT_STYLE;
+        let view = question_view(&question, &DialogState::new(None), (root, style));
+        let expected = (
+            "a\\u{200B}.rs".to_owned(),
+            folder(&root.join("src/a"), root),
+            true,
+        );
+        assert_eq!(view.checks, [expected]);
+        assert!(!view.checks[0].1.contains("project"), "{:?}", view.checks);
     }
 }

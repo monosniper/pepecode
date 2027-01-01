@@ -21,8 +21,8 @@ use crate::{
     panes::view::text_area,
     popup::{
         msg::{
-            Anchor, Item, ItemIcon, LocationsHeader, MenuRequest, PopupAnswer, PopupMsg,
-            PopupQuestion, PopupRequest, QuestionOption,
+            Anchor, CheckLabel, Item, ItemIcon, LocationsHeader, MenuRequest, PopupAnswer,
+            PopupMsg, PopupQuestion, PopupRequest, QuestionOption,
         },
         view::{Dialog, DialogView, OpenMenu, OpenMenuView},
     },
@@ -85,7 +85,10 @@ fn sample_question() -> PopupQuestion {
     PopupQuestion {
         title: "Вопрос".into(),
         text: "пояснение".into(),
-        checks: vec![("первая".into(), true), ("вторая".into(), false)],
+        checks: vec![
+            (CheckLabel::Text("первая".into()), true),
+            (CheckLabel::Text("вторая".into()), false),
+        ],
         options: vec![
             QuestionOption::danger("Нет"),
             QuestionOption::new("Отмена"),
@@ -356,7 +359,7 @@ fn page_of_a_menu_is_what_fits_the_window() {
 fn body_of_a_tall_dialog_scrolls_and_keeps_the_buttons_in_sight() {
     in_both_orders(FILES, |h| {
         let count = 36;
-        let checks = (0..count).map(|row| (format!("строка {row:02}"), false));
+        let checks = (0..count).map(|row| (CheckLabel::Text(format!("строка {row:02}")), false));
         ask(
             h,
             PopupRequest::Question(PopupQuestion {

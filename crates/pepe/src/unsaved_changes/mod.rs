@@ -7,8 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::visible_path;
-
 use pepe_lib::{files::untitled::is_untitled, infra::util::name};
 use pepe_ui::{
     draw::parts::Tone,
@@ -24,7 +22,7 @@ use crate::{
     },
     popup::{
         Popup,
-        msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
+        msg::{CheckLabel, PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     session::msg::SessionMsg,
     status::view::{StandingNotice, StandingNoticeView, StandingRank},
@@ -55,7 +53,10 @@ pub struct UnsavedChanges {
     exit_wait: TrackedMap<ExitWait>,
     /// Вкладки, которые закроются после записи.
     files_to_close: FileRevisions,
-    /// Те из них, чья следующая ревизия - от форматирования.
+    /// Вкладки, которые закроются без записи, когда закроются все вкладки `files_to_close`: отказ
+    /// записать один файл оставляет и их.
+    files_to_discard: FileRevisions,
+    /// Те из `files_to_close`, чья следующая ревизия - от форматирования.
     reformatted: BTreeSet<PathBuf>,
     unsaved_question: Option<UnsavedQuestion>,
     project_switch: Option<ProjectSwitch>,
@@ -135,16 +136,13 @@ fn unsaved_request(is_exit: bool, files: &FileRevisions, asides: Vec<String>) ->
         true => UiText::SaveBeforeQuit,
         false => UiText::SaveBeforeClose,
     };
-    let checkbox = |path: &PathBuf| (visible_path(path).into_text(), true);
-
     PopupRequest::Question(PopupQuestion {
         title: t(title).into(),
         text: t(UiText::UnsavedWillBeLost).into(),
         checks: (rows_of(files).into_iter())
-            .map(|(path, _)| checkbox(path))
+            .map(|(path, _)| (CheckLabel::File(path.clone()), true))
             .collect(),
         check_asides: asides,
-        paths: true,
         options: vec![
             QuestionOption::danger(t(UiText::DontSave)),
             QuestionOption::new(t(UiText::KeepOpen)),
@@ -436,7 +434,13 @@ impl UnsavedChanges {
         let written_files = self
             .files_to_close
             .extract_if(.., |path, _| is_written(path, cx));
-        let paths: Vec<PathBuf> = written_files.map(|(path, _)| path).collect();
+        let mut paths: Vec<PathBuf> = written_files.map(|(path, _)| path).collect();
+        if self.files_to_close.is_empty() {
+            let files = update_paths(std::mem::take(&mut self.files_to_discard), cx);
+            let is_same =
+                |(path, revision): &(PathBuf, u64)| text_revision(path, cx) == Some(*revision);
+            paths.extend(files.into_iter().filter(is_same).map(|(path, _)| path));
+        }
         if !paths.is_empty() {
             cx.send(TextsMsg::CloseDiscarding { paths });
         }
@@ -546,7 +550,7 @@ impl Component for UnsavedChanges {
                         checks,
                     }) => {
                         let (paths_to_save, paths) = question.split_by_checks(&checks);
-                        cx.send(TextsMsg::CloseDiscarding { paths });
+                        (self.files_to_discard).extend(Self::file_revisions(paths, cx));
                         cx.send(TextsMsg::SaveAnswered(paths_to_save.clone()));
                         self.close_written(paths_to_save, cx);
                     }
@@ -576,6 +580,7 @@ impl Component for UnsavedChanges {
             | Event::Disk(DiskEvent::SaveAsCancelled) => {
                 self.exit_wait.remove(&(), cx);
                 self.files_to_close.clear();
+                self.files_to_discard.clear();
                 self.cancel_waiting_switch(cx);
             }
             Event::Disk(DiskEvent::Written {
@@ -583,7 +588,9 @@ impl Component for UnsavedChanges {
                 failure: Some(_),
             }) => {
                 self.exit_wait.remove(&(), cx);
-                self.files_to_close.remove(path);
+                if self.files_to_close.remove(path).is_some() {
+                    self.files_to_discard.clear();
+                }
                 self.cancel_waiting_switch(cx);
             }
             Event::Disk(DiskEvent::Written { failure: None, .. }) => {

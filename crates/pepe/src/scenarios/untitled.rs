@@ -11,12 +11,21 @@ use pepe_ui::{
 use super::harness::{Harness, in_both_orders, window};
 use crate::{
     config::view::Language,
-    exec::{ComponentId, view::AreaId, view::Project},
+    exec::{
+        ComponentId,
+        view::{AreaId, AreaKey, Project},
+    },
     popup::view::Dialog,
     session::view::SAVE_INTERVAL,
     status::view::STATUS_AREA,
     status::view::StandingNotice,
     texts::view::{Caret, Text},
+    unsaved_changes::msg::UnsavedChangesMsg,
+};
+
+const MODAL: AreaKey = AreaKey {
+    component: ComponentId::Popup,
+    area: AreaId::Modal,
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
@@ -241,6 +250,64 @@ fn failed_write_keeps_the_text_untitled() {
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.on_disk("c.txt"), "текст");
+    });
+}
+
+/// Одну вкладку просили сохранить, другую закрыть без записи: отказ сохранить первую оставляет обе.
+#[test]
+fn refused_dialog_keeps_the_tabs_closed_without_saving() {
+    in_both_orders(FILES, |h| {
+        h.open("a.rs", false);
+        h.type_in("x");
+        type_untitled(h, "текст");
+        let close = |h: &mut Harness| {
+            let paths = vec![h.path("a.rs"), FIRST.into()];
+            h.exec.send(UnsavedChangesMsg::Close(paths));
+            h.settle();
+            // Флажок файла - первый.
+            h.key("Shift+Tab");
+            h.key("Shift+Tab");
+            h.key("Shift+Tab");
+            h.key("Space");
+            let dialog = h.see::<Dialog>(&AreaId::Modal).unwrap();
+            let checks: Vec<bool> = dialog.checks.iter().map(|it| it.2).collect();
+            assert_eq!(checks, [false, true]);
+            h.click_label(&MODAL, &dialog.buttons[2].0.clone());
+            h.settle();
+        };
+        h.answer_save_dialog(Ok(None));
+        close(h);
+        assert_eq!(
+            (h.text("a.rs"), h.text(FIRST)),
+            ("xalpha\n".into(), "текст".into())
+        );
+        assert!(h.is_dirty("a.rs"));
+        // Когда записано всё, о чём просили, закрываются обе.
+        h.answer_save_dialog(Ok(Some(h.path("c.txt"))));
+        close(h);
+        assert_eq!(h.on_disk("c.txt"), "текст");
+        assert_eq!(h.on_disk("a.rs"), "alpha\n");
+        assert_eq!(
+            (h.text("a.rs"), h.text("c.txt")),
+            ("<закрыт>".into(), "<закрыт>".into())
+        );
+    });
+}
+
+/// Номер закрытого безымянного текста достаётся новому, а его перенос строк - нет.
+#[test]
+fn wrapping_of_a_closed_untitled_text_is_not_inherited() {
+    in_both_orders(FILES, |h| {
+        h.key("Ctrl+N");
+        let wraps = |h: &Harness| h.see::<Text>(&PathBuf::from(FIRST)).unwrap().wraps;
+        assert_eq!(wraps(h), None);
+        h.key("Alt+Z");
+        assert!(wraps(h).is_some());
+        h.key("Ctrl+W");
+        h.settle();
+        h.key("Ctrl+N");
+        h.settle();
+        assert_eq!(wraps(h), None);
     });
 }
 
